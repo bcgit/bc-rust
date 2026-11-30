@@ -10,9 +10,11 @@ use bouncycastle_core::hex;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha3::ParallelHashXOFInternal;
-use bouncycastle_digest::sha3::SHAKEParams;
 use bouncycastle_digest::sha3::{
     ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
+};
+use bouncycastle_digest::sha3::{
+    ParallelHashInternal, SHAKE128Params, SHAKE256Params, SHAKEParams,
 };
 use core::num::NonZeroUsize;
 
@@ -67,6 +69,22 @@ fn read_vectors(filename: &str) -> Option<Vec<Vector>> {
     Some(parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename)?))
 }
 
+/// The fixed-length function at a length chosen at run time, for the lengths these tests ask
+/// for: the type takes its length as a const.
+fn parallelhash_at<P: SHAKEParams>(b: NonZeroUsize, s: &[u8], n: usize, msg: &[u8]) -> Vec<u8> {
+    fn at<P: SHAKEParams, const L: usize>(b: NonZeroUsize, s: &[u8], msg: &[u8]) -> Vec<u8> {
+        ParallelHashInternal::<P, L>::new(b, s).hash(msg).to_vec()
+    }
+    match n {
+        16 => at::<P, 16>(b, s, msg),
+        31 => at::<P, 31>(b, s, msg),
+        32 => at::<P, 32>(b, s, msg),
+        63 => at::<P, 63>(b, s, msg),
+        64 => at::<P, 64>(b, s, msg),
+        other => panic!("no arm for an output length of {other} bytes: add one"),
+    }
+}
+
 /// ParallelHash (Sec 6.3): the output length is bound into the input.
 #[test]
 fn nist_sp800_185_parallelhash_sample_values() {
@@ -76,8 +94,8 @@ fn nist_sp800_185_parallelhash_sample_values() {
     for (i, v) in vectors.iter().enumerate() {
         let want = v.output_len / 8;
         let got = match v.strength {
-            128 => ParallelHash128::new(v.block_size, v.s.as_bytes(), want).unwrap().hash(&v.msg),
-            256 => ParallelHash256::new(v.block_size, v.s.as_bytes(), want).unwrap().hash(&v.msg),
+            128 => parallelhash_at::<SHAKE128Params>(v.block_size, v.s.as_bytes(), want, &v.msg),
+            256 => parallelhash_at::<SHAKE256Params>(v.block_size, v.s.as_bytes(), want, &v.msg),
             other => panic!("COUNT {i}: unexpected strength {other}"),
         };
         assert_eq!(
@@ -151,7 +169,7 @@ fn do_final_binds_the_length_when_nothing_has_been_read() {
         match f.strength {
             128 => check_do_final_binds_length(
                 || ParallelHashXOF128::new(b, s),
-                |n| ParallelHash128::new(b, s, n).unwrap().hash(&f.msg),
+                |n| parallelhash_at::<SHAKE128Params>(b, s, n, &f.msg),
                 &f.msg,
                 &f.output,
                 &x.output,
@@ -159,7 +177,7 @@ fn do_final_binds_the_length_when_nothing_has_been_read() {
             ),
             256 => check_do_final_binds_length(
                 || ParallelHashXOF256::new(b, s),
-                |n| ParallelHash256::new(b, s, n).unwrap().hash(&f.msg),
+                |n| parallelhash_at::<SHAKE256Params>(b, s, n, &f.msg),
                 &f.msg,
                 &f.output,
                 &x.output,
@@ -351,20 +369,21 @@ fn check_xof_view<X: XOF>(
 fn hash_trait_view_agrees_with_the_sample_values() {
     let Some(vectors) = read_vectors("ParallelHash.rsp") else { return };
     for (i, v) in vectors.iter().enumerate() {
-        let n = v.output_len / 8;
+        // The samples are at each strength's default length.
+        assert_eq!(v.output_len / 8, if v.strength == 128 { 32 } else { 64 });
         let (b, s) = (v.block_size, v.s.as_bytes());
         let ctx = format!("COUNT {i}: ParallelHash{} B={b}", v.strength);
         match v.strength {
             128 => check_fixed_view(
-                || ParallelHash128::new(b, s, n).unwrap(),
-                |m, o| ParallelHash128::new(b, s, n).unwrap().hash_out(m, o),
+                || ParallelHash128::<32>::new(b, s),
+                |m, o| ParallelHash128::<32>::new(b, s).hash_out(m, o),
                 &v.msg,
                 &v.output,
                 &ctx,
             ),
             256 => check_fixed_view(
-                || ParallelHash256::new(b, s, n).unwrap(),
-                |m, o| ParallelHash256::new(b, s, n).unwrap().hash_out(m, o),
+                || ParallelHash256::<64>::new(b, s),
+                |m, o| ParallelHash256::<64>::new(b, s).hash_out(m, o),
                 &v.msg,
                 &v.output,
                 &ctx,

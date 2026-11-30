@@ -40,18 +40,20 @@ const PARALLEL_STATE_LEN: usize = CSHAKE_COMPONENT_LEN + SHA3_FAMILY_STATE_LEN +
 /// The function-name string every ParallelHash binds, per SP 800-185 Sec 6.3.
 const PARALLELHASH_FUNCTION_NAME: &[u8] = b"ParallelHash";
 
-/// The largest `output_len` [`ParallelHashInternal::new`] accepts, and the bound a resumed state
-/// is held to; see [`crate::sha3::TUPLEHASH_MAX_OUTPUT_LEN`] for the reasoning, which is the
-/// same here (Sec 6.3.1 step 5 encodes `L` in bits).
+/// The largest output length `L` a [`ParallelHashInternal`] can be constructed with, checked
+/// at compile time; see [`crate::sha3::TUPLEHASH_MAX_OUTPUT_LEN`] for the reasoning, which is the
+/// same here (Sec 6.3 step 4 encodes `L` in bits).
 pub const PARALLELHASH_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
 
 /// ParallelHash128: the parallelisable hash of NIST SP 800-185 Sec 6, 128-bit strength.
 ///
 /// The block size `B` is part of the function, not a tuning knob: the same message under a
 /// different `B` hashes differently. See [`ParallelHashInternal`].
-pub type ParallelHash128 = ParallelHashInternal<SHAKE128Params>;
-/// ParallelHash256: see [`ParallelHash128`].
-pub type ParallelHash256 = ParallelHashInternal<SHAKE256Params>;
+///
+/// `L` is the output length in bytes, 32 unless named: `ParallelHash128::<16>::new(b, s)`.
+pub type ParallelHash128<const L: usize = 32> = ParallelHashInternal<SHAKE128Params, L>;
+/// ParallelHash256: see [`ParallelHash128`]. `L` is 64 unless named.
+pub type ParallelHash256<const L: usize = 64> = ParallelHashInternal<SHAKE256Params, L>;
 /// ParallelHashXOF128: the arbitrary-output-length ParallelHash of Sec 6.3.1.
 pub type ParallelHashXOF128 = ParallelHashXOFInternal<SHAKE128Params>;
 /// ParallelHashXOF256: see [`ParallelHashXOF128`].
@@ -191,39 +193,48 @@ impl<PARAMS: SHAKEParams> ParallelState<PARAMS> {
 /// `B` is bound by `left_encode(B)`, so the same message under a different block size gives an
 /// unrelated result. It is a parameter of the function, not a tuning knob.
 ///
+/// # The output length is the type's
+///
+/// `L`, in bytes, is bound into the computation (Sec 6.3 step 4), so it is a const parameter:
+/// a different length is a different function. A length chosen at run time is
+/// [`ParallelHashXOFInternal`]'s final read, which binds it the same way. A length whose bit
+/// count does not fit a `u64`, one past [`PARALLELHASH_MAX_OUTPUT_LEN`], does not compile:
+///
+/// ```compile_fail
+/// use bouncycastle_digest::sha3::{PARALLELHASH_MAX_OUTPUT_LEN, ParallelHash128};
+/// use core::num::NonZeroUsize;
+/// let b = NonZeroUsize::new(8).unwrap();
+/// let _ = ParallelHash128::<{ PARALLELHASH_MAX_OUTPUT_LEN + 1 }>::new(b, b"");
+/// ```
 // Unlike TupleHash128, `do_update` here *is* ordinary byte-wise streaming: the block
 // boundaries come from `B`, not from how the caller chunks its calls.
 #[derive(Clone)]
-pub struct ParallelHashInternal<PARAMS: SHAKEParams> {
+pub struct ParallelHashInternal<PARAMS: SHAKEParams, const L: usize> {
     state: ParallelState<PARAMS>,
-    output_len: usize,
 }
 
-impl<PARAMS: SHAKEParams> Algorithm for ParallelHashInternal<PARAMS> {
+impl<PARAMS: SHAKEParams, const L: usize> Algorithm for ParallelHashInternal<PARAMS, L> {
     const ALG_NAME: &'static str = PARAMS::PARALLELHASH_ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = PARAMS::MAX_SECURITY_STRENGTH;
 }
 
-impl<PARAMS: SHAKEParams> ParallelHashInternal<PARAMS> {
-    /// A new ParallelHash over `block_size`-byte blocks, producing `output_len` bytes.
-    ///
-    /// # Errors
-    /// [`HashError::InvalidLength`] if `output_len` is above [`PARALLELHASH_MAX_OUTPUT_LEN`].
-    pub fn new(
-        block_size: NonZeroUsize,
-        customization: &[u8],
-        output_len: usize,
-    ) -> Result<Self, HashError> {
-        if output_len > PARALLELHASH_MAX_OUTPUT_LEN {
-            return Err(HashError::InvalidLength(
-                "ParallelHash output length in bits does not fit a u64",
-            ));
-        }
-        Ok(Self { state: ParallelState::new(block_size, customization), output_len })
+impl<PARAMS: SHAKEParams, const L: usize> ParallelHashInternal<PARAMS, L> {
+    /// `L` in bits must fit the `u64` that `right_encode(L)` takes.
+    const LEN_CHECK: () = assert!(
+        L <= PARALLELHASH_MAX_OUTPUT_LEN,
+        "ParallelHash output length in bits does not fit a u64"
+    );
+
+    /// A new ParallelHash over `block_size`-byte blocks, producing `L` bytes.
+    pub fn new(block_size: NonZeroUsize, customization: &[u8]) -> Self {
+        const { Self::LEN_CHECK };
+        Self { state: ParallelState::new(block_size, customization) }
     }
 }
 
-impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for ParallelHashInternal<PARAMS> {
+impl<'k, PARAMS: SHAKEParams, const L: usize> SuspendableComponent<'k>
+    for ParallelHashInternal<PARAMS, L>
+{
     const STATE_LEN: usize = PARALLEL_STATE_LEN + 8;
     type Key = ();
 
@@ -231,23 +242,28 @@ impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for ParallelHashInternal<
         let (state, rest) = out.split_at_mut(PARALLEL_STATE_LEN);
         self.state.write_state(PARAMS::PARALLELHASH_STATE_TAG, state);
         let mut w = CursorMut::new(rest);
-        w.u64(self.output_len as u64);
+        w.u64(L as u64);
         debug_assert!(w.is_done());
     }
 
+    /// A state suspended at another output length is another function's, and is refused.
     fn read_state(state: &[u8], _key: &'k ()) -> Result<Self, SuspendableError> {
+        const { Self::LEN_CHECK };
         let (parallel, rest) = state.split_at(PARALLEL_STATE_LEN);
         let state = ParallelState::read_state(parallel, PARAMS::PARALLELHASH_STATE_TAG)?;
         let mut r = Cursor::new(rest);
-        let output_len = bounded_usize(r.u64(), PARALLELHASH_MAX_OUTPUT_LEN)?;
+        let output_len = r.u64();
         debug_assert!(r.is_done());
-        Ok(Self { state, output_len })
+        if output_len != L as u64 {
+            return Err(SuspendableError::InvalidData);
+        }
+        Ok(Self { state })
     }
 }
 
 /// Suspends mid-block as well as between blocks: the block being filled travels as its sponge.
-impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_PARALLELHASH_STATE_LEN>
-    for ParallelHashInternal<PARAMS>
+impl<PARAMS: SHAKEParams, const L: usize> Suspendable<SUSPENDED_PARALLELHASH_STATE_LEN>
+    for ParallelHashInternal<PARAMS, L>
 {
     fn suspend(self) -> [u8; SUSPENDED_PARALLELHASH_STATE_LEN] {
         suspend_component(&self)
@@ -260,13 +276,13 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_PARALLELHASH_STATE_LEN>
     }
 }
 
-impl<PARAMS: SHAKEParams> Hash for ParallelHashInternal<PARAMS> {
+impl<PARAMS: SHAKEParams, const L: usize> Hash for ParallelHashInternal<PARAMS, L> {
     fn block_bitlen(&self) -> usize {
         self.state.cshake.block_bitlen()
     }
 
     fn output_len(&self) -> usize {
-        self.output_len
+        L
     }
 
     fn do_update(&mut self, data: &[u8]) {
@@ -274,7 +290,7 @@ impl<PARAMS: SHAKEParams> Hash for ParallelHashInternal<PARAMS> {
     }
 
     fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
-        let n = self.output_len;
+        let n = L;
         // Per Hash::do_final_out: a short buffer is filled and the digest truncated, a long one
         // takes the digest in its first output_len bytes and zeros after it. `n` is bound into the
         // computation either way -- the buffer's length never reaches the length encoding, so a
@@ -477,16 +493,13 @@ impl<PARAMS: SHAKEParams> XOF for ParallelHashXOFInternal<PARAMS> {
     }
 }
 
-impl<PARAMS: SHAKEParams> ParallelHashInternal<PARAMS> {
+impl<PARAMS: SHAKEParams, const L: usize> ParallelHashInternal<PARAMS, L> {
     /// One-shot: hashes `data` with this instance's parameters.
     /// [`HashOneShot`](bouncycastle_core::traits::HashOneShot) is for the hashes
     /// that take none; here the parameters come with the instance, so the one-shot is a method.
-    ///
-    /// Only available with the `alloc` feature.
-    #[cfg(feature = "alloc")]
-    pub fn hash(mut self, data: &[u8]) -> Vec<u8> {
+    pub fn hash(mut self, data: &[u8]) -> [u8; L] {
         self.do_update(data);
-        let mut output = alloc::vec![0u8; self.output_len()];
+        let mut output = [0u8; L];
         self.finish_into(&bouncycastle_core::hazmat::finish_token(), &mut output);
         output
     }

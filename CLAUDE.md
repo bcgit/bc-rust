@@ -550,6 +550,22 @@ and `_iv` suffixes, module depth, no panics on caller-chosen lengths); the mecha
   walked.** Making `ecdsa::der::encode` fallible exposed that it counted every INTEGER header as
   two bytes, wrong from 128 bytes of content; the independent review found it, not the tests.
   When a panic becomes an error, walk the bounds at each encoding threshold and pin them.
+- **A length moved into the type takes its run-time callers with it.** TupleHash and ParallelHash
+  became `TupleHash128<L>` / `ParallelHash128<L>`. The CLI's fixed-length commands, which take
+  the length as a flag, moved to the XOF types' `do_output_final(n)`, which as the first read is
+  the fixed-length function; the vector tests, whose lengths come from the files, dispatch
+  through a `match n { 32 => at::<P, 32>(..), .. }` helper that panics on a length with no arm.
+  A suspended state still carries its length, and one at another length is now refused; "the
+  cap resumes" tests became "another length is refused". The over-long length is a
+  `compile_fail` doctest, reported after monomorphization, so `cargo check` does not see it.
+  An alias's default const is not applied in a path expression: `<TupleHash128>::ALG_NAME`.
+- **A script that rewrites a parameter pair rewrites the alias that defines it.** Replacing
+  `CCM<12, 8>` with `CCM_8` tree-wide turned `pub type CCM_8 = CCM<12, 8>` into a cycle.
+- **Check a builder's every failure before unifying its error.** `HKDF::with_salt` and
+  `HKDFDescription::with_salt` both refuse an `Unknown` salt, but the engine also refuses a
+  second salt, so both return `KDFError`, with the same variant for the shared refusal, rather
+  than the narrower `KeyMaterialError`. (HKDF's static one-shots still report that refusal as
+  `KDFError::MACError`; unifying them is open.)
 - **Docs moved from a private module keep their old point of view.** "The types here" in
   TupleHash's docs meant three types in its file and every SHA-3 type in `sha3`'s; doc comments
   moved onto a trait-impl method still named the removed function's parameters. Reread moved

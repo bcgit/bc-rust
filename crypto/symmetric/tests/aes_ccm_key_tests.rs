@@ -17,7 +17,7 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key};
-use bouncycastle_symmetric::modes::CCM;
+use bouncycastle_symmetric::modes::{CCM, CCM_8};
 
 fn material<const N: usize>() -> KeyMaterial<N> {
     let bytes: [u8; N] = core::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(1));
@@ -50,7 +50,7 @@ fn reference(km: &KeyMaterial<16>, nonce: &[u8; 12], msg: &[u8]) -> (Vec<u8>, [u
 #[test]
 fn every_form_takes_any_length_and_agrees_with_the_pair() {
     let km = material::<16>();
-    let key = AES128Key::<CCM<12, 16>>::from_key_material(&km).unwrap();
+    let key = AES128Key::<CCM>::from_key_material(&km).unwrap();
 
     for len in LENS {
         let msg = message(len);
@@ -99,7 +99,7 @@ fn every_form_takes_any_length_and_agrees_with_the_pair() {
 /// final before the payload is complete is refused, and the inline final needs a whole tag.
 #[test]
 fn the_streams_hold_to_the_declared_lengths() {
-    let key = AES128Key::<CCM<12, 16>>::from_key_material(&material::<16>()).unwrap();
+    let key = AES128Key::<CCM>::from_key_material(&material::<16>()).unwrap();
     let nonce = [0x24u8; 12];
 
     let mut enc = key.create_encryptor_nonce(&nonce, 4, 8).unwrap();
@@ -152,7 +152,7 @@ fn lengths_the_mode_cannot_encode_are_refused_up_front() {
 /// before the tag could be checked.
 #[test]
 fn a_bad_tag_or_aad_zeroizes_the_buffer() {
-    let key = AES192Key::<CCM<12, 16>>::from_key_material(&material::<24>()).unwrap();
+    let key = AES192Key::<CCM>::from_key_material(&material::<24>()).unwrap();
     let msg = message(200);
     let mut buf = msg.clone();
     let (nonce, _, mut tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
@@ -216,7 +216,7 @@ fn worker_sizes_match_the_documented_memory_table() {
 fn a_refused_update_leaves_no_payload_in_the_output_buffer() {
     use bouncycastle_core::traits::{SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 
-    let key = AES128Key::<CCM<12, 16>>::from_key_material(&material::<16>()).unwrap();
+    let key = AES128Key::<CCM>::from_key_material(&material::<16>()).unwrap();
     let nonce = [0x11u8; 12];
     let payload = [0x5Au8; 16];
 
@@ -254,7 +254,7 @@ fn a_refused_update_leaves_no_payload_in_the_output_buffer() {
 #[test]
 fn the_drawing_in_place_form_is_the_nonce_form_under_the_drawn_nonce() {
     let km = material::<16>();
-    let key = AES128Key::<CCM<12, 16>>::from_key_material(&km).unwrap();
+    let key = AES128Key::<CCM>::from_key_material(&km).unwrap();
     for len in LENS {
         let msg = message(len);
         let mut buf = msg.clone();
@@ -266,4 +266,16 @@ fn the_drawing_in_place_form_is_the_nonce_form_under_the_drawn_nonce() {
         key.decrypt_detached_inplace(&nonce, AAD, &mut buf, &tag).unwrap();
         assert_eq!(buf, msg, "len {len}: round trip");
     }
+}
+
+/// `CCM` with no parameters is the 12-byte nonce and 16-byte tag, and `CCM_8` the same nonce with
+/// an 8-byte tag (RFC 6655 Section 6.1), as their docs say.
+#[test]
+fn the_default_profile_and_ccm_8() {
+    fn lens<const N: usize, const T: usize>(_: &AES128Key<CCM<N, T>>) -> (usize, usize) {
+        (N, T)
+    }
+    let km = material::<16>();
+    assert_eq!(lens(&AES128Key::<CCM>::from_key_material(&km).unwrap()), (12, 16));
+    assert_eq!(lens(&AES128Key::<CCM_8>::from_key_material(&km).unwrap()), (12, 8));
 }

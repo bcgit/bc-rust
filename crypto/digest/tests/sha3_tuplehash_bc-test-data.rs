@@ -8,7 +8,7 @@ use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
 use bouncycastle_core::traits::XOFSqueezer;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
-use bouncycastle_digest::sha3::SHAKEParams;
+use bouncycastle_digest::sha3::{SHAKE128Params, SHAKE256Params, SHAKEParams};
 use bouncycastle_digest::sha3::{TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256};
 use bouncycastle_digest::sha3::{TupleHashInternal, TupleHashXOFInternal};
 
@@ -69,6 +69,22 @@ fn as_slices(tuple: &[Vec<u8>]) -> Vec<&[u8]> {
     tuple.iter().map(|v| v.as_slice()).collect()
 }
 
+/// The fixed-length function at a length chosen at run time, for the lengths these tests ask
+/// for: the type takes its length as a const.
+fn tuplehash_at<P: SHAKEParams>(s: &[u8], n: usize, tuple: &[&[u8]]) -> Vec<u8> {
+    fn at<P: SHAKEParams, const L: usize>(s: &[u8], tuple: &[&[u8]]) -> Vec<u8> {
+        TupleHashInternal::<P, L>::new(s).hash_tuple(tuple).to_vec()
+    }
+    match n {
+        16 => at::<P, 16>(s, tuple),
+        31 => at::<P, 31>(s, tuple),
+        32 => at::<P, 32>(s, tuple),
+        63 => at::<P, 63>(s, tuple),
+        64 => at::<P, 64>(s, tuple),
+        other => panic!("no arm for an output length of {other} bytes: add one"),
+    }
+}
+
 /// TupleHash (Sec 5.3): the output length is bound into the input.
 #[test]
 fn nist_sp800_185_tuplehash_sample_values() {
@@ -79,8 +95,8 @@ fn nist_sp800_185_tuplehash_sample_values() {
         let want = v.output_len / 8;
         let t = as_slices(&v.tuple);
         let got = match v.strength {
-            128 => TupleHash128::new(v.s.as_bytes(), want).unwrap().hash_tuple(&t),
-            256 => TupleHash256::new(v.s.as_bytes(), want).unwrap().hash_tuple(&t),
+            128 => tuplehash_at::<SHAKE128Params>(v.s.as_bytes(), want, &t),
+            256 => tuplehash_at::<SHAKE256Params>(v.s.as_bytes(), want, &t),
             other => panic!("COUNT {i}: unexpected strength {other}"),
         };
         assert_eq!(
@@ -155,7 +171,7 @@ fn do_final_binds_the_length_when_nothing_has_been_read() {
         match f.strength {
             128 => check_do_final_binds_length(
                 || TupleHashXOF128::new(s),
-                |n| TupleHash128::new(s, n).unwrap().hash_tuple(&t),
+                |n| tuplehash_at::<SHAKE128Params>(s, n, &t),
                 &t,
                 &f.output,
                 &x.output,
@@ -163,7 +179,7 @@ fn do_final_binds_the_length_when_nothing_has_been_read() {
             ),
             256 => check_do_final_binds_length(
                 || TupleHashXOF256::new(s),
-                |n| TupleHash256::new(s, n).unwrap().hash_tuple(&t),
+                |n| tuplehash_at::<SHAKE256Params>(s, n, &t),
                 &t,
                 &f.output,
                 &x.output,
@@ -251,8 +267,8 @@ fn tuplehashxof_is_not_tuplehash_truncated() {
 /// which the test above reaches through `hash_tuple` only.
 #[test]
 fn streaming_and_out_forms_agree_with_the_sample_values() {
-    fn check<P: SHAKEParams>(
-        make: impl Fn() -> TupleHashInternal<P>,
+    fn check<P: SHAKEParams, const L: usize>(
+        make: impl Fn() -> TupleHashInternal<P, L>,
         tuple: &[&[u8]],
         expected: &[u8],
         ctx: &str,
@@ -278,12 +294,13 @@ fn streaming_and_out_forms_agree_with_the_sample_values() {
     }
     let Some(vectors) = read_vectors("TupleHash.rsp") else { return };
     for (i, v) in vectors.iter().enumerate() {
-        let n = v.output_len / 8;
+        // The samples are at each strength's default length.
+        assert_eq!(v.output_len / 8, if v.strength == 128 { 32 } else { 64 });
         let t = as_slices(&v.tuple);
         let ctx = format!("COUNT {i}: TupleHash{}", v.strength);
         match v.strength {
-            128 => check(|| TupleHash128::new(v.s.as_bytes(), n).unwrap(), &t, &v.output, &ctx),
-            256 => check(|| TupleHash256::new(v.s.as_bytes(), n).unwrap(), &t, &v.output, &ctx),
+            128 => check(|| TupleHash128::<32>::new(v.s.as_bytes()), &t, &v.output, &ctx),
+            256 => check(|| TupleHash256::<64>::new(v.s.as_bytes()), &t, &v.output, &ctx),
             other => panic!("COUNT {i}: unexpected strength {other}"),
         }
     }

@@ -1,21 +1,17 @@
 //! TupleHash, the tuple-hashing function of NIST SP 800-185 Sec 5.
 
-#[cfg(feature = "alloc")]
-use alloc::vec::Vec;
-
 use crate::sha3::cshake::{
     CSHAKE_COMPONENT_LEN, CSHAKEBorrowedSqueezer, CSHAKEInternal, CSHAKESqueezer,
     absorb_encoded_string_into,
 };
 use crate::sha3::{SHAKE128Params, SHAKE256Params, SHAKEParams};
-use bouncycastle_core::errors::{HashError, SuspendableError};
+use bouncycastle_core::errors::SuspendableError;
 use bouncycastle_core::security_strength::SecurityStrength;
 #[cfg(doc)]
 use bouncycastle_core::traits::XOFSqueezer;
 use bouncycastle_core::traits::{Algorithm, FinishToken, Suspendable};
 use bouncycastle_utils::suspendable_state::{
-    Cursor, CursorMut, LIB_VERSION_LEN, SuspendableComponent, bounded_usize, resume_component,
-    suspend_component,
+    Cursor, CursorMut, LIB_VERSION_LEN, SuspendableComponent, resume_component, suspend_component,
 };
 
 /// The name of the TupleHash128 algorithm (NIST SP 800-185 Sec 5).
@@ -35,9 +31,9 @@ pub const SUSPENDED_TUPLEHASHXOF_STATE_LEN: usize = LIB_VERSION_LEN + CSHAKE_COM
 /// The function-name string every TupleHash binds, per SP 800-185 Sec 5.3.
 const TUPLEHASH_FUNCTION_NAME: &[u8] = b"TupleHash";
 
-/// The largest `output_len` [`TupleHashInternal::new`] accepts, and the bound a resumed state is
-/// held to: the largest `L` in bits that fits the `u64` the final `right_encode(L)` (Sec 5.3.1
-/// step 3) and the suspended state carry. SP 800-185 Sec 5.3.1 allows any `L < 2^2040`, and Sec
+/// The largest output length `L` a [`TupleHashInternal`] can be constructed with, checked at compile
+/// time: the largest `L` in bits that fits the `u64` the final `right_encode(L)` (Sec 5.3 step 4)
+/// and the suspended state carry. SP 800-185 Sec 5.3.1 allows any `L < 2^2040`, and Sec
 /// 7.2 lets an implementation limit the lengths it produces; past this one the bit count would
 /// wrap and the fixed-length function would silently become the XOF.
 pub const TUPLEHASH_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
@@ -47,9 +43,11 @@ pub const TUPLEHASH_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
 /// Each [`do_update_element`](TupleHashInternal::do_update_element) call appends one *tuple
 /// element*, not a run of bytes -- so unlike every other hash here, the chunking is part of the
 /// input. See [`TupleHashInternal`].
-pub type TupleHash128 = TupleHashInternal<SHAKE128Params>;
-/// TupleHash256: see [`TupleHash128`].
-pub type TupleHash256 = TupleHashInternal<SHAKE256Params>;
+///
+/// `L` is the output length in bytes, 32 unless named: `TupleHash128::<16>::new(s)`.
+pub type TupleHash128<const L: usize = 32> = TupleHashInternal<SHAKE128Params, L>;
+/// TupleHash256: see [`TupleHash128`]. `L` is 64 unless named.
+pub type TupleHash256<const L: usize = 64> = TupleHashInternal<SHAKE256Params, L>;
 /// TupleHashXOF128: the arbitrary-output-length TupleHash of Sec 5.3.1.
 pub type TupleHashXOF128 = TupleHashXOFInternal<SHAKE128Params>;
 /// TupleHashXOF256: see [`TupleHashXOF128`].
@@ -73,38 +71,48 @@ pub type TupleHashXOF256 = TupleHashXOFInternal<SHAKE256Params>;
 /// each [`do_update_element`](Self::do_update_element) call is one tuple element, so the
 /// chunking *is* the input, and the type does not implement the trait.
 ///
+/// # The output length is the type's
+///
+/// `L`, in bytes, is bound into the computation (Sec 5.3 step 4), so a different length is a
+/// different function rather than a longer or shorter view of the same one, and it is a const
+/// parameter for that reason. A length chosen at run time is [`TupleHashXOFInternal`]'s final
+/// read, which binds it the same way.
+///
+/// A length whose bit count does not fit the `u64` that `right_encode(L)` takes, one past
+/// [`TUPLEHASH_MAX_OUTPUT_LEN`], does not compile:
+///
+/// ```compile_fail
+/// use bouncycastle_digest::sha3::{TUPLEHASH_MAX_OUTPUT_LEN, TupleHash128};
+/// let _ = TupleHash128::<{ TUPLEHASH_MAX_OUTPUT_LEN + 1 }>::new(b"");
+/// ```
+///
 /// [`TupleHashXOFInternal`] is the arbitrary-output-length function of Sec 5.3.1.
 #[derive(Clone)]
-pub struct TupleHashInternal<PARAMS: SHAKEParams> {
+pub struct TupleHashInternal<PARAMS: SHAKEParams, const L: usize> {
     cshake: CSHAKEInternal<PARAMS>,
-    output_len: usize,
 }
 
-impl<PARAMS: SHAKEParams> Algorithm for TupleHashInternal<PARAMS> {
+impl<PARAMS: SHAKEParams, const L: usize> Algorithm for TupleHashInternal<PARAMS, L> {
     const ALG_NAME: &'static str = PARAMS::TUPLEHASH_ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = PARAMS::MAX_SECURITY_STRENGTH;
 }
 
-impl<PARAMS: SHAKEParams> TupleHashInternal<PARAMS> {
-    /// A new TupleHash producing `output_len` bytes, optionally customized.
-    ///
-    /// `output_len` is `L` and is bound into the computation (Sec 5.3 step 4), so a different
-    /// length is a different function rather than a longer or shorter view of the same one.
-    ///
-    /// # Errors
-    /// [`HashError::InvalidLength`] if `output_len` is above [`TUPLEHASH_MAX_OUTPUT_LEN`].
-    pub fn new(customization: &[u8], output_len: usize) -> Result<Self, HashError> {
-        if output_len > TUPLEHASH_MAX_OUTPUT_LEN {
-            return Err(HashError::InvalidLength(
-                "TupleHash output length in bits does not fit a u64",
-            ));
-        }
-        Ok(Self { cshake: CSHAKEInternal::new(TUPLEHASH_FUNCTION_NAME, customization), output_len })
+impl<PARAMS: SHAKEParams, const L: usize> TupleHashInternal<PARAMS, L> {
+    /// `L` in bits must fit the `u64` that `right_encode(L)` takes.
+    const LEN_CHECK: () = assert!(
+        L <= TUPLEHASH_MAX_OUTPUT_LEN,
+        "TupleHash output length in bits does not fit a u64"
+    );
+
+    /// A new TupleHash producing `L` bytes, optionally customized.
+    pub fn new(customization: &[u8]) -> Self {
+        const { Self::LEN_CHECK };
+        Self { cshake: CSHAKEInternal::new(TUPLEHASH_FUNCTION_NAME, customization) }
     }
 
-    /// The output length in bytes this instance was made with.
+    /// The output length in bytes, `L`.
     pub fn output_len(&self) -> usize {
-        self.output_len
+        L
     }
 
     /// Appends one tuple element, whole: two calls are two elements, never one element in two
@@ -114,32 +122,25 @@ impl<PARAMS: SHAKEParams> TupleHashInternal<PARAMS> {
     }
 
     /// The hash of the elements appended so far.
-    ///
-    /// Only available with the `alloc` feature.
-    #[cfg(feature = "alloc")]
-    pub fn do_final(self) -> Vec<u8> {
-        let mut output = alloc::vec![0u8; self.output_len];
+    pub fn do_final(self) -> [u8; L] {
+        let mut output = [0u8; L];
         self.do_final_out(&mut output);
         output
     }
 
     /// As [`do_final`](Self::do_final), into `output`; returns the number of bytes written. A
-    /// buffer shorter than [`output_len`](Self::output_len) takes the hash truncated, which is
-    /// not the TupleHash of the shorter length; a longer one is zero after the hash.
+    /// buffer shorter than `L` takes the hash truncated, which is not the TupleHash of the
+    /// shorter length; a longer one is zero after the hash.
     pub fn do_final_out(mut self, output: &mut [u8]) -> usize {
-        let n = self.output_len;
-        // `n` is bound into the computation either way: the buffer's length never reaches
+        // `L` is bound into the computation either way: the buffer's length never reaches
         // right_encode (Sec 5.3 step 4).
-        let written = n.min(output.len());
+        let written = L.min(output.len());
         output[written..].fill(0);
-        self.cshake.finish_out_with_length((n as u64) * 8, &mut output[..written])
+        self.cshake.finish_out_with_length((L as u64) * 8, &mut output[..written])
     }
 
     /// Hashes a whole tuple in one call, the shape the specification is written in.
-    ///
-    /// Only available with the `alloc` feature.
-    #[cfg(feature = "alloc")]
-    pub fn hash_tuple(mut self, tuple: &[&[u8]]) -> Vec<u8> {
+    pub fn hash_tuple(mut self, tuple: &[&[u8]]) -> [u8; L] {
         for element in tuple {
             self.do_update_element(element);
         }
@@ -156,7 +157,9 @@ impl<PARAMS: SHAKEParams> TupleHashInternal<PARAMS> {
     }
 }
 
-impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for TupleHashInternal<PARAMS> {
+impl<'k, PARAMS: SHAKEParams, const L: usize> SuspendableComponent<'k>
+    for TupleHashInternal<PARAMS, L>
+{
     const STATE_LEN: usize = CSHAKE_COMPONENT_LEN + 8;
     type Key = ();
 
@@ -164,22 +167,29 @@ impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for TupleHashInternal<PAR
         let (cshake, rest) = out.split_at_mut(CSHAKE_COMPONENT_LEN);
         self.cshake.write_tagged(PARAMS::TUPLEHASH_STATE_TAG, cshake);
         let mut w = CursorMut::new(rest);
-        w.u64(self.output_len as u64);
+        w.u64(L as u64);
         debug_assert!(w.is_done());
     }
 
+    /// A state suspended at another output length is another function's, and is refused.
     fn read_state(state: &[u8], _key: &'k ()) -> Result<Self, SuspendableError> {
+        const { Self::LEN_CHECK };
         let (cshake, rest) = state.split_at(CSHAKE_COMPONENT_LEN);
         let cshake = CSHAKEInternal::read_tagged_customized(cshake, PARAMS::TUPLEHASH_STATE_TAG)?;
         let mut r = Cursor::new(rest);
-        let output_len = bounded_usize(r.u64(), TUPLEHASH_MAX_OUTPUT_LEN)?;
+        let output_len = r.u64();
         debug_assert!(r.is_done());
-        Ok(Self { cshake, output_len })
+        if output_len != L as u64 {
+            return Err(SuspendableError::InvalidData);
+        }
+        Ok(Self { cshake })
     }
 }
 
 /// Elements are absorbed whole, so a suspended TupleHash is always between elements.
-impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_TUPLEHASH_STATE_LEN> for TupleHashInternal<PARAMS> {
+impl<PARAMS: SHAKEParams, const L: usize> Suspendable<SUSPENDED_TUPLEHASH_STATE_LEN>
+    for TupleHashInternal<PARAMS, L>
+{
     fn suspend(self) -> [u8; SUSPENDED_TUPLEHASH_STATE_LEN] {
         suspend_component(&self)
     }
@@ -294,12 +304,9 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_TUPLEHASHXOF_STATE_LEN>
     }
 }
 
-impl<PARAMS: SHAKEParams> TupleHashInternal<PARAMS> {
+impl<PARAMS: SHAKEParams, const L: usize> TupleHashInternal<PARAMS, L> {
     /// One-shot: hashes `data` as a tuple of one element.
-    ///
-    /// Only available with the `alloc` feature.
-    #[cfg(feature = "alloc")]
-    pub fn hash(self, data: &[u8]) -> Vec<u8> {
+    pub fn hash(self, data: &[u8]) -> [u8; L] {
         self.hash_tuple(&[data])
     }
 

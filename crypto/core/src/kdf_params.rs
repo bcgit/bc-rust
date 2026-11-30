@@ -38,7 +38,7 @@ pub trait KDFDescription: AlgorithmInfo {
     ///
     /// # Errors
     /// What the KDF's constructor refuses: for HKDF a salt typed `Unknown`, as
-    /// [`KDFError::MACError`].
+    /// [`KDFError::KeyMaterialError`].
     fn engine(&self) -> Result<Self::Engine, KDFError>;
 }
 
@@ -89,18 +89,19 @@ impl<'p, D: KDFDescription + ?Sized, const LEN: usize> KDFParams<'p, D, LEN> {
     }
 
     /// KDF(ikm, info) into `out`, zeroized first: a key of `LEN` bytes, derived by an engine
-    /// built from the description for this one derivation. What a software pairing does with
-    /// its shared secret; the caller's buffer is where the key lives.
+    /// built from the description for this one derivation. Returns the number of bytes written,
+    /// `LEN`. What a software pairing does with its shared secret; the caller's buffer is where
+    /// the key lives.
     ///
     /// # Errors
     /// What the KDF refuses, building the engine ([`KDFDescription::engine`]) or deriving
     /// ([`KDF::derive_key_out`]), and [`KDFError::GenericError`] if it writes anything but `LEN`
     /// bytes; `out` is left zeroized.
-    pub fn derive_out<const IKM_LEN: usize>(
+    pub fn derive_key_out<const IKM_LEN: usize>(
         &self,
         ikm: &KeyMaterial<IKM_LEN>,
         out: &mut KeyMaterial<LEN>,
-    ) -> Result<(), KDFError> {
+    ) -> Result<usize, KDFError> {
         out.zeroize();
         // `derive_key_out` zeroizes `out` first and leaves it so on its errors.
         let kdf = self.kdf.engine()?;
@@ -110,7 +111,7 @@ impl<'p, D: KDFDescription + ?Sized, const LEN: usize> KDFParams<'p, D, LEN> {
             out.zeroize();
             return Err(KDFError::GenericError("the KDF derived a key of the wrong length"));
         }
-        Ok(())
+        Ok(LEN)
     }
 }
 

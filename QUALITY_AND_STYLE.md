@@ -198,6 +198,15 @@ have, the algorithm names the type, and a value that could only be ignored or re
   a KDF and not a key (ECC CDH, X25519, X448, RSASVE) is asked for it with `RawSharedSecret`, so that the unprocessed
   secret is never the shortest thing to type, and returns it typed `KeyType::SharedSecret`.
 
+* An output length that the function binds into its computation is a const parameter of the type, since a different
+  length is a different function: `KMAC128Key<16>`, `TupleHash128<16>`, `ParallelHash128<16>`, with the
+  specification's usual length as the default. No constructor then fails for a length and the one-shot's result is an
+  array. A length
+  chosen at run time is the XOF form's final read (`do_output_final(n)`), which binds it the same way.
+* Const parameters of one type that could be swapped into another valid value get defaults for the usual profile and
+  a named alias for the next most common, so that the common cases have no numbers to order: `AES128Key<CCM>`,
+  `AES128Key<CCM_8>`, and `CCM<13, 8>` only where a protocol asks for it.
+
 The signing methods take the message, then the context, then the RNG, then an output buffer: `sign(msg, ctx, rng)`,
 `sign_out(msg, ctx, rng, out)`, `create_signer(ctx, rng)`, `sign_mu(mu, rng)`. (The cipher, MAC and KEM key roles take
 the RNG first: `encrypt(rng, ..)`, `encaps(rng, params)`.)

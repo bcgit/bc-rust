@@ -519,7 +519,7 @@ impl<const LEN: usize> KeyAgreement<X448PublicKey, LEN> for X448KDFAgreement<'_,
         X448Agreement { sk: self.sk }.agree_out(peer_pk, &mut k)?;
         // The engine is an HKDF keyed with the description's salt, if any, built for this
         // derivation; `ss` is zeroized first and left so on every error.
-        self.params.derive_out(&k, ss)?;
+        self.params.derive_key_out(&k, ss)?;
         Ok(LEN)
     }
 }

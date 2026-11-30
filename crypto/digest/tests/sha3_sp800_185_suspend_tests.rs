@@ -118,7 +118,7 @@ fn kmacxof_round_trips() {
 /// TupleHash is not a `Hash`, so it has runners of its own.
 #[test]
 fn tuplehash_round_trips() {
-    fn fixed<P: SHAKEParams>(make: impl Fn() -> TupleHashInternal<P>) {
+    fn fixed<P: SHAKEParams, const L: usize>(make: impl Fn() -> TupleHashInternal<P, L>) {
         let mut h = make();
         h.do_update_element(PART1);
         TestFrameworkSuspendableState::new().test(&h);
@@ -128,7 +128,7 @@ fn tuplehash_round_trips() {
         let n = h.do_final_out(&mut expected);
 
         let mut resumed =
-            TupleHashInternal::<P>::from_suspended(state).expect("a state resumes as its type");
+            TupleHashInternal::<P, L>::from_suspended(state).expect("a state resumes as its type");
         resumed.do_update_element(PART2);
         let mut out = [0u8; 64];
         assert_eq!(resumed.do_final_out(&mut out), n);
@@ -169,8 +169,8 @@ fn tuplehash_round_trips() {
         let mut resumed = CSHAKESqueezer::<P>::from_suspended(squeezing_state).unwrap();
         assert_eq!(resumed.do_output(100), more, "the resumed stream continues where it stopped");
     }
-    fixed(|| TupleHash128::new(b"", 32).unwrap());
-    fixed(|| TupleHash256::new(b"My Tuple App", 48).unwrap());
+    fixed(|| TupleHash128::<32>::new(b""));
+    fixed(|| TupleHash256::<48>::new(b"My Tuple App"));
     xof(|| TupleHashXOF128::new(b""));
     xof(|| TupleHashXOF256::new(b"My Tuple App"));
 }
@@ -180,8 +180,8 @@ fn parallelhash_round_trips() {
     // PART1 is 21 bytes: a block size of 8 suspends five bytes into a block, 7 suspends exactly
     // on a block boundary, and 64 suspends before the first block completes.
     for block_size in [nz(8), nz(7), nz(64)] {
-        hash_round_trip(|| ParallelHash128::new(block_size, b"", 32).unwrap());
-        hash_round_trip(|| ParallelHash256::new(block_size, b"Parallel Data", 64).unwrap());
+        hash_round_trip(|| ParallelHash128::<32>::new(block_size, b""));
+        hash_round_trip(|| ParallelHash256::<64>::new(block_size, b"Parallel Data"));
         hash_round_trip(|| ParallelHashXOF128::new(block_size, b""));
         hash_round_trip(|| ParallelHashXOF256::new(block_size, b"Parallel Data"));
         squeezer_round_trip(|| ParallelHashXOF128::new(block_size, b""));
@@ -253,16 +253,17 @@ fn each_type_rejects_the_others() {
         k.suspend(),
         "a KMAC128 state in KMAC256",
     );
-    let mut t = TupleHash128::new(b"", 32).unwrap();
+    let mut t = TupleHash128::<32>::new(b"");
     t.do_update_element(PART1);
     rejected::<SUSPENDED_KMAC_STATE_LEN, KMAC128<Encrypting>>(
         t.suspend(),
         "a TupleHash128 state in KMAC128",
     );
 
-    let mut p = ParallelHash128::new(nz(8), b"", 32).unwrap();
+    let mut p = ParallelHash128::<32>::new(nz(8), b"");
     p.do_update(PART1);
-    rejected::<SUSPENDED_PARALLELHASH_STATE_LEN, ParallelHash256>(
+    // At the same output length, so that the state tag is what tells the two apart.
+    rejected::<SUSPENDED_PARALLELHASH_STATE_LEN, ParallelHash256<32>>(
         p.suspend(),
         "a ParallelHash128 state in ParallelHash256",
     );
@@ -379,7 +380,7 @@ fn corrupt_fields_are_rejected() {
     const INNER_SQUEEZING_FLAG: usize = 406 + 1 + 400;
     const BLOCK_SIZE: usize = 406 + 402;
     const BLOCK_FILL: usize = BLOCK_SIZE + 8;
-    let mut p = ParallelHash128::new(nz(8), b"", 32).unwrap();
+    let mut p = ParallelHash128::<32>::new(nz(8), b"");
     p.do_update(PART1);
     let good = p.suspend();
     assert_eq!(&good[BLOCK_SIZE..BLOCK_SIZE + 8], &8u64.to_le_bytes(), "layout check");
@@ -405,7 +406,7 @@ fn corrupt_fields_are_rejected() {
         bad,
         "a ParallelHash claiming an empty function name",
     );
-    // The output length is the trailing u64, bounded as `new` bounds it.
+    // The output length is the trailing u64, and must be the type's.
     let output_len = good.len() - 8;
     let mut bad = good;
     bad[output_len..].copy_from_slice(&u64::MAX.to_le_bytes());
@@ -419,20 +420,25 @@ fn corrupt_fields_are_rejected() {
         bad,
         "a ParallelHash output length one above the cap",
     );
-    let mut edge = good;
-    edge[output_len..].copy_from_slice(&(PARALLELHASH_MAX_OUTPUT_LEN as u64).to_le_bytes());
-    assert!(ParallelHash128::from_suspended(edge).is_ok(), "the cap itself resumes");
+    // ...and a length that is valid, but not this type's, is another function's state.
+    let mut other = good;
+    other[output_len..].copy_from_slice(&16u64.to_le_bytes());
+    rejected::<SUSPENDED_PARALLELHASH_STATE_LEN, ParallelHash128>(
+        other,
+        "a ParallelHash state suspended at another output length",
+    );
+    assert!(ParallelHash128::<16>::from_suspended(other).is_ok(), "which its own type resumes");
     // The block count may carry any value: the largest resumes, and a further block saturates
     // the count rather than overflowing it.
     const BLOCKS: usize = BLOCK_FILL + 8;
     let mut maxed = good;
     maxed[BLOCKS..BLOCKS + 8].copy_from_slice(&u64::MAX.to_le_bytes());
-    let mut p = ParallelHash128::from_suspended(maxed).expect("any block count resumes");
+    let mut p = ParallelHash128::<32>::from_suspended(maxed).expect("any block count resumes");
     p.do_update(&[0u8; 16]);
     assert_eq!(p.do_final().len(), 32);
 
-    // TupleHash: cSHAKE 3..416, then output_len, bounded as `new` bounds it.
-    let mut t = TupleHash128::new(b"", 32).unwrap();
+    // TupleHash: cSHAKE 3..416, then output_len, which must be the type's.
+    let mut t = TupleHash128::<32>::new(b"");
     t.do_update_element(PART1);
     let good = t.suspend();
     let output_len = good.len() - 8;
@@ -448,9 +454,13 @@ fn corrupt_fields_are_rejected() {
         bad,
         "a TupleHash output length one above the cap",
     );
-    let mut edge = good;
-    edge[output_len..].copy_from_slice(&(TUPLEHASH_MAX_OUTPUT_LEN as u64).to_le_bytes());
-    assert!(TupleHash128::from_suspended(edge).is_ok(), "the cap itself resumes");
+    let mut other = good;
+    other[output_len..].copy_from_slice(&16u64.to_le_bytes());
+    rejected::<SUSPENDED_TUPLEHASH_STATE_LEN, TupleHash128>(
+        other,
+        "a TupleHash state suspended at another output length",
+    );
+    assert!(TupleHash128::<16>::from_suspended(other).is_ok(), "which its own type resumes");
 }
 
 /// Every type in the module writes a different variant tag, so no state can be misread as
@@ -470,17 +480,17 @@ fn state_tags_are_distinct() {
         tag(CSHAKE128::new(b"", b"S")),
         tag(KMAC128Key::<32>::from_key_material(&key()).unwrap().create_generator()),
         tag(KMACXOF128::new(&key(), b"", false).unwrap()),
-        tag(TupleHash128::new(b"", 32).unwrap()),
+        tag(TupleHash128::<32>::new(b"")),
         tag(TupleHashXOF128::new(b"")),
-        tag(ParallelHash128::new(nz(8), b"", 32).unwrap()),
+        tag(ParallelHash128::<32>::new(nz(8), b"")),
         tag(ParallelHashXOF128::new(nz(8), b"")),
         tag(TupleHashXOF128::new(b"").into_squeezer()),
         tag(CSHAKE256::new(b"", b"S")),
         tag(KMAC256Key::<64>::from_key_material(&key()).unwrap().create_generator()),
         tag(KMACXOF256::new(&key(), b"", false).unwrap()),
-        tag(TupleHash256::new(b"", 32).unwrap()),
+        tag(TupleHash256::<32>::new(b"")),
         tag(TupleHashXOF256::new(b"")),
-        tag(ParallelHash256::new(nz(8), b"", 32).unwrap()),
+        tag(ParallelHash256::<32>::new(nz(8), b"")),
         tag(ParallelHashXOF256::new(nz(8), b"")),
         tag(TupleHashXOF256::new(b"").into_squeezer()),
     ];

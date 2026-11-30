@@ -191,7 +191,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// let material = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 ///     .expect("a 16-byte symmetric cipher key");
 /// // Validated and expanded once, for any number of messages.
-/// let key = AES128Key::<CCM<12, 16>>::from_key_material(&material).expect("a usable key");
+/// let key = AES128Key::<CCM>::from_key_material(&material).expect("a usable key");
 /// let nonce = [0x02u8; 12];
 ///
 /// let mut buf = *b"a short packet";

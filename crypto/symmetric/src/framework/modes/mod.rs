@@ -211,7 +211,7 @@ pub mod xts;
 pub use cbc::{CBC, CBCWorker};
 #[doc(no_inline)]
 pub use ccm::{
-    CCM, CCM_Packet, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor, CCMPacketEncryptor,
+    CCM, CCM_8, CCM_Packet, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor, CCMPacketEncryptor,
 };
 #[doc(no_inline)]
 pub use cfb::{CFB, CFBWorker};

@@ -1,5 +1,5 @@
 //! The SM4-GCM and SM4-CCM test vectors of RFC 8998 Appendix A, through `SM4Key<GCM>` and
-//! `SM4Key<CCM<12, 16>>`.
+//! `SM4Key<CCM>`.
 //!
 //! RFC 8998 Sec 3.5 defines `AEAD_SM4_GCM` and `AEAD_SM4_CCM` for TLS 1.3 as GCM and CCM over
 //! SM4 with a 12-byte nonce and a 16-byte tag; its Appendix A gives one vector for each, the same
@@ -42,7 +42,7 @@ const CCM_CT: &str = concat!(
 );
 const CCM_TAG: &str = "16842D4FA186F56AB33256971FA110F4";
 
-type Sm4Ccm = CCM<12, 16>;
+type Sm4Ccm = CCM;
 
 fn bytes<const N: usize>(hex_str: &str) -> [u8; N] {
     hex::decode(hex_str).expect("valid hex").try_into().expect("expected length")

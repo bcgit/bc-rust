@@ -1,7 +1,6 @@
 //! TupleHash and TupleHashXOF behaviour tests. The SP 800-185 sample values are in
 //! `sha3_tuplehash_bc-test-data.rs`.
 
-use bouncycastle_core::errors::HashError;
 use bouncycastle_core::traits::{Algorithm, Hash, XOF, XOFSqueezer};
 use bouncycastle_digest::sha3::{CSHAKE128, SHAKEParams};
 use bouncycastle_digest::sha3::{
@@ -14,16 +13,16 @@ use bouncycastle_digest::sha3::{
 /// opposite property, which is why it is worth pinning explicitly.
 #[test]
 fn the_tuple_boundaries_are_part_of_the_hash() {
-    let a = TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"abc", b"d"]);
-    let b = TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"ab", b"cd"]);
-    let c = TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"abcd"]);
+    let a = TupleHash128::<32>::new(b"").hash_tuple(&[b"abc", b"d"]);
+    let b = TupleHash128::<32>::new(b"").hash_tuple(&[b"ab", b"cd"]);
+    let c = TupleHash128::<32>::new(b"").hash_tuple(&[b"abcd"]);
     assert_ne!(a, b, "the same bytes split differently must hash differently");
     assert_ne!(a, c, "... and differently again from a single element");
     assert_ne!(b, c);
 
     // An empty element is an element: dropping it changes the answer.
-    let with = TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"a", b"", b"b"]);
-    let without = TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"a", b"b"]);
+    let with = TupleHash128::<32>::new(b"").hash_tuple(&[b"a", b"", b"b"]);
+    let without = TupleHash128::<32>::new(b"").hash_tuple(&[b"a", b"b"]);
     assert_ne!(with, without, "an empty tuple element must still count");
 }
 
@@ -31,23 +30,23 @@ fn the_tuple_boundaries_are_part_of_the_hash() {
 #[test]
 fn hash_tuple_matches_successive_updates() {
     let tuple: [&[u8]; 3] = [b"first", b"second", b"third"];
-    let one = TupleHash128::new(b"S", 32).unwrap().hash_tuple(&tuple);
+    let one = TupleHash128::<32>::new(b"S").hash_tuple(&tuple);
 
-    let mut t = TupleHash128::new(b"S", 32).unwrap();
+    let mut t = TupleHash128::<32>::new(b"S");
     for element in tuple {
         t.do_update_element(element);
     }
     assert_eq!(t.do_final(), one, "do_update_element per element must equal hash_tuple");
 
     let mut out = [0u8; 32];
-    assert_eq!(TupleHash128::new(b"S", 32).unwrap().hash_tuple_out(&tuple, &mut out), 32);
+    assert_eq!(TupleHash128::<32>::new(b"S").hash_tuple_out(&tuple, &mut out), 32);
     assert_eq!(out[..], one[..]);
 
     // The single-element one-shots are a tuple of one.
-    let single = TupleHash128::new(b"S", 32).unwrap().hash_tuple(&[b"only"]);
-    assert_eq!(TupleHash128::new(b"S", 32).unwrap().hash(b"only"), single);
+    let single = TupleHash128::<32>::new(b"S").hash_tuple(&[b"only"]);
+    assert_eq!(TupleHash128::<32>::new(b"S").hash(b"only"), single);
     let mut out = [0u8; 32];
-    assert_eq!(TupleHash128::new(b"S", 32).unwrap().hash_out(b"only", &mut out), 32);
+    assert_eq!(TupleHash128::<32>::new(b"S").hash_out(b"only", &mut out), 32);
     assert_eq!(out[..], single[..]);
 }
 
@@ -57,8 +56,8 @@ fn hash_tuple_matches_successive_updates() {
 fn length_binding_differs_between_the_two() {
     let t: [&[u8]; 2] = [b"x", b"y"];
 
-    let short = TupleHash128::new(b"", 16).unwrap().hash_tuple(&t);
-    let long = TupleHash128::new(b"", 32).unwrap().hash_tuple(&t);
+    let short = TupleHash128::<16>::new(b"").hash_tuple(&t);
+    let long = TupleHash128::<32>::new(b"").hash_tuple(&t);
     assert_ne!(&long[..16], &short[..], "TupleHash: a different length is a different function");
 
     let short = TupleHashXOF128::new(b"").output_for(&t).do_output(16);
@@ -71,23 +70,23 @@ fn length_binding_differs_between_the_two() {
 fn customization_separates_the_functions() {
     let t: [&[u8]; 2] = [b"x", b"y"];
     assert_ne!(
-        TupleHash128::new(b"", 32).unwrap().hash_tuple(&t),
-        TupleHash128::new(b"My Application", 32).unwrap().hash_tuple(&t),
+        TupleHash128::<32>::new(b"").hash_tuple(&t),
+        TupleHash128::<32>::new(b"My Application").hash_tuple(&t),
     );
 }
 
 #[test]
 fn algorithm_names() {
-    assert_eq!(TupleHash128::ALG_NAME, "TupleHash128");
-    assert_eq!(TupleHash256::ALG_NAME, "TupleHash256");
+    assert_eq!(<TupleHash128>::ALG_NAME, "TupleHash128");
+    assert_eq!(<TupleHash256>::ALG_NAME, "TupleHash256");
     assert_eq!(TupleHashXOF128::ALG_NAME, "TupleHashXOF128");
     assert_eq!(TupleHashXOF256::ALG_NAME, "TupleHashXOF256");
 }
 
 #[test]
 fn output_len_is_what_was_asked_for() {
-    assert_eq!(TupleHash128::new(b"", 17).unwrap().output_len(), 17);
-    assert_eq!(TupleHash256::new(b"", 100).unwrap().output_len(), 100);
+    assert_eq!(TupleHash128::<17>::new(b"").output_len(), 17);
+    assert_eq!(TupleHash256::<100>::new(b"").output_len(), 100);
 }
 
 /// Every output-buffer length, at both strengths and a non-default output length.
@@ -96,7 +95,7 @@ fn output_len_is_what_was_asked_for() {
 /// rather than compute the TupleHash of a shorter length, and a long one is zero after it.
 #[test]
 fn output_buffers_of_every_length() {
-    fn check<P: SHAKEParams>(make: impl Fn() -> TupleHashInternal<P>) {
+    fn check<P: SHAKEParams, const L: usize>(make: impl Fn() -> TupleHashInternal<P, L>) {
         let tuple: [&[u8]; 2] = [b"the quick", b"brown fox"];
         let full = make().hash_tuple(&tuple);
         let n = full.len();
@@ -111,22 +110,19 @@ fn output_buffers_of_every_length() {
             assert!(out[written..].iter().all(|&b| b == 0), "buffer of {len}: zero after");
         }
     }
-    check(|| TupleHash128::new(b"", 32).unwrap());
-    check(|| TupleHash256::new(b"", 64).unwrap());
-    check(|| TupleHash128::new(b"My Tuple App", 17).unwrap());
-    check(|| TupleHash256::new(b"My Tuple App", 5).unwrap());
+    check(|| TupleHash128::<32>::new(b""));
+    check(|| TupleHash256::<64>::new(b""));
+    check(|| TupleHash128::<17>::new(b"My Tuple App"));
+    check(|| TupleHash256::<5>::new(b"My Tuple App"));
 }
 
-/// `L` is bound into the computation as a bit count in a `u64` (Sec 5.3.1 step 3): a byte length
-/// whose bit count does not fit is refused by `new` rather than wrapped into a different
-/// function.
+/// `L` is bound into the computation as a bit count in a `u64` (Sec 5.3 step 4). The largest
+/// byte length whose bit count fits can be named; one more is a compile error, which a
+/// `compile_fail` doctest on the type holds.
 #[test]
-fn an_output_length_past_the_cap_is_refused() {
-    assert!(matches!(
-        TupleHash128::new(b"", TUPLEHASH_MAX_OUTPUT_LEN + 1),
-        Err(HashError::InvalidLength(_))
-    ));
-    assert!(TupleHash256::new(b"", TUPLEHASH_MAX_OUTPUT_LEN).is_ok(), "the cap itself is valid");
+fn the_output_length_cap_itself_can_be_named() {
+    let at_cap = TupleHash256::<{ TUPLEHASH_MAX_OUTPUT_LEN }>::new(b"");
+    assert_eq!(at_cap.output_len(), TUPLEHASH_MAX_OUTPUT_LEN);
 }
 
 /// Sec 5.3 written out by hand over the public cSHAKE: `TupleHash128(X, L, S) =
@@ -156,7 +152,8 @@ fn matches_the_cshake_definition_at_a_length_with_a_non_zero_low_encoding_byte()
         digits.push(n);
         digits
     }
-    let (x1, x2, s, l_bytes) = (b"abc".as_slice(), b"de".as_slice(), b"S".as_slice(), 33usize);
+    const L_BYTES: usize = 33;
+    let (x1, x2, s, l_bytes) = (b"abc".as_slice(), b"de".as_slice(), b"S".as_slice(), L_BYTES);
 
     let mut z = encode_string(x1);
     z.extend_from_slice(&encode_string(x2));
@@ -166,5 +163,5 @@ fn matches_the_cshake_definition_at_a_length_with_a_non_zero_low_encoding_byte()
     c.do_update(&z);
     let by_definition = c.into_squeezer().do_output(l_bytes);
 
-    assert_eq!(TupleHash128::new(s, l_bytes).unwrap().hash_tuple(&[x1, x2]), by_definition);
+    assert_eq!(TupleHash128::<L_BYTES>::new(s).hash_tuple(&[x1, x2])[..], by_definition[..]);
 }

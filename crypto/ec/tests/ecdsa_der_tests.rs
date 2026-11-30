@@ -17,7 +17,9 @@ fn encode_rs(r: &[u8], s: &[u8], out: &mut [u8]) -> usize {
 /// [`decode`] into `r_out` and `s_out` held apart, which are the same width.
 fn decode_rs(bytes: &[u8], r_out: &mut [u8], s_out: &mut [u8]) -> Result<(), SignatureError> {
     let mut sig = vec![0xEEu8; r_out.len() + s_out.len()];
-    let result = decode(bytes, &mut sig);
+    let result = decode(bytes, &mut sig).map(|written| {
+        assert_eq!(written, sig.len(), "decode reports the whole of its output");
+    });
     let (r, s) = sig.split_at(r_out.len());
     r_out.copy_from_slice(r);
     s_out.copy_from_slice(s);
@@ -287,7 +289,7 @@ fn encode_counts_an_integer_with_a_long_form_length() {
     assert_eq!(out[..8], [0x30, 0x81, 0x86, 0x02, 0x81, 0x80, 0x00, 0xFF]);
     assert_eq!(out[134..], [0x02, 0x01, 0x00]);
     let mut back = [0xEEu8; 254];
-    decode(&out, &mut back).expect("decode accepts encode's output");
+    assert_eq!(decode(&out, &mut back), Ok(254), "decode accepts encode's output");
     assert_eq!(back[..], sig[..]);
 
     // Two such integers, 131 and 129 bytes, are past what one length octet describes.

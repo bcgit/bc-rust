@@ -147,7 +147,7 @@ mod hkdf_tests {
             KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
         assert!(matches!(
             HKDF_SHA256::new().with_salt(&unknown),
-            Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
+            Err(KDFError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
         ));
     }
 
@@ -631,6 +631,10 @@ mod hkdf_tests {
         let mut direct = KeyMaterial256::new();
         HKDF_SHA256::extract_and_expand_out(&salt, &ikm, b"info", 32, &mut direct).unwrap();
         assert!(via_params.equals(&direct));
+        // ...and the parameters' own derivation is that key, and reports its length
+        let mut out = KeyMaterial256::new();
+        assert_eq!(params.derive_key_out(&ikm, &mut out), Ok(32));
+        assert!(out.equals(&direct));
 
         // the absent salt, as `new` and as a zero-length `with_salt`
         let absent = KeyMaterial0::new();
@@ -656,11 +660,20 @@ mod hkdf_tests {
         // what the engine would refuse is refused before any parameters exist
         let unknown =
             KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
+        // ...with the one error from both, and from an engine built for the description
         assert!(matches!(
             HKDFDescription::<SHA256>::new().with_salt(&unknown),
-            Err(KeyMaterialError::InvalidKeyType(_))
+            Err(KDFError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
         ));
-        assert!(HKDF_SHA256::new().with_salt(&unknown).is_err());
+        assert!(matches!(
+            HKDF_SHA256::new().with_salt(&unknown),
+            Err(KDFError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
+        ));
+        // a second salt on an engine is the engine's own refusal
+        assert!(matches!(
+            HKDF_SHA256::new().with_salt(&salt).unwrap().with_salt(&salt),
+            Err(KDFError::MACError(MACError::InvalidState(_)))
+        ));
     }
 
     /// RFC 5869 Section 2.2 types the salt only as "a non-secret random value"; material of any

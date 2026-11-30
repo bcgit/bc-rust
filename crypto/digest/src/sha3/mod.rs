@@ -183,14 +183,11 @@
 //! length are.
 //!
 //!```
-//! # #[cfg(feature = "alloc")] {
 //! use core::num::NonZeroUsize;
-//! use bouncycastle_core::traits::Hash;
 //! use bouncycastle_digest::sha3::ParallelHash128;
 //!
 //! let block_size = NonZeroUsize::new(8192).unwrap();
-//! let output: Vec<u8> = ParallelHash128::new(block_size, b"", 32).unwrap().hash(b"Hello, world!");
-//! # }
+//! let output: [u8; 32] = ParallelHash128::<32>::new(block_size, b"").hash(b"Hello, world!");
 //! ```
 //!
 //! ### ParallelHashXOF
@@ -217,7 +214,7 @@
 //! let more: Vec<u8> = squeezer.do_output(1024);
 //!
 //! let bound: Vec<u8> = ParallelHashXOF128::new(block_size, b"").xof(b"Hello, world!", 32);
-//! assert_eq!(bound, ParallelHash128::new(block_size, b"", 32).unwrap().hash(b"Hello, world!"));
+//! assert_eq!(bound, ParallelHash128::<32>::new(block_size, b"").hash(b"Hello, world!"));
 //! assert_ne!(bound[..16], first[..]);
 //! # }
 //! ```
@@ -228,19 +225,17 @@
 //! `do_update_element`; for that reason the TupleHash types do not implement [`Hash`], whose
 //! `do_update` promises that the chunking of the input does not matter.
 //!```
-//! # #[cfg(feature = "alloc")] {
 //! use bouncycastle_digest::sha3::TupleHash128;
 //!
 //! // .hash_tuple() takes tuples as an array of arrays
 //! let tuple: [&[u8]; 2] = [b"user id", b"session"];
-//! let output: Vec<u8> = TupleHash128::new(b"", 32).unwrap().hash_tuple(&tuple);
+//! let output: [u8; 32] = TupleHash128::<32>::new(b"").hash_tuple(&tuple);
 //!
 //! // The same computation, one element per .do_update_element()
-//! let mut th = TupleHash128::new(b"", 32).unwrap();
+//! let mut th = TupleHash128::<32>::new(b"");
 //! th.do_update_element(b"user id");
 //! th.do_update_element(b"session");
 //! assert_eq!(th.do_final(), output);
-//! # }
 //! ```
 //!
 //! ### TupleHashXOF
@@ -262,7 +257,7 @@
 //! let more: Vec<u8> = squeezer.do_output(1024);
 //!
 //! let bound: Vec<u8> = TupleHashXOF128::new(b"").output_for(&[b"Hello, world!"]).do_output_final(32);
-//! assert_eq!(bound, TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"Hello, world!"]));
+//! assert_eq!(bound, TupleHash128::<32>::new(b"").hash_tuple(&[b"Hello, world!"]));
 //! assert_ne!(bound[..16], first[..]);
 //! # }
 //! ```

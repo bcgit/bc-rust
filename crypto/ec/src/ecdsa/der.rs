@@ -184,8 +184,9 @@ fn parse_integer(bytes: &[u8], pos: usize, out: &mut [u8]) -> Option<usize> {
 }
 
 /// Decodes a DER `SEQUENCE { r, s }` into the raw signature `sig_out`, `r || s`, each
-/// right-aligned (zero-padded) in its half; `sig_out` is two of the curve's scalar widths. See
-/// the module docs for exactly which checks this performs and why.
+/// right-aligned (zero-padded) in its half; `sig_out` is two of the curve's scalar widths, all
+/// of it is written, and its length is returned. See the module docs for exactly which checks
+/// this performs and why.
 ///
 /// `sig_out` is zeroized first and left so on an error.
 ///
@@ -193,7 +194,7 @@ fn parse_integer(bytes: &[u8], pos: usize, out: &mut [u8]) -> Option<usize> {
 /// * [`SignatureError::LengthError`] if `sig_out` is empty or of odd length.
 /// * [`SignatureError::DecodingError`] if `bytes` is malformed, if either integer doesn't fit,
 ///   or if `bytes` has trailing data beyond the `SEQUENCE`; the causes are not distinguished.
-pub fn decode(bytes: &[u8], sig_out: &mut [u8]) -> Result<(), SignatureError> {
+pub fn decode(bytes: &[u8], sig_out: &mut [u8]) -> Result<usize, SignatureError> {
     sig_out.fill(0);
     if sig_out.is_empty() || sig_out.len() % 2 != 0 {
         return Err(SignatureError::LengthError("a raw signature is r || s, two scalar widths"));
@@ -204,7 +205,7 @@ pub fn decode(bytes: &[u8], sig_out: &mut [u8]) -> Result<(), SignatureError> {
         sig_out.fill(0);
         return Err(SignatureError::DecodingError("not a DER Ecdsa-Sig-Value for this curve"));
     }
-    Ok(())
+    Ok(sig_out.len())
 }
 
 /// The parsing of [`decode`], `None` for every refusal.

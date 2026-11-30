@@ -550,27 +550,27 @@ fn tuplehashxof_and_parallelhashxof_final_read_binds_the_length() {
     let mut x = TupleHashXOF128::new(b"custom");
     x.do_update_element(&msg[..100]);
     x.do_update_element(&msg[100..]);
-    let mut fixed = TupleHash128::new(b"custom", 48).unwrap();
+    let mut fixed = TupleHash128::<48>::new(b"custom");
     fixed.do_update_element(&msg[..100]);
     fixed.do_update_element(&msg[100..]);
     assert_eq!(x.finish_squeezer(&token).do_output_final(48), fixed.do_final());
 
     let mut x = TupleHashXOF256::new(b"");
     x.do_update_element(&msg);
-    let mut fixed = TupleHash256::new(b"", 200).unwrap();
+    let mut fixed = TupleHash256::<200>::new(b"");
     fixed.do_update_element(&msg);
     assert_eq!(x.finish_squeezer(&token).do_output_final(200), fixed.do_final());
 
     for b in [7, 200, 1000] {
         let mut x = ParallelHashXOF128::new(block(b), b"custom");
         x.do_update(&msg);
-        let mut fixed = ParallelHash128::new(block(b), b"custom", 48).unwrap();
+        let mut fixed = ParallelHash128::<48>::new(block(b), b"custom");
         fixed.do_update(&msg);
         assert_eq!(x.finish_squeezer(&token).do_output_final(48), fixed.do_final(), "{b}");
 
         let mut x = ParallelHashXOF256::new(block(b), b"");
         x.do_update(&msg);
-        let mut fixed = ParallelHash256::new(block(b), b"", 200).unwrap();
+        let mut fixed = ParallelHash256::<200>::new(block(b), b"");
         fixed.do_update(&msg);
         assert_eq!(x.finish_squeezer(&token).do_output_final(200), fixed.do_final(), "{b}");
     }

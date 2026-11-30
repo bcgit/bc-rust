@@ -500,10 +500,15 @@ impl<H: HKDFParams> HKDF<H> {
     /// (see [`HKDF::do_extract_init`]).
     ///
     /// # Errors
-    /// [`KeyMaterialError::InvalidKeyType`], as a [`MACError`], for a salt typed `Unknown`.
-    pub fn with_salt(mut self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, MACError> {
-        self.do_extract_init(salt)?;
-        Ok(self)
+    /// [`KDFError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`] for a salt typed
+    /// `Unknown`, the error [`HKDFDescription::with_salt`] gives for it;
+    /// [`KDFError::MACError`] if this instance has a salt already.
+    pub fn with_salt(mut self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, KDFError> {
+        match self.do_extract_init(salt) {
+            Ok(_) => Ok(self),
+            Err(MACError::KeyMaterialError(e)) => Err(KDFError::KeyMaterialError(e)),
+            Err(e) => Err(KDFError::MACError(e)),
+        }
     }
 
     /// Returns the amount of entropy currently credited from the keys inputted so far.
@@ -1149,12 +1154,14 @@ impl<'s, H: HKDFParams> HKDFDescription<'s, H> {
     /// salt is the absent one.
     ///
     /// # Errors
-    /// [`KeyMaterialError::InvalidKeyType`] for a salt typed `Unknown`, the refusal
-    /// [`HKDF::with_salt`] makes, so that a description an engine cannot be built from does
-    /// not exist.
-    pub fn with_salt(mut self, salt: &'s dyn KeyMaterialTrait) -> Result<Self, KeyMaterialError> {
+    /// [`KDFError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`] for a salt typed
+    /// `Unknown`, the refusal and the error [`HKDF::with_salt`] makes, so that a description
+    /// an engine cannot be built from does not exist.
+    pub fn with_salt(mut self, salt: &'s dyn KeyMaterialTrait) -> Result<Self, KDFError> {
         if salt.key_type() == KeyType::Unknown {
-            return Err(KeyMaterialError::InvalidKeyType("HKDF salt must not be KeyType::Unknown"));
+            return Err(KDFError::KeyMaterialError(KeyMaterialError::InvalidKeyType(
+                "HKDF salt must not be KeyType::Unknown",
+            )));
         }
         self.salt = Some(salt);
         Ok(self)
@@ -1193,7 +1200,7 @@ impl<H: HKDFParams> KDFDescription for HKDFDescription<'_, H> {
     /// [`HKDF::with_salt`] with the salt, or [`HKDF::new`] without one.
     fn engine(&self) -> Result<HKDF<H>, KDFError> {
         match self.salt {
-            Some(salt) => HKDF::new().with_salt(salt).map_err(KDFError::MACError),
+            Some(salt) => HKDF::new().with_salt(salt),
             None => Ok(HKDF::new()),
         }
     }

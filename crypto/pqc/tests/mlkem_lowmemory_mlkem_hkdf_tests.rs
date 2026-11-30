@@ -7,7 +7,7 @@
 
 #[cfg(test)]
 mod mlkem_hkdf_tests {
-    use bouncycastle_core::errors::KeyMaterialError;
+    use bouncycastle_core::errors::{KDFError, KeyMaterialError};
     use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
     use bouncycastle_core::key_material::{
         KeyMaterial, KeyMaterial0, KeyMaterial512, KeyMaterialTrait, KeyType,
@@ -284,7 +284,7 @@ mod mlkem_hkdf_tests {
             KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
         assert!(matches!(
             HKDFDescription::<SHA256>::new().with_salt(&unknown),
-            Err(KeyMaterialError::InvalidKeyType(_))
+            Err(KDFError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
         ));
     }
 

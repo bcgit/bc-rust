@@ -120,7 +120,7 @@ pub trait KDFPairing<D: KDFDescription + PairedKDF + ?Sized, const SS_LEN: usize
 
 /// KDF(Z, info) into `out`, zeroized first, a key of `SS_LEN` bytes: `Z` is typed
 /// `SharedSecret`, which the KDF credits. The caller's buffer is where the key lives. The
-/// length check is this pairing's; the derivation is [`KDFParams::derive_out`].
+/// length check is this pairing's; the derivation is [`KDFParams::derive_key_out`].
 ///
 /// # Errors
 /// [`KeyAgreementError::KDFError`] with the KDF's own error if it refuses to be built from the
@@ -141,7 +141,7 @@ pub(in crate::eccdh) fn derive<
             "the derived key is from one byte to the KDF's MAX_LEN long"
         )
     };
-    params.derive_out(z, out)?;
+    params.derive_key_out(z, out)?;
     Ok(())
 }
 

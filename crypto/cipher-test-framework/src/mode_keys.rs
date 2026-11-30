@@ -138,7 +138,7 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     TestFrameworkAEADInPlace::new()
         .test_key::<KEY_LEN, 12, 16, _>(&make_key::<P, GCM, KEY_LEN>(), &mut rng());
     TestFrameworkAEADInPlace::new().test_key::<KEY_LEN, 12, 16, _>(
-        &make_key::<P, bouncycastle_symmetric::modes::CCM<12, 16>, KEY_LEN>(),
+        &make_key::<P, bouncycastle_symmetric::modes::CCM, KEY_LEN>(),
         &mut rng(),
     );
     let mut in_place = TestFrameworkAEADInPlace::new();
@@ -147,7 +147,7 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
 
     // the declared-length role's drawing one-shots zeroize the buffer before an RNG error too;
     // the core suite reaches only the plain AEAD role's
-    let packet = make_key::<P, bouncycastle_symmetric::modes::CCM<12, 16>, KEY_LEN>();
+    let packet = make_key::<P, bouncycastle_symmetric::modes::CCM, KEY_LEN>();
     let msg = [0x42u8; 32];
     let mut stale = [0xA5u8; 48];
     assert!(

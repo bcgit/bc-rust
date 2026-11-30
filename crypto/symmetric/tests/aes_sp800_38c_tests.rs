@@ -626,7 +626,7 @@ fn the_decryptor_releases_the_payload_and_holds_back_only_the_tag() {
 #[test]
 fn packet_key_one_shots_take_the_frame_and_agree_with_the_declared_length_key() {
     let key = frame_key::<12, 16, 48, 48>();
-    let declared = AES128Key::<CCM<12, 16>>::from_key_material(&material::<16>(APPENDIX_C_KEY))
+    let declared = AES128Key::<CCM>::from_key_material(&material::<16>(APPENDIX_C_KEY))
         .expect("the appendix key");
     let rng = || FixedSeedRNG::new([0x24u8; 12]);
 
@@ -960,7 +960,7 @@ fn a_short_inline_ciphertext_is_rejected_the_same_way_for_a_non_empty_frame() {
     type Enc<'k> = CCMPacketEncryptor<'k, AES128Internal, 16, 12, 16, 16, DATA_LEN>;
     type Dec<'k> = CCMPacketDecryptor<'k, AES128Internal, 16, 12, 16, 16, DATA_LEN>;
     let key = frame_key::<12, 16, 16, DATA_LEN>();
-    let declared = AES128Key::<CCM<12, 16>>::from_key_material(&material::<16>(APPENDIX_C_KEY))
+    let declared = AES128Key::<CCM>::from_key_material(&material::<16>(APPENDIX_C_KEY))
         .expect("the appendix key");
     let frame = [0x5Au8; DATA_LEN];
     let mut sealed = vec![0u8; Enc::encrypt_out_len(DATA_LEN)];
@@ -1032,10 +1032,7 @@ fn undersized_output_buffers_are_refused() {
 #[test]
 fn the_keys_enforce_the_material_policy() {
     let framework = TestFrameworkFromKeyMaterial::new();
-    framework.test::<16, AES128Key<CCM<12, 16>>>(
-        AES128Internal::CCM_ALG_NAME,
-        SecurityStrength::_128bit,
-    );
+    framework.test::<16, AES128Key<CCM>>(AES128Internal::CCM_ALG_NAME, SecurityStrength::_128bit);
     framework.test::<16, FrameKey<12, 16, 0, 0>>(
         AES128Internal::CCM_ALG_NAME,
         SecurityStrength::_128bit,

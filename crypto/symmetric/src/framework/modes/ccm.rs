@@ -32,7 +32,7 @@
 //! use bouncycastle_symmetric::modes::CCM;
 //!
 //! // A 12-byte nonce and a 16-byte tag.
-//! type Mode12 = CCM<12, 16>;
+//! type Mode12 = CCM;
 //!
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
@@ -1493,7 +1493,11 @@ where
     }
 }
 
-/// The CCM mode type: the `M` of a mode-bound key such as `AES128Key<CCM<12, 16>>`.
+/// The CCM mode type: the `M` of a mode-bound key such as `AES128Key<CCM>`.
+///
+/// `NONCE_LEN` and `TAG_LEN` are in bytes and default to 12 and 16, so the common profile is
+/// written with no numbers to put in the wrong order; [`CCM_8`] is the same with an 8-byte tag.
+/// Any other A.1 pair is named in full, nonce length first: `CCM<13, 8>`.
 ///
 /// CCM must commit to the AAD and payload lengths before its first byte (`B0` carries the
 /// payload length, A.2.2 length-prefixes the AAD), so the key's constructors take them: `CCM`
@@ -1501,7 +1505,15 @@ where
 /// [`CCMDecryptor`], then take exactly those amounts in any chunking and hold nothing
 /// back. The generic-trait pair with the frame in its type, [`CCMPacketEncryptor`] /
 /// [`CCMPacketDecryptor`], is the other way onto the same mode.
-pub struct CCM<const NONCE_LEN: usize, const TAG_LEN: usize>;
+pub struct CCM<const NONCE_LEN: usize = 12, const TAG_LEN: usize = 16>;
+
+/// CCM with a 12-byte nonce and an 8-byte tag. Over AES it is the profile RFC 6655 Sections 6.1
+/// and 6.2 name `AEAD_AES_128_CCM_8` and `AEAD_AES_256_CCM_8`: Section 6.1 has the first
+/// "identical to the AEAD_AES_128_CCM algorithm ..., except that it uses 8 octets for
+/// authentication, instead of the full 16 octets". A shorter tag is easier to forge; see the
+/// module docs on Sec B.2 before choosing it.
+#[allow(non_camel_case_types)]
+pub type CCM_8 = CCM<12, 8>;
 
 impl<const NONCE_LEN: usize, const TAG_LEN: usize> CCM<NONCE_LEN, TAG_LEN> {
     /// The largest payload this nonce length can carry, from A.1's "by definition, p<2^8q" with

@@ -21,10 +21,10 @@ fn nz(n: usize) -> NonZeroUsize {
 #[test]
 fn chunking_does_not_change_the_result() {
     let msg: Vec<u8> = (0..=200u8).collect();
-    let one = ParallelHash128::new(nz(8), b"S", 32).unwrap().hash(&msg);
+    let one = ParallelHash128::<32>::new(nz(8), b"S").hash(&msg);
 
     for chunk in [1usize, 3, 7, 8, 9, 16, 64, 201] {
-        let mut p = ParallelHash128::new(nz(8), b"S", 32).unwrap();
+        let mut p = ParallelHash128::<32>::new(nz(8), b"S");
         for piece in msg.chunks(chunk) {
             p.do_update(piece);
         }
@@ -37,9 +37,9 @@ fn chunking_does_not_change_the_result() {
 #[test]
 fn the_block_size_is_part_of_the_hash() {
     let msg: Vec<u8> = (0..=100u8).collect();
-    let b8 = ParallelHash128::new(nz(8), b"", 32).unwrap().hash(&msg);
-    let b12 = ParallelHash128::new(nz(12), b"", 32).unwrap().hash(&msg);
-    let b16 = ParallelHash128::new(nz(16), b"", 32).unwrap().hash(&msg);
+    let b8 = ParallelHash128::<32>::new(nz(8), b"").hash(&msg);
+    let b12 = ParallelHash128::<32>::new(nz(12), b"").hash(&msg);
+    let b16 = ParallelHash128::<32>::new(nz(16), b"").hash(&msg);
     assert_ne!(b8, b12);
     assert_ne!(b8, b16);
     assert_ne!(b12, b16);
@@ -55,16 +55,16 @@ fn the_block_size_is_part_of_the_hash() {
 #[test]
 fn block_boundary_cases() {
     // exactly one full block, versus one full block plus one byte
-    let full = ParallelHash128::new(nz(8), b"", 32).unwrap().hash(&[0xAAu8; 8]);
-    let plus = ParallelHash128::new(nz(8), b"", 32).unwrap().hash(&[0xAAu8; 9]);
+    let full = ParallelHash128::<32>::new(nz(8), b"").hash(&[0xAAu8; 8]);
+    let plus = ParallelHash128::<32>::new(nz(8), b"").hash(&[0xAAu8; 9]);
     assert_ne!(full, plus);
 
     // two full blocks versus one short block: different block counts, so different output
-    let two = ParallelHash128::new(nz(8), b"", 32).unwrap().hash(&[0xAAu8; 16]);
+    let two = ParallelHash128::<32>::new(nz(8), b"").hash(&[0xAAu8; 16]);
     assert_ne!(two, full);
 
     // an empty message is zero blocks, and must still produce a hash
-    let empty = ParallelHash128::new(nz(8), b"", 32).unwrap().hash(b"");
+    let empty = ParallelHash128::<32>::new(nz(8), b"").hash(b"");
     assert_eq!(empty.len(), 32);
     assert_ne!(empty, full);
 }
@@ -74,8 +74,8 @@ fn block_boundary_cases() {
 #[test]
 fn length_binding_differs_between_the_two() {
     let msg = b"parallel";
-    let short = ParallelHash128::new(nz(4), b"", 16).unwrap().hash(msg);
-    let long = ParallelHash128::new(nz(4), b"", 32).unwrap().hash(msg);
+    let short = ParallelHash128::<16>::new(nz(4), b"").hash(msg);
+    let long = ParallelHash128::<32>::new(nz(4), b"").hash(msg);
     assert_ne!(&long[..16], &short[..], "ParallelHash: a different length is a different function");
 
     let squeeze = |n| {
@@ -104,7 +104,7 @@ fn length_binding_differs_between_the_two() {
 /// A partial final byte cannot be expressed: the block count and length encodings must follow.
 #[test]
 fn partial_final_byte_is_refused() {
-    let mut p = ParallelHash128::new(nz(8), b"", 32).unwrap();
+    let mut p = ParallelHash128::<32>::new(nz(8), b"");
     p.do_update(b"abc");
     assert!(matches!(p.do_final_partial_bits(0xF0, 4), Err(HashError::InvalidLength(_))));
 
@@ -115,8 +115,8 @@ fn partial_final_byte_is_refused() {
 
 #[test]
 fn algorithm_names() {
-    assert_eq!(ParallelHash128::ALG_NAME, "ParallelHash128");
-    assert_eq!(ParallelHash256::ALG_NAME, "ParallelHash256");
+    assert_eq!(<ParallelHash128>::ALG_NAME, "ParallelHash128");
+    assert_eq!(<ParallelHash256>::ALG_NAME, "ParallelHash256");
     assert_eq!(ParallelHashXOF128::ALG_NAME, "ParallelHashXOF128");
     assert_eq!(ParallelHashXOF256::ALG_NAME, "ParallelHashXOF256");
 }
@@ -125,25 +125,13 @@ fn algorithm_names() {
 /// length of the fixed forms. The generic checks elsewhere only require these to be positive.
 #[test]
 fn metadata() {
-    assert_eq!(
-        ParallelHash128::new(nz(8), b"", 32).unwrap().block_bitlen(),
-        1344,
-        "cSHAKE128 rate"
-    );
-    assert_eq!(
-        ParallelHash256::new(nz(8), b"", 64).unwrap().block_bitlen(),
-        1088,
-        "cSHAKE256 rate"
-    );
+    assert_eq!(ParallelHash128::<32>::new(nz(8), b"").block_bitlen(), 1344, "cSHAKE128 rate");
+    assert_eq!(ParallelHash256::<64>::new(nz(8), b"").block_bitlen(), 1088, "cSHAKE256 rate");
     assert_eq!(ParallelHashXOF128::new(nz(8), b"").block_bitlen(), 1344);
     assert_eq!(ParallelHashXOF256::new(nz(8), b"").block_bitlen(), 1088);
 
-    assert_eq!(
-        ParallelHash128::new(nz(8), b"", 17).unwrap().output_len(),
-        17,
-        "whatever was asked for"
-    );
-    assert_eq!(ParallelHash256::new(nz(8), b"", 100).unwrap().output_len(), 100);
+    assert_eq!(ParallelHash128::<17>::new(nz(8), b"").output_len(), 17, "whatever was asked for");
+    assert_eq!(ParallelHash256::<100>::new(nz(8), b"").output_len(), 100);
     assert_eq!(ParallelHashXOF128::new(nz(8), b"").output_len(), 32, "the nominal length");
     assert_eq!(ParallelHashXOF256::new(nz(8), b"").output_len(), 64);
 }
@@ -157,29 +145,22 @@ fn output_buffers_of_every_length() {
     let framework = TestFrameworkHash::new();
     let input = b"the quick brown fox jumps over the lazy dog";
 
-    framework.test_hash_output_buffers(|| ParallelHash128::new(nz(8), b"", 32).unwrap(), input);
-    framework.test_hash_output_buffers(|| ParallelHash256::new(nz(8), b"", 64).unwrap(), input);
+    framework.test_hash_output_buffers(|| ParallelHash128::<32>::new(nz(8), b""), input);
+    framework.test_hash_output_buffers(|| ParallelHash256::<64>::new(nz(8), b""), input);
 
     // A block size that does not divide the input, a customization string, odd output lengths.
-    framework.test_hash_output_buffers(
-        || ParallelHash128::new(nz(12), b"Parallel Data", 17).unwrap(),
-        input,
-    );
-    framework.test_hash_output_buffers(
-        || ParallelHash256::new(nz(5), b"Parallel Data", 5).unwrap(),
-        input,
-    );
+    framework
+        .test_hash_output_buffers(|| ParallelHash128::<17>::new(nz(12), b"Parallel Data"), input);
+    framework
+        .test_hash_output_buffers(|| ParallelHash256::<5>::new(nz(5), b"Parallel Data"), input);
 }
 
-/// `L` is bound into the computation as a bit count in a `u64` (Sec 6.3.1 step 5): a byte length
-/// whose bit count does not fit is refused by `new` rather than wrapped into a different
-/// function.
+/// `L` is bound into the computation as a bit count in a `u64` (Sec 6.3 step 4). The largest
+/// byte length whose bit count fits can be named; one more is a compile error, which a
+/// `compile_fail` doctest on the type holds.
 #[test]
-fn an_output_length_past_the_cap_is_refused() {
+fn the_output_length_cap_itself_can_be_named() {
     let b = NonZeroUsize::new(8).unwrap();
-    assert!(matches!(
-        ParallelHash128::new(b, b"", PARALLELHASH_MAX_OUTPUT_LEN + 1),
-        Err(HashError::InvalidLength(_))
-    ));
-    assert!(ParallelHash256::new(b, b"", PARALLELHASH_MAX_OUTPUT_LEN).is_ok(), "the cap is valid");
+    let at_cap = ParallelHash256::<{ PARALLELHASH_MAX_OUTPUT_LEN }>::new(b, b"");
+    assert_eq!(at_cap.output_len(), PARALLELHASH_MAX_OUTPUT_LEN);
 }

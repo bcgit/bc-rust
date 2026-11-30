@@ -1,15 +1,13 @@
 //! The SHA-3 family subcommands: `sha3-*`, `shake*`, `cshake*`, `tuplehash*`, `tuplehashxof*`,
 //! `parallelhash*` and `parallelhashxof*`.
 
-use bouncycastle::core::traits::Hash;
+use bouncycastle::core::traits::{Hash, XOF, XOFSqueezer};
 
 use bouncycastle::digest::sha3::{
     CSHAKE128, CSHAKE256, SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256,
 };
-use bouncycastle::digest::sha3::{
-    ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
-};
-use bouncycastle::digest::sha3::{TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256};
+use bouncycastle::digest::sha3::{ParallelHashXOF128, ParallelHashXOF256};
+use bouncycastle::digest::sha3::{TupleHashXOF128, TupleHashXOF256};
 use core::num::NonZeroUsize;
 use std::process::exit;
 
@@ -157,13 +155,15 @@ pub(crate) fn tuplehash_cmd(
     let tuple = load_tuple(elements);
     let refs: Vec<&[u8]> = tuple.iter().map(|v| v.as_slice()).collect();
 
+    // The length is the user's, chosen at run time, so it is bound by the XOF type's final read,
+    // which as the first read is the fixed-length function (SP 800-185 Sec 5.3).
     let out = match strength {
-        Strength::Bits128 => TupleHash128::new(customization, output_len)
-            .unwrap_or_else(|_| output_len_error())
-            .hash_tuple(&refs),
-        Strength::Bits256 => TupleHash256::new(customization, output_len)
-            .unwrap_or_else(|_| output_len_error())
-            .hash_tuple(&refs),
+        Strength::Bits128 => {
+            TupleHashXOF128::new(customization).output_for(&refs).do_output_final(output_len)
+        }
+        Strength::Bits256 => {
+            TupleHashXOF256::new(customization).output_for(&refs).do_output_final(output_len)
+        }
     };
     write_out(&out, output_hex);
 }
@@ -175,11 +175,6 @@ pub(crate) fn load_tuple(elements: &[String]) -> Vec<Vec<u8>> {
     } else {
         elements.iter().map(|e| decode_hex_arg(e, "element")).collect()
     }
-}
-
-fn output_len_error() -> ! {
-    eprintln!("Error: the output length is larger than SP 800-185 allows here (Sec 7.2).");
-    exit(-1);
 }
 
 /// ParallelHash (NIST SP 800-185 Sec 6): hashes stdin in `block_size`-byte blocks.
@@ -196,17 +191,16 @@ pub(crate) fn parallelhash_cmd(
     refuse_long_fixed_output(output_len, "parallelhashxof*");
     let block_size = require_block_size(block_size);
     match strength {
+        // As for TupleHash: a run-time length is the XOF type's final read (Sec 6.3).
         Strength::Bits128 => {
-            let mut p = ParallelHash128::new(block_size, customization, output_len)
-                .unwrap_or_else(|_| output_len_error());
+            let mut p = ParallelHashXOF128::new(block_size, customization);
             stream_stdin(|chunk| p.do_update(chunk));
-            write_out(&p.do_final(), output_hex);
+            write_out(&p.into_squeezer().do_output_final(output_len), output_hex);
         }
         Strength::Bits256 => {
-            let mut p = ParallelHash256::new(block_size, customization, output_len)
-                .unwrap_or_else(|_| output_len_error());
+            let mut p = ParallelHashXOF256::new(block_size, customization);
             stream_stdin(|chunk| p.do_update(chunk));
-            write_out(&p.do_final(), output_hex);
+            write_out(&p.into_squeezer().do_output_final(output_len), output_hex);
         }
     }
 }

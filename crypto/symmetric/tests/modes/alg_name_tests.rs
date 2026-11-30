@@ -111,6 +111,6 @@ fn each_mode_type_asks_for_a_cipher_key() {
     check::<CTR>(Toy::CTR_ALG_NAME);
     check::<CTR<15>>(Toy::CTR_ALG_NAME);
     check::<OFB>(Toy::OFB_ALG_NAME);
-    check::<CCM<12, 16>>(Toy::CCM_ALG_NAME);
+    check::<CCM>(Toy::CCM_ALG_NAME);
     check::<CCM_Packet<12, 16, 16, 32>>(Toy::CCM_ALG_NAME);
 }
