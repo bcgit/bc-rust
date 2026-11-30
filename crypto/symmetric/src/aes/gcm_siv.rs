@@ -4,7 +4,9 @@
 use crate::aes::{AES128Key, AES256Key};
 use crate::modes::GCM_SIV;
 
-pub use crate::modes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
+// Imported for the docs
+#[allow(unused_imports)]
+use crate::modes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 
 // Imports needed for docs
 #[allow(unused_imports)]

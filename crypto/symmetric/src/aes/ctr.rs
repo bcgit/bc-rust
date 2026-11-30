@@ -3,7 +3,7 @@
 
 use crate::aes::AES_BLOCK_LEN;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::CTRWorker;
+use crate::modes::{CTR_NONCE_LEN, CTRWorker};
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -11,9 +11,6 @@ use crate::{Decrypting, Encrypting};
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
 // end of imports needed for docs
-
-/// The nonce length these aliases use, leaving a 4-byte counter.
-pub const CTR_NONCE_LEN: usize = 12;
 
 /// AES-128 in CTR mode with a 12-byte nonce.
 ///

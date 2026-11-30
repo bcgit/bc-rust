@@ -9,11 +9,8 @@ use bouncycastle_core::symmetric_key::{
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES256Internal};
-use bouncycastle_symmetric::aes::{
-    AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, AES128Key, AES256Key, GCM_SIV_NONCE_LEN,
-    GCM_SIV_TAG_LEN,
-};
-use bouncycastle_symmetric::modes::{GCM, GCM_SIV};
+use bouncycastle_symmetric::aes::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, AES128Key, AES256Key};
+use bouncycastle_symmetric::modes::{GCM, GCM_SIV, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 
 #[test]
 fn gcm_siv_keys_enforce_the_material_policy() {

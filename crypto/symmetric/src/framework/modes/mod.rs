@@ -211,7 +211,8 @@ pub mod xts;
 pub use cbc::{CBC, CBCWorker};
 #[doc(no_inline)]
 pub use ccm::{
-    CCM, CCM_8, CCM_Packet, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor, CCMPacketEncryptor,
+    CCM, CCM_8, CCM_NONCE_LEN, CCM_Packet, CCM_TAG_LEN, CCMDecryptor, CCMEncryptor,
+    CCMPacketDecryptor, CCMPacketEncryptor,
 };
 #[doc(no_inline)]
 pub use cfb::{CFB, CFBWorker};
@@ -220,7 +221,7 @@ pub use cfb8::{CFB8, CFB8Worker};
 #[doc(no_inline)]
 pub use cmac::{CMAC, CMACKeyState, CMACWorker};
 #[doc(no_inline)]
-pub use ctr::{CTR, CTRWorker};
+pub use ctr::{CTR, CTR_NONCE_LEN, CTRWorker};
 #[doc(no_inline)]
 pub use gcm::{GCM, GCM_NONCE_LEN, GCMKeyState, GCMWorker};
 #[doc(no_inline)]

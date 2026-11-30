@@ -12,6 +12,7 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_rng::HashDRBG_SHA512;
+use bouncycastle_symmetric::modes::CTR_NONCE_LEN;
 use bouncycastle_symmetric::modes::{
     CBC, CBCWorker, CFB, CFB8, CFB8Worker, CFBWorker, CTR, CTRWorker, OFB, OFBWorker,
 };
@@ -20,8 +21,8 @@ use bouncycastle_symmetric::padding::{
 };
 use bouncycastle_symmetric::sm4::hazmat::SM4Internal;
 use bouncycastle_symmetric::sm4::{
-    BLOCK_LEN, CTR_NONCE_LEN, KEY_LEN, LANES, SM4_CBC, SM4_CFB, SM4_CFB8, SM4_CTR, SM4_KW, SM4_KWP,
-    SM4_OFB, SM4Key,
+    BLOCK_LEN, KEY_LEN, LANES, SM4_CBC, SM4_CFB, SM4_CFB8, SM4_CTR, SM4_KW, SM4_KWP, SM4_OFB,
+    SM4Key,
 };
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use core::mem::size_of;
@@ -160,14 +161,12 @@ fn the_aliases_name_the_expected_types() {
     let _: SM4_OFB<'_, Decrypting> = key.create_decryptor(&iv);
 }
 
-/// The const parameters SM4 fills in are the ones the module exports, CTR's nonce leaves the
-/// four-byte counter the mode's maximum, and four lanes of four-byte words fill the 16 byte
-/// positions of the `u16` planes.
+/// The const parameters SM4 fills in are the ones the module exports, and four lanes of
+/// four-byte words fill the 16 byte positions of the `u16` planes.
 #[test]
 fn the_const_parameters_are_sm4s() {
     assert_eq!(KEY_LEN, 16);
     assert_eq!(BLOCK_LEN, 16);
-    assert_eq!(CTR_NONCE_LEN, 12, "a 12-byte nonce leaves the 4-byte counter CTR caps at");
     assert_eq!(LANES * 4, BLOCK_LEN, "four lanes of one word each fill the circuit's 16 bytes");
 }
 

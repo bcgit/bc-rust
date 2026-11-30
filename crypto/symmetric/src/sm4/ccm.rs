@@ -6,14 +6,6 @@ use crate::modes::{CCMPacketDecryptor, CCMPacketEncryptor};
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
-/// The nonce length to use unless there is a reason not to: 12 bytes, which leaves `q = 3` and
-/// so a payload of up to 16 MiB - 1 bytes. The same choice as `bouncycastle_symmetric::aes`'s.
-pub const CCM_NONCE_LEN: usize = 12;
-
-/// The tag length to use unless there is a reason not to: the full 16 bytes, the largest
-/// Appendix A.1 permits.
-pub const CCM_TAG_LEN: usize = 16;
-
 /// SM4 in CCM mode for frames of exactly `DATA_LEN` payload bytes, as an `AEADCipherEncryptor`
 /// or `AEADCipherDecryptor` by `Dir`: the fixed-frame pair of `bouncycastle_symmetric::modes`'s CCM over
 /// the SM4 permutation, from an `SM4Key<CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>>`. A
@@ -27,8 +19,8 @@ pub const CCM_TAG_LEN: usize = 16;
 /// # Usage Examples
 ///
 /// ```
-/// use bouncycastle_symmetric::sm4::{CCM_NONCE_LEN, CCM_TAG_LEN, SM4Key};
-/// use bouncycastle_symmetric::modes::CCM;
+/// use bouncycastle_symmetric::sm4::SM4Key;
+/// use bouncycastle_symmetric::modes::{CCM, CCM_NONCE_LEN, CCM_TAG_LEN};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_core::symmetric_key::{
 ///     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,

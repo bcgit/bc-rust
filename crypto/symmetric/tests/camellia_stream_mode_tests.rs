@@ -47,9 +47,8 @@ use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::camellia::hazmat::{
     Camellia128Internal, Camellia192Internal, Camellia256Internal,
 };
-use bouncycastle_symmetric::camellia::{
-    BLOCK_LEN, CTR_NONCE_LEN, Camellia128Key, Camellia192Key, Camellia256Key,
-};
+use bouncycastle_symmetric::camellia::{BLOCK_LEN, Camellia128Key, Camellia192Key, Camellia256Key};
+use bouncycastle_symmetric::modes::CTR_NONCE_LEN;
 use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, OFB};
 use common::bytes;
 

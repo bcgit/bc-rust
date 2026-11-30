@@ -10,6 +10,8 @@ use crate::modes::{CCMPacketDecryptor, CCMPacketEncryptor};
 #[allow(unused_imports)]
 use crate::aes::AES128Key;
 #[allow(unused_imports)]
+use crate::modes::{CCM_NONCE_LEN, CCM_TAG_LEN};
+#[allow(unused_imports)]
 use crate::{Decrypting, Encrypting};
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{
@@ -19,15 +21,6 @@ use bouncycastle_core::symmetric_key::{
 #[allow(unused_imports)]
 use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor};
 // end of imports needed for docs
-
-/// The nonce length to use unless there is a reason not to: 12 bytes, which is what the NIST ACVP
-/// `ACVP-AES-CCM` vectors use in every group. It leaves `q = 3`, so a payload of up to
-/// 16 MiB - 1 bytes.
-pub const CCM_NONCE_LEN: usize = 12;
-
-/// The tag length to use unless there is a reason not to: the full 16 bytes, the largest A.1
-/// permits. See the module docs on Sec B.2.
-pub const CCM_TAG_LEN: usize = 16;
 
 /// AES-128 in CCM mode, as an [`AEADCipherEncryptor`] or [`AEADCipherDecryptor`] by `Dir`, for
 /// frames of exactly `DATA_LEN` payload bytes.
@@ -148,8 +141,8 @@ pub const CCM_TAG_LEN: usize = 16;
 /// step 8):
 ///
 /// ```
-/// use bouncycastle_symmetric::aes::{AES256Key, CCM_NONCE_LEN, CCM_TAG_LEN};
-/// use bouncycastle_symmetric::modes::CCM;
+/// use bouncycastle_symmetric::aes::AES256Key;
+/// use bouncycastle_symmetric::modes::{CCM, CCM_NONCE_LEN, CCM_TAG_LEN};
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 /// use bouncycastle_core::symmetric_key::{AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, FromKeyMaterial};
 ///
@@ -184,7 +177,7 @@ pub const CCM_TAG_LEN: usize = 16;
 ///
 /// ```
 /// use bouncycastle_symmetric::aes::AES128Key;
-/// use bouncycastle_symmetric::modes::CCM;
+/// use bouncycastle_symmetric::modes::{CCM, CCM_NONCE_LEN, CCM_TAG_LEN};
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
 /// use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial};
 ///
@@ -192,7 +185,7 @@ pub const CCM_TAG_LEN: usize = 16;
 ///     .expect("a 16-byte symmetric cipher key");
 /// // Validated and expanded once, for any number of messages.
 /// let key = AES128Key::<CCM>::from_key_material(&material).expect("a usable key");
-/// let nonce = [0x02u8; 12];
+/// let nonce = [0x02u8; CCM_NONCE_LEN];
 ///
 /// let mut buf = *b"a short packet";
 /// let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, &[], &mut buf).expect("encryption");

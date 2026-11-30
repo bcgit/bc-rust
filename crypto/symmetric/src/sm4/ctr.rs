@@ -1,7 +1,7 @@
 //! Type alias for SM4 in CTR mode (draft-ribose-cfrg-sm4-10 Sec 8.7; NIST SP 800-38A Sec 6.5). The
 //! docs are on [`SM4_CTR`], which the module root re-exports.
 
-use crate::modes::CTRWorker;
+use crate::modes::{CTR_NONCE_LEN, CTRWorker};
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
@@ -9,9 +9,6 @@ use crate::sm4::hazmat::SM4Internal;
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
 // end of imports needed for docs
-
-/// The nonce length this alias uses, leaving a 4-byte counter.
-pub const CTR_NONCE_LEN: usize = 12;
 
 /// SM4 in CTR mode with a 12-byte nonce. `Dir` is [`crate::Encrypting`] or
 /// [`crate::Decrypting`]; the wrong direction is a compile error, not a runtime

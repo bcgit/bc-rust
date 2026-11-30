@@ -17,12 +17,12 @@ use bouncycastle_symmetric::camellia::hazmat::{
     Camellia128Internal, Camellia192Internal, Camellia256Internal,
 };
 use bouncycastle_symmetric::camellia::{
-    BLOCK_LEN, CTR_NONCE_LEN, Camellia_CBC_128, Camellia_CBC_192, Camellia_CBC_256,
-    Camellia_CFB_128, Camellia_CFB_192, Camellia_CFB_256, Camellia_CFB8_128, Camellia_CFB8_192,
-    Camellia_CFB8_256, Camellia_CTR_128, Camellia_CTR_192, Camellia_CTR_256, Camellia_KW_128,
-    Camellia_KW_192, Camellia_KW_256, Camellia_OFB_128, Camellia_OFB_192, Camellia_OFB_256,
-    Camellia128Key, LANES,
+    BLOCK_LEN, Camellia_CBC_128, Camellia_CBC_192, Camellia_CBC_256, Camellia_CFB_128,
+    Camellia_CFB_192, Camellia_CFB_256, Camellia_CFB8_128, Camellia_CFB8_192, Camellia_CFB8_256,
+    Camellia_CTR_128, Camellia_CTR_192, Camellia_CTR_256, Camellia_KW_128, Camellia_KW_192,
+    Camellia_KW_256, Camellia_OFB_128, Camellia_OFB_192, Camellia_OFB_256, Camellia128Key, LANES,
 };
+use bouncycastle_symmetric::modes::CTR_NONCE_LEN;
 use bouncycastle_symmetric::modes::{
     CBC, CBCWorker, CFB, CFB8, CFB8Worker, CFBWorker, CTR, CTRWorker, OFB, OFBWorker,
 };
@@ -234,13 +234,11 @@ fn the_aliases_name_the_expected_types() {
     let _: Camellia_OFB_128<'_, Decrypting> = key.create_decryptor(&iv);
 }
 
-/// The const parameters are Camellia's, CTR's nonce leaves the four-byte counter the mode caps
-/// at, and four lanes of eight-byte F-function inputs fill the 32 byte positions of the `u32`
-/// planes.
+/// The const parameters are Camellia's, and four lanes of eight-byte F-function inputs fill the
+/// 32 byte positions of the `u32` planes.
 #[test]
 fn the_const_parameters_are_camellias() {
     assert_eq!(BLOCK_LEN, 16);
-    assert_eq!(CTR_NONCE_LEN, 12, "a 12-byte nonce leaves the 4-byte counter CTR caps at");
     assert_eq!(LANES * 8, 32, "four lanes of one F-function input each fill the circuit");
 }
 

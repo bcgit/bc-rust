@@ -17,8 +17,9 @@ use bouncycastle_symmetric::aria::{
     ARIA_CBC_128, ARIA_CBC_192, ARIA_CBC_256, ARIA_CFB_128, ARIA_CFB_192, ARIA_CFB_256,
     ARIA_CFB8_128, ARIA_CFB8_192, ARIA_CFB8_256, ARIA_CTR_128, ARIA_CTR_192, ARIA_CTR_256,
     ARIA_KW_128, ARIA_KW_192, ARIA_KW_256, ARIA_KWP_128, ARIA_KWP_192, ARIA_KWP_256, ARIA_OFB_128,
-    ARIA_OFB_192, ARIA_OFB_256, ARIA128Key, BLOCK_LEN, CTR_NONCE_LEN, LANES,
+    ARIA_OFB_192, ARIA_OFB_256, ARIA128Key, BLOCK_LEN, LANES,
 };
+use bouncycastle_symmetric::modes::CTR_NONCE_LEN;
 use bouncycastle_symmetric::modes::{
     CBC, CBCWorker, CFB, CFB8, CFB8Worker, CFBWorker, CTR, CTRWorker, OFB, OFBWorker,
 };
@@ -203,12 +204,11 @@ fn the_aliases_name_the_expected_types() {
     let _: ARIA_OFB_128<'_, Decrypting> = key.create_decryptor(&iv);
 }
 
-/// The const parameters are ARIA's, CTR's nonce leaves the four-byte counter the mode caps at,
-/// and four lanes of four-byte class words fill the 16 byte positions of the `u16` planes.
+/// The const parameters are ARIA's, and four lanes of four-byte class words fill the 16 byte
+/// positions of the `u16` planes.
 #[test]
 fn the_const_parameters_are_arias() {
     assert_eq!(BLOCK_LEN, 16);
-    assert_eq!(CTR_NONCE_LEN, 12, "a 12-byte nonce leaves the 4-byte counter CTR caps at");
     assert_eq!(LANES * 4, 16, "four lanes of one class word each fill the circuit");
 }
 

@@ -331,11 +331,11 @@ pub const BLOCK_LEN: usize = 16;
 pub const LANES: usize = 4;
 
 pub use cbc::{Camellia_CBC_128, Camellia_CBC_192, Camellia_CBC_256};
-pub use ccm::{CCM_NONCE_LEN, CCM_TAG_LEN, Camellia_CCM_128, Camellia_CCM_192, Camellia_CCM_256};
+pub use ccm::{Camellia_CCM_128, Camellia_CCM_192, Camellia_CCM_256};
 pub use cfb::{Camellia_CFB_128, Camellia_CFB_192, Camellia_CFB_256};
 pub use cfb8::{Camellia_CFB8_128, Camellia_CFB8_192, Camellia_CFB8_256};
 pub use cmac::{Camellia_CMAC_128, Camellia_CMAC_192, Camellia_CMAC_256};
-pub use ctr::{CTR_NONCE_LEN, Camellia_CTR_128, Camellia_CTR_192, Camellia_CTR_256};
+pub use ctr::{Camellia_CTR_128, Camellia_CTR_192, Camellia_CTR_256};
 pub use gcm::{Camellia_GCM_128, Camellia_GCM_192, Camellia_GCM_256};
 pub use gmac::{Camellia_GMAC_128, Camellia_GMAC_192, Camellia_GMAC_256};
 pub use key::{Camellia128Key, Camellia192Key, Camellia256Key};

@@ -117,7 +117,8 @@ In addition, some library-specific naming conventions:
   in its module (`rsa_2048::RSA2048_PSS_SHA256`).
 * Lengths are `SK_LEN`, `PK_LEN`, `SIG_LEN`, `CT_LEN`, `SS_LEN`, `NONCE_LEN`, `TAG_LEN`: unprefixed in a module that
   names one algorithm (`x25519::PK_LEN`), prefixed with the algorithm where a module holds several
-  (`MLKEM768_CT_LEN`).
+  (`MLKEM768_CT_LEN`). A length that is a mode's (`GCM_NONCE_LEN`, `CTR_NONCE_LEN`, `CCM_TAG_LEN`) is defined once, in
+  `modes`, and no cipher module re-exports it; `tdes::CTR_NONCE_LEN` is TDEA's own, its block being 8 bytes.
 
 * In constants, "LEN" is the length of a value in bytes (typically used for sizing arrays), whereas "SIZE" is a value in
   bits (typically used as a security parameter). For example SHA256 could have constants `HASH_SIZE = 256` and

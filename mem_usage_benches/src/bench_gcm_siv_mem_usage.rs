@@ -28,9 +28,8 @@ use bouncycastle::core::key_material::{KeyMaterial, KeyType};
 use bouncycastle::core::symmetric_key::{
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
-use bouncycastle::symmetric::aes::{
-    AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN,
-};
+use bouncycastle::symmetric::aes::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key};
+use bouncycastle::symmetric::modes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 
 /// The message length. The mode works in the caller's buffer, so its own stack does not depend
 /// on this; four blocks, a pair and a partial block reach every path of the counter mode (its

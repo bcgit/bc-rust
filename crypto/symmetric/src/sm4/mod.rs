@@ -310,10 +310,10 @@ pub const KEY_LEN: usize = 16;
 pub const LANES: usize = 4;
 
 pub use cbc::SM4_CBC;
-pub use ccm::{CCM_NONCE_LEN, CCM_TAG_LEN, SM4_CCM};
+pub use ccm::SM4_CCM;
 pub use cfb::SM4_CFB;
 pub use cfb8::SM4_CFB8;
-pub use ctr::{CTR_NONCE_LEN, SM4_CTR};
+pub use ctr::SM4_CTR;
 pub use gcm::SM4_GCM;
 pub use key::SM4Key;
 pub use kw::{SM4_KW, SM4_KWP};

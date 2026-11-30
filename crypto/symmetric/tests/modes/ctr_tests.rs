@@ -43,6 +43,7 @@ use common::{ForwardOnlyToy, SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, toy_k
 
 /// The default shape under test: a 12-byte nonce, so a 4-byte counter.
 const NONCE_LEN: usize = 12;
+const _: () = assert!(NONCE_LEN == bouncycastle_symmetric::modes::CTR_NONCE_LEN);
 type ToyCtr<'k, Dir> = CTRWorker<'k, Toy, Dir, TOY_LEN, NONCE_LEN>;
 
 /// A 15-byte nonce leaves a **1-byte** counter, so the whole counter space is 256 blocks -- 4 KiB

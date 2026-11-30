@@ -6,14 +6,6 @@ use crate::aria::BLOCK_LEN;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
 use crate::modes::{CCMPacketDecryptor, CCMPacketEncryptor};
 
-/// The nonce length to use unless there is a reason not to: 12 bytes, which leaves `q = 3` and
-/// so a payload of up to 16 MiB - 1 bytes. The same choice as `bouncycastle_symmetric::aes`'s.
-pub const CCM_NONCE_LEN: usize = 12;
-
-/// The tag length to use unless there is a reason not to: the full 16 bytes, the largest
-/// Appendix A.1 permits.
-pub const CCM_TAG_LEN: usize = 16;
-
 /// ARIA-128 in CCM mode for frames of exactly `DATA_LEN` payload bytes, as an
 /// `AEADCipherEncryptor` or `AEADCipherDecryptor` by `Dir`: the fixed-frame pair of
 /// `bouncycastle_symmetric::modes`'s CCM over the ARIA permutation, from an
@@ -27,8 +19,8 @@ pub const CCM_TAG_LEN: usize = 16;
 /// # Usage Examples
 ///
 /// ```
-/// use bouncycastle_symmetric::aria::{ARIA128Key, CCM_NONCE_LEN, CCM_TAG_LEN};
-/// use bouncycastle_symmetric::modes::CCM;
+/// use bouncycastle_symmetric::aria::ARIA128Key;
+/// use bouncycastle_symmetric::modes::{CCM, CCM_NONCE_LEN, CCM_TAG_LEN};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_core::symmetric_key::{
 ///     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,

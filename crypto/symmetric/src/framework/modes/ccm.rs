@@ -1493,6 +1493,14 @@ where
     }
 }
 
+/// The nonce length [`CCM`] defaults to, the one to use unless there is a reason not to: 12 bytes,
+/// which leaves `q = 3` and so a payload of up to 16 MiB - 1 bytes.
+pub const CCM_NONCE_LEN: usize = 12;
+
+/// The tag length [`CCM`] defaults to, the one to use unless there is a reason not to: the full 16
+/// bytes, the largest Appendix A.1 permits.
+pub const CCM_TAG_LEN: usize = 16;
+
 /// The CCM mode type: the `M` of a mode-bound key such as `AES128Key<CCM>`.
 ///
 /// `NONCE_LEN` and `TAG_LEN` are in bytes and default to 12 and 16, so the common profile is
@@ -1505,7 +1513,7 @@ where
 /// [`CCMDecryptor`], then take exactly those amounts in any chunking and hold nothing
 /// back. The generic-trait pair with the frame in its type, [`CCMPacketEncryptor`] /
 /// [`CCMPacketDecryptor`], is the other way onto the same mode.
-pub struct CCM<const NONCE_LEN: usize = 12, const TAG_LEN: usize = 16>;
+pub struct CCM<const NONCE_LEN: usize = CCM_NONCE_LEN, const TAG_LEN: usize = CCM_TAG_LEN>;
 
 /// CCM with a 12-byte nonce and an 8-byte tag. Over AES it is the profile RFC 6655 Sections 6.1
 /// and 6.2 name `AEAD_AES_128_CCM_8` and `AEAD_AES_256_CCM_8`: Section 6.1 has the first

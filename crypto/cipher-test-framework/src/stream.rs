@@ -12,10 +12,9 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, OFB};
+use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, CTR_NONCE_LEN, OFB};
 
 const BLOCK_LEN: usize = 16;
-const CTR_NONCE_LEN: usize = 12;
 
 fn key<P: Permutation<KEY_LEN>, M: Mode<P>, const KEY_LEN: usize>() -> BlockCipherKey<P, M> {
     BlockCipherKey::from_key_material(&material::<KEY_LEN>()).expect("a valid key")

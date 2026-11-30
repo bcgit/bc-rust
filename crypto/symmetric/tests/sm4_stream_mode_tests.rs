@@ -33,9 +33,10 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
 use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
+use bouncycastle_symmetric::modes::CTR_NONCE_LEN;
 use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, OFB};
 use bouncycastle_symmetric::sm4::hazmat::SM4Internal;
-use bouncycastle_symmetric::sm4::{BLOCK_LEN, CTR_NONCE_LEN, KEY_LEN, SM4Key};
+use bouncycastle_symmetric::sm4::{BLOCK_LEN, KEY_LEN, SM4Key};
 
 /// A.2.x Example 1 key.
 const KEY_1: &str = "0123456789abcdeffedcba9876543210";

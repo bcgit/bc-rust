@@ -42,19 +42,11 @@ use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricNonceEncryptionKey};
 use bouncycastle::core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle::symmetric::BlockCipherKey;
-use bouncycastle::symmetric::aes::CTR_NONCE_LEN;
-use bouncycastle::symmetric::modes::CTR;
 use bouncycastle::symmetric::modes::ModeNames;
+use bouncycastle::symmetric::modes::{CTR, CTR_NONCE_LEN};
 
 /// The 128-bit block of the ciphers these commands serve; TDES has its own commands.
 const BLOCK_LEN: usize = 16;
-
-// Every block cipher crate fixes the same CTR nonce length, so one command serves them all.
-const _: () = assert!(
-    CTR_NONCE_LEN == bouncycastle::symmetric::aria::CTR_NONCE_LEN
-        && CTR_NONCE_LEN == bouncycastle::symmetric::camellia::CTR_NONCE_LEN
-        && CTR_NONCE_LEN == bouncycastle::symmetric::sm4::CTR_NONCE_LEN
-);
 
 /// CTR under a `KEY_LEN`-byte key for the permutation `P`; `alg` names the cipher and key
 /// length in messages.

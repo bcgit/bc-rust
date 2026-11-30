@@ -24,7 +24,7 @@ use bouncycastle::core::symmetric_key::{
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
-use bouncycastle::symmetric::aes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
+use bouncycastle::symmetric::modes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 
 use crate::helpers;
 use crate::helpers::aead_cipher_helpers::load_aad;

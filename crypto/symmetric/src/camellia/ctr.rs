@@ -3,15 +3,12 @@
 
 use crate::camellia::BLOCK_LEN;
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::CTRWorker;
+use crate::modes::{CTR_NONCE_LEN, CTRWorker};
 
 // Imports needed for docs
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
 // end of imports needed for docs
-
-/// The nonce length these aliases use, leaving a 4-byte counter.
-pub const CTR_NONCE_LEN: usize = 12;
 
 /// Camellia-128 in CTR mode with a 12-byte nonce. `Dir` is [`crate::Encrypting`] or
 /// [`crate::Decrypting`]; the wrong direction is a compile error, not a runtime

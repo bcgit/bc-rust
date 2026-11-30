@@ -4,8 +4,9 @@
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use crate::modes::GCMWorker;
 
-pub use crate::modes::GCM_NONCE_LEN;
 // Imported for the docs
+#[allow(unused_imports)]
+use crate::modes::GCM_NONCE_LEN;
 #[allow(unused_imports)]
 use crate::{Decrypting, Encrypting};
 

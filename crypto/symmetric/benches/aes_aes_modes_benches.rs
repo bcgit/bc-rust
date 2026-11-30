@@ -42,14 +42,12 @@ use bouncycastle_core::traits::{
     StreamCipherEncryptor,
 };
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
-use bouncycastle_symmetric::aes::{
-    AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, AES128Key, AES256Key, GCM_SIV_NONCE_LEN,
-    GCM_SIV_TAG_LEN,
-};
+use bouncycastle_symmetric::aes::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, AES128Key, AES256Key};
 use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{
-    Blocks, CBC, CCM, CCM_Packet, CFB, CFB8, CFB8Worker, CFBWorker, CMAC, CTR, CTRWorker, GCM,
-    GCM_NONCE_LEN, GMAC, KW, KWP, OFB, OFBWorker,
+    Blocks, CBC, CCM, CCM_NONCE_LEN, CCM_Packet, CCM_TAG_LEN, CFB, CFB8, CFB8Worker, CFBWorker,
+    CMAC, CTR, CTRWorker, GCM, GCM_NONCE_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN, GMAC, KW, KWP,
+    OFB, OFBWorker,
 };
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
@@ -66,8 +64,6 @@ type Aes128Cfb8<'k, Dir> = CFB8Worker<'k, AES128Internal, Dir, BLOCK_LEN>;
 /// CCM at the parameters the ACVP vectors and most protocols use: a 12-byte nonce and a full
 /// 16-byte tag. The mode's in-place one-shots over the keyed permutation are the direct path;
 /// the frame parameters are unused by them.
-const CCM_NONCE_LEN: usize = 12;
-const CCM_TAG_LEN: usize = 16;
 type Aes128CcmMode = CCM<CCM_NONCE_LEN, CCM_TAG_LEN>;
 
 /// The frame key takes its frame size at compile time. Its one-shots are not bound by it, but

@@ -17,11 +17,11 @@ use bouncycastle_symmetric::aes::{
     AES_CFB_192, AES_CFB_256, AES_CFB8_128, AES_CFB8_192, AES_CFB8_256, AES_CMAC_128, AES_CMAC_192,
     AES_CMAC_256, AES_CTR_128, AES_CTR_192, AES_CTR_256, AES_GCM_128, AES_GCM_192, AES_GCM_256,
     AES_GMAC_128, AES_GMAC_192, AES_GMAC_256, AES_KW_128, AES_KW_192, AES_KW_256, AES_KWP_128,
-    AES_KWP_192, AES_KWP_256, AES_OFB_128, AES_OFB_192, AES_OFB_256, AES128Key, CCM_NONCE_LEN,
-    CCM_TAG_LEN,
+    AES_KWP_192, AES_KWP_256, AES_OFB_128, AES_OFB_192, AES_OFB_256, AES128Key,
 };
 use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{CBC, CBCWorker, GCMWorker, OFB, OFBWorker};
+use bouncycastle_symmetric::modes::{CCM_NONCE_LEN, CCM_TAG_LEN};
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
 };

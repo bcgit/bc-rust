@@ -159,13 +159,18 @@ use bouncycastle_core::traits::{
 };
 // end of imports needed for docs
 
+/// The nonce length [`CTR`] defaults to on a 16-byte block, and the `*_CTR_*` aliases of the
+/// 128-bit block ciphers use: 12 bytes, leaving a 4-byte counter. TDEA, with its 8-byte block, has
+/// its own in `tdes`.
+pub const CTR_NONCE_LEN: usize = 12;
+
 /// The CTR mode type: the `M` of a mode-bound key such as `AES128Key<CTR>`, on the symmetric key
 /// path with [`CTRWorker`] as its worker. `NONCE_LEN` is the init data length, `BLOCK_LEN - NONCE_LEN`
 /// the counter width; the defaults are a 12-byte nonce on a 16-byte block, the `AES_CTR_*`
 /// aliases' shape. The block length is a parameter because the nonce does not fix it, and
 /// stable Rust cannot tie it to the permutation's from inside the mode impl. Its key state is the
 /// keyed permutation alone.
-pub struct CTR<const NONCE_LEN: usize = 12, const BLOCK_LEN: usize = 16>;
+pub struct CTR<const NONCE_LEN: usize = CTR_NONCE_LEN, const BLOCK_LEN: usize = 16>;
 
 /// A CTR nonce need only be unique (SP 800-38A Appendix B).
 impl<const NONCE_LEN: usize, const BLOCK_LEN: usize> bouncycastle_core::hazmat::NonceInitMode

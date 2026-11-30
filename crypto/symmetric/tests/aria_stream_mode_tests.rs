@@ -30,7 +30,8 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::symmetric_ciphers::{AsIV, AsNonce, SuppliedInit};
-use bouncycastle_symmetric::aria::{ARIA128Key, ARIA192Key, ARIA256Key, BLOCK_LEN, CTR_NONCE_LEN};
+use bouncycastle_symmetric::aria::{ARIA128Key, ARIA192Key, ARIA256Key, BLOCK_LEN};
+use bouncycastle_symmetric::modes::CTR_NONCE_LEN;
 use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, OFB};
 use common::bytes;
 
