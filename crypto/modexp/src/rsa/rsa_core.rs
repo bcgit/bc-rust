@@ -3,21 +3,21 @@
 //! [`rsasp1`] and [`rsavp1`] are private to the module and reached through a padding scheme
 //! only. Code generic over a size reaches the exponentiations beneath them at one width
 //! through the size: `public_exp` of `size::sealed::PublicKeyEngine` and `crt_exp` of
-//! `size::sealed::PrivateKeyEngine`, supertraits of [`RsaSize`] and [`RsaSigningSize`] whose
+//! `size::sealed::PrivateKeyEngine`, supertraits of [`RSASize`] and [`RSASigningSize`] whose
 //! methods take a token that code outside the crate cannot make. They are the engine and not a way to
 //! sign. RFC 8017's introduction to §5 says why: "\[primitives\] are not intended to provide
 //! security apart from a scheme" -- "textbook RSA" (signing a bare integer with no padding) is
 //! malleable and vulnerable to existential forgery.
 //!
 //! Both primitives operate on the two-prime case only (RFC 8017's `u = 2`, no additional
-//! `(r_i, d_i, t_i)` triplets): [`crate::rsa::keys::RsaPrivateComponents`] has no representation for
+//! `(r_i, d_i, t_i)` triplets): [`crate::rsa::RSAPrivateComponents`] has no representation for
 //! multi-prime RSA, so there is nothing here to extend to `u > 2`.
 
-use crate::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
+use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents};
 use crate::rsa::modexp::{
     MontgomeryContext, mod_pow, mod_pow_public_exponent, mul_mod, mul_u64_mod, reduce_wide, sub_mod,
 };
-use crate::rsa::size::{RsaSigningSize, RsaSize};
+use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
 use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::montgomery;
@@ -30,8 +30,8 @@ use bouncycastle_utils::stack_wipe::wipe_stack_below_scaled;
 ///
 /// Step 1's range check ("If the signature representative s is not between 0 and n - 1, output
 /// 'signature representative out of range'") is `Err(`[`SignatureError::DecodingError`]`)` here.
-pub(in crate::rsa) fn rsavp1<K: RsaSize>(
-    pk: &RsaPublicComponents<K>,
+pub(in crate::rsa) fn rsavp1<K: RSASize>(
+    pk: &RSAPublicComponents<K>,
     s: &K::Limbs,
 ) -> Result<K::Limbs, SignatureError> {
     // RFC 8017 §5.2.2 step 1: the representative must be in [0, n - 1].
@@ -60,8 +60,8 @@ pub(in crate::rsa) fn public_exp<const L: usize, const L2: usize, const L21: usi
 /// Step 1's range check is `Err(`[`SignatureError::DecodingError`]`)`. A result that fails its
 /// check is `Err(`[`SignatureError::ComputationFault`]`)`, with nothing of it returned: the
 /// computation went wrong, or a factor of the key's modulus is not prime.
-pub(in crate::rsa) fn rsasp1<K: RsaSigningSize>(
-    sk: &RsaPrivateComponents<K>,
+pub(in crate::rsa) fn rsasp1<K: RSASigningSize>(
+    sk: &RSAPrivateComponents<K>,
     m: &K::Limbs,
 ) -> Result<K::Limbs, SignatureError> {
     if !sk.is_filled() {
@@ -237,7 +237,7 @@ pub(in crate::rsa) fn crt_exp<
     m: &[u64; L],
 ) -> [u64; L] {
     let mut ctx_p = Secret::<MontgomeryContext<HALF>>::new();
-    // Odd, as `for_secret_modulus` needs: `RsaPrivateComponents::from_crt_components` checked.
+    // Odd, as `for_secret_modulus` needs: `RSAPrivateComponents::from_crt_components` checked.
     *ctx_p = MontgomeryContext::<HALF>::for_secret_modulus(p);
     let mut ctx_q = Secret::<MontgomeryContext<HALF>>::new();
     *ctx_q = MontgomeryContext::<HALF>::for_secret_modulus(q);
@@ -284,7 +284,7 @@ mod tests {
 
     use crate::rsa::size::RSA2048;
 
-    fn keypair() -> RsaPrivateComponents<RSA2048> {
+    fn keypair() -> RSAPrivateComponents<RSA2048> {
         let p: [u64; 16] = [
             0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9,
             0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788,
@@ -315,12 +315,12 @@ mod tests {
             0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51,
             0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
         ];
-        RsaPrivateComponents::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x00010001)
+        RSAPrivateComponents::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x00010001)
             .expect("genuine CRT components must be accepted")
     }
 
-    fn public_key(sk: &RsaPrivateComponents<RSA2048>) -> RsaPublicComponents<RSA2048> {
-        RsaPublicComponents::new(sk.n(), 0x00010001).expect("e = 65537 is valid")
+    fn public_key(sk: &RSAPrivateComponents<RSA2048>) -> RSAPublicComponents<RSA2048> {
+        RSAPublicComponents::new(sk.n(), 0x00010001).expect("e = 65537 is valid")
     }
 
     #[test]
@@ -414,23 +414,25 @@ mod tests {
         //! `# Security Considerations`). A key's constructor refuses components that do not belong
         //! together, so a result wrong modulo one prime alone, as a fault in one
         //! half-exponentiation leaves it, cannot be provoked from `tests/`: these build a key with
-        //! one damaged component past the constructor (`RsaPrivateComponents::unvalidated`, which
+        //! one damaged component past the constructor (`RSAPrivateComponents::unvalidated`, which
         //! exists in test builds only) and stand for the fault. Each private-key operation then
         //! returns its error and leaves the caller's buffer zeroized, under RSASSA-PKCS1-v1_5,
         //! RSASSA-PSS, RSASVE (raw and through HKDF) and RSAES-OAEP (as a KEM and as key
         //! transport); the sound key does all of them.
 
-        use crate::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
+        use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents};
         use crate::rsa::rsa_2048::{
-            RSA2048KEMPrivateKey, RSA2048KEMPublicKey, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PSS_SHA256,
+            RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256, RSA2048KEMPrivateKey,
+            RSA2048KEMPublicKey,
         };
-        use crate::rsa::rsaes_oaep::OaepParams;
+        use crate::rsa::rsaes_oaep::OAEPParams;
         use crate::rsa::rsassa;
-        use crate::rsa::rsasve::RsaKEMPrivateKey;
+        use crate::rsa::rsasve::RSAKEMPrivateKey;
         use crate::rsa::size::RSA2048;
         use crate::rsa::size::sealed::{EngineToken, PrivateKeyEngine, PublicKeyEngine};
         use bouncycastle_core::errors::{KEMError, KeyTransportError, SignatureError};
-        use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+        use bouncycastle_core::kdf_params::RawSharedSecret;
+        use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
         use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
         use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
         use bouncycastle_core::key_transport_key::{
@@ -441,7 +443,7 @@ mod tests {
             OneShotVerifyingKey, SigningKey,
         };
         use bouncycastle_core::traits::SignatureSigner;
-        use bouncycastle_digest::hkdf::HkdfDescription;
+        use bouncycastle_digest::hkdf::HKDFDescription;
         use bouncycastle_digest::sha2::SHA256;
         use bouncycastle_rng::DefaultRNG;
 
@@ -485,10 +487,10 @@ mod tests {
         /// The sound key and four damaged ones, each named: one bit flipped in `dP`, in `dQ` and in
         /// `qInv`, and the sound components under an exponent that is not theirs.
         fn keys()
-        -> (RsaPrivateComponents<RSA2048>, [(&'static str, RsaPrivateComponents<RSA2048>); 4])
+        -> (RSAPrivateComponents<RSA2048>, [(&'static str, RSAPrivateComponents<RSA2048>); 4])
         {
             let key = |d_p: &[u64; 16], d_q: &[u64; 16], q_inv: &[u64; 16], e: u64| {
-                RsaPrivateComponents::<RSA2048>::unvalidated(&P, &Q, d_p, d_q, q_inv, e)
+                RSAPrivateComponents::<RSA2048>::unvalidated(&P, &Q, d_p, d_q, q_inv, e)
             };
             let flipped = |x: &[u64; 16], limb: usize, bit: u32| {
                 let mut x = *x;
@@ -505,8 +507,8 @@ mod tests {
         }
 
         /// The key-establishment key over the same components.
-        fn kem_key(components: &RsaPrivateComponents<RSA2048>) -> RSA2048KEMPrivateKey {
-            RsaKEMPrivateKey(components.clone())
+        fn kem_key(components: &RSAPrivateComponents<RSA2048>) -> RSA2048KEMPrivateKey {
+            RSAKEMPrivateKey(components.clone())
         }
 
         /// The size's checked exponentiation itself: a sound key gives the value that `e` takes back
@@ -532,27 +534,26 @@ mod tests {
         #[test]
         fn a_damaged_key_does_not_sign_pkcs1_v1_5() {
             let (sound, damaged) = keys();
-            let pk = RsaPublicComponents::<RSA2048>::new(sound.n(), E).unwrap();
-            let sig =
-                sound.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, None).unwrap();
-            pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(MSG, None, &sig).unwrap();
+            let pk = RSAPublicComponents::<RSA2048>::new(sound.n(), E).unwrap();
+            let sig = sound.key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
+            pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).unwrap();
 
             for (what, sk) in damaged {
-                let sk = sk.into_key::<RSASSA_PKCS1_v1_5_SHA256>();
+                let sk = sk.into_key::<RSA2048_PKCS1_v1_5_SHA256>();
                 assert_eq!(
-                    sk.sign_deterministic(MSG, None),
+                    sk.sign_deterministic(MSG, ()),
                     Err(SignatureError::ComputationFault),
                     "{what}"
                 );
                 let mut out = [0xFFu8; 256];
                 assert_eq!(
-                    sk.sign_deterministic_out(MSG, None, &mut out),
+                    sk.sign_deterministic_out(MSG, (), &mut out),
                     Err(SignatureError::ComputationFault),
                     "{what}"
                 );
                 assert_eq!(out, [0u8; 256], "{what}");
                 // Streaming, and from the hash.
-                let mut signer = sk.create_signer_deterministic(None).unwrap();
+                let mut signer = sk.create_signer_deterministic(()).unwrap();
                 signer.do_update(MSG);
                 let mut out = [0xFFu8; 256];
                 assert_eq!(
@@ -573,26 +574,26 @@ mod tests {
         fn a_damaged_key_does_not_sign_pss() {
             let (sound, damaged) = keys();
             let mut rng = DefaultRNG::default();
-            let pk = RsaPublicComponents::<RSA2048>::new(sound.n(), E).unwrap();
-            let sig = sound.key::<RSASSA_PSS_SHA256>().sign(&mut rng, MSG, None).unwrap();
-            pk.key::<RSASSA_PSS_SHA256>().verify(MSG, None, &sig).unwrap();
+            let pk = RSAPublicComponents::<RSA2048>::new(sound.n(), E).unwrap();
+            let sig = sound.key::<RSA2048_PSS_SHA256>().sign(MSG, (), &mut rng).unwrap();
+            pk.key::<RSA2048_PSS_SHA256>().verify(MSG, (), &sig).unwrap();
 
             for (what, sk) in damaged {
-                let sk = sk.into_key::<RSASSA_PSS_SHA256>();
+                let sk = sk.into_key::<RSA2048_PSS_SHA256>();
                 assert_eq!(
-                    sk.sign(&mut rng, MSG, None),
+                    sk.sign(MSG, (), &mut rng),
                     Err(SignatureError::ComputationFault),
                     "{what}"
                 );
                 let mut out = [0xFFu8; 256];
                 assert_eq!(
-                    sk.sign_out(&mut rng, MSG, None, &mut out),
+                    sk.sign_out(MSG, (), &mut rng, &mut out),
                     Err(SignatureError::ComputationFault),
                     "{what}"
                 );
                 assert_eq!(out, [0u8; 256], "{what}");
                 // Streaming with the salt given, from the hash with a salt drawn, and with one given.
-                let mut signer = sk.create_signer(&mut rng, None).unwrap();
+                let mut signer = sk.create_signer((), &mut rng).unwrap();
                 signer.set_salt([0x42u8; 32]);
                 signer.do_update(MSG);
                 let mut out = [0xFFu8; 256];
@@ -623,20 +624,23 @@ mod tests {
             let mut rng = DefaultRNG::default();
             let pk = RSA2048KEMPublicKey::new(sound.n(), E).unwrap();
             let sound = kem_key(&sound);
-            let hkdf = HkdfDescription::<SHA256>::new();
-            let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+            let hkdf = HKDFDescription::<SHA256>::new();
+            let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
 
-            let (z, ct) = pk.encaps(&mut rng, ()).unwrap();
-            assert_eq!(sound.decaps(&ct, ()).unwrap(), z);
-            let (key, ct_kdf) = pk.encaps(&mut rng, params).unwrap();
+            let (ct, z) = pk.encaps(&mut rng, RawSharedSecret).unwrap();
+            assert_eq!(sound.decaps(&ct, RawSharedSecret).unwrap(), z);
+            let (ct_kdf, key) = pk.encaps(&mut rng, params).unwrap();
             assert_eq!(sound.decaps(&ct_kdf, params).unwrap(), key);
 
             for (what, sk) in damaged {
                 let sk = kem_key(&sk);
-                assert!(matches!(sk.decaps(&ct, ()), Err(KEMError::DecapsulationFailed)), "{what}");
+                assert!(
+                    matches!(sk.decaps(&ct, RawSharedSecret), Err(KEMError::DecapsulationFailed)),
+                    "{what}"
+                );
                 let mut ss = KeyMaterial::<256>::from_bytes(&[0xEE; 256]).unwrap();
                 assert_eq!(
-                    sk.decaps_out(&ct, (), &mut ss),
+                    sk.decaps_out(&ct, RawSharedSecret, &mut ss),
                     Err(KEMError::DecapsulationFailed),
                     "{what}"
                 );
@@ -661,9 +665,9 @@ mod tests {
             let mut rng = DefaultRNG::default();
             let pk = RSA2048KEMPublicKey::new(sound.n(), E).unwrap();
             let sound = kem_key(&sound);
-            let params = OaepParams::<SHA256>::new(b"label");
+            let params = OAEPParams::<SHA256>::new(b"label");
 
-            let (ss, ct) = pk.encaps(&mut rng, params).unwrap();
+            let (ct, ss) = pk.encaps(&mut rng, params).unwrap();
             assert_eq!(sound.decaps(&ct, params).unwrap(), ss);
             let sent = KeyMaterial::<48>::from_bytes_as_type(&[0x42; 48], KeyType::MACKey).unwrap();
             let ct_sent = pk.transport(&mut rng, params, &sent).unwrap();
@@ -672,7 +676,7 @@ mod tests {
             assert_eq!(recovered.ref_to_bytes(), [0x42; 48]);
 
             // What any other decryption failure looks like: the sound key under the wrong label.
-            let wrong = OaepParams::<SHA256>::new(b"another label");
+            let wrong = OAEPParams::<SHA256>::new(b"another label");
             let mut out = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
             assert_eq!(
                 sound.recover_out(&ct_sent, wrong, &mut out),

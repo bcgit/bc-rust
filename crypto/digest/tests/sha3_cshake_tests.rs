@@ -1,6 +1,6 @@
 //! cSHAKE behaviour tests. The SP 800-185 sample values are in `sha3_cshake_bc-test-data.rs`.
 
-use bouncycastle_core::traits::{Algorithm, Hash, XOF, XOFSqueezer};
+use bouncycastle_core::traits::{Algorithm, Hash, XOF, XOFOneShot, XOFSqueezer};
 use bouncycastle_digest::sha3::{CSHAKE128, CSHAKE256, SHAKE128, SHAKE256};
 
 /// SP 800-185 Sec 3.3 step 1: with `N` and `S` both empty, cSHAKE *is* SHAKE.
@@ -16,12 +16,12 @@ fn empty_name_and_customization_is_plain_shake() {
         for len in [1usize, 16, 32, 168, 200] {
             assert_eq!(
                 CSHAKE128::new(b"", b"").xof(msg, len),
-                SHAKE128::new().xof(msg, len),
+                SHAKE128::xof(msg, len),
                 "cSHAKE128 with no N or S must equal SHAKE128 / len {len}"
             );
             assert_eq!(
                 CSHAKE256::new(b"", b"").xof(msg, len),
-                SHAKE256::new().xof(msg, len),
+                SHAKE256::xof(msg, len),
                 "cSHAKE256 with no N or S must equal SHAKE256 / len {len}"
             );
         }
@@ -33,7 +33,7 @@ fn empty_name_and_customization_is_plain_shake() {
 #[test]
 fn customization_separates_the_functions() {
     let msg = b"the same message";
-    let plain = SHAKE128::new().xof(msg, 32);
+    let plain = SHAKE128::xof(msg, 32);
     let email = CSHAKE128::new(b"", b"Email Signature").xof(msg, 32);
     let finger = CSHAKE128::new(b"", b"key fingerprint").xof(msg, 32);
     let named = CSHAKE128::new(b"KMAC", b"").xof(msg, 32);

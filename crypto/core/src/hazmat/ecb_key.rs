@@ -11,7 +11,7 @@ use crate::traits::{BlockCipherDecryptor, BlockCipherEncryptor};
 /// # 🚨 Security Considerations 🚨
 /// Equal plaintext blocks give equal ciphertext blocks; see [`crate::hazmat`] for the supported
 /// uses.
-pub trait EcbEncryptionKey<const KEY_LEN: usize, const BLOCK_LEN: usize> {
+pub trait ECBEncryptionKey<const KEY_LEN: usize, const BLOCK_LEN: usize> {
     /// The streaming encryptor this key produces, borrowing the key for `'k`.
     type Encryptor<'k>: BlockCipherEncryptor<0, BLOCK_LEN>
     where
@@ -34,8 +34,8 @@ pub trait EcbEncryptionKey<const KEY_LEN: usize, const BLOCK_LEN: usize> {
     }
 }
 
-/// A key that can begin an ECB decryption; see [`EcbEncryptionKey`].
-pub trait EcbDecryptionKey<const KEY_LEN: usize, const BLOCK_LEN: usize> {
+/// A key that can begin an ECB decryption; see [`ECBEncryptionKey`].
+pub trait ECBDecryptionKey<const KEY_LEN: usize, const BLOCK_LEN: usize> {
     /// The streaming decryptor this key produces, borrowing the key for `'k`.
     type Decryptor<'k>: BlockCipherDecryptor<0, BLOCK_LEN>
     where

@@ -6,14 +6,14 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadEncryptionKey, FromKeyMaterial, NonceMacGenerationKey, NonceMacVerificationKey,
+    AEADEncryptionKey, FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey,
 };
 use bouncycastle_core::traits::{MACGenerator, MACVerifier};
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal};
 use bouncycastle_symmetric::aes::{
     AES_GCM_128, AES_GMAC_128, AES_GMAC_192, AES128Key, AES192Key, AES256Key,
 };
-use bouncycastle_symmetric::modes::{GCM, GCM_NONCE_LEN, GMAC, GcmKeyState, Gmac};
+use bouncycastle_symmetric::modes::{GCM, GCM_NONCE_LEN, GCMKeyState, GMAC, GMACWorker};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 
 const NONCE: [u8; GCM_NONCE_LEN] = [0x5A; GCM_NONCE_LEN];
@@ -140,11 +140,11 @@ fn generate_draws_a_mac_key() {
     assert!(key.verify(&NONCE, MSG, &tag).is_ok());
 }
 
-/// The sizes the docs quote: a GMAC key is a GCM key, and a worker is a `Gcm`.
+/// The sizes the docs quote: a GMAC key is a GCM key, and a worker is a `GCMWorker`.
 #[test]
 fn sizes() {
     use core::mem::size_of;
-    assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<GcmKeyState<AES128Internal>>());
+    assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<GCMKeyState<AES128Internal>>());
     assert_eq!(
         [size_of::<AES128Key<GMAC>>(), size_of::<AES192Key<GMAC>>(), size_of::<AES256Key<GMAC>>()],
         [192, 224, 256]
@@ -153,6 +153,6 @@ fn sizes() {
     assert_eq!(size_of::<AES_GMAC_128<'_, Encrypting>>(), size_of::<AES_GCM_128<'_, Encrypting>>());
     assert_eq!(
         size_of::<AES_GMAC_192<'_, Decrypting>>(),
-        size_of::<Gmac<'_, AES192Internal, Decrypting, 16>>()
+        size_of::<GMACWorker<'_, AES192Internal, Decrypting, 16>>()
     );
 }

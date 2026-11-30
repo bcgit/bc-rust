@@ -3,7 +3,6 @@
 
 use bouncycastle::core::traits::Hash;
 
-use bouncycastle::core::traits::XOF;
 use bouncycastle::digest::sha3::parallelhash::{
     ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
 };
@@ -114,12 +113,12 @@ pub(crate) fn tuplehashxof_cmd(
     match strength {
         Strength::Bits128 => {
             let mut x = TupleHashXOF128::new(customization);
-            tuple.iter().for_each(|e| x.do_update(e));
+            tuple.iter().for_each(|e| x.do_update_element(e));
             squeeze_to_stdout(x.into_squeezer(), output_len, output_hex);
         }
         Strength::Bits256 => {
             let mut x = TupleHashXOF256::new(customization);
-            tuple.iter().for_each(|e| x.do_update(e));
+            tuple.iter().for_each(|e| x.do_update_element(e));
             squeeze_to_stdout(x.into_squeezer(), output_len, output_hex);
         }
     }

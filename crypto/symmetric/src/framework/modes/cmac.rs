@@ -1,11 +1,11 @@
 //! CMAC, the block-cipher-based message authentication code of NIST SP 800-38B.
 //!
-//! [`Cmac`] implements [`MACGenerator`] (`Dir = Encrypting`) and [`MACVerifier`]
+//! [`CMACWorker`] implements [`MACGenerator`] (`Dir = Encrypting`) and [`MACVerifier`]
 //! (`Dir = Decrypting`) over any [`BlockPermutation`] permutation with a 64- or 128-bit block (the
 //! two block sizes SP 800-38B Sec 5.3 defines `R_b` for). The tag is one full block.
 //!
 //! The way onto it is a mode-bound key, built with `from_key_material`, which holds a
-//! [`CmacKeyState`] -- the keyed permutation and the two subkeys, derived once -- and hands out
+//! [`CMACKeyState`] -- the keyed permutation and the two subkeys, derived once -- and hands out
 //! workers that borrow it through [`CMAC`], the marker a key type such as
 //! `bouncycastle_symmetric::aes::AES128Key<CMAC>` is bound to.
 //!
@@ -21,7 +21,7 @@
 //! use bouncycastle_symmetric::BlockCipherKey;
 //! use bouncycastle_symmetric::modes::CMAC;
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+//! use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 //!
 //! let material = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::MACKey).unwrap();
 //! let key = BlockCipherKey::<ToyBlockCipher, CMAC>::from_key_material(&material).unwrap();
@@ -37,7 +37,7 @@
 //! use bouncycastle_symmetric::BlockCipherKey;
 //! use bouncycastle_symmetric::modes::CMAC;
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey};
+//! use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey};
 //! use bouncycastle_core::traits::MACGenerator;
 //!
 //! let material = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::MACKey).unwrap();
@@ -71,7 +71,7 @@
 use super::ModeNames;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::MACError;
-use bouncycastle_core::hazmat::{BlockPermutation, MacMode, Mode};
+use bouncycastle_core::hazmat::{BlockPermutation, MACMode, Mode};
 use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, FinishToken, MACGenerator, MACVerifier};
@@ -94,25 +94,25 @@ impl<P, const BLOCK_LEN: usize> Mode<P> for CMAC<BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames + Clone,
 {
-    type KeyState = CmacKeyState<P, BLOCK_LEN>;
+    type KeyState = CMACKeyState<P, BLOCK_LEN>;
     const KEY_TYPE: KeyType = KeyType::MACKey;
     const ALG_NAME: &'static str = P::CMAC_ALG_NAME;
 
     fn key_state(perm: P) -> Self::KeyState {
-        CmacKeyState::new(perm)
+        CMACKeyState::new(perm)
     }
 }
 
-impl<P, const BLOCK_LEN: usize> MacMode<P, BLOCK_LEN> for CMAC<BLOCK_LEN>
+impl<P, const BLOCK_LEN: usize> MACMode<P, BLOCK_LEN> for CMAC<BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames + Clone,
 {
     type Generator<'k>
-        = Cmac<'k, P, Encrypting, BLOCK_LEN>
+        = CMACWorker<'k, P, Encrypting, BLOCK_LEN>
     where
         P: 'k;
     type Verifier<'k>
-        = Cmac<'k, P, Decrypting, BLOCK_LEN>
+        = CMACWorker<'k, P, Decrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -123,18 +123,18 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no MAC generator may be made over it"
             )
         };
-        Cmac::from_key_state(state)
+        CMACWorker::from_key_state(state)
     }
 
     fn verify_init<'k>(state: &'k Self::KeyState) -> Self::Verifier<'k> {
-        Cmac::from_key_state(state)
+        CMACWorker::from_key_state(state)
     }
 }
 
 /// What a CMAC key keeps per key: the keyed permutation and the subkeys `K1` and `K2`
 /// (Sec 6.1), derived once from `L = CIPH_K(0^b)` rather than per message.
 #[derive(Clone)]
-pub struct CmacKeyState<P, const BLOCK_LEN: usize> {
+pub struct CMACKeyState<P, const BLOCK_LEN: usize> {
     perm: P,
     /// Subkey `K1` (Sec 6.1 step 2), applied to a complete final block.
     k1: Secret<[u8; BLOCK_LEN]>,
@@ -143,16 +143,16 @@ pub struct CmacKeyState<P, const BLOCK_LEN: usize> {
 }
 
 // All three fields are compared, joined with `&` rather than `&&` so that the time taken does not
-// say which of them differed; see `GcmKeyState` for the expectation on `P`.
-impl<P: PartialEq, const BLOCK_LEN: usize> PartialEq for CmacKeyState<P, BLOCK_LEN> {
+// say which of them differed; see `GCMKeyState` for the expectation on `P`.
+impl<P: PartialEq, const BLOCK_LEN: usize> PartialEq for CMACKeyState<P, BLOCK_LEN> {
     fn eq(&self, other: &Self) -> bool {
         (self.perm == other.perm) & (self.k1 == other.k1) & (self.k2 == other.k2)
     }
 }
 
-impl<P: Eq, const BLOCK_LEN: usize> Eq for CmacKeyState<P, BLOCK_LEN> {}
+impl<P: Eq, const BLOCK_LEN: usize> Eq for CMACKeyState<P, BLOCK_LEN> {}
 
-impl<P, const BLOCK_LEN: usize> CmacKeyState<P, BLOCK_LEN> {
+impl<P, const BLOCK_LEN: usize> CMACKeyState<P, BLOCK_LEN> {
     /// The last byte of `R_b` (Sec 5.3): `R_128 = 0^120 || 10000111` and `R_64 = 0^59 || 11011`,
     /// every other byte zero. Any other block length fails to compile.
     const RB: u8 = match BLOCK_LEN {
@@ -193,11 +193,11 @@ impl<P, const BLOCK_LEN: usize> CmacKeyState<P, BLOCK_LEN> {
 /// CMAC (SP 800-38B) over the permutation `P`, with a `BLOCK_LEN` of 8 or 16 bytes, generating
 /// (`Dir = Encrypting`) or verifying (`Dir = Decrypting`) a `BLOCK_LEN`-byte tag. See the module
 /// docs.
-pub struct Cmac<'k, P, Dir, const BLOCK_LEN: usize>
+pub struct CMACWorker<'k, P, Dir, const BLOCK_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
-    key: &'k CmacKeyState<P, BLOCK_LEN>,
+    key: &'k CMACKeyState<P, BLOCK_LEN>,
     /// `C_i` of Sec 6.2 step 6 for the blocks absorbed so far; `C_0 = 0^b` (step 5).
     c: Secret<[u8; BLOCK_LEN]>,
     /// The last `pending_len` bytes of message seen. Held back even when full, because only
@@ -208,13 +208,13 @@ where
     dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Cmac<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> CMACWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
     /// Begins a MAC over a new message over a key state, which the worker borrows: the
-    /// permutation and the subkeys stay in the key. [`CMAC`]'s `MacMode` impl.
-    pub(in crate::framework::modes) fn from_key_state(key: &'k CmacKeyState<P, BLOCK_LEN>) -> Self {
+    /// permutation and the subkeys stay in the key. [`CMAC`]'s `MACMode` impl.
+    pub(in crate::framework::modes) fn from_key_state(key: &'k CMACKeyState<P, BLOCK_LEN>) -> Self {
         Self { key, c: Secret::new(), pending: Secret::new(), pending_len: 0, dir: PhantomData }
     }
 
@@ -270,7 +270,7 @@ where
     }
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for Cmac<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for CMACWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -278,7 +278,8 @@ where
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
-impl<'k, P, const BLOCK_LEN: usize> MACGenerator<BLOCK_LEN> for Cmac<'k, P, Encrypting, BLOCK_LEN>
+impl<'k, P, const BLOCK_LEN: usize> MACGenerator<BLOCK_LEN>
+    for CMACWorker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -294,7 +295,8 @@ where
     }
 }
 
-impl<'k, P, const BLOCK_LEN: usize> MACVerifier<BLOCK_LEN> for Cmac<'k, P, Decrypting, BLOCK_LEN>
+impl<'k, P, const BLOCK_LEN: usize> MACVerifier<BLOCK_LEN>
+    for CMACWorker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {

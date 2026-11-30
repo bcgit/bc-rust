@@ -15,7 +15,7 @@
 //! algorithm and byte-encoding, not this crate's own domain constants -- those are separately
 //! validated in `bouncycastle-ec`'s own SM2 tests.
 
-use crate::hazmat::sm2::{P_LIMBS, Sm2FieldElement};
+use crate::hazmat::sm2::{P_LIMBS, SM2FieldElement};
 use crate::hazmat::sm2_domain::{B_LIMBS, G_X_LIMBS, G_Y_LIMBS};
 use crate::hazmat::sm2_sec1::be_bytes_from_limbs;
 use bouncycastle_core::errors::SignatureError;
@@ -38,8 +38,8 @@ fn a_limbs() -> [u64; 4] {
 /// doesn't fit in 16 bits, the limit `ENTLA`'s 2-byte encoding imposes.
 pub fn compute(
     id: &[u8],
-    x: &Sm2FieldElement,
-    y: &Sm2FieldElement,
+    x: &SM2FieldElement,
+    y: &SM2FieldElement,
 ) -> Result<[u8; 32], SignatureError> {
     let bit_len = id
         .len()
@@ -74,8 +74,8 @@ mod tests {
     use super::*;
     use crate::hazmat::sm2_sec1::limbs_from_be_bytes;
 
-    fn fe(hex: &str) -> Sm2FieldElement {
-        Sm2FieldElement::from_limbs(limbs_from_be_bytes(
+    fn fe(hex: &str) -> SM2FieldElement {
+        SM2FieldElement::from_limbs(limbs_from_be_bytes(
             &bouncycastle_core::hex::decode(hex).unwrap().try_into().unwrap(),
         ))
     }

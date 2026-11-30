@@ -14,8 +14,10 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_rng::HashDRBG_SHA512;
-use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, Ecb};
-use bouncycastle_symmetric::modes::{CBC, Cbc, Cfb, Cfb8, Cmac, Ctr, OFB, Ofb};
+use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
+use bouncycastle_symmetric::modes::{
+    CBC, CBCWorker, CFB8Worker, CFBWorker, CMACWorker, CTRWorker, OFB, OFBWorker,
+};
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
 };
@@ -58,10 +60,10 @@ fn cbc() {
 fn cmac() {
     use SecurityStrength::*;
     check::<
-        Cmac<'_, TDESInternal, Encrypting, BLOCK_LEN>,
-        Cmac<'_, TDESInternal, Decrypting, BLOCK_LEN>,
+        CMACWorker<'_, TDESInternal, Encrypting, BLOCK_LEN>,
+        CMACWorker<'_, TDESInternal, Decrypting, BLOCK_LEN>,
     >("TDES_CMAC", _112bit);
-    check_decrypting::<Cmac<'_, TDES2Internal, Decrypting, BLOCK_LEN>>("TDES2_CMAC");
+    check_decrypting::<CMACWorker<'_, TDES2Internal, Decrypting, BLOCK_LEN>>("TDES2_CMAC");
 }
 
 /// One worker serves both halves of a key wrap, so the alias is checked against itself; the
@@ -138,7 +140,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<TDES_CBC<'_, Encrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, TDESInternal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, TDESInternal, Encrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -149,7 +151,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<TDES_CBC<'_, Decrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherDecryptor<
-                Cbc<'_, TDESInternal, Decrypting, BLOCK_LEN>,
+                CBCWorker<'_, TDESInternal, Decrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -168,7 +170,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<TDES_ECB<'_, Encrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Ecb<'_, TDESInternal, Encrypting, BLOCK_LEN>,
+                ECBWorker<'_, TDESInternal, Encrypting, BLOCK_LEN>,
                 PKCS7,
                 0,
                 BLOCK_LEN,
@@ -179,7 +181,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<TDES_ECB<'_, Decrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherDecryptor<
-                Ecb<'_, TDESInternal, Decrypting, BLOCK_LEN>,
+                ECBWorker<'_, TDESInternal, Decrypting, BLOCK_LEN>,
                 PKCS7,
                 0,
                 BLOCK_LEN,
@@ -189,19 +191,19 @@ fn the_aliases_name_the_expected_types() {
 
     assert_eq!(
         size_of::<TDES_CFB<'_, Encrypting>>(),
-        size_of::<Cfb<'_, TDESInternal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, TDESInternal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<TDES_CFB8<'_, Decrypting>>(),
-        size_of::<Cfb8<'_, TDESInternal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, TDESInternal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<TDES_CTR<'_, Encrypting>>(),
-        size_of::<Ctr<'_, TDESInternal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, TDESInternal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<TDES_OFB<'_, Encrypting>>(),
-        size_of::<Ofb<'_, TDESInternal, Encrypting, BLOCK_LEN>>()
+        size_of::<OFBWorker<'_, TDESInternal, Encrypting, BLOCK_LEN>>()
     );
 
     // ...and the key hands out exactly those types.

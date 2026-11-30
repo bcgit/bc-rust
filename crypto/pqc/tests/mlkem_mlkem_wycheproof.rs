@@ -20,6 +20,8 @@
 
 #![allow(dead_code)]
 
+use bouncycastle_core::traits::KeyPairFromSeed;
+
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::kem_key::DecapsulatingKey;
@@ -29,9 +31,8 @@ use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, wycheproof_json};
 use bouncycastle_pqc::mlkem::hazmat::EncapsWithRandomness;
 use bouncycastle_pqc::mlkem::{
-    MLKEM512, MLKEM512_CT_LEN, MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM768, MLKEM768_CT_LEN,
-    MLKEM768PrivateKey, MLKEM768PublicKey, MLKEM1024, MLKEM1024_CT_LEN, MLKEM1024PrivateKey,
-    MLKEM1024PublicKey, MLKEMTrait,
+    MLKEM512_CT_LEN, MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM768_CT_LEN, MLKEM768PrivateKey,
+    MLKEM768PublicKey, MLKEM1024_CT_LEN, MLKEM1024PrivateKey, MLKEM1024PublicKey,
 };
 
 #[test]
@@ -281,7 +282,7 @@ impl MLKEMEncapsTestCase {
 
         /* Perform the deterministic encaps and compare results */
 
-        let (k, ct) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
+        let (ct, k) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
 
         if self.result == "valid" {
             assert_eq!(k, hex::decode(&self.k).unwrap().as_slice());
@@ -310,7 +311,7 @@ impl MLKEMEncapsTestCase {
 
         /* Perform the deterministic encaps and compare results */
 
-        let (k, ct) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
+        let (ct, k) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
 
         if self.result == "valid" {
             assert_eq!(k, hex::decode(&self.k).unwrap().as_slice());
@@ -339,7 +340,7 @@ impl MLKEMEncapsTestCase {
 
         /* Perform the deterministic encaps and compare results */
 
-        let (k, ct) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
+        let (ct, k) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
 
         if self.result == "valid" {
             assert_eq!(k, hex::decode(&self.k).unwrap().as_slice());
@@ -405,7 +406,7 @@ impl MLKEMKeygenSeedTestCase {
             KeyMaterial512::from_bytes_as_type(&hex::decode(&self.seed).unwrap(), KeyType::Seed)
                 .unwrap();
 
-        let (ek, dk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (ek, dk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
 
         assert_eq!(ek, MLKEM512PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap());
         assert_eq!(&ek.encode(), hex::decode(&self.ek).unwrap().as_slice());
@@ -423,7 +424,7 @@ impl MLKEMKeygenSeedTestCase {
             KeyMaterial512::from_bytes_as_type(&hex::decode(&self.seed).unwrap(), KeyType::Seed)
                 .unwrap();
 
-        let (ek, dk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+        let (ek, dk) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
 
         assert_eq!(ek, MLKEM768PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap());
         assert_eq!(&ek.encode(), hex::decode(&self.ek).unwrap().as_slice());
@@ -441,7 +442,7 @@ impl MLKEMKeygenSeedTestCase {
             KeyMaterial512::from_bytes_as_type(&hex::decode(&self.seed).unwrap(), KeyType::Seed)
                 .unwrap();
 
-        let (ek, dk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+        let (ek, dk) = MLKEM1024PrivateKey::from_seed(&seed).unwrap();
 
         assert_eq!(ek, MLKEM1024PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap());
         assert_eq!(&ek.encode(), hex::decode(&self.ek).unwrap().as_slice());
@@ -639,7 +640,7 @@ impl MLKEMTestCase {
         })
         .unwrap();
 
-        let (ek, dk) = match MLKEM512::keygen_from_seed(&seed) {
+        let (ek, dk) = match MLKEM512PrivateKey::from_seed(&seed) {
             Ok((ek, dk)) => (ek, dk),
             Err(e) => {
                 if self.result == "invalid" {
@@ -710,7 +711,7 @@ impl MLKEMTestCase {
         })
         .unwrap();
 
-        let (ek, dk) = match MLKEM768::keygen_from_seed(&seed) {
+        let (ek, dk) = match MLKEM768PrivateKey::from_seed(&seed) {
             Ok((ek, dk)) => (ek, dk),
             Err(e) => {
                 if self.result == "invalid" {
@@ -781,7 +782,7 @@ impl MLKEMTestCase {
         })
         .unwrap();
 
-        let (ek, dk) = match MLKEM1024::keygen_from_seed(&seed) {
+        let (ek, dk) = match MLKEM1024PrivateKey::from_seed(&seed) {
             Ok((ek, dk)) => (ek, dk),
             Err(e) => {
                 if self.result == "invalid" {

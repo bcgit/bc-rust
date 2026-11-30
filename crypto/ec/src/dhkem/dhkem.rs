@@ -60,7 +60,8 @@ pub enum DeriveKeyPairForm {
 /// [`EncapsulatingKey`](bouncycastle_core::kem_key::EncapsulatingKey) and
 /// [`DecapsulatingKey`](bouncycastle_core::kem_key::DecapsulatingKey) roles, which makes the key
 /// one HPKE can be run over.
-pub trait HpkeKem: KEMAlgorithm {
+#[allow(non_camel_case_types)]
+pub trait HPKE_KEM: KEMAlgorithm {
     /// The `kem_id`.
     const KEM_ID: u16;
 }
@@ -172,7 +173,7 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
 ///
 /// ```
 /// use bouncycastle_core::traits::PrivateKey;
-/// use bouncycastle_ec::ed::x25519::{X25519, X25519PrivateKey};
+/// use bouncycastle_ec::x25519::{X25519, X25519PrivateKey};
 /// use bouncycastle_ec::dhkem::DHKEM;
 ///
 /// let sk = X25519PrivateKey::from_bytes(&[7u8; 32]).unwrap();
@@ -183,7 +184,7 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
 ///
 /// ```compile_fail
 /// use bouncycastle_core::traits::PrivateKey;
-/// use bouncycastle_ec::ed::x25519::{X25519, X25519PrivateKey};
+/// use bouncycastle_ec::x25519::{X25519, X25519PrivateKey};
 /// use bouncycastle_ec::dhkem::DHKEM;
 ///
 /// let sk = X25519PrivateKey::from_bytes(&[7u8; 32]).unwrap();
@@ -271,11 +272,11 @@ impl<
     pub fn encap_rng(
         pk_r: &G::PublicKey,
         rng: &mut dyn RNG,
-    ) -> Result<(KeyMaterial<N_SECRET>, [u8; N_PK]), KEMError> {
+    ) -> Result<([u8; N_PK], KeyMaterial<N_SECRET>), KEMError> {
         let mut enc = [0u8; N_PK];
         let mut shared_secret = KeyMaterial::new();
         Self::encap_rng_out(pk_r, rng, &mut enc, &mut shared_secret)?;
-        Ok((shared_secret, enc))
+        Ok((enc, shared_secret))
     }
 
     /// `Decap(enc, skR)` (RFC 9180 Section 4.1): the shared secret, a

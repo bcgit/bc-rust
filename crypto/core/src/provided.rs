@@ -90,8 +90,8 @@ where
     Ok((written + final_len, tag))
 }
 
-/// Encrypts `buf` in place through `enc` after absorbing `aad`, returning the detached tag: the
-/// body of [`AeadInPlaceEncryptionKey`](crate::symmetric_key::AeadInPlaceEncryptionKey)'s methods
+/// Encrypts `buf` in place through `enc` after absorbing `aad`, returning the number of bytes
+/// written, `buf.len()` for a conformant worker, and the detached tag: the body of [`AEADInPlaceEncryptionKey`](crate::symmetric_key::AEADInPlaceEncryptionKey)'s methods
 /// for a key with a streaming worker. `enc` must be a worker nothing has been fed to, and one
 /// that never emits more than it has been given, as a conformant AEAD worker does.
 ///
@@ -106,7 +106,7 @@ pub fn encrypt_detached_inplace<
     mut enc: E,
     aad: &[u8],
     buf: &mut [u8],
-) -> Result<[u8; TAG_LEN], SymmetricCipherError>
+) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError>
 where
     E: AEADCipherEncryptor<NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
@@ -124,7 +124,7 @@ where
     let mut last = [0u8; FINAL_LEN];
     let (last_len, tag) = enc.finish_encrypt_detached_into(&FinishToken::new(), &mut last)?;
     buf[written..written + last_len].copy_from_slice(&last[..last_len]);
-    Ok(tag)
+    Ok((written + last_len, tag))
 }
 
 /// Decrypts `ciphertext`, tag inline, through `dec` after absorbing `aad` into `plaintext`, and
@@ -212,7 +212,8 @@ where
     }
 }
 
-/// Decrypts `buf` in place through `dec` after absorbing `aad`, and checks `tag`. On any error
+/// Decrypts `buf` in place through `dec` after absorbing `aad`, checks `tag`, and returns the
+/// number of bytes written, `buf.len()` for a conformant worker. On any error
 /// `buf` is zeroized: the plaintext was written into it before the tag could be checked. `dec`
 /// must be a worker nothing has been fed to and that never emits more than it has been given,
 /// as for [`encrypt_detached_inplace`].
@@ -230,7 +231,7 @@ pub fn decrypt_detached_inplace<
     aad: &[u8],
     buf: &mut [u8],
     tag: &[u8; TAG_LEN],
-) -> Result<(), SymmetricCipherError>
+) -> Result<usize, SymmetricCipherError>
 where
     D: AEADCipherDecryptor<NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
@@ -249,7 +250,7 @@ where
         let mut last = Secret::<[u8; FINAL_LEN]>::new();
         let last_len = dec.finish_decrypt_detached_into(&FinishToken::new(), tag, &mut last)?;
         buf[written..written + last_len].copy_from_slice(&last[..last_len]);
-        Ok(())
+        Ok(written + last_len)
     })();
     if result.is_err() {
         buf.fill(0);

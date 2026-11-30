@@ -7,8 +7,8 @@
 //! [`X963KDF<H>`] is the function over any hash that implements [`X963KDFParams`];
 //! [`X963KDF_SHA224`], [`X963KDF_SHA256`], [`X963KDF_SHA384`] and [`X963KDF_SHA512`] are the
 //! instantiations over the SHA-2 hashes SEC 1 Section 3.5 lists. An instance and the `SharedInfo`
-//! are the `bouncycastle_core::kdf_params::KdfParams` a key-agreement role impl is made from, so
-//! that `sk.agree(&peer_pk, KdfParams::new(&X963KDF_SHA256::new(), shared_info))` is the agreement
+//! are the `bouncycastle_core::kdf_params::KDFParams` a key-agreement role impl is made from, so
+//! that `sk.agree(&peer_pk, KDFParams::new(&X963KDF_SHA256::new(), shared_info))` is the agreement
 //! with the KDF applied.
 //!
 //! # Usage Examples
@@ -72,7 +72,7 @@
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token, label_kdf_output};
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, HashAlgParams, HashOneShot, KDF};
@@ -153,7 +153,7 @@ impl<H: X963KDFParams> Algorithm for X963KDF<H> {
 
 /// The KDF is made from nothing but its hash, which the type names, so it describes itself:
 /// the engine is a fresh instance.
-impl<H: X963KDFParams> KdfDescription for X963KDF<H> {
+impl<H: X963KDFParams> KDFDescription for X963KDF<H> {
     type Engine = Self;
 
     fn engine(&self) -> Result<Self, KDFError> {

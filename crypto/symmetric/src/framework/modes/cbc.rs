@@ -16,8 +16,8 @@
 //!
 //! # Usage Examples
 //!
-//! The direction is part of the type: [`Cbc<'k, P, Encrypting, ..>`](Cbc) implements
-//! [`BlockCipherEncryptor`] and nothing else, and [`Cbc<'k, P, Decrypting, ..>`](Cbc) implements
+//! The direction is part of the type: [`CBCWorker<'k, P, Encrypting, ..>`](CBCWorker) implements
+//! [`BlockCipherEncryptor`] and nothing else, and [`CBCWorker<'k, P, Decrypting, ..>`](CBCWorker) implements
 //! [`BlockCipherDecryptor`] and nothing else.
 //! The IV is drawn from the RNG and returned by `encrypt_init`, or supplied to
 //! `encrypt_init_nonce` by a caller who then must make it unpredictable (SP 800-38A Appendix C).
@@ -118,7 +118,7 @@ use core::marker::PhantomData;
 
 /// The CBC mode type: the `M` of a mode-bound key such as `AES128Key<CBC<PKCS7>>`. `X` is the
 /// padding scheme, which puts the key on the symmetric path with the padded adapter as its
-/// worker, or [`Blocks`], which puts it on the block path with [`Cbc`] itself. Its key state is
+/// worker, or [`Blocks`], which puts it on the block path with [`CBCWorker`] itself. Its key state is
 /// the keyed permutation alone: CBC derives nothing from the key.
 ///
 /// [`PKCS7`]: crate::padding::PKCS7
@@ -141,7 +141,12 @@ where
     Pad: BlockCipherPadding<BLOCK_LEN>,
 {
     type Encryptor<'k>
-        = PaddedBlockCipherEncryptor<Cbc<'k, P, Encrypting, BLOCK_LEN>, Pad, BLOCK_LEN, BLOCK_LEN>
+        = PaddedBlockCipherEncryptor<
+        CBCWorker<'k, P, Encrypting, BLOCK_LEN>,
+        Pad,
+        BLOCK_LEN,
+        BLOCK_LEN,
+    >
     where
         P: 'k;
 
@@ -156,7 +161,7 @@ where
             )
         };
         let iv = random_iv::<BLOCK_LEN>(rng)?;
-        Ok((iv, PaddedBlockCipherEncryptor::from_inner(Cbc::from_perm(state, iv))))
+        Ok((iv, PaddedBlockCipherEncryptor::from_inner(CBCWorker::from_perm(state, iv))))
     }
 
     fn encrypt_init_nonce<'k>(
@@ -169,7 +174,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        PaddedBlockCipherEncryptor::from_inner(Cbc::from_perm(state, *iv))
+        PaddedBlockCipherEncryptor::from_inner(CBCWorker::from_perm(state, *iv))
     }
 }
 
@@ -180,7 +185,12 @@ where
     Pad: BlockCipherPadding<BLOCK_LEN>,
 {
     type Decryptor<'k>
-        = PaddedBlockCipherDecryptor<Cbc<'k, P, Decrypting, BLOCK_LEN>, Pad, BLOCK_LEN, BLOCK_LEN>
+        = PaddedBlockCipherDecryptor<
+        CBCWorker<'k, P, Decrypting, BLOCK_LEN>,
+        Pad,
+        BLOCK_LEN,
+        BLOCK_LEN,
+    >
     where
         P: 'k;
 
@@ -188,7 +198,7 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
-        PaddedBlockCipherDecryptor::from_inner(Cbc::from_perm(state, *init_data))
+        PaddedBlockCipherDecryptor::from_inner(CBCWorker::from_perm(state, *init_data))
     }
 }
 
@@ -198,7 +208,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Cbc<'k, P, Encrypting, BLOCK_LEN>
+        = CBCWorker<'k, P, Encrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -213,7 +223,7 @@ where
             )
         };
         let iv = random_iv::<BLOCK_LEN>(rng)?;
-        Ok((iv, Cbc::from_perm(state, iv)))
+        Ok((iv, CBCWorker::from_perm(state, iv)))
     }
 
     fn encrypt_init_nonce<'k>(
@@ -226,7 +236,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        Cbc::from_perm(state, *iv)
+        CBCWorker::from_perm(state, *iv)
     }
 }
 
@@ -236,7 +246,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Cbc<'k, P, Decrypting, BLOCK_LEN>
+        = CBCWorker<'k, P, Decrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -244,14 +254,14 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
-        Cbc::from_perm(state, *init_data)
+        CBCWorker::from_perm(state, *init_data)
     }
 }
 
 /// CBC mode over any [`ElectronicCodeBook`], with the direction encoded in the type.
 ///
 /// `Dir` is [`Encrypting`] or [`Decrypting`]. [`BlockCipherEncryptor`] is implemented only for the
-/// former and [`BlockCipherDecryptor`] only for the latter, so a `Cbc<'k, _, Encrypting, _, _>` has no
+/// former and [`BlockCipherDecryptor`] only for the latter, so a `CBCWorker<'k, _, Encrypting, _, _>` has no
 /// decryption methods at all -- using one in the wrong direction is a compile error rather than a
 /// runtime check.
 ///
@@ -262,7 +272,7 @@ where
 /// Two fields: a reference to the permutation, whose key schedule stays in the key, and one block
 /// of chaining value. The chaining value is an IV or a
 /// ciphertext block, both of which are public, so it is deliberately not wrapped in a `Secret`.
-pub struct Cbc<'k, P, Dir, const BLOCK_LEN: usize>
+pub struct CBCWorker<'k, P, Dir, const BLOCK_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -272,7 +282,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Cbc<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> CBCWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -356,7 +366,7 @@ where
     }
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for Cbc<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for CBCWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -367,7 +377,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> BlockCipherEncryptor<BLOCK_LEN, BLOCK_LEN>
-    for Cbc<'k, P, Encrypting, BLOCK_LEN>
+    for CBCWorker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -387,7 +397,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> BlockCipherDecryptor<BLOCK_LEN, BLOCK_LEN>
-    for Cbc<'k, P, Decrypting, BLOCK_LEN>
+    for CBCWorker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {

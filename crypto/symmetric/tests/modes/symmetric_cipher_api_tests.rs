@@ -1,9 +1,9 @@
 //! The stream modes through the [`SymmetricCipherEncryptor`] / [`SymmetricCipherDecryptor`] API.
 //!
-//! The stream traits extend the symmetric-cipher traits with `FINAL_LEN = 0`: `Cfb` and `Cfb8`
+//! The stream traits extend the symmetric-cipher traits with `FINAL_LEN = 0`: `CFBWorker` and `CFB8Worker`
 //! implement both, the separate-output half over `bouncycastle_symmetric::stream`'s helpers, and
-//! `Ctr` and `Ofb` get both from `StreamCipher` over their keystreams. That is what lets a caller
-//! hold any of the six modes through one trait: a padded `Cbc` or `Ecb` with the padded block as
+//! `CTRWorker` and `OFBWorker` get both from `StreamCipher` over their keystreams. That is what lets a caller
+//! hold any of the six modes through one trait: a padded `CBCWorker` or `ECBWorker` with the padded block as
 //! its final output, and a stream mode with nothing.
 //!
 //! What is worth testing here is the bridge, not the ciphers, which their own suites cover:
@@ -28,12 +28,12 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkSymmetricCipher;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, Ctr, OFB};
+use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, CTRWorker, OFB};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::os_rng;
 use common::{TOY_LEN, Toy, toy_key};
 
-type ToyCtr<'k, Dir> = Ctr<'k, Toy, Dir, TOY_LEN, 12>;
+type ToyCtr<'k, Dir> = CTRWorker<'k, Toy, Dir, TOY_LEN, 12>;
 
 /// The toy key under the stream mode `M`.
 fn key_for<M: Mode<Toy>>() -> BlockCipherKey<Toy, M> {
@@ -90,10 +90,10 @@ fn the_two_apis_agree_byte_for_byte() {
         }
     }
 
-    check::<_, TOY_LEN, TOY_LEN>("Cfb", &key_for::<CFB>());
-    check::<_, TOY_LEN, TOY_LEN>("Cfb8", &key_for::<CFB8>());
-    check::<_, TOY_LEN, TOY_LEN>("Ofb", &key_for::<OFB>());
-    check::<_, TOY_LEN, 12>("Ctr", &key_for::<CTR<12>>());
+    check::<_, TOY_LEN, TOY_LEN>("CFBWorker", &key_for::<CFB>());
+    check::<_, TOY_LEN, TOY_LEN>("CFB8Worker", &key_for::<CFB8>());
+    check::<_, TOY_LEN, TOY_LEN>("OFBWorker", &key_for::<OFB>());
+    check::<_, TOY_LEN, 12>("CTRWorker", &key_for::<CTR<12>>());
 }
 
 /// The separate-output API must leave the caller's input untouched. That is the whole reason a

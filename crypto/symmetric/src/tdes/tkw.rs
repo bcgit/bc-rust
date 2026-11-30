@@ -2,10 +2,10 @@
 //! which the module root re-exports.
 
 use crate::Decrypting;
-use crate::modes::Tkw;
+use crate::modes::TKWWorker;
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 
-/// TDEA Key Wrap: the `Tkw` worker of `bouncycastle_symmetric::modes` over the three-key TDEA
+/// TDEA Key Wrap: the `TKWWorker` worker of `bouncycastle_symmetric::modes` over the three-key TDEA
 /// permutation, which implements `KeyWrapper` and `KeyUnwrapper`, from a `TDES3Key<TKW>` of
 /// `KeyType::SymmetricCipherKey` material through `KeyWrappingKey` and `KeyUnwrappingKey`. It
 /// wraps data that is a whole number of 4-byte semiblocks, at least 8 bytes, to one semiblock
@@ -52,7 +52,7 @@ use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 /// worker is the borrow of it, one pointer, and the wrapping function's scratch is one 8-byte
 /// block on the stack; the data is wrapped and unwrapped in the caller's buffers.
 #[allow(non_camel_case_types)]
-pub type TDES_TKW<'k, Dir> = Tkw<'k, TDESInternal, Dir>;
+pub type TDES_TKW<'k, Dir> = TKWWorker<'k, TDESInternal, Dir>;
 
 /// Two-key TDEA Key Wrap, unwrapping only: what a [`TDES2Key<TKW>`](crate::tdes::TDES2Key) hands out
 /// through `KeyUnwrappingKey`. Two-key TDEA may not wrap (SP 800-131A Rev 2 Table 6: "Disallowed"),
@@ -74,7 +74,7 @@ pub type TDES_TKW<'k, Dir> = Tkw<'k, TDESInternal, Dir>;
 /// let _ = kek.wrap(&[0u8; 16]);
 /// ```
 ///
-/// The unwrapper the key hands out is `Tkw<'k, TDES2Internal, Decrypting>`, a type with no
+/// The unwrapper the key hands out is `TKWWorker<'k, TDES2Internal, Decrypting>`, a type with no
 /// wrapping method, so neither of these compiles either:
 ///
 /// ```compile_fail
@@ -129,4 +129,4 @@ pub type TDES_TKW<'k, Dir> = Tkw<'k, TDESInternal, Dir>;
 /// assert!(matches!(kek.unwrap(&[0u8; 20]), Err(SymmetricCipherError::DecryptionFailed)));
 /// ```
 #[allow(non_camel_case_types)]
-pub type TDES2_TKW<'k> = Tkw<'k, TDES2Internal, Decrypting>;
+pub type TDES2_TKW<'k> = TKWWorker<'k, TDES2Internal, Decrypting>;

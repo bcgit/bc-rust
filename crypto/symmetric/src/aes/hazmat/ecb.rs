@@ -3,15 +3,15 @@
 //! **🚨 Security note: 🚨 ECB is not a confidentiality mode for data.** That is why these are
 //! under [`hazmat`](crate::aes::hazmat); see [`bouncycastle_core::hazmat`] for the supported uses.
 //!
-//! See [`crate::modes::hazmat::ecb::Ecb`] for details on the ElectronicCodebook construction.
+//! See [`crate::modes::hazmat::ecb::ECBWorker`] for details on the ElectronicCodebook construction.
 //!
 //! The aliases here name the padded workers, which accept input of any size; `NoPadding` accepts
 //! only whole blocks but goes through the same adapter. The unpadded mode underneath them, which
-//! implements the block-cipher traits directly, is [`Ecb`] and is not re-exported from this module.
+//! implements the block-cipher traits directly, is [`ECBWorker`] and is not re-exported from this module.
 //! The workers come from a key: [`AES128Key<ECB<PKCS7>>`](crate::aes::AES128Key) (or `ECB<NoPadding>`)
 //! hands them out through the [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] pair, and
-//! `AES128Key<ECB<Blocks>>` hands out [`Ecb`] itself through the [`EcbEncryptionKey`] /
-//! [`EcbDecryptionKey`] pair.
+//! `AES128Key<ECB<Blocks>>` hands out [`ECBWorker`] itself through the [`ECBEncryptionKey`] /
+//! [`ECBDecryptionKey`] pair.
 //!
 //! ECB has no IV, so its `INIT_DATA_LEN` is 0: the padded pair's encryption returns an empty
 //! array, its decryption takes one, and the ciphertext is exactly the padded plaintext with
@@ -151,7 +151,7 @@
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! All security considerations from [`crate::modes::hazmat::ecb::Ecb`] apply. Above all, **ECB is not a
+//! All security considerations from [`crate::modes::hazmat::ecb::ECBWorker`] apply. Above all, **ECB is not a
 //! confidentiality mode for data**: under a given key every plaintext block maps to the same
 //! ciphertext block, so the structure of the plaintext shows through, and padding does not change
 //! that in the least. It makes ECB accept any length; it does not make it safe.
@@ -160,7 +160,7 @@
 //! use bouncycastle_symmetric::aes::AES128Key;
 //! use bouncycastle_symmetric::modes::Blocks;
 //! use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
-//! use bouncycastle_core::hazmat::EcbEncryptionKey;
+//! use bouncycastle_core::hazmat::ECBEncryptionKey;
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
 //! use bouncycastle_core::symmetric_key::FromKeyMaterial;
 //!
@@ -180,7 +180,7 @@ use crate::aes::AES_BLOCK_LEN;
 use crate::aes::AESParams;
 use crate::aes::bitslice::Block;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal, AESInternal};
-use crate::modes::hazmat::ecb::Ecb;
+use crate::modes::hazmat::ecb::ECBWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
@@ -191,7 +191,7 @@ use bouncycastle_core::key_material::KeyMaterial;
 #[allow(unused_imports)]
 use crate::padding::{NoPadding, PKCS7};
 #[allow(unused_imports)]
-use bouncycastle_core::hazmat::{EcbDecryptionKey, EcbEncryptionKey};
+use bouncycastle_core::hazmat::{ECBDecryptionKey, ECBEncryptionKey};
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
 // end of imports needed for docs
@@ -200,13 +200,13 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 #[allow(non_camel_case_types)]
 pub type AES_ECB_128<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Ecb<'k, AES128Internal, Encrypting, AES_BLOCK_LEN>,
+        ECBWorker<'k, AES128Internal, Encrypting, AES_BLOCK_LEN>,
         Pad,
         0,
         AES_BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Ecb<'k, AES128Internal, Decrypting, AES_BLOCK_LEN>,
+        ECBWorker<'k, AES128Internal, Decrypting, AES_BLOCK_LEN>,
         Pad,
         0,
         AES_BLOCK_LEN,
@@ -217,13 +217,13 @@ pub type AES_ECB_128<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type AES_ECB_192<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Ecb<'k, AES192Internal, Encrypting, AES_BLOCK_LEN>,
+        ECBWorker<'k, AES192Internal, Encrypting, AES_BLOCK_LEN>,
         Pad,
         0,
         AES_BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Ecb<'k, AES192Internal, Decrypting, AES_BLOCK_LEN>,
+        ECBWorker<'k, AES192Internal, Decrypting, AES_BLOCK_LEN>,
         Pad,
         0,
         AES_BLOCK_LEN,
@@ -234,13 +234,13 @@ pub type AES_ECB_192<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type AES_ECB_256<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Ecb<'k, AES256Internal, Encrypting, AES_BLOCK_LEN>,
+        ECBWorker<'k, AES256Internal, Encrypting, AES_BLOCK_LEN>,
         Pad,
         0,
         AES_BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Ecb<'k, AES256Internal, Decrypting, AES_BLOCK_LEN>,
+        ECBWorker<'k, AES256Internal, Decrypting, AES_BLOCK_LEN>,
         Pad,
         0,
         AES_BLOCK_LEN,

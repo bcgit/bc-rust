@@ -6,7 +6,7 @@ mod wycheproof_common;
 
 use bouncycastle_ec::Secp256K1;
 use bouncycastle_ec::curve::Curve;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 
 #[test]
 fn ecdh_secp256k1_test() {

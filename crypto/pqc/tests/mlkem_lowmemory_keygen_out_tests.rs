@@ -12,9 +12,10 @@ use bouncycastle_pqc::mlkem_lowmemory::mlkem::{
     MLKEM512_FULL_SK_LEN, MLKEM768_FULL_SK_LEN, MLKEM1024_FULL_SK_LEN,
 };
 use bouncycastle_pqc::mlkem_lowmemory::{
-    MLKEM512, MLKEM512_CT_LEN, MLKEM512PrivateKey, MLKEM512PrivateKeyExpanded, MLKEM768,
-    MLKEM768_CT_LEN, MLKEM768PrivateKey, MLKEM768PrivateKeyExpanded, MLKEM1024, MLKEM1024_CT_LEN,
-    MLKEM1024PrivateKey, MLKEM1024PrivateKeyExpanded, MLKEMPrivateKeyTrait, MLKEMTrait,
+    MLKEM512, MLKEM512_CT_LEN, MLKEM512SeedPrivateKey, MLKEM512SeedPrivateKeyExpanded, MLKEM768,
+    MLKEM768_CT_LEN, MLKEM768SeedPrivateKey, MLKEM768SeedPrivateKeyExpanded, MLKEM1024,
+    MLKEM1024_CT_LEN, MLKEM1024SeedPrivateKey, MLKEM1024SeedPrivateKeyExpanded,
+    MLKEMPrivateKeyTrait, MLKEMTrait,
 };
 
 const ZEROIZED: KEMError = KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
@@ -54,7 +55,7 @@ macro_rules! keygen_out_tests {
                 assert_eq!(sk_out.pk().unwrap(), pk);
                 assert_eq!(sk_out.encode(), sk.encode());
 
-                let (ss, ct) = sk_out.pk().unwrap().encaps(&mut rng(), ()).unwrap();
+                let (ct, ss) = sk_out.pk().unwrap().encaps(&mut rng(), ()).unwrap();
                 assert!(sk_out.decaps(&ct, ()).unwrap() == ss);
                 assert!(sk.decaps(&ct, ()).unwrap() == ss);
             }
@@ -129,24 +130,24 @@ macro_rules! keygen_out_tests {
 keygen_out_tests!(
     mlkem512,
     MLKEM512,
-    MLKEM512PrivateKey,
-    MLKEM512PrivateKeyExpanded,
+    MLKEM512SeedPrivateKey,
+    MLKEM512SeedPrivateKeyExpanded,
     MLKEM512_CT_LEN,
     MLKEM512_FULL_SK_LEN
 );
 keygen_out_tests!(
     mlkem768,
     MLKEM768,
-    MLKEM768PrivateKey,
-    MLKEM768PrivateKeyExpanded,
+    MLKEM768SeedPrivateKey,
+    MLKEM768SeedPrivateKeyExpanded,
     MLKEM768_CT_LEN,
     MLKEM768_FULL_SK_LEN
 );
 keygen_out_tests!(
     mlkem1024,
     MLKEM1024,
-    MLKEM1024PrivateKey,
-    MLKEM1024PrivateKeyExpanded,
+    MLKEM1024SeedPrivateKey,
+    MLKEM1024SeedPrivateKeyExpanded,
     MLKEM1024_CT_LEN,
     MLKEM1024_FULL_SK_LEN
 );

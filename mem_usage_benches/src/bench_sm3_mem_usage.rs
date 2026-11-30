@@ -25,11 +25,11 @@ use core::hint::black_box;
 use bouncycastle::core::direction::Encrypting;
 use bouncycastle::core::errors::{KDFError, MACError};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterial256, KeyMaterialTrait, KeyType};
-use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle::core::traits::{Hash, HashOneShot, Suspendable};
 use bouncycastle::digest::hkdf::HKDF_SM3;
 use bouncycastle::digest::hmac::HMAC_SM3;
-use bouncycastle::digest::hmac::HmacKey;
+use bouncycastle::digest::hmac::HMACKey;
 use bouncycastle::digest::sm3::{SM3, SUSPENDED_SM3_STATE_LEN};
 
 /// Two full 64-byte blocks and a partial one.
@@ -52,7 +52,7 @@ fn print_struct_sizes() {
     println!("size_of<SM3>: {}", size_of::<SM3>());
     println!("SUSPENDED_SM3_STATE_LEN: {}", SUSPENDED_SM3_STATE_LEN);
     println!("size_of<HMAC_SM3>: {}", size_of::<HMAC_SM3<'static, Encrypting>>());
-    println!("size_of<HmacKey<SM3>>: {}", size_of::<HmacKey<SM3>>());
+    println!("size_of<HMACKey<SM3>>: {}", size_of::<HMACKey<SM3>>());
     println!("size_of<HKDF_SM3>: {}", size_of::<HKDF_SM3>());
 }
 
@@ -169,18 +169,18 @@ fn bench_sm3_from_suspended() {
 // ---- HMAC-SM3 and HKDF-SM3 ----------------------------------------------------------------
 
 #[inline(never)]
-fn hmac_sm3_key() -> HmacKey<SM3> {
-    HmacKey::<SM3>::from_key_material(&key()).unwrap()
+fn hmac_sm3_key() -> HMACKey<SM3> {
+    HMACKey::<SM3>::from_key_material(&key()).unwrap()
 }
 
 #[inline(never)]
 fn bench_hmac_sm3_key() {
-    eprintln!("HmacKey::<SM3>::from_key_material");
+    eprintln!("HMACKey::<SM3>::from_key_material");
     let key = black_box(key());
     measure(move || {
         let op = black_box(
-            <HmacKey<SM3> as FromAnyKeyMaterial>::from_key_material
-                as fn(&dyn KeyMaterialTrait) -> Result<HmacKey<SM3>, MACError>,
+            <HMACKey<SM3> as FromAnyKeyMaterial>::from_key_material
+                as fn(&dyn KeyMaterialTrait) -> Result<HMACKey<SM3>, MACError>,
         );
         let k = op(&key).unwrap();
         black_box(&k);
@@ -189,14 +189,14 @@ fn bench_hmac_sm3_key() {
 
 #[inline(never)]
 fn bench_hmac_sm3_mac_out() {
-    eprintln!("HmacKey::<SM3>::mac_out, {MSG_LEN} B");
+    eprintln!("HMACKey::<SM3>::mac_out, {MSG_LEN} B");
     let k = black_box(hmac_sm3_key());
     let msg = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut out = [0u8; 32];
         let op = black_box(
-            <HmacKey<SM3> as MacGenerationKey<32>>::mac_out
-                as fn(&HmacKey<SM3>, &[u8], &mut [u8; 32]) -> usize,
+            <HMACKey<SM3> as MACGenerationKey<32>>::mac_out
+                as fn(&HMACKey<SM3>, &[u8], &mut [u8; 32]) -> usize,
         );
         let n = op(&k, &msg, &mut out);
         print!("{:x?}", &out[..n]);

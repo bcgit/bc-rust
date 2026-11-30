@@ -14,16 +14,16 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::Mode;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey,
-    FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MacGenerationKey, MacVerificationKey,
-    NonceMacGenerationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
+    FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MACGenerationKey, MACVerificationKey,
+    NonceMACGenerationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{
     MACGenerator, MACVerifier, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::hazmat::gcm_siv::GcmSivPermutation;
+use bouncycastle_symmetric::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use bouncycastle_symmetric::modes::{
     CBC, CCM, CMAC, GCM, GCM_NONCE_LEN, GCM_SIV, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN, GMAC,
 };
@@ -33,7 +33,7 @@ use core::ops::Add;
 const BLOCK_LEN: usize = 16;
 
 /// What a run did: the cases it ran, split by the file's verdict, and the cases it could not
-/// dispatch because their parameters have no instantiation (an IV length `Gcm` does not take, a
+/// dispatch because their parameters have no instantiation (an IV length `GCM` does not take, a
 /// CCM nonce or tag size outside SP 800-38C A.1).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -104,7 +104,7 @@ fn check_algorithm(doc: &Value, algorithm: &str) {
 /// wrong -- a final block that does not unpad (`BadPadding`), or no final block at all
 /// (`NoPadding`, an empty ciphertext).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct CbcCounts {
+pub struct CBCCounts {
     /// `result: "valid"` cases run.
     pub valid: usize,
     /// `BadPadding` cases run.
@@ -113,10 +113,10 @@ pub struct CbcCounts {
     pub no_final_block: usize,
 }
 
-impl Add for CbcCounts {
-    type Output = CbcCounts;
-    fn add(self, o: CbcCounts) -> CbcCounts {
-        CbcCounts {
+impl Add for CBCCounts {
+    type Output = CBCCounts;
+    fn add(self, o: CBCCounts) -> CBCCounts {
+        CBCCounts {
             valid: self.valid + o.valid,
             bad_padding: self.bad_padding + o.bad_padding,
             no_final_block: self.no_final_block + o.no_final_block,
@@ -195,10 +195,10 @@ fn cbc_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
 pub fn cbc_pkcs7<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
     file: &str,
     algorithm: &str,
-) -> Option<CbcCounts> {
+) -> Option<CBCCounts> {
     let doc = wycheproof_json(file)?;
     check_algorithm(&doc, algorithm);
-    let mut counts = CbcCounts::default();
+    let mut counts = CBCCounts::default();
     for group in groups(&doc) {
         let iv_size_bits = group.get("ivSize").and_then(Value::as_u64).expect("ivSize");
         assert_eq!(iv_size_bits as usize, 8 * BLOCK_LEN, "CBC's IV is one block");
@@ -253,8 +253,8 @@ fn ccm_case<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usiz
     valid: bool,
 ) where
     P: Permutation<KEY_LEN>,
-    BlockCipherKey<P, CCM<NONCE_LEN, TAG_LEN>>: AeadInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
-        + AeadInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
+    BlockCipherKey<P, CCM<NONCE_LEN, TAG_LEN>>: AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
+        + AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
 {
     let key = BlockCipherKey::<P, CCM<NONCE_LEN, TAG_LEN>>::from_key_material(
         &cipher_key::<KEY_LEN>(key_bytes),
@@ -267,7 +267,7 @@ fn ccm_case<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usiz
 
     if valid {
         let mut ct = msg.to_vec();
-        let got_tag = key
+        let (_, got_tag) = key
             .encrypt_detached_inplace_nonce(&nonce, aad, &mut ct)
             .unwrap_or_else(|e| panic!("tcId {tc_id}: valid case failed to encrypt: {e:?}"));
         assert_eq!(ct, expected_ct, "tcId {tc_id}: ciphertext mismatch");
@@ -276,7 +276,7 @@ fn ccm_case<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usiz
 
     let mut plaintext = expected_ct.to_vec();
     match key.decrypt_detached_inplace(&nonce, aad, &mut plaintext, &tag) {
-        Ok(()) => {
+        Ok(_) => {
             assert!(valid, "tcId {tc_id}: an invalid vector decrypted and verified anyway");
             assert_eq!(plaintext, msg, "tcId {tc_id}: decrypted plaintext mismatch");
         }
@@ -436,7 +436,7 @@ fn gcm_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
     }
 }
 
-/// A `*_gcm_test.json` set through `BlockCipherKey<P, GCM>` at one key length. `Gcm` fixes the
+/// A `*_gcm_test.json` set through `BlockCipherKey<P, GCM>` at one key length. `GCM` fixes the
 /// nonce at 96 bits and every group in these files uses a 128-bit tag, so a case with any other
 /// IV length -- most of the file, which probes exactly that boundary -- has no instantiation and
 /// is counted as unsupported.
@@ -496,14 +496,14 @@ fn gcm_siv_case<P, const KEY_LEN: usize>(
     tag: &[u8; GCM_SIV_TAG_LEN],
     valid: bool,
 ) where
-    P: Permutation<KEY_LEN> + GcmSivPermutation,
+    P: Permutation<KEY_LEN> + GCMSIVPermutation,
 {
     let key = BlockCipherKey::<P, GCM_SIV>::from_key_material(&cipher_key::<KEY_LEN>(key_bytes))
         .expect("a wycheproof key");
 
     if valid {
         let mut ct = msg.to_vec();
-        let got_tag = key
+        let (_, got_tag) = key
             .encrypt_detached_inplace_nonce(nonce, aad, &mut ct)
             .unwrap_or_else(|e| panic!("tcId {tc_id}: valid case failed to encrypt: {e:?}"));
         assert_eq!(ct, expected_ct, "tcId {tc_id}: ciphertext mismatch");
@@ -512,7 +512,7 @@ fn gcm_siv_case<P, const KEY_LEN: usize>(
 
     let mut plaintext = expected_ct.to_vec();
     match key.decrypt_detached_inplace(nonce, aad, &mut plaintext, tag) {
-        Ok(()) => {
+        Ok(_) => {
             assert!(valid, "tcId {tc_id}: an invalid vector decrypted and verified anyway");
             assert_eq!(plaintext, msg, "tcId {tc_id}: decrypted plaintext mismatch");
         }
@@ -540,7 +540,7 @@ fn gcm_siv_case<P, const KEY_LEN: usize>(
 /// unsupported; a `valid` one would be a vector the RFC does not define, and fails.
 pub fn gcm_siv<P, const KEY_LEN: usize>(file: &str) -> Option<Counts>
 where
-    P: Permutation<KEY_LEN> + GcmSivPermutation,
+    P: Permutation<KEY_LEN> + GCMSIVPermutation,
 {
     let doc = wycheproof_json(file)?;
     check_algorithm(&doc, "AES-GCM-SIV");

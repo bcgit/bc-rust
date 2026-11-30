@@ -27,16 +27,16 @@
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::digest::sha2::SHA256;
-use bouncycastle::ec::ed::x25519::{X25519PrivateKey, X25519PublicKey};
+use bouncycastle::ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle::hybrid::hpke::{
-    HpkeAuthRecipient, HpkeAuthSender, HpkeContext, HpkeParams, HpkeRecipient, HpkeSender, NT,
+    HPKEAuthRecipient, HPKEAuthSender, HPKEContext, HPKEParams, HPKERecipient, HPKESender, NT,
     Recipient, Sender,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle::symmetric::aes::AES128Key;
 use bouncycastle::symmetric::modes::GCM;
 
-type Params<'p> = HpkeParams<'p, SHA256, AES128Key<GCM>>;
+type Params<'p> = HPKEParams<'p, SHA256, AES128Key<GCM>>;
 
 /// Runs the operation under measurement out of line, so that its frames sit below one symbol
 /// the stack-table method can root a call chain at.
@@ -72,14 +72,14 @@ const ENC: [u8; 32] = [
 
 /// A sender's context, made out of line.
 #[inline(never)]
-fn sender() -> HpkeContext<Sender, SHA256, AES128Key<GCM>> {
+fn sender() -> HPKEContext<Sender, SHA256, AES128Key<GCM>> {
     let pk = load_sk().pub_key().unwrap();
     pk.setup_sender(&mut HashDRBG_SHA512::new_from_os(), Params::new(b"info")).unwrap().1
 }
 
 /// A recipient's context, made out of line.
 #[inline(never)]
-fn recipient() -> HpkeContext<Recipient, SHA256, AES128Key<GCM>> {
+fn recipient() -> HPKEContext<Recipient, SHA256, AES128Key<GCM>> {
     load_sk().setup_recipient(&ENC, Params::new(b"info")).unwrap()
 }
 

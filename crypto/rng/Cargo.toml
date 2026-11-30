@@ -6,7 +6,7 @@ edition.workspace = true
 [features]
 # `std` adds the constructors that seed from the operating system (`new`, `new_from_os`,
 # `Default`), and `getrandom` with them; without it a DRBG is seeded by the caller alone. `alloc`
-# adds `Sp80090ADrbg::generate`, which returns a `Vec`; without it the crate links no allocator.
+# adds `SP800_90A_DRBG::generate`, which returns a `Vec`; without it the crate links no allocator.
 # Neither forwards to `bouncycastle-core` or `bouncycastle-digest`, which use nothing gated
 # there: those two dev-depend on this crate, and a forward would turn their features on in their
 # own `--no-default-features` test builds.

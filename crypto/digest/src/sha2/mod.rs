@@ -406,9 +406,9 @@ impl SHA512InitValue for SHA512Params {
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
-/// use bouncycastle_digest::hmac::HmacKey;
+/// use bouncycastle_digest::hmac::HMACKey;
 /// use bouncycastle_digest::sha2::SHA512t;
-/// let _ = <HmacKey<SHA512t<16>> as FromAnyKeyMaterial>::from_key_material;
+/// let _ = <HMACKey<SHA512t<16>> as FromAnyKeyMaterial>::from_key_material;
 /// ```
 #[derive(Clone)]
 pub struct SHA512tParams<const T: usize>;

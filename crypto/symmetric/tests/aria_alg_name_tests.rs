@@ -19,7 +19,9 @@ use bouncycastle_symmetric::aria::{
     ARIA_KW_128, ARIA_KW_192, ARIA_KW_256, ARIA_KWP_128, ARIA_KWP_192, ARIA_KWP_256, ARIA_OFB_128,
     ARIA_OFB_192, ARIA_OFB_256, ARIA128Key, BLOCK_LEN, CTR_NONCE_LEN, LANES,
 };
-use bouncycastle_symmetric::modes::{CBC, CFB, CFB8, CTR, Cbc, Cfb, Cfb8, Ctr, OFB, Ofb};
+use bouncycastle_symmetric::modes::{
+    CBC, CBCWorker, CFB, CFB8, CFB8Worker, CFBWorker, CTR, CTRWorker, OFB, OFBWorker,
+};
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
 };
@@ -100,7 +102,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<ARIA_CBC_128<'_, Encrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, ARIA128Internal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, ARIA128Internal, Encrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -111,7 +113,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<ARIA_CBC_192<'_, Decrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherDecryptor<
-                Cbc<'_, ARIA192Internal, Decrypting, BLOCK_LEN>,
+                CBCWorker<'_, ARIA192Internal, Decrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -122,7 +124,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<ARIA_CBC_256<'_, Encrypting, NoPadding>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, ARIA256Internal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, ARIA256Internal, Encrypting, BLOCK_LEN>,
                 NoPadding,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -139,43 +141,43 @@ fn the_aliases_name_the_expected_types() {
 
     assert_eq!(
         size_of::<ARIA_CFB_128<'_, Encrypting>>(),
-        size_of::<Cfb<'_, ARIA128Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, ARIA128Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CFB_192<'_, Decrypting>>(),
-        size_of::<Cfb<'_, ARIA192Internal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, ARIA192Internal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CFB_256<'_, Encrypting>>(),
-        size_of::<Cfb<'_, ARIA256Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, ARIA256Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CFB8_128<'_, Encrypting>>(),
-        size_of::<Cfb8<'_, ARIA128Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, ARIA128Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CFB8_192<'_, Decrypting>>(),
-        size_of::<Cfb8<'_, ARIA192Internal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, ARIA192Internal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CFB8_256<'_, Encrypting>>(),
-        size_of::<Cfb8<'_, ARIA256Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, ARIA256Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CTR_128<'_, Encrypting>>(),
-        size_of::<Ctr<'_, ARIA128Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, ARIA128Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CTR_192<'_, Decrypting>>(),
-        size_of::<Ctr<'_, ARIA192Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, ARIA192Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_CTR_256<'_, Encrypting>>(),
-        size_of::<Ctr<'_, ARIA256Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, ARIA256Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<ARIA_OFB_128<'_, Encrypting>>(),
-        size_of::<Ofb<'_, ARIA128Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<OFBWorker<'_, ARIA128Internal, Encrypting, BLOCK_LEN>>()
     );
 
     // ...and the key hands out exactly those types.

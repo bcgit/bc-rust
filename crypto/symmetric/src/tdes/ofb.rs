@@ -2,7 +2,7 @@
 //! which the module root re-exports.
 
 use crate::Decrypting;
-use crate::modes::Ofb;
+use crate::modes::OFBWorker;
 use crate::tdes::BLOCK_LEN;
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 
@@ -47,7 +47,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(data, message);
 /// ```
 #[allow(non_camel_case_types)]
-pub type TDES_OFB<'k, Dir> = Ofb<'k, TDESInternal, Dir, BLOCK_LEN>;
+pub type TDES_OFB<'k, Dir> = OFBWorker<'k, TDESInternal, Dir, BLOCK_LEN>;
 
 /// Two-key TDES in OFB mode, **decryption only** (SP 800-131A Rev 2 Table 1). No direction
 /// parameter: this is the `Decrypting` direction, and the key's `create_encryptor` does not
@@ -73,4 +73,4 @@ pub type TDES_OFB<'k, Dir> = Ofb<'k, TDESInternal, Dir, BLOCK_LEN>;
 /// assert_eq!(data, [0xa8, 0x6d, 0xf6, 0x79, 0x1e, 0x48, 0x2b, 0x72]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type TDES2_OFB<'k> = Ofb<'k, TDES2Internal, Decrypting, BLOCK_LEN>;
+pub type TDES2_OFB<'k> = OFBWorker<'k, TDES2Internal, Decrypting, BLOCK_LEN>;

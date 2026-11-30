@@ -1,7 +1,7 @@
 //! Type alias for SM4 in OFB mode (draft-ribose-cfrg-sm4-10 Sec 8.6; NIST SP 800-38A Sec 6.4).
 //! The docs are on [`SM4_OFB`], which the module root re-exports.
 
-use crate::modes::Ofb;
+use crate::modes::OFBWorker;
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
@@ -43,4 +43,4 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(data, message);
 /// ```
 #[allow(non_camel_case_types)]
-pub type SM4_OFB<'k, Dir> = Ofb<'k, SM4Internal, Dir, BLOCK_LEN>;
+pub type SM4_OFB<'k, Dir> = OFBWorker<'k, SM4Internal, Dir, BLOCK_LEN>;

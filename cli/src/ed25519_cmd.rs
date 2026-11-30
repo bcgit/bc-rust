@@ -5,6 +5,8 @@
 //! (RFC 8032 Section 5.1.6, steps 2 and 4), so `ed25519` holds all of stdin before it signs or
 //! verifies. Ed25519ph signs the SHA-512 digest of the message, so `ed25519ph` streams it.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::{
     CHUNK_LEN, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_input_file,
     read_secret_file, read_secret_file_or_stdin, read_stdin_all, stream_stdin, write_bytes_or_hex,
@@ -17,7 +19,7 @@ use bouncycastle::core::signature_key::{
 };
 use bouncycastle::core::traits::{PublicKey, SignatureSigner, SignatureVerifier};
 use bouncycastle::ec::ed::ed25519::{
-    Ed25519PrivateKey, Ed25519PublicKey, SIGNATURE_LEN, keygen_out, keypair_consistency_check,
+    Ed25519PrivateKey, Ed25519PublicKey, SIG_LEN, keypair_consistency_check,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -65,10 +67,11 @@ pub(crate) fn ed25519_cmd(
         Ed25519Action::Keygen => {
             // The private key is drawn straight into this key, never moved.
             let mut sk = Ed25519PrivateKey::zeroized();
-            keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk).unwrap_or_else(|e| {
-                eprintln!("Error: key generation failed: {e:?}");
-                exit(-1);
-            });
+            Ed25519PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
+                .unwrap_or_else(|e| {
+                    eprintln!("Error: key generation failed: {e:?}");
+                    exit(-1);
+                });
             let written = write_private_key(&sk, output_hex);
             // `exit` runs no destructors, so the key is dropped before a failed write exits.
             drop(sk);
@@ -155,14 +158,12 @@ enum SignFailure {
 
 /// The signature: over the message already read for Ed25519, and over stdin in chunks for
 /// Ed25519ph. Nothing here ends the process, the private key being alive throughout.
-fn sign(input: &SignInput, sk: &Ed25519PrivateKey) -> Result<[u8; SIGNATURE_LEN], SignFailure> {
+fn sign(input: &SignInput, sk: &Ed25519PrivateKey) -> Result<[u8; SIG_LEN], SignFailure> {
     match input {
-        SignInput::Message(msg) => sk.sign_deterministic(msg, None).map_err(SignFailure::Signature),
+        SignInput::Message(msg) => sk.sign_deterministic(msg, ()).map_err(SignFailure::Signature),
         SignInput::Context(ctx) => {
-            let mut signer = sk
-                .as_prehash()
-                .create_signer_deterministic(Some(ctx))
-                .map_err(SignFailure::Signature)?;
+            let mut signer =
+                sk.as_prehash().create_signer_deterministic(ctx).map_err(SignFailure::Signature)?;
             let mut stdin = std::io::stdin();
             let mut buf = [0u8; CHUNK_LEN];
             loop {
@@ -185,11 +186,11 @@ fn verify(
     match variant {
         Ed25519Variant::Pure => {
             let msg = read_stdin_all();
-            pk.verify(&msg, None, sig)
+            pk.verify(&msg, (), sig)
         }
         Ed25519Variant::Prehash { ctxfile } => {
             let ctx = read_ctx(ctxfile);
-            let mut verifier = pk.as_prehash().create_verifier(Some(&ctx)).unwrap_or_else(|e| {
+            let mut verifier = pk.as_prehash().create_verifier(&ctx).unwrap_or_else(|e| {
                 // A context that is too long is the caller's mistake, not a bad signature.
                 eprintln!("Error: {e:?}");
                 exit(-1);

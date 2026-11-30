@@ -32,11 +32,11 @@
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle::core::traits::PublicKey;
-use bouncycastle::digest::hkdf::HkdfDescription;
+use bouncycastle::digest::hkdf::HKDFDescription;
 use bouncycastle::digest::sha2::{SHA256, SHA512};
 use bouncycastle::pqc::mlkem::mlkem::MLKEMTrait;
 use bouncycastle::pqc::mlkem::{
-    KdfParams, KeyLen, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN,
+    KDFParams, KeyLen, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN,
     MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEMPrivateKeyTrait,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
@@ -575,12 +575,12 @@ fn print_struct_sizes() {
         size_of::<mlkem_lowmemory::MLKEM512PublicKey>()
     );
     println!(
-        "size_of<mlkem_lowmemory::MLKEM512PrivateKey>: {}",
-        size_of::<mlkem_lowmemory::MLKEM512PrivateKey>()
+        "size_of<mlkem_lowmemory::MLKEM512SeedPrivateKey>: {}",
+        size_of::<mlkem_lowmemory::MLKEM512SeedPrivateKey>()
     );
     println!(
-        "size_of<mlkem_lowmemory::MLKEM512PrivateKeyExpanded>: {}",
-        size_of::<mlkem_lowmemory::MLKEM512PrivateKeyExpanded>()
+        "size_of<mlkem_lowmemory::MLKEM512SeedPrivateKeyExpanded>: {}",
+        size_of::<mlkem_lowmemory::MLKEM512SeedPrivateKeyExpanded>()
     );
 
     println!("\nML-KEM-768_lowmemory");
@@ -589,12 +589,12 @@ fn print_struct_sizes() {
         size_of::<mlkem_lowmemory::MLKEM768PublicKey>()
     );
     println!(
-        "size_of<mlkem_lowmemory::MLKEM768PrivateKey>: {}",
-        size_of::<mlkem_lowmemory::MLKEM768PrivateKey>()
+        "size_of<mlkem_lowmemory::MLKEM768SeedPrivateKey>: {}",
+        size_of::<mlkem_lowmemory::MLKEM768SeedPrivateKey>()
     );
     println!(
-        "size_of<mlkem_lowmemory::MLKEM768PrivateKeyExpanded>: {}",
-        size_of::<mlkem_lowmemory::MLKEM768PrivateKeyExpanded>()
+        "size_of<mlkem_lowmemory::MLKEM768SeedPrivateKeyExpanded>: {}",
+        size_of::<mlkem_lowmemory::MLKEM768SeedPrivateKeyExpanded>()
     );
 
     println!("\nML-KEM-1024_lowmemory");
@@ -603,12 +603,12 @@ fn print_struct_sizes() {
         size_of::<mlkem_lowmemory::MLKEM1024PublicKey>()
     );
     println!(
-        "size_of<mlkem_lowmemory::MLKEM1024PrivateKey>: {}",
-        size_of::<mlkem_lowmemory::MLKEM1024PrivateKey>()
+        "size_of<mlkem_lowmemory::MLKEM1024SeedPrivateKey>: {}",
+        size_of::<mlkem_lowmemory::MLKEM1024SeedPrivateKey>()
     );
     println!(
-        "size_of<mlkem_lowmemory::MLKEM1024PrivateKeyExpanded>: {}",
-        size_of::<mlkem_lowmemory::MLKEM1024PrivateKeyExpanded>()
+        "size_of<mlkem_lowmemory::MLKEM1024SeedPrivateKeyExpanded>: {}",
+        size_of::<mlkem_lowmemory::MLKEM1024SeedPrivateKeyExpanded>()
     );
 }
 
@@ -787,7 +787,7 @@ fn bench_mlkem512_encaps() {
     let pk = load_mlkem512_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -874,7 +874,7 @@ fn bench_mlkem512_lowmemory_encaps() {
     let pk = load_mlkem512_lowmemory_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -905,7 +905,7 @@ fn bench_mlkem768_encaps() {
     let pk = load_mlkem768_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -1017,7 +1017,7 @@ fn bench_mlkem768_lowmemory_encaps() {
     let pk = load_mlkem768_lowmemory_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -1048,7 +1048,7 @@ fn bench_mlkem1024_encaps() {
     let pk = load_mlkem1024_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -1186,7 +1186,7 @@ fn bench_mlkem1024_lowmemory_encaps() {
     let pk = load_mlkem1024_lowmemory_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -1321,7 +1321,7 @@ fn bench_mlkem512_decaps() {
     // The seed is the bytes 0x00 to 0x1F, twice.
     // let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
     // let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
     // eprintln!("sk:\n{}", &hex::encode(sk.encode()));   // MLKEM512_KAT_SK
@@ -1337,7 +1337,7 @@ fn bench_mlkem512_decaps() {
 /// Derives the private key for the matching decaps bench from its seed, which is the key's
 /// encoding in this crate. See [`load_mlkem512_sk`] for why this is `#[inline(never)]`.
 #[inline(never)]
-fn load_mlkem512_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM512PrivateKey {
+fn load_mlkem512_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey {
     use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMTrait};
 
     let seed = KeyMaterial512::from_bytes_as_type(
@@ -1363,7 +1363,7 @@ fn bench_mlkem512_lowmemory_decaps() {
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
 
@@ -1603,7 +1603,7 @@ fn bench_mlkem768_decaps() {
     // The seed is the bytes 0x00 to 0x1F, twice.
     // let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
     // let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
     // eprintln!("sk:\n{}", &hex::encode(sk.encode()));   // MLKEM768_KAT_SK
@@ -1619,7 +1619,7 @@ fn bench_mlkem768_decaps() {
 /// Derives the private key for the matching decaps bench from its seed. See
 /// [`load_mlkem512_lowmemory_sk`] for why this is `#[inline(never)]`.
 #[inline(never)]
-fn load_mlkem768_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM768PrivateKey {
+fn load_mlkem768_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey {
     use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
 
     let seed = KeyMaterial512::from_bytes_as_type(
@@ -1645,7 +1645,7 @@ fn bench_mlkem768_lowmemory_decaps() {
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
 
@@ -1954,7 +1954,7 @@ fn bench_mlkem1024_decaps() {
     // The seed is the bytes 0x00 to 0x1F, twice.
     // let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
     // let (pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
     // eprintln!("sk:\n{}", &hex::encode(sk.encode()));   // MLKEM1024_KAT_SK
@@ -1970,7 +1970,7 @@ fn bench_mlkem1024_decaps() {
 /// Derives the private key for the matching decaps bench from its seed. See
 /// [`load_mlkem512_lowmemory_sk`] for why this is `#[inline(never)]`.
 #[inline(never)]
-fn load_mlkem1024_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM1024PrivateKey {
+fn load_mlkem1024_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey {
     use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMTrait};
 
     let seed = KeyMaterial512::from_bytes_as_type(
@@ -1996,7 +1996,7 @@ fn bench_mlkem1024_lowmemory_decaps() {
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
 
@@ -2199,7 +2199,7 @@ fn bench_mlkem512_lowmemory_keygen_out() {
     )
     .unwrap();
 
-    let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM512PrivateKey::zeroized();
+    let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::zeroized();
     measure(|| MLKEM512::keygen_from_seed_out(&seed, &mut sk).unwrap());
     // H(ek): the public key itself would be derived again.
     println!("{:x?}", sk.pk_hash());
@@ -2222,7 +2222,7 @@ fn bench_mlkem768_lowmemory_keygen_out() {
     )
     .unwrap();
 
-    let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM768PrivateKey::zeroized();
+    let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::zeroized();
     measure(|| MLKEM768::keygen_from_seed_out(&seed, &mut sk).unwrap());
     // H(ek): the public key itself would be derived again.
     println!("{:x?}", sk.pk_hash());
@@ -2245,7 +2245,7 @@ fn bench_mlkem1024_lowmemory_keygen_out() {
     )
     .unwrap();
 
-    let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM1024PrivateKey::zeroized();
+    let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::zeroized();
     measure(|| MLKEM1024::keygen_from_seed_out(&seed, &mut sk).unwrap());
     // H(ek): the public key itself would be derived again.
     println!("{:x?}", sk.pk_hash());
@@ -2271,7 +2271,7 @@ fn bench_mlkem512_encaps_expanded_pk() {
 
     measure(|| {
         let pk_expanded = bouncycastle::pqc::mlkem::MLKEM512PublicKeyExpanded::from(&pk);
-        let (ss, ct) = pk_expanded.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk_expanded.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2285,7 +2285,7 @@ fn bench_mlkem512_decaps_expanded_sk() {
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
 
@@ -2318,7 +2318,7 @@ fn bench_mlkem768_encaps_expanded_pk() {
 
     measure(|| {
         let pk_expanded = bouncycastle::pqc::mlkem::MLKEM768PublicKeyExpanded::from(&pk);
-        let (ss, ct) = pk_expanded.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk_expanded.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2332,7 +2332,7 @@ fn bench_mlkem768_decaps_expanded_sk() {
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
 
@@ -2365,7 +2365,7 @@ fn bench_mlkem1024_encaps_expanded_pk() {
 
     measure(|| {
         let pk_expanded = bouncycastle::pqc::mlkem::MLKEM1024PublicKeyExpanded::from(&pk);
-        let (ss, ct) = pk_expanded.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk_expanded.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2379,7 +2379,7 @@ fn bench_mlkem1024_decaps_expanded_sk() {
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
-    // let (_ss, ct) = pk.encaps_with_randomness([1u8; 32]);
+    // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
 
@@ -2402,12 +2402,12 @@ fn bench_mlkem512_kdf_encaps() {
     eprintln!("MLKEM512/KdfEncaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
     let pk = load_mlkem512_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2418,8 +2418,8 @@ fn bench_mlkem512_kdf_decaps() {
     eprintln!("MLKEM512/KdfDecaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
     let sk = load_mlkem512_sk();
 
     measure(|| {
@@ -2433,12 +2433,12 @@ fn bench_mlkem512_lowmemory_kdf_encaps() {
     eprintln!("MLKEM512_lowmemory/KdfEncaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
     let pk = load_mlkem512_lowmemory_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2449,8 +2449,8 @@ fn bench_mlkem512_lowmemory_kdf_decaps() {
     eprintln!("MLKEM512_lowmemory/KdfDecaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
     let sk = load_mlkem512_lowmemory_sk();
 
     measure(|| {
@@ -2464,12 +2464,12 @@ fn bench_mlkem768_kdf_encaps() {
     eprintln!("MLKEM768/KdfEncaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let pk = load_mlkem768_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2480,8 +2480,8 @@ fn bench_mlkem768_kdf_decaps() {
     eprintln!("MLKEM768/KdfDecaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let sk = load_mlkem768_sk();
 
     measure(|| {
@@ -2495,12 +2495,12 @@ fn bench_mlkem768_lowmemory_kdf_encaps() {
     eprintln!("MLKEM768_lowmemory/KdfEncaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let pk = load_mlkem768_lowmemory_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2511,8 +2511,8 @@ fn bench_mlkem768_lowmemory_kdf_decaps() {
     eprintln!("MLKEM768_lowmemory/KdfDecaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let sk = load_mlkem768_lowmemory_sk();
 
     measure(|| {
@@ -2526,12 +2526,12 @@ fn bench_mlkem1024_kdf_encaps() {
     eprintln!("MLKEM1024/KdfEncaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let pk = load_mlkem1024_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2542,8 +2542,8 @@ fn bench_mlkem1024_kdf_decaps() {
     eprintln!("MLKEM1024/KdfDecaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let sk = load_mlkem1024_sk();
 
     measure(|| {
@@ -2557,12 +2557,12 @@ fn bench_mlkem1024_lowmemory_kdf_encaps() {
     eprintln!("MLKEM1024_lowmemory/KdfEncaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let pk = load_mlkem1024_lowmemory_pk();
 
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -2573,8 +2573,8 @@ fn bench_mlkem1024_lowmemory_kdf_decaps() {
     eprintln!("MLKEM1024_lowmemory/KdfDecaps");
 
     let salt = hkdf_salt();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<64>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<64>);
     let sk = load_mlkem1024_lowmemory_sk();
 
     measure(|| {

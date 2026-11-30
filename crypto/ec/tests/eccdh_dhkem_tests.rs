@@ -20,6 +20,8 @@
 //! Neither the appendix nor that file has P-384 (`kem_id` 17). Its known answers are in
 //! `eccdh_dhkem_p384_bc_java_tests.rs`.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
@@ -34,12 +36,12 @@ use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey};
 use bouncycastle_ec::dhkem::{DHKEM, DHKEMParams};
-use bouncycastle_ec::eccdh::dhkem::{
-    DHKEM_P256_HKDF_SHA256, DHKEM_P384_HKDF_SHA384, DHKEM_P521_HKDF_SHA512, DhkemCurve,
+use bouncycastle_ec::dhkem::{
+    DHKEM_P256_HKDF_SHA256, DHKEM_P384_HKDF_SHA384, DHKEM_P521_HKDF_SHA512, DHKEMCurve,
     derive_key_pair,
 };
-use bouncycastle_ec::eccdh::eccdh::ECCDH;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, keygen, keygen_out};
+use bouncycastle_ec::eccdh::ECCDH;
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle_ec::{P256, P384, P521};
 use bouncycastle_rng::{DefaultRNG, HashDRBG_SHA512};
 use std::collections::HashMap;
@@ -71,7 +73,7 @@ fn run_vectors<C, const N_PK: usize, const N_SK: usize, const N_SECRET: usize>(
     kem_id: &str,
 ) -> Option<(usize, usize)>
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>>
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>>
         + Curve<PkUncompressed = [u8; N_PK], ScalarBytes = [u8; N_SK]>,
 {
     let mut derived = 0;
@@ -198,7 +200,7 @@ const A_6_1: Printed = Printed {
 /// The printed vector through `DeriveKeyPair` and `Decap`.
 fn check_printed<C, const N_PK: usize, const N_SK: usize, const N_SECRET: usize>(v: &Printed)
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>>
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>>
         + Curve<PkUncompressed = [u8; N_PK], ScalarBytes = [u8; N_SK]>,
 {
     let (pk_r, sk_r) = derive_key_pair::<C>(&seed(&hex::decode(v.ikm_r).unwrap())).unwrap();
@@ -215,7 +217,8 @@ fn the_printed_appendix_vectors_pass() {
 }
 
 fn keygen_kem<C: Curve>() -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KEMError> {
-    keygen::<C>(&mut DefaultRNG::default()).map_err(|_| KEMError::KeyGenError("keygen failed"))
+    ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default())
+        .map_err(|_| KEMError::KeyGenError("keygen failed"))
 }
 
 /// The shared KEM suites. A changed ciphertext is no longer a point on the curve, so the KEM
@@ -259,8 +262,8 @@ fn the_kems_are_named_as_rfc_9180_names_them() {
 #[test]
 fn a_ciphertext_that_is_not_an_uncompressed_point_is_refused() {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, sk) = keygen::<P256>(&mut rng).unwrap();
-    let (_, ct) = pk.encaps(&mut rng, ()).unwrap();
+    let (pk, sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
+    let (ct, _) = pk.encaps(&mut rng, ()).unwrap();
     assert!(sk.decaps(&ct, ()).is_ok());
 
     // Not a point: y changed by one bit.
@@ -318,18 +321,18 @@ fn derive_key_pair_checks_its_keying_material() {
 fn encaps_and_decaps_agree_on_every_curve() {
     fn round_trip<C, const N_ENC: usize, const N_SECRET: usize>()
     where
-        C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>> + Curve<PkUncompressed = [u8; N_ENC]>,
+        C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>> + Curve<PkUncompressed = [u8; N_ENC]>,
     {
         let mut rng = HashDRBG_SHA512::new_from_os();
-        let (pk, sk) = keygen::<C>(&mut rng).unwrap();
-        let (ss, ct) = pk.encaps(&mut rng, ()).unwrap();
+        let (pk, sk) = ECCDHPrivateKey::<C>::generate(&mut rng).unwrap();
+        let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
         let ss2 = sk.decaps(&ct, ()).unwrap();
         assert_eq!(ss.ref_to_bytes(), ss2.ref_to_bytes());
         assert_eq!(ss.key_len(), N_SECRET);
         assert_eq!(ss.key_type(), KeyType::CryptographicRandom);
         assert_eq!(ss.security_strength(), C::STRENGTH);
         // A second encapsulation uses a fresh ephemeral key.
-        let (ss3, ct3) = pk.encaps(&mut rng, ()).unwrap();
+        let (ct3, ss3) = pk.encaps(&mut rng, ()).unwrap();
         assert_ne!(ct, ct3);
         assert_ne!(ss.ref_to_bytes(), ss3.ref_to_bytes());
     }
@@ -384,12 +387,12 @@ fn an_rng_failure_during_encapsulation_is_reported_as_the_rngs() {
 /// into the secret, and the outputs are zeroized first and left so on an error.
 fn auth_round_trip<C, const N_ENC: usize, const N_SECRET: usize>()
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>> + Curve<PkUncompressed = [u8; N_ENC]>,
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>> + Curve<PkUncompressed = [u8; N_ENC]>,
 {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk_r, sk_r) = keygen::<C>(&mut rng).unwrap();
-    let (pk_s, sk_s) = keygen::<C>(&mut rng).unwrap();
-    let (pk_other, _) = keygen::<C>(&mut rng).unwrap();
+    let (pk_r, sk_r) = ECCDHPrivateKey::<C>::generate(&mut rng).unwrap();
+    let (pk_s, sk_s) = ECCDHPrivateKey::<C>::generate(&mut rng).unwrap();
+    let (pk_other, _) = ECCDHPrivateKey::<C>::generate(&mut rng).unwrap();
 
     let mut enc = [0xFFu8; N_ENC];
     let mut ss = KeyMaterial::<N_SECRET>::from_bytes(&[0xFF; 32]).unwrap();
@@ -436,7 +439,7 @@ where
     C: Curve<PkUncompressed = [u8; N_PK]>,
 {
     let mut sk = ECCDHPrivateKey::<C>::zeroized();
-    keygen_out::<C>(&mut DefaultRNG::default(), &mut sk)
+    ECCDHPrivateKey::<C>::generate_out(&mut DefaultRNG::default(), &mut sk)
         .map_err(|_| KEMError::KeyGenError("keygen_out failed"))?;
     let pk = sk.pub_key().map_err(|_| KEMError::KeyGenError("pub_key failed"))?;
     Ok((pk, sk))
@@ -452,7 +455,7 @@ fn keygen_out_and_unfilled<
     const N_SECRET: usize,
 >()
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>>
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>>
         + Curve<PkUncompressed = [u8; N_PK], ScalarBytes = [u8; N_SK], FeBytes = [u8; N_DH]>,
     ECCDH<C>: DHKEMParams<N_PK, N_SK, N_DH, PrivateKey = ECCDHPrivateKey<C>>,
 {
@@ -469,7 +472,7 @@ where
     let zero = ECCDHPrivateKey::<C>::zeroized();
     let (pk, sk) = keygen_out_kem::<C, N_PK>().unwrap();
     let mut rng = DefaultRNG::default();
-    let (_, enc) = pk.encaps(&mut rng, ()).unwrap();
+    let (enc, _) = pk.encaps(&mut rng, ()).unwrap();
     let mut ss = KeyMaterial::<N_SECRET>::new();
     assert!(refused(zero.decaps(&enc, ()).map(|_| ())));
     assert!(refused(
@@ -485,7 +488,7 @@ where
     );
     assert!(ss.ref_to_bytes().iter().all(|b| *b == 0));
     // The filled key still decapsulates what was sent to it.
-    let (sent, enc) = pk.encaps(&mut rng, ()).unwrap();
+    let (enc, sent) = pk.encaps(&mut rng, ()).unwrap();
     assert!(sk.decaps(&enc, ()).unwrap().equals(&sent));
 }
 

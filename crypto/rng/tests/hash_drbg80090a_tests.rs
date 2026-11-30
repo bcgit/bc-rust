@@ -12,7 +12,7 @@ mod tests {
     use bouncycastle_core_test_framework::DUMMY_SEED;
     use bouncycastle_rng::hazmat::NewUninitialized;
     use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
-    use bouncycastle_rng::{MIN_NONCE_LEN, Sp80090ADrbg};
+    use bouncycastle_rng::{MIN_NONCE_LEN, SP800_90A_DRBG};
 
     #[cfg(feature = "std")]
     #[test]
@@ -131,7 +131,7 @@ mod tests {
     /// `MIN_NONCE_LEN` is refused.
     #[test]
     fn a_nonce_or_a_longer_seed_is_required() {
-        fn instantiate<D: Sp80090ADrbg + NewUninitialized>(
+        fn instantiate<D: SP800_90A_DRBG + NewUninitialized>(
             seed_len: usize,
             nonce_len: usize,
             strength: SecurityStrength,
@@ -450,7 +450,7 @@ mod tests {
     /// checked against the CAVP no-reseed vectors first; the inputs are those vectors' COUNT 0.
     #[test]
     fn a_third_generate_matches_an_independent_reference() {
-        fn third<D: Sp80090ADrbg + NewUninitialized>(
+        fn third<D: SP800_90A_DRBG + NewUninitialized>(
             entropy: &str,
             nonce: &str,
             strength: SecurityStrength,

@@ -86,6 +86,19 @@ fn length_binding_differs_between_the_two() {
     let short = squeeze(16);
     let long = squeeze(32);
     assert_eq!(&long[..16], &short[..], "ParallelHashXOF: one stream, so shorter is a prefix");
+
+    // The one-shots name their length and never come back, so they are final reads: the same as
+    // the squeezer's, and not the stream's prefix.
+    let final_read = |n| {
+        let mut p = ParallelHashXOF128::new(nz(4), b"");
+        p.do_update(msg);
+        p.into_squeezer().do_output_final(n)
+    };
+    let mut out = [0xFFu8; 16];
+    assert_eq!(ParallelHashXOF128::new(nz(4), b"").xof_out(msg, &mut out), 16);
+    assert_eq!(out[..], final_read(16)[..]);
+    assert_eq!(ParallelHashXOF128::new(nz(4), b"").xof(msg, 16), final_read(16));
+    assert_ne!(out[..], final_read(32)[..16]);
 }
 
 /// A partial final byte cannot be expressed: the block count and length encodings must follow.

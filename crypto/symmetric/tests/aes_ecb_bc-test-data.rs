@@ -17,7 +17,7 @@
 //!
 //! | Vector set | Consumed by |
 //! |---|---|
-//! | `ACVP-AES-ECB` | this file (the permutation; the `Ecb` mode's own tests are toy-driven, in `crypto/symmetric/tests/modes/ecb_tests.rs`) |
+//! | `ACVP-AES-ECB` | this file (the permutation; the `ECBWorker` mode's own tests are toy-driven, in `crypto/symmetric/tests/modes/ecb_tests.rs`) |
 //! | `ACVP-AES-CBC` | `aes_cbc_bc-test-data.rs` |
 //! | `ACVP-AES-CBC-CS1` / `-CS2` / `-CS3` | nothing yet (ciphertext stealing is unimplemented) |
 //! | `ACVP-AES-CCM` | `aes_ccm_bc-test-data.rs` |

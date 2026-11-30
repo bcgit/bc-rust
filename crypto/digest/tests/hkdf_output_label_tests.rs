@@ -171,7 +171,7 @@ fn check_against_the_shared_rule<H: HKDFParams>() {
                         "extract_and_expand_out: {case}"
                     );
                 }
-                let instance = HKDF::<H>::new_with_salt(salt).unwrap();
+                let instance = HKDF::<H>::new().with_salt(salt).unwrap();
                 instance.derive_key_from_multiple_out(ikms, b"info", len, &mut okm).unwrap();
                 assert_eq!(label_of(&okm), shared_rule::<H>(&keys, len), "KDF trait: {case}");
                 if let [ikm] = ikms[..] {
@@ -254,7 +254,7 @@ fn a_secret_salt_is_credited_and_a_public_one_is_not() {
         assert_eq!(label_of(&prk), random(SecurityStrength::_128bit));
         HKDF::<SHA256>::extract_and_expand_out(&secret, ikm, b"", 32, &mut okm).unwrap();
         assert_eq!(label_of(&okm), random(SecurityStrength::_128bit));
-        let instance = HKDF::<SHA256>::new_with_salt(&secret).unwrap();
+        let instance = HKDF::<SHA256>::new().with_salt(&secret).unwrap();
         instance.derive_key_out(ikm, b"", 32, &mut okm).unwrap();
         assert_eq!(label_of(&okm), random(SecurityStrength::_128bit));
 
@@ -269,7 +269,7 @@ fn a_secret_salt_is_credited_and_a_public_one_is_not() {
         assert_eq!(label_of(&prk), UNKNOWN);
         HKDF::<SHA256>::extract_and_expand_out(&public, ikm, b"", 32, &mut okm).unwrap();
         assert_eq!(label_of(&okm), UNKNOWN);
-        let instance = HKDF::<SHA256>::new_with_salt(&public).unwrap();
+        let instance = HKDF::<SHA256>::new().with_salt(&public).unwrap();
         instance.derive_key_out(ikm, b"", 32, &mut okm).unwrap();
         assert_eq!(label_of(&okm), UNKNOWN);
     }
@@ -360,7 +360,7 @@ fn ripemd160_labels_a_seeded_derivation_random_with_no_strength() {
     assert_eq!(label_of(&okm), random(SecurityStrength::None));
     // A secret salt seeds it alone.
     let salt = key(32, KeyType::MACKey);
-    let instance = HKDF::<RIPEMD160>::new_with_salt(&salt).unwrap();
+    let instance = HKDF::<RIPEMD160>::new().with_salt(&salt).unwrap();
     instance.derive_key_out(&none, b"", 32, &mut okm).unwrap();
     assert_eq!(label_of(&okm), random(SecurityStrength::None));
 

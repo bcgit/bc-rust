@@ -83,15 +83,15 @@ pub(crate) const G_ODD_MULTIPLES_Y: [[u64; 4]; 32] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hazmat::sm2::Sm2FieldElement;
+    use crate::hazmat::sm2::SM2FieldElement;
     use crate::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
-    use crate::hazmat::sm2_point::Sm2JacobianPoint;
+    use crate::hazmat::sm2_point::SM2JacobianPoint;
 
     #[test]
     fn table_matches_the_odd_multiples_of_g_computed_by_the_point_arithmetic() {
-        let g = Sm2JacobianPoint::from_affine(
-            Sm2FieldElement::from_limbs(G_X_LIMBS),
-            Sm2FieldElement::from_limbs(G_Y_LIMBS),
+        let g = SM2JacobianPoint::from_affine(
+            SM2FieldElement::from_limbs(G_X_LIMBS),
+            SM2FieldElement::from_limbs(G_Y_LIMBS),
         );
         let two_g = g.double();
         let mut cur = g;

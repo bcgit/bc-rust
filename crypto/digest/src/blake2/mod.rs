@@ -30,7 +30,7 @@
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 //! use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
-//! use bouncycastle_core::symmetric_key::{MacGenerationKey, MacVerificationKey};
+//! use bouncycastle_core::symmetric_key::{MACGenerationKey, MACVerificationKey};
 //! use bouncycastle_core::traits::MACVerifier;
 //! use bouncycastle_digest::blake2::BLAKE2s_256_MACKey;
 //!

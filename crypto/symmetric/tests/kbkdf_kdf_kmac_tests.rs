@@ -11,10 +11,10 @@ mod common;
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::MacGenerationKey;
+use bouncycastle_core::symmetric_key::MACGenerationKey;
 use bouncycastle_core::traits::{Algorithm, KDF};
 use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key};
 use bouncycastle_symmetric::kbkdf::{KDF_KMAC128, KDF_KMAC256, MAX_KMAC_KDK_LEN};
@@ -76,22 +76,30 @@ fn is_kmac_of_the_context_at_the_length() {
     assert_eq!(kdf.label(), label);
     assert_eq!(
         kdf.derive_key(&k_in, context, 32).unwrap().ref_to_bytes(),
-        &KMAC128Key::<32>::with_params_allow_weak(&mac_key, label).unwrap().mac(context)[..]
+        &KMAC128Key::<32>::from_key_material_with_customization_allow_weak(&mac_key, label)
+            .unwrap()
+            .mac(context)[..]
     );
     assert_eq!(
         kdf.derive_key(&k_in, context, 48).unwrap().ref_to_bytes(),
-        &KMAC128Key::<48>::with_params_allow_weak(&mac_key, label).unwrap().mac(context)[..]
+        &KMAC128Key::<48>::from_key_material_with_customization_allow_weak(&mac_key, label)
+            .unwrap()
+            .mac(context)[..]
     );
     let kdf = KDF_KMAC256::new(label);
     assert_eq!(
         kdf.derive_key(&k_in, context, 64).unwrap().ref_to_bytes(),
-        &KMAC256Key::<64>::with_params(&mac_key, label).unwrap().mac(context)[..]
+        &KMAC256Key::<64>::from_key_material_with_customization(&mac_key, label)
+            .unwrap()
+            .mac(context)[..]
     );
     // The default has the empty Label.
     assert_eq!(KDF_KMAC256::default().label(), b"");
     assert_eq!(
         KDF_KMAC256::default().derive_key(&k_in, context, 64).unwrap().ref_to_bytes(),
-        &KMAC256Key::<64>::with_params(&mac_key, b"").unwrap().mac(context)[..]
+        &KMAC256Key::<64>::from_key_material_with_customization(&mac_key, b"")
+            .unwrap()
+            .mac(context)[..]
     );
 
     // L is bound: a shorter output is not a prefix of a longer one, and the Label and the

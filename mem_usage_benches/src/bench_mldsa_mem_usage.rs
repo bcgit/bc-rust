@@ -92,8 +92,8 @@ fn print_struct_sizes() {
         size_of::<mldsa_lowmemory::MLDSA44PublicKey>()
     );
     println!(
-        "size_of<mldsa_lowmemory::MLDSA44PrivateKey>: {}",
-        size_of::<mldsa_lowmemory::MLDSA44PrivateKey>()
+        "size_of<mldsa_lowmemory::MLDSA44SeedPrivateKey>: {}",
+        size_of::<mldsa_lowmemory::MLDSA44SeedPrivateKey>()
     );
 
     println!("\nML-DSA-65_lowmemory");
@@ -102,8 +102,8 @@ fn print_struct_sizes() {
         size_of::<mldsa_lowmemory::MLDSA65PublicKey>()
     );
     println!(
-        "size_of<mldsa_lowmemory::MLDSA65PrivateKey>: {}",
-        size_of::<mldsa_lowmemory::MLDSA65PrivateKey>()
+        "size_of<mldsa_lowmemory::MLDSA65SeedPrivateKey>: {}",
+        size_of::<mldsa_lowmemory::MLDSA65SeedPrivateKey>()
     );
 
     println!("\nML-DSA-87_lowmemory");
@@ -112,8 +112,8 @@ fn print_struct_sizes() {
         size_of::<mldsa_lowmemory::MLDSA87PublicKey>()
     );
     println!(
-        "size_of<mldsa_lowmemory::MLDSA87PrivateKey>: {}",
-        size_of::<mldsa_lowmemory::MLDSA87PrivateKey>()
+        "size_of<mldsa_lowmemory::MLDSA87SeedPrivateKey>: {}",
+        size_of::<mldsa_lowmemory::MLDSA87SeedPrivateKey>()
     );
 }
 
@@ -466,7 +466,7 @@ fn bench_mldsa44_sign() {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     measure(|| {
-        let mu = sk.compute_mu(msg, None).unwrap();
+        let mu = sk.compute_mu(msg, b"").unwrap();
         let sig = sk.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -495,7 +495,7 @@ fn bench_mldsa44_sign_expanded_sk() {
     measure(|| {
         // Expanded inside the measurement, as the verify_expanded_pk benches do.
         let sk_expanded = MLDSA44PrivateKeyExpanded::from(&sk);
-        let mu = sk_expanded.compute_mu(msg, None).unwrap();
+        let mu = sk_expanded.compute_mu(msg, b"").unwrap();
         let sig = sk_expanded.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -504,10 +504,10 @@ fn bench_mldsa44_sign_expanded_sk() {
 /// Loads the private key for the matching sign bench. See [`load_mldsa44_sk`] for why this is
 /// `#[inline(never)]`.
 #[inline(never)]
-fn load_mldsa44_lowmemory_sk() -> bouncycastle::pqc::mldsa_lowmemory::MLDSA44PrivateKey {
-    use bouncycastle::pqc::mldsa_lowmemory::MLDSA44PrivateKey;
+fn load_mldsa44_lowmemory_sk() -> bouncycastle::pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey {
+    use bouncycastle::pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
 
-    MLDSA44PrivateKey::from_bytes(&[
+    MLDSA44SeedPrivateKey::from_bytes(&[
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
         0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
         0x1E, 0x1F,
@@ -536,7 +536,7 @@ fn bench_mldsa44_lowmemory_sign() {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     measure(|| {
-        let mu = sk.compute_mu(msg, None).unwrap();
+        let mu = sk.compute_mu(msg, b"").unwrap();
         let sig = sk.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -842,7 +842,7 @@ fn bench_mldsa65_sign() {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     measure(|| {
-        let mu = sk.compute_mu(msg, None).unwrap();
+        let mu = sk.compute_mu(msg, b"").unwrap();
         let sig = sk.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -872,7 +872,7 @@ fn bench_mldsa65_sign_expanded_sk() {
     measure(|| {
         // Expanded inside the measurement, as the verify_expanded_pk benches do.
         let sk_expanded = MLDSA65PrivateKeyExpanded::from(&sk);
-        let mu = sk_expanded.compute_mu(msg, None).unwrap();
+        let mu = sk_expanded.compute_mu(msg, b"").unwrap();
         let sig = sk_expanded.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -881,10 +881,10 @@ fn bench_mldsa65_sign_expanded_sk() {
 /// Loads the private key for the matching sign bench. See [`load_mldsa44_sk`] for why this is
 /// `#[inline(never)]`.
 #[inline(never)]
-fn load_mldsa65_lowmemory_sk() -> bouncycastle::pqc::mldsa_lowmemory::MLDSA65PrivateKey {
-    use bouncycastle::pqc::mldsa_lowmemory::MLDSA65PrivateKey;
+fn load_mldsa65_lowmemory_sk() -> bouncycastle::pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey {
+    use bouncycastle::pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
 
-    MLDSA65PrivateKey::from_bytes(&[
+    MLDSA65SeedPrivateKey::from_bytes(&[
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
         0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
         0x1E, 0x1F,
@@ -913,7 +913,7 @@ fn bench_mldsa65_lowmemory_sign() {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     measure(|| {
-        let mu = sk.compute_mu(msg, None).unwrap();
+        let mu = sk.compute_mu(msg, b"").unwrap();
         let sig = sk.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -1277,7 +1277,7 @@ fn bench_mldsa87_sign() {
     let sk = load_mldsa87_sk();
 
     measure(|| {
-        let mu = sk.compute_mu(msg, None).unwrap();
+        let mu = sk.compute_mu(msg, b"").unwrap();
         let sig = sk.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -1307,7 +1307,7 @@ fn bench_mldsa87_sign_expanded_sk() {
     measure(|| {
         // Expanded inside the measurement, as the verify_expanded_pk benches do.
         let sk_expanded = MLDSA87PrivateKeyExpanded::from(&sk);
-        let mu = sk_expanded.compute_mu(msg, None).unwrap();
+        let mu = sk_expanded.compute_mu(msg, b"").unwrap();
         let sig = sk_expanded.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -1316,10 +1316,10 @@ fn bench_mldsa87_sign_expanded_sk() {
 /// Loads the private key for the matching sign bench. See [`load_mldsa44_sk`] for why this is
 /// `#[inline(never)]`.
 #[inline(never)]
-fn load_mldsa87_lowmemory_sk() -> bouncycastle::pqc::mldsa_lowmemory::MLDSA87PrivateKey {
-    use bouncycastle::pqc::mldsa_lowmemory::MLDSA87PrivateKey;
+fn load_mldsa87_lowmemory_sk() -> bouncycastle::pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey {
+    use bouncycastle::pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey;
 
-    MLDSA87PrivateKey::from_bytes(&[
+    MLDSA87SeedPrivateKey::from_bytes(&[
         0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E,
         0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D,
         0x1E, 0x1F,
@@ -1348,7 +1348,7 @@ fn bench_mldsa87_lowmemory_sign() {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     measure(|| {
-        let mu = sk.compute_mu(msg, None).unwrap();
+        let mu = sk.compute_mu(msg, b"").unwrap();
         let sig = sk.sign_mu_deterministic(&mu).unwrap();
         print!("{:x?}", sig);
     });
@@ -2418,7 +2418,7 @@ fn bench_mldsa44_verify() {
     // let (mldsa44_pk, _mldsa44_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
 
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa44_pk.encode()));
-    // let mu = mldsa44_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa44_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa44_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2426,7 +2426,7 @@ fn bench_mldsa44_verify() {
     let sig: [u8; MLDSA44_SIG_LEN] = MLDSA44_KAT_SIG;
 
     measure(|| {
-        if mldsa44_pk.verify(msg, None, &sig).is_ok() {
+        if mldsa44_pk.verify(msg, b"", &sig).is_ok() {
             println!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2458,7 +2458,7 @@ fn bench_mldsa44_verify_expanded_pk() {
     // let (mldsa44_pk, _mldsa44_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
 
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa44_pk.encode()));
-    // let mu = mldsa44_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa44_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa44_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2467,7 +2467,7 @@ fn bench_mldsa44_verify_expanded_pk() {
 
     measure(|| {
         let pk_expanded = MLDSA44PublicKeyExpanded::from(&mldsa44_pk);
-        if pk_expanded.verify(msg, None, &sig).is_ok() {
+        if pk_expanded.verify(msg, b"", &sig).is_ok() {
             println!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2502,7 +2502,7 @@ fn bench_mldsa44_lowmemory_verify() {
     // let (mldsa44_pk, _mldsa44_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
 
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa44_pk.encode()));
-    // let mu = mldsa44_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa44_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa44_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2510,7 +2510,7 @@ fn bench_mldsa44_lowmemory_verify() {
     let sig: [u8; MLDSA44_SIG_LEN] = MLDSA44_KAT_SIG;
 
     measure(|| {
-        if pk.verify(msg, None, &sig).is_ok() {
+        if pk.verify(msg, b"", &sig).is_ok() {
             println!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2544,7 +2544,7 @@ fn bench_mldsa65_verify() {
     // let (mldsa65_pk, mldsa65_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
     //
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa65_pk.encode()));
-    // let mu = mldsa65_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa65_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa65_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2554,7 +2554,7 @@ fn bench_mldsa65_verify() {
     let sig: [u8; MLDSA65_SIG_LEN] = MLDSA65_KAT_SIG;
 
     measure(|| {
-        if mldsa65_pk.verify(msg, None, &sig).is_ok() {
+        if mldsa65_pk.verify(msg, b"", &sig).is_ok() {
             println!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2587,7 +2587,7 @@ fn bench_mldsa65_verify_expanded_pk() {
     // let (mldsa65_pk, mldsa65_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
     //
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa65_pk.encode()));
-    // let mu = mldsa65_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa65_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa65_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2598,7 +2598,7 @@ fn bench_mldsa65_verify_expanded_pk() {
 
     measure(|| {
         let pk_expanded = MLDSA65PublicKeyExpanded::from(&mldsa65_pk);
-        if pk_expanded.verify(msg, None, &sig).is_ok() {
+        if pk_expanded.verify(msg, b"", &sig).is_ok() {
             println!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2634,7 +2634,7 @@ fn bench_mldsa65_lowmemory_verify() {
     // let (mldsa65_pk, mldsa65_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
     //
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa65_pk.encode()));
-    // let mu = mldsa65_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa65_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa65_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2642,7 +2642,7 @@ fn bench_mldsa65_lowmemory_verify() {
     let sig: [u8; MLDSA65_SIG_LEN] = MLDSA65_KAT_SIG;
 
     measure(|| {
-        if mldsa65_pk.verify(msg, None, &sig).is_ok() {
+        if mldsa65_pk.verify(msg, b"", &sig).is_ok() {
             eprintln!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2676,7 +2676,7 @@ fn bench_mldsa87_verify() {
     // let (mldsa87_pk, mldsa87_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
     //
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa87_pk.encode()));
-    // let mu = mldsa87_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa87_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa87_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2684,7 +2684,7 @@ fn bench_mldsa87_verify() {
     let sig: [u8; MLDSA87_SIG_LEN] = MLDSA87_KAT_SIG;
 
     measure(|| {
-        if pk.verify(msg, None, &sig).is_ok() {
+        if pk.verify(msg, b"", &sig).is_ok() {
             eprintln!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2717,7 +2717,7 @@ fn bench_mldsa87_verify_expanded_pk() {
     // let (mldsa87_pk, mldsa87_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
     //
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa87_pk.encode()));
-    // let mu = mldsa87_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa87_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa87_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2726,7 +2726,7 @@ fn bench_mldsa87_verify_expanded_pk() {
 
     measure(|| {
         let pk_expanded = MLDSA87PublicKeyExpanded::from(&pk);
-        if pk_expanded.verify(msg, None, &sig).is_ok() {
+        if pk_expanded.verify(msg, b"", &sig).is_ok() {
             eprintln!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2762,7 +2762,7 @@ fn bench_mldsa87_lowmemory_verify() {
     // let (mldsa87_pk, mldsa87_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
     //
     // eprintln!("pk:\n{}", &*hex::encode(&mldsa87_pk.encode()));
-    // let mu = mldsa87_sk.compute_mu(msg, None).unwrap();
+    // let mu = mldsa87_sk.compute_mu(msg, b"").unwrap();
     // let sig = mldsa87_sk.sign_mu_deterministic(&mu).unwrap();
     // eprintln!("sig:\n{}", &*hex::encode(sig));
 
@@ -2770,7 +2770,7 @@ fn bench_mldsa87_lowmemory_verify() {
     let sig: [u8; MLDSA87_SIG_LEN] = MLDSA87_KAT_SIG;
 
     measure(|| {
-        if mldsa87_pk.verify(msg, None, &sig).is_ok() {
+        if mldsa87_pk.verify(msg, b"", &sig).is_ok() {
             eprintln!("Verification succeeded!");
         } else {
             panic!("Verification failed! -- figure that out");
@@ -2857,7 +2857,7 @@ fn bench_mldsa44_lowmemory_keygen_out() {
     .unwrap();
 
     let mut pk = bouncycastle::pqc::mldsa_lowmemory::MLDSA44PublicKey::zeroized();
-    let mut sk = bouncycastle::pqc::mldsa_lowmemory::MLDSA44PrivateKey::zeroized();
+    let mut sk = bouncycastle::pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey::zeroized();
     measure(|| MLDSA44::keygen_from_seed_out(&seed, &mut pk, &mut sk).unwrap());
     println!("{:x?}", pk.encode());
 }
@@ -2878,7 +2878,7 @@ fn bench_mldsa65_lowmemory_keygen_out() {
     .unwrap();
 
     let mut pk = bouncycastle::pqc::mldsa_lowmemory::MLDSA65PublicKey::zeroized();
-    let mut sk = bouncycastle::pqc::mldsa_lowmemory::MLDSA65PrivateKey::zeroized();
+    let mut sk = bouncycastle::pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey::zeroized();
     measure(|| MLDSA65::keygen_from_seed_out(&seed, &mut pk, &mut sk).unwrap());
     println!("{:x?}", pk.encode());
 }
@@ -2899,7 +2899,7 @@ fn bench_mldsa87_lowmemory_keygen_out() {
     .unwrap();
 
     let mut pk = bouncycastle::pqc::mldsa_lowmemory::MLDSA87PublicKey::zeroized();
-    let mut sk = bouncycastle::pqc::mldsa_lowmemory::MLDSA87PrivateKey::zeroized();
+    let mut sk = bouncycastle::pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey::zeroized();
     measure(|| MLDSA87::keygen_from_seed_out(&seed, &mut pk, &mut sk).unwrap());
     println!("{:x?}", pk.encode());
 }

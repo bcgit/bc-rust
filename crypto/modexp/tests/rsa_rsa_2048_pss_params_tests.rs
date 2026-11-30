@@ -1,9 +1,13 @@
 //! RSASSA-PSS under spelled parameters, the forms RFC 8017 allows beyond the conventional
 //! pairing: MGF1 over a hash other than the message hash with a shorter salt
-//! (`Mgf1<SHA256, 32>` under SHA-512, Wycheproof's `rsa_pss_2048_sha512_mgf1sha256_32_params`),
+//! (`MGF1<SHA256, 32>` under SHA-512, Wycheproof's `rsa_pss_2048_sha512_mgf1sha256_32_params`),
 //! and no salt at all (`NoSalt<SHA256>`, Wycheproof's `rsa_pss_2048_sha256_mgf1_0`), which is
 //! deterministic and so signs through `DeterministicSigningKey`. A key is for one set of
 //! parameters, so the other set's signatures are invalid under it.
+
+use bouncycastle_core::traits::KeyPairGenerator;
+
+use bouncycastle_modexp::rsa::RSAPrivateKey;
 
 use bouncycastle_core::hazmat::WithoutCollisionResistance;
 use bouncycastle_core::hex::decode as hex_decode;
@@ -12,18 +16,19 @@ use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey,
     OneShotVerifyingKey, SigningKey,
 };
-use bouncycastle_core::traits::{Algorithm, AlgorithmInfo, SignatureSigner, XOF};
+use bouncycastle_core::traits::XOFOneShot;
+use bouncycastle_core::traits::{Algorithm, AlgorithmInfo, SignatureSigner};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA512};
 use bouncycastle_digest::sha3::{SHA3_256, SHAKE128, SHAKE256};
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
-use bouncycastle_modexp::rsa::rsa_2048::RSASSA_PSS_SHA256;
-use bouncycastle_modexp::rsa::rsassa::RsaSignatureAlgorithm;
-use bouncycastle_modexp::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
-use bouncycastle_modexp::rsa::rsassa_pss::{Conventional, Mgf1, NoSalt, PssHash, RSASSA_PSS};
-use bouncycastle_modexp::rsa::size::{RsaSize, SignatureKeyPair};
+use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
+use bouncycastle_modexp::rsa::RSASignatureAlgorithm;
+use bouncycastle_modexp::rsa::RSASize;
+use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
+use bouncycastle_modexp::rsa::{Conventional, MGF1, NoSalt, PSSHash, RSASSA_PSS};
 use bouncycastle_modexp::rsa::{RSA3072, RSA8192};
+use bouncycastle_modexp::rsa::{RSAPrivateComponents, RSAPublicComponents};
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
 use std::fs;
@@ -66,7 +71,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
 
 /// One Wycheproof RSASSA-PSS verify file under the key type `A`, checking every vector's
 /// verdict and the counts (valid, invalid).
-fn wycheproof<A: RsaSignatureAlgorithm<Size = RSA2048>>(
+fn wycheproof<A: RSASignatureAlgorithm<Size = RSA2048>>(
     file: &str,
     sha: &str,
     mgf_sha: &str,
@@ -82,13 +87,13 @@ fn wycheproof<A: RsaSignatureAlgorithm<Size = RSA2048>>(
         let n: [u64; 32] = limbs_from_hex(group["publicKey"]["modulus"].as_str().unwrap());
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .unwrap();
-        let pk = RsaPublicComponents::<RSA2048>::new(&n, e).unwrap().into_key::<A>();
+        let pk = RSAPublicComponents::<RSA2048>::new(&n, e).unwrap().into_key::<A>();
         for test in group["tests"].as_array().unwrap() {
             num_tests += 1;
             let tc_id = test["tcId"].as_u64().unwrap();
             let msg = hex_decode(test["msg"].as_str().unwrap()).unwrap();
             let sig = hex_decode(test["sig"].as_str().unwrap()).unwrap();
-            let verified = pk.verify(&msg, None, &sig).is_ok();
+            let verified = pk.verify(&msg, (), &sig).is_ok();
             match test["result"].as_str().unwrap() {
                 "valid" => {
                     assert!(verified, "tcId {tc_id}: expected valid, got invalid");
@@ -109,7 +114,7 @@ fn wycheproof<A: RsaSignatureAlgorithm<Size = RSA2048>>(
 /// RSASSA-PSS-params structure of RFC 8017 Appendix A.2.3 can carry, which §8.1 allows.
 #[test]
 fn sha512_with_mgf1_sha256_and_a_32_byte_salt_wycheproof_vectors() {
-    wycheproof::<RSASSA_PSS<RSA2048, SHA512, Mgf1<SHA256, 32>>>(
+    wycheproof::<RSASSA_PSS<RSA2048, SHA512, MGF1<SHA256, 32>>>(
         "rsa_pss_2048_sha512_mgf1sha256_32_params_test.json",
         "SHA-512",
         "SHA-256",
@@ -133,7 +138,7 @@ fn sha256_with_no_salt_wycheproof_vectors() {
 /// SHA-1 throughout: a signature over it is still verified.
 #[test]
 fn sha1_wycheproof_vectors_verify() {
-    wycheproof::<RSASSA_PSS<RSA2048, SHA1, Mgf1<SHA1, 20>>>(
+    wycheproof::<RSASSA_PSS<RSA2048, SHA1, MGF1<SHA1, 20>>>(
         "rsa_pss_2048_sha1_mgf1_20_test.json",
         "SHA-1",
         "SHA-1",
@@ -148,7 +153,7 @@ fn names_and_strengths() {
     assert_eq!(RSASSA_PSS::<RSA2048, SHA256, Conventional>::ALG_NAME, "RSASSA-PSS-SHA256");
     assert_eq!(RSASSA_PSS::<RSA2048, SHAKE128>::ALG_NAME, "RSASSA-PSS-SHAKE128");
     assert_eq!(
-        RSASSA_PSS::<RSA2048, SHA512, Mgf1<SHA256, 32>>::ALG_NAME,
+        RSASSA_PSS::<RSA2048, SHA512, MGF1<SHA256, 32>>::ALG_NAME,
         "RSASSA-PSS-SHA512-MGF1-SHA256-32"
     );
     assert_eq!(
@@ -161,7 +166,7 @@ fn names_and_strengths() {
     assert_eq!(RSASSA_PSS::<RSA8192, SHA224>::MAX_SECURITY_STRENGTH, SecurityStrength::_112bit);
     assert_eq!(RSASSA_PSS::<RSA3072, SHA512>::MAX_SECURITY_STRENGTH, RSA3072::STRENGTH);
     assert_eq!(
-        RSASSA_PSS::<RSA2048, SHA256, Mgf1<SHA512, 16>>::MAX_SECURITY_STRENGTH,
+        RSASSA_PSS::<RSA2048, SHA256, MGF1<SHA512, 16>>::MAX_SECURITY_STRENGTH,
         RSASSA_PSS::<RSA2048, SHA256>::MAX_SECURITY_STRENGTH
     );
 }
@@ -174,9 +179,9 @@ fn pss_hash_conventional_mask_and_salt_length_per_family() {
     let mut sha256 = [0u8; 48];
     let mut sha512 = [0u8; 48];
     let mut sha3 = [0u8; 48];
-    <SHA256 as PssHash>::mask(&seed, &mut sha256);
-    <SHA512 as PssHash>::mask(&seed, &mut sha512);
-    <SHA3_256 as PssHash>::mask(&seed, &mut sha3);
+    <SHA256 as PSSHash>::mask(&seed, &mut sha256);
+    <SHA512 as PSSHash>::mask(&seed, &mut sha512);
+    <SHA3_256 as PSSHash>::mask(&seed, &mut sha3);
     assert_ne!(sha256, [0u8; 48]);
     assert_ne!(sha512, [0u8; 48]);
     assert_ne!(sha3, [0u8; 48]);
@@ -184,18 +189,18 @@ fn pss_hash_conventional_mask_and_salt_length_per_family() {
     assert_ne!(sha256, sha3);
     assert_ne!(sha512, sha3);
     assert_ne!(&sha256[..32], &seed);
-    assert_eq!(<SHA224 as PssHash>::SALT_LEN, 28);
-    assert_eq!(<SHA512 as PssHash>::SALT_LEN, 64);
-    assert_eq!(<SHA3_256 as PssHash>::SALT_LEN, 32);
+    assert_eq!(<SHA224 as PSSHash>::SALT_LEN, 28);
+    assert_eq!(<SHA512 as PSSHash>::SALT_LEN, 64);
+    assert_eq!(<SHA3_256 as PSSHash>::SALT_LEN, 32);
 
     let mut shake = [0u8; 48];
     let mut xof = [0u8; 48];
-    <SHAKE256 as PssHash>::mask(&seed, &mut shake);
-    SHAKE256::default().xof_out(&seed, &mut xof);
+    <SHAKE256 as PSSHash>::mask(&seed, &mut shake);
+    SHAKE256::xof_out(&seed, &mut xof);
     assert_ne!(shake, [0u8; 48]);
     assert_eq!(shake, xof);
-    assert_eq!(<SHAKE128 as PssHash>::SALT_LEN, 32);
-    assert_eq!(<SHAKE256 as PssHash>::SALT_LEN, 64);
+    assert_eq!(<SHAKE128 as PSSHash>::SALT_LEN, 32);
+    assert_eq!(<SHAKE256 as PSSHash>::SALT_LEN, 64);
 }
 
 // The `rsa` module docs' example key (Wycheproof's rsa_pkcs1_2048_sig_gen_test.json first SHA-256 group).
@@ -236,50 +241,50 @@ const Q_INV: [u64; 16] = [
 #[test]
 fn no_salt_is_deterministic_and_parameters_do_not_mix() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let msg = b"the message to sign";
 
     let sk_none = sk.key::<RSASSA_PSS<RSA2048, SHA256, NoSalt<SHA256>>>();
     let pk_none = pk.key::<RSASSA_PSS<RSA2048, SHA256, NoSalt<SHA256>>>();
-    let a = sk_none.sign_deterministic(msg, None).unwrap();
-    let b = sk_none.sign_deterministic(msg, None).unwrap();
+    let a = sk_none.sign_deterministic(msg, ()).unwrap();
+    let b = sk_none.sign_deterministic(msg, ()).unwrap();
     assert_eq!(a, b, "no salt, no randomness");
-    pk_none.verify(msg, None, &a).unwrap();
-    let mut signer = sk_none.create_signer_deterministic(None).unwrap();
+    pk_none.verify(msg, (), &a).unwrap();
+    let mut signer = sk_none.create_signer_deterministic(()).unwrap();
     assert_eq!(signer.alg_name(), "RSASSA-PSS-SHA256-MGF1-SHA256-0");
     signer.do_update(msg);
     assert_eq!(signer.do_final().unwrap(), a);
 
-    let sk_conv = sk.key::<RSASSA_PSS_SHA256>();
-    let pk_conv = pk.key::<RSASSA_PSS_SHA256>();
-    let c = sk_conv.sign(&mut DefaultRNG::default(), msg, None).unwrap();
-    assert!(pk_conv.verify(msg, None, &a).is_err());
-    assert!(pk_none.verify(msg, None, &c).is_err());
-    let pk_16 = pk.key::<RSASSA_PSS<RSA2048, SHA256, Mgf1<SHA256, 16>>>();
-    assert!(pk_16.verify(msg, None, &a).is_err());
-    assert!(pk_16.verify(msg, None, &c).is_err());
+    let sk_conv = sk.key::<RSA2048_PSS_SHA256>();
+    let pk_conv = pk.key::<RSA2048_PSS_SHA256>();
+    let c = sk_conv.sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    assert!(pk_conv.verify(msg, (), &a).is_err());
+    assert!(pk_none.verify(msg, (), &c).is_err());
+    let pk_16 = pk.key::<RSASSA_PSS<RSA2048, SHA256, MGF1<SHA256, 16>>>();
+    assert!(pk_16.verify(msg, (), &a).is_err());
+    assert!(pk_16.verify(msg, (), &c).is_err());
 
-    let sk_16 = sk.key::<RSASSA_PSS<RSA2048, SHA256, Mgf1<SHA256, 16>>>();
-    let mut signer = sk_16.create_signer(&mut DefaultRNG::default(), None).unwrap();
+    let sk_16 = sk.key::<RSASSA_PSS<RSA2048, SHA256, MGF1<SHA256, 16>>>();
+    let mut signer = sk_16.create_signer((), &mut DefaultRNG::default()).unwrap();
     signer.set_salt([0x42u8; 16]);
     signer.do_update(msg);
     let d = signer.do_final().unwrap();
-    pk_16.verify(msg, None, &d).unwrap();
-    let mut signer = sk_16.create_signer(&mut DefaultRNG::default(), None).unwrap();
+    pk_16.verify(msg, (), &d).unwrap();
+    let mut signer = sk_16.create_signer((), &mut DefaultRNG::default()).unwrap();
     signer.set_salt([0x42u8; 16]);
     signer.do_update(msg);
     assert_eq!(signer.do_final().unwrap(), d);
-    assert!(pk_conv.verify(msg, None, &d).is_err());
+    assert!(pk_conv.verify(msg, (), &d).is_err());
 
-    let (pk_g, sk_g) = RSA2048::generate_pss_signature_key_pair_with::<SHA256, NoSalt<SHA256>>(
+    let (pk_g, sk_g) = RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA256, NoSalt<SHA256>>>::generate(
         &mut DefaultRNG::default(),
     )
     .unwrap();
-    let e = sk_g.sign_deterministic(msg, None).unwrap();
-    assert_eq!(e, sk_g.sign_deterministic(msg, None).unwrap());
-    pk_g.verify(msg, None, &e).unwrap();
+    let e = sk_g.sign_deterministic(msg, ()).unwrap();
+    assert_eq!(e, sk_g.sign_deterministic(msg, ()).unwrap());
+    pk_g.verify(msg, (), &e).unwrap();
 }
 
 /// A key over SHA-1 does not sign (the `compile_fail` examples on the algorithm types); one over
@@ -289,22 +294,22 @@ fn no_salt_is_deterministic_and_parameters_do_not_mix() {
 fn sha1_signs_only_through_the_hazmat_wrapper() {
     type Sha1 = WithoutCollisionResistance<SHA1>;
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let msg = b"the message to sign";
 
     let signer = sk.key::<RSASSA_PKCS1_v1_5<RSA2048, Sha1>>();
     assert_eq!(<RSASSA_PKCS1_v1_5<RSA2048, Sha1> as Algorithm>::ALG_NAME, "RSASSA-PKCS1-v1_5-SHA1");
-    let sig = signer.sign_deterministic(msg, None).unwrap();
-    pk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA1>>().verify(msg, None, &sig).unwrap();
-    assert!(pk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>().verify(msg, None, &sig).is_err());
+    let sig = signer.sign_deterministic(msg, ()).unwrap();
+    pk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA1>>().verify(msg, (), &sig).unwrap();
+    assert!(pk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>().verify(msg, (), &sig).is_err());
 
-    let signer = sk.key::<RSASSA_PSS<RSA2048, Sha1, Mgf1<SHA1, 20>>>();
-    let sig = signer.sign(&mut DefaultRNG::default(), msg, None).unwrap();
-    pk.key::<RSASSA_PSS<RSA2048, SHA1, Mgf1<SHA1, 20>>>().verify(msg, None, &sig).unwrap();
+    let signer = sk.key::<RSASSA_PSS<RSA2048, Sha1, MGF1<SHA1, 20>>>();
+    let sig = signer.sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    pk.key::<RSASSA_PSS<RSA2048, SHA1, MGF1<SHA1, 20>>>().verify(msg, (), &sig).unwrap();
 
     let signer = sk.key::<RSASSA_PSS<RSA2048, Sha1, NoSalt<SHA1>>>();
-    let sig = signer.sign_deterministic(msg, None).unwrap();
-    pk.key::<RSASSA_PSS<RSA2048, SHA1, NoSalt<SHA1>>>().verify(msg, None, &sig).unwrap();
+    let sig = signer.sign_deterministic(msg, ()).unwrap();
+    pk.key::<RSASSA_PSS<RSA2048, SHA1, NoSalt<SHA1>>>().verify(msg, (), &sig).unwrap();
 }

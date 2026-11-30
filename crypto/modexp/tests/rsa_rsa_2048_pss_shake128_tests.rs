@@ -12,14 +12,14 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::RNG;
 use bouncycastle_core::traits::{HashOneShot, SignatureSigner, SignatureVerifier};
-use bouncycastle_core_test_framework::signature::{CtxBehaviour, TestFrameworkSignature};
+use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_digest::sha3::SHAKE128;
+use bouncycastle_modexp::rsa;
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
+use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PSS_SHAKE128, SIG_LEN};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
-use bouncycastle_modexp::rsa::rsa_2048::{RSASSA_PSS_SHAKE128, SIG_LEN};
-use bouncycastle_modexp::rsa::rsassa;
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
 use std::fs;
@@ -30,7 +30,7 @@ use std::path::Path;
 macro_rules! sign_with_salt {
     ($ty:ty, $sk:expr, $msg:expr, $salt:expr) => {{
         let sk_typed_ty = $sk.key::<$ty>();
-        let mut signer = sk_typed_ty.create_signer(&mut DefaultRNG::default(), None).unwrap();
+        let mut signer = sk_typed_ty.create_signer((), &mut DefaultRNG::default()).unwrap();
         signer.set_salt($salt);
         signer.do_update($msg);
         signer.do_final()
@@ -71,7 +71,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
 /// The same genuine RSA-2048 keypair `rsa_rsa_2048_pkcs1_v1_5_tests.rs` recovers (from
 /// `rsa_pkcs1_2048_sig_gen_test.json`'s SHA-256 group) -- reused here as a plain, valid RSA-2048
 /// key, not because it has anything to do with SHA-256/MGF1 specifically.
-fn genuine_key() -> RsaPrivateComponents<RSA2048> {
+fn genuine_key() -> RSAPrivateComponents<RSA2048> {
     let p: [u64; 16] = [
         0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9,
         0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788,
@@ -102,46 +102,44 @@ fn genuine_key() -> RsaPrivateComponents<RSA2048> {
         0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51,
         0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
     ];
-    RsaPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("recovered CRT components must be accepted")
 }
 
 #[test]
 fn pss_shake128_sign_with_fixed_salt_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
 
     let salt = [0x42u8; 32];
-    let sig = sign_with_salt!(RSASSA_PSS_SHAKE128, &sk, b"the message to sign", salt)
+    let sig = sign_with_salt!(RSA2048_PSS_SHAKE128, &sk, b"the message to sign", salt)
         .expect("signing must succeed");
-    pk.key::<RSASSA_PSS_SHAKE128>()
-        .verify(b"the message to sign", None, &sig)
-        .expect("must verify");
+    pk.key::<RSA2048_PSS_SHAKE128>().verify(b"the message to sign", (), &sig).expect("must verify");
 
     // Deterministic given the same salt.
-    let sig2 = sign_with_salt!(RSASSA_PSS_SHAKE128, &sk, b"the message to sign", salt).unwrap();
+    let sig2 = sign_with_salt!(RSA2048_PSS_SHAKE128, &sk, b"the message to sign", salt).unwrap();
     assert_eq!(sig, sig2);
 
-    assert!(pk.key::<RSASSA_PSS_SHAKE128>().verify(b"a different message", None, &sig).is_err());
+    assert!(pk.key::<RSA2048_PSS_SHAKE128>().verify(b"a different message", (), &sig).is_err());
 }
 
 #[test]
 fn pss_shake128_sign_with_rng_produces_fresh_salts_that_both_verify() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
 
     let sig_a = sk
-        .key::<RSASSA_PSS_SHAKE128>()
-        .sign(&mut rng, b"hello", None)
+        .key::<RSA2048_PSS_SHAKE128>()
+        .sign(b"hello", (), &mut rng)
         .expect("signing must succeed");
     let sig_b = sk
-        .key::<RSASSA_PSS_SHAKE128>()
-        .sign(&mut rng, b"hello", None)
+        .key::<RSA2048_PSS_SHAKE128>()
+        .sign(b"hello", (), &mut rng)
         .expect("signing must succeed");
     assert_ne!(sig_a, sig_b, "PSS is randomized: two signatures of the same message must differ");
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(b"hello", None, &sig_a).expect("sig_a must verify");
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(b"hello", None, &sig_b).expect("sig_b must verify");
+    pk.key::<RSA2048_PSS_SHAKE128>().verify(b"hello", (), &sig_a).expect("sig_a must verify");
+    pk.key::<RSA2048_PSS_SHAKE128>().verify(b"hello", (), &sig_b).expect("sig_b must verify");
 }
 
 #[test]
@@ -161,7 +159,7 @@ fn rsa_pss_2048_shake128_wycheproof_vectors() {
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .expect("publicExponent fits in u64 for every group here");
         let pk =
-            RsaPublicComponents::<RSA2048>::new(&n, e).expect("group public key must be valid");
+            RSAPublicComponents::<RSA2048>::new(&n, e).expect("group public key must be valid");
 
         for test in group["tests"].as_array().unwrap() {
             num_tests += 1;
@@ -175,7 +173,7 @@ fn rsa_pss_2048_shake128_wycheproof_vectors() {
                 continue;
             };
 
-            let verified = pk.key::<RSASSA_PSS_SHAKE128>().verify(&msg, None, &sig).is_ok();
+            let verified = pk.key::<RSA2048_PSS_SHAKE128>().verify(&msg, (), &sig).is_ok();
             match test["result"].as_str().unwrap() {
                 "valid" => {
                     assert!(verified, "tcId {tc_id}: expected valid, got invalid");
@@ -198,9 +196,9 @@ fn rsa_pss_2048_shake128_wycheproof_vectors() {
 // ---- bouncycastle_core trait conformance ------------------------------------------------------
 
 fn fixed_keypair()
--> Result<(RsaPublicComponents<RSA2048>, RsaPrivateComponents<RSA2048>), SignatureError> {
+-> Result<(RSAPublicComponents<RSA2048>, RSAPrivateComponents<RSA2048>), SignatureError> {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001)?;
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001)?;
     Ok((pk, sk))
 }
 
@@ -209,9 +207,9 @@ fn fixed_keypair()
 /// gets the exhaustive pass once, here.
 #[test]
 fn pss_shake128_trait_conformance_suite() {
-    TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused)
-        .test_signature::<RSASSA_PSS_SHAKE128, RsaPublicKey<RSASSA_PSS_SHAKE128>, RsaPrivateKey<RSASSA_PSS_SHAKE128>, SIG_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PSS_SHAKE128>(), sk.into_key::<RSASSA_PSS_SHAKE128>())), true,
+    TestFrameworkSignature::new()
+        .test_signature::<RSA2048_PSS_SHAKE128, RSAPublicKey<RSA2048_PSS_SHAKE128>, RSAPrivateKey<RSA2048_PSS_SHAKE128>, SIG_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA2048_PSS_SHAKE128>(), sk.into_key::<RSA2048_PSS_SHAKE128>())), true,
         );
 }
 
@@ -248,7 +246,7 @@ impl RNG for FixedRng {
 
 /// `set_salt` fixes the salt on the streaming path (the counterpart of ML-DSA's
 /// `set_signer_rnd`): the result is deterministic and byte-identical to the generic
-/// `rsassa::sign_from_hash_with_salt` over the same digest and salt, while an unfixed
+/// `rsa::sign_from_hash_with_salt` over the same digest and salt, while an unfixed
 /// streamed signature is fresh.
 #[test]
 fn set_salt_fixes_the_salt_on_the_streaming_path() {
@@ -256,31 +254,30 @@ fn set_salt_fixes_the_salt_on_the_streaming_path() {
     let msg = b"fixed salt, streamed in two chunks";
     let salt = [0x42u8; 32];
 
-    let sk_rsassa_pss_shake128 = sk.key::<RSASSA_PSS_SHAKE128>();
-    let mut signer =
-        sk_rsassa_pss_shake128.create_signer(&mut DefaultRNG::default(), None).unwrap();
+    let sk_rsassa_pss_shake128 = sk.key::<RSA2048_PSS_SHAKE128>();
+    let mut signer = sk_rsassa_pss_shake128.create_signer((), &mut DefaultRNG::default()).unwrap();
     signer.set_salt(salt);
     signer.do_update(&msg[..11]);
     signer.do_update(&msg[11..]);
     let sig = signer.do_final().unwrap();
     let mut digest = [0u8; 32];
     SHAKE128::hash_out(msg, &mut digest);
-    let expected = rsassa::sign_from_hash_with_salt::<RSASSA_PSS_SHAKE128, 256>(
+    let expected = rsa::sign_from_hash_with_salt::<RSA2048_PSS_SHAKE128, 256>(
         &sk_rsassa_pss_shake128, &digest, &salt,
     )
     .unwrap();
     assert_eq!(sig, expected);
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(msg, None, &sig).unwrap();
+    pk.key::<RSA2048_PSS_SHAKE128>().verify(msg, (), &sig).unwrap();
 
-    let sk_rsassa_pss_shake128 = sk.key::<RSASSA_PSS_SHAKE128>();
-    let mut fresh = sk_rsassa_pss_shake128.create_signer(&mut DefaultRNG::default(), None).unwrap();
+    let sk_rsassa_pss_shake128 = sk.key::<RSA2048_PSS_SHAKE128>();
+    let mut fresh = sk_rsassa_pss_shake128.create_signer((), &mut DefaultRNG::default()).unwrap();
     fresh.do_update(msg);
     assert_ne!(fresh.do_final().unwrap(), sig, "without set_salt the salt is fresh");
 
     // On a verify-initialised state it has no effect.
-    let pk_rsassa_pss_shake128 = pk.key::<RSASSA_PSS_SHAKE128>();
+    let pk_rsassa_pss_shake128 = pk.key::<RSA2048_PSS_SHAKE128>();
 
-    let mut verifier = pk_rsassa_pss_shake128.create_verifier(None).unwrap();
+    let mut verifier = pk_rsassa_pss_shake128.create_verifier(()).unwrap();
     verifier.do_update(msg);
     verifier.do_verify_final(&sig).unwrap();
 }
@@ -292,17 +289,17 @@ fn set_salt_fixes_the_salt_on_the_streaming_path() {
 fn sign_takes_the_salt_from_the_callers_rng() {
     let (pk, sk) = fixed_keypair().unwrap();
     let msg = b"caller-supplied RNG";
-    let from_fixed_rng = sk.key::<RSASSA_PSS_SHAKE128>().sign(&mut FixedRng, msg, None).unwrap();
+    let from_fixed_rng = sk.key::<RSA2048_PSS_SHAKE128>().sign(msg, (), &mut FixedRng).unwrap();
     assert_eq!(
         from_fixed_rng,
-        sign_with_salt!(RSASSA_PSS_SHAKE128, &sk, msg, [0x42u8; 32]).unwrap()
+        sign_with_salt!(RSA2048_PSS_SHAKE128, &sk, msg, [0x42u8; 32]).unwrap()
     );
 
     let mut rng = DefaultRNG::default();
-    let a = sk.key::<RSASSA_PSS_SHAKE128>().sign(&mut rng, msg, None).unwrap();
-    let b = sk.key::<RSASSA_PSS_SHAKE128>().sign(&mut rng, msg, None).unwrap();
+    let a = sk.key::<RSA2048_PSS_SHAKE128>().sign(msg, (), &mut rng).unwrap();
+    let b = sk.key::<RSA2048_PSS_SHAKE128>().sign(msg, (), &mut rng).unwrap();
     assert_ne!(a, b);
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(msg, None, &a).unwrap();
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(msg, None, &b).unwrap();
-    assert!(pk.key::<RSASSA_PSS_SHAKE128>().verify(b"other", None, &a).is_err());
+    pk.key::<RSA2048_PSS_SHAKE128>().verify(msg, (), &a).unwrap();
+    pk.key::<RSA2048_PSS_SHAKE128>().verify(msg, (), &b).unwrap();
+    assert!(pk.key::<RSA2048_PSS_SHAKE128>().verify(b"other", (), &a).is_err());
 }

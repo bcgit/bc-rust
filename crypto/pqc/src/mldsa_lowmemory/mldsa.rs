@@ -8,13 +8,15 @@
 //! No worries, we got you covered!
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::{OneShotVerifyingKey, SigningKey, VerifyingKey};
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! // For illustration purposes, assume that this message was so long that it couldn't possibly
 //! // be streamed in its entirety over a network, and therefore it needs to be pre-hashed.
@@ -22,7 +24,7 @@
 //! let msg_chunk2 = b"jumped over the lazy dog";
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let mut signer = sk.create_signer(&mut rng, None).unwrap();
+//! let mut signer = sk.create_signer(b"", &mut rng).unwrap();
 //! signer.do_update(msg_chunk1);
 //! signer.do_update(msg_chunk2);
 //! let sig = signer.do_final().unwrap();
@@ -30,14 +32,14 @@
 //!
 //! // This is compatible with a verifies that takes the whole message as one chunk:
 //! let msg = b"The quick brown fox jumped over the lazy dog";
-//! match pk.verify(msg, None, &sig) {
+//! match pk.verify(msg, b"", &sig) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),
 //! }
 //!
 //! // But of course there's also a streaming API for the verifier!
-//! let mut verifier = pk.create_verifier(None).unwrap();
+//! let mut verifier = pk.create_verifier(b"").unwrap();
 //! verifier.do_update(msg_chunk1);
 //! verifier.do_update(msg_chunk2);
 //!
@@ -52,13 +54,15 @@
 //! The streaming signer also takes the signing context `ctx`, explained below.
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::SigningKey;
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! // For illustration purposes, assume that this message was so long that it couldn't possibly
 //! // be streamed in its entirety over a network, and therefore it needs to be pre-hashed.
@@ -66,7 +70,7 @@
 //! let msg_chunk2 = b"jumped over the lazy dog";
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let mut signer = sk.create_signer(&mut rng, Some(b"signing ctx value")).unwrap();
+//! let mut signer = sk.create_signer(b"signing ctx value", &mut rng).unwrap();
 //! signer.do_update(msg_chunk1);
 //! signer.do_update(msg_chunk2);
 //! let sig = signer.do_final().unwrap();
@@ -100,19 +104,21 @@
 //! along with the public key hash `tr`:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
 //!
-//! let (pk, _) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, _) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! // Let's pretend this message was so long that it couldn't possibly
 //! // streamed in its entirety over a network, and it needs to be pre-hashed.
 //! let msg = b"The quick brown fox jumped over the lazy dog";
 //!
-//! let mu: [u8; 64] = pk.compute_mu(msg, None).unwrap();
+//! let mu: [u8; 64] = pk.compute_mu(msg, b"").unwrap();
 //! ```
 //!
 //! Note: a `ctx` value (explained below) is bound into `mu` here, as the argument of `compute_mu`.
@@ -121,20 +127,22 @@
 //! be preferable to use a streaming API for computing mu:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
 //!
-//! let (pk, _) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, _) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! // Let's pretend this message was so long that it couldn't possibly
 //! // streamed in its entirety over a network, and it needs to be pre-hashed.
 //! let msg_chunk1 = b"The quick brown fox ";
 //! let msg_chunk2 = b"jumped over the lazy dog";
 //!
-//! let mut mb = pk.create_mu_builder(None).unwrap();
+//! let mut mb = pk.create_mu_builder(b"").unwrap();
 //! mb.do_update(msg_chunk1);
 //! mb.do_update(msg_chunk2);
 //! let mu = mb.do_final();
@@ -143,6 +151,8 @@
 //! Given a mu value, it is possible to compute a signature that verifies as normal (no mu's required!):
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::OneShotVerifyingKey;
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
@@ -151,17 +161,17 @@
 //!
 //! let msg = b"The quick brown fox jumped over the lazy dog";
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! // Assume this was computed somewhere else and received by the user.
 //! // Then the sender would have had to know pk!
-//! let mu: [u8; 64] = pk.compute_mu(msg, None).unwrap();
+//! let mu: [u8; 64] = pk.compute_mu(msg, b"").unwrap();
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
 //! let sig = sk.sign_mu(&mu, &mut rng).unwrap();
 //! // This is the signature value that can be saved to a file or whatever it is need.
 //!
-//! match pk.verify(msg, None, &sig) {
+//! match pk.verify(msg, b"", &sig) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -190,6 +200,8 @@
 //! Example of signing and verifying with a `ctx` value:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
@@ -199,13 +211,13 @@
 //! let msg = b"The quick brown fox";
 //! let ctx = b"FooTextDocumentFormat";
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let sig = sk.sign(&mut rng, msg, Some(ctx)).unwrap();
+//! let sig = sk.sign(msg, ctx, &mut rng).unwrap();
 //! // This is the signature value that can be saved to a file or whatever it is needed.
 //!
-//! match pk.verify(msg, Some(ctx), &sig) {
+//! match pk.verify(msg, ctx, &sig) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -244,6 +256,8 @@
 //! Example usage:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::OneShotVerifyingKey;
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
@@ -261,12 +275,12 @@
 //!
 //! // The public key is computed so that the signature can be verified by anyone; the private
 //! // key is the seed plus the public key hash `tr`, which binds the public key at signing time.
-//! let (pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+//! let (pk, sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
 //! let tr: [u8; 64] = pk.compute_tr();
 //!
 //! // Assume this was computed somewhere else, then
 //! // the party that computed it would have had to know pk
-//! let mut mb = MuBuilder::from_tr(&tr, None).unwrap();
+//! let mut mb = MuBuilder::from_tr(&tr, b"").unwrap();
 //! mb.do_update(msg);
 //! let mu: [u8; 64] = mb.do_final();
 //!
@@ -275,7 +289,7 @@
 //! let bytes_written = sk.sign_mu_out(&mu, &mut rng, &mut sig).unwrap();
 //!
 //! // it can be verified normally
-//! match pk.verify(msg, None, &sig) {
+//! match pk.verify(msg, b"", &sig) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -298,6 +312,8 @@
 //! Suspending an in-progress sign operation:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MuBuilder, MLDSATrait, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait};
 //! use bouncycastle_core::traits::Suspendable;
 //! use bouncycastle_rng::HashDRBG_SHA512;
@@ -305,9 +321,9 @@
 //! let msg_part1 = b"The quick brown fox";
 //! let msg_part2 = b" jumped over the lazy dog";
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
-//! let mut mb = pk.create_mu_builder(None).unwrap();
+//! let mut mb = pk.create_mu_builder(b"").unwrap();
 //! mb.do_update(msg_part1);
 //!
 //! // here, we'll suspend while "waiting" for the second part of the message
@@ -329,23 +345,25 @@
 //! Suspending an in-progress verify operation behaves exactly the same way:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MuBuilder, MLDSATrait, MLDSAPublicKeyTrait};
 //! use bouncycastle_core::traits::Suspendable;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_core::errors::SignatureError;
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! use bouncycastle_core::signature_key::OneShotSigningKey;
 //! // first, let's generate a signature to verify
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let sig = sk.sign(&mut rng, b"The quick brown fox jumped over the lazy dog", None).unwrap();
+//! let sig = sk.sign(b"The quick brown fox jumped over the lazy dog", b"", &mut rng).unwrap();
 //!
 //! // Now we'll verify it with a suspension in the middle
 //! let msg_part1 = b"The quick brown fox";
 //! let msg_part2 = b" jumped over the lazy dog";
 //!
-//! let mut mb = pk.create_mu_builder(None).unwrap();
+//! let mut mb = pk.create_mu_builder(b"").unwrap();
 //! mb.do_update(msg_part1);
 //!
 //! // here, we'll suspend while "waiting" for the second part of the message
@@ -890,7 +908,9 @@ pub trait MLDSATrait<P: MLDSAParams>: Sized {
     ) -> Result<(), SignatureError>;
 }
 
-impl<P: MLDSAParams> SignatureAlgorithm for MLDSA<P> {}
+impl<P: MLDSAParams> SignatureAlgorithm for MLDSA<P> {
+    type Context<'c> = &'c [u8];
+}
 
 /// Draws `rnd` (FIPS 204 Section 5.4: "the 32-byte random value 𝑟𝑛𝑑 shall be generated by the
 /// cryptographic module that generates the signature (i.e., that runs ML-DSA.Sign_internal)").
@@ -931,7 +951,7 @@ pub struct MLDSASigner<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>> {
 fn new_signer<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>>(
     sk: &'k SK,
     rnd: &[u8; MLDSA_RND_LEN],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
 ) -> Result<MLDSASigner<'k, P, SK>, SignatureError> {
     let mut signer = MLDSASigner {
         _phantom: PhantomData,
@@ -976,7 +996,7 @@ pub struct MLDSAVerifier<'k, P: MLDSAParams, PK: MLDSAPublicKeyTrait<P>, const S
 
 fn new_verifier<'k, P: MLDSAParams, PK: MLDSAPublicKeyTrait<P>, const SIG_LEN: usize>(
     pk: &'k PK,
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
 ) -> Result<MLDSAVerifier<'k, P, PK, SIG_LEN>, SignatureError> {
     Ok(MLDSAVerifier { _phantom: PhantomData, pk, mu_builder: pk.create_mu_builder(ctx)? })
 }
@@ -1018,7 +1038,7 @@ fn sign_msg_with_rnd<
 >(
     sk: &SK,
     msg: &[u8],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     rnd: &[u8; MLDSA_RND_LEN],
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
@@ -1041,8 +1061,8 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> SigningKey<MLDSA<P>, SIG_LE
 
     fn create_signer<'k>(
         &'k self,
+        ctx: &[u8],
         rng: &mut dyn RNG,
-        ctx: Option<&[u8]>,
     ) -> Result<Self::Signer<'k>, SignatureError> {
         let mut rnd = Rnd::new();
         draw_rnd(rng, &mut rnd)?;
@@ -1055,9 +1075,9 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> OneShotSigningKey<MLDSA<P>,
 {
     fn sign_out(
         &self,
-        rng: &mut dyn RNG,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
+        rng: &mut dyn RNG,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
@@ -1079,7 +1099,7 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> DeterministicSigningKey<MLD
 
     fn create_signer_deterministic<'k>(
         &'k self,
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
     ) -> Result<Self::Signer<'k>, SignatureError> {
         new_signer(self, &[0u8; MLDSA_RND_LEN], ctx)
     }
@@ -1091,7 +1111,7 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize>
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         sign_msg_with_rnd::<P, Self, SIG_LEN>(self, msg, ctx, &[0u8; MLDSA_RND_LEN], output)
@@ -1106,10 +1126,7 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> VerifyingKey<MLDSA<P>, SIG_
     where
         Self: 'k;
 
-    fn create_verifier<'k>(
-        &'k self,
-        ctx: Option<&[u8]>,
-    ) -> Result<Self::Verifier<'k>, SignatureError> {
+    fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
         new_verifier(self, ctx)
     }
 }
@@ -1117,7 +1134,7 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> VerifyingKey<MLDSA<P>, SIG_
 impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> OneShotVerifyingKey<MLDSA<P>, SIG_LEN>
     for MLDSAPublicKey<P>
 {
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
+    fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
         let verifier = VerifyingKey::<MLDSA<P>, SIG_LEN>::create_verifier(self, ctx)?;
         verify_with_verifier(verifier, msg, sig)
     }
@@ -1132,6 +1149,17 @@ pub use crate::mldsa_common::mu_builder::{MuBuilder, SUSPENDED_MU_BUILDER_STATE_
 /// [`generate`](bouncycastle_core::traits::KeyPairGenerator::generate) keeps it rather than
 /// deriving it again; [`pub_key`](bouncycastle_core::traits::KeyPairGenerator::pub_key) is
 /// [`derive_pk`](crate::mldsa_lowmemory::MLDSAPrivateKeyTrait::derive_pk), a key generation's worth of work.
+impl<P: MLDSAParams> bouncycastle_core::traits::KeyPairFromSeed<32> for MLDSASeedPrivateKey<P> {
+    /// FIPS 204 ML-DSA.KeyGen_internal from the 32-byte seed `xi`.
+    fn from_seed_out(seed: &KeyMaterial<32>, sk: &mut Self) -> Result<(), SignatureError> {
+        MLDSA::<P>::keygen_from_seed_out(seed, &mut MLDSAPublicKey::zeroized(), sk)
+    }
+
+    fn from_seed(seed: &KeyMaterial<32>) -> Result<(MLDSAPublicKey<P>, Self), SignatureError> {
+        MLDSA::<P>::keygen_from_seed(seed)
+    }
+}
+
 impl<P: MLDSAParams> bouncycastle_core::traits::KeyPairGenerator for MLDSASeedPrivateKey<P> {
     type PublicKey = MLDSAPublicKey<P>;
     type Error = SignatureError;

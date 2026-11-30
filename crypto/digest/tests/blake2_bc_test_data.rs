@@ -13,7 +13,7 @@ mod bc_test_data {
     use bouncycastle_core::hex;
     use bouncycastle_core::key_material::{KeyMaterial, KeyType};
     use bouncycastle_core::symmetric_key::{
-        FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey,
+        FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey,
     };
     use bouncycastle_core::traits::{HashOneShot, MACVerifier};
     use bouncycastle_digest::blake2::{
@@ -91,7 +91,7 @@ mod bc_test_data {
     fn check<
         const N: usize,
         HASH: HashOneShot,
-        KEY: FromAnyKeyMaterial + MacGenerationKey<N> + MacVerificationKey<N>,
+        KEY: FromAnyKeyMaterial + MACGenerationKey<N> + MACVerificationKey<N>,
     >(
         r: &Record,
     ) {

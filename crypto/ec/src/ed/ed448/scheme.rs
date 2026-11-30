@@ -19,11 +19,11 @@ use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_utils::secret::Secret;
 
 /// Octets in an Ed448 private key (RFC 8032 Section 5.2.5).
-pub const PRIVATE_KEY_LEN: usize = 57;
+pub const SK_LEN: usize = 57;
 /// Octets in an Ed448 public key (RFC 8032 Section 5.2.5).
-pub const PUBLIC_KEY_LEN: usize = POINT_LEN;
+pub const PK_LEN: usize = POINT_LEN;
 /// Octets in an Ed448 or Ed448ph signature (RFC 8032 Section 5.2.6).
-pub const SIGNATURE_LEN: usize = POINT_LEN + SCALAR_LEN;
+pub const SIG_LEN: usize = POINT_LEN + SCALAR_LEN;
 /// Octets in the pre-hash of Ed448ph, `SHAKE256(x, 64)` (RFC 8032 Section 5.2).
 pub(in crate::ed) const PREHASH_LEN: usize = 64;
 /// The longest context, in octets (RFC 8032 Section 5.2: "maximum of 255 octets").
@@ -33,8 +33,8 @@ pub const CONTEXT_MAX_LEN: usize = 255;
 const DIGEST_LEN: usize = 114;
 
 /// The encoding of the neutral element, (0, 1) (RFC 8032 Section 5.2.2).
-const NEUTRAL_ELEMENT: [u8; PUBLIC_KEY_LEN] = {
-    let mut encoding = [0; PUBLIC_KEY_LEN];
+const NEUTRAL_ELEMENT: [u8; PK_LEN] = {
+    let mut encoding = [0; PK_LEN];
     encoding[0] = 1;
     encoding
 };
@@ -87,20 +87,20 @@ pub(in crate::ed) struct ExpandedKey {
     prefix: Secret<[u8; 57]>,
     /// The public key. All zero exactly while the key is unfilled: an all-zero encoding is
     /// y = 0, which no multiple of B has, and the result check refuses.
-    A: [u8; PUBLIC_KEY_LEN],
+    A: [u8; PK_LEN],
 }
 
 impl ExpandedKey {
     /// An all-zero, unfilled value for [`Self::expand`] to fill where it will live.
     pub(in crate::ed) const fn zeroized() -> Self {
-        Self { s: Secret::new(), prefix: Secret::new(), A: [0; PUBLIC_KEY_LEN] }
+        Self { s: Secret::new(), prefix: Secret::new(), A: [0; PK_LEN] }
     }
 
     /// Back to the unfilled value, the scalar and the prefix wiped.
     pub(in crate::ed) fn clear(&mut self) {
         self.s.zeroize();
         self.prefix.zeroize();
-        self.A = [0; PUBLIC_KEY_LEN];
+        self.A = [0; PK_LEN];
     }
 
     /// Makes `self` a copy of `source`, field by field, with nothing staged on the way.
@@ -112,7 +112,7 @@ impl ExpandedKey {
 
     /// Whether [`Self::expand`] has filled the key.
     pub(in crate::ed) fn is_filled(&self) -> bool {
-        self.A != [0; PUBLIC_KEY_LEN]
+        self.A != [0; PK_LEN]
     }
 
     /// Fills `self` from the private key `sk` (RFC 8032 Section 5.2.5, steps 1 to 4).
@@ -122,10 +122,7 @@ impl ExpandedKey {
     /// multiplication fails its own result check, which no input causes, and `KeyGenError`
     /// for a private key whose public key is the neutral element (see
     /// [`Self::fill_public_key`]).
-    pub(in crate::ed) fn expand(
-        &mut self,
-        sk: &[u8; PRIVATE_KEY_LEN],
-    ) -> Result<(), SignatureError> {
+    pub(in crate::ed) fn expand(&mut self, sk: &[u8; SK_LEN]) -> Result<(), SignatureError> {
         // Step 1: "Hash the 57-byte private key using SHAKE256(x, 114), storing the digest in
         // a 114-octet large buffer, denoted h. Only the lower 57 bytes are used for
         // generating the public key."
@@ -173,7 +170,7 @@ impl ExpandedKey {
     }
 
     /// The public key, the encoding of `[s]B`; all zero for an unfilled key.
-    pub(in crate::ed) fn public_key(&self) -> &[u8; PUBLIC_KEY_LEN] {
+    pub(in crate::ed) fn public_key(&self) -> &[u8; PK_LEN] {
         &self.A
     }
 
@@ -197,7 +194,7 @@ pub(in crate::ed) fn sign(
     key: &ExpandedKey,
     context: &[u8],
     M: &[u8],
-    sig: &mut [u8; SIGNATURE_LEN],
+    sig: &mut [u8; SIG_LEN],
 ) -> Result<(), SignatureError> {
     sign_core(key, 0, context, M, sig)
 }
@@ -208,7 +205,7 @@ pub(in crate::ed) fn sign_ph(
     key: &ExpandedKey,
     context: &[u8],
     prehash: &[u8; PREHASH_LEN],
-    sig: &mut [u8; SIGNATURE_LEN],
+    sig: &mut [u8; SIG_LEN],
 ) -> Result<(), SignatureError> {
     sign_core(key, 1, context, prehash, sig)
 }
@@ -218,7 +215,7 @@ pub(in crate::ed) fn sign_ph(
 /// otherwise.
 #[allow(non_snake_case)]
 pub(in crate::ed) fn verify(
-    sig: &[u8; SIGNATURE_LEN],
+    sig: &[u8; SIG_LEN],
     A: &PublicPoint,
     context: &[u8],
     M: &[u8],
@@ -230,7 +227,7 @@ pub(in crate::ed) fn verify(
 /// Otherwise as [`verify`].
 #[allow(non_snake_case)]
 pub(in crate::ed) fn verify_ph(
-    sig: &[u8; SIGNATURE_LEN],
+    sig: &[u8; SIG_LEN],
     A: &PublicPoint,
     context: &[u8],
     prehash: &[u8; PREHASH_LEN],
@@ -266,7 +263,7 @@ fn sign_core(
     F: u8,
     context: &[u8],
     PH_M: &[u8],
-    sig: &mut [u8; SIGNATURE_LEN],
+    sig: &mut [u8; SIG_LEN],
 ) -> Result<(), SignatureError> {
     sig.fill(0);
     check_context(context)?;
@@ -313,7 +310,7 @@ fn sign_core(
 /// made.
 #[allow(non_snake_case)]
 fn verify_core(
-    sig: &[u8; SIGNATURE_LEN],
+    sig: &[u8; SIG_LEN],
     A: &PublicPoint,
     F: u8,
     context: &[u8],
@@ -331,7 +328,7 @@ fn verify_core(
 
     // Step 2: "Compute SHAKE256(dom4(F, C) || R || A || PH(M), 114), and interpret the
     // 114-octet digest as a little-endian integer k."
-    let mut A_encoded = [0_u8; PUBLIC_KEY_LEN];
+    let mut A_encoded = [0_u8; PK_LEN];
     A.encode(&mut A_encoded);
     let mut k_digest = [0_u8; DIGEST_LEN];
     let mut hash = SHAKE256::new();
@@ -1862,7 +1859,7 @@ mod tests {
     }
 
     /// The expanded key and the public key of a private key.
-    fn key_pair(sk: &[u8; PRIVATE_KEY_LEN]) -> (ExpandedKey, [u8; PUBLIC_KEY_LEN]) {
+    fn key_pair(sk: &[u8; SK_LEN]) -> (ExpandedKey, [u8; PK_LEN]) {
         let mut key = ExpandedKey::zeroized();
         key.expand(sk).unwrap();
         let pk = *key.public_key();
@@ -1883,11 +1880,11 @@ mod tests {
     /// Key generation, signing and verification on one Ed448 vector.
     fn check_ed448(name: &str, sk: &str, context: &str, pk: &str, m: &str, sig: &str) {
         let (key, public) = key_pair(&octets(sk));
-        assert_eq!(public, octets::<PUBLIC_KEY_LEN>(pk), "{name}");
+        assert_eq!(public, octets::<PK_LEN>(pk), "{name}");
         let (context, m) = (bytes(context), bytes(m));
-        let mut signature = [0xA5_u8; SIGNATURE_LEN];
+        let mut signature = [0xA5_u8; SIG_LEN];
         sign(&key, &context, &m, &mut signature).unwrap();
-        assert_eq!(signature, octets::<SIGNATURE_LEN>(sig), "{name}");
+        assert_eq!(signature, octets::<SIG_LEN>(sig), "{name}");
 
         let point = PublicPoint::decode_var(&public).unwrap();
         assert_eq!(verify(&signature, &point, &context, &m), Ok(()), "{name}");
@@ -1899,11 +1896,11 @@ mod tests {
     /// The same on one Ed448ph vector.
     fn check_ed448ph(name: &str, sk: &str, context: &str, pk: &str, m: &str, sig: &str) {
         let (key, public) = key_pair(&octets(sk));
-        assert_eq!(public, octets::<PUBLIC_KEY_LEN>(pk), "{name}");
+        assert_eq!(public, octets::<PK_LEN>(pk), "{name}");
         let (context, prehash) = (bytes(context), shake256_64(&bytes(m)));
-        let mut signature = [0xA5_u8; SIGNATURE_LEN];
+        let mut signature = [0xA5_u8; SIG_LEN];
         sign_ph(&key, &context, &prehash, &mut signature).unwrap();
-        assert_eq!(signature, octets::<SIGNATURE_LEN>(sig), "{name}");
+        assert_eq!(signature, octets::<SIG_LEN>(sig), "{name}");
 
         let point = PublicPoint::decode_var(&public).unwrap();
         assert_eq!(verify_ph(&signature, &point, &context, &prehash), Ok(()), "{name}");
@@ -1911,7 +1908,7 @@ mod tests {
 
     #[test]
     fn the_lengths_are_those_of_the_rfc() {
-        assert_eq!((PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN), (57, 57, 114));
+        assert_eq!((SK_LEN, PK_LEN, SIG_LEN), (57, 57, 114));
         assert_eq!((PREHASH_LEN, CONTEXT_MAX_LEN, DIGEST_LEN), (64, 255, 114));
     }
 
@@ -1961,7 +1958,7 @@ mod tests {
         for (sk, ..) in ED448_KATS {
             let mut digest = [0_u8; DIGEST_LEN];
             let mut hash = SHAKE256::new();
-            hash.do_update(&octets::<PRIVATE_KEY_LEN>(sk));
+            hash.do_update(&octets::<SK_LEN>(sk));
             hash.into_squeezer().do_output_out(&mut digest);
             seen_clear[0] &= digest[0];
             seen_clear[1] &= digest[55];
@@ -1993,10 +1990,10 @@ mod tests {
         let (sk, _, _, pk, _) = ED448_KATS[3];
         key.expand(&octets(sk)).unwrap();
         assert!(key.is_filled());
-        assert_eq!(*key.public_key(), octets::<PUBLIC_KEY_LEN>(pk));
-        let mut encoded = [0_u8; PUBLIC_KEY_LEN];
+        assert_eq!(*key.public_key(), octets::<PK_LEN>(pk));
+        let mut encoded = [0_u8; PK_LEN];
         key.public_point().unwrap().encode(&mut encoded);
-        assert_eq!(encoded, octets::<PUBLIC_KEY_LEN>(pk));
+        assert_eq!(encoded, octets::<PK_LEN>(pk));
 
         let mut copy = ExpandedKey::zeroized();
         copy.copy_from(&key);
@@ -2058,11 +2055,11 @@ mod tests {
         let point = PublicPoint::decode_var(&public).unwrap();
         let (context, m) = (bytes(context), bytes(m));
         assert!(!context.is_empty() && !m.is_empty());
-        let mut signature = [0_u8; SIGNATURE_LEN];
+        let mut signature = [0_u8; SIG_LEN];
         sign(&key, &context, &m, &mut signature).unwrap();
         assert_eq!(verify(&signature, &point, &context, &m), Ok(()));
 
-        for bit in 0..8 * SIGNATURE_LEN {
+        for bit in 0..8 * SIG_LEN {
             let mut changed = signature;
             changed[bit / 8] ^= 1 << (bit % 8);
             assert_eq!(verify(&changed, &point, &context, &m), FAILED, "signature bit {bit}");
@@ -2109,12 +2106,12 @@ mod tests {
         let (key, public) = key_pair(&octets(GENERATED_SK));
         let point = PublicPoint::decode_var(&public).unwrap();
         let prehash = shake256_64(b"abc");
-        assert_eq!(public, octets::<PUBLIC_KEY_LEN>(GENERATED_PK));
+        assert_eq!(public, octets::<PK_LEN>(GENERATED_PK));
 
         let mut lengths = Vec::new();
         for (ph, context, sig) in CONTEXT_KATS {
             let context = bytes(context);
-            let mut signature = [0xA5_u8; SIGNATURE_LEN];
+            let mut signature = [0xA5_u8; SIG_LEN];
             if *ph {
                 sign_ph(&key, &context, &prehash, &mut signature).unwrap();
                 assert_eq!(verify_ph(&signature, &point, &context, &prehash), Ok(()));
@@ -2122,7 +2119,7 @@ mod tests {
                 sign(&key, &context, b"abc", &mut signature).unwrap();
                 assert_eq!(verify(&signature, &point, &context, b"abc"), Ok(()));
             }
-            assert_eq!(signature, octets::<SIGNATURE_LEN>(sig), "{ph} {}", context.len());
+            assert_eq!(signature, octets::<SIG_LEN>(sig), "{ph} {}", context.len());
             lengths.push((*ph, context.len()));
         }
         assert_eq!(
@@ -2137,16 +2134,16 @@ mod tests {
         };
         assert!(too_long(check_context(&context)));
 
-        let mut signature = [0xA5_u8; SIGNATURE_LEN];
+        let mut signature = [0xA5_u8; SIG_LEN];
         sign(&key, &context[..CONTEXT_MAX_LEN], b"abc", &mut signature).unwrap();
         let good = signature;
         assert!(too_long(verify(&good, &point, &context, b"abc")));
         assert!(too_long(verify_ph(&good, &point, &context, &prehash)));
         assert!(too_long(sign(&key, &context, b"abc", &mut signature)));
-        assert_eq!(signature, [0; SIGNATURE_LEN]);
-        signature = [0xA5; SIGNATURE_LEN];
+        assert_eq!(signature, [0; SIG_LEN]);
+        signature = [0xA5; SIG_LEN];
         assert!(too_long(sign_ph(&key, &context, &prehash, &mut signature)));
-        assert_eq!(signature, [0; SIGNATURE_LEN]);
+        assert_eq!(signature, [0; SIG_LEN]);
     }
 
     /// RFC 8032 Section 5.2.7, step 1: "If any of the decodings fail (including S being out
@@ -2154,10 +2151,10 @@ mod tests {
     /// equation if they were reduced first.
     #[test]
     fn verification_rejects_s_out_of_range() {
-        let (key, public) = key_pair(&[9; PRIVATE_KEY_LEN]);
+        let (key, public) = key_pair(&[9; SK_LEN]);
         let point = PublicPoint::decode_var(&public).unwrap();
         let m = b"message";
-        let mut signature = [0_u8; SIGNATURE_LEN];
+        let mut signature = [0_u8; SIG_LEN];
         sign(&key, b"", m, &mut signature).unwrap();
         assert_eq!(verify(&signature, &point, b"", m), Ok(()));
         let l = order();
@@ -2172,15 +2169,15 @@ mod tests {
                 carry >>= 8;
             }
             assert_eq!(carry, 0);
-            assert_eq!(malleated[SIGNATURE_LEN - 1], 0);
+            assert_eq!(malleated[SIG_LEN - 1], 0);
             assert_eq!(verify(&malleated, &point, b"", m), FAILED, "S + {j} L");
         }
 
         // 2^448 + S: the limbs hold S, and the last octet the rest.
         let mut high = signature;
-        high[SIGNATURE_LEN - 1] = 1;
+        high[SIG_LEN - 1] = 1;
         assert_eq!(verify(&high, &point, b"", m), FAILED);
-        high[SIGNATURE_LEN - 1] = 0x80;
+        high[SIG_LEN - 1] = 0x80;
         assert_eq!(verify(&high, &point, b"", m), FAILED);
 
         // S = L, and L - 1, which is in range and wrong.
@@ -2204,13 +2201,13 @@ mod tests {
 
         assert_eq!(COFACTORED_KATS.len(), 7);
         for (name, sig) in COFACTORED_KATS {
-            let signature: [u8; SIGNATURE_LEN] = octets(sig);
+            let signature: [u8; SIG_LEN] = octets(sig);
             assert_eq!(verify(&signature, &point, b"", m), Ok(()), "{name}");
             // It is still a signature on this message, under this context, only.
             assert_eq!(verify(&signature, &point, b"", b"cofactorex"), FAILED, "{name}");
             assert_eq!(verify(&signature, &point, b"c", m), FAILED, "{name}");
             // It is not what the signer makes.
-            let mut own = [0_u8; SIGNATURE_LEN];
+            let mut own = [0_u8; SIG_LEN];
             sign(&key, b"", m, &mut own).unwrap();
             assert_ne!(own, signature, "{name}");
         }

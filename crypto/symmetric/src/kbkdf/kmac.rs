@@ -6,7 +6,7 @@ use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hazmat::label_kdf_output;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, Hash, KDF, XOFSqueezer};
@@ -25,18 +25,18 @@ pub const KDF_KMAC256_NAME: &str = "KDF-KMAC256";
 
 /// The two KMAC functions of SP 800-185 as the KDF uses them: "KMAC# indicates the use of
 /// either KMAC128 or KMAC256" (SP 800-108r1 Section 4.4). Sealed.
-pub trait KmacKdfParams: SHAKEParams + sealed::Sealed {
+pub trait KMACKDFParams: SHAKEParams + sealed::Sealed {
     /// The KDF's name.
     const KDF_ALG_NAME: &'static str;
 }
 
 impl sealed::Sealed for SHAKE128Params {}
-impl KmacKdfParams for SHAKE128Params {
+impl KMACKDFParams for SHAKE128Params {
     const KDF_ALG_NAME: &'static str = KDF_KMAC128_NAME;
 }
 
 impl sealed::Sealed for SHAKE256Params {}
-impl KmacKdfParams for SHAKE256Params {
+impl KMACKDFParams for SHAKE256Params {
     const KDF_ALG_NAME: &'static str = KDF_KMAC256_NAME;
 }
 
@@ -48,7 +48,7 @@ impl KmacKdfParams for SHAKE256Params {
 /// the Context, KMAC's main input. An instance holds the Label, KMAC's customization string,
 /// which it borrows and which may be empty.
 #[allow(non_camel_case_types)]
-pub struct KDF_KMAC<'l, PARAMS: KmacKdfParams> {
+pub struct KDF_KMAC<'l, PARAMS: KMACKDFParams> {
     label: &'l [u8],
     _params: PhantomData<PARAMS>,
 }
@@ -61,14 +61,14 @@ pub type KDF_KMAC128<'l> = KDF_KMAC<'l, SHAKE128Params>;
 pub type KDF_KMAC256<'l> = KDF_KMAC<'l, SHAKE256Params>;
 
 // Written out rather than derived: a derive would demand `PARAMS: Copy` of the marker.
-impl<PARAMS: KmacKdfParams> Clone for KDF_KMAC<'_, PARAMS> {
+impl<PARAMS: KMACKDFParams> Clone for KDF_KMAC<'_, PARAMS> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<PARAMS: KmacKdfParams> Copy for KDF_KMAC<'_, PARAMS> {}
+impl<PARAMS: KMACKDFParams> Copy for KDF_KMAC<'_, PARAMS> {}
 
-impl<PARAMS: KmacKdfParams> Default for KDF_KMAC<'_, PARAMS> {
+impl<PARAMS: KMACKDFParams> Default for KDF_KMAC<'_, PARAMS> {
     /// The KDF with an empty Label.
     fn default() -> Self {
         Self::new(&[])
@@ -77,14 +77,14 @@ impl<PARAMS: KmacKdfParams> Default for KDF_KMAC<'_, PARAMS> {
 
 /// Section 6.2: "KMAC128 and KMAC256 provide security strengths of no more than 128 and 256
 /// bits, respectively", which are the strengths of SHAKE128 and SHAKE256.
-impl<PARAMS: KmacKdfParams> Algorithm for KDF_KMAC<'_, PARAMS> {
+impl<PARAMS: KMACKDFParams> Algorithm for KDF_KMAC<'_, PARAMS> {
     const ALG_NAME: &'static str = PARAMS::KDF_ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = PARAMS::MAX_SECURITY_STRENGTH;
 }
 
 /// The one parameter is a readable field ([`KDF_KMAC::label`]), so the KDF describes itself:
 /// the engine is a copy.
-impl<PARAMS: KmacKdfParams> KdfDescription for KDF_KMAC<'_, PARAMS> {
+impl<PARAMS: KMACKDFParams> KDFDescription for KDF_KMAC<'_, PARAMS> {
     type Engine = Self;
 
     fn engine(&self) -> Result<Self, KDFError> {
@@ -92,7 +92,7 @@ impl<PARAMS: KmacKdfParams> KdfDescription for KDF_KMAC<'_, PARAMS> {
     }
 }
 
-impl<'l, PARAMS: KmacKdfParams> KDF_KMAC<'l, PARAMS> {
+impl<'l, PARAMS: KMACKDFParams> KDF_KMAC<'l, PARAMS> {
     /// The KDF with `label` as the Label, "an optional customization bit string; for example,
     /// Label can be an encoding of the characters "KDF" or "KDF4X" in 8-bit ASCII".
     pub fn new(label: &'l [u8]) -> Self {
@@ -164,7 +164,7 @@ impl<'l, PARAMS: KmacKdfParams> KDF_KMAC<'l, PARAMS> {
     }
 }
 
-impl<PARAMS: KmacKdfParams> KDF for KDF_KMAC<'_, PARAMS> {
+impl<PARAMS: KMACKDFParams> KDF for KDF_KMAC<'_, PARAMS> {
     /// Section 4.4 with `K_IN` the key `ikm` and `fixed_info` the Context.
     ///
     /// # Errors

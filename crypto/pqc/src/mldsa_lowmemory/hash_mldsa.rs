@@ -10,6 +10,8 @@
 //! SHAKE128); that it is an approved one (FIPS 204 Section 5.4) is the caller's to ensure:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::{
 //!     OneShotVerifyingKey, PreHashSigningKey, PreHashVerifyingKey, SigningKey,
@@ -21,21 +23,21 @@
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
 //! let msg = b"The quick brown fox jumped over the lazy dog";
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! // The worker hashes the message as it streams in ...
-//! let mut signer = sk.as_prehash::<SHA512>().create_signer(&mut rng, None).unwrap();
+//! let mut signer = sk.as_prehash::<SHA512>().create_signer(b"", &mut rng).unwrap();
 //! signer.do_update(msg);
 //! let sig = signer.do_final().unwrap();
 //!
 //! // ... or the digest is made elsewhere, even before the key exists.
 //! let ph = SHA512::hash(msg);
-//! let sig2 = sk.as_prehash::<SHA512>().sign_ph(&mut rng, &ph, None).unwrap();
+//! let sig2 = sk.as_prehash::<SHA512>().sign_ph(&ph, b"", &mut rng).unwrap();
 //!
 //! // Either verifies over the message or over the digest.
 //! let pk = pk.as_prehash::<SHA512>();
-//! pk.verify(msg, None, &sig).unwrap();
-//! match pk.verify_ph(&ph, None, &sig2) {
+//! pk.verify(msg, b"", &sig).unwrap();
+//! match pk.verify_ph(&ph, b"", &sig2) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -127,7 +129,9 @@ impl<P: MLDSAParams, H: PreHash> Algorithm for HashMLDSA<P, H> {
         weaker_of(P::MAX_SECURITY_STRENGTH, H::MAX_SECURITY_STRENGTH);
 }
 
-impl<P: MLDSAParams, H: PreHash> SignatureAlgorithm for HashMLDSA<P, H> {}
+impl<P: MLDSAParams, H: PreHash> SignatureAlgorithm for HashMLDSA<P, H> {
+    type Context<'c> = &'c [u8];
+}
 
 impl<P: MLDSAParams, H: PreHash> PreHashAlgorithm for HashMLDSA<P, H> {
     type Hash = H;
@@ -187,8 +191,7 @@ fn check_hash_strength<P: MLDSAParams, H: PreHash>() -> Result<(), SignatureErro
 }
 
 /// Algorithm 4, line 1 and Algorithm 5, line 1: the context is at most 255 bytes.
-fn parse_ctx(ctx: Option<&[u8]>) -> Result<([u8; 255], usize), SignatureError> {
-    let ctx = ctx.unwrap_or(&[]);
+fn parse_ctx(ctx: &[u8]) -> Result<([u8; 255], usize), SignatureError> {
     if ctx.len() > 255 {
         return Err(SignatureError::LengthError("ctx value is longer than 255 bytes"));
     }
@@ -221,7 +224,7 @@ pub struct HashMLDSASigner<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>, H: P
 fn new_ph_signer<'k, P: MLDSAParams, SK: MLDSAPrivateKeyTrait<P>, H: PreHash>(
     sk: &'k SK,
     rnd: &[u8; MLDSA_RND_LEN],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
 ) -> Result<HashMLDSASigner<'k, P, SK, H>, SignatureError> {
     check_hash_strength::<P, H>()?;
     check_filled_tr(sk.tr())?;
@@ -265,7 +268,7 @@ impl<P: SignatureLen<SIG_LEN>, SK: MLDSAPrivateKeyTrait<P>, H: PreHash, const SI
         sign_ph_with_rnd::<P, SK, H, SIG_LEN>(
             self.sk,
             ph,
-            Some(&self.ctx[..self.ctx_len]),
+            &self.ctx[..self.ctx_len],
             &self.rnd,
             output,
         )
@@ -283,7 +286,7 @@ fn sign_msg_with_rnd<
 >(
     sk: &SK,
     msg: &[u8],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     rnd: &[u8; MLDSA_RND_LEN],
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
@@ -309,7 +312,7 @@ fn sign_ph_with_rnd<
 >(
     sk: &SK,
     ph: &[u8],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     rnd: &[u8; MLDSA_RND_LEN],
     output: &mut [u8; SIG_LEN],
 ) -> Result<usize, SignatureError> {
@@ -331,7 +334,7 @@ fn verify_ph<
 >(
     pk: &PK,
     ph: &[u8],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     sig: &[u8],
 ) -> Result<(), SignatureError> {
     check_hash_strength::<P, H>()?;
@@ -370,7 +373,7 @@ fn new_ph_verifier<
     const SIG_LEN: usize,
 >(
     pk: &'k PK,
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
 ) -> Result<HashMLDSAVerifier<'k, P, PK, H, SIG_LEN>, SignatureError> {
     check_hash_strength::<P, H>()?;
     let (ctx, ctx_len) = parse_ctx(ctx)?;
@@ -400,7 +403,7 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
         let mut ph = [0u8; MAX_PH_LEN];
         let ph = &mut ph[..H::OUTPUT_LEN];
         self.hash.finish_into(token, ph);
-        verify_ph::<P, PK, H, SIG_LEN>(self.pk, ph, Some(&self.ctx[..self.ctx_len]), sig)
+        verify_ph::<P, PK, H, SIG_LEN>(self.pk, ph, &self.ctx[..self.ctx_len], sig)
     }
 }
 
@@ -415,25 +418,27 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
 /// ```
 /// use bouncycastle_core::signature_key::DeterministicSigningKey;
 /// use bouncycastle_core::traits::SignatureSigner;
-/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44PrivateKey;
+/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
 /// use bouncycastle_digest::sha2::SHA512;
 ///
-/// fn signer(sk: &MLDSA44PrivateKey) -> impl SignatureSigner<2420> + '_ {
-///     sk.as_prehash::<SHA512>().create_signer_deterministic(None).unwrap()
+/// fn signer(sk: &MLDSA44SeedPrivateKey) -> impl SignatureSigner<2420> + '_ {
+///     sk.as_prehash::<SHA512>().create_signer_deterministic(b"").unwrap()
 /// }
 /// ```
 ///
 /// The signer cannot outlive the key:
 ///
 /// ```compile_fail,E0597
+/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+/// use bouncycastle_core::traits::KeyPairGenerator;
 /// use bouncycastle_core::signature_key::DeterministicSigningKey;
 /// use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44, MLDSATrait};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 /// use bouncycastle_digest::sha2::SHA512;
 ///
 /// let signer = {
-///     let (_pk, sk) = MLDSA44::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
-///     sk.as_prehash::<SHA512>().create_signer_deterministic(None).unwrap()
+///     let (_pk, sk) = MLDSA44SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+///     sk.as_prehash::<SHA512>().create_signer_deterministic(b"").unwrap()
 /// };
 /// drop(signer);
 /// ```
@@ -443,27 +448,31 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
 /// message:
 ///
 /// ```compile_fail,E0277
+/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+/// use bouncycastle_core::traits::KeyPairGenerator;
 /// use bouncycastle_core::signature_key::DeterministicPreHashSigningKey;
 /// use bouncycastle_pqc::mldsa_lowmemory::hazmat::AnyStrength;
 /// use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44, MLDSATrait};
 /// use bouncycastle_digest::ripemd::RIPEMD160;
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
-/// let (_pk, sk) = MLDSA44::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+/// let (_pk, sk) = MLDSA44SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 /// let sk = sk.as_prehash::<AnyStrength<RIPEMD160>>();
-/// let _ = DeterministicPreHashSigningKey::sign_ph_deterministic(&sk, &[0u8; 20], None);
+/// let _ = DeterministicPreHashSigningKey::sign_ph_deterministic(&sk, &[0u8; 20], b"");
 /// ```
 ///
 /// ```compile_fail,E0277
+/// # use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+/// # use bouncycastle_core::traits::KeyPairGenerator;
 /// # use bouncycastle_core::signature_key::SigningKey;
 /// # use bouncycastle_pqc::mldsa_lowmemory::hazmat::AnyStrength;
 /// # use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44, MLDSATrait};
 /// # use bouncycastle_digest::ripemd::RIPEMD160;
 /// # use bouncycastle_rng::HashDRBG_SHA512;
 /// # let mut rng = HashDRBG_SHA512::new_from_os();
-/// # let (_pk, sk) = MLDSA44::keygen(&mut rng).unwrap();
+/// # let (_pk, sk) = MLDSA44SeedPrivateKey::generate(&mut rng).unwrap();
 /// let sk = sk.as_prehash::<AnyStrength<RIPEMD160>>();
-/// let _ = SigningKey::create_signer(&sk, &mut rng, None);
+/// let _ = SigningKey::create_signer(&sk, b"", &mut rng);
 /// ```
 ///
 /// It verifies as `AnyStrength<H>`, and signs where the caller names
@@ -471,6 +480,8 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
 /// well, inside `AnyStrength` or around it:
 ///
 /// ```
+/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+/// use bouncycastle_core::traits::KeyPairGenerator;
 /// use bouncycastle_core::hazmat::WithoutCollisionResistance;
 /// use bouncycastle_core::signature_key::{DeterministicPreHashSigningKey, PreHashVerifyingKey};
 /// use bouncycastle_pqc::mldsa_lowmemory::hazmat::AnyStrength;
@@ -478,10 +489,10 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
 /// use bouncycastle_digest::ripemd::RIPEMD160;
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
-/// let (pk, sk) = MLDSA44::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+/// let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 /// type H = AnyStrength<WithoutCollisionResistance<RIPEMD160>>;
-/// let sig = sk.as_prehash::<H>().sign_ph_deterministic(&[0u8; 20], None)?;
-/// pk.as_prehash::<AnyStrength<RIPEMD160>>().verify_ph(&[0u8; 20], None, &sig)?;
+/// let sig = sk.as_prehash::<H>().sign_ph_deterministic(&[0u8; 20], b"")?;
+/// pk.as_prehash::<AnyStrength<RIPEMD160>>().verify_ph(&[0u8; 20], b"", &sig)?;
 /// # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 /// ```
 ///
@@ -489,10 +500,10 @@ impl<P: SignatureLen<SIG_LEN>, PK: MLDSAPublicKeyTrait<P>, H: PreHash, const SIG
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
-/// use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44, MLDSA44PrivateKey};
+/// use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44, MLDSA44SeedPrivateKey};
 /// use bouncycastle_digest::sha2::SHA512;
 ///
-/// fn sign(sk: &MLDSA44PrivateKey) {
+/// fn sign(sk: &MLDSA44SeedPrivateKey) {
 ///     let _ = DeterministicOneShotSigningKey::<MLDSA44, 2420>::sign_deterministic(
 ///         &sk.as_prehash::<SHA512>(),
 ///         b"msg",
@@ -520,7 +531,7 @@ pub struct HashMLDSAPrivateKey<'k, P: MLDSAParams, H, SK = MLDSASeedPrivateKey<P
 /// fn verify(pk: &MLDSA44PublicKey, sig: &[u8]) {
 ///     let pk = pk.as_prehash::<SHA512>();
 ///     let _ =
-///         OneShotVerifyingKey::<HashMLDSA44_with_SHA256, 2420>::verify(&pk, b"msg", None, sig);
+///         OneShotVerifyingKey::<HashMLDSA44_with_SHA256, 2420>::verify(&pk, b"msg", b"", sig);
 /// }
 /// ```
 ///
@@ -531,7 +542,7 @@ pub struct HashMLDSAPrivateKey<'k, P: MLDSAParams, H, SK = MLDSASeedPrivateKey<P
 ///
 /// fn verify(pk: &MLDSA44PublicKey, sig: &[u8]) {
 ///     let pk = pk.as_prehash::<SHA512>();
-///     let _ = OneShotVerifyingKey::<MLDSA44, 2420>::verify(&pk, b"msg", None, sig);
+///     let _ = OneShotVerifyingKey::<MLDSA44, 2420>::verify(&pk, b"msg", b"", sig);
 /// }
 /// ```
 pub struct HashMLDSAPublicKey<'k, P: MLDSAParams, H, PK = MLDSAPublicKey<P>> {
@@ -591,8 +602,8 @@ where
 
     fn create_signer<'s>(
         &'s self,
+        ctx: &[u8],
         rng: &mut dyn RNG,
-        ctx: Option<&[u8]>,
     ) -> Result<Self::Signer<'s>, SignatureError> {
         let mut rnd = Rnd::new();
         draw_rnd(rng, &mut rnd)?;
@@ -609,9 +620,9 @@ where
 {
     fn sign_out(
         &self,
-        rng: &mut dyn RNG,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
+        rng: &mut dyn RNG,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
@@ -636,7 +647,7 @@ where
 
     fn create_signer_deterministic<'s>(
         &'s self,
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
     ) -> Result<Self::Signer<'s>, SignatureError> {
         new_ph_signer(self.sk, &[0u8; MLDSA_RND_LEN], ctx)
     }
@@ -652,7 +663,7 @@ where
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         sign_msg_with_rnd::<P, SK, H, SIG_LEN>(self.sk, msg, ctx, &[0u8; MLDSA_RND_LEN], output)
@@ -668,9 +679,9 @@ where
 {
     fn sign_ph_out(
         &self,
-        rng: &mut dyn RNG,
         ph: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
+        rng: &mut dyn RNG,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
@@ -690,7 +701,7 @@ where
     fn sign_ph_deterministic_out(
         &self,
         ph: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         sign_ph_with_rnd::<P, SK, H, SIG_LEN>(self.sk, ph, ctx, &[0u8; MLDSA_RND_LEN], output)
@@ -712,10 +723,7 @@ where
     where
         Self: 's;
 
-    fn create_verifier<'s>(
-        &'s self,
-        ctx: Option<&[u8]>,
-    ) -> Result<Self::Verifier<'s>, SignatureError> {
+    fn create_verifier<'s>(&'s self, ctx: &[u8]) -> Result<Self::Verifier<'s>, SignatureError> {
         new_ph_verifier(self.pk, ctx)
     }
 }
@@ -727,7 +735,7 @@ where
     H: PreHash,
     PK: MLDSAPublicKeyTrait<P>,
 {
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
+    fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
         verify_with_verifier(self.create_verifier(ctx)?, msg, sig)
     }
 }
@@ -739,7 +747,7 @@ where
     H: PreHash,
     PK: MLDSAPublicKeyTrait<P>,
 {
-    fn verify_ph(&self, ph: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
+    fn verify_ph(&self, ph: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
         verify_ph::<P, PK, H, SIG_LEN>(self.pk, ph, ctx, sig)
     }
 }

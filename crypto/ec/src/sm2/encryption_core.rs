@@ -13,11 +13,11 @@
 //! the conversions to bytes and SM3's compression function pass such values through locals and
 //! spilled registers that zeroizing the named values does not reach.
 
-use crate::hazmat::sm2::Sm2FieldElement;
+use crate::hazmat::sm2::SM2FieldElement;
 use crate::hazmat::sm2_comb::comb_multiply_base_point;
 use crate::hazmat::sm2_mul::multiply_point;
-use crate::hazmat::sm2_point::Sm2JacobianPoint;
-use crate::hazmat::sm2_scalar::Sm2Scalar;
+use crate::hazmat::sm2_point::SM2JacobianPoint;
+use crate::hazmat::sm2_scalar::SM2Scalar;
 use crate::hazmat::sm2_sec1;
 use crate::rng_draw::fill_bytes;
 use crate::sm2::extra_bits::reduce_wide_bits_mod_n_minus_1;
@@ -138,7 +138,7 @@ fn xor_t_and_absorb_message(
 /// `x2 || y2` as the 64 bytes the key derivation function and `C3` take, each coordinate
 /// converted as GB/T 32918.1-2016 Section 4.2.6 does a field element (32 bytes, big-endian),
 /// which step A4 names; the English translation of GM/T 0003.1-2012 numbers it 4.2.5.
-fn z_bytes(x2: &Sm2FieldElement, y2: &Sm2FieldElement) -> Secret<[u8; 64]> {
+fn z_bytes(x2: &SM2FieldElement, y2: &SM2FieldElement) -> Secret<[u8; 64]> {
     let mut z = Secret::<[u8; 64]>::new();
     z[..32].copy_from_slice(&sm2_sec1::be_bytes_from_limbs(&x2.to_limbs()));
     z[32..].copy_from_slice(&sm2_sec1::be_bytes_from_limbs(&y2.to_limbs()));
@@ -154,8 +154,8 @@ fn z_bytes(x2: &Sm2FieldElement, y2: &Sm2FieldElement) -> Secret<[u8; 64]> {
 /// neither `[k]G` nor `[k]PB` is the point at infinity; the second case is there so that
 /// nothing is derived from the identity's coordinates should that ever not hold.
 fn encrypt_with_k(
-    k: &Sm2Scalar,
-    pb: &Sm2JacobianPoint,
+    k: &SM2Scalar,
+    pb: &SM2JacobianPoint,
     buf: &mut [u8],
     c1: &mut [u8; C1_LEN],
     c3: &mut [u8; C3_LEN],
@@ -218,8 +218,8 @@ fn encrypt_with_k(
 /// `c1_point` has passed step B1, so it has order `n`, and `dB` is in `[1, n-2]`, so `[dB]C1`
 /// is not the point at infinity; if it is all the same, the result is FALSE.
 fn decrypt_with_d(
-    d: &Sm2Scalar,
-    c1_point: &Sm2JacobianPoint,
+    d: &SM2Scalar,
+    c1_point: &SM2JacobianPoint,
     c3: &[u8; C3_LEN],
     buf: &mut [u8],
 ) -> Condition<u32> {
@@ -273,7 +273,7 @@ pub(in crate::sm2) const KEY_WIPED_STACK_WORDS: usize = 512;
 #[inline(never)]
 fn encrypt_attempt_in_own_frame(
     wide_bits: &[u8; EXTRA_BITS_DRBG_OUTPUT_LEN],
-    pb: &Sm2JacobianPoint,
+    pb: &SM2JacobianPoint,
     buf: &mut [u8],
     c1: &mut [u8; C1_LEN],
     c3: &mut [u8; C3_LEN],
@@ -286,8 +286,8 @@ fn encrypt_attempt_in_own_frame(
 /// [`decrypt_with_d`], never inlined, for the same reason.
 #[inline(never)]
 fn decrypt_in_own_frame(
-    d: &Sm2Scalar,
-    c1_point: &Sm2JacobianPoint,
+    d: &SM2Scalar,
+    c1_point: &SM2JacobianPoint,
     c3: &[u8; C3_LEN],
     buf: &mut [u8],
 ) -> Condition<u32> {
@@ -299,8 +299,8 @@ fn decrypt_in_own_frame(
 ///
 /// On an error `buf` holds the message as it was given.
 pub(in crate::sm2) fn encrypt_detached_inplace(
-    pb_x: &Sm2FieldElement,
-    pb_y: &Sm2FieldElement,
+    pb_x: &SM2FieldElement,
+    pb_y: &SM2FieldElement,
     rng: &mut dyn RNG,
     buf: &mut [u8],
 ) -> Result<([u8; C1_LEN], [u8; C3_LEN]), PublicKeyEncryptionError> {
@@ -313,7 +313,7 @@ pub(in crate::sm2) fn encrypt_detached_inplace(
     // (GM/T 0003.5-2012 gives none among the curve's parameters and its Annex B states
     // "cofactor h: 1"; `crate::hazmat::sm2_sec1` derives it), so S is PB, and a public key that
     // exists is a point on the curve and so not the point at infinity.
-    let pb = Sm2JacobianPoint::from_affine(*pb_x, *pb_y);
+    let pb = SM2JacobianPoint::from_affine(*pb_x, *pb_y);
 
     let mut c1 = [0u8; C1_LEN];
     let mut c3 = [0u8; C3_LEN];
@@ -335,7 +335,7 @@ pub(in crate::sm2) fn encrypt_detached_inplace(
 ///
 /// On an error `buf` is zeroized.
 pub(in crate::sm2) fn decrypt_detached_inplace(
-    d: &Sm2Scalar,
+    d: &SM2Scalar,
     c1: &[u8; C1_LEN],
     c3: &[u8; C3_LEN],
     buf: &mut [u8],
@@ -419,12 +419,12 @@ mod tests {
     /// `SM3(x2 || 4d || y2)` for that `k`.
     const ZERO_T_C3: &str = "ae0472e858ff7f757df1d97567fd4889d0f340ed959cf70756029aaeff7d5f6e";
 
-    fn pb() -> Sm2JacobianPoint {
+    fn pb() -> SM2JacobianPoint {
         sm2_sec1::decode_point(&hex::<65>(PB)).unwrap()
     }
 
-    fn scalar(s: &str) -> Sm2Scalar {
-        Sm2Scalar::from_be_bytes(&hex::<32>(s))
+    fn scalar(s: &str) -> SM2Scalar {
+        SM2Scalar::from_be_bytes(&hex::<32>(s))
     }
 
     /// The 40 bytes that step A1's reduction turns into `k`: `k - 1`, since the reduction is
@@ -506,7 +506,7 @@ mod tests {
 
     #[test]
     fn encryption_reports_an_all_zero_t_and_leaves_the_message() {
-        let k = Sm2Scalar::from_be_bytes(&k_zero_t_bytes());
+        let k = SM2Scalar::from_be_bytes(&k_zero_t_bytes());
         let (x2, y2) = multiply_point(&k, &pb()).affine_of_nonidentity();
         let mut kdf = KeyDerivation::new(&z_bytes(&x2, &y2));
         assert_eq!(*kdf.next_block(), hex::<32>(ZERO_T_BLOCK));
@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(buf, [0]);
 
         // The control: the same C1 and the hash over two bytes, whose t is 00 cc, decrypts.
-        let (x2, y2) = multiply_point(&Sm2Scalar::from_be_bytes(&k_zero_t_bytes()), &pb())
+        let (x2, y2) = multiply_point(&SM2Scalar::from_be_bytes(&k_zero_t_bytes()), &pb())
             .affine_of_nonidentity();
         let z = z_bytes(&x2, &y2);
         let mut hash = SM3::new();
@@ -613,7 +613,7 @@ mod tests {
     /// scalar, which the key and `k` types rule out, stands in for whatever would produce it.
     #[test]
     fn the_point_at_infinity_gives_no_ciphertext_and_no_plaintext() {
-        let zero = Sm2Scalar::from_limbs([0; 4]);
+        let zero = SM2Scalar::from_limbs([0; 4]);
 
         let mut buf = *M;
         let (mut c1, mut c3) = ([0u8; C1_LEN], [0u8; C3_LEN]);
@@ -623,7 +623,7 @@ mod tests {
 
         // One of the two points is enough: `[k]G` is a point and `[k]PB` is not, for a public
         // key that is itself the point at infinity, which decoding one rules out.
-        let identity = Sm2JacobianPoint::INFINITY;
+        let identity = SM2JacobianPoint::INFINITY;
         assert!(!encrypt_with_k(&scalar(K), &identity, &mut buf, &mut c1, &mut c3));
         assert_eq!(&buf, M);
         assert_eq!((c1, c3), ([0u8; C1_LEN], [0u8; C3_LEN]));

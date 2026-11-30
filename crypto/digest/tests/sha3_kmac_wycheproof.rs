@@ -13,7 +13,7 @@
 
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{MACGenerationKey, MACVerificationKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
 use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key};
 
@@ -28,7 +28,7 @@ fn run_group<const N: usize, K>(
     new_kmac: impl Fn(&KeyMaterial<MAX_KEY_LEN>) -> K,
 ) -> (usize, usize)
 where
-    K: MacGenerationKey<N> + MacVerificationKey<N>,
+    K: MACGenerationKey<N> + MACVerificationKey<N>,
 {
     let (mut valid_count, mut invalid_count) = (0usize, 0usize);
     for test in group.get("tests").and_then(Value::as_array).expect("tests") {
@@ -86,19 +86,24 @@ fn run(filename: &str, algorithm: &str, strength: usize) {
         // hatch.
         let (v, i) = match (strength, tag_len) {
             (128, 16) => run_group::<16, _>(group, filename, |k| {
-                KMAC128Key::<16>::with_params(k, b"").expect("a KMAC128 key")
+                KMAC128Key::<16>::from_key_material_with_customization(k, b"")
+                    .expect("a KMAC128 key")
             }),
             (128, 32) => run_group::<32, _>(group, filename, |k| {
-                KMAC128Key::<32>::with_params(k, b"").expect("a KMAC128 key")
+                KMAC128Key::<32>::from_key_material_with_customization(k, b"")
+                    .expect("a KMAC128 key")
             }),
             (256, 16) => run_group::<16, _>(group, filename, |k| {
-                KMAC256Key::<16>::with_params(k, b"").expect("a KMAC256 key")
+                KMAC256Key::<16>::from_key_material_with_customization(k, b"")
+                    .expect("a KMAC256 key")
             }),
             (256, 32) => run_group::<32, _>(group, filename, |k| {
-                KMAC256Key::<32>::with_params(k, b"").expect("a KMAC256 key")
+                KMAC256Key::<32>::from_key_material_with_customization(k, b"")
+                    .expect("a KMAC256 key")
             }),
             (256, 64) => run_group::<64, _>(group, filename, |k| {
-                KMAC256Key::<64>::with_params(k, b"").expect("a KMAC256 key")
+                KMAC256Key::<64>::from_key_material_with_customization(k, b"")
+                    .expect("a KMAC256 key")
             }),
             other => panic!("{filename}: unexpected (strength, tagSize) {other:?}"),
         };

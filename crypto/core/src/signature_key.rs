@@ -28,13 +28,13 @@
 //! bound for any verifying key with the whole message in hand.
 //!
 //! ```text
-//! let mut signer = sk.create_signer(&mut rng, Some(b"ctx"))?;   // SigningKey<MLDSA44, _>
+//! let mut signer = sk.create_signer(b"ctx", &mut rng)?;         // SigningKey<MLDSA44, _>
 //! signer.do_update(msg);
 //! let sig = signer.do_final()?;
-//! pk.verify(msg, Some(b"ctx"), &sig)?;                    // OneShotVerifyingKey<MLDSA44, _>
+//! pk.verify(msg, b"ctx", &sig)?;                          // OneShotVerifyingKey<MLDSA44, _>
 //!
 //! let sk_ph = sk.as_prehash::<SHA512>();                        // a HashML-DSA key
-//! let sig = sk_ph.sign_ph(&mut rng, &digest, None)?;            // PreHashSigningKey
+//! let sig = sk_ph.sign_ph(&digest, b"", &mut rng)?;             // PreHashSigningKey
 //! ```
 //!
 //! Nothing here instantiates a DRBG for the caller: a method that draws randomness takes
@@ -42,13 +42,19 @@
 //!
 //! # The `ctx` argument
 //!
-//! Every constructor takes an optional context string, which binds the signature to something
-//! the application knows out of band -- "email" against "pdf", a protocol name -- so that a
-//! signature lifted out of its intended use fails to verify. A context is only as good as its
-//! secrecy from the attacker's influence: it should be a value the application knows by
-//! construction, never one read off the wire. `None` and `Some(&[])` are the same. An algorithm
-//! without a context input (ECDSA, RSA) documents what it does with one; FIPS 204 limits it to
-//! 255 bytes, which an ML-DSA constructor reports as [`SignatureError::LengthError`].
+//! Every constructor and one-shot takes the algorithm's [`SignatureAlgorithm::Context`], after
+//! the message and before the RNG, so that what an algorithm accepts there is its type and not
+//! a run-time check:
+//!
+//! * `()` for an algorithm with no context input (ECDSA, RSA, Ed25519): `sk.sign(msg, (), rng)`.
+//! * `&[u8]` for a context string (ML-DSA, Ed448, the pre-hash forms), the empty string where
+//!   the application has none. It binds the signature to something the application knows out of
+//!   band -- "email" against "pdf", a protocol name -- so that a signature lifted out of its
+//!   intended use fails to verify. It should be a value the application knows by construction,
+//!   never one read off the wire. FIPS 204 and RFC 8032 limit it to 255 bytes, which a
+//!   constructor reports as [`SignatureError::LengthError`].
+//! * A type of the algorithm's own where the input is required and is not a context: SM2's
+//!   signer identity.
 
 use crate::errors::SignatureError;
 use crate::traits::{
@@ -60,7 +66,12 @@ use crate::traits::{
 /// HashML-DSA-44 with SHA-512, RSASSA-PSS. It carries the metadata through [`Algorithm`] and
 /// holds no state; the role traits take it as a type parameter, and a key type implements a role
 /// for one marker.
-pub trait SignatureAlgorithm: Algorithm {}
+pub trait SignatureAlgorithm: Algorithm {
+    /// What a signature of this algorithm is bound to beyond the key and the message; see
+    /// [the `ctx` argument](self#the-ctx-argument). `()` for an algorithm that has no such
+    /// input, `&[u8]` for a context string, a type of the algorithm's own for anything else.
+    type Context<'c>: Copy;
+}
 
 /// A hash that can pre-hash a message for a signature: buildable from nothing, with its lengths
 /// and its OID, which the algorithms that bind the hash's identity into the signature (HashML-DSA,
@@ -121,8 +132,8 @@ pub trait SigningKey<A: SignatureAlgorithm, const SIG_LEN: usize>:
     /// is longer than the algorithm allows.
     fn create_signer<'k>(
         &'k self,
+        ctx: A::Context<'_>,
         rng: &mut dyn RNG,
-        ctx: Option<&[u8]>,
     ) -> Result<Self::Signer<'k>, SignatureError>;
 }
 
@@ -139,15 +150,14 @@ pub trait OneShotSigningKey<A: SignatureAlgorithm, const SIG_LEN: usize> {
     ///
     /// # Errors
     /// [`SignatureError::RNGError`] if a draw from `rng` fails, which every hedged algorithm
-    /// makes; [`SignatureError::LengthError`] if `ctx` is longer than the algorithm allows,
-    /// which for an algorithm that takes no context is any non-empty one;
+    /// makes; [`SignatureError::LengthError`] if `ctx` is longer than the algorithm allows;
     /// [`SignatureError::RejectionLimitExceeded`] for an algorithm that bounds its rejection
     /// loop, and whatever else the algorithm's signing step can fail with.
     fn sign_out(
         &self,
-        rng: &mut dyn RNG,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
+        rng: &mut dyn RNG,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError>;
 
@@ -157,12 +167,12 @@ pub trait OneShotSigningKey<A: SignatureAlgorithm, const SIG_LEN: usize> {
     /// As [`sign_out`](Self::sign_out).
     fn sign(
         &self,
-        rng: &mut dyn RNG,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
+        rng: &mut dyn RNG,
     ) -> Result<[u8; SIG_LEN], SignatureError> {
         let mut out = [0u8; SIG_LEN];
-        self.sign_out(rng, msg, ctx, &mut out)?;
+        self.sign_out(msg, ctx, rng, &mut out)?;
         Ok(out)
     }
 }
@@ -184,7 +194,7 @@ pub trait DeterministicSigningKey<A: SignatureAlgorithm, const SIG_LEN: usize>:
     /// [`SignatureError::LengthError`] if `ctx` is longer than the algorithm allows.
     fn create_signer_deterministic<'k>(
         &'k self,
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
     ) -> Result<Self::Signer<'k>, SignatureError>;
 }
 
@@ -196,13 +206,12 @@ pub trait DeterministicOneShotSigningKey<A: SignatureAlgorithm, const SIG_LEN: u
     /// always `SIG_LEN`.
     ///
     /// # Errors
-    /// [`SignatureError::LengthError`] if `ctx` is longer than the algorithm allows, which for an
-    /// algorithm that takes no context is any non-empty one, and whatever the algorithm's
-    /// signing step can fail with.
+    /// [`SignatureError::LengthError`] if `ctx` is longer than the algorithm allows, and whatever
+    /// the algorithm's signing step can fail with.
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError>;
 
@@ -213,7 +222,7 @@ pub trait DeterministicOneShotSigningKey<A: SignatureAlgorithm, const SIG_LEN: u
     fn sign_deterministic(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
     ) -> Result<[u8; SIG_LEN], SignatureError> {
         let mut out = [0u8; SIG_LEN];
         self.sign_deterministic_out(msg, ctx, &mut out)?;
@@ -238,7 +247,7 @@ pub trait VerifyingKey<A: SignatureAlgorithm, const SIG_LEN: usize>:
     /// [`SignatureError::LengthError`] if `ctx` is longer than the algorithm allows.
     fn create_verifier<'k>(
         &'k self,
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
     ) -> Result<Self::Verifier<'k>, SignatureError>;
 }
 
@@ -252,8 +261,8 @@ pub trait OneShotVerifyingKey<A: SignatureAlgorithm, const SIG_LEN: usize> {
     /// # Errors
     /// [`SignatureError::SignatureVerificationFailed`] if the signature does not verify;
     /// [`SignatureError::LengthError`] if `sig` is not `SIG_LEN` bytes or `ctx` is longer than
-    /// the algorithm allows, which for an algorithm that takes no context is any non-empty one.
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError>;
+    /// the algorithm allows.
+    fn verify(&self, msg: &[u8], ctx: A::Context<'_>, sig: &[u8]) -> Result<(), SignatureError>;
 }
 
 /// Signs `msg` through `signer` into `output`: the body of [`OneShotSigningKey::sign_out`] and
@@ -317,13 +326,13 @@ pub trait PreHashAlgorithm: SignatureAlgorithm {
 /// use bouncycastle_core::signature_key::{PreHash, PreHashAlgorithm, PreHashSigningKey};
 /// use bouncycastle_core::traits::RNG;
 ///
-/// fn sign<A, K, H, const N: usize>(key: &K, rng: &mut dyn RNG, ph: &[u8])
+/// fn sign<A, K, H, const N: usize>(key: &K, rng: &mut dyn RNG, ph: &[u8], ctx: A::Context<'_>)
 /// where
 ///     H: PreHash,
 ///     A: PreHashAlgorithm<Hash = H>,
 ///     K: PreHashSigningKey<A, N>,
 /// {
-///     let _ = key.sign_ph(rng, ph, None);
+///     let _ = key.sign_ph(ph, ctx, rng);
 /// }
 /// ```
 ///
@@ -335,22 +344,22 @@ pub trait PreHashAlgorithm: SignatureAlgorithm {
 /// };
 /// use bouncycastle_core::traits::{CollisionResistantHash, RNG};
 ///
-/// fn sign<A, K, H, const N: usize>(key: &K, rng: &mut dyn RNG, ph: &[u8])
+/// fn sign<A, K, H, const N: usize>(key: &K, rng: &mut dyn RNG, ph: &[u8], ctx: A::Context<'_>)
 /// where
 ///     H: PreHash + CollisionResistantHash,
 ///     A: PreHashAlgorithm<Hash = H>,
 ///     K: PreHashSigningKey<A, N>,
 /// {
-///     let _ = key.sign_ph(rng, ph, None);
+///     let _ = key.sign_ph(ph, ctx, rng);
 /// }
 ///
-/// fn verify<A, K, H, const N: usize>(key: &K, ph: &[u8], sig: &[u8])
+/// fn verify<A, K, H, const N: usize>(key: &K, ph: &[u8], sig: &[u8], ctx: A::Context<'_>)
 /// where
 ///     H: PreHash,
 ///     A: PreHashAlgorithm<Hash = H>,
 ///     K: PreHashVerifyingKey<A, N>,
 /// {
-///     let _ = key.verify_ph(ph, None, sig);
+///     let _ = key.verify_ph(ph, ctx, sig);
 /// }
 /// ```
 pub trait PreHashSigningKey<A: PreHashAlgorithm, const SIG_LEN: usize>:
@@ -367,9 +376,9 @@ where
     /// whose algorithm does not accept its hash.
     fn sign_ph_out(
         &self,
-        rng: &mut dyn RNG,
         ph: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
+        rng: &mut dyn RNG,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError>;
 
@@ -379,12 +388,12 @@ where
     /// As [`sign_ph_out`](Self::sign_ph_out).
     fn sign_ph(
         &self,
-        rng: &mut dyn RNG,
         ph: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
+        rng: &mut dyn RNG,
     ) -> Result<[u8; SIG_LEN], SignatureError> {
         let mut out = [0u8; SIG_LEN];
-        self.sign_ph_out(rng, ph, ctx, &mut out)?;
+        self.sign_ph_out(ph, ctx, rng, &mut out)?;
         Ok(out)
     }
 }
@@ -405,7 +414,7 @@ where
     fn sign_ph_deterministic_out(
         &self,
         ph: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
         output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError>;
 
@@ -416,7 +425,7 @@ where
     fn sign_ph_deterministic(
         &self,
         ph: &[u8],
-        ctx: Option<&[u8]>,
+        ctx: A::Context<'_>,
     ) -> Result<[u8; SIG_LEN], SignatureError> {
         let mut out = [0u8; SIG_LEN];
         self.sign_ph_deterministic_out(ph, ctx, &mut out)?;
@@ -436,5 +445,5 @@ pub trait PreHashVerifyingKey<A: PreHashAlgorithm, const SIG_LEN: usize>:
     /// [`SignatureError::LengthError`] if `ph` is not the hash's output length or `sig` is not
     /// `SIG_LEN` bytes; [`SignatureError::SignatureVerificationFailed`] if the signature does not
     /// verify; otherwise as [`VerifyingKey::create_verifier`].
-    fn verify_ph(&self, ph: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError>;
+    fn verify_ph(&self, ph: &[u8], ctx: A::Context<'_>, sig: &[u8]) -> Result<(), SignatureError>;
 }

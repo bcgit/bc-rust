@@ -12,7 +12,7 @@
 //! # Where the private key comes from
 //!
 //! Wycheproof's sig-gen vectors give `(n, e, d)`, not the CRT quintuple
-//! [`RsaPrivateKey::from_crt_components`] needs. `p` and `q` were recovered from `(n, e, d)` in
+//! [`RSAPrivateKey::from_crt_components`] needs. `p` and `q` were recovered from `(n, e, d)` in
 //! Python via the standard randomized factoring-from-the-private-exponent method (Boneh, *Twenty
 //! Years of Attacks on the RSA Cryptosystem*, 1999, §I.B; originally Miller, 1975): `e*d - 1` is a
 //! multiple of `λ(n)`, which a few rounds of a Miller-Rabin-shaped search turn into a nontrivial
@@ -26,7 +26,7 @@
 //! the module: `bouncycastle_modexp::rsa` has no factoring code, by design.
 //!
 //! `p` and `q` here are both genuinely 1024 bits (this key's generator produced balanced primes,
-//! as most do) -- [`RsaPrivateKey`] does not require that, see its docs, but this file cannot
+//! as most do) -- [`RSAPrivateKey`] does not require that, see its docs, but this file cannot
 //! itself demonstrate the unbalanced case: it works from a real generator's output, not a
 //! constructed edge case.
 
@@ -37,16 +37,16 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::{HashOneShot, SignatureSigner};
 use bouncycastle_core_test_framework::signature::{
-    CtxBehaviour, TestFrameworkSignature, TestFrameworkSignatureKeys,
+    TestFrameworkSignature, TestFrameworkSignatureKeys,
 };
 use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_modexp::rsa;
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
+use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
+use bouncycastle_modexp::rsa::rsa_2048::{PK_LEN, RSA2048_PKCS1_v1_5_SHA256, SIG_LEN, SK_LEN};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
-use bouncycastle_modexp::rsa::rsa_2048::{PK_LEN, RSASSA_PKCS1_v1_5_SHA256, SIG_LEN, SK_LEN};
-use bouncycastle_modexp::rsa::rsassa;
-use bouncycastle_modexp::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -86,7 +86,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
     limbs
 }
 
-fn wycheproof_key() -> RsaPrivateComponents<RSA2048> {
+fn wycheproof_key() -> RSAPrivateComponents<RSA2048> {
     // Little-endian [u64; 16] limbs -- P[0] is p's *least* significant 64 bits. (An earlier
     // version of this file tried to write these as a single big-endian hex string by
     // concatenating the limbs in array order, which silently reverses significance at each 8-byte
@@ -122,7 +122,7 @@ fn wycheproof_key() -> RsaPrivateComponents<RSA2048> {
         0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51,
         0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
     ];
-    RsaPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("recovered CRT components must be accepted")
 }
 
@@ -152,8 +152,8 @@ fn pkcs1_v1_5_sig_gen_2048_sha256() {
         assert_eq!(test["result"], "valid", "tcId {tc_id}: sig-gen vectors are all 'valid'");
 
         let sig = sk
-            .key::<RSASSA_PKCS1_v1_5_SHA256>()
-            .sign_deterministic(&msg, None)
+            .key::<RSA2048_PKCS1_v1_5_SHA256>()
+            .sign_deterministic(&msg, ())
             .unwrap_or_else(|e| {
                 panic!("tcId {tc_id}: signing failed: {e:?}");
             });
@@ -167,9 +167,9 @@ fn pkcs1_v1_5_sig_gen_2048_sha256() {
 /// The same genuine key pair as the sig-gen test above, in the `fn() -> Result<(PK, SK)>`
 /// shape `core-test-framework` takes in place of a key generator.
 fn fixed_keypair()
--> Result<(RsaPublicComponents<RSA2048>, RsaPrivateComponents<RSA2048>), SignatureError> {
+-> Result<(RSAPublicComponents<RSA2048>, RSAPrivateComponents<RSA2048>), SignatureError> {
     let sk = wycheproof_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001)?;
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001)?;
     Ok((pk, sk))
 }
 
@@ -180,15 +180,15 @@ fn fixed_keypair()
 /// generic `RSASSA_PKCS1_v1_5` code under test is the same at every width.
 #[test]
 fn pkcs1_v1_5_sha256_trait_conformance_suite() {
-    TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused).test_deterministic_signature::<RSASSA_PKCS1_v1_5_SHA256, RsaPublicKey<RSASSA_PKCS1_v1_5_SHA256>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA256>, SIG_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA256>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA256>())), true);
+    TestFrameworkSignature::new().test_deterministic_signature::<RSA2048_PKCS1_v1_5_SHA256, RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>, RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, SIG_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA2048_PKCS1_v1_5_SHA256>(), sk.into_key::<RSA2048_PKCS1_v1_5_SHA256>())), true);
 }
 
 #[test]
 fn key_trait_boundary_conditions() {
     TestFrameworkSignatureKeys::new()
-        .test_keys::<RsaPublicKey<RSASSA_PKCS1_v1_5_SHA256>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA256>, PK_LEN, SK_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA256>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA256>())),
+        .test_keys::<RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>, RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, PK_LEN, SK_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA2048_PKCS1_v1_5_SHA256>(), sk.into_key::<RSA2048_PKCS1_v1_5_SHA256>())),
         );
 }
 
@@ -198,15 +198,15 @@ fn key_trait_boundary_conditions() {
 fn streamed_signature_equals_one_shot() {
     let (pk, sk) = fixed_keypair().unwrap();
     let msg = b"the same message, two ways";
-    let one_shot = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(msg, None).unwrap();
-    let sk_rsassa_pkcs1_v1_5_sha256 = sk.key::<RSASSA_PKCS1_v1_5_SHA256>();
+    let one_shot = sk.key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(msg, ()).unwrap();
+    let sk_rsassa_pkcs1_v1_5_sha256 = sk.key::<RSA2048_PKCS1_v1_5_SHA256>();
 
-    let mut signer = sk_rsassa_pkcs1_v1_5_sha256.create_signer_deterministic(None).unwrap();
+    let mut signer = sk_rsassa_pkcs1_v1_5_sha256.create_signer_deterministic(()).unwrap();
     signer.do_update(&msg[..10]);
     signer.do_update(&msg[10..]);
     let streamed = signer.do_final().unwrap();
     assert_eq!(streamed, one_shot);
-    pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(msg, None, &streamed).unwrap();
+    pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(msg, (), &streamed).unwrap();
 }
 
 /// RFC 8017 §8.2.2 step 1 ("If the length of the signature S is not k octets, output 'invalid
@@ -216,13 +216,13 @@ fn streamed_signature_equals_one_shot() {
 #[test]
 fn trait_verify_rejects_short_signature() {
     let (pk, sk) = fixed_keypair().unwrap();
-    let sig = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(b"msg", None).unwrap();
+    let sig = sk.key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(b"msg", ()).unwrap();
     assert!(matches!(
-        pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(b"msg", None, &sig[..SIG_LEN - 1]),
+        pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(b"msg", (), &sig[..SIG_LEN - 1]),
         Err(SignatureError::LengthError(_))
     ));
     assert!(matches!(
-        pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(b"msg", None, &[]),
+        pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(b"msg", (), &[]),
         Err(SignatureError::LengthError(_))
     ));
 }
@@ -243,14 +243,14 @@ fn rsa_signature_sha256_all_groups() {
         let n: [u64; 32] = limbs_from_hex(group["publicKey"]["modulus"].as_str().unwrap());
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .unwrap();
-        let pk = RsaPublicComponents::<RSA2048>::new(&n, e).unwrap();
+        let pk = RSAPublicComponents::<RSA2048>::new(&n, e).unwrap();
 
         for test in group["tests"].as_array().unwrap() {
             num_tests += 1;
             let tc_id = test["tcId"].as_u64().unwrap();
             let msg = hex_decode(test["msg"].as_str().unwrap()).unwrap();
             let sig = hex_decode(test["sig"].as_str().unwrap()).unwrap();
-            let result = pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(&msg, None, &sig);
+            let result = pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(&msg, (), &sig);
             match test["result"].as_str().unwrap() {
                 // "acceptable" is only ever MissingNull in this file, accepted by policy (see above).
                 "valid" | "acceptable" => {
@@ -293,7 +293,7 @@ fn trait_verify_reports_out_of_range_representative_as_invalid_signature() {
     let mut digest = [0u8; 32];
     SHA256::hash_out(b"msg", &mut digest);
     assert!(matches!(
-        rsassa::verify_from_hash::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>, SIG_LEN>(
+        rsa::verify_from_hash::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>, SIG_LEN>(
             &pk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>(),
             &digest,
             &too_big
@@ -301,7 +301,7 @@ fn trait_verify_reports_out_of_range_representative_as_invalid_signature() {
         Err(SignatureError::DecodingError(_))
     ));
     assert!(matches!(
-        pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(b"msg", None, &too_big),
+        pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(b"msg", (), &too_big),
         Err(SignatureError::SignatureVerificationFailed)
     ));
 }

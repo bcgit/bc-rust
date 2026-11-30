@@ -13,7 +13,7 @@ use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
 use bouncycastle_symmetric::ascon::{
@@ -70,14 +70,14 @@ fn wycheproof_ascon_aead128() {
 
             let mut pt =
                 vec![0xEEu8; Ascon_AEAD128::<Decrypting>::decrypt_out_len(ct_and_tag.len())];
-            let decrypted = key.decrypt_with_aad_out(&nonce, &aad, &ct_and_tag, &mut pt);
+            let decrypted = key.decrypt_out(&nonce, &aad, &ct_and_tag, &mut pt);
 
             match test.get("result").and_then(Value::as_str).expect("result") {
                 "valid" => {
                     let mut out =
                         vec![0u8; Ascon_AEAD128::<Encrypting>::encrypt_out_len(msg.len())];
                     let n = key
-                        .encrypt_with_aad_nonce_out(&nonce, &aad, &msg, &mut out)
+                        .encrypt_nonce_out(&nonce, &aad, &msg, &mut out)
                         .unwrap_or_else(|e| panic!("tcId {tc_id}: encrypt failed: {e:?}"));
                     assert_eq!(&out[..n], &ct_and_tag[..], "tcId {tc_id}: ct || tag");
 

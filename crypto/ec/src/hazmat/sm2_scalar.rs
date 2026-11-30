@@ -4,12 +4,12 @@
 //! (§7.1 step B5). SM2 has no `k^-1`.
 //!
 //! Unlike `p`, `n` is not a Solinas prime -- there is no special shape to exploit for reduction --
-//! so this uses Montgomery arithmetic instead: [`Sm2ScalarField`] holds its value as `x*R mod n`
+//! so this uses Montgomery arithmetic instead: [`SM2ScalarField`] holds its value as `x*R mod n`
 //! internally (`R = 2^256`), which turns multiplication mod `n` into one wide multiply plus one
 //! *fixed-length* reduction pass (REDC) with no data-dependent trial subtraction. Addition and
 //! subtraction don't need REDC at all -- Montgomery form is linear, so `(a*R mod n) + (b*R mod n)
 //! mod n == (a+b)*R mod n` -- and reuse the same "modulus close to `2^256`" trick
-//! [`crate::hazmat::sm2::Sm2FieldElement`] uses for `p` (this one isn't Solinas-specific either: it
+//! [`crate::hazmat::sm2::SM2FieldElement`] uses for `p` (this one isn't Solinas-specific either: it
 //! only needs `n < 2^256`, true here just as for P-256's own scalar field).
 //!
 //! # REDC
@@ -32,8 +32,8 @@ use bouncycastle_utils::secret::Secret;
 pub const N_LIMBS: [u64; 4] =
     [0x53bbf40939d54123, 0x7203df6b21c6052b, 0xffffffffffffffff, 0xfffffffeffffffff];
 
-/// `2^256 mod n` -- both the correction constant [`Sm2ScalarField::add`] uses (mirroring
-/// [`crate::hazmat::sm2::Sm2FieldElement::add`]) and, not by coincidence, the Montgomery
+/// `2^256 mod n` -- both the correction constant [`SM2ScalarField::add`] uses (mirroring
+/// [`crate::hazmat::sm2::SM2FieldElement::add`]) and, not by coincidence, the Montgomery
 /// representation of `1` (`R mod n` where `R = 2^256`), since `2^256 mod n` *is* `R mod n`.
 const R_LIMBS: [u64; 4] =
     [0xac440bf6c62abedd, 0x8dfc2094de39fad4, 0x0000000000000000, 0x0000000100000000];
@@ -45,7 +45,7 @@ const R_SQUARED_LIMBS: [u64; 4] =
 /// `-n^-1 mod 2^64`, the Montgomery reduction constant.
 const N_PRIME: u64 = 0x327f9e8872350975;
 
-/// `n - 2`, little-endian `u64` limbs -- the public exponent [`Sm2ScalarField::invert`] raises
+/// `n - 2`, little-endian `u64` limbs -- the public exponent [`SM2ScalarField::invert`] raises
 /// its base to, per Fermat's little theorem (`n` is prime).
 const N_MINUS_2_LIMBS: [u64; 4] =
     [0x53bbf40939d54121, 0x7203df6b21c6052b, 0xffffffffffffffff, 0xfffffffeffffffff];
@@ -53,9 +53,9 @@ const N_MINUS_2_LIMBS: [u64; 4] =
 /// An element of the SM2 scalar field, i.e. an integer mod `n`. Stored internally in Montgomery
 /// form; see the module docs.
 #[derive(Clone, Copy, Debug)]
-pub struct Sm2ScalarField([u64; 4]);
+pub struct SM2ScalarField([u64; 4]);
 
-impl Sm2ScalarField {
+impl SM2ScalarField {
     /// The additive identity. `0`'s Montgomery form is `0` itself (`0 * R mod n == 0`).
     pub const ZERO: Self = Self([0, 0, 0, 0]);
 
@@ -65,7 +65,7 @@ impl Sm2ScalarField {
 
     /// Builds a scalar-field element from little-endian `u64` limbs (an ordinary, non-Montgomery
     /// value), reducing once if `limbs >= n` (the same single-conditional-subtraction argument as
-    /// [`crate::hazmat::sm2::Sm2FieldElement::from_limbs`] applies: `limbs < 2^256 < 2n`), then
+    /// [`crate::hazmat::sm2::SM2FieldElement::from_limbs`] applies: `limbs < 2^256 < 2n`), then
     /// converting to Montgomery form.
     pub fn from_limbs(limbs: [u64; 4]) -> Self {
         let (diff, borrow) = nat::sub(&limbs, &N_LIMBS);
@@ -157,7 +157,7 @@ impl Sm2ScalarField {
     /// r*d`, ...). Reads the secret's limbs once into a plain value, the same "protects storage,
     /// not every derived computation" boundary
     /// [`crate::hazmat::sm2_comb::comb_multiply_base_point`] already crosses to read `k`'s bits.
-    pub fn from_secret(secret: &Sm2Scalar) -> Self {
+    pub fn from_secret(secret: &SM2Scalar) -> Self {
         Self::from_limbs(*secret.limbs())
     }
 
@@ -194,7 +194,7 @@ impl Sm2ScalarField {
     }
 }
 
-impl PartialEq for Sm2ScalarField {
+impl PartialEq for SM2ScalarField {
     /// Constant-time: every limb is compared regardless of where (or whether) a difference is
     /// found. Comparing the Montgomery-form limbs directly is valid: the map `x -> x*R mod n` is a
     /// bijection, so two elements are equal iff their Montgomery forms are.
@@ -207,7 +207,7 @@ impl PartialEq for Sm2ScalarField {
     }
 }
 
-impl Eq for Sm2ScalarField {}
+impl Eq for SM2ScalarField {}
 
 /// Schoolbook widening multiply, identical in shape to [`crate::hazmat::sm2`]'s private helper of
 /// the same name; see that module's docs for why this isn't expressed generically over `Nat<L>`.
@@ -296,7 +296,7 @@ fn widening_square(a: &[u64; 4]) -> [u64; 8] {
 /// (`acc[4..9]`): unlike [`crate::hazmat::sm2::reduce`], whose modulus is small enough that the
 /// analogous step needs only one limb of headroom, `n` is close enough to `2^256` that `2n` can
 /// exceed it, so a 9th limb (`acc[8]`, verified to always be `0` or `1`) is needed. The final step
-/// folds that bit in exactly like [`crate::hazmat::sm2::Sm2FieldElement::add`]'s carry-aware
+/// folds that bit in exactly like [`crate::hazmat::sm2::SM2FieldElement::add`]'s carry-aware
 /// correction: if `acc[8] == 1`, the true value is `high + 2^256`, `>= 2^256 > n`, so `high +
 /// (2^256 mod n)` (i.e. `+ R_LIMBS`) is the reduced result; otherwise it's `high`, conditionally
 /// reduced once more if `high >= n`.
@@ -362,18 +362,18 @@ fn reduce_once(limbs: [u64; 4]) -> [u64; 4] {
 
 /// A scalar mod `n`, `< n`, held in `Secret` -- for a value that must never be handled in
 /// non-constant time: a private key `d`, or the per-signature secret `k`. There is deliberately no
-/// conversion from `Sm2Scalar` to [`Sm2PublicScalar`]: the crate's constant-time and
-/// variable-time scalar multipliers take `&Sm2Scalar` and `&Sm2PublicScalar` respectively, so a
+/// conversion from `SM2Scalar` to [`SM2PublicScalar`]: the crate's constant-time and
+/// variable-time scalar multipliers take `&SM2Scalar` and `&SM2PublicScalar` respectively, so a
 /// caller cannot pass a secret scalar to the variable-time multiplier by accident -- the type
 /// system forbids it, rather than relying on a reviewer to notice. `Clone`/`Debug`/`PartialEq`/`Eq`
 /// forward to [`Secret`]'s own impls (`Debug` redacting,
 /// `PartialEq` constant-time), which is what `core::traits::PrivateKey`'s bound needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sm2Scalar(Secret<[u64; 4]>);
+pub struct SM2Scalar(Secret<[u64; 4]>);
 
-impl Sm2Scalar {
+impl SM2Scalar {
     /// Builds a secret scalar from little-endian `u64` limbs, reducing once if `limbs >= n` (see
-    /// [`Sm2ScalarField::from_limbs`]'s doc for why one conditional subtraction always suffices).
+    /// [`SM2ScalarField::from_limbs`]'s doc for why one conditional subtraction always suffices).
     pub fn from_limbs(limbs: [u64; 4]) -> Self {
         let mut secret = Secret::<[u64; 4]>::new();
         *secret = reduce_once(limbs);
@@ -393,7 +393,7 @@ impl Sm2Scalar {
     }
 
     /// The scalar's limbs, for the crate's own multiplier and field-arithmetic implementations to
-    /// read (see [`Sm2ScalarField::from_secret`]). Not exposed outside the crate: nothing outside
+    /// read (see [`SM2ScalarField::from_secret`]). Not exposed outside the crate: nothing outside
     /// `bouncycastle-ec` should ever hold a bare, unprotected copy of a secret scalar's value.
     pub(crate) fn limbs(&self) -> &[u64; 4] {
         &self.0
@@ -402,12 +402,12 @@ impl Sm2Scalar {
 
 /// A scalar mod `n`, `< n`, held as a plain (non-secret) value -- for a value that is public by
 /// construction: the `s'` and `t = r' + s'` scalars SM2 verification computes from a signature
-/// and public data, or a message-derived value. See [`Sm2Scalar`]'s docs for why there is no
+/// and public data, or a message-derived value. See [`SM2Scalar`]'s docs for why there is no
 /// conversion the other way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sm2PublicScalar([u64; 4]);
+pub struct SM2PublicScalar([u64; 4]);
 
-impl Sm2PublicScalar {
+impl SM2PublicScalar {
     /// Builds a public scalar from little-endian `u64` limbs, reducing once if `limbs >= n`.
     pub fn from_limbs(limbs: [u64; 4]) -> Self {
         Self(reduce_once(limbs))
@@ -421,7 +421,7 @@ impl Sm2PublicScalar {
 
 #[cfg(test)]
 mod tests {
-    // `Sm2Scalar::limbs` is `pub(crate)`, deliberately not reachable from an integration test
+    // `SM2Scalar::limbs` is `pub(crate)`, deliberately not reachable from an integration test
     // (nothing outside the crate should get a bare copy of a secret scalar) -- exercised here
     // instead, per QUALITY_AND_STYLE's carve-out for code unreachable through the public API.
     use super::*;
@@ -429,13 +429,13 @@ mod tests {
     #[test]
     fn secret_scalar_reduces_and_round_trips() {
         let limbs: [u64; 4] = [1, 2, 3, 4];
-        let scalar = Sm2Scalar::from_limbs(limbs);
+        let scalar = SM2Scalar::from_limbs(limbs);
         assert_eq!(*scalar.limbs(), limbs);
     }
 
     #[test]
     fn secret_scalar_reduces_out_of_range_input() {
-        let scalar = Sm2Scalar::from_limbs(N_LIMBS);
+        let scalar = SM2Scalar::from_limbs(N_LIMBS);
         assert_eq!(*scalar.limbs(), [0, 0, 0, 0]);
     }
 }

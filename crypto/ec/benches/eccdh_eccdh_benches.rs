@@ -1,9 +1,11 @@
 use bouncycastle_core::agreement_key::AgreementKey;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::KeyMaterial;
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_ec::curve::Curve;
-use bouncycastle_ec::eccdh::dhkem::DhkemCurve;
-use bouncycastle_ec::eccdh::keys::keygen;
+use bouncycastle_ec::dhkem::DHKEMCurve;
+use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_rng::DefaultRNG;
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -13,16 +15,18 @@ fn bench_curve<C, const SS_LEN: usize>(c: &mut Criterion, group: &str)
 where
     C: Curve<FeBytes = [u8; SS_LEN]>,
 {
-    let (_pk_a, sk_a) = keygen::<C>(&mut DefaultRNG::default()).unwrap();
-    let (pk_b, _sk_b) = keygen::<C>(&mut DefaultRNG::default()).unwrap();
+    let (_pk_a, sk_a) = ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap();
+    let (pk_b, _sk_b) = ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap();
 
     let mut group = c.benchmark_group(group);
     group.bench_function("keygen", |bencher| {
-        bencher.iter(|| black_box(keygen::<C>(&mut DefaultRNG::default()).unwrap()))
+        bencher
+            .iter(|| black_box(ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap()))
     });
     // The one-shot and the worker share the core, so one `agree` bench covers both.
     group.bench_function("agree", |bencher| {
-        bencher.iter(|| black_box(black_box(&sk_a).agree(black_box(&pk_b), ()).unwrap()))
+        bencher
+            .iter(|| black_box(black_box(&sk_a).agree(black_box(&pk_b), RawSharedSecret).unwrap()))
     });
     group.finish();
 }
@@ -30,10 +34,10 @@ where
 /// DHKEM (RFC 9180 Section 4.1) on one curve. `encaps` includes the ephemeral keygen and its RNG.
 fn bench_dhkem_curve<C, const N_ENC: usize, const N_SECRET: usize>(c: &mut Criterion, group: &str)
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>> + Curve<PkUncompressed = [u8; N_ENC]>,
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>> + Curve<PkUncompressed = [u8; N_ENC]>,
 {
-    let (pk, sk) = keygen::<C>(&mut DefaultRNG::default()).unwrap();
-    let (_ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
+    let (pk, sk) = ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap();
+    let (ct, _ss) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
 
     let mut group = c.benchmark_group(group);
     group.bench_function("encaps", |bencher| {

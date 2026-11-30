@@ -5,7 +5,7 @@
 //! Ascon-XOF128 (rate = 64 bits, capacity = 256 bits, `Ascon-p[12]`).
 //!
 //! Input absorption and output squeezing are represented by separate Rust types:
-//! [`AsconCXof128`] accepts input, while [`AsconCXof128Squeezer`] produces the
+//! [`AsconCXOF128`] accepts input, while [`AsconCXOF128Squeezer`] produces the
 //! extendable output stream.
 
 use bouncycastle_core::errors::{HashError, SuspendableError};
@@ -30,11 +30,11 @@ const NOMINAL_OUTPUT_LEN: usize = 32;
 
 /// Ascon-CXOF128 customized extendable-output function (NIST SP 800-232 §5.3).
 #[derive(Clone)]
-pub struct AsconCXof128 {
+pub struct AsconCXOF128 {
     sponge: Sponge,
 }
 
-impl AsconCXof128 {
+impl AsconCXOF128 {
     /// Create a new Ascon-CXOF128 instance with no customization string.
     pub fn new() -> Self {
         // Precomputed state after initializing and then absorbing an empty customization string
@@ -52,11 +52,13 @@ impl AsconCXof128 {
         Self { sponge }
     }
 
-    /// Create a new Ascon-CXOF128 instance with the given customization string `z`.
+    /// An instance with the customization string `z` in place of this one's: the customization
+    /// is the first thing the sponge takes, so this is a step on a new instance, and whatever
+    /// this one had absorbed, an earlier customization included, is discarded.
     ///
     /// Returns [`HashError::InvalidInput`] if `z` is longer than 256 bytes (2048 bits, the bound
     /// required by SP 800-232 §5.3).
-    pub fn with_customization(z: &[u8]) -> Result<Self, HashError> {
+    pub fn with_customization(self, z: &[u8]) -> Result<Self, HashError> {
         if z.len() > MAX_CUSTOMIZATION_BYTES {
             return Err(HashError::InvalidInput(
                 "Ascon-CXOF128 customization string exceeds 256 bytes",
@@ -97,34 +99,34 @@ impl AsconCXof128 {
     }
 }
 
-impl Default for AsconCXof128 {
+impl Default for AsconCXOF128 {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Algorithm for AsconCXof128 {
+impl Algorithm for AsconCXOF128 {
     const ALG_NAME: &'static str = ASCON_CXOF128_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
 }
 
-/// The output-producing half of [`AsconCXof128`].
+/// The output-producing half of [`AsconCXOF128`].
 ///
-/// Calling [`XOF::into_squeezer`] consumes the absorbing `AsconCXof128`, so once
+/// Calling [`XOF::into_squeezer`] consumes the absorbing `AsconCXOF128`, so once
 /// output begins there is no longer an object on which [`Hash::do_update`] can
 /// be called.
 #[derive(Clone)]
-pub struct AsconCXof128Squeezer {
-    xof: AsconCXof128,
+pub struct AsconCXOF128Squeezer {
+    xof: AsconCXOF128,
 }
 
-impl XOFSqueezer for AsconCXof128Squeezer {
+impl XOFSqueezer for AsconCXOF128Squeezer {
     fn do_output_out(&mut self, output: &mut [u8]) -> usize {
         self.xof.squeeze_into(output)
     }
 }
 
-impl Hash for AsconCXof128 {
+impl Hash for AsconCXOF128 {
     /// Ascon-CXOF128 absorbs at a rate of 64 bits.
     fn block_bitlen(&self) -> usize {
         RATE * 8
@@ -136,11 +138,11 @@ impl Hash for AsconCXof128 {
     }
 
     fn do_update(&mut self, data: &[u8]) {
-        // An AsconCXof128 still in use is in the absorbing phase: into_squeezer() consumes it
+        // An AsconCXOF128 still in use is in the absorbing phase: into_squeezer() consumes it
         // before output can begin, and a hash final ends it.
         debug_assert!(
             !self.sponge.squeezing(),
-            "a reachable AsconCXof128 must not already be squeezing"
+            "a reachable AsconCXOF128 must not already be squeezing"
         );
 
         self.sponge.absorb(data);
@@ -180,8 +182,29 @@ impl Hash for AsconCXof128 {
     }
 }
 
-impl XOF for AsconCXof128 {
-    type Squeezer = AsconCXof128Squeezer;
+impl AsconCXOF128 {
+    /// One-shot: absorbs `data` and produces `result_len` bytes, read as
+    /// [`XOFSqueezer::do_output_final`](bouncycastle_core::traits::XOFSqueezer::do_output_final)
+    /// reads them. [`XOFOneShot`](bouncycastle_core::traits::XOFOneShot) is for the XOFs that
+    /// take no parameters; here they come with the instance, so the one-shot is a method.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn xof(self, data: &[u8], result_len: usize) -> alloc::vec::Vec<u8> {
+        let mut output = alloc::vec![0u8; result_len];
+        self.xof_out(data, &mut output);
+        output
+    }
+
+    /// As [`Self::xof`], into `output`, which is zeroized first; returns the bytes written.
+    pub fn xof_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
+        self.do_update(data);
+        self.finish_xof_into(&bouncycastle_core::hazmat::finish_token(), output)
+    }
+}
+
+impl XOF for AsconCXOF128 {
+    type Squeezer = AsconCXOF128Squeezer;
 
     fn finish_xof_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
         self.sponge.finish_absorb();
@@ -192,7 +215,7 @@ impl XOF for AsconCXof128 {
         // The squeezer is squeezing from the start, so a squeezer suspended before its first
         // output resumes as a squeezer.
         self.sponge.finish_absorb();
-        AsconCXof128Squeezer { xof: self }
+        AsconCXOF128Squeezer { xof: self }
     }
 
     fn into_squeezer_partial_bits(
@@ -236,7 +259,7 @@ pub const SUSPENDED_ASCON_CXOF128_STATE_LEN: usize = 54;
 const CXOF128_STATE_TAG: u8 = 0x03;
 
 /// Deserialize the common sponge representation used by both the absorbing
-/// [`AsconCXof128`] and squeezing [`AsconCXof128Squeezer`] forms.
+/// [`AsconCXOF128`] and squeezing [`AsconCXOF128Squeezer`] forms.
 fn deserialize_sponge(
     serialized_state: [u8; SUSPENDED_ASCON_CXOF128_STATE_LEN],
 ) -> Result<Sponge, SuspendableError> {
@@ -303,7 +326,7 @@ fn serialize_sponge(sponge: &Sponge) -> [u8; SUSPENDED_ASCON_CXOF128_STATE_LEN] 
     out_to_return
 }
 
-impl Suspendable<SUSPENDED_ASCON_CXOF128_STATE_LEN> for AsconCXof128 {
+impl Suspendable<SUSPENDED_ASCON_CXOF128_STATE_LEN> for AsconCXOF128 {
     fn suspend(self) -> [u8; SUSPENDED_ASCON_CXOF128_STATE_LEN] {
         serialize_sponge(&self.sponge)
     }
@@ -323,7 +346,7 @@ impl Suspendable<SUSPENDED_ASCON_CXOF128_STATE_LEN> for AsconCXof128 {
     }
 }
 
-impl Suspendable<SUSPENDED_ASCON_CXOF128_STATE_LEN> for AsconCXof128Squeezer {
+impl Suspendable<SUSPENDED_ASCON_CXOF128_STATE_LEN> for AsconCXOF128Squeezer {
     fn suspend(self) -> [u8; SUSPENDED_ASCON_CXOF128_STATE_LEN] {
         serialize_sponge(&self.xof.sponge)
     }
@@ -338,11 +361,11 @@ impl Suspendable<SUSPENDED_ASCON_CXOF128_STATE_LEN> for AsconCXof128Squeezer {
             return Err(SuspendableError::InvalidData);
         }
 
-        Ok(Self { xof: AsconCXof128 { sponge } })
+        Ok(Self { xof: AsconCXOF128 { sponge } })
     }
 }
 
-impl AsconCXof128 {
+impl AsconCXOF128 {
     /// One-shot: hashes `data` with this instance's parameters.
     /// [`HashOneShot`](bouncycastle_core::traits::HashOneShot) is for the hashes
     /// that take none; here the parameters come with the instance, so the one-shot is a method.

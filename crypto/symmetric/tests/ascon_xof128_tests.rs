@@ -6,9 +6,9 @@
 
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::hex;
-use bouncycastle_core::traits::{Hash, HashOneShot, Suspendable, XOF, XOFSqueezer};
+use bouncycastle_core::traits::{Hash, HashOneShot, Suspendable, XOF, XOFOneShot, XOFSqueezer};
 use bouncycastle_core_test_framework::xof::TestFrameworkXOF;
-use bouncycastle_symmetric::ascon::{AsconXof128, AsconXof128Squeezer};
+use bouncycastle_symmetric::ascon::{AsconXOF128, AsconXOF128Squeezer};
 
 /// Embedded NIST LWC Ascon-XOF128 vectors `(message, 512-bit output)` in hex, spanning empty,
 /// sub-block, exact-block, and multi-block messages. (Counts 1, 2, 9, 17, 33 of
@@ -52,7 +52,7 @@ fn xof128_embedded_kat() {
         let msg = dh(msg_hex);
         let expected = dh(md_hex);
 
-        let got = AsconXof128::new().xof(&msg, expected.len());
+        let got = AsconXOF128::xof(&msg, expected.len());
 
         assert_eq!(got, expected, "msg={msg_hex}");
 
@@ -61,7 +61,8 @@ fn xof128_embedded_kat() {
         // This implementation intentionally supports only byte-aligned Ascon-XOF128 input.
         framework.enable_partial_byte_tests = false;
 
-        framework.test_xof(AsconXof128::new, &msg, &expected);
+        framework.test_xof(AsconXOF128::new, &msg, &expected);
+        framework.test_one_shot::<AsconXOF128>(&msg, &expected);
     }
 }
 
@@ -69,10 +70,10 @@ fn xof128_embedded_kat() {
 fn xof128_prefix_property_and_streaming() {
     let msg = pattern(70);
 
-    let full = AsconXof128::new().xof(&msg, 100);
+    let full = AsconXOF128::xof(&msg, 100);
 
     // Squeezing in several calls yields the same continuous stream.
-    let mut x = AsconXof128::new();
+    let mut x = AsconXOF128::new();
     x.do_update(&msg);
 
     let mut squeezer = x.into_squeezer();
@@ -90,7 +91,7 @@ fn xof128_prefix_property_and_streaming() {
 
     // Reads smaller than what is left of the last squeezed block are served from it.
     for n in [1usize, 2, 3, 5, 7] {
-        let mut x = AsconXof128::new();
+        let mut x = AsconXOF128::new();
         x.do_update(&msg);
         let mut squeezer = x.into_squeezer();
         let mut piecewise = Vec::new();
@@ -104,7 +105,7 @@ fn xof128_prefix_property_and_streaming() {
 
     // Absorbing in chunks equals one-shot input.
     for chunk in [1usize, 8, 9, 64] {
-        let mut xc = AsconXof128::new();
+        let mut xc = AsconXOF128::new();
 
         for piece in msg.chunks(chunk) {
             xc.do_update(piece);
@@ -121,20 +122,20 @@ fn xof128_prefix_property_and_streaming() {
 
 #[test]
 fn xof128_hash_view_metadata() {
-    let x = AsconXof128::new();
+    let x = AsconXOF128::new();
 
     assert_eq!(x.block_bitlen(), 64);
     assert_eq!(x.output_len(), 32);
-    assert_eq!(AsconXof128::hash(b"").len(), 32);
+    assert_eq!(AsconXOF128::hash(b"").len(), 32);
 }
 
 #[test]
 fn xof128_byte_at_a_time_matches_one_shot() {
     let msg = pattern(40);
 
-    let reference = AsconXof128::new().xof(&msg, 48);
+    let reference = AsconXOF128::xof(&msg, 48);
 
-    let mut x = AsconXof128::new();
+    let mut x = AsconXOF128::new();
 
     for &b in &msg {
         x.do_update(&[b]);
@@ -151,44 +152,44 @@ fn xof128_byte_at_a_time_matches_one_shot() {
 #[test]
 fn xof128_unsupported_partial_input_returns_err() {
     // num_bits == 0 is byte-aligned input and must behave like ordinary finalization.
-    assert!(AsconXof128::new().into_squeezer_partial_bits(0xFF, 0).is_ok());
+    assert!(AsconXOF128::new().into_squeezer_partial_bits(0xFF, 0).is_ok());
 
-    assert!(AsconXof128::new().do_final_partial_bits(0x80, 0).is_ok());
+    assert!(AsconXOF128::new().do_final_partial_bits(0x80, 0).is_ok());
 
     for num_bits in [3usize, 7] {
         assert!(matches!(
-            AsconXof128::new().into_squeezer_partial_bits(0xA0, num_bits),
+            AsconXOF128::new().into_squeezer_partial_bits(0xA0, num_bits),
             Err(HashError::InvalidInput(_))
         ));
 
         assert!(matches!(
-            AsconXof128::new().do_final_partial_bits(0xA0, num_bits),
+            AsconXOF128::new().do_final_partial_bits(0xA0, num_bits),
             Err(HashError::InvalidInput(_))
         ));
 
         let mut out = [0u8; 32];
 
         assert!(matches!(
-            AsconXof128::new().do_final_partial_bits_out(0xA0, num_bits, &mut out),
+            AsconXOF128::new().do_final_partial_bits_out(0xA0, num_bits, &mut out),
             Err(HashError::InvalidInput(_))
         ));
     }
 
     for num_bits in [8usize, 9] {
         assert!(matches!(
-            AsconXof128::new().into_squeezer_partial_bits(0xFF, num_bits),
+            AsconXOF128::new().into_squeezer_partial_bits(0xFF, num_bits),
             Err(HashError::InvalidLength(_))
         ));
 
         assert!(matches!(
-            AsconXof128::new().do_final_partial_bits(0xFF, num_bits),
+            AsconXOF128::new().do_final_partial_bits(0xFF, num_bits),
             Err(HashError::InvalidLength(_))
         ));
 
         let mut out = [0u8; 32];
 
         assert!(matches!(
-            AsconXof128::new().do_final_partial_bits_out(0xFF, num_bits, &mut out),
+            AsconXOF128::new().do_final_partial_bits_out(0xFF, num_bits, &mut out),
             Err(HashError::InvalidLength(_))
         ));
     }
@@ -196,7 +197,7 @@ fn xof128_unsupported_partial_input_returns_err() {
 
 #[test]
 fn xof128_absorb_then_squeeze_type_transition() {
-    let mut x = AsconXof128::new();
+    let mut x = AsconXOF128::new();
     x.do_update(b"data");
 
     let mut squeezer = x.into_squeezer();
@@ -204,7 +205,7 @@ fn xof128_absorb_then_squeeze_type_transition() {
     let first = squeezer.do_output(8);
     let second = squeezer.do_output(8);
 
-    let whole = AsconXof128::new().xof(b"data", 16);
+    let whole = AsconXOF128::xof(b"data", 16);
 
     assert_eq!(
         [first, second].concat(),
@@ -213,7 +214,7 @@ fn xof128_absorb_then_squeeze_type_transition() {
     );
 
     // There is deliberately no runtime "absorb after squeeze" test anymore.
-    // into_squeezer() consumes AsconXof128, and the resulting squeezer does not implement
+    // into_squeezer() consumes AsconXOF128, and the resulting squeezer does not implement
     // Hash::do_update, so that invalid state cannot be expressed.
 }
 
@@ -221,26 +222,26 @@ fn xof128_absorb_then_squeeze_type_transition() {
 fn xof128_suspendable_state() {
     use bouncycastle_core::errors::SuspendableError;
     use bouncycastle_core_test_framework::suspendable_state::TestFrameworkSuspendableState;
-    use bouncycastle_symmetric::ascon::AsconCXof128;
+    use bouncycastle_symmetric::ascon::AsconCXOF128;
 
     let data: Vec<u8> = (0..30u8).collect();
 
     // Reference: uninterrupted absorb + squeeze.
-    let mut reference = AsconXof128::new();
+    let mut reference = AsconXOF128::new();
     reference.do_update(&data);
 
     let mut expected = [0u8; 40];
     reference.into_squeezer().do_output_out(&mut expected);
 
     // Suspend mid-absorb, resume, finish, and confirm the squeezed output matches.
-    let mut x = AsconXof128::new();
+    let mut x = AsconXOF128::new();
     x.do_update(&data[..5]);
 
     TestFrameworkSuspendableState::new().test(&x);
 
     let serialized = x.clone().suspend();
 
-    let mut resumed = AsconXof128::from_suspended(serialized).unwrap();
+    let mut resumed = AsconXOF128::from_suspended(serialized).unwrap();
     resumed.do_update(&data[5..]);
 
     let mut out = [0u8; 40];
@@ -252,16 +253,16 @@ fn xof128_suspendable_state() {
     let mut busted = serialized;
     busted[3] ^= 0xFF;
 
-    assert!(matches!(AsconXof128::from_suspended(busted), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconXOF128::from_suspended(busted), Err(SuspendableError::InvalidData)));
 
     // Cross-type guard: an Ascon-CXOF128 state has the same serialized length but a different
     // state tag, so Ascon-XOF128 must reject it.
-    let mut c = AsconCXof128::with_customization(b"z").unwrap();
+    let mut c = AsconCXOF128::new().with_customization(b"z").unwrap();
     c.do_update(&data);
 
     let c_state = c.suspend();
 
-    assert!(matches!(AsconXof128::from_suspended(c_state), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconXOF128::from_suspended(c_state), Err(SuspendableError::InvalidData)));
 
     // An inconsistent buf_pos/squeezing combination must be rejected: buf_pos == RATE (8)
     // is only valid once squeezing has begun.
@@ -271,11 +272,11 @@ fn xof128_suspendable_state() {
     bad[len - 2] = 8;
     bad[len - 1] = 0;
 
-    assert!(matches!(AsconXof128::from_suspended(bad), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconXOF128::from_suspended(bad), Err(SuspendableError::InvalidData)));
 
     // Suspend after squeezing has begun and confirm that restoring the squeezer continues the
     // same stream.
-    let mut sq = AsconXof128::new();
+    let mut sq = AsconXOF128::new();
     sq.do_update(&data);
 
     let mut sq = sq.into_squeezer();
@@ -285,13 +286,13 @@ fn xof128_suspendable_state() {
 
     let squeezing_state = sq.clone().suspend();
 
-    // A squeezing state must not be accepted as the absorbing AsconXof128 type.
+    // A squeezing state must not be accepted as the absorbing AsconXOF128 type.
     assert!(matches!(
-        AsconXof128::from_suspended(squeezing_state),
+        AsconXOF128::from_suspended(squeezing_state),
         Err(SuspendableError::InvalidData)
     ));
 
-    let mut resumed_sq = AsconXof128Squeezer::from_suspended(squeezing_state).unwrap();
+    let mut resumed_sq = AsconXOF128Squeezer::from_suspended(squeezing_state).unwrap();
 
     let mut tail = [0u8; 35];
     resumed_sq.do_output_out(&mut tail);
@@ -304,11 +305,11 @@ fn xof128_suspendable_state() {
 
     // A squeezer suspended before its first output is a squeezing state too: it resumes as the
     // squeezer, not as the absorbing type, and continues the same stream.
-    let mut fresh = AsconXof128::new();
+    let mut fresh = AsconXOF128::new();
     fresh.do_update(&data);
     let fresh_state = fresh.into_squeezer().suspend();
-    assert!(matches!(AsconXof128::from_suspended(fresh_state), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconXOF128::from_suspended(fresh_state), Err(SuspendableError::InvalidData)));
     let mut out = [0u8; 40];
-    AsconXof128Squeezer::from_suspended(fresh_state).unwrap().do_output_out(&mut out);
+    AsconXOF128Squeezer::from_suspended(fresh_state).unwrap().do_output_out(&mut out);
     assert_eq!(out, expected, "a squeezer resumed before its first output must give the stream");
 }

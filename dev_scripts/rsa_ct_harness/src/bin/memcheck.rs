@@ -16,7 +16,7 @@
 //!   control-import   `import`, then a branch on its verdicts
 use bouncycastle_modexp::rsa::RSA2048;
 use bouncycastle_modexp::rsa::ct_harness::{PrivateKeyEngine, token};
-use bouncycastle_modexp::rsa::keys::RsaPrivateComponents;
+use bouncycastle_modexp::rsa::RSAPrivateComponents;
 use bouncycastle_modexp::rsa::modexp::MontgomeryContext;
 use std::alloc::{Layout, alloc};
 use std::hint::black_box;
@@ -92,18 +92,18 @@ fn undefined_components() -> [[u64; 16]; 5] {
 
 /// The key, with its five secret components undefined and `n` and `e` left defined: the
 /// result check works over those two in variable time, as it may.
-fn undefined_key() -> RsaPrivateComponents<RSA2048> {
+fn undefined_key() -> RSAPrivateComponents<RSA2048> {
     let mut sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 65537)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 65537)
             .unwrap();
     // The key type gives no mutable access to its components, so they are found in its bytes.
     // Five components, n and e are all it holds; a field added to it holds key material this
     // function would leave defined, and has to be dealt with here first.
-    let size = size_of::<RsaPrivateComponents<RSA2048>>();
+    let size = size_of::<RSAPrivateComponents<RSA2048>>();
     assert_eq!(
         size,
         5 * 128 + 256 + 8,
-        "RsaPrivateComponents has a field this harness does not know"
+        "RSAPrivateComponents has a field this harness does not know"
     );
     let base = (&raw mut sk).cast::<u8>();
     // SAFETY: `base` points at `size` initialised bytes of `sk`, which has no padding (the

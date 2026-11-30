@@ -18,7 +18,7 @@
 //! 32-byte key, the 256- and 512-bit keys of XTS-AES-128 and XTS-AES-256 (Sec 6). Each call takes
 //! one data unit of any length in that range and refuses one outside it; keeping every data unit
 //! under a key to one length is the caller's to do (see the security considerations). The
-//! ready-made `XTS_AES_128` / `XTS_AES_256` aliases are in `bouncycastle_symmetric::aes`. IEEE 1619 specifies
+//! ready-made `XTS_AES_128_Key` / `XTS_AES_256_Key` aliases are in `bouncycastle_symmetric::aes`. IEEE 1619 specifies
 //! XTS for AES only, and AES is the only cipher SP 800-38E approves it for.
 //!
 //! # The tweak

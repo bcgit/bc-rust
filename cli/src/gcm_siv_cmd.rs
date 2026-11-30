@@ -21,7 +21,7 @@ use std::process::exit;
 
 use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle::symmetric::aes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
@@ -30,7 +30,7 @@ use crate::helpers;
 use crate::helpers::aead_cipher_helpers::load_aad;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_key_object, load_nonce};
 
-/// AES-GCM-SIV under the key type `K`, `AES_GCM_SIV_128` or `AES_GCM_SIV_256`; `alg` names the
+/// AES-GCM-SIV under the key type `K`, `AES_GCM_SIV_128_Key` or `AES_GCM_SIV_256_Key`; `alg` names the
 /// cipher and key length in messages. See the module docs and the subcommand help.
 #[allow(clippy::too_many_arguments)] // one flag per input, each inline or from a file
 pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
@@ -45,8 +45,8 @@ pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
     alg: &str,
 ) where
     K: FromKeyMaterial<KEY_LEN>
-        + AeadInPlaceEncryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
-        + AeadInPlaceDecryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
+        + AEADInPlaceEncryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
+        + AEADInPlaceDecryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
 {
     // Everything but the key is read first, and each operation runs in a block that drops the
     // key before its result is looked at: `exit` runs no destructors, so a failure that ends
@@ -63,14 +63,14 @@ pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
                 match nonce {
                     Some(nonce) => key
                         .encrypt_detached_inplace_nonce(&nonce, &aad, &mut input)
-                        .map(|tag| (None, tag)),
+                        .map(|(_, tag)| (None, tag)),
                     None => key
                         .encrypt_detached_inplace(
                             &mut HashDRBG_SHA512::new_from_os(),
                             &aad,
                             &mut input,
                         )
-                        .map(|(nonce, tag)| (Some(nonce), tag)),
+                        .map(|(nonce, _, tag)| (Some(nonce), tag)),
                 }
             };
             let (drawn_nonce, tag) = result.unwrap_or_else(|e| {
@@ -113,7 +113,7 @@ pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
                 key.decrypt_detached_inplace(&nonce, &aad, data, tag)
             };
             match result {
-                Ok(()) => helpers::write_bytes_or_hex(data, output_hex),
+                Ok(_) => helpers::write_bytes_or_hex(data, output_hex),
                 Err(SymmetricCipherError::AEADTagCheckFailed) => {
                     eprintln!(
                         "Error: {alg}-GCM-SIV authentication failed; the input is not authentic."

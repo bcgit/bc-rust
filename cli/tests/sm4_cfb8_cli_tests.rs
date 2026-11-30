@@ -8,7 +8,7 @@
 //!
 //! draft-ribose-cfrg-sm4-10 defines SM4-CFB-8 (Sec 8.5.1) but publishes no example of it, so there
 //! is no vector to decrypt here. Instead the command is required to agree with
-//! `bouncycastle_symmetric::modes::Cfb8` over the SM4 permutation, which
+//! `bouncycastle_symmetric::modes::CFB8Worker` over the SM4 permutation, which
 //! `crypto/symmetric/tests/sm4_stream_mode_tests.rs` pins against the Sec 8.5.2 equations. That is the same
 //! thing the AES CFB8 suite gets from SP 800-38A F.3, one step removed.
 
@@ -24,7 +24,7 @@ use common::{
 /// The single SM4 key length.
 const KEY: &str = "0123456789abcdeffedcba9876543210";
 
-/// What the command emits must be exactly what `Cfb8` over `SM4` produces: take the IV the CLI
+/// What the command emits must be exactly what `CFB8Worker` over `SM4` produces: take the IV the CLI
 /// generated, hand the body to the library, and the plaintext must come back.
 #[test]
 fn the_command_is_cfb8_over_sm4() {
@@ -44,7 +44,7 @@ fn the_command_is_cfb8_over_sm4() {
     }
 }
 
-/// With `--iv` the output is the ciphertext alone, and it is still `Cfb8` over `SM4` under that
+/// With `--iv` the output is the ciphertext alone, and it is still `CFB8Worker` over `SM4` under that
 /// IV.
 #[test]
 fn a_supplied_iv_is_used_and_not_written() {

@@ -7,8 +7,8 @@ use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey, SigningKey};
 use bouncycastle_core::traits::SignatureSigner;
 use bouncycastle_modexp::rsa::RSA4096;
-use bouncycastle_modexp::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
-use bouncycastle_modexp::rsa::rsa_4096::RSASSA_PSS_SHAKE256;
+use bouncycastle_modexp::rsa::rsa_4096::RSA4096_PSS_SHAKE256;
+use bouncycastle_modexp::rsa::{RSAPrivateComponents, RSAPublicComponents};
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
 use std::fs;
@@ -19,7 +19,7 @@ use std::path::Path;
 macro_rules! sign_with_salt {
     ($ty:ty, $sk:expr, $msg:expr, $salt:expr) => {{
         let sk_typed_ty = $sk.key::<$ty>();
-        let mut signer = sk_typed_ty.create_signer(&mut DefaultRNG::default(), None).unwrap();
+        let mut signer = sk_typed_ty.create_signer((), &mut DefaultRNG::default()).unwrap();
         signer.set_salt($salt);
         signer.do_update($msg);
         signer.do_final()
@@ -60,7 +60,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
 /// The same genuine RSA-4096 keypair `rsa_rsa_4096_tests.rs` recovers (from
 /// `rsa_pkcs1_4096_sig_gen_test.json`'s SHA-256 group) -- reused here as a plain, valid RSA-4096
 /// key, not because it has anything to do with SHA-256/MGF1 specifically.
-fn genuine_key() -> RsaPrivateComponents<RSA4096> {
+fn genuine_key() -> RSAPrivateComponents<RSA4096> {
     let p: [u64; 32] = [
         0x5141acd4afd4771f, 0x5857742b7e4032dc, 0xb7a9b97fe5371396, 0x4b1783c5bc91a6dc,
         0xaf5d0c912d97b728, 0xeb265a7f28b88976, 0x5e993302aa72f11d, 0xc007ad09d76ae22a,
@@ -111,45 +111,43 @@ fn genuine_key() -> RsaPrivateComponents<RSA4096> {
         0x748d7b5d94cacd4d, 0xcf634f3a07cea4b7, 0x8dbcca51f4da4379, 0x80774236a54ec9dc,
         0x6a1ef00ee582d3d1, 0xdecfb14ca1e80c8e, 0xc78af5f6c807cc99, 0x484ad86e79415ea3,
     ];
-    RsaPrivateComponents::<RSA4096>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA4096>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("recovered CRT components must be accepted")
 }
 
 #[test]
 fn pss_shake256_sign_with_fixed_salt_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA4096>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA4096>::new(sk.n(), 0x10001).unwrap();
 
     let salt = [0x42u8; 64];
-    let sig = sign_with_salt!(RSASSA_PSS_SHAKE256, &sk, b"the message to sign", salt)
+    let sig = sign_with_salt!(RSA4096_PSS_SHAKE256, &sk, b"the message to sign", salt)
         .expect("signing must succeed");
-    pk.key::<RSASSA_PSS_SHAKE256>()
-        .verify(b"the message to sign", None, &sig)
-        .expect("must verify");
+    pk.key::<RSA4096_PSS_SHAKE256>().verify(b"the message to sign", (), &sig).expect("must verify");
 
-    let sig2 = sign_with_salt!(RSASSA_PSS_SHAKE256, &sk, b"the message to sign", salt).unwrap();
+    let sig2 = sign_with_salt!(RSA4096_PSS_SHAKE256, &sk, b"the message to sign", salt).unwrap();
     assert_eq!(sig, sig2);
 
-    assert!(pk.key::<RSASSA_PSS_SHAKE256>().verify(b"a different message", None, &sig).is_err());
+    assert!(pk.key::<RSA4096_PSS_SHAKE256>().verify(b"a different message", (), &sig).is_err());
 }
 
 #[test]
 fn pss_shake256_sign_with_rng_produces_fresh_salts_that_both_verify() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA4096>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA4096>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
 
     let sig_a = sk
-        .key::<RSASSA_PSS_SHAKE256>()
-        .sign(&mut rng, b"hello", None)
+        .key::<RSA4096_PSS_SHAKE256>()
+        .sign(b"hello", (), &mut rng)
         .expect("signing must succeed");
     let sig_b = sk
-        .key::<RSASSA_PSS_SHAKE256>()
-        .sign(&mut rng, b"hello", None)
+        .key::<RSA4096_PSS_SHAKE256>()
+        .sign(b"hello", (), &mut rng)
         .expect("signing must succeed");
     assert_ne!(sig_a, sig_b, "PSS is randomized: two signatures of the same message must differ");
-    pk.key::<RSASSA_PSS_SHAKE256>().verify(b"hello", None, &sig_a).expect("sig_a must verify");
-    pk.key::<RSASSA_PSS_SHAKE256>().verify(b"hello", None, &sig_b).expect("sig_b must verify");
+    pk.key::<RSA4096_PSS_SHAKE256>().verify(b"hello", (), &sig_a).expect("sig_a must verify");
+    pk.key::<RSA4096_PSS_SHAKE256>().verify(b"hello", (), &sig_b).expect("sig_b must verify");
 }
 
 #[test]
@@ -169,7 +167,7 @@ fn rsa_pss_4096_shake256_wycheproof_vectors() {
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .expect("publicExponent fits in u64 for every group here");
         let pk =
-            RsaPublicComponents::<RSA4096>::new(&n, e).expect("group public key must be valid");
+            RSAPublicComponents::<RSA4096>::new(&n, e).expect("group public key must be valid");
 
         for test in group["tests"].as_array().unwrap() {
             num_tests += 1;
@@ -183,7 +181,7 @@ fn rsa_pss_4096_shake256_wycheproof_vectors() {
                 continue;
             };
 
-            let verified = pk.key::<RSASSA_PSS_SHAKE256>().verify(&msg, None, &sig).is_ok();
+            let verified = pk.key::<RSA4096_PSS_SHAKE256>().verify(&msg, (), &sig).is_ok();
             match test["result"].as_str().unwrap() {
                 "valid" => {
                     assert!(verified, "tcId {tc_id}: expected valid, got invalid");
@@ -206,19 +204,19 @@ fn rsa_pss_4096_shake256_wycheproof_vectors() {
 // ---- bouncycastle_core trait conformance ------------------------------------------------------
 
 /// The SHAKE-native generic type has had `core-test-framework`'s full suite at RSA-2048/3072
-/// (`RSASSA_PSS_SHAKE128`); this checks the RSA-4096/SHAKE256 alias's width constants by round
+/// (`RSA4096_PSS_SHAKE128`); this checks the RSA-4096/SHAKE256 alias's width constants by round
 /// trips through `SigningKey::sign`.
 #[test]
 fn pss_shake256_trait_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA4096>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA4096>::new(sk.n(), 0x10001).unwrap();
     let msg = b"PSS-SHAKE256 at RSA-4096, both APIs";
     let from_trait =
-        sk.key::<RSASSA_PSS_SHAKE256>().sign(&mut DefaultRNG::default(), msg, None).unwrap();
-    pk.key::<RSASSA_PSS_SHAKE256>().verify(msg, None, &from_trait).unwrap();
-    pk.key::<RSASSA_PSS_SHAKE256>().verify(msg, None, &from_trait).unwrap();
+        sk.key::<RSA4096_PSS_SHAKE256>().sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    pk.key::<RSA4096_PSS_SHAKE256>().verify(msg, (), &from_trait).unwrap();
+    pk.key::<RSA4096_PSS_SHAKE256>().verify(msg, (), &from_trait).unwrap();
     let from_free =
-        sk.key::<RSASSA_PSS_SHAKE256>().sign(&mut DefaultRNG::default(), msg, None).unwrap();
-    pk.key::<RSASSA_PSS_SHAKE256>().verify(msg, None, &from_free).unwrap();
-    assert!(pk.key::<RSASSA_PSS_SHAKE256>().verify(b"other", None, &from_free).is_err());
+        sk.key::<RSA4096_PSS_SHAKE256>().sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    pk.key::<RSA4096_PSS_SHAKE256>().verify(msg, (), &from_free).unwrap();
+    assert!(pk.key::<RSA4096_PSS_SHAKE256>().verify(b"other", (), &from_free).is_err());
 }

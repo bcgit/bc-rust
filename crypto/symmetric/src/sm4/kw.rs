@@ -1,10 +1,10 @@
 //! Type aliases for SM4 Key Wrap, KW, and Key Wrap with Padding, KWP (NIST SP 800-38F Sec 6.2 and
 //! 6.3 over the SM4 permutation). The docs are on [`SM4_KW`], which the module root re-exports.
 
-use crate::modes::{Kw, Kwp};
+use crate::modes::{KWPWorker, KWWorker};
 use crate::sm4::hazmat::SM4Internal;
 
-/// SM4 Key Wrap: the `Kw` worker of `bouncycastle_symmetric::modes` over the SM4 permutation, which
+/// SM4 Key Wrap: the `KWWorker` worker of `bouncycastle_symmetric::modes` over the SM4 permutation, which
 /// implements `KeyWrapper` and `KeyUnwrapper`, from an `SM4Key<KW>` of
 /// `KeyType::SymmetricCipherKey` material through `KeyWrappingKey` and `KeyUnwrappingKey`. The
 /// construction, the length rules, the one-shots and the security considerations are those of
@@ -46,9 +46,9 @@ use crate::sm4::hazmat::SM4Internal;
 /// wrapping function's scratch is one block on the stack; the data is wrapped and unwrapped in
 /// the caller's buffers.
 #[allow(non_camel_case_types)]
-pub type SM4_KW<'k, Dir> = Kw<'k, SM4Internal, Dir>;
+pub type SM4_KW<'k, Dir> = KWWorker<'k, SM4Internal, Dir>;
 
-/// SM4 Key Wrap with Padding: the `Kwp` worker over the SM4 permutation, from an `SM4Key<KWP>`.
+/// SM4 Key Wrap with Padding: the `KWPWorker` worker over the SM4 permutation, from an `SM4Key<KWP>`.
 /// See [`SM4_KW`].
 #[allow(non_camel_case_types)]
-pub type SM4_KWP<'k, Dir> = Kwp<'k, SM4Internal, Dir>;
+pub type SM4_KWP<'k, Dir> = KWPWorker<'k, SM4Internal, Dir>;

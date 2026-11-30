@@ -2,7 +2,7 @@
 //! root re-exports.
 
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Gcm;
+use crate::modes::GCMWorker;
 
 pub use crate::modes::GCM_NONCE_LEN;
 // Imported for the docs
@@ -11,7 +11,7 @@ use crate::{Decrypting, Encrypting};
 
 // Imports needed for docs
 #[allow(unused_imports)]
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey};
 #[allow(unused_imports)]
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
@@ -27,14 +27,14 @@ use bouncycastle_core::traits::{
 /// [`AEADCipherEncryptor`] / [`AEADCipherDecryptor`], which keep the tag detached, and
 /// [`SymmetricCipherEncryptor`] / [`SymmetricCipherDecryptor`], which carry it inline as
 /// `ciphertext || tag`. They come from a key, [`AES128Key<GCM>`](crate::aes::AES128Key) and friends,
-/// through the [`AeadEncryptionKey`] / [`AeadDecryptionKey`] pair, which draws the nonce from
+/// through the [`AEADEncryptionKey`] / [`AEADDecryptionKey`] pair, which draws the nonce from
 /// the caller's RNG and returns it, or takes the caller's through its `_nonce` forms. `Dir` is
 /// [`Encrypting`] or [`Decrypting`]; the wrong direction is a compile error, not a runtime check.
 ///
 /// The tag is fixed at 128 bits, the maximum SP 800-38D Sec 5.2.1.2 allows. For a shorter tag
-/// (96, 104, 112 or 120 bits), name the key's mode as `GCM<12>` and so on, or [`Gcm`] directly
-/// with the desired `TAG_LEN`. The nonce is always [`GCM_NONCE_LEN`] (12 bytes / 96 bits): `Gcm`
-/// has no nonce-length parameter at all, unlike `Ctr`'s aliases, because SP 800-38D's
+/// (96, 104, 112 or 120 bits), name the key's mode as `GCM<12>` and so on, or [`GCMWorker`] directly
+/// with the desired `TAG_LEN`. The nonce is always [`GCM_NONCE_LEN`] (12 bytes / 96 bits): `GCMWorker`
+/// has no nonce-length parameter at all, unlike `CTRWorker`'s aliases, because SP 800-38D's
 /// `len(IV) != 96` branch (deriving `J0` from a GHASH of the IV) is not implemented.
 ///
 /// # Usage Examples
@@ -47,7 +47,7 @@ use bouncycastle_core::traits::{
 /// use bouncycastle_symmetric::aes::AES256Key;
 /// use bouncycastle_symmetric::modes::GCM;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();   // one RNG, held across messages
@@ -82,7 +82,7 @@ use bouncycastle_core::traits::{
 /// use bouncycastle_symmetric::aes::AES128Key;
 /// use bouncycastle_symmetric::modes::GCM;
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
@@ -91,10 +91,10 @@ use bouncycastle_core::traits::{
 /// let key = AES128Key::<GCM>::from_key_material(&material).expect("a valid AES-128 key");
 /// let message = b"a message of no particular length at all";
 ///
-/// let (nonce, ciphertext) = key.encrypt_with_aad(&mut rng, &[], message).expect("encryption");
+/// let (nonce, ciphertext) = key.encrypt(&mut rng, &[], message).expect("encryption");
 /// assert_eq!(ciphertext.len(), message.len() + 16, "the ciphertext plus the tag");
 ///
-/// let plaintext = key.decrypt_with_aad(&nonce, &[], &ciphertext).expect("decryption");
+/// let plaintext = key.decrypt(&nonce, &[], &ciphertext).expect("decryption");
 /// assert_eq!(plaintext, message);
 /// ```
 ///
@@ -108,7 +108,7 @@ use bouncycastle_core::traits::{
 /// use bouncycastle_symmetric::aes::AES128Key;
 /// use bouncycastle_symmetric::modes::GCM;
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_core::traits::{
 ///     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 /// };
@@ -157,12 +157,12 @@ use bouncycastle_core::traits::{
 ///
 /// All security considerations from [`crate::modes::gcm`] apply.
 #[allow(non_camel_case_types)]
-pub type AES_GCM_128<'k, Dir> = Gcm<'k, AES128Internal, Dir, 16>;
+pub type AES_GCM_128<'k, Dir> = GCMWorker<'k, AES128Internal, Dir, 16>;
 
 /// AES-192 in GCM with a 128-bit tag.
 #[allow(non_camel_case_types)]
-pub type AES_GCM_192<'k, Dir> = Gcm<'k, AES192Internal, Dir, 16>;
+pub type AES_GCM_192<'k, Dir> = GCMWorker<'k, AES192Internal, Dir, 16>;
 
 /// AES-256 in GCM with a 128-bit tag. See [`AES_GCM_128`].
 #[allow(non_camel_case_types)]
-pub type AES_GCM_256<'k, Dir> = Gcm<'k, AES256Internal, Dir, 16>;
+pub type AES_GCM_256<'k, Dir> = GCMWorker<'k, AES256Internal, Dir, 16>;

@@ -1,11 +1,11 @@
 //! Known-answer tests from NIST SP 800-38A Appendix F.3, "CFB Example Vectors".
 //!
 //! Sections **F.3.13 through F.3.18**: CFB128-AES128, CFB128-AES192 and CFB128-AES256, Encrypt and
-//! Decrypt. These are the `s = b` subsections, the ones [`Cfb`] implements. The rest of Appendix F.3
+//! Decrypt. These are the `s = b` subsections, the ones [`CFBWorker`] implements. The rest of Appendix F.3
 //! -- F.3.1-F.3.6 (CFB1) and F.3.7-F.3.12 (CFB8) -- covers segment sizes this crate does not
-//! provide, and is deliberately not transcribed; see the [`Cfb`] module docs.
+//! provide, and is deliberately not transcribed; see the [`CFBWorker`] module docs.
 //!
-//! [`Cfb`] is a stream cipher, so besides the segment-at-a-time and whole-message calls the vectors
+//! [`CFBWorker`] is a stream cipher, so besides the segment-at-a-time and whole-message calls the vectors
 //! are also driven in chunks that do not line up with the segments at all. The expected output is
 //! the same: the chunking of the calls is not visible in the ciphertext.
 //!
@@ -324,7 +324,7 @@ fn the_tabulated_output_blocks_are_the_keystream() {
 /// Appendix F bears this out, and the values below are quoted from **F.4.1 (OFB-AES128.Encrypt)**,
 /// a different subsection from the ones this file is testing. Agreement on block 1 is therefore an
 /// independent check that the F.3.13 transcription is right; disagreement on block 2 is a check
-/// that [`Cfb`] is CFB and not OFB.
+/// that [`CFBWorker`] is CFB and not OFB.
 #[test]
 fn cfb128_agrees_with_ofb_on_the_first_block_only() {
     /// F.4.1 OFB-AES128.Encrypt, Block #1 Output Block. Same key and IV, so the same `O1`.

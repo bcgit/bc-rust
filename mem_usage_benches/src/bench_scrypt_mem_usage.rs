@@ -24,7 +24,7 @@
 use core::hint::black_box;
 
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle::digest::scrypt::{SCrypt, ScryptParams};
+use bouncycastle::digest::scrypt::{Scrypt, ScryptParams};
 
 /// Runs the operation under measurement out of line, so that its frames sit below one symbol
 /// the stack-table method can root a call chain at.
@@ -53,14 +53,14 @@ fn password() -> KeyMaterial<64> {
 /// scrypt with N = 2^14, r = 8, p = 1 (RFC 7914 Section 12's third parameter set), 64 bytes
 /// of key; the stack does not depend on N.
 fn bench_scrypt() {
-    eprintln!("SCrypt::derive_with_memory_out");
+    eprintln!("Scrypt::derive_with_memory_out");
     let password = password();
     let salt = black_box([0x5Au8; 16]);
     let params = ScryptParams::new(black_box(14), 8, 1).unwrap();
     let mut work = vec![0u8; params.work_len()];
     let mut out = KeyMaterial::<64>::new();
     measure(|| {
-        SCrypt::new(&salt, params)
+        Scrypt::new(&salt, params)
             .derive_with_memory_out(&password, 64, &mut work, &mut out)
             .unwrap();
     });

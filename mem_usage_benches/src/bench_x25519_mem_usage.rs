@@ -20,14 +20,17 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::traits::KeyPairFromSeed;
+
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use bouncycastle::core::agreement_key::AgreementKey;
 use bouncycastle::core::hazmat::FixedSeedRNG;
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
-use bouncycastle::ec::ed::x25519::{
-    X25519PrivateKey, X25519PublicKey, keygen_from_seed, keygen_out,
-};
+use bouncycastle::ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle::rng::HashDRBG_SHA512;
 use std::hint::black_box;
 
@@ -117,7 +120,7 @@ fn bench_x25519_keygen() {
     .unwrap();
 
     measure(|| {
-        let (pk, _sk) = keygen_from_seed(&seed).unwrap();
+        let (pk, _sk) = X25519PrivateKey::from_seed(&seed).unwrap();
         print!("{:x?}", pk.encode());
     });
 }
@@ -129,7 +132,8 @@ fn bench_x25519_keygen_out() {
 
     let mut sk = X25519PrivateKey::zeroized();
     measure(|| {
-        keygen_out(&mut FixedSeedRNG::new(black_box([0x2Au8; 32])), &mut sk).unwrap();
+        X25519PrivateKey::generate_out(&mut FixedSeedRNG::new(black_box([0x2Au8; 32])), &mut sk)
+            .unwrap();
         print!("{:x?}", sk.pub_key().unwrap().encode());
     });
 }
@@ -164,7 +168,7 @@ fn bench_x25519_key_agreement() {
     let sk = load_alice_sk();
     let pk = load_bob_pk();
     measure(|| {
-        let k = sk.agree(&pk, ()).unwrap();
+        let k = sk.agree(&pk, RawSharedSecret).unwrap();
         print!("{:x?}", k.ref_to_bytes());
     });
 }
@@ -176,7 +180,7 @@ fn bench_x25519_encaps() {
 
     let pk = load_pk_rm();
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });

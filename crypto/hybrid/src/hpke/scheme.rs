@@ -2,26 +2,26 @@
 //! schedule, the sender's and the recipient's encryption context, secret export and the
 //! single-shot forms, over any KEM whose keys carry the
 //! [`EncapsulatingKey`] and [`DecapsulatingKey`] roles with `()` as their parameters and whose
-//! algorithm is an [`HpkeKem`].
+//! algorithm is an [`HPKE_KEM`].
 //!
-//! A suite is the KEM of the key, a KDF ([`HpkeKdf`]: `SHA256`, `SHA384` or `SHA512`, for HKDF
-//! over that hash) and an AEAD ([`HpkeAead`]: `AES128Key<GCM>`, `AES256Key<GCM>`,
-//! `ChaCha20Poly1305Key`, or [`ExportOnly`]); the last two are named by [`HpkeParams`].
+//! A suite is the KEM of the key, a KDF ([`HPKE_KDF`]: `SHA256`, `SHA384` or `SHA512`, for HKDF
+//! over that hash) and an AEAD ([`HPKE_AEAD`]: `AES128Key<GCM>`, `AES256Key<GCM>`,
+//! `ChaCha20Poly1305Key`, or [`ExportOnly`]); the last two are named by [`HPKEParams`].
 //!
-//! The Base and PSK modes are [`HpkeSender`] and [`HpkeRecipient`]; the Auth and AuthPSK modes
-//! (Sections 5.1.3 and 5.1.4), which also take the sender's key pair, are [`HpkeAuthSender`]
-//! and [`HpkeAuthRecipient`], on keys whose KEM has `AuthEncap` and `AuthDecap`.
+//! The Base and PSK modes are [`HPKESender`] and [`HPKERecipient`]; the Auth and AuthPSK modes
+//! (Sections 5.1.3 and 5.1.4), which also take the sender's key pair, are [`HPKEAuthSender`]
+//! and [`HPKEAuthRecipient`], on keys whose KEM has `AuthEncap` and `AuthDecap`.
 
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{HashAlgParams, RNG};
 use bouncycastle_digest::hmac::HMACParams;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_ec::dhkem::hazmat::{self as labeled, MAX_NH};
-use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, HpkeKem};
+use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, HPKE_KEM};
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
 use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 use bouncycastle_symmetric::modes::GCM;
@@ -55,7 +55,7 @@ const LABEL_SEC: &[u8] = b"sec";
 /// Errors of HPKE setup, encryption and decryption. Implements [`core::error::Error`].
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum HpkeError {
+pub enum HPKEError {
     /// The KEM refused the encapsulation or the decapsulation.
     KEMError(KEMError),
     /// The AEAD failed: on the recipient's side, most often
@@ -66,37 +66,37 @@ pub enum HpkeError {
     /// Section 5.2's `MessageLimitReachedError`).
     MessageLimitReached,
     /// The pre-shared key or its identifier is not usable (RFC 9180 Sections 5.1 and 9.5).
-    InvalidPsk(&'static str),
+    InvalidPSK(&'static str),
 }
 
-impl core::fmt::Display for HpkeError {
+impl core::fmt::Display for HPKEError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::KEMError(_) => f.write_str("HPKE KEM operation failed"),
             Self::AEADError(_) => f.write_str("HPKE AEAD operation failed"),
             Self::MessageLimitReached => f.write_str("HPKE message limit reached"),
-            Self::InvalidPsk(m) => write!(f, "invalid HPKE PSK: {m}"),
+            Self::InvalidPSK(m) => write!(f, "invalid HPKE PSK: {m}"),
         }
     }
 }
 
-impl core::error::Error for HpkeError {
+impl core::error::Error for HPKEError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::KEMError(e) => Some(e),
             Self::AEADError(e) => Some(e),
-            Self::MessageLimitReached | Self::InvalidPsk(_) => None,
+            Self::MessageLimitReached | Self::InvalidPSK(_) => None,
         }
     }
 }
 
-impl From<KEMError> for HpkeError {
+impl From<KEMError> for HPKEError {
     fn from(e: KEMError) -> Self {
         Self::KEMError(e)
     }
 }
 
-impl From<SymmetricCipherError> for HpkeError {
+impl From<SymmetricCipherError> for HPKEError {
     fn from(e: SymmetricCipherError) -> Self {
         Self::AEADError(e)
     }
@@ -108,28 +108,30 @@ mod sealed {
 
 /// A KDF of RFC 9180 Section 7.2, Table 3, named by its hash: HKDF over `SHA256`, `SHA384` or
 /// `SHA512`.
-pub trait HpkeKdf: HMACParams + sealed::Sealed {
+#[allow(non_camel_case_types)]
+pub trait HPKE_KDF: HMACParams + sealed::Sealed {
     /// The `kdf_id`.
     const KDF_ID: u16;
 }
 
 impl sealed::Sealed for SHA256 {}
-impl HpkeKdf for SHA256 {
+impl HPKE_KDF for SHA256 {
     const KDF_ID: u16 = 0x0001;
 }
 
 impl sealed::Sealed for SHA384 {}
-impl HpkeKdf for SHA384 {
+impl HPKE_KDF for SHA384 {
     const KDF_ID: u16 = 0x0002;
 }
 
 impl sealed::Sealed for SHA512 {}
-impl HpkeKdf for SHA512 {
+impl HPKE_KDF for SHA512 {
     const KDF_ID: u16 = 0x0003;
 }
 
 /// An AEAD of RFC 9180 Section 7.3, Table 5, named by its key type, or [`ExportOnly`].
-pub trait HpkeAead: Sized + sealed::Sealed {
+#[allow(non_camel_case_types)]
+pub trait HPKE_AEAD: Sized + sealed::Sealed {
     /// The `aead_id`.
     const AEAD_ID: u16;
     /// Nk, the key length; 0 for [`ExportOnly`].
@@ -140,8 +142,8 @@ pub trait HpkeAead: Sized + sealed::Sealed {
     fn from_key_bytes(key: &[u8]) -> Result<Self, SymmetricCipherError>;
 }
 
-/// An [`HpkeAead`] that encrypts: every one but [`ExportOnly`].
-pub trait HpkeCipher: HpkeAead {
+/// An [`HPKE_AEAD`] that encrypts: every one but [`ExportOnly`].
+pub trait HPKECipher: HPKE_AEAD {
     /// `Seal(key, nonce, aad, pt)` (RFC 9180 Section 4) into `ct`; returns the bytes written.
     #[doc(hidden)]
     fn aead_seal_out(
@@ -164,7 +166,7 @@ pub trait HpkeCipher: HpkeAead {
 }
 
 /// The key object of `K` over `key`, typed as `K` requires and at the strength its length
-/// carries. The suite's own strength is what [`HpkeContext::export_out`] reports; this key never
+/// carries. The suite's own strength is what [`HPKEContext::export_out`] reports; this key never
 /// leaves the context.
 fn aead_key<K: FromKeyMaterial<N>, const N: usize>(key: &[u8]) -> Result<K, SymmetricCipherError> {
     let key = KeyMaterial::<N>::from_bytes_as_type(key, K::KEY_TYPE)?;
@@ -172,7 +174,7 @@ fn aead_key<K: FromKeyMaterial<N>, const N: usize>(key: &[u8]) -> Result<K, Symm
 }
 
 impl sealed::Sealed for AES128Key<GCM> {}
-impl HpkeAead for AES128Key<GCM> {
+impl HPKE_AEAD for AES128Key<GCM> {
     const AEAD_ID: u16 = 0x0001;
     const NK: usize = 16;
 
@@ -181,7 +183,7 @@ impl HpkeAead for AES128Key<GCM> {
     }
 }
 
-impl HpkeCipher for AES128Key<GCM> {
+impl HPKECipher for AES128Key<GCM> {
     fn aead_seal_out(
         &self,
         nonce: &[u8; NN],
@@ -189,7 +191,7 @@ impl HpkeCipher for AES128Key<GCM> {
         pt: &[u8],
         ct: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        self.encrypt_with_aad_nonce_out(nonce, aad, pt, ct)
+        self.encrypt_nonce_out(nonce, aad, pt, ct)
     }
 
     fn aead_open_out(
@@ -199,12 +201,12 @@ impl HpkeCipher for AES128Key<GCM> {
         ct: &[u8],
         pt: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        self.decrypt_with_aad_out(nonce, aad, ct, pt)
+        self.decrypt_out(nonce, aad, ct, pt)
     }
 }
 
 impl sealed::Sealed for AES256Key<GCM> {}
-impl HpkeAead for AES256Key<GCM> {
+impl HPKE_AEAD for AES256Key<GCM> {
     const AEAD_ID: u16 = 0x0002;
     const NK: usize = 32;
 
@@ -213,7 +215,7 @@ impl HpkeAead for AES256Key<GCM> {
     }
 }
 
-impl HpkeCipher for AES256Key<GCM> {
+impl HPKECipher for AES256Key<GCM> {
     fn aead_seal_out(
         &self,
         nonce: &[u8; NN],
@@ -221,7 +223,7 @@ impl HpkeCipher for AES256Key<GCM> {
         pt: &[u8],
         ct: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        self.encrypt_with_aad_nonce_out(nonce, aad, pt, ct)
+        self.encrypt_nonce_out(nonce, aad, pt, ct)
     }
 
     fn aead_open_out(
@@ -231,12 +233,12 @@ impl HpkeCipher for AES256Key<GCM> {
         ct: &[u8],
         pt: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        self.decrypt_with_aad_out(nonce, aad, ct, pt)
+        self.decrypt_out(nonce, aad, ct, pt)
     }
 }
 
 impl sealed::Sealed for ChaCha20Poly1305Key {}
-impl HpkeAead for ChaCha20Poly1305Key {
+impl HPKE_AEAD for ChaCha20Poly1305Key {
     const AEAD_ID: u16 = 0x0003;
     const NK: usize = 32;
 
@@ -245,7 +247,7 @@ impl HpkeAead for ChaCha20Poly1305Key {
     }
 }
 
-impl HpkeCipher for ChaCha20Poly1305Key {
+impl HPKECipher for ChaCha20Poly1305Key {
     fn aead_seal_out(
         &self,
         nonce: &[u8; NN],
@@ -253,7 +255,7 @@ impl HpkeCipher for ChaCha20Poly1305Key {
         pt: &[u8],
         ct: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        self.encrypt_with_aad_nonce_out(nonce, aad, pt, ct)
+        self.encrypt_nonce_out(nonce, aad, pt, ct)
     }
 
     fn aead_open_out(
@@ -263,7 +265,7 @@ impl HpkeCipher for ChaCha20Poly1305Key {
         ct: &[u8],
         pt: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        self.decrypt_with_aad_out(nonce, aad, ct, pt)
+        self.decrypt_out(nonce, aad, ct, pt)
     }
 }
 
@@ -274,7 +276,7 @@ impl HpkeCipher for ChaCha20Poly1305Key {
 pub struct ExportOnly;
 
 impl sealed::Sealed for ExportOnly {}
-impl HpkeAead for ExportOnly {
+impl HPKE_AEAD for ExportOnly {
     const AEAD_ID: u16 = 0xFFFF;
     const NK: usize = 0;
 
@@ -285,25 +287,25 @@ impl HpkeAead for ExportOnly {
 
 /// A pre-shared key and its identifier, for the PSK mode (RFC 9180 Section 5.1.2).
 #[derive(Clone, Copy)]
-pub struct Psk<'p> {
+pub struct PSK<'p> {
     psk: &'p dyn KeyMaterialTrait,
     psk_id: &'p [u8],
 }
 
-impl<'p> Psk<'p> {
+impl<'p> PSK<'p> {
     /// The pre-shared key `psk` under the identifier `psk_id`.
     ///
     /// # Errors
-    /// [`HpkeError::InvalidPsk`] if `psk_id` is empty (Section 5.1: "the psk and psk_id fields
+    /// [`HPKEError::InvalidPSK`] if `psk_id` is empty (Section 5.1: "the psk and psk_id fields
     /// MUST appear together or not at all"), or if `psk` is shorter than 32 bytes or carries
     /// less than [`SecurityStrength::_256bit`] (Section 9.5: "the PSK MUST have at least 32 bytes
     /// of entropy").
-    pub fn new(psk: &'p dyn KeyMaterialTrait, psk_id: &'p [u8]) -> Result<Self, HpkeError> {
+    pub fn new(psk: &'p dyn KeyMaterialTrait, psk_id: &'p [u8]) -> Result<Self, HPKEError> {
         if psk_id.is_empty() {
-            return Err(HpkeError::InvalidPsk("the PSK identifier is empty"));
+            return Err(HPKEError::InvalidPSK("the PSK identifier is empty"));
         }
         if psk.key_len() < 32 || psk.security_strength() < SecurityStrength::_256bit {
-            return Err(HpkeError::InvalidPsk("the PSK must carry 32 bytes of entropy"));
+            return Err(HPKEError::InvalidPSK("the PSK must carry 32 bytes of entropy"));
         }
         Ok(Self { psk, psk_id })
     }
@@ -312,23 +314,23 @@ impl<'p> Psk<'p> {
 /// The parameters of an HPKE setup: the KDF `H` and the AEAD `A` of the suite, the application's
 /// `info`, and the pre-shared key if there is one. The mode is Base without a PSK and PSK with
 /// one (RFC 9180 Section 5, Table 1), or Auth and AuthPSK when the setup is one of
-/// [`HpkeAuthSender`]'s or [`HpkeAuthRecipient`]'s.
-pub struct HpkeParams<'p, H, A> {
+/// [`HPKEAuthSender`]'s or [`HPKEAuthRecipient`]'s.
+pub struct HPKEParams<'p, H, A> {
     info: &'p [u8],
-    psk: Option<Psk<'p>>,
+    psk: Option<PSK<'p>>,
     _suite: PhantomData<(H, A)>,
 }
 
 // Not derived: the derive would ask `H: Clone` and `A: Clone`, and an AEAD key need not be.
-impl<H, A> Clone for HpkeParams<'_, H, A> {
+impl<H, A> Clone for HPKEParams<'_, H, A> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<H, A> Copy for HpkeParams<'_, H, A> {}
+impl<H, A> Copy for HPKEParams<'_, H, A> {}
 
-impl<'p, H: HpkeKdf, A: HpkeAead> HpkeParams<'p, H, A> {
+impl<'p, H: HPKE_KDF, A: HPKE_AEAD> HPKEParams<'p, H, A> {
     /// Base mode with the application-supplied `info` (RFC 9180 Section 5.1), which may be
     /// empty.
     pub fn new(info: &'p [u8]) -> Self {
@@ -336,16 +338,16 @@ impl<'p, H: HpkeKdf, A: HpkeAead> HpkeParams<'p, H, A> {
     }
 
     /// PSK mode: the same parameters with the pre-shared key `psk`.
-    pub fn with_psk(self, psk: Psk<'p>) -> Self {
+    pub fn with_psk(self, psk: PSK<'p>) -> Self {
         Self { psk: Some(psk), ..self }
     }
 }
 
-/// The sender's role of an [`HpkeContext`]: it seals.
+/// The sender's role of an [`HPKEContext`]: it seals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sender;
 
-/// The recipient's role of an [`HpkeContext`]: it opens.
+/// The recipient's role of an [`HPKEContext`]: it opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipient;
 
@@ -358,16 +360,17 @@ pub struct Recipient;
 /// Similarly, the recipient's context MUST NOT be used for encryption"):
 ///
 /// ```compile_fail
+/// use bouncycastle_core::traits::KeyPairGenerator;
+/// use bouncycastle_ec::x25519::X25519PrivateKey;
 /// use bouncycastle_symmetric::aes::AES128Key;
 /// use bouncycastle_symmetric::modes::GCM;
-/// use bouncycastle_ec::ed::x25519::keygen;
-/// use bouncycastle_hybrid::hpke::{HpkeParams, HpkeSender};
+/// use bouncycastle_hybrid::hpke::{HPKEParams, HPKESender};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 /// use bouncycastle_digest::sha2::SHA256;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
-/// let (pk, _sk) = keygen(&mut rng).unwrap();
-/// let params = HpkeParams::<SHA256, AES128Key<GCM>>::new(b"");
+/// let (pk, _sk) = X25519PrivateKey::generate(&mut rng).unwrap();
+/// let params = HPKEParams::<SHA256, AES128Key<GCM>>::new(b"");
 /// let (_enc, mut sender) = pk.setup_sender(&mut rng, params).unwrap();
 /// let mut pt = [0u8; 16];
 /// sender.open_out(b"", &[0u8; 32], &mut pt);
@@ -380,11 +383,11 @@ pub struct Recipient;
 /// ```compile_fail,E0277
 /// use bouncycastle_symmetric::aes::AES128Key;
 /// use bouncycastle_symmetric::modes::GCM;
-/// use bouncycastle_hybrid::hpke::{HpkeContext, Sender};
+/// use bouncycastle_hybrid::hpke::{HPKEContext, Sender};
 /// use bouncycastle_digest::sha2::SHA256;
 ///
 /// fn cloneable<T: Clone>() {}
-/// cloneable::<HpkeContext<Sender, SHA256, AES128Key<GCM>>>();
+/// cloneable::<HPKEContext<Sender, SHA256, AES128Key<GCM>>>();
 /// ```
 ///
 /// # 🚨 Security Considerations 🚨
@@ -393,7 +396,7 @@ pub struct Recipient;
 /// derived from its position, and nothing in a ciphertext says which position it had (Section
 /// 5.2: "it is up to the application to ensure that encryptions and decryptions are done in the
 /// proper sequence").
-pub struct HpkeContext<Dir, H: HpkeKdf, A: HpkeAead> {
+pub struct HPKEContext<Dir, H: HPKE_KDF, A: HPKE_AEAD> {
     aead: A,
     base_nonce: Secret<[u8; NN]>,
     // Section 5.2: "implementations MAY use a sequence number that is shorter than the nonce
@@ -408,7 +411,7 @@ pub struct HpkeContext<Dir, H: HpkeKdf, A: HpkeAead> {
     _role: PhantomData<(Dir, H)>,
 }
 
-impl<Dir, H: HpkeKdf, A: HpkeAead> HpkeContext<Dir, H, A> {
+impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
     /// Checked when a context is made, so a hash this module's buffers cannot hold fails to
     /// compile.
     const PARAMS_CHECK: () = {
@@ -417,14 +420,14 @@ impl<Dir, H: HpkeKdf, A: HpkeAead> HpkeContext<Dir, H, A> {
     };
 
     /// `KeySchedule<ROLE>(mode, shared_secret, info, psk, psk_id)` (RFC 9180 Section 5.1) for
-    /// the KEM `K`. `VerifyPSKInputs` has nothing to check: [`Psk`] holds the pair or there is
+    /// the KEM `K`. `VerifyPSKInputs` has nothing to check: [`PSK`] holds the pair or there is
     /// none, and the mode is read off that and off `auth`, whether the shared secret came from
     /// the KEM's authenticated form.
-    fn key_schedule<K: HpkeKem>(
+    fn key_schedule<K: HPKE_KEM>(
         auth: bool,
         shared_secret: &[u8],
-        params: &HpkeParams<'_, H, A>,
-    ) -> Result<Self, HpkeError> {
+        params: &HPKEParams<'_, H, A>,
+    ) -> Result<Self, HPKEError> {
         let () = Self::PARAMS_CHECK;
         // suite_id = concat("HPKE", I2OSP(kem_id, 2), I2OSP(kdf_id, 2), I2OSP(aead_id, 2))
         let kem_id = K::KEM_ID.to_be_bytes();
@@ -535,17 +538,18 @@ impl<Dir, H: HpkeKdf, A: HpkeAead> HpkeContext<Dir, H, A> {
     /// 8161 bytes under HKDF-SHA256 (255 * 32 = 8160) does not build:
     ///
     /// ```compile_fail
+    /// use bouncycastle_core::traits::KeyPairGenerator;
+    /// use bouncycastle_ec::x25519::X25519PrivateKey;
     /// use bouncycastle_symmetric::aes::AES128Key;
     /// use bouncycastle_symmetric::modes::GCM;
     /// use bouncycastle_core::key_material::KeyMaterial;
-    /// use bouncycastle_ec::ed::x25519::keygen;
-    /// use bouncycastle_hybrid::hpke::{HpkeParams, HpkeSender};
+    /// use bouncycastle_hybrid::hpke::{HPKEParams, HPKESender};
     /// use bouncycastle_rng::HashDRBG_SHA512;
     /// use bouncycastle_digest::sha2::SHA256;
     ///
     /// let mut rng = HashDRBG_SHA512::new_from_os();
-    /// let (pk, _sk) = keygen(&mut rng).unwrap();
-    /// let params = HpkeParams::<SHA256, AES128Key<GCM>>::new(b"");
+    /// let (pk, _sk) = X25519PrivateKey::generate(&mut rng).unwrap();
+    /// let params = HPKEParams::<SHA256, AES128Key<GCM>>::new(b"");
     /// let (_enc, sender) = pk.setup_sender(&mut rng, params).unwrap();
     /// sender.export_out(b"", &mut KeyMaterial::<8161>::new());
     /// ```
@@ -581,7 +585,7 @@ impl<Dir, H: HpkeKdf, A: HpkeAead> HpkeContext<Dir, H, A> {
     }
 }
 
-impl<Dir, H: HpkeKdf, A: HpkeCipher> HpkeContext<Dir, H, A> {
+impl<Dir, H: HPKE_KDF, A: HPKECipher> HPKEContext<Dir, H, A> {
     /// The length of the ciphertext of a `plaintext_len`-byte plaintext: Nt more.
     pub const fn seal_out_len(plaintext_len: usize) -> usize {
         plaintext_len + NT
@@ -610,25 +614,25 @@ impl<Dir, H: HpkeKdf, A: HpkeCipher> HpkeContext<Dir, H, A> {
     /// ContextS.Seal() or ContextR.Open() would cause the seq field to overflow, then the
     /// implementation MUST fail with an error": the message at the largest value is refused,
     /// here before the AEAD runs.
-    fn check_seq(&self) -> Result<(), HpkeError> {
+    fn check_seq(&self) -> Result<(), HPKEError> {
         if self.seq == u64::MAX {
-            return Err(HpkeError::MessageLimitReached);
+            return Err(HPKEError::MessageLimitReached);
         }
         Ok(())
     }
 }
 
-impl<H: HpkeKdf, A: HpkeCipher> HpkeContext<Sender, H, A> {
+impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Sender, H, A> {
     /// `ContextS.Seal(aad, pt)` (RFC 9180 Section 5.2): encrypts `pt` under `aad` as the next
     /// message of the context into `ct`, which needs [`Self::seal_out_len`] bytes, and returns
     /// the number written. `ct` is zeroized first; a call that fails does not use up a position
     /// in the sequence.
     ///
     /// # Errors
-    /// * [`HpkeError::MessageLimitReached`] after 2^64 - 1 messages.
-    /// * [`HpkeError::AEADError`] with [`SymmetricCipherError::OutputBufferTooSmall`] if `ct`
+    /// * [`HPKEError::MessageLimitReached`] after 2^64 - 1 messages.
+    /// * [`HPKEError::AEADError`] with [`SymmetricCipherError::OutputBufferTooSmall`] if `ct`
     ///   is too short, or any other error of the AEAD.
-    pub fn seal_out(&mut self, aad: &[u8], pt: &[u8], ct: &mut [u8]) -> Result<usize, HpkeError> {
+    pub fn seal_out(&mut self, aad: &[u8], pt: &[u8], ct: &mut [u8]) -> Result<usize, HPKEError> {
         ct.fill(0);
         self.check_seq()?;
         // ct = Seal(self.key, self.ComputeNonce(self.seq), aad, pt)
@@ -639,19 +643,19 @@ impl<H: HpkeKdf, A: HpkeCipher> HpkeContext<Sender, H, A> {
     }
 }
 
-impl<H: HpkeKdf, A: HpkeCipher> HpkeContext<Recipient, H, A> {
+impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Recipient, H, A> {
     /// `ContextR.Open(aad, ct)` (RFC 9180 Section 5.2): decrypts `ct` under `aad` as the next
     /// message of the context into `pt`, which needs [`Self::open_out_len`] bytes, and returns
     /// the number written. `pt` is zeroized first and left so on failure; a call that fails
     /// does not use up a position in the sequence.
     ///
     /// # Errors
-    /// * [`HpkeError::MessageLimitReached`] after 2^64 - 1 messages.
-    /// * [`HpkeError::AEADError`] with [`SymmetricCipherError::AEADTagCheckFailed`] if `ct` is
+    /// * [`HPKEError::MessageLimitReached`] after 2^64 - 1 messages.
+    /// * [`HPKEError::AEADError`] with [`SymmetricCipherError::AEADTagCheckFailed`] if `ct` is
     ///   not the sender's next message under `aad`, with
     ///   [`SymmetricCipherError::OutputBufferTooSmall`] if `pt` is too short, or any other
     ///   error of the AEAD, such as the one for a `ct` shorter than a tag.
-    pub fn open_out(&mut self, aad: &[u8], ct: &[u8], pt: &mut [u8]) -> Result<usize, HpkeError> {
+    pub fn open_out(&mut self, aad: &[u8], ct: &[u8], pt: &mut [u8]) -> Result<usize, HPKEError> {
         pt.fill(0);
         self.check_seq()?;
         // pt = Open(self.key, self.ComputeNonce(self.seq), aad, ct)
@@ -665,34 +669,34 @@ impl<H: HpkeKdf, A: HpkeCipher> HpkeContext<Recipient, H, A> {
 
 /// The sender's side of HPKE, on the recipient's public key: `SetupBaseS` and `SetupPSKS` (RFC
 /// 9180 Sections 5.1.1 and 5.1.2) and the single-shot forms of Section 6. Implemented for every
-/// key with the [`EncapsulatingKey`] role over `()` whose algorithm is an [`HpkeKem`]; `N_ENC`
+/// key with the [`EncapsulatingKey`] role over `()` whose algorithm is an [`HPKE_KEM`]; `N_ENC`
 /// and `N_SECRET` are the KEM's Nenc and Nsecret.
-pub trait HpkeSender<const N_ENC: usize, const N_SECRET: usize> {
+pub trait HPKESender<const N_ENC: usize, const N_SECRET: usize> {
     /// `SetupBaseS(pkR, info)`, or `SetupPSKS(pkR, info, psk, psk_id)` when `params` carry a
     /// PSK: `enc`, to send to the recipient, and the sender's context.
     ///
     /// # Errors
-    /// [`HpkeError::KEMError`] as the key's encapsulation; [`HpkeError::AEADError`] if the AEAD
+    /// [`HPKEError::KEMError`] as the key's encapsulation; [`HPKEError::AEADError`] if the AEAD
     /// refuses the derived key.
-    fn setup_sender<H: HpkeKdf, A: HpkeAead>(
+    fn setup_sender<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         rng: &mut dyn RNG,
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<([u8; N_ENC], HpkeContext<Sender, H, A>), HpkeError>;
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<([u8; N_ENC], HPKEContext<Sender, H, A>), HPKEError>;
 
     /// `Seal<MODE>(pkR, info, aad, pt, ...)` (RFC 9180 Section 6.1): a setup and one
-    /// [`HpkeContext::seal_out`]. Returns `enc` and the number of bytes written to `ct`.
+    /// [`HPKEContext::seal_out`]. Returns `enc` and the number of bytes written to `ct`.
     ///
     /// # Errors
-    /// As [`Self::setup_sender`] and [`HpkeContext::seal_out`].
-    fn seal_out<H: HpkeKdf, A: HpkeCipher>(
+    /// As [`Self::setup_sender`] and [`HPKEContext::seal_out`].
+    fn seal_out<H: HPKE_KDF, A: HPKECipher>(
         &self,
         rng: &mut dyn RNG,
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         aad: &[u8],
         pt: &[u8],
         ct: &mut [u8],
-    ) -> Result<([u8; N_ENC], usize), HpkeError> {
+    ) -> Result<([u8; N_ENC], usize), HPKEError> {
         ct.fill(0);
         let (enc, mut context) = self.setup_sender(rng, params)?;
         let written = context.seal_out(aad, pt, ct)?;
@@ -700,33 +704,33 @@ pub trait HpkeSender<const N_ENC: usize, const N_SECRET: usize> {
     }
 
     /// `SendExport<MODE>(pkR, info, exporter_context, L, ...)` (RFC 9180 Section 6.2): a setup
-    /// and one [`HpkeContext::export_out`]. Returns `enc` and `L`.
+    /// and one [`HPKEContext::export_out`]. Returns `enc` and `L`.
     ///
     /// # Errors
     /// As [`Self::setup_sender`]; `out` is left zeroized.
-    fn send_export_out<H: HpkeKdf, A: HpkeAead, const L: usize>(
+    fn send_export_out<H: HPKE_KDF, A: HPKE_AEAD, const L: usize>(
         &self,
         rng: &mut dyn RNG,
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         exporter_context: &[u8],
         out: &mut KeyMaterial<L>,
-    ) -> Result<([u8; N_ENC], usize), HpkeError> {
+    ) -> Result<([u8; N_ENC], usize), HPKEError> {
         out.zeroize();
         let (enc, context) = self.setup_sender(rng, params)?;
         Ok((enc, context.export_out(exporter_context, out)))
     }
 }
 
-impl<K, const N_ENC: usize, const N_SECRET: usize> HpkeSender<N_ENC, N_SECRET> for K
+impl<K, const N_ENC: usize, const N_SECRET: usize> HPKESender<N_ENC, N_SECRET> for K
 where
     K: EncapsulatingKey<(), N_ENC, N_SECRET>,
-    K::Algorithm: HpkeKem,
+    K::Algorithm: HPKE_KEM,
 {
-    fn setup_sender<H: HpkeKdf, A: HpkeAead>(
+    fn setup_sender<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         rng: &mut dyn RNG,
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<([u8; N_ENC], HpkeContext<Sender, H, A>), HpkeError> {
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<([u8; N_ENC], HPKEContext<Sender, H, A>), HPKEError> {
         // The shared secret is the salt of the key schedule's extract, held in a MAX_NH buffer.
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
         // shared_secret, enc = Encap(pkR)
@@ -734,7 +738,7 @@ where
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.encaps_out(rng, (), &mut enc, &mut shared_secret)?;
         // return enc, KeyScheduleS(mode, shared_secret, info, psk, psk_id)
-        let context = HpkeContext::key_schedule::<K::Algorithm>(
+        let context = HPKEContext::key_schedule::<K::Algorithm>(
             false,
             shared_secret.ref_to_bytes(),
             &params,
@@ -745,110 +749,110 @@ where
 
 /// The recipient's side of HPKE, on the recipient's private key: `SetupBaseR` and `SetupPSKR`
 /// (RFC 9180 Sections 5.1.1 and 5.1.2) and the single-shot forms of Section 6. Implemented for
-/// every key with the [`DecapsulatingKey`] role over `()` whose algorithm is an [`HpkeKem`];
+/// every key with the [`DecapsulatingKey`] role over `()` whose algorithm is an [`HPKE_KEM`];
 /// `N_ENC` and `N_SECRET` are the KEM's Nenc and Nsecret.
-pub trait HpkeRecipient<const N_ENC: usize, const N_SECRET: usize> {
+pub trait HPKERecipient<const N_ENC: usize, const N_SECRET: usize> {
     /// `SetupBaseR(enc, skR, info)`, or `SetupPSKR(enc, skR, info, psk, psk_id)` when `params`
     /// carry a PSK: the recipient's context. `params` must be the sender's; with any other, the
-    /// setup succeeds and the first [`HpkeContext::open_out`] fails.
+    /// setup succeeds and the first [`HPKEContext::open_out`] fails.
     ///
     /// # Errors
-    /// [`HpkeError::KEMError`] as the key's decapsulation; [`HpkeError::AEADError`] if the AEAD
+    /// [`HPKEError::KEMError`] as the key's decapsulation; [`HPKEError::AEADError`] if the AEAD
     /// refuses the derived key.
-    fn setup_recipient<H: HpkeKdf, A: HpkeAead>(
+    fn setup_recipient<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         enc: &[u8; N_ENC],
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<HpkeContext<Recipient, H, A>, HpkeError>;
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<HPKEContext<Recipient, H, A>, HPKEError>;
 
     /// `Open<MODE>(enc, skR, info, aad, ct, ...)` (RFC 9180 Section 6.1): a setup and one
-    /// [`HpkeContext::open_out`]. Returns the number of bytes written to `pt`.
+    /// [`HPKEContext::open_out`]. Returns the number of bytes written to `pt`.
     ///
     /// # Errors
-    /// As [`Self::setup_recipient`] and [`HpkeContext::open_out`].
-    fn open_out<H: HpkeKdf, A: HpkeCipher>(
+    /// As [`Self::setup_recipient`] and [`HPKEContext::open_out`].
+    fn open_out<H: HPKE_KDF, A: HPKECipher>(
         &self,
         enc: &[u8; N_ENC],
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         aad: &[u8],
         ct: &[u8],
         pt: &mut [u8],
-    ) -> Result<usize, HpkeError> {
+    ) -> Result<usize, HPKEError> {
         pt.fill(0);
         self.setup_recipient(enc, params)?.open_out(aad, ct, pt)
     }
 
     /// `ReceiveExport<MODE>(enc, skR, info, exporter_context, L, ...)` (RFC 9180 Section 6.2): a
-    /// setup and one [`HpkeContext::export_out`]. Returns `L`.
+    /// setup and one [`HPKEContext::export_out`]. Returns `L`.
     ///
     /// # Errors
     /// As [`Self::setup_recipient`]; `out` is left zeroized.
-    fn receive_export_out<H: HpkeKdf, A: HpkeAead, const L: usize>(
+    fn receive_export_out<H: HPKE_KDF, A: HPKE_AEAD, const L: usize>(
         &self,
         enc: &[u8; N_ENC],
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         exporter_context: &[u8],
         out: &mut KeyMaterial<L>,
-    ) -> Result<usize, HpkeError> {
+    ) -> Result<usize, HPKEError> {
         out.zeroize();
         Ok(self.setup_recipient(enc, params)?.export_out(exporter_context, out))
     }
 }
 
-impl<K, const N_ENC: usize, const N_SECRET: usize> HpkeRecipient<N_ENC, N_SECRET> for K
+impl<K, const N_ENC: usize, const N_SECRET: usize> HPKERecipient<N_ENC, N_SECRET> for K
 where
     K: DecapsulatingKey<(), N_ENC, N_SECRET>,
-    K::Algorithm: HpkeKem,
+    K::Algorithm: HPKE_KEM,
 {
-    fn setup_recipient<H: HpkeKdf, A: HpkeAead>(
+    fn setup_recipient<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         enc: &[u8; N_ENC],
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<HpkeContext<Recipient, H, A>, HpkeError> {
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<HPKEContext<Recipient, H, A>, HPKEError> {
         // The shared secret is the salt of the key schedule's extract, held in a MAX_NH buffer.
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
         // shared_secret = Decap(enc, skR)
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.decaps_out(enc, (), &mut shared_secret)?;
         // return KeyScheduleR(mode, shared_secret, info, psk, psk_id)
-        HpkeContext::key_schedule::<K::Algorithm>(false, shared_secret.ref_to_bytes(), &params)
+        HPKEContext::key_schedule::<K::Algorithm>(false, shared_secret.ref_to_bytes(), &params)
     }
 }
 
 /// The sender's side of HPKE's authenticated modes, on the recipient's public key: `SetupAuthS`
 /// and `SetupAuthPSKS` (RFC 9180 Sections 5.1.3 and 5.1.4) and their single-shot forms. As
-/// [`HpkeSender`], with the sender's private key `sk_s`, whose public key the recipient must
-/// hold. Implemented for every [`HpkeSender`] key that is also an [`AuthEncapsulatingKey`].
-pub trait HpkeAuthSender<const N_ENC: usize, const N_SECRET: usize>:
+/// [`HPKESender`], with the sender's private key `sk_s`, whose public key the recipient must
+/// hold. Implemented for every [`HPKESender`] key that is also an [`AuthEncapsulatingKey`].
+pub trait HPKEAuthSender<const N_ENC: usize, const N_SECRET: usize>:
     AuthEncapsulatingKey<N_ENC, N_SECRET>
 {
     /// `SetupAuthS(pkR, info, skS)`, or `SetupAuthPSKS(pkR, info, psk, psk_id, skS)` when
     /// `params` carry a PSK: `enc`, to send to the recipient, and the sender's context.
     ///
     /// # Errors
-    /// [`HpkeError::KEMError`] as the key's authenticated encapsulation;
-    /// [`HpkeError::AEADError`] if the AEAD refuses the derived key.
-    fn setup_auth_sender<H: HpkeKdf, A: HpkeAead>(
+    /// [`HPKEError::KEMError`] as the key's authenticated encapsulation;
+    /// [`HPKEError::AEADError`] if the AEAD refuses the derived key.
+    fn setup_auth_sender<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         rng: &mut dyn RNG,
         sk_s: &Self::SenderPrivateKey,
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<([u8; N_ENC], HpkeContext<Sender, H, A>), HpkeError>;
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<([u8; N_ENC], HPKEContext<Sender, H, A>), HPKEError>;
 
     /// `SealAuth` or `SealAuthPSK` (RFC 9180 Section 6.1): a setup and one
-    /// [`HpkeContext::seal_out`]. Returns `enc` and the number of bytes written to `ct`.
+    /// [`HPKEContext::seal_out`]. Returns `enc` and the number of bytes written to `ct`.
     ///
     /// # Errors
-    /// As [`Self::setup_auth_sender`] and [`HpkeContext::seal_out`].
-    fn auth_seal_out<H: HpkeKdf, A: HpkeCipher>(
+    /// As [`Self::setup_auth_sender`] and [`HPKEContext::seal_out`].
+    fn auth_seal_out<H: HPKE_KDF, A: HPKECipher>(
         &self,
         rng: &mut dyn RNG,
         sk_s: &Self::SenderPrivateKey,
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         aad: &[u8],
         pt: &[u8],
         ct: &mut [u8],
-    ) -> Result<([u8; N_ENC], usize), HpkeError> {
+    ) -> Result<([u8; N_ENC], usize), HPKEError> {
         ct.fill(0);
         let (enc, mut context) = self.setup_auth_sender(rng, sk_s, params)?;
         let written = context.seal_out(aad, pt, ct)?;
@@ -856,35 +860,35 @@ pub trait HpkeAuthSender<const N_ENC: usize, const N_SECRET: usize>:
     }
 
     /// `SendExportAuth` or `SendExportAuthPSK` (RFC 9180 Section 6.2): a setup and one
-    /// [`HpkeContext::export_out`]. Returns `enc` and `L`.
+    /// [`HPKEContext::export_out`]. Returns `enc` and `L`.
     ///
     /// # Errors
     /// As [`Self::setup_auth_sender`]; `out` is left zeroized.
-    fn auth_send_export_out<H: HpkeKdf, A: HpkeAead, const L: usize>(
+    fn auth_send_export_out<H: HPKE_KDF, A: HPKE_AEAD, const L: usize>(
         &self,
         rng: &mut dyn RNG,
         sk_s: &Self::SenderPrivateKey,
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         exporter_context: &[u8],
         out: &mut KeyMaterial<L>,
-    ) -> Result<([u8; N_ENC], usize), HpkeError> {
+    ) -> Result<([u8; N_ENC], usize), HPKEError> {
         out.zeroize();
         let (enc, context) = self.setup_auth_sender(rng, sk_s, params)?;
         Ok((enc, context.export_out(exporter_context, out)))
     }
 }
 
-impl<K, const N_ENC: usize, const N_SECRET: usize> HpkeAuthSender<N_ENC, N_SECRET> for K
+impl<K, const N_ENC: usize, const N_SECRET: usize> HPKEAuthSender<N_ENC, N_SECRET> for K
 where
     K: EncapsulatingKey<(), N_ENC, N_SECRET> + AuthEncapsulatingKey<N_ENC, N_SECRET>,
-    K::Algorithm: HpkeKem,
+    K::Algorithm: HPKE_KEM,
 {
-    fn setup_auth_sender<H: HpkeKdf, A: HpkeAead>(
+    fn setup_auth_sender<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         rng: &mut dyn RNG,
         sk_s: &Self::SenderPrivateKey,
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<([u8; N_ENC], HpkeContext<Sender, H, A>), HpkeError> {
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<([u8; N_ENC], HPKEContext<Sender, H, A>), HPKEError> {
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
         // shared_secret, enc = AuthEncap(pkR, skS)
         let mut enc = [0u8; N_ENC];
@@ -892,88 +896,88 @@ where
         self.auth_encaps_out(rng, sk_s, &mut enc, &mut shared_secret)?;
         // return enc, KeyScheduleS(mode, shared_secret, info, psk, psk_id)
         let context =
-            HpkeContext::key_schedule::<K::Algorithm>(true, shared_secret.ref_to_bytes(), &params)?;
+            HPKEContext::key_schedule::<K::Algorithm>(true, shared_secret.ref_to_bytes(), &params)?;
         Ok((enc, context))
     }
 }
 
 /// The recipient's side of HPKE's authenticated modes, on the recipient's private key:
 /// `SetupAuthR` and `SetupAuthPSKR` (RFC 9180 Sections 5.1.3 and 5.1.4) and their single-shot
-/// forms. As [`HpkeRecipient`], with the sender's public key `pk_s`. Implemented for every
-/// [`HpkeRecipient`] key that is also an [`AuthDecapsulatingKey`].
+/// forms. As [`HPKERecipient`], with the sender's public key `pk_s`. Implemented for every
+/// [`HPKERecipient`] key that is also an [`AuthDecapsulatingKey`].
 ///
 /// A context set up with a `pk_s` that is not the sender's is another context: the setup
-/// succeeds and the first [`HpkeContext::open_out`] fails. A message that opens was sealed by
+/// succeeds and the first [`HPKEContext::open_out`] fails. A message that opens was sealed by
 /// a holder of the private key of `pk_s`, or of the recipient's own (Section 9.1.1).
-pub trait HpkeAuthRecipient<const N_ENC: usize, const N_SECRET: usize>:
+pub trait HPKEAuthRecipient<const N_ENC: usize, const N_SECRET: usize>:
     AuthDecapsulatingKey<N_ENC, N_SECRET>
 {
     /// `SetupAuthR(enc, skR, info, pkS)`, or `SetupAuthPSKR(enc, skR, info, psk, psk_id, pkS)`
     /// when `params` carry a PSK: the recipient's context.
     ///
     /// # Errors
-    /// [`HpkeError::KEMError`] as the key's authenticated decapsulation;
-    /// [`HpkeError::AEADError`] if the AEAD refuses the derived key.
-    fn setup_auth_recipient<H: HpkeKdf, A: HpkeAead>(
+    /// [`HPKEError::KEMError`] as the key's authenticated decapsulation;
+    /// [`HPKEError::AEADError`] if the AEAD refuses the derived key.
+    fn setup_auth_recipient<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         enc: &[u8; N_ENC],
         pk_s: &Self::SenderPublicKey,
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<HpkeContext<Recipient, H, A>, HpkeError>;
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<HPKEContext<Recipient, H, A>, HPKEError>;
 
     /// `OpenAuth` or `OpenAuthPSK` (RFC 9180 Section 6.1): a setup and one
-    /// [`HpkeContext::open_out`]. Returns the number of bytes written to `pt`.
+    /// [`HPKEContext::open_out`]. Returns the number of bytes written to `pt`.
     ///
     /// # Errors
-    /// As [`Self::setup_auth_recipient`] and [`HpkeContext::open_out`].
-    fn auth_open_out<H: HpkeKdf, A: HpkeCipher>(
+    /// As [`Self::setup_auth_recipient`] and [`HPKEContext::open_out`].
+    fn auth_open_out<H: HPKE_KDF, A: HPKECipher>(
         &self,
         enc: &[u8; N_ENC],
         pk_s: &Self::SenderPublicKey,
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         aad: &[u8],
         ct: &[u8],
         pt: &mut [u8],
-    ) -> Result<usize, HpkeError> {
+    ) -> Result<usize, HPKEError> {
         pt.fill(0);
         self.setup_auth_recipient(enc, pk_s, params)?.open_out(aad, ct, pt)
     }
 
     /// `ReceiveExportAuth` or `ReceiveExportAuthPSK` (RFC 9180 Section 6.2): a setup and one
-    /// [`HpkeContext::export_out`]. Returns `L`.
+    /// [`HPKEContext::export_out`]. Returns `L`.
     ///
     /// # Errors
     /// As [`Self::setup_auth_recipient`]; `out` is left zeroized.
-    fn auth_receive_export_out<H: HpkeKdf, A: HpkeAead, const L: usize>(
+    fn auth_receive_export_out<H: HPKE_KDF, A: HPKE_AEAD, const L: usize>(
         &self,
         enc: &[u8; N_ENC],
         pk_s: &Self::SenderPublicKey,
-        params: HpkeParams<'_, H, A>,
+        params: HPKEParams<'_, H, A>,
         exporter_context: &[u8],
         out: &mut KeyMaterial<L>,
-    ) -> Result<usize, HpkeError> {
+    ) -> Result<usize, HPKEError> {
         out.zeroize();
         Ok(self.setup_auth_recipient(enc, pk_s, params)?.export_out(exporter_context, out))
     }
 }
 
-impl<K, const N_ENC: usize, const N_SECRET: usize> HpkeAuthRecipient<N_ENC, N_SECRET> for K
+impl<K, const N_ENC: usize, const N_SECRET: usize> HPKEAuthRecipient<N_ENC, N_SECRET> for K
 where
     K: DecapsulatingKey<(), N_ENC, N_SECRET> + AuthDecapsulatingKey<N_ENC, N_SECRET>,
-    K::Algorithm: HpkeKem,
+    K::Algorithm: HPKE_KEM,
 {
-    fn setup_auth_recipient<H: HpkeKdf, A: HpkeAead>(
+    fn setup_auth_recipient<H: HPKE_KDF, A: HPKE_AEAD>(
         &self,
         enc: &[u8; N_ENC],
         pk_s: &Self::SenderPublicKey,
-        params: HpkeParams<'_, H, A>,
-    ) -> Result<HpkeContext<Recipient, H, A>, HpkeError> {
+        params: HPKEParams<'_, H, A>,
+    ) -> Result<HPKEContext<Recipient, H, A>, HPKEError> {
         const { assert!(N_SECRET <= MAX_NH, "the KEM's Nsecret exceeds MAX_NH") }
         // shared_secret = AuthDecap(enc, skR, pkS)
         let mut shared_secret = KeyMaterial::<N_SECRET>::new();
         self.auth_decaps_out(enc, pk_s, &mut shared_secret)?;
         // return KeyScheduleR(mode, shared_secret, info, psk, psk_id)
-        HpkeContext::key_schedule::<K::Algorithm>(true, shared_secret.ref_to_bytes(), &params)
+        HPKEContext::key_schedule::<K::Algorithm>(true, shared_secret.ref_to_bytes(), &params)
     }
 }
 
@@ -996,17 +1000,17 @@ mod tests {
 
     impl KEMAlgorithm for TestKem {}
 
-    impl HpkeKem for TestKem {
+    impl HPKE_KEM for TestKem {
         const KEM_ID: u16 = 0x0020;
     }
 
     type Aead = AES128Key<GCM>;
 
-    fn contexts() -> (HpkeContext<Sender, SHA256, Aead>, HpkeContext<Recipient, SHA256, Aead>) {
-        let params = HpkeParams::new(b"");
+    fn contexts() -> (HPKEContext<Sender, SHA256, Aead>, HPKEContext<Recipient, SHA256, Aead>) {
+        let params = HPKEParams::new(b"");
         (
-            HpkeContext::key_schedule::<TestKem>(false, &[1u8; 32], &params).unwrap(),
-            HpkeContext::key_schedule::<TestKem>(false, &[1u8; 32], &params).unwrap(),
+            HPKEContext::key_schedule::<TestKem>(false, &[1u8; 32], &params).unwrap(),
+            HPKEContext::key_schedule::<TestKem>(false, &[1u8; 32], &params).unwrap(),
         )
     }
 
@@ -1038,10 +1042,10 @@ mod tests {
         assert_eq!((sender.seq, recipient.seq), (u64::MAX, u64::MAX));
 
         let mut out = [0xFFu8; 2 + NT];
-        assert_eq!(sender.seal_out(b"", b"hi", &mut out), Err(HpkeError::MessageLimitReached));
+        assert_eq!(sender.seal_out(b"", b"hi", &mut out), Err(HPKEError::MessageLimitReached));
         assert_eq!(out, [0u8; 2 + NT]);
         let mut out = [0xFFu8; 2 + NT];
-        assert_eq!(recipient.open_out(b"", &ct, &mut out), Err(HpkeError::MessageLimitReached));
+        assert_eq!(recipient.open_out(b"", &ct, &mut out), Err(HPKEError::MessageLimitReached));
         assert_eq!(out, [0u8; 2 + NT]);
         // The refusal does not move the sequence number.
         assert_eq!((sender.seq, recipient.seq), (u64::MAX, u64::MAX));

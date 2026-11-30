@@ -3,7 +3,7 @@
 
 use crate::aria::BLOCK_LEN;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -26,7 +26,7 @@ pub const CTR_NONCE_LEN: usize = 12;
 ///
 /// # The nonce length is 12, so the counter is 4
 ///
-/// `Ctr` splits the counter block into a nonce and a counter by the length of its init data, and
+/// `CTRWorker` splits the counter block into a nonce and a counter by the length of its init data, and
 /// this alias, like `CTR`'s default, chooses a **12-byte nonce** ([`CTR_NONCE_LEN`]), leaving the
 /// 4-byte counter that is the mode's maximum. That allows 2^32 blocks -- 64 GiB -- in one message,
 /// and past it the mode errors rather than repeating keystream. A shorter message limit in exchange
@@ -68,12 +68,12 @@ pub const CTR_NONCE_LEN: usize = 12;
 /// assert_eq!(rest, [1u8; 30]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type ARIA_CTR_128<'k, Dir> = Ctr<'k, ARIA128Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type ARIA_CTR_128<'k, Dir> = CTRWorker<'k, ARIA128Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// ARIA-192 in CTR mode with a 12-byte nonce. See [`ARIA_CTR_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_CTR_192<'k, Dir> = Ctr<'k, ARIA192Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type ARIA_CTR_192<'k, Dir> = CTRWorker<'k, ARIA192Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// ARIA-256 in CTR mode with a 12-byte nonce. See [`ARIA_CTR_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_CTR_256<'k, Dir> = Ctr<'k, ARIA256Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type ARIA_CTR_256<'k, Dir> = CTRWorker<'k, ARIA256Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;

@@ -1,5 +1,5 @@
 //! EMSA-PSS (RFC 8017 §9.1): probabilistic signature encoding, once over the hash `H` and the
-//! parameters `P` ([`PssParams`]): the mask generation function (MGF1 over a hash, or a SHAKE
+//! parameters `P` ([`PSSParams`]): the mask generation function (MGF1 over a hash, or a SHAKE
 //! used natively per RFC 8702 §3.2.1, "the SHAKEs MUST be used natively as the MGF, instead of
 //! the MGF1 algorithm") and the salt length.
 //!
@@ -9,8 +9,8 @@
 //! steps 11/9 clear the leftmost `8 * emLen - emBits` bits of the encoded message's first octet
 //! so that `OS2IP(EM) < 2^emBits <= n`. Every modulus size this module offers is a whole number of
 //! 64-bit limbs, and a key's modulus has exactly its size's bit length: the constructors
-//! [`RsaPublicComponents::new`](crate::rsa::keys::RsaPublicComponents::new) and
-//! [`RsaPrivateComponents::from_crt_components`](crate::rsa::keys::RsaPrivateComponents::from_crt_components),
+//! [`RSAPublicComponents::new`](crate::rsa::RSAPublicComponents::new) and
+//! [`RSAPrivateComponents::from_crt_components`](crate::rsa::RSAPrivateComponents::from_crt_components),
 //! which every key and every decoding goes through, refuse a modulus whose top bit is clear. So
 //! `modBits = 8 * K_LEN` and `emLen = K_LEN`, which makes
 //! `8 * K_LEN - emBits = 8 * K_LEN - (8 * K_LEN - 1) = 1` for every key there is, and this
@@ -19,7 +19,7 @@
 
 use crate::rsa::emsa_pkcs1_v1_5::HASH_LEN_ERROR;
 use crate::rsa::mgf1::MAX_HASH_LEN;
-use crate::rsa::rsassa_pss::PssParams;
+use crate::rsa::rsassa_pss::PSSParams;
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::traits::{HashAlgParams, HashOneShot};
 
@@ -43,7 +43,7 @@ pub fn emsa_pss_encode_from_hash<H, P, const K_LEN: usize>(
 ) -> Result<[u8; K_LEN], SignatureError>
 where
     H: HashOneShot + HashAlgParams,
-    P: PssParams<H>,
+    P: PSSParams<H>,
 {
     let h_len = H::OUTPUT_LEN;
     let s_len = P::SALT_LEN;
@@ -95,7 +95,7 @@ where
 pub fn emsa_pss_verify_from_hash<H, P, const K_LEN: usize>(m_hash: &[u8], em: &[u8; K_LEN]) -> bool
 where
     H: HashOneShot + HashAlgParams,
-    P: PssParams<H>,
+    P: PSSParams<H>,
 {
     let h_len = H::OUTPUT_LEN;
     let s_len = P::SALT_LEN;

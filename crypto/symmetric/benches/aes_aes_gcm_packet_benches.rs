@@ -3,7 +3,7 @@
 //! subkey each time, against building it once and handing the stored state to each packet's
 //! encryptor.
 //!
-//! Both arms stream one packet through the same `Gcm` type -- `create_encryptor` /
+//! Both arms stream one packet through the same `GCMWorker` type -- `create_encryptor` /
 //! `create_decryptor`, one `do_encrypt_out` / `do_decrypt_out` over the whole packet, final -- so
 //! the only difference between them is where `from_key_material` is paid. The nonce comes from a
 //! fixed test RNG so that the RNG is not part of the comparison, except in the `OS DRBG per
@@ -16,7 +16,7 @@
 
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };

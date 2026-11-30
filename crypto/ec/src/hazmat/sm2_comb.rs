@@ -26,10 +26,10 @@
 //! conditional addition (a world apart from the comb, so this isn't just checking the algorithm
 //! against itself).
 
-use crate::hazmat::sm2::Sm2FieldElement;
+use crate::hazmat::sm2::SM2FieldElement;
 use crate::hazmat::sm2_comb_table::{COMB_TABLE_X, COMB_TABLE_Y};
-use crate::hazmat::sm2_point::Sm2JacobianPoint;
-use crate::hazmat::sm2_scalar::Sm2Scalar;
+use crate::hazmat::sm2_point::SM2JacobianPoint;
+use crate::hazmat::sm2_scalar::SM2Scalar;
 use bouncycastle_utils::ct;
 use bouncycastle_utils::ct::Condition;
 
@@ -40,9 +40,9 @@ const FULL_COMB: usize = D * WIDTH;
 const TABLE_SIZE: usize = 1 << WIDTH;
 
 /// `[k]G`, branch-free in `k`.
-pub fn comb_multiply_base_point(k: &Sm2Scalar) -> Sm2JacobianPoint {
+pub fn comb_multiply_base_point(k: &SM2Scalar) -> SM2JacobianPoint {
     let limbs = k.limbs();
-    let mut r = Sm2JacobianPoint::INFINITY;
+    let mut r = SM2JacobianPoint::INFINITY;
     let top = (FULL_COMB - 1) as isize;
     for i in 0..D {
         let mut secret_index: usize = 0;
@@ -67,7 +67,7 @@ pub fn comb_multiply_base_point(k: &Sm2Scalar) -> Sm2JacobianPoint {
 /// a mask so the index never steers which memory is read. See
 /// [`crate::hazmat::p256_comb::table_lookup`]'s docs for the cache-safe lookup pattern this
 /// mirrors.
-fn table_lookup(secret_index: usize) -> (Sm2FieldElement, Sm2FieldElement, Condition<u64>) {
+fn table_lookup(secret_index: usize) -> (SM2FieldElement, SM2FieldElement, Condition<u64>) {
     let mut x_limbs = [0u64; 4];
     let mut y_limbs = [0u64; 4];
     for i in 0..TABLE_SIZE {
@@ -83,8 +83,8 @@ fn table_lookup(secret_index: usize) -> (Sm2FieldElement, Sm2FieldElement, Condi
     // `add_affine` takes the identity as a flag rather than as a `Z == 0` coordinate.
     let is_infinity = Condition::<u64>::is_equal(secret_index as u64, 0);
     (
-        Sm2FieldElement::from_internal_limbs(x_limbs),
-        Sm2FieldElement::from_internal_limbs(y_limbs),
+        SM2FieldElement::from_internal_limbs(x_limbs),
+        SM2FieldElement::from_internal_limbs(y_limbs),
         is_infinity,
     )
 }

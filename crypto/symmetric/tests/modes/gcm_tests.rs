@@ -11,7 +11,7 @@ mod common;
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
@@ -156,12 +156,12 @@ fn inline_decryptor_handles_short_and_tag_only_input() {
     let (nonce, _, tag) = toy_encrypt::<16>(b"", &[], [0x8Du8; 12]);
 
     let mut plaintext = [0u8; 16];
-    let n = key.decrypt_with_aad_out(&nonce, &[], &tag, &mut plaintext).unwrap();
+    let n = key.decrypt_out(&nonce, &[], &tag, &mut plaintext).unwrap();
     assert_eq!(n, 0, "a tag-only input releases no plaintext");
 
     for short_len in 0..16 {
         let short = &tag[..short_len];
-        match key.decrypt_with_aad_out(&nonce, &[], short, &mut plaintext) {
+        match key.decrypt_out(&nonce, &[], short, &mut plaintext) {
             Err(SymmetricCipherError::DecryptionFailed) => {}
             other => panic!("len {short_len}: expected DecryptionFailed, got {other:?}"),
         }
@@ -310,16 +310,15 @@ fn the_key_enforces_the_material_policy() {
 fn the_key_one_shots_release_nothing_on_forgery() {
     let key = gcm_key::<16>();
     let mut ct = [0u8; 32 + 16];
-    let (nonce, n) =
-        key.encrypt_with_aad_out(&mut os_rng(), b"aad", &[0x33u8; 32], &mut ct).unwrap();
+    let (nonce, n) = key.encrypt_out(&mut os_rng(), b"aad", &[0x33u8; 32], &mut ct).unwrap();
     ct[0] ^= 1;
 
     let mut out = [0xEEu8; 32];
     assert!(matches!(
-        key.decrypt_with_aad_out(&nonce, b"aad", &ct[..n], &mut out),
+        key.decrypt_out(&nonce, b"aad", &ct[..n], &mut out),
         Err(SymmetricCipherError::AEADTagCheckFailed)
     ));
-    assert_eq!(out, [0u8; 32], "decrypt_with_aad_out must zeroize on a failed tag check");
+    assert_eq!(out, [0u8; 32], "decrypt_out must zeroize on a failed tag check");
 
     let tag: [u8; 16] = ct[32..48].try_into().unwrap();
     let mut out = [0xEEu8; 32];

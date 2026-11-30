@@ -10,8 +10,8 @@ use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle::digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle::symmetric::kbkdf::{
     CounterPosition, CounterSize, IterationCounterPosition, KDF_Counter, KDF_DoublePipeline,
-    KDF_Feedback, KDF_KMAC128, KDF_KMAC256, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256,
-    PRF_HMAC, Prf,
+    KDF_Feedback, KDF_KMAC128, KDF_KMAC256, PRF, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256,
+    PRF_HMAC,
 };
 use clap::ValueEnum;
 use std::process::exit;
@@ -135,19 +135,21 @@ enum Mode<'a> {
     },
 }
 
-fn run_mode<P: Prf>(mode: &Mode, inputs: &KdfInputs) {
+fn run_mode<P: PRF>(mode: &Mode, inputs: &KdfInputs) {
     match *mode {
         Mode::Counter { r, position, key_control_guard } => {
-            let kdf = KDF_Counter::<P>::with_counter(r, position);
+            let kdf = KDF_Counter::<P>::new().with_counter(r, position);
             let kdf = if key_control_guard { kdf.with_key_control_guard() } else { kdf };
             run(&kdf, inputs);
         }
         Mode::Feedback { iv, counter } => {
             let kdf = match (iv, counter) {
                 (Some(iv), None) => KDF_Feedback::<P>::new(iv),
-                (Some(iv), Some((r, position))) => KDF_Feedback::<P>::with_counter(iv, r, position),
+                (Some(iv), Some((r, position))) => {
+                    KDF_Feedback::<P>::new(iv).with_counter(r, position)
+                }
                 (None, Some((r, position))) => {
-                    KDF_Feedback::<P>::with_key_control_guard(r, position)
+                    KDF_Feedback::<P>::new_key_control_guard(r, position)
                 }
                 (None, None) => usage_error("`--key-control-guard` needs `--counter-bits`."),
             };
@@ -155,7 +157,7 @@ fn run_mode<P: Prf>(mode: &Mode, inputs: &KdfInputs) {
         }
         Mode::DoublePipeline { counter } => {
             let kdf = match counter {
-                Some((r, position)) => KDF_DoublePipeline::<P>::with_counter(r, position),
+                Some((r, position)) => KDF_DoublePipeline::<P>::new().with_counter(r, position),
                 None => KDF_DoublePipeline::<P>::new(),
             };
             run(&kdf, inputs);

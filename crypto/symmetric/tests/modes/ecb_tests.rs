@@ -15,7 +15,7 @@ mod common;
 
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::{
-    BlockPermutation, EcbDecryptionKey, EcbEncryptionKey, KeyExpansion,
+    BlockPermutation, ECBDecryptionKey, ECBEncryptionKey, KeyExpansion,
 };
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
@@ -27,13 +27,13 @@ use bouncycastle_core::traits::{
 use bouncycastle_core_test_framework::block_cipher::TestFrameworkBlockCipher;
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, Ecb};
-use bouncycastle_symmetric::modes::{Blocks, CBC, Cbc, ModeNames};
+use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
+use bouncycastle_symmetric::modes::{Blocks, CBC, CBCWorker, ModeNames};
 use bouncycastle_symmetric::padding::PKCS7;
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::{SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, toy_key};
 
-type ToyEcb<'k, Dir> = Ecb<'k, Toy, Dir, TOY_LEN>;
+type ToyEcb<'k, Dir> = ECBWorker<'k, Toy, Dir, TOY_LEN>;
 type ToyEcbKey = BlockCipherKey<Toy, ECB<Blocks>>;
 
 fn ecb_key() -> ToyEcbKey {
@@ -394,6 +394,6 @@ fn sizes_match_the_documented_memory_table() {
     // One block smaller than CBC, which stores a chaining value.
     assert_eq!(
         size_of::<ToyEcb<Encrypting>>() + TOY_LEN,
-        size_of::<Cbc<'_, Toy, Encrypting, TOY_LEN>>()
+        size_of::<CBCWorker<'_, Toy, Encrypting, TOY_LEN>>()
     );
 }

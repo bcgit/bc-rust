@@ -28,12 +28,13 @@
 //!
 //! [`encode_out`] and [`decode_out`] write into the caller's buffer instead, sized by
 //! [`encode_out_len`] and [`decode_out_len`], and need no allocator; [`encode`] and [`decode`]
-//! need the `alloc` feature.
+//! need the `alloc` feature. [`decode_array`] decodes a value of known length, a key or a nonce,
+//! straight into a `[u8; N]`.
 
 #[cfg(feature = "alloc")]
 use alloc::{string::String, vec, vec::Vec};
 use bouncycastle_utils::ct::Condition;
-use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 
 /// Return type for errors relating to Hex encoding and decoding. Implements
 /// [`core::error::Error`].
@@ -45,6 +46,8 @@ pub enum HexError {
     OddLengthInput,
     /// The output buffer is shorter than [`encode_out_len`] or [`decode_out_len`] asks for.
     InsufficientOutputBufferSize,
+    /// The input does not decode to exactly the number of bytes [`decode_array`] was asked for.
+    LengthMismatch,
 }
 
 // The input may be secret, so the message leaves out the index of the bad character.
@@ -54,6 +57,7 @@ impl core::fmt::Display for HexError {
             Self::InvalidHexCharacter(_) => "invalid hex character",
             Self::OddLengthInput => "odd-length hex input",
             Self::InsufficientOutputBufferSize => "output buffer too small",
+            Self::LengthMismatch => "hex input is not the expected length",
         })
     }
 }
@@ -147,6 +151,35 @@ pub fn decode_out<T: AsRef<[u8]>>(input: T, out: &mut [u8]) -> Result<usize, Hex
     result
 }
 
+/// Decodes a hex string of exactly `N` bytes into an array, in constant time as [`decode`] is and
+/// skipping what it skips. Needs no allocator.
+///
+/// ```
+/// use bouncycastle_core::hex;
+///
+/// let nonce: [u8; 4] = hex::decode_array("00010203").unwrap();
+/// assert_eq!(nonce, [0, 1, 2, 3]);
+/// assert!(hex::decode_array::<4>("000102").is_err());
+/// ```
+///
+/// # Errors
+/// [`HexError::LengthMismatch`] if the input decodes to more or fewer than `N` bytes; otherwise
+/// as [`decode_out`].
+pub fn decode_array<const N: usize>(input: impl AsRef<[u8]>) -> Result<[u8; N], HexError> {
+    let mut out = [0u8; N];
+    match decode_into(input.as_ref(), &mut out) {
+        Ok(n) if n == N => Ok(out),
+        result => {
+            // What was decoded before the error may be part of a secret.
+            out.iter_mut().for_each(zeroize_in_place);
+            Err(result.err().unwrap_or(HexError::LengthMismatch))
+        }
+    }
+}
+
+/// Decodes `inref` into `out` and returns the number of bytes written.
+/// [`HexError::LengthMismatch`] if `out` is too short for what the input holds, which
+/// [`decode_out`]'s own length check rules out before it calls.
 fn decode_into(inref: &[u8], out: &mut [u8]) -> Result<usize, HexError> {
     // Half a decoded byte between digits, so wiped on every return, the error ones included.
     let mut b = Secret::<u8>::new();
@@ -183,7 +216,10 @@ fn decode_into(inref: &[u8], out: &mut [u8]) -> Result<usize, HexError> {
         } << (4 * (1 - b_i));
 
         if b_i == 1 {
-            out[out_i] = *b;
+            let Some(slot) = out.get_mut(out_i) else {
+                return Err(HexError::LengthMismatch);
+            };
+            *slot = *b;
             out_i += 1;
             *b = 0;
             b_i = 0;

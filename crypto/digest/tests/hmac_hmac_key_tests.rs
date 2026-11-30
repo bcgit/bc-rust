@@ -1,16 +1,16 @@
-//! `HmacKey`: the key object holding RFC 2104 Section 4's two pad states, and the workers it hands
+//! `HMACKey`: the key object holding RFC 2104 Section 4's two pad states, and the workers it hands
 //! out producing exactly what RFC 2104's formula gives from the same material.
 
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{
     Algorithm, FinishToken, Hash, HashAlgParams, HashOneShot, MACGenerator, MACVerifier, RNG,
 };
 use bouncycastle_digest::hmac::hazmat::{finish_out, inner_state};
-use bouncycastle_digest::hmac::{HMACParams, HmacKey};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA512};
 use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
@@ -46,7 +46,7 @@ fn the_key_follows_rfc_2104_for_every_key_shape() {
     fn check<const N: usize, H: HMACParams<MACKey = KeyMaterial<N>>>(key_bytes: &[u8]) {
         let km = KeyMaterial::<200>::from_bytes_as_type(key_bytes, KeyType::MACKey).unwrap();
         let expected = reference::<H>(key_bytes, MSG);
-        let key = HmacKey::<H>::from_key_material_allow_weak(&km).unwrap();
+        let key = HMACKey::<H>::from_key_material_allow_weak(&km).unwrap();
         assert_eq!(key.mac(MSG)[..], expected[..]);
         let mut generator = key.create_generator();
         generator.do_update(&MSG[..10]);
@@ -63,7 +63,7 @@ fn the_key_follows_rfc_2104_for_every_key_shape() {
 
 #[test]
 fn several_workers_from_one_key_are_independent_and_the_key_is_unchanged() {
-    let key = HmacKey::<SHA256>::from_key_material(&mac_key::<32>(0x0b)).unwrap();
+    let key = HMACKey::<SHA256>::from_key_material(&mac_key::<32>(0x0b)).unwrap();
     let before = key.mac(MSG);
 
     let mut a = key.create_generator();
@@ -88,7 +88,7 @@ fn several_workers_from_one_key_are_independent_and_the_key_is_unchanged() {
 
 #[test]
 fn one_shots_match_the_streaming_path() {
-    let key = HmacKey::<SHA512>::from_key_material(&mac_key::<64>(0x42)).unwrap();
+    let key = HMACKey::<SHA512>::from_key_material(&mac_key::<64>(0x42)).unwrap();
     let full = key.mac(MSG);
 
     let mut out = [0xEEu8; 64];
@@ -106,11 +106,11 @@ fn construction_applies_the_key_type_and_strength_policy() {
     // Wrong key type.
     let seed = KeyMaterial256::from_bytes_as_type(&[7; 32], KeyType::Seed).unwrap();
     assert!(matches!(
-        HmacKey::<SHA256>::from_key_material(&seed),
+        HMACKey::<SHA256>::from_key_material(&seed),
         Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
     ));
     assert!(matches!(
-        HmacKey::<SHA256>::from_key_material_allow_weak(&seed),
+        HMACKey::<SHA256>::from_key_material_allow_weak(&seed),
         Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
     ));
 
@@ -118,15 +118,15 @@ fn construction_applies_the_key_type_and_strength_policy() {
     let mut weak = mac_key::<32>(0x0b);
     weak.set_security_strength(SecurityStrength::_112bit).unwrap();
     assert!(matches!(
-        HmacKey::<SHA256>::from_key_material(&weak),
+        HMACKey::<SHA256>::from_key_material(&weak),
         Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(_)))
     ));
-    assert!(HmacKey::<SHA256>::from_key_material_allow_weak(&weak).is_ok());
+    assert!(HMACKey::<SHA256>::from_key_material_allow_weak(&weak).is_ok());
 
     // An empty (zeroized) key, HKDF's absent salt, is admitted by the weak form and is the
     // all-zero key of RFC 2104 step (1): the zero-length-key vector from `hmac_hmac_tests.rs`.
     let no_salt = KeyMaterial256::new();
-    let salt_key = HmacKey::<SHA256>::from_key_material_allow_weak(&no_salt).unwrap();
+    let salt_key = HMACKey::<SHA256>::from_key_material_allow_weak(&no_salt).unwrap();
     assert_eq!(
         &salt_key.mac(b"Hi There"),
         b"\xe4\x84\x11\x26\x27\x15\xc8\x37\x0c\xd5\xe7\xbf\x8e\x82\xbe\xf5\x3b\xd5\x37\x12\xd0\x07\xf3\x42\x93\x51\x84\x3b\x77\xc7\xbb\x9b"
@@ -137,11 +137,11 @@ fn construction_applies_the_key_type_and_strength_policy() {
 fn generate_draws_a_key_of_the_hash_output_length_at_the_rng_strength() {
     let mut rng = FixedSeedRNG::new([0x5Au8; 32]);
     let key =
-        HmacKey::<SHA256>::generate(&mut rng).expect("a 256-bit RNG suffices for HMAC-SHA256");
+        HMACKey::<SHA256>::generate(&mut rng).expect("a 256-bit RNG suffices for HMAC-SHA256");
     let tag = key.mac(MSG);
     assert_eq!(key.verify(MSG, &tag), Ok(()));
     // A draw from another RNG stream is a different key.
-    let other = HmacKey::<SHA256>::generate(&mut FixedSeedRNG::new([0xA5u8; 32])).unwrap();
+    let other = HMACKey::<SHA256>::generate(&mut FixedSeedRNG::new([0xA5u8; 32])).unwrap();
     assert_eq!(other.verify(MSG, &tag), Err(MACError::VerificationFailed));
 
     // The drawn material is the hash's output length, tagged MACKey: the same bytes through
@@ -149,7 +149,7 @@ fn generate_draws_a_key_of_the_hash_output_length_at_the_rng_strength() {
     let mut rng2 = FixedSeedRNG::new([0x5Au8; 32]);
     let mut km = KeyMaterial::<32>::from_rng(&mut rng2).unwrap();
     km.set_key_type(KeyType::MACKey).unwrap();
-    assert_eq!(HmacKey::<SHA256>::from_key_material(&km).unwrap().mac(MSG), tag);
+    assert_eq!(HMACKey::<SHA256>::from_key_material(&km).unwrap().mac(MSG), tag);
 
     // The drawn material's strength is the RNG's, capped at what the hash's output length can
     // carry, by the rule `KeyMaterial::from_rng` applies: a key object has no strength accessor,
@@ -170,15 +170,15 @@ fn generate_draws_a_key_of_the_hash_output_length_at_the_rng_strength() {
     // An RNG below the HMAC's strength is refused, through the material's strength tag.
     let mut weak_rng = FixedSeedRNG::new([0x5Au8; 32]);
     weak_rng.set_security_strength(SecurityStrength::_128bit);
-    assert!(HmacKey::<SHA256>::generate(&mut weak_rng).is_ok());
+    assert!(HMACKey::<SHA256>::generate(&mut weak_rng).is_ok());
     assert!(matches!(
-        HmacKey::<SHA512>::generate(&mut weak_rng),
+        HMACKey::<SHA512>::generate(&mut weak_rng),
         Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(_)))
     ));
 
     // A hash output shorter than the RNG's strength: the 28-byte SHA-224 key is tagged at what
     // 28 bytes carry rather than refused for claiming the RNG's 256 bits.
-    let key = HmacKey::<SHA224>::generate(&mut FixedSeedRNG::new([0x5Au8; 32]))
+    let key = HMACKey::<SHA224>::generate(&mut FixedSeedRNG::new([0x5Au8; 32]))
         .expect("a 256-bit RNG suffices for HMAC-SHA224");
     let tag: [u8; 28] = key.mac(MSG);
     assert_eq!(key.verify(MSG, &tag), Ok(()));
@@ -186,7 +186,7 @@ fn generate_draws_a_key_of_the_hash_output_length_at_the_rng_strength() {
 
 #[test]
 fn a_cloned_key_is_the_same_key() {
-    let key = HmacKey::<SHA3_256>::from_key_material(&mac_key::<32>(0x33)).unwrap();
+    let key = HMACKey::<SHA3_256>::from_key_material(&mac_key::<32>(0x33)).unwrap();
     assert_eq!(key.clone().mac(MSG), key.mac(MSG));
 }
 
@@ -195,7 +195,7 @@ fn a_cloned_key_is_the_same_key() {
 /// rest of the buffer zeroized, and a short buffer takes the prefix as `Hash::do_final_out` does.
 #[test]
 fn the_hazmat_halves_compose_to_the_tag() {
-    let key = HmacKey::<SHA256>::from_key_material(&mac_key::<32>(0x0b)).unwrap();
+    let key = HMACKey::<SHA256>::from_key_material(&mac_key::<32>(0x0b)).unwrap();
     let mut inner = inner_state(&key);
     inner.do_update(MSG);
     let mut out = [0xEEu8; 40];
@@ -290,12 +290,12 @@ fn the_key_and_the_rng_are_held_to_the_hmac_strength() {
             SecurityStrength::_128bit => {
                 let mut rng = HashDRBG_SHA256::new_from_os();
                 assert_eq!(rng.security_strength(), strength);
-                HmacKey::<H>::keygen_from_rng(&mut rng)
+                HMACKey::<H>::keygen_from_rng(&mut rng)
             }
             SecurityStrength::_256bit => {
                 let mut rng = HashDRBG_SHA512::new_from_os();
                 assert_eq!(rng.security_strength(), strength);
-                HmacKey::<H>::keygen_from_rng(&mut rng)
+                HMACKey::<H>::keygen_from_rng(&mut rng)
             }
             _ => panic!("the tests draw at 128 or 256 bits"),
         };
@@ -306,7 +306,7 @@ fn the_key_and_the_rng_are_held_to_the_hmac_strength() {
         }
     }
     fn refuses_key<H: HMACParams>(strength: SecurityStrength) -> bool {
-        match HmacKey::<H>::from_key_material(&key_at(strength)) {
+        match HMACKey::<H>::from_key_material(&key_at(strength)) {
             Ok(_) => false,
             Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(_))) => true,
             Err(e) => panic!("unexpected error {e:?}"),
@@ -332,10 +332,10 @@ fn the_key_and_the_rng_are_held_to_the_hmac_strength() {
 
     // The weak form skips the check under either claim, and the key is SHA-256's.
     let weak = key_at(SecurityStrength::_112bit);
-    let key = HmacKey::<HmacAbove>::from_key_material_allow_weak(&weak).unwrap();
+    let key = HMACKey::<HmacAbove>::from_key_material_allow_weak(&weak).unwrap();
     assert_eq!(
         key.mac(MSG),
-        HmacKey::<SHA256>::from_key_material_allow_weak(&weak).unwrap().mac(MSG)
+        HMACKey::<SHA256>::from_key_material_allow_weak(&weak).unwrap().mac(MSG)
     );
 }
 
@@ -371,13 +371,13 @@ fn the_library_hashes_claim_one_strength() {
 fn keygen_from_rng_types_any_rng_output_as_a_mac_key() {
     let seed: [u8; 64] = core::array::from_fn(|i| i as u8);
     let mut rng = FixedSeedRNG::new(seed);
-    let first = HmacKey::<SHA256>::keygen_from_rng(&mut rng).expect("a 256-bit RNG suffices");
+    let first = HMACKey::<SHA256>::keygen_from_rng(&mut rng).expect("a 256-bit RNG suffices");
     assert_eq!(first.key_type(), KeyType::MACKey);
     assert_eq!(first.ref_to_bytes(), &seed[..32]);
-    let second = HmacKey::<SHA256>::keygen_from_rng(&mut rng).unwrap();
+    let second = HMACKey::<SHA256>::keygen_from_rng(&mut rng).unwrap();
     assert_eq!(second.ref_to_bytes(), &seed[32..]);
 
-    let generated = HmacKey::<SHA256>::generate(&mut FixedSeedRNG::new(seed)).unwrap();
-    let from_drawn = HmacKey::<SHA256>::from_key_material(&first).unwrap();
+    let generated = HMACKey::<SHA256>::generate(&mut FixedSeedRNG::new(seed)).unwrap();
+    let from_drawn = HMACKey::<SHA256>::from_key_material(&first).unwrap();
     assert_eq!(from_drawn.mac(MSG), generated.mac(MSG));
 }

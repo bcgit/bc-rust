@@ -7,9 +7,9 @@
 //! A point `(X, Y, Z)` represents the affine point `(X/Z^2, Y/Z^3)`; `Z = 0` is the point at
 //! infinity, represented canonically as `(1, 1, 0)`.
 //!
-//! [`Sm2JacobianPoint::double`] is the standard `a = -3` Jacobian doubling (`M = 3(X-Z^2)(X+Z^2)`,
+//! [`SM2JacobianPoint::double`] is the standard `a = -3` Jacobian doubling (`M = 3(X-Z^2)(X+Z^2)`,
 //! `S = 4XY^2`, `T = 8Y^4`, `X3 = M^2 - 2S`, `Y3 = M(S - X3) - T`, `Z3 = 2YZ`), and
-//! [`Sm2JacobianPoint::add`]'s generic-case formula is the standard Jacobian addition (`H = U1 -
+//! [`SM2JacobianPoint::add`]'s generic-case formula is the standard Jacobian addition (`H = U1 -
 //! U2`, `R = S1 - S2`, `X3 = R^2 + H^3 - 2V`, `Y3 = R(V - X3) - S1*H^3`, `Z3 = H*Z1*Z2`, where `U1
 //! = X1*Z2^2`, `S1 = Y1*Z2^3`, `U2 = X2*Z1^2`, `S2 = Y2*Z1^3`, `V = H^2*U1`).
 //!
@@ -18,41 +18,41 @@
 //! representations, covering every exceptional case (`self`/`other` infinite, same point, opposite
 //! point) plus the ordinary case, before any of this was ported here.
 
-use crate::hazmat::sm2::Sm2FieldElement;
+use crate::hazmat::sm2::SM2FieldElement;
 use crate::hazmat::sm2_domain::B_LIMBS;
 use bouncycastle_utils::ct;
 use bouncycastle_utils::ct::Condition;
 
 /// A point on the SM2 curve in Jacobian coordinates.
 #[derive(Clone, Copy, Debug)]
-pub struct Sm2JacobianPoint {
+pub struct SM2JacobianPoint {
     /// `X`, the Jacobian `X` coordinate.
-    pub x: Sm2FieldElement,
+    pub x: SM2FieldElement,
     /// `Y`, the Jacobian `Y` coordinate.
-    pub y: Sm2FieldElement,
+    pub y: SM2FieldElement,
     /// `Z`, the Jacobian `Z` coordinate; `Z == 0` denotes the point at infinity.
-    pub z: Sm2FieldElement,
+    pub z: SM2FieldElement,
 }
 
-impl Sm2JacobianPoint {
+impl SM2JacobianPoint {
     /// The point at infinity, the identity of the curve's group.
     pub const INFINITY: Self =
-        Self { x: Sm2FieldElement::ONE, y: Sm2FieldElement::ONE, z: Sm2FieldElement::ZERO };
+        Self { x: SM2FieldElement::ONE, y: SM2FieldElement::ONE, z: SM2FieldElement::ZERO };
 
     /// Builds a Jacobian point from affine coordinates (`Z = 1`). Does not check that `(x, y)` is
     /// actually on the curve -- see [`crate::hazmat::sm2_sec1`] for that.
-    pub fn from_affine(x: Sm2FieldElement, y: Sm2FieldElement) -> Self {
-        Self { x, y, z: Sm2FieldElement::ONE }
+    pub fn from_affine(x: SM2FieldElement, y: SM2FieldElement) -> Self {
+        Self { x, y, z: SM2FieldElement::ONE }
     }
 
     /// `y^2 == x^3 - 3x + b` for the affine `(x, y)`: the curve-membership check of
     /// [`crate::hazmat::sm2_sec1::decode`] and of [`crate::hazmat::sm2_mul::multiply_point`]'s
     /// debug assertion, on public points only.
-    pub(crate) fn is_on_curve(x: &Sm2FieldElement, y: &Sm2FieldElement) -> bool {
+    pub(crate) fn is_on_curve(x: &SM2FieldElement, y: &SM2FieldElement) -> bool {
         let lhs = y.mul(y);
         let x_cubed = x.mul(x).mul(x);
         let three_x = x.add(x).add(x);
-        let rhs = x_cubed.sub(&three_x).add(&Sm2FieldElement::from_limbs(B_LIMBS));
+        let rhs = x_cubed.sub(&three_x).add(&SM2FieldElement::from_limbs(B_LIMBS));
         lhs == rhs
     }
 
@@ -64,7 +64,7 @@ impl Sm2JacobianPoint {
     /// Converts to affine `(x, y)` coordinates, or `None` for the point at infinity. Not constant
     /// time (branches on [`Self::is_infinity`]): intended for output/decoding boundaries on
     /// already-public points, not for use on a secret intermediate value.
-    pub fn to_affine(&self) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
+    pub fn to_affine(&self) -> Option<(SM2FieldElement, SM2FieldElement)> {
         if self.is_infinity().to_bool() {
             return None;
         }
@@ -80,7 +80,7 @@ impl Sm2JacobianPoint {
     /// whose `Z` inverts to `0`, comes out as `(0, 0)`, which is not a point on the curve. The
     /// inverse and its powers are zeroized here; the inversion's own intermediates are the
     /// field's. The caller owns the result and scrubs it when it is done.
-    pub fn affine_of_nonidentity(&self) -> (Sm2FieldElement, Sm2FieldElement) {
+    pub fn affine_of_nonidentity(&self) -> (SM2FieldElement, SM2FieldElement) {
         let mut z_inv = self.z.invert();
         let mut z_inv2 = z_inv.square();
         let mut z_inv3 = z_inv2.mul(&z_inv);
@@ -98,7 +98,7 @@ impl Sm2JacobianPoint {
 
     /// Overwrites all three coordinates with zero (which is not the identity's encoding), for
     /// scrubbing a secret-derived point before it goes out of scope; see
-    /// [`Sm2FieldElement::zeroize`].
+    /// [`SM2FieldElement::zeroize`].
     pub fn zeroize(&mut self) {
         self.x.zeroize();
         self.y.zeroize();
@@ -132,7 +132,7 @@ impl Sm2JacobianPoint {
     /// exceptional cases: `H == 0` iff `self` and `other` have the same affine `x`, and among
     /// those, `R == 0` iff they are the same point (needs doubling) vs `R != 0` iff they are
     /// negations of each other (sum is infinity).
-    fn generic_add(&self, other: &Self) -> (Self, Sm2FieldElement, Sm2FieldElement) {
+    fn generic_add(&self, other: &Self) -> (Self, SM2FieldElement, SM2FieldElement) {
         let z2_sq = other.z.mul(&other.z);
         let u1 = self.x.mul(&z2_sq);
         let s1 = self.y.mul(&other.z).mul(&z2_sq);
@@ -192,8 +192,8 @@ impl Sm2JacobianPoint {
     /// exists for; `pub(crate)` because a caller has to know its point really has `Z = 1`.
     pub(crate) fn add_affine(
         &self,
-        x2: &Sm2FieldElement,
-        y2: &Sm2FieldElement,
+        x2: &SM2FieldElement,
+        y2: &SM2FieldElement,
         other_is_infinity: Condition<u64>,
     ) -> Self {
         let self_is_infinity = self.is_infinity();
@@ -220,7 +220,7 @@ impl Sm2JacobianPoint {
         let is_same_point = h_is_zero & r_is_zero;
         let is_opposite_point = h_is_zero & !r_is_zero;
         let doubled = self.double();
-        let other = Self { x: *x2, y: *y2, z: Sm2FieldElement::ONE };
+        let other = Self { x: *x2, y: *y2, z: SM2FieldElement::ONE };
 
         // Same priority order as `add`: the identity cases override everything else.
         let mut result = generic;
@@ -241,7 +241,7 @@ impl Sm2JacobianPoint {
     /// multiplier over distinct precomputed multiples is essentially never.
     ///
     /// Restricted to `pub(crate)` and used only by [`crate::hazmat::sm2_wnaf`], whose scalars are
-    /// [`crate::hazmat::sm2_scalar::Sm2PublicScalar`] and whose points are a signer's public key
+    /// [`crate::hazmat::sm2_scalar::SM2PublicScalar`] and whose points are a signer's public key
     /// and the curve's own base point: every value it branches on is already known to an attacker.
     /// Do not call this on anything derived from a private key or a per-message secret -- the
     /// constant-time [`Self::add`] exists for that, and the scalar type split is what keeps the two
@@ -265,7 +265,7 @@ impl Sm2JacobianPoint {
     /// early-exit structure over [`Self::add_affine`]'s mixed formula, for the variable-time
     /// multiplier's fixed side, whose precomputed multiples of `G` are stored affine.
     /// `pub(crate)` for both of the reasons its two parents are.
-    pub(crate) fn add_vartime_affine(&self, x2: &Sm2FieldElement, y2: &Sm2FieldElement) -> Self {
+    pub(crate) fn add_vartime_affine(&self, x2: &SM2FieldElement, y2: &SM2FieldElement) -> Self {
         if self.is_infinity().to_bool() {
             return Self::from_affine(*x2, *y2);
         }
@@ -296,21 +296,21 @@ impl Sm2JacobianPoint {
 /// Selects `a` if `cond` is TRUE, else `b`, over every coordinate of a point.
 pub(crate) fn select_point(
     cond: Condition<u64>,
-    a: &Sm2JacobianPoint,
-    b: &Sm2JacobianPoint,
-) -> Sm2JacobianPoint {
-    Sm2JacobianPoint {
-        x: Sm2FieldElement::from_internal_limbs(select_limbs(
+    a: &SM2JacobianPoint,
+    b: &SM2JacobianPoint,
+) -> SM2JacobianPoint {
+    SM2JacobianPoint {
+        x: SM2FieldElement::from_internal_limbs(select_limbs(
             cond,
             &a.x.internal_limbs(),
             &b.x.internal_limbs(),
         )),
-        y: Sm2FieldElement::from_internal_limbs(select_limbs(
+        y: SM2FieldElement::from_internal_limbs(select_limbs(
             cond,
             &a.y.internal_limbs(),
             &b.y.internal_limbs(),
         )),
-        z: Sm2FieldElement::from_internal_limbs(select_limbs(
+        z: SM2FieldElement::from_internal_limbs(select_limbs(
             cond,
             &a.z.internal_limbs(),
             &b.z.internal_limbs(),
@@ -325,7 +325,7 @@ fn select_limbs(cond: Condition<u64>, a: &[u64; 4], b: &[u64; 4]) -> [u64; 4] {
 }
 
 // `add_vartime` is `pub(crate)` -- deliberately unreachable from outside the crate, since calling
-// it on a secret point would undo the constant-time discipline [`Sm2JacobianPoint::add`] exists for
+// it on a secret point would undo the constant-time discipline [`SM2JacobianPoint::add`] exists for
 // -- so no integration test can reach it. Its whole contract is that it computes the same group law
 // as `add`, differing only in *how* it gets there, so that is what is pinned here: agreement on
 // every exceptional case, including the ones a scalar multiplier over distinct precomputed
@@ -338,16 +338,16 @@ mod tests {
 
     #[test]
     fn add_affine_agrees_with_add_on_every_case() {
-        let g = Sm2JacobianPoint::from_affine(
-            Sm2FieldElement::from_limbs(G_X_LIMBS),
-            Sm2FieldElement::from_limbs(G_Y_LIMBS),
+        let g = SM2JacobianPoint::from_affine(
+            SM2FieldElement::from_limbs(G_X_LIMBS),
+            SM2FieldElement::from_limbs(G_Y_LIMBS),
         );
         // A non-canonical-Z representation of G as well: `add_affine` reads `self.z`, so `self`
         // must not be assumed affine even though `other` is.
-        let z = Sm2FieldElement::from_limbs(G_Y_LIMBS);
+        let z = SM2FieldElement::from_limbs(G_Y_LIMBS);
         let z2 = z.mul(&z);
-        let scaled_g = Sm2JacobianPoint { x: g.x.mul(&z2), y: g.y.mul(&z2.mul(&z)), z };
-        let selves = [g, g.double(), g.negate(), Sm2JacobianPoint::INFINITY, scaled_g];
+        let scaled_g = SM2JacobianPoint { x: g.x.mul(&z2), y: g.y.mul(&z2.mul(&z)), z };
+        let selves = [g, g.double(), g.negate(), SM2JacobianPoint::INFINITY, scaled_g];
         let others = [g, g.double(), g.negate()];
         for a in selves {
             for b in others {
@@ -371,32 +371,32 @@ mod tests {
     /// the generic formula's `Z = 0` result, which still carries the operands' `Y`.
     #[test]
     fn add_affine_of_the_opposite_point_is_the_canonical_identity() {
-        let g = Sm2JacobianPoint::from_affine(
-            Sm2FieldElement::from_limbs(G_X_LIMBS),
-            Sm2FieldElement::from_limbs(G_Y_LIMBS),
+        let g = SM2JacobianPoint::from_affine(
+            SM2FieldElement::from_limbs(G_X_LIMBS),
+            SM2FieldElement::from_limbs(G_Y_LIMBS),
         );
-        let z = Sm2FieldElement::from_limbs(G_Y_LIMBS);
+        let z = SM2FieldElement::from_limbs(G_Y_LIMBS);
         let z2 = z.mul(&z);
-        let scaled_g = Sm2JacobianPoint { x: g.x.mul(&z2), y: g.y.mul(&z2.mul(&z)), z };
+        let scaled_g = SM2JacobianPoint { x: g.x.mul(&z2), y: g.y.mul(&z2.mul(&z)), z };
         for a in [g, scaled_g] {
             let sum = a.add_affine(&g.x, &g.y.negate(), Condition::<u64>::FALSE);
             assert_eq!(
                 (sum.x, sum.y, sum.z),
-                (Sm2FieldElement::ONE, Sm2FieldElement::ONE, Sm2FieldElement::ZERO)
+                (SM2FieldElement::ONE, SM2FieldElement::ONE, SM2FieldElement::ZERO)
             );
         }
     }
 
     #[test]
     fn add_vartime_affine_agrees_with_add_on_every_case() {
-        let g = Sm2JacobianPoint::from_affine(
-            Sm2FieldElement::from_limbs(G_X_LIMBS),
-            Sm2FieldElement::from_limbs(G_Y_LIMBS),
+        let g = SM2JacobianPoint::from_affine(
+            SM2FieldElement::from_limbs(G_X_LIMBS),
+            SM2FieldElement::from_limbs(G_Y_LIMBS),
         );
-        let z = Sm2FieldElement::from_limbs(G_Y_LIMBS);
+        let z = SM2FieldElement::from_limbs(G_Y_LIMBS);
         let z2 = z.mul(&z);
-        let scaled_g = Sm2JacobianPoint { x: g.x.mul(&z2), y: g.y.mul(&z2.mul(&z)), z };
-        for a in [g, g.double(), g.negate(), Sm2JacobianPoint::INFINITY, scaled_g] {
+        let scaled_g = SM2JacobianPoint { x: g.x.mul(&z2), y: g.y.mul(&z2.mul(&z)), z };
+        for a in [g, g.double(), g.negate(), SM2JacobianPoint::INFINITY, scaled_g] {
             for b in [g, g.double(), g.negate()] {
                 let (bx, by) = b.to_affine().unwrap();
                 assert_eq!(
@@ -410,13 +410,13 @@ mod tests {
 
     #[test]
     fn add_vartime_agrees_with_add_on_every_case() {
-        let g = Sm2JacobianPoint::from_affine(
-            Sm2FieldElement::from_limbs(G_X_LIMBS),
-            Sm2FieldElement::from_limbs(G_Y_LIMBS),
+        let g = SM2JacobianPoint::from_affine(
+            SM2FieldElement::from_limbs(G_X_LIMBS),
+            SM2FieldElement::from_limbs(G_Y_LIMBS),
         );
         // G, 2G, -G and the identity cover all four of `add`'s exceptional cases pairwise, plus
         // the ordinary one (e.g. G + 2G).
-        let points = [g, g.double(), g.negate(), Sm2JacobianPoint::INFINITY];
+        let points = [g, g.double(), g.negate(), SM2JacobianPoint::INFINITY];
         for a in points {
             for b in points {
                 assert_eq!(

@@ -11,15 +11,15 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{HashOneShot, RNG};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
+use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
+use bouncycastle_modexp::rsa::RSASize;
 use bouncycastle_modexp::rsa::modexp::{MontgomeryContext, mod_pow_public_exponent};
-use bouncycastle_modexp::rsa::rsassa::{
-    self, RsaDeterministicSignatureAlgorithm, RsaRandomizedSignatureAlgorithm,
-    RsaSignatureAlgorithm,
+use bouncycastle_modexp::rsa::{
+    self, RSADeterministicSignatureAlgorithm, RSARandomizedSignatureAlgorithm,
+    RSASignatureAlgorithm,
 };
-use bouncycastle_modexp::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
-use bouncycastle_modexp::rsa::rsassa_pss::{Mgf1, NoSalt, RSASSA_PSS};
-use bouncycastle_modexp::rsa::size::RsaSize;
+use bouncycastle_modexp::rsa::{MGF1, NoSalt, RSASSA_PSS};
+use bouncycastle_modexp::rsa::{RSAPrivateComponents, RSAPublicComponents};
 
 // A genuine RSA-2048 key: the first SHA-256 group of Wycheproof's
 // `rsa_pkcs1_2048_sig_gen_test.json` (`tests/rsa_rsa_2048_pkcs1_v1_5_tests.rs` has the provenance).
@@ -56,7 +56,7 @@ const Q_INV: [u64; 16] = [
 
 type V15 = RSASSA_PKCS1_v1_5<RSA2048, SHA256>;
 type Pss = RSASSA_PSS<RSA2048, SHA256>;
-type PssSalt20 = RSASSA_PSS<RSA2048, SHA512, Mgf1<SHA256, 20>>;
+type PssSalt20 = RSASSA_PSS<RSA2048, SHA512, MGF1<SHA256, 20>>;
 type PssNoSalt = RSASSA_PSS<RSA2048, SHA256, NoSalt<SHA256>>;
 
 const HASH_LEN: SignatureError =
@@ -64,11 +64,11 @@ const HASH_LEN: SignatureError =
 const SALT_LEN: SignatureError =
     SignatureError::LengthError("the salt must be the parameters' salt length");
 
-fn key_pair() -> (RsaPublicComponents<RSA2048>, RsaPrivateComponents<RSA2048>) {
+fn key_pair() -> (RSAPublicComponents<RSA2048>, RSAPrivateComponents<RSA2048>) {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap();
-    (RsaPublicComponents::<RSA2048>::new(sk.n(), sk.e()).unwrap(), sk)
+    (RSAPublicComponents::<RSA2048>::new(sk.n(), sk.e()).unwrap(), sk)
 }
 
 /// Hash lengths that are not SHA-256's 32: none, SHA-1's 20, one short, one long, SHA-512's.
@@ -102,16 +102,12 @@ fn pkcs1_v1_5_from_hash_refuses_a_hash_of_the_wrong_length() {
     let (pk, sk) = key_pair();
     let (pk, sk) = (pk.key::<V15>(), sk.key::<V15>());
     let digest = [0x11u8; 64];
-    let good = rsassa::sign_from_hash_deterministic(&sk, &digest[..32]).unwrap();
-    rsassa::verify_from_hash(&pk, &digest[..32], &good).unwrap();
+    let good = rsa::sign_from_hash_deterministic(&sk, &digest[..32]).unwrap();
+    rsa::verify_from_hash(&pk, &digest[..32], &good).unwrap();
 
     for len in WRONG_HASH_LENS {
-        assert_eq!(
-            rsassa::sign_from_hash_deterministic(&sk, &digest[..len]),
-            Err(HASH_LEN),
-            "{len}"
-        );
-        assert_eq!(rsassa::verify_from_hash(&pk, &digest[..len], &good), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::sign_from_hash_deterministic(&sk, &digest[..len]), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::verify_from_hash(&pk, &digest[..len], &good), Err(HASH_LEN), "{len}");
         // The scheme's own encoding and verification, which the functions above go through.
         assert_eq!(V15::emsa_encode::<256>(&digest[..len]), Err(HASH_LEN), "{len}");
     }
@@ -160,7 +156,7 @@ fn pkcs1_v1_5_does_not_verify_a_digest_info_over_a_short_hash() {
         RSA2048::limbs_from_be_bytes(&em)
     );
 
-    assert_eq!(rsassa::verify_from_hash(&pk.key::<V15>(), &short, &signature), Err(HASH_LEN));
+    assert_eq!(rsa::verify_from_hash(&pk.key::<V15>(), &short, &signature), Err(HASH_LEN));
     assert!(!V15::emsa_verify::<256>(&short, &em));
     // The same structure over a real hash length is what verification is for.
     let digest = [0x11u8; 32];
@@ -174,33 +170,33 @@ fn pss_from_hash_refuses_a_hash_of_the_wrong_length() {
     let digest = [0x11u8; 64];
     let salt = [0x42u8; 32];
     let (pk_pss, sk_pss) = (pk.key::<Pss>(), sk.key::<Pss>());
-    let good = rsassa::sign_from_hash_with_salt(&sk_pss, &digest[..32], &salt).unwrap();
-    rsassa::verify_from_hash(&pk_pss, &digest[..32], &good).unwrap();
+    let good = rsa::sign_from_hash_with_salt(&sk_pss, &digest[..32], &salt).unwrap();
+    rsa::verify_from_hash(&pk_pss, &digest[..32], &good).unwrap();
 
     for len in WRONG_HASH_LENS {
         let h = &digest[..len];
-        assert_eq!(rsassa::sign_from_hash_with_salt(&sk_pss, h, &salt), Err(HASH_LEN), "{len}");
-        assert_eq!(rsassa::verify_from_hash(&pk_pss, h, &good), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::sign_from_hash_with_salt(&sk_pss, h, &salt), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::verify_from_hash(&pk_pss, h, &good), Err(HASH_LEN), "{len}");
         // Nothing is drawn for a hash that will be refused.
         let mut rng = Counting(0);
-        assert_eq!(rsassa::sign_from_hash(&sk_pss, h, &mut rng), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::sign_from_hash(&sk_pss, h, &mut rng), Err(HASH_LEN), "{len}");
         assert_eq!(rng.0, 0, "{len}");
         assert_eq!(Pss::emsa_encode::<256>(h, &salt), Err(HASH_LEN), "{len}");
         assert!(!Pss::emsa_verify::<256>(h, &[0u8; 256]), "{len}");
     }
     let mut rng = Counting(0);
-    let drawn = rsassa::sign_from_hash(&sk_pss, &digest[..32], &mut rng).unwrap();
+    let drawn = rsa::sign_from_hash(&sk_pss, &digest[..32], &mut rng).unwrap();
     assert_eq!(rng.0, 1);
-    rsassa::verify_from_hash(&pk_pss, &digest[..32], &drawn).unwrap();
+    rsa::verify_from_hash(&pk_pss, &digest[..32], &drawn).unwrap();
 
     // Unsalted PSS is the deterministic entry point.
     let (pk_ns, sk_ns) = (pk.key::<PssNoSalt>(), sk.key::<PssNoSalt>());
-    let good = rsassa::sign_from_hash_deterministic(&sk_ns, &digest[..32]).unwrap();
-    rsassa::verify_from_hash(&pk_ns, &digest[..32], &good).unwrap();
+    let good = rsa::sign_from_hash_deterministic(&sk_ns, &digest[..32]).unwrap();
+    rsa::verify_from_hash(&pk_ns, &digest[..32], &good).unwrap();
     for len in WRONG_HASH_LENS {
         let h = &digest[..len];
-        assert_eq!(rsassa::sign_from_hash_deterministic(&sk_ns, h), Err(HASH_LEN), "{len}");
-        assert_eq!(rsassa::verify_from_hash(&pk_ns, h, &good), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::sign_from_hash_deterministic(&sk_ns, h), Err(HASH_LEN), "{len}");
+        assert_eq!(rsa::verify_from_hash(&pk_ns, h, &good), Err(HASH_LEN), "{len}");
         assert_eq!(PssNoSalt::emsa_encode::<256>(h), Err(HASH_LEN), "{len}");
     }
 }
@@ -215,7 +211,7 @@ fn pss_from_hash_refuses_a_salt_of_the_wrong_length() {
     let digest = [0x11u8; 32];
     for len in [0, 20, 31, 33, 64] {
         assert_eq!(
-            rsassa::sign_from_hash_with_salt(&sk_pss, &digest, &salt[..len]),
+            rsa::sign_from_hash_with_salt(&sk_pss, &digest, &salt[..len]),
             Err(SALT_LEN),
             "{len}"
         );
@@ -224,21 +220,21 @@ fn pss_from_hash_refuses_a_salt_of_the_wrong_length() {
 
     // Spelled parameters: SHA-512 with a 20-byte salt. The hash is 64 bytes and the salt 20,
     // and neither length stands in for the other.
-    assert_eq!(<PssSalt20 as RsaRandomizedSignatureAlgorithm>::SALT_LEN, 20);
+    assert_eq!(<PssSalt20 as RSARandomizedSignatureAlgorithm>::SALT_LEN, 20);
     let (pk_20, sk_20) = (pk.key::<PssSalt20>(), sk.key::<PssSalt20>());
     let mut digest = [0u8; 64];
     SHA512::hash_out(b"the message", &mut digest);
-    let good = rsassa::sign_from_hash_with_salt(&sk_20, &digest, &salt[..20]).unwrap();
-    rsassa::verify_from_hash(&pk_20, &digest, &good).unwrap();
+    let good = rsa::sign_from_hash_with_salt(&sk_20, &digest, &salt[..20]).unwrap();
+    rsa::verify_from_hash(&pk_20, &digest, &good).unwrap();
     for len in [0, 19, 21, 32, 64] {
         assert_eq!(
-            rsassa::sign_from_hash_with_salt(&sk_20, &digest, &salt[..len]),
+            rsa::sign_from_hash_with_salt(&sk_20, &digest, &salt[..len]),
             Err(SALT_LEN),
             "{len}"
         );
     }
-    assert_eq!(rsassa::sign_from_hash_with_salt(&sk_20, &digest[..20], &salt[..20]), Err(HASH_LEN));
-    assert_eq!(rsassa::verify_from_hash(&pk_20, &digest[..32], &good), Err(HASH_LEN));
+    assert_eq!(rsa::sign_from_hash_with_salt(&sk_20, &digest[..20], &salt[..20]), Err(HASH_LEN));
+    assert_eq!(rsa::verify_from_hash(&pk_20, &digest[..32], &good), Err(HASH_LEN));
 }
 
 /// RFC 8017 Section 9.1.1 step 3: "If emLen < hLen + sLen + 2, output "encoding error" and
@@ -270,8 +266,8 @@ fn pss_encoding_refuses_a_modulus_too_short_for_the_hash_and_salt() {
 
     // The boundary itself: a 62-byte salt makes hLen + sLen + 2 exactly emLen, which fits, and
     // one byte more does not.
-    type Exact = RSASSA_PSS<RSA1024, SHA512, Mgf1<SHA512, 62>>;
-    type OneOver = RSASSA_PSS<RSA1024, SHA512, Mgf1<SHA512, 63>>;
+    type Exact = RSASSA_PSS<RSA1024, SHA512, MGF1<SHA512, 62>>;
+    type OneOver = RSASSA_PSS<RSA1024, SHA512, MGF1<SHA512, 63>>;
     let em = Exact::emsa_encode::<128>(&digest, &[0x42u8; 62]).unwrap();
     assert!(Exact::emsa_verify::<128>(&digest, &em));
     assert_eq!(OneOver::emsa_encode::<128>(&digest, &[0x42u8; 63]), Err(too_short()));

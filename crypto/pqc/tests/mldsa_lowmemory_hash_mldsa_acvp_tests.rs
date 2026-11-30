@@ -16,7 +16,9 @@
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hex;
-use bouncycastle_core::signature_key::{PreHash, PreHashAlgorithm, PreHashVerifyingKey};
+use bouncycastle_core::signature_key::{
+    PreHash, PreHashAlgorithm, PreHashVerifyingKey, SignatureAlgorithm,
+};
 use bouncycastle_core::traits::{Algorithm, HashOneShot, PrivateKey, PublicKey, SignatureVerifier};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
@@ -131,11 +133,11 @@ fn check_tallies(file: &str, tallies: &Tallies, records: usize, weak: usize) {
 /// not as `valid` says.
 fn verify_as<A, PK, const SIG_LEN: usize>(rec: &Record, pk: &PK, valid: bool)
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
 {
     let (msg, ctx, sig) = (rec.hex("message"), rec.hex("context"), rec.hex("signature"));
-    let ctx = Some(ctx.as_slice());
+    let ctx = ctx.as_slice();
     let expected = || if valid { Ok(()) } else { Err(SignatureError::SignatureVerificationFailed) };
     assert_eq!(pk.verify_ph(&A::Hash::hash(&msg), ctx, &sig), expected(), "{}", rec.id());
     assert_eq!(pk.verify(&msg, ctx, &sig), expected(), "{}: one-shot", rec.id());
@@ -147,18 +149,14 @@ where
 /// The key over the bare hash refuses at each verifying entry point, whatever the signature.
 fn verify_is_refused<A, PK, const SIG_LEN: usize>(rec: &Record, pk: &PK)
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
 {
     let (msg, sig) = (rec.hex("message"), rec.hex("signature"));
     let too_weak = Err(SignatureError::PreHashTooWeak);
-    assert_eq!(pk.verify_ph(&A::Hash::hash(&msg), None, &sig), too_weak, "{}", rec.id());
-    assert_eq!(pk.verify(&msg, None, &sig), too_weak, "{}", rec.id());
-    assert!(
-        matches!(pk.create_verifier(None), Err(SignatureError::PreHashTooWeak)),
-        "{}",
-        rec.id()
-    );
+    assert_eq!(pk.verify_ph(&A::Hash::hash(&msg), b"", &sig), too_weak, "{}", rec.id());
+    assert_eq!(pk.verify(&msg, b"", &sig), too_weak, "{}", rec.id());
+    assert!(matches!(pk.create_verifier(b""), Err(SignatureError::PreHashTooWeak)), "{}", rec.id());
 }
 
 /// One record under the hash `H`: through `AnyStrength`, and with the bare hash, which verifies

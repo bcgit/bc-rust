@@ -3,7 +3,7 @@
 
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle_digest::hkdf::HKDF_SHA256;
-use bouncycastle_digest::hmac::HmacKey;
+use bouncycastle_digest::hmac::HMACKey;
 use bouncycastle_digest::prelude::*;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sha3::SHAKE128;
@@ -26,7 +26,7 @@ fn hash() {
 #[test]
 fn xof() {
     let mut one_shot = [0u8; 64];
-    SHAKE128::new().xof_out(b"abc", &mut one_shot);
+    SHAKE128::xof_out(b"abc", &mut one_shot);
 
     let mut shake = SHAKE128::new();
     shake.do_update(b"abc");
@@ -39,7 +39,7 @@ fn xof() {
 
 #[test]
 fn hmac() {
-    let key = HmacKey::<SHA256>::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+    let key = HMACKey::<SHA256>::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
     let mut generator = key.create_generator();
     generator.do_update(b"message");
     let mut tag = [0u8; 32];

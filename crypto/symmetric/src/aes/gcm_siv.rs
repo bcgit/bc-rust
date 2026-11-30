@@ -1,4 +1,4 @@
-//! Key aliases for AES-GCM-SIV (RFC 8452). The docs are on [`AES_GCM_SIV_128`], which the module
+//! Key aliases for AES-GCM-SIV (RFC 8452). The docs are on [`AES_GCM_SIV_128_Key`], which the module
 //! root re-exports.
 
 use crate::aes::{AES128Key, AES256Key};
@@ -8,7 +8,7 @@ pub use crate::modes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 
 // Imports needed for docs
 #[allow(unused_imports)]
-use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey};
+use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey};
 // end of imports needed for docs
 
 /// An AES-128 key for AES-GCM-SIV, the nonce misuse-resistant AEAD of RFC 8452
@@ -18,14 +18,14 @@ use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncr
 ///
 /// The mode cannot take a message in pieces, so where this module's other mode aliases name a
 /// worker, this one names the key: there is no worker. The key carries
-/// [`AeadInPlaceEncryptionKey`] / [`AeadInPlaceDecryptionKey`] and no other role. A whole message
+/// [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`] and no other role. A whole message
 /// is encrypted or decrypted in its own buffer, the ciphertext the same length as the plaintext,
 /// with the tag of [`GCM_SIV_TAG_LEN`] (16) bytes detached. The nonce is [`GCM_SIV_NONCE_LEN`]
 /// (12) bytes, drawn from the caller's RNG and returned, or taken from the caller by the `_nonce`
 /// form.
 ///
 /// RFC 8452 Section 6 defines the mode for 16- and 32-byte keys only, so there is this alias and
-/// [`AES_GCM_SIV_256`], and an AES-192 key cannot be bound to the mode:
+/// [`AES_GCM_SIV_256_Key`], and an AES-192 key cannot be bound to the mode:
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_symmetric::aes::AES192Key;
@@ -47,7 +47,7 @@ use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncr
 /// use bouncycastle_core::errors::SymmetricCipherError;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 /// use bouncycastle_core::symmetric_key::{
-///     AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+///     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 /// };
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -62,7 +62,7 @@ use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncr
 /// let mut buf = *b"a message of no particular length";
 ///
 /// // The nonce is drawn from `rng` and returned with the tag; `buf` now holds the ciphertext.
-/// let (nonce, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf).expect("encryption");
+/// let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf).expect("encryption");
 /// assert_ne!(&buf, b"a message of no particular length");
 ///
 /// // A changed ciphertext, tag, nonce or associated data fails the tag check, and the buffer is
@@ -85,7 +85,7 @@ use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncr
 /// use bouncycastle_symmetric::aes::AES256Key;
 /// use bouncycastle_symmetric::modes::GCM_SIV;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
@@ -118,9 +118,9 @@ use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncr
 /// All security considerations from [`crate::modes::gcm_siv`] apply. Above all,
 /// surviving a repeated nonce is a safety net and not a licence to repeat one.
 #[allow(non_camel_case_types)]
-pub type AES_GCM_SIV_128 = AES128Key<GCM_SIV>;
+pub type AES_GCM_SIV_128_Key = AES128Key<GCM_SIV>;
 
 /// An AES-256 key for AES-GCM-SIV (`AEAD_AES_256_GCM_SIV`): [`AES256Key`]`<GCM_SIV>`. See
-/// [`AES_GCM_SIV_128`].
+/// [`AES_GCM_SIV_128_Key`].
 #[allow(non_camel_case_types)]
-pub type AES_GCM_SIV_256 = AES256Key<GCM_SIV>;
+pub type AES_GCM_SIV_256_Key = AES256Key<GCM_SIV>;

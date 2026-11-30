@@ -5,7 +5,7 @@ mod shake_tests {
     use bouncycastle_core::errors::HashError;
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::traits::{
-        AlgorithmInfo, Hash, HashAlgParams, HashOneShot, XOF, XOFSqueezer,
+        AlgorithmInfo, Hash, HashAlgParams, HashOneShot, XOF, XOFOneShot, XOFSqueezer,
     };
     use bouncycastle_core_test_framework::DUMMY_SEED;
     use bouncycastle_core_test_framework::hash::TestFrameworkHash;
@@ -64,14 +64,14 @@ mod shake_tests {
         let mut a = SHAKE128::new();
         a.do_update(b"abc");
         let mut a = a.into_squeezer_partial_bits(0xFF, 0).unwrap();
-        assert_eq!(a.do_output(32), SHAKE128::new().xof(b"abc", 32));
+        assert_eq!(a.do_output(32), SHAKE128::xof(b"abc", 32));
 
         // Upper boundary: 7 bits is the largest valid partial byte and must be accepted, and must
         // actually change the output relative to the byte-aligned message.
         let mut b = SHAKE128::new();
         b.do_update(b"abc");
         let mut b = b.into_squeezer_partial_bits(0xFE, 7).unwrap();
-        assert_ne!(b.do_output(32), SHAKE128::new().xof(b"abc", 32));
+        assert_ne!(b.do_output(32), SHAKE128::xof(b"abc", 32));
     }
 
     /// The two `Hash` metadata methods, pinned to their actual values.
@@ -129,7 +129,7 @@ mod shake_tests {
 
         // The XOF spelling takes its length from the buffer and keeps reading past output_len.
         let mut xof_view = [0xFFu8; 100];
-        assert_eq!(SHAKE128::new().xof_out(b"abc", &mut xof_view), 100, "the XOF fills it");
+        assert_eq!(SHAKE128::xof_out(b"abc", &mut xof_view), 100, "the XOF fills it");
         assert_eq!(&xof_view[..32], &hash_view[..32], "the same stream, read further");
         assert_ne!(&xof_view[32..], &[0u8; 68][..], "... rather than stopping at output_len");
 
@@ -149,7 +149,9 @@ mod shake_tests {
     fn test_framework_xof() {
         let test_framework = TestFrameworkXOF::new();
         test_framework.test_xof(SHAKE128::new, &DUMMY_SEED[..512], b"\x88\x90\xED\x20\x4D\x22\x89\xE1\x72\xE9\xAE\x68\x48\x18\x23\x77\x08\x20\x90\x80\x60\xA4\xDF\x33\x51\xA3\xF1\x84\xEB\xB6\xDD\x0F\x9D\x23\x15\x60\x68\x0F\x2C\x65\x8A\xC4\x84\x97\xAD\xB5\xA4\x83\x99\x36\xA3\x16\x55\x16\xFA\x5E\x13\xBF\x8A\x15\xBA\xBC\x14\x1F");
+        test_framework.test_one_shot::<SHAKE128>(&DUMMY_SEED[..512], b"\x88\x90\xED\x20\x4D\x22\x89\xE1\x72\xE9\xAE\x68\x48\x18\x23\x77\x08\x20\x90\x80\x60\xA4\xDF\x33\x51\xA3\xF1\x84\xEB\xB6\xDD\x0F\x9D\x23\x15\x60\x68\x0F\x2C\x65\x8A\xC4\x84\x97\xAD\xB5\xA4\x83\x99\x36\xA3\x16\x55\x16\xFA\x5E\x13\xBF\x8A\x15\xBA\xBC\x14\x1F");
         test_framework.test_xof(SHAKE256::new, &DUMMY_SEED[..512], b"\xA1\xD7\x18\x85\xB0\xA8\x41\xF0\x3D\x1D\xC7\xF2\x73\x8A\x15\xCC\x98\x40\x71\xA1\x7F\xFE\xD5\xEC\xAC\xB9\xF5\x87\x20\xA4\x73\xBE\x1F\x2D\x28\xB9\x6D\x54\x3A\x36\x7C\x81\x11\x42\x06\xF5\xAF\x37\x18\xE7\x31\x5B\x57\xF2\x90\xB6\x4D\x8D\x29\xCF\x43\x7E\x40\x4C");
+        test_framework.test_one_shot::<SHAKE256>(&DUMMY_SEED[..512], b"\xA1\xD7\x18\x85\xB0\xA8\x41\xF0\x3D\x1D\xC7\xF2\x73\x8A\x15\xCC\x98\x40\x71\xA1\x7F\xFE\xD5\xEC\xAC\xB9\xF5\x87\x20\xA4\x73\xBE\x1F\x2D\x28\xB9\x6D\x54\x3A\x36\x7C\x81\x11\x42\x06\xF5\xAF\x37\x18\xE7\x31\x5B\x57\xF2\x90\xB6\x4D\x8D\x29\xCF\x43\x7E\x40\x4C");
     }
 
     #[test]
@@ -251,7 +253,7 @@ mod shake_tests {
         assert_eq!(SHAKE128::BLOCK_LEN, 168);
         assert_eq!(SHAKE256::BLOCK_LEN, 136);
         let tf = TestFrameworkHash::new();
-        tf.test_hash::<SHAKE128>(&DUMMY_SEED[..512], &SHAKE128::new().xof(&DUMMY_SEED[..512], 32));
-        tf.test_hash::<SHAKE256>(&DUMMY_SEED[..512], &SHAKE256::new().xof(&DUMMY_SEED[..512], 64));
+        tf.test_hash::<SHAKE128>(&DUMMY_SEED[..512], &SHAKE128::xof(&DUMMY_SEED[..512], 32));
+        tf.test_hash::<SHAKE256>(&DUMMY_SEED[..512], &SHAKE256::xof(&DUMMY_SEED[..512], 64));
     }
 }

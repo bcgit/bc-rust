@@ -8,7 +8,7 @@
 //!
 //! There is no published Camellia CFB8 vector -- OpenSSL's `evpciph_camellia.txt` says in as many
 //! words that it does not carry `CFB{1,8}-CAMELLIAxxx` -- so instead the commands are required to
-//! agree with `bouncycastle_symmetric::modes::Cfb8` over the Camellia permutation, which
+//! agree with `bouncycastle_symmetric::modes::CFB8Worker` over the Camellia permutation, which
 //! `crypto/symmetric/tests/camellia_stream_mode_tests.rs` pins against the SP 800-38A Sec 6.3 equations at
 //! `s = 8`.
 
@@ -23,7 +23,7 @@ const KEY_128: &str = "2b7e151628aed2a6abf7158809cf4f3c";
 const KEY_192: &str = "8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b";
 const KEY_256: &str = "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4";
 
-/// What each command emits must be exactly what `Cfb8` over the matching permutation produces:
+/// What each command emits must be exactly what `CFB8Worker` over the matching permutation produces:
 /// take the IV the CLI generated, hand the body to the library, and the plaintext must come back.
 #[test]
 fn the_commands_are_cfb8_over_camellia() {
@@ -65,7 +65,7 @@ fn the_commands_are_cfb8_over_camellia() {
     }
 }
 
-/// With `--iv` the output is the ciphertext alone, and it is still `Cfb8` over Camellia under
+/// With `--iv` the output is the ciphertext alone, and it is still `CFB8Worker` over Camellia under
 /// that IV.
 #[test]
 fn a_supplied_iv_is_used_and_not_written() {

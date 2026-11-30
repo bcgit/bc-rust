@@ -4,19 +4,19 @@
 
 use bouncycastle_core::errors::{KeyMaterialError, MACError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{
-    AeadDeclaredDecryptMode, AeadDeclaredEncryptMode, AeadDecryptMode, AeadEncryptMode,
-    AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, BlockDecryptMode, BlockEncryptMode,
-    EcbDecryptMode, EcbDecryptionKey, EcbEncryptMode, EcbEncryptionKey, KeyExpansion,
-    KeyUnwrapMode, KeyWrapMode, MacMode, Mode, NonceMacMode, SymmetricDecryptMode,
+    AEADDeclaredDecryptMode, AEADDeclaredEncryptMode, AEADDecryptMode, AEADEncryptMode,
+    AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, BlockDecryptMode, BlockEncryptMode,
+    ECBDecryptMode, ECBDecryptionKey, ECBEncryptMode, ECBEncryptionKey, KeyExpansion,
+    KeyUnwrapMode, KeyWrapMode, MACMode, Mode, NonceMACMode, SymmetricDecryptMode,
     SymmetricEncryptMode, do_hazardous_operations,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey, AeadDecryptionKey, AeadEncryptionKey,
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, BlockDecryptionKey, BlockEncryptionKey,
-    FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MacGenerationKey, MacVerificationKey,
-    NonceMacGenerationKey, NonceMacVerificationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, BlockDecryptionKey, BlockEncryptionKey,
+    FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MACGenerationKey, MACVerificationKey,
+    NonceMACGenerationKey, NonceMACVerificationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{Algorithm, RNG};
 
@@ -162,9 +162,9 @@ impl<
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
     const FINAL_LEN: usize,
-> AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
+> AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
 where
-    M: AeadEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+    M: AEADEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     type Encryptor<'k>
         = M::Encryptor<'k>
@@ -190,9 +190,9 @@ impl<
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
     const FINAL_LEN: usize,
-> AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
+> AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
 where
-    M: AeadDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+    M: AEADDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     type Decryptor<'k>
         = M::Decryptor<'k>
@@ -211,9 +211,9 @@ impl<
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
     const FINAL_LEN: usize,
-> AeadDeclaredEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
+> AEADDeclaredEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
 where
-    M: AeadDeclaredEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+    M: AEADDeclaredEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     type Encryptor<'k>
         = M::Encryptor<'k>
@@ -246,9 +246,9 @@ impl<
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
     const FINAL_LEN: usize,
-> AeadDeclaredDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
+> AEADDeclaredDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN> for BlockCipherKey<P, M>
 where
-    M: AeadDeclaredDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+    M: AEADDeclaredDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     type Decryptor<'k>
         = M::Decryptor<'k>
@@ -269,16 +269,16 @@ where
 // those, whichever streaming pair it has, so the plain and declared-length keys share it.
 
 impl<P, M, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AeadInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for BlockCipherKey<P, M>
+    AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for BlockCipherKey<P, M>
 where
-    M: AeadInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>,
+    M: AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>,
 {
     fn encrypt_detached_inplace(
         &self,
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError> {
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
         M::encrypt_detached_inplace(&self.state, rng, aad, buf)
     }
 
@@ -287,15 +287,15 @@ where
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
         M::encrypt_detached_inplace_nonce(&self.state, nonce, aad, buf)
     }
 }
 
 impl<P, M, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AeadInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for BlockCipherKey<P, M>
+    AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for BlockCipherKey<P, M>
 where
-    M: AeadInPlaceDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>,
+    M: AEADInPlaceDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>,
 {
     fn decrypt_detached_inplace(
         &self,
@@ -303,7 +303,7 @@ where
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
+    ) -> Result<usize, SymmetricCipherError> {
         M::decrypt_detached_inplace(&self.state, nonce, aad, buf, tag)
     }
 }
@@ -388,10 +388,10 @@ where
     }
 }
 
-impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> EcbEncryptionKey<KEY_LEN, BLOCK_LEN>
+impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBEncryptionKey<KEY_LEN, BLOCK_LEN>
     for BlockCipherKey<P, M>
 where
-    M: EcbEncryptMode<P, KEY_LEN, BLOCK_LEN>,
+    M: ECBEncryptMode<P, KEY_LEN, BLOCK_LEN>,
 {
     type Encryptor<'k>
         = M::Encryptor<'k>
@@ -403,10 +403,10 @@ where
     }
 }
 
-impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> EcbDecryptionKey<KEY_LEN, BLOCK_LEN>
+impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBDecryptionKey<KEY_LEN, BLOCK_LEN>
     for BlockCipherKey<P, M>
 where
-    M: EcbDecryptMode<P, KEY_LEN, BLOCK_LEN>,
+    M: ECBDecryptMode<P, KEY_LEN, BLOCK_LEN>,
 {
     type Decryptor<'k>
         = M::Decryptor<'k>
@@ -418,9 +418,9 @@ where
     }
 }
 
-impl<P, M, const MAC_LEN: usize> MacGenerationKey<MAC_LEN> for BlockCipherKey<P, M>
+impl<P, M, const MAC_LEN: usize> MACGenerationKey<MAC_LEN> for BlockCipherKey<P, M>
 where
-    M: MacMode<P, MAC_LEN>,
+    M: MACMode<P, MAC_LEN>,
 {
     type Generator<'k>
         = M::Generator<'k>
@@ -432,9 +432,9 @@ where
     }
 }
 
-impl<P, M, const MAC_LEN: usize> MacVerificationKey<MAC_LEN> for BlockCipherKey<P, M>
+impl<P, M, const MAC_LEN: usize> MACVerificationKey<MAC_LEN> for BlockCipherKey<P, M>
 where
-    M: MacMode<P, MAC_LEN>,
+    M: MACMode<P, MAC_LEN>,
 {
     type Verifier<'k>
         = M::Verifier<'k>
@@ -446,10 +446,10 @@ where
     }
 }
 
-impl<P, M, const NONCE_LEN: usize, const MAC_LEN: usize> NonceMacGenerationKey<NONCE_LEN, MAC_LEN>
+impl<P, M, const NONCE_LEN: usize, const MAC_LEN: usize> NonceMACGenerationKey<NONCE_LEN, MAC_LEN>
     for BlockCipherKey<P, M>
 where
-    M: NonceMacMode<P, NONCE_LEN, MAC_LEN>,
+    M: NonceMACMode<P, NONCE_LEN, MAC_LEN>,
 {
     type Generator<'k>
         = M::Generator<'k>
@@ -468,10 +468,10 @@ where
     }
 }
 
-impl<P, M, const NONCE_LEN: usize, const MAC_LEN: usize> NonceMacVerificationKey<NONCE_LEN, MAC_LEN>
+impl<P, M, const NONCE_LEN: usize, const MAC_LEN: usize> NonceMACVerificationKey<NONCE_LEN, MAC_LEN>
     for BlockCipherKey<P, M>
 where
-    M: NonceMacMode<P, NONCE_LEN, MAC_LEN>,
+    M: NonceMACMode<P, NONCE_LEN, MAC_LEN>,
 {
     type Verifier<'k>
         = M::Verifier<'k>

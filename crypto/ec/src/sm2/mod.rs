@@ -1,10 +1,10 @@
 //! SM2: the Chinese national-standard elliptic-curve public key algorithms. This module has the
 //! Digital Signature Algorithm (GB/T 32918.2-2016, mirrored by the IETF informational draft
-//! `draft-shen-sm2-ecdsa-02`, whose §5 is the same algorithm) -- key generation ([`keys`]) and
-//! signing/verification ([`sm2::SM2`]) -- and the Public Key Encryption Algorithm (GB/T
+//! `draft-shen-sm2-ecdsa-02`, whose §5 is the same algorithm) -- its keys ([`SM2PrivateKey`]) and
+//! signing/verification ([`SM2`]) -- and the Public Key Encryption Algorithm (GB/T
 //! 32918.4-2016; the draft's §7) with its own key pair ([`encryption`]). Both are built on
 //! [`crate::hazmat::sm2`]'s field/scalar/point arithmetic, SEC 1 encoding, and multipliers, and
-//! on [`bouncycastle_digest::sm3`] for the hash (see [`sm2`]'s docs on why only SM3).
+//! on [`bouncycastle_digest::sm3`] for the hash (see [`SM2`]'s docs on why only SM3).
 //!
 //! # Scope
 //!
@@ -18,32 +18,31 @@
 //!
 //! Every SM2 signing/verification operation needs the signer's identity octet string `IDA`, which
 //! `ZA` binds into the hash (GB/T 32918.2-2016 §5.5; the draft's §5.1.4.4). This module carries it
-//! in the key traits' `ctx` parameter -- see [`sm2`]'s module docs for the full reasoning and the
-//! resulting requirement that `ctx` must be `Some`.
+//! in the key traits' `ctx` parameter, as an [`SM2SignerId`].
 //!
 //! # Usage Examples
 //!
 //! Every SM2 operation needs the signer's identity `IDA`, which `ZA` binds into the message hash;
-//! this module carries it in `ctx`, and rejects `None`. Signing draws a fresh `k` from the RNG it
+//! this module carries it in `ctx`. Signing draws a fresh `k` from the RNG it
 //! is given, so signatures are not reproducible:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_ec::sm2::keys::keygen;
+//! use bouncycastle_ec::sm2::{SM2PrivateKey, SM2SignerId};
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = SM2PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //! let mut rng = HashDRBG_SHA512::new_from_os();
 //! let id = b"alice@example.com";
 //! let message = b"the message to sign";
 //!
-//! let signature = sk.sign(&mut rng, message, Some(id))?;
-//! pk.verify(message, Some(id), &signature)?;
+//! let signature = sk.sign(message, SM2SignerId(id), &mut rng)?;
+//! pk.verify(message, SM2SignerId(id), &signature)?;
 //!
 //! // The identity is part of what is signed: verifying under a different one fails.
-//! assert!(pk.verify(message, Some(b"bob@example.com"), &signature).is_err());
+//! assert!(pk.verify(message, SM2SignerId(b"bob@example.com"), &signature).is_err());
 //! // And `ctx` is not optional here, unlike every other primitive in this workspace.
-//! assert!(sk.sign(&mut rng, message, None).is_err());
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
@@ -51,20 +50,21 @@
 //! signer is created, so only the message itself passes through `do_update`:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_ec::sm2::keys::keygen;
+//! use bouncycastle_ec::sm2::{SM2PrivateKey, SM2SignerId};
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = SM2PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //! let id = b"alice@example.com";
 //!
-//! let mut signer = sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), Some(id))?;
+//! let mut signer = sk.create_signer(SM2SignerId(id), &mut HashDRBG_SHA512::new_from_os())?;
 //! signer.do_update(b"the first chunk, ");
 //! signer.do_update(b"then the second");
 //! let signature = signer.do_final()?;
 //!
-//! let mut verifier = pk.create_verifier(Some(id))?;
+//! let mut verifier = pk.create_verifier(SM2SignerId(id))?;
 //! verifier.do_update(b"the first chunk, then the second");
 //! verifier.do_verify_final(&signature)?;
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
@@ -75,11 +75,12 @@
 //! private key, with `dA` required to be in `[1, n-2]`:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_core::traits::{PrivateKey, PublicKey};
-//! use bouncycastle_ec::sm2::keys::{SM2PrivateKey, SM2PublicKey, keygen};
+//! use bouncycastle_ec::sm2::{SM2PrivateKey, SM2PublicKey};
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = SM2PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //!
 //! assert_eq!(SM2PublicKey::from_bytes(&pk.encode())?, pk);
 //! assert_eq!(SM2PrivateKey::from_bytes(&sk.encode())?, sk);
@@ -97,14 +98,15 @@
 //! and refuses the 33-byte compressed one (see [`encryption`]):
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_ec::sm2::encryption::keygen;
+//! use bouncycastle_ec::sm2::encryption::SM2EncryptionPrivateKey;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = keygen(&mut rng)?;
+//! let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut rng)?;
 //!
 //! let mut buf = *b"a message, encrypted where it lies";
-//! let (c1, c3) = pk.encrypt_detached_inplace(&mut rng, &mut buf)?;
+//! let (c1, _, c3) = pk.encrypt_detached_inplace(&mut rng, &mut buf)?;
 //! assert_ne!(&buf, b"a message, encrypted where it lies");
 //!
 //! sk.decrypt_detached_inplace(&c1, &c3, &mut buf)?;
@@ -118,12 +120,13 @@
 //! ciphertext does not say which order it is in, and the wrong one fails to decrypt:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::PublicKeyEncryptionError;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_ec::sm2::encryption::{OVERHEAD_LEN, keygen};
+//! use bouncycastle_ec::sm2::encryption::{OVERHEAD_LEN, SM2EncryptionPrivateKey};
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = keygen(&mut rng)?;
+//! let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut rng)?;
 //! let message = b"the message";
 //!
 //! let mut ciphertext = [0u8; 11 + OVERHEAD_LEN];
@@ -179,13 +182,13 @@
 //!
 //! | Operation                   | Stack, 1.97 | Stack, 1.88 | Unwiped, 1.97 | Unwiped, 1.88 |
 //! |-----------------------------|-------------|-------------|---------------|---------------|
-//! | `encryption::keygen`        | 4,296       | 4,248       | 2,552         | 2,272         |
+//! | `encryption` `generate`     | 4,296       | 4,248       | 2,552         | 2,272         |
 //! | `pub_key`                   | 4,200       | 4,200       | 2,440         | 2,208         |
 //! | `encrypt_detached_inplace`  | 8,728       | 8,728       | 4,776         | 4,672         |
 //! | `encrypt_out`               | 8,952       | 8,952       | 5,016         | 4,896         |
 //! | `decrypt_detached_inplace`  | 8,536       | 8,616       | 4,392         | 4,352         |
 //! | `decrypt_out`               | 8,632       | 8,712       | 4,488         | 4,448         |
-//! | `keys::keygen`              | 5,320       | 5,272       | 2,968         | 2,688         |
+//! | `SM2PrivateKey::generate`   | 5,320       | 5,272       | 2,968         | 2,688         |
 //! | `SM2PrivateKey::from_bytes` | 5,304       | 5,256       | 2,664         | 2,384         |
 //! | `create_signer`             | 4,680       | 4,584       | 1,528         | 1,384         |
 //! | `sign_out`                  | 5,080       | 5,032       | 3,208         | 3,008         |
@@ -196,7 +199,7 @@
 //! - **Everything done with the private key `dA` and the used per-message secret `k` is
 //! branch-free and does not index memory by their value**: the inversion of `1 + dA`,
 //! multiplication, the fixed-base scalar multiplication `[k]G`. `dA` lives in
-//! [`crate::hazmat::sm2_scalar::Sm2Scalar`] (a [`bouncycastle_utils::secret::Secret`]).
+//! [`crate::hazmat::sm2_scalar::SM2Scalar`] (a [`bouncycastle_utils::secret::Secret`]).
 //! The exceptions are GB/T 32918.2-2016 §6.1's two retry checks, step A5's `r = 0` or `r + k = n`
 //! and step A6's `s = 0`: each is a branch, taken with probability about `2^-256`, and a taken
 //! branch discards that `k` (the signer reports failure and the caller makes a fresh one), so
@@ -206,9 +209,9 @@
 //!   `crate::ecdsa`'s curves, there is no deterministic (RFC 6979-style) default here: the
 //!   standard only specifies randomised `k` generation (GB/T 32918.2-2016 §6.1 step A3), so
 //!   [`SigningKey::create_signer`](bouncycastle_core::signature_key::SigningKey::create_signer)
-//!   draws `k` from the RNG it is handed, once per signer -- see [`sm2`]'s module docs.
+//!   draws `k` from the RNG it is handed, once per signer -- see [`SM2`]'s docs.
 //! - **The stack used to load or generate a signing key, to draw `k` and to sign is overwritten
-//!   afterwards**, as for encryption below: after `from_bytes`, `keygen`, `create_signer`,
+//!   afterwards**, as for encryption below: after `from_bytes`, `generate`, `create_signer`,
 //!   `sign_out` and the signer's final, by 5,120 bytes after the first two and 4,096 after the
 //!   others, sized from measurements of optimised x86-64 builds with rustc 1.88 and 1.97 and
 //!   checked by `dev_scripts/check_sm2_stack.sh`, with the same limits as encryption's check. A signer holds `k` in
@@ -269,6 +272,9 @@
 pub mod encryption;
 pub(in crate::sm2) mod encryption_core;
 pub mod extra_bits;
-pub mod keys;
-pub mod sm2;
+pub(crate) mod keys;
+pub(crate) mod sm2;
+
+pub use keys::{PK_LEN, SK_LEN, SM2PrivateKey, SM2PublicKey, SM2SignerId};
+pub use sm2::{SIG_LEN, SM2, SM2Signer, SM2Verifier};
 pub(in crate::sm2) mod za;

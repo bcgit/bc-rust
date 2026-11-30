@@ -18,7 +18,7 @@
 //! CFB is a stream cipher, so unlike `aes*-cbc` and `aes*-ecb` these commands accept input of any
 //! length and pad nothing; the ciphertext is exactly as long as the plaintext. For a message that
 //! is not a whole number of blocks the last partial block is a short final segment, which is what
-//! every streaming CFB128 implementation does; see the `bouncycastle_symmetric::modes::Cfb` docs.
+//! every streaming CFB128 implementation does; see the `bouncycastle_symmetric::modes::CFBWorker` docs.
 //!
 //! # Warning
 //!
@@ -61,7 +61,7 @@ pub(crate) fn cfb_cmd<P, const KEY_LEN: usize>(
     );
 }
 
-/// Dispatches to the shared streaming loops with `Cfb` filled in as the mode.
+/// Dispatches to the shared streaming loops with `CFBWorker` filled in as the mode.
 fn run<'k, K, const KEY_LEN: usize>(
     action: &CipherDirection,
     key: &'k K,

@@ -5,12 +5,12 @@
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::{
-    AeadDecryptMode, AeadEncryptMode, ElectronicCodeBook, KeyExpansion, Mode,
+    AEADDecryptMode, AEADEncryptMode, ElectronicCodeBook, KeyExpansion, Mode,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
     FromKeyMaterial,
 };
 use bouncycastle_core::traits::{
@@ -36,7 +36,7 @@ const MSG: &[u8] = b"a message of no particular length, long enough to span a fe
 /// Streams `MSG` through a key-side GCM encryptor for a key of `N` bytes.
 fn encrypt_via_key<const N: usize, K>(key: &K) -> ([u8; 12], Vec<u8>, [u8; 16])
 where
-    K: AeadEncryptionKey<N, 12, 16, 16>,
+    K: AEADEncryptionKey<N, 12, 16, 16>,
 {
     let (nonce, mut enc) = key.create_encryptor(&mut rng()).expect("nonce draw");
     enc.do_update_aad(AAD).unwrap();
@@ -55,7 +55,7 @@ fn decrypt_via_key<const N: usize, K>(
     tag: &[u8; 16],
 ) -> Result<Vec<u8>, SymmetricCipherError>
 where
-    K: AeadDecryptionKey<N, 12, 16, 16>,
+    K: AEADDecryptionKey<N, 12, 16, 16>,
 {
     // Decryption setup is infallible: no Result to unwrap.
     let mut dec = key.create_decryptor(nonce);
@@ -102,7 +102,7 @@ fn create_encryptor_matches_the_key_state_route() {
     let state = <GCM as Mode<AES256Internal>>::key_state(AES256Internal::new(&km).unwrap());
 
     let (nonce_state, mut enc_state) =
-        <GCM as AeadEncryptMode<AES256Internal, 32, 12, 16, 16>>::encrypt_init(&state, &mut rng())
+        <GCM as AEADEncryptMode<AES256Internal, 32, 12, 16, 16>>::encrypt_init(&state, &mut rng())
             .expect("key-state init");
     let (nonce_key, mut enc_key) = key.create_encryptor(&mut rng()).expect("key-side init");
     assert_eq!(nonce_state, nonce_key);
@@ -152,14 +152,14 @@ fn key_one_shots_match_the_streaming_methods() {
 
     // Inline tag.
     let mut ct_key = vec![0u8; E::encrypt_out_len(MSG.len())];
-    let (nonce_k, n_k) = key.encrypt_with_aad_out(&mut rng(), AAD, MSG, &mut ct_key).unwrap();
+    let (nonce_k, n_k) = key.encrypt_out(&mut rng(), AAD, MSG, &mut ct_key).unwrap();
     assert_eq!((nonce_s, inline_s.len()), (nonce_k, n_k));
     assert_eq!(inline_s, ct_key);
 
     let mut pt = vec![0u8; D::decrypt_out_len(ct_key.len())];
-    let m = key.decrypt_with_aad_out(&nonce_k, AAD, &ct_key, &mut pt).unwrap();
+    let m = key.decrypt_out(&nonce_k, AAD, &ct_key, &mut pt).unwrap();
     assert_eq!(&pt[..m], MSG);
-    assert_eq!(key.decrypt_with_aad(&nonce_k, AAD, &ct_key).unwrap(), MSG);
+    assert_eq!(key.decrypt(&nonce_k, AAD, &ct_key).unwrap(), MSG);
 
     // Detached tag.
     let (nonce_k, ct_k, tag_k) = key.encrypt_detached(&mut rng(), AAD, MSG).unwrap();
@@ -184,7 +184,7 @@ fn key_one_shots_match_the_streaming_methods() {
     // Too small an output buffer is reported before anything is drawn or encrypted.
     let mut small = [0u8; 4];
     assert!(matches!(
-        key.encrypt_with_aad_out(&mut rng(), AAD, MSG, &mut small),
+        key.encrypt_out(&mut rng(), AAD, MSG, &mut small),
         Err(SymmetricCipherError::OutputBufferTooSmall(_))
     ));
 }
@@ -197,12 +197,12 @@ fn the_key_and_the_key_state_route_interoperate_at_every_key_length() {
     fn check<const N: usize, P, K>(key: &K)
     where
         P: ElectronicCodeBook<N, 16> + ModeNames + Clone,
-        K: AeadEncryptionKey<N, 12, 16, 16> + AeadDecryptionKey<N, 12, 16, 16>,
+        K: AEADEncryptionKey<N, 12, 16, 16> + AEADDecryptionKey<N, 12, 16, 16>,
     {
         let state = <GCM as Mode<P>>::key_state(P::new(&material::<N>()).unwrap());
 
         let (nonce, mut enc) =
-            <GCM as AeadEncryptMode<P, N, 12, 16, 16>>::encrypt_init(&state, &mut rng()).unwrap();
+            <GCM as AEADEncryptMode<P, N, 12, 16, 16>>::encrypt_init(&state, &mut rng()).unwrap();
         enc.do_update_aad(AAD).unwrap();
         let mut ct = vec![0u8; MSG.len()];
         enc.do_encrypt_out(MSG, &mut ct).unwrap();
@@ -211,7 +211,7 @@ fn the_key_and_the_key_state_route_interoperate_at_every_key_length() {
         assert_eq!(pt, MSG);
 
         let (nonce, ct, tag) = encrypt_via_key::<N, K>(key);
-        let mut dec = <GCM as AeadDecryptMode<P, N, 12, 16, 16>>::decrypt_init(&state, &nonce);
+        let mut dec = <GCM as AEADDecryptMode<P, N, 12, 16, 16>>::decrypt_init(&state, &nonce);
         dec.do_update_aad(AAD).unwrap();
         let mut pt = vec![0u8; ct.len()];
         let n = dec.do_decrypt_out(&ct, &mut pt).unwrap();
@@ -357,7 +357,7 @@ fn gcm_in_place_one_shots_match_the_out_forms_at_every_length() {
         let (nonce_o, ct_o, tag_o) = key.encrypt_detached(&mut rng(), AAD, &msg).unwrap();
 
         let mut buf = msg.clone();
-        let (nonce, tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
+        let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
         assert_eq!((nonce, &buf, tag), (nonce_o, &ct_o, tag_o), "len {len}");
 
         key.decrypt_detached_inplace(&nonce, AAD, &mut buf, &tag).unwrap();
@@ -373,7 +373,7 @@ fn in_place_decryption_zeroizes_the_buffer_on_a_bad_tag() {
 
     let gcm = AES256Key::<GCM>::from_key_material(&material::<32>()).unwrap();
     let mut buf = msg.clone();
-    let (nonce, mut tag) = gcm.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
+    let (nonce, _, mut tag) = gcm.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
     tag[0] ^= 1;
     assert!(matches!(
         gcm.decrypt_detached_inplace(&nonce, AAD, &mut buf, &tag),
@@ -388,24 +388,24 @@ fn in_place_decryption_zeroizes_the_buffer_on_a_bad_tag() {
 fn supplied_nonce_forms_match_the_drawing_forms() {
     fn check<K>(key: &K, msg: &[u8])
     where
-        K: AeadEncryptionKey<16, 12, 16, 16>
-            + AeadDecryptionKey<16, 12, 16, 16>
-            + AeadInPlaceEncryptionKey<16, 12, 16>,
+        K: AEADEncryptionKey<16, 12, 16, 16>
+            + AEADDecryptionKey<16, 12, 16, 16>
+            + AEADInPlaceEncryptionKey<16, 12, 16>,
     {
         let (nonce, ct, tag) = key.encrypt_detached(&mut rng(), AAD, msg).unwrap();
-        let inline = key.encrypt_with_aad(&mut rng(), AAD, msg).unwrap().1;
+        let inline = key.encrypt(&mut rng(), AAD, msg).unwrap().1;
 
         assert_eq!(key.encrypt_detached_nonce(&nonce, AAD, msg).unwrap(), (ct.clone(), tag));
-        assert_eq!(key.encrypt_with_aad_nonce(&nonce, AAD, msg).unwrap(), inline);
+        assert_eq!(key.encrypt_nonce(&nonce, AAD, msg).unwrap(), inline);
 
         let mut out = vec![0u8; msg.len() + 16];
         let (n, tag_n) = key.encrypt_detached_nonce_out(&nonce, AAD, msg, &mut out).unwrap();
         assert_eq!((n, &out[..n], tag_n), (ct.len(), &ct[..], tag));
-        let n = key.encrypt_with_aad_nonce_out(&nonce, AAD, msg, &mut out).unwrap();
+        let n = key.encrypt_nonce_out(&nonce, AAD, msg, &mut out).unwrap();
         assert_eq!(&out[..n], &inline[..]);
 
         let mut buf = msg.to_vec();
-        assert_eq!(key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut buf).unwrap(), tag);
+        assert_eq!(key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut buf).unwrap().1, tag);
         assert_eq!(buf, ct);
 
         let mut enc = key.create_encryptor_nonce(&nonce);

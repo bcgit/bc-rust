@@ -1,5 +1,5 @@
 //! Ed25519 and Ed448 (`bouncycastle_ec::ed::{ed25519, ed448}`), and X25519 and X448 agreement
-//! (`bouncycastle_ec::ed::{x25519, x448}`), run over the painted stack as the rest of the harness
+//! (`bouncycastle_ec::{x25519, x448}`), run over the painted stack as the rest of the harness
 //! runs ECDSA. An EdDSA key is searched for its private key, the digest it is expanded from and
 //! the scalar `s` and `prefix` taken from that, and a signature also for the digest of step 2 and
 //! the nonce `r` (RFC 8032 Sections 5.1.6 and 5.2.6), each computed here and checked against the
@@ -8,10 +8,13 @@
 use crate::{Scan, Values, bytes_of, message, rng_of};
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{KeyAgreementError, KeyDecodingError, SignatureError};
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
 };
+use bouncycastle_core::traits::KeyPairFromSeed;
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{
     Hash, PrivateKey, PublicKey, RNG, SignatureSigner, Suspendable, XOF, XOFSqueezer,
 };
@@ -19,8 +22,8 @@ use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_ec::ed::ed448::{self, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph};
 use bouncycastle_ec::ed::ed25519::{self, Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519ph};
-use bouncycastle_ec::ed::x448::{self, X448PrivateKey, X448PublicKey};
-use bouncycastle_ec::ed::x25519::{self, X25519PrivateKey, X25519PublicKey};
+use bouncycastle_ec::x448::{self, X448PrivateKey, X448PublicKey};
+use bouncycastle_ec::x25519::{self, X25519PrivateKey, X25519PublicKey};
 
 /// Hexadecimal, for the RFC vectors.
 fn hex(s: &str) -> Vec<u8> {
@@ -206,10 +209,10 @@ impl EdScheme<32, 32, 64> for Ed25519PrivateKey {
     ];
 
     fn keygen(rng: &mut dyn RNG) -> Result<(Self::Pk, Self), SignatureError> {
-        ed25519::keygen(rng)
+        ed25519::Ed25519PrivateKey::generate(rng)
     }
     fn keygen_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), SignatureError> {
-        ed25519::keygen_out(rng, sk)
+        ed25519::Ed25519PrivateKey::generate_out(rng, sk)
     }
     fn zeroized() -> Self {
         Ed25519PrivateKey::zeroized()
@@ -223,18 +226,18 @@ impl EdScheme<32, 32, 64> for Ed25519PrivateKey {
     fn consistent(pk: &Self::Pk, sk: &Self) -> bool {
         ed25519::keypair_consistency_check(pk, sk).is_ok()
     }
-    fn sign_out(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &mut [u8; 64]) -> usize {
-        DeterministicOneShotSigningKey::<Ed25519, 64>::sign_deterministic_out(self, msg, ctx, sig)
+    fn sign_out(&self, msg: &[u8], _ctx: Option<&[u8]>, sig: &mut [u8; 64]) -> usize {
+        DeterministicOneShotSigningKey::<Ed25519, 64>::sign_deterministic_out(self, msg, (), sig)
             .unwrap()
     }
-    fn sign(&self, msg: &[u8], ctx: Option<&[u8]>) -> [u8; 64] {
-        DeterministicOneShotSigningKey::<Ed25519, 64>::sign_deterministic(self, msg, ctx).unwrap()
+    fn sign(&self, msg: &[u8], _ctx: Option<&[u8]>) -> [u8; 64] {
+        DeterministicOneShotSigningKey::<Ed25519, 64>::sign_deterministic(self, msg, ()).unwrap()
     }
     fn sign_ph_out(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &mut [u8; 64]) -> usize {
         DeterministicOneShotSigningKey::<Ed25519ph, 64>::sign_deterministic_out(
             &self.as_prehash(),
             msg,
-            ctx,
+            ctx.unwrap_or(&[]),
             sig,
         )
         .unwrap()
@@ -243,18 +246,24 @@ impl EdScheme<32, 32, 64> for Ed25519PrivateKey {
         DeterministicOneShotSigningKey::<Ed25519ph, 64>::sign_deterministic(
             &self.as_prehash(),
             msg,
-            ctx,
+            ctx.unwrap_or(&[]),
         )
         .unwrap()
     }
     fn ph_signer<'a>(&'a self, ctx: Option<&[u8]>) -> Box<dyn SignatureSigner<64> + 'a> {
-        Box::new(self.as_prehash().create_signer_deterministic(ctx).unwrap())
+        Box::new(self.as_prehash().create_signer_deterministic(ctx.unwrap_or(&[])).unwrap())
     }
     fn verifies(pk: &Self::Pk, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8], ph: bool) -> bool {
         if ph {
-            OneShotVerifyingKey::<Ed25519ph, 64>::verify(&pk.as_prehash(), msg, ctx, sig).is_ok()
+            OneShotVerifyingKey::<Ed25519ph, 64>::verify(
+                &pk.as_prehash(),
+                msg,
+                ctx.unwrap_or(&[]),
+                sig,
+            )
+            .is_ok()
         } else {
-            OneShotVerifyingKey::<Ed25519, 64>::verify(pk, msg, ctx, sig).is_ok()
+            OneShotVerifyingKey::<Ed25519, 64>::verify(pk, msg, (), sig).is_ok()
         }
     }
 
@@ -327,10 +336,10 @@ impl EdScheme<57, 57, 114> for Ed448PrivateKey {
     ];
 
     fn keygen(rng: &mut dyn RNG) -> Result<(Self::Pk, Self), SignatureError> {
-        ed448::keygen(rng)
+        ed448::Ed448PrivateKey::generate(rng)
     }
     fn keygen_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), SignatureError> {
-        ed448::keygen_out(rng, sk)
+        ed448::Ed448PrivateKey::generate_out(rng, sk)
     }
     fn zeroized() -> Self {
         Ed448PrivateKey::zeroized()
@@ -345,17 +354,27 @@ impl EdScheme<57, 57, 114> for Ed448PrivateKey {
         ed448::keypair_consistency_check(pk, sk).is_ok()
     }
     fn sign_out(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &mut [u8; 114]) -> usize {
-        DeterministicOneShotSigningKey::<Ed448, 114>::sign_deterministic_out(self, msg, ctx, sig)
-            .unwrap()
+        DeterministicOneShotSigningKey::<Ed448, 114>::sign_deterministic_out(
+            self,
+            msg,
+            ctx.unwrap_or(&[]),
+            sig,
+        )
+        .unwrap()
     }
     fn sign(&self, msg: &[u8], ctx: Option<&[u8]>) -> [u8; 114] {
-        DeterministicOneShotSigningKey::<Ed448, 114>::sign_deterministic(self, msg, ctx).unwrap()
+        DeterministicOneShotSigningKey::<Ed448, 114>::sign_deterministic(
+            self,
+            msg,
+            ctx.unwrap_or(&[]),
+        )
+        .unwrap()
     }
     fn sign_ph_out(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &mut [u8; 114]) -> usize {
         DeterministicOneShotSigningKey::<Ed448ph, 114>::sign_deterministic_out(
             &self.as_prehash(),
             msg,
-            ctx,
+            ctx.unwrap_or(&[]),
             sig,
         )
         .unwrap()
@@ -364,18 +383,24 @@ impl EdScheme<57, 57, 114> for Ed448PrivateKey {
         DeterministicOneShotSigningKey::<Ed448ph, 114>::sign_deterministic(
             &self.as_prehash(),
             msg,
-            ctx,
+            ctx.unwrap_or(&[]),
         )
         .unwrap()
     }
     fn ph_signer<'a>(&'a self, ctx: Option<&[u8]>) -> Box<dyn SignatureSigner<114> + 'a> {
-        Box::new(self.as_prehash().create_signer_deterministic(ctx).unwrap())
+        Box::new(self.as_prehash().create_signer_deterministic(ctx.unwrap_or(&[])).unwrap())
     }
     fn verifies(pk: &Self::Pk, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8], ph: bool) -> bool {
         if ph {
-            OneShotVerifyingKey::<Ed448ph, 114>::verify(&pk.as_prehash(), msg, ctx, sig).is_ok()
+            OneShotVerifyingKey::<Ed448ph, 114>::verify(
+                &pk.as_prehash(),
+                msg,
+                ctx.unwrap_or(&[]),
+                sig,
+            )
+            .is_ok()
         } else {
-            OneShotVerifyingKey::<Ed448, 114>::verify(pk, msg, ctx, sig).is_ok()
+            OneShotVerifyingKey::<Ed448, 114>::verify(pk, msg, ctx.unwrap_or(&[]), sig).is_ok()
         }
     }
 
@@ -694,7 +719,7 @@ where
 
 /// What the harness needs of an XDH scheme over and above the key traits.
 pub(crate) trait XScheme<const N: usize>:
-    PrivateKey<N> + Clone + PartialEq + AgreementKey<(), N, PublicKey = Self::Pk>
+    PrivateKey<N> + Clone + PartialEq + AgreementKey<RawSharedSecret, N, PublicKey = Self::Pk>
 {
     type Pk: PublicKey<N> + Copy;
     const NAME: &'static str;
@@ -724,19 +749,19 @@ impl XScheme<32> for X25519PrivateKey {
         "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742",
     ];
     fn keygen(rng: &mut dyn RNG) -> Result<(Self::Pk, Self), KeyAgreementError> {
-        x25519::keygen(rng)
+        x25519::X25519PrivateKey::generate(rng)
     }
     fn keygen_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KeyAgreementError> {
-        x25519::keygen_out(rng, sk)
+        x25519::X25519PrivateKey::generate_out(rng, sk)
     }
     fn keygen_from_seed(seed: &KeyMaterial<32>) -> Result<(Self::Pk, Self), KeyAgreementError> {
-        x25519::keygen_from_seed(seed)
+        x25519::X25519PrivateKey::from_seed(seed)
     }
     fn keygen_from_seed_out(
         seed: &KeyMaterial<32>,
         sk: &mut Self,
     ) -> Result<(), KeyAgreementError> {
-        x25519::keygen_from_seed_out(seed, sk)
+        x25519::X25519PrivateKey::from_seed_out(seed, sk)
     }
     fn zeroized() -> Self {
         X25519PrivateKey::zeroized()
@@ -769,19 +794,19 @@ impl XScheme<56> for X448PrivateKey {
          085d59a449a5037514a879d",
     ];
     fn keygen(rng: &mut dyn RNG) -> Result<(Self::Pk, Self), KeyAgreementError> {
-        x448::keygen(rng)
+        x448::X448PrivateKey::generate(rng)
     }
     fn keygen_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KeyAgreementError> {
-        x448::keygen_out(rng, sk)
+        x448::X448PrivateKey::generate_out(rng, sk)
     }
     fn keygen_from_seed(seed: &KeyMaterial<56>) -> Result<(Self::Pk, Self), KeyAgreementError> {
-        x448::keygen_from_seed(seed)
+        x448::X448PrivateKey::from_seed(seed)
     }
     fn keygen_from_seed_out(
         seed: &KeyMaterial<56>,
         sk: &mut Self,
     ) -> Result<(), KeyAgreementError> {
-        x448::keygen_from_seed_out(seed, sk)
+        x448::X448PrivateKey::from_seed_out(seed, sk)
     }
     fn zeroized() -> Self {
         X448PrivateKey::zeroized()
@@ -834,7 +859,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
     let [alice, bob, k] = X::VECTOR.map(hex);
     let mut z = KeyMaterial::<N>::new();
     let bob = X::Pk::from_bytes(&bob).unwrap();
-    X::from_bytes(&alice).unwrap().agree_out(&bob, (), &mut z).unwrap();
+    X::from_bytes(&alice).unwrap().agree_out(&bob, RawSharedSecret, &mut z).unwrap();
     assert_eq!(z.ref_to_bytes(), &k[..], "not the RFC's shared secret");
 
     let raws = [0, 1].map(|i| bytes_of(&format!("{name} key {i}"), N));
@@ -950,9 +975,9 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
     for (i, raw) in raws.iter().enumerate() {
         X::from_bytes_out(raw, &mut sk).unwrap();
         scan.keep();
-        assert_eq!(scan.run(|| sk.agree_out(&peer, (), &mut z)), Ok(N));
+        assert_eq!(scan.run(|| sk.agree_out(&peer, RawSharedSecret, &mut z)), Ok(N));
         let mut theirs = KeyMaterial::<N>::new();
-        peer_sk.agree_out(&pks[i], (), &mut theirs).unwrap();
+        peer_sk.agree_out(&pks[i], RawSharedSecret, &mut theirs).unwrap();
         assert_eq!(z.ref_to_bytes(), theirs.ref_to_bytes(), "not their K");
         let mut values = key_values(raw);
         values.push(("K".to_string(), z.ref_to_bytes().to_vec()));

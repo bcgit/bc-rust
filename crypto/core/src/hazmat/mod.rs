@@ -22,17 +22,17 @@ mod mode;
 mod pre_hash_strength;
 mod without_collision_resistance;
 
-pub use ecb_key::{EcbDecryptionKey, EcbEncryptionKey};
+pub use ecb_key::{ECBDecryptionKey, ECBEncryptionKey};
 pub use electronic_code_book::{BlockPermutation, ElectronicCodeBook, KeyExpansion};
 pub use finish_token::finish_token;
 pub use fixed_seed_rng::FixedSeedRNG;
 pub use hazardous_operations::do_hazardous_operations;
-pub use kdf_output::{KdfCredit, label_kdf_output};
+pub use kdf_output::{KDFCredit, label_kdf_output};
 pub use key_stream::KeyStream;
 pub use mode::{
-    AeadDeclaredDecryptMode, AeadDeclaredEncryptMode, AeadDecryptMode, AeadEncryptMode,
-    AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, BlockDecryptMode, BlockEncryptMode,
-    EcbDecryptMode, EcbEncryptMode, KeyUnwrapMode, KeyWrapMode, MacMode, Mode, NonceMacMode,
+    AEADDeclaredDecryptMode, AEADDeclaredEncryptMode, AEADDecryptMode, AEADEncryptMode,
+    AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, BlockDecryptMode, BlockEncryptMode,
+    ECBDecryptMode, ECBEncryptMode, KeyUnwrapMode, KeyWrapMode, MACMode, Mode, NonceMACMode,
     SymmetricDecryptMode, SymmetricEncryptMode,
 };
 pub use pre_hash_strength::waive_pre_hash_strength_rule;

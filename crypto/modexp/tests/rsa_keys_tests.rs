@@ -1,6 +1,6 @@
 //! Validation tests for [`bouncycastle_modexp::rsa::keys`]'s public API, including the
 //! `PrivateKey`/`PublicKey` impls `rsa_2048` gives its aliases of these types
-//! (`RsaPrivateComponents<32, 16>` *is* `RsaPrivateComponents<RSA2048>`, so the traits' methods resolve here once
+//! (`RSAPrivateComponents<32, 16>` *is* `RSAPrivateComponents<RSA2048>`, so the traits' methods resolve here once
 //! imported). The generic boundary conditions every size shares are covered by
 //! `core-test-framework`'s `test_keys` in each size's own test file; these pin the layout itself.
 
@@ -10,13 +10,13 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
 use bouncycastle_core::traits::{PrivateKey, PublicKey, RNG};
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
-};
-use bouncycastle_modexp::rsa::rsa_2048::{RSA2048KEMPrivateKey, RSASSA_PKCS1_v1_5_SHA256};
-use bouncycastle_modexp::rsa::rsassa_pss::RSASSA_PSS;
-use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
+use bouncycastle_modexp::rsa::RSASSA_PSS;
+use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048KEMPrivateKey};
 use bouncycastle_modexp::rsa::{RSA2048, RSA3072, RSA4096, RSA8192};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
+};
+use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 
@@ -323,7 +323,7 @@ const LOW_P_INV: [u64; 16] = [
 #[test]
 fn from_crt_components_accepts_a_genuine_key_and_derives_n() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .expect("genuine RSA-2048 CRT components must be accepted");
     assert_eq!(*sk.n(), N);
 }
@@ -331,7 +331,7 @@ fn from_crt_components_accepts_a_genuine_key_and_derives_n() {
 #[test]
 fn from_crt_components_rejects_equal_primes() {
     assert!(matches!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &P, &D_P, &D_Q, &Q_INV, 0x10001),
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &P, &D_P, &D_Q, &Q_INV, 0x10001),
         Err(SignatureError::DecodingError(_))
     ));
 }
@@ -341,7 +341,7 @@ fn from_crt_components_rejects_even_prime() {
     let mut even_p = P;
     even_p[0] &= !1;
     assert_eq!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(
+        RSAPrivateComponents::<RSA2048>::from_crt_components(
             &even_p, &Q, &D_P, &D_Q, &Q_INV, 0x10001
         )
         .unwrap_err(),
@@ -354,7 +354,7 @@ fn from_crt_components_rejects_even_q() {
     let mut even_q = Q;
     even_q[0] &= !1;
     assert_eq!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(
+        RSAPrivateComponents::<RSA2048>::from_crt_components(
             &P, &even_q, &D_P, &D_Q, &Q_INV, 0x10001
         )
         .unwrap_err(),
@@ -365,7 +365,7 @@ fn from_crt_components_rejects_even_q() {
 #[test]
 fn from_crt_components_rejects_dp_out_of_range() {
     assert!(matches!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &P, &D_Q, &Q_INV, 0x10001),
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &P, &D_Q, &Q_INV, 0x10001),
         Err(SignatureError::DecodingError(_))
     ));
 }
@@ -373,14 +373,14 @@ fn from_crt_components_rejects_dp_out_of_range() {
 #[test]
 fn from_crt_components_rejects_qinv_out_of_range() {
     assert!(matches!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &P, 0x10001),
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &P, 0x10001),
         Err(SignatureError::DecodingError(_))
     ));
 }
 
 #[test]
 fn public_key_accepts_e_65537() {
-    let pk = RsaPublicComponents::<RSA2048>::new(&N, 0x00010001).expect("e = 65537 is valid");
+    let pk = RSAPublicComponents::<RSA2048>::new(&N, 0x00010001).expect("e = 65537 is valid");
     assert_eq!(*pk.n(), N);
     assert_eq!(pk.e(), 0x00010001);
 }
@@ -389,7 +389,7 @@ fn public_key_accepts_e_65537() {
 fn public_key_rejects_even_exponent() {
     for e in [0, 2, 4, 65536, 1 << 32, u64::MAX - 1] {
         assert!(matches!(
-            RsaPublicComponents::<RSA2048>::new(&N, e),
+            RSAPublicComponents::<RSA2048>::new(&N, e),
             Err(SignatureError::DecodingError(_))
         ));
     }
@@ -398,10 +398,10 @@ fn public_key_rejects_even_exponent() {
 #[test]
 fn public_key_rejects_exponent_below_three() {
     assert!(matches!(
-        RsaPublicComponents::<RSA2048>::new(&N, 1),
+        RSAPublicComponents::<RSA2048>::new(&N, 1),
         Err(SignatureError::DecodingError(_))
     ));
-    assert!(RsaPublicComponents::<RSA2048>::new(&N, 3).is_ok());
+    assert!(RSAPublicComponents::<RSA2048>::new(&N, 3).is_ok());
 }
 
 #[test]
@@ -409,7 +409,7 @@ fn public_key_rejects_even_modulus() {
     let mut even_n = N;
     even_n[0] &= !1;
     assert!(matches!(
-        RsaPublicComponents::<RSA2048>::new(&even_n, 3),
+        RSAPublicComponents::<RSA2048>::new(&even_n, 3),
         Err(SignatureError::DecodingError(_))
     ));
 }
@@ -418,10 +418,10 @@ fn public_key_rejects_even_modulus() {
 fn public_key_encode_round_trips() {
     // 65537, a 33-bit and a 56-bit exponent, and the largest there is.
     for e in [0x10001, 0x1_0000_0001, 0x00c0_ffee_1234_5677, u64::MAX] {
-        let pk = RsaPublicComponents::<RSA2048>::new(&N, e).unwrap().into_key::<Pss256>();
+        let pk = RSAPublicComponents::<RSA2048>::new(&N, e).unwrap().into_key::<Pss256>();
         let bytes: [u8; 264] = pk.encode();
         assert_eq!(bytes[256..], e.to_be_bytes());
-        let decoded = RsaPublicKey::<Pss256>::from_bytes(&bytes).expect("must decode");
+        let decoded = RSAPublicKey::<Pss256>::from_bytes(&bytes).expect("must decode");
         assert_eq!(decoded, pk);
         assert_eq!(decoded.e(), e);
     }
@@ -432,7 +432,7 @@ fn public_key_encode_round_trips() {
 /// eight bytes.
 #[test]
 fn public_key_encode_layout_is_n_then_e_big_endian() {
-    let pk = RsaPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
+    let pk = RSAPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
     let bytes = pk.encode();
     assert_eq!(bytes[..8], N[31].to_be_bytes());
     assert_eq!(bytes[248..256], N[0].to_be_bytes());
@@ -445,43 +445,43 @@ fn public_key_encode_layout_is_n_then_e_big_endian() {
 
 #[test]
 fn public_key_from_bytes_rejects_even_modulus() {
-    let pk = RsaPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
+    let pk = RSAPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
     let mut bytes: [u8; 264] = pk.encode();
     bytes[255] &= !1; // clear n's low bit (last byte, big-endian)
-    assert!(matches!(RsaPublicKey::<Pss256>::from_bytes(&bytes), Err(KeyDecodingError(_))));
+    assert!(matches!(RSAPublicKey::<Pss256>::from_bytes(&bytes), Err(KeyDecodingError(_))));
 }
 
 #[test]
 fn public_key_from_bytes_rejects_wrong_lengths() {
-    let pk = RsaPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
+    let pk = RSAPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
     let bytes = pk.encode();
-    assert!(matches!(RsaPublicKey::<Pss256>::from_bytes(&bytes[..263]), Err(KeyDecodingError(_))));
+    assert!(matches!(RSAPublicKey::<Pss256>::from_bytes(&bytes[..263]), Err(KeyDecodingError(_))));
     let mut too_long = bytes.to_vec();
     too_long.push(0);
-    assert!(matches!(RsaPublicKey::<Pss256>::from_bytes(&too_long), Err(KeyDecodingError(_))));
+    assert!(matches!(RSAPublicKey::<Pss256>::from_bytes(&too_long), Err(KeyDecodingError(_))));
 }
 
 /// `Display` (a `PublicKey` supertrait) prints `n` as one big-endian hex string and `e`
 /// in hex, so a printed key can be matched by eye against a hex dump of its encoding.
 #[test]
 fn public_key_display_prints_big_endian_hex() {
-    let pk = RsaPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
+    let pk = RSAPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
     let shown = format!("{pk}");
     let n_hex: String = pk.encode()[..256].iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
         shown,
-        format!("RsaPublicKey<RSASSA-PSS-SHA256, RSA-2048> {{ n: {n_hex}, e: 10001 }}")
+        format!("RSAPublicKey<RSASSA-PSS-SHA256, RSA-2048> {{ n: {n_hex}, e: 10001 }}")
     );
 }
 
 #[test]
 fn private_key_encode_round_trips() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
     let bytes: [u8; 648] = sk.encode();
-    let decoded = RsaPrivateKey::<Pss256>::from_bytes(&bytes).expect("must decode");
+    let decoded = RSAPrivateKey::<Pss256>::from_bytes(&bytes).expect("must decode");
     assert_eq!(decoded, sk);
     assert_eq!(decoded.e(), 0x10001);
     assert_eq!(decoded.components().e(), 0x10001);
@@ -494,13 +494,13 @@ fn private_key_encode_round_trips() {
         (E_TOP, &E_TOP_D_P, &E_TOP_D_Q),
     ] {
         let other =
-            RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, d_p, d_q, &Q_INV, e)
+            RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, d_p, d_q, &Q_INV, e)
                 .unwrap()
                 .into_key::<Pss256>();
         assert_ne!(other, sk);
         let bytes = other.encode();
         assert_eq!(bytes[640..], e.to_be_bytes());
-        let decoded = RsaPrivateKey::<Pss256>::from_bytes(&bytes).expect("must decode");
+        let decoded = RSAPrivateKey::<Pss256>::from_bytes(&bytes).expect("must decode");
         assert_eq!(decoded, other);
         assert_eq!(decoded.e(), e);
     }
@@ -511,25 +511,25 @@ fn private_key_encode_round_trips() {
 #[test]
 fn private_key_rejects_an_even_or_small_exponent() {
     let good =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
     for e in [0, 1, 2, 4, 65536, 1 << 32, u64::MAX - 1] {
         let expected =
             SignatureError::DecodingError("RSA public exponent must be odd and at least 3");
         assert_eq!(
-            RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, e)
+            RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, e)
                 .unwrap_err(),
             expected
         );
         assert!(matches!(
-            RsaPrivateKey::<Pss256>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, e),
+            RSAPrivateKey::<Pss256>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, e),
             Err(SignatureError::DecodingError(_))
         ));
         let mut bytes = good.encode();
         bytes[640..].copy_from_slice(&e.to_be_bytes());
         assert_eq!(
-            RsaPrivateKey::<Pss256>::from_bytes(&bytes).unwrap_err(),
+            RSAPrivateKey::<Pss256>::from_bytes(&bytes).unwrap_err(),
             KeyDecodingError("RSA public exponent must be odd and at least 3")
         );
     }
@@ -540,7 +540,7 @@ fn private_key_rejects_an_even_or_small_exponent() {
 #[test]
 fn private_key_encode_layout_is_five_big_endian_fields_and_e() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
     let bytes = sk.encode();
@@ -559,27 +559,27 @@ fn private_key_encode_layout_is_five_big_endian_fields_and_e() {
 #[test]
 fn private_key_from_bytes_rejects_equal_primes() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
     let mut bytes: [u8; 648] = sk.encode();
     // Overwrite q (the second 128-byte field) with p, making the two primes equal.
     let p_field = bytes[..128].to_vec();
     bytes[128..256].copy_from_slice(&p_field);
-    assert!(matches!(RsaPrivateKey::<Pss256>::from_bytes(&bytes), Err(KeyDecodingError(_))));
+    assert!(matches!(RSAPrivateKey::<Pss256>::from_bytes(&bytes), Err(KeyDecodingError(_))));
 }
 
 #[test]
 fn private_key_from_bytes_rejects_wrong_lengths() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
     let bytes = sk.encode();
-    assert!(matches!(RsaPrivateKey::<Pss256>::from_bytes(&bytes[..647]), Err(KeyDecodingError(_))));
+    assert!(matches!(RSAPrivateKey::<Pss256>::from_bytes(&bytes[..647]), Err(KeyDecodingError(_))));
     let mut too_long = bytes.to_vec();
     too_long.push(0);
-    assert!(matches!(RsaPrivateKey::<Pss256>::from_bytes(&too_long), Err(KeyDecodingError(_))));
+    assert!(matches!(RSAPrivateKey::<Pss256>::from_bytes(&too_long), Err(KeyDecodingError(_))));
 }
 
 /// The CRT checks run through the size's own forwarders: at every signing size a `dP` not
@@ -587,19 +587,19 @@ fn private_key_from_bytes_rejects_wrong_lengths() {
 /// components in range that are not the inverses they should be (no primality check, so odd
 /// values with their top two bits set, whose product is then full length, stand in for the
 /// primes).
-fn crt_components_out_of_range_rejected<K: RsaSigningSize>() {
-    let mut p = <K as RsaSize>::HalfLimbs::ZEROED;
+fn crt_components_out_of_range_rejected<K: RSASigningSize>() {
+    let mut p = <K as RSASize>::HalfLimbs::ZEROED;
     p.as_mut()[0] = 7;
-    let mut q = <K as RsaSize>::HalfLimbs::ZEROED;
+    let mut q = <K as RSASize>::HalfLimbs::ZEROED;
     q.as_mut()[0] = 11;
     let top = p.as_ref().len() - 1;
     p.as_mut()[top] |= 0b11 << 62;
     q.as_mut()[top] |= 0b11 << 62;
-    let mut small = <K as RsaSize>::HalfLimbs::ZEROED;
+    let mut small = <K as RSASize>::HalfLimbs::ZEROED;
     small.as_mut()[0] = 3;
     let refused = |d_p, d_q, q_inv, why| {
         assert_eq!(
-            RsaPrivateComponents::<K>::from_crt_components(&p, &q, d_p, d_q, q_inv, 0x10001)
+            RSAPrivateComponents::<K>::from_crt_components(&p, &q, d_p, d_q, q_inv, 0x10001)
                 .unwrap_err(),
             SignatureError::DecodingError(why)
         );
@@ -725,28 +725,28 @@ const TOP_BIT_CLEAR: &str = "RSA modulus must have its top bit set";
 fn public_key_rejects_a_modulus_that_is_not_full_length() {
     for n in [small_modulus(1), small_modulus(105), SHORT_1024_N, SHORT_2047_N] {
         assert_eq!(
-            RsaPublicComponents::<RSA2048>::new(&n, 0x10001),
+            RSAPublicComponents::<RSA2048>::new(&n, 0x10001),
             Err(SignatureError::DecodingError(TOP_BIT_CLEAR))
         );
         assert!(matches!(
-            RsaPublicKey::<Pss256>::new(&n, 0x10001),
+            RSAPublicKey::<Pss256>::new(&n, 0x10001),
             Err(SignatureError::DecodingError(TOP_BIT_CLEAR))
         ));
         // The encoding of what would be that key: n big-endian, then e.
         let mut bytes =
-            RsaPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().key::<Pss256>().encode();
+            RSAPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().key::<Pss256>().encode();
         for (i, limb) in n.iter().enumerate() {
             bytes[256 - 8 * (i + 1)..256 - 8 * i].copy_from_slice(&limb.to_be_bytes());
         }
         assert_eq!(
-            RsaPublicKey::<Pss256>::from_bytes(&bytes).unwrap_err(),
+            RSAPublicKey::<Pss256>::from_bytes(&bytes).unwrap_err(),
             KeyDecodingError(TOP_BIT_CLEAR)
         );
     }
     // The 2047-bit modulus is the largest that is refused: with its top bit set it is taken.
     let mut full = SHORT_2047_N;
     full[31] |= 1 << 63;
-    assert!(RsaPublicComponents::<RSA2048>::new(&full, 0x10001).is_ok());
+    assert!(RSAPublicComponents::<RSA2048>::new(&full, 0x10001).is_ok());
 }
 
 /// The private key's check is on `p * q`. The genuine keys pass every other check, so the
@@ -759,14 +759,14 @@ fn private_key_rejects_a_modulus_that_is_not_full_length() {
         (SHORT_1024_P, SHORT_1024_Q, SHORT_1024_D_P, SHORT_1024_D_Q, SHORT_1024_Q_INV),
     ] {
         assert_eq!(
-            RsaPrivateComponents::<RSA2048>::from_crt_components(
+            RSAPrivateComponents::<RSA2048>::from_crt_components(
                 &p, &q, &d_p, &d_q, &q_inv, 0x10001
             )
             .unwrap_err(),
             SignatureError::DecodingError(TOP_BIT_CLEAR)
         );
         assert!(matches!(
-            RsaPrivateKey::<Pss256>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001),
+            RSAPrivateKey::<Pss256>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001),
             Err(SignatureError::DecodingError(TOP_BIT_CLEAR))
         ));
         // The encoding of what would be that key: five big-endian fields, then e.
@@ -779,7 +779,7 @@ fn private_key_rejects_a_modulus_that_is_not_full_length() {
         }
         bytes[640..].copy_from_slice(&0x10001u64.to_be_bytes());
         assert_eq!(
-            RsaPrivateKey::<Pss256>::from_bytes(&bytes).unwrap_err(),
+            RSAPrivateKey::<Pss256>::from_bytes(&bytes).unwrap_err(),
             KeyDecodingError(TOP_BIT_CLEAR)
         );
     }
@@ -791,7 +791,7 @@ fn private_key_rejects_a_modulus_that_is_not_full_length() {
     };
     // 15 * 7 = 105, with dP = dQ = qInv = 1 in range.
     assert_eq!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(
+        RSAPrivateComponents::<RSA2048>::from_crt_components(
             &limb(15),
             &limb(7),
             &limb(1),
@@ -803,7 +803,7 @@ fn private_key_rejects_a_modulus_that_is_not_full_length() {
         SignatureError::DecodingError(TOP_BIT_CLEAR)
     );
     assert!(matches!(
-        RsaPrivateComponents::<RSA2048>::from_crt_components(
+        RSAPrivateComponents::<RSA2048>::from_crt_components(
             &limb(1),
             &limb(1),
             &limb(0),
@@ -819,21 +819,21 @@ fn private_key_rejects_a_modulus_that_is_not_full_length() {
 /// material.
 #[test]
 fn typed_keys_expose_e_debug_names_the_algorithm_and_eq_compares_material() {
-    let pk = RsaPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
+    let pk = RSAPublicComponents::<RSA2048>::new(&N, 0x10001).unwrap().into_key::<Pss256>();
     assert_eq!(pk.e(), 0x10001);
     let shown = format!("{pk:?}");
-    assert!(shown.starts_with("RsaPublicKey { algorithm: \"RSASSA-PSS-SHA256\", components: "));
-    let pk_other_e = RsaPublicComponents::<RSA2048>::new(&N, 0x10003).unwrap().into_key::<Pss256>();
+    assert!(shown.starts_with("RSAPublicKey { algorithm: \"RSASSA-PSS-SHA256\", components: "));
+    let pk_other_e = RSAPublicComponents::<RSA2048>::new(&N, 0x10003).unwrap().into_key::<Pss256>();
     assert_eq!(pk, pk.clone());
     assert_ne!(pk, pk_other_e);
 
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
     let shown = format!("{sk:?}");
-    assert!(shown.starts_with("RsaPrivateKey { algorithm: \"RSASSA-PSS-SHA256\", components: "));
-    let sk_other = RsaPrivateComponents::<RSA2048>::from_crt_components(
+    assert!(shown.starts_with("RSAPrivateKey { algorithm: \"RSASSA-PSS-SHA256\", components: "));
+    let sk_other = RSAPrivateComponents::<RSA2048>::from_crt_components(
         &P, &Q, &E_WIDE_D_P, &E_WIDE_D_Q, &Q_INV, E_WIDE,
     )
     .unwrap()
@@ -881,13 +881,13 @@ fn private_key_rejects_components_that_do_not_belong_together() {
     ];
     for (what, d_p, d_q, q_inv, e, why) in cases {
         assert_eq!(
-            RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &d_p, &d_q, &q_inv, e)
+            RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &d_p, &d_q, &q_inv, e)
                 .unwrap_err(),
             SignatureError::DecodingError(why),
             "{what}"
         );
         assert_eq!(
-            RsaPrivateKey::<Pss256>::from_crt_components(&P, &Q, &d_p, &d_q, &q_inv, e)
+            RSAPrivateKey::<Pss256>::from_crt_components(&P, &Q, &d_p, &d_q, &q_inv, e)
                 .unwrap_err(),
             SignatureError::DecodingError(why),
             "{what}"
@@ -895,7 +895,7 @@ fn private_key_rejects_components_that_do_not_belong_together() {
     }
     // An exponent that is not the key's: neither dP nor dQ is its inverse, and dP is looked
     // at first. With the primes exchanged and nothing else, all three are wrong.
-    let build = RsaPrivateComponents::<RSA2048>::from_crt_components;
+    let build = RSAPrivateComponents::<RSA2048>::from_crt_components;
     assert_eq!(
         build(&P, &Q, &D_P, &D_Q, &Q_INV, 65539).unwrap_err(),
         SignatureError::DecodingError(D_P_WRONG)
@@ -916,7 +916,7 @@ fn private_key_rejects_components_that_do_not_belong_together() {
         let mut damaged = bytes;
         damaged[at] ^= 2;
         assert_eq!(
-            RsaPrivateKey::<Pss256>::from_bytes(&damaged).unwrap_err(),
+            RSAPrivateKey::<Pss256>::from_bytes(&damaged).unwrap_err(),
             KeyDecodingError(why),
             "byte {at}"
         );
@@ -933,7 +933,7 @@ fn a_key_establishment_key_refuses_a_genuine_key_with_a_small_exponent() {
         [(E_SMALL, &E_SMALL_D_P, &E_SMALL_D_Q), (E_BELOW, &E_BELOW_D_P, &E_BELOW_D_Q)]
     {
         let as_signature_key =
-            RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, d_p, d_q, &Q_INV, e)
+            RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, d_p, d_q, &Q_INV, e)
                 .unwrap()
                 .into_key::<Pss256>();
         assert_eq!(
@@ -975,8 +975,8 @@ fn components(
     d_q: &[u64; 16],
     q_inv: &[u64; 16],
     e: u64,
-) -> RsaPrivateComponents<RSA2048> {
-    RsaPrivateComponents::<RSA2048>::from_crt_components(p, q, d_p, d_q, q_inv, e)
+) -> RSAPrivateComponents<RSA2048> {
+    RSAPrivateComponents::<RSA2048>::from_crt_components(p, q, d_p, d_q, q_inv, e)
         .expect("every check of the constructor passes")
 }
 
@@ -1002,7 +1002,7 @@ fn validate_accepts_a_sound_key_pair() {
 #[test]
 fn validate_refuses_a_key_pair_that_fails_a_criterion() {
     let mut rng = DefaultRNG::default();
-    let mut refused = |sk: RsaPrivateComponents<RSA2048>, why: &'static str| {
+    let mut refused = |sk: RSAPrivateComponents<RSA2048>, why: &'static str| {
         assert_eq!(sk.validate(&mut rng), Err(SignatureError::DecodingError(why)), "{why}");
     };
     // Step 1.c.
@@ -1059,11 +1059,11 @@ fn a_key_with_a_composite_factor_signs_nothing() {
         &COMPOSITE_MR_P, &COMPOSITE_Q, &COMPOSITE_MR_D_P, &COMPOSITE_D_Q, &COMPOSITE_MR_Q_INV,
         0x10001,
     )
-    .into_key::<RSASSA_PKCS1_v1_5_SHA256>();
-    assert_eq!(sk.sign_deterministic(b"a message", None), Err(SignatureError::ComputationFault));
+    .into_key::<RSA2048_PKCS1_v1_5_SHA256>();
+    assert_eq!(sk.sign_deterministic(b"a message", ()), Err(SignatureError::ComputationFault));
     let mut out = [0xFFu8; 256];
     assert_eq!(
-        sk.sign_deterministic_out(b"a message", None, &mut out),
+        sk.sign_deterministic_out(b"a message", (), &mut out),
         Err(SignatureError::ComputationFault)
     );
     assert_eq!(out, [0u8; 256]);

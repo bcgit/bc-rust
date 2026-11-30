@@ -3,9 +3,9 @@
 //! which the module root re-exports.
 
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::{Kw, Kwp};
+use crate::modes::{KWPWorker, KWWorker};
 
-/// ARIA-128 Key Wrap: the `Kw` worker of `bouncycastle_symmetric::modes` over the ARIA permutation, which
+/// ARIA-128 Key Wrap: the `KWWorker` worker of `bouncycastle_symmetric::modes` over the ARIA permutation, which
 /// implements `KeyWrapper` and `KeyUnwrapper`, from an `ARIA128Key<KW>` of
 /// `KeyType::SymmetricCipherKey` material through `KeyWrappingKey` and `KeyUnwrappingKey`. The
 /// construction, the length rules, the one-shots and the security considerations are those of
@@ -48,25 +48,25 @@ use crate::modes::{Kw, Kwp};
 /// is the borrow of it, one pointer, and the wrapping function's scratch is one block on the
 /// stack; the data is wrapped and unwrapped in the caller's buffers.
 #[allow(non_camel_case_types)]
-pub type ARIA_KW_128<'k, Dir> = Kw<'k, ARIA128Internal, Dir>;
+pub type ARIA_KW_128<'k, Dir> = KWWorker<'k, ARIA128Internal, Dir>;
 
 /// ARIA-192 Key Wrap. See [`ARIA_KW_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_KW_192<'k, Dir> = Kw<'k, ARIA192Internal, Dir>;
+pub type ARIA_KW_192<'k, Dir> = KWWorker<'k, ARIA192Internal, Dir>;
 
 /// ARIA-256 Key Wrap. See [`ARIA_KW_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_KW_256<'k, Dir> = Kw<'k, ARIA256Internal, Dir>;
+pub type ARIA_KW_256<'k, Dir> = KWWorker<'k, ARIA256Internal, Dir>;
 
-/// ARIA-128 Key Wrap with Padding: the `Kwp` worker over the ARIA permutation, from an
+/// ARIA-128 Key Wrap with Padding: the `KWPWorker` worker over the ARIA permutation, from an
 /// `ARIA128Key<KWP>`. See [`ARIA_KW_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_KWP_128<'k, Dir> = Kwp<'k, ARIA128Internal, Dir>;
+pub type ARIA_KWP_128<'k, Dir> = KWPWorker<'k, ARIA128Internal, Dir>;
 
 /// ARIA-192 Key Wrap with Padding. See [`ARIA_KW_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_KWP_192<'k, Dir> = Kwp<'k, ARIA192Internal, Dir>;
+pub type ARIA_KWP_192<'k, Dir> = KWPWorker<'k, ARIA192Internal, Dir>;
 
 /// ARIA-256 Key Wrap with Padding. See [`ARIA_KW_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_KWP_256<'k, Dir> = Kwp<'k, ARIA256Internal, Dir>;
+pub type ARIA_KWP_256<'k, Dir> = KWPWorker<'k, ARIA256Internal, Dir>;

@@ -1,4 +1,4 @@
-//! [`KdfCredit`] and [`label_kdf_output`] over it, the one place the [`KDF`](crate::traits::KDF)
+//! [`KDFCredit`] and [`label_kdf_output`] over it, the one place the [`KDF`](crate::traits::KDF)
 //! trait's rule for typing derived keying material is written down as code.
 
 use crate::errors::KeyMaterialError;
@@ -13,12 +13,12 @@ use bouncycastle_utils::{max, min};
 /// takes its keys one at a time (HKDF's streaming extract); one that has them all at hand calls
 /// [`label_kdf_output`].
 #[derive(Clone, Copy)]
-pub struct KdfCredit {
+pub struct KDFCredit {
     credited: usize,
     strength: SecurityStrength,
 }
 
-impl KdfCredit {
+impl KDFCredit {
     /// An account with nothing credited.
     pub const fn new() -> Self {
         Self { credited: 0, strength: SecurityStrength::None }
@@ -75,7 +75,7 @@ impl KdfCredit {
     }
 }
 
-impl Default for KdfCredit {
+impl Default for KDFCredit {
     fn default() -> Self {
         Self::new()
     }
@@ -83,7 +83,7 @@ impl Default for KdfCredit {
 
 /// Types the derived keying material in `dkm`, `len` bytes of it already written, by the
 /// [`KDF`](crate::traits::KDF) trait's rule, from all of the input keys the function consumed:
-/// each of `keys` through [`KdfCredit::credit`], then [`KdfCredit::label_output`], which
+/// each of `keys` through [`KDFCredit::credit`], then [`KDFCredit::label_output`], which
 /// documents `seed_len` and `max_strength`. For a KDF implementation to call once its output is
 /// in place.
 ///
@@ -96,7 +96,7 @@ pub fn label_kdf_output<K: KeyMaterialTrait + ?Sized>(
     max_strength: SecurityStrength,
     dkm: &mut (impl KeyMaterialTrait + ?Sized),
 ) -> Result<(), KeyMaterialError> {
-    let mut credit = KdfCredit::new();
+    let mut credit = KDFCredit::new();
     for key in keys {
         credit.credit(*key);
     }

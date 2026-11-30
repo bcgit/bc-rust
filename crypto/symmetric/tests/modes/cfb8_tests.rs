@@ -24,12 +24,12 @@ use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CFB, CFB8, Cfb8, ModeNames};
+use bouncycastle_symmetric::modes::{CFB, CFB8, CFB8Worker, ModeNames};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::os_rng;
 use common::{ForwardOnlyToy, SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, toy_key};
 
-type ToyCfb8<'k, Dir> = Cfb8<'k, Toy, Dir, TOY_LEN>;
+type ToyCfb8<'k, Dir> = CFB8Worker<'k, Toy, Dir, TOY_LEN>;
 
 type ToyCfb8Key = BlockCipherKey<Toy, CFB8>;
 

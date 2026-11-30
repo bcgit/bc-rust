@@ -16,7 +16,7 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_ec::ed::ed25519::{Ed25519PublicKey, SIGNATURE_LEN};
+use bouncycastle_ec::ed::ed25519::{Ed25519PublicKey, SIG_LEN};
 
 #[test]
 fn wycheproof_ed25519() {
@@ -45,7 +45,7 @@ fn wycheproof_ed25519() {
                 });
             assert_eq!(pk.is_err(), key_flagged, "{ctx}: key decode against the key flags");
             let verdict = pk.as_ref().map_err(|_| "key decode").and_then(|pk| {
-                match pk.verify(&msg, None, &sig) {
+                match pk.verify(&msg, (), &sig) {
                     Ok(()) => Ok(()),
                     Err(SignatureError::LengthError(_)) => Err("length"),
                     Err(SignatureError::SignatureVerificationFailed) => Err("verify"),
@@ -64,11 +64,11 @@ fn wycheproof_ed25519() {
                         Ok(()) => panic!("{ctx}: an invalid signature was accepted"),
                         Err("key decode") => at_key_decode += 1,
                         Err("length") => {
-                            assert_ne!(sig.len(), SIGNATURE_LEN, "{ctx}");
+                            assert_ne!(sig.len(), SIG_LEN, "{ctx}");
                             at_length += 1;
                         }
                         Err(_) => {
-                            assert_eq!(sig.len(), SIGNATURE_LEN, "{ctx}");
+                            assert_eq!(sig.len(), SIG_LEN, "{ctx}");
                             at_verify += 1;
                         }
                     }

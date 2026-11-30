@@ -45,10 +45,12 @@
 //! ## Generating Keys
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
 //!
-//! let (pk, sk) = MLKEM768::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //! ```
 //! That's it. That will use the library's default OS-backend RNG.
 //!
@@ -56,6 +58,8 @@
 //! a full private key as needed. This is offered through the library's [`KeyMaterialTrait`] object:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_core::key_material::{KeyMaterial512, KeyType, KeyMaterialTrait};
 //! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
 //! use bouncycastle_core::hex as hex;
@@ -66,18 +70,19 @@
 //!     KeyType::Seed,
 //! ).unwrap();
 //!
-//! let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+//! let (pk, sk) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
 //! ```
 //!
 //! Into a private key the caller holds, so that it is built where it will live and no copy of it
 //! is left behind by a move; the private key holds the public key:
 //!
 //! ```rust
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEM768PrivateKey, MLKEMPrivateKeyTrait, MLKEMTrait};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let mut sk = MLKEM768PrivateKey::zeroized();
-//! MLKEM768::keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk).unwrap();
+//! MLKEM768PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk).unwrap();
 //! let pk = sk.pk().unwrap();
 //! ```
 //!
@@ -92,16 +97,17 @@
 //! caller's RNG and the parameters the algorithm is made from, which for ML-KEM are none: `()`.
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mlkem::MLKEM768;
 //! use bouncycastle_pqc::prelude::*;
 //! use bouncycastle_core::errors::KEMError;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
 //!
 //! // Create the shared secret and ciphertext using the public key
-//! let (ss, ct) = pk.encaps(&mut rng, ()).unwrap();
+//! let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
 //!
 //! // Recover the shared secret using the private key
 //! let ss1 = match sk.decaps(&ct, ()) {
@@ -121,8 +127,8 @@
 //! The same keys run ML-KEM-512-HKDF-SHA256, ML-KEM-768-HKDF-SHA512 and ML-KEM-1024-HKDF-SHA512
 //! ([`MLKEM512_HKDF_SHA256`], [`MLKEM768_HKDF_SHA512`], [`MLKEM1024_HKDF_SHA512`]), whose shared
 //! secret is HKDF-Hash(salt, 𝐾, info) over the ML-KEM secret 𝐾, of the length the parameters name. The
-//! parameters are a [`KdfParams`]: a borrowed description of the HKDF, its hash and RFC 5869's
-//! salt (`bouncycastle_digest::hkdf::HkdfDescription`; key material of any length but
+//! parameters are a [`KDFParams`]: a borrowed description of the HKDF, its hash and RFC 5869's
+//! salt (`bouncycastle_digest::hkdf::HKDFDescription`; key material of any length but
 //! [`KeyType::Unknown`](bouncycastle_core::key_material::KeyType::Unknown), a zero-length one
 //! being the absent salt), and the info. The description is readable, so a key that cannot run
 //! the derivation itself, one held in a token, can hand it on; a software key builds the HKDF
@@ -130,23 +136,25 @@
 //! paired with one HKDF, so the wrong one is a compile error.
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM512PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem::{KdfParams, KeyLen, MLKEM512, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{KDFParams, KeyLen, MLKEM512, MLKEMTrait};
 //! use bouncycastle_core::kem_key::{EncapsulatingKey, DecapsulatingKey};
 //! use bouncycastle_core::key_material::KeyMaterial;
-//! use bouncycastle_digest::hkdf::HkdfDescription;
+//! use bouncycastle_digest::hkdf::HKDFDescription;
 //! use bouncycastle_digest::sha2::SHA256;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = MLKEM512::keygen(&mut rng).unwrap();
+//! let (pk, sk) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
 //!
 //! // The KDF and info both parties agree on: HKDF-SHA256 with the salt, as a description.
 //! let salt = KeyMaterial::<32>::from_rng(&mut rng).unwrap();
-//! let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
+//! let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
 //! // The parameters name the key's length too: here one SHA-256 output.
-//! let params = KdfParams::new(&hkdf, b"example protocol v1", KeyLen::<32>);
+//! let params = KDFParams::new(&hkdf, b"example protocol v1", KeyLen::<32>);
 //!
-//! let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+//! let (ct, key) = pk.encaps(&mut rng, params).unwrap();
 //! let key1 = sk.decaps(&ct, params).unwrap();
 //! assert_eq!(key, key1);
 //! ```
@@ -255,15 +263,15 @@ pub use crate::mlkem_common::kdf::{
 };
 #[doc(inline)]
 pub use crate::mlkem_common::kdf::{
-    MLKEM512_HKDF_SHA256, MLKEM768_HKDF_SHA512, MLKEM1024_HKDF_SHA512, MLKEMKdfPairing,
+    MLKEM512_HKDF_SHA256, MLKEM768_HKDF_SHA512, MLKEM1024_HKDF_SHA512, MLKEMKDFPairing,
 };
 #[doc(inline)]
 pub use crate::mlkem_common::kdf::{
     MLKEM512_HKDF_SHA256_SS_LEN, MLKEM768_HKDF_SHA512_SS_LEN, MLKEM1024_HKDF_SHA512_SS_LEN,
 };
 #[doc(inline)]
-pub use crate::mlkem_common::kdf::{MLKEMKdfDecapsulator, MLKEMKdfEncapsulator};
-pub use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+pub use crate::mlkem_common::kdf::{MLKEMKDFDecapsulator, MLKEMKDFEncapsulator};
+pub use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 pub use mlkem::{MLKEM, MLKEM512, MLKEM768, MLKEM1024, MLKEMTrait};
 pub use mlkem::{MLKEMDecapsulator, MLKEMEncapsulator};
 pub use mlkem_keys::{

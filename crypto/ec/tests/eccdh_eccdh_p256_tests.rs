@@ -3,8 +3,12 @@
 #[path = "eccdh_eccdh_common/mod.rs"]
 mod eccdh_common;
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_ec::P256;
+use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 
 #[test]
 fn framework_and_metadata() {
@@ -37,29 +41,29 @@ fn kdf_variants() {
 fn hkdf_sha256_variant() {
     use bouncycastle_core::agreement_key::AgreementKey;
     use bouncycastle_core::errors::KeyAgreementError;
-    use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+    use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
     use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
     use bouncycastle_core::traits::Algorithm;
     use bouncycastle_core_test_framework::DUMMY_SEED;
     use bouncycastle_core_test_framework::key_agreement::TestFrameworkKeyAgreement;
     use bouncycastle_digest::hkdf::HKDF_SHA256;
-    use bouncycastle_digest::hkdf::HkdfDescription;
+    use bouncycastle_digest::hkdf::HKDFDescription;
     use bouncycastle_digest::sha2::SHA256;
-    use bouncycastle_ec::eccdh::eccdh::ECCDH_HKDF_SHA256;
-    use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, keygen};
+    use bouncycastle_ec::eccdh::ECCDH_HKDF_SHA256;
+    use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
     use bouncycastle_rng::DefaultRNG;
 
     const SS_LEN: usize = 32;
     fn keygen_default() -> Result<(ECCDHPublicKey<P256>, ECCDHPrivateKey<P256>), KeyAgreementError>
     {
-        keygen::<P256>(&mut DefaultRNG::default())
+        ECCDHPrivateKey::<P256>::generate(&mut DefaultRNG::default())
     }
 
     let salt =
         KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::CryptographicRandom)
             .unwrap();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"eccdh hkdf tests", KeyLen::<SS_LEN>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"eccdh hkdf tests", KeyLen::<SS_LEN>);
     TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default, params);
     assert_eq!(ECCDH_HKDF_SHA256::<P256>::ALG_NAME, "ECC-CDH-P256-HKDF-SHA256");
     assert_eq!(ECCDH_HKDF_SHA256::<P256>::MAX_SECURITY_STRENGTH, SecurityStrength::_128bit);
@@ -72,22 +76,22 @@ fn hkdf_sha256_variant() {
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), SecurityStrength::_128bit);
 
-    let z = sk_a.agree(&pk_b, ()).unwrap();
+    let z = sk_a.agree(&pk_b, RawSharedSecret).unwrap();
     let mut expected = KeyMaterial::<SS_LEN>::new();
     HKDF_SHA256::extract_and_expand_out(&salt, &z, b"eccdh hkdf tests", SS_LEN, &mut expected)
         .unwrap();
     assert!(key.equals(&expected));
 
-    let other_info = KdfParams::new(&hkdf, b"another context", KeyLen::<SS_LEN>);
+    let other_info = KDFParams::new(&hkdf, b"another context", KeyLen::<SS_LEN>);
     assert!(!sk_a.agree(&pk_b, other_info).unwrap().equals(&key));
     let absent = KeyMaterial0::new();
-    let hkdf_absent = HkdfDescription::<SHA256>::with_salt(&absent).unwrap();
-    let no_salt = KdfParams::new(&hkdf_absent, b"eccdh hkdf tests", KeyLen::<SS_LEN>);
+    let hkdf_absent = HKDFDescription::<SHA256>::new().with_salt(&absent).unwrap();
+    let no_salt = KDFParams::new(&hkdf_absent, b"eccdh hkdf tests", KeyLen::<SS_LEN>);
     assert!(!sk_a.agree(&pk_b, no_salt).unwrap().equals(&key));
 
     let unknown =
         KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
-    assert!(HkdfDescription::<SHA256>::with_salt(&unknown).is_err());
+    assert!(HKDFDescription::<SHA256>::new().with_salt(&unknown).is_err());
 }
 
 /// The parameters name the derived key's length: HKDF-SHA256 at 16 bytes (what 16 bytes carry,
@@ -98,35 +102,34 @@ fn hkdf_sha256_variant() {
 #[test]
 fn the_parameters_name_the_length() {
     use bouncycastle_core::agreement_key::AgreementKey;
-    use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+    use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
     use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
     use bouncycastle_core_test_framework::DUMMY_SEED;
-    use bouncycastle_digest::hkdf::HkdfDescription;
+    use bouncycastle_digest::hkdf::HKDFDescription;
     use bouncycastle_digest::sha2::SHA256;
     use bouncycastle_digest::x963kdf::X963KDF_SHA256;
-    use bouncycastle_ec::eccdh::keys::keygen;
     use bouncycastle_rng::DefaultRNG;
 
     let salt =
         KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::CryptographicRandom)
             .unwrap();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let (pk_a, sk_a) = keygen::<P256>(&mut DefaultRNG::default()).unwrap();
-    let (pk_b, sk_b) = keygen::<P256>(&mut DefaultRNG::default()).unwrap();
-    let z = sk_a.agree(&pk_b, ()).unwrap();
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let (pk_a, sk_a) = ECCDHPrivateKey::<P256>::generate(&mut DefaultRNG::default()).unwrap();
+    let (pk_b, sk_b) = ECCDHPrivateKey::<P256>::generate(&mut DefaultRNG::default()).unwrap();
+    let z = sk_a.agree(&pk_b, RawSharedSecret).unwrap();
 
-    let key = sk_a.agree(&pk_b, KdfParams::new(&hkdf, b"info", KeyLen::<32>)).unwrap();
-    let short = sk_b.agree(&pk_a, KdfParams::new(&hkdf, b"info", KeyLen::<16>)).unwrap();
+    let key = sk_a.agree(&pk_b, KDFParams::new(&hkdf, b"info", KeyLen::<32>)).unwrap();
+    let short = sk_b.agree(&pk_a, KDFParams::new(&hkdf, b"info", KeyLen::<16>)).unwrap();
     assert_eq!(short.key_len(), 16);
     assert_eq!(short.ref_to_bytes(), &key.ref_to_bytes()[..16]);
     assert_eq!(short.key_type(), KeyType::CryptographicRandom);
     assert_eq!(short.security_strength(), SecurityStrength::_128bit);
-    let long = sk_a.agree(&pk_b, KdfParams::new(&hkdf, b"info", KeyLen::<{ 255 * 32 }>)).unwrap();
+    let long = sk_a.agree(&pk_b, KDFParams::new(&hkdf, b"info", KeyLen::<{ 255 * 32 }>)).unwrap();
     assert_eq!(long.key_len(), 255 * 32);
     assert_eq!(&long.ref_to_bytes()[..32], key.ref_to_bytes());
 
     let kdf = X963KDF_SHA256::new();
-    let key48 = sk_a.agree(&pk_b, KdfParams::new(&kdf, b"info", KeyLen::<48>)).unwrap();
+    let key48 = sk_a.agree(&pk_b, KDFParams::new(&kdf, b"info", KeyLen::<48>)).unwrap();
     assert_eq!(key48.key_len(), 48);
     assert_eq!(key48.security_strength(), SecurityStrength::_128bit);
     let mut expected = KeyMaterial::<48>::new();

@@ -251,7 +251,12 @@ fn suspendable_error() {
 fn hex_error() {
     let bad = leaf(HexError::InvalidHexCharacter(5));
     assert!(!bad.contains('5'), "{bad:?} prints the index");
-    distinct(&[bad, leaf(HexError::OddLengthInput), leaf(HexError::InsufficientOutputBufferSize)]);
+    distinct(&[
+        bad,
+        leaf(HexError::OddLengthInput),
+        leaf(HexError::InsufficientOutputBufferSize),
+        leaf(HexError::LengthMismatch),
+    ]);
 }
 
 #[test]

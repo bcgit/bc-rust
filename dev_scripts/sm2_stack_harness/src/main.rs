@@ -1,5 +1,5 @@
 //! What SM2 public key encryption and decryption (bouncycastle_ec::sm2::encryption), SM2 signing
-//! (bouncycastle_ec::sm2::sm2), and the handling of their private keys, leave on the dead stack,
+//! (bouncycastle_ec::sm2), and the handling of their private keys, leave on the dead stack,
 //! for `../check_sm2_stack.sh`. For each operation the stack below the call is painted, the
 //! operation run with its results going to the heap or to a live frame above, the dead stack copied
 //! out, and the copy searched for the 8-byte words of every secret the operation handled: the
@@ -28,21 +28,22 @@
 use bouncycastle_core::errors::PublicKeyEncryptionError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey, SigningKey};
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, SignatureSigner};
 use bouncycastle_digest::sm3::SM3;
 use bouncycastle_ec::hazmat::sm2_comb::comb_multiply_base_point;
 use bouncycastle_ec::hazmat::sm2_mul::multiply_point;
-use bouncycastle_ec::hazmat::sm2_scalar::{Sm2Scalar, Sm2ScalarField};
+use bouncycastle_ec::hazmat::sm2_scalar::{SM2Scalar, SM2ScalarField};
 use bouncycastle_ec::hazmat::sm2_sec1;
+use bouncycastle_ec::sm2::SIG_LEN;
+use bouncycastle_ec::sm2::SM2SignerId;
 use bouncycastle_ec::sm2::encryption::{
-    C1_LEN, C3_LEN, OVERHEAD_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey, keygen,
-    keygen_out,
+    C1_LEN, C3_LEN, OVERHEAD_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey,
 };
 use bouncycastle_ec::sm2::extra_bits::{
     reduce_wide_bits_mod_n_minus_1, reduce_wide_bits_mod_n_minus_2,
 };
-use bouncycastle_ec::sm2::keys::{self, SM2PrivateKey, SM2PublicKey};
-use bouncycastle_ec::sm2::sm2::SIG_LEN;
+use bouncycastle_ec::sm2::{SM2PrivateKey, SM2PublicKey};
 use std::collections::HashSet;
 use std::hint::black_box;
 
@@ -96,8 +97,6 @@ const WIDE_ZERO_T: [u8; 40] = [
     0x8f, 0xb7, 0xb2, 0x29, 0x92, 0x47, 0xf1, 0xc0,
 ];
 
-const FAILED: Result<(), PublicKeyEncryptionError> =
-    Err(PublicKeyEncryptionError::DecryptionFailed);
 const FAILED_OUT: Result<usize, PublicKeyEncryptionError> =
     Err(PublicKeyEncryptionError::DecryptionFailed);
 
@@ -189,7 +188,7 @@ fn sm3(parts: &[&[u8]]) -> [u8; 32] {
 /// `KDF(x2 || y2, 8 * len)` (GB/T 32918.4-2016 Section 5.4.3), four at most. Returns the
 /// values, `x2 || y2` and the key stream.
 fn shared_point_values(
-    scalar: &Sm2Scalar,
+    scalar: &SM2Scalar,
     point_encoding: &[u8; C1_LEN],
     len: usize,
     tag: &str,
@@ -518,7 +517,8 @@ fn main() {
     for wide in [WIDE_1, WIDE_2] {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
-        let (generated_pk, generated_sk) = scan.run(|| keygen(&mut *rng)).unwrap();
+        let (generated_pk, generated_sk) =
+            scan.run(|| SM2EncryptionPrivateKey::generate(&mut *rng)).unwrap();
         let d = reduce_wide_bits_mod_n_minus_2(&wide).to_be_bytes();
         assert_eq!(generated_sk.encode(), d, "not its reduction");
         let mut values = key_values(&d);
@@ -532,7 +532,7 @@ fn main() {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
         *sk = SM2EncryptionPrivateKey::zeroized();
-        scan.run(|| keygen_out(&mut *rng, &mut sk)).unwrap();
+        scan.run(|| SM2EncryptionPrivateKey::generate_out(&mut *rng, &mut sk)).unwrap();
         let d = reduce_wide_bits_mod_n_minus_2(&wide).to_be_bytes();
         assert_eq!(sk.encode(), d, "not its reduction");
         let mut values = key_values(&d);
@@ -563,7 +563,7 @@ fn main() {
             buf.copy_from_slice(&msg);
             let parts = scan.run(|| pk.encrypt_detached_inplace(&mut *rng, &mut buf)).unwrap();
             let c2 = made.c2.as_ref().unwrap();
-            assert_eq!((parts.0, parts.1, &buf[..]), (made.c1, made.c3, &c2[..]), "not its k");
+            assert_eq!((parts.0, parts.2, &buf[..]), (made.c1, made.c3, &c2[..]), "not its k");
             scan.clean(&operation, values);
         }
         scan.same(&operation, &draws[0].2, &draws[1].2);
@@ -592,7 +592,7 @@ fn main() {
         // point gives the message.
         *c1 = draws[0].1.c1;
         let keys = [DB, DB_2].map(|d| {
-            let scalar = Sm2Scalar::from_be_bytes(&d);
+            let scalar = SM2Scalar::from_be_bytes(&d);
             let (shared, z, t) = shared_point_values(&scalar, &c1, len, "");
             let c2: Vec<u8> = msg.iter().zip(&t).map(|(m, t)| m ^ t).collect();
             let c3 = sm3(&[&z[..32], &msg, &z[32..]]);
@@ -644,7 +644,7 @@ fn main() {
             buf.copy_from_slice(c2);
             *c3 = *c3_of_key;
             c3[5] ^= 1;
-            assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&c1, &c3, &mut buf)), FAILED);
+            assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&c1, &c3, &mut buf)), FAILED_OUT);
             scan.clean(&operation, values);
         }
         scan.same(&operation, &[], &[]);
@@ -674,7 +674,7 @@ fn main() {
             let mut values = values.clone();
             push_bytes(&mut values, "the message computed", &other);
             push_bytes(&mut values, "the hash computed", &sm3(&[&z[..32], &other, &z[32..]]));
-            assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&c1, &c3, &mut buf)), FAILED);
+            assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&c1, &c3, &mut buf)), FAILED_OUT);
             scan.clean(&operation, &values);
         }
         scan.same(&operation, &[], &[]);
@@ -689,24 +689,24 @@ fn main() {
     values.extend(made.values.clone());
     *rng = FixedSeedRNG::new([WIDE_ZERO_T, WIDE_2].concat().try_into().unwrap());
     let mut buf = Box::new(msg);
-    let (c1, c3) = scan.run(|| pk.encrypt_detached_inplace(&mut *rng, &mut *buf)).unwrap();
+    let (c1, _, c3) = scan.run(|| pk.encrypt_detached_inplace(&mut *rng, &mut *buf)).unwrap();
     assert_eq!((c1, c3, &buf[..]), (made.c1, made.c3, &made.c2.unwrap()[..]), "no second draw");
     scan.clean("encrypt_detached_inplace, 1 byte, two draws", &values);
 
     // A ciphertext whose key stream is all zero (step B4), which is the first draw's.
     *sk = SM2EncryptionPrivateKey::from_bytes(&DB).unwrap();
-    let (shared, ..) = shared_point_values(&Sm2Scalar::from_be_bytes(&DB), &refused.c1, 1, "");
+    let (shared, ..) = shared_point_values(&SM2Scalar::from_be_bytes(&DB), &refused.c1, 1, "");
     let mut values = key_values(&DB);
     values.extend(shared);
     *buf = msg;
     let (c1, c3) = (Box::new(refused.c1), Box::new(refused.c3));
-    assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&c1, &c3, &mut *buf)), FAILED);
+    assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&c1, &c3, &mut *buf)), FAILED_OUT);
     scan.clean("decrypt_detached_inplace, 1 byte, key stream all zero", &values);
 
     // A C1 that is not a point is refused before the private key is used.
     let mut not_a_point = c1.clone();
     not_a_point[64] ^= 1;
-    assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&not_a_point, &c3, &mut *buf)), FAILED);
+    assert_eq!(scan.run(|| sk.decrypt_detached_inplace(&not_a_point, &c3, &mut *buf)), FAILED_OUT);
     scan.clean("decrypt_detached_inplace, C1 not a point", &key_values(&DB));
 
     signing(&mut scan);
@@ -728,15 +728,15 @@ fn signature_image(sig: &[u8; SIG_LEN]) -> Vec<u8> {
     [&sig[..], &limb_image(&sig[..32]), &limb_image(&sig[32..])].concat()
 }
 
-fn scalar_field(be: &[u8]) -> Sm2ScalarField {
-    Sm2ScalarField::from_limbs(sm2_sec1::limbs_from_be_bytes(be.try_into().unwrap()))
+fn scalar_field(be: &[u8]) -> SM2ScalarField {
+    SM2ScalarField::from_limbs(sm2_sec1::limbs_from_be_bytes(be.try_into().unwrap()))
 }
 
 /// `dA` and the `(1 + dA)^-1 mod n` a signing key carries, as what is searched for.
 fn signing_key_values(d: &[u8; 32]) -> Values {
     let mut values = Values::new();
     push_integer(&mut values, "dA", d);
-    let inverse = Sm2ScalarField::ONE.add(&scalar_field(d)).invert();
+    let inverse = SM2ScalarField::ONE.add(&scalar_field(d)).invert();
     push_integer(&mut values, "(1 + dA)^-1", &sm2_sec1::be_bytes_from_limbs(&inverse.to_limbs()));
     values
 }
@@ -747,7 +747,7 @@ fn signing_key_values(d: &[u8; 32]) -> Values {
 fn signing_values(d: &[u8; 32], wide: &[u8; 40], sig: &[u8; SIG_LEN]) -> Values {
     let k = reduce_wide_bits_mod_n_minus_1(wide).to_be_bytes();
     let (r, s, d_field) = (scalar_field(&sig[..32]), scalar_field(&sig[32..]), scalar_field(d));
-    let k_of_sig = s.mul(&Sm2ScalarField::ONE.add(&d_field)).add(&r.mul(&d_field));
+    let k_of_sig = s.mul(&SM2ScalarField::ONE.add(&d_field)).add(&r.mul(&d_field));
     assert_eq!(sm2_sec1::be_bytes_from_limbs(&k_of_sig.to_limbs()), k, "not its k");
     let mut values = signing_key_values(d);
     push_integer(&mut values, "RNG output", wide);
@@ -755,7 +755,7 @@ fn signing_values(d: &[u8; 32], wide: &[u8; 40], sig: &[u8; SIG_LEN]) -> Values 
     values
 }
 
-/// The signing key of `bouncycastle_ec::sm2::keys` and signing with it, as the encryption key
+/// The signing key of `bouncycastle_ec::sm2` and signing with it, as the encryption key
 /// and encryption are run in `main`.
 fn signing(scan: &mut Scan) {
     let mut rng = Box::new(FixedSeedRNG::new([0u8; 80]));
@@ -811,7 +811,7 @@ fn signing(scan: &mut Scan) {
     for wide in [WIDE_1, WIDE_2] {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
-        let (generated_pk, generated_sk) = scan.run(|| keys::keygen(&mut *rng)).unwrap();
+        let (generated_pk, generated_sk) = scan.run(|| SM2PrivateKey::generate(&mut *rng)).unwrap();
         let d = reduce_wide_bits_mod_n_minus_2(&wide).to_be_bytes();
         assert_eq!(generated_sk.encode(), d, "not its reduction");
         let mut values = signing_key_values(&d);
@@ -825,7 +825,7 @@ fn signing(scan: &mut Scan) {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
         *sk = SM2PrivateKey::zeroized();
-        scan.run(|| keys::keygen_out(&mut *rng, &mut sk)).unwrap();
+        scan.run(|| SM2PrivateKey::generate_out(&mut *rng, &mut sk)).unwrap();
         let d = reduce_wide_bits_mod_n_minus_2(&wide).to_be_bytes();
         assert_eq!(sk.encode(), d, "not its reduction");
         let mut values = signing_key_values(&d);
@@ -840,14 +840,14 @@ fn signing(scan: &mut Scan) {
     let msg = message(100);
     let mut sig = Box::new([0u8; SIG_LEN]);
     let check = |sig: &[u8; SIG_LEN], wide: &[u8; 40]| {
-        pk.verify(&msg, Some(IDA), sig).unwrap();
+        pk.verify(&msg, SM2SignerId(IDA), sig).unwrap();
         signing_values(&DB, wide, sig)
     };
 
     for wide in [WIDE_1, WIDE_2] {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
-        let signer = scan.run(|| sk.create_signer(&mut *rng, Some(IDA))).unwrap();
+        let signer = scan.run(|| sk.create_signer(SM2SignerId(IDA), &mut *rng)).unwrap();
         let mut boxed: Box<dyn SignatureSigner<SIG_LEN> + '_> = Box::new(signer);
         boxed.do_update(&msg);
         boxed.do_final_out_boxed(&mut sig).unwrap();
@@ -859,7 +859,10 @@ fn signing(scan: &mut Scan) {
     for wide in [WIDE_1, WIDE_2] {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
-        assert_eq!(scan.run(|| sk.sign_out(&mut *rng, &msg, Some(IDA), &mut sig)), Ok(SIG_LEN));
+        assert_eq!(
+            scan.run(|| sk.sign_out(&msg, SM2SignerId(IDA), &mut *rng, &mut sig)),
+            Ok(SIG_LEN)
+        );
         scan.clean("sign_out", &check(&sig, &wide));
         images.push(signature_image(&sig));
     }
@@ -869,7 +872,7 @@ fn signing(scan: &mut Scan) {
     for wide in [WIDE_1, WIDE_2] {
         scan.keep();
         *rng = FixedSeedRNG::new([wide, wide].concat().try_into().unwrap());
-        *sig = scan.run(|| sk.sign(&mut *rng, &msg, Some(IDA))).unwrap();
+        *sig = scan.run(|| sk.sign(&msg, SM2SignerId(IDA), &mut *rng)).unwrap();
         scan.clean("sign", &check(&sig, &wide));
         images.push(signature_image(&sig));
     }
@@ -886,7 +889,7 @@ fn signing(scan: &mut Scan) {
     // SAFETY: `rng_ptr` points into `rng`, which outlives both signers and is not otherwise used
     // while they live; it is reseeded only after the first signer has been consumed.
     let new_signer = move || -> Box<dyn SignatureSigner<SIG_LEN> + '_> {
-        Box::new(key.create_signer(unsafe { &mut *rng_ptr }, Some(IDA)).unwrap())
+        Box::new(key.create_signer(SM2SignerId(IDA), unsafe { &mut *rng_ptr }).unwrap())
     };
     let mut signer = Some(new_signer());
     for (i, wide) in [WIDE_1, WIDE_2].iter().enumerate() {

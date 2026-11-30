@@ -3,9 +3,9 @@
 //! re-exports.
 
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Kw;
+use crate::modes::KWWorker;
 
-/// Camellia-128 Key Wrap: the `Kw` worker of `bouncycastle_symmetric::modes` over the Camellia
+/// Camellia-128 Key Wrap: the `KWWorker` worker of `bouncycastle_symmetric::modes` over the Camellia
 /// permutation, which implements `KeyWrapper` and `KeyUnwrapper`, from a `Camellia128Key<KW>`
 /// of `KeyType::SymmetricCipherKey` material through `KeyWrappingKey` and `KeyUnwrappingKey`.
 /// The construction, the length rules, the one-shots and the security considerations are those
@@ -45,12 +45,12 @@ use crate::modes::Kw;
 /// worker is the borrow of it, one pointer, and the wrapping function's scratch is one block on
 /// the stack; the data is wrapped and unwrapped in the caller's buffers.
 #[allow(non_camel_case_types)]
-pub type Camellia_KW_128<'k, Dir> = Kw<'k, Camellia128Internal, Dir>;
+pub type Camellia_KW_128<'k, Dir> = KWWorker<'k, Camellia128Internal, Dir>;
 
 /// Camellia-192 Key Wrap. See [`Camellia_KW_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_KW_192<'k, Dir> = Kw<'k, Camellia192Internal, Dir>;
+pub type Camellia_KW_192<'k, Dir> = KWWorker<'k, Camellia192Internal, Dir>;
 
 /// Camellia-256 Key Wrap. See [`Camellia_KW_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_KW_256<'k, Dir> = Kw<'k, Camellia256Internal, Dir>;
+pub type Camellia_KW_256<'k, Dir> = KWWorker<'k, Camellia256Internal, Dir>;

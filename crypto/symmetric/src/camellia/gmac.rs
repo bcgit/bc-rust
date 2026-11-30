@@ -3,12 +3,12 @@
 //! module root re-exports.
 
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Gmac;
+use crate::modes::GMACWorker;
 
-/// Camellia-128 in GMAC with a 128-bit tag: the `Gmac` worker of `bouncycastle_symmetric::modes` over the Camellia
+/// Camellia-128 in GMAC with a 128-bit tag: the `GMACWorker` worker of `bouncycastle_symmetric::modes` over the Camellia
 /// permutation, `Dir` [`Encrypting`](crate::Encrypting) to generate a tag or [`Decrypting`](crate::Decrypting) to verify one. A GMAC
 /// tag is bound to a nonce, so the key, `Camellia128Key<GMAC>` of `KeyType::MACKey` material,
-/// carries the nonce-bound role pair `NonceMacGenerationKey` / `NonceMacVerificationKey`:
+/// carries the nonce-bound role pair `NonceMACGenerationKey` / `NonceMACVerificationKey`:
 /// `create_generator` draws the nonce, `create_generator_nonce` takes the caller's, and
 /// `create_verifier` checks under it. The construction, the nonce rule and the security
 /// considerations are those of [`crate::modes::gmac`] and, alias for alias, of
@@ -20,7 +20,7 @@ use crate::modes::Gmac;
 /// use bouncycastle_symmetric::camellia::Camellia256Key;
 /// use bouncycastle_symmetric::modes::GMAC;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, NonceMacGenerationKey, NonceMacVerificationKey};
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey};
 /// use bouncycastle_core::traits::MACGenerator;
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -37,12 +37,12 @@ use crate::modes::Gmac;
 /// assert!(key.verify(&nonce, b"another message", &tag).is_err());
 /// ```
 #[allow(non_camel_case_types)]
-pub type Camellia_GMAC_128<'k, Dir> = Gmac<'k, Camellia128Internal, Dir, 16>;
+pub type Camellia_GMAC_128<'k, Dir> = GMACWorker<'k, Camellia128Internal, Dir, 16>;
 
 /// Camellia-192 in GMAC with a 128-bit tag. See [`Camellia_GMAC_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_GMAC_192<'k, Dir> = Gmac<'k, Camellia192Internal, Dir, 16>;
+pub type Camellia_GMAC_192<'k, Dir> = GMACWorker<'k, Camellia192Internal, Dir, 16>;
 
 /// Camellia-256 in GMAC with a 128-bit tag. See [`Camellia_GMAC_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_GMAC_256<'k, Dir> = Gmac<'k, Camellia256Internal, Dir, 16>;
+pub type Camellia_GMAC_256<'k, Dir> = GMACWorker<'k, Camellia256Internal, Dir, 16>;

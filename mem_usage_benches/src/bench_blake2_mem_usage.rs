@@ -27,7 +27,7 @@
 
 use bouncycastle::core::direction::Encrypting;
 use bouncycastle::core::key_material::{KeyMaterial256, KeyMaterial512, KeyType};
-use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle::core::traits::{Hash, HashOneShot, MACGenerator, Suspendable};
 use bouncycastle::digest::blake2::{
     BLAKE2b_512, BLAKE2b_512_MAC, BLAKE2b_512_MACKey, BLAKE2s_256, BLAKE2s_256_MAC,

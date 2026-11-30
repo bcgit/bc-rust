@@ -1,6 +1,8 @@
 //! Ed25519 and Ed25519ph on the signature roles: the core test framework's suites, and what
 //! is particular to the two algorithms.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
@@ -8,12 +10,12 @@ use bouncycastle_core::signature_key::{
     SignatureAlgorithm, VerifyingKey,
 };
 use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle_core_test_framework::signature::{CtxBehaviour, TestFrameworkSignature};
+use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_ec::ed::ed25519::{
     CONTEXT_MAX_LEN, ED25519_NAME, ED25519PH_NAME, Ed25519, Ed25519PrivateKey, Ed25519PublicKey,
     Ed25519ph, Ed25519phPrivateKey, Ed25519phPublicKey, Ed25519phSigner, Ed25519phVerifier,
-    SIGNATURE_LEN, keygen,
+    SIG_LEN,
 };
 use std::sync::OnceLock;
 
@@ -27,7 +29,9 @@ const ZEROIZED: SignatureError =
 const L: &str = "edd3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
 
 fn key_pair() -> Result<(Ed25519PublicKey, Ed25519PrivateKey), SignatureError> {
-    keygen(&mut FixedSeedRNG::new(core::array::from_fn::<u8, 64, _>(|i| i as u8)))
+    Ed25519PrivateKey::generate(&mut FixedSeedRNG::new(core::array::from_fn::<u8, 64, _>(|i| {
+        i as u8
+    })))
 }
 
 /// The Ed25519ph views of that pair, for the framework, whose runners take a function that
@@ -39,22 +43,22 @@ fn key_pair_ph()
     Ok((pk.as_prehash(), sk.as_prehash()))
 }
 
-fn sign(sk: &Ed25519PrivateKey, msg: &[u8]) -> [u8; SIGNATURE_LEN] {
-    sk.sign_deterministic(msg, None).unwrap()
+fn sign(sk: &Ed25519PrivateKey, msg: &[u8]) -> [u8; SIG_LEN] {
+    sk.sign_deterministic(msg, ()).unwrap()
 }
 
 fn verify(pk: &Ed25519PublicKey, msg: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
-    pk.verify(msg, None, sig)
+    pk.verify(msg, (), sig)
 }
 
-fn sign_ph(sk: &Ed25519PrivateKey, msg: &[u8], ctx: Option<&[u8]>) -> [u8; SIGNATURE_LEN] {
+fn sign_ph(sk: &Ed25519PrivateKey, msg: &[u8], ctx: &[u8]) -> [u8; SIG_LEN] {
     sk.as_prehash().sign_deterministic(msg, ctx).unwrap()
 }
 
 fn verify_ph(
     pk: &Ed25519PublicKey,
     msg: &[u8],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     sig: &[u8],
 ) -> Result<(), SignatureError> {
     pk.as_prehash().verify(msg, ctx, sig)
@@ -67,17 +71,17 @@ fn is_length_error<T>(result: Result<T, SignatureError>) -> bool {
 /// Ed25519 has the one-shot roles alone and refuses a context.
 #[test]
 fn ed25519_core_framework() {
-    TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused)
-        .test_deterministic_one_shot_signature::<Ed25519, _, _, SIGNATURE_LEN>(key_pair, true);
+    TestFrameworkSignature::new()
+        .test_deterministic_one_shot_signature::<Ed25519, _, _, SIG_LEN>(key_pair, true);
 }
 
 /// Ed25519ph, on the views of the keys, streams and binds its context; the framework's long
 /// context is 256 octets, one more than [`CONTEXT_MAX_LEN`].
 #[test]
 fn ed25519ph_core_framework() {
-    let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
-    tf.test_deterministic_signature::<Ed25519ph, _, _, SIGNATURE_LEN>(key_pair_ph, true);
-    tf.test_deterministic_one_shot_signature::<Ed25519ph, _, _, SIGNATURE_LEN>(key_pair_ph, false);
+    let tf = TestFrameworkSignature::new();
+    tf.test_deterministic_signature::<Ed25519ph, _, _, SIG_LEN>(key_pair_ph, true);
+    tf.test_deterministic_one_shot_signature::<Ed25519ph, _, _, SIG_LEN>(key_pair_ph, false);
 }
 
 /// The keys are Ed25519's and the views Ed25519ph's, so no call names its algorithm: the
@@ -87,32 +91,29 @@ fn ed25519ph_core_framework() {
 fn no_call_names_the_algorithm() {
     let (pk, sk) = key_pair().unwrap();
 
-    let sig = sk.sign_deterministic(MSG, None).unwrap();
-    let mut out = [0u8; SIGNATURE_LEN];
-    assert_eq!(sk.sign_deterministic_out(MSG, None, &mut out), Ok(SIGNATURE_LEN));
+    let sig = sk.sign_deterministic(MSG, ()).unwrap();
+    let mut out = [0u8; SIG_LEN];
+    assert_eq!(sk.sign_deterministic_out(MSG, (), &mut out), Ok(SIG_LEN));
     assert_eq!(out, sig);
-    assert_eq!(pk.verify(MSG, None, &sig), Ok(()));
+    assert_eq!(pk.verify(MSG, (), &sig), Ok(()));
 
-    let sig_ph = sk.as_prehash().sign_deterministic(MSG, Some(b"ctx")).unwrap();
-    let mut out = [0u8; SIGNATURE_LEN];
-    assert_eq!(
-        sk.as_prehash().sign_deterministic_out(MSG, Some(b"ctx"), &mut out),
-        Ok(SIGNATURE_LEN)
-    );
+    let sig_ph = sk.as_prehash().sign_deterministic(MSG, b"ctx").unwrap();
+    let mut out = [0u8; SIG_LEN];
+    assert_eq!(sk.as_prehash().sign_deterministic_out(MSG, b"ctx", &mut out), Ok(SIG_LEN));
     assert_eq!(out, sig_ph);
-    assert_eq!(pk.as_prehash().verify(MSG, Some(b"ctx"), &sig_ph), Ok(()));
+    assert_eq!(pk.as_prehash().verify(MSG, b"ctx", &sig_ph), Ok(()));
 
     // The views are gone at the end of each statement; the workers borrow the keys.
-    let mut signer = sk.as_prehash().create_signer_deterministic(Some(b"ctx")).unwrap();
-    let mut verifier = pk.as_prehash().create_verifier(Some(b"ctx")).unwrap();
+    let mut signer = sk.as_prehash().create_signer_deterministic(b"ctx").unwrap();
+    let mut verifier = pk.as_prehash().create_verifier(b"ctx").unwrap();
     signer.do_update(MSG);
     verifier.do_update(MSG);
     assert_eq!(signer.do_final().unwrap(), sig_ph);
     assert_eq!(verifier.do_verify_final(&sig_ph), Ok(()));
 
     let (pk_ph, sk_ph) = (pk.as_prehash(), sk.as_prehash());
-    let mut signer = sk_ph.create_signer_deterministic(Some(b"ctx")).unwrap();
-    let mut verifier = pk_ph.create_verifier(Some(b"ctx")).unwrap();
+    let mut signer = sk_ph.create_signer_deterministic(b"ctx").unwrap();
+    let mut verifier = pk_ph.create_verifier(b"ctx").unwrap();
     signer.do_update(MSG);
     verifier.do_update(MSG);
     assert_eq!(signer.do_final().unwrap(), sig_ph);
@@ -122,11 +123,11 @@ fn no_call_names_the_algorithm() {
 /// A worker made through a view borrows the key for the key's lifetime, so a function can
 /// return one made from a view it did not keep.
 fn signer_of(sk: &Ed25519PrivateKey) -> Ed25519phSigner<'_> {
-    sk.as_prehash().create_signer_deterministic(None).unwrap()
+    sk.as_prehash().create_signer_deterministic(b"").unwrap()
 }
 
 fn verifier_of(pk: &Ed25519PublicKey) -> Ed25519phVerifier<'_> {
-    pk.as_prehash().create_verifier(None).unwrap()
+    pk.as_prehash().create_verifier(b"").unwrap()
 }
 
 #[test]
@@ -137,7 +138,7 @@ fn the_workers_outlive_the_view() {
     signer.do_update(MSG);
     verifier.do_update(MSG);
     let sig = signer.do_final().unwrap();
-    assert_eq!(sig, sign_ph(&sk, MSG, None));
+    assert_eq!(sig, sign_ph(&sk, MSG, b""));
     assert_eq!(verifier.do_verify_final(&sig), Ok(()));
 }
 
@@ -153,46 +154,46 @@ fn the_view_is_a_reference() {
     let (pk, sk) = key_pair().unwrap();
     let (sk_ph, pk_ph) = (sk.as_prehash(), pk.as_prehash());
     let (sk_copy, pk_copy) = (sk_ph, pk_ph);
-    let sig = sk_ph.sign_deterministic(MSG, None).unwrap();
-    assert_eq!(sk_copy.sign_deterministic(MSG, None), Ok(sig));
-    assert_eq!(pk_copy.verify(MSG, None, &sig), Ok(()));
-    assert_eq!(pk_ph.verify(MSG, None, &sig), Ok(()));
+    let sig = sk_ph.sign_deterministic(MSG, b"").unwrap();
+    assert_eq!(sk_copy.sign_deterministic(MSG, b""), Ok(sig));
+    assert_eq!(pk_copy.verify(MSG, b"", &sig), Ok(()));
+    assert_eq!(pk_ph.verify(MSG, b"", &sig), Ok(()));
 }
 
 /// Code generic over the streaming roles, which is handed the views.
-fn streamed<A, SK, PK, const N: usize>(sk: &SK, pk: &PK) -> [u8; N]
+fn streamed<A, SK, PK, const N: usize>(sk: &SK, pk: &PK, ctx: A::Context<'_>) -> [u8; N]
 where
     A: SignatureAlgorithm,
     SK: DeterministicSigningKey<A, N>,
     PK: VerifyingKey<A, N>,
 {
-    let mut signer = sk.create_signer_deterministic(None).unwrap();
+    let mut signer = sk.create_signer_deterministic(ctx).unwrap();
     signer.do_update(MSG);
     let sig = signer.do_final().unwrap();
-    let mut verifier = pk.create_verifier(None).unwrap();
+    let mut verifier = pk.create_verifier(ctx).unwrap();
     verifier.do_update(MSG);
     verifier.do_verify_final(&sig).unwrap();
     sig
 }
 
 /// Code generic over the one-shot roles, which is handed the keys or the views.
-fn one_shot<A, SK, PK, const N: usize>(sk: &SK, pk: &PK) -> [u8; N]
+fn one_shot<A, SK, PK, const N: usize>(sk: &SK, pk: &PK, ctx: A::Context<'_>) -> [u8; N]
 where
     A: SignatureAlgorithm,
     SK: DeterministicOneShotSigningKey<A, N>,
     PK: OneShotVerifyingKey<A, N>,
 {
-    let sig = sk.sign_deterministic(MSG, None).unwrap();
-    pk.verify(MSG, None, &sig).unwrap();
+    let sig = sk.sign_deterministic(MSG, ctx).unwrap();
+    pk.verify(MSG, ctx, &sig).unwrap();
     sig
 }
 
 #[test]
 fn generic_code_takes_the_keys_and_the_views() {
     let (pk, sk) = key_pair().unwrap();
-    assert_eq!(one_shot(&sk, &pk), sign(&sk, MSG));
-    assert_eq!(one_shot(&sk.as_prehash(), &pk.as_prehash()), sign_ph(&sk, MSG, None));
-    assert_eq!(streamed(&sk.as_prehash(), &pk.as_prehash()), sign_ph(&sk, MSG, None));
+    assert_eq!(one_shot(&sk, &pk, ()), sign(&sk, MSG));
+    assert_eq!(one_shot(&sk.as_prehash(), &pk.as_prehash(), b""), sign_ph(&sk, MSG, b""));
+    assert_eq!(streamed(&sk.as_prehash(), &pk.as_prehash(), b""), sign_ph(&sk, MSG, b""));
 }
 
 #[test]
@@ -211,10 +212,10 @@ fn the_markers_and_workers_name_their_algorithm() {
     assert_eq!(<Ed25519 as AlgorithmOID>::OID_DER, &[0x06, 0x03, 0x2b, 0x65, 0x70]);
 
     let (pk, sk) = key_pair().unwrap();
-    let signer = sk.as_prehash().create_signer_deterministic(None).unwrap();
+    let signer = sk.as_prehash().create_signer_deterministic(b"").unwrap();
     assert_eq!(signer.alg_name(), "Ed25519ph");
     assert_eq!(signer.max_security_strength(), SecurityStrength::_128bit);
-    let verifier = pk.as_prehash().create_verifier(None).unwrap();
+    let verifier = pk.as_prehash().create_verifier(b"").unwrap();
     assert_eq!(verifier.alg_name(), "Ed25519ph");
     assert_eq!(verifier.max_security_strength(), SecurityStrength::_128bit);
 }
@@ -223,7 +224,7 @@ fn the_markers_and_workers_name_their_algorithm() {
 fn signing_is_deterministic() {
     let (_, sk) = key_pair().unwrap();
     assert_eq!(sign(&sk, MSG), sign(&sk, MSG));
-    assert_eq!(sign_ph(&sk, MSG, Some(b"ctx")), sign_ph(&sk, MSG, Some(b"ctx")));
+    assert_eq!(sign_ph(&sk, MSG, b"ctx"), sign_ph(&sk, MSG, b"ctx"));
     assert_ne!(sign(&sk, MSG), sign(&sk, &MSG[1..]));
 }
 
@@ -258,7 +259,7 @@ fn ed25519_rejects_what_was_not_signed() {
 fn s_not_below_the_group_order_is_rejected() {
     let (pk, sk) = key_pair().unwrap();
     let l = bouncycastle_core::hex::decode(L).unwrap();
-    for (name, sig) in [("Ed25519", sign(&sk, MSG)), ("Ed25519ph", sign_ph(&sk, MSG, None))] {
+    for (name, sig) in [("Ed25519", sign(&sk, MSG)), ("Ed25519ph", sign_ph(&sk, MSG, b""))] {
         let mut malleated = sig;
         let mut carry = 0u16;
         for (s, l) in malleated[32..].iter_mut().zip(&l) {
@@ -271,13 +272,13 @@ fn s_not_below_the_group_order_is_rejected() {
         let verdict = if name == "Ed25519" {
             verify(&pk, MSG, &malleated)
         } else {
-            verify_ph(&pk, MSG, None, &malleated)
+            verify_ph(&pk, MSG, b"", &malleated)
         };
         assert_eq!(verdict, FAILED, "{name}");
 
         // S = L itself, and S of all ones.
         let either = |sig: &[u8]| {
-            if name == "Ed25519" { verify(&pk, MSG, sig) } else { verify_ph(&pk, MSG, None, sig) }
+            if name == "Ed25519" { verify(&pk, MSG, sig) } else { verify_ph(&pk, MSG, b"", sig) }
         };
         let mut s_is_l = sig;
         s_is_l[32..].copy_from_slice(&l);
@@ -365,8 +366,8 @@ fn ed25519ph_known_answers_with_a_context() {
     for (ctx, sig) in ED25519PH_CONTEXTS {
         let ctx = bouncycastle_core::hex::decode(ctx).unwrap();
         let sig = bouncycastle_core::hex::decode(sig).unwrap();
-        assert_eq!(sign_ph(&sk, b"abc", Some(&ctx))[..], sig[..], "context of {}", ctx.len());
-        assert_eq!(verify_ph(&pk, b"abc", Some(&ctx), &sig), Ok(()));
+        assert_eq!(sign_ph(&sk, b"abc", &ctx)[..], sig[..], "context of {}", ctx.len());
+        assert_eq!(verify_ph(&pk, b"abc", &ctx, &sig), Ok(()));
     }
 }
 
@@ -382,40 +383,29 @@ fn ed25519_and_ed25519ph_do_not_cross_verify() {
     hash.do_final_out(&mut digest);
 
     let pure = sign(&sk, MSG);
-    let ph = sign_ph(&sk, MSG, None);
+    let ph = sign_ph(&sk, MSG, b"");
     assert_ne!(pure, ph);
 
     assert_eq!(verify(&pk, MSG, &pure), Ok(()));
-    assert_eq!(verify_ph(&pk, MSG, None, &ph), Ok(()));
+    assert_eq!(verify_ph(&pk, MSG, b"", &ph), Ok(()));
     assert_eq!(verify(&pk, MSG, &ph), FAILED);
     assert_eq!(verify(&pk, &digest, &ph), FAILED);
-    assert_eq!(verify_ph(&pk, MSG, None, &pure), FAILED);
-    assert_eq!(verify_ph(&pk, MSG, None, &sign(&sk, &digest)), FAILED);
+    assert_eq!(verify_ph(&pk, MSG, b"", &pure), FAILED);
+    assert_eq!(verify_ph(&pk, MSG, b"", &sign(&sk, &digest)), FAILED);
 
     // The view's streaming verifier, likewise.
     for (sig, verdict) in [(ph, Ok(())), (pure, FAILED)] {
-        let mut verifier = pk.as_prehash().create_verifier(None).unwrap();
+        let mut verifier = pk.as_prehash().create_verifier(b"").unwrap();
         verifier.do_update(MSG);
         assert_eq!(verifier.do_verify_final(&sig), verdict);
     }
 }
 
-/// RFC 8032 Section 5.1, of Ed25519: "The context (if present at all) MUST be empty."
+/// A signature of the wrong length is a length error, not a failed verification.
 #[test]
-fn ed25519_takes_no_context() {
+fn ed25519_refuses_a_signature_of_the_wrong_length() {
     let (pk, sk) = key_pair().unwrap();
     let sig = sign(&sk, MSG);
-    let empty = Some(&[][..]);
-    assert_eq!(sk.sign_deterministic(MSG, empty), Ok(sig));
-    assert_eq!(pk.verify(MSG, empty, &sig), Ok(()));
-
-    for ctx in [&b"c"[..], &[0u8; 256]] {
-        let mut out = [0xA5u8; SIGNATURE_LEN];
-        assert!(is_length_error(sk.sign_deterministic_out(MSG, Some(ctx), &mut out)));
-        assert_eq!(out, [0u8; SIGNATURE_LEN]);
-        assert!(is_length_error(pk.verify(MSG, Some(ctx), &sig)));
-    }
-    // A signature of the wrong length is a length error, not a failed verification.
     assert!(is_length_error(verify(&pk, MSG, &sig[..63])));
     assert!(is_length_error(verify(&pk, MSG, &[])));
 }
@@ -426,39 +416,38 @@ fn ed25519_takes_no_context() {
 fn the_ed25519ph_context() {
     let (pk, sk) = key_pair().unwrap();
 
-    let sig = sign_ph(&sk, MSG, None);
-    assert_eq!(sig, sign_ph(&sk, MSG, Some(&[])));
-    let mut signer = sk.as_prehash().create_signer_deterministic(Some(&[])).unwrap();
+    let sig = sign_ph(&sk, MSG, b"");
+    let mut signer = sk.as_prehash().create_signer_deterministic(&[]).unwrap();
     signer.do_update(MSG);
     assert_eq!(signer.do_final().unwrap(), sig);
-    assert_eq!(verify_ph(&pk, MSG, Some(&[]), &sig), Ok(()));
+    assert_eq!(verify_ph(&pk, MSG, b"", &sig), Ok(()));
 
-    let sig = sign_ph(&sk, MSG, Some(b"context"));
-    assert_eq!(verify_ph(&pk, MSG, Some(b"context"), &sig), Ok(()));
-    assert_eq!(verify_ph(&pk, MSG, Some(b"contexu"), &sig), FAILED);
-    assert_eq!(verify_ph(&pk, MSG, Some(b"context\0"), &sig), FAILED);
-    assert_eq!(verify_ph(&pk, MSG, Some(b"contex"), &sig), FAILED);
-    assert_eq!(verify_ph(&pk, MSG, None, &sig), FAILED);
+    let sig = sign_ph(&sk, MSG, b"context");
+    assert_eq!(verify_ph(&pk, MSG, b"context", &sig), Ok(()));
+    assert_eq!(verify_ph(&pk, MSG, b"contexu", &sig), FAILED);
+    assert_eq!(verify_ph(&pk, MSG, b"context\0", &sig), FAILED);
+    assert_eq!(verify_ph(&pk, MSG, b"contex", &sig), FAILED);
+    assert_eq!(verify_ph(&pk, MSG, b"", &sig), FAILED);
 
     assert_eq!(CONTEXT_MAX_LEN, 255);
     let long = [0x5Au8; CONTEXT_MAX_LEN + 1];
     let longest = &long[..CONTEXT_MAX_LEN];
-    let sig = sign_ph(&sk, MSG, Some(longest));
-    assert_eq!(verify_ph(&pk, MSG, Some(longest), &sig), Ok(()));
-    assert_eq!(verify_ph(&pk, MSG, Some(&long[..CONTEXT_MAX_LEN - 1]), &sig), FAILED);
-    let mut signer = sk.as_prehash().create_signer_deterministic(Some(longest)).unwrap();
+    let sig = sign_ph(&sk, MSG, longest);
+    assert_eq!(verify_ph(&pk, MSG, longest, &sig), Ok(()));
+    assert_eq!(verify_ph(&pk, MSG, &long[..CONTEXT_MAX_LEN - 1], &sig), FAILED);
+    let mut signer = sk.as_prehash().create_signer_deterministic(longest).unwrap();
     signer.do_update(MSG);
     assert_eq!(signer.do_final().unwrap(), sig);
-    let mut verifier = pk.as_prehash().create_verifier(Some(longest)).unwrap();
+    let mut verifier = pk.as_prehash().create_verifier(longest).unwrap();
     verifier.do_update(MSG);
     assert_eq!(verifier.do_verify_final(&sig), Ok(()));
 
-    assert!(is_length_error(sk.as_prehash().create_signer_deterministic(Some(&long))));
-    assert!(is_length_error(pk.as_prehash().create_verifier(Some(&long))));
-    assert!(is_length_error(verify_ph(&pk, MSG, Some(&long), &sig)));
-    let mut out = [0xA5u8; SIGNATURE_LEN];
-    assert!(is_length_error(sk.as_prehash().sign_deterministic_out(MSG, Some(&long), &mut out)));
-    assert_eq!(out, [0u8; SIGNATURE_LEN]);
+    assert!(is_length_error(sk.as_prehash().create_signer_deterministic(&long)));
+    assert!(is_length_error(pk.as_prehash().create_verifier(&long)));
+    assert!(is_length_error(verify_ph(&pk, MSG, &long, &sig)));
+    let mut out = [0xA5u8; SIG_LEN];
+    assert!(is_length_error(sk.as_prehash().sign_deterministic_out(MSG, &long, &mut out)));
+    assert_eq!(out, [0u8; SIG_LEN]);
 }
 
 /// A streamed message is the same message however it is cut, and the streaming verifier
@@ -467,27 +456,27 @@ fn the_ed25519ph_context() {
 fn ed25519ph_streaming() {
     let (pk, sk) = key_pair().unwrap();
     let msg: Vec<u8> = (0..1000u32).map(|i| (i * 7) as u8).collect();
-    let sig = sign_ph(&sk, &msg, Some(b"ctx"));
+    let sig = sign_ph(&sk, &msg, b"ctx");
     for size in [1, 63, 64, 128, 129, 999, 1000] {
-        let mut signer = sk.as_prehash().create_signer_deterministic(Some(b"ctx")).unwrap();
-        let mut verifier = pk.as_prehash().create_verifier(Some(b"ctx")).unwrap();
+        let mut signer = sk.as_prehash().create_signer_deterministic(b"ctx").unwrap();
+        let mut verifier = pk.as_prehash().create_verifier(b"ctx").unwrap();
         for chunk in msg.chunks(size) {
             signer.do_update(chunk);
             verifier.do_update(chunk);
         }
-        let mut out = [0xA5u8; SIGNATURE_LEN];
-        assert_eq!(signer.do_final_out(&mut out), Ok(SIGNATURE_LEN));
+        let mut out = [0xA5u8; SIG_LEN];
+        assert_eq!(signer.do_final_out(&mut out), Ok(SIG_LEN));
         assert_eq!(out, sig, "chunks of {size}");
         assert_eq!(verifier.do_verify_final(&sig), Ok(()));
     }
     // Nothing fed is the empty message.
-    let signer = sk.as_prehash().create_signer_deterministic(None).unwrap();
-    assert_eq!(signer.do_final().unwrap(), sign_ph(&sk, b"", None));
+    let signer = sk.as_prehash().create_signer_deterministic(b"").unwrap();
+    assert_eq!(signer.do_final().unwrap(), sign_ph(&sk, b"", b""));
 
-    let mut verifier = pk.as_prehash().create_verifier(Some(b"ctx")).unwrap();
+    let mut verifier = pk.as_prehash().create_verifier(b"ctx").unwrap();
     verifier.do_update(&msg);
     assert!(is_length_error(verifier.do_verify_final(&sig[..63])));
-    let mut verifier = pk.as_prehash().create_verifier(Some(b"ctx")).unwrap();
+    let mut verifier = pk.as_prehash().create_verifier(b"ctx").unwrap();
     verifier.do_update(&msg[1..]);
     assert_eq!(verifier.do_verify_final(&sig), FAILED);
 }
@@ -497,13 +486,13 @@ fn ed25519ph_streaming() {
 #[test]
 fn an_unfilled_key_does_not_sign() {
     let sk = Ed25519PrivateKey::zeroized();
-    let mut out = [0xA5u8; SIGNATURE_LEN];
-    assert_eq!(sk.sign_deterministic_out(MSG, None, &mut out), Err(ZEROIZED));
-    assert_eq!(out, [0u8; SIGNATURE_LEN]);
-    assert_eq!(sk.sign_deterministic(MSG, None), Err(ZEROIZED));
+    let mut out = [0xA5u8; SIG_LEN];
+    assert_eq!(sk.sign_deterministic_out(MSG, (), &mut out), Err(ZEROIZED));
+    assert_eq!(out, [0u8; SIG_LEN]);
+    assert_eq!(sk.sign_deterministic(MSG, ()), Err(ZEROIZED));
 
-    let mut out = [0xA5u8; SIGNATURE_LEN];
-    assert_eq!(sk.as_prehash().sign_deterministic_out(MSG, None, &mut out), Err(ZEROIZED));
-    assert_eq!(out, [0u8; SIGNATURE_LEN]);
-    assert!(matches!(sk.as_prehash().create_signer_deterministic(None), Err(ZEROIZED)));
+    let mut out = [0xA5u8; SIG_LEN];
+    assert_eq!(sk.as_prehash().sign_deterministic_out(MSG, b"", &mut out), Err(ZEROIZED));
+    assert_eq!(out, [0u8; SIG_LEN]);
+    assert!(matches!(sk.as_prehash().create_signer_deterministic(b""), Err(ZEROIZED)));
 }

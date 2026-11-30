@@ -2,9 +2,7 @@
 //! signature roles over them.
 
 use super::point::PublicPoint;
-use super::scheme::{
-    self, CONTEXT_MAX_LEN, ExpandedKey, PREHASH_LEN, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN,
-};
+use super::scheme::{self, CONTEXT_MAX_LEN, ExpandedKey, PK_LEN, PREHASH_LEN, SIG_LEN, SK_LEN};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
@@ -32,8 +30,7 @@ pub const ED25519PH_NAME: &str = "Ed25519ph";
 /// [`OneShotVerifyingKey`].
 ///
 /// It takes no context (RFC 8032 Section 5.1: "The context (if present at all) MUST be
-/// empty"): `None` and `Some(&[])` are accepted, and anything else is a
-/// [`SignatureError::LengthError`] from signing and from verification.
+/// empty"), so its `ctx` is `()`.
 pub struct Ed25519;
 
 impl Algorithm for Ed25519 {
@@ -42,7 +39,9 @@ impl Algorithm for Ed25519 {
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
 }
 
-impl SignatureAlgorithm for Ed25519 {}
+impl SignatureAlgorithm for Ed25519 {
+    type Context<'c> = ();
+}
 
 /// `id-Ed25519` (RFC 8410 Section 3), which identifies the public key, the private key and the
 /// signature alike. [`Ed25519ph`] has none: RFC 8410 Section 1 "does not provide the
@@ -70,7 +69,9 @@ impl Algorithm for Ed25519ph {
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
 }
 
-impl SignatureAlgorithm for Ed25519ph {}
+impl SignatureAlgorithm for Ed25519ph {
+    type Context<'c> = &'c [u8];
+}
 
 /// What the stack wipe overwrites, in 64-bit words, after the trait's `from_bytes` and `clone`
 /// build a key in a frame of their own, which the move out of it would otherwise leave holding
@@ -92,7 +93,9 @@ const KEYGEN_STACK_WORDS: usize = 128;
 /// [`SignatureError::RNGError`] if the RNG is weaker than the algorithm or fails to deliver;
 /// [`SignatureError::ComputationFault`] if the computed public key fails its check, which no input
 /// causes.
-pub fn keygen(rng: &mut dyn RNG) -> Result<(Ed25519PublicKey, Ed25519PrivateKey), SignatureError> {
+pub(crate) fn keygen(
+    rng: &mut dyn RNG,
+) -> Result<(Ed25519PublicKey, Ed25519PrivateKey), SignatureError> {
     in_wiped_frame_scaled::<u64, 0, KEYGEN_STACK_WORDS, _>(|| {
         let mut sk = Ed25519PrivateKey::zeroized();
         keygen_out(rng, &mut sk)?;
@@ -109,7 +112,10 @@ pub fn keygen(rng: &mut dyn RNG) -> Result<(Ed25519PublicKey, Ed25519PrivateKey)
 ///
 /// # Errors
 /// As [`keygen`].
-pub fn keygen_out(rng: &mut dyn RNG, sk: &mut Ed25519PrivateKey) -> Result<(), SignatureError> {
+pub(crate) fn keygen_out(
+    rng: &mut dyn RNG,
+    sk: &mut Ed25519PrivateKey,
+) -> Result<(), SignatureError> {
     sk.clear();
     if rng.security_strength() < Ed25519::MAX_SECURITY_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
@@ -160,18 +166,18 @@ pub fn keypair_consistency_check(
 /// use bouncycastle_ec::ed::ed25519::Ed25519PrivateKey;
 ///
 /// fn signer(sk: &Ed25519PrivateKey) {
-///     let _ = sk.create_signer_deterministic(None);
+///     let _ = sk.create_signer_deterministic(());
 /// }
 /// ```
 pub struct Ed25519PrivateKey {
     /// The private key as RFC 8032 has it, kept for the encoding.
-    private_key: Secret<[u8; PRIVATE_KEY_LEN]>,
+    private_key: Secret<[u8; SK_LEN]>,
     /// What signing uses: RFC 8032 Section 5.1.6, step 1, done ahead, and the public key.
     expanded: ExpandedKey,
 }
 
 impl Ed25519PrivateKey {
-    /// The all-zero key: the key [`keygen_out`] writes into, so that the private key is drawn
+    /// The all-zero key: the key `Ed25519PrivateKey::generate_out` writes into, so that the private key is drawn
     /// where it will live and never moved. It is not a generated key: until `keygen_out` fills
     /// it, it has no public key and signs nothing
     /// ([`KeyMaterialError::ActingOnZeroizedKey`]), and it is equal to no key that was
@@ -212,7 +218,7 @@ impl Ed25519PrivateKey {
     /// As [`from_bytes`](PrivateKey::from_bytes).
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
-        if bytes.len() != PRIVATE_KEY_LEN {
+        if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("An Ed25519 private key must be 32 bytes"));
         }
         sk.private_key.copy_from_slice(bytes);
@@ -246,16 +252,16 @@ impl Ed25519PrivateKey {
 
 /// The encoding is the 32 octets of the private key as RFC 8032 Section 5.1.5 defines it (the
 /// "seed" of some other libraries), not the scalar derived from it.
-impl PrivateKey<PRIVATE_KEY_LEN> for Ed25519PrivateKey {
+impl PrivateKey<SK_LEN> for Ed25519PrivateKey {
     /// The private key as a plain array, the trait's contract; prefer `encode_out` into a
     /// buffer you own, since the array is moved out unwiped.
-    fn encode(&self) -> [u8; PRIVATE_KEY_LEN] {
+    fn encode(&self) -> [u8; SK_LEN] {
         *self.private_key
     }
 
-    fn encode_out(&self, out: &mut [u8; PRIVATE_KEY_LEN]) -> usize {
+    fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         *out = *self.private_key;
-        PRIVATE_KEY_LEN
+        SK_LEN
     }
 
     /// Any 32 octets are a valid private key. Decoding derives the public key, which costs a
@@ -315,7 +321,7 @@ impl Eq for Ed25519PrivateKey {}
 /// use bouncycastle_ec::ed::ed25519::Ed25519PublicKey;
 ///
 /// fn verifier(pk: &Ed25519PublicKey) {
-///     let _ = pk.create_verifier(None);
+///     let _ = pk.create_verifier(());
 /// }
 /// ```
 ///
@@ -323,7 +329,7 @@ impl Eq for Ed25519PrivateKey {}
 /// variable-time scalar multiplication by the group order, comparable to verifying a signature;
 /// verification under a key that exists does not repeat it. Keep the key object rather than
 /// its encoding where one key verifies many signatures. The key of an
-/// [`Ed25519PrivateKey`] comes from [`Ed25519PrivateKey::pub_key`] or [`keygen`] without that cost.
+/// [`Ed25519PrivateKey`] comes from [`Ed25519PrivateKey::pub_key`] or `Ed25519PrivateKey::generate` without that cost.
 #[derive(Clone)]
 pub struct Ed25519PublicKey {
     point: PublicPoint,
@@ -339,16 +345,16 @@ impl Ed25519PublicKey {
 
 /// The encoding is the 32 octets of RFC 8032 Section 5.1.5: the y-coordinate, little-endian,
 /// with the sign of x in the top bit.
-impl PublicKey<PUBLIC_KEY_LEN> for Ed25519PublicKey {
-    fn encode(&self) -> [u8; PUBLIC_KEY_LEN] {
-        let mut out = [0u8; PUBLIC_KEY_LEN];
+impl PublicKey<PK_LEN> for Ed25519PublicKey {
+    fn encode(&self) -> [u8; PK_LEN] {
+        let mut out = [0u8; PK_LEN];
         self.point.encode(&mut out);
         out
     }
 
-    fn encode_out(&self, out: &mut [u8; PUBLIC_KEY_LEN]) -> usize {
+    fn encode_out(&self, out: &mut [u8; PK_LEN]) -> usize {
         self.point.encode(out);
-        PUBLIC_KEY_LEN
+        PK_LEN
     }
 
     /// Decodes and fully validates a public key: the octets must be the canonical encoding of
@@ -359,7 +365,7 @@ impl PublicKey<PUBLIC_KEY_LEN> for Ed25519PublicKey {
     /// # Errors
     /// [`KeyDecodingError`] if `bytes` is not 32 octets or fails the validation.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
-        let bytes: &[u8; PUBLIC_KEY_LEN] = bytes
+        let bytes: &[u8; PK_LEN] = bytes
             .try_into()
             .map_err(|_| KeyDecodingError("An Ed25519 public key must be 32 bytes"))?;
         let point = PublicPoint::decode_var(bytes).ok_or(KeyDecodingError(
@@ -398,47 +404,35 @@ impl Debug for Ed25519PublicKey {
 
 /*** Ed25519, on the keys: the one-shot roles alone ***/
 
-/// RFC 8032 Section 5.1, of Ed25519: "The context (if present at all) MUST be empty."
-fn refuse_context(ctx: Option<&[u8]>) -> Result<(), SignatureError> {
-    match ctx {
-        Some(ctx) if !ctx.is_empty() => {
-            Err(SignatureError::LengthError("Ed25519 takes no context; Ed25519ph takes one"))
-        }
-        _ => Ok(()),
-    }
-}
-
 /// Ed25519 signing (RFC 8032 Section 5.1.6). The message is hashed twice, the second time
 /// after a value computed from the first, so it is taken whole.
 ///
 /// The errors beyond the role's are [`KeyMaterialError::ActingOnZeroizedKey`] for a key that
 /// was never filled, and [`SignatureError::ComputationFault`] if a computed point fails its check,
 /// which no input causes; `output` holds zeros after any of them.
-impl DeterministicOneShotSigningKey<Ed25519, SIGNATURE_LEN> for Ed25519PrivateKey {
+impl DeterministicOneShotSigningKey<Ed25519, SIG_LEN> for Ed25519PrivateKey {
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
-        output: &mut [u8; SIGNATURE_LEN],
+        _ctx: (),
+        output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
         self.check_filled()?;
-        refuse_context(ctx)?;
         scheme::sign(&self.expanded, msg, output)?;
-        Ok(SIGNATURE_LEN)
+        Ok(SIG_LEN)
     }
 }
 
 /// Ed25519 verification (RFC 8032 Section 5.1.7), by the cofactored equation. The hash covers
 /// part of the signature before the message, so the message is taken whole.
-impl OneShotVerifyingKey<Ed25519, SIGNATURE_LEN> for Ed25519PublicKey {
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
-        refuse_context(ctx)?;
+impl OneShotVerifyingKey<Ed25519, SIG_LEN> for Ed25519PublicKey {
+    fn verify(&self, msg: &[u8], _ctx: (), sig: &[u8]) -> Result<(), SignatureError> {
         scheme::verify(signature_octets(sig)?, &self.point, msg)
     }
 }
 
-fn signature_octets(sig: &[u8]) -> Result<&[u8; SIGNATURE_LEN], SignatureError> {
+fn signature_octets(sig: &[u8]) -> Result<&[u8; SIG_LEN], SignatureError> {
     sig.try_into().map_err(|_| SignatureError::LengthError("An Ed25519 signature is 64 bytes"))
 }
 
@@ -452,9 +446,8 @@ struct Context {
 }
 
 impl Context {
-    fn new(ctx: Option<&[u8]>) -> Result<Self, SignatureError> {
-        scheme::check_context(ctx)?;
-        let ctx = ctx.unwrap_or(&[]);
+    fn new(ctx: &[u8]) -> Result<Self, SignatureError> {
+        scheme::check_context(Some(ctx))?;
         let mut octets = [0u8; CONTEXT_MAX_LEN];
         octets[..ctx.len()].copy_from_slice(ctx);
         // The check above bounds the length by 255.
@@ -481,7 +474,7 @@ impl Algorithm for Ed25519phSigner<'_> {
     const MAX_SECURITY_STRENGTH: SecurityStrength = Ed25519ph::MAX_SECURITY_STRENGTH;
 }
 
-impl SignatureSigner<SIGNATURE_LEN> for Ed25519phSigner<'_> {
+impl SignatureSigner<SIG_LEN> for Ed25519phSigner<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
         self.prehash.do_update(msg_chunk);
     }
@@ -489,13 +482,13 @@ impl SignatureSigner<SIGNATURE_LEN> for Ed25519phSigner<'_> {
     fn finish_signature_into(
         &mut self,
         token: &FinishToken,
-        output: &mut [u8; SIGNATURE_LEN],
+        output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         // PH(M); the message is public, and so is its digest. `sign_ph` clears `output` first.
         let mut ph = [0u8; PREHASH_LEN];
         self.prehash.finish_into(token, &mut ph);
         scheme::sign_ph(&self.sk.expanded, self.context.as_slice(), &ph, output)?;
-        Ok(SIGNATURE_LEN)
+        Ok(SIG_LEN)
     }
 }
 
@@ -539,7 +532,7 @@ impl SignatureVerifier for Ed25519phVerifier<'_> {
 /// use bouncycastle_ec::ed::ed25519::{Ed25519PrivateKey, Ed25519phSigner};
 ///
 /// fn signer(sk: &Ed25519PrivateKey) -> Ed25519phSigner<'_> {
-///     sk.as_prehash().create_signer_deterministic(None).unwrap()
+///     sk.as_prehash().create_signer_deterministic(b"").unwrap()
 /// }
 /// ```
 ///
@@ -573,7 +566,7 @@ pub struct Ed25519phPrivateKey<'k> {
 /// use bouncycastle_ec::ed::ed25519::{Ed25519, Ed25519PublicKey};
 ///
 /// fn verify(pk: &Ed25519PublicKey, sig: &[u8]) {
-///     let _ = OneShotVerifyingKey::<Ed25519, 64>::verify(&pk.as_prehash(), b"msg", None, sig);
+///     let _ = OneShotVerifyingKey::<Ed25519, 64>::verify(&pk.as_prehash(), b"msg", b"", sig);
 /// }
 /// ```
 #[derive(Clone, Copy)]
@@ -586,7 +579,7 @@ pub struct Ed25519phPublicKey<'k> {
 /// The errors beyond the role's are [`KeyMaterialError::ActingOnZeroizedKey`] from the
 /// constructor for a key that was never filled, and [`SignatureError::ComputationFault`] from the
 /// signer's final if a computed point fails its check, which no input causes.
-impl<'a> DeterministicSigningKey<Ed25519ph, SIGNATURE_LEN> for Ed25519phPrivateKey<'a> {
+impl<'a> DeterministicSigningKey<Ed25519ph, SIG_LEN> for Ed25519phPrivateKey<'a> {
     // The signer borrows the key the view refers to, for the key's lifetime and not the
     // view's, so it outlives a view that was a temporary.
     type Signer<'k>
@@ -596,42 +589,39 @@ impl<'a> DeterministicSigningKey<Ed25519ph, SIGNATURE_LEN> for Ed25519phPrivateK
 
     fn create_signer_deterministic<'k>(
         &'k self,
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
     ) -> Result<Self::Signer<'k>, SignatureError> {
         self.sk.check_filled()?;
         Ok(Ed25519phSigner { sk: self.sk, prehash: SHA512::new(), context: Context::new(ctx)? })
     }
 }
 
-impl DeterministicOneShotSigningKey<Ed25519ph, SIGNATURE_LEN> for Ed25519phPrivateKey<'_> {
+impl DeterministicOneShotSigningKey<Ed25519ph, SIG_LEN> for Ed25519phPrivateKey<'_> {
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
-        output: &mut [u8; SIGNATURE_LEN],
+        ctx: &[u8],
+        output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         sign_out_with_signer(self.create_signer_deterministic(ctx), msg, output)
     }
 }
 
 /// Ed25519ph verification, the message taken as it arrives.
-impl<'a> VerifyingKey<Ed25519ph, SIGNATURE_LEN> for Ed25519phPublicKey<'a> {
+impl<'a> VerifyingKey<Ed25519ph, SIG_LEN> for Ed25519phPublicKey<'a> {
     // As the signer: the verifier borrows the key, not the view.
     type Verifier<'k>
         = Ed25519phVerifier<'a>
     where
         Self: 'k;
 
-    fn create_verifier<'k>(
-        &'k self,
-        ctx: Option<&[u8]>,
-    ) -> Result<Self::Verifier<'k>, SignatureError> {
+    fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
         Ok(Ed25519phVerifier { pk: self.pk, prehash: SHA512::new(), context: Context::new(ctx)? })
     }
 }
 
-impl OneShotVerifyingKey<Ed25519ph, SIGNATURE_LEN> for Ed25519phPublicKey<'_> {
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
+impl OneShotVerifyingKey<Ed25519ph, SIG_LEN> for Ed25519phPublicKey<'_> {
+    fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
         verify_with_verifier(self.create_verifier(ctx)?, msg, sig)
     }
 }
@@ -639,6 +629,12 @@ impl OneShotVerifyingKey<Ed25519ph, SIGNATURE_LEN> for Ed25519phPublicKey<'_> {
 impl bouncycastle_core::traits::KeyPairGenerator for Ed25519PrivateKey {
     type PublicKey = Ed25519PublicKey;
     type Error = SignatureError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(rng: &mut dyn RNG) -> Result<(Ed25519PublicKey, Self), SignatureError> {
+        keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()

@@ -4,6 +4,8 @@
 //! over the bare hash do not compile is checked by `compile_fail` doctests on `ECDSA`,
 //! `keys::keygen` and `SignatureKeyPair`.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::WithoutCollisionResistance;
 use bouncycastle_core::hex::decode as hex_decode;
@@ -18,9 +20,8 @@ use bouncycastle_core::traits::{
 use bouncycastle_digest::ripemd::RIPEMD160;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
-use bouncycastle_ec::ecdsa::ecdsa::ECDSA;
-use bouncycastle_ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey, keygen};
-use bouncycastle_ec::ecdsa::keys_common::SignatureKeyPair;
+use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_rng::DefaultRNG;
 
 type Unsafe<H> = WithoutCollisionResistance<H>;
@@ -60,9 +61,9 @@ fn private_key() -> ECDSAPrivateKey<P256, RIPEMD160> {
 fn verification_over_ripemd160_needs_no_wrapper() {
     let pk = public_key();
     let sig = openssl_sig();
-    pk.verify(MSG, None, &sig).unwrap();
+    pk.verify(MSG, (), &sig).unwrap();
 
-    let mut verifier = pk.create_verifier(None).unwrap();
+    let mut verifier = pk.create_verifier(()).unwrap();
     assert_eq!(verifier.alg_name(), "ECDSA-P256-RIPEMD160");
     assert_eq!(verifier.max_security_strength(), SecurityStrength::None);
     verifier.do_update(&MSG[..7]);
@@ -71,16 +72,16 @@ fn verification_over_ripemd160_needs_no_wrapper() {
 
     // it is a verification, and one over RIPEMD-160
     assert_eq!(
-        pk.verify(b"another message", None, &sig),
+        pk.verify(b"another message", (), &sig),
         Err(SignatureError::SignatureVerificationFailed)
     );
     assert_eq!(
-        pk.with_hash::<SHA256>().verify(MSG, None, &sig),
+        pk.with_hash::<SHA256>().verify(MSG, (), &sig),
         Err(SignatureError::SignatureVerificationFailed)
     );
 
     // the wrapper is the same algorithm on the verifying side too
-    pk.with_hash::<Unsafe<RIPEMD160>>().verify(MSG, None, &sig).unwrap();
+    pk.with_hash::<Unsafe<RIPEMD160>>().verify(MSG, (), &sig).unwrap();
 }
 
 #[test]
@@ -100,10 +101,10 @@ fn the_wrapper_signs_and_the_bare_hash_verifies() {
     let sk = private_key().with_hash::<Unsafe<RIPEMD160>>();
 
     // RFC 6979: the known answer, and the streaming signer agrees
-    let det = sk.sign_deterministic(MSG, None).unwrap();
+    let det = sk.sign_deterministic(MSG, ()).unwrap();
     assert_eq!(det[..], hex_decode(DETERMINISTIC_SIG).unwrap()[..]);
-    pk.verify(MSG, None, &det).unwrap();
-    let mut signer = sk.create_signer_deterministic(None).unwrap();
+    pk.verify(MSG, (), &det).unwrap();
+    let mut signer = sk.create_signer_deterministic(()).unwrap();
     assert_eq!(signer.alg_name(), "ECDetDSA-P256-RIPEMD160");
     assert_eq!(signer.max_security_strength(), SecurityStrength::None);
     signer.do_update(&MSG[..11]);
@@ -112,13 +113,13 @@ fn the_wrapper_signs_and_the_bare_hash_verifies() {
 
     // a random k
     let mut rng = DefaultRNG::default();
-    let random = sk.sign(&mut rng, MSG, None).unwrap();
+    let random = sk.sign(MSG, (), &mut rng).unwrap();
     assert_ne!(random, det);
-    pk.verify(MSG, None, &random).unwrap();
-    let mut signer = sk.create_signer(&mut rng, None).unwrap();
+    pk.verify(MSG, (), &random).unwrap();
+    let mut signer = sk.create_signer((), &mut rng).unwrap();
     assert_eq!(signer.alg_name(), "ECDSA-P256-RIPEMD160");
     signer.do_update(MSG);
-    pk.verify(MSG, None, &signer.do_final().unwrap()).unwrap();
+    pk.verify(MSG, (), &signer.do_final().unwrap()).unwrap();
 
     // and the algorithm the wrapped key names is the bare one
     assert_eq!(ECDSA::<P256, Unsafe<RIPEMD160>>::ALG_NAME, ECDSA::<P256, RIPEMD160>::ALG_NAME);
@@ -133,14 +134,14 @@ fn the_wrapper_signs_and_the_bare_hash_verifies() {
 #[test]
 fn a_key_pair_is_generated_under_the_wrapper() {
     let mut rng = DefaultRNG::default();
-    let (pk, sk) = keygen::<P256, Unsafe<RIPEMD160>>(&mut rng).unwrap();
-    let sig = sk.sign(&mut rng, MSG, None).unwrap();
-    pk.verify(MSG, None, &sig).unwrap();
-    pk.with_hash::<RIPEMD160>().verify(MSG, None, &sig).unwrap();
+    let (pk, sk) = ECDSAPrivateKey::<P256, Unsafe<RIPEMD160>>::generate(&mut rng).unwrap();
+    let sig = sk.sign(MSG, (), &mut rng).unwrap();
+    pk.verify(MSG, (), &sig).unwrap();
+    pk.with_hash::<RIPEMD160>().verify(MSG, (), &sig).unwrap();
 
-    let (pk, sk) = P256::generate_signature_key_pair::<Unsafe<RIPEMD160>>(&mut rng).unwrap();
-    let sig = sk.sign_deterministic(MSG, None).unwrap();
-    pk.with_hash::<RIPEMD160>().verify(MSG, None, &sig).unwrap();
+    let (pk, sk) = ECDSAPrivateKey::<P256, Unsafe<RIPEMD160>>::generate(&mut rng).unwrap();
+    let sig = sk.sign_deterministic(MSG, ()).unwrap();
+    pk.with_hash::<RIPEMD160>().verify(MSG, (), &sig).unwrap();
 }
 
 /// Over a hash that has the marker the wrapper changes nothing: RFC 6979 Appendix A.2.5's key
@@ -157,14 +158,14 @@ fn the_wrapper_changes_no_signature() {
 
     let bare = ECDSAPrivateKey::<P256, SHA256>::from_bytes(&x).unwrap();
     let pk: ECDSAPublicKey<P256, SHA256> = bare.pub_key().unwrap();
-    assert_eq!(bare.sign_deterministic(b"sample", None).unwrap()[..], expected[..]);
+    assert_eq!(bare.sign_deterministic(b"sample", ()).unwrap()[..], expected[..]);
 
     let wrapped = bare.with_hash::<Unsafe<SHA256>>();
-    let sig = wrapped.sign_deterministic(b"sample", None).unwrap();
+    let sig = wrapped.sign_deterministic(b"sample", ()).unwrap();
     assert_eq!(sig[..], expected[..]);
     // `with_hash` copies: the key it was called on still signs.
-    assert_eq!(bare.sign_deterministic(b"sample", None).unwrap()[..], expected[..]);
-    pk.verify(b"sample", None, &sig).unwrap();
+    assert_eq!(bare.sign_deterministic(b"sample", ()).unwrap()[..], expected[..]);
+    pk.verify(b"sample", (), &sig).unwrap();
     assert_eq!(ECDSA::<P256, Unsafe<SHA256>>::ALG_NAME, "ECDSA-P256-SHA256");
     assert_eq!(ECDSA::<P256, Unsafe<SHA256>>::MAX_SECURITY_STRENGTH, SecurityStrength::_128bit);
 }

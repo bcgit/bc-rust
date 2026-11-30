@@ -3,7 +3,7 @@
 //! module root re-exports.
 
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Gmac;
+use crate::modes::GMACWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -16,10 +16,10 @@ use crate::aes::AES128Key;
 /// See [`crate::modes::gmac`] for the construction, the nonce and the security
 /// considerations. [`AES_GMAC_128`] and friends pin the permutation and its key length and fix
 /// the tag at 128 bits, as the `AES_GCM_*` aliases do; for a shorter tag name
-/// [`Gmac`] directly, or the key's mode as `GMAC<12>`.
+/// [`GMACWorker`] directly, or the key's mode as `GMAC<12>`.
 ///
 /// A GMAC tag is bound to a nonce, so the key, [`AES128Key<GMAC>`], carries the nonce-bound role
-/// pair [`NonceMacGenerationKey`] / [`NonceMacVerificationKey`]: the MAC roles' shape with the
+/// pair [`NonceMACGenerationKey`] / [`NonceMACVerificationKey`]: the MAC roles' shape with the
 /// nonce added, which is the AEAD roles' shape with no ciphertext.
 ///
 /// # Usage Examples
@@ -28,7 +28,7 @@ use crate::aes::AES128Key;
 /// use bouncycastle_symmetric::aes::AES256Key;
 /// use bouncycastle_symmetric::modes::GMAC;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, NonceMacGenerationKey, NonceMacVerificationKey};
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey};
 /// use bouncycastle_core::traits::MACGenerator;
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -50,18 +50,18 @@ use crate::aes::AES128Key;
 /// # Memory Usage
 ///
 /// A key is the expanded schedule plus the 16-byte hash subkey, the same as a GCM key: 192, 224
-/// and 256 bytes for AES-128, -192 and -256. A worker is a `Gcm` of the same shape.
+/// and 256 bytes for AES-128, -192 and -256. A worker is a `GCMWorker` of the same shape.
 ///
 /// [`AES128Key<GMAC>`]: crate::aes::AES128Key
-/// [`NonceMacGenerationKey`]: bouncycastle_core::symmetric_key::NonceMacGenerationKey
-/// [`NonceMacVerificationKey`]: bouncycastle_core::symmetric_key::NonceMacVerificationKey
+/// [`NonceMACGenerationKey`]: bouncycastle_core::symmetric_key::NonceMACGenerationKey
+/// [`NonceMACVerificationKey`]: bouncycastle_core::symmetric_key::NonceMACVerificationKey
 #[allow(non_camel_case_types)]
-pub type AES_GMAC_128<'k, Dir> = Gmac<'k, AES128Internal, Dir, 16>;
+pub type AES_GMAC_128<'k, Dir> = GMACWorker<'k, AES128Internal, Dir, 16>;
 
 /// AES-192 in GMAC with a 128-bit tag. See [`AES_GMAC_128`].
 #[allow(non_camel_case_types)]
-pub type AES_GMAC_192<'k, Dir> = Gmac<'k, AES192Internal, Dir, 16>;
+pub type AES_GMAC_192<'k, Dir> = GMACWorker<'k, AES192Internal, Dir, 16>;
 
 /// AES-256 in GMAC with a 128-bit tag. See [`AES_GMAC_128`].
 #[allow(non_camel_case_types)]
-pub type AES_GMAC_256<'k, Dir> = Gmac<'k, AES256Internal, Dir, 16>;
+pub type AES_GMAC_256<'k, Dir> = GMACWorker<'k, AES256Internal, Dir, 16>;

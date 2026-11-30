@@ -1,4 +1,4 @@
-//! Known-answer tests for [`Sm2JacobianPoint`] arithmetic.
+//! Known-answer tests for [`SM2JacobianPoint`] arithmetic.
 //!
 //! `G`, `2G`, `3G` were computed independently in Python via the standard affine group law
 //! (`a = -3`), not from this crate, and cross-checked against `n*G == infinity`:
@@ -9,9 +9,9 @@
 //! # affine add/double via the standard a = -3 formulas
 //! ```
 
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 use bouncycastle_ec::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
-use bouncycastle_ec::hazmat::sm2_point::Sm2JacobianPoint;
+use bouncycastle_ec::hazmat::sm2_point::SM2JacobianPoint;
 
 const TWO_G_X: [u64; 4] =
     [0x495c2e1da3f2bd52, 0x9c0dfa08c08a7331, 0x0d58ef57fa73ba4d, 0x56cefd60d7c87c00];
@@ -22,12 +22,12 @@ const THREE_G_X: [u64; 4] =
 const THREE_G_Y: [u64; 4] =
     [0xaaacdd037458f6e6, 0x7c400ee5cd045292, 0xccc5cec08a72150f, 0x530b5dd88c688ef5];
 
-fn fe(limbs: [u64; 4]) -> Sm2FieldElement {
-    Sm2FieldElement::from_limbs(limbs)
+fn fe(limbs: [u64; 4]) -> SM2FieldElement {
+    SM2FieldElement::from_limbs(limbs)
 }
 
-fn g() -> Sm2JacobianPoint {
-    Sm2JacobianPoint::from_affine(fe(G_X_LIMBS), fe(G_Y_LIMBS))
+fn g() -> SM2JacobianPoint {
+    SM2JacobianPoint::from_affine(fe(G_X_LIMBS), fe(G_Y_LIMBS))
 }
 
 #[test]
@@ -52,7 +52,7 @@ fn point_plus_negation_is_infinity() {
     assert!(g.add(&g.negate()).is_infinity().to_bool());
 }
 
-/// A point plus its negation is the identity as [`Sm2JacobianPoint::INFINITY`] spells it,
+/// A point plus its negation is the identity as [`SM2JacobianPoint::INFINITY`] spells it,
 /// `(1, 1, 0)`. The generic formula's own result for that case also has `Z = 0`, with
 /// `X = R^2` and `Y = -R^3` for `R = 2 Y1 Z2^3`: an identity that still carries the operands'
 /// `Y`.
@@ -61,12 +61,12 @@ fn point_plus_negation_is_the_canonical_identity() {
     let g = g();
     let c = fe([7, 0, 0, 0]);
     let c2 = c.mul(&c);
-    let scaled = Sm2JacobianPoint { x: g.x.mul(&c2), y: g.y.mul(&c2.mul(&c)), z: c };
+    let scaled = SM2JacobianPoint { x: g.x.mul(&c2), y: g.y.mul(&c2.mul(&c)), z: c };
     for (a, b) in [(g, g.negate()), (g.negate(), g), (scaled, g.negate()), (g.negate(), scaled)] {
         let sum = a.add(&b);
         assert_eq!(
             (sum.x, sum.y, sum.z),
-            (Sm2FieldElement::ONE, Sm2FieldElement::ONE, Sm2FieldElement::ZERO)
+            (SM2FieldElement::ONE, SM2FieldElement::ONE, SM2FieldElement::ZERO)
         );
     }
 }
@@ -76,7 +76,7 @@ fn point_plus_negation_is_the_canonical_identity() {
 #[test]
 fn zeroize_clears_every_coordinate() {
     let mut point = g().double();
-    let zero = Sm2FieldElement::ZERO;
+    let zero = SM2FieldElement::ZERO;
     assert!(point.x != zero && point.y != zero && point.z != zero);
     point.zeroize();
     assert_eq!((point.x, point.y, point.z), (zero, zero, zero));
@@ -85,7 +85,7 @@ fn zeroize_clears_every_coordinate() {
 #[test]
 fn infinity_identities() {
     let g = g();
-    let infinity = Sm2JacobianPoint::INFINITY;
+    let infinity = SM2JacobianPoint::INFINITY;
     assert!(infinity.is_infinity().to_bool());
     assert!(infinity.to_affine().is_none());
 
@@ -107,7 +107,7 @@ fn scaled_z_representation_still_adds_correctly() {
     let c2 = c.mul(&c);
     let c3 = c2.mul(&c);
     let g = g();
-    let scaled = Sm2JacobianPoint { x: g.x.mul(&c2), y: g.y.mul(&c3), z: g.z.mul(&c) };
+    let scaled = SM2JacobianPoint { x: g.x.mul(&c2), y: g.y.mul(&c3), z: g.z.mul(&c) };
 
     let canonical_double = g.double().to_affine().unwrap();
     let scaled_double = scaled.double().to_affine().unwrap();
@@ -129,7 +129,7 @@ fn is_infinity_is_false_for_finite_points_and_infinity_doubles_to_itself() {
     assert!(!g.negate().is_infinity().to_bool(), "-G is not the identity");
     assert!(!g.add(&g.double()).is_infinity().to_bool(), "3G is not the identity");
 
-    let inf = Sm2JacobianPoint::INFINITY;
+    let inf = SM2JacobianPoint::INFINITY;
     assert!(inf.double().is_infinity().to_bool(), "2 * infinity == infinity");
     assert!(inf.double().to_affine().is_none());
     assert!(inf.negate().is_infinity().to_bool(), "-infinity == infinity");

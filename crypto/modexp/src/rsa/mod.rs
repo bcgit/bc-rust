@@ -9,31 +9,31 @@
 //!
 //! # Scope
 //!
-//! Signature schemes, plus RSASVE as a KEM ([`rsasve`]; see below) and RSAES-OAEP for
-//! transporting keys ([`rsaes_oaep`]). There is no RSAES-PKCS1-v1_5 encryption, and OAEP's
+//! Signature schemes, plus RSASVE as a KEM ([`RSASVE`]; see below) and RSAES-OAEP for
+//! transporting keys ([`RSAES_OAEP`]). There is no RSAES-PKCS1-v1_5 encryption, and OAEP's
 //! plaintext is always a key, not a message. A modulus size is a marker type at the
 //! module root, [`RSA2048`], [`RSA3072`], [`RSA4096`] and [`RSA8192`], which implement
-//! [`size::RsaSize`] (the size's lengths and limb types) and [`size::RsaSigningSize`] (key
+//! [`size::RSASize`] (the size's lengths and limb types) and [`size::RSASigningSize`] (key
 //! generation, the signing roles and the key-establishment roles); [`RSA1024`] and [`RSA1536`]
-//! implement `RsaSize` only, so a private key, `keygen`, every signing-role impl and every
+//! implement `RSASize` only, so a private key, `keygen`, every signing-role impl and every
 //! key-establishment role, encapsulation and key transport toward a public key included, are
 //! absent for them at compile time rather than refused at run time: they verify signatures.
 //!
 //! The schemes are generic over the size and the hash: [`RSASSA_PKCS1_v1_5<K, H>`](rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5),
 //! [`RSASSA_PSS<K, H, P>`](rsassa_pss::RSASSA_PSS) with its parameters `P` (the mask and the
-//! salt length: [`Conventional`](rsassa_pss::Conventional) unless spelled, what
-//! [`PssHash`](rsassa_pss::PssHash) says the hash is conventionally paired with, MGF1 for SHA-2
-//! and SHA-3 and the XOF itself for SHAKE under RFC 8702; [`Mgf1`](rsassa_pss::Mgf1) and
-//! [`NoSalt`](rsassa_pss::NoSalt) for the rest), named by scheme and hash
+//! salt length: [`Conventional`] unless spelled, what
+//! [`PSSHash`] says the hash is conventionally paired with, MGF1 for SHA-2
+//! and SHA-3 and the XOF itself for SHAKE under RFC 8702; [`MGF1`] and
+//! [`NoSalt`] for the rest), named by scheme and hash
 //! (`RSASSA-PSS-SHA256`) at the lesser of the modulus's and the hash's strength. A key is a
-//! key for one of them: [`RsaPublicKey<A>`](keys::RsaPublicKey) and
-//! [`RsaPrivateKey<A>`](keys::RsaPrivateKey) wrap the key material,
-//! [`RsaPublicComponents<K>`](keys::RsaPublicComponents) and
-//! [`RsaPrivateComponents<K>`](keys::RsaPrivateComponents), for the algorithm `A` their type
+//! key for one of them: [`RSAPublicKey<A>`](keys::RSAPublicKey) and
+//! [`RSAPrivateKey<A>`](keys::RSAPrivateKey) wrap the key material,
+//! [`RSAPublicComponents<K>`](keys::RSAPublicComponents) and
+//! [`RSAPrivateComponents<K>`](keys::RSAPrivateComponents), for the algorithm `A` their type
 //! names, so `sk.sign(..)` and `pk.verify(..)` resolve from the key and a PSS key cannot sign
 //! PKCS#1 v1.5, SP 800-57 Part 1 Rev. 5's one scheme per key pair in the type system, as the
 //! ECDSA keys carry their curve and hash. The roles of [`bouncycastle_core::signature_key`] are
-//! implemented once over the algorithm traits of [`rsassa`]:
+//! implemented once over the algorithm traits ([`RSASignatureAlgorithm`] and its signing halves):
 //! [`SigningKey`](bouncycastle_core::signature_key::SigningKey) for the PSS schemes (a fresh
 //! salt from the caller's RNG per signer),
 //! [`DeterministicSigningKey`](bouncycastle_core::signature_key::DeterministicSigningKey) for
@@ -42,29 +42,29 @@
 //! modules. The key types implement
 //! [`PrivateKey`](bouncycastle_core::traits::PrivateKey)/[`PublicKey`](bouncycastle_core::traits::PublicKey),
 //! the bytes carrying no scheme, so a key file is decoded under the key type it is for. A
-//! signing size generates a pair for one algorithm through [`size::SignatureKeyPair`]
-//! (`RSA2048::generate_pss_signature_key_pair::<SHA256>(&mut rng)`, FIPS 186-5 Appendix A.1.3,
-//! in [`keygen`]), the hash spelled at the call; [`RsaSigningSize::keygen`](size::RsaSigningSize::keygen)
-//! gives the components, which `key::<A>()` turns into a key. [`rsassa`] also exposes the
+//! signing size generates a pair for one algorithm from the key type
+//! (`RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA256>>::generate(&mut rng)`, FIPS 186-5 Appendix A.1.3,
+//! in [`keygen`]), the hash spelled at the call; [`RSASigningSize::keygen`]
+//! gives the components, which `key::<A>()` turns into a key. The module also exposes the
 //! `*_from_hash` entry points that take the message hash rather than the message, for a caller
 //! that already holds the digest.
 //!
 //! The size modules [`rsa_1024`] through [`rsa_8192`] are aliases over the markers
-//! (`rsa_2048::RSASSA_PSS_SHA256` is `RSASSA_PSS<RSA2048, SHA256>`, `SIG_LEN` is
+//! (`rsa_2048::RSA2048_PSS_SHA256` is `RSASSA_PSS<RSA2048, SHA256>`, `SIG_LEN` is
 //! `RSA2048::K_LEN`), for code that works at one size; a key at one size is
-//! `RsaPrivateKey<rsa_2048::RSASSA_PSS_SHA256>`.
+//! `RSAPrivateKey<rsa_2048::RSA2048_PSS_SHA256>`.
 //!
 //! RSASVE (SP 800-56B Rev. 2 §7.2.1; BC FIPS Java's `FipsRSA.KTS_SVE`, JCA `RSA-KAS-KEM`;
 //! OpenSSL's `"RSASVE"` KEM operation) is [`RSASVE<K>`](rsasve::RSASVE) over the same markers.
 //! It implements [`bouncycastle_core`]'s
 //! [`KEMEncapsulator`](bouncycastle_core::traits::KEMEncapsulator)/[`KEMDecapsulator`](bouncycastle_core::traits::KEMDecapsulator)
-//! over its own key types ([`RsaKEMPublicKey<K>`](rsasve::RsaKEMPublicKey) and
-//! [`RsaKEMPrivateKey<K>`](rsasve::RsaKEMPrivateKey)), which are kept apart from the signing
-//! key types; see [`rsasve`]'s `# Key separation`. Key generation is `RSASVE::<K>::keygen(rng)`
-//! or [`size::KemKeyPair`] (`RSA2048::generate_kem_key_pair(&mut rng)`), the same FIPS 186-5
-//! generator the signature keys use. Over `()` the shared secret is RSASVE's raw secret value
+//! over its own key types ([`RSAKEMPublicKey<K>`](RSAKEMPublicKey) and
+//! [`RSAKEMPrivateKey<K>`](RSAKEMPrivateKey)), which are kept apart from the signing
+//! key types; see [`RSAKEMPublicKey`]'s `# Key separation`. Key generation is
+//! `RSAKEMPrivateKey::<RSA2048>::generate(&mut rng)`, the same FIPS 186-5
+//! generator the signature keys use. Over `RawSharedSecret` the shared secret is RSASVE's raw secret value
 //! `Z`, the full modulus length, which is not a derived key; over
-//! [`KdfParams`](bouncycastle_core::kdf_params::KdfParams) naming an HKDF description, the
+//! [`KDFParams`](bouncycastle_core::kdf_params::KDFParams) naming an HKDF description, the
 //! same keys run [`RSASVE_HKDF<K, H>`](rsasve_kdf::RSASVE_HKDF) (`RSASVE-2048-HKDF-SHA256` and
 //! so on) and hand out HKDF-Hash(salt, Z, info) at the length the parameters name, the
 //! description readable by a key held in a token that runs both steps inside the device.
@@ -76,72 +76,73 @@
 //! uses every signature scheme. The key names its scheme, so the calls name nothing:
 //!
 //! ```
+//! use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_modexp::prelude::*;
-//! use bouncycastle_modexp::rsa::keys::{RsaPrivateKey, RsaPublicKey};
-//! use bouncycastle_modexp::rsa::rsa_2048::{RSASSA_PKCS1_v1_5_SHA256, RSASSA_PSS_SHA256};
+//! use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
+//! use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256};
 //! # // A genuine RSA-2048 keypair (Wycheproof rsa_pkcs1_2048_sig_gen_test.json's first SHA-256
 //! # // group; `tests/rsa_rsa_2048_pkcs1_v1_5_tests.rs` has the full, sourced provenance). A fresh
-//! # // pair comes from `RSA2048::generate_pkcs1_v1_5_signature_key_pair::<SHA256>(&mut rng)?`
+//! # // pair comes from `RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>::generate(&mut rng)?`
 //! # // instead -- a few seconds of Miller-Rabin in a debug build, so this example uses a fixed one.
 //! # const P: [u64; 16] = [0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9, 0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788, 0x978f6c35814f50ee, 0xe6a289ad4cfbf78f, 0x34d5681e5809d415, 0xbb028bda42eeb5d2, 0x41c56e4de086b0d5, 0x58b8d1e24f3b55d0, 0xfb5248247d98cb7d, 0xdc431050f782e894];
 //! # const Q: [u64; 16] = [0x669f140cfbc20f25, 0xb97bb03677207d95, 0xfd4e06f3ed7299d4, 0x160f90536abc9492, 0xf5b131f39098f7bc, 0xae8d72c57088d7ab, 0x89b94fbde542aba9, 0x3d3f9880ec47d5e0, 0x1378a6868af3b7a0, 0x5544070beb057c94, 0x16611debc472fac4, 0xe500ffb79f5b8868, 0x308a5e32196603b2, 0xea5fb19eb4eabc38, 0x122273ae3222b598, 0xbd1a81e7977f9898];
 //! # const D_P: [u64; 16] = [0x209f33f09515d7c1, 0xb4a9b37656917205, 0x276933bb07e4efb9, 0x8c14019808e00414, 0x289f96da220711e5, 0xfbbd2923d31532fe, 0xc06b414e61c0e1e7, 0x4c23c4588488961d, 0x4dc48ae34514759c, 0x9c786961ae3e2c35, 0x497e8d9c650688e0, 0x18bf08472612dbe5, 0x8885fb161870ee12, 0xf21d7c1479d99d47, 0x9121d91952ffd1c7, 0xa94b528b28f29159];
 //! # const D_Q: [u64; 16] = [0xf7597ffb68011d8d, 0x7b3cc538c4bab8c9, 0xa8fa480a81a925af, 0x6d6ede7251a383bf, 0x8a63f788ce3a0f85, 0x0b920502eb478bc9, 0x7e37e755edfe70d9, 0x9cf9948422a16555, 0x0d6d9ea1f2ef71fd, 0xf7efa32ea0cb6e00, 0x0629b114ca7f780f, 0xcf51176359654348, 0x540cdcbd4ad35435, 0x31c02ff1a2bc437c, 0xff2503df78bafed5, 0x3af0e72a933aef09];
 //! # const Q_INV: [u64; 16] = [0x552fe4bfce945f7b, 0x67e50c999c67247b, 0xfb54ef17be3b2853, 0x241f5921b5ad3983, 0x02de5eccd143cf31, 0x74e45f6fcc60f216, 0xafa5428a74f12708, 0x88d42294b6a2759b, 0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51, 0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163];
-//! let sk = RsaPrivateKey::<RSASSA_PKCS1_v1_5_SHA256>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)?;
-//! let pk = RsaPublicKey::<RSASSA_PKCS1_v1_5_SHA256>::new(sk.n(), sk.e())?;
+//! let sk = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)?;
+//! let pk = RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::new(sk.n(), sk.e())?;
 //! let mut rng = HashDRBG_SHA512::new_from_os();
 //!
-//! // One-shot. RSA takes no context: `ctx` is `None` or empty, and anything else is refused.
+//! // One-shot. RSA takes no context: `ctx` is `()`.
 //! // PKCS#1 v1.5 draws nothing, so it is the deterministic role.
-//! let signature = sk.sign_deterministic(b"the message to sign", None)?;
-//! pk.verify(b"the message to sign", None, &signature)?;
+//! let signature = sk.sign_deterministic(b"the message to sign", ())?;
+//! pk.verify(b"the message to sign", (), &signature)?;
 //!
 //! // Streaming: the message arrives in chunks and is hashed as it goes.
-//! let mut signer = sk.create_signer_deterministic(None)?;
+//! let mut signer = sk.create_signer_deterministic(())?;
 //! signer.do_update(b"the message ");
 //! signer.do_update(b"to sign");
 //! let streamed = signer.do_final()?;
 //! assert_eq!(streamed, signature); // PKCS#1 v1.5 is deterministic
 //!
-//! let mut verifier = pk.create_verifier(None)?;
+//! let mut verifier = pk.create_verifier(())?;
 //! verifier.do_update(b"the message to sign");
 //! verifier.do_verify_final(&streamed)?;
 //!
 //! // `verify` takes a `&[u8]`: a signature of the wrong length is rejected for its length
 //! // (RFC 8017 §8.2.2 step 1), one over a different message as invalid.
-//! assert!(pk.verify(b"the message to sign", None, &signature[1..]).is_err());
-//! assert!(pk.verify(b"a different message", None, &signature).is_err());
+//! assert!(pk.verify(b"the message to sign", (), &signature[1..]).is_err());
+//! assert!(pk.verify(b"a different message", (), &signature).is_err());
 //!
 //! // The same material as an RSASSA-PSS key is another key: a key is for one scheme, and the
 //! // components are what the two share. PSS draws its salt from the RNG handed to the signer,
 //! // so two signatures differ.
-//! let sk_pss = sk.components().key::<RSASSA_PSS_SHA256>();
-//! let pk_pss = pk.components().key::<RSASSA_PSS_SHA256>();
-//! let sig_a = sk_pss.sign(&mut rng, b"the message to sign", None)?;
-//! let sig_b = sk_pss.sign(&mut rng, b"the message to sign", None)?;
+//! let sk_pss = sk.components().key::<RSA2048_PSS_SHA256>();
+//! let pk_pss = pk.components().key::<RSA2048_PSS_SHA256>();
+//! let sig_a = sk_pss.sign(b"the message to sign", (), &mut rng)?;
+//! let sig_b = sk_pss.sign(b"the message to sign", (), &mut rng)?;
 //! assert_ne!(sig_a, sig_b);
-//! pk_pss.verify(b"the message to sign", None, &sig_a)?;
-//! pk_pss.verify(b"the message to sign", None, &sig_b)?;
+//! pk_pss.verify(b"the message to sign", (), &sig_a)?;
+//! pk_pss.verify(b"the message to sign", (), &sig_b)?;
 //!
 //! // A known-answer test replaces the drawn salt with the published one through `set_salt`,
 //! // which makes the signature a function of the key and message alone.
-//! let mut signer = sk_pss.create_signer(&mut rng, None)?;
+//! let mut signer = sk_pss.create_signer((), &mut rng)?;
 //! signer.set_salt([0x42u8; 32]);
 //! signer.do_update(b"the message to sign");
 //! let sig_d = signer.do_final()?;
-//! let mut signer = sk_pss.create_signer(&mut rng, None)?;
+//! let mut signer = sk_pss.create_signer((), &mut rng)?;
 //! signer.set_salt([0x42u8; 32]);
 //! signer.do_update(b"the message to sign");
 //! assert_eq!(signer.do_final()?, sig_d);
-//! pk_pss.verify(b"the message to sign", None, &sig_d)?;
+//! pk_pss.verify(b"the message to sign", (), &sig_d)?;
 //!
-//! // Keys round-trip through the traits' raw fixed-width encoding (see `keys`'s docs); the
+//! // Keys round-trip through the traits' raw fixed-width encoding (see [`RSAPublicComponents`]'s `# Encoding`); the
 //! // bytes carry no scheme, so they are decoded under the key type they are for.
-//! let pk_again = RsaPublicKey::<RSASSA_PKCS1_v1_5_SHA256>::from_bytes(&pk.encode())?;
+//! let pk_again = RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_bytes(&pk.encode())?;
 //! assert_eq!(pk_again, pk);
-//! let sk_again = RsaPrivateKey::<RSASSA_PKCS1_v1_5_SHA256>::from_bytes(&sk.encode())?;
+//! let sk_again = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::from_bytes(&sk.encode())?;
 //! assert_eq!(sk_again, sk);
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
@@ -154,22 +155,23 @@
 //!
 //! ```
 //! use bouncycastle_core::signature_key::{OneShotVerifyingKey, VerifyingKey};
-//! use bouncycastle_modexp::rsa::keys::RsaPublicKey;
-//! use bouncycastle_modexp::rsa::rsa_1024::RSASSA_PKCS1_v1_5_SHA256;
+//! use bouncycastle_modexp::rsa::RSAPublicKey;
+//! use bouncycastle_modexp::rsa::rsa_1024::RSA1024_PKCS1_v1_5_SHA256;
 //! # const N: [u64; 16] = [0xd00343468eaacfbf, 0xb7c7044cc202dcca, 0x9686f30f478db649, 0x5179b54951fff6aa, 0xbabb14f550d5d0dd, 0x5405db7c5c8f4cf6, 0x9816e2eda41fd7b9, 0xb31b6abd805bace9, 0xb909dd0f4c6014f2, 0x9c8a5810b6d05990, 0x40760d1f23fe9250, 0x90adb011a919575a, 0x45e48572113cab28, 0xcb9ca9ec12000fc8, 0x91b4fcaf62a14595, 0xac9048a7a4f560af];
 //! let sig = bouncycastle_core::hex::decode("41339884a9b3940e8488d666bb158063c6a2a2717cae7f564834a876fcbf7098ecf3acbfabf37d38a8e6127b1e313744f1f896e165efdaea0b2e7673867842b9e94db0868ed9a92bcdcb370a4e20ff275c82595e4400a8b9e9f12482f014846b48216f321266ae6ae6338dbcdc41b711e483e6e3e728772e7f9f5ef95c30196b").unwrap();
 //! let msg = [0u8; 20]; // Wycheproof's own genuine message for this signature.
-//! let pk = RsaPublicKey::<RSASSA_PKCS1_v1_5_SHA256>::new(&N, 0x10001)?;
-//! pk.verify(&msg, None, &sig)?;
+//! let pk = RSAPublicKey::<RSA1024_PKCS1_v1_5_SHA256>::new(&N, 0x10001)?;
+//! pk.verify(&msg, (), &sig)?;
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
-//! RSASVE through the `bouncycastle_core` KEM roles on the key types ([`rsa_2048::RSASVE`] is the
+//! RSASVE through the `bouncycastle_core` KEM roles on the key types ([`rsa_2048::RSA2048_SVE`] is the
 //! algorithm they name). The shared secret is
 //! the raw `Z`, which goes through a KDF, as SP 800-56B's KAS1/KAS2 schemes require, before it is
 //! used as a key:
 //!
 //! ```
+//! use bouncycastle_core::kdf_params::RawSharedSecret;
 //! use bouncycastle_core::key_material::KeyMaterialTrait;
 //! use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 //! use bouncycastle_core::traits::KDF;
@@ -181,16 +183,16 @@
 //! # const D_Q: [u64; 16] = [0xf7597ffb68011d8d, 0x7b3cc538c4bab8c9, 0xa8fa480a81a925af, 0x6d6ede7251a383bf, 0x8a63f788ce3a0f85, 0x0b920502eb478bc9, 0x7e37e755edfe70d9, 0x9cf9948422a16555, 0x0d6d9ea1f2ef71fd, 0xf7efa32ea0cb6e00, 0x0629b114ca7f780f, 0xcf51176359654348, 0x540cdcbd4ad35435, 0x31c02ff1a2bc437c, 0xff2503df78bafed5, 0x3af0e72a933aef09];
 //! # const Q_INV: [u64; 16] = [0x552fe4bfce945f7b, 0x67e50c999c67247b, 0xfb54ef17be3b2853, 0x241f5921b5ad3983, 0x02de5eccd143cf31, 0x74e45f6fcc60f216, 0xafa5428a74f12708, 0x88d42294b6a2759b, 0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51, 0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163];
 //! // The same key material as above, as key-establishment keys. A fresh pair comes from
-//! // `RSASVE::keygen()?` instead.
+//! // `RSA2048KEMPrivateKey::generate(&mut rng)?` instead.
 //! let sk = RSA2048KEMPrivateKey::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 65537)?;
 //! let pk = RSA2048KEMPublicKey::new(sk.n(), sk.e())?;
 //!
 //! // The encapsulating party: a fresh secret value Z and its ciphertext C = z^e mod n.
-//! let (z, ct) = pk.encaps(&mut DefaultRNG::default(), ())?;
+//! let (ct, z) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret)?;
 //! assert_eq!(ct.len(), CT_LEN);
 //!
 //! // The private-key holder recovers the same Z from C.
-//! let z_again = sk.decaps(&ct, ())?;
+//! let z_again = sk.decaps(&ct, RawSharedSecret)?;
 //! assert_eq!(z_again, z);
 //!
 //! // Z is a shared secret, not a key: derive the key actually used, here with HKDF-SHA-256
@@ -200,28 +202,28 @@
 //!     .expect("HKDF accepts any non-empty input key");
 //! assert_eq!(key.key_len(), 32);
 //!
-//! // Or let the keys do it: over `KdfParams` naming the HKDF's description (its salt, absent
+//! // Or let the keys do it: over `KDFParams` naming the HKDF's description (its salt, absent
 //! // here) and the info, the same keys run RSASVE-2048-HKDF-SHA256 and hand out that key.
-//! use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
-//! use bouncycastle_digest::hkdf::HkdfDescription;
+//! use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
+//! use bouncycastle_digest::hkdf::HKDFDescription;
 //! use bouncycastle_digest::sha2::SHA256;
-//! let hkdf = HkdfDescription::<SHA256>::new();
-//! let params = KdfParams::new(&hkdf, b"example protocol v1", KeyLen::<32>);
-//! let (key_a, ct) = pk.encaps(&mut DefaultRNG::default(), params)?;
+//! let hkdf = HKDFDescription::<SHA256>::new();
+//! let params = KDFParams::new(&hkdf, b"example protocol v1", KeyLen::<32>);
+//! let (ct, key_a) = pk.encaps(&mut DefaultRNG::default(), params)?;
 //! let key_b = sk.decaps(&ct, params)?;
 //! assert_eq!(key_a, key_b);
 //! assert_eq!(key_a.security_strength(), bouncycastle_core::security_strength::SecurityStrength::_112bit);
 //!
 //! // A ciphertext outside (1, n - 1) is an error (SP 800-56B §7.1.2.3); a wrong length is a
 //! // type error, since the ciphertext is a `[u8; CT_LEN]`.
-//! assert!(sk.decaps(&[0u8; CT_LEN], ()).is_err());
+//! assert!(sk.decaps(&[0u8; CT_LEN], RawSharedSecret).is_err());
 //!
 //! // RSAES-OAEP on the same keys, selected by its parameters: the label hash, MGF1's hash
 //! // (the same unless spelled), the label, and the length of the key to transport. As a KEM
 //! // the key is drawn here (KTS-OAEP-basic, SP 800-56B §9.2.3)...
-//! use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-//! let oaep = OaepParams::<SHA256>::new(b"example label");
-//! let (key_a, ct) = pk.encaps(&mut DefaultRNG::default(), oaep)?;
+//! use bouncycastle_modexp::rsa::OAEPParams;
+//! let oaep = OAEPParams::<SHA256>::new(b"example label");
+//! let (ct, key_a) = pk.encaps(&mut DefaultRNG::default(), oaep)?;
 //! assert_eq!(sk.decaps(&ct, oaep)?, key_a);
 //!
 //! // ...and through the key-transport roles the caller supplies it, as CMS and JOSE do.
@@ -233,16 +235,16 @@
 //! # Ok::<(), bouncycastle_core::errors::KEMError>(())
 //! ```
 //!
-//! RSASSA-PSS-SHAKE128/256 (RFC 8702 §3.2.1: [`rsa_2048::RSASSA_PSS_SHAKE128`],
-//! [`rsa_3072::RSASSA_PSS_SHAKE128`], [`rsa_4096::RSASSA_PSS_SHAKE256`], per §5's recommended
-//! pairing) have exactly the shape of `RSASSA_PSS_SHA256` above, `set_salt` included -- see
+//! RSASSA-PSS-SHAKE128/256 (RFC 8702 §3.2.1: [`rsa_2048::RSA2048_PSS_SHAKE128`],
+//! [`rsa_3072::RSA3072_PSS_SHAKE128`], [`rsa_4096::RSA4096_PSS_SHAKE256`], per §5's recommended
+//! pairing) have exactly the shape of `RSA2048_PSS_SHA256` above, `set_salt` included -- see
 //! [`rsa_2048`]'s own docs rather than a second, near-identical example here.
 //!
 //! # Status
 //!
-//! [`modexp`] (constant-time modular exponentiation over a runtime-supplied modulus), [`keys`]
-//! (the CRT key types), the CRT-based RSASP1/RSAVP1 primitives (crate-private, in `rsa_core`),
-//! RSASSA-PKCS1-v1_5 ([`rsassa_pkcs1_v1_5`]), and RSASSA-PSS ([`rsassa_pss`]) are implemented,
+//! [`modexp`] (constant-time modular exponentiation over a runtime-supplied modulus), the CRT key types
+//! ([`RSAPrivateComponents`], [`RSAPrivateKey`]), the CRT-based RSASP1/RSAVP1 primitives (crate-private, in `rsa_core`),
+//! RSASSA-PKCS1-v1_5 ([`RSASSA_PKCS1_v1_5`]), and RSASSA-PSS ([`RSASSA_PSS`]) are implemented,
 //! with SHA-256, SHA-384, and SHA-512 wired up at 2048/3072/4096/8192 (both directions), and
 //! RSASSA-PKCS1-v1_5 alone at 1024 (SHA-256, SHA-384) and 1536 (verification only, per `# Scope`
 //! above), and validated against genuine vectors: Wycheproof for every size except 8192, which
@@ -254,17 +256,17 @@
 //!
 //! RSASSA-PSS-SHAKE128 and RSASSA-PSS-SHAKE256 (RFC 8702 §3.2.1 -- SHAKE128/SHAKE256 used
 //! natively as both the message hash and the mask generation function, in place of a hash+MGF1
-//! split) are the same marker, `RSASSA_PSS<K, SHAKE128>`, under the [`Conventional`](rsassa_pss::Conventional)
-//! parameters [`PssHash`](rsassa_pss::PssHash) gives a SHAKE, wired up for the pairings RFC 8702
+//! split) are the same marker, `RSASSA_PSS<K, SHAKE128>`, under the [`Conventional`]
+//! parameters [`PSSHash`] gives a SHAKE, wired up for the pairings RFC 8702
 //! §5 recommends: SHAKE128 with RSA-2048/3072 ([`rsa_2048`],
 //! [`rsa_3072`]) and SHAKE256 with RSA-4096 ([`rsa_4096`]), each validated against its own
 //! genuine Wycheproof `rsa_pss_*_shake*_test.json` vectors. The spelled parameters, another
-//! MGF1 hash or salt length ([`Mgf1`](rsassa_pss::Mgf1)) and no salt
-//! ([`NoSalt`](rsassa_pss::NoSalt)), are validated against Wycheproof's
+//! MGF1 hash or salt length ([`MGF1`]) and no salt
+//! ([`NoSalt`]), are validated against Wycheproof's
 //! `rsa_pss_2048_sha512_mgf1sha256_32_params` and `rsa_pss_2048_sha256_mgf1_0` files.
 //!
-//! RSASVE ([`rsasve`]) is implemented at 2048/3072/4096/8192, and with its secret value derived
-//! through HKDF over any HMAC hash ([`rsasve_kdf`]). It is validated against NIST
+//! RSASVE ([`RSASVE`]) is implemented at 2048/3072/4096/8192, and with its secret value derived
+//! through HKDF over any HMAC hash ([`RSASVE_HKDF`]). It is validated against NIST
 //! ACVP-Server's KAS-IFC-SSC (KAS1 at 2048, KAS2 at 3072, both directions) and SP 800-56B RSADP
 //! (CRT keys at 2048/3072/4096, out-of-range ciphertexts included) vectors, and against OpenSSL
 //! 3.0's `"RSASVE"` KEM operation at every size, 8192 included. See `tests/rsa_rsasve_tests.rs` for
@@ -281,7 +283,7 @@
 //! | RSA-4096          | 520              | 520                | 1288             | 1800               |
 //! | RSA-8192          | 1032             | 1032               | 2568             | 3592               |
 //!
-//! The RSASVE key types (`RsaKEMPublicKey<K>`/`RsaKEMPrivateKey<K>`) have the same encodings
+//! The RSASVE key types (`RSAKEMPublicKey<K>`/`RSAKEMPrivateKey<K>`) have the same encodings
 //! and the same in-memory sizes as the signature key types above: each wraps one. An RSASVE
 //! ciphertext and shared secret are each `nLen` bytes, the same as a signature (256/384/512/1024
 //! at 2048/3072/4096/8192).
@@ -299,7 +301,7 @@
 //! | OAEP decaps (SHA-256)      | 16296    | 55576    |
 //!
 //! All values are in bytes. "On disk" is the `PublicKey`/`PrivateKey` raw layout
-//! ([`keys::RsaPublicComponents`]'s and [`keys::RsaPrivateComponents`]'s `# Encoding`: `n || e`,
+//! ([`keys::RSAPublicComponents`]'s and [`keys::RSAPrivateComponents`]'s `# Encoding`: `n || e`,
 //! and `p || q || dP || dQ || qInv || e` respectively); "in memory" is `core::mem::size_of`. A
 //! signature is the same size as the modulus itself (`K::K_LEN`: 128/192/256/384/512/1024 for
 //! 1024/1536/2048/3072/4096/8192). These numbers are produced by `mem_usage_benches`'
@@ -345,13 +347,13 @@
 //!   key `clone` returns: the copy the caller holds is the caller's to wipe. A caller for whom that matters borrows the key from
 //!   the `Result` (`as_ref`) and lets the `Result` drop where it was returned, which left
 //!   nothing behind in the builds measured.
-//! - **Imported keys are not validated for primality.** [`keys::RsaPrivateKey::from_crt_components`]
+//! - **Imported keys are not validated for primality.** [`keys::RSAPrivateKey::from_crt_components`]
 //!   and decoding check that `p`/`q` are odd and distinct, that `dP`/`dQ`/`qInv` are in range,
 //!   that `n = p * q` has exactly the size's bit length (as the public key's constructor checks
 //!   of its `n`: a modulus whose top bit is clear is refused, at every size), and that the
 //!   components and `e` belong together (RFC 8017 §3.2's three congruences, in constant time).
 //!   They do not test `p` and `q` for primality, and a composite `p` or `q` can pass the result
-//!   check above on some inputs. [`keys::RsaPrivateComponents::validate`] is SP 800-56B Rev. 2
+//!   check above on some inputs. [`keys::RSAPrivateComponents::validate`] is SP 800-56B Rev. 2
 //!   §6.4.1.4.3's validation of a key pair, primality included, for a key from elsewhere; its
 //!   cost is that of some tens of private-key operations, so it is the caller's to ask for. Keys
 //!   from this module's own `keygen` meet FIPS 186-5 Appendix A.1.1's criteria by construction.
@@ -370,10 +372,9 @@
 //!   security argument (RFC 8017 §8.1, Appendix A.2.3's references) assumes the salt is drawn
 //!   fresh and unpredictably each time. Signing with a low-quality or unseeded RNG, or reusing a
 //!   fixed salt outside a test, weakens that argument even though it will not directly leak `d`.
-//! - **`ctx` must be absent or empty.** RSASSA-PKCS1-v1_5 and RSASSA-PSS (RFC 8017 §8) have no
-//!   context input, so a non-empty `ctx` is refused with `SignatureError::LengthError` by
-//!   signing and by verifying, one-shot or streaming, rather than dropped. A protocol that
-//!   needs the binding puts the context in the message itself.
+//! - **There is no context.** RSASSA-PKCS1-v1_5 and RSASSA-PSS (RFC 8017 §8) have no context
+//!   input, so `ctx` is `()`. A protocol that needs the binding puts the context in the message
+//!   itself.
 //! - **RSA-1024 and RSA-1536 are legacy sizes, exposed for verification only.** Both fall below
 //!   the 112-bit security level NIST SP 800-131A requires for new use (RSA-1024 offers roughly
 //!   80 bits, RSA-1536 roughly 96); this module offers no way to sign with either, or to
@@ -403,11 +404,11 @@
 //! - **RSASVE key validation is partial.** The KEM keys check `e >= 65,537` on top of
 //!   the signature keys' checks, the modulus's exact bit length among them. The KEM keys do not
 //!   run SP 800-89's remaining plausibility tests, and full RSA public-key validation is not
-//!   specified by SP 800-56B at all. See [`rsasve`]'s `# Key validation`.
+//!   specified by SP 800-56B at all. See [`RSAKEMPublicKey`]'s `# Key validation`.
 //! - **RSASSA-PSS's mask and salt length are the key's.** The conventional parameters are MGF1
 //!   over the message hash and a salt one hash output long (RFC 8017 §8.1's recommendation, §9.1
 //!   note 4's "typical" choice); another MGF1 hash, another salt length or no salt is spelled in
-//!   the key's type (`rsassa_pss::Mgf1`, `rsassa_pss::NoSalt`), so a verifier never guesses them
+//!   the key's type ([`MGF1`], [`NoSalt`]), so a verifier never guesses them
 //!   and a signature made under other parameters is invalid under this key, not interoperable.
 //!   §8.1 allows the mask's hash to differ from the message hash and matches them only against
 //!   hash substitution, which a key that names its hash prevents; the strength is the size's and
@@ -418,7 +419,7 @@ mod eme_oaep;
 mod emsa_pkcs1_v1_5;
 mod emsa_pss;
 pub mod keygen;
-pub mod keys;
+pub(crate) mod keys;
 mod mgf1;
 pub mod modexp;
 pub mod rsa_1024;
@@ -428,13 +429,36 @@ pub mod rsa_3072;
 pub mod rsa_4096;
 pub mod rsa_8192;
 mod rsa_core;
-pub mod rsaes_oaep;
-pub mod rsassa;
-pub mod rsassa_pkcs1_v1_5;
-pub mod rsassa_pss;
-pub mod rsasve;
-pub mod rsasve_kdf;
-pub mod size;
+pub(crate) mod rsaes_oaep;
+pub(crate) mod rsassa;
+pub(crate) mod rsassa_pkcs1_v1_5;
+pub(crate) mod rsassa_pss;
+pub(crate) mod rsasve;
+pub(crate) mod rsasve_kdf;
+pub(crate) mod size;
+
+pub use keys::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey, modulus_strength,
+};
+pub use rsaes_oaep::{OAEPHash, OAEPParams, RSAES_OAEP, RSAOAEPDecapsulator, RSAOAEPEncapsulator};
+pub use rsassa::{
+    RSADeterministicSignatureAlgorithm, RSADeterministicSigner, RSARandomizedSignatureAlgorithm,
+    RSASignatureAlgorithm, RSASigner, RSAVerifier, sign_from_hash, sign_from_hash_deterministic,
+    sign_from_hash_with_salt, verify_from_hash,
+};
+pub use rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
+pub use rsassa_pss::{
+    Conventional, MGF1, NoSalt, PSSHash, PSSParams, RSASSA_PSS, SaltedPSS, UnsaltedPSS,
+};
+pub use rsasve::{
+    MAX_GENERATE_ATTEMPTS, MIN_PUBLIC_EXPONENT, RSAKEMPrivateKey, RSAKEMPublicKey, RSASVE,
+    RSASVEDecapsulator, RSASVEEncapsulator,
+};
+pub use rsasve_kdf::{RSASVE_HKDF, RSASVEKDFDecapsulator, RSASVEKDFEncapsulator};
+pub use size::{
+    Array, RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, RSASigningSize, RSASize,
+    check_lengths, min_strength,
+};
 
 /// The private-key arithmetic a signing size routes, for `dev_scripts/rsa_ct_harness` to run
 /// under memcheck with the key undefined. Compiled only under
@@ -450,5 +474,3 @@ pub mod ct_harness {
         EngineToken::new()
     }
 }
-
-pub use size::{RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192};

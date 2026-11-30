@@ -28,11 +28,6 @@ fn short_draw_is_refused() {
 }
 
 #[test]
-fn context_is_refused() {
-    ecdsa_common::context_is_refused::<P521, SHA512, 132>();
-}
-
-#[test]
 fn key_loading() {
     ecdsa_common::key_loading::<P521, SHA512, 133, 66>();
 }

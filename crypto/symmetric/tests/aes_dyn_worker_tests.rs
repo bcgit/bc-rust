@@ -10,7 +10,7 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial, SymmetricDecryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial, SymmetricDecryptionKey,
     SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{
@@ -82,8 +82,8 @@ fn gcm_streams_through_a_trait_object() {
     let (last, n) = enc.do_encrypt_final().unwrap();
     ct.extend_from_slice(&last[..n]);
 
-    assert_eq!(key.decrypt_with_aad(&nonce, b"header", &ct).unwrap(), MSG);
-    assert!(key.decrypt_with_aad(&nonce, b"other", &ct).is_err(), "the AAD was bound");
+    assert_eq!(key.decrypt(&nonce, b"header", &ct).unwrap(), MSG);
+    assert!(key.decrypt(&nonce, b"other", &ct).is_err(), "the AAD was bound");
 }
 
 /// A holder that keeps "the worker for this stream" across calls without being generic over the
@@ -155,7 +155,7 @@ fn gcm_stored_as_a_box_finishes_through_the_boxed_finals() {
     let mut ct = aad_and_stream_through(enc.as_mut(), b"header", MSG);
     let (last, n) = enc.do_encrypt_final_boxed().unwrap();
     ct.extend_from_slice(&last[..n]);
-    assert_eq!(key.decrypt_with_aad(&nonce, b"header", &ct).unwrap(), MSG);
+    assert_eq!(key.decrypt(&nonce, b"header", &ct).unwrap(), MSG);
 
     // Tag detached, through the AEAD twin.
     let (nonce, enc) = key.create_encryptor(&mut FixedSeedRNG::new([9u8; 12])).unwrap();

@@ -47,7 +47,7 @@
 //!
 //! # XTS
 //!
-//! The `xts_*` benches measure `XTS_AES_128` and `XTS_AES_256`, whose figures are in their docs.
+//! The `xts_*` benches measure `XTS_AES_128_Key` and `XTS_AES_256_Key`, whose figures are in their docs.
 //! Those are the deepest frame chain below each `measure` instance, counted as for
 //! `bench_gcm_siv_mem_usage`: a return address per hop over the `bouncycastle_*` symbols, the
 //! root's own not, and no leaf's red zone. They were read from the release build's assembly for
@@ -67,7 +67,7 @@
 use bouncycastle::core::hazmat::BlockPermutation;
 use bouncycastle::core::symmetric_key::FromKeyMaterial;
 use bouncycastle::symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use bouncycastle::symmetric::aes::{XTS_AES_128, XTS_AES_256};
+use bouncycastle::symmetric::aes::{XTS_AES_128_Key, XTS_AES_256_Key};
 use bouncycastle::symmetric::modes::XTSKey;
 
 use mem_usage_benches::block_cipher_mem_usage as bench;
@@ -108,8 +108,8 @@ fn print_struct_sizes() {
     bench::print_struct_size::<AES128Internal>("AES128Internal");
     bench::print_struct_size::<AES192Internal>("AES192Internal");
     bench::print_struct_size::<AES256Internal>("AES256Internal");
-    bench::print_struct_size::<XTS_AES_128>("XTS_AES_128");
-    bench::print_struct_size::<XTS_AES_256>("XTS_AES_256");
+    bench::print_struct_size::<XTS_AES_128_Key>("XTS_AES_128_Key");
+    bench::print_struct_size::<XTS_AES_256_Key>("XTS_AES_256_Key");
 }
 
 /// The XTS key, built out of line so that its frame is a sibling of the operation's.
@@ -165,12 +165,12 @@ where
 /// Every XTS bench, so that a build with `main` calling this keeps all of them for the
 /// frame-layout remarks.
 fn xts_all() {
-    xts_key_construction::<XTS_AES_128, 32>("XTS_AES_128", &XTS_KEY_128);
-    xts_encrypt::<AES128Internal, 32>("XTS_AES_128", &XTS_KEY_128);
-    xts_decrypt::<AES128Internal, 32>("XTS_AES_128", &XTS_KEY_128);
-    xts_key_construction::<XTS_AES_256, 64>("XTS_AES_256", &XTS_KEY_256);
-    xts_encrypt::<AES256Internal, 64>("XTS_AES_256", &XTS_KEY_256);
-    xts_decrypt::<AES256Internal, 64>("XTS_AES_256", &XTS_KEY_256);
+    xts_key_construction::<XTS_AES_128_Key, 32>("XTS_AES_128_Key", &XTS_KEY_128);
+    xts_encrypt::<AES128Internal, 32>("XTS_AES_128_Key", &XTS_KEY_128);
+    xts_decrypt::<AES128Internal, 32>("XTS_AES_128_Key", &XTS_KEY_128);
+    xts_key_construction::<XTS_AES_256_Key, 64>("XTS_AES_256_Key", &XTS_KEY_256);
+    xts_encrypt::<AES256Internal, 64>("XTS_AES_256_Key", &XTS_KEY_256);
+    xts_decrypt::<AES256Internal, 64>("XTS_AES_256_Key", &XTS_KEY_256);
 }
 
 fn main() {
@@ -201,10 +201,10 @@ fn main() {
     // bench::encrypt_4blocks::<AES256Internal, 32>("AES256Internal", &KEY_256)
     // bench::decrypt_4blocks::<AES256Internal, 32>("AES256Internal", &KEY_256)
     // xts_all()
-    // xts_key_construction::<XTS_AES_128, 32>("XTS_AES_128", &XTS_KEY_128)
-    // xts_encrypt::<AES128Internal, 32>("XTS_AES_128", &XTS_KEY_128)
-    // xts_decrypt::<AES128Internal, 32>("XTS_AES_128", &XTS_KEY_128)
-    // xts_key_construction::<XTS_AES_256, 64>("XTS_AES_256", &XTS_KEY_256)
-    // xts_encrypt::<AES256Internal, 64>("XTS_AES_256", &XTS_KEY_256)
-    // xts_decrypt::<AES256Internal, 64>("XTS_AES_256", &XTS_KEY_256)
+    // xts_key_construction::<XTS_AES_128_Key, 32>("XTS_AES_128_Key", &XTS_KEY_128)
+    // xts_encrypt::<AES128Internal, 32>("XTS_AES_128_Key", &XTS_KEY_128)
+    // xts_decrypt::<AES128Internal, 32>("XTS_AES_128_Key", &XTS_KEY_128)
+    // xts_key_construction::<XTS_AES_256_Key, 64>("XTS_AES_256_Key", &XTS_KEY_256)
+    // xts_encrypt::<AES256Internal, 64>("XTS_AES_256_Key", &XTS_KEY_256)
+    // xts_decrypt::<AES256Internal, 64>("XTS_AES_256_Key", &XTS_KEY_256)
 }

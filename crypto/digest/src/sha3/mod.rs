@@ -5,9 +5,9 @@
 //! * SHA3 [`Hash`] functions.
 //! * SHAKE [`XOF`] functions.
 //! * The SP 800-185 functions: cSHAKE ([`XOF`]), KMAC ([`MACGenerator`] / [`MACVerifier`]
-//!   workers, from a `KMAC128Key` / `KMAC256Key`), TupleHash and ParallelHash
-//!   ([`Hash`]), and their arbitrary-output-length forms KMACXOF, TupleHashXOF and
-//!   ParallelHashXOF ([`XOF`]).
+//!   workers, from a `KMAC128Key` / `KMAC256Key`), ParallelHash ([`Hash`]) and its
+//!   arbitrary-output-length form ParallelHashXOF ([`XOF`]), KMACXOF ([`XOF`]), and TupleHash
+//!   and TupleHashXOF, which take their input an element at a time and so implement neither.
 //!
 //! # Usage Examples
 //! ## Hash
@@ -66,12 +66,13 @@
 //!
 //! The simplest usage is via the static functions. The following example produces a 16 byte (128-bit) and 16KiB output:
 //!```
+//! use bouncycastle_core::traits::XOFOneShot;
 //! use bouncycastle_core::traits::XOF;
 //! use bouncycastle_digest::sha3;
 //!
 //! let data: &[u8] = b"Hello, world!";
-//! let output_16byte: Vec<u8> = sha3::SHAKE128::new().xof(data, 16);
-//! let output_16KiB: Vec<u8> = sha3::SHAKE128::new().xof(data, 16 * 1024);
+//! let output_16byte: Vec<u8> = sha3::SHAKE128::xof(data, 16);
+//! let output_16KiB: Vec<u8> = sha3::SHAKE128::xof(data, 16 * 1024);
 //! ```
 //!
 //! [`XOF`] extends [`Hash`], so SHAKE takes input through [`Hash::do_update`] like any other hash.
@@ -208,7 +209,8 @@
 //!   (checked on x86-64 and aarch64): an unoptimised build's larger frame is not covered. It
 //!   costs 3 to 4% of hashing time on x86-64 and 336 bytes of stack below the caller.
 //! * KMAC's security rests on its key and output lengths (SP 800-185 Sec 8.4): the key check is
-//!   [`kmac::KMACKeyInternal::with_params`]'s, with `with_params_allow_weak` as the bypass, and
+//!   [`kmac::KMACKeyInternal::from_key_material_with_customization`]'s, with its `_allow_weak`
+//!   form as the bypass, and
 //!   the output length is the key type's const parameter, with a length shorter than 8 bytes the
 //!   caller's to justify (Sec 8.4.2: never below 4, and below 8 only after a risk analysis).
 //! * cSHAKE has SHAKE's prefix property; the fixed-length KMAC, TupleHash and ParallelHash do

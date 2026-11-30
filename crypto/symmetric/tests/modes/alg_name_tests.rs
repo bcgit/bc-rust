@@ -9,10 +9,11 @@ mod common;
 use bouncycastle_core::hazmat::Mode;
 use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, Ecb};
+use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{
-    Blocks, CBC, CCM, CCM_Packet, CFB, CFB8, CTR, Cbc, CcmPacketDecryptor, CcmPacketEncryptor, Cfb,
-    Cfb8, Cmac, Ctr, Gcm, Gmac, Kw, Kwp, ModeNames, OFB, Ofb,
+    Blocks, CBC, CBCWorker, CCM, CCM_Packet, CCMPacketDecryptor, CCMPacketEncryptor, CFB, CFB8,
+    CFB8Worker, CFBWorker, CMACWorker, CTR, CTRWorker, GCMWorker, GMACWorker, KWPWorker, KWWorker,
+    ModeNames, OFB, OFBWorker,
 };
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
@@ -51,45 +52,45 @@ fn the_toy_names_every_mode_differently() {
 
 #[test]
 fn each_mode_reports_its_own_name() {
-    check::<Cbc<'_, Toy, Encrypting, 16>>(Toy::CBC_ALG_NAME);
-    check::<Cbc<'_, Toy, Decrypting, 16>>(Toy::CBC_ALG_NAME);
-    check::<Ecb<'_, Toy, Encrypting, 16>>(Toy::ECB_ALG_NAME);
-    check::<Ecb<'_, Toy, Decrypting, 16>>(Toy::ECB_ALG_NAME);
-    check::<Cfb<'_, Toy, Encrypting, 16>>(Toy::CFB_ALG_NAME);
-    check::<Cfb<'_, Toy, Decrypting, 16>>(Toy::CFB_ALG_NAME);
-    check::<Cfb8<'_, Toy, Encrypting, 16>>(Toy::CFB8_ALG_NAME);
-    check::<Cfb8<'_, Toy, Decrypting, 16>>(Toy::CFB8_ALG_NAME);
-    check::<Gcm<'_, Toy, Encrypting, 16>>(Toy::GCM_ALG_NAME);
-    check::<Gcm<'_, Toy, Decrypting, 16>>(Toy::GCM_ALG_NAME);
-    check::<CcmPacketEncryptor<'_, Toy, 16, 12, 16, 16, 32>>(Toy::CCM_ALG_NAME);
-    check::<CcmPacketDecryptor<'_, Toy, 16, 12, 16, 16, 32>>(Toy::CCM_ALG_NAME);
-    check::<Cmac<'_, Toy, Encrypting, 16>>(Toy::CMAC_ALG_NAME);
-    check::<Cmac<'_, Toy, Decrypting, 16>>(Toy::CMAC_ALG_NAME);
-    check::<Gmac<'_, Toy, Encrypting, 16>>(Toy::GMAC_ALG_NAME);
-    check::<Gmac<'_, Toy, Decrypting, 16>>(Toy::GMAC_ALG_NAME);
-    check::<Kw<'_, Toy, Encrypting>>(Toy::KW_ALG_NAME);
-    check::<Kw<'_, Toy, Decrypting>>(Toy::KW_ALG_NAME);
-    check::<Kwp<'_, Toy, Encrypting>>(Toy::KWP_ALG_NAME);
-    check::<Kwp<'_, Toy, Decrypting>>(Toy::KWP_ALG_NAME);
+    check::<CBCWorker<'_, Toy, Encrypting, 16>>(Toy::CBC_ALG_NAME);
+    check::<CBCWorker<'_, Toy, Decrypting, 16>>(Toy::CBC_ALG_NAME);
+    check::<ECBWorker<'_, Toy, Encrypting, 16>>(Toy::ECB_ALG_NAME);
+    check::<ECBWorker<'_, Toy, Decrypting, 16>>(Toy::ECB_ALG_NAME);
+    check::<CFBWorker<'_, Toy, Encrypting, 16>>(Toy::CFB_ALG_NAME);
+    check::<CFBWorker<'_, Toy, Decrypting, 16>>(Toy::CFB_ALG_NAME);
+    check::<CFB8Worker<'_, Toy, Encrypting, 16>>(Toy::CFB8_ALG_NAME);
+    check::<CFB8Worker<'_, Toy, Decrypting, 16>>(Toy::CFB8_ALG_NAME);
+    check::<GCMWorker<'_, Toy, Encrypting, 16>>(Toy::GCM_ALG_NAME);
+    check::<GCMWorker<'_, Toy, Decrypting, 16>>(Toy::GCM_ALG_NAME);
+    check::<CCMPacketEncryptor<'_, Toy, 16, 12, 16, 16, 32>>(Toy::CCM_ALG_NAME);
+    check::<CCMPacketDecryptor<'_, Toy, 16, 12, 16, 16, 32>>(Toy::CCM_ALG_NAME);
+    check::<CMACWorker<'_, Toy, Encrypting, 16>>(Toy::CMAC_ALG_NAME);
+    check::<CMACWorker<'_, Toy, Decrypting, 16>>(Toy::CMAC_ALG_NAME);
+    check::<GMACWorker<'_, Toy, Encrypting, 16>>(Toy::GMAC_ALG_NAME);
+    check::<GMACWorker<'_, Toy, Decrypting, 16>>(Toy::GMAC_ALG_NAME);
+    check::<KWWorker<'_, Toy, Encrypting>>(Toy::KW_ALG_NAME);
+    check::<KWWorker<'_, Toy, Decrypting>>(Toy::KW_ALG_NAME);
+    check::<KWPWorker<'_, Toy, Encrypting>>(Toy::KWP_ALG_NAME);
+    check::<KWPWorker<'_, Toy, Decrypting>>(Toy::KWP_ALG_NAME);
 }
 
 /// The padding layer and the stream-cipher wrapper add no name of their own.
 #[test]
 fn the_wrappers_forward_the_inner_name() {
-    check::<Ctr<'_, Toy, Encrypting, 16, 12>>(Toy::CTR_ALG_NAME);
-    check::<Ctr<'_, Toy, Decrypting, 16, 12>>(Toy::CTR_ALG_NAME);
-    check::<Ofb<'_, Toy, Encrypting, 16>>(Toy::OFB_ALG_NAME);
-    check::<Ofb<'_, Toy, Decrypting, 16>>(Toy::OFB_ALG_NAME);
-    check::<PaddedBlockCipherEncryptor<Cbc<'_, Toy, Encrypting, 16>, PKCS7, 16, 16>>(
+    check::<CTRWorker<'_, Toy, Encrypting, 16, 12>>(Toy::CTR_ALG_NAME);
+    check::<CTRWorker<'_, Toy, Decrypting, 16, 12>>(Toy::CTR_ALG_NAME);
+    check::<OFBWorker<'_, Toy, Encrypting, 16>>(Toy::OFB_ALG_NAME);
+    check::<OFBWorker<'_, Toy, Decrypting, 16>>(Toy::OFB_ALG_NAME);
+    check::<PaddedBlockCipherEncryptor<CBCWorker<'_, Toy, Encrypting, 16>, PKCS7, 16, 16>>(
         Toy::CBC_ALG_NAME,
     );
-    check::<PaddedBlockCipherDecryptor<Cbc<'_, Toy, Decrypting, 16>, PKCS7, 16, 16>>(
+    check::<PaddedBlockCipherDecryptor<CBCWorker<'_, Toy, Decrypting, 16>, PKCS7, 16, 16>>(
         Toy::CBC_ALG_NAME,
     );
-    check::<PaddedBlockCipherEncryptor<Ecb<'_, Toy, Encrypting, 16>, NoPadding, 0, 16>>(
+    check::<PaddedBlockCipherEncryptor<ECBWorker<'_, Toy, Encrypting, 16>, NoPadding, 0, 16>>(
         Toy::ECB_ALG_NAME,
     );
-    check::<PaddedBlockCipherDecryptor<Ecb<'_, Toy, Decrypting, 16>, NoPadding, 0, 16>>(
+    check::<PaddedBlockCipherDecryptor<ECBWorker<'_, Toy, Decrypting, 16>, NoPadding, 0, 16>>(
         Toy::ECB_ALG_NAME,
     );
 }

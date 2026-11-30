@@ -8,7 +8,7 @@
 //! [`ConcatKDF<H>`] is the function over any hash that implements [`ConcatKDFParams`]; the aliases
 //! [`ConcatKDF_SHA224`] to [`ConcatKDF_SHA3_512`] are the instantiations over the SHA-2 and SHA-3
 //! hashes of the Section 4.2 Table 1 that the library has (all but SHA-1). An instance and the
-//! `FixedInfo` are the `bouncycastle_core::kdf_params::KdfParams` a key-agreement role impl is made
+//! `FixedInfo` are the `bouncycastle_core::kdf_params::KDFParams` a key-agreement role impl is made
 //! from.
 //!
 //! # Usage Examples
@@ -72,7 +72,7 @@ use crate::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token, label_kdf_output};
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, HashAlgParams, HashOneShot, KDF};
@@ -202,7 +202,7 @@ impl<H: ConcatKDFParams> Algorithm for ConcatKDF<H> {
 
 /// The KDF is made from nothing but its hash, which the type names, so it describes itself:
 /// the engine is a fresh instance.
-impl<H: ConcatKDFParams> KdfDescription for ConcatKDF<H> {
+impl<H: ConcatKDFParams> KDFDescription for ConcatKDF<H> {
     type Engine = Self;
 
     fn engine(&self) -> Result<Self, KDFError> {

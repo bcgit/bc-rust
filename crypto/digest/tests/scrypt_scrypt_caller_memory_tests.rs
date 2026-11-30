@@ -4,7 +4,7 @@
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_digest::scrypt::{SCrypt, ScryptParams};
+use bouncycastle_digest::scrypt::{Scrypt, ScryptParams};
 
 #[path = "scrypt_common/mod.rs"]
 mod common;
@@ -20,7 +20,7 @@ fn rfc_7914_section_12_in_caller_memory() {
         let mut work = vec![0xEEu8; params.work_len() + 1];
         let mut out = KeyMaterial::<64>::new();
         let written =
-            SCrypt::new(s, params).derive_with_memory_out(&password(p), 64, &mut work, &mut out);
+            Scrypt::new(s, params).derive_with_memory_out(&password(p), 64, &mut work, &mut out);
         assert_eq!(written, Ok(64), "vector {index}");
         assert_eq!(out.ref_to_bytes(), &expected[..], "vector {index}");
         assert!(work[..params.work_len()].iter().all(|b| *b == 0), "vector {index}");
@@ -32,7 +32,7 @@ fn rfc_7914_section_12_in_caller_memory() {
 fn bad_requests_are_refused_in_caller_memory() {
     let p = password(b"password");
     let params = ScryptParams::new(4, 1, 1).unwrap();
-    let kdf = SCrypt::new(b"salt", params);
+    let kdf = Scrypt::new(b"salt", params);
     let stale = || {
         let mut out = KeyMaterial::<32>::new();
         out.set_bytes_as_type(&[0xAA; 32], KeyType::CryptographicRandom).unwrap();

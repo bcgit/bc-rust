@@ -1,27 +1,7 @@
-//! RSA key material and the signature keys over it. [`RsaPublicComponents`] (RFC 8017 §3.1's
-//! `(n, e)`) and [`RsaPrivateComponents`] (§3.2's "second representation", the CRT quintuple
-//! `p`, `q`, `dP`, `dQ`, `qInv`, with `e`), generic over the modulus size [`RsaSize`], are what a key is
-//! made of and implement no role. [`RsaPublicKey<A>`] and [`RsaPrivateKey<A>`] wrap them for one
-//! signature algorithm `A` ([`RsaSignatureAlgorithm`]: `RSASSA_PSS<RSA2048, SHA256>` and so on),
-//! so a key signs and verifies under the scheme and hash its type names, `sk.sign(..)` and
-//! `pk.verify(..)`, and a PSS key cannot sign PKCS#1 v1.5: SP 800-57 Part 1 Rev. 5's one scheme
-//! per key pair, in the type system, as the ECDSA keys carry their curve and hash. The
-//! key-establishment keys of [`crate::rsa::rsasve`] wrap the same components under the KEM roles.
-//!
-//! Components come either from [`crate::rsa::keygen`] (FIPS 186-5 Appendix A.1.3, through
-//! [`RsaSigningSize::keygen`] and the generators of [`crate::rsa::size::SignatureKeyPair`]) or from
-//! externally supplied key material (CAVP and Wycheproof vectors, a key produced by another
-//! implementation) through [`RsaPrivateComponents::from_crt_components`] or the keys' own
-//! `from_crt_components`. RFC 8017's first representation, the plain `(n, d)` pair, is not
-//! supported: every real RSA private key ships as the CRT form because CRT-based signing (RFC
-//! 8017 §5.2.1 step 2.b) is the only signing path this module implements.
-//!
-//! The keys implement `bouncycastle_core`'s `PublicKey` / `PrivateKey`, the
-//! private key only at a [`RsaSigningSize`], with the byte layouts described on the components.
-//! The scheme is not encoded, so a key file is decoded under the key type it is for.
+//! RSA key material and the signature keys over it; the overview is on [`RSAPrivateComponents`].
 
-use crate::rsa::rsassa::RsaSignatureAlgorithm;
-use crate::rsa::size::{RsaSigningSize, RsaSize};
+use crate::rsa::rsassa::RSASignatureAlgorithm;
+use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
@@ -32,7 +12,7 @@ use core::fmt::{Debug, Display, Formatter};
 use core::marker::PhantomData;
 
 /// RSA public key material: RFC 8017 §3.1's `(n, e)`, at the size `K`. Not a key: the keys over
-/// it are [`RsaPublicKey`] and [`crate::rsa::rsasve::RsaKEMPublicKey`].
+/// it are [`RSAPublicKey`] and [`crate::rsa::RSAKEMPublicKey`].
 ///
 /// # Encoding
 ///
@@ -42,13 +22,13 @@ use core::marker::PhantomData;
 /// layout that round-trips, for `cli/src/rsa_cmd.rs` to read and write public keys as files.
 /// Decoding validates `(n, e)` the same way [`Self::new`] does; the scheme is not encoded.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RsaPublicComponents<K: RsaSize> {
+pub struct RSAPublicComponents<K: RSASize> {
     n: K::Limbs,
     e: u64,
 }
 
 /// Whether the modulus's top bit is set: `n` has exactly the size's bit length, `K::BITS`.
-fn has_full_bit_length<K: RsaSize>(n: &K::Limbs) -> bool {
+fn has_full_bit_length<K: RSASize>(n: &K::Limbs) -> bool {
     n.as_ref()[n.as_ref().len() - 1] >> 63 == 1
 }
 
@@ -88,7 +68,7 @@ const INTEGER_TOO_LONG: SignatureError =
 
 /// A prime-width component given as a big-endian integer of any length, into `out`, staged
 /// through a `Secret` that is scrubbed on the way out.
-fn half_limbs_from_be<K: RsaSigningSize>(
+fn half_limbs_from_be<K: RSASigningSize>(
     bytes: &[u8],
     out: &mut K::HalfLimbs,
 ) -> Result<(), SignatureError> {
@@ -110,7 +90,7 @@ fn check_public_exponent(e: u64) -> Result<(), SignatureError> {
     Ok(())
 }
 
-impl<K: RsaSize> RsaPublicComponents<K> {
+impl<K: RSASize> RSAPublicComponents<K> {
     /// Builds a public key from its modulus and exponent. Returns
     /// `Err(`[`SignatureError::DecodingError`]`)` if `n` is even (a product of two odd primes
     /// never is), if `n` is not exactly `K::BITS` bits long (its top bit is clear), or if `e`
@@ -154,13 +134,13 @@ impl<K: RsaSize> RsaPublicComponents<K> {
     }
 
     /// A copy of these components as the public key of `A`.
-    pub fn key<A: RsaSignatureAlgorithm<Size = K>>(&self) -> RsaPublicKey<A> {
-        RsaPublicKey::from_components(self.clone())
+    pub fn key<A: RSASignatureAlgorithm<Size = K>>(&self) -> RSAPublicKey<A> {
+        RSAPublicKey::from_components(self.clone())
     }
 
     /// These components as the public key of `A`.
-    pub fn into_key<A: RsaSignatureAlgorithm<Size = K>>(self) -> RsaPublicKey<A> {
-        RsaPublicKey::from_components(self)
+    pub fn into_key<A: RSASignatureAlgorithm<Size = K>>(self) -> RSAPublicKey<A> {
+        RSAPublicKey::from_components(self)
     }
 
     /// The `# Encoding` layout.
@@ -188,19 +168,41 @@ impl<K: RsaSize> RsaPublicComponents<K> {
 /// `dP`, `dQ`, `qInv`, at the size `K`, each component a prime-width integer (`K::HalfLimbs`),
 /// and the public exponent `e`, which every private-key operation checks its result against
 /// (the `rsa` module's `# Security Considerations`).
-/// Not a key: the keys over it are [`RsaPrivateKey`] and [`crate::rsa::rsasve::RsaKEMPrivateKey`].
+/// Not a key: the keys over it are [`RSAPrivateKey`] and [`crate::rsa::RSAKEMPrivateKey`].
 ///
 /// # Encoding
 ///
 /// The keys' `PrivateKey::encode`/`from_bytes`, at a signing size, use the raw layout
 /// `p || q || dP || dQ || qInv || e`: the five CRT components each `K::K_LEN / 2` big-endian
 /// bytes, then `e` as 8 big-endian bytes, `K::SK_LEN = 5 * K::K_LEN / 2 + 8` in all. Not an
-/// RFC 8017 or ASN.1 format -- see [`RsaPublicComponents`]'s `# Encoding` for why -- just a
+/// RFC 8017 or ASN.1 format -- see [`RSAPublicComponents`]'s `# Encoding` for why -- just a
 /// fixed-width layout that round-trips, for `cli/src/rsa_cmd.rs` to read and write private
 /// keys as files.
 /// Decoding validates the components the same way [`Self::from_crt_components`] does.
+///
+/// RSA key material and the signature keys over it. [`RSAPublicComponents`] (RFC 8017 §3.1's
+/// `(n, e)`) and [`RSAPrivateComponents`] (§3.2's "second representation", the CRT quintuple
+/// `p`, `q`, `dP`, `dQ`, `qInv`, with `e`), generic over the modulus size [`RSASize`], are what a key is
+/// made of and implement no role. [`RSAPublicKey<A>`] and [`RSAPrivateKey<A>`] wrap them for one
+/// signature algorithm `A` ([`RSASignatureAlgorithm`]: `RSASSA_PSS<RSA2048, SHA256>` and so on),
+/// so a key signs and verifies under the scheme and hash its type names, `sk.sign(..)` and
+/// `pk.verify(..)`, and a PSS key cannot sign PKCS#1 v1.5: SP 800-57 Part 1 Rev. 5's one scheme
+/// per key pair, in the type system, as the ECDSA keys carry their curve and hash. The
+/// key-establishment keys of [`RSASVE`](crate::rsa::RSASVE) wrap the same components under the KEM roles.
+///
+/// Components come either from [`crate::rsa::keygen`] (FIPS 186-5 Appendix A.1.3, through
+/// [`RSASigningSize::keygen`] and the keys' `generate`) or from
+/// externally supplied key material (CAVP and Wycheproof vectors, a key produced by another
+/// implementation) through [`RSAPrivateComponents::from_crt_components`] or the keys' own
+/// `from_crt_components`. RFC 8017's first representation, the plain `(n, d)` pair, is not
+/// supported: every real RSA private key ships as the CRT form because CRT-based signing (RFC
+/// 8017 §5.2.1 step 2.b) is the only signing path this module implements.
+///
+/// The keys implement `bouncycastle_core`'s `PublicKey` / `PrivateKey`, the
+/// private key only at a [`RSASigningSize`], with the byte layouts described on the components.
+/// The scheme is not encoded, so a key file is decoded under the key type it is for.
 #[derive(Debug, PartialEq, Eq)]
-pub struct RsaPrivateComponents<K: RsaSize> {
+pub struct RSAPrivateComponents<K: RSASize> {
     p: Secret<K::HalfLimbs>,
     q: Secret<K::HalfLimbs>,
     d_p: Secret<K::HalfLimbs>,
@@ -227,7 +229,7 @@ const COPY_STACK_FIXED: usize = 32;
 
 // Written out rather than derived, to run in a frame of its own: a copy of five secret
 // components passes through return slots that no `Secret` names.
-impl<K: RsaSize> Clone for RsaPrivateComponents<K> {
+impl<K: RSASize> Clone for RSAPrivateComponents<K> {
     fn clone(&self) -> Self {
         let _wipe =
             WipeStackBelowScaledOnDrop::<K::Limbs, COPY_STACK_PER_LIMB, COPY_STACK_FIXED>::new();
@@ -235,7 +237,7 @@ impl<K: RsaSize> Clone for RsaPrivateComponents<K> {
     }
 }
 
-impl<K: RsaSize> RsaPrivateComponents<K> {
+impl<K: RSASize> RSAPrivateComponents<K> {
     /// The copy [`Clone::clone`] makes. Never inlined, so that what it leaves lies below its
     /// caller's frame, where [`wipe_stack_below_scaled`] reaches it.
     #[inline(never)]
@@ -254,7 +256,7 @@ impl<K: RsaSize> RsaPrivateComponents<K> {
 
 // The constructors are a signing size's: RSA-1024 and RSA-1536 verify only, so no private key
 // value exists at those sizes (the `rsa` module's `# Scope`).
-impl<K: RsaSigningSize> RsaPrivateComponents<K> {
+impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// Builds a private key from its CRT components and the public exponent of its key pair,
     /// computing `n = p * q`. Returns `Err(`[`SignatureError::DecodingError`]`)` if `p` or `q`
     /// is even, `p == q`, `dP`, `dQ` or `qInv` is not below its prime, `n` is not exactly
@@ -527,7 +529,7 @@ impl<K: RsaSigningSize> RsaPrivateComponents<K> {
         }
 
         // `p * q` is exact, never reduced, since it is the modulus itself, and must be full
-        // length for the reason `RsaPublicComponents::new` gives.
+        // length for the reason `RSAPublicComponents::new` gives.
         let n = K::modulus_from_primes(p, q);
         if !has_full_bit_length::<K>(&n) {
             return Err(MODULUS_NOT_FULL_LENGTH);
@@ -571,7 +573,7 @@ impl<K: RsaSigningSize> RsaPrivateComponents<K> {
     }
 }
 
-impl<K: RsaSigningSize> RsaPrivateComponents<K> {
+impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// Validates the key pair these components and their `n` and `e` make, as SP 800-56B Rev. 2
     /// §6.4.1.4.3 (`crt_pkv`) does: beyond what the constructor checked, that `e` is at least
     /// 65,537, that `p` and `q` are each at least `sqrt(2) * 2^(nBits/2 - 1)`, more than
@@ -580,14 +582,14 @@ impl<K: RsaSigningSize> RsaPrivateComponents<K> {
     /// generation passes; this is for a key from elsewhere.
     ///
     /// Primality is the Miller-Rabin test with bases from `rng`, at
-    /// [`VALIDATION_MR_ROUNDS`](RsaSigningSize::VALIDATION_MR_ROUNDS) rounds, so that a composite
+    /// [`VALIDATION_MR_ROUNDS`](RSASigningSize::VALIDATION_MR_ROUNDS) rounds, so that a composite
     /// passes with probability at most `2^-ES(nBits)` however it was chosen. That is the work
     /// of about that many private-key operations: 56 at RSA-2048.
     ///
     /// # Errors
     /// [`SignatureError::DecodingError`], naming the criterion, if the key pair is not valid;
     /// [`SignatureError::RNGError`] if `rng` is weaker than the size's
-    /// [`STRENGTH`](RsaSize::STRENGTH) or fails to deliver; [`SignatureError::GenericError`] if
+    /// [`STRENGTH`](RSASize::STRENGTH) or fails to deliver; [`SignatureError::GenericError`] if
     /// it gave no usable Miller-Rabin base in 128 draws.
     ///
     /// # 🚨 Security Considerations 🚨
@@ -601,7 +603,7 @@ impl<K: RsaSigningSize> RsaPrivateComponents<K> {
     }
 }
 
-impl<K: RsaSize> RsaPrivateComponents<K> {
+impl<K: RSASize> RSAPrivateComponents<K> {
     /// The modulus `n = p * q`, as little-endian limbs.
     pub fn n(&self) -> &K::Limbs {
         &self.n
@@ -613,14 +615,14 @@ impl<K: RsaSize> RsaPrivateComponents<K> {
     }
 
     /// A copy of these components as the private key of `A`.
-    pub fn key<A: RsaSignatureAlgorithm<Size = K>>(&self) -> RsaPrivateKey<A> {
+    pub fn key<A: RSASignatureAlgorithm<Size = K>>(&self) -> RSAPrivateKey<A> {
         // The copy is made in the key, not handed to a constructor through this frame.
-        RsaPrivateKey { components: self.clone(), _alg: PhantomData }
+        RSAPrivateKey { components: self.clone(), _alg: PhantomData }
     }
 
     /// These components as the private key of `A`.
-    pub fn into_key<A: RsaSignatureAlgorithm<Size = K>>(self) -> RsaPrivateKey<A> {
-        RsaPrivateKey::from_components(self)
+    pub fn into_key<A: RSASignatureAlgorithm<Size = K>>(self) -> RSAPrivateKey<A> {
+        RSAPrivateKey::from_components(self)
     }
 
     /// The components a key generated with `keygen_out` starts from: all zero, which is not
@@ -676,7 +678,7 @@ impl<K: RsaSize> RsaPrivateComponents<K> {
     }
 }
 
-impl<K: RsaSigningSize> RsaPrivateComponents<K> {
+impl<K: RSASigningSize> RSAPrivateComponents<K> {
     /// The `# Encoding` layout.
     pub(in crate::rsa) fn encode_raw(&self) -> K::PrivateKeyEncoded {
         let _wipe =
@@ -759,43 +761,43 @@ impl<K: RsaSigningSize> RsaPrivateComponents<K> {
     }
 }
 
-/// An RSA public key for the signature algorithm `A`: [`RsaPublicComponents`] under
+/// An RSA public key for the signature algorithm `A`: [`RSAPublicComponents`] under
 /// [`VerifyingKey`](bouncycastle_core::signature_key::VerifyingKey) for `A`, so `pk.verify(..)`
 /// is `A`'s verification. The same bytes decoded under another `A` are another key.
-pub struct RsaPublicKey<A: RsaSignatureAlgorithm> {
-    components: RsaPublicComponents<A::Size>,
+pub struct RSAPublicKey<A: RSASignatureAlgorithm> {
+    components: RSAPublicComponents<A::Size>,
     _alg: PhantomData<A>,
 }
 
-impl<A: RsaSignatureAlgorithm> RsaPublicKey<A> {
-    /// A key from its modulus and exponent, validated as [`RsaPublicComponents::new`] validates.
+impl<A: RSASignatureAlgorithm> RSAPublicKey<A> {
+    /// A key from its modulus and exponent, validated as [`RSAPublicComponents::new`] validates.
     ///
     /// # Errors
-    /// As [`RsaPublicComponents::new`].
-    pub fn new(n: &<A::Size as RsaSize>::Limbs, e: u64) -> Result<Self, SignatureError> {
-        Ok(Self::from_components(RsaPublicComponents::new(n, e)?))
+    /// As [`RSAPublicComponents::new`].
+    pub fn new(n: &<A::Size as RSASize>::Limbs, e: u64) -> Result<Self, SignatureError> {
+        Ok(Self::from_components(RSAPublicComponents::new(n, e)?))
     }
 
-    /// As [`RsaPublicComponents::from_be`].
+    /// As [`RSAPublicComponents::from_be`].
     ///
     /// # Errors
-    /// As [`RsaPublicComponents::from_be`].
+    /// As [`RSAPublicComponents::from_be`].
     pub fn from_be(n: &[u8], e: &[u8]) -> Result<Self, SignatureError> {
-        Ok(Self::from_components(RsaPublicComponents::from_be(n, e)?))
+        Ok(Self::from_components(RSAPublicComponents::from_be(n, e)?))
     }
 
     /// A key over validated components.
-    pub fn from_components(components: RsaPublicComponents<A::Size>) -> Self {
+    pub fn from_components(components: RSAPublicComponents<A::Size>) -> Self {
         Self { components, _alg: PhantomData }
     }
 
     /// The components.
-    pub fn components(&self) -> &RsaPublicComponents<A::Size> {
+    pub fn components(&self) -> &RSAPublicComponents<A::Size> {
         &self.components
     }
 
     /// The modulus `n`, as little-endian limbs.
-    pub fn n(&self) -> &<A::Size as RsaSize>::Limbs {
+    pub fn n(&self) -> &<A::Size as RSASize>::Limbs {
         self.components.n()
     }
 
@@ -806,33 +808,33 @@ impl<A: RsaSignatureAlgorithm> RsaPublicKey<A> {
 }
 
 // Written out rather than derived: a derive would bound `A`, which is a marker.
-impl<A: RsaSignatureAlgorithm> Clone for RsaPublicKey<A> {
+impl<A: RSASignatureAlgorithm> Clone for RSAPublicKey<A> {
     fn clone(&self) -> Self {
         Self { components: self.components.clone(), _alg: PhantomData }
     }
 }
 
-impl<A: RsaSignatureAlgorithm> Debug for RsaPublicKey<A> {
+impl<A: RSASignatureAlgorithm> Debug for RSAPublicKey<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RsaPublicKey")
+        f.debug_struct("RSAPublicKey")
             .field("algorithm", &A::ALG_NAME)
             .field("components", &self.components)
             .finish()
     }
 }
 
-impl<A: RsaSignatureAlgorithm> PartialEq for RsaPublicKey<A> {
+impl<A: RSASignatureAlgorithm> PartialEq for RSAPublicKey<A> {
     fn eq(&self, other: &Self) -> bool {
         self.components == other.components
     }
 }
 
-impl<A: RsaSignatureAlgorithm> Eq for RsaPublicKey<A> {}
+impl<A: RSASignatureAlgorithm> Eq for RSAPublicKey<A> {}
 
-impl<A, const PK_LEN: usize> PublicKey<PK_LEN> for RsaPublicKey<A>
+impl<A, const PK_LEN: usize> PublicKey<PK_LEN> for RSAPublicKey<A>
 where
-    A: RsaSignatureAlgorithm,
-    A::Size: RsaSize<PublicKeyEncoded = [u8; PK_LEN]>,
+    A: RSASignatureAlgorithm,
+    A::Size: RSASize<PublicKeyEncoded = [u8; PK_LEN]>,
 {
     fn encode(&self) -> [u8; PK_LEN] {
         self.components.encode_raw()
@@ -848,18 +850,18 @@ where
             KeyDecodingError("an RSA public key is the modulus length plus eight bytes")
         })?;
         Ok(Self::from_components(
-            RsaPublicComponents::from_bytes_raw(bytes).map_err(decoding_error)?,
+            RSAPublicComponents::from_bytes_raw(bytes).map_err(decoding_error)?,
         ))
     }
 }
 
-/// `RsaPublicKey<RSASSA-PSS-SHA256, RSA-2048> { n: <hex>, e: <hex> }`, `n` as one big-endian hex
+/// `RSAPublicKey<RSASSA-PSS-SHA256, RSA-2048> { n: <hex>, e: <hex> }`, `n` as one big-endian hex
 /// string (the limbs are stored least-significant first, so they are printed in reverse).
 /// Required by `PublicKey`'s `Display` supertrait; public data only, so nothing is
 /// redacted.
-impl<A: RsaSignatureAlgorithm> Display for RsaPublicKey<A> {
+impl<A: RSASignatureAlgorithm> Display for RSAPublicKey<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "RsaPublicKey<{}, {}> {{ n: ", A::ALG_NAME, A::Size::NAME)?;
+        write!(f, "RSAPublicKey<{}, {}> {{ n: ", A::ALG_NAME, A::Size::NAME)?;
         for limb in self.components.n().as_ref().iter().rev() {
             write!(f, "{limb:016x}")?;
         }
@@ -867,42 +869,42 @@ impl<A: RsaSignatureAlgorithm> Display for RsaPublicKey<A> {
     }
 }
 
-/// An RSA private key for the signature algorithm `A`: [`RsaPrivateComponents`] under
+/// An RSA private key for the signature algorithm `A`: [`RSAPrivateComponents`] under
 /// [`SigningKey`](bouncycastle_core::signature_key::SigningKey) or
 /// [`DeterministicSigningKey`](bouncycastle_core::signature_key::DeterministicSigningKey) for
 /// `A`, whichever `A`'s scheme is, so `sk.sign(..)` or `sk.sign_deterministic(..)` is `A`'s
-/// signing and no other scheme's. Exists only at a [`RsaSigningSize`].
-pub struct RsaPrivateKey<A: RsaSignatureAlgorithm> {
-    components: RsaPrivateComponents<A::Size>,
+/// signing and no other scheme's. Exists only at a [`RSASigningSize`].
+pub struct RSAPrivateKey<A: RSASignatureAlgorithm> {
+    components: RSAPrivateComponents<A::Size>,
     _alg: PhantomData<A>,
 }
 
-impl<A: RsaSignatureAlgorithm> RsaPrivateKey<A>
+impl<A: RSASignatureAlgorithm> RSAPrivateKey<A>
 where
-    A::Size: RsaSigningSize,
+    A::Size: RSASigningSize,
 {
     /// A key from its CRT components and public exponent, validated as
-    /// [`RsaPrivateComponents::from_crt_components`] validates.
+    /// [`RSAPrivateComponents::from_crt_components`] validates.
     ///
     /// # Errors
-    /// As [`RsaPrivateComponents::from_crt_components`].
+    /// As [`RSAPrivateComponents::from_crt_components`].
     pub fn from_crt_components(
-        p: &<A::Size as RsaSize>::HalfLimbs,
-        q: &<A::Size as RsaSize>::HalfLimbs,
-        d_p: &<A::Size as RsaSize>::HalfLimbs,
-        d_q: &<A::Size as RsaSize>::HalfLimbs,
-        q_inv: &<A::Size as RsaSize>::HalfLimbs,
+        p: &<A::Size as RSASize>::HalfLimbs,
+        q: &<A::Size as RSASize>::HalfLimbs,
+        d_p: &<A::Size as RSASize>::HalfLimbs,
+        d_q: &<A::Size as RSASize>::HalfLimbs,
+        q_inv: &<A::Size as RSASize>::HalfLimbs,
         e: u64,
     ) -> Result<Self, SignatureError> {
-        RsaPrivateComponents::from_crt_components_as(p, q, d_p, d_q, q_inv, e, |components| {
+        RSAPrivateComponents::from_crt_components_as(p, q, d_p, d_q, q_inv, e, |components| {
             components.map(Self::from_components)
         })
     }
 
-    /// As [`RsaPrivateComponents::from_be_crt`].
+    /// As [`RSAPrivateComponents::from_be_crt`].
     ///
     /// # Errors
-    /// As [`RsaPrivateComponents::from_be_crt`].
+    /// As [`RSAPrivateComponents::from_be_crt`].
     pub fn from_be_crt(
         p: &[u8],
         q: &[u8],
@@ -911,53 +913,53 @@ where
         q_inv: &[u8],
         e: &[u8],
     ) -> Result<Self, SignatureError> {
-        RsaPrivateComponents::from_be_crt_as(p, q, d_p, d_q, q_inv, e, |components| {
+        RSAPrivateComponents::from_be_crt_as(p, q, d_p, d_q, q_inv, e, |components| {
             components.map(Self::from_components)
         })
     }
 
-    /// As [`RsaPrivateComponents::from_primes`], whose Security Considerations apply.
+    /// As [`RSAPrivateComponents::from_primes`], whose Security Considerations apply.
     ///
     /// # Errors
-    /// As [`RsaPrivateComponents::from_primes`].
+    /// As [`RSAPrivateComponents::from_primes`].
     pub fn from_primes(
-        p: &<A::Size as RsaSize>::HalfLimbs,
-        q: &<A::Size as RsaSize>::HalfLimbs,
+        p: &<A::Size as RSASize>::HalfLimbs,
+        q: &<A::Size as RSASize>::HalfLimbs,
         e: u64,
     ) -> Result<Self, SignatureError> {
-        RsaPrivateComponents::from_primes_as(p, q, e, |components| {
+        RSAPrivateComponents::from_primes_as(p, q, e, |components| {
             components.map(Self::from_components)
         })
     }
 
-    /// As [`RsaPrivateComponents::from_be_primes`], whose Security Considerations apply.
+    /// As [`RSAPrivateComponents::from_be_primes`], whose Security Considerations apply.
     ///
     /// # Errors
-    /// As [`RsaPrivateComponents::from_be_primes`].
+    /// As [`RSAPrivateComponents::from_be_primes`].
     pub fn from_be_primes(p: &[u8], q: &[u8], e: &[u8]) -> Result<Self, SignatureError> {
-        RsaPrivateComponents::from_be_primes_as(p, q, e, |components| {
+        RSAPrivateComponents::from_be_primes_as(p, q, e, |components| {
             components.map(Self::from_components)
         })
     }
 }
 
-impl<A: RsaSignatureAlgorithm> RsaPrivateKey<A> {
-    /// The key [`SignatureKeyPair::generate_signature_key_out`](crate::rsa::size::SignatureKeyPair::generate_signature_key_out)
+impl<A: RSASignatureAlgorithm> RSAPrivateKey<A> {
+    /// The key [`generate_out`](KeyPairGenerator::generate_out)
     /// writes into: not a key until it has, so it signs nothing and has no public key
     /// ([`KeyMaterialError::ActingOnZeroizedKey`]), and it encodes as zeros.
     pub fn zeroized() -> Self {
-        Self { components: RsaPrivateComponents::zeroized(), _alg: PhantomData }
+        Self { components: RSAPrivateComponents::zeroized(), _alg: PhantomData }
     }
 
     /// The public key of the key pair, `(n, e)` under the same algorithm.
     ///
     /// # Errors
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
-    pub fn pub_key(&self) -> Result<RsaPublicKey<A>, SignatureError> {
+    pub fn pub_key(&self) -> Result<RSAPublicKey<A>, SignatureError> {
         if !self.components.is_filled() {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
-        Ok(RsaPublicKey::from_components(RsaPublicComponents {
+        Ok(RSAPublicKey::from_components(RSAPublicComponents {
             n: self.components.n,
             e: self.components.e,
         }))
@@ -973,22 +975,22 @@ impl<A: RsaSignatureAlgorithm> RsaPrivateKey<A> {
     }
 
     /// The components, to fill in place.
-    pub(in crate::rsa) fn components_mut(&mut self) -> &mut RsaPrivateComponents<A::Size> {
+    pub(in crate::rsa) fn components_mut(&mut self) -> &mut RSAPrivateComponents<A::Size> {
         &mut self.components
     }
 
     /// A key over validated components.
-    pub fn from_components(components: RsaPrivateComponents<A::Size>) -> Self {
+    pub fn from_components(components: RSAPrivateComponents<A::Size>) -> Self {
         Self { components, _alg: PhantomData }
     }
 
     /// The components.
-    pub fn components(&self) -> &RsaPrivateComponents<A::Size> {
+    pub fn components(&self) -> &RSAPrivateComponents<A::Size> {
         &self.components
     }
 
     /// The modulus `n = p * q`, as little-endian limbs.
-    pub fn n(&self) -> &<A::Size as RsaSize>::Limbs {
+    pub fn n(&self) -> &<A::Size as RSASize>::Limbs {
         self.components.n()
     }
 
@@ -998,14 +1000,21 @@ impl<A: RsaSignatureAlgorithm> RsaPrivateKey<A> {
     }
 }
 
-/// Generation is [`SignatureKeyPair::generate_signature_key_out`](crate::rsa::size::SignatureKeyPair::generate_signature_key_out)
-/// at the algorithm's size.
-impl<A: RsaSignatureAlgorithm> KeyPairGenerator for RsaPrivateKey<A>
+impl<A: RSASignatureAlgorithm> KeyPairGenerator for RSAPrivateKey<A>
 where
-    A::Size: RsaSigningSize,
+    A::Size: RSASigningSize,
 {
-    type PublicKey = RsaPublicKey<A>;
+    type PublicKey = RSAPublicKey<A>;
     type Error = SignatureError;
+
+    // The by-value form finishes inside key generation's wiped frame; the provided one would
+    // stage the new key in frames of its own.
+    fn generate(rng: &mut dyn RNG) -> Result<(RSAPublicKey<A>, Self), SignatureError> {
+        crate::rsa::keygen::keygen_as::<A::Size, _, _>(rng, |pair| {
+            let (pk, sk) = pair?;
+            Ok((RSAPublicKey::from_components(pk), RSAPrivateKey::from_components(sk)))
+        })
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()
@@ -1015,38 +1024,38 @@ where
         <A::Size as crate::rsa::size::SignatureKeyPair>::generate_signature_key_out(rng, sk)
     }
 
-    fn pub_key(&self) -> Result<RsaPublicKey<A>, SignatureError> {
+    fn pub_key(&self) -> Result<RSAPublicKey<A>, SignatureError> {
         self.pub_key()
     }
 }
 
-impl<A: RsaSignatureAlgorithm> Clone for RsaPrivateKey<A> {
+impl<A: RSASignatureAlgorithm> Clone for RSAPrivateKey<A> {
     fn clone(&self) -> Self {
         Self { components: self.components.clone(), _alg: PhantomData }
     }
 }
 
-impl<A: RsaSignatureAlgorithm> Debug for RsaPrivateKey<A> {
+impl<A: RSASignatureAlgorithm> Debug for RSAPrivateKey<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RsaPrivateKey")
+        f.debug_struct("RSAPrivateKey")
             .field("algorithm", &A::ALG_NAME)
             .field("components", &self.components)
             .finish()
     }
 }
 
-impl<A: RsaSignatureAlgorithm> PartialEq for RsaPrivateKey<A> {
+impl<A: RSASignatureAlgorithm> PartialEq for RSAPrivateKey<A> {
     fn eq(&self, other: &Self) -> bool {
         self.components == other.components
     }
 }
 
-impl<A: RsaSignatureAlgorithm> Eq for RsaPrivateKey<A> {}
+impl<A: RSASignatureAlgorithm> Eq for RSAPrivateKey<A> {}
 
-impl<A, const SK_LEN: usize> PrivateKey<SK_LEN> for RsaPrivateKey<A>
+impl<A, const SK_LEN: usize> PrivateKey<SK_LEN> for RSAPrivateKey<A>
 where
-    A: RsaSignatureAlgorithm,
-    A::Size: RsaSigningSize + RsaSize<PrivateKeyEncoded = [u8; SK_LEN]>,
+    A: RSASignatureAlgorithm,
+    A::Size: RSASigningSize + RSASize<PrivateKeyEncoded = [u8; SK_LEN]>,
 {
     fn encode(&self) -> [u8; SK_LEN] {
         self.components.encode_raw()
@@ -1063,7 +1072,7 @@ where
                 "an RSA private key is five components of half the modulus length and eight bytes",
             )
         })?;
-        RsaPrivateComponents::from_bytes_raw_as(bytes, |components| {
+        RSAPrivateComponents::from_bytes_raw_as(bytes, |components| {
             components.map(Self::from_components).map_err(decoding_error)
         })
     }
@@ -1103,7 +1112,7 @@ pub(in crate::rsa) fn decoding_error(e: SignatureError) -> KeyDecodingError {
 mod tests {
     use super::*;
 
-    impl<K: RsaSigningSize> RsaPrivateComponents<K> {
+    impl<K: RSASigningSize> RSAPrivateComponents<K> {
         /// The components as a key, with `n = p * q` and nothing checked.
         pub(in crate::rsa) fn unvalidated(
             p: &K::HalfLimbs,

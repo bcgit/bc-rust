@@ -3,8 +3,8 @@
 use bouncycastle_core_test_framework::key_pair::TestFrameworkKeyPairGenerator;
 use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
 use bouncycastle_ec::ed::ed25519::Ed25519PrivateKey;
-use bouncycastle_ec::ed::x448::X448PrivateKey;
-use bouncycastle_ec::ed::x25519::X25519PrivateKey;
+use bouncycastle_ec::x448::X448PrivateKey;
+use bouncycastle_ec::x25519::X25519PrivateKey;
 use bouncycastle_rng::DefaultRNG;
 
 #[test]

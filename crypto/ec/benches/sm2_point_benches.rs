@@ -1,16 +1,16 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 use bouncycastle_ec::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
 use bouncycastle_ec::hazmat::sm2_mul::multiply_point;
-use bouncycastle_ec::hazmat::sm2_point::Sm2JacobianPoint;
-use bouncycastle_ec::hazmat::sm2_scalar::Sm2Scalar;
+use bouncycastle_ec::hazmat::sm2_point::SM2JacobianPoint;
+use bouncycastle_ec::hazmat::sm2_scalar::SM2Scalar;
 
 fn bench_sm2_point(c: &mut Criterion) {
-    let g = Sm2JacobianPoint::from_affine(
-        Sm2FieldElement::from_limbs(G_X_LIMBS),
-        Sm2FieldElement::from_limbs(G_Y_LIMBS),
+    let g = SM2JacobianPoint::from_affine(
+        SM2FieldElement::from_limbs(G_X_LIMBS),
+        SM2FieldElement::from_limbs(G_Y_LIMBS),
     );
     let two_g = g.double();
 
@@ -27,7 +27,7 @@ fn bench_sm2_point(c: &mut Criterion) {
     for (i, limb) in k_limbs.iter_mut().enumerate() {
         *limb = 0x9E37_79B9_7F4A_7C15 ^ (i as u64);
     }
-    let k = Sm2Scalar::from_limbs(k_limbs);
+    let k = SM2Scalar::from_limbs(k_limbs);
     group.bench_function("multiply_point", |bencher| {
         bencher.iter(|| black_box(multiply_point(black_box(&k), black_box(&two_g))))
     });

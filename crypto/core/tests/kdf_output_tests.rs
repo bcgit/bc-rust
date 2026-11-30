@@ -1,7 +1,7 @@
-//! `hazmat::label_kdf_output` and `hazmat::KdfCredit`, the `KDF` trait's rule for typing derived
+//! `hazmat::label_kdf_output` and `hazmat::KDFCredit`, the `KDF` trait's rule for typing derived
 //! keying material.
 
-use bouncycastle_core::hazmat::{KdfCredit, do_hazardous_operations, label_kdf_output};
+use bouncycastle_core::hazmat::{KDFCredit, do_hazardous_operations, label_kdf_output};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 
@@ -147,9 +147,9 @@ fn the_running_account_is_the_rule() {
     let short = key(13, KeyType::CryptographicRandom);
     let zeroized = KeyMaterial::<64>::new();
 
-    let mut credit = KdfCredit::new();
+    let mut credit = KDFCredit::new();
     assert_eq!(credit.credited(), 0);
-    assert_eq!(KdfCredit::default().credited(), 0);
+    assert_eq!(KDFCredit::default().credited(), 0);
     for uncredited in [&unknown, &unstated, &short, &zeroized] {
         assert_eq!(credit.credit(uncredited), 0);
         assert_eq!(credit.credited(), 0);
@@ -161,7 +161,7 @@ fn the_running_account_is_the_rule() {
     assert_eq!(credit.credited(), 48);
     assert_eq!(after_one.credited(), 16, "a copy is its own account");
 
-    let labelled = |credit: &KdfCredit, len, seed_len, max_strength| {
+    let labelled = |credit: &KDFCredit, len, seed_len, max_strength| {
         let mut dkm = KeyMaterial::<64>::new();
         credit.label_output(len, seed_len, max_strength, &mut dkm).unwrap();
         assert_eq!(dkm.key_len(), len);
@@ -186,13 +186,13 @@ fn the_running_account_is_the_rule() {
         );
     }
     // Spelled out at the ends: nothing credited, and both keys.
-    assert_eq!(labelled(&KdfCredit::new(), 32, 16, MAX), UNKNOWN);
+    assert_eq!(labelled(&KDFCredit::new(), 32, 16, MAX), UNKNOWN);
     assert_eq!(labelled(&after_one, 32, 17, MAX), UNKNOWN);
     assert_eq!(labelled(&credit, 32, 48, MAX), random(SecurityStrength::_256bit));
     assert_eq!(labelled(&credit, 32, 49, MAX), UNKNOWN);
 
     // The same key given again counts again.
-    let mut twice = KdfCredit::new();
+    let mut twice = KDFCredit::new();
     twice.credit(&k32);
     twice.credit(&k32);
     assert_eq!(twice.credited(), 64);

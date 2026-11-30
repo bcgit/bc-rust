@@ -1,5 +1,5 @@
 //! Project Wycheproof's `aes_gcm_test.json` through `AES*Key<GCM>`, via the shared runner: the
-//! 96-bit-IV cases in both directions, the other IV lengths counted as outside `Gcm`'s shape, and
+//! 96-bit-IV cases in both directions, the other IV lengths counted as outside `GCMWorker`'s shape, and
 //! the valid empty-message cases run again as GMAC known answers through `AES*Key<GMAC>`.
 //! Requires the Wycheproof repository at `../wycheproof`; absent, the tests warn and pass.
 
@@ -20,7 +20,10 @@ fn wycheproof_aes_gcm_known_answer_tests() {
     assert!(counts.run() > 0, "expected the 96-bit-IV groups to be dispatchable");
     assert!(counts.valid > 0, "expected at least some valid cases to be run");
     assert!(counts.invalid > 0, "expected at least some invalid (tag-failure) cases to be run");
-    assert!(counts.unsupported > 0, "expected the other-IV-length cases to be outside Gcm's shape");
+    assert!(
+        counts.unsupported > 0,
+        "expected the other-IV-length cases to be outside GCMWorker's shape"
+    );
 }
 
 #[test]

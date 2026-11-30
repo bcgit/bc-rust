@@ -1,7 +1,7 @@
 //! `KeyPairGenerator` for ECC CDH keys on every curve, through the core test framework.
 
 use bouncycastle_core_test_framework::key_pair::TestFrameworkKeyPairGenerator;
-use bouncycastle_ec::eccdh::keys::ECCDHPrivateKey;
+use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_rng::DefaultRNG;
 

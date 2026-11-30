@@ -381,6 +381,27 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
     }
 }
 
+impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
+    /// One-shot: absorbs `data` and produces `result_len` bytes, read as
+    /// [`XOFSqueezer::do_output_final`](bouncycastle_core::traits::XOFSqueezer::do_output_final)
+    /// reads them. [`XOFOneShot`](bouncycastle_core::traits::XOFOneShot) is for the XOFs that
+    /// take no parameters; here they come with the instance, so the one-shot is a method.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn xof(self, data: &[u8], result_len: usize) -> alloc::vec::Vec<u8> {
+        let mut output = alloc::vec![0u8; result_len];
+        self.xof_out(data, &mut output);
+        output
+    }
+
+    /// As [`Self::xof`], into `output`, which is zeroized first; returns the bytes written.
+    pub fn xof_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
+        self.do_update(data);
+        self.finish_xof_into(&bouncycastle_core::hazmat::finish_token(), output)
+    }
+}
+
 impl<PARAMS: SHAKEParams> XOF for CSHAKEInternal<PARAMS> {
     type Squeezer = SHAKESqueezer<PARAMS>;
 

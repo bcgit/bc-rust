@@ -5,8 +5,8 @@
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{
-    BlockDecryptMode, BlockEncryptMode, EcbDecryptMode, EcbDecryptionKey, EcbEncryptMode,
-    EcbEncryptionKey, KeyExpansion, KeyUnwrapMode, KeyWrapMode, Mode, SymmetricDecryptMode,
+    BlockDecryptMode, BlockEncryptMode, ECBDecryptMode, ECBDecryptionKey, ECBEncryptMode,
+    ECBEncryptionKey, KeyExpansion, KeyUnwrapMode, KeyWrapMode, Mode, SymmetricDecryptMode,
     SymmetricEncryptMode,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -227,11 +227,11 @@ where
     }
 }
 
-impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> EcbEncryptionKey<KEY_LEN, BLOCK_LEN>
+impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBEncryptionKey<KEY_LEN, BLOCK_LEN>
     for TDESKey<P, M>
 where
     P: TDESEngine,
-    M: EcbEncryptMode<P, KEY_LEN, BLOCK_LEN>,
+    M: ECBEncryptMode<P, KEY_LEN, BLOCK_LEN>,
 {
     type Encryptor<'k>
         = M::Encryptor<'k>
@@ -243,11 +243,11 @@ where
     }
 }
 
-impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> EcbDecryptionKey<KEY_LEN, BLOCK_LEN>
+impl<P, M, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBDecryptionKey<KEY_LEN, BLOCK_LEN>
     for TDESKey<P, M>
 where
     P: TDESEngine,
-    M: EcbDecryptMode<P, KEY_LEN, BLOCK_LEN>,
+    M: ECBDecryptMode<P, KEY_LEN, BLOCK_LEN>,
 {
     type Decryptor<'k>
         = M::Decryptor<'k>

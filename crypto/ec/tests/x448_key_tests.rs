@@ -2,14 +2,17 @@ use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{KeyAgreementError, KeyDecodingError, KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::traits::KeyPairFromSeed;
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{Algorithm, AlgorithmOID, PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::ShortRNG;
 use bouncycastle_core_test_framework::key_agreement::TestFrameworkKeyAgreementKeys;
-use bouncycastle_ec::ed::x448::{
-    POINT_LEN, SCALAR_LEN, X448, X448_HKDF_SHA512, X448_NAME, X448PrivateKey, X448PublicKey,
-    keygen, keygen_from_seed, keygen_from_seed_out, keygen_out, keypair_consistency_check,
+use bouncycastle_ec::x448::{
+    PK_LEN, SK_LEN, X448, X448_HKDF_SHA512, X448_NAME, X448PrivateKey, X448PublicKey,
+    keypair_consistency_check,
 };
 use bouncycastle_rng::DefaultRNG;
 
@@ -33,20 +36,20 @@ const NO_PK: Result<X448PublicKey, KeyAgreementError> =
     Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey));
 
 fn keygen_default() -> Result<(X448PublicKey, X448PrivateKey), KeyAgreementError> {
-    keygen(&mut DefaultRNG::default())
+    X448PrivateKey::generate(&mut DefaultRNG::default())
 }
 
 #[test]
 fn core_framework_tests() {
     TestFrameworkKeyAgreementKeys::new()
-        .test_keys::<X448PublicKey, X448PrivateKey, POINT_LEN, SCALAR_LEN>(keygen_default);
+        .test_keys::<X448PublicKey, X448PrivateKey, PK_LEN, SK_LEN>(keygen_default);
 }
 
 /// The lengths are RFC 7748 Section 5's 56 bytes, and the algorithm and its HKDF-SHA512
 /// pairing are named and classed at 192 bits.
 #[test]
 fn constants() {
-    assert_eq!((POINT_LEN, SCALAR_LEN), (56, 56));
+    assert_eq!((PK_LEN, SK_LEN), (56, 56));
     assert_eq!(X448_NAME, "X448");
     assert_eq!(X448::ALG_NAME, "X448");
     assert_eq!(X448::MAX_SECURITY_STRENGTH, SecurityStrength::_192bit);
@@ -66,7 +69,7 @@ fn the_oid_is_id_x448() {
 #[test]
 fn keygen_from_seed_takes_a_seed_or_random_material() {
     for key_type in [KeyType::Seed, KeyType::CryptographicRandom] {
-        let (pk, sk) = keygen_from_seed(&seed(ALICE_SK, key_type)).unwrap();
+        let (pk, sk) = X448PrivateKey::from_seed(&seed(ALICE_SK, key_type)).unwrap();
         assert_eq!(pk.as_bytes().as_slice(), hex::decode(ALICE_PK).unwrap());
         assert_eq!(sk.pub_key().unwrap(), pk);
     }
@@ -75,13 +78,13 @@ fn keygen_from_seed_takes_a_seed_or_random_material() {
 #[test]
 fn keygen_from_seed_rejects_bad_seeds() {
     // Wrong key type.
-    match keygen_from_seed(&seed(ALICE_SK, KeyType::MACKey)) {
+    match X448PrivateKey::from_seed(&seed(ALICE_SK, KeyType::MACKey)) {
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_))) => {}
         other => panic!("expected InvalidKeyType, got {:?}", other.err()),
     }
 
     // All zeros: KeyMaterial marks it KeyType::Zeroized, and the refusal says so.
-    match keygen_from_seed(&seed(&"00".repeat(56), KeyType::Seed)) {
+    match X448PrivateKey::from_seed(&seed(&"00".repeat(56), KeyType::Seed)) {
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey)) => {}
         other => panic!("expected ActingOnZeroizedKey, got {:?}", other.err()),
     }
@@ -89,7 +92,7 @@ fn keygen_from_seed_rejects_bad_seeds() {
     // Undersized.
     let short = seed(&ALICE_SK[..110], KeyType::Seed);
     assert_eq!(short.key_len(), 55);
-    match keygen_from_seed(&short) {
+    match X448PrivateKey::from_seed(&short) {
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_))) => {}
         other => panic!("expected InvalidKeyType, got {:?}", other.err()),
     }
@@ -97,13 +100,13 @@ fn keygen_from_seed_rejects_bad_seeds() {
     // Security strength below the algorithm's, and exactly at it.
     let mut weak = seed(ALICE_SK, KeyType::Seed);
     weak.set_security_strength(SecurityStrength::_128bit).unwrap();
-    match keygen_from_seed(&weak) {
+    match X448PrivateKey::from_seed(&weak) {
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::SecurityStrength(_))) => {}
         other => panic!("expected SecurityStrength, got {:?}", other.err()),
     }
     let mut just_right = seed(ALICE_SK, KeyType::Seed);
     just_right.set_security_strength(SecurityStrength::_192bit).unwrap();
-    keygen_from_seed(&just_right).unwrap();
+    X448PrivateKey::from_seed(&just_right).unwrap();
 }
 
 #[test]
@@ -111,14 +114,14 @@ fn keygen_uses_the_rng_output_as_the_key() {
     // The RNG output is used as the seed, so this must match keygen_from_seed.
     let seed_bytes: [u8; 56] = hex::decode(ALICE_SK).unwrap().try_into().unwrap();
     let mut rng = FixedSeedRNG::new(seed_bytes);
-    let (pk, sk) = keygen(&mut rng).unwrap();
+    let (pk, sk) = X448PrivateKey::generate(&mut rng).unwrap();
     assert_eq!(pk.as_bytes().as_slice(), hex::decode(ALICE_PK).unwrap());
     assert_eq!(sk.pub_key().unwrap(), pk);
 
     // RNG too weak.
     let mut rng = FixedSeedRNG::new(seed_bytes);
     rng.set_security_strength(SecurityStrength::_128bit);
-    match keygen(&mut rng) {
+    match X448PrivateKey::generate(&mut rng) {
         Err(KeyAgreementError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => {}
         other => {
             panic!(
@@ -131,7 +134,7 @@ fn keygen_uses_the_rng_output_as_the_key() {
     // RNG just right.
     let mut rng = FixedSeedRNG::new(seed_bytes);
     rng.set_security_strength(SecurityStrength::_192bit);
-    keygen(&mut rng).unwrap();
+    X448PrivateKey::generate(&mut rng).unwrap();
 }
 
 /// The out forms write into a key the caller holds: a stale key is overwritten with what the
@@ -146,15 +149,16 @@ fn the_out_forms_fill_the_callers_key_and_zeroize_it_on_refusal() {
     assert_eq!(zero.pub_key(), NO_PK);
     let unfilled = |sk: &X448PrivateKey| {
         matches!(
-            sk.create_agreement(()),
+            sk.create_agreement(RawSharedSecret),
             Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
         )
     };
     assert!(unfilled(&zero));
 
     let (_, mut sk) = keygen_default().unwrap();
-    keygen_out(&mut FixedSeedRNG::new(seed_bytes), &mut sk).unwrap();
-    let (expected_pk, expected_sk) = keygen(&mut FixedSeedRNG::new(seed_bytes)).unwrap();
+    X448PrivateKey::generate_out(&mut FixedSeedRNG::new(seed_bytes), &mut sk).unwrap();
+    let (expected_pk, expected_sk) =
+        X448PrivateKey::generate(&mut FixedSeedRNG::new(seed_bytes)).unwrap();
     assert_eq!(sk.pub_key().unwrap().as_bytes().as_slice(), hex::decode(ALICE_PK).unwrap());
     assert_eq!(sk.pub_key().unwrap(), expected_pk);
     assert!(sk == expected_sk);
@@ -163,7 +167,7 @@ fn the_out_forms_fill_the_callers_key_and_zeroize_it_on_refusal() {
     let mut weak = FixedSeedRNG::new(seed_bytes);
     weak.set_security_strength(SecurityStrength::_128bit);
     assert!(matches!(
-        keygen_out(&mut weak, &mut sk),
+        X448PrivateKey::generate_out(&mut weak, &mut sk),
         Err(KeyAgreementError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
     ));
     assert!(sk == zero);
@@ -173,7 +177,7 @@ fn the_out_forms_fill_the_callers_key_and_zeroize_it_on_refusal() {
     // An RNG that fails part-way through the key: what it wrote is wiped.
     let (_, mut sk) = keygen_default().unwrap();
     assert!(matches!(
-        keygen_out(&mut HalfWrittenRNG, &mut sk),
+        X448PrivateKey::generate_out(&mut HalfWrittenRNG, &mut sk),
         Err(KeyAgreementError::RNGError(_))
     ));
     assert!(sk == zero);
@@ -182,15 +186,16 @@ fn the_out_forms_fill_the_callers_key_and_zeroize_it_on_refusal() {
     assert!(unfilled(&sk));
 
     let (_, mut sk) = keygen_default().unwrap();
-    keygen_from_seed_out(&seed(ALICE_SK, KeyType::Seed), &mut sk).unwrap();
-    let (expected_pk, expected_sk) = keygen_from_seed(&seed(ALICE_SK, KeyType::Seed)).unwrap();
+    X448PrivateKey::from_seed_out(&seed(ALICE_SK, KeyType::Seed), &mut sk).unwrap();
+    let (expected_pk, expected_sk) =
+        X448PrivateKey::from_seed(&seed(ALICE_SK, KeyType::Seed)).unwrap();
     assert_eq!(sk.pub_key().unwrap().as_bytes().as_slice(), hex::decode(ALICE_PK).unwrap());
     assert_eq!(sk.pub_key().unwrap(), expected_pk);
     assert!(sk == expected_sk);
     assert!(!unfilled(&sk));
 
     assert!(matches!(
-        keygen_from_seed_out(&seed(ALICE_SK, KeyType::Unknown), &mut sk),
+        X448PrivateKey::from_seed_out(&seed(ALICE_SK, KeyType::Unknown), &mut sk),
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
     ));
     assert!(sk == zero);
@@ -212,7 +217,7 @@ fn keygen_gives_fresh_pairs_whose_public_keys_belong_to_them() {
 
 #[test]
 fn private_key_pk() {
-    let (_, sk) = keygen_from_seed(&seed(ALICE_SK, KeyType::Seed)).unwrap();
+    let (_, sk) = X448PrivateKey::from_seed(&seed(ALICE_SK, KeyType::Seed)).unwrap();
     assert_eq!(sk.pub_key().unwrap().as_bytes().as_slice(), hex::decode(ALICE_PK).unwrap());
 
     let (pk, sk) = keygen_default().unwrap();
@@ -221,7 +226,7 @@ fn private_key_pk() {
 
 #[test]
 fn public_key_to_bytes() {
-    let (pk, _) = keygen_from_seed(&seed(ALICE_SK, KeyType::Seed)).unwrap();
+    let (pk, _) = X448PrivateKey::from_seed(&seed(ALICE_SK, KeyType::Seed)).unwrap();
     let expected = hex::decode(ALICE_PK).unwrap();
 
     let as_ref: &[u8] = pk.as_ref();
@@ -291,7 +296,7 @@ fn private_key_encoding() {
     // A key built from the unclamped seed is the same key, with the same encoding, and it
     // round-trips through its encoding.
     let unclamped = KeyMaterial::<56>::from_bytes_as_type(&raw, KeyType::Seed).unwrap();
-    let (_, from_seed) = keygen_from_seed(&unclamped).unwrap();
+    let (_, from_seed) = X448PrivateKey::from_seed(&unclamped).unwrap();
     assert!(from_seed == sk);
     assert_eq!(from_seed.encode(), clamp(raw));
     let encoded = from_seed.encode();
@@ -351,14 +356,18 @@ fn clone_from_copies_into_a_held_key() {
 
     // The copy of a filled key is filled: it makes the agreement the original makes.
     let (peer, _) = keygen_default().unwrap();
-    assert!(held.agree(&peer, ()).unwrap().equals(&alice.agree(&peer, ()).unwrap()));
+    assert!(
+        held.agree(&peer, RawSharedSecret)
+            .unwrap()
+            .equals(&alice.agree(&peer, RawSharedSecret).unwrap())
+    );
 
     // The copy of an unfilled key is unfilled, whatever the destination held.
     held.clone_from(&X448PrivateKey::zeroized());
     assert_eq!(held.encode(), X448PrivateKey::zeroized().encode());
     assert_eq!(held.pub_key(), NO_PK);
     assert!(matches!(
-        held.agree(&peer, ()),
+        held.agree(&peer, RawSharedSecret),
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     ));
 }
@@ -371,9 +380,13 @@ fn a_clone_is_the_same_key() {
     assert!(copy == sk);
     assert_eq!(copy.pub_key().unwrap(), pk);
     let (peer, _) = keygen_default().unwrap();
-    assert!(copy.agree(&peer, ()).unwrap().equals(&sk.agree(&peer, ()).unwrap()));
+    assert!(
+        copy.agree(&peer, RawSharedSecret)
+            .unwrap()
+            .equals(&sk.agree(&peer, RawSharedSecret).unwrap())
+    );
     assert!(matches!(
-        X448PrivateKey::zeroized().clone().agree(&peer, ()),
+        X448PrivateKey::zeroized().clone().agree(&peer, RawSharedSecret),
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     ));
 }
@@ -453,7 +466,7 @@ fn keypair_consistency_check_takes_a_key_with_its_own_public_key() {
     assert_eq!(keypair_consistency_check(&zero_pk, &four_times_order), Ok(()));
 }
 
-/// Four times the order of the base point (RFC 7748 Section 4.2), as in `ed_x448_tests.rs`: a
+/// Four times the order of the base point (RFC 7748 Section 4.2), as in `x448_tests.rs`: a
 /// clamped scalar whose public key is all zero.
 const FOUR_TIMES_ORDER: &str = concat!(
     "cc1361ad4a0ae38d543d1637ca09b38540da58bb266d3b11a78f28f3",
@@ -485,8 +498,8 @@ fn a_short_draw_is_refused_and_leaves_the_key_unfilled() {
     let short = |r: Result<(), KeyAgreementError>| {
         matches!(r, Err(KeyAgreementError::RNGError(RNGError::GenericError(_))))
     };
-    assert!(short(keygen(&mut ShortRNG).map(|_| ())));
-    let (_, mut sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    assert!(short(keygen_out(&mut ShortRNG, &mut sk)));
+    assert!(short(X448PrivateKey::generate(&mut ShortRNG).map(|_| ())));
+    let (_, mut sk) = X448PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    assert!(short(X448PrivateKey::generate_out(&mut ShortRNG, &mut sk)));
     assert!(sk == X448PrivateKey::zeroized());
 }

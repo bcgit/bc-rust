@@ -16,8 +16,8 @@
 //! The CLI exposes HKDF-SHA256 and HKDF-SHA512.
 //!
 //! An algorithm that derives its output through HKDF (a KEM such as ML-KEM-512-HKDF-SHA256) is
-//! made from an [`HkdfDescription`], the hash and the salt as readable fields, as the KDF of a
-//! `bouncycastle_core::kdf_params::KdfParams`; the pairing builds an instance keyed with the
+//! made from an [`HKDFDescription`], the hash and the salt as readable fields, as the KDF of a
+//! `bouncycastle_core::kdf_params::KDFParams`; the pairing builds an instance keyed with the
 //! salt from it for each derivation, and a key held in a token reads the fields instead.
 //!
 //! # Usage
@@ -55,7 +55,7 @@
 //!
 //! [`KDF::derive_key`] takes the length to produce, up to `255 * HashLen` (RFC 5869 Section 2.3);
 //! [`KDF::derive_key_out`] writes it into a buffer of the caller's. An instance from
-//! [`HKDF::new_with_salt`] runs the extract phase with that salt, one from [`HKDF::new`] with the
+//! [`HKDF::with_salt`] runs the extract phase with that salt, one from [`HKDF::new`] with the
 //! absent salt.
 //!
 //! As with other uses of [`KeyMaterialTrait`], the [`KDF::derive_key`] function will track the entropy of the input
@@ -227,16 +227,16 @@
 //!   random and is not provides none of the benefit the recommendation is aimed at.
 
 use crate::hmac::hazmat as hmac_hazmat;
-use crate::hmac::{HMACParams, HmacKey, LARGEST_HASHER_BLOCK_LEN};
+use crate::hmac::{HMACKey, HMACParams, LARGEST_HASHER_BLOCK_LEN};
 use crate::ripemd::RIPEMD160;
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use crate::sm3::SM3;
 use bouncycastle_core::errors::{KDFError, KeyMaterialError, MACError};
 use bouncycastle_core::hazmat::{
-    KdfCredit, WithoutCollisionResistance, do_hazardous_operations, label_kdf_output,
+    KDFCredit, WithoutCollisionResistance, do_hazardous_operations, label_kdf_output,
 };
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KDF};
@@ -278,7 +278,7 @@ const HKDF_LARGE_STATE_WIPED_STACK_WORDS: usize = 1152;
 
 /// The hash state size, in bytes, up to which [`HKDF_WIPED_STACK_WORDS`] is enough. The depth an
 /// operation writes to follows the size of the hash: its frames hold copies of hash states and of
-/// [`HmacKey`]s, two states each, so SHA-3's 400-odd bytes of sponge reach further than SHA-512's
+/// [`HMACKey`]s, two states each, so SHA-3's 400-odd bytes of sponge reach further than SHA-512's
 /// 200-odd. The block length does not order them the same way (SHA3-512's is shorter than
 /// SHA-512's).
 const SMALL_HASH_STATE_LEN: usize = 256;
@@ -398,10 +398,10 @@ pub type HKDF_RIPEMD160 = HKDF<RIPEMD160>;
 pub struct HKDF<H: HKDFParams> {
     // Optional because the extract-phase HMAC cannot be keyed until the salt is provided.
     // None must correspond to a state of Uninitialized.
-    hmac: Option<HkdfExtract<H>>,
+    hmac: Option<HKDFExtract<H>>,
     /// What the salt, if typed [`KeyType::MACKey`], and the IKMs given as keys have credited.
-    credit: KdfCredit,
-    state: HkdfStates,
+    credit: KDFCredit,
+    state: HKDFStates,
     /// Whether the extract phase has absorbed input keying material through the streaming API,
     /// which `Initialized` alone does not say: the [`KDF`] derivations refuse such an instance.
     ikm_absorbed: bool,
@@ -410,8 +410,8 @@ pub struct HKDF<H: HKDFParams> {
 /// The extract phase's HMAC, held as its two halves: the salt key and the inner hash absorbing
 /// the IKM. An `HMAC` worker borrows its key, and a struct cannot borrow from itself, so the
 /// phase is run through `bouncycastle_digest::hmac::hazmat`'s `inner_state` and `finish_out` instead.
-struct HkdfExtract<H: HKDFParams> {
-    key: HmacKey<H>,
+struct HKDFExtract<H: HKDFParams> {
+    key: HMACKey<H>,
     inner: H,
 }
 
@@ -420,7 +420,7 @@ struct HkdfExtract<H: HKDFParams> {
 // hash types zeroize those in their own Drop.
 
 #[derive(Clone, Debug, PartialOrd, PartialEq)]
-enum HkdfStates {
+enum HKDFStates {
     /// waiting for salt
     Uninitialized,
 
@@ -488,23 +488,22 @@ impl<H: HKDFParams> HKDF<H> {
     pub fn new() -> Self {
         Self {
             hmac: None,
-            credit: KdfCredit::new(),
-            state: HkdfStates::Uninitialized,
+            credit: KDFCredit::new(),
+            state: HKDFStates::Uninitialized,
             ikm_absorbed: false,
         }
     }
 
-    /// An instance keyed with `salt` for the [`KDF`] trait's derivations, which then run
+    /// This instance keyed with `salt` for the [`KDF`] trait's derivations, which then run
     /// extract-then-expand with it: RFC 5869 Section 2.2's salt, of any [`KeyType`] but
     /// [`KeyType::Unknown`], credited as keying material only when typed [`KeyType::MACKey`]
     /// (see [`HKDF::do_extract_init`]).
     ///
     /// # Errors
     /// [`KeyMaterialError::InvalidKeyType`], as a [`MACError`], for a salt typed `Unknown`.
-    pub fn new_with_salt(salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, MACError> {
-        let mut hkdf = Self::new();
-        hkdf.do_extract_init(salt)?;
-        Ok(hkdf)
+    pub fn with_salt(mut self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, MACError> {
+        self.do_extract_init(salt)?;
+        Ok(self)
     }
 
     /// Returns the amount of entropy currently credited from the keys inputted so far.
@@ -543,7 +542,7 @@ impl<H: HKDFParams> HKDF<H> {
     /// Salt is optional, which is indicated by providing an uninitialized KeyMaterial object of length zero,
     /// the capacity is irrelevant, so KeyMaterial256::new() or KeyMaterial0::new() would both count as an absent salt.
     /// An algorithm that derives through HKDF holds the salt in an instance instead, from
-    /// [`HKDF::new_with_salt`] or, for the absent salt, [`HKDF::new`], and derives through [`KDF`].
+    /// [`HKDF::with_salt`] or, for the absent salt, [`HKDF::new`], and derives through [`KDF`].
     pub fn extract(
         salt: &(impl KeyMaterialTrait + ?Sized),
         ikm: &(impl KeyMaterialTrait + ?Sized),
@@ -706,7 +705,7 @@ impl<H: HKDFParams> HKDF<H> {
         // The PRK, re-typed as the MAC key it is (see mac_key_copy). One key object for the whole
         // expansion: the pads are computed once here, before any byte of `okm` is written, and each
         // block's HMAC starts from a clone of them.
-        let prk_key = HmacKey::<H>::from_key_material_unwiped(&Self::mac_key_copy(prk)?, false)?;
+        let prk_key = HMACKey::<H>::from_key_material_unwiped(&Self::mac_key_copy(prk)?, false)?;
 
         // T(i) is output key material, so it zeroizes on drop.
         #[allow(non_snake_case)]
@@ -795,7 +794,7 @@ impl<H: HKDFParams> HKDF<H> {
         hkdf.do_extract_init_inner(salt)?;
         hkdf.do_extract_update_key(ikm)?;
         // `do_extract_init` has set it.
-        let HkdfExtract { key, inner } = hkdf.hmac.as_mut().unwrap();
+        let HKDFExtract { key, inner } = hkdf.hmac.as_mut().unwrap();
         Self::extract_then_expand_out(key, inner, &hkdf.credit, info, L, okm)
     }
 
@@ -809,9 +808,9 @@ impl<H: HKDFParams> HKDF<H> {
     /// seeded PRK has no strength for [`Self::expand_out`] to credit.
     #[allow(non_snake_case)] // for L
     fn extract_then_expand_out(
-        key: &HmacKey<H>,
+        key: &HMACKey<H>,
         inner: &mut H,
-        credit: &KdfCredit,
+        credit: &KDFCredit,
         info: &[u8],
         L: usize,
         okm: &mut (impl KeyMaterialTrait + ?Sized),
@@ -830,7 +829,7 @@ impl<H: HKDFParams> HKDF<H> {
 
     /// The salt as the MAC key it is: RFC 5869 Section 2.2, `PRK = HMAC-Hash(salt, IKM)`.
     ///
-    /// [`HmacKey`] accepts only [`KeyType::MACKey`] or [`KeyType::Zeroized`] material, while a salt
+    /// [`HMACKey`] accepts only [`KeyType::MACKey`] or [`KeyType::Zeroized`] material, while a salt
     /// may carry any `KeyType` (a nonce drawn from an RNG is `CryptographicRandom`), so it is
     /// copied and re-typed here through [`Self::mac_key_copy`], as [`Self::expand_out`] does for
     /// the PRK. The exception is [`KeyType::Unknown`]: bytes of unknown provenance are promoted to
@@ -898,16 +897,16 @@ impl<H: HKDFParams> HKDF<H> {
         &mut self,
         salt: &(impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, MACError> {
-        if self.state >= HkdfStates::Initialized {
+        if self.state >= HKDFStates::Initialized {
             return Err(MACError::InvalidState("Initialized twice"));
         };
 
         // The salt is often empty or short, so HMAC's key-strength check is skipped; the entropy
         // credit below accounts for it.
         let salt_key = Self::salt_as_mac_key(salt)?;
-        let key = HmacKey::<H>::from_key_material_unwiped(&salt_key, true)?;
+        let key = HMACKey::<H>::from_key_material_unwiped(&salt_key, true)?;
         let inner = hmac_hazmat::inner_state(&key);
-        self.hmac = Some(HkdfExtract { key, inner });
+        self.hmac = Some(HKDFExtract { key, inner });
 
         // RFC 5869 Section 2.2 defines the salt as "a non-secret random value", and SP 800-133r2
         // Section 6.3 note (g) counts the component keys' entropy, not the salt's: a salt the
@@ -915,7 +914,7 @@ impl<H: HKDFParams> HKDF<H> {
         // PRK full-entropy key material. A MACKey salt is SP 800-56Cr2 Section 5.1's secret salt.
         let additional_entropy =
             if salt.key_type() == KeyType::MACKey { self.credit.credit(salt) } else { 0 };
-        self.state = HkdfStates::Initialized;
+        self.state = HKDFStates::Initialized;
 
         Ok(additional_entropy)
     }
@@ -930,18 +929,18 @@ impl<H: HKDFParams> HKDF<H> {
         &mut self,
         ikm: &(impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, MACError> {
-        if self.state == HkdfStates::Uninitialized {
+        if self.state == HKDFStates::Uninitialized {
             return Err(MACError::InvalidState(
                 "Must call do_extract_init() before calling do_extract_update_key()",
             ));
         };
 
-        if self.state == HkdfStates::TakingAdditionalInfo {
+        if self.state == HKDFStates::TakingAdditionalInfo {
             return Err(MACError::InvalidState(
                 "Cannot accept more credited IKMs via do_extract_update_key(&KeyMaterial) after an uncredited key has been provided via do_extract_update(&[u8])",
             ));
         }
-        debug_assert_eq!(self.state, HkdfStates::Initialized);
+        debug_assert_eq!(self.state, HKDFStates::Initialized);
         debug_assert!(self.hmac.is_some());
 
         let additional_entropy = self.credit.credit(ikm);
@@ -961,12 +960,12 @@ impl<H: HKDFParams> HKDF<H> {
     ///
     /// Returns the number of bytes of entropy credited to this input key material, which is always 0 for this function.
     pub fn do_extract_update_bytes(&mut self, ikm_chunk: &[u8]) -> Result<usize, MACError> {
-        if self.state == HkdfStates::Uninitialized {
+        if self.state == HKDFStates::Uninitialized {
             return Err(MACError::InvalidState(
                 "Must call do_extract_init() before calling do_extract_update()",
             ));
         };
-        self.state = HkdfStates::TakingAdditionalInfo;
+        self.state = HKDFStates::TakingAdditionalInfo;
 
         self.hmac.as_mut().unwrap().inner.do_update(ikm_chunk);
         self.ikm_absorbed = true;
@@ -1003,7 +1002,7 @@ impl<H: HKDFParams> HKDF<H> {
     ) -> Result<usize, MACError> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         prk.zeroize();
-        if self.state == HkdfStates::Uninitialized {
+        if self.state == HKDFStates::Uninitialized {
             return Err(MACError::InvalidState(
                 "Must call do_extract_init() before calling do_extract_final().",
             ));
@@ -1011,7 +1010,7 @@ impl<H: HKDFParams> HKDF<H> {
         debug_assert!(self.hmac.is_some());
 
         let mut bytes_written = 0;
-        let HkdfExtract { key, inner } = self.hmac.as_mut().unwrap();
+        let HKDFExtract { key, inner } = self.hmac.as_mut().unwrap();
         let filled = do_hazardous_operations(prk, |prk| {
             bytes_written = hmac_hazmat::finish_out(key, inner, prk.ref_to_bytes_mut()?);
             Ok(())
@@ -1045,7 +1044,7 @@ impl<H: HKDFParams> HKDF<H> {
 ///
 /// Entropy tracking: this implementation will map entropy from the input keys to the output key.
 impl<H: HKDFParams> KDF for HKDF<H> {
-    /// Extract-then-expand with the salt this instance was made with ([`HKDF::new_with_salt`]),
+    /// Extract-then-expand with the salt this instance was made with ([`HKDF::with_salt`]),
     /// or RFC 5869 Section 2.2's absent salt for one from [`HKDF::new`]: `ikm` is the IKM,
     /// `fixed_info` the expand phase's `info`.
     fn derive_key_out(
@@ -1110,7 +1109,7 @@ impl<H: HKDFParams> HKDF<H> {
             Some(extract) => &extract.key,
             None => {
                 let no_salt = Self::salt_as_mac_key(&KeyMaterial0::new())?;
-                absent_salt = HmacKey::<H>::from_key_material_unwiped(&no_salt, true)?;
+                absent_salt = HMACKey::<H>::from_key_material_unwiped(&no_salt, true)?;
                 &absent_salt
             }
         };
@@ -1125,39 +1124,40 @@ impl<H: HKDFParams> HKDF<H> {
 }
 
 /// What an HKDF derivation is made from, as a KDF's description
-/// ([`KdfDescription`]): the hash `H` and the salt, RFC 5869 Section 2.2's optional
+/// ([`KDFDescription`]): the hash `H` and the salt, RFC 5869 Section 2.2's optional
 /// `salt`, borrowed for `'s` and readable through [`salt`](Self::salt), absent for the
 /// "string of HashLen zeros". An algorithm that derives through HKDF is made from one of these
-/// as the KDF of `bouncycastle_core::kdf_params::KdfParams`; a software pairing keys an
-/// [`HKDF`] with the salt through [`engine`](KdfDescription::engine) for each derivation, as
-/// [`HKDF::new_with_salt`] does, and a key held where the secret must not leave reads the salt
+/// as the KDF of `bouncycastle_core::kdf_params::KDFParams`; a software pairing keys an
+/// [`HKDF`] with the salt through [`engine`](KDFDescription::engine) for each derivation, as
+/// [`HKDF::with_salt`] does, and a key held where the secret must not leave reads the salt
 /// and hands the device the same derivation. The salt is typed as the caller's material is: a
 /// [`KeyType::MACKey`] salt is the secret salt the module's Security Considerations describe,
 /// credited by the engine; any other type but [`KeyType::Unknown`], which is refused, is RFC
 /// 5869's non-secret random value.
-pub struct HkdfDescription<'s, H: HKDFParams> {
+pub struct HKDFDescription<'s, H: HKDFParams> {
     salt: Option<&'s dyn KeyMaterialTrait>,
     _hash: PhantomData<H>,
 }
 
-impl<'s, H: HKDFParams> HkdfDescription<'s, H> {
+impl<'s, H: HKDFParams> HKDFDescription<'s, H> {
     /// HKDF over `H` with the salt absent: RFC 5869 Section 2.2's "string of HashLen zeros".
     pub const fn new() -> Self {
         Self { salt: None, _hash: PhantomData }
     }
 
-    /// HKDF over `H` keyed with `salt`, of any [`KeyType`] but [`KeyType::Unknown`]; a
-    /// zero-length salt is the absent one.
+    /// This description with `salt`, of any [`KeyType`] but [`KeyType::Unknown`]; a zero-length
+    /// salt is the absent one.
     ///
     /// # Errors
     /// [`KeyMaterialError::InvalidKeyType`] for a salt typed `Unknown`, the refusal
-    /// [`HKDF::new_with_salt`] makes, so that a description an engine cannot be built from does
+    /// [`HKDF::with_salt`] makes, so that a description an engine cannot be built from does
     /// not exist.
-    pub fn with_salt(salt: &'s dyn KeyMaterialTrait) -> Result<Self, KeyMaterialError> {
+    pub fn with_salt(mut self, salt: &'s dyn KeyMaterialTrait) -> Result<Self, KeyMaterialError> {
         if salt.key_type() == KeyType::Unknown {
             return Err(KeyMaterialError::InvalidKeyType("HKDF salt must not be KeyType::Unknown"));
         }
-        Ok(Self { salt: Some(salt), _hash: PhantomData })
+        self.salt = Some(salt);
+        Ok(self)
     }
 
     /// The salt, or `None` for the absent one.
@@ -1166,34 +1166,34 @@ impl<'s, H: HKDFParams> HkdfDescription<'s, H> {
     }
 }
 
-impl<H: HKDFParams> Default for HkdfDescription<'_, H> {
+impl<H: HKDFParams> Default for HKDFDescription<'_, H> {
     fn default() -> Self {
         Self::new()
     }
 }
 
 // Written out rather than derived: a derive would demand `H: Clone` of the hash.
-impl<H: HKDFParams> Clone for HkdfDescription<'_, H> {
+impl<H: HKDFParams> Clone for HKDFDescription<'_, H> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<H: HKDFParams> Copy for HkdfDescription<'_, H> {}
+impl<H: HKDFParams> Copy for HKDFDescription<'_, H> {}
 
 /// The engine's name and strength, [`HKDF`]'s.
-impl<H: HKDFParams> Algorithm for HkdfDescription<'_, H> {
+impl<H: HKDFParams> Algorithm for HKDFDescription<'_, H> {
     const ALG_NAME: &'static str = H::HKDF_ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = H::MAX_SECURITY_STRENGTH;
 }
 
-impl<H: HKDFParams> KdfDescription for HkdfDescription<'_, H> {
+impl<H: HKDFParams> KDFDescription for HKDFDescription<'_, H> {
     type Engine = HKDF<H>;
 
-    /// [`HKDF::new_with_salt`] with the salt, or [`HKDF::new`] without one.
+    /// [`HKDF::with_salt`] with the salt, or [`HKDF::new`] without one.
     fn engine(&self) -> Result<HKDF<H>, KDFError> {
         match self.salt {
-            Some(salt) => HKDF::new_with_salt(salt).map_err(KDFError::MACError),
+            Some(salt) => HKDF::new().with_salt(salt).map_err(KDFError::MACError),
             None => Ok(HKDF::new()),
         }
     }

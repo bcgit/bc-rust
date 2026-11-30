@@ -21,6 +21,8 @@
 
 #![allow(dead_code)]
 
+use bouncycastle_core::traits::KeyPairFromSeed;
+
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -30,9 +32,11 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, wycheproof_json};
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey;
 use bouncycastle_pqc::mldsa_lowmemory::{
-    MLDSA44, MLDSA44PublicKey, MLDSA65, MLDSA65PublicKey, MLDSA87, MLDSA87PublicKey,
-    MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MLDSATrait,
+    MLDSA44PublicKey, MLDSA65PublicKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait,
 };
 
 #[test]
@@ -224,7 +228,7 @@ impl MLDSASignSeedTestCase {
         })
         .unwrap();
 
-        let (pk, sk) = match MLDSA44::keygen_from_seed(&seed) {
+        let (pk, sk) = match MLDSA44SeedPrivateKey::from_seed(&seed) {
             Ok((pk, sk)) => (pk, sk),
             Err(e) => {
                 if self.result == "invalid" {
@@ -249,9 +253,10 @@ impl MLDSASignSeedTestCase {
             // it can't be computed, so just take the one provided
             hex::decode(&self.mu).unwrap().as_slice().try_into().unwrap()
         } else {
-            match pk
-                .compute_mu(&hex::decode(self.msg.clone().unwrap()).unwrap(), ctx_vec.as_deref())
-            {
+            match pk.compute_mu(
+                &hex::decode(self.msg.clone().unwrap()).unwrap(),
+                ctx_vec.as_deref().unwrap_or(&[]),
+            ) {
                 Ok(mu) => mu,
                 Err(SignatureError::LengthError(_)) => {
                     if self.result == "invalid" {
@@ -322,7 +327,7 @@ impl MLDSASignSeedTestCase {
         })
         .unwrap();
 
-        let (pk, sk) = match MLDSA65::keygen_from_seed(&seed) {
+        let (pk, sk) = match MLDSA65SeedPrivateKey::from_seed(&seed) {
             Ok((pk, sk)) => (pk, sk),
             Err(e) => {
                 if self.result == "invalid" {
@@ -347,9 +352,10 @@ impl MLDSASignSeedTestCase {
             // it can't be computed, so just take the one provided
             hex::decode(&self.mu).unwrap().as_slice().try_into().unwrap()
         } else {
-            match pk
-                .compute_mu(&hex::decode(self.msg.clone().unwrap()).unwrap(), ctx_vec.as_deref())
-            {
+            match pk.compute_mu(
+                &hex::decode(self.msg.clone().unwrap()).unwrap(),
+                ctx_vec.as_deref().unwrap_or(&[]),
+            ) {
                 Ok(mu) => mu,
                 Err(SignatureError::LengthError(_)) => {
                     if self.result == "invalid" {
@@ -420,7 +426,7 @@ impl MLDSASignSeedTestCase {
         })
         .unwrap();
 
-        let (pk, sk) = match MLDSA87::keygen_from_seed(&seed) {
+        let (pk, sk) = match MLDSA87SeedPrivateKey::from_seed(&seed) {
             Ok((pk, sk)) => (pk, sk),
             Err(e) => {
                 if self.result == "invalid" {
@@ -445,9 +451,10 @@ impl MLDSASignSeedTestCase {
             // it can't be computed, so just take the one provided
             hex::decode(&self.mu).unwrap().as_slice().try_into().unwrap()
         } else {
-            match pk
-                .compute_mu(&hex::decode(self.msg.clone().unwrap()).unwrap(), ctx_vec.as_deref())
-            {
+            match pk.compute_mu(
+                &hex::decode(self.msg.clone().unwrap()).unwrap(),
+                ctx_vec.as_deref().unwrap_or(&[]),
+            ) {
                 Ok(mu) => mu,
                 Err(SignatureError::LengthError(_)) => {
                     if self.result == "invalid" {
@@ -561,7 +568,7 @@ impl MLDSAVerifyTestCase {
 
         match pk.verify(
             &hex::decode(&self.msg).unwrap(),
-            ctx_vec.as_deref(),
+            ctx_vec.as_deref().unwrap_or(&[]),
             &hex::decode(&self.sig).unwrap(),
         ) {
             Ok(()) => {
@@ -600,7 +607,7 @@ impl MLDSAVerifyTestCase {
 
         match pk.verify(
             &hex::decode(&self.msg).unwrap(),
-            ctx_vec.as_deref(),
+            ctx_vec.as_deref().unwrap_or(&[]),
             &hex::decode(&self.sig).unwrap(),
         ) {
             Ok(()) => {
@@ -639,7 +646,7 @@ impl MLDSAVerifyTestCase {
 
         match pk.verify(
             &hex::decode(&self.msg).unwrap(),
-            ctx_vec.as_deref(),
+            ctx_vec.as_deref().unwrap_or(&[]),
             &hex::decode(&self.sig).unwrap(),
         ) {
             Ok(()) => {

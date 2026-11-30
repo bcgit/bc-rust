@@ -21,25 +21,25 @@ use core::fmt::{Debug, Display, Formatter};
 
 /// ML-KEM-512 Public Key
 pub type MLKEM512PublicKey = MLKEMPublicKey<MLKEM512Params>;
-/// ML-KEM-512 Private Key
-pub type MLKEM512PrivateKey = MLKEMSeedPrivateKey<MLKEM512Params>;
+/// ML-KEM-512 private key, held and encoded as its 64-byte seed.
+pub type MLKEM512SeedPrivateKey = MLKEMSeedPrivateKey<MLKEM512Params>;
 /// ML-KEM-768 Public Key
 pub type MLKEM768PublicKey = MLKEMPublicKey<MLKEM768Params>;
-/// ML-KEM-768 Private Key
-pub type MLKEM768PrivateKey = MLKEMSeedPrivateKey<MLKEM768Params>;
+/// ML-KEM-768 private key, held and encoded as its 64-byte seed.
+pub type MLKEM768SeedPrivateKey = MLKEMSeedPrivateKey<MLKEM768Params>;
 /// ML-KEM-1024 Public Key
 pub type MLKEM1024PublicKey = MLKEMPublicKey<MLKEM1024Params>;
-/// ML-KEM-1024 Private Key
-pub type MLKEM1024PrivateKey = MLKEMSeedPrivateKey<MLKEM1024Params>;
+/// ML-KEM-1024 private key, held and encoded as its 64-byte seed.
+pub type MLKEM1024SeedPrivateKey = MLKEMSeedPrivateKey<MLKEM1024Params>;
 
 /* Expanded keys for repeated decapsulation */
 
 /// ML-KEM-512 Private Key with the packed 𝐭̂ kept alongside the seed, for repeated decapsulations.
-pub type MLKEM512PrivateKeyExpanded = MLKEMSeedPrivateKeyExpanded<MLKEM512Params>;
+pub type MLKEM512SeedPrivateKeyExpanded = MLKEMSeedPrivateKeyExpanded<MLKEM512Params>;
 /// ML-KEM-768 Private Key with the packed 𝐭̂ kept alongside the seed, for repeated decapsulations.
-pub type MLKEM768PrivateKeyExpanded = MLKEMSeedPrivateKeyExpanded<MLKEM768Params>;
+pub type MLKEM768SeedPrivateKeyExpanded = MLKEMSeedPrivateKeyExpanded<MLKEM768Params>;
 /// ML-KEM-1024 Private Key with the packed 𝐭̂ kept alongside the seed, for repeated decapsulations.
-pub type MLKEM1024PrivateKeyExpanded = MLKEMSeedPrivateKeyExpanded<MLKEM1024Params>;
+pub type MLKEM1024SeedPrivateKeyExpanded = MLKEMSeedPrivateKeyExpanded<MLKEM1024Params>;
 
 /// An ML-KEM public key.
 ///

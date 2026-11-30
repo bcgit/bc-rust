@@ -1,10 +1,10 @@
 //! The KDF in Counter Mode, SP 800-108r1 Section 4.1.
 
 use crate::kbkdf::prf::sealed::Token;
-use crate::kbkdf::prf::{MAX_PRF_OUTPUT_LEN, Prf};
+use crate::kbkdf::prf::{MAX_PRF_OUTPUT_LEN, PRF};
 use crate::kbkdf::{CounterSize, check_request, derive_blocks_out, max_len};
 use bouncycastle_core::errors::KDFError;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KDF};
@@ -35,7 +35,7 @@ pub enum CounterPosition {
 /// [L]2`. An instance holds only the counter's size and position, and whether Section 4.1's
 /// guard against key control is applied.
 #[allow(non_camel_case_types)]
-pub struct KDF_Counter<P: Prf> {
+pub struct KDF_Counter<P: PRF> {
     r: CounterSize,
     position: CounterPosition,
     key_control_guard: bool,
@@ -43,27 +43,27 @@ pub struct KDF_Counter<P: Prf> {
 }
 
 // Written out rather than derived: a derive would demand `P: Clone` of the PRF marker.
-impl<P: Prf> Clone for KDF_Counter<P> {
+impl<P: PRF> Clone for KDF_Counter<P> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<P: Prf> Copy for KDF_Counter<P> {}
+impl<P: PRF> Copy for KDF_Counter<P> {}
 
-impl<P: Prf> Default for KDF_Counter<P> {
+impl<P: PRF> Default for KDF_Counter<P> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<P: Prf> Algorithm for KDF_Counter<P> {
+impl<P: PRF> Algorithm for KDF_Counter<P> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
 /// Every parameter is a readable field ([`KDF_Counter::r`], [`KDF_Counter::position`],
 /// [`KDF_Counter::key_control_guard`]), so the KDF describes itself: the engine is a copy.
-impl<P: Prf> KdfDescription for KDF_Counter<P> {
+impl<P: PRF> KDFDescription for KDF_Counter<P> {
     type Engine = Self;
 
     fn engine(&self) -> Result<Self, KDFError> {
@@ -71,18 +71,25 @@ impl<P: Prf> KdfDescription for KDF_Counter<P> {
     }
 }
 
-impl<P: Prf> KDF_Counter<P> {
+impl<P: PRF> KDF_Counter<P> {
     const NAME: ConstStr<48> = ConstStr::concat(&["KDF-Counter-", P::NAME]);
 
     /// The counter mode as Section 4.1 writes it, with a 32-bit counter before the fixed input
     /// data.
     pub fn new() -> Self {
-        Self::with_counter(CounterSize::_32bit, CounterPosition::BeforeFixedInput)
+        Self {
+            r: CounterSize::_32bit,
+            position: CounterPosition::BeforeFixedInput,
+            key_control_guard: false,
+            _prf: PhantomData,
+        }
     }
 
-    /// The counter mode with a counter of `r` bits at `position`.
-    pub fn with_counter(r: CounterSize, position: CounterPosition) -> Self {
-        Self { r, position, key_control_guard: false, _prf: PhantomData }
+    /// This KDF with a counter of `r` bits at `position`.
+    pub fn with_counter(mut self, r: CounterSize, position: CounterPosition) -> Self {
+        self.r = r;
+        self.position = position;
+        self
     }
 
     /// This KDF with Section 4.1's guard against key control: the fixed input data of every
@@ -170,7 +177,7 @@ impl<P: Prf> KDF_Counter<P> {
     }
 }
 
-impl<P: Prf> KDF for KDF_Counter<P> {
+impl<P: PRF> KDF for KDF_Counter<P> {
     /// Section 4.1 with `K_IN` the key `ikm` and `fixed_info` the fixed input data.
     ///
     /// # Errors

@@ -1,25 +1,26 @@
 //! X448 (RFC 7748 Section 5), the Diffie-Hellman function over Curve448, on the key agreement
-//! roles: [`X448PrivateKey`] implements [`AgreementKey`] over `()` for the raw shared secret `K`
-//! of RFC 7748 Section 6.2 and over [`KdfParams`] of HKDF-SHA512 for a key derived from it, and
+//! roles: [`X448PrivateKey`] implements [`AgreementKey`] over `RawSharedSecret` for the raw shared secret `K`
+//! of RFC 7748 Section 6.2 and over [`KDFParams`] of HKDF-SHA512 for a key derived from it, and
 //! the [`DecapsulatingKey`] role for DHKEM(X448, HKDF-SHA512) of RFC 9180 Section 4.1, whose
-//! [`EncapsulatingKey`] is [`X448PublicKey`]. The module has the shape of [`crate::ed::x25519`].
+//! [`EncapsulatingKey`] is [`X448PublicKey`]. The module has the shape of [`crate::x25519`].
 //!
 //! # Usage Examples
 //!
 //! ## Generating keys
 //!
-//! [`keygen`] draws the 56-byte private key from the caller's RNG, which must offer 192 bits;
-//! [`keygen_from_seed`] takes those bytes as a 56-byte [`KeyMaterial`] of [`KeyType::Seed`] or
+//! `X448PrivateKey::generate` draws the 56-byte private key from the caller's RNG, which must offer 192 bits;
+//! `X448PrivateKey::from_seed` takes those bytes as a 56-byte [`KeyMaterial`] of [`KeyType::Seed`] or
 //! [`KeyType::CryptographicRandom`] at [`SecurityStrength::_192bit`] or more, and refuses an
 //! all-zero one, which `KeyMaterial` types `Zeroized`. [`X448PrivateKey::from_bytes`] imports
 //! an existing private key from any 56 bytes, all-zero included (a valid key, `2^447` once
 //! clamped), and stores them clamped.
 //!
 //! ```rust
-//! use bouncycastle_ec::ed::x448::keygen;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_ec::x448::X448PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = X448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //! assert_eq!(sk.pub_key()?, pk);
 //! # Ok::<(), bouncycastle_core::errors::KeyAgreementError>(())
 //! ```
@@ -27,31 +28,33 @@
 //! ## X448 key agreement
 //!
 //! Each party combines their own private key with the other's public key through the
-//! [`AgreementKey`] role, and both arrive at the same `K`. Over `()` that is the raw shared
+//! [`AgreementKey`] role, and both arrive at the same `K`. Over `RawSharedSecret` that is the raw shared
 //! secret, typed [`KeyType::SharedSecret`]: for a KDF and nothing else (see
-//! [Security Considerations](#-security-considerations-)). Over [`KdfParams`] of HKDF-SHA512
+//! [Security Considerations](#-security-considerations-)). Over [`KDFParams`] of HKDF-SHA512
 //! the key comes back derived, with the fixed info the caller supplies, which should carry both
 //! public keys in an order both parties agree on.
 //!
 //! ```rust
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_core::kdf_params::RawSharedSecret;
 //! use bouncycastle_core::agreement_key::AgreementKey;
-//! use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+//! use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 //! use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 //! use bouncycastle_core::security_strength::SecurityStrength;
 //! use bouncycastle_core::traits::PublicKey;
-//! use bouncycastle_ec::ed::x448::keygen;
-//! use bouncycastle_digest::hkdf::HkdfDescription;
+//! use bouncycastle_ec::x448::X448PrivateKey;
+//! use bouncycastle_digest::hkdf::HKDFDescription;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA512;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (alice_pk, alice_sk) = keygen(&mut rng)?;
-//! let (bob_pk, bob_sk) = keygen(&mut rng)?;
+//! let (alice_pk, alice_sk) = X448PrivateKey::generate(&mut rng)?;
+//! let (bob_pk, bob_sk) = X448PrivateKey::generate(&mut rng)?;
 //!
 //! // The raw shared secret. An error means the other party's public key is unusable (a point
 //! // of small order): abort the exchange.
-//! let k_a = alice_sk.agree(&bob_pk, ())?;
-//! let k_b = bob_sk.agree(&alice_pk, ())?;
+//! let k_a = alice_sk.agree(&bob_pk, RawSharedSecret)?;
+//! let k_b = bob_sk.agree(&alice_pk, RawSharedSecret)?;
 //! assert!(k_a.equals(&k_b));
 //! assert_eq!(k_a.key_type(), KeyType::SharedSecret);
 //!
@@ -60,9 +63,9 @@
 //! let mut info = [0u8; 112];
 //! info[..56].copy_from_slice(&alice_pk.encode());
 //! info[56..].copy_from_slice(&bob_pk.encode());
-//! let hkdf = HkdfDescription::<SHA512>::new();
-//! let key_a = alice_sk.agree(&bob_pk, KdfParams::new(&hkdf, &info, KeyLen::<32>))?;
-//! let key_b = bob_sk.agree(&alice_pk, KdfParams::new(&hkdf, &info, KeyLen::<32>))?;
+//! let hkdf = HKDFDescription::<SHA512>::new();
+//! let key_a = alice_sk.agree(&bob_pk, KDFParams::new(&hkdf, &info, KeyLen::<32>))?;
+//! let key_b = bob_sk.agree(&alice_pk, KDFParams::new(&hkdf, &info, KeyLen::<32>))?;
 //! assert!(key_a.equals(&key_b));
 //! assert_eq!(key_a.key_type(), KeyType::CryptographicRandom);
 //! assert_eq!(key_a.security_strength(), SecurityStrength::_192bit);
@@ -77,14 +80,15 @@
 //! is already the output of a KDF, ready to use as a key.
 //!
 //! ```rust
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-//! use bouncycastle_ec::ed::x448::keygen;
+//! use bouncycastle_ec::x448::X448PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = keygen(&mut rng).unwrap();
+//! let (pk, sk) = X448PrivateKey::generate(&mut rng).unwrap();
 //!
-//! let (ss, ct) = pk.encaps(&mut rng, ())?;
+//! let (ct, ss) = pk.encaps(&mut rng, ())?;
 //! let ss1 = sk.decaps(&ct, ())?;
 //! assert_eq!(ss, ss1);
 //! # Ok::<(), bouncycastle_core::errors::KEMError>(())
@@ -109,15 +113,15 @@
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //! [`X448PrivateKey`] holds its public key alongside the 56-byte scalar.
 //!
-//! Per-call stack usage, measured as [`crate::ed::x25519`]'s is: the deepest frame chain from the
+//! Per-call stack usage, measured as [`crate::x25519`]'s is: the deepest frame chain from the
 //! `measure` wrapper of `mem_usage_benches`' x448 harness down, the wrapper's own frame
 //! included, in the release build of the harness with every bench called from one `main`
 //! (x86-64 Linux, rustc 1.97.0-nightly, return addresses included):
 //!
 //! | Entry point                       | Stack  |
 //! |-----------------------------------|--------|
-//! | `keygen_from_seed`                | 3352 B |
-//! | `keygen_out`                      | 2728 B |
+//! | `from_seed`                       | 3352 B |
+//! | `generate_out`                    | 2728 B |
 //! | `X448PrivateKey::from_bytes`      | 3064 B |
 //! | `X448PrivateKey::from_bytes_out`  | 2728 B |
 //! | `agree` on the private key        | 2856 B |
@@ -126,18 +130,18 @@
 //!
 //! The first five each run one Montgomery ladder plus the field inversion, which use 1800 B
 //! below the entry point's own frame; the peak is the 2584 B frame that then overwrites that
-//! stack (see "What is wiped" below). The `keygen_out` figure leaves out the RNG. The KEM
+//! stack (see "What is wiped" below). The `generate_out` figure leaves out the RNG. The KEM
 //! figures peak in the 2 KiB stack wipe that follows the construction of HKDF-SHA512's HMAC
 //! key, and the `encaps` figure includes the DRBG that draws the ephemeral key.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! **A raw shared secret is not a key**. The agreement over `()` returns `K` as a
+//! **A raw shared secret is not a key**. The agreement over `RawSharedSecret` returns `K` as a
 //! [`KeyMaterial`] typed [`KeyType::SharedSecret`]: the 56-byte encoding of the u-coordinate of
 //! a point on curve448, which is not uniformly random. That type is accepted by the KDFs and by
 //! nothing that takes a key; the HKDF-SHA512 pairing and the DHKEM are the two derivations this
 //! module offers over it. Put both public keys into the KDF's info: several public keys give the same shared
-//! secret as any one of them (RFC 7748 Section 7, quoted in [`crate::ed::x25519`]).
+//! secret as any one of them (RFC 7748 Section 7, quoted in [`crate::x25519`]).
 //!
 //! An all-zero `K`, the output for a peer key of small order, is refused as
 //! [`KeyAgreementError::AgreementFailed`]: RFC 7748 Section 6.2 makes the check optional ("both
@@ -165,13 +169,13 @@
 //! **What is wiped, and what is not.** `K`, the decoded scalar and the ladder's and the
 //! inversion's field elements each live in a `Secret` or a self-wiping field element and are
 //! cleared at the end of their lifetime; `agree_out` writes into the caller's buffer, and
-//! [`keygen_out`] and [`keygen_from_seed_out`] draw the scalar straight into a key the caller
+//! `X448PrivateKey::generate_out` and `X448PrivateKey::from_seed_out` draw the scalar straight into a key the caller
 //! holds. A value returned by value is moved, and a move does not wipe its source: that holds
-//! for the key pairs of [`keygen`], [`keygen_from_seed`], the trait's `from_bytes` and
+//! for the key pairs of `X448PrivateKey::generate`, `X448PrivateKey::from_seed`, the trait's `from_bytes` and
 //! `DeriveKeyPair`, for `clone`, for the clamped scalar `encode` returns, and for the results
 //! of `core`'s by-value `agree`, `encaps` and `decaps`. Use the `_out` forms,
 //! [`X448PrivateKey::from_bytes_out`] and `clone_from`, into a buffer or key you own where that
-//! matters. [`keygen`], [`keygen_from_seed`], `from_bytes` and `clone` build the key in a frame
+//! matters. `X448PrivateKey::generate`, `X448PrivateKey::from_seed`, `from_bytes` and `clone` build the key in a frame
 //! of their own whose stack is overwritten afterwards, so the copies left are those of the
 //! caller's moves, not of theirs.
 //!
@@ -181,7 +185,7 @@
 //! `K` in an agreement, and two and four limbs of two intermediates of the field inversion. So
 //! each scalar multiplication runs in a frame of its own and the 2560 bytes of stack below its
 //! caller are overwritten afterwards, after which the same probe finds nothing secret on the
-//! stack once [`keygen_out`], [`keygen_from_seed_out`] or the raw `agree_out` has returned.
+//! stack once `X448PrivateKey::generate_out`, `X448PrivateKey::from_seed_out` or the raw `agree_out` has returned.
 //! That is a measurement of one build, not a guarantee: a compiler or target whose frames run
 //! deeper is not covered. The HKDF-SHA512 pairing leaves a copy of `K` in HKDF's own frames,
 //! which are that crate's. After `encaps_out` and `decaps_out` the probe finds no key and no
@@ -189,20 +193,21 @@
 //! frames; what the KDF's frames keep is in `crate::dhkem`'s Security Considerations.
 //!
 //! A DHKEM private key is not forward secret (RFC 9180 Section 9.7.4, quoted in
-//! [`crate::ed::x25519`]).
+//! [`crate::x25519`]).
 //!
 //! On a 32-bit target every `i128` product of the field arithmetic is a call into the compiler's
 //! runtime (`__multi3`), so constant time there rests on that routine, not on this module.
 
 use crate::dhkem::{
-    AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams, DeriveKeyPairForm, HpkeKem,
+    AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams, DeriveKeyPairForm, HPKE_KEM,
 };
 use bouncycastle_core::agreement_key::{AgreementKey, KeyAgreementAlgorithm};
 use bouncycastle_core::errors::{
     KEMError, KeyAgreementError, KeyDecodingError, KeyMaterialError, RNGError,
 };
 use bouncycastle_core::hazmat::do_hazardous_operations;
-use bouncycastle_core::kdf_params::KdfParams;
+use bouncycastle_core::kdf_params::KDFParams;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -210,7 +215,7 @@ use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, KEMDecapsulator, KEMEncapsulator, KeyAgreement, PrivateKey, PublicKey,
     RNG,
 };
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_utils::ct::{Condition, ct_eq_bytes, ct_eq_zero_bytes};
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
@@ -222,16 +227,18 @@ use crate::ed::curve448::FieldElement448;
 /*** Constants ***/
 
 /// Size in bytes of the encoded u-coordinate of a point on curve448, which is a public key.
-pub const POINT_LEN: usize = 56;
+pub const PK_LEN: usize = 56;
+/// Size in bytes of the raw shared secret, the u-coordinate of the shared point.
+pub const SS_LEN: usize = PK_LEN;
 /// Size in bytes of an encoded X448 scalar, which is a private key.
-pub const SCALAR_LEN: usize = 56;
+pub const SK_LEN: usize = 56;
 
 /// String name of the X448 algorithm.
 pub const X448_NAME: &str = "X448";
 
 /// The base point of curve448, `U(P) = 5` (RFC 7748 Section 4.2).
 const BASE_POINT: X448PublicKey = {
-    let mut u = [0_u8; POINT_LEN];
+    let mut u = [0_u8; PK_LEN];
     u[0] = 5;
     X448PublicKey(u)
 };
@@ -280,7 +287,9 @@ const BY_VALUE_STACK_WORDS: usize = 128;
 ///
 /// # Errors
 /// [`KeyAgreementError::RNGError`] if the RNG is weaker than the algorithm or fails to deliver.
-pub fn keygen(rng: &mut dyn RNG) -> Result<(X448PublicKey, X448PrivateKey), KeyAgreementError> {
+pub(crate) fn keygen(
+    rng: &mut dyn RNG,
+) -> Result<(X448PublicKey, X448PrivateKey), KeyAgreementError> {
     in_wiped_frame_scaled::<u64, 0, BY_VALUE_STACK_WORDS, _>(|| {
         let mut sk = X448PrivateKey::zeroized();
         keygen_out(rng, &mut sk)?;
@@ -297,7 +306,10 @@ pub fn keygen(rng: &mut dyn RNG) -> Result<(X448PublicKey, X448PrivateKey), KeyA
 ///
 /// # Errors
 /// [`KeyAgreementError::RNGError`] if the RNG is weaker than the algorithm or fails to deliver.
-pub fn keygen_out(rng: &mut dyn RNG, sk: &mut X448PrivateKey) -> Result<(), KeyAgreementError> {
+pub(crate) fn keygen_out(
+    rng: &mut dyn RNG,
+    sk: &mut X448PrivateKey,
+) -> Result<(), KeyAgreementError> {
     sk.clear();
     if rng.security_strength() < X448::MAX_SECURITY_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
@@ -321,8 +333,8 @@ pub fn keygen_out(rng: &mut dyn RNG, sk: &mut X448PrivateKey) -> Result<(), KeyA
 /// # Errors
 /// [`KeyAgreementError::KeyMaterialError`] for a seed of another type or length, or of too
 /// little strength.
-pub fn keygen_from_seed(
-    seed: &KeyMaterial<SCALAR_LEN>,
+pub(crate) fn keygen_from_seed(
+    seed: &KeyMaterial<SK_LEN>,
 ) -> Result<(X448PublicKey, X448PrivateKey), KeyAgreementError> {
     in_wiped_frame_scaled::<u64, 0, BY_VALUE_STACK_WORDS, _>(|| {
         let mut sk = X448PrivateKey::zeroized();
@@ -340,8 +352,8 @@ pub fn keygen_from_seed(
 /// # Errors
 /// [`KeyAgreementError::KeyMaterialError`] for a seed of another type or length, or of too
 /// little strength.
-pub fn keygen_from_seed_out(
-    seed: &KeyMaterial<SCALAR_LEN>,
+pub(crate) fn keygen_from_seed_out(
+    seed: &KeyMaterial<SK_LEN>,
     sk: &mut X448PrivateKey,
 ) -> Result<(), KeyAgreementError> {
     sk.clear();
@@ -349,7 +361,7 @@ pub fn keygen_from_seed_out(
         return Err(KeyMaterialError::ActingOnZeroizedKey.into());
     }
     if !(seed.key_type() == KeyType::Seed || seed.key_type() == KeyType::CryptographicRandom)
-        || seed.key_len() != SCALAR_LEN
+        || seed.key_len() != SK_LEN
     {
         return Err(KeyMaterialError::InvalidKeyType(
             "an X448 seed is 56 bytes of KeyType::Seed or KeyType::CryptographicRandom",
@@ -393,7 +405,7 @@ pub fn keypair_consistency_check(
 fn raw_shared_secret(
     sk: &X448PrivateKey,
     pk: &X448PublicKey,
-    out: &mut Secret<[u8; POINT_LEN]>,
+    out: &mut Secret<[u8; SS_LEN]>,
 ) -> Result<(), KeyAgreementError> {
     scalar_mult_into(&sk.k, pk, out);
     if ct_eq_zero_bytes(&**out) {
@@ -403,7 +415,7 @@ fn raw_shared_secret(
     Ok(())
 }
 
-/// The worker an [`X448PrivateKey`] hands out through [`AgreementKey`] over `()`: the raw `K`,
+/// The worker an [`X448PrivateKey`] hands out through [`AgreementKey`] over `RawSharedSecret`: the raw `K`,
 /// typed [`KeyType::SharedSecret`] at 192 bits. It holds only the key and is reusable.
 pub struct X448Agreement<'k> {
     sk: &'k X448PrivateKey,
@@ -414,17 +426,17 @@ impl Algorithm for X448Agreement<'_> {
     const MAX_SECURITY_STRENGTH: SecurityStrength = X448::MAX_SECURITY_STRENGTH;
 }
 
-impl KeyAgreement<X448PublicKey, POINT_LEN> for X448Agreement<'_> {
+impl KeyAgreement<X448PublicKey, SS_LEN> for X448Agreement<'_> {
     /// `K` into the caller's buffer, zeroized first and left so on the error path.
     fn agree_out(
         &self,
         peer_pk: &X448PublicKey,
-        ss: &mut KeyMaterial<POINT_LEN>,
+        ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KeyAgreementError> {
         ss.zeroize();
         // `K` is computed into this frame's one Secret, which is wiped when it drops; the field
         // elements of the ladder and the inversion below it wipe themselves the same way.
-        let mut k = Secret::<[u8; POINT_LEN]>::new();
+        let mut k = Secret::<[u8; SS_LEN]>::new();
         raw_shared_secret(self.sk, peer_pk, &mut k)?;
         // `K` is never all zero here, so the buffer's own zero test cannot type it `Zeroized`.
         // A SharedSecret's strength is its producer's to state: X448's 192 bits.
@@ -434,18 +446,18 @@ impl KeyAgreement<X448PublicKey, POINT_LEN> for X448Agreement<'_> {
             ss.zeroize();
             return Err(e.into());
         }
-        Ok(POINT_LEN)
+        Ok(SS_LEN)
     }
 }
 
-impl AgreementKey<(), POINT_LEN> for X448PrivateKey {
+impl AgreementKey<RawSharedSecret, SS_LEN> for X448PrivateKey {
     type Algorithm = X448;
     type PublicKey = X448PublicKey;
     type Agreement<'k> = X448Agreement<'k>;
 
     fn create_agreement<'k>(
         &'k self,
-        _params: (),
+        _params: RawSharedSecret,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
         if !self.filled {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
@@ -458,7 +470,7 @@ impl AgreementKey<(), POINT_LEN> for X448PrivateKey {
 
 /// X448 with its shared secret put through HKDF-SHA512, a KDF over `K` and both public keys
 /// being what RFC 7748 Section 6.1 has the parties use and Section 6.2 carries over to X448:
-/// the caller's [`KdfParams`] name the HKDF description (its salt, if any) and the fixed info,
+/// the caller's [`KDFParams`] name the HKDF description (its salt, if any) and the fixed info,
 /// which should carry both public keys. The derived key is typed by the KDF's accounting,
 /// `CryptographicRandom` at the least of X448's 192 bits, the KDF's and the length's.
 #[allow(non_camel_case_types)]
@@ -475,20 +487,20 @@ impl KeyAgreementAlgorithm for X448_HKDF_SHA512 {}
 /// which bounds the role's `LEN`.
 pub const HKDF_SHA512_MAX_LEN: usize = 255 * 64;
 
-/// The worker an [`X448PrivateKey`] hands out through [`AgreementKey`] over [`KdfParams`] of
+/// The worker an [`X448PrivateKey`] hands out through [`AgreementKey`] over [`KDFParams`] of
 /// HKDF-SHA512: `K` from the primitive, then the KDF, built from the description for this
 /// derivation, into the caller's buffer.
-pub struct X448KdfAgreement<'k, 'p, 's, const LEN: usize> {
+pub struct X448KDFAgreement<'k, 'p, 's, const LEN: usize> {
     sk: &'k X448PrivateKey,
-    params: KdfParams<'p, HkdfDescription<'s, SHA512>, LEN>,
+    params: KDFParams<'p, HKDFDescription<'s, SHA512>, LEN>,
 }
 
-impl<const LEN: usize> Algorithm for X448KdfAgreement<'_, '_, '_, LEN> {
+impl<const LEN: usize> Algorithm for X448KDFAgreement<'_, '_, '_, LEN> {
     const ALG_NAME: &'static str = X448_HKDF_SHA512::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = X448_HKDF_SHA512::MAX_SECURITY_STRENGTH;
 }
 
-impl<const LEN: usize> KeyAgreement<X448PublicKey, LEN> for X448KdfAgreement<'_, '_, '_, LEN> {
+impl<const LEN: usize> KeyAgreement<X448PublicKey, LEN> for X448KDFAgreement<'_, '_, '_, LEN> {
     fn agree_out(
         &self,
         peer_pk: &X448PublicKey,
@@ -503,7 +515,7 @@ impl<const LEN: usize> KeyAgreement<X448PublicKey, LEN> for X448KdfAgreement<'_,
         ss.zeroize();
         // `K` lives in this one local, wiped when it drops; what HKDF's own frames keep of it
         // is that crate's.
-        let mut k = KeyMaterial::<POINT_LEN>::new();
+        let mut k = KeyMaterial::<SS_LEN>::new();
         X448Agreement { sk: self.sk }.agree_out(peer_pk, &mut k)?;
         // The engine is an HKDF keyed with the description's salt, if any, built for this
         // derivation; `ss` is zeroized first and left so on every error.
@@ -512,21 +524,21 @@ impl<const LEN: usize> KeyAgreement<X448PublicKey, LEN> for X448KdfAgreement<'_,
     }
 }
 
-impl<'p, 's, const LEN: usize> AgreementKey<KdfParams<'p, HkdfDescription<'s, SHA512>, LEN>, LEN>
+impl<'p, 's, const LEN: usize> AgreementKey<KDFParams<'p, HKDFDescription<'s, SHA512>, LEN>, LEN>
     for X448PrivateKey
 {
     type Algorithm = X448_HKDF_SHA512;
     type PublicKey = X448PublicKey;
-    type Agreement<'k> = X448KdfAgreement<'k, 'p, 's, LEN>;
+    type Agreement<'k> = X448KDFAgreement<'k, 'p, 's, LEN>;
 
     fn create_agreement<'k>(
         &'k self,
-        params: KdfParams<'p, HkdfDescription<'s, SHA512>, LEN>,
+        params: KDFParams<'p, HKDFDescription<'s, SHA512>, LEN>,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
         if !self.filled {
             return Err(KeyMaterialError::ActingOnZeroizedKey.into());
         }
-        Ok(X448KdfAgreement { sk: self, params })
+        Ok(X448KDFAgreement { sk: self, params })
     }
 }
 
@@ -540,7 +552,7 @@ impl<'p, 's, const LEN: usize> AgreementKey<KdfParams<'p, HkdfDescription<'s, SH
 /// The public key is computed once, when the private key is created or decoded, and stored with
 /// it.
 pub struct X448PrivateKey {
-    k: Secret<[u8; SCALAR_LEN]>,
+    k: Secret<[u8; SK_LEN]>,
     pk: X448PublicKey,
     /// Whether the key has been generated or decoded. The public key cannot say so, as
     /// X25519's does: the clamped scalar `4 * order` is a valid X448 private key whose public
@@ -549,7 +561,7 @@ pub struct X448PrivateKey {
 }
 
 impl X448PrivateKey {
-    /// The all-zero key: the key [`keygen_out`] and [`keygen_from_seed_out`] write into, so
+    /// The all-zero key: the key `X448PrivateKey::generate_out` and `X448PrivateKey::from_seed_out` write into, so
     /// that the scalar is drawn where it will live and never moved. It is not a generated key:
     /// until one of them fills it, it has no public key and makes no agreement
     /// ([`KeyMaterialError::ActingOnZeroizedKey`]), and it is equal to no key that was generated
@@ -561,13 +573,13 @@ impl X448PrivateKey {
     /// it is the clamped all-zero scalar, which anyone can compute. Do not store or send the
     /// encoding of a key whose generation failed.
     pub fn zeroized() -> Self {
-        Self { k: Secret::new(), pk: X448PublicKey([0; POINT_LEN]), filled: false }
+        Self { k: Secret::new(), pk: X448PublicKey([0; PK_LEN]), filled: false }
     }
 
     /// Back to the all-zero key, the scalar wiped.
     fn clear(&mut self) {
         self.k.zeroize();
-        self.pk = X448PublicKey([0; POINT_LEN]);
+        self.pk = X448PublicKey([0; PK_LEN]);
         self.filled = false;
     }
 
@@ -581,7 +593,7 @@ impl X448PrivateKey {
     /// [`KeyDecodingError`] if `bytes` is not 56 bytes.
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
-        if bytes.len() != SCALAR_LEN {
+        if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("An X448 private key must be 56 bytes"));
         }
         sk.k.copy_from_slice(bytes);
@@ -601,7 +613,7 @@ impl X448PrivateKey {
     /// itself computes with that key; the DHKEM refuses it ([`NOT_A_DHKEM_KEY`]). The public
     /// key is public, so nothing secret is branched on unless the key is that one.
     fn is_zero_mod_order(&self) -> bool {
-        self.filled && self.pk.0 == [0u8; POINT_LEN]
+        self.filled && self.pk.0 == [0u8; PK_LEN]
     }
 
     /// Whether the DHKEM takes this key as a private key: it is filled, and not `4 * order`.
@@ -629,7 +641,7 @@ impl X448PrivateKey {
     }
 
     /// The key bytes, [`clamp`]ed, into `out`.
-    fn clamped_into(&self, out: &mut [u8; SCALAR_LEN]) {
+    fn clamped_into(&self, out: &mut [u8; SK_LEN]) {
         *out = *self.k;
         clamp(out);
     }
@@ -641,25 +653,25 @@ impl X448PrivateKey {
 /// k_list[0] &= 252
 /// k_list[55] |= 128
 /// ```
-fn clamp(k: &mut [u8; SCALAR_LEN]) {
+fn clamp(k: &mut [u8; SK_LEN]) {
     k[0] &= 252;
     k[55] |= 128;
 }
 
 /// The encoding is the 56 key bytes, clamped (the bit operations of `decodeScalar448`, RFC 7748
 /// Section 5), so keys that compare equal have the same encoding.
-impl PrivateKey<SCALAR_LEN> for X448PrivateKey {
+impl PrivateKey<SK_LEN> for X448PrivateKey {
     /// The clamped scalar as a plain array, the trait's contract; prefer `encode_out` into a
     /// buffer you own, since the array is moved out unwiped.
-    fn encode(&self) -> [u8; SCALAR_LEN] {
-        let mut out = [0u8; SCALAR_LEN];
+    fn encode(&self) -> [u8; SK_LEN] {
+        let mut out = [0u8; SK_LEN];
         self.clamped_into(&mut out);
         out
     }
 
-    fn encode_out(&self, out: &mut [u8; SCALAR_LEN]) -> usize {
+    fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         self.clamped_into(out);
-        SCALAR_LEN
+        SK_LEN
     }
 
     /// Any 56 bytes are a valid private key; they are clamped on the way in.
@@ -698,7 +710,7 @@ impl Clone for X448PrivateKey {
 /// another such key.
 impl PartialEq for X448PrivateKey {
     fn eq(&self, other: &Self) -> bool {
-        let (mut a, mut b) = (Secret::<[u8; SCALAR_LEN]>::new(), Secret::<[u8; SCALAR_LEN]>::new());
+        let (mut a, mut b) = (Secret::<[u8; SK_LEN]>::new(), Secret::<[u8; SK_LEN]>::new());
         self.clamped_into(&mut a);
         other.clamped_into(&mut b);
         // The filled state is part of the comparison (an unfilled key and the key decoded from
@@ -715,24 +727,24 @@ impl Eq for X448PrivateKey {}
 /// Any 56 bytes are accepted: Section 5 requires values `>= p` to be processed as if reduced
 /// mod p. Public data, so it is `Copy` and its `Debug` shows the bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct X448PublicKey([u8; POINT_LEN]);
+pub struct X448PublicKey([u8; PK_LEN]);
 
 impl X448PublicKey {
     /// The 56 encoded bytes.
-    pub const fn as_bytes(&self) -> &[u8; POINT_LEN] {
+    pub const fn as_bytes(&self) -> &[u8; PK_LEN] {
         &self.0
     }
 }
 
 /// The encoding is the 56 bytes of the u-coordinate, as is (RFC 7748 Section 5).
-impl PublicKey<POINT_LEN> for X448PublicKey {
-    fn encode(&self) -> [u8; POINT_LEN] {
+impl PublicKey<PK_LEN> for X448PublicKey {
+    fn encode(&self) -> [u8; PK_LEN] {
         self.0
     }
 
-    fn encode_out(&self, out: &mut [u8; POINT_LEN]) -> usize {
+    fn encode_out(&self, out: &mut [u8; PK_LEN]) -> usize {
         *out = self.0;
-        POINT_LEN
+        PK_LEN
     }
 
     /// Any 56 bytes are accepted: RFC 7748 Section 5 requires values `>= p` to be processed as
@@ -742,7 +754,7 @@ impl PublicKey<POINT_LEN> for X448PublicKey {
     ///
     /// [`KeyDecodingError`] if `bytes` is not 56 bytes.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
-        let bytes: &[u8; POINT_LEN] = bytes
+        let bytes: &[u8; PK_LEN] = bytes
             .try_into()
             .map_err(|_| KeyDecodingError("An X448 public key must be 56 bytes"))?;
         Ok(Self(*bytes))
@@ -788,7 +800,7 @@ impl Display for X448PublicKey {
 ///
 /// Input: A 56-byte little-endian scalar.
 /// Output: The decoded scalar, written to `n` as fourteen little-endian 32-bit words.
-fn decode_scalar_448(k: &[u8; SCALAR_LEN], n: &mut [u32; 14]) {
+fn decode_scalar_448(k: &[u8; SK_LEN], n: &mut [u32; 14]) {
     let (words, _) = k.as_chunks::<4>(); // 56 bytes: exactly 14 chunks, no remainder
     for (n_i, w) in n.iter_mut().zip(words) {
         *n_i = u32::from_le_bytes(*w);
@@ -813,7 +825,7 @@ fn decode_u_coordinate(u: &X448PublicKey) -> FieldElement448 {
 /// `encodeUCoordinate(u, 448)` as defined in Section 5 of RFC 7748. The RFC's `u = u % p` step
 /// is [`FieldElement448::normalize`]: an X448 output is the canonical encoding of its residue
 /// class.
-fn encode_u_coordinate(u: &FieldElement448, r: &mut [u8; POINT_LEN]) {
+fn encode_u_coordinate(u: &FieldElement448, r: &mut [u8; PK_LEN]) {
     u.normalize().encode_448(r);
 }
 
@@ -850,7 +862,7 @@ fn ladder_double(x: &mut FieldElement448, z: &mut FieldElement448) {
 /// slots that no wipe in the source reaches (a stack scan found limbs of the result and of two
 /// powers of the inversion left behind), so the computation runs in a frame of its own and the
 /// stack it used is overwritten afterwards.
-fn scalar_mult_into(k: &[u8; SCALAR_LEN], u: &X448PublicKey, out: &mut [u8; POINT_LEN]) {
+fn scalar_mult_into(k: &[u8; SK_LEN], u: &X448PublicKey, out: &mut [u8; PK_LEN]) {
     scalar_mult_in_own_frame(k, u, out);
     wipe_stack_below::<WIPED_STACK_WORDS>();
 }
@@ -863,7 +875,7 @@ const WIPED_STACK_WORDS: usize = 320;
 /// The computation of [`scalar_mult_into`]. Never inlined, so that what it spills lies below
 /// its caller's frame, where [`wipe_stack_below`] reaches it.
 #[inline(never)]
-fn scalar_mult_in_own_frame(k: &[u8; SCALAR_LEN], u: &X448PublicKey, out: &mut [u8; POINT_LEN]) {
+fn scalar_mult_in_own_frame(k: &[u8; SK_LEN], u: &X448PublicKey, out: &mut [u8; PK_LEN]) {
     // The decoded scalar is as secret as `k` itself.
     let mut n: Secret<[u32; 14]> = Secret::new();
     decode_scalar_448(k, &mut n);
@@ -985,10 +997,10 @@ fn ladder(n: &[u32; 14], x1: &FieldElement448, x2: &mut FieldElement448, z2: &mu
     }
 }
 
-fn scalar_mult_base(k: &[u8; SCALAR_LEN]) -> X448PublicKey {
+fn scalar_mult_base(k: &[u8; SK_LEN]) -> X448PublicKey {
     // The result is public, so it may live in the plain array of the key type. A fixed-base
     // table would make this faster; the variable-base ladder serves for now.
-    let mut out = [0u8; POINT_LEN];
+    let mut out = [0u8; PK_LEN];
     scalar_mult_into(k, &BASE_POINT, &mut out);
     X448PublicKey(out)
 }
@@ -1013,11 +1025,11 @@ const NOT_A_DHKEM_KEY: &str =
 
 /// DHKEM(X448, HKDF-SHA512) of RFC 9180 Section 4.1. Nenc = Npk = Nsk = 56 (Section 7.1,
 /// Table 2) and Ndh = 56 (Section 4.1).
-type X448DHKEM = DHKEM<X448, POINT_LEN, SCALAR_LEN, POINT_LEN, DHKEM_SS_LEN>;
+type X448DHKEM = DHKEM<X448, PK_LEN, SK_LEN, SS_LEN, DHKEM_SS_LEN>;
 
 /// DHKEM(X448, HKDF-SHA512): kem_id 0x0021, with Nenc = Npk = Nsk = 56 (RFC 9180 Section 7.1,
 /// Table 2).
-impl DHKEMParams<POINT_LEN, SCALAR_LEN, POINT_LEN> for X448 {
+impl DHKEMParams<PK_LEN, SK_LEN, SS_LEN> for X448 {
     type PublicKey = X448PublicKey;
     type PrivateKey = X448PrivateKey;
     type KDFHash = SHA512;
@@ -1045,7 +1057,7 @@ impl DHKEMParams<POINT_LEN, SCALAR_LEN, POINT_LEN> for X448 {
 
     // Every 56 bytes are an X448 private key (RFC 7748 Section 5); the one the DHKEM does not
     // take is `None` (see NOT_A_DHKEM_KEY), which makes `DeriveKeyPair` fail on it.
-    fn private_key_from_bytes(sk: &[u8; SCALAR_LEN]) -> Option<X448PrivateKey> {
+    fn private_key_from_bytes(sk: &[u8; SK_LEN]) -> Option<X448PrivateKey> {
         let mut key = X448PrivateKey::zeroized();
         *key.k = *sk;
         key.fill_pk();
@@ -1061,7 +1073,7 @@ impl DHKEMParams<POINT_LEN, SCALAR_LEN, POINT_LEN> for X448 {
     fn dh_into(
         sk: &X448PrivateKey,
         pk: &X448PublicKey,
-        out: &mut Secret<[u8; POINT_LEN]>,
+        out: &mut Secret<[u8; SS_LEN]>,
     ) -> Result<(), KeyAgreementError> {
         // The group functions are reachable without a key's role (`DHKEM::decap_out`), so the
         // keys the roles refuse are refused here too.
@@ -1081,11 +1093,11 @@ impl DHKEMParams<POINT_LEN, SCALAR_LEN, POINT_LEN> for X448 {
 
     // RFC 9180 Section 7.1.1: for X448 "the SerializePublicKey() and DeserializePublicKey()
     // functions are the identity function".
-    fn serialize_public_key(pk: &X448PublicKey) -> [u8; POINT_LEN] {
+    fn serialize_public_key(pk: &X448PublicKey) -> [u8; PK_LEN] {
         pk.0
     }
 
-    fn deserialize_public_key(pkm: &[u8; POINT_LEN]) -> Result<X448PublicKey, KEMError> {
+    fn deserialize_public_key(pkm: &[u8; PK_LEN]) -> Result<X448PublicKey, KEMError> {
         Ok(X448PublicKey(*pkm))
     }
 }
@@ -1103,8 +1115,8 @@ impl Algorithm for DHKEM_X448_HKDF_SHA512 {
 
 impl KEMAlgorithm for DHKEM_X448_HKDF_SHA512 {}
 
-impl HpkeKem for DHKEM_X448_HKDF_SHA512 {
-    const KEM_ID: u16 = <X448 as DHKEMParams<POINT_LEN, SCALAR_LEN, POINT_LEN>>::KEM_ID;
+impl HPKE_KEM for DHKEM_X448_HKDF_SHA512 {
+    const KEM_ID: u16 = <X448 as DHKEMParams<PK_LEN, SK_LEN, SS_LEN>>::KEM_ID;
 }
 
 /// The encapsulator an [`X448PublicKey`] hands out through [`EncapsulatingKey`]:
@@ -1120,7 +1132,7 @@ impl Algorithm for X448Encapsulator<'_> {
     const MAX_SECURITY_STRENGTH: SecurityStrength = DHKEM_X448_HKDF_SHA512::MAX_SECURITY_STRENGTH;
 }
 
-impl KEMEncapsulator<POINT_LEN, DHKEM_SS_LEN> for X448Encapsulator<'_> {
+impl KEMEncapsulator<PK_LEN, DHKEM_SS_LEN> for X448Encapsulator<'_> {
     /// `Encap(pkR)` (RFC 9180 Section 4.1), drawing the ephemeral key pair from `rng`.
     ///
     /// # Errors
@@ -1131,7 +1143,7 @@ impl KEMEncapsulator<POINT_LEN, DHKEM_SS_LEN> for X448Encapsulator<'_> {
     fn encaps_out(
         &self,
         rng: &mut dyn RNG,
-        ct: &mut [u8; POINT_LEN],
+        ct: &mut [u8; PK_LEN],
         ss: &mut KeyMaterial<DHKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
         ct.fill(0);
@@ -1141,7 +1153,7 @@ impl KEMEncapsulator<POINT_LEN, DHKEM_SS_LEN> for X448Encapsulator<'_> {
 }
 
 /// X448 public keys encapsulate as DHKEM(X448, HKDF-SHA512), with `()` as the parameters.
-impl EncapsulatingKey<(), POINT_LEN, DHKEM_SS_LEN> for X448PublicKey {
+impl EncapsulatingKey<(), PK_LEN, DHKEM_SS_LEN> for X448PublicKey {
     type Algorithm = DHKEM_X448_HKDF_SHA512;
     type Encapsulator<'k> = X448Encapsulator<'k>;
 
@@ -1152,7 +1164,7 @@ impl EncapsulatingKey<(), POINT_LEN, DHKEM_SS_LEN> for X448PublicKey {
 
 /// `AuthEncap(pkR, skS)` of DHKEM(X448, HKDF-SHA512) (RFC 9180 Section 4.1), on the recipient's
 /// public key: what HPKE's Auth and AuthPSK modes run over.
-impl AuthEncapsulatingKey<POINT_LEN, DHKEM_SS_LEN> for X448PublicKey {
+impl AuthEncapsulatingKey<PK_LEN, DHKEM_SS_LEN> for X448PublicKey {
     type SenderPrivateKey = X448PrivateKey;
 
     /// # Errors
@@ -1165,7 +1177,7 @@ impl AuthEncapsulatingKey<POINT_LEN, DHKEM_SS_LEN> for X448PublicKey {
         &self,
         rng: &mut dyn RNG,
         sk_s: &X448PrivateKey,
-        enc: &mut [u8; POINT_LEN],
+        enc: &mut [u8; PK_LEN],
         ss: &mut KeyMaterial<DHKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
         enc.fill(0);
@@ -1177,7 +1189,7 @@ impl AuthEncapsulatingKey<POINT_LEN, DHKEM_SS_LEN> for X448PublicKey {
 
 /// `AuthDecap(enc, skR, pkS)` of DHKEM(X448, HKDF-SHA512) (RFC 9180 Section 4.1), on the
 /// recipient's private key.
-impl AuthDecapsulatingKey<POINT_LEN, DHKEM_SS_LEN> for X448PrivateKey {
+impl AuthDecapsulatingKey<PK_LEN, DHKEM_SS_LEN> for X448PrivateKey {
     type SenderPublicKey = X448PublicKey;
 
     /// # Errors
@@ -1188,7 +1200,7 @@ impl AuthDecapsulatingKey<POINT_LEN, DHKEM_SS_LEN> for X448PrivateKey {
     ///   [`KEMError::DecodingError`] if it is the key `4 * order`.
     fn auth_decaps_out(
         &self,
-        enc: &[u8; POINT_LEN],
+        enc: &[u8; PK_LEN],
         pk_s: &X448PublicKey,
         ss: &mut KeyMaterial<DHKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
@@ -1209,7 +1221,7 @@ impl Algorithm for X448Decapsulator<'_> {
     const MAX_SECURITY_STRENGTH: SecurityStrength = DHKEM_X448_HKDF_SHA512::MAX_SECURITY_STRENGTH;
 }
 
-impl KEMDecapsulator<POINT_LEN, DHKEM_SS_LEN> for X448Decapsulator<'_> {
+impl KEMDecapsulator<PK_LEN, DHKEM_SS_LEN> for X448Decapsulator<'_> {
     /// `Decap(enc, skR)` (RFC 9180 Section 4.1), with the ciphertext `ct` as `enc`.
     ///
     /// # Errors
@@ -1217,7 +1229,7 @@ impl KEMDecapsulator<POINT_LEN, DHKEM_SS_LEN> for X448Decapsulator<'_> {
     /// [`KEMError::DecapsulationFailed`] if `ct` gives an all-zero X448 output.
     fn decaps_out(
         &self,
-        ct: &[u8; POINT_LEN],
+        ct: &[u8; PK_LEN],
         ss: &mut KeyMaterial<DHKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
         ss.zeroize();
@@ -1226,7 +1238,7 @@ impl KEMDecapsulator<POINT_LEN, DHKEM_SS_LEN> for X448Decapsulator<'_> {
 }
 
 /// X448 private keys decapsulate as DHKEM(X448, HKDF-SHA512), with `()` as the parameters.
-impl DecapsulatingKey<(), POINT_LEN, DHKEM_SS_LEN> for X448PrivateKey {
+impl DecapsulatingKey<(), PK_LEN, DHKEM_SS_LEN> for X448PrivateKey {
     type Algorithm = DHKEM_X448_HKDF_SHA512;
     type Decapsulator<'k> = X448Decapsulator<'k>;
 
@@ -1241,9 +1253,25 @@ impl DecapsulatingKey<(), POINT_LEN, DHKEM_SS_LEN> for X448PrivateKey {
     }
 }
 
+impl bouncycastle_core::traits::KeyPairFromSeed<SK_LEN> for X448PrivateKey {
+    fn from_seed_out(seed: &KeyMaterial<SK_LEN>, sk: &mut Self) -> Result<(), KeyAgreementError> {
+        keygen_from_seed_out(seed, sk)
+    }
+
+    fn from_seed(seed: &KeyMaterial<SK_LEN>) -> Result<(X448PublicKey, Self), KeyAgreementError> {
+        keygen_from_seed(seed)
+    }
+}
+
 impl bouncycastle_core::traits::KeyPairGenerator for X448PrivateKey {
     type PublicKey = X448PublicKey;
     type Error = KeyAgreementError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(rng: &mut dyn RNG) -> Result<(X448PublicKey, Self), KeyAgreementError> {
+        keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()

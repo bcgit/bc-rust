@@ -14,7 +14,7 @@ use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWra
 use bouncycastle_core::traits::{KeyUnwrapper, KeyWrapper};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{KW, KWP, Kw, Kwp, ModeNames};
+use bouncycastle_symmetric::modes::{KW, KWP, KWPWorker, KWWorker, ModeNames};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::{TOY_LEN, Toy, toy_key};
 
@@ -221,7 +221,7 @@ fn kwp_costs_nothing_extra_for_aligned_data() {
 #[test]
 fn sizes() {
     use core::mem::size_of;
-    assert_eq!(size_of::<Kw<'_, Toy, Encrypting>>(), size_of::<&Toy>());
-    assert_eq!(size_of::<Kwp<'_, Toy, Decrypting>>(), size_of::<&Toy>());
+    assert_eq!(size_of::<KWWorker<'_, Toy, Encrypting>>(), size_of::<&Toy>());
+    assert_eq!(size_of::<KWPWorker<'_, Toy, Decrypting>>(), size_of::<&Toy>());
     assert_eq!(size_of::<ToyKwKey>(), size_of::<Toy>());
 }

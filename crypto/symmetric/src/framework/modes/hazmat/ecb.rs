@@ -18,7 +18,7 @@
 //! ```
 //! # mod toy { include!("../../../../tests/common/toy_block_cipher.rs"); }
 //! # use toy::ToyBlockCipher;
-//! use bouncycastle_core::hazmat::{EcbDecryptMode, EcbEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
+//! use bouncycastle_core::hazmat::{ECBDecryptMode, ECBEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 //! use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor};
 //! use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
@@ -78,7 +78,7 @@ use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
-    BlockPermutation, EcbDecryptMode, EcbEncryptMode, ElectronicCodeBook, Mode,
+    BlockPermutation, ECBDecryptMode, ECBEncryptMode, ElectronicCodeBook, Mode,
     SymmetricDecryptMode, SymmetricEncryptMode,
 };
 use bouncycastle_core::key_material::KeyType;
@@ -90,11 +90,11 @@ use core::marker::PhantomData;
 
 /// The ECB mode type: the `M` of a mode-bound key such as `AES128Key<ECB<Blocks>>`. `X` is
 /// [`Blocks`], which puts the key on the ECB key path of [`bouncycastle_core::hazmat`] with
-/// [`Ecb`] itself as its worker, or a padding scheme, which puts it on the symmetric path with
-/// the padded adapter over `Ecb`; that path's constructor takes an RNG, which ECB, having no init
+/// [`ECBWorker`] itself as its worker, or a padding scheme, which puts it on the symmetric path with
+/// the padded adapter over `ECBWorker`; that path's constructor takes an RNG, which ECB, having no init
 /// data, draws nothing from. Its key state is the keyed permutation alone.
 ///
-/// **Not a confidentiality mode for data**, whichever form; see [`Ecb`].
+/// **Not a confidentiality mode for data**, whichever form; see [`ECBWorker`].
 pub struct ECB<X>(core::marker::PhantomData<X>);
 
 impl<P: Clone + ModeNames, X> Mode<P> for ECB<X> {
@@ -107,13 +107,13 @@ impl<P: Clone + ModeNames, X> Mode<P> for ECB<X> {
     }
 }
 
-impl<P, const KEY_LEN: usize, const BLOCK_LEN: usize> EcbEncryptMode<P, KEY_LEN, BLOCK_LEN>
+impl<P, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBEncryptMode<P, KEY_LEN, BLOCK_LEN>
     for ECB<Blocks>
 where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Ecb<'k, P, Encrypting, BLOCK_LEN>
+        = ECBWorker<'k, P, Encrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -124,22 +124,22 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        Ecb::from_perm(state)
+        ECBWorker::from_perm(state)
     }
 }
 
-impl<P, const KEY_LEN: usize, const BLOCK_LEN: usize> EcbDecryptMode<P, KEY_LEN, BLOCK_LEN>
+impl<P, const KEY_LEN: usize, const BLOCK_LEN: usize> ECBDecryptMode<P, KEY_LEN, BLOCK_LEN>
     for ECB<Blocks>
 where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Ecb<'k, P, Decrypting, BLOCK_LEN>
+        = ECBWorker<'k, P, Decrypting, BLOCK_LEN>
     where
         P: 'k;
 
     fn decrypt_init<'k>(state: &'k Self::KeyState) -> Self::Decryptor<'k> {
-        Ecb::from_perm(state)
+        ECBWorker::from_perm(state)
     }
 }
 
@@ -150,7 +150,7 @@ where
     Pad: BlockCipherPadding<BLOCK_LEN>,
 {
     type Encryptor<'k>
-        = PaddedBlockCipherEncryptor<Ecb<'k, P, Encrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>
+        = PaddedBlockCipherEncryptor<ECBWorker<'k, P, Encrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>
     where
         P: 'k;
 
@@ -166,7 +166,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        Ok(([], PaddedBlockCipherEncryptor::from_inner(Ecb::from_perm(state))))
+        Ok(([], PaddedBlockCipherEncryptor::from_inner(ECBWorker::from_perm(state))))
     }
 
     fn encrypt_init_nonce<'k>(state: &'k Self::KeyState, _: &[u8; 0]) -> Self::Encryptor<'k> {
@@ -176,7 +176,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        PaddedBlockCipherEncryptor::from_inner(Ecb::from_perm(state))
+        PaddedBlockCipherEncryptor::from_inner(ECBWorker::from_perm(state))
     }
 }
 
@@ -187,12 +187,12 @@ where
     Pad: BlockCipherPadding<BLOCK_LEN>,
 {
     type Decryptor<'k>
-        = PaddedBlockCipherDecryptor<Ecb<'k, P, Decrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>
+        = PaddedBlockCipherDecryptor<ECBWorker<'k, P, Decrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>
     where
         P: 'k;
 
     fn decrypt_init<'k>(state: &'k Self::KeyState, _init_data: &[u8; 0]) -> Self::Decryptor<'k> {
-        PaddedBlockCipherDecryptor::from_inner(Ecb::from_perm(state))
+        PaddedBlockCipherDecryptor::from_inner(ECBWorker::from_perm(state))
     }
 }
 
@@ -202,15 +202,15 @@ where
 /// Considerations". Provided for interoperability and test vectors.
 ///
 /// `Dir` is [`Encrypting`] or [`Decrypting`]. [`BlockCipherEncryptor`] is implemented only for the
-/// former and [`BlockCipherDecryptor`] only for the latter, so an `Ecb<'k, _, Encrypting, _, _>` has no
+/// former and [`BlockCipherDecryptor`] only for the latter, so an `ECBWorker<'k, _, Encrypting, _, _>` has no
 /// decryption methods at all -- using one in the wrong direction is a compile error rather than a
 /// runtime check.
 ///
 /// # State
 /// Only a reference to the permutation, which owns the key schedule and keeps it in a
-/// zeroize-on-drop wrapper. Nothing chains from one block to the next, so unlike `Cbc` and `Cfb`
-/// there is no block of chaining value: an `Ecb` is the reference and nothing else.
-pub struct Ecb<'k, P, Dir, const BLOCK_LEN: usize>
+/// zeroize-on-drop wrapper. Nothing chains from one block to the next, so unlike `CBCWorker` and `CFBWorker`
+/// there is no block of chaining value: an `ECBWorker` is the reference and nothing else.
+pub struct ECBWorker<'k, P, Dir, const BLOCK_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -218,7 +218,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Ecb<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> ECBWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -228,7 +228,7 @@ where
     }
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for Ecb<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for ECBWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -240,7 +240,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> BlockCipherEncryptor<0, BLOCK_LEN>
-    for Ecb<'k, P, Encrypting, BLOCK_LEN>
+    for ECBWorker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -272,7 +272,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> BlockCipherDecryptor<0, BLOCK_LEN>
-    for Ecb<'k, P, Decrypting, BLOCK_LEN>
+    for ECBWorker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {

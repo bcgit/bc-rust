@@ -24,14 +24,17 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use bouncycastle::core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::core::traits::{SignatureSigner, SignatureVerifier};
+use bouncycastle::ec::sm2::SM2;
+use bouncycastle::ec::sm2::SM2SignerId;
 use bouncycastle::ec::sm2::encryption::{
     C1_LEN, C3_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey,
 };
-use bouncycastle::ec::sm2::keys::{PK_LEN, SK_LEN, SM2PrivateKey, SM2PublicKey, keygen};
-use bouncycastle::ec::sm2::sm2::SM2;
+use bouncycastle::ec::sm2::{PK_LEN, SK_LEN, SM2PrivateKey, SM2PublicKey};
 use bouncycastle::rng::DefaultRNG;
 
 /// A fixed message, reused across the sign/verify benches.
@@ -69,7 +72,7 @@ fn bench_do_nothing() {
 fn bench_sm2_keygen() {
     eprintln!("SM2/KeyGen");
 
-    let (pk, _sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     println!("{:x?}", pk.encode());
 }
 
@@ -82,7 +85,7 @@ fn bench_sm2_sign() {
     bytes[SK_LEN - 1] = 0x2A;
     let sk = SM2PrivateKey::from_bytes(&bytes).unwrap();
 
-    let sig = sk.sign(&mut DefaultRNG::default(), MSG, Some(ID)).unwrap();
+    let sig = sk.sign(MSG, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
     println!("{:x?}", sig);
 }
 
@@ -93,9 +96,9 @@ fn bench_sm2_verify() {
     bytes[SK_LEN - 1] = 0x2A;
     let sk = SM2PrivateKey::from_bytes(&bytes).unwrap();
     let pk = sk.pub_key().unwrap();
-    let sig = sk.sign(&mut DefaultRNG::default(), MSG, Some(ID)).unwrap();
+    let sig = sk.sign(MSG, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
 
-    if pk.verify(MSG, Some(ID), &sig).is_ok() {
+    if pk.verify(MSG, SM2SignerId(ID), &sig).is_ok() {
         eprintln!("Verification succeeded!");
     } else {
         panic!("Verification failed! -- figure that out");
@@ -117,7 +120,10 @@ fn encryption_key_pair() -> (SM2EncryptionPublicKey, SM2EncryptionPrivateKey) {
 fn bench_sm2_encryption_keygen() {
     eprintln!("SM2 encryption/KeyGen");
 
-    let (pk, _sk) = bouncycastle::ec::sm2::encryption::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _sk) = bouncycastle::ec::sm2::encryption::SM2EncryptionPrivateKey::generate(
+        &mut DefaultRNG::default(),
+    )
+    .unwrap();
     println!("{:x?}", pk.encode());
 }
 
@@ -126,7 +132,7 @@ fn bench_sm2_encrypt() {
 
     let (pk, _sk) = encryption_key_pair();
     let mut buf = PLAINTEXT;
-    let (c1, c3) = pk.encrypt_detached_inplace(&mut DefaultRNG::default(), &mut buf).unwrap();
+    let (c1, _, c3) = pk.encrypt_detached_inplace(&mut DefaultRNG::default(), &mut buf).unwrap();
     println!("{:x?}{:x?}{:x?}", c1, c3, buf);
 }
 
@@ -135,7 +141,7 @@ fn bench_sm2_decrypt() {
 
     let (pk, sk) = encryption_key_pair();
     let mut buf = PLAINTEXT;
-    let (c1, c3) = pk.encrypt_detached_inplace(&mut DefaultRNG::default(), &mut buf).unwrap();
+    let (c1, _, c3) = pk.encrypt_detached_inplace(&mut DefaultRNG::default(), &mut buf).unwrap();
 
     sk.decrypt_detached_inplace(&c1, &c3, &mut buf).unwrap();
     println!("{:x?}", buf);

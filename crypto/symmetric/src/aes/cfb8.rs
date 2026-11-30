@@ -3,7 +3,7 @@
 
 use crate::aes::AES_BLOCK_LEN;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Cfb8;
+use crate::modes::CFB8Worker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -124,12 +124,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 ///
 /// All security considerations from [`crate::modes::cfb8`] apply.
 #[allow(non_camel_case_types)]
-pub type AES_CFB8_128<'k, Dir> = Cfb8<'k, AES128Internal, Dir, AES_BLOCK_LEN>;
+pub type AES_CFB8_128<'k, Dir> = CFB8Worker<'k, AES128Internal, Dir, AES_BLOCK_LEN>;
 
 /// AES-192 in CFB8 mode.
 #[allow(non_camel_case_types)]
-pub type AES_CFB8_192<'k, Dir> = Cfb8<'k, AES192Internal, Dir, AES_BLOCK_LEN>;
+pub type AES_CFB8_192<'k, Dir> = CFB8Worker<'k, AES192Internal, Dir, AES_BLOCK_LEN>;
 
 /// AES-256 in CFB8 mode. See [`AES_CFB8_128`].
 #[allow(non_camel_case_types)]
-pub type AES_CFB8_256<'k, Dir> = Cfb8<'k, AES256Internal, Dir, AES_BLOCK_LEN>;
+pub type AES_CFB8_256<'k, Dir> = CFB8Worker<'k, AES256Internal, Dir, AES_BLOCK_LEN>;

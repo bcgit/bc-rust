@@ -1,8 +1,8 @@
 //! `KeyPairGenerator` for SM2 signing and encryption keys, through the core test framework.
 
 use bouncycastle_core_test_framework::key_pair::TestFrameworkKeyPairGenerator;
+use bouncycastle_ec::sm2::SM2PrivateKey;
 use bouncycastle_ec::sm2::encryption::SM2EncryptionPrivateKey;
-use bouncycastle_ec::sm2::keys::SM2PrivateKey;
 use bouncycastle_rng::DefaultRNG;
 
 #[test]

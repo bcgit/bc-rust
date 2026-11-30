@@ -29,17 +29,17 @@
 #![allow(unused_imports)]
 
 use bouncycastle::core::hazmat::{
-    AeadDeclaredDecryptMode, AeadDeclaredEncryptMode, AeadInPlaceEncryptMode, KeyExpansion,
+    AEADDeclaredDecryptMode, AEADDeclaredEncryptMode, AEADInPlaceEncryptMode, KeyExpansion,
 };
 use bouncycastle::core::key_material::{KeyMaterial, KeyType};
-use bouncycastle::core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle::core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle::symmetric::aes::AES128Key;
 use bouncycastle::symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use bouncycastle::symmetric::modes::{CCM, CCM_Packet, CcmPacketDecryptor, CcmPacketEncryptor};
+use bouncycastle::symmetric::modes::{CCM, CCM_Packet, CCMPacketDecryptor, CCMPacketEncryptor};
 
 /// The parameters the ACVP vectors and most protocols use: 12-byte nonce, 16-byte tag.
 const NONCE_LEN: usize = 12;
@@ -59,9 +59,9 @@ type Aes128CcmMode = CCM<NONCE_LEN, TAG_LEN>;
 /// The key bound to the fixed frame, whose streams are the pair below.
 type Aes128CcmPacketKey = AES128Key<CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>>;
 type Aes128CcmEncryptor<'k> =
-    CcmPacketEncryptor<'k, AES128Internal, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>;
+    CCMPacketEncryptor<'k, AES128Internal, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>;
 type Aes128CcmDecryptor<'k> =
-    CcmPacketDecryptor<'k, AES128Internal, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>;
+    CCMPacketDecryptor<'k, AES128Internal, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>;
 
 fn key<const N: usize>() -> KeyMaterial<N> {
     KeyMaterial::<N>::from_bytes_as_type(&[0x42u8; N], KeyType::SymmetricCipherKey).unwrap()
@@ -96,7 +96,7 @@ fn bench_do_nothing() {
 
 /// Prints the in-memory size of each CCM value: the persistent cost of holding one open.
 ///
-/// A mode-bound key is the keyed permutation alone; the trait pair is the mode's `Ccm` state
+/// A mode-bound key is the keyed permutation alone; the trait pair is the mode's `CCMWorker` state
 /// (the permutation, three blocks and five counters, independent of `NONCE_LEN` and `TAG_LEN`)
 /// plus the `AAD_LEN` buffer and a few words, at any `DATA_LEN`.
 #[inline(never)]
@@ -109,34 +109,34 @@ fn print_struct_sizes() {
     eprintln!("AES256Internal  {:>7} B", size_of::<AES256Internal>());
 
     eprintln!(
-        "--- the trait pair: `Ccm` state + AAD_LEN + bookkeeping, independent of DATA_LEN ---"
+        "--- the trait pair: `CCMWorker` state + AAD_LEN + bookkeeping, independent of DATA_LEN ---"
     );
     eprintln!(
-        "CcmPacketEncryptor<'_, .., {AAD_LEN}, {DATA_LEN}> {:>7} B",
+        "CCMPacketEncryptor<'_, .., {AAD_LEN}, {DATA_LEN}> {:>7} B",
         size_of::<Aes128CcmEncryptor>()
     );
     eprintln!(
-        "CcmPacketDecryptor<'_, .., {AAD_LEN}, {DATA_LEN}> {:>7} B",
+        "CCMPacketDecryptor<'_, .., {AAD_LEN}, {DATA_LEN}> {:>7} B",
         size_of::<Aes128CcmDecryptor>()
     );
     eprintln!(
-        "CcmPacketEncryptor<'_, .., 64, 240>      {:>7} B",
-        size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, NONCE_LEN, TAG_LEN, 64, 240>>()
+        "CCMPacketEncryptor<'_, .., 64, 240>      {:>7} B",
+        size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, NONCE_LEN, TAG_LEN, 64, 240>>()
     );
     eprintln!(
-        "CcmPacketEncryptor<'_, .., 7, 4, ..>     {:>7} B",
-        size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, 7, 4, AAD_LEN, DATA_LEN>>()
+        "CCMPacketEncryptor<'_, .., 7, 4, ..>     {:>7} B",
+        size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, 7, 4, AAD_LEN, DATA_LEN>>()
     );
     eprintln!(
-        "CcmPacketEncryptor<'_, AES256Internal>   {:>7} B",
-        size_of::<CcmPacketEncryptor<'_, AES256Internal, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>>(
+        "CCMPacketEncryptor<'_, AES256Internal>   {:>7} B",
+        size_of::<CCMPacketEncryptor<'_, AES256Internal, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>>(
         )
     );
 
     print!("{}", size_of::<Aes128CcmEncryptor>());
 }
 
-/// The in-place path over the message: the `Ccm` state plus the caller's one buffer, and
+/// The in-place path over the message: the `CCMWorker` state plus the caller's one buffer, and
 /// nothing else. This is the baseline for `bench_streaming_encrypt`, `bench_streaming_decrypt`
 /// and `bench_oneshot_encrypt_out_detached`.
 #[inline(never)]
@@ -147,7 +147,7 @@ fn bench_in_place_encrypt() {
     let nonce = [0x24u8; NONCE_LEN];
     let mut data = message();
     let data = core::hint::black_box(&mut data);
-    let tag = Aes128CcmMode::encrypt_detached_inplace_nonce(&perm, &nonce, &[], data).unwrap();
+    let (_, tag) = Aes128CcmMode::encrypt_detached_inplace_nonce(&perm, &nonce, &[], data).unwrap();
     print!("{:x?}", &tag);
 }
 
@@ -157,7 +157,7 @@ fn bench_in_place_encrypt() {
 #[inline(never)]
 fn bench_streaming_encrypt() {
     eprintln!(
-        "CcmPacketEncryptor create_encryptor/do_encrypt_out/do_encrypt_final_detached_out, {MESSAGE_LEN} B in 1 KiB chunks"
+        "CCMPacketEncryptor create_encryptor/do_encrypt_out/do_encrypt_final_detached_out, {MESSAGE_LEN} B in 1 KiB chunks"
     );
 
     let k = frame_key();
@@ -183,14 +183,14 @@ fn bench_streaming_encrypt() {
 #[inline(never)]
 fn bench_streaming_decrypt() {
     eprintln!(
-        "CcmPacketDecryptor create_decryptor/do_decrypt_out/do_decrypt_final, {MESSAGE_LEN} B in 1 KiB chunks"
+        "CCMPacketDecryptor create_decryptor/do_decrypt_out/do_decrypt_final, {MESSAGE_LEN} B in 1 KiB chunks"
     );
 
     let k = frame_key();
     let nonce = [0x24u8; NONCE_LEN];
     let mut sealed = [0u8; MESSAGE_LEN + TAG_LEN];
     sealed[..MESSAGE_LEN].fill(core::hint::black_box(0xA5));
-    let tag = Aes128CcmMode::encrypt_detached_inplace_nonce(
+    let (_, tag) = Aes128CcmMode::encrypt_detached_inplace_nonce(
         &perm(),
         &nonce,
         &[],

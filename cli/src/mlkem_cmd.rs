@@ -17,11 +17,11 @@ use crate::helpers::{
 };
 use bouncycastle::core::errors::KEMError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
-use bouncycastle::core::kdf_params::{KdfParams, KeyLen};
+use bouncycastle::core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::traits::{PrivateKey, PublicKey, RNG};
-use bouncycastle::digest::hkdf::{HKDFParams, HkdfDescription};
+use bouncycastle::digest::hkdf::{HKDFDescription, HKDFParams};
 use bouncycastle::pqc::mlkem::{
     MLKEM512, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKey,
     MLKEM512PublicKey, MLKEM768, MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768_SK_LEN,
@@ -82,7 +82,7 @@ pub(crate) struct ParameterSet<
     keygen_from_seed: fn(&KeyMaterial<SEED_LEN>) -> Result<(PK, SK), KEMError>,
     keypair_consistency_check: fn(&PK, &SK) -> Result<(), KEMError>,
     pk_of: fn(&SK) -> Result<PK, KEMError>,
-    encaps: fn(&PK, &mut dyn RNG) -> Result<(KeyMaterial<SS_LEN>, [u8; CT_LEN]), KEMError>,
+    encaps: fn(&PK, &mut dyn RNG) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError>,
     decaps: fn(&SK, &[u8; CT_LEN]) -> Result<KeyMaterial<SS_LEN>, KEMError>,
 }
 
@@ -199,7 +199,7 @@ pub(crate) fn mlkem_cmd<
         }
         MLKEMAction::Encaps => {
             let pk = parse_pk(set, &read_input_file_or_stdin(pkfile));
-            let (ss, ct) =
+            let (ct, ss) =
                 (set.encaps)(&pk, &mut HashDRBG_SHA512::new_from_os()).unwrap_or_else(|e| {
                     eprintln!("Error: encapsulation failed: {e:?}");
                     exit(-1);
@@ -240,7 +240,7 @@ pub(crate) enum MLKEMHkdfAction {
 }
 
 /// One body for the three `mlkem*-hkdf-*` subcommands: the plain set's keys, and the roles over
-/// `KdfParams` the `_params` marker names, the HKDF described by the salt. The derived key is one hash
+/// `KDFParams` the `_params` marker names, the HKDF described by the salt. The derived key is one hash
 /// output long, the `mlkem` module's `*_SS_LEN`.
 #[allow(clippy::too_many_arguments)] // one flag per input, the HKDF ones each inline or from a file
 pub(crate) fn mlkem_hkdf_cmd<
@@ -254,7 +254,7 @@ pub(crate) fn mlkem_hkdf_cmd<
     const PLAIN_SS_LEN: usize,
 >(
     set: &ParameterSet<PK, SK, PK_LEN, SK_LEN, CT_LEN, PLAIN_SS_LEN>,
-    _params: PhantomData<KdfParams<'static, HkdfDescription<'static, H>, SS_LEN>>,
+    _params: PhantomData<KDFParams<'static, HKDFDescription<'static, H>, SS_LEN>>,
     action: &MLKEMHkdfAction,
     skfile: &Option<String>,
     pkfile: &Option<String>,
@@ -266,9 +266,9 @@ pub(crate) fn mlkem_hkdf_cmd<
     output_hex: bool,
 ) where
     PK: PublicKey<PK_LEN>
-        + for<'p> EncapsulatingKey<KdfParams<'p, HkdfDescription<'p, H>, SS_LEN>, CT_LEN, SS_LEN>,
+        + for<'p> EncapsulatingKey<KDFParams<'p, HKDFDescription<'p, H>, SS_LEN>, CT_LEN, SS_LEN>,
     SK: PrivateKey<SK_LEN>
-        + for<'p> DecapsulatingKey<KdfParams<'p, HkdfDescription<'p, H>, SS_LEN>, CT_LEN, SS_LEN>,
+        + for<'p> DecapsulatingKey<KDFParams<'p, HKDFDescription<'p, H>, SS_LEN>, CT_LEN, SS_LEN>,
     H: HKDFParams,
 {
     // RFC 5869 Section 2.2: the salt is optional, "a non-secret random value"; absent, HKDF uses
@@ -293,16 +293,16 @@ pub(crate) fn mlkem_hkdf_cmd<
         (None, Some(hex_str)) => decode_hex_arg(hex_str, "additional-input"),
         (None, None) => Vec::new(),
     };
-    let hkdf = HkdfDescription::<H>::with_salt(&salt).unwrap_or_else(|e| {
+    let hkdf = HKDFDescription::<H>::new().with_salt(&salt).unwrap_or_else(|e| {
         eprintln!("Error: couldn't load the salt: {e:?}");
         exit(-1);
     });
-    let params = KdfParams::new(&hkdf, &info, KeyLen);
+    let params = KDFParams::new(&hkdf, &info, KeyLen);
 
     match action {
         MLKEMHkdfAction::Encaps => {
             let pk = parse_pk(set, &read_input_file_or_stdin(pkfile));
-            let (ss, ct) =
+            let (ct, ss) =
                 pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap_or_else(|e| {
                     eprintln!("Error: encapsulation failed: {e:?}");
                     exit(-1);

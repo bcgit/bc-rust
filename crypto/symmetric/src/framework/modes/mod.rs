@@ -57,7 +57,7 @@
 //! key's `_nonce` forms: an IV for the first four, a nonce for CTR, which is shorter than a block
 //! because the rest of the counter block is the counter. ECB has
 //! none at all (`INIT_DATA_LEN = 0`) and is the raw permutation applied block by block, which is
-//! why it lives under [`hazmat`] -- see [`hazmat::ecb::Ecb`] and
+//! why it lives under [`hazmat`] -- see [`hazmat::ecb::ECBWorker`] and
 //! [Choosing between the modes](#choosing-between-the-modes).
 //!
 //! Each mode is also a **mode type** -- [`CBC`], [`CCM`], [`CCM_Packet`], [`CFB`], [`CFB8`],
@@ -101,18 +101,18 @@
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 //! # use toy::ToyBlockCipher;
-//! use bouncycastle_symmetric::modes::{Cbc, CcmPacketDecryptor, CcmPacketEncryptor, Cfb, Cfb8, Ctr, Gcm, Ofb};
+//! use bouncycastle_symmetric::modes::{CBCWorker, CCMPacketDecryptor, CCMPacketEncryptor, CFBWorker, CFB8Worker, CTRWorker, GCMWorker, OFBWorker};
 //!
 //! // Every worker borrows its key state for `'k`. CBC, CFB, CFB8 and OFB then take a permutation,
 //! // a direction and a block length; the key length is the key's business, not the worker's.
-//! type ToyCbc<'k, Dir> = Cbc<'k, ToyBlockCipher, Dir, 16>;
-//! type ToyCfb<'k, Dir> = Cfb<'k, ToyBlockCipher, Dir, 16>;
-//! type ToyCfb8<'k, Dir> = Cfb8<'k, ToyBlockCipher, Dir, 16>;
-//! type ToyOfb<'k, Dir> = Ofb<'k, ToyBlockCipher, Dir, 16>;
+//! type ToyCbc<'k, Dir> = CBCWorker<'k, ToyBlockCipher, Dir, 16>;
+//! type ToyCfb<'k, Dir> = CFBWorker<'k, ToyBlockCipher, Dir, 16>;
+//! type ToyCfb8<'k, Dir> = CFB8Worker<'k, ToyBlockCipher, Dir, 16>;
+//! type ToyOfb<'k, Dir> = OFBWorker<'k, ToyBlockCipher, Dir, 16>;
 //!
 //! // CTR takes one more parameter: the nonce length, which fixes the counter width at
 //! // `BLOCK_LEN - NONCE_LEN`. 12 bytes of nonce leaves the maximum 4-byte counter.
-//! type ToyCtr<'k, Dir> = Ctr<'k, ToyBlockCipher, Dir, 16, 12>;
+//! type ToyCtr<'k, Dir> = CTRWorker<'k, ToyBlockCipher, Dir, 16, 12>;
 //!
 //! // CCM takes the permutation and block length like the rest, plus the nonce length and the
 //! // tag length -- both CCM-specific choices rather than cipher params.
@@ -120,13 +120,13 @@
 //! // length is the forgery bound; 12 and 16 are the usual pair.
 //! // Each direction is its own type here, and the frame follows: `AAD_LEN` of AAD capacity and
 //! // frames of exactly `DATA_LEN` bytes, since CCM commits to the payload length up front.
-//! type ToyCcmEnc<'k> = CcmPacketEncryptor<'k, ToyBlockCipher, 16, 12, 16, 64, 1024>;
-//! type ToyCcmDec<'k> = CcmPacketDecryptor<'k, ToyBlockCipher, 16, 12, 16, 64, 1024>;
+//! type ToyCcmEnc<'k> = CCMPacketEncryptor<'k, ToyBlockCipher, 16, 12, 16, 64, 1024>;
+//! type ToyCcmDec<'k> = CCMPacketDecryptor<'k, ToyBlockCipher, 16, 12, 16, 64, 1024>;
 //!
-//! // GCM mode is specified in NIST SP 800-38D. `Gcm` fixes the nonce at 12 bytes (Sec 5.2.1.1
+//! // GCM mode is specified in NIST SP 800-38D. `GCMWorker` fixes the nonce at 12 bytes (Sec 5.2.1.1
 //! // recommends restricting support to 96 bits), and the block is always 16, so neither is a
 //! // parameter.
-//! type ToyGcm<'k, Dir> = Gcm<'k, ToyBlockCipher, Dir, 16>;
+//! type ToyGcm<'k, Dir> = GCMWorker<'k, ToyBlockCipher, Dir, 16>;
 //! ```
 //!
 //! ## Encrypting and decrypting
@@ -207,41 +207,47 @@ pub mod xts;
 // `#[doc(no_inline)]` on each: the targets are below the private `framework`, so rustdoc would
 // otherwise inline them and document every one twice, here and in its own module.
 #[doc(no_inline)]
-pub use cbc::{CBC, Cbc};
+pub use cbc::{CBC, CBCWorker};
 #[doc(no_inline)]
 pub use ccm::{
-    CCM, CCM_Packet, CcmDecryptor, CcmEncryptor, CcmPacketDecryptor, CcmPacketEncryptor,
+    CCM, CCM_Packet, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor, CCMPacketEncryptor,
 };
 #[doc(no_inline)]
-pub use cfb::{CFB, Cfb};
+pub use cfb::{CFB, CFBWorker};
 #[doc(no_inline)]
-pub use cfb8::{CFB8, Cfb8};
+pub use cfb8::{CFB8, CFB8Worker};
 #[doc(no_inline)]
-pub use cmac::{CMAC, Cmac, CmacKeyState};
+pub use cmac::{CMAC, CMACKeyState, CMACWorker};
 #[doc(no_inline)]
-pub use ctr::{CTR, Ctr};
+pub use ctr::{CTR, CTRWorker};
 #[doc(no_inline)]
-pub use gcm::{GCM, GCM_NONCE_LEN, Gcm, GcmKeyState};
+pub use gcm::{GCM, GCM_NONCE_LEN, GCMKeyState, GCMWorker};
 #[doc(no_inline)]
 pub use gcm_siv::{GCM_SIV, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 #[doc(no_inline)]
-pub use gmac::{GMAC, Gmac};
+pub use gmac::{GMAC, GMACWorker};
 #[doc(no_inline)]
-pub use kw::{KW, KW_BLOCK_LEN, Kw, SEMIBLOCK_LEN};
+pub use kw::{KW, KW_BLOCK_LEN, KWWorker, SEMIBLOCK_LEN};
 #[doc(no_inline)]
-pub use kwp::{KWP, Kwp};
+pub use kwp::{KWP, KWPWorker};
 #[doc(no_inline)]
-pub use ofb::{OFB, Ofb};
+pub use ofb::{OFB, OFBWorker};
 #[doc(no_inline)]
-pub use tkw::{TKW, TKW_BLOCK_LEN, TKW_SEMIBLOCK_LEN, Tkw};
+pub use tkw::{TKW, TKW_BLOCK_LEN, TKW_SEMIBLOCK_LEN, TKWWorker};
 #[doc(no_inline)]
 pub use xts::{XTS_MAX_DATA_UNIT_LEN, XTS_MIN_DATA_UNIT_LEN, XTS_TWEAK_LEN, XTSKey};
 
 /// Selects the whole-block form of a mode that also has a padded form: `CBC<Blocks>` is a key
-/// for the block-aligned [`Cbc`] itself, on the block key path, where `CBC<PKCS7>` is one for
+/// for the block-aligned [`CBCWorker`] itself, on the block key path, where `CBC<PKCS7>` is one for
 /// the padded adapter over it, on the symmetric path. Likewise `ECB<Blocks>` under
-/// [`hazmat`]. Not a padding scheme: it adds nothing, and the lengths it accepts are checked at
-/// compile time rather than refused at the final as `NoPadding` does.
+/// [`hazmat`]. Not a padding scheme: it adds nothing.
+///
+/// `CBC<Blocks>` and `CBC<`[`NoPadding`](crate::padding::NoPadding)`>` give the same bytes. Take
+/// `Blocks` for whole blocks transformed where they lie, with no allocation and no final call:
+/// its workers take `[[u8; BLOCK_LEN]]`, so their alignment is checked by the compiler, and its
+/// one-shots take a byte slice and refuse a misaligned one with `DataNotBlockAligned`. Take
+/// `NoPadding` for aligned data that arrives in pieces of any length, through the streaming
+/// shape the padded keys have, where the alignment is checked at the final call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Blocks;
 
@@ -249,30 +255,30 @@ pub struct Blocks;
 ///
 /// For permutations that do not implement all modes, simply leave the NAME for that mode as the empty-string.
 pub trait ModeNames {
-    /// Reported by [`Cbc`].
+    /// Reported by [`CBCWorker`].
     const CBC_ALG_NAME: &'static str;
-    /// Reported by [`CcmPacketEncryptor`] and [`CcmPacketDecryptor`].
+    /// Reported by [`CCMPacketEncryptor`] and [`CCMPacketDecryptor`].
     const CCM_ALG_NAME: &'static str;
-    /// Reported by [`Cfb`].
+    /// Reported by [`CFBWorker`].
     const CFB_ALG_NAME: &'static str;
-    /// Reported by [`Cfb8`].
+    /// Reported by [`CFB8Worker`].
     const CFB8_ALG_NAME: &'static str;
-    /// Reported by [`Cmac`].
+    /// Reported by [`CMACWorker`].
     const CMAC_ALG_NAME: &'static str;
-    /// Reported by [`Ctr`], through its keystream.
+    /// Reported by [`CTRWorker`], through its keystream.
     const CTR_ALG_NAME: &'static str;
-    /// Reported by [`hazmat::ecb::Ecb`].
+    /// Reported by [`hazmat::ecb::ECBWorker`].
     const ECB_ALG_NAME: &'static str;
-    /// Reported by [`Gcm`].
+    /// Reported by [`GCMWorker`].
     const GCM_ALG_NAME: &'static str;
-    /// Reported by [`Gmac`].
+    /// Reported by [`GMACWorker`].
     const GMAC_ALG_NAME: &'static str;
-    /// Reported by [`Kw`] over a 128-bit block and by [`Tkw`] over a 64-bit one: a permutation
+    /// Reported by [`KWWorker`] over a 128-bit block and by [`TKWWorker`] over a 64-bit one: a permutation
     /// has one block length, so one key-wrap algorithm.
     const KW_ALG_NAME: &'static str;
-    /// Reported by [`Kwp`].
+    /// Reported by [`KWPWorker`].
     const KWP_ALG_NAME: &'static str;
-    /// Reported by [`Ofb`], through its keystream.
+    /// Reported by [`OFBWorker`], through its keystream.
     const OFB_ALG_NAME: &'static str;
 }
 

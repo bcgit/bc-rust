@@ -1,7 +1,7 @@
 //! Key objects for symmetric ciphers and MACs: how a key is made, and what it can produce.
 //!
 //! A key object is bound to one algorithm and, for a cipher, one mode -- `AES128Key<GCM>`,
-//! `HmacKey<SHA256>` -- and is validated once, when it is made. It holds whatever the construction
+//! `HMACKey<SHA256>` -- and is validated once, when it is made. It holds whatever the construction
 //! keeps per key (an expanded schedule, HMAC's two pad states) and hands out one worker per
 //! message: an encryptor, a decryptor, a MAC generator or a MAC verifier. The worker traits in
 //! [`crate::traits`] then describe only an object that already exists. A worker borrows the key
@@ -12,15 +12,15 @@
 //! * **Construction**, for keys the process holds: [`FromKeyMaterial`] for a key of exactly
 //!   `KEY_LEN` bytes, [`FromAnyKeyMaterial`] for a construction that accepts any byte string.
 //!   A key that lives in a hardware token implements neither; it has its own way in.
-//! * **Roles**, one trait per direction: [`AeadEncryptionKey`] / [`AeadDecryptionKey`], their
-//!   declared-length forms [`AeadDeclaredEncryptionKey`] / [`AeadDeclaredDecryptionKey`] for a mode that must
-//!   know the lengths up front, [`AeadInPlaceEncryptionKey`] / [`AeadInPlaceDecryptionKey`] for a
+//! * **Roles**, one trait per direction: [`AEADEncryptionKey`] / [`AEADDecryptionKey`], their
+//!   declared-length forms [`AEADDeclaredEncryptionKey`] / [`AEADDeclaredDecryptionKey`] for a mode that must
+//!   know the lengths up front, [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`] for a
 //!   whole message in its own buffer, which every AEAD key implements,
 //!   [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] for the
 //!   unauthenticated modes that take data of any length (padded CBC, CFB, CFB8, OFB, CTR),
 //!   [`BlockEncryptionKey`] / [`BlockDecryptionKey`] for the whole-block modes, the ECB pair in
-//!   [`crate::hazmat`], [`MacGenerationKey`] / [`MacVerificationKey`], their nonce-bound forms
-//!   [`NonceMacGenerationKey`] / [`NonceMacVerificationKey`] for a MAC whose tag is bound to a
+//!   [`crate::hazmat`], [`MACGenerationKey`] / [`MACVerificationKey`], their nonce-bound forms
+//!   [`NonceMACGenerationKey`] / [`NonceMACVerificationKey`] for a MAC whose tag is bound to a
 //!   nonce (GMAC), and [`KeyWrappingKey`] / [`KeyUnwrappingKey`] for the key-wrap modes. A key type
 //!   implements the sides it is allowed to use, so a decrypt-only or verify-only key refuses the
 //!   other side at compile time. The one-shots are provided methods over `create_*` and the
@@ -28,7 +28,7 @@
 //!   role names no worker, so its methods are the implementor's.
 //!
 //! Which role a cipher key carries is decided by its mode type through the mode traits in
-//! [`crate::hazmat`] ([`Mode`], [`AeadEncryptMode`], [`AeadDecryptMode`] and their declared-length,
+//! [`crate::hazmat`] ([`Mode`], [`AEADEncryptMode`], [`AEADDecryptMode`] and their declared-length,
 //! in-place, symmetric, block and ECB forms); the permutation crate connects the two with a
 //! forwarding impl per role. A mode implements exactly one pair with a `create_encryptor`, so
 //! `key.create_encryptor(..)` on a key bound to it is never ambiguous.
@@ -38,7 +38,7 @@
 //! let (nonce, mut enc) = key.create_encryptor(&mut rng)?;    // Result for the nonce draw only
 //! let mut dec = key.create_decryptor(&nonce);                // infallible
 //!
-//! let key = HmacKey::<SHA256>::generate(&mut rng)?;
+//! let key = HMACKey::<SHA256>::generate(&mut rng)?;
 //! let mut gen = key.create_generator();                      // infallible, any number of times
 //! ```
 //!
@@ -46,12 +46,12 @@
 //! `&mut dyn RNG`. The caller holds one RNG across operations.
 //!
 //! [`Mode`]: crate::hazmat::Mode
-//! [`AeadEncryptMode`]: crate::hazmat::AeadEncryptMode
-//! [`AeadDecryptMode`]: crate::hazmat::AeadDecryptMode
+//! [`AEADEncryptMode`]: crate::hazmat::AEADEncryptMode
+//! [`AEADDecryptMode`]: crate::hazmat::AEADDecryptMode
 
 use crate::errors::{MACError, SymmetricCipherError};
 // The in-place AEAD one-shot bodies over a streaming worker, for a key or mode that has one to
-// implement `AeadInPlaceEncryptionKey` / `AeadInPlaceDecryptionKey` with.
+// implement `AEADInPlaceEncryptionKey` / `AEADInPlaceDecryptionKey` with.
 use crate::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 pub use crate::provided::{decrypt_detached_inplace, encrypt_detached_inplace};
 #[cfg(feature = "alloc")]
@@ -143,7 +143,7 @@ pub trait FromAnyKeyMaterial: Sized {
 /// it. The `_nonce` forms take the nonce instead, for a protocol whose nonce is a counter or
 /// another value it manages itself; the caller then takes on the obligation the drawing forms
 /// discharge for it, that the nonce never repeats under this key.
-pub trait AeadEncryptionKey<
+pub trait AEADEncryptionKey<
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
@@ -157,7 +157,7 @@ pub trait AeadEncryptionKey<
 
     /// Begins an encryption under a nonce drawn from `rng`. The nonce is returned alongside the
     /// encryptor and must reach the recipient, who passes it to
-    /// [`AeadDecryptionKey::create_decryptor`].
+    /// [`AEADDecryptionKey::create_decryptor`].
     ///
     /// # Errors
     /// [`SymmetricCipherError::RNGError`] if the nonce draw fails; nothing else can.
@@ -167,7 +167,7 @@ pub trait AeadEncryptionKey<
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError>;
 
     /// Begins an encryption under a nonce the caller supplies. Infallible, as
-    /// [`AeadDecryptionKey::create_decryptor`] is.
+    /// [`AEADDecryptionKey::create_decryptor`] is.
     fn create_encryptor_nonce<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Encryptor<'k>;
 
     /// One-shot with the tag inline: encrypts `plaintext` under `aad` into `ciphertext`, which
@@ -178,7 +178,7 @@ pub trait AeadEncryptionKey<
     /// # Errors
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `ciphertext` is too short, or any error
     /// of [`create_encryptor`](Self::create_encryptor) and the encryptor's streaming methods.
-    fn encrypt_with_aad_out(
+    fn encrypt_out(
         &self,
         rng: &mut dyn RNG,
         aad: &[u8],
@@ -191,12 +191,12 @@ pub trait AeadEncryptionKey<
         Ok((nonce, written))
     }
 
-    /// As [`encrypt_with_aad_out`](Self::encrypt_with_aad_out), allocating the ciphertext.
+    /// As [`encrypt_out`](Self::encrypt_out), allocating the ciphertext.
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_out`](Self::encrypt_with_aad_out).
+    /// As [`encrypt_out`](Self::encrypt_out).
     #[cfg(feature = "alloc")]
-    fn encrypt_with_aad(
+    fn encrypt(
         &self,
         rng: &mut dyn RNG,
         aad: &[u8],
@@ -209,17 +209,17 @@ pub trait AeadEncryptionKey<
                 FINAL_LEN,
             >>::encrypt_out_len(plaintext.len())
         ];
-        let (nonce, written) = self.encrypt_with_aad_out(rng, aad, plaintext, &mut ciphertext)?;
+        let (nonce, written) = self.encrypt_out(rng, aad, plaintext, &mut ciphertext)?;
         ciphertext.truncate(written);
         Ok((nonce, ciphertext))
     }
 
-    /// One-shot with the tag detached: as [`encrypt_with_aad_out`](Self::encrypt_with_aad_out),
+    /// One-shot with the tag detached: as [`encrypt_out`](Self::encrypt_out),
     /// with `ciphertext` needing only `encrypt_detached_out_len(plaintext.len())` bytes and the tag
     /// returned separately.
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_out`](Self::encrypt_with_aad_out).
+    /// As [`encrypt_out`](Self::encrypt_out).
     fn encrypt_detached_out(
         &self,
         rng: &mut dyn RNG,
@@ -258,13 +258,13 @@ pub trait AeadEncryptionKey<
         Ok((nonce, ciphertext, tag))
     }
 
-    /// [`encrypt_with_aad_out`](Self::encrypt_with_aad_out) under a nonce the caller supplies;
+    /// [`encrypt_out`](Self::encrypt_out) under a nonce the caller supplies;
     /// returns the number of bytes written.
     ///
     /// # Errors
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `ciphertext` is too short, or any error
     /// of the encryptor's streaming methods.
-    fn encrypt_with_aad_nonce_out(
+    fn encrypt_nonce_out(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -279,13 +279,13 @@ pub trait AeadEncryptionKey<
         )
     }
 
-    /// As [`encrypt_with_aad_nonce_out`](Self::encrypt_with_aad_nonce_out), allocating the
+    /// As [`encrypt_nonce_out`](Self::encrypt_nonce_out), allocating the
     /// ciphertext.
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_nonce_out`](Self::encrypt_with_aad_nonce_out).
+    /// As [`encrypt_nonce_out`](Self::encrypt_nonce_out).
     #[cfg(feature = "alloc")]
-    fn encrypt_with_aad_nonce(
+    fn encrypt_nonce(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -298,7 +298,7 @@ pub trait AeadEncryptionKey<
                 FINAL_LEN,
             >>::encrypt_out_len(plaintext.len())
         ];
-        let written = self.encrypt_with_aad_nonce_out(nonce, aad, plaintext, &mut ciphertext)?;
+        let written = self.encrypt_nonce_out(nonce, aad, plaintext, &mut ciphertext)?;
         ciphertext.truncate(written);
         Ok(ciphertext)
     }
@@ -307,7 +307,7 @@ pub trait AeadEncryptionKey<
     /// returns the number of bytes written and the tag.
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_nonce_out`](Self::encrypt_with_aad_nonce_out).
+    /// As [`encrypt_nonce_out`](Self::encrypt_nonce_out).
     fn encrypt_detached_nonce_out(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -352,9 +352,9 @@ pub trait AeadEncryptionKey<
 
 /// A key that can begin an authenticated decryption: the decryption half of an AEAD key.
 ///
-/// Separate from [`AeadEncryptionKey`] so that a key type can carry one side and not the other.
+/// Separate from [`AEADEncryptionKey`] so that a key type can carry one side and not the other.
 /// Construction is infallible: the key is already validated and the nonce length is in the type.
-pub trait AeadDecryptionKey<
+pub trait AEADDecryptionKey<
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
@@ -380,7 +380,7 @@ pub trait AeadDecryptionKey<
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `plaintext` is too short,
     /// [`SymmetricCipherError::AEADTagCheckFailed`] if the tag does not verify, or any error of
     /// the decryptor's streaming methods.
-    fn decrypt_with_aad_out(
+    fn decrypt_out(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -390,12 +390,12 @@ pub trait AeadDecryptionKey<
         crate::provided::decrypt_inline(self.create_decryptor(nonce), aad, ciphertext, plaintext)
     }
 
-    /// As [`decrypt_with_aad_out`](Self::decrypt_with_aad_out), allocating the plaintext.
+    /// As [`decrypt_out`](Self::decrypt_out), allocating the plaintext.
     ///
     /// # Errors
-    /// As [`decrypt_with_aad_out`](Self::decrypt_with_aad_out).
+    /// As [`decrypt_out`](Self::decrypt_out).
     #[cfg(feature = "alloc")]
-    fn decrypt_with_aad(
+    fn decrypt(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -408,17 +408,17 @@ pub trait AeadDecryptionKey<
                 FINAL_LEN,
             >>::decrypt_out_len(ciphertext.len())
         ];
-        let written = self.decrypt_with_aad_out(nonce, aad, ciphertext, &mut plaintext)?;
+        let written = self.decrypt_out(nonce, aad, ciphertext, &mut plaintext)?;
         plaintext.truncate(written);
         Ok(plaintext)
     }
 
-    /// One-shot with the tag detached: as [`decrypt_with_aad_out`](Self::decrypt_with_aad_out),
+    /// One-shot with the tag detached: as [`decrypt_out`](Self::decrypt_out),
     /// with `plaintext` needing `decrypt_detached_out_len(ciphertext.len())` bytes and the tag
     /// supplied separately.
     ///
     /// # Errors
-    /// As [`decrypt_with_aad_out`](Self::decrypt_with_aad_out).
+    /// As [`decrypt_out`](Self::decrypt_out).
     fn decrypt_detached_out(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -465,8 +465,8 @@ pub trait AeadDecryptionKey<
 /// The encryption half of an AEAD key whose mode must know the AAD and payload lengths before
 /// its first byte: CCM. The constructors take both, and the worker then needs no buffer for
 /// either and holds nothing back. The one-shots have the lengths in hand, so they are provided
-/// exactly as [`AeadEncryptionKey`]'s are and behave the same.
-pub trait AeadDeclaredEncryptionKey<
+/// exactly as [`AEADEncryptionKey`]'s are and behave the same.
+pub trait AEADDeclaredEncryptionKey<
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
@@ -503,12 +503,12 @@ pub trait AeadDeclaredEncryptionKey<
         payload_len: usize,
     ) -> Result<Self::Encryptor<'k>, SymmetricCipherError>;
 
-    /// As [`AeadEncryptionKey::encrypt_with_aad_out`].
+    /// As [`AEADEncryptionKey::encrypt_out`].
     ///
     /// # Errors
     /// As [`create_encryptor`](Self::create_encryptor), or
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `ciphertext` is too short.
-    fn encrypt_with_aad_out(
+    fn encrypt_out(
         &self,
         rng: &mut dyn RNG,
         aad: &[u8],
@@ -521,12 +521,12 @@ pub trait AeadDeclaredEncryptionKey<
         Ok((nonce, written))
     }
 
-    /// As [`AeadEncryptionKey::encrypt_with_aad`].
+    /// As [`AEADEncryptionKey::encrypt`].
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_out`](Self::encrypt_with_aad_out).
+    /// As [`encrypt_out`](Self::encrypt_out).
     #[cfg(feature = "alloc")]
-    fn encrypt_with_aad(
+    fn encrypt(
         &self,
         rng: &mut dyn RNG,
         aad: &[u8],
@@ -539,15 +539,15 @@ pub trait AeadDeclaredEncryptionKey<
                 FINAL_LEN,
             >>::encrypt_out_len(plaintext.len())
         ];
-        let (nonce, written) = self.encrypt_with_aad_out(rng, aad, plaintext, &mut ciphertext)?;
+        let (nonce, written) = self.encrypt_out(rng, aad, plaintext, &mut ciphertext)?;
         ciphertext.truncate(written);
         Ok((nonce, ciphertext))
     }
 
-    /// As [`AeadEncryptionKey::encrypt_detached_out`].
+    /// As [`AEADEncryptionKey::encrypt_detached_out`].
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_out`](Self::encrypt_with_aad_out).
+    /// As [`encrypt_out`](Self::encrypt_out).
     fn encrypt_detached_out(
         &self,
         rng: &mut dyn RNG,
@@ -561,7 +561,7 @@ pub trait AeadDeclaredEncryptionKey<
         Ok((nonce, written, tag))
     }
 
-    /// As [`AeadEncryptionKey::encrypt_detached`].
+    /// As [`AEADEncryptionKey::encrypt_detached`].
     ///
     /// # Errors
     /// As [`encrypt_detached_out`](Self::encrypt_detached_out).
@@ -586,12 +586,12 @@ pub trait AeadDeclaredEncryptionKey<
         Ok((nonce, ciphertext, tag))
     }
 
-    /// As [`AeadEncryptionKey::encrypt_with_aad_nonce_out`].
+    /// As [`AEADEncryptionKey::encrypt_nonce_out`].
     ///
     /// # Errors
     /// As [`create_encryptor_nonce`](Self::create_encryptor_nonce), or
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `ciphertext` is too short.
-    fn encrypt_with_aad_nonce_out(
+    fn encrypt_nonce_out(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -603,12 +603,12 @@ pub trait AeadDeclaredEncryptionKey<
         crate::provided::encrypt_inline(enc, aad, plaintext, ciphertext)
     }
 
-    /// As [`AeadEncryptionKey::encrypt_with_aad_nonce`].
+    /// As [`AEADEncryptionKey::encrypt_nonce`].
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_nonce_out`](Self::encrypt_with_aad_nonce_out).
+    /// As [`encrypt_nonce_out`](Self::encrypt_nonce_out).
     #[cfg(feature = "alloc")]
-    fn encrypt_with_aad_nonce(
+    fn encrypt_nonce(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -621,15 +621,15 @@ pub trait AeadDeclaredEncryptionKey<
                 FINAL_LEN,
             >>::encrypt_out_len(plaintext.len())
         ];
-        let written = self.encrypt_with_aad_nonce_out(nonce, aad, plaintext, &mut ciphertext)?;
+        let written = self.encrypt_nonce_out(nonce, aad, plaintext, &mut ciphertext)?;
         ciphertext.truncate(written);
         Ok(ciphertext)
     }
 
-    /// As [`AeadEncryptionKey::encrypt_detached_nonce_out`].
+    /// As [`AEADEncryptionKey::encrypt_detached_nonce_out`].
     ///
     /// # Errors
-    /// As [`encrypt_with_aad_nonce_out`](Self::encrypt_with_aad_nonce_out).
+    /// As [`encrypt_nonce_out`](Self::encrypt_nonce_out).
     fn encrypt_detached_nonce_out(
         &self,
         nonce: &[u8; NONCE_LEN],
@@ -642,7 +642,7 @@ pub trait AeadDeclaredEncryptionKey<
         crate::provided::encrypt_detached(enc, aad, plaintext, ciphertext)
     }
 
-    /// As [`AeadEncryptionKey::encrypt_detached_nonce`].
+    /// As [`AEADEncryptionKey::encrypt_detached_nonce`].
     ///
     /// # Errors
     /// As [`encrypt_detached_nonce_out`](Self::encrypt_detached_nonce_out).
@@ -669,9 +669,9 @@ pub trait AeadDeclaredEncryptionKey<
 }
 
 /// The decryption half of an AEAD key whose mode must know the lengths up front; see
-/// [`AeadDeclaredEncryptionKey`]. For the inline layout the payload length is the ciphertext less
+/// [`AEADDeclaredEncryptionKey`]. For the inline layout the payload length is the ciphertext less
 /// its tag, and a ciphertext too short for a tag is malformed.
-pub trait AeadDeclaredDecryptionKey<
+pub trait AEADDeclaredDecryptionKey<
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
@@ -695,12 +695,12 @@ pub trait AeadDeclaredDecryptionKey<
         payload_len: usize,
     ) -> Result<Self::Decryptor<'k>, SymmetricCipherError>;
 
-    /// As [`AeadDecryptionKey::decrypt_with_aad_out`].
+    /// As [`AEADDecryptionKey::decrypt_out`].
     ///
     /// # Errors
-    /// As [`AeadDecryptionKey::decrypt_with_aad_out`], and
+    /// As [`AEADDecryptionKey::decrypt_out`], and
     /// [`SymmetricCipherError::DecryptionFailed`] if `ciphertext` is too short for a tag.
-    fn decrypt_with_aad_out(
+    fn decrypt_out(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -713,12 +713,12 @@ pub trait AeadDeclaredDecryptionKey<
         crate::provided::decrypt_inline(dec, aad, ciphertext, plaintext)
     }
 
-    /// As [`AeadDecryptionKey::decrypt_with_aad`].
+    /// As [`AEADDecryptionKey::decrypt`].
     ///
     /// # Errors
-    /// As [`decrypt_with_aad_out`](Self::decrypt_with_aad_out).
+    /// As [`decrypt_out`](Self::decrypt_out).
     #[cfg(feature = "alloc")]
-    fn decrypt_with_aad(
+    fn decrypt(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
@@ -731,15 +731,15 @@ pub trait AeadDeclaredDecryptionKey<
                 FINAL_LEN,
             >>::decrypt_out_len(ciphertext.len())
         ];
-        let written = self.decrypt_with_aad_out(nonce, aad, ciphertext, &mut plaintext)?;
+        let written = self.decrypt_out(nonce, aad, ciphertext, &mut plaintext)?;
         plaintext.truncate(written);
         Ok(plaintext)
     }
 
-    /// As [`AeadDecryptionKey::decrypt_detached_out`].
+    /// As [`AEADDecryptionKey::decrypt_detached_out`].
     ///
     /// # Errors
-    /// As [`AeadDecryptionKey::decrypt_detached_out`], or
+    /// As [`AEADDecryptionKey::decrypt_detached_out`], or
     /// [`create_decryptor`](Self::create_decryptor)'s.
     fn decrypt_detached_out(
         &self,
@@ -754,7 +754,7 @@ pub trait AeadDeclaredDecryptionKey<
         crate::provided::decrypt_detached(dec, aad, ciphertext, tag, plaintext)
     }
 
-    /// As [`AeadDecryptionKey::decrypt_detached`].
+    /// As [`AEADDecryptionKey::decrypt_detached`].
     ///
     /// # Errors
     /// As [`decrypt_detached_out`](Self::decrypt_detached_out).
@@ -788,14 +788,15 @@ pub trait AeadDeclaredDecryptionKey<
 /// The nonce is drawn by [`encrypt_detached_inplace`](Self::encrypt_detached_inplace) and taken
 /// from the caller by the `_nonce` form, who then takes on the obligation that it never repeat
 /// under this key.
-pub trait AeadInPlaceEncryptionKey<
+pub trait AEADInPlaceEncryptionKey<
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
 >
 {
-    /// Encrypts `buf` in place under `aad` and a nonce drawn from `rng`, and returns the nonce
-    /// and the tag. The ciphertext is the same length as the plaintext it replaces.
+    /// Encrypts `buf` in place under `aad` and a nonce drawn from `rng`, and returns the nonce,
+    /// the number of bytes written and the tag. The ciphertext is the same length as the
+    /// plaintext it replaces, so the count is that of `buf`.
     ///
     /// # Errors
     /// [`SymmetricCipherError::RNGError`] if the nonce draw fails, which leaves `buf` untouched,
@@ -806,10 +807,10 @@ pub trait AeadInPlaceEncryptionKey<
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError>;
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError>;
 
     /// As [`encrypt_detached_inplace`](Self::encrypt_detached_inplace) under a nonce the caller
-    /// supplies; returns the tag.
+    /// supplies; returns the number of bytes written and the tag.
     ///
     /// # Errors
     /// The mode's refusal of a length it cannot take. After an error the contents of `buf` are
@@ -819,19 +820,20 @@ pub trait AeadInPlaceEncryptionKey<
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError>;
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError>;
 }
 
 /// A key that can decrypt a whole message in its own buffer, with the tag detached; see
-/// [`AeadInPlaceEncryptionKey`]. Separate from it so that a key type can carry one side and not
+/// [`AEADInPlaceEncryptionKey`]. Separate from it so that a key type can carry one side and not
 /// the other.
-pub trait AeadInPlaceDecryptionKey<
+pub trait AEADInPlaceDecryptionKey<
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
 >
 {
-    /// Decrypts `buf` in place under `nonce` and `aad`, and checks `tag`. A failure never leaves
+    /// Decrypts `buf` in place under `nonce` and `aad`, checks `tag`, and returns the number of
+    /// bytes written, which is the length of `buf`. A failure never leaves
     /// unauthenticated plaintext in `buf`: it is zeroized, or untouched if the message was
     /// refused for its length before any of it was processed.
     ///
@@ -844,7 +846,7 @@ pub trait AeadInPlaceDecryptionKey<
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError>;
+    ) -> Result<usize, SymmetricCipherError>;
 }
 
 /// A key that can begin an unauthenticated encryption of data of any length: the encryption half of
@@ -1200,7 +1202,7 @@ pub trait BlockDecryptionKey<
 /// one key and finish in any order; the key is never changed by use. `MAC_LEN` is the tag length,
 /// the construction's full output: the hash's output length for HMAC, the block length for CMAC,
 /// the length a KMAC key was made for.
-pub trait MacGenerationKey<const MAC_LEN: usize> {
+pub trait MACGenerationKey<const MAC_LEN: usize> {
     /// The streaming generator this key produces, borrowing the key for `'k`.
     type Generator<'k>: MACGenerator<MAC_LEN>
     where
@@ -1226,9 +1228,9 @@ pub trait MacGenerationKey<const MAC_LEN: usize> {
     }
 }
 
-/// A key that can verify MACs; see [`MacGenerationKey`] for the lifetime of the workers. A key
-/// may implement this and not [`MacGenerationKey`], which is what a verify-only token key is.
-pub trait MacVerificationKey<const MAC_LEN: usize> {
+/// A key that can verify MACs; see [`MACGenerationKey`] for the lifetime of the workers. A key
+/// may implement this and not [`MACGenerationKey`], which is what a verify-only token key is.
+pub trait MACVerificationKey<const MAC_LEN: usize> {
     /// The streaming verifier this key produces, borrowing the key for `'k`.
     type Verifier<'k>: MACVerifier<MAC_LEN>
     where
@@ -1249,11 +1251,11 @@ pub trait MacVerificationKey<const MAC_LEN: usize> {
 }
 
 /// A key that generates MACs bound to a nonce: GMAC (SP 800-38D Sec 5.2). The shape is
-/// [`AeadEncryptionKey`]'s with no ciphertext: every form without `_nonce` in its name draws the
+/// [`AEADEncryptionKey`]'s with no ciphertext: every form without `_nonce` in its name draws the
 /// nonce from the RNG it is given and returns it, and the `_nonce` forms take the nonce from a
 /// caller who manages its own, who then takes on the obligation that it never repeat under this
 /// key. The verifier takes the nonce the tag was made under.
-pub trait NonceMacGenerationKey<const NONCE_LEN: usize, const MAC_LEN: usize> {
+pub trait NonceMACGenerationKey<const NONCE_LEN: usize, const MAC_LEN: usize> {
     /// The streaming generator this key produces, borrowing the key for `'k`.
     type Generator<'k>: MACGenerator<MAC_LEN>
     where
@@ -1325,9 +1327,9 @@ pub trait NonceMacGenerationKey<const NONCE_LEN: usize, const MAC_LEN: usize> {
     }
 }
 
-/// A key that verifies MACs bound to a nonce; the counterpart of [`NonceMacGenerationKey`]. A key
+/// A key that verifies MACs bound to a nonce; the counterpart of [`NonceMACGenerationKey`]. A key
 /// may implement this and not the generating trait, which is what a verify-only key is.
-pub trait NonceMacVerificationKey<const NONCE_LEN: usize, const MAC_LEN: usize> {
+pub trait NonceMACVerificationKey<const NONCE_LEN: usize, const MAC_LEN: usize> {
     /// The streaming verifier this key produces, borrowing the key for `'k`.
     type Verifier<'k>: MACVerifier<MAC_LEN>
     where

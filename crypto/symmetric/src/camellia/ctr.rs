@@ -3,7 +3,7 @@
 
 use crate::camellia::BLOCK_LEN;
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -26,7 +26,7 @@ pub const CTR_NONCE_LEN: usize = 12;
 ///
 /// # The nonce length is 12, so the counter is 4
 ///
-/// `Ctr` splits the counter block into a nonce and a counter by the length of its init data, and
+/// `CTRWorker` splits the counter block into a nonce and a counter by the length of its init data, and
 /// these aliases, like `CTR`'s defaults, choose a **12-byte nonce**, leaving the 4-byte counter
 /// that is the mode's maximum. That allows 2^32 blocks -- 64 GiB -- in one message, and past it
 /// the mode errors rather than repeating keystream. A shorter message limit in exchange for more
@@ -77,12 +77,15 @@ pub const CTR_NONCE_LEN: usize = 12;
 /// assert_eq!(rest, [1u8; 30]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type Camellia_CTR_128<'k, Dir> = Ctr<'k, Camellia128Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type Camellia_CTR_128<'k, Dir> =
+    CTRWorker<'k, Camellia128Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// Camellia-192 in CTR mode with a 12-byte nonce. See [`Camellia_CTR_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CTR_192<'k, Dir> = Ctr<'k, Camellia192Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type Camellia_CTR_192<'k, Dir> =
+    CTRWorker<'k, Camellia192Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// Camellia-256 in CTR mode with a 12-byte nonce. See [`Camellia_CTR_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CTR_256<'k, Dir> = Ctr<'k, Camellia256Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type Camellia_CTR_256<'k, Dir> =
+    CTRWorker<'k, Camellia256Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;

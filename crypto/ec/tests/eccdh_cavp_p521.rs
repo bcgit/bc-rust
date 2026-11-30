@@ -7,11 +7,12 @@
 mod cavp_common;
 
 use bouncycastle_core::agreement_key::AgreementKey;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_ec::P521;
 use bouncycastle_ec::curve::Curve;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use cavp_common::{get_test_data, hex_field, parse_records, uncompressed_pk};
 
 const SECTION: &str = "P-521";
@@ -48,7 +49,9 @@ fn cavp_ecc_cdh_primitive() {
             .unwrap_or_else(|e| panic!("COUNT {count}: dIUT {e:?}"));
         assert_eq!(sk.pub_key().unwrap(), own_pk, "COUNT {count}: [dIUT]G must be QIUT");
 
-        let z = sk.agree(&peer_pk, ()).unwrap_or_else(|e| panic!("COUNT {count}: agree {e:?}"));
+        let z = sk
+            .agree(&peer_pk, RawSharedSecret)
+            .unwrap_or_else(|e| panic!("COUNT {count}: agree {e:?}"));
         assert_eq!(z.ref_to_bytes(), z_expected.as_slice(), "COUNT {count}: ZIUT");
     }
 }

@@ -499,7 +499,7 @@ pub trait Hash: AlgorithmInfo {
     /// # This is not always part of the function's identity
     ///
     /// For most hashes the length is bound into the computation, so asking for a different length
-    /// gives a different function rather than more or fewer bytes of the same one. TupleHash and
+    /// gives a different function rather than more or fewer bytes of the same one. ParallelHash and
     /// KMAC are built that way deliberately -- SP 800-185 absorbs `right_encode(L)` before
     /// squeezing.
     ///
@@ -730,13 +730,13 @@ pub const KDF_ONE_SHOT_MAX_LEN: usize = 1024;
 /// and credits nothing. A [`KeyType::Zeroized`] or [`KeyType::Unknown`] input is derived from
 /// and yields `Unknown` output rather than an error, since a KDF cannot tell such bytes from
 /// random ones. [`crate::hazmat::label_kdf_output`] is the rule as code, for an implementation
-/// to call, and [`crate::hazmat::KdfCredit`] the same for one that takes its keys one at a time.
+/// to call, and [`crate::hazmat::KDFCredit`] the same for one that takes its keys one at a time.
 ///
 /// An instance holds only what it was made from (an HKDF's salt): one that has also absorbed
 /// input through a streaming API is refused by the derivations. A zero-length derivation is
 /// refused, and so is one from no keys, whose output would be a function of the info alone.
 /// An algorithm that derives its output through a KDF is made from a description of it rather
-/// than an instance, [`KdfDescription`](crate::kdf_params::KdfDescription), which builds the
+/// than an instance, [`KDFDescription`](crate::kdf_params::KDFDescription), which builds the
 /// instance.
 pub trait KDF: AlgorithmInfo {
     /// Derives `len` bytes of keying material from `ikm` and `fixed_info` into the front of
@@ -871,12 +871,13 @@ pub trait KEMEncapsulator<const CT_LEN: usize, const SS_LEN: usize>: AlgorithmIn
         ss: &mut KeyMaterial<SS_LEN>,
     ) -> Result<usize, KEMError>;
 
-    /// As [`encaps_out`](Self::encaps_out), returning the shared secret and the ciphertext.
-    fn encaps(&self, rng: &mut dyn RNG) -> Result<(KeyMaterial<SS_LEN>, [u8; CT_LEN]), KEMError> {
+    /// As [`encaps_out`](Self::encaps_out), returning the ciphertext and the shared secret, in
+    /// the order `encaps_out` takes their buffers.
+    fn encaps(&self, rng: &mut dyn RNG) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
         let mut ct = [0u8; CT_LEN];
         let mut ss = KeyMaterial::new();
         self.encaps_out(rng, &mut ct, &mut ss)?;
-        Ok((ss, ct))
+        Ok((ct, ss))
     }
 }
 
@@ -1086,8 +1087,8 @@ pub trait KeyWrapper: AlgorithmInfo {
 }
 
 /// The generating half of a MAC in progress: the streaming worker a MAC key hands out through
-/// [`MacGenerationKey`](crate::symmetric_key::MacGenerationKey) or, under a nonce,
-/// [`NonceMacGenerationKey`](crate::symmetric_key::NonceMacGenerationKey). The key, and any
+/// [`MACGenerationKey`](crate::symmetric_key::MACGenerationKey) or, under a nonce,
+/// [`NonceMACGenerationKey`](crate::symmetric_key::NonceMACGenerationKey). The key, and any
 /// nonce, were fixed when the worker was made, so the message is the only input left. The tag is
 /// `MAC_LEN` bytes, the construction's full output; a protocol that truncates its tags does so on
 /// the array it gets back. It is a separate trait from [`MACVerifier`] so that a key, or a policy,
@@ -1133,8 +1134,8 @@ pub trait MACGenerator<const MAC_LEN: usize>: AlgorithmInfo {
 }
 
 /// The verifying half of a MAC in progress: the streaming worker a MAC key hands out through
-/// [`MacVerificationKey`](crate::symmetric_key::MacVerificationKey) or, under a nonce,
-/// [`NonceMacVerificationKey`](crate::symmetric_key::NonceMacVerificationKey). The comparison is
+/// [`MACVerificationKey`](crate::symmetric_key::MACVerificationKey) or, under a nonce,
+/// [`NonceMACVerificationKey`](crate::symmetric_key::NonceMACVerificationKey). The comparison is
 /// in constant time, so recomputing the tag and comparing it with `==`, which leaks how many
 /// leading bytes matched, is never needed.
 pub trait MACVerifier<const MAC_LEN: usize>: AlgorithmInfo {
@@ -1265,6 +1266,32 @@ pub trait KeyPairGenerator: Sized {
     fn generate(rng: &mut dyn RNG) -> Result<(Self::PublicKey, Self), Self::Error> {
         let mut sk = Self::zeroized();
         Self::generate_out(rng, &mut sk)?;
+        let pk = sk.pub_key()?;
+        Ok((pk, sk))
+    }
+}
+
+/// A private key that is also made from a seed, where the algorithm's specification defines the
+/// expansion: `MLKEM768PrivateKey::from_seed(&seed)`. The seed twin of
+/// [`KeyPairGenerator::generate`], on the same key type; the same seed always gives the same pair.
+///
+/// The seed is a [`KeyMaterial`] of exactly `SEED_LEN` bytes typed
+/// [`KeyType::Seed`], and whoever holds it holds the key.
+pub trait KeyPairFromSeed<const SEED_LEN: usize>: KeyPairGenerator {
+    /// Expands `seed` into a key pair's private key in `sk`, which is zeroized first and left so
+    /// on every error.
+    ///
+    /// # Errors
+    /// The algorithm's: a seed of the wrong type, length or security strength, above all.
+    fn from_seed_out(seed: &KeyMaterial<SEED_LEN>, sk: &mut Self) -> Result<(), Self::Error>;
+
+    /// The key pair of `seed`, `(pk, sk)`, through [`from_seed_out`](Self::from_seed_out).
+    ///
+    /// # Errors
+    /// As [`from_seed_out`](Self::from_seed_out).
+    fn from_seed(seed: &KeyMaterial<SEED_LEN>) -> Result<(Self::PublicKey, Self), Self::Error> {
+        let mut sk = Self::zeroized();
+        Self::from_seed_out(seed, &mut sk)?;
         let pk = sk.pub_key()?;
         Ok((pk, sk))
     }
@@ -2020,39 +2047,34 @@ pub trait XOF: Hash {
     /// the one-shots, which are provided over it. `output` is zeroized first; returns the number
     /// of bytes written. Callable only by those one-shots; see [`FinishToken`].
     fn finish_xof_into(&mut self, token: &FinishToken, output: &mut [u8]) -> usize;
+}
 
-    /// One-shot: absorbs `data` and produces `result_len` bytes.
-    ///
-    /// A one-shot names its length and never comes back, so this is
-    /// [`XOFSqueezer::do_output_final`]'s reading of the stream, not
-    /// [`do_output`](XOFSqueezer::do_output)'s: where an implementation binds the length it is
-    /// asked for, this binds `result_len`. For SHAKE and cSHAKE the two are the same bytes.
-    ///
-    /// Provided over [`finish_xof_into`](Self::finish_xof_into), so the value that has absorbed
-    /// `data` is finished where it sits, not moved into a squeezer.
+/// The one-shot form of a XOF that takes no parameters: `SHAKE128::xof(msg, 32)`, the twin of
+/// [`HashOneShot`].
+///
+/// A one-shot names its length and never comes back, so both functions are
+/// [`XOFSqueezer::do_output_final`]'s reading of the stream, not
+/// [`do_output`](XOFSqueezer::do_output)'s: they run [`Hash::do_update`] then
+/// [`XOF::finish_xof_into`] on a [`Default`] instance, finished where it sits. Implemented by the
+/// XOFs whose `Default` is the function itself (SHAKE, BLAKE3, Ascon-XOF128); the parameterised
+/// ones offer instance methods `xof(self, data, len)` and `xof_out(self, data, output)` instead.
+pub trait XOFOneShot: XOF + Default {
+    /// Absorbs `data` and fills `output`, which is zeroized first. Returns the number of bytes
+    /// written.
+    fn xof_out(data: &[u8], output: &mut [u8]) -> usize {
+        let mut x = Self::default();
+        x.do_update(data);
+        x.finish_xof_into(&FinishToken::new(), output)
+    }
+
+    /// Absorbs `data` and produces `result_len` bytes.
     ///
     /// Only available with the `alloc` feature.
     #[cfg(feature = "alloc")]
-    fn xof(mut self, data: &[u8], result_len: usize) -> Vec<u8>
-    where
-        Self: Sized,
-    {
-        self.do_update(data);
+    fn xof(data: &[u8], result_len: usize) -> Vec<u8> {
         let mut output = vec![0u8; result_len];
-        self.finish_xof_into(&FinishToken::new(), &mut output);
+        Self::xof_out(data, &mut output);
         output
-    }
-
-    /// One-shot: absorbs `data` and fills `output`, which is zeroized first. Returns the number of
-    /// bytes written.
-    ///
-    /// A final read of `output.len()` bytes, provided as [`xof`](Self::xof) is.
-    fn xof_out(mut self, data: &[u8], output: &mut [u8]) -> usize
-    where
-        Self: Sized,
-    {
-        self.do_update(data);
-        self.finish_xof_into(&FinishToken::new(), output)
     }
 }
 

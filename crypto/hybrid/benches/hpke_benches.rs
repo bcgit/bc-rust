@@ -2,12 +2,15 @@
 //! export. The setups include their KEM operation, here DHKEM(X25519, HKDF-SHA256); the KEMs
 //! are benchmarked on their own in the crates of their groups.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
+use bouncycastle_ec::x25519::X25519PrivateKey;
+
 use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_ec::ed::x25519::keygen;
 use bouncycastle_hybrid::hpke::{
-    HpkeAuthRecipient, HpkeAuthSender, HpkeCipher, HpkeContext, HpkeKdf, HpkeParams, HpkeRecipient,
-    HpkeSender, NT,
+    HPKE_KDF, HPKEAuthRecipient, HPKEAuthSender, HPKECipher, HPKEContext, HPKEParams,
+    HPKERecipient, HPKESender, NT,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
@@ -18,10 +21,10 @@ use std::hint::black_box;
 
 const MESSAGE_LEN: usize = 1024;
 
-fn bench_setup<H: HpkeKdf>(c: &mut Criterion, kdf: &str) {
+fn bench_setup<H: HPKE_KDF>(c: &mut Criterion, kdf: &str) {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, sk) = keygen(&mut rng).unwrap();
-    let params = HpkeParams::<H, AES128Key<GCM>>::new(b"bench");
+    let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
+    let params = HPKEParams::<H, AES128Key<GCM>>::new(b"bench");
     let (enc, _) = pk.setup_sender(&mut rng, params).unwrap();
 
     let mut group = c.benchmark_group("Setup");
@@ -32,7 +35,7 @@ fn bench_setup<H: HpkeKdf>(c: &mut Criterion, kdf: &str) {
         b.iter(|| black_box(sk.setup_recipient(&enc, params).is_ok()))
     });
     // The authenticated setups run a second DH.
-    let (pk_s, sk_s) = keygen(&mut rng).unwrap();
+    let (pk_s, sk_s) = X25519PrivateKey::generate(&mut rng).unwrap();
     let (enc, _) = pk.setup_auth_sender(&mut rng, &sk_s, params).unwrap();
     group.bench_function(format!("X25519/{kdf}/AES-128-GCM/auth sender"), |b| {
         b.iter(|| black_box(pk.setup_auth_sender(&mut rng, &sk_s, params).is_ok()))
@@ -43,10 +46,10 @@ fn bench_setup<H: HpkeKdf>(c: &mut Criterion, kdf: &str) {
     group.finish();
 }
 
-fn bench_messages<A: HpkeCipher>(c: &mut Criterion, aead: &str) {
+fn bench_messages<A: HPKECipher>(c: &mut Criterion, aead: &str) {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, sk) = keygen(&mut rng).unwrap();
-    let params = HpkeParams::<SHA256, A>::new(b"bench");
+    let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
+    let params = HPKEParams::<SHA256, A>::new(b"bench");
     let pt = [0x5Au8; MESSAGE_LEN];
     let mut ct = [0u8; MESSAGE_LEN + NT];
     let mut out = [0u8; MESSAGE_LEN + NT];
@@ -72,9 +75,9 @@ fn bench_messages<A: HpkeCipher>(c: &mut Criterion, aead: &str) {
 
 fn bench_export(c: &mut Criterion) {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, _) = keygen(&mut rng).unwrap();
-    let (_, sender): (_, HpkeContext<_, SHA256, AES128Key<GCM>>) =
-        pk.setup_sender(&mut rng, HpkeParams::new(b"bench")).unwrap();
+    let (pk, _) = X25519PrivateKey::generate(&mut rng).unwrap();
+    let (_, sender): (_, HPKEContext<_, SHA256, AES128Key<GCM>>) =
+        pk.setup_sender(&mut rng, HPKEParams::new(b"bench")).unwrap();
     let mut out = KeyMaterial::<32>::new();
 
     let mut group = c.benchmark_group("Export");

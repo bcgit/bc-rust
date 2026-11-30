@@ -15,7 +15,7 @@ use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, Sp80090ADrbg};
+use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG};
 
 /// One `COUNT` block: the fields in file order, with the two `AdditionalInput` lines kept apart.
 #[derive(Default)]
@@ -86,7 +86,7 @@ fn seed(bytes: &[u8]) -> KeyMaterial512 {
 }
 
 /// Drives one record as the CAVP procedure does and returns the second generate's output.
-fn run<D: Sp80090ADrbg + NewUninitialized>(r: &Record, strength: SecurityStrength) -> Vec<u8> {
+fn run<D: SP800_90A_DRBG + NewUninitialized>(r: &Record, strength: SecurityStrength) -> Vec<u8> {
     let mut drbg = D::new_uninitialized();
     drbg.instantiate(false, seed(&r.entropy), &seed(&r.nonce), &r.personalization, strength)
         .unwrap_or_else(|e| panic!("COUNT {}: instantiate: {e:?}", r.count));

@@ -62,21 +62,21 @@ use core::hint::black_box;
 use bouncycastle::core::errors::{HashError, RNGError, SymmetricCipherError};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
-use bouncycastle::core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle::core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Hash, HashOneShot, RNG, SymmetricCipherDecryptor,
-    SymmetricCipherEncryptor, XOF, XOFSqueezer,
+    SymmetricCipherEncryptor, XOF, XOFOneShot, XOFSqueezer,
 };
 use bouncycastle::symmetric::ascon::{
     ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN,
 };
 use bouncycastle::symmetric::ascon::{Ascon_AEAD128, AsconAEAD128Key};
 use bouncycastle::symmetric::ascon::{
-    AsconCXof128, AsconCXof128Squeezer, SUSPENDED_ASCON_CXOF128_STATE_LEN,
+    AsconCXOF128, AsconCXOF128Squeezer, SUSPENDED_ASCON_CXOF128_STATE_LEN,
 };
 use bouncycastle::symmetric::ascon::{AsconHash256, SUSPENDED_ASCON_HASH256_STATE_LEN};
 use bouncycastle::symmetric::ascon::{
-    AsconXof128, AsconXof128Squeezer, SUSPENDED_ASCON_XOF128_STATE_LEN,
+    AsconXOF128, AsconXOF128Squeezer, SUSPENDED_ASCON_XOF128_STATE_LEN,
 };
 use bouncycastle::symmetric::{Decrypting, Encrypting};
 
@@ -153,11 +153,11 @@ fn print_struct_sizes() {
     // and the squeezing flag; a squeezer is the same sponge, moved.
     println!("size_of<AsconHash256>: {}", size_of::<AsconHash256>());
     println!("SUSPENDED_ASCON_HASH256_STATE_LEN: {}", SUSPENDED_ASCON_HASH256_STATE_LEN);
-    println!("size_of<AsconXof128>: {}", size_of::<AsconXof128>());
-    println!("size_of<AsconXof128Squeezer>: {}", size_of::<AsconXof128Squeezer>());
+    println!("size_of<AsconXOF128>: {}", size_of::<AsconXOF128>());
+    println!("size_of<AsconXOF128Squeezer>: {}", size_of::<AsconXOF128Squeezer>());
     println!("SUSPENDED_ASCON_XOF128_STATE_LEN: {}", SUSPENDED_ASCON_XOF128_STATE_LEN);
-    println!("size_of<AsconCXof128>: {}", size_of::<AsconCXof128>());
-    println!("size_of<AsconCXof128Squeezer>: {}", size_of::<AsconCXof128Squeezer>());
+    println!("size_of<AsconCXOF128>: {}", size_of::<AsconCXOF128>());
+    println!("size_of<AsconCXOF128Squeezer>: {}", size_of::<AsconCXOF128Squeezer>());
     println!("SUSPENDED_ASCON_CXOF128_STATE_LEN: {}", SUSPENDED_ASCON_CXOF128_STATE_LEN);
 }
 
@@ -217,7 +217,7 @@ fn decryptor() -> Dec {
 fn sealed() -> [u8; SEALED_LEN] {
     let mut out = [0u8; SEALED_LEN];
     aead_key()
-        .encrypt_with_aad_out(
+        .encrypt_out(
             &mut FixedNonce,
             &message::<AAD_LEN>(0x5a),
             &message::<MSG_LEN>(0xa5),
@@ -256,19 +256,19 @@ fn hash256() -> AsconHash256 {
 }
 
 #[inline(never)]
-fn xof128_squeezer() -> AsconXof128Squeezer {
-    let mut x = AsconXof128::new();
+fn xof128_squeezer() -> AsconXOF128Squeezer {
+    let mut x = AsconXOF128::new();
     x.do_update(&message::<MSG_LEN>(0xa5));
     x.into_squeezer()
 }
 
 #[inline(never)]
-fn cxof128() -> AsconCXof128 {
-    AsconCXof128::with_customization(&message::<16>(0x3c)).unwrap()
+fn cxof128() -> AsconCXOF128 {
+    AsconCXOF128::new().with_customization(&message::<16>(0x3c)).unwrap()
 }
 
 #[inline(never)]
-fn cxof128_squeezer() -> AsconCXof128Squeezer {
+fn cxof128_squeezer() -> AsconCXOF128Squeezer {
     let mut x = cxof128();
     x.do_update(&message::<MSG_LEN>(0xa5));
     x.into_squeezer()
@@ -298,7 +298,7 @@ fn bench_aead_encrypt_init() {
     let k = aead_key();
     measure(|| {
         let op = black_box(
-            <AsconAEAD128Key as AeadEncryptionKey<
+            <AsconAEAD128Key as AEADEncryptionKey<
                 ASCON_AEAD128_KEY_LEN,
                 ASCON_AEAD128_NONCE_LEN,
                 ASCON_AEAD128_TAG_LEN,
@@ -391,19 +391,19 @@ fn bench_aead_encrypt_final_detached() {
 /// The one-shot with AAD and the tag inline: init, AAD, data and final in one call.
 #[inline(never)]
 fn bench_aead_encrypt_oneshot() {
-    eprintln!("AsconAEAD128Key::encrypt_with_aad_out, {MSG_LEN} B");
+    eprintln!("AsconAEAD128Key::encrypt_out, {MSG_LEN} B");
     let k = aead_key();
     let aad = black_box(message::<AAD_LEN>(0x5a));
     let pt = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut ct = [0u8; SEALED_LEN];
         let op = black_box(
-            <AsconAEAD128Key as AeadEncryptionKey<
+            <AsconAEAD128Key as AEADEncryptionKey<
                 ASCON_AEAD128_KEY_LEN,
                 ASCON_AEAD128_NONCE_LEN,
                 ASCON_AEAD128_TAG_LEN,
                 ASCON_AEAD128_TAG_LEN,
-            >>::encrypt_with_aad_out
+            >>::encrypt_out
                 as fn(
                     &AsconAEAD128Key,
                     &mut dyn RNG,
@@ -425,7 +425,7 @@ fn bench_aead_decrypt_init() {
     let k = aead_key();
     measure(|| {
         let op = black_box(
-            <AsconAEAD128Key as AeadDecryptionKey<
+            <AsconAEAD128Key as AEADDecryptionKey<
                 ASCON_AEAD128_KEY_LEN,
                 ASCON_AEAD128_NONCE_LEN,
                 ASCON_AEAD128_TAG_LEN,
@@ -519,19 +519,19 @@ fn bench_aead_decrypt_final_detached() {
 /// The one-shot with AAD and the tag inline.
 #[inline(never)]
 fn bench_aead_decrypt_oneshot() {
-    eprintln!("AsconAEAD128Key::decrypt_with_aad_out, {SEALED_LEN} B");
+    eprintln!("AsconAEAD128Key::decrypt_out, {SEALED_LEN} B");
     let k = aead_key();
     let aad = black_box(message::<AAD_LEN>(0x5a));
     let ct = black_box(sealed());
     measure(move || {
         let mut pt = [0u8; MSG_LEN];
         let op = black_box(
-            <AsconAEAD128Key as AeadDecryptionKey<
+            <AsconAEAD128Key as AEADDecryptionKey<
                 ASCON_AEAD128_KEY_LEN,
                 ASCON_AEAD128_NONCE_LEN,
                 ASCON_AEAD128_TAG_LEN,
                 ASCON_AEAD128_TAG_LEN,
-            >>::decrypt_with_aad_out
+            >>::decrypt_out
                 as fn(
                     &AsconAEAD128Key,
                     &[u8; ASCON_AEAD128_NONCE_LEN],
@@ -593,12 +593,12 @@ fn bench_hash256_oneshot() {
 
 #[inline(never)]
 fn bench_xof128_update() {
-    eprintln!("AsconXof128::do_update, {MSG_LEN} B");
-    let x = black_box(AsconXof128::new());
+    eprintln!("AsconXOF128::do_update, {MSG_LEN} B");
+    let x = black_box(AsconXOF128::new());
     let msg = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut x = x;
-        let op = black_box(<AsconXof128 as Hash>::do_update as fn(&mut AsconXof128, &[u8]));
+        let op = black_box(<AsconXOF128 as Hash>::do_update as fn(&mut AsconXOF128, &[u8]));
         op(&mut x, &msg);
         black_box(&x);
     });
@@ -606,14 +606,14 @@ fn bench_xof128_update() {
 
 #[inline(never)]
 fn bench_xof128_output() {
-    eprintln!("AsconXof128Squeezer::do_output_out, {MSG_LEN} B");
+    eprintln!("AsconXOF128Squeezer::do_output_out, {MSG_LEN} B");
     let s = black_box(xof128_squeezer());
     measure(move || {
         let mut s = s;
         let mut out = [0u8; MSG_LEN];
         let op = black_box(
-            <AsconXof128Squeezer as XOFSqueezer>::do_output_out
-                as fn(&mut AsconXof128Squeezer, &mut [u8]) -> usize,
+            <AsconXOF128Squeezer as XOFSqueezer>::do_output_out
+                as fn(&mut AsconXOF128Squeezer, &mut [u8]) -> usize,
         );
         let n = op(&mut s, &mut out);
         print!("{:x?}", &out[..n]);
@@ -622,14 +622,12 @@ fn bench_xof128_output() {
 
 #[inline(never)]
 fn bench_xof128_oneshot() {
-    eprintln!("AsconXof128::xof_out, {MSG_LEN} B in, {MSG_LEN} B out");
-    let x = black_box(AsconXof128::new());
+    eprintln!("AsconXOF128::xof_out, {MSG_LEN} B in, {MSG_LEN} B out");
     let msg = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut out = [0u8; MSG_LEN];
-        let op =
-            black_box(<AsconXof128 as XOF>::xof_out as fn(AsconXof128, &[u8], &mut [u8]) -> usize);
-        let n = op(x, &msg, &mut out);
+        let op = black_box(<AsconXOF128 as XOFOneShot>::xof_out as fn(&[u8], &mut [u8]) -> usize);
+        let n = op(&msg, &mut out);
         print!("{:x?}", &out[..n]);
     });
 }
@@ -640,11 +638,12 @@ fn bench_xof128_oneshot() {
 /// operation worth measuring.
 #[inline(never)]
 fn bench_cxof128_with_customization() {
-    eprintln!("AsconCXof128::with_customization, 16 B");
+    eprintln!("AsconCXOF128::new().with_customization, 16 B");
     let z = black_box(message::<16>(0x3c));
     measure(move || {
         let op = black_box(
-            AsconCXof128::with_customization as fn(&[u8]) -> Result<AsconCXof128, HashError>,
+            (|z| AsconCXOF128::new().with_customization(z))
+                as fn(&[u8]) -> Result<AsconCXOF128, HashError>,
         );
         let x = op(&z).unwrap();
         black_box(&x);
@@ -653,12 +652,12 @@ fn bench_cxof128_with_customization() {
 
 #[inline(never)]
 fn bench_cxof128_update() {
-    eprintln!("AsconCXof128::do_update, {MSG_LEN} B");
+    eprintln!("AsconCXOF128::do_update, {MSG_LEN} B");
     let x = black_box(cxof128());
     let msg = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut x = x;
-        let op = black_box(<AsconCXof128 as Hash>::do_update as fn(&mut AsconCXof128, &[u8]));
+        let op = black_box(<AsconCXOF128 as Hash>::do_update as fn(&mut AsconCXOF128, &[u8]));
         op(&mut x, &msg);
         black_box(&x);
     });
@@ -666,14 +665,14 @@ fn bench_cxof128_update() {
 
 #[inline(never)]
 fn bench_cxof128_output() {
-    eprintln!("AsconCXof128Squeezer::do_output_out, {MSG_LEN} B");
+    eprintln!("AsconCXOF128Squeezer::do_output_out, {MSG_LEN} B");
     let s = black_box(cxof128_squeezer());
     measure(move || {
         let mut s = s;
         let mut out = [0u8; MSG_LEN];
         let op = black_box(
-            <AsconCXof128Squeezer as XOFSqueezer>::do_output_out
-                as fn(&mut AsconCXof128Squeezer, &mut [u8]) -> usize,
+            <AsconCXOF128Squeezer as XOFSqueezer>::do_output_out
+                as fn(&mut AsconCXOF128Squeezer, &mut [u8]) -> usize,
         );
         let n = op(&mut s, &mut out);
         print!("{:x?}", &out[..n]);
@@ -682,14 +681,12 @@ fn bench_cxof128_output() {
 
 #[inline(never)]
 fn bench_cxof128_oneshot() {
-    eprintln!("AsconCXof128::xof_out, {MSG_LEN} B in, {MSG_LEN} B out");
+    eprintln!("AsconCXOF128::xof_out, {MSG_LEN} B in, {MSG_LEN} B out");
     let x = black_box(cxof128());
     let msg = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut out = [0u8; MSG_LEN];
-        let op = black_box(
-            <AsconCXof128 as XOF>::xof_out as fn(AsconCXof128, &[u8], &mut [u8]) -> usize,
-        );
+        let op = black_box(AsconCXOF128::xof_out as fn(AsconCXOF128, &[u8], &mut [u8]) -> usize);
         let n = op(x, &msg, &mut out);
         print!("{:x?}", &out[..n]);
     });

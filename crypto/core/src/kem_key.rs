@@ -4,7 +4,9 @@
 //! A KEM key is bound to one key encoding and may serve several algorithms with it, as a
 //! signature key does. What tells the algorithms apart at the call is what a worker is made
 //! from beyond the key, `Params` in [`EncapsulatingKey<Params, CT_LEN, SS_LEN>`]: `()` for an
-//! algorithm whose output is the primitive's own shared secret (ML-KEM), the caller-configured
+//! algorithm whose output is the primitive's own shared secret (ML-KEM), or
+//! [`RawSharedSecret`](crate::kdf_params::RawSharedSecret) where that secret is fit only for a
+//! KDF (RSASVE), the caller-configured
 //! KDF, with whatever salt or fixed info it needs, for one that derives its output. The
 //! parameter type selects the impl, so `pk.encaps(&mut rng, ())` and
 //! `pk.encaps(&mut rng, hkdf_params)` on one key are two algorithms with no annotation, and
@@ -15,7 +17,7 @@
 //!
 //! ```text
 //! let enc = pk.create_encapsulator(())?;         // EncapsulatingKey<(), _, _>, ML-KEM-768
-//! let (ss, ct) = enc.encaps(&mut rng)?;
+//! let (ct, ss) = enc.encaps(&mut rng)?;
 //! let ss1 = sk.decaps(&ct, ())?;                 // DecapsulatingKey<(), _, _>
 //! ```
 //!
@@ -81,7 +83,7 @@ pub trait EncapsulatingKey<Params, const CT_LEN: usize, const SS_LEN: usize> {
         }
     }
 
-    /// One-shot: the shared secret and the ciphertext.
+    /// One-shot: the ciphertext, which is what travels, and the shared secret.
     ///
     /// # Errors
     /// As [`encaps_out`](Self::encaps_out).
@@ -89,7 +91,7 @@ pub trait EncapsulatingKey<Params, const CT_LEN: usize, const SS_LEN: usize> {
         &self,
         rng: &mut dyn RNG,
         params: Params,
-    ) -> Result<(KeyMaterial<SS_LEN>, [u8; CT_LEN]), KEMError> {
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
         self.create_encapsulator(params)?.encaps(rng)
     }
 }

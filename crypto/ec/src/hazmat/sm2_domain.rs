@@ -1,6 +1,6 @@
 //! SM2 domain parameters, `draft-shen-sm2-ecdsa-02` Appendix D. `p` and `a = -3` live in
 //! [`crate::hazmat::sm2`] (the `a = -3` shortcut is baked directly into
-//! [`crate::hazmat::sm2_point::Sm2JacobianPoint::double`]); `n` lives in
+//! [`crate::hazmat::sm2_point::SM2JacobianPoint::double`]); `n` lives in
 //! [`crate::hazmat::sm2_scalar`]. This module holds the rest: the curve coefficient `b` and the
 //! base point `G`.
 //!

@@ -3,7 +3,7 @@
 
 use crate::aes::AES_BLOCK_LEN;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Ofb;
+use crate::modes::OFBWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -62,12 +62,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 ///
 /// All security considerations from [`crate::modes::ofb`] apply.
 #[allow(non_camel_case_types)]
-pub type AES_OFB_128<'k, Dir> = Ofb<'k, AES128Internal, Dir, AES_BLOCK_LEN>;
+pub type AES_OFB_128<'k, Dir> = OFBWorker<'k, AES128Internal, Dir, AES_BLOCK_LEN>;
 
 /// AES-192 in OFB mode. See [`AES_OFB_128`].
 #[allow(non_camel_case_types)]
-pub type AES_OFB_192<'k, Dir> = Ofb<'k, AES192Internal, Dir, AES_BLOCK_LEN>;
+pub type AES_OFB_192<'k, Dir> = OFBWorker<'k, AES192Internal, Dir, AES_BLOCK_LEN>;
 
 /// AES-256 in OFB mode. See [`AES_OFB_128`].
 #[allow(non_camel_case_types)]
-pub type AES_OFB_256<'k, Dir> = Ofb<'k, AES256Internal, Dir, AES_BLOCK_LEN>;
+pub type AES_OFB_256<'k, Dir> = OFBWorker<'k, AES256Internal, Dir, AES_BLOCK_LEN>;

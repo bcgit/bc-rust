@@ -10,7 +10,7 @@
 //! Make sure you build in release mode!
 //!
 //! As for `bench_aes_mem_usage`, massif cannot see these: a call needs well under the 7.7 kB the
-//! process's own start-up reaches. The figures in `bouncycastle_symmetric::aes`'s `AES_GCM_SIV_128` docs are
+//! process's own start-up reaches. The figures in `bouncycastle_symmetric::aes`'s `AES_GCM_SIV_128_Key` docs are
 //! the deepest frame chain below each [`measure`] instance, from a release build with
 //! `RUSTFLAGS="-C remark=prologepilog -C remark=stack-frame-layout"` (the "N stack bytes in
 //! function" lines) and the binary's call graph (`objdump -d`), summed with a return address per
@@ -26,10 +26,10 @@
 
 use bouncycastle::core::key_material::{KeyMaterial, KeyType};
 use bouncycastle::core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle::symmetric::aes::{
-    AES_GCM_SIV_128, AES_GCM_SIV_256, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN,
+    AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN,
 };
 
 /// The message length. The mode works in the caller's buffer, so its own stack does not depend
@@ -78,8 +78,8 @@ fn bench_do_nothing() {
 fn print_struct_sizes() {
     use core::mem::size_of;
 
-    println!("size_of<AES_GCM_SIV_128>: {}", size_of::<AES_GCM_SIV_128>());
-    println!("size_of<AES_GCM_SIV_256>: {}", size_of::<AES_GCM_SIV_256>());
+    println!("size_of<AES_GCM_SIV_128_Key>: {}", size_of::<AES_GCM_SIV_128_Key>());
+    println!("size_of<AES_GCM_SIV_256_Key>: {}", size_of::<AES_GCM_SIV_256_Key>());
 }
 
 /// Key construction: validation and the one key expansion a key object does.
@@ -94,12 +94,12 @@ fn key_construction<K: FromKeyMaterial<N>, const N: usize>(name: &str) {
 /// POLYVAL and the counter mode.
 fn encrypt<K, const N: usize>(name: &str)
 where
-    K: FromKeyMaterial<N> + AeadInPlaceEncryptionKey<N, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
+    K: FromKeyMaterial<N> + AEADInPlaceEncryptionKey<N, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
 {
     eprintln!("{name}::encrypt_detached_inplace_nonce, {MESSAGE_LEN} B");
     let key: K = key();
     let mut buf = message();
-    let tag = measure(|| key.encrypt_detached_inplace_nonce(&NONCE, &[], &mut buf).unwrap());
+    let (_, tag) = measure(|| key.encrypt_detached_inplace_nonce(&NONCE, &[], &mut buf).unwrap());
     print!("{buf:x?}{tag:x?}");
 }
 
@@ -108,45 +108,45 @@ where
 fn decrypt<K, const N: usize>(name: &str)
 where
     K: FromKeyMaterial<N>
-        + AeadInPlaceEncryptionKey<N, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
-        + AeadInPlaceDecryptionKey<N, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
+        + AEADInPlaceEncryptionKey<N, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
+        + AEADInPlaceDecryptionKey<N, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
 {
     eprintln!("{name}::decrypt_detached_inplace, {MESSAGE_LEN} B");
     let key: K = key();
     let mut buf = message();
-    let tag = key.encrypt_detached_inplace_nonce(&NONCE, &[], &mut buf).unwrap();
+    let (_, tag) = key.encrypt_detached_inplace_nonce(&NONCE, &[], &mut buf).unwrap();
     measure(|| key.decrypt_detached_inplace(&NONCE, &[], &mut buf, &tag).unwrap());
     print!("{buf:x?}");
 }
 
 #[inline(never)]
 fn bench_aes128_key_construction() {
-    key_construction::<AES_GCM_SIV_128, 16>("AES_GCM_SIV_128");
+    key_construction::<AES_GCM_SIV_128_Key, 16>("AES_GCM_SIV_128_Key");
 }
 
 #[inline(never)]
 fn bench_aes128_encrypt() {
-    encrypt::<AES_GCM_SIV_128, 16>("AES_GCM_SIV_128");
+    encrypt::<AES_GCM_SIV_128_Key, 16>("AES_GCM_SIV_128_Key");
 }
 
 #[inline(never)]
 fn bench_aes128_decrypt() {
-    decrypt::<AES_GCM_SIV_128, 16>("AES_GCM_SIV_128");
+    decrypt::<AES_GCM_SIV_128_Key, 16>("AES_GCM_SIV_128_Key");
 }
 
 #[inline(never)]
 fn bench_aes256_key_construction() {
-    key_construction::<AES_GCM_SIV_256, 32>("AES_GCM_SIV_256");
+    key_construction::<AES_GCM_SIV_256_Key, 32>("AES_GCM_SIV_256_Key");
 }
 
 #[inline(never)]
 fn bench_aes256_encrypt() {
-    encrypt::<AES_GCM_SIV_256, 32>("AES_GCM_SIV_256");
+    encrypt::<AES_GCM_SIV_256_Key, 32>("AES_GCM_SIV_256_Key");
 }
 
 #[inline(never)]
 fn bench_aes256_decrypt() {
-    decrypt::<AES_GCM_SIV_256, 32>("AES_GCM_SIV_256");
+    decrypt::<AES_GCM_SIV_256_Key, 32>("AES_GCM_SIV_256_Key");
 }
 
 /// Every bench, so that a build with `main` calling this keeps all of them for the frame-layout

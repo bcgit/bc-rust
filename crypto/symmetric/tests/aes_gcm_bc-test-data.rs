@@ -17,7 +17,7 @@
 //!
 //! The six `GCM/cavp/` files (`gcmEncryptExtIV{128,192,256}.rsp`, `gcmDecrypt{128,192,256}.rsp`)
 //! have 7875 cases each: IVs of 8, 96 and 1024 bits, tags of 32 to 128 bits, and payload and AAD
-//! lengths that include empty inputs and partial blocks. `Gcm` fixes the nonce at 96 bits and
+//! lengths that include empty inputs and partial blocks. `GCMWorker` fixes the nonce at 96 bits and
 //! accepts tags of 96 to 128 bits, so 1875 cases per file can run; the rest are counted as not
 //! supported and both counts asserted, so a change in the files' shape is visible. In the decrypt
 //! files a record with `FAIL` in place of `PT` is a forgery, which must be rejected.
@@ -200,7 +200,7 @@ fn parse_cavp_file(content: &str) -> Vec<CavpCase> {
     cases
 }
 
-/// Runs every case in one CAVP file that `Gcm` can express, and counts the rest as not supported.
+/// Runs every case in one CAVP file that `GCMWorker` can express, and counts the rest as not supported.
 fn run_cavp_file(filename: &str) {
     let Some(content) = bc_test_data(CAVP_DIR, filename) else { return };
     let cases = parse_cavp_file(&content);
@@ -208,7 +208,7 @@ fn run_cavp_file(filename: &str) {
 
     let (mut checked, mut forgeries, mut unsupported) = (0usize, 0usize, 0usize);
     for c in &cases {
-        // `Gcm` fixes the nonce at 96 bits and takes 96- to 128-bit tags.
+        // `GCMWorker` fixes the nonce at 96 bits and takes 96- to 128-bit tags.
         if c.iv_bits != 96 || c.tag_bits < 96 {
             unsupported += 1;
             continue;
@@ -230,7 +230,7 @@ fn run_cavp_file(filename: &str) {
          {unsupported} not supported"
     );
     assert_eq!(cases.len(), CAVP_CASES_PER_FILE, "{filename}: cases in the file");
-    assert_eq!(checked, CAVP_RUNNABLE_PER_FILE, "{filename}: cases Gcm can run");
+    assert_eq!(checked, CAVP_RUNNABLE_PER_FILE, "{filename}: cases GCMWorker can run");
     if !encrypt {
         assert!(
             0 < forgeries && forgeries < checked,

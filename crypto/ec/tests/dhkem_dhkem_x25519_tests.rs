@@ -11,11 +11,11 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial256, KeyMaterialTr
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_ec::dhkem::DHKEM;
-use bouncycastle_ec::ed::x25519::{
-    DHKEM_SS_LEN, POINT_LEN, SCALAR_LEN, X25519, X25519PrivateKey, X25519PublicKey,
+use bouncycastle_ec::x25519::{
+    DHKEM_SS_LEN, PK_LEN, SK_LEN, X25519, X25519PrivateKey, X25519PublicKey,
 };
 
-type X25519DHKEM = DHKEM<X25519, POINT_LEN, SCALAR_LEN, POINT_LEN, DHKEM_SS_LEN>;
+type X25519DHKEM = DHKEM<X25519, PK_LEN, SK_LEN, PK_LEN, DHKEM_SS_LEN>;
 
 /// RFC 9180 Appendix A.1.1 (Base) and A.1.2 (PSK): ikmR, pkRm, skRm, skEm, enc, shared_secret.
 const VECTORS: [[&str; 6]; 2] = [
@@ -47,14 +47,14 @@ fn encap_and_decap_match_the_vectors_by_value_and_through_the_out_forms() {
         let pk_r = X25519PublicKey::from_bytes(&decode_32(pk_rm)).unwrap();
         let sk_r = X25519PrivateKey::from_bytes(&decode_32(sk_rm)).unwrap();
 
-        let (ss, enc_got) =
+        let (enc_got, ss) =
             X25519DHKEM::encap_rng(&pk_r, &mut FixedSeedRNG::new(decode_32(sk_em))).unwrap();
         assert_eq!(enc_got, decode_32(enc), "vector {i}: enc");
         assert_eq!(ss.ref_to_bytes(), decode_32(shared_secret), "vector {i}: shared_secret");
         assert_eq!(ss.key_type(), KeyType::CryptographicRandom);
         assert_eq!(ss.security_strength(), SecurityStrength::_128bit);
 
-        let mut enc_out = [0xFFu8; POINT_LEN];
+        let mut enc_out = [0xFFu8; PK_LEN];
         let mut ss_out =
             KeyMaterial::<DHKEM_SS_LEN>::from_bytes_as_type(&[0xFF; 32], KeyType::Seed).unwrap();
         // The out forms report what they wrote: Nenc for an encapsulation.
@@ -64,7 +64,7 @@ fn encap_and_decap_match_the_vectors_by_value_and_through_the_out_forms() {
             &mut enc_out,
             &mut ss_out,
         );
-        assert_eq!(written, Ok(POINT_LEN));
+        assert_eq!(written, Ok(PK_LEN));
         assert_eq!(enc_out, decode_32(enc), "vector {i}: enc (out form)");
         assert!(ss_out.equals(&ss), "vector {i}: shared_secret (out form)");
 
@@ -95,22 +95,22 @@ fn encap_and_decap_match_the_vectors_by_value_and_through_the_out_forms() {
 
 #[test]
 fn a_small_order_recipient_key_is_refused_and_the_buffers_left_zeroized() {
-    let zero_pk = X25519PublicKey::from_bytes(&[0u8; POINT_LEN]).unwrap();
-    let mut enc = [0xFFu8; POINT_LEN];
+    let zero_pk = X25519PublicKey::from_bytes(&[0u8; PK_LEN]).unwrap();
+    let mut enc = [0xFFu8; PK_LEN];
     let mut ss =
         KeyMaterial::<DHKEM_SS_LEN>::from_bytes_as_type(&[0xFF; 32], KeyType::Seed).unwrap();
     assert!(matches!(
         X25519DHKEM::encap_rng_out(&zero_pk, &mut FixedSeedRNG::new([0x5A; 64]), &mut enc, &mut ss),
         Err(KEMError::InvalidPublicKey(_))
     ));
-    assert_eq!(enc, [0u8; POINT_LEN]);
+    assert_eq!(enc, [0u8; PK_LEN]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
 
     let sk = X25519PrivateKey::from_bytes(&decode_32(VECTORS[0][2])).unwrap();
     let mut ss =
         KeyMaterial::<DHKEM_SS_LEN>::from_bytes_as_type(&[0xFF; 32], KeyType::Seed).unwrap();
     assert!(matches!(
-        X25519DHKEM::decap_out(&[0u8; POINT_LEN], &sk, &mut ss),
+        X25519DHKEM::decap_out(&[0u8; PK_LEN], &sk, &mut ss),
         Err(KEMError::DecapsulationFailed)
     ));
     assert_eq!(ss.key_type(), KeyType::Zeroized);
@@ -164,7 +164,7 @@ fn auth_encap_and_auth_decap_match_the_vectors_and_bind_the_senders_key() {
         let sk_s = X25519PrivateKey::from_bytes(&decode_32(sk_sm)).unwrap();
 
         // AuthEncap(pkR, skS), with the vector's ephemeral key.
-        let mut enc_out = [0xFFu8; POINT_LEN];
+        let mut enc_out = [0xFFu8; PK_LEN];
         let mut ss = stale_secret();
         let written = X25519DHKEM::auth_encap_rng_out(
             &pk_r,
@@ -173,7 +173,7 @@ fn auth_encap_and_auth_decap_match_the_vectors_and_bind_the_senders_key() {
             &mut enc_out,
             &mut ss,
         );
-        assert_eq!(written, Ok(POINT_LEN));
+        assert_eq!(written, Ok(PK_LEN));
         assert_eq!(enc_out, decode_32(enc), "vector {i}: enc");
         assert_eq!(ss.ref_to_bytes(), decode_32(shared_secret), "vector {i}: shared_secret");
         assert_eq!(ss.key_type(), KeyType::CryptographicRandom);
@@ -204,7 +204,7 @@ fn auth_encap_and_auth_decap_match_the_vectors_and_bind_the_senders_key() {
 
 #[test]
 fn the_authenticated_forms_refuse_small_order_keys_and_leave_the_buffers_zeroized() {
-    let zero_pk = X25519PublicKey::from_bytes(&[0u8; POINT_LEN]).unwrap();
+    let zero_pk = X25519PublicKey::from_bytes(&[0u8; PK_LEN]).unwrap();
     let pk_r = X25519PublicKey::from_bytes(&decode_32(AUTH_VECTORS[0][0])).unwrap();
     let sk_r = X25519PrivateKey::from_bytes(&decode_32(AUTH_VECTORS[0][1])).unwrap();
     let pk_s = X25519PublicKey::from_bytes(&decode_32(AUTH_VECTORS[0][2])).unwrap();
@@ -212,7 +212,7 @@ fn the_authenticated_forms_refuse_small_order_keys_and_leave_the_buffers_zeroize
     let enc = decode_32(AUTH_VECTORS[0][5]);
 
     // The recipient's key, on the sender's side.
-    let mut enc_out = [0xFFu8; POINT_LEN];
+    let mut enc_out = [0xFFu8; PK_LEN];
     let mut ss = stale_secret();
     assert!(matches!(
         X25519DHKEM::auth_encap_rng_out(
@@ -224,25 +224,25 @@ fn the_authenticated_forms_refuse_small_order_keys_and_leave_the_buffers_zeroize
         ),
         Err(KEMError::InvalidPublicKey(_))
     ));
-    assert_eq!(enc_out, [0u8; POINT_LEN]);
+    assert_eq!(enc_out, [0u8; PK_LEN]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
 
     // A weak RNG is refused before any key is drawn.
     let mut weak = FixedSeedRNG::new([0x5A; 64]);
     weak.set_security_strength(SecurityStrength::_112bit);
-    let mut enc_out = [0xFFu8; POINT_LEN];
+    let mut enc_out = [0xFFu8; PK_LEN];
     let mut ss = stale_secret();
     assert!(matches!(
         X25519DHKEM::auth_encap_rng_out(&pk_r, &sk_s, &mut weak, &mut enc_out, &mut ss),
         Err(KEMError::RNGError(_))
     ));
-    assert_eq!(enc_out, [0u8; POINT_LEN]);
+    assert_eq!(enc_out, [0u8; PK_LEN]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
 
     // The ephemeral key and the sender's key, on the recipient's side.
     let mut ss = stale_secret();
     assert_eq!(
-        X25519DHKEM::auth_decap_out(&[0u8; POINT_LEN], &sk_r, &pk_s, &mut ss),
+        X25519DHKEM::auth_decap_out(&[0u8; PK_LEN], &sk_r, &pk_s, &mut ss),
         Err(KEMError::DecapsulationFailed)
     );
     assert_eq!(ss.key_type(), KeyType::Zeroized);

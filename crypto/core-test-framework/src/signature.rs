@@ -16,43 +16,79 @@ use bouncycastle_core::traits::{
 
 const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
 
-/// What a signature algorithm does with the `ctx` argument of its constructors and one-shots.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CtxBehaviour {
-    /// The context is bound into the signature, and one longer than 255 bytes is refused.
-    Bound,
-    /// A non-empty context is a `LengthError`, from the one-shots and from the constructors of
-    /// the workers; `None` and the empty context are accepted.
-    Refused,
+/// The contexts the suites sign and verify under, for one
+/// [`SignatureAlgorithm::Context`] type: implemented here for `()` and for a context string, and
+/// by a crate whose algorithm has a context type of its own.
+pub trait TestContext: Copy {
+    /// What an application with nothing to bind passes: `()`, or the empty string.
+    fn none() -> Self;
+
+    /// Two contexts that differ from each other and from [`none`](Self::none), so that a
+    /// signature under one must not verify under another; `None` for a type with one value.
+    fn distinct() -> Option<(Self, Self)>;
+
+    /// A context the algorithm must refuse with a `LengthError`, if the type has one.
+    fn too_long() -> Option<Self>;
+}
+
+impl TestContext for () {
+    fn none() -> Self {}
+
+    fn distinct() -> Option<(Self, Self)> {
+        None
+    }
+
+    fn too_long() -> Option<Self> {
+        None
+    }
+}
+
+impl TestContext for &'static [u8] {
+    fn none() -> Self {
+        &[]
+    }
+
+    fn distinct() -> Option<(Self, Self)> {
+        Some((b"ctx A", b"ctx B"))
+    }
+
+    fn too_long() -> Option<Self> {
+        Some(&[0u8; 256])
+    }
+}
+
+fn no_ctx<A: SignatureAlgorithm>() -> A::Context<'static>
+where
+    A::Context<'static>: TestContext,
+{
+    TestContext::none()
+}
+
+/// A context where one is as good as another: not [`TestContext::none`] where the type has more
+/// than that.
+fn any_ctx<A: SignatureAlgorithm>() -> A::Context<'static>
+where
+    A::Context<'static>: TestContext,
+{
+    match <A::Context<'static>>::distinct() {
+        Some((a, _)) => a,
+        None => TestContext::none(),
+    }
 }
 
 /// Instance of the test framework.
-pub struct TestFrameworkSignature {
-    ctx: CtxBehaviour,
+pub struct TestFrameworkSignature;
+
+impl Default for TestFrameworkSignature {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TestFrameworkSignature {
-    /// For an algorithm with the given treatment of the context.
-    pub fn with_ctx_behaviour(ctx: CtxBehaviour) -> Self {
-        Self { ctx }
-    }
-
-    /// The context the streaming suites sign and verify under: one, unless the algorithm
-    /// refuses it.
-    fn streaming_ctx(&self) -> Option<&'static [u8]> {
-        match self.ctx {
-            CtxBehaviour::Refused => None,
-            CtxBehaviour::Bound => Some(b"streaming"),
-        }
-    }
-
-    /// The context a constructor must refuse with a `LengthError`: the long one where a context
-    /// is bound, any at all where none is taken.
-    fn refused_ctx(&self) -> &'static [u8] {
-        match self.ctx {
-            CtxBehaviour::Bound => &[0u8; 256],
-            CtxBehaviour::Refused => b"ctx A",
-        }
+    /// A new instance.
+    pub fn new() -> Self {
+        Self
     }
 
     /// Every member of [`SigningKey`] and [`VerifyingKey`], of the workers they produce and of
@@ -72,7 +108,9 @@ impl TestFrameworkSignature {
         &self,
         keygen: fn() -> Result<(PK, SK), SignatureError>,
         run_full_bitflipping_tests: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         // The seed cycles, so it is longer than any one draw: a 64-byte seed hands two 64-byte
         // RSASSA-PSS/SHA-512 salts the same bytes, and the "two signatures differ" check fails.
         let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 256, _>(|i| i as u8));
@@ -81,15 +119,15 @@ impl TestFrameworkSignature {
         self.check_one_shots(&pk, &sk, &mut rng, run_full_bitflipping_tests);
 
         // streaming signer, in one chunk and in many; the worker names its algorithm
-        let ctx = self.streaming_ctx();
-        let mut signer = sk.create_signer(&mut rng, ctx).unwrap();
+        let ctx = any_ctx::<A>();
+        let mut signer = sk.create_signer(ctx, &mut rng).unwrap();
         assert_eq!(signer.alg_name(), A::ALG_NAME);
         assert_eq!(signer.max_security_strength(), A::MAX_SECURITY_STRENGTH);
         signer.do_update(DUMMY_SEED);
         let sig = signer.do_final().unwrap();
         pk.verify(DUMMY_SEED, ctx, &sig).unwrap();
 
-        let mut signer = sk.create_signer(&mut rng, ctx).unwrap();
+        let mut signer = sk.create_signer(ctx, &mut rng).unwrap();
         for chunk in DUMMY_SEED.chunks(100) {
             signer.do_update(chunk);
         }
@@ -98,12 +136,12 @@ impl TestFrameworkSignature {
         pk.verify(DUMMY_SEED, ctx, &out).unwrap();
 
         // the workers can be held as trait objects
-        let mut signer = sk.create_signer(&mut rng, None).unwrap();
+        let mut signer = sk.create_signer(no_ctx::<A>(), &mut rng).unwrap();
         let dyn_signer: &mut dyn SignatureSigner<SIG_LEN> = &mut signer;
         assert_eq!(dyn_signer.alg_name(), A::ALG_NAME);
         dyn_signer.do_update(MSG);
         let sig_dyn = signer.do_final().unwrap();
-        let mut verifier = pk.create_verifier(None).unwrap();
+        let mut verifier = pk.create_verifier(no_ctx::<A>()).unwrap();
         let dyn_verifier: &mut dyn SignatureVerifier = &mut verifier;
         assert_eq!(dyn_verifier.alg_name(), A::ALG_NAME);
         dyn_verifier.do_update(MSG);
@@ -111,14 +149,14 @@ impl TestFrameworkSignature {
 
         // and, held as `Box<dyn ..>`, finished through their `_boxed` finals
         let mut boxed_signer: Box<dyn SignatureSigner<SIG_LEN> + '_> =
-            Box::new(sk.create_signer(&mut rng, None).unwrap());
+            Box::new(sk.create_signer(no_ctx::<A>(), &mut rng).unwrap());
         boxed_signer.do_update(MSG);
         let mut sig_boxed = [0u8; SIG_LEN];
         assert_eq!(boxed_signer.do_final_out_boxed(&mut sig_boxed).unwrap(), SIG_LEN);
-        pk.verify(MSG, None, &sig_boxed).unwrap();
+        pk.verify(MSG, no_ctx::<A>(), &sig_boxed).unwrap();
         let boxed_verifier = |msg: &[u8]| {
             let mut verifier: Box<dyn SignatureVerifier + '_> =
-                Box::new(pk.create_verifier(None).unwrap());
+                Box::new(pk.create_verifier(no_ctx::<A>()).unwrap());
             verifier.do_update(msg);
             verifier
         };
@@ -128,12 +166,13 @@ impl TestFrameworkSignature {
             Err(SignatureError::SignatureVerificationFailed)
         ));
 
-        // a context the algorithm does not take is refused at construction; the empty one is none
-        assert!(matches!(
-            sk.create_signer(&mut rng, Some(self.refused_ctx())),
-            Err(SignatureError::LengthError(_))
-        ));
-        assert!(sk.create_signer(&mut rng, Some(&[])).is_ok());
+        // a context the algorithm does not take is refused at construction
+        if let Some(long) = <A::Context<'static>>::too_long() {
+            assert!(matches!(
+                sk.create_signer(long, &mut rng),
+                Err(SignatureError::LengthError(_))
+            ));
+        }
         self.check_streaming_verifier(&pk, &sig);
     }
 
@@ -149,13 +188,15 @@ impl TestFrameworkSignature {
         &self,
         keygen: fn() -> Result<(PK, SK), SignatureError>,
         run_full_bitflipping_tests: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         let (pk, sk) = keygen().unwrap();
 
         self.check_deterministic_one_shots(&pk, &sk, run_full_bitflipping_tests);
 
         // streaming signer, in one chunk and in many, equals the one-shot
-        let ctx = self.streaming_ctx();
+        let ctx = any_ctx::<A>();
         let sig = sk.sign_deterministic(DUMMY_SEED, ctx).unwrap();
         let mut signer = sk.create_signer_deterministic(ctx).unwrap();
         // A deterministic variant may name how it picks its nonce (`ECDetDSA-P256` for RFC 6979
@@ -173,14 +214,16 @@ impl TestFrameworkSignature {
         assert_eq!(signer.do_final_out(&mut out).unwrap(), SIG_LEN);
         assert_eq!(out, sig);
 
-        // a context the algorithm does not take is refused at construction; the empty one is none
-        assert!(matches!(
-            sk.create_signer_deterministic(Some(self.refused_ctx())),
-            Err(SignatureError::LengthError(_))
-        ));
-        let mut signer = sk.create_signer_deterministic(Some(&[])).unwrap();
+        // a context the algorithm does not take is refused at construction
+        if let Some(long) = <A::Context<'static>>::too_long() {
+            assert!(matches!(
+                sk.create_signer_deterministic(long),
+                Err(SignatureError::LengthError(_))
+            ));
+        }
+        let mut signer = sk.create_signer_deterministic(no_ctx::<A>()).unwrap();
         signer.do_update(MSG);
-        assert_eq!(signer.do_final().unwrap(), sk.sign_deterministic(MSG, None).unwrap());
+        assert_eq!(signer.do_final().unwrap(), sk.sign_deterministic(MSG, no_ctx::<A>()).unwrap());
         self.check_streaming_verifier(&pk, &sig);
     }
 
@@ -196,7 +239,9 @@ impl TestFrameworkSignature {
         &self,
         keygen: fn() -> Result<(PK, SK), SignatureError>,
         run_full_bitflipping_tests: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 256, _>(|i| i as u8));
         let (pk, sk) = keygen().unwrap();
         self.check_one_shots(&pk, &sk, &mut rng, run_full_bitflipping_tests);
@@ -215,7 +260,9 @@ impl TestFrameworkSignature {
         &self,
         keygen: fn() -> Result<(PK, SK), SignatureError>,
         run_full_bitflipping_tests: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         let (pk, sk) = keygen().unwrap();
         self.check_deterministic_one_shots(&pk, &sk, run_full_bitflipping_tests);
     }
@@ -232,60 +279,47 @@ impl TestFrameworkSignature {
         sk: &SK,
         rng: &mut dyn RNG,
         every_bit: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         // round trip, on a short message and a long one; two signatures of one message differ
-        let sig = sk.sign(rng, MSG, None).unwrap();
-        pk.verify(MSG, None, &sig).unwrap();
-        assert_ne!(sig, sk.sign(rng, MSG, None).unwrap(), "two signatures must differ");
-        let long = sk.sign(rng, DUMMY_SEED, None).unwrap();
-        pk.verify(DUMMY_SEED, None, &long).unwrap();
+        let sig = sk.sign(MSG, no_ctx::<A>(), rng).unwrap();
+        pk.verify(MSG, no_ctx::<A>(), &sig).unwrap();
+        assert_ne!(sig, sk.sign(MSG, no_ctx::<A>(), rng).unwrap(), "two signatures must differ");
+        let long = sk.sign(DUMMY_SEED, no_ctx::<A>(), rng).unwrap();
+        pk.verify(DUMMY_SEED, no_ctx::<A>(), &long).unwrap();
 
         // `_out` overwrites what was in the buffer and reports the length
         let mut out = [0xA5u8; SIG_LEN];
-        assert_eq!(sk.sign_out(rng, MSG, None, &mut out).unwrap(), SIG_LEN);
-        pk.verify(MSG, None, &out).unwrap();
+        assert_eq!(sk.sign_out(MSG, no_ctx::<A>(), rng, &mut out).unwrap(), SIG_LEN);
+        pk.verify(MSG, no_ctx::<A>(), &out).unwrap();
 
         // ... and leaves nothing stale in it when the RNG fails
         let mut out = [0xA5u8; SIG_LEN];
         assert!(matches!(
-            sk.sign_out(&mut FailingRNG, MSG, None, &mut out),
+            sk.sign_out(MSG, no_ctx::<A>(), &mut FailingRNG, &mut out),
             Err(SignatureError::RNGError(_))
         ));
         assert_eq!(out, [0u8; SIG_LEN]);
-        assert!(matches!(sk.sign(&mut FailingRNG, MSG, None), Err(SignatureError::RNGError(_))));
+        assert!(matches!(
+            sk.sign(MSG, no_ctx::<A>(), &mut FailingRNG),
+            Err(SignatureError::RNGError(_))
+        ));
         // ... and when it writes fewer bytes than it was asked for
         let mut out = [0xA5u8; SIG_LEN];
         assert!(matches!(
-            sk.sign_out(&mut ShortRNG, MSG, None, &mut out),
+            sk.sign_out(MSG, no_ctx::<A>(), &mut ShortRNG, &mut out),
             Err(SignatureError::RNGError(_))
         ));
         assert_eq!(out, [0u8; SIG_LEN]);
 
-        // no context and the empty context are the same
-        let sig_empty = sk.sign(rng, MSG, Some(&[])).unwrap();
-        pk.verify(MSG, None, &sig_empty).unwrap();
-
-        // a context, as the algorithm treats one
-        let sig_ctx = match self.ctx {
-            CtxBehaviour::Refused => {
-                let mut out = [0xA5u8; SIG_LEN];
-                assert!(matches!(
-                    sk.sign_out(rng, MSG, Some(b"ctx A"), &mut out),
-                    Err(SignatureError::LengthError(_))
-                ));
-                assert_eq!(out, [0u8; SIG_LEN]);
-                assert!(matches!(
-                    sk.sign(rng, MSG, Some(b"ctx A")),
-                    Err(SignatureError::LengthError(_))
-                ));
-                None
-            }
-            CtxBehaviour::Bound => Some(sk.sign(rng, MSG, Some(b"ctx A")).unwrap()),
-        };
-        if self.ctx == CtxBehaviour::Bound {
+        // a context is bound into the signature, and one too long is refused, the buffer of
+        // `_out` left with nothing stale in it
+        let sig_ctx = <A::Context<'static>>::distinct().map(|(a, _)| sk.sign(MSG, a, rng).unwrap());
+        if let Some(long) = <A::Context<'static>>::too_long() {
             let mut out = [0xA5u8; SIG_LEN];
             assert!(matches!(
-                sk.sign_out(rng, MSG, Some(&[0u8; 256]), &mut out),
+                sk.sign_out(MSG, long, rng, &mut out),
                 Err(SignatureError::LengthError(_))
             ));
             assert_eq!(out, [0u8; SIG_LEN]);
@@ -305,46 +339,33 @@ impl TestFrameworkSignature {
         pk: &PK,
         sk: &SK,
         every_bit: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         // round trip, on a short message and a long one; the same inputs give the same signature
-        let sig = sk.sign_deterministic(MSG, None).unwrap();
-        pk.verify(MSG, None, &sig).unwrap();
-        assert_eq!(sig, sk.sign_deterministic(MSG, None).unwrap());
-        let long = sk.sign_deterministic(DUMMY_SEED, None).unwrap();
-        pk.verify(DUMMY_SEED, None, &long).unwrap();
+        let sig = sk.sign_deterministic(MSG, no_ctx::<A>()).unwrap();
+        pk.verify(MSG, no_ctx::<A>(), &sig).unwrap();
+        assert_eq!(sig, sk.sign_deterministic(MSG, no_ctx::<A>()).unwrap());
+        let long = sk.sign_deterministic(DUMMY_SEED, no_ctx::<A>()).unwrap();
+        pk.verify(DUMMY_SEED, no_ctx::<A>(), &long).unwrap();
         assert_ne!(sig, long);
 
         // `_out` overwrites what was in the buffer and reports the length
         let mut out = [0xA5u8; SIG_LEN];
-        assert_eq!(sk.sign_deterministic_out(MSG, None, &mut out).unwrap(), SIG_LEN);
+        assert_eq!(sk.sign_deterministic_out(MSG, no_ctx::<A>(), &mut out).unwrap(), SIG_LEN);
         assert_eq!(out, sig);
 
-        // no context and the empty context are the same
-        assert_eq!(sig, sk.sign_deterministic(MSG, Some(&[])).unwrap());
-
-        // a context, as the algorithm treats one
-        let sig_ctx = match self.ctx {
-            CtxBehaviour::Refused => {
-                let mut out = [0xA5u8; SIG_LEN];
-                assert!(matches!(
-                    sk.sign_deterministic_out(MSG, Some(b"ctx A"), &mut out),
-                    Err(SignatureError::LengthError(_))
-                ));
-                assert_eq!(out, [0u8; SIG_LEN]);
-                assert!(matches!(
-                    sk.sign_deterministic(MSG, Some(b"ctx A")),
-                    Err(SignatureError::LengthError(_))
-                ));
-                None
-            }
-            CtxBehaviour::Bound => Some(sk.sign_deterministic(MSG, Some(b"ctx A")).unwrap()),
-        };
-        if self.ctx == CtxBehaviour::Bound {
-            assert_ne!(Some(sig), sig_ctx);
-            // ... and `_out` leaves nothing stale in the buffer when it refuses a long one
+        // a context is bound into the signature, and one too long is refused, the buffer of
+        // `_out` left with nothing stale in it
+        let sig_ctx =
+            <A::Context<'static>>::distinct().map(|(a, _)| sk.sign_deterministic(MSG, a).unwrap());
+        if let Some(sig_ctx) = sig_ctx {
+            assert_ne!(sig, sig_ctx);
+        }
+        if let Some(long) = <A::Context<'static>>::too_long() {
             let mut out = [0xA5u8; SIG_LEN];
             assert!(matches!(
-                sk.sign_deterministic_out(MSG, Some(&[0u8; 256]), &mut out),
+                sk.sign_deterministic_out(MSG, long, &mut out),
                 Err(SignatureError::LengthError(_))
             ));
             assert_eq!(out, [0u8; SIG_LEN]);
@@ -354,7 +375,7 @@ impl TestFrameworkSignature {
     }
 
     /// What the one-shot verify accepts and refuses: `sig` is over [`MSG`] with no context,
-    /// `sig_ctx` over [`MSG`] under `"ctx A"`, for an algorithm that takes one.
+    /// `sig_ctx` over [`MSG`] under the first of [`TestContext::distinct`], where there is one.
     fn check_one_shot_verify<
         A: SignatureAlgorithm,
         PK: OneShotVerifyingKey<A, SIG_LEN>,
@@ -365,48 +386,44 @@ impl TestFrameworkSignature {
         sig: &[u8; SIG_LEN],
         sig_ctx: Option<&[u8; SIG_LEN]>,
         every_bit: bool,
-    ) {
-        // no context and the empty context are the same
-        pk.verify(MSG, Some(&[]), sig).unwrap();
-
+    ) where
+        A::Context<'static>: TestContext,
+    {
         // the wrong message
         assert!(matches!(
-            pk.verify(b"this is the wrong message", None, sig),
+            pk.verify(b"this is the wrong message", no_ctx::<A>(), sig),
             Err(SignatureError::SignatureVerificationFailed)
         ));
 
-        // a context, as the algorithm treats one
-        match (self.ctx, sig_ctx) {
-            (CtxBehaviour::Bound, Some(sig_ctx)) => {
-                pk.verify(MSG, Some(b"ctx A"), sig_ctx).unwrap();
-                assert!(matches!(
-                    pk.verify(MSG, Some(b"ctx B"), sig_ctx),
-                    Err(SignatureError::SignatureVerificationFailed)
-                ));
-                assert!(matches!(
-                    pk.verify(MSG, None, sig_ctx),
-                    Err(SignatureError::SignatureVerificationFailed)
-                ));
-                assert!(matches!(
-                    pk.verify(MSG, Some(&[0u8; 256]), sig_ctx),
-                    Err(SignatureError::LengthError(_))
-                ));
-            }
-            (CtxBehaviour::Refused, None) => {
-                assert!(matches!(
-                    pk.verify(MSG, Some(b"ctx A"), sig),
-                    Err(SignatureError::LengthError(_))
-                ));
-            }
-            _ => unreachable!("a signature under a context exists unless one is refused"),
+        // a signature under one context verifies under no other
+        if let (Some((a, b)), Some(sig_ctx)) = (<A::Context<'static>>::distinct(), sig_ctx) {
+            pk.verify(MSG, a, sig_ctx).unwrap();
+            assert!(matches!(
+                pk.verify(MSG, b, sig_ctx),
+                Err(SignatureError::SignatureVerificationFailed)
+            ));
+            assert!(matches!(
+                pk.verify(MSG, no_ctx::<A>(), sig_ctx),
+                Err(SignatureError::SignatureVerificationFailed)
+            ));
+            assert!(matches!(
+                pk.verify(MSG, a, sig),
+                Err(SignatureError::SignatureVerificationFailed)
+            ));
+        }
+        if let Some(long) = <A::Context<'static>>::too_long() {
+            assert!(matches!(pk.verify(MSG, long, sig), Err(SignatureError::LengthError(_))));
         }
 
         // a signature of the wrong length
         let mut too_long = vec![1u8; SIG_LEN + 2];
         too_long[..SIG_LEN].copy_from_slice(sig);
-        assert!(matches!(pk.verify(MSG, None, &too_long), Err(SignatureError::LengthError(_))));
         assert!(matches!(
-            pk.verify(MSG, None, &sig[..SIG_LEN - 1]),
+            pk.verify(MSG, no_ctx::<A>(), &too_long),
+            Err(SignatureError::LengthError(_))
+        ));
+        assert!(matches!(
+            pk.verify(MSG, no_ctx::<A>(), &sig[..SIG_LEN - 1]),
             Err(SignatureError::LengthError(_))
         ));
 
@@ -422,9 +439,11 @@ impl TestFrameworkSignature {
         &self,
         pk: &PK,
         sig: &[u8; SIG_LEN],
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         // in one chunk and in many
-        let ctx = self.streaming_ctx();
+        let ctx = any_ctx::<A>();
         let mut verifier = pk.create_verifier(ctx).unwrap();
         assert_eq!(verifier.alg_name(), A::ALG_NAME);
         verifier.do_update(DUMMY_SEED);
@@ -451,21 +470,21 @@ impl TestFrameworkSignature {
         verifier.do_update(DUMMY_SEED);
         assert!(matches!(verifier.do_verify_final(&too_long), Err(SignatureError::LengthError(_))));
 
-        // a context the algorithm does not take is refused at construction; the empty one is none
-        assert!(matches!(
-            pk.create_verifier(Some(self.refused_ctx())),
-            Err(SignatureError::LengthError(_))
-        ));
-        let mut verifier = pk.create_verifier(Some(&[])).unwrap();
-        verifier.do_update(DUMMY_SEED);
-        match self.ctx {
-            CtxBehaviour::Bound => assert!(matches!(
+        // a context the algorithm does not take is refused at construction
+        if let Some(long) = <A::Context<'static>>::too_long() {
+            assert!(matches!(pk.create_verifier(long), Err(SignatureError::LengthError(_))));
+        }
+        // and the signature does not verify under another context
+        if <A::Context<'static>>::distinct().is_some() {
+            let mut verifier = pk.create_verifier(no_ctx::<A>()).unwrap();
+            verifier.do_update(DUMMY_SEED);
+            assert!(matches!(
                 verifier.do_verify_final(sig),
                 Err(SignatureError::SignatureVerificationFailed)
-            )),
-            CtxBehaviour::Refused => verifier.do_verify_final(sig).unwrap(),
+            ));
         }
     }
+
     /// Every member of [`PreHashSigningKey`] and [`PreHashVerifyingKey`], against the streaming
     /// and one-shot roles of the same keys: a digest made with the key's `Hash` is signed and
     /// verified as the message it is the digest of. The roles over the message are
@@ -481,13 +500,14 @@ impl TestFrameworkSignature {
         run_full_bitflipping_tests: bool,
     ) where
         A::Hash: CollisionResistantHash,
+        A::Context<'static>: TestContext,
     {
         let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 256, _>(|i| i as u8));
         let (pk, sk) = keygen().unwrap();
         let ph = A::Hash::hash(DUMMY_SEED);
 
         // the streaming signer hashes the message itself
-        let mut signer = sk.create_signer(&mut rng, Some(b"ph")).unwrap();
+        let mut signer = sk.create_signer(any_ctx::<A>(), &mut rng).unwrap();
         assert_eq!(signer.alg_name(), A::ALG_NAME);
         for chunk in DUMMY_SEED.chunks(100) {
             signer.do_update(chunk);
@@ -495,48 +515,51 @@ impl TestFrameworkSignature {
         let sig = signer.do_final().unwrap();
 
         // ... and its signature verifies over the message and over the digest alike
-        let mut verifier = pk.create_verifier(Some(b"ph")).unwrap();
+        let mut verifier = pk.create_verifier(any_ctx::<A>()).unwrap();
         assert_eq!(verifier.alg_name(), A::ALG_NAME);
         verifier.do_update(DUMMY_SEED);
         verifier.do_verify_final(&sig).unwrap();
-        pk.verify_ph(&ph, Some(b"ph"), &sig).unwrap();
+        pk.verify_ph(&ph, any_ctx::<A>(), &sig).unwrap();
 
         // the one-shots over the digest
-        let sig = sk.sign_ph(&mut rng, &ph, Some(b"ph")).unwrap();
-        pk.verify_ph(&ph, Some(b"ph"), &sig).unwrap();
-        let mut verifier = pk.create_verifier(Some(b"ph")).unwrap();
+        let sig = sk.sign_ph(&ph, any_ctx::<A>(), &mut rng).unwrap();
+        pk.verify_ph(&ph, any_ctx::<A>(), &sig).unwrap();
+        let mut verifier = pk.create_verifier(any_ctx::<A>()).unwrap();
         for chunk in DUMMY_SEED.chunks(100) {
             verifier.do_update(chunk);
         }
         verifier.do_verify_final(&sig).unwrap();
-        pk.verify(DUMMY_SEED, Some(b"ph"), &sig).unwrap();
+        pk.verify(DUMMY_SEED, any_ctx::<A>(), &sig).unwrap();
 
         let mut out = [0u8; SIG_LEN];
-        assert_eq!(sk.sign_ph_out(&mut rng, &ph, Some(b"ph"), &mut out).unwrap(), SIG_LEN);
-        pk.verify_ph(&ph, Some(b"ph"), &out).unwrap();
+        assert_eq!(sk.sign_ph_out(&ph, any_ctx::<A>(), &mut rng, &mut out).unwrap(), SIG_LEN);
+        pk.verify_ph(&ph, any_ctx::<A>(), &out).unwrap();
 
         // a signature over a digest is one over that digest's message, and no other
         assert!(matches!(
-            pk.verify(MSG, Some(b"ph"), &sig),
+            pk.verify(MSG, any_ctx::<A>(), &sig),
             Err(SignatureError::SignatureVerificationFailed)
         ));
         assert!(matches!(
-            pk.verify_ph(&A::Hash::hash(MSG), Some(b"ph"), &sig),
+            pk.verify_ph(&A::Hash::hash(MSG), any_ctx::<A>(), &sig),
             Err(SignatureError::SignatureVerificationFailed)
         ));
 
         // a digest of the wrong length is refused before anything is signed or checked, and
         // `_out` leaves nothing stale in the buffer
         let short = &ph[..ph.len() - 1];
-        assert!(matches!(sk.sign_ph(&mut rng, short, None), Err(SignatureError::LengthError(_))));
+        assert!(matches!(
+            sk.sign_ph(short, no_ctx::<A>(), &mut rng),
+            Err(SignatureError::LengthError(_))
+        ));
         let mut out = [0xA5u8; SIG_LEN];
         assert!(matches!(
-            sk.sign_ph_out(&mut rng, short, None, &mut out),
+            sk.sign_ph_out(short, no_ctx::<A>(), &mut rng, &mut out),
             Err(SignatureError::LengthError(_))
         ));
         assert_eq!(out, [0u8; SIG_LEN]);
         assert!(matches!(
-            pk.verify_ph(short, Some(b"ph"), &sig),
+            pk.verify_ph(short, any_ctx::<A>(), &sig),
             Err(SignatureError::LengthError(_))
         ));
 
@@ -561,16 +584,17 @@ impl TestFrameworkSignature {
         run_full_bitflipping_tests: bool,
     ) where
         A::Hash: CollisionResistantHash,
+        A::Context<'static>: TestContext,
     {
         let (pk, sk) = keygen().unwrap();
         let ph = A::Hash::hash(DUMMY_SEED);
 
         // the one-shot over the digest, the one-shot over the message and the streaming signer
         // agree
-        let sig = sk.sign_ph_deterministic(&ph, Some(b"ph")).unwrap();
-        assert_eq!(sig, sk.sign_ph_deterministic(&ph, Some(b"ph")).unwrap());
-        assert_eq!(sig, sk.sign_deterministic(DUMMY_SEED, Some(b"ph")).unwrap());
-        let mut signer = sk.create_signer_deterministic(Some(b"ph")).unwrap();
+        let sig = sk.sign_ph_deterministic(&ph, any_ctx::<A>()).unwrap();
+        assert_eq!(sig, sk.sign_ph_deterministic(&ph, any_ctx::<A>()).unwrap());
+        assert_eq!(sig, sk.sign_deterministic(DUMMY_SEED, any_ctx::<A>()).unwrap());
+        let mut signer = sk.create_signer_deterministic(any_ctx::<A>()).unwrap();
         // A deterministic variant may name how it picks its nonce (`ECDetDSA-P256` for RFC 6979
         // under the `ECDSAP256` marker), so only the strength is pinned to the marker here.
         assert!(!signer.alg_name().is_empty());
@@ -581,32 +605,32 @@ impl TestFrameworkSignature {
         assert_eq!(signer.do_final().unwrap(), sig);
 
         let mut out = [0u8; SIG_LEN];
-        assert_eq!(sk.sign_ph_deterministic_out(&ph, Some(b"ph"), &mut out).unwrap(), SIG_LEN);
+        assert_eq!(sk.sign_ph_deterministic_out(&ph, any_ctx::<A>(), &mut out).unwrap(), SIG_LEN);
         assert_eq!(out, sig);
 
         // verifies over the digest and over the message
-        pk.verify_ph(&ph, Some(b"ph"), &sig).unwrap();
-        let mut verifier = pk.create_verifier(Some(b"ph")).unwrap();
+        pk.verify_ph(&ph, any_ctx::<A>(), &sig).unwrap();
+        let mut verifier = pk.create_verifier(any_ctx::<A>()).unwrap();
         verifier.do_update(DUMMY_SEED);
         verifier.do_verify_final(&sig).unwrap();
 
         assert!(matches!(
-            pk.verify(MSG, Some(b"ph"), &sig),
+            pk.verify(MSG, any_ctx::<A>(), &sig),
             Err(SignatureError::SignatureVerificationFailed)
         ));
         let short = &ph[..ph.len() - 1];
         assert!(matches!(
-            sk.sign_ph_deterministic(short, None),
+            sk.sign_ph_deterministic(short, no_ctx::<A>()),
             Err(SignatureError::LengthError(_))
         ));
         let mut out = [0xA5u8; SIG_LEN];
         assert!(matches!(
-            sk.sign_ph_deterministic_out(short, None, &mut out),
+            sk.sign_ph_deterministic_out(short, no_ctx::<A>(), &mut out),
             Err(SignatureError::LengthError(_))
         ));
         assert_eq!(out, [0u8; SIG_LEN]);
         assert!(matches!(
-            pk.verify_ph(short, Some(b"ph"), &sig),
+            pk.verify_ph(short, any_ctx::<A>(), &sig),
             Err(SignatureError::LengthError(_))
         ));
 
@@ -628,7 +652,9 @@ impl TestFrameworkSignature {
         msg: &[u8],
         sig: &[u8; SIG_LEN],
         every_bit: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         let flips: &mut dyn Iterator<Item = (usize, u8)> = if every_bit {
             &mut (0..SIG_LEN).flat_map(|i| (0..8).map(move |j| (i, 1u8 << j)))
         } else {
@@ -639,7 +665,7 @@ impl TestFrameworkSignature {
             bad[i] ^= mask;
             assert!(
                 matches!(
-                    pk.verify(msg, None, &bad),
+                    pk.verify(msg, no_ctx::<A>(), &bad),
                     Err(SignatureError::SignatureVerificationFailed)
                 ),
                 "byte {i} xor {mask:#x} must not verify"
@@ -657,7 +683,9 @@ impl TestFrameworkSignature {
         ph: &[u8],
         sig: &[u8; SIG_LEN],
         every_bit: bool,
-    ) {
+    ) where
+        A::Context<'static>: TestContext,
+    {
         let flips: &mut dyn Iterator<Item = (usize, u8)> = if every_bit {
             &mut (0..SIG_LEN).flat_map(|i| (0..8).map(move |j| (i, 1u8 << j)))
         } else {
@@ -668,7 +696,7 @@ impl TestFrameworkSignature {
             bad[i] ^= mask;
             assert!(
                 matches!(
-                    pk.verify_ph(ph, Some(b"ph"), &bad),
+                    pk.verify_ph(ph, any_ctx::<A>(), &bad),
                     Err(SignatureError::SignatureVerificationFailed)
                 ),
                 "byte {i} xor {mask:#x} must not verify"
@@ -687,7 +715,7 @@ impl TestFrameworkSignatureKeys {
     }
 
     /// Since key generation is not part of any signature trait, the caller supplies a
-    /// `keygen` function pointer (the inherent `keygen` associated function on the algorithm struct).
+    /// `keygen` function pointer (the key type's `generate`).
     pub fn test_keys<
         PK: PublicKey<PK_LEN>,
         SK: PrivateKey<SK_LEN>,

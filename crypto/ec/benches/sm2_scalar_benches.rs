@@ -8,11 +8,11 @@
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 use bouncycastle_ec::hazmat::sm2_comb::comb_multiply_base_point;
 use bouncycastle_ec::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
-use bouncycastle_ec::hazmat::sm2_point::Sm2JacobianPoint;
-use bouncycastle_ec::hazmat::sm2_scalar::{Sm2PublicScalar, Sm2Scalar, Sm2ScalarField};
+use bouncycastle_ec::hazmat::sm2_point::SM2JacobianPoint;
+use bouncycastle_ec::hazmat::sm2_scalar::{SM2PublicScalar, SM2Scalar, SM2ScalarField};
 use bouncycastle_ec::hazmat::sm2_wnaf::shamir_multiply;
 
 const A_LIMBS: [u64; 4] =
@@ -21,8 +21,8 @@ const B_LIMBS: [u64; 4] =
     [0x790d02ba68e2b293, 0x952cb98dca28e0ce, 0x1699fd1dd3e61f5f, 0x174ea8e941ac9159];
 
 fn bench_sm2_scalar(c: &mut Criterion) {
-    let x = Sm2ScalarField::from_limbs(A_LIMBS);
-    let y = Sm2ScalarField::from_limbs(B_LIMBS);
+    let x = SM2ScalarField::from_limbs(A_LIMBS);
+    let y = SM2ScalarField::from_limbs(B_LIMBS);
 
     let mut group = c.benchmark_group("sm2_scalar");
     group.bench_function("add", |bencher| {
@@ -36,14 +36,14 @@ fn bench_sm2_scalar(c: &mut Criterion) {
 }
 
 fn bench_sm2_scalar_mul(c: &mut Criterion) {
-    let k = Sm2Scalar::from_limbs(A_LIMBS);
-    let u = Sm2PublicScalar::from_limbs(A_LIMBS);
-    let v = Sm2PublicScalar::from_limbs(B_LIMBS);
+    let k = SM2Scalar::from_limbs(A_LIMBS);
+    let u = SM2PublicScalar::from_limbs(A_LIMBS);
+    let v = SM2PublicScalar::from_limbs(B_LIMBS);
     // A stand-in for a signer's public key: any point on the curve will do for timing, and `[2]G`
     // is reachable without a scalar multiplication of its own.
-    let g = Sm2JacobianPoint::from_affine(
-        Sm2FieldElement::from_limbs(G_X_LIMBS),
-        Sm2FieldElement::from_limbs(G_Y_LIMBS),
+    let g = SM2JacobianPoint::from_affine(
+        SM2FieldElement::from_limbs(G_X_LIMBS),
+        SM2FieldElement::from_limbs(G_Y_LIMBS),
     );
     let q = g.double();
 

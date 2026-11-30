@@ -31,16 +31,16 @@ use crate::mldsa_lowmemory::mldsa::MLDSATrait;
 
 /// ML-DSA-44 Public Key
 pub type MLDSA44PublicKey = MLDSAPublicKey<MLDSA44Params>;
-/// ML-DSA-44 Private Key
-pub type MLDSA44PrivateKey = MLDSASeedPrivateKey<MLDSA44Params>;
+/// ML-DSA-44 private key, held and encoded as its 32-byte seed.
+pub type MLDSA44SeedPrivateKey = MLDSASeedPrivateKey<MLDSA44Params>;
 /// ML-DSA-65 Public Key
 pub type MLDSA65PublicKey = MLDSAPublicKey<MLDSA65Params>;
-/// ML-DSA-65 Private Key
-pub type MLDSA65PrivateKey = MLDSASeedPrivateKey<MLDSA65Params>;
+/// ML-DSA-65 private key, held and encoded as its 32-byte seed.
+pub type MLDSA65SeedPrivateKey = MLDSASeedPrivateKey<MLDSA65Params>;
 /// ML-DSA-87 Public Key
 pub type MLDSA87PublicKey = MLDSAPublicKey<MLDSA87Params>;
-/// ML-DSA-87 Private Key
-pub type MLDSA87PrivateKey = MLDSASeedPrivateKey<MLDSA87Params>;
+/// ML-DSA-87 private key, held and encoded as its 32-byte seed.
+pub type MLDSA87SeedPrivateKey = MLDSASeedPrivateKey<MLDSA87Params>;
 
 /// An ML-DSA public key.
 ///
@@ -52,7 +52,7 @@ pub type MLDSA87PrivateKey = MLDSASeedPrivateKey<MLDSA87Params>;
 /// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44PublicKey;
 ///
 /// fn verify(pk: &MLDSA44PublicKey, sig: &[u8]) {
-///     let _ = pk.verify_ph(&[0u8; 64], None, sig);
+///     let _ = pk.verify_ph(&[0u8; 64], b"", sig);
 /// }
 /// ```
 pub struct MLDSAPublicKey<P: MLDSAParams> {
@@ -81,11 +81,7 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// The message representative mu = H(tr || M') of `msg` under `ctx` (FIPS 204, Algorithm 7
     /// line 6): the public half of the external-mu interface, see
     /// [`MLDSAPrivateKeyTrait::sign_mu`]. [`MuBuilder`] builds it from a streamed message.
-    fn compute_mu(
-        &self,
-        msg: &[u8],
-        ctx: Option<&[u8]>,
-    ) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
+    fn compute_mu(&self, msg: &[u8], ctx: &[u8]) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
         let mut mb = self.create_mu_builder(ctx)?;
         mb.do_update(msg);
         Ok(mb.do_final())
@@ -94,7 +90,7 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// The streaming form of [`compute_mu`](Self::compute_mu): a [`MuBuilder`] bound to this
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
-    fn create_mu_builder(&self, ctx: Option<&[u8]>) -> Result<MuBuilder, SignatureError> {
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
         MuBuilder::from_tr(&self.compute_tr(), ctx)
     }
 
@@ -167,7 +163,7 @@ impl<P: MLDSAParams> MLDSAPublicKey<P> {
 
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     /// Refused for a key that was never filled, and so are its verifiers.
-    fn create_mu_builder(&self, ctx: Option<&[u8]>) -> Result<MuBuilder, SignatureError> {
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
         self.check_filled()?;
         MuBuilder::from_tr(&self.compute_tr(), ctx)
     }
@@ -321,11 +317,7 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
         P: FullPrivateKeyLen<FULL_SK_LEN>;
     /// The message representative mu of `msg` under `ctx`, from the key's `tr`; see
     /// [`MLDSAPublicKeyTrait::compute_mu`].
-    fn compute_mu(
-        &self,
-        msg: &[u8],
-        ctx: Option<&[u8]>,
-    ) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
+    fn compute_mu(&self, msg: &[u8], ctx: &[u8]) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
         let mut mb = self.create_mu_builder(ctx)?;
         mb.do_update(msg);
         Ok(mb.do_final())
@@ -334,7 +326,7 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
     /// The streaming form of [`compute_mu`](Self::compute_mu): a [`MuBuilder`] bound to this
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
-    fn create_mu_builder(&self, ctx: Option<&[u8]>) -> Result<MuBuilder, SignatureError> {
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
         // A key that was never filled is refused here, so its signers are too.
         check_filled_tr(self.tr())?;
         MuBuilder::from_tr(self.tr(), ctx)
@@ -423,10 +415,10 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
 ///
 /// ```compile_fail,E0599
 /// use bouncycastle_core::signature_key::DeterministicPreHashSigningKey;
-/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44PrivateKey;
+/// use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
 ///
-/// fn sign(sk: &MLDSA44PrivateKey) {
-///     let _ = sk.sign_ph_deterministic(&[0u8; 64], None);
+/// fn sign(sk: &MLDSA44SeedPrivateKey) {
+///     let _ = sk.sign_ph_deterministic(&[0u8; 64], b"");
 /// }
 /// ```
 pub struct MLDSASeedPrivateKey<P: MLDSAParams> {

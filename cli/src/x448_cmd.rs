@@ -2,17 +2,19 @@
 //! DHKEM(X448, HKDF-SHA512) (RFC 9180) through the KEM roles, on one key pair. `agree` writes
 //! the raw shared secret for a KDF (`hkdf-* --ikm-file` and the others), as `x25519` does.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
     finish_stdout, println_stdout, read_input_file, read_secret_file_or_stdin, write_bytes_or_hex,
     write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::agreement_key::AgreementKey;
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::traits::PublicKey;
-use bouncycastle::ec::ed::x448::{
-    DHKEM_SS_LEN, POINT_LEN, SCALAR_LEN, X448PrivateKey, X448PublicKey, keygen_out,
-    keypair_consistency_check,
+use bouncycastle::ec::x448::{
+    DHKEM_SS_LEN, PK_LEN, SK_LEN, X448PrivateKey, X448PublicKey, keypair_consistency_check,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -45,10 +47,11 @@ pub(crate) fn x448_cmd(
         X448Action::Keygen => {
             // The scalar is drawn straight into this key, never moved.
             let mut sk = X448PrivateKey::zeroized();
-            keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk).unwrap_or_else(|e| {
-                eprintln!("Error: key generation failed: {e:?}");
-                exit(-1);
-            });
+            X448PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
+                .unwrap_or_else(|e| {
+                    eprintln!("Error: key generation failed: {e:?}");
+                    exit(-1);
+                });
             let written = write_private_key(&sk, output_hex);
             // `exit` runs no destructors, so the key is dropped before a failed write exits.
             drop(sk);
@@ -86,7 +89,7 @@ pub(crate) fn x448_cmd(
             let z = {
                 let mut sk = X448PrivateKey::zeroized();
                 load_sk(skfile, &mut sk);
-                sk.agree(&pk, ())
+                sk.agree(&pk, RawSharedSecret)
             };
             let z = z.unwrap_or_else(|e| {
                 eprintln!("Error: key agreement failed: {e:?}");
@@ -97,12 +100,12 @@ pub(crate) fn x448_cmd(
             finish_stdout(written);
         }
         X448Action::Encaps => {
-            encaps_cmd::<X448PublicKey, POINT_LEN, POINT_LEN, DHKEM_SS_LEN>(
+            encaps_cmd::<X448PublicKey, PK_LEN, PK_LEN, DHKEM_SS_LEN>(
                 pkfile, ctfile, output_hex, "X448",
             );
         }
         X448Action::Decaps => {
-            decaps_cmd::<X448PrivateKey, SCALAR_LEN, POINT_LEN, DHKEM_SS_LEN>(
+            decaps_cmd::<X448PrivateKey, SK_LEN, PK_LEN, DHKEM_SS_LEN>(
                 skfile, ctfile, output_hex, "X448",
             );
         }

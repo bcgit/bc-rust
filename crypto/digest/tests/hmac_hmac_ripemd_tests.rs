@@ -13,13 +13,13 @@ use bouncycastle_core::errors::{KeyMaterialError, MACError};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmInfo, AlgorithmOID, HashAlgParams, MACGenerator,
 };
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_digest::hmac::*;
-use bouncycastle_digest::hmac::{HMACParams, HmacKey};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 use bouncycastle_digest::ripemd::RIPEMD160;
 use bouncycastle_rng::HashDRBG_SHA256;
 use common::{arr, test_hmac};
@@ -87,7 +87,7 @@ fn rfc2286_hmac_ripemd160() {
         let material = key::<80>(&c.key);
         let expected = arr::<20>(c.digest);
         test_hmac::<20, RIPEMD160>(&material, &c.data, &expected);
-        let hmac_key = HmacKey::<RIPEMD160>::from_key_material_allow_weak(&material).unwrap();
+        let hmac_key = HMACKey::<RIPEMD160>::from_key_material_allow_weak(&material).unwrap();
         let mut m = hmac_key.create_generator();
         for chunk in c.data.chunks(5) {
             m.do_update(chunk);
@@ -95,7 +95,7 @@ fn rfc2286_hmac_ripemd160() {
         assert_eq!(m.do_final(), expected, "test_case {} streamed", i + 1);
     }
     // test_case 5's digest-96: the first 12 bytes of the tag.
-    let k = HmacKey::<RIPEMD160>::from_key_material(&key::<80>(&cases[4].key)).unwrap();
+    let k = HMACKey::<RIPEMD160>::from_key_material(&key::<80>(&cases[4].key)).unwrap();
     assert_eq!(k.mac(&cases[4].data)[..12], arr::<12>("7619693978f91d90539ae786"));
 }
 
@@ -112,7 +112,7 @@ const MESSAGES: [&[u8]; 8] = [
 ];
 
 fn check_designers_table(key_hex: &str, digests: [&str; 8], million_a: &str) {
-    let k = HmacKey::<RIPEMD160>::from_key_material(&key::<32>(&hex::decode(key_hex).unwrap()))
+    let k = HMACKey::<RIPEMD160>::from_key_material(&key::<32>(&hex::decode(key_hex).unwrap()))
         .unwrap();
     for (msg, digest) in MESSAGES.iter().zip(digests.iter()) {
         assert_eq!(k.mac(msg), arr::<20>(digest), "key {key_hex}");
@@ -178,7 +178,7 @@ fn names_strengths_and_oids() {
         &[0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x08, 0x01, 0x04]
     );
 
-    let k = HmacKey::<RIPEMD160>::from_key_material_allow_weak(&key::<32>(b"Jefe")).unwrap();
+    let k = HMACKey::<RIPEMD160>::from_key_material_allow_weak(&key::<32>(b"Jefe")).unwrap();
     let generator: HMAC_RIPEMD160<Encrypting> = k.create_generator();
     assert_eq!(generator.max_security_strength(), SecurityStrength::None);
     let _: HMAC_RIPEMD160<Decrypting> = k.create_verifier();
@@ -192,7 +192,7 @@ fn names_strengths_and_oids() {
 fn key_policy() {
     let refused = |k: &dyn KeyMaterialTrait| {
         matches!(
-            HmacKey::<RIPEMD160>::from_key_material(k),
+            HMACKey::<RIPEMD160>::from_key_material(k),
             Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(_)))
         )
     };
@@ -208,22 +208,22 @@ fn key_policy() {
     // zero-length material
     assert!(refused(&KeyMaterial::<32>::default()));
     for weak in [&no_strength as &dyn KeyMaterialTrait, &key::<32>(b"Jefe"), &key::<32>(&[0x0b])] {
-        let k = HmacKey::<RIPEMD160>::from_key_material_allow_weak(weak).unwrap();
+        let k = HMACKey::<RIPEMD160>::from_key_material_allow_weak(weak).unwrap();
         assert_eq!(k.verify(b"abc", &k.mac(b"abc")), Ok(()));
     }
 
     // 14 bytes is the shortest key with a strength (112 bits), and is accepted
     assert!(refused(&key::<32>(&[0x0b; 13])));
     assert_eq!(key::<32>(&[0x0b; 14]).security_strength(), SecurityStrength::_112bit);
-    assert!(HmacKey::<RIPEMD160>::from_key_material(&key::<32>(&[0x0b; 14])).is_ok());
+    assert!(HMACKey::<RIPEMD160>::from_key_material(&key::<32>(&[0x0b; 14])).is_ok());
 
     let mut rng = HashDRBG_SHA256::new_from_os();
-    let generated = HmacKey::<RIPEMD160>::keygen_from_rng(&mut rng).unwrap();
+    let generated = HMACKey::<RIPEMD160>::keygen_from_rng(&mut rng).unwrap();
     assert_eq!(generated.key_len(), 20);
     assert_eq!(generated.key_type(), KeyType::MACKey);
-    let k = HmacKey::<RIPEMD160>::from_key_material(&generated).unwrap();
+    let k = HMACKey::<RIPEMD160>::from_key_material(&generated).unwrap();
     assert_eq!(k.verify(b"abc", &k.mac(b"abc")), Ok(()));
-    let k = HmacKey::<RIPEMD160>::generate(&mut rng).unwrap();
+    let k = HMACKey::<RIPEMD160>::generate(&mut rng).unwrap();
     assert_eq!(k.verify(b"abc", &k.mac(b"abc")), Ok(()));
 }
 
@@ -241,9 +241,9 @@ fn hmac_over_the_collision_resistance_wrapper_is_hmac_over_the_hash() {
 
     // RFC 2286 Sec 2, test case 2
     let k = key::<20>(b"Jefe");
-    let wrapped = HmacKey::<W>::from_key_material_allow_weak(&k).unwrap();
+    let wrapped = HMACKey::<W>::from_key_material_allow_weak(&k).unwrap();
     let tag: [u8; 20] = wrapped.mac(b"what do ya want for nothing?");
     assert_eq!(hex::encode(tag), "dda6c0213a485a9e24f4742064a7f033b43c4069");
-    let bare = HmacKey::<RIPEMD160>::from_key_material_allow_weak(&k).unwrap();
+    let bare = HMACKey::<RIPEMD160>::from_key_material_allow_weak(&k).unwrap();
     bare.verify(b"what do ya want for nothing?", &tag).unwrap();
 }

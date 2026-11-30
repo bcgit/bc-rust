@@ -18,7 +18,7 @@ use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVe
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::SHA384;
 use bouncycastle_ec::Bp384r1;
-use bouncycastle_ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey};
+use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::hazmat::bp384r1_comb::comb_multiply_base_point;
 use bouncycastle_ec::hazmat::bp384r1_scalar::Bp384r1Scalar;
 
@@ -129,7 +129,7 @@ fn public_key_matches_vectors() {
 fn deterministic_sign_matches_vectors() {
     for v in CASES {
         let sk = ECDSAPrivateKey::<Bp384r1, SHA384>::from_bytes(&bytes48(v.d)).unwrap();
-        let sig = sk.sign_deterministic(v.msg, None).unwrap();
+        let sig = sk.sign_deterministic(v.msg, ()).unwrap();
         let mut expected = [0u8; 96];
         expected[..48].copy_from_slice(&bytes48(v.r));
         expected[48..].copy_from_slice(&bytes48(v.s));
@@ -142,10 +142,7 @@ fn deterministic_signature_verifies() {
     for v in CASES {
         let sk = ECDSAPrivateKey::<Bp384r1, SHA384>::from_bytes(&bytes48(v.d)).unwrap();
         let pk = public_key_for(v);
-        let sig = sk.sign_deterministic(v.msg, None).unwrap();
-        pk.verify(v.msg, None, &sig).unwrap();
-        // The empty context is the absent one.
-        assert_eq!(sk.sign_deterministic(v.msg, Some(&[])).unwrap(), sig);
-        pk.verify(v.msg, Some(&[]), &sig).unwrap();
+        let sig = sk.sign_deterministic(v.msg, ()).unwrap();
+        pk.verify(v.msg, (), &sig).unwrap();
     }
 }

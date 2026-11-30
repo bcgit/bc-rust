@@ -263,7 +263,7 @@ fn reduce_wide_wider_value() {
 /// `reduce_wide` with `WIDE == NARROW`, deliberately far outside the `< 2 * modulus` bound a
 /// single conditional subtraction would need: `value` is about 4.9 billion times `modulus`. RSA's
 /// CRT recombination (step 2.b.3, `s2 mod p`) uses exactly this shape, and RFC 8017 does not
-/// bound how large `q`'s residues can be relative to `p` (see `RsaPrivateKey`'s docs) -- this is
+/// bound how large `q`'s residues can be relative to `p` (see `RSAPrivateKey`'s docs) -- this is
 /// the case that matters, not the same-limb-count part of the signature. Via Python's `%`.
 #[test]
 fn reduce_wide_same_width_but_far_outside_double_the_modulus() {

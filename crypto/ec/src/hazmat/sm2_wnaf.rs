@@ -1,8 +1,8 @@
 //! Interleaved windowed-NAF (wNAF) Shamir's-trick multiplication: `[u]G + [v]Q`, for SM2
 //! verification's `(x1', y1') = [s']G + [t]PA` (GB/T 32918.2-2016 §7.1 step B6). Both scalars and
 //! both points are public -- `G` is the curve's fixed base point and `Q` a signer's public key --
-//! so unlike [`crate::hazmat::sm2_comb`], this multiplier takes [`Sm2PublicScalar`], not
-//! [`crate::hazmat::sm2_scalar::Sm2Scalar`], and is written for speed, not constant time: it
+//! so unlike [`crate::hazmat::sm2_comb`], this multiplier takes [`SM2PublicScalar`], not
+//! [`crate::hazmat::sm2_scalar::SM2Scalar`], and is written for speed, not constant time: it
 //! branches freely on the digits it computes, and adds points with `add_vartime` rather than the
 //! constant-time `add` (see that method's docs for why that is both sound here and worth roughly a
 //! third of every point addition).
@@ -33,9 +33,9 @@
 //! standard affine group law (`a = -3`) computed independently via repeated doubling and
 //! conditional addition -- including `u = 0`, `v = 0`, both `0`, and `u`/`v = n-1`.
 
-use crate::hazmat::sm2::Sm2FieldElement;
-use crate::hazmat::sm2_point::Sm2JacobianPoint;
-use crate::hazmat::sm2_scalar::Sm2PublicScalar;
+use crate::hazmat::sm2::SM2FieldElement;
+use crate::hazmat::sm2_point::SM2JacobianPoint;
+use crate::hazmat::sm2_scalar::SM2PublicScalar;
 use crate::hazmat::sm2_wnaf_table::{G_ODD_MULTIPLES_X, G_ODD_MULTIPLES_Y};
 use bouncycastle_utils::nat;
 
@@ -57,16 +57,16 @@ const ODD_MULTIPLE_COUNT: usize = 1 << (WIDTH - 2);
 
 /// `[u]G + [v]Q`.
 pub fn shamir_multiply(
-    u: &Sm2PublicScalar,
-    v: &Sm2PublicScalar,
-    q: &Sm2JacobianPoint,
-) -> Sm2JacobianPoint {
+    u: &SM2PublicScalar,
+    v: &SM2PublicScalar,
+    q: &SM2JacobianPoint,
+) -> SM2JacobianPoint {
     let du = compute_wnaf(u.to_limbs(), G_WIDTH);
     let dv = compute_wnaf(v.to_limbs(), WIDTH);
 
     let table_q = odd_multiples(q);
 
-    let mut r = Sm2JacobianPoint::INFINITY;
+    let mut r = SM2JacobianPoint::INFINITY;
     for i in (0..WNAF_LEN).rev() {
         r = r.double();
         if let Some((x, y)) = lookup_signed_g(du[i]) {
@@ -131,7 +131,7 @@ fn compute_wnaf(k_limbs: [u64; 4], width: usize) -> [i8; WNAF_LEN] {
 
 /// The odd multiples `1*p, 3*p, 5*p, ..., (2*ODD_MULTIPLE_COUNT - 1)*p`, indexed so entry `i`
 /// holds `(2i+1)*p`.
-fn odd_multiples(p: &Sm2JacobianPoint) -> [Sm2JacobianPoint; ODD_MULTIPLE_COUNT] {
+fn odd_multiples(p: &SM2JacobianPoint) -> [SM2JacobianPoint; ODD_MULTIPLE_COUNT] {
     let double_p = p.double();
     let mut table = [*p; ODD_MULTIPLE_COUNT];
     let mut cur = *p;
@@ -145,9 +145,9 @@ fn odd_multiples(p: &Sm2JacobianPoint) -> [Sm2JacobianPoint; ODD_MULTIPLE_COUNT]
 /// `digit * p` where `p` is the point `table` was built from ([`odd_multiples`]), or `None` for
 /// digit `0`.
 fn lookup_signed(
-    table: &[Sm2JacobianPoint; ODD_MULTIPLE_COUNT],
+    table: &[SM2JacobianPoint; ODD_MULTIPLE_COUNT],
     digit: i8,
-) -> Option<Sm2JacobianPoint> {
+) -> Option<SM2JacobianPoint> {
     // Every accepted-mutant survivor below relies on `digit` always being odd (it's built from an
     // odd `k[0]` in `compute_wnaf`, see that function's docs): `digit > 0` vs `>= 0` agree once
     // the `digit == 0` case is already handled above, and for odd `digit`, `(digit - 1) / 2 ==
@@ -165,12 +165,12 @@ fn lookup_signed(
 
 /// `digit * G` for a width-[`G_WIDTH`] digit, read from the compile-time table of odd multiples
 /// of `G` as affine coordinates (negating `y` for a negative digit), or `None` for digit `0`.
-fn lookup_signed_g(digit: i8) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
+fn lookup_signed_g(digit: i8) -> Option<(SM2FieldElement, SM2FieldElement)> {
     if digit == 0 {
         return None;
     }
     let index = (digit.unsigned_abs() as usize - 1) / 2;
-    let x = Sm2FieldElement::from_limbs(G_ODD_MULTIPLES_X[index]);
-    let y = Sm2FieldElement::from_limbs(G_ODD_MULTIPLES_Y[index]);
+    let x = SM2FieldElement::from_limbs(G_ODD_MULTIPLES_X[index]);
+    let y = SM2FieldElement::from_limbs(G_ODD_MULTIPLES_Y[index]);
     Some(if digit > 0 { (x, y) } else { (x, y.negate()) })
 }

@@ -6,7 +6,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_symmetric::ascon::{
     ASCON_AEAD128_NAME, ASCON_CXOF128_NAME, ASCON_HASH256_NAME, ASCON_XOF128_NAME, Ascon_AEAD128,
-    AsconCXof128, AsconHash256, AsconXof128,
+    AsconCXOF128, AsconHash256, AsconXOF128,
 };
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 
@@ -28,6 +28,6 @@ fn aead128() {
 fn hash256_xof128_cxof128() {
     use SecurityStrength::_128bit;
     check::<AsconHash256>("Ascon-Hash256", ASCON_HASH256_NAME, _128bit);
-    check::<AsconXof128>("Ascon-XOF128", ASCON_XOF128_NAME, _128bit);
-    check::<AsconCXof128>("Ascon-CXOF128", ASCON_CXOF128_NAME, _128bit);
+    check::<AsconXOF128>("Ascon-XOF128", ASCON_XOF128_NAME, _128bit);
+    check::<AsconCXOF128>("Ascon-CXOF128", ASCON_CXOF128_NAME, _128bit);
 }

@@ -15,12 +15,12 @@ use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::SHA384;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
-use bouncycastle_ec::ed::x25519::{X25519PrivateKey, X25519PublicKey};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_ec::{P384, P521};
 use bouncycastle_hybrid::hpke::{
-    ExportOnly, HpkeAead, HpkeAuthRecipient, HpkeCipher, HpkeContext, HpkeParams, HpkeRecipient,
-    Psk, Recipient,
+    ExportOnly, HPKE_AEAD, HPKEAuthRecipient, HPKECipher, HPKEContext, HPKEParams, HPKERecipient,
+    PSK, Recipient,
 };
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
 use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
@@ -178,22 +178,22 @@ fn sets() -> Vec<HashMap<&'static str, Vec<u8>>> {
 /// authenticated set carries the sender's public key.
 fn recipient<SK, PK, A, const N_SK: usize, const N_ENC: usize, const N_SECRET: usize>(
     set: &HashMap<&str, Vec<u8>>,
-) -> HpkeContext<Recipient, SHA384, A>
+) -> HPKEContext<Recipient, SHA384, A>
 where
     SK: PrivateKey<N_SK>
-        + HpkeRecipient<N_ENC, N_SECRET>
-        + HpkeAuthRecipient<N_ENC, N_SECRET, SenderPublicKey = PK>,
+        + HPKERecipient<N_ENC, N_SECRET>
+        + HPKEAuthRecipient<N_ENC, N_SECRET, SenderPublicKey = PK>,
     PK: PublicKey<N_ENC>,
-    A: HpkeAead,
+    A: HPKE_AEAD,
 {
     let sk = SK::from_bytes(&set["skRm"]).unwrap();
     let enc: [u8; N_ENC] = set["enc"].clone().try_into().unwrap();
     let psk = set
         .get("psk")
         .map(|psk| KeyMaterial::<64>::from_bytes_as_type(psk, KeyType::MACKey).unwrap());
-    let mut params = HpkeParams::<SHA384, A>::new(&set["info"]);
+    let mut params = HPKEParams::<SHA384, A>::new(&set["info"]);
     if let Some(psk) = &psk {
-        params = params.with_psk(Psk::new(psk, &set["psk_id"]).unwrap());
+        params = params.with_psk(PSK::new(psk, &set["psk_id"]).unwrap());
     }
     match set.get("pkSm") {
         None => sk.setup_recipient(&enc, params).unwrap(),
@@ -204,8 +204,8 @@ where
 }
 
 /// The set's three messages open in order, and its two exports match.
-fn check_cipher<A: HpkeCipher>(
-    mut context: HpkeContext<Recipient, SHA384, A>,
+fn check_cipher<A: HPKECipher>(
+    mut context: HPKEContext<Recipient, SHA384, A>,
     set: &HashMap<&str, Vec<u8>>,
 ) {
     for i in 0..3 {
@@ -217,8 +217,8 @@ fn check_cipher<A: HpkeCipher>(
     check_exports(context, set);
 }
 
-fn check_exports<A: HpkeAead>(
-    context: HpkeContext<Recipient, SHA384, A>,
+fn check_exports<A: HPKE_AEAD>(
+    context: HPKEContext<Recipient, SHA384, A>,
     set: &HashMap<&str, Vec<u8>>,
 ) {
     let mut out = KeyMaterial::<32>::new();

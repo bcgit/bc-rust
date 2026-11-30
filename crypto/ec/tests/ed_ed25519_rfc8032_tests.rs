@@ -130,11 +130,11 @@ fn rfc_8032_section_7_1_ed25519() {
         let (pk, sk) = key_pair(name, sk, pk);
         let (msg, sig) = (bytes(msg), bytes(sig));
 
-        let signed = sk.sign_deterministic(&msg, None).unwrap();
+        let signed = sk.sign_deterministic(&msg, ()).unwrap();
         assert_eq!(signed.as_slice(), sig, "{name}: signature");
-        pk.verify(&msg, None, &sig).unwrap();
+        pk.verify(&msg, (), &sig).unwrap();
         // It is not an Ed25519ph signature.
-        assert!(pk.as_prehash().verify(&msg, None, &sig).is_err());
+        assert!(pk.as_prehash().verify(&msg, b"", &sig).is_err());
     }
 }
 
@@ -145,16 +145,16 @@ fn rfc_8032_section_7_3_ed25519ph() {
         let (pk, sk) = key_pair(name, sk, pk);
         let (msg, sig) = (bytes(msg), bytes(sig));
 
-        // The vector has no context: none, and the empty one.
-        for ctx in [None, Some(&[][..])] {
+        // The vector has no context.
+        for ctx in [&b""[..]] {
             let signed = sk.as_prehash().sign_deterministic(&msg, ctx).unwrap();
             assert_eq!(signed.as_slice(), sig, "{name}: signature");
             pk.as_prehash().verify(&msg, ctx, &sig).unwrap();
         }
 
         // Streamed an octet at a time.
-        let mut signer = sk.as_prehash().create_signer_deterministic(None).unwrap();
-        let mut verifier = pk.as_prehash().create_verifier(None).unwrap();
+        let mut signer = sk.as_prehash().create_signer_deterministic(b"").unwrap();
+        let mut verifier = pk.as_prehash().create_verifier(b"").unwrap();
         for octet in msg.chunks(1) {
             signer.do_update(octet);
             verifier.do_update(octet);
@@ -163,6 +163,6 @@ fn rfc_8032_section_7_3_ed25519ph() {
         verifier.do_verify_final(&sig).unwrap();
 
         // It is not an Ed25519 signature.
-        assert!(pk.verify(&msg, None, &sig).is_err());
+        assert!(pk.verify(&msg, (), &sig).is_err());
     }
 }

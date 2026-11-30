@@ -6,11 +6,11 @@
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{AeadInPlaceEncryptMode, KeyExpansion};
+use bouncycastle_core::hazmat::{AEADInPlaceEncryptMode, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey, AeadInPlaceDecryptionKey,
-    AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADInPlaceDecryptionKey,
+    AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
@@ -40,7 +40,8 @@ fn message(len: usize) -> Vec<u8> {
 fn reference(km: &KeyMaterial<16>, nonce: &[u8; 12], msg: &[u8]) -> (Vec<u8>, [u8; 16]) {
     let perm = AES128Internal::new(km).unwrap();
     let mut ct = msg.to_vec();
-    let tag = CCM::<12, 16>::encrypt_detached_inplace_nonce(&perm, nonce, AAD, &mut ct).unwrap();
+    let (_, tag) =
+        CCM::<12, 16>::encrypt_detached_inplace_nonce(&perm, nonce, AAD, &mut ct).unwrap();
     (ct, tag)
 }
 
@@ -57,14 +58,14 @@ fn every_form_takes_any_length_and_agrees_with_the_pair() {
         assert_eq!(reference(&km, &nonce, &msg), (ct.clone(), tag), "len {len}");
 
         let mut buf = msg.clone();
-        assert_eq!(key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut buf).unwrap(), tag);
+        assert_eq!(key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut buf).unwrap().1, tag);
         assert_eq!(buf, ct, "len {len}: in place");
         key.decrypt_detached_inplace(&nonce, AAD, &mut buf, &tag).unwrap();
         assert_eq!(buf, msg, "len {len}: in place round trip");
 
-        let inline = key.encrypt_with_aad_nonce(&nonce, AAD, &msg).unwrap();
+        let inline = key.encrypt_nonce(&nonce, AAD, &msg).unwrap();
         assert_eq!((&inline[..len], &inline[len..]), (&ct[..], &tag[..]), "len {len}: inline");
-        assert_eq!(key.decrypt_with_aad(&nonce, AAD, &inline).unwrap(), msg);
+        assert_eq!(key.decrypt(&nonce, AAD, &inline).unwrap(), msg);
         assert_eq!(key.decrypt_detached(&nonce, AAD, &ct, &tag).unwrap(), msg);
 
         // The streams, chunked, agree too: the lengths were declared, so nothing is held back.
@@ -142,7 +143,7 @@ fn lengths_the_mode_cannot_encode_are_refused_up_front() {
     ));
     let mut out = [0u8; 8];
     assert!(matches!(
-        key.decrypt_with_aad_out(&nonce, &[], &[0u8; 7], &mut out),
+        key.decrypt_out(&nonce, &[], &[0u8; 7], &mut out),
         Err(SymmetricCipherError::DecryptionFailed)
     ));
 }
@@ -154,7 +155,7 @@ fn a_bad_tag_or_aad_zeroizes_the_buffer() {
     let key = AES192Key::<CCM<12, 16>>::from_key_material(&material::<24>()).unwrap();
     let msg = message(200);
     let mut buf = msg.clone();
-    let (nonce, mut tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
+    let (nonce, _, mut tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
     let ct = buf.clone();
     assert!(matches!(
         key.decrypt_detached_inplace(&nonce, b"other aad", &mut buf, &tag),
@@ -179,11 +180,12 @@ fn a_short_nonce_is_reachable_through_the_supplied_nonce_forms() {
     let nonce = [0xA5u8; 8];
     let msg = message(100);
     let mut buf = msg.clone();
-    let tag = key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut buf).unwrap();
+    let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut buf).unwrap();
     let (ct, tag_p) = {
         let perm = AES128Internal::new(&km).unwrap();
         let mut ct = msg.clone();
-        let t = CCM::<8, 8>::encrypt_detached_inplace_nonce(&perm, &nonce, AAD, &mut ct).unwrap();
+        let (_, t) =
+            CCM::<8, 8>::encrypt_detached_inplace_nonce(&perm, &nonce, AAD, &mut ct).unwrap();
         (ct, t)
     };
     assert_eq!((ct, tag_p), (buf.clone(), tag));
@@ -191,20 +193,20 @@ fn a_short_nonce_is_reachable_through_the_supplied_nonce_forms() {
     assert_eq!(buf, msg);
 }
 
-/// The workers are the mode's `Ccm` state over a borrowed schedule, 96 B at every key length,
+/// The workers are the mode's `CCMWorker` state over a borrowed schedule, 96 B at every key length,
 /// with the decryptor adding the tag it holds back and that tag's length; the aes docs quote
 /// these.
 #[test]
 fn worker_sizes_match_the_documented_memory_table() {
     use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-    use bouncycastle_symmetric::modes::{CcmDecryptor, CcmEncryptor};
+    use bouncycastle_symmetric::modes::{CCMDecryptor, CCMEncryptor};
     use core::mem::size_of;
-    assert_eq!(size_of::<CcmEncryptor<'_, AES128Internal, 12, 16>>(), 96);
-    assert_eq!(size_of::<CcmEncryptor<'_, AES192Internal, 12, 16>>(), 96);
-    assert_eq!(size_of::<CcmEncryptor<'_, AES256Internal, 12, 16>>(), 96);
-    assert_eq!(size_of::<CcmDecryptor<'_, AES128Internal, 12, 16>>(), 120);
-    assert_eq!(size_of::<CcmDecryptor<'_, AES192Internal, 12, 16>>(), 120);
-    assert_eq!(size_of::<CcmDecryptor<'_, AES256Internal, 12, 16>>(), 120);
+    assert_eq!(size_of::<CCMEncryptor<'_, AES128Internal, 12, 16>>(), 96);
+    assert_eq!(size_of::<CCMEncryptor<'_, AES192Internal, 12, 16>>(), 96);
+    assert_eq!(size_of::<CCMEncryptor<'_, AES256Internal, 12, 16>>(), 96);
+    assert_eq!(size_of::<CCMDecryptor<'_, AES128Internal, 12, 16>>(), 120);
+    assert_eq!(size_of::<CCMDecryptor<'_, AES192Internal, 12, 16>>(), 120);
+    assert_eq!(size_of::<CCMDecryptor<'_, AES256Internal, 12, 16>>(), 120);
 }
 
 /// A refused `do_encrypt_out` / `do_decrypt_out` leaves nothing of the input in the caller's
@@ -256,10 +258,10 @@ fn the_drawing_in_place_form_is_the_nonce_form_under_the_drawn_nonce() {
     for len in LENS {
         let msg = message(len);
         let mut buf = msg.clone();
-        let (nonce, tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
+        let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng(), AAD, &mut buf).unwrap();
         assert_eq!(reference(&km, &nonce, &msg), (buf.clone(), tag), "len {len}");
         let mut again = msg.clone();
-        assert_eq!(key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut again).unwrap(), tag);
+        assert_eq!(key.encrypt_detached_inplace_nonce(&nonce, AAD, &mut again).unwrap().1, tag);
         assert_eq!(again, buf, "len {len}: the nonce form agrees");
         key.decrypt_detached_inplace(&nonce, AAD, &mut buf, &tag).unwrap();
         assert_eq!(buf, msg, "len {len}: round trip");

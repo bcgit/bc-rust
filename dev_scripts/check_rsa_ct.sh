@@ -20,7 +20,7 @@
 # branch on what `crt_exp` returns, which shows that the key it ran over was undefined, and a
 # branch on the congruences' verdicts.
 #
-# Not covered: key generation and `RsaPrivateComponents::validate`, which are not constant time
+# Not covered: key generation and `RSAPrivateComponents::validate`, which are not constant time
 # and do not claim to be; the range and parity checks a constructor makes of its components
 # before the congruences, which branch on what they find; the padding schemes above the CRT
 # (the EME-OAEP decode has check_oaep_ct.sh); and anything memcheck cannot see, an instruction

@@ -12,7 +12,7 @@ use crate::mldsa_common::aux_functions::{
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
-use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, RNG, XOF, XOFSqueezer};
+use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, RNG, XOFOneShot, XOFSqueezer};
 use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
 use core::fmt;
 use core::fmt::{Debug, Display, Formatter};
@@ -69,7 +69,7 @@ pub type MLDSA87PrivateKeyExpanded<'k> = MLDSAPrivateKeyExpanded<'k, MLDSA87Para
 /// use bouncycastle_pqc::mldsa::MLDSA44PublicKey;
 ///
 /// fn verify(pk: &MLDSA44PublicKey, sig: &[u8]) {
-///     let _ = pk.verify_ph(&[0u8; 64], None, sig);
+///     let _ = pk.verify_ph(&[0u8; 64], b"", sig);
 /// }
 /// ```
 pub struct MLDSAPublicKey<P: MLDSAParams> {
@@ -188,11 +188,7 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// The message representative mu = H(tr || M') of `msg` under `ctx` (FIPS 204, Algorithm 7
     /// line 6): the public half of the external-mu interface, see
     /// [`MLDSAPrivateKeyTrait::sign_mu`]. [`MuBuilder`] builds it from a streamed message.
-    fn compute_mu(
-        &self,
-        msg: &[u8],
-        ctx: Option<&[u8]>,
-    ) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
+    fn compute_mu(&self, msg: &[u8], ctx: &[u8]) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
         let mut mb = self.create_mu_builder(ctx)?;
         mb.do_update(msg);
         Ok(mb.do_final())
@@ -201,7 +197,7 @@ pub trait MLDSAPublicKeyTrait<P: MLDSAParams>: Sized {
     /// The streaming form of [`compute_mu`](Self::compute_mu): a [`MuBuilder`] bound to this
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
-    fn create_mu_builder(&self, ctx: Option<&[u8]>) -> Result<MuBuilder, SignatureError> {
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
         MuBuilder::from_tr(&self.compute_tr(), ctx)
     }
 
@@ -233,7 +229,7 @@ pub(in crate::mldsa) trait MLDSAPublicKeyInternalTrait<P: MLDSAParams> {
 impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKey<P> {
     fn compute_tr(&self) -> [u8; 64] {
         let mut tr = [0u8; 64];
-        H::new().xof_out(self.encode_buf().as_ref(), &mut tr);
+        H::xof_out(self.encode_buf().as_ref(), &mut tr);
 
         tr
     }
@@ -417,7 +413,7 @@ impl<P: MLDSAParams> MLDSAPublicKeyTrait<P> for MLDSAPublicKeyExpanded<'_, P> {
 /// use bouncycastle_pqc::mldsa::MLDSA44PrivateKey;
 ///
 /// fn sign(sk: &MLDSA44PrivateKey) {
-///     let _ = sk.sign_ph_deterministic(&[0u8; 64], None);
+///     let _ = sk.sign_ph_deterministic(&[0u8; 64], b"");
 /// }
 /// ```
 //
@@ -750,11 +746,7 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
     fn derive_pk(&self) -> MLDSAPublicKey<P>;
     /// The message representative mu of `msg` under `ctx`, from the key's `tr`; see
     /// [`MLDSAPublicKeyTrait::compute_mu`].
-    fn compute_mu(
-        &self,
-        msg: &[u8],
-        ctx: Option<&[u8]>,
-    ) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
+    fn compute_mu(&self, msg: &[u8], ctx: &[u8]) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
         let mut mb = self.create_mu_builder(ctx)?;
         mb.do_update(msg);
         Ok(mb.do_final())
@@ -763,7 +755,7 @@ pub trait MLDSAPrivateKeyTrait<P: MLDSAParams>: Sized + SignMuWithRnd<P> {
     /// The streaming form of [`compute_mu`](Self::compute_mu): a [`MuBuilder`] bound to this
     /// key's `tr` and to `ctx`, which then takes the message in chunks. `ctx` longer than 255
     /// bytes is the error of FIPS 204 Algorithm 2, line 1.
-    fn create_mu_builder(&self, ctx: Option<&[u8]>) -> Result<MuBuilder, SignatureError> {
+    fn create_mu_builder(&self, ctx: &[u8]) -> Result<MuBuilder, SignatureError> {
         MuBuilder::from_tr(self.tr(), ctx)
     }
 

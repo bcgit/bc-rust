@@ -3,7 +3,7 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{AEADCipherEncryptor, RNG, SymmetricCipherEncryptor};
 use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 

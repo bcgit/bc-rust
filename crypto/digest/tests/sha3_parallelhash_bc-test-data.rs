@@ -9,6 +9,8 @@ use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
+use bouncycastle_digest::sha3::SHAKEParams;
+use bouncycastle_digest::sha3::parallelhash::ParallelHashXOFInternal;
 use bouncycastle_digest::sha3::parallelhash::{
     ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
 };
@@ -172,8 +174,8 @@ fn do_final_binds_the_length_when_nothing_has_been_read() {
 /// One paired sample through `do_final`. `fixed_expected` is the published fixed-length value,
 /// `xof_expected` the published XOF value over the same message, and `fixed_of` computes the
 /// fixed-length function at a length no vector covers.
-fn check_do_final_binds_length<X: XOF>(
-    make: impl Fn() -> X,
+fn check_do_final_binds_length<P: SHAKEParams>(
+    make: impl Fn() -> ParallelHashXOFInternal<P>,
     fixed_of: impl Fn(usize) -> Vec<u8>,
     msg: &[u8],
     fixed_expected: &[u8],

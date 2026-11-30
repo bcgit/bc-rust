@@ -8,7 +8,7 @@ use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{
     FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable,
 };
@@ -521,7 +521,7 @@ impl FromAnyKeyMaterial for BLAKE2b_512_MACKey {
     }
 }
 
-impl MacGenerationKey<NN> for BLAKE2b_512_MACKey {
+impl MACGenerationKey<NN> for BLAKE2b_512_MACKey {
     type Generator<'k>
         = BLAKE2b_512_MAC<'k, Encrypting>
     where
@@ -532,7 +532,7 @@ impl MacGenerationKey<NN> for BLAKE2b_512_MACKey {
     }
 }
 
-impl MacVerificationKey<NN> for BLAKE2b_512_MACKey {
+impl MACVerificationKey<NN> for BLAKE2b_512_MACKey {
     type Verifier<'k>
         = BLAKE2b_512_MAC<'k, Decrypting>
     where

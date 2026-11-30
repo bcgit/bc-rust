@@ -1,8 +1,10 @@
 //! CLI wiring for `bouncycastle_ec::sm2`. Bespoke rather than routed through `ecdsa_cmd`'s generic
 //! function: every SM2 `SigningKey`/`VerifyingKey` call requires `ctx` to carry the signer's
-//! identity `IDA` (GB/T 32918.2-2016 §5.5; see `bouncycastle_ec::sm2::sm2`'s docs), whereas every
+//! identity `IDA` (GB/T 32918.2-2016 §5.5; see `bouncycastle_ec::sm2`'s docs), whereas every
 //! curve `ecdsa_cmd` covers ignores `ctx` entirely. `--idfile` is mandatory for
-//! `Sign`/`Verify`: `bouncycastle_ec::sm2` has no default identity to fall back to when `ctx` is omitted.
+//! `Sign`/`Verify`: `bouncycastle_ec::sm2` has no default identity: the context type is `SM2SignerId`.
+
+use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::{
     finish_stdout, flush_stdout, println_stdout, read_input_file, read_secret_file,
@@ -11,7 +13,7 @@ use crate::helpers::{
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::signature_key::{SigningKey, VerifyingKey};
 use bouncycastle::core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle::ec::sm2::keys::{SM2PrivateKey, SM2PublicKey, keygen};
+use bouncycastle::ec::sm2::{SM2PrivateKey, SM2PublicKey, SM2SignerId};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use std::process::exit;
@@ -45,7 +47,7 @@ pub(crate) fn sm2_cmd(
 ) {
     match action {
         SM2Action::Keygen => {
-            let (_pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+            let (_pk, sk) = SM2PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
             let written = write_private_key(&sk, output_hex);
             // `exit` runs no destructors, so the key is dropped before a failed write exits.
             drop(sk);
@@ -82,8 +84,9 @@ pub(crate) fn sm2_cmd(
                 let sk = parse_sk(require_secret(skfile, "skfile").ref_to_bytes());
 
                 // stream the message from stdin
-                let mut signer =
-                    sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), Some(&id)).unwrap();
+                let mut signer = sk
+                    .create_signer(SM2SignerId(&id), &mut HashDRBG_SHA512::new_from_os())
+                    .unwrap();
                 stream_stdin(|chunk| signer.do_update(chunk));
                 signer.do_final().unwrap()
             };
@@ -99,7 +102,7 @@ pub(crate) fn sm2_cmd(
             let id = require_id(idfile);
 
             // stream the message from stdin
-            let mut verifier = pk.create_verifier(Some(&id)).unwrap();
+            let mut verifier = pk.create_verifier(SM2SignerId(&id)).unwrap();
             stream_stdin(|chunk| verifier.do_update(chunk));
 
             if verifier.do_verify_final(&sig).is_ok() {

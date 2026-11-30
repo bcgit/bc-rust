@@ -14,7 +14,7 @@ use crate::ecdsa::ecdsa::{MAX_HASH_LEN, check_hash_fits, hash_to_limbs};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_core::traits::HashAlgParams;
-use bouncycastle_digest::hmac::{HMACParams, HmacKey, hazmat as hmac_hazmat};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_utils::secret::Secret;
 
 /// The most `HMAC_K(V)` outputs step h.2 concatenates: `ceil(qlen / hlen)`, which is 3 for
@@ -29,7 +29,7 @@ fn hmac_k<H: HMACParams>(key: &[u8], data: &[&[u8]], out: &mut [u8]) {
     let key_material = KeyMaterial::<MAX_HASH_LEN>::from_bytes_as_type(key, KeyType::MACKey)
         .expect("the key is a hash output, at most MAX_HASH_LEN bytes");
     let hmac_key =
-        HmacKey::<H>::from_key_material_allow_weak(&key_material).expect("weak key always allowed");
+        HMACKey::<H>::from_key_material_allow_weak(&key_material).expect("weak key always allowed");
     let mut inner = hmac_hazmat::inner_state(&hmac_key);
     for piece in data {
         inner.do_update(piece);

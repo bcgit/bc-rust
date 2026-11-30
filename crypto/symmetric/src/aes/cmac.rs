@@ -3,7 +3,7 @@
 //! re-exports.
 
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Cmac;
+use crate::modes::CMACWorker;
 
 /// AES-128 in CMAC. `Dir` is [`Encrypting`](crate::Encrypting) to generate a tag or
 /// [`Decrypting`](crate::Decrypting) to verify one.
@@ -12,7 +12,7 @@ use crate::modes::Cmac;
 /// security considerations. [`AES_CMAC_128`] and friends name the worker, a [`MACGenerator`] or
 /// [`MACVerifier`] with a 16-byte tag; it comes from a key, [`AES128Key<CMAC>`], which takes
 /// [`KeyType::MACKey`] material, derives the subkeys once and hands out the workers through
-/// [`MacGenerationKey`] and [`MacVerificationKey`].
+/// [`MACGenerationKey`] and [`MACVerificationKey`].
 ///
 /// # Usage Examples
 ///
@@ -20,7 +20,7 @@ use crate::modes::Cmac;
 /// use bouncycastle_symmetric::aes::AES256Key;
 /// use bouncycastle_symmetric::modes::CMAC;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 /// use bouncycastle_core::traits::MACGenerator;
 ///
 /// let material = KeyMaterial256::from_bytes_as_type(&[0x42; 32], KeyType::MACKey).unwrap();
@@ -47,16 +47,16 @@ use crate::modes::Cmac;
 /// [`AES128Key<CMAC>`]: crate::aes::AES128Key
 /// [`MACGenerator`]: bouncycastle_core::traits::MACGenerator
 /// [`MACVerifier`]: bouncycastle_core::traits::MACVerifier
-/// [`MacGenerationKey`]: bouncycastle_core::symmetric_key::MacGenerationKey
-/// [`MacVerificationKey`]: bouncycastle_core::symmetric_key::MacVerificationKey
+/// [`MACGenerationKey`]: bouncycastle_core::symmetric_key::MACGenerationKey
+/// [`MACVerificationKey`]: bouncycastle_core::symmetric_key::MACVerificationKey
 /// [`KeyType::MACKey`]: bouncycastle_core::key_material::KeyType::MACKey
 #[allow(non_camel_case_types)]
-pub type AES_CMAC_128<'k, Dir> = Cmac<'k, AES128Internal, Dir, 16>;
+pub type AES_CMAC_128<'k, Dir> = CMACWorker<'k, AES128Internal, Dir, 16>;
 
 /// AES-192 in CMAC. See [`AES_CMAC_128`].
 #[allow(non_camel_case_types)]
-pub type AES_CMAC_192<'k, Dir> = Cmac<'k, AES192Internal, Dir, 16>;
+pub type AES_CMAC_192<'k, Dir> = CMACWorker<'k, AES192Internal, Dir, 16>;
 
 /// AES-256 in CMAC. See [`AES_CMAC_128`].
 #[allow(non_camel_case_types)]
-pub type AES_CMAC_256<'k, Dir> = Cmac<'k, AES256Internal, Dir, 16>;
+pub type AES_CMAC_256<'k, Dir> = CMACWorker<'k, AES256Internal, Dir, 16>;

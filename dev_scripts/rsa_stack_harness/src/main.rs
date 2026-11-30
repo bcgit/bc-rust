@@ -12,28 +12,30 @@
 //!   target/release/rsa_stack_harness [2048|3072|4096|8192]
 //!
 //! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
-use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait};
 use bouncycastle_core::key_transport_key::KeyTransportDecryptingKey;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey, SigningKey,
 };
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{PrivateKey, SignatureSigner};
-use bouncycastle_digest::hkdf::{HKDF, HkdfDescription};
+use bouncycastle_digest::hkdf::{HKDF, HKDFDescription};
 use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_modexp::rsa;
+use bouncycastle_modexp::rsa::OAEPParams;
+use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
+use bouncycastle_modexp::rsa::RSASSA_PSS;
 use bouncycastle_modexp::rsa::keygen::is_probable_prime;
-use bouncycastle_modexp::rsa::keys::{RsaPrivateComponents, RsaPrivateKey};
 use bouncycastle_modexp::rsa::modexp::{
     MontgomeryContext, mod_pow, mod_pow_public_exponent, mul_mod, reduce_wide, sub_mod,
 };
-use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-use bouncycastle_modexp::rsa::rsassa;
-use bouncycastle_modexp::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
-use bouncycastle_modexp::rsa::rsassa_pss::RSASSA_PSS;
-use bouncycastle_modexp::rsa::rsasve::{RsaKEMPrivateKey, RsaKEMPublicKey};
-use bouncycastle_modexp::rsa::size::{KemKeyPair, RsaSigningSize, RsaSize, SignatureKeyPair};
 use bouncycastle_modexp::rsa::{RSA2048, RSA3072, RSA4096, RSA8192};
+use bouncycastle_modexp::rsa::{RSAKEMPrivateKey, RSAKEMPublicKey};
+use bouncycastle_modexp::rsa::{RSAPrivateComponents, RSAPrivateKey};
+use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle_rng::DefaultRNG;
 use std::collections::HashSet;
 use std::hint::black_box;
@@ -311,37 +313,37 @@ macro_rules! scan_size {
             // Key generation, and the key the rest runs over.
             let pair = scan.run(|| <$K>::keygen(&mut *rng));
             let components = Box::new(pair.unwrap().1);
-            let sk_v15: Box<RsaPrivateKey<V15>> = Box::new(components.key());
-            let sk_pss: Box<RsaPrivateKey<Pss>> = Box::new(components.key());
+            let sk_v15: Box<RSAPrivateKey<V15>> = Box::new(components.key());
+            let sk_pss: Box<RSAPrivateKey<Pss>> = Box::new(components.key());
             let encoded: Box<[u8; SK_LEN]> = Box::new(sk_pss.encode());
             let key = Key::<H>::from_encoding(&encoded[..]);
             let secrets = key.values::<H2, H21>();
             scan.clean("key generation (keygen)", &secrets);
 
-            let pair = scan.run(|| <$K>::generate_pss_signature_key_pair::<SHA256>(&mut *rng));
+            let pair = scan.run(|| RSAPrivateKey::<Pss>::generate(&mut *rng));
             let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
             scan.clean(
-                "key generation (generate_pss_signature_key_pair)",
+                "key generation (RSAPrivateKey::generate)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
-            let pair = scan.run(|| <$K>::generate_kem_key_pair(&mut *rng));
+            let pair = scan.run(|| RSAKEMPrivateKey::<$K>::generate(&mut *rng));
             let other: Box<[u8; SK_LEN]> = Box::new(pair.unwrap().1.encode());
             scan.clean(
-                "key generation (generate_kem_key_pair)",
+                "key generation (RSAKEMPrivateKey::generate)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
-            let mut held: Box<RsaPrivateKey<Pss>> = Box::new(RsaPrivateKey::zeroized());
-            scan.run(|| <$K>::generate_signature_key_out(&mut *rng, &mut held)).unwrap();
+            let mut held: Box<RSAPrivateKey<Pss>> = Box::new(RSAPrivateKey::zeroized());
+            scan.run(|| RSAPrivateKey::<Pss>::generate_out(&mut *rng, &mut held)).unwrap();
             let other: Box<[u8; SK_LEN]> = Box::new(held.encode());
             scan.clean(
-                "key generation (generate_signature_key_out)",
+                "key generation (RSAPrivateKey::generate_out)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
-            let mut held: Box<RsaKEMPrivateKey<$K>> = Box::new(RsaKEMPrivateKey::zeroized());
-            scan.run(|| <$K>::generate_kem_key_out(&mut *rng, &mut held)).unwrap();
+            let mut held: Box<RSAKEMPrivateKey<$K>> = Box::new(RSAKEMPrivateKey::zeroized());
+            scan.run(|| RSAKEMPrivateKey::<$K>::generate_out(&mut *rng, &mut held)).unwrap();
             let other: Box<[u8; SK_LEN]> = Box::new(held.encode());
             scan.clean(
-                "key generation (generate_kem_key_out)",
+                "key generation (RSAKEMPrivateKey::generate_out)",
                 &Key::<H>::from_encoding(&other[..]).values::<H2, H21>(),
             );
 
@@ -355,46 +357,45 @@ macro_rules! scan_size {
             let (p, q, d_p, d_q, q_inv, e) =
                 (&key.p, &key.q, &key.d_p, &key.d_q, &key.q_inv, components.e());
             let kept = scan
-                .run(|| RsaPrivateComponents::<$K>::from_crt_components(p, q, d_p, d_q, q_inv, e));
+                .run(|| RSAPrivateComponents::<$K>::from_crt_components(p, q, d_p, d_q, q_inv, e));
             black_box(&kept);
             scan.clean("from_crt_components (components)", &secrets);
             let kept =
-                scan.run(|| RsaPrivateKey::<Pss>::from_crt_components(p, q, d_p, d_q, q_inv, e));
+                scan.run(|| RSAPrivateKey::<Pss>::from_crt_components(p, q, d_p, d_q, q_inv, e));
             black_box(&kept);
             scan.clean("from_crt_components (signature key)", &secrets);
             let kept =
-                scan.run(|| RsaKEMPrivateKey::<$K>::from_crt_components(p, q, d_p, d_q, q_inv, e));
+                scan.run(|| RSAKEMPrivateKey::<$K>::from_crt_components(p, q, d_p, d_q, q_inv, e));
             black_box(&kept);
             scan.clean("from_crt_components (key-establishment key)", &secrets);
-            let kept = scan.run(|| RsaPrivateKey::<Pss>::from_bytes(&encoded[..]));
+            let kept = scan.run(|| RSAPrivateKey::<Pss>::from_bytes(&encoded[..]));
             black_box(&kept);
             scan.clean("from_bytes (signature key)", &secrets);
-            let kept = scan.run(|| RsaKEMPrivateKey::<$K>::from_bytes(&encoded[..]));
+            let kept = scan.run(|| RSAKEMPrivateKey::<$K>::from_bytes(&encoded[..]));
             let sk_kem = Box::new(kept.unwrap());
             scan.clean("from_bytes (key-establishment key)", &secrets);
             let half = K_LEN / 2;
             let be = |i: usize| &encoded[i * half..(i + 1) * half];
             let e_be = &encoded[5 * half..];
-            let kept = scan.run(|| RsaPrivateComponents::<$K>::from_primes(p, q, e));
+            let kept = scan.run(|| RSAPrivateComponents::<$K>::from_primes(p, q, e));
             black_box(&kept);
             scan.clean("from_primes (components)", &secrets);
-            let kept = scan.run(|| RsaKEMPrivateKey::<$K>::from_primes(p, q, e));
+            let kept = scan.run(|| RSAKEMPrivateKey::<$K>::from_primes(p, q, e));
             black_box(&kept);
             scan.clean("from_primes (key-establishment key)", &secrets);
-            let kept = scan.run(|| RsaPrivateKey::<Pss>::from_be_primes(be(0), be(1), e_be));
+            let kept = scan.run(|| RSAPrivateKey::<Pss>::from_be_primes(be(0), be(1), e_be));
             black_box(&kept);
             scan.clean("from_be_primes (signature key)", &secrets);
-            let kept = scan.run(|| {
-                RsaPrivateKey::<Pss>::from_be_crt(be(0), be(1), be(2), be(3), be(4), e_be)
-            });
+            let kept = scan
+                .run(|| RSAPrivateKey::<Pss>::from_be_crt(be(0), be(1), be(2), be(3), be(4), e_be));
             black_box(&kept);
             scan.clean("from_be_crt (signature key)", &secrets);
             let kept = scan.run(|| {
-                RsaPrivateComponents::<$K>::from_be_crt(be(0), be(1), be(2), be(3), be(4), e_be)
+                RSAPrivateComponents::<$K>::from_be_crt(be(0), be(1), be(2), be(3), be(4), e_be)
             });
             black_box(&kept);
             scan.clean("from_be_crt (components)", &secrets);
-            let kept = scan.run(|| RsaKEMPrivateKey::<$K>::from_be_primes(be(0), be(1), e_be));
+            let kept = scan.run(|| RSAKEMPrivateKey::<$K>::from_be_primes(be(0), be(1), e_be));
             black_box(&kept);
             scan.clean("from_be_primes (key-establishment key)", &secrets);
             let mut out: Box<[u8; SK_LEN]> = Box::new([0u8; SK_LEN]);
@@ -408,7 +409,7 @@ macro_rules! scan_size {
             let kept = scan.run(|| (*components).clone());
             black_box(&kept);
             scan.clean("clone (components)", &secrets);
-            let kept: RsaPrivateKey<Pss> = scan.run(|| components.key());
+            let kept: RSAPrivateKey<Pss> = scan.run(|| components.key());
             black_box(&kept);
             scan.clean("components.key()", &secrets);
             let kept = scan.run(|| (*sk_pss).clone());
@@ -430,28 +431,28 @@ macro_rules! scan_size {
                 values
             };
             scan.run(|| {
-                sk_v15.sign_deterministic_out(MSG, None, &mut sig).unwrap();
+                sk_v15.sign_deterministic_out(MSG, (), &mut sig).unwrap();
             });
             scan.clean("PKCS#1 v1.5 sign_deterministic_out", &signed(&sig));
             scan.run(|| {
-                let mut signer = sk_v15.create_signer_deterministic(None).unwrap();
+                let mut signer = sk_v15.create_signer_deterministic(()).unwrap();
                 signer.do_update(MSG);
                 signer.do_final_out(&mut sig).unwrap();
             });
             scan.clean("PKCS#1 v1.5 streaming", &signed(&sig));
-            let made = scan.run(|| rsassa::sign_from_hash_deterministic(&*sk_v15, &DIGEST));
+            let made = scan.run(|| rsa::sign_from_hash_deterministic(&*sk_v15, &DIGEST));
             scan.clean("PKCS#1 v1.5 sign_from_hash_deterministic", &signed(&made.unwrap()));
             scan.run(|| {
-                sk_pss.sign_out(&mut *rng, MSG, None, &mut sig).unwrap();
+                sk_pss.sign_out(MSG, (), &mut *rng, &mut sig).unwrap();
             });
             scan.clean("PSS sign_out", &signed(&sig));
             scan.run(|| {
-                let mut signer = sk_pss.create_signer(&mut *rng, None).unwrap();
+                let mut signer = sk_pss.create_signer((), &mut *rng).unwrap();
                 signer.do_update(MSG);
                 signer.do_final_out(&mut sig).unwrap();
             });
             scan.clean("PSS streaming", &signed(&sig));
-            let made = scan.run(|| rsassa::sign_from_hash_with_salt(&*sk_pss, &DIGEST, &SALT));
+            let made = scan.run(|| rsa::sign_from_hash_with_salt(&*sk_pss, &DIGEST, &SALT));
             scan.clean("PSS sign_from_hash_with_salt", &signed(&made.unwrap()));
 
             // RSASVE. What decryption recovers is a secret too: the CRT's result, as limbs and
@@ -461,19 +462,19 @@ macro_rules! scan_size {
                 push_integer(&mut values, name, &y);
                 (values, y)
             };
-            let pk_kem = Box::new(RsaKEMPublicKey::<$K>::new(components.n(), e).unwrap());
+            let pk_kem = Box::new(RSAKEMPublicKey::<$K>::new(components.n(), e).unwrap());
             let mut ct: Box<[u8; K_LEN]> = Box::new([0u8; K_LEN]);
             let mut z: Box<KeyMaterial<K_LEN>> = Box::new(KeyMaterial::new());
-            pk_kem.encaps_out(&mut *rng, (), &mut ct, &mut z).unwrap();
+            pk_kem.encaps_out(&mut *rng, RawSharedSecret, &mut ct, &mut z).unwrap();
             scan.run(|| {
-                sk_kem.decaps_out(&ct, (), &mut z).unwrap();
+                sk_kem.decaps_out(&ct, RawSharedSecret, &mut z).unwrap();
             });
             let (mut values, y) = recovered(&ct, "Z");
             assert_eq!(z.ref_to_bytes(), be_of_limbs(&y), "the harness's CRT is not the library's");
             scan.clean("RSASVE decaps_out", &values);
 
             // RSASVE with HKDF: Z as SHA-256 reads it, the pseudorandom key and the derived key.
-            let hkdf = HkdfDescription::<SHA256>::new();
+            let hkdf = HKDFDescription::<SHA256>::new();
             let mut derived: Box<KeyMaterial<32>> = Box::new(KeyMaterial::new());
             let derivation = |z: &KeyMaterial<K_LEN>, derived: &KeyMaterial<32>| {
                 let no_salt = KeyMaterial0::new();
@@ -488,7 +489,7 @@ macro_rules! scan_size {
                 values
             };
             scan.run(|| {
-                let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+                let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
                 sk_kem.decaps_out(&ct, params, &mut derived).unwrap();
             });
             values.extend(derivation(&z, &derived));
@@ -497,17 +498,17 @@ macro_rules! scan_size {
             // The one public-key operation here: it derives the same key.
             let mut ct_kdf: Box<[u8; K_LEN]> = Box::new([0u8; K_LEN]);
             scan.run(|| {
-                let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+                let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
                 pk_kem.encaps_out(&mut *rng, params, &mut ct_kdf, &mut derived).unwrap();
             });
             let mut z_kdf: Box<KeyMaterial<K_LEN>> = Box::new(KeyMaterial::new());
-            sk_kem.decaps_out(&ct_kdf, (), &mut z_kdf).unwrap();
+            sk_kem.decaps_out(&ct_kdf, RawSharedSecret, &mut z_kdf).unwrap();
             let mut values = derivation(&z_kdf, &derived);
             push_integer(&mut values, "Z", &limbs_of(z_kdf.ref_to_bytes().try_into().unwrap()));
             scan.clean("RSASVE with HKDF encaps_out", &values);
 
             // RSAES-OAEP: the encoded message is what the CRT recovers.
-            let oaep = || OaepParams::<SHA256>::new(b"");
+            let oaep = || OAEPParams::<SHA256>::new(b"");
             let mut ct_oaep: Box<[u8; K_LEN]> = Box::new([0u8; K_LEN]);
             let mut sent: Box<KeyMaterial<32>> = Box::new(KeyMaterial::new());
             pk_kem.encaps_out(&mut *rng, oaep(), &mut ct_oaep, &mut sent).unwrap();

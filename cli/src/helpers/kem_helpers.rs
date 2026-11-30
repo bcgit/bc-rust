@@ -26,7 +26,7 @@ pub(crate) fn encaps_cmd<PK, const PK_LEN: usize, const CT_LEN: usize, const SS_
         eprintln!("Error: couldn't parse the input as a valid {alg_name} public key.");
         exit(-1);
     });
-    let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap_or_else(|e| {
+    let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap_or_else(|e| {
         eprintln!("Error: encapsulation failed: {e:?}");
         exit(-1);
     });

@@ -3,7 +3,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, Sp80090ADrbg};
+use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG};
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 

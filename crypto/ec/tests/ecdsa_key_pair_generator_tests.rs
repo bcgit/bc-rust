@@ -2,7 +2,7 @@
 
 use bouncycastle_core_test_framework::key_pair::TestFrameworkKeyPairGenerator;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_ec::ecdsa::keys::ECDSAPrivateKey;
+use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_rng::DefaultRNG;
 

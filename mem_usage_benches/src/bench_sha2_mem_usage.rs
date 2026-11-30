@@ -27,9 +27,9 @@
 
 use bouncycastle::core::direction::Encrypting;
 use bouncycastle::core::key_material::{KeyMaterial256, KeyType};
-use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle::core::traits::{Hash, HashOneShot, Suspendable};
-use bouncycastle::digest::hmac::HmacKey;
+use bouncycastle::digest::hmac::HMACKey;
 use bouncycastle::digest::hmac::{HMAC_SHA256, HMAC_SHA512};
 use bouncycastle::digest::sha2::{
     SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256, SUSPENDED_SHA256_STATE_LEN,
@@ -55,9 +55,9 @@ fn print_struct_sizes() {
 
     println!("\nHMAC-SHA-2");
     println!("size_of<HMAC_SHA256>: {}", size_of::<HMAC_SHA256<Encrypting>>());
-    println!("size_of<HmacKey<SHA256>>: {}", size_of::<HmacKey<SHA256>>());
+    println!("size_of<HMACKey<SHA256>>: {}", size_of::<HMACKey<SHA256>>());
     println!("size_of<HMAC_SHA512>: {}", size_of::<HMAC_SHA512<Encrypting>>());
-    println!("size_of<HmacKey<SHA512>>: {}", size_of::<HmacKey<SHA512>>());
+    println!("size_of<HMACKey<SHA512>>: {}", size_of::<HMACKey<SHA512>>());
 }
 
 fn bench_do_nothing() {
@@ -111,7 +111,7 @@ fn bench_hmac_sha256() {
     eprintln!("HMAC-SHA-256/mac_out");
 
     let key = KeyMaterial256::from_bytes_as_type(&MSG[..32], KeyType::MACKey).unwrap();
-    let key = HmacKey::<SHA256>::from_key_material(&key).unwrap();
+    let key = HMACKey::<SHA256>::from_key_material(&key).unwrap();
     let mut out = [0u8; 32];
     key.mac_out(&MSG, &mut out);
     println!("{:x?}", out);

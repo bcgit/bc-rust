@@ -4,7 +4,7 @@
 use crate::Direction;
 use crate::aria::BLOCK_LEN;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::Cbc;
+use crate::modes::CBCWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::{Decrypting, Encrypting};
 
@@ -23,7 +23,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// which accepts input of any size; `NoPadding` accepts only whole blocks but goes through the same
 /// adapter. `ARIA128Key<CBC<PKCS7>>` (or `CBC<NoPadding>`) hands the workers out through the
 /// [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] pair, and `ARIA128Key<CBC<Blocks>>`
-/// hands out the unpadded `Cbc` itself through the block pair.
+/// hands out the unpadded `CBCWorker` itself through the block pair.
 ///
 /// CBC is defined only on whole blocks (SP 800-38A Sec 5.2), so CBC on data of any other length is
 /// always CBC *plus a padding scheme*, and the scheme changes the ciphertext and must be agreed by
@@ -76,13 +76,13 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 #[allow(non_camel_case_types)]
 pub type ARIA_CBC_128<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, ARIA128Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, ARIA128Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, ARIA128Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, ARIA128Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
@@ -93,13 +93,13 @@ pub type ARIA_CBC_128<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type ARIA_CBC_192<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, ARIA192Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, ARIA192Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, ARIA192Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, ARIA192Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
@@ -110,13 +110,13 @@ pub type ARIA_CBC_192<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type ARIA_CBC_256<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, ARIA256Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, ARIA256Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, ARIA256Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, ARIA256Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,

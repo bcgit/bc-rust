@@ -7,8 +7,7 @@ use crate::helpers::{
     write_secret_bytes_or_hex,
 };
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait};
-use bouncycastle::core::traits::KDF;
-use bouncycastle::digest::scrypt::{SCrypt, ScryptParams};
+use bouncycastle::digest::scrypt::{Scrypt, ScryptParams};
 use std::process::exit;
 
 /// The most key one invocation produces: the other KDF commands' bound.
@@ -61,9 +60,9 @@ pub(crate) fn scrypt_cmd(
         exit(-1);
     }
 
-    let kdf = SCrypt::new(&salt, params).with_max_work_len(max_work_len);
+    let kdf = Scrypt::new(&salt, params).with_max_work_len(max_work_len);
     let mut out_key = KeyMaterial::<MAX_OUT_LEN>::new();
-    if let Err(e) = kdf.derive_key_out(&password, &[], len, &mut out_key) {
+    if let Err(e) = kdf.derive_out(&password, len, &mut out_key) {
         eprintln!("Error: key derivation failed: {e:?}");
         exit(-1);
     }

@@ -14,7 +14,7 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
 use bouncycastle_core::signature_key::{
     DeterministicPreHashSigningKey, PreHash, PreHashAlgorithm, PreHashSigningKey,
-    PreHashVerifyingKey,
+    PreHashVerifyingKey, SignatureAlgorithm,
 };
 use bouncycastle_core::traits::{
     Algorithm, CollisionResistantHash, HashOneShot, PrivateKey, PublicKey, SignatureSigner,
@@ -135,13 +135,13 @@ fn check_tallies(file: &str, tallies: &Tallies, records: usize, weak: usize) {
 /// which must then verify.
 fn sign_as<A, PK, SK, const SIG_LEN: usize>(rec: &Record, pk: &PK, sk: &SK)
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     A::Hash: CollisionResistantHash,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
     SK: PreHashSigningKey<A, SIG_LEN> + DeterministicPreHashSigningKey<A, SIG_LEN>,
 {
     let (msg, ctx, expected) = (rec.hex("message"), rec.hex("context"), rec.hex("signature"));
-    let ctx = Some(ctx.as_slice());
+    let ctx = ctx.as_slice();
     let ph = A::Hash::hash(&msg);
 
     let (over_digest, over_message, streamed) = if rec.flag("deterministic") {
@@ -155,11 +155,11 @@ where
     } else {
         // The hedged variant draws rnd, 32 bytes, from the RNG: the record's `rnd`.
         let rnd = rec.hex("rnd");
-        let mut signer = sk.create_signer(&mut FixedSeedRNG::new(&rnd), ctx).unwrap();
+        let mut signer = sk.create_signer(ctx, &mut FixedSeedRNG::new(&rnd)).unwrap();
         signer.do_update(&msg);
         (
-            sk.sign_ph(&mut FixedSeedRNG::new(&rnd), &ph, ctx).unwrap(),
-            sk.sign(&mut FixedSeedRNG::new(&rnd), &msg, ctx).unwrap(),
+            sk.sign_ph(&ph, ctx, &mut FixedSeedRNG::new(&rnd)).unwrap(),
+            sk.sign(&msg, ctx, &mut FixedSeedRNG::new(&rnd)).unwrap(),
             signer.do_final().unwrap(),
         )
     };
@@ -179,7 +179,7 @@ where
 /// The key over the bare hash refuses at each signing entry point.
 fn sign_is_refused<A, SK, const SIG_LEN: usize>(rec: &Record, sk: &SK)
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     A::Hash: CollisionResistantHash,
     SK: PreHashSigningKey<A, SIG_LEN> + DeterministicPreHashSigningKey<A, SIG_LEN>,
 {
@@ -187,17 +187,17 @@ where
     let ph = A::Hash::hash(&msg);
     let mut rng = FixedSeedRNG::new([0u8; 32]);
     let too_weak = Err(SignatureError::PreHashTooWeak);
-    assert_eq!(sk.sign_ph_deterministic(&ph, None), too_weak, "sigGen {}", rec.id());
-    assert_eq!(sk.sign_ph(&mut rng, &ph, None), too_weak, "sigGen {}", rec.id());
-    assert_eq!(sk.sign_deterministic(&msg, None), too_weak, "sigGen {}", rec.id());
-    assert_eq!(sk.sign(&mut rng, &msg, None), too_weak, "sigGen {}", rec.id());
+    assert_eq!(sk.sign_ph_deterministic(&ph, b""), too_weak, "sigGen {}", rec.id());
+    assert_eq!(sk.sign_ph(&ph, b"", &mut rng), too_weak, "sigGen {}", rec.id());
+    assert_eq!(sk.sign_deterministic(&msg, b""), too_weak, "sigGen {}", rec.id());
+    assert_eq!(sk.sign(&msg, b"", &mut rng), too_weak, "sigGen {}", rec.id());
     assert!(
-        matches!(sk.create_signer_deterministic(None), Err(SignatureError::PreHashTooWeak)),
+        matches!(sk.create_signer_deterministic(b""), Err(SignatureError::PreHashTooWeak)),
         "sigGen {}",
         rec.id()
     );
     assert!(
-        matches!(sk.create_signer(&mut rng, None), Err(SignatureError::PreHashTooWeak)),
+        matches!(sk.create_signer(b"", &mut rng), Err(SignatureError::PreHashTooWeak)),
         "sigGen {}",
         rec.id()
     );
@@ -277,11 +277,11 @@ fn ML_DSA_sigGen_preHash() {
 /// digest and the message and by the streaming verifier, and checks each against `testPassed`.
 fn verify_as<A, PK, const SIG_LEN: usize>(rec: &Record, pk: &PK)
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
 {
     let (msg, ctx, sig) = (rec.hex("message"), rec.hex("context"), rec.hex("signature"));
-    let ctx = Some(ctx.as_slice());
+    let ctx = ctx.as_slice();
     let expected = if rec.flag("testPassed") {
         Ok(())
     } else {
@@ -298,15 +298,15 @@ where
 /// The key over the bare hash refuses at each verifying entry point, whatever the signature.
 fn verify_is_refused<A, PK, const SIG_LEN: usize>(rec: &Record, pk: &PK)
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
 {
     let (msg, sig) = (rec.hex("message"), rec.hex("signature"));
     let too_weak = Err(SignatureError::PreHashTooWeak);
-    assert_eq!(pk.verify_ph(&A::Hash::hash(&msg), None, &sig), too_weak, "sigVer {}", rec.id());
-    assert_eq!(pk.verify(&msg, None, &sig), too_weak, "sigVer {}", rec.id());
+    assert_eq!(pk.verify_ph(&A::Hash::hash(&msg), b"", &sig), too_weak, "sigVer {}", rec.id());
+    assert_eq!(pk.verify(&msg, b"", &sig), too_weak, "sigVer {}", rec.id());
     assert!(
-        matches!(pk.create_verifier(None), Err(SignatureError::PreHashTooWeak)),
+        matches!(pk.create_verifier(b""), Err(SignatureError::PreHashTooWeak)),
         "sigVer {}",
         rec.id()
     );

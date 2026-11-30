@@ -1,55 +1,14 @@
-//! RSASVE, RSA Secret-Value Encapsulation (NIST SP 800-56B Rev. 2 §7.2.1), as a
-//! [`bouncycastle_core`] KEM on the key objects: the KEM-only key types [`RsaKEMPublicKey`] and
-//! [`RsaKEMPrivateKey`] implement the `EncapsulatingKey` / `DecapsulatingKey` roles over `()`
-//! at every signing size, naming [`RSASVE<K>`](RSASVE) as the algorithm and handing out the workers
-//! [`RsasveEncapsulator`] and [`RsasveDecapsulator`], whose `encaps_out` is RSASVE.GENERATE
-//! (§7.2.1.2) and whose `decaps_out` is RSASVE.RECOVER (§7.2.1.3).
-//!
-//! This is the scheme BC FIPS Java 2.0 exposes as `FipsRSA.KTS_SVE` (JCA name `RSA-KAS-KEM`): the
-//! encapsulating party draws a random `z` with `1 < z < n - 1` and sends `C = z^e mod n`, and both
-//! parties end up holding `Z = I2BS(z, nLen)`. The shared secret *is* `Z`, the raw secret value, at
-//! the modulus's full byte length. It is not a derived key. SP 800-56B Rev. 2 uses RSASVE only
-//! inside its KAS1/KAS2 key-agreement schemes (§8.2, §8.3), which always pass `Z` through a key-
-//! derivation method (§5.5, i.e. SP 800-56C) before use. Doing that is the caller's job here,
-//! as with every other KEM in this workspace. See the `rsa` module docs' `# Security Considerations`.
-//!
-//! # Key separation
-//!
-//! The key types here wrap the signature schemes' [`RsaPublicComponents`]/[`RsaPrivateComponents`] rather than
-//! reusing them, so the type system keeps key-establishment and signing keys apart. There is no
-//! signing-role impl for an [`RsaKEMPrivateKey`] and no decapsulating role for an
-//! [`RsaPrivateComponents`]. SP 800-56B Rev. 2 §6.1 item 5 is the requirement: "One key pair shall not
-//! be used for different cryptographic purposes (for example, a digital-signature key pair shall
-//! not be used for key establishment or vice versa)". BC FIPS Java checks the same thing at runtime with
-//! `canBeUsed(ENCRYPT_OR_DECRYPT)`. Nothing stops a caller from building both kinds of key from
-//! the same CRT components, and nothing can.
-//!
-//! # Key validation
-//!
-//! On top of what [`RsaPublicComponents::new`]/[`RsaPrivateComponents::from_crt_components`] already check,
-//! the KEM keys enforce `65,537 <= e` (§6.2.1 item 2, "65,537 ≤ e < 2^256"; the upper bound
-//! holds by construction, because `e` is a `u64`), the private key on the `e` it carries.
-//!
-//! Among the components' own checks, one matters here in particular: `n` is exactly the size's
-//! `nLen` bits long, i.e. its top bit is set. §6.2.1 item 1 gives the key an `nBits`, and
-//! §6.4.2.2's partial public-key validation requires "that the bit length of the modulus shall
-//! be a length that is approved in this Recommendation". A 2048-bit key type holding a shorter
-//! modulus would also break RSASVE.GENERATE's `nLen`, which is fixed at `K::K_LEN` bytes here.
-//! And with the top bit set, each draw of step 2's rejection loop succeeds with probability
-//! above one half.
-//!
-//! The rest of SP 800-89 §5.3.3's plausibility tests, which §6.4.2.2 also requires, are not
-//! performed (beyond `n` odd and `e` odd, which [`RsaPublicComponents::new`] checks). Nothing here
-//! amounts to full public-key validation, which §6.4.2.2 notes "is not specified in this
-//! Recommendation".
+//! RSASVE (SP 800-56B Rev. 2 §7.2.1): the algorithm marker, the key-establishment key types and
+//! their workers. The scheme is described on [`RSASVE`], the keys' rules on [`RSAKEMPublicKey`].
 
 use crate::rsa::keygen::{fill_bytes, keygen_as};
-use crate::rsa::keys::{RsaPrivateComponents, RsaPublicComponents, decoding_error};
-use crate::rsa::size::{RsaSigningSize, RsaSize};
+use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents, decoding_error};
+use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{
     KEMError, KeyDecodingError, KeyMaterialError, RNGError, SignatureError,
 };
 use bouncycastle_core::hazmat::do_hazardous_operations;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -94,7 +53,7 @@ fn kem_decoding_error(e: KEMError) -> KeyDecodingError {
 }
 
 /// Whether `1 < x < n - 1` (§7.2.1.2 step 2's range, §7.1.2.3 step 1's check).
-pub(in crate::rsa) fn in_open_range<K: RsaSize>(x: &K::Limbs, n: &K::Limbs) -> bool {
+pub(in crate::rsa) fn in_open_range<K: RSASize>(x: &K::Limbs, n: &K::Limbs) -> bool {
     // `n` is odd (every key type here checks it), so `n - 1` is `n` with its low bit cleared and
     // needs no borrow propagation.
     let mut n_minus_1 = *n;
@@ -104,48 +63,80 @@ pub(in crate::rsa) fn in_open_range<K: RsaSize>(x: &K::Limbs, n: &K::Limbs) -> b
     K::is_less(x, &n_minus_1) && K::is_less(&one, x)
 }
 
-/// An RSA key-establishment public key at the size `K`: [`RsaPublicComponents`] under the KEM roles
+/// An RSA key-establishment public key at the size `K`: [`RSAPublicComponents`] under the KEM roles
 /// and the `# Key validation` checks, encoded as it is.
 ///
 /// The roles exist at a signing size, RSA-2048 and up, as the private key's do. RSA-1024 and
 /// RSA-1536 verify signatures and nothing else, so nothing encapsulates toward them:
 ///
 /// ```compile_fail,E0277
+/// use bouncycastle_core::kdf_params::RawSharedSecret;
 /// use bouncycastle_core::kem_key::EncapsulatingKey;
 /// use bouncycastle_modexp::rsa::RSA1024;
-/// use bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey;
+/// use bouncycastle_modexp::rsa::RSAKEMPublicKey;
 ///
-/// fn encapsulates<PK: EncapsulatingKey<(), N, N>, const N: usize>() {}
-/// encapsulates::<RsaKEMPublicKey<RSA1024>, 128>();
+/// fn encapsulates<PK: EncapsulatingKey<RawSharedSecret, N, N>, const N: usize>() {}
+/// encapsulates::<RSAKEMPublicKey<RSA1024>, 128>();
 /// ```
 ///
 /// ```
+/// use bouncycastle_core::kdf_params::RawSharedSecret;
 /// use bouncycastle_core::kem_key::EncapsulatingKey;
 /// use bouncycastle_modexp::rsa::RSA2048;
-/// use bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey;
+/// use bouncycastle_modexp::rsa::RSAKEMPublicKey;
 ///
-/// fn encapsulates<PK: EncapsulatingKey<(), N, N>, const N: usize>() {}
-/// encapsulates::<RsaKEMPublicKey<RSA2048>, 256>();
+/// fn encapsulates<PK: EncapsulatingKey<RawSharedSecret, N, N>, const N: usize>() {}
+/// encapsulates::<RSAKEMPublicKey<RSA2048>, 256>();
 /// ```
+///
+/// # Key separation
+///
+/// The KEM key types wrap the signature schemes' [`RSAPublicComponents`]/[`RSAPrivateComponents`] rather than
+/// reusing them, so the type system keeps key-establishment and signing keys apart. There is no
+/// signing-role impl for an [`RSAKEMPrivateKey`] and no decapsulating role for an
+/// [`RSAPrivateComponents`]. SP 800-56B Rev. 2 §6.1 item 5 is the requirement: "One key pair shall not
+/// be used for different cryptographic purposes (for example, a digital-signature key pair shall
+/// not be used for key establishment or vice versa)". BC FIPS Java checks the same thing at runtime with
+/// `canBeUsed(ENCRYPT_OR_DECRYPT)`. Nothing stops a caller from building both kinds of key from
+/// the same CRT components, and nothing can.
+///
+/// # Key validation
+///
+/// On top of what [`RSAPublicComponents::new`]/[`RSAPrivateComponents::from_crt_components`] already check,
+/// the KEM keys enforce `65,537 <= e` (§6.2.1 item 2, "65,537 ≤ e < 2^256"; the upper bound
+/// holds by construction, because `e` is a `u64`), the private key on the `e` it carries.
+///
+/// Among the components' own checks, one matters here in particular: `n` is exactly the size's
+/// `nLen` bits long, i.e. its top bit is set. §6.2.1 item 1 gives the key an `nBits`, and
+/// §6.4.2.2's partial public-key validation requires "that the bit length of the modulus shall
+/// be a length that is approved in this Recommendation". A 2048-bit key type holding a shorter
+/// modulus would also break RSASVE.GENERATE's `nLen`, which is fixed at `K::K_LEN` bytes here.
+/// And with the top bit set, each draw of step 2's rejection loop succeeds with probability
+/// above one half.
+///
+/// The rest of SP 800-89 §5.3.3's plausibility tests, which §6.4.2.2 also requires, are not
+/// performed (beyond `n` odd and `e` odd, which [`RSAPublicComponents::new`] checks). Nothing here
+/// amounts to full public-key validation, which §6.4.2.2 notes "is not specified in this
+/// Recommendation".
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RsaKEMPublicKey<K: RsaSize>(pub(in crate::rsa) RsaPublicComponents<K>);
+pub struct RSAKEMPublicKey<K: RSASize>(pub(in crate::rsa) RSAPublicComponents<K>);
 
-impl<K: RsaSize> RsaKEMPublicKey<K> {
+impl<K: RSASize> RSAKEMPublicKey<K> {
     /// Builds a public key from its modulus and exponent. Returns
-    /// `Err(`[`KEMError::DecodingError`]`)` in the cases [`RsaPublicComponents::new`] rejects, and also
-    /// if `e < 65,537` (see the module docs' `# Key validation`).
+    /// `Err(`[`KEMError::DecodingError`]`)` in the cases [`RSAPublicComponents::new`] rejects, and also
+    /// if `e < 65,537` (see [`RSAKEMPublicKey`]'s `# Key validation`).
     pub fn new(n: &K::Limbs, e: u64) -> Result<Self, KEMError> {
-        Self::from_rsa_key(RsaPublicComponents::new(n, e).map_err(kem_error)?)
+        Self::from_rsa_key(RSAPublicComponents::new(n, e).map_err(kem_error)?)
     }
 
     /// [`Self::new`] from big-endian integers of any length, as
-    /// [`RsaPublicComponents::from_be`]. Returns `Err(`[`KEMError::DecodingError`]`)` in the
+    /// [`RSAPublicComponents::from_be`]. Returns `Err(`[`KEMError::DecodingError`]`)` in the
     /// cases that rejects, and also if `e < 65,537`.
     pub fn from_be(n: &[u8], e: &[u8]) -> Result<Self, KEMError> {
-        Self::from_rsa_key(RsaPublicComponents::from_be(n, e).map_err(kem_error)?)
+        Self::from_rsa_key(RSAPublicComponents::from_be(n, e).map_err(kem_error)?)
     }
 
-    pub(in crate::rsa) fn from_rsa_key(pk: RsaPublicComponents<K>) -> Result<Self, KEMError> {
+    pub(in crate::rsa) fn from_rsa_key(pk: RSAPublicComponents<K>) -> Result<Self, KEMError> {
         if pk.e() < MIN_PUBLIC_EXPONENT {
             return Err(EXPONENT_TOO_SMALL);
         }
@@ -163,11 +154,11 @@ impl<K: RsaSize> RsaKEMPublicKey<K> {
     }
 }
 
-/// `RsaKEMPublicKey<RSA-2048> { n: <hex>, e: <hex> }`, `n` as one big-endian hex string; public
+/// `RSAKEMPublicKey<RSA-2048> { n: <hex>, e: <hex> }`, `n` as one big-endian hex string; public
 /// data only.
-impl<K: RsaSize> Display for RsaKEMPublicKey<K> {
+impl<K: RSASize> Display for RSAKEMPublicKey<K> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "RsaKEMPublicKey<{}> {{ n: ", K::NAME)?;
+        write!(f, "RSAKEMPublicKey<{}> {{ n: ", K::NAME)?;
         for limb in self.0.n().as_ref().iter().rev() {
             write!(f, "{limb:016x}")?;
         }
@@ -175,16 +166,16 @@ impl<K: RsaSize> Display for RsaKEMPublicKey<K> {
     }
 }
 
-/// An RSA key-establishment private key at the size `K`: [`RsaPrivateComponents`] under the KEM roles
+/// An RSA key-establishment private key at the size `K`: [`RSAPrivateComponents`] under the KEM roles
 /// and the `# Key validation` checks, encoded as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RsaKEMPrivateKey<K: RsaSize>(pub(in crate::rsa) RsaPrivateComponents<K>);
+pub struct RSAKEMPrivateKey<K: RSASize>(pub(in crate::rsa) RSAPrivateComponents<K>);
 
-impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
+impl<K: RSASigningSize> RSAKEMPrivateKey<K> {
     /// Builds a private key from its CRT components and the public exponent of its key pair.
     /// Returns `Err(`[`KEMError::DecodingError`]`)` in the cases
-    /// [`RsaPrivateComponents::from_crt_components`] rejects, and also if `e < 65,537` (see the
-    /// module docs' `# Key validation`).
+    /// [`RSAPrivateComponents::from_crt_components`] rejects, and also if `e < 65,537` (see the
+    /// [`RSAKEMPublicKey`]'s `# Key validation`).
     pub fn from_crt_components(
         p: &K::HalfLimbs,
         q: &K::HalfLimbs,
@@ -193,13 +184,13 @@ impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
         q_inv: &K::HalfLimbs,
         e: u64,
     ) -> Result<Self, KEMError> {
-        RsaPrivateComponents::from_crt_components_as(p, q, d_p, d_q, q_inv, e, |components| {
+        RSAPrivateComponents::from_crt_components_as(p, q, d_p, d_q, q_inv, e, |components| {
             Self::from_rsa_key(components.map_err(kem_error)?)
         })
     }
 
     /// [`Self::from_crt_components`] from big-endian integers of any length, as
-    /// [`RsaPrivateComponents::from_be_crt`]. Returns `Err(`[`KEMError::DecodingError`]`)` in
+    /// [`RSAPrivateComponents::from_be_crt`]. Returns `Err(`[`KEMError::DecodingError`]`)` in
     /// the cases that rejects, and also if `e < 65,537`.
     pub fn from_be_crt(
         p: &[u8],
@@ -209,44 +200,44 @@ impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
         q_inv: &[u8],
         e: &[u8],
     ) -> Result<Self, KEMError> {
-        RsaPrivateComponents::from_be_crt_as(p, q, d_p, d_q, q_inv, e, |components| {
+        RSAPrivateComponents::from_be_crt_as(p, q, d_p, d_q, q_inv, e, |components| {
             Self::from_rsa_key(components.map_err(kem_error)?)
         })
     }
 
     /// A private key from its primes and public exponent, as
-    /// [`RsaPrivateComponents::from_primes`], whose Security Considerations apply. Returns
+    /// [`RSAPrivateComponents::from_primes`], whose Security Considerations apply. Returns
     /// `Err(`[`KEMError::DecodingError`]`)` in the cases that rejects, and also if `e < 65,537`.
     pub fn from_primes(p: &K::HalfLimbs, q: &K::HalfLimbs, e: u64) -> Result<Self, KEMError> {
-        RsaPrivateComponents::from_primes_as(p, q, e, |components| {
+        RSAPrivateComponents::from_primes_as(p, q, e, |components| {
             Self::from_rsa_key(components.map_err(kem_error)?)
         })
     }
 
     /// [`Self::from_primes`] from big-endian integers of any length, as
-    /// [`RsaPrivateComponents::from_be_primes`], whose Security Considerations apply. Returns
+    /// [`RSAPrivateComponents::from_be_primes`], whose Security Considerations apply. Returns
     /// `Err(`[`KEMError::DecodingError`]`)` in the cases that rejects, and also if `e < 65,537`.
     pub fn from_be_primes(p: &[u8], q: &[u8], e: &[u8]) -> Result<Self, KEMError> {
-        RsaPrivateComponents::from_be_primes_as(p, q, e, |components| {
+        RSAPrivateComponents::from_be_primes_as(p, q, e, |components| {
             Self::from_rsa_key(components.map_err(kem_error)?)
         })
     }
 
-    /// The key [`KemKeyPair::generate_kem_key_out`](crate::rsa::size::KemKeyPair::generate_kem_key_out)
+    /// The key [`generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out)
     /// writes into: not a key until it has, so it decapsulates and decrypts nothing and has no
     /// public key ([`KeyMaterialError::ActingOnZeroizedKey`]), and it encodes as zeros.
     pub fn zeroized() -> Self {
-        Self(RsaPrivateComponents::zeroized())
+        Self(RSAPrivateComponents::zeroized())
     }
 
     /// The public key of the key pair.
     ///
     /// # Errors
     /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
-    pub fn pub_key(&self) -> Result<RsaKEMPublicKey<K>, KEMError> {
+    pub fn pub_key(&self) -> Result<RSAKEMPublicKey<K>, KEMError> {
         self.check_filled()?;
-        RsaKEMPublicKey::from_rsa_key(
-            RsaPublicComponents::new(self.0.n(), self.0.e()).map_err(kem_error)?,
+        RSAKEMPublicKey::from_rsa_key(
+            RSAPublicComponents::new(self.0.n(), self.0.e()).map_err(kem_error)?,
         )
     }
 
@@ -255,7 +246,7 @@ impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
         if self.0.is_filled() { Ok(()) } else { Err(KeyMaterialError::ActingOnZeroizedKey) }
     }
 
-    pub(in crate::rsa) fn from_rsa_key(sk: RsaPrivateComponents<K>) -> Result<Self, KEMError> {
+    pub(in crate::rsa) fn from_rsa_key(sk: RSAPrivateComponents<K>) -> Result<Self, KEMError> {
         if sk.e() < MIN_PUBLIC_EXPONENT {
             return Err(EXPONENT_TOO_SMALL);
         }
@@ -273,12 +264,12 @@ impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
     }
 }
 
-impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
-    /// Validates the key pair as [`RsaPrivateComponents::validate`] does: SP 800-56B Rev. 2
+impl<K: RSASigningSize> RSAKEMPrivateKey<K> {
+    /// Validates the key pair as [`RSAPrivateComponents::validate`] does: SP 800-56B Rev. 2
     /// §6.4.1.4.3, for a key from elsewhere.
     ///
     /// # Errors
-    /// Those of [`RsaPrivateComponents::validate`], as the [`KEMError`] of the same name.
+    /// Those of [`RSAPrivateComponents::validate`], as the [`KEMError`] of the same name.
     pub fn validate(&self, rng: &mut dyn RNG) -> Result<(), KEMError> {
         self.0.validate(rng).map_err(kem_error)
     }
@@ -287,61 +278,66 @@ impl<K: RsaSigningSize> RsaKEMPrivateKey<K> {
 /// RSASVE (SP 800-56B Rev. 2 §7.2.1) at the modulus size `K`: the algorithm the KEM key types
 /// name, `RSASVE-2048` and so on, at the size's strength. The ciphertext and the shared secret
 /// are each `nLen = K::K_LEN` bytes.
+///
+/// It is a [`bouncycastle_core`] KEM on the key objects: the KEM-only key types [`RSAKEMPublicKey`] and
+/// [`RSAKEMPrivateKey`] implement the `EncapsulatingKey` / `DecapsulatingKey` roles over `RawSharedSecret`
+/// at every signing size, naming [`RSASVE<K>`](RSASVE) as the algorithm and handing out the workers
+/// [`RSASVEEncapsulator`] and [`RSASVEDecapsulator`], whose `encaps_out` is RSASVE.GENERATE
+/// (§7.2.1.2) and whose `decaps_out` is RSASVE.RECOVER (§7.2.1.3).
+///
+/// This is the scheme BC FIPS Java 2.0 exposes as `FipsRSA.KTS_SVE` (JCA name `RSA-KAS-KEM`): the
+/// encapsulating party draws a random `z` with `1 < z < n - 1` and sends `C = z^e mod n`, and both
+/// parties end up holding `Z = I2BS(z, nLen)`. The shared secret *is* `Z`, the raw secret value, at
+/// the modulus's full byte length. It is not a derived key. SP 800-56B Rev. 2 uses RSASVE only
+/// inside its KAS1/KAS2 key-agreement schemes (§8.2, §8.3), which always pass `Z` through a key-
+/// derivation method (§5.5, i.e. SP 800-56C) before use. Doing that is the caller's job here,
+/// as with every other KEM in this workspace. See the `rsa` module docs' `# Security Considerations`.
 #[allow(non_camel_case_types)]
-pub struct RSASVE<K: RsaSize> {
+pub struct RSASVE<K: RSASize> {
     _size: PhantomData<K>,
 }
 
-impl<K: RsaSize> RSASVE<K> {
+impl<K: RSASize> RSASVE<K> {
     const NAME: ConstStr<16> = ConstStr::concat(&["RSASVE-", K::BITS_NAME]);
 }
 
-impl<K: RsaSigningSize> RSASVE<K> {
+impl<K: RSASigningSize> RSASVE<K> {
     /// The same FIPS 186-5 Appendix A.1.3 generator the signature keys use, in the KEM key types.
     ///
     /// # Errors
-    /// As [`RsaSigningSize::keygen`], as a [`KEMError`].
-    pub fn keygen(
+    /// As [`RSASigningSize::keygen`], as a [`KEMError`].
+    pub(in crate::rsa) fn keygen(
         rng: &mut dyn RNG,
-    ) -> Result<(RsaKEMPublicKey<K>, RsaKEMPrivateKey<K>), KEMError> {
+    ) -> Result<(RSAKEMPublicKey<K>, RSAKEMPrivateKey<K>), KEMError> {
         keygen_as::<K, _, _>(rng, keygen_from::<K>)
-    }
-
-    /// As [`Self::keygen`], into `sk`, a key you hold (made with
-    /// [`RsaKEMPrivateKey::zeroized`]); the public key is read from it with its `pub_key()`.
-    ///
-    /// # Errors
-    /// As [`Self::keygen`]; `sk` is left zeroized.
-    pub fn keygen_out(rng: &mut dyn RNG, sk: &mut RsaKEMPrivateKey<K>) -> Result<(), KEMError> {
-        <K as crate::rsa::size::KemKeyPair>::generate_kem_key_out(rng, sk)
     }
 }
 
-impl<K: RsaSize> Algorithm for RSASVE<K> {
+impl<K: RSASize> Algorithm for RSASVE<K> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength = K::STRENGTH;
 }
 
-impl<K: RsaSize> KEMAlgorithm for RSASVE<K> {}
+impl<K: RSASize> KEMAlgorithm for RSASVE<K> {}
 
 /// The worker [`EncapsulatingKey::create_encapsulator`] hands out: the public key, borrowed.
-pub struct RsasveEncapsulator<'k, K: RsaSize> {
-    pk: &'k RsaKEMPublicKey<K>,
+pub struct RSASVEEncapsulator<'k, K: RSASize> {
+    pk: &'k RSAKEMPublicKey<K>,
 }
 
-impl<K: RsaSize> Algorithm for RsasveEncapsulator<'_, K> {
+impl<K: RSASize> Algorithm for RSASVEEncapsulator<'_, K> {
     const ALG_NAME: &'static str = RSASVE::<K>::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = RSASVE::<K>::MAX_SECURITY_STRENGTH;
 }
 
-impl<K, const N: usize> KEMEncapsulator<N, N> for RsasveEncapsulator<'_, K>
+impl<K, const N: usize> KEMEncapsulator<N, N> for RSASVEEncapsulator<'_, K>
 where
     // A signing size, as the decapsulator's is: nothing is encapsulated toward RSA-1024 or
     // RSA-1536, which verify signatures and do nothing else (the `rsa` module's `# Scope`).
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
 {
     /// RSASVE.GENERATE (§7.2.1.2): `Z` from the RNG until `1 < z < n - 1` (step 2), `C = z^e mod
-    /// n` (step 3) into `ct`, and `Z` into `ss` typed `CryptographicRandom` at the size's
+    /// n` (step 3) into `ct`, and `Z` into `ss` typed `SharedSecret` at the size's
     /// strength (step 4's output). Both buffers are zeroized first and left so on error.
     #[allow(non_snake_case)]
     fn encaps_out(
@@ -386,16 +382,16 @@ where
     }
 }
 
-/// `Z` into the caller's buffer, typed `CryptographicRandom` (§7.2.1.2 step 2 draws it so) at
+/// `Z` into the caller's buffer, typed `SharedSecret` (keying material for a KDF, §8.2 and §8.3) at
 /// the size's strength; zeroized first and left so on error.
 #[allow(non_snake_case)]
-fn secret_value_into<K: RsaSize, const N: usize>(
+fn secret_value_into<K: RSASize, const N: usize>(
     Z: &[u8; N],
     ss: &mut KeyMaterial<N>,
 ) -> Result<(), KEMError> {
     ss.zeroize();
     let result = do_hazardous_operations(ss, |ss| {
-        ss.set_bytes_as_type(Z, KeyType::CryptographicRandom)?;
+        ss.set_bytes_as_type(Z, KeyType::SharedSecret)?;
         ss.set_security_strength(K::STRENGTH)
     });
     if let Err(e) = result {
@@ -406,18 +402,18 @@ fn secret_value_into<K: RsaSize, const N: usize>(
 }
 
 /// The worker [`DecapsulatingKey::create_decapsulator`] hands out: the private key, borrowed.
-pub struct RsasveDecapsulator<'k, K: RsaSize> {
-    sk: &'k RsaKEMPrivateKey<K>,
+pub struct RSASVEDecapsulator<'k, K: RSASize> {
+    sk: &'k RSAKEMPrivateKey<K>,
 }
 
-impl<K: RsaSize> Algorithm for RsasveDecapsulator<'_, K> {
+impl<K: RSASize> Algorithm for RSASVEDecapsulator<'_, K> {
     const ALG_NAME: &'static str = RSASVE::<K>::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = RSASVE::<K>::MAX_SECURITY_STRENGTH;
 }
 
-impl<K, const N: usize> KEMDecapsulator<N, N> for RsasveDecapsulator<'_, K>
+impl<K, const N: usize> KEMDecapsulator<N, N> for RSASVEDecapsulator<'_, K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
 {
     /// RSASVE.RECOVER (§7.2.1.3): `C` in `(1, n - 1)` or [`KEMError::DecapsulationFailed`]
     /// (step 3.c, RSADP's range check), `z = C^d mod n` by the CRT (step 3.b) and
@@ -442,7 +438,7 @@ where
 const DECAPS_STACK_PER_LIMB: usize = 34;
 const DECAPS_STACK_FIXED: usize = 256;
 
-impl<K: RsaSigningSize> RsasveDecapsulator<'_, K> {
+impl<K: RSASigningSize> RSASVEDecapsulator<'_, K> {
     /// The work of `decaps_out`. Never inlined, so that what it leaves lies below its caller's
     /// frame, where [`wipe_stack_below_scaled`] reaches it.
     #[allow(non_snake_case)]
@@ -453,7 +449,7 @@ impl<K: RsaSigningSize> RsasveDecapsulator<'_, K> {
         ss: &mut KeyMaterial<N>,
     ) -> Result<usize, KEMError>
     where
-        K: RsaSize<Modulus = [u8; N]>,
+        K: RSASize<Modulus = [u8; N]>,
     {
         ss.zeroize();
         let c = K::limbs_from_be_bytes(ct);
@@ -473,54 +469,65 @@ impl<K: RsaSigningSize> RsasveDecapsulator<'_, K> {
     }
 }
 
-impl<K, const N: usize> EncapsulatingKey<(), N, N> for RsaKEMPublicKey<K>
+impl<K, const N: usize> EncapsulatingKey<RawSharedSecret, N, N> for RSAKEMPublicKey<K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
 {
     type Algorithm = RSASVE<K>;
-    type Encapsulator<'k> = RsasveEncapsulator<'k, K>;
+    type Encapsulator<'k> = RSASVEEncapsulator<'k, K>;
 
     /// Cannot fail: RSASVE takes no parameters beyond the key.
-    fn create_encapsulator<'k>(&'k self, _params: ()) -> Result<Self::Encapsulator<'k>, KEMError> {
-        Ok(RsasveEncapsulator { pk: self })
+    fn create_encapsulator<'k>(
+        &'k self,
+        _params: RawSharedSecret,
+    ) -> Result<Self::Encapsulator<'k>, KEMError> {
+        Ok(RSASVEEncapsulator { pk: self })
     }
 }
 
-impl<K, const N: usize> DecapsulatingKey<(), N, N> for RsaKEMPrivateKey<K>
+impl<K, const N: usize> DecapsulatingKey<RawSharedSecret, N, N> for RSAKEMPrivateKey<K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
 {
     type Algorithm = RSASVE<K>;
-    type Decapsulator<'k> = RsasveDecapsulator<'k, K>;
+    type Decapsulator<'k> = RSASVEDecapsulator<'k, K>;
 
     /// Cannot fail: RSASVE takes no parameters beyond the key.
-    fn create_decapsulator<'k>(&'k self, _params: ()) -> Result<Self::Decapsulator<'k>, KEMError> {
+    fn create_decapsulator<'k>(
+        &'k self,
+        _params: RawSharedSecret,
+    ) -> Result<Self::Decapsulator<'k>, KEMError> {
         self.check_filled()?;
-        Ok(RsasveDecapsulator { sk: self })
+        Ok(RSASVEDecapsulator { sk: self })
     }
 }
 
-/// Generation is [`KemKeyPair::generate_kem_key_out`](crate::rsa::size::KemKeyPair::generate_kem_key_out).
-impl<K: RsaSigningSize> bouncycastle_core::traits::KeyPairGenerator for RsaKEMPrivateKey<K> {
-    type PublicKey = RsaKEMPublicKey<K>;
+impl<K: RSASigningSize> bouncycastle_core::traits::KeyPairGenerator for RSAKEMPrivateKey<K> {
+    type PublicKey = RSAKEMPublicKey<K>;
     type Error = KEMError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(rng: &mut dyn RNG) -> Result<(RSAKEMPublicKey<K>, Self), KEMError> {
+        RSASVE::<K>::keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()
     }
 
     fn generate_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KEMError> {
-        <K as crate::rsa::size::KemKeyPair>::generate_kem_key_out(rng, sk)
+        <K as crate::rsa::size::KEMKeyPair>::generate_kem_key_out(rng, sk)
     }
 
-    fn pub_key(&self) -> Result<RsaKEMPublicKey<K>, KEMError> {
+    fn pub_key(&self) -> Result<RSAKEMPublicKey<K>, KEMError> {
         self.pub_key()
     }
 }
 
-impl<K, const SK_LEN: usize> PrivateKey<SK_LEN> for RsaKEMPrivateKey<K>
+impl<K, const SK_LEN: usize> PrivateKey<SK_LEN> for RSAKEMPrivateKey<K>
 where
-    K: RsaSigningSize + RsaSize<PrivateKeyEncoded = [u8; SK_LEN]>,
+    K: RSASigningSize + RSASize<PrivateKeyEncoded = [u8; SK_LEN]>,
 {
     fn encode(&self) -> [u8; SK_LEN] {
         self.0.encode_raw()
@@ -537,15 +544,15 @@ where
                 "an RSA private key is five components of half the modulus length and eight bytes",
             )
         })?;
-        RsaPrivateComponents::from_bytes_raw_as(bytes, |components| {
+        RSAPrivateComponents::from_bytes_raw_as(bytes, |components| {
             Self::from_rsa_key(components.map_err(decoding_error)?).map_err(kem_decoding_error)
         })
     }
 }
 
-impl<K, const PK_LEN: usize> PublicKey<PK_LEN> for RsaKEMPublicKey<K>
+impl<K, const PK_LEN: usize> PublicKey<PK_LEN> for RSAKEMPublicKey<K>
 where
-    K: RsaSize<PublicKeyEncoded = [u8; PK_LEN]>,
+    K: RSASize<PublicKeyEncoded = [u8; PK_LEN]>,
 {
     fn encode(&self) -> [u8; PK_LEN] {
         self.0.encode_raw()
@@ -560,16 +567,15 @@ where
         let bytes: &[u8; PK_LEN] = bytes.try_into().map_err(|_| {
             KeyDecodingError("an RSA public key is the modulus length plus eight bytes")
         })?;
-        Self::from_rsa_key(RsaPublicComponents::from_bytes_raw(bytes).map_err(decoding_error)?)
+        Self::from_rsa_key(RSAPublicComponents::from_bytes_raw(bytes).map_err(decoding_error)?)
             .map_err(kem_decoding_error)
     }
 }
 
-/// The signature generator's pair as KEM keys, for [`RSASVE::keygen`] and the markers'
-/// `generate_kem_key_pair`.
-pub(in crate::rsa) fn keygen_from<K: RsaSigningSize>(
-    pair: Result<(RsaPublicComponents<K>, RsaPrivateComponents<K>), SignatureError>,
-) -> Result<(RsaKEMPublicKey<K>, RsaKEMPrivateKey<K>), KEMError> {
+/// The signature generator's pair as KEM keys.
+pub(in crate::rsa) fn keygen_from<K: RSASigningSize>(
+    pair: Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>,
+) -> Result<(RSAKEMPublicKey<K>, RSAKEMPrivateKey<K>), KEMError> {
     let (pk, sk) = pair.map_err(kem_error)?;
-    Ok((RsaKEMPublicKey::from_rsa_key(pk)?, RsaKEMPrivateKey::from_rsa_key(sk)?))
+    Ok((RSAKEMPublicKey::from_rsa_key(pk)?, RSAKEMPrivateKey::from_rsa_key(sk)?))
 }

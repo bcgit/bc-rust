@@ -1,7 +1,7 @@
 //! The Key Wrap with Padding algorithm, KWP (NIST SP 800-38F Sec 6.3; RFC 5649), over any
 //! 128-bit block permutation.
 //!
-//! KWP is [`Kw`](crate::modes::kw::Kw) for data of any length from 1 byte up to 2^32 - 1 bytes:
+//! KWP is [`KWWorker`](crate::modes::kw::KWWorker) for data of any length from 1 byte up to 2^32 - 1 bytes:
 //! the plaintext is prefixed with a 4-byte integrity check value and its 4-byte length, padded
 //! with zeros to a whole number of 8-byte semiblocks, and then put through the same wrapping
 //! function. The ciphertext is the plaintext rounded up to a multiple of 8, plus 8. Everything in
@@ -105,7 +105,7 @@ pub(in crate::framework::modes) const fn kwp_wrapped_len(len: usize) -> usize {
 }
 
 /// The KWP mode type, as a key type names it: `AES128Key<KWP>`. As [`KW`](super::kw::KW): its
-/// key state is the keyed permutation, and its workers are [`Kwp`] on both sides.
+/// key state is the keyed permutation, and its workers are [`KWPWorker`] on both sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KWP;
 
@@ -127,7 +127,7 @@ where
     P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
 {
     type Wrapper<'k>
-        = Kwp<'k, P, Encrypting>
+        = KWPWorker<'k, P, Encrypting>
     where
         P: 'k;
 
@@ -138,7 +138,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no wrapper may be made over it"
             )
         };
-        Kwp::from_perm(state)
+        KWPWorker::from_perm(state)
     }
 }
 
@@ -147,19 +147,19 @@ where
     P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
 {
     type Unwrapper<'k>
-        = Kwp<'k, P, Decrypting>
+        = KWPWorker<'k, P, Decrypting>
     where
         P: 'k;
 
     fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
-        Kwp::from_perm(state)
+        KWPWorker::from_perm(state)
     }
 }
 
 /// KWP over any 128-bit permutation that impls [`BlockPermutation`]: the one-shot worker a
 /// [`KWP`]-bound key hands out, borrowing the keyed permutation for `'k` and carrying its
-/// direction in `Dir`, as [`Kw`](super::kw::Kw) does. See the module docs.
-pub struct Kwp<'k, P, Dir>
+/// direction in `Dir`, as [`KWWorker`](super::kw::KWWorker) does. See the module docs.
+pub struct KWPWorker<'k, P, Dir>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -167,7 +167,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir> Kwp<'k, P, Dir>
+impl<'k, P, Dir> KWPWorker<'k, P, Dir>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -178,7 +178,7 @@ where
     }
 }
 
-impl<'k, P, Dir> Algorithm for Kwp<'k, P, Dir>
+impl<'k, P, Dir> Algorithm for KWPWorker<'k, P, Dir>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -188,7 +188,7 @@ where
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
-impl<'k, P> KeyWrapper for Kwp<'k, P, Encrypting>
+impl<'k, P> KeyWrapper for KWPWorker<'k, P, Encrypting>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -261,7 +261,7 @@ where
     }
 }
 
-impl<'k, P> KeyUnwrapper for Kwp<'k, P, Decrypting>
+impl<'k, P> KeyUnwrapper for KWPWorker<'k, P, Decrypting>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {

@@ -4,7 +4,7 @@
 //! so encryption reads the whole plaintext before it writes the first ciphertext byte, and
 //! decryption has the whole plaintext before it can check the tag. Neither direction can stream.
 //! A key bound to [`GCM_SIV`] therefore has the in-place one-shots of
-//! [`AeadInPlaceEncryptionKey`] / [`AeadInPlaceDecryptionKey`] and nothing else: no worker, and no
+//! [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`] and nothing else: no worker, and no
 //! form that takes a separate output buffer.
 //!
 //! The nonce is 12 bytes ([`GCM_SIV_NONCE_LEN`]) and the tag 16 ([`GCM_SIV_TAG_LEN`]); RFC 8452
@@ -14,11 +14,11 @@
 //! # Usage Examples
 //!
 //! The mode is defined over AES only, so the runnable example is in `bouncycastle_symmetric::aes`, on
-//! `AES_GCM_SIV_128`. The shape:
+//! `AES_GCM_SIV_128_Key`. The shape:
 //!
 //! ```text
 //! let key = AES256Key::<GCM_SIV>::from_key_material(&material)?;                  // once
-//! let (nonce, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf)?;      // buf: plaintext -> ciphertext
+//! let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf)?;   // buf: plaintext -> ciphertext
 //! key.decrypt_detached_inplace(&nonce, aad, &mut buf, &tag)?;                     // buf: ciphertext -> plaintext
 //! ```
 //!
@@ -57,12 +57,12 @@
 //! 64-byte message takes 2.0 times (AES-128) or 2.4 times (AES-256) as long as under GCM; at
 //! 16 KiB the two take the same time.
 
-use crate::modes::hazmat::gcm_siv::GcmSivPermutation;
+use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use crate::modes::iv::random_iv;
 use crate::modes::polyval::Polyval;
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{
-    AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, BlockPermutation, ElectronicCodeBook, Mode,
+    AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, BlockPermutation, ElectronicCodeBook, Mode,
     do_hazardous_operations,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -73,7 +73,7 @@ use bouncycastle_utils::stack_wipe::in_wiped_frame;
 
 // Imports needed for docs
 #[allow(unused_imports)]
-use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey};
+use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey};
 // end of imports needed for docs
 
 /// The nonce length: 12 bytes. RFC 8452 Section 6: "N_MIN and N_MAX are 12".
@@ -94,12 +94,12 @@ const MAX_LEN: u64 = 1 << 36;
 const WIPED_STACK_WORDS: usize = 224;
 
 /// The AES-GCM-SIV mode type: the `M` of a mode-bound key such as
-/// `bouncycastle_symmetric::aes::AES256Key<GCM_SIV>`, which then carries [`AeadInPlaceEncryptionKey`] and
-/// [`AeadInPlaceDecryptionKey`] with a 12-byte nonce and a 16-byte tag.
+/// `bouncycastle_symmetric::aes::AES256Key<GCM_SIV>`, which then carries [`AEADInPlaceEncryptionKey`] and
+/// [`AEADInPlaceDecryptionKey`] with a 12-byte nonce and a 16-byte tag.
 ///
 /// RFC 8452 defines the mode for AES with a 16- or 32-byte key and for nothing else, so the mode
 /// traits are implemented only over a permutation that carries
-/// [`GcmSivPermutation`], which `bouncycastle_symmetric::aes` implements for
+/// [`GCMSIVPermutation`], which `bouncycastle_symmetric::aes` implements for
 /// AES-128 and AES-256. A key over any other permutation is not a type that can be made:
 ///
 /// ```compile_fail,E0277
@@ -120,7 +120,7 @@ pub struct GCM_SIV;
 
 impl<P> Mode<P> for GCM_SIV
 where
-    P: BlockPermutation<16> + GcmSivPermutation + Clone,
+    P: BlockPermutation<16> + GCMSIVPermutation + Clone,
 {
     /// The permutation keyed with the key-generating key. Everything else is derived per nonce.
     type KeyState = P;
@@ -132,10 +132,10 @@ where
     }
 }
 
-impl<P, const KEY_LEN: usize> AeadInPlaceEncryptMode<P, KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
+impl<P, const KEY_LEN: usize> AEADInPlaceEncryptMode<P, KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
     for GCM_SIV
 where
-    P: ElectronicCodeBook<KEY_LEN, 16> + GcmSivPermutation + Clone,
+    P: ElectronicCodeBook<KEY_LEN, 16> + GCMSIVPermutation + Clone,
 {
     /// `buf` is untouched if the nonce draw fails or the lengths are refused; the lengths are
     /// checked first, so a refused request draws nothing.
@@ -144,11 +144,11 @@ where
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; GCM_SIV_NONCE_LEN], [u8; GCM_SIV_TAG_LEN]), SymmetricCipherError> {
+    ) -> Result<([u8; GCM_SIV_NONCE_LEN], usize, [u8; GCM_SIV_TAG_LEN]), SymmetricCipherError> {
         check_lengths(aad.len(), buf.len())?;
         let nonce = random_iv::<GCM_SIV_NONCE_LEN>(rng)?;
         let tag = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| encrypt(state, &nonce, aad, buf))?;
-        Ok((nonce, tag))
+        Ok((nonce, buf.len(), tag))
     }
 
     /// `buf` is untouched if the lengths are refused.
@@ -157,15 +157,16 @@ where
         nonce: &[u8; GCM_SIV_NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; GCM_SIV_TAG_LEN], SymmetricCipherError> {
-        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| encrypt(state, nonce, aad, buf))
+    ) -> Result<(usize, [u8; GCM_SIV_TAG_LEN]), SymmetricCipherError> {
+        let tag = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| encrypt(state, nonce, aad, buf))?;
+        Ok((buf.len(), tag))
     }
 }
 
-impl<P, const KEY_LEN: usize> AeadInPlaceDecryptMode<P, KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
+impl<P, const KEY_LEN: usize> AEADInPlaceDecryptMode<P, KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
     for GCM_SIV
 where
-    P: ElectronicCodeBook<KEY_LEN, 16> + GcmSivPermutation + Clone,
+    P: ElectronicCodeBook<KEY_LEN, 16> + GCMSIVPermutation + Clone,
 {
     /// `buf` is untouched if the lengths are refused, and zeroized if the tag does not verify.
     fn decrypt_detached_inplace(
@@ -174,13 +175,14 @@ where
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; GCM_SIV_TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
-        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| decrypt(state, nonce, aad, buf, tag))
+    ) -> Result<usize, SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| decrypt(state, nonce, aad, buf, tag))?;
+        Ok(buf.len())
     }
 }
 
 // The functions below are the mode. They bound on the `core` permutation traits alone, not on
-// `GcmSivPermutation`, which gates the trait impls above; the unit tests reach them over
+// `GCMSIVPermutation`, which gates the trait impls above; the unit tests reach them over
 // `bouncycastle_symmetric::aes`'s permutations.
 
 /// The first two lines of `encrypt` and `decrypt` (RFC 8452 Sections 4 and 5): "if
@@ -338,11 +340,11 @@ fn compute_tag<P: BlockPermutation<16>>(
 /// `AES_CTR` (RFC 8452 Section 4) over `data` in place, from the counter block the tag gives:
 /// "counter_block = tag", "counter_block[15] |= 0x80". "The counter advances by incrementing the
 /// first 32 bits interpreted as an unsigned, little-endian integer, wrapping at 2^32"; this is
-/// not SP 800-38A's big-endian counter in the last bytes, which is why the crate's `Ctr` is not
+/// not SP 800-38A's big-endian counter in the last bytes, which is why the crate's `CTRWorker` is not
 /// used.
 ///
 /// The keystream is generated four blocks at a time while 64 bytes of data remain and two at a
-/// time for the rest, as the crate's `Ctr` does, where the pseudocode generates one; a block
+/// time for the rest, as the crate's `CTRWorker` does, where the pseudocode generates one; a block
 /// the data does not reach is unused. The counter block is the tag, which travels with the
 /// ciphertext, so only the keystream is held as a secret.
 fn aes_ctr<P: BlockPermutation<16>>(

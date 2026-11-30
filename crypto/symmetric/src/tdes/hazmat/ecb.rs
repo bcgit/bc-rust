@@ -4,7 +4,7 @@
 //! See `bouncycastle_symmetric::modes::hazmat::ecb` for the construction. The aliases name the
 //! padded workers, handed out by a [`TDES3Key`](crate::tdes::TDES3Key) under `ECB<Pad>` through the
 //! [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] pair; under `ECB<Blocks>` the key
-//! hands out the unpadded `Ecb` through [`EcbEncryptionKey`] / [`EcbDecryptionKey`] instead, and
+//! hands out the unpadded `ECBWorker` through [`ECBEncryptionKey`] / [`ECBDecryptionKey`] instead, and
 //! a [`TDES2Key`](crate::tdes::TDES2Key) hands out the decryptors alone.
 //!
 //! **ECB is not a confidentiality mode for data.** Under a given key every plaintext block maps to
@@ -21,7 +21,7 @@
 //! ciphertext is exactly the padded plaintext with nothing prepended.
 
 use crate::Direction;
-use crate::modes::hazmat::ecb::Ecb;
+use crate::modes::hazmat::ecb::ECBWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::tdes::BLOCK_LEN;
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
@@ -31,7 +31,7 @@ use crate::{Decrypting, Encrypting};
 #[allow(unused_imports)]
 use crate::padding::{NoPadding, PKCS7};
 #[allow(unused_imports)]
-use bouncycastle_core::hazmat::{EcbDecryptionKey, EcbEncryptionKey};
+use bouncycastle_core::hazmat::{ECBDecryptionKey, ECBEncryptionKey};
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
 // end of imports needed for docs
@@ -94,8 +94,18 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// ```
 #[allow(non_camel_case_types)]
 pub type TDES_ECB<'k, Dir, Pad> = <Dir as Direction>::Select<
-    PaddedBlockCipherEncryptor<Ecb<'k, TDESInternal, Encrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>,
-    PaddedBlockCipherDecryptor<Ecb<'k, TDESInternal, Decrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>,
+    PaddedBlockCipherEncryptor<
+        ECBWorker<'k, TDESInternal, Encrypting, BLOCK_LEN>,
+        Pad,
+        0,
+        BLOCK_LEN,
+    >,
+    PaddedBlockCipherDecryptor<
+        ECBWorker<'k, TDESInternal, Decrypting, BLOCK_LEN>,
+        Pad,
+        0,
+        BLOCK_LEN,
+    >,
 >;
 
 /// Two-key TDES in ECB mode with a padding scheme, **decryption only**: what a
@@ -127,5 +137,9 @@ pub type TDES_ECB<'k, Dir, Pad> = <Dir as Direction>::Select<
 /// assert_eq!(plaintext, [0xd8, 0xda, 0x89, 0x29, 0x88, 0x78, 0xed, 0x7d]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type TDES2_ECB<'k, Pad> =
-    PaddedBlockCipherDecryptor<Ecb<'k, TDES2Internal, Decrypting, BLOCK_LEN>, Pad, 0, BLOCK_LEN>;
+pub type TDES2_ECB<'k, Pad> = PaddedBlockCipherDecryptor<
+    ECBWorker<'k, TDES2Internal, Decrypting, BLOCK_LEN>,
+    Pad,
+    0,
+    BLOCK_LEN,
+>;

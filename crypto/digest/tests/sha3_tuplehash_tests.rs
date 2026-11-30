@@ -3,11 +3,11 @@
 
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::traits::{Algorithm, Hash, XOF, XOFSqueezer};
-use bouncycastle_core_test_framework::hash::TestFrameworkHash;
-use bouncycastle_digest::sha3::CSHAKE128;
 use bouncycastle_digest::sha3::tuplehash::{
-    TUPLEHASH_MAX_OUTPUT_LEN, TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256,
+    TUPLEHASH_MAX_OUTPUT_LEN, TupleHash128, TupleHash256, TupleHashInternal, TupleHashXOF128,
+    TupleHashXOF256,
 };
+use bouncycastle_digest::sha3::{CSHAKE128, SHAKEParams};
 
 /// Sec 5.1, the reason TupleHash exists: the boundaries between elements are part of the hash, so
 /// re-splitting the same bytes gives an unrelated result. Every other hash in this library has the
@@ -27,7 +27,7 @@ fn the_tuple_boundaries_are_part_of_the_hash() {
     assert_ne!(with, without, "an empty tuple element must still count");
 }
 
-/// `hash_tuple` and successive `do_update` calls must agree, since each update is one element.
+/// `hash_tuple`, successive `do_update_element` calls and the `_out` forms must agree.
 #[test]
 fn hash_tuple_matches_successive_updates() {
     let tuple: [&[u8]; 3] = [b"first", b"second", b"third"];
@@ -35,9 +35,20 @@ fn hash_tuple_matches_successive_updates() {
 
     let mut t = TupleHash128::new(b"S", 32).unwrap();
     for element in tuple {
-        t.do_update(element);
+        t.do_update_element(element);
     }
-    assert_eq!(t.do_final(), one, "do_update per element must equal hash_tuple");
+    assert_eq!(t.do_final(), one, "do_update_element per element must equal hash_tuple");
+
+    let mut out = [0u8; 32];
+    assert_eq!(TupleHash128::new(b"S", 32).unwrap().hash_tuple_out(&tuple, &mut out), 32);
+    assert_eq!(out[..], one[..]);
+
+    // The single-element one-shots are a tuple of one.
+    let single = TupleHash128::new(b"S", 32).unwrap().hash_tuple(&[b"only"]);
+    assert_eq!(TupleHash128::new(b"S", 32).unwrap().hash(b"only"), single);
+    let mut out = [0u8; 32];
+    assert_eq!(TupleHash128::new(b"S", 32).unwrap().hash_out(b"only", &mut out), 32);
+    assert_eq!(out[..], single[..]);
 }
 
 /// The output length is bound for the fixed-length function and not for the XOF, so they have
@@ -65,18 +76,6 @@ fn customization_separates_the_functions() {
     );
 }
 
-/// A partial final byte cannot be expressed: the length encoding has to follow the tuple.
-#[test]
-fn partial_final_byte_is_refused() {
-    let mut t = TupleHash128::new(b"", 32).unwrap();
-    t.do_update(b"abc");
-    assert!(matches!(t.do_final_partial_bits(0xF0, 4), Err(HashError::InvalidLength(_))));
-
-    let mut t = TupleHashXOF128::new(b"");
-    t.do_update(b"abc");
-    assert!(matches!(t.into_squeezer_partial_bits(0xF0, 4), Err(HashError::InvalidLength(_))));
-}
-
 #[test]
 fn algorithm_names() {
     assert_eq!(TupleHash128::ALG_NAME, "TupleHash128");
@@ -85,37 +84,37 @@ fn algorithm_names() {
     assert_eq!(TupleHashXOF256::ALG_NAME, "TupleHashXOF256");
 }
 
-/// Sponge rates from FIPS 202 Table 3, the nominal lengths of the XOF forms, and the constructed
-/// length of the fixed forms. The generic checks elsewhere only require these to be positive.
 #[test]
-fn metadata() {
-    assert_eq!(TupleHash128::new(b"", 32).unwrap().block_bitlen(), 1344, "cSHAKE128 rate");
-    assert_eq!(TupleHash256::new(b"", 64).unwrap().block_bitlen(), 1088, "cSHAKE256 rate");
-    assert_eq!(TupleHashXOF128::new(b"").block_bitlen(), 1344);
-    assert_eq!(TupleHashXOF256::new(b"").block_bitlen(), 1088);
-
-    assert_eq!(TupleHash128::new(b"", 17).unwrap().output_len(), 17, "whatever was asked for");
+fn output_len_is_what_was_asked_for() {
+    assert_eq!(TupleHash128::new(b"", 17).unwrap().output_len(), 17);
     assert_eq!(TupleHash256::new(b"", 100).unwrap().output_len(), 100);
-    assert_eq!(TupleHashXOF128::new(b"").output_len(), 32, "the nominal length");
-    assert_eq!(TupleHashXOF256::new(b"").output_len(), 64);
 }
 
 /// Every output-buffer length, at both strengths and a non-default output length.
 ///
 /// `output_len` is bound into the computation, so a short buffer must truncate this TupleHash
-/// rather than compute the TupleHash of a shorter length -- and must not panic, which it did
-/// before this test existed.
+/// rather than compute the TupleHash of a shorter length, and a long one is zero after it.
 #[test]
 fn output_buffers_of_every_length() {
-    let framework = TestFrameworkHash::new();
-    let input = b"the quick brown fox";
-
-    framework.test_hash_output_buffers(|| TupleHash128::new(b"", 32).unwrap(), input);
-    framework.test_hash_output_buffers(|| TupleHash256::new(b"", 64).unwrap(), input);
-
-    // Non-default lengths, and a customization string.
-    framework.test_hash_output_buffers(|| TupleHash128::new(b"My Tuple App", 17).unwrap(), input);
-    framework.test_hash_output_buffers(|| TupleHash256::new(b"My Tuple App", 5).unwrap(), input);
+    fn check<P: SHAKEParams>(make: impl Fn() -> TupleHashInternal<P>) {
+        let tuple: [&[u8]; 2] = [b"the quick", b"brown fox"];
+        let full = make().hash_tuple(&tuple);
+        let n = full.len();
+        assert_eq!(n, make().output_len());
+        for len in 0..=n + 9 {
+            let mut out = vec![0xAAu8; len];
+            let mut t = make();
+            tuple.iter().for_each(|e| t.do_update_element(e));
+            let written = t.do_final_out(&mut out);
+            assert_eq!(written, len.min(n), "buffer of {len}");
+            assert_eq!(out[..written], full[..written], "buffer of {len}");
+            assert!(out[written..].iter().all(|&b| b == 0), "buffer of {len}: zero after");
+        }
+    }
+    check(|| TupleHash128::new(b"", 32).unwrap());
+    check(|| TupleHash256::new(b"", 64).unwrap());
+    check(|| TupleHash128::new(b"My Tuple App", 17).unwrap());
+    check(|| TupleHash256::new(b"My Tuple App", 5).unwrap());
 }
 
 /// `L` is bound into the computation as a bit count in a `u64` (Sec 5.3.1 step 3): a byte length

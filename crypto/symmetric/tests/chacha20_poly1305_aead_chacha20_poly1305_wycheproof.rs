@@ -5,7 +5,7 @@
 mod common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadInPlaceDecryptionKey};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADInPlaceDecryptionKey};
 use bouncycastle_core::traits::{AEADCipherDecryptor, SymmetricCipherDecryptor};
 use bouncycastle_core_test_framework::test_data_loaders::wycheproof_json;
 
@@ -56,7 +56,7 @@ fn wycheproof_chacha20_poly1305() {
                 let mut inline = ct.clone();
                 inline.extend_from_slice(&tag);
                 assert_eq!(
-                    key.decrypt_with_aad_out(&nonce, &aad, &inline, &mut out),
+                    key.decrypt_out(&nonce, &aad, &inline, &mut out),
                     Err(SymmetricCipherError::AEADTagCheckFailed),
                     "tcId {id}"
                 );

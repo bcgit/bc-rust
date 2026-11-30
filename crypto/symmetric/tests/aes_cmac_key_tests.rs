@@ -1,20 +1,20 @@
 //! `AES*Key<CMAC>`: the key object holding the subkeys, and the workers it hands out producing
-//! exactly what the mode's own route produces over a `CmacKeyState` built from the same bytes.
+//! exactly what the mode's own route produces over a `CMACKeyState` built from the same bytes.
 
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{KeyExpansion, MacMode, Mode};
+use bouncycastle_core::hazmat::{KeyExpansion, MACMode, Mode};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{MACGenerator, MACVerifier};
 use bouncycastle_symmetric::Encrypting;
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use bouncycastle_symmetric::aes::{
     AES_CMAC_128, AES_CMAC_192, AES_CMAC_256, AES128Key, AES192Key, AES256Key,
 };
-use bouncycastle_symmetric::modes::{CMAC, CmacKeyState};
+use bouncycastle_symmetric::modes::{CMAC, CMACKeyState};
 
 fn mac_key<const N: usize>(fill: u8) -> KeyMaterial<N> {
     KeyMaterial::<N>::from_bytes_as_type(&[fill; N], KeyType::MACKey).expect("a MAC key")
@@ -64,15 +64,15 @@ fn the_key_and_the_bare_key_state_agree_at_every_key_length() {
         let msg = &MSG[..len];
         assert_eq!(
             AES128Key::<CMAC>::from_key_material(&mac_key::<16>(0x0b)).unwrap().mac(msg),
-            tag_of(<CMAC as MacMode<AES128Internal, 16>>::generate_init(&state_16), msg)
+            tag_of(<CMAC as MACMode<AES128Internal, 16>>::generate_init(&state_16), msg)
         );
         assert_eq!(
             AES192Key::<CMAC>::from_key_material(&mac_key::<24>(0x0c)).unwrap().mac(msg),
-            tag_of(<CMAC as MacMode<AES192Internal, 16>>::generate_init(&state_24), msg)
+            tag_of(<CMAC as MACMode<AES192Internal, 16>>::generate_init(&state_24), msg)
         );
         assert_eq!(
             AES256Key::<CMAC>::from_key_material(&mac_key::<32>(0x0d)).unwrap().mac(msg),
-            tag_of(<CMAC as MacMode<AES256Internal, 16>>::generate_init(&state_32), msg)
+            tag_of(<CMAC as MACMode<AES256Internal, 16>>::generate_init(&state_32), msg)
         );
     }
 }
@@ -143,7 +143,7 @@ fn sizes() {
     use core::mem::size_of;
     assert_eq!(
         size_of::<AES128Key<CMAC>>(),
-        size_of::<CmacKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>()
+        size_of::<CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>()
     );
     assert_eq!(
         [size_of::<AES128Key<CMAC>>(), size_of::<AES192Key<CMAC>>(), size_of::<AES256Key<CMAC>>()],

@@ -24,7 +24,7 @@ use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
     FromKeyMaterial,
 };
 use bouncycastle_core::traits::{
@@ -71,7 +71,7 @@ enum Phase {
 /// use bouncycastle_symmetric::ascon::{Ascon_AEAD128, AsconAEAD128Key};
 /// use bouncycastle_symmetric::{Decrypting, Encrypting};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_core::traits::{SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -113,7 +113,7 @@ enum Phase {
 /// ```compile_fail
 /// # use bouncycastle_symmetric::ascon::AsconAEAD128Key;
 /// # use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// # use bouncycastle_core::symmetric_key::{AeadDecryptionKey, FromKeyMaterial};
+/// # use bouncycastle_core::symmetric_key::{AEADDecryptionKey, FromKeyMaterial};
 /// # use bouncycastle_core::traits::{SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 /// # let material = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
 /// # let key = AsconAEAD128Key::from_key_material(&material).unwrap();
@@ -571,13 +571,15 @@ impl Ascon_AEAD128<Encrypting> {
     /// Encrypts `data` in place: every byte is replaced by its ciphertext as it is seen and
     /// nothing is held back, so a message can stream through one buffer. The tag comes from the
     /// final as usual; this is the in-place twin of
-    /// [`SymmetricCipherEncryptor::do_encrypt_out`].
-    pub fn do_encrypt_inplace(&mut self, data: &mut [u8]) {
+    /// [`SymmetricCipherEncryptor::do_encrypt_out`]. Returns the number of bytes written,
+    /// `data.len()`.
+    pub fn do_encrypt_inplace(&mut self, data: &mut [u8]) -> usize {
         self.encrypt_bytes(data);
+        data.len()
     }
 
     /// A whole message encrypted where it lies, tag detached: the body of the key's
-    /// [`AeadInPlaceEncryptionKey`] methods, on a worker nothing has been fed to. On an error
+    /// [`AEADInPlaceEncryptionKey`] methods, on a worker nothing has been fed to. On an error
     /// `buf` is unchanged.
     fn encrypt_message_inplace(
         &mut self,
@@ -628,7 +630,7 @@ impl Ascon_AEAD128<Decrypting> {
     }
 
     /// A whole message decrypted where it lies and checked against `tag`, with nothing held
-    /// back: the body of the key's [`AeadInPlaceDecryptionKey`] method, on a worker nothing has
+    /// back: the body of the key's [`AEADInPlaceDecryptionKey`] method, on a worker nothing has
     /// been fed to. On any error `buf` is zeroized, since it may hold plaintext the tag has not
     /// vouched for.
     fn decrypt_message_inplace(
@@ -656,7 +658,7 @@ impl Ascon_AEAD128<Decrypting> {
 /// ```
 /// use bouncycastle_symmetric::ascon::AsconAEAD128Key;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
@@ -706,7 +708,7 @@ impl FromKeyMaterial<ASCON_AEAD128_KEY_LEN> for AsconAEAD128Key {
 }
 
 impl
-    AeadEncryptionKey<
+    AEADEncryptionKey<
         ASCON_AEAD128_KEY_LEN,
         ASCON_AEAD128_NONCE_LEN,
         ASCON_AEAD128_TAG_LEN,
@@ -739,7 +741,7 @@ impl
 }
 
 impl
-    AeadDecryptionKey<
+    AEADDecryptionKey<
         ASCON_AEAD128_KEY_LEN,
         ASCON_AEAD128_NONCE_LEN,
         ASCON_AEAD128_TAG_LEN,
@@ -759,7 +761,7 @@ impl
     }
 }
 
-impl AeadInPlaceEncryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
+impl AEADInPlaceEncryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
     for AsconAEAD128Key
 {
     fn encrypt_detached_inplace(
@@ -767,11 +769,13 @@ impl AeadInPlaceEncryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, AS
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; ASCON_AEAD128_NONCE_LEN], [u8; ASCON_AEAD128_TAG_LEN]), SymmetricCipherError>
-    {
+    ) -> Result<
+        ([u8; ASCON_AEAD128_NONCE_LEN], usize, [u8; ASCON_AEAD128_TAG_LEN]),
+        SymmetricCipherError,
+    > {
         let (nonce, mut enc) = self.create_encryptor(rng)?;
         let tag = enc.encrypt_message_inplace(&finish_token(), aad, buf)?;
-        Ok((nonce, tag))
+        Ok((nonce, buf.len(), tag))
     }
 
     fn encrypt_detached_inplace_nonce(
@@ -779,12 +783,17 @@ impl AeadInPlaceEncryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, AS
         nonce: &[u8; ASCON_AEAD128_NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; ASCON_AEAD128_TAG_LEN], SymmetricCipherError> {
-        self.create_encryptor_nonce(nonce).encrypt_message_inplace(&finish_token(), aad, buf)
+    ) -> Result<(usize, [u8; ASCON_AEAD128_TAG_LEN]), SymmetricCipherError> {
+        let tag = self.create_encryptor_nonce(nonce).encrypt_message_inplace(
+            &finish_token(),
+            aad,
+            buf,
+        )?;
+        Ok((buf.len(), tag))
     }
 }
 
-impl AeadInPlaceDecryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
+impl AEADInPlaceDecryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>
     for AsconAEAD128Key
 {
     fn decrypt_detached_inplace(
@@ -793,8 +802,9 @@ impl AeadInPlaceDecryptionKey<ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, AS
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; ASCON_AEAD128_TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
-        self.create_decryptor(nonce).decrypt_message_inplace(&finish_token(), aad, buf, tag)
+    ) -> Result<usize, SymmetricCipherError> {
+        self.create_decryptor(nonce).decrypt_message_inplace(&finish_token(), aad, buf, tag)?;
+        Ok(buf.len())
     }
 }
 

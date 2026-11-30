@@ -29,10 +29,9 @@
 //! # Usage Examples
 //!
 //! Most callers want [`ecdsa`], [`eccdh`] or [`sm2`] rather than the arithmetic directly. Their
-//! entry point is a curve marker from here, [`P256`], [`P384`], [`P521`], [`Secp256K1`],
-//! [`Bp256r1`], [`Bp384r1`] or [`Bp512r1`], on which each of those modules implements its key pair
-//! trait (`P256::generate_signature_key_pair(&mut rng)`, `P256::generate_agreement_key_pair(&mut
-//! rng)`); the marker itself carries nothing. What follows is the layer underneath them.
+//! key types name a curve marker from here, [`P256`], [`P384`], [`P521`], [`Secp256K1`],
+//! [`Bp256r1`], [`Bp384r1`] or [`Bp512r1`] (`ECDSAPrivateKey::<P256, _>::generate(&mut rng)`,
+//! `ECCDHPrivateKey::<P256>::generate(&mut rng)`); the marker itself carries nothing. What follows is the layer underneath them.
 //!
 //! Code written once over the seven curves takes the curve as a type parameter bound on
 //! [`curve::Curve`], which names the curve's types and routes to its arithmetic:
@@ -226,5 +225,7 @@ pub mod inverse_vartime;
 pub mod prelude;
 mod rng_draw;
 pub mod sm2;
+pub mod x25519;
+pub mod x448;
 
 pub use curves::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};

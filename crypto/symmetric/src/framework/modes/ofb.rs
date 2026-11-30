@@ -31,8 +31,8 @@
 //!
 //! # Usage Examples
 //!
-//! The direction is part of the type: [`Ofb<'k, P, Encrypting, ..>`](Ofb) implements
-//! [`StreamCipherEncryptor`] and [`Ofb<'k, P, Decrypting, ..>`](Ofb) implements
+//! The direction is part of the type: [`OFBWorker<'k, P, Encrypting, ..>`](OFBWorker) implements
+//! [`StreamCipherEncryptor`] and [`OFBWorker<'k, P, Decrypting, ..>`](OFBWorker) implements
 //! [`StreamCipherDecryptor`]. The pair is reached through a mode-bound key, [`OFB`] on a key type
 //! such as `bouncycastle_symmetric::aes::AES128Key<OFB>`; over the toy permutation, through the mode traits:
 //!
@@ -103,7 +103,7 @@
 //! message.
 
 use crate::modes::ModeNames;
-use crate::modes::hazmat::ofb_key_stream::OfbKeyStream;
+use crate::modes::hazmat::ofb_key_stream::OFBKeyStream;
 use crate::modes::iv::random_iv;
 use crate::stream::StreamCipher;
 use crate::{Decrypting, Encrypting};
@@ -122,7 +122,7 @@ use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 // end of imports needed for docs
 
 /// The OFB mode type: the `M` of a mode-bound key such as `AES128Key<OFB>`, on the symmetric key
-/// path with [`Ofb`] as its worker. Its key state is the keyed permutation alone.
+/// path with [`OFBWorker`] as its worker. Its key state is the keyed permutation alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OFB;
 
@@ -142,7 +142,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Ofb<'k, P, Encrypting, BLOCK_LEN>
+        = OFBWorker<'k, P, Encrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -152,14 +152,14 @@ where
     ) -> Result<([u8; BLOCK_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
         // `I1 = IV`. A decrypt-only permutation is refused by `StreamCipher::from_keystream`.
         let iv = random_iv::<BLOCK_LEN>(rng)?;
-        Ok((iv, StreamCipher::from_keystream(OfbKeyStream::from_perm(state, iv))))
+        Ok((iv, StreamCipher::from_keystream(OFBKeyStream::from_perm(state, iv))))
     }
 
     fn encrypt_init_nonce<'k>(
         state: &'k Self::KeyState,
         iv: &[u8; BLOCK_LEN],
     ) -> Self::Encryptor<'k> {
-        StreamCipher::from_keystream(OfbKeyStream::from_perm(state, *iv))
+        StreamCipher::from_keystream(OFBKeyStream::from_perm(state, *iv))
     }
 }
 
@@ -169,7 +169,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Ofb<'k, P, Decrypting, BLOCK_LEN>
+        = OFBWorker<'k, P, Decrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -177,27 +177,27 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
-        StreamCipher::from_keystream(OfbKeyStream::from_perm(state, *init_data))
+        StreamCipher::from_keystream(OFBKeyStream::from_perm(state, *init_data))
     }
 }
 
 /// OFB mode over any [`ElectronicCodeBook`] permutation, with the direction encoded in the type:
-/// the crate-private OFB keystream, `OfbKeyStream`, wrapped in a [`StreamCipher`]. `Dir` is
+/// the crate-private OFB keystream, `OFBKeyStream`, wrapped in a [`StreamCipher`]. `Dir` is
 /// [`Encrypting`] or [`Decrypting`].
 ///
 /// The initialization data is one block, the IV, so `INIT_DATA_LEN == BLOCK_LEN`.
 ///
-/// It does not seek, as [`Ctr`](crate::modes::Ctr) does: OFB's keystream block `j` needs block
+/// It does not seek, as [`CTRWorker`](crate::modes::CTRWorker) does: OFB's keystream block `j` needs block
 /// `j - 1`.
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::traits::SeekableStreamCipher;
 /// use bouncycastle_symmetric::aes::hazmat::AES128Internal;
-/// use bouncycastle_symmetric::modes::Ofb;
+/// use bouncycastle_symmetric::modes::OFBWorker;
 /// use bouncycastle_symmetric::{Decrypting, Encrypting};
 /// fn seekable<T: SeekableStreamCipher>() {}
-/// seekable::<Ofb<'static, AES128Internal, Encrypting, 16>>();
-/// seekable::<Ofb<'static, AES128Internal, Decrypting, 16>>();
+/// seekable::<OFBWorker<'static, AES128Internal, Encrypting, 16>>();
+/// seekable::<OFBWorker<'static, AES128Internal, Decrypting, 16>>();
 /// ```
-pub type Ofb<'k, P, Dir, const BLOCK_LEN: usize> =
-    StreamCipher<OfbKeyStream<'k, P, BLOCK_LEN>, Dir, BLOCK_LEN, BLOCK_LEN>;
+pub type OFBWorker<'k, P, Dir, const BLOCK_LEN: usize> =
+    StreamCipher<OFBKeyStream<'k, P, BLOCK_LEN>, Dir, BLOCK_LEN, BLOCK_LEN>;

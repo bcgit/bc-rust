@@ -12,6 +12,8 @@
 //! Encryption is randomized and RFC 8017 prints no vectors, so the encrypt side is checked by
 //! round trip against the decrypt side, which the vectors pin.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KEMError, KeyTransportError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex::decode as hex_decode;
@@ -25,10 +27,10 @@ use bouncycastle_core_test_framework::key_transport::TestFrameworkKeyTransport;
 use bouncycastle_core_test_framework::test_data_loaders::wycheproof_json;
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
-use bouncycastle_modexp::rsa::rsaes_oaep::{OaepHash, OaepParams, RSAES_OAEP};
-use bouncycastle_modexp::rsa::rsasve::{RSASVE, RsaKEMPrivateKey, RsaKEMPublicKey};
-use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
+use bouncycastle_modexp::rsa::{OAEPHash, OAEPParams, RSAES_OAEP};
 use bouncycastle_modexp::rsa::{RSA2048, RSA3072, RSA4096, RSA8192};
+use bouncycastle_modexp::rsa::{RSAKEMPrivateKey, RSAKEMPublicKey};
+use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle_rng::HashDRBG_SHA512;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -113,13 +115,13 @@ const INVALID_CT_HEX: &str = concat!(
 /// ciphertext whose lHash was damaged.
 #[test]
 fn printed_known_answers() {
-    let sk = RsaKEMPrivateKey::<RSA2048>::from_bytes(&hex_decode(KAT_SK_HEX).unwrap()).unwrap();
+    let sk = RSAKEMPrivateKey::<RSA2048>::from_bytes(&hex_decode(KAT_SK_HEX).unwrap()).unwrap();
     let ct = |hex: &str| -> [u8; 256] { hex_decode(hex).unwrap().try_into().unwrap() };
     let mut key = KeyMaterial::<64>::new();
 
     let msg = hex_decode(MSG_HEX).unwrap();
     assert_eq!(
-        sk.recover_out(&ct(CT_HEX), OaepParams::<SHA256>::new(b""), &mut key),
+        sk.recover_out(&ct(CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Ok(msg.len())
     );
     assert_eq!(key.ref_to_bytes(), msg.as_slice());
@@ -127,18 +129,18 @@ fn printed_known_answers() {
     assert_eq!(key.key_type(), KeyType::Zeroized);
 
     let (msg, label) = (hex_decode(LABELLED_MSG_HEX).unwrap(), hex_decode(LABEL_HEX).unwrap());
-    let labelled = OaepParams::<SHA256>::new(&label);
+    let labelled = OAEPParams::<SHA256>::new(&label);
     assert_eq!(sk.recover_out(&ct(LABELLED_CT_HEX), labelled, &mut key), Ok(msg.len()));
     assert_eq!(key.ref_to_bytes(), msg.as_slice());
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), SecurityStrength::None, "six bytes carry no strength");
     assert_eq!(
-        sk.recover_out(&ct(LABELLED_CT_HEX), OaepParams::<SHA256>::new(b""), &mut key),
+        sk.recover_out(&ct(LABELLED_CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Err(KeyTransportError::DecryptionFailed)
     );
 
     assert_eq!(
-        sk.recover_out(&ct(INVALID_CT_HEX), OaepParams::<SHA256>::new(b""), &mut key),
+        sk.recover_out(&ct(INVALID_CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Err(KeyTransportError::DecryptionFailed)
     );
     assert_eq!(key.key_type(), KeyType::Zeroized);
@@ -162,9 +164,9 @@ fn be_bytes(hex: &str, len: usize) -> Vec<u8> {
 /// One Wycheproof group through `RSAES_OAEP<K, H, M>`.
 fn run_group<K, H, M, const N: usize, const SK_LEN: usize>(group: &Value) -> Counts
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N], PrivateKeyEncoded = [u8; SK_LEN]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N], PrivateKeyEncoded = [u8; SK_LEN]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     // The private key's encoding is p || q || dP || dQ || qInv, each half the modulus long,
     // then e in eight bytes.
@@ -175,7 +177,7 @@ where
         raw.extend(be_bytes(key[field].as_str().unwrap(), N / 2));
     }
     raw.extend(e.to_be_bytes());
-    let sk = RsaKEMPrivateKey::<K>::from_bytes(&raw).expect("a Wycheproof key decodes");
+    let sk = RSAKEMPrivateKey::<K>::from_bytes(&raw).expect("a Wycheproof key decodes");
 
     let (mut valid, mut invalid) = (0, 0);
     for test in group["tests"].as_array().unwrap() {
@@ -183,7 +185,7 @@ where
         let msg = hex_decode(test["msg"].as_str().unwrap()).unwrap();
         let label = hex_decode(test["label"].as_str().unwrap()).unwrap();
         let ct = hex_decode(test["ct"].as_str().unwrap()).unwrap();
-        let params = OaepParams::<H, M>::new(&label);
+        let params = OAEPParams::<H, M>::new(&label);
         // A ciphertext of the wrong length is not a ciphertext: RFC 8017 §7.1.2 step 1.b.
         let mut recovered = KeyMaterial::<1024>::new();
         let result = <[u8; N]>::try_from(ct.as_slice())
@@ -215,8 +217,8 @@ where
 
     // Encryption under the group's public key, which the vectors do not cover: a key
     // transported with this size and these hashes comes back.
-    let pk = RsaKEMPublicKey::<K>::new(sk.n(), e).expect("a Wycheproof key is a KEM key");
-    let params = OaepParams::<H, M>::new(b"round trip");
+    let pk = RSAKEMPublicKey::<K>::new(sk.n(), e).expect("a Wycheproof key is a KEM key");
+    let params = OAEPParams::<H, M>::new(b"round trip");
     let sent = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::MACKey).unwrap();
     let ct = pk.transport(&mut HashDRBG_SHA512::new_from_os(), params, &sent).unwrap();
     let mut recovered = KeyMaterial::<32>::new();
@@ -229,8 +231,8 @@ where
 /// The MGF1 hash by Wycheproof's name.
 fn with_mgf<K, H, const N: usize, const SK_LEN: usize>(group: &Value) -> Counts
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N], PrivateKeyEncoded = [u8; SK_LEN]>,
-    H: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N], PrivateKeyEncoded = [u8; SK_LEN]>,
+    H: OAEPHash,
 {
     match group["mgfSha"].as_str().unwrap() {
         "SHA-1" => run_group::<K, H, SHA1, N, SK_LEN>(group),
@@ -247,7 +249,7 @@ where
 /// The label hash by Wycheproof's name.
 fn with_sha<K, const N: usize, const SK_LEN: usize>(group: &Value) -> Counts
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N], PrivateKeyEncoded = [u8; SK_LEN]>,
+    K: RSASigningSize + RSASize<Modulus = [u8; N], PrivateKeyEncoded = [u8; SK_LEN]>,
 {
     assert_eq!(group["mgf"], "MGF1");
     match group["sha"].as_str().unwrap() {
@@ -325,15 +327,18 @@ fn wycheproof_misc_file() {
     }
 }
 
-type Pk = RsaKEMPublicKey<RSA2048>;
-type Sk = RsaKEMPrivateKey<RSA2048>;
+type Pk = RSAKEMPublicKey<RSA2048>;
+type Sk = RSAKEMPrivateKey<RSA2048>;
 
 /// Two RSA-2048 key pairs, generated once for the file.
 fn key_pairs() -> &'static [(Pk, Sk); 2] {
     static KEYS: OnceLock<[(Pk, Sk); 2]> = OnceLock::new();
     KEYS.get_or_init(|| {
         let mut rng = HashDRBG_SHA512::new_from_os();
-        [RSASVE::<RSA2048>::keygen(&mut rng).unwrap(), RSASVE::<RSA2048>::keygen(&mut rng).unwrap()]
+        [
+            RSAKEMPrivateKey::<RSA2048>::generate(&mut rng).unwrap(),
+            RSAKEMPrivateKey::<RSA2048>::generate(&mut rng).unwrap(),
+        ]
     })
 }
 
@@ -343,10 +348,10 @@ fn the_kem_framework_passes() {
         Ok(key_pairs()[0].clone())
     }
     let framework = TestFrameworkKEM::new(false, false);
-    framework.test_kem::<_, Pk, Sk, 256, 32>(keygen, OaepParams::<SHA256>::new(b"label"), false);
+    framework.test_kem::<_, Pk, Sk, 256, 32>(keygen, OAEPParams::<SHA256>::new(b"label"), false);
     framework.test_kem::<_, Pk, Sk, 256, 48>(
         keygen,
-        OaepParams::<SHA384, SHA1, 48>::new(b""),
+        OAEPParams::<SHA384, SHA1, 48>::new(b""),
         false,
     );
 }
@@ -355,12 +360,12 @@ fn the_kem_framework_passes() {
 fn the_key_transport_framework_passes() {
     let [(pk, sk), (_, other_sk)] = key_pairs();
     let framework = TestFrameworkKeyTransport::new(true);
-    framework.test::<_, _, _, 256>(pk, sk, other_sk, OaepParams::<SHA256>::new(b"label"));
-    framework.test::<_, _, _, 256>(pk, sk, other_sk, OaepParams::<SHA1, SHA512>::new(b""));
+    framework.test::<_, _, _, 256>(pk, sk, other_sk, OAEPParams::<SHA256>::new(b"label"));
+    framework.test::<_, _, _, 256>(pk, sk, other_sk, OAEPParams::<SHA1, SHA512>::new(b""));
     // The longest key is k - 2hLen - 2.
-    assert_eq!(pk.max_key_len(OaepParams::<SHA256>::new(b"")), 256 - 2 * 32 - 2);
-    assert_eq!(pk.max_key_len(OaepParams::<SHA512, SHA1>::new(b"")), 256 - 2 * 64 - 2);
-    assert_eq!(pk.max_key_len(OaepParams::<SHA1, SHA512>::new(b"")), 256 - 2 * 20 - 2);
+    assert_eq!(pk.max_key_len(OAEPParams::<SHA256>::new(b"")), 256 - 2 * 32 - 2);
+    assert_eq!(pk.max_key_len(OAEPParams::<SHA512, SHA1>::new(b"")), 256 - 2 * 64 - 2);
+    assert_eq!(pk.max_key_len(OAEPParams::<SHA1, SHA512>::new(b"")), 256 - 2 * 20 - 2);
 }
 
 /// The label, the label hash and the MGF1 hash are each part of what a ciphertext is for: a
@@ -369,21 +374,21 @@ fn the_key_transport_framework_passes() {
 fn the_label_and_both_hashes_are_bound() {
     let [(pk, sk), _] = key_pairs();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let params = OaepParams::<SHA256>::new(b"label");
-    let (ss, ct) = pk.encaps(&mut rng, params).unwrap();
+    let params = OAEPParams::<SHA256>::new(b"label");
+    let (ct, ss) = pk.encaps(&mut rng, params).unwrap();
     assert_eq!(sk.decaps(&ct, params).unwrap(), ss);
 
     assert_eq!(
-        sk.decaps(&ct, OaepParams::<SHA256>::new(b"Label")),
+        sk.decaps(&ct, OAEPParams::<SHA256>::new(b"Label")),
         Err(KEMError::DecapsulationFailed)
     );
-    assert_eq!(sk.decaps(&ct, OaepParams::<SHA256>::new(b"")), Err(KEMError::DecapsulationFailed));
+    assert_eq!(sk.decaps(&ct, OAEPParams::<SHA256>::new(b"")), Err(KEMError::DecapsulationFailed));
     assert_eq!(
-        sk.decaps(&ct, OaepParams::<SHA384, SHA256>::new(b"label")),
+        sk.decaps(&ct, OAEPParams::<SHA384, SHA256>::new(b"label")),
         Err(KEMError::DecapsulationFailed)
     );
     assert_eq!(
-        sk.decaps(&ct, OaepParams::<SHA256, SHA384>::new(b"label")),
+        sk.decaps(&ct, OAEPParams::<SHA256, SHA384>::new(b"label")),
         Err(KEMError::DecapsulationFailed)
     );
 }
@@ -395,9 +400,9 @@ fn the_label_and_both_hashes_are_bound() {
 fn the_kem_and_the_transport_roles_interoperate() {
     let [(pk, sk), _] = key_pairs();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let params = OaepParams::<SHA256>::new(b"");
+    let params = OAEPParams::<SHA256>::new(b"");
 
-    let (ss, ct) = pk.encaps(&mut rng, params).unwrap();
+    let (ct, ss) = pk.encaps(&mut rng, params).unwrap();
     let mut recovered = KeyMaterial::<64>::new();
     assert_eq!(sk.recover_out(&ct, params, &mut recovered), Ok(32));
     assert_eq!(recovered.ref_to_bytes(), ss.ref_to_bytes());
@@ -418,7 +423,7 @@ fn the_kem_and_the_transport_roles_interoperate() {
 #[test]
 fn ciphertexts_out_of_range_are_refused() {
     let [(_, sk), _] = key_pairs();
-    let params = OaepParams::<SHA256>::new(b"");
+    let params = OAEPParams::<SHA256>::new(b"");
     // SP 800-56B Rev. 2 §7.2.2.4 step 2.c: 1 < c < n - 1.
     let mut one = [0u8; 256];
     one[255] = 1;
@@ -444,7 +449,7 @@ fn names_and_strengths() {
     assert_eq!(RSAES_OAEP::<RSA2048, SHA1, SHA1>::MAX_SECURITY_STRENGTH, SecurityStrength::_112bit);
     assert_eq!(
         RSAES_OAEP::<RSA8192, SHA512>::MAX_SECURITY_STRENGTH,
-        <RSA8192 as RsaSize>::STRENGTH
+        <RSA8192 as RSASize>::STRENGTH
     );
     assert_eq!(
         RSAES_OAEP::<RSA8192, SHA512, SHA1>::MAX_SECURITY_STRENGTH,
@@ -455,7 +460,7 @@ fn names_and_strengths() {
         SecurityStrength::_128bit
     );
     // A 28-byte output carries 192 bits, which is RSA-8192's own strength.
-    assert_eq!(<RSA8192 as RsaSize>::STRENGTH, SecurityStrength::_192bit);
+    assert_eq!(<RSA8192 as RSASize>::STRENGTH, SecurityStrength::_192bit);
     assert_eq!(RSAES_OAEP::<RSA8192, SHA224>::MAX_SECURITY_STRENGTH, SecurityStrength::_192bit);
     assert_eq!(
         RSAES_OAEP::<RSA8192, SHA512_224, SHA512>::MAX_SECURITY_STRENGTH,
@@ -468,7 +473,7 @@ fn names_and_strengths() {
 #[test]
 fn the_rng_must_offer_the_algorithms_strength() {
     let [(pk, sk), _] = key_pairs();
-    let params = OaepParams::<SHA256>::new(b"");
+    let params = OAEPParams::<SHA256>::new(b"");
     let key = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::MACKey).unwrap();
     let rng_at = |strength| {
         let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 256, _>(|i| i as u8 ^ 0x5A));
@@ -477,7 +482,7 @@ fn the_rng_must_offer_the_algorithms_strength() {
     };
 
     // RSAES-OAEP-2048 is a 112-bit algorithm.
-    let (ss, ct) = pk.encaps(&mut rng_at(SecurityStrength::_112bit), params).unwrap();
+    let (ct, ss) = pk.encaps(&mut rng_at(SecurityStrength::_112bit), params).unwrap();
     assert_eq!(sk.decaps(&ct, params).unwrap(), ss);
     let ct = pk.transport(&mut rng_at(SecurityStrength::_112bit), params, &key).unwrap();
     assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), [0x42; 32]);
@@ -530,7 +535,7 @@ impl RNG for FailsOnSecondDraw {
 #[test]
 fn an_rng_failure_on_the_seed_leaves_the_outputs_zeroized() {
     let [(pk, _), _] = key_pairs();
-    let params = OaepParams::<SHA256>::new(b"");
+    let params = OAEPParams::<SHA256>::new(b"");
     let mut ct = [0xFFu8; 256];
     let mut ss = KeyMaterial::<32>::from_bytes(&[0xEE; 32]).unwrap();
     assert_eq!(
@@ -550,12 +555,12 @@ fn an_rng_failure_on_the_seed_leaves_the_outputs_zeroized() {
 }
 
 /// The longest key the KEM carries at RSA-2048 with SHA-256, 190 bytes, builds and round
-/// trips; `OaepParams`' doc has the 191-byte case that does not build.
+/// trips; `OAEPParams`' doc has the 191-byte case that does not build.
 #[test]
 fn the_kem_carries_its_longest_key() {
     let [(pk, sk), _] = key_pairs();
-    let params = OaepParams::<SHA256, SHA256, 190>::new(b"");
-    let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
+    let params = OAEPParams::<SHA256, SHA256, 190>::new(b"");
+    let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap();
     assert_eq!(ss.key_len(), 190);
     assert_eq!(sk.decaps(&ct, params).unwrap(), ss);
 }

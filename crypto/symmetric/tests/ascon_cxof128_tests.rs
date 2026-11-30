@@ -6,10 +6,10 @@
 
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::hex;
-use bouncycastle_core::traits::{Hash, Suspendable, XOF, XOFSqueezer};
+use bouncycastle_core::traits::{Hash, Suspendable, XOF, XOFOneShot, XOFSqueezer};
 use bouncycastle_core_test_framework::xof::TestFrameworkXOF;
-use bouncycastle_symmetric::ascon::AsconXof128;
-use bouncycastle_symmetric::ascon::{AsconCXof128, AsconCXof128Squeezer};
+use bouncycastle_symmetric::ascon::AsconXOF128;
+use bouncycastle_symmetric::ascon::{AsconCXOF128, AsconCXOF128Squeezer};
 
 /// Embedded NIST LWC Ascon-CXOF128 vectors `(message, customization Z, 512-bit output)` in hex,
 /// spanning empty/non-empty customization and message. (Counts 1, 2, 3, 35, 36 of
@@ -59,11 +59,17 @@ fn cxof128_embedded_kat() {
         let z = dh(z_hex);
         let expected = dh(md_hex);
 
-        let got = AsconCXof128::with_customization(&z).unwrap().xof(&msg, expected.len());
+        let got = AsconCXOF128::new().with_customization(&z).unwrap().xof(&msg, expected.len());
 
         assert_eq!(got, expected, "msg={msg_hex} z={z_hex}");
+        let mut out = vec![0xFFu8; expected.len()];
+        let n = AsconCXOF128::new().with_customization(&z).unwrap().xof_out(&msg, &mut out);
+        assert_eq!((n, &out), (expected.len(), &expected), "xof_out");
+        // The last customization given is the one in force, the empty one included.
+        let replaced = AsconCXOF128::new().with_customization(b"other").unwrap();
+        assert_eq!(replaced.with_customization(&z).unwrap().xof(&msg, expected.len()), expected);
 
-        // AsconCXof128::default() uses an empty customization string, so the generic XOF
+        // AsconCXOF128::default() uses an empty customization string, so the generic XOF
         // framework, which constructs a fresh value itself, only applies directly to empty-Z
         // vectors. Non-empty customization is exercised explicitly by the other tests below.
         if z.is_empty() {
@@ -73,7 +79,7 @@ fn cxof128_embedded_kat() {
             // non-byte-aligned final input is deliberately unsupported.
             framework.enable_partial_byte_tests = false;
 
-            framework.test_xof(AsconCXof128::new, &msg, &expected);
+            framework.test_xof(AsconCXOF128::new, &msg, &expected);
         }
     }
 }
@@ -82,16 +88,16 @@ fn cxof128_embedded_kat() {
 fn cxof128_domain_separation() {
     let msg = pattern(48);
 
-    let out_z1 = AsconCXof128::with_customization(b"context-1").unwrap().xof(&msg, 64);
+    let out_z1 = AsconCXOF128::new().with_customization(b"context-1").unwrap().xof(&msg, 64);
 
-    let out_z2 = AsconCXof128::with_customization(b"context-2").unwrap().xof(&msg, 64);
+    let out_z2 = AsconCXOF128::new().with_customization(b"context-2").unwrap().xof(&msg, 64);
 
     assert_ne!(out_z1, out_z2, "different customization strings must give different output");
 
     // Empty-customization CXOF128 must differ from XOF128 because the two functions use
     // different initialization/domain separation.
-    let cxof_empty = AsconCXof128::new().xof(&msg, 64);
-    let xof = AsconXof128::new().xof(&msg, 64);
+    let cxof_empty = AsconCXOF128::new().xof(&msg, 64);
+    let xof = AsconXOF128::xof(&msg, 64);
 
     assert_ne!(cxof_empty, xof, "CXOF128 (empty Z) must differ from XOF128");
 }
@@ -101,11 +107,11 @@ fn cxof128_prefix_property_and_streaming() {
     let z = b"cust";
     let msg = pattern(70);
 
-    let full = AsconCXof128::with_customization(z).unwrap().xof(&msg, 100);
+    let full = AsconCXOF128::new().with_customization(z).unwrap().xof(&msg, 100);
 
     // Reading from one squeezer in several calls must produce exactly the same continuous
     // stream as requesting the whole output in one shot.
-    let mut x = AsconCXof128::with_customization(z).unwrap();
+    let mut x = AsconCXOF128::new().with_customization(z).unwrap();
     x.do_update(&msg);
     let mut squeezer = x.into_squeezer();
 
@@ -123,7 +129,7 @@ fn cxof128_prefix_property_and_streaming() {
 
     // Reads smaller than what is left of the last squeezed block are served from it.
     for n in [1usize, 2, 3, 5, 7] {
-        let mut x = AsconCXof128::with_customization(z).unwrap();
+        let mut x = AsconCXOF128::new().with_customization(z).unwrap();
         x.do_update(&msg);
         let mut squeezer = x.into_squeezer();
         let mut piecewise = Vec::new();
@@ -137,7 +143,7 @@ fn cxof128_prefix_property_and_streaming() {
 
     // Absorbing the message in chunks must equal absorbing it in one call.
     for chunk in [1usize, 8, 9, 64] {
-        let mut xc = AsconCXof128::with_customization(z).unwrap();
+        let mut xc = AsconCXOF128::new().with_customization(z).unwrap();
 
         for piece in msg.chunks(chunk) {
             xc.do_update(piece);
@@ -153,20 +159,20 @@ fn cxof128_prefix_property_and_streaming() {
 
 #[test]
 fn cxof128_hash_view_metadata() {
-    let x = AsconCXof128::new();
+    let x = AsconCXOF128::new();
 
     assert_eq!(x.block_bitlen(), 64);
     assert_eq!(x.output_len(), 32);
     assert_eq!(x.hash(b"").len(), 32);
 
     // hash_out writes the 32-byte Hash view and returns how many bytes it wrote.
-    let expected = AsconCXof128::new().hash(b"abc");
+    let expected = AsconCXOF128::new().hash(b"abc");
     let mut out = [0xEEu8; 40];
-    assert_eq!(AsconCXof128::new().hash_out(b"abc", &mut out), 32);
+    assert_eq!(AsconCXOF128::new().hash_out(b"abc", &mut out), 32);
     assert_eq!(&out[..32], &expected[..]);
     assert_eq!(&out[32..], &[0u8; 8]);
     let mut short = [0u8; 10];
-    assert_eq!(AsconCXof128::new().hash_out(b"abc", &mut short), 10);
+    assert_eq!(AsconCXOF128::new().hash_out(b"abc", &mut short), 10);
     assert_eq!(&short[..], &expected[..10]);
 }
 
@@ -174,9 +180,9 @@ fn cxof128_hash_view_metadata() {
 fn cxof128_byte_at_a_time_matches_one_shot() {
     let msg = pattern(40);
 
-    let reference = AsconCXof128::with_customization(b"zz").unwrap().xof(&msg, 48);
+    let reference = AsconCXOF128::new().with_customization(b"zz").unwrap().xof(&msg, 48);
 
-    let mut c = AsconCXof128::with_customization(b"zz").unwrap();
+    let mut c = AsconCXOF128::new().with_customization(b"zz").unwrap();
 
     for &b in &msg {
         c.do_update(&[b]);
@@ -193,44 +199,44 @@ fn cxof128_byte_at_a_time_matches_one_shot() {
 fn cxof128_unsupported_partial_input_returns_err() {
     // num_bits == 0 means there is no partial byte and must behave exactly like ordinary
     // finalization / into_squeezer.
-    assert!(AsconCXof128::new().into_squeezer_partial_bits(0xFF, 0).is_ok());
+    assert!(AsconCXOF128::new().into_squeezer_partial_bits(0xFF, 0).is_ok());
 
-    assert!(AsconCXof128::new().do_final_partial_bits(0x80, 0).is_ok());
+    assert!(AsconCXOF128::new().do_final_partial_bits(0x80, 0).is_ok());
 
     for num_bits in [3usize, 7] {
         assert!(matches!(
-            AsconCXof128::new().into_squeezer_partial_bits(0xA0, num_bits),
+            AsconCXOF128::new().into_squeezer_partial_bits(0xA0, num_bits),
             Err(HashError::InvalidInput(_))
         ));
 
         assert!(matches!(
-            AsconCXof128::new().do_final_partial_bits(0xA0, num_bits),
+            AsconCXOF128::new().do_final_partial_bits(0xA0, num_bits),
             Err(HashError::InvalidInput(_))
         ));
 
         let mut out = [0u8; 32];
 
         assert!(matches!(
-            AsconCXof128::new().do_final_partial_bits_out(0xA0, num_bits, &mut out),
+            AsconCXOF128::new().do_final_partial_bits_out(0xA0, num_bits, &mut out),
             Err(HashError::InvalidInput(_))
         ));
     }
 
     for num_bits in [8usize, 9] {
         assert!(matches!(
-            AsconCXof128::new().into_squeezer_partial_bits(0xFF, num_bits),
+            AsconCXOF128::new().into_squeezer_partial_bits(0xFF, num_bits),
             Err(HashError::InvalidLength(_))
         ));
 
         assert!(matches!(
-            AsconCXof128::new().do_final_partial_bits(0xFF, num_bits),
+            AsconCXOF128::new().do_final_partial_bits(0xFF, num_bits),
             Err(HashError::InvalidLength(_))
         ));
 
         let mut out = [0u8; 32];
 
         assert!(matches!(
-            AsconCXof128::new().do_final_partial_bits_out(0xFF, num_bits, &mut out),
+            AsconCXOF128::new().do_final_partial_bits_out(0xFF, num_bits, &mut out),
             Err(HashError::InvalidLength(_))
         ));
     }
@@ -238,7 +244,7 @@ fn cxof128_unsupported_partial_input_returns_err() {
 
 #[test]
 fn cxof128_absorb_then_squeeze_type_transition() {
-    let mut x = AsconCXof128::with_customization(b"z").unwrap();
+    let mut x = AsconCXOF128::new().with_customization(b"z").unwrap();
     x.do_update(b"data");
 
     let mut squeezer = x.into_squeezer();
@@ -246,7 +252,7 @@ fn cxof128_absorb_then_squeeze_type_transition() {
     let first = squeezer.do_output(8);
     let second = squeezer.do_output(8);
 
-    let whole = AsconCXof128::with_customization(b"z").unwrap().xof(b"data", 16);
+    let whole = AsconCXOF128::new().with_customization(b"z").unwrap().xof(b"data", 16);
 
     assert_eq!(
         [first, second].concat(),
@@ -255,7 +261,7 @@ fn cxof128_absorb_then_squeeze_type_transition() {
     );
 
     // There is deliberately no "absorb after squeeze" runtime test anymore.
-    // `into_squeezer()` consumes the AsconCXof128, and the returned squeezer does not implement
+    // `into_squeezer()` consumes the AsconCXOF128, and the returned squeezer does not implement
     // Hash::do_update, so that invalid state is prevented by the type system.
 }
 
@@ -268,7 +274,7 @@ fn cxof128_suspendable_state() {
     let data: Vec<u8> = (0..30u8).collect();
 
     // Reference: uninterrupted absorb + squeeze under the same customization string.
-    let mut reference = AsconCXof128::with_customization(z).unwrap();
+    let mut reference = AsconCXOF128::new().with_customization(z).unwrap();
     reference.do_update(&data);
 
     let mut expected = [0u8; 40];
@@ -277,14 +283,14 @@ fn cxof128_suspendable_state() {
     // Suspend in the absorbing phase, resume, finish the remaining input, and confirm that
     // the output matches the uninterrupted computation. The customization string has already
     // been folded into the sponge state at construction time.
-    let mut x = AsconCXof128::with_customization(z).unwrap();
+    let mut x = AsconCXOF128::new().with_customization(z).unwrap();
     x.do_update(&data[..5]);
 
     TestFrameworkSuspendableState::new().test(&x);
 
     let serialized = x.clone().suspend();
 
-    let mut resumed = AsconCXof128::from_suspended(serialized).unwrap();
+    let mut resumed = AsconCXOF128::from_suspended(serialized).unwrap();
     resumed.do_update(&data[5..]);
 
     let mut out = [0u8; 40];
@@ -296,16 +302,16 @@ fn cxof128_suspendable_state() {
     let mut busted = serialized;
     busted[3] ^= 0xFF;
 
-    assert!(matches!(AsconCXof128::from_suspended(busted), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconCXOF128::from_suspended(busted), Err(SuspendableError::InvalidData)));
 
     // Cross-type guard: an Ascon-XOF128 state has the same serialized length but a different
     // state tag, so Ascon-CXOF128 must reject it.
-    let mut xof = AsconXof128::new();
+    let mut xof = AsconXOF128::new();
     xof.do_update(&data);
 
     let xof_state = xof.suspend();
 
-    assert!(matches!(AsconCXof128::from_suspended(xof_state), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconCXOF128::from_suspended(xof_state), Err(SuspendableError::InvalidData)));
 
     // An inconsistent buf_pos/squeezing combination must be rejected: buf_pos == RATE (8)
     // is only valid after squeezing has begun.
@@ -315,11 +321,11 @@ fn cxof128_suspendable_state() {
     bad[len - 2] = 8;
     bad[len - 1] = 0;
 
-    assert!(matches!(AsconCXof128::from_suspended(bad), Err(SuspendableError::InvalidData)));
+    assert!(matches!(AsconCXOF128::from_suspended(bad), Err(SuspendableError::InvalidData)));
 
     // Suspend after squeezing has actually begun and confirm that restoring the squeezer
     // continues the same stream.
-    let mut sq = AsconCXof128::with_customization(z).unwrap();
+    let mut sq = AsconCXOF128::new().with_customization(z).unwrap();
     sq.do_update(&data);
 
     let mut sq = sq.into_squeezer();
@@ -329,13 +335,13 @@ fn cxof128_suspendable_state() {
 
     let squeezing_state = sq.clone().suspend();
 
-    // A squeezing state belongs to AsconCXof128Squeezer, not the absorbing AsconCXof128 type.
+    // A squeezing state belongs to AsconCXOF128Squeezer, not the absorbing AsconCXOF128 type.
     assert!(matches!(
-        AsconCXof128::from_suspended(squeezing_state),
+        AsconCXOF128::from_suspended(squeezing_state),
         Err(SuspendableError::InvalidData)
     ));
 
-    let mut resumed_sq = AsconCXof128Squeezer::from_suspended(squeezing_state).unwrap();
+    let mut resumed_sq = AsconCXOF128Squeezer::from_suspended(squeezing_state).unwrap();
 
     let mut tail = [0u8; 35];
     resumed_sq.do_output_out(&mut tail);
@@ -347,15 +353,15 @@ fn cxof128_suspendable_state() {
     assert_eq!(combined, expected, "resuming mid-squeeze must continue the same output stream");
     // A squeezer suspended before its first output is a squeezing state too: it resumes as the
     // squeezer, not as the absorbing type, and continues the same stream.
-    let mut fresh = AsconCXof128::with_customization(z).unwrap();
+    let mut fresh = AsconCXOF128::new().with_customization(z).unwrap();
     fresh.do_update(&data);
     let fresh_state = fresh.into_squeezer().suspend();
     assert!(matches!(
-        AsconCXof128::from_suspended(fresh_state),
+        AsconCXOF128::from_suspended(fresh_state),
         Err(SuspendableError::InvalidData)
     ));
     let mut out = [0u8; 40];
-    AsconCXof128Squeezer::from_suspended(fresh_state).unwrap().do_output_out(&mut out);
+    AsconCXOF128Squeezer::from_suspended(fresh_state).unwrap().do_output_out(&mut out);
     assert_eq!(out, expected, "a squeezer resumed before its first output must give the stream");
 }
 
@@ -364,9 +370,12 @@ fn cxof128_customization_length_bound() {
     // SP 800-232 §5.3: the customization string shall be at most 2048 bits (256 bytes).
     let ok = vec![0u8; 256];
 
-    assert!(AsconCXof128::with_customization(&ok).is_ok());
+    assert!(AsconCXOF128::new().with_customization(&ok).is_ok());
 
     let too_long = vec![0u8; 257];
 
-    assert!(matches!(AsconCXof128::with_customization(&too_long), Err(HashError::InvalidInput(_))));
+    assert!(matches!(
+        AsconCXOF128::new().with_customization(&too_long),
+        Err(HashError::InvalidInput(_))
+    ));
 }

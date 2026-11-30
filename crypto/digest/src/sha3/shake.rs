@@ -6,7 +6,7 @@ use crate::sha3::keccak::{
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
-    Algorithm, FinishToken, Hash, HashOneShot, Suspendable, XOF, XOFSqueezer,
+    Algorithm, FinishToken, Hash, HashOneShot, Suspendable, XOF, XOFOneShot, XOFSqueezer,
 };
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
 
@@ -108,8 +108,8 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     /// the stream [`XOF::into_squeezer`] would. Afterwards the value has begun producing output:
     /// the caller lets it drop, as after a hash final, which is what the token stands for (see
     /// [`FinishToken`]). A second call continues the same stream; anything else that would
-    /// absorb or finish again ([`Hash::do_update`], the hash finals, [`XOF::into_squeezer`],
-    /// [`XOF::xof`]) panics, in every build, and produces nothing.
+    /// absorb or finish again ([`Hash::do_update`], the hash finals, [`XOF::into_squeezer`])
+    /// panics, in every build, and produces nothing.
     pub fn finish_squeezer(&mut self, _token: &FinishToken) -> SHAKEBorrowedSqueezer<'_, PARAMS> {
         // The SHAKE domain separator, "1111" (FIPS 202 s. 6.2).
         self.finish_squeezer_with_suffix(0x0F, 4)
@@ -358,7 +358,7 @@ impl<PARAMS: SHAKEParams> Hash for SHAKEInternal<PARAMS> {
         let n = self.output_len();
         // Per Hash::do_final_out: a short buffer is filled and the output truncated, a long one
         // takes it in its first output_len bytes and zeros after. To fill a longer buffer, use the
-        // XOF spelling -- XOF::xof_out and XOFSqueezer::do_output_out take their length from the
+        // XOF spelling -- XOFOneShot::xof_out and XOFSqueezer::do_output_out take their length from the
         // buffer, which is exactly the difference between a XOF and a hash.
         let written = n.min(output.len());
         output[written..].fill(0);
@@ -487,3 +487,4 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
 
 // The one-shot form: `Default` is the function itself.
 impl<PARAMS: SHAKEParams> HashOneShot for SHAKEInternal<PARAMS> {}
+impl<PARAMS: SHAKEParams> XOFOneShot for SHAKEInternal<PARAMS> {}

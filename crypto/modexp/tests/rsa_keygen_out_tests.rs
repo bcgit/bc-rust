@@ -1,10 +1,11 @@
-//! Key generation into a key the caller holds (`generate_signature_key_out`,
-//! `generate_kem_key_out`, `RSASVE::keygen_out`), and the refusal of a key that was never filled.
+//! Key generation into a key the caller holds (`generate_out`), and the refusal of a key that was
+//! never filled.
 
 use bouncycastle_core::errors::{
     KEMError, KeyMaterialError, KeyTransportError, RNGError, SignatureError,
 };
-use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::key_transport_key::KeyTransportDecryptingKey;
@@ -13,17 +14,16 @@ use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey,
     OneShotVerifyingKey, SigningKey,
 };
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::RNG;
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::RsaPrivateKey;
+use bouncycastle_modexp::rsa::OAEPParams;
+use bouncycastle_modexp::rsa::RSAPrivateKey;
 use bouncycastle_modexp::rsa::rsa_2048::{
-    RSA2048KEMPrivateKey, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PSS_SHA256, RSASVE,
+    RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256, RSA2048KEMPrivateKey,
 };
-use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-use bouncycastle_modexp::rsa::rsassa::sign_from_hash;
-use bouncycastle_modexp::rsa::size::{KemKeyPair, SignatureKeyPair};
+use bouncycastle_modexp::rsa::sign_from_hash;
 use bouncycastle_rng::DefaultRNG;
 
 /// An RNG that fills the first half of what it is asked for and returns the count it wrote.
@@ -56,52 +56,52 @@ const ZEROIZED: KeyMaterialError = KeyMaterialError::ActingOnZeroizedKey;
 fn signature_key_out_signs_under_both_schemes() {
     let msg = b"signed with a key generated in place";
 
-    let mut sk = RsaPrivateKey::<RSASSA_PKCS1_v1_5_SHA256>::zeroized();
-    RSA2048::generate_signature_key_out(&mut DefaultRNG::default(), &mut sk).unwrap();
+    let mut sk = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::zeroized();
+    KeyPairGenerator::generate_out(&mut DefaultRNG::default(), &mut sk).unwrap();
     let pk = sk.pub_key().unwrap();
-    let sig = sk.sign_deterministic(msg, None).unwrap();
-    pk.verify(msg, None, &sig).unwrap();
-    assert!(pk.verify(b"other", None, &sig).is_err());
+    let sig = sk.sign_deterministic(msg, ()).unwrap();
+    pk.verify(msg, (), &sig).unwrap();
+    assert!(pk.verify(b"other", (), &sig).is_err());
 
-    let mut sk = RsaPrivateKey::<RSASSA_PSS_SHA256>::zeroized();
-    RSA2048::generate_signature_key_out(&mut DefaultRNG::default(), &mut sk).unwrap();
+    let mut sk = RSAPrivateKey::<RSA2048_PSS_SHA256>::zeroized();
+    KeyPairGenerator::generate_out(&mut DefaultRNG::default(), &mut sk).unwrap();
     let pk = sk.pub_key().unwrap();
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, None).unwrap();
-    pk.verify(msg, None, &sig).unwrap();
+    let sig = sk.sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    pk.verify(msg, (), &sig).unwrap();
 }
 
 #[test]
 fn kem_key_out_round_trips_under_rsasve_rsasve_kdf_and_oaep() {
     let mut sk = RSA2048KEMPrivateKey::zeroized();
-    RSASVE::keygen_out(&mut DefaultRNG::default(), &mut sk).unwrap();
+    RSA2048KEMPrivateKey::generate_out(&mut DefaultRNG::default(), &mut sk).unwrap();
     let pk = sk.pub_key().unwrap();
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
-    assert_eq!(sk.decaps(&ct, ()).unwrap().ref_to_bytes(), ss.ref_to_bytes());
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
+    assert_eq!(sk.decaps(&ct, RawSharedSecret).unwrap().ref_to_bytes(), ss.ref_to_bytes());
 
     let mut sk = RSA2048KEMPrivateKey::zeroized();
-    RSA2048::generate_kem_key_out(&mut DefaultRNG::default(), &mut sk).unwrap();
+    KeyPairGenerator::generate_out(&mut DefaultRNG::default(), &mut sk).unwrap();
     let pk = sk.pub_key().unwrap();
-    let hkdf = HkdfDescription::<SHA256>::new();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), params).unwrap();
+    let hkdf = HKDFDescription::<SHA256>::new();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), params).unwrap();
     assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), ss.ref_to_bytes());
 
-    let params = OaepParams::<SHA256>::new(b"label");
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), params).unwrap();
+    let params = OAEPParams::<SHA256>::new(b"label");
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), params).unwrap();
     let ss: KeyMaterial<32> = ss;
     assert_eq!(sk.decaps(&ct, params).unwrap().ref_to_bytes(), ss.ref_to_bytes());
 }
 
 #[test]
 fn an_unfilled_signature_key_is_refused() {
-    let sk = RsaPrivateKey::<RSASSA_PKCS1_v1_5_SHA256>::zeroized();
+    let sk = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::zeroized();
     assert_eq!(sk.pub_key().unwrap_err(), SignatureError::KeyMaterialError(ZEROIZED));
     assert_eq!(
-        sk.sign_deterministic(b"message", None).unwrap_err(),
+        sk.sign_deterministic(b"message", ()).unwrap_err(),
         SignatureError::KeyMaterialError(ZEROIZED)
     );
     assert!(matches!(
-        sk.create_signer_deterministic(None),
+        sk.create_signer_deterministic(()),
         Err(SignatureError::KeyMaterialError(ZEROIZED))
     ));
     assert_eq!(
@@ -111,13 +111,13 @@ fn an_unfilled_signature_key_is_refused() {
 
     // Refused when the signer is made, before the salt is drawn: an RNG that writes short
     // would otherwise be the error.
-    let sk = RsaPrivateKey::<RSASSA_PSS_SHA256>::zeroized();
+    let sk = RSAPrivateKey::<RSA2048_PSS_SHA256>::zeroized();
     assert_eq!(
-        sk.sign(&mut WritesHalf, b"message", None).unwrap_err(),
+        sk.sign(b"message", (), &mut WritesHalf).unwrap_err(),
         SignatureError::KeyMaterialError(ZEROIZED)
     );
     assert!(matches!(
-        sk.create_signer(&mut WritesHalf, None),
+        sk.create_signer((), &mut WritesHalf),
         Err(SignatureError::KeyMaterialError(ZEROIZED))
     ));
     assert_eq!(
@@ -131,13 +131,13 @@ fn an_unfilled_kem_key_is_refused() {
     let sk = RSA2048KEMPrivateKey::zeroized();
     let ct = [0x01u8; 256];
     assert!(matches!(sk.pub_key(), Err(KEMError::KeyMaterialError(ZEROIZED))));
-    assert!(matches!(sk.decaps(&ct, ()), Err(KEMError::KeyMaterialError(ZEROIZED))));
+    assert!(matches!(sk.decaps(&ct, RawSharedSecret), Err(KEMError::KeyMaterialError(ZEROIZED))));
 
-    let hkdf = HkdfDescription::<SHA256>::new();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
     assert!(matches!(sk.decaps(&ct, params), Err(KEMError::KeyMaterialError(ZEROIZED))));
 
-    let params = OaepParams::<SHA256>::new(b"label");
+    let params = OAEPParams::<SHA256>::new(b"label");
     let r: Result<KeyMaterial<32>, KEMError> = sk.decaps(&ct, params);
     assert!(matches!(r, Err(KEMError::KeyMaterialError(ZEROIZED))));
     let mut key = KeyMaterial::<32>::new();
@@ -150,16 +150,19 @@ fn an_unfilled_kem_key_is_refused() {
 /// A failed generation leaves the key zeroized, even one that held a key before.
 #[test]
 fn a_failed_generation_leaves_the_key_unfilled() {
-    let mut sk = RsaPrivateKey::<RSASSA_PSS_SHA256>::zeroized();
-    RSA2048::generate_signature_key_out(&mut DefaultRNG::default(), &mut sk).unwrap();
+    let mut sk = RSAPrivateKey::<RSA2048_PSS_SHA256>::zeroized();
+    KeyPairGenerator::generate_out(&mut DefaultRNG::default(), &mut sk).unwrap();
     assert!(matches!(
-        RSA2048::generate_signature_key_out(&mut WritesHalf, &mut sk),
+        KeyPairGenerator::generate_out(&mut WritesHalf, &mut sk),
         Err(SignatureError::RNGError(_))
     ));
     assert_eq!(sk.pub_key().unwrap_err(), SignatureError::KeyMaterialError(ZEROIZED));
 
     let mut sk = RSA2048KEMPrivateKey::zeroized();
-    RSASVE::keygen_out(&mut DefaultRNG::default(), &mut sk).unwrap();
-    assert!(matches!(RSASVE::keygen_out(&mut WritesHalf, &mut sk), Err(KEMError::RNGError(_))));
+    RSA2048KEMPrivateKey::generate_out(&mut DefaultRNG::default(), &mut sk).unwrap();
+    assert!(matches!(
+        RSA2048KEMPrivateKey::generate_out(&mut WritesHalf, &mut sk),
+        Err(KEMError::RNGError(_))
+    ));
     assert!(matches!(sk.pub_key(), Err(KEMError::KeyMaterialError(ZEROIZED))));
 }

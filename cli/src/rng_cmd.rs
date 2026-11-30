@@ -6,7 +6,7 @@ use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
 use bouncycastle::core::traits::{RNG, RNGExt};
 use bouncycastle::rng::hazmat::NewUninitialized;
-use bouncycastle::rng::{HashDRBG_SHA256, HashDRBG_SHA512, Sp80090ADrbg};
+use bouncycastle::rng::{HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG};
 use clap::ValueEnum;
 use std::process::exit;
 
@@ -45,7 +45,7 @@ pub(crate) fn rng_cmd(
 /// stream, which is the point, and the reason the help calls it hazardous. With no nonce, the
 /// seed must carry 3/2 of the instance's strength (Section 9.1), which the library checks by its
 /// length.
-fn seeded<D: NewUninitialized + Sp80090ADrbg>(file: &str, strength: SecurityStrength) -> D {
+fn seeded<D: NewUninitialized + SP800_90A_DRBG>(file: &str, strength: SecurityStrength) -> D {
     let mut seed = read_secret_file(file);
     do_hazardous_operations(&mut seed, |seed| seed.set_key_type(KeyType::Seed)).unwrap_or_else(
         |e| {

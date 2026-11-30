@@ -14,10 +14,12 @@
 //! ## Generating Keys
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //! ```
 //! That's it. That will use the library's default OS-backend RNG.
 //!
@@ -25,6 +27,8 @@
 //! a full private key as needed. This is offered through the library's [`KeyMaterialTrait`] object:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType, KeyMaterialTrait};
 //! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
 //! use bouncycastle_core::hex as hex;
@@ -34,7 +38,7 @@
 //!     KeyType::Seed,
 //! ).unwrap();
 //!
-//! let (pk, sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+//! let (pk, sk) = MLDSA65PrivateKey::from_seed(&seed).unwrap();
 //! ```
 //!
 //! Into keys the caller holds, so that the private key is built where it will live and no copy
@@ -55,6 +59,8 @@
 //! ## Generating and Verifying Signatures
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
 //! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 //! use bouncycastle_rng::HashDRBG_SHA512;
@@ -62,13 +68,13 @@
 //!
 //! let msg = b"The quick brown fox";
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let sig = sk.sign(&mut rng, msg, None).unwrap();
+//! let sig = sk.sign(msg, b"", &mut rng).unwrap();
 //! // This is the signature value that you can save to a file or whatever you need.
 //!
-//! match pk.verify(msg, None, &sig) {
+//! match pk.verify(msg, b"", &sig) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),

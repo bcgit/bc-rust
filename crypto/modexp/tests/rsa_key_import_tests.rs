@@ -10,13 +10,13 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::traits::PrivateKey;
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
-};
 use bouncycastle_modexp::rsa::rsa_2048::{
-    RSA2048KEMPrivateKey, RSA2048KEMPublicKey, RSASSA_PKCS1_v1_5_SHA256,
+    RSA2048_PKCS1_v1_5_SHA256, RSA2048KEMPrivateKey, RSA2048KEMPublicKey,
 };
-use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
+};
+use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle_rng::DefaultRNG;
 
 const P: [u64; 16] = [
@@ -54,8 +54,8 @@ const E_BE: [u8; 3] = [0x01, 0x00, 0x01];
 const TOO_LONG: SignatureError =
     SignatureError::DecodingError("an RSA key integer is longer than the key size allows");
 
-fn reference() -> RsaPrivateComponents<RSA2048> {
-    RsaPrivateComponents::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, E).unwrap()
+fn reference() -> RSAPrivateComponents<RSA2048> {
+    RSAPrivateComponents::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, E).unwrap()
 }
 
 fn be(limbs: &[u64; 16]) -> [u8; 128] {
@@ -92,15 +92,15 @@ fn gcd(mut a: u64, mut b: u64) -> u64 {
 
 #[test]
 fn from_primes_rebuilds_the_published_crt_components() {
-    assert_eq!(RsaPrivateComponents::<RSA2048>::from_primes(&P, &Q, E).unwrap(), reference());
+    assert_eq!(RSAPrivateComponents::<RSA2048>::from_primes(&P, &Q, E).unwrap(), reference());
     // The primes the other way round are the same key pair, with its own qInv.
-    let swapped = RsaPrivateComponents::<RSA2048>::from_primes(&Q, &P, E).unwrap();
+    let swapped = RSAPrivateComponents::<RSA2048>::from_primes(&Q, &P, E).unwrap();
     assert_eq!(swapped.n(), reference().n());
     let msg = b"signed by the key with its primes swapped";
-    let sig = swapped.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(msg, None).unwrap();
-    RsaPublicKey::<RSASSA_PKCS1_v1_5_SHA256>::new(reference().n(), E)
+    let sig = swapped.key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(msg, ()).unwrap();
+    RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::new(reference().n(), E)
         .unwrap()
-        .verify(msg, None, &sig)
+        .verify(msg, (), &sig)
         .unwrap();
 }
 
@@ -108,9 +108,9 @@ fn from_primes_rebuilds_the_published_crt_components() {
 fn from_be_crt_and_from_be_primes_take_integers_of_any_length() {
     let (p, q, d_p, d_q, q_inv) = (be(&P), be(&Q), be(&D_P), be(&D_Q), be(&Q_INV));
     let exact =
-        RsaPrivateComponents::<RSA2048>::from_be_crt(&p, &q, &d_p, &d_q, &q_inv, &E_BE).unwrap();
+        RSAPrivateComponents::<RSA2048>::from_be_crt(&p, &q, &d_p, &d_q, &q_inv, &E_BE).unwrap();
     assert_eq!(exact, reference());
-    let padded_key = RsaPrivateComponents::<RSA2048>::from_be_crt(
+    let padded_key = RSAPrivateComponents::<RSA2048>::from_be_crt(
         &padded(&p, 1),
         &padded(&q, 7),
         &padded(&d_p, 129),
@@ -121,7 +121,7 @@ fn from_be_crt_and_from_be_primes_take_integers_of_any_length() {
     .unwrap();
     assert_eq!(padded_key, reference());
     assert_eq!(
-        RsaPrivateComponents::<RSA2048>::from_be_primes(&p, &padded(&q, 3), &E_BE).unwrap(),
+        RSAPrivateComponents::<RSA2048>::from_be_primes(&p, &padded(&q, 3), &E_BE).unwrap(),
         reference()
     );
 }
@@ -132,22 +132,22 @@ fn an_integer_wider_than_its_place_is_refused() {
     let mut long = vec![0x01u8];
     long.extend_from_slice(&q_inv);
     assert_eq!(
-        RsaPrivateComponents::<RSA2048>::from_be_crt(&p, &q, &d_p, &d_q, &long, &E_BE),
+        RSAPrivateComponents::<RSA2048>::from_be_crt(&p, &q, &d_p, &d_q, &long, &E_BE),
         Err(TOO_LONG)
     );
     let mut long_p = vec![0x80u8];
     long_p.extend_from_slice(&p);
-    assert_eq!(RsaPrivateComponents::<RSA2048>::from_be_primes(&long_p, &q, &E_BE), Err(TOO_LONG));
+    assert_eq!(RSAPrivateComponents::<RSA2048>::from_be_primes(&long_p, &q, &E_BE), Err(TOO_LONG));
     let mut long_n = vec![0x01u8];
     long_n.extend_from_slice(&n_be());
-    assert_eq!(RsaPublicComponents::<RSA2048>::from_be(&long_n, &E_BE), Err(TOO_LONG));
+    assert_eq!(RSAPublicComponents::<RSA2048>::from_be(&long_n, &E_BE), Err(TOO_LONG));
     let wide_e = [0x01, 0, 0, 0, 0, 0, 0, 0x01, 0x01];
     assert_eq!(
-        RsaPublicComponents::<RSA2048>::from_be(&n_be(), &wide_e),
+        RSAPublicComponents::<RSA2048>::from_be(&n_be(), &wide_e),
         Err(SignatureError::DecodingError("RSA public exponent must be below 2^64"))
     );
     assert_eq!(
-        RsaPrivateComponents::<RSA2048>::from_be_primes(&p, &q, &wide_e),
+        RSAPrivateComponents::<RSA2048>::from_be_primes(&p, &q, &wide_e),
         Err(SignatureError::DecodingError("RSA public exponent must be below 2^64"))
     );
 }
@@ -155,19 +155,19 @@ fn an_integer_wider_than_its_place_is_refused() {
 #[test]
 fn from_be_builds_the_public_key_and_checks_it_as_new_does() {
     let n = n_be();
-    let pk = RsaPublicComponents::<RSA2048>::from_be(&padded(&n, 2), &E_BE).unwrap();
-    assert_eq!(pk, RsaPublicComponents::<RSA2048>::new(reference().n(), E).unwrap());
+    let pk = RSAPublicComponents::<RSA2048>::from_be(&padded(&n, 2), &E_BE).unwrap();
+    assert_eq!(pk, RSAPublicComponents::<RSA2048>::new(reference().n(), E).unwrap());
     // Without its top byte the modulus is short of the size.
     assert_eq!(
-        RsaPublicComponents::<RSA2048>::from_be(&n[1..], &E_BE),
+        RSAPublicComponents::<RSA2048>::from_be(&n[1..], &E_BE),
         Err(SignatureError::DecodingError("RSA modulus must have its top bit set"))
     );
-    assert!(RsaPublicComponents::<RSA2048>::from_be(&n, &[0x01, 0x00, 0x00]).is_err());
+    assert!(RSAPublicComponents::<RSA2048>::from_be(&n, &[0x01, 0x00, 0x00]).is_err());
 }
 
 #[test]
 fn from_primes_refuses_what_makes_no_key() {
-    type C = RsaPrivateComponents<RSA2048>;
+    type C = RSAPrivateComponents<RSA2048>;
     let mut even = P;
     even[0] ^= 1;
     assert_eq!(C::from_primes(&even, &Q, E), Err(SignatureError::DecodingError("p must be odd")));
@@ -219,17 +219,17 @@ fn from_primes_refuses_what_makes_no_key() {
 #[test]
 fn a_generated_key_survives_the_trip_through_its_primes() {
     let (_, sk) = RSA2048::keygen(&mut DefaultRNG::default()).unwrap();
-    let encoded = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().encode();
+    let encoded = sk.key::<RSA2048_PKCS1_v1_5_SHA256>().encode();
     let (p, rest) = encoded.split_at(128);
     let (q, rest) = rest.split_at(128);
     let e = &rest[3 * 128..];
-    assert_eq!(RsaPrivateComponents::<RSA2048>::from_be_primes(p, q, e).unwrap(), sk);
+    assert_eq!(RSAPrivateComponents::<RSA2048>::from_be_primes(p, q, e).unwrap(), sk);
 }
 
 #[test]
 fn the_key_types_forward_to_the_components() {
-    type Sk = RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA256>;
-    type Pk = RsaPublicKey<RSASSA_PKCS1_v1_5_SHA256>;
+    type Sk = RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>;
+    type Pk = RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>;
     let (p, q, d_p, d_q, q_inv) = (be(&P), be(&Q), be(&D_P), be(&D_Q), be(&Q_INV));
     let sk = Sk::from_primes(&P, &Q, E).unwrap();
     assert_eq!(sk, Sk::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, E).unwrap());
@@ -237,7 +237,7 @@ fn the_key_types_forward_to_the_components() {
     assert_eq!(sk, Sk::from_be_crt(&p, &q, &d_p, &d_q, &q_inv, &E_BE).unwrap());
     let pk = Pk::from_be(&n_be(), &E_BE).unwrap();
     let msg = b"signed by a key built from its primes";
-    pk.verify(msg, None, &sk.sign_deterministic(msg, None).unwrap()).unwrap();
+    pk.verify(msg, (), &sk.sign_deterministic(msg, ()).unwrap()).unwrap();
 
     let kem = RSA2048KEMPrivateKey::from_primes(&P, &Q, E).unwrap();
     assert_eq!(

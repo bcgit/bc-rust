@@ -21,10 +21,10 @@ use crate::traits::{
 ///
 /// ```text
 /// let sk = ECDSAPrivateKey::<P256, RIPEMD160>::from_bytes(d)?;
-/// sk.sign_deterministic(msg, None);                               // does not compile
+/// sk.sign_deterministic(msg, ());                                 // does not compile
 /// let sk = sk.with_hash::<WithoutCollisionResistance<RIPEMD160>>();
-/// let sig = sk.sign_deterministic(msg, None)?;
-/// ECDSAPublicKey::<P256, RIPEMD160>::from_bytes(q)?.verify(msg, None, &sig)?;
+/// let sig = sk.sign_deterministic(msg, ())?;
+/// ECDSAPublicKey::<P256, RIPEMD160>::from_bytes(q)?.verify(msg, (), &sig)?;
 /// ```
 ///
 /// # 🚨 Security Considerations 🚨

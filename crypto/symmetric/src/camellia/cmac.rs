@@ -2,12 +2,12 @@
 //! module root re-exports.
 
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Cmac;
+use crate::modes::CMACWorker;
 
-/// Camellia-128 in CMAC: the `Cmac` worker of `bouncycastle_symmetric::modes` over the Camellia permutation, a
+/// Camellia-128 in CMAC: the `CMACWorker` worker of `bouncycastle_symmetric::modes` over the Camellia permutation, a
 /// `MACGenerator` (`Dir = Encrypting`) or `MACVerifier` (`Dir = Decrypting`) with a 16-byte tag,
-/// from an `Camellia128Key<CMAC>` of `KeyType::MACKey` material through `MacGenerationKey` and
-/// `MacVerificationKey`. The construction, the key requirements and the security considerations
+/// from an `Camellia128Key<CMAC>` of `KeyType::MACKey` material through `MACGenerationKey` and
+/// `MACVerificationKey`. The construction, the key requirements and the security considerations
 /// are those of [`crate::modes::cmac`] and, alias for alias, of `AES_CMAC_128` in
 /// `bouncycastle_symmetric::aes`; only the permutation differs.
 ///
@@ -17,7 +17,7 @@ use crate::modes::Cmac;
 /// use bouncycastle_symmetric::camellia::Camellia256Key;
 /// use bouncycastle_symmetric::modes::CMAC;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 /// use bouncycastle_core::traits::MACGenerator;
 ///
 /// let material = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::MACKey).unwrap();
@@ -36,12 +36,12 @@ use crate::modes::Cmac;
 /// A key is the expanded schedule plus the two 16-byte subkeys: 240, 304 and 304 bytes for
 /// Camellia-128, -192 and -256. A worker borrows that and adds 48 bytes, as under AES.
 #[allow(non_camel_case_types)]
-pub type Camellia_CMAC_128<'k, Dir> = Cmac<'k, Camellia128Internal, Dir, 16>;
+pub type Camellia_CMAC_128<'k, Dir> = CMACWorker<'k, Camellia128Internal, Dir, 16>;
 
 /// Camellia-192 in CMAC. See [`Camellia_CMAC_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CMAC_192<'k, Dir> = Cmac<'k, Camellia192Internal, Dir, 16>;
+pub type Camellia_CMAC_192<'k, Dir> = CMACWorker<'k, Camellia192Internal, Dir, 16>;
 
 /// Camellia-256 in CMAC. See [`Camellia_CMAC_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CMAC_256<'k, Dir> = Cmac<'k, Camellia256Internal, Dir, 16>;
+pub type Camellia_CMAC_256<'k, Dir> = CMACWorker<'k, Camellia256Internal, Dir, 16>;

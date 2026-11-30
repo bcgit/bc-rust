@@ -1,13 +1,13 @@
 //! AES-GCM through the shared conformance suites.
 //!
-//! What is checked here is that all three key lengths reach the shared `AeadEncryptionKey` /
-//! `AeadDecryptionKey` conformance suite (`TestFrameworkAEADCipher`), that the inline
+//! What is checked here is that all three key lengths reach the shared `AEADEncryptionKey` /
+//! `AEADDecryptionKey` conformance suite (`TestFrameworkAEADCipher`), that the inline
 //! `ciphertext || tag` layout holds at every byte-boundary edge (`TestFrameworkAEADTaggedLayout`),
 //! and that a fresh nonce is generated per encryption. Algorithm correctness itself is pinned by
 //! the ACVP and bc-java known-answer suites beside this file.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core_test_framework::aead::TestFrameworkAEADCipher;
 use bouncycastle_core_test_framework::aead::TestFrameworkAEADTaggedLayout;
 use bouncycastle_rng::HashDRBG_SHA512;

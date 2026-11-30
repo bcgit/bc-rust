@@ -103,7 +103,7 @@ pub(crate) struct ParameterSet<
     keygen_from_seed: fn(&KeyMaterial<MLDSA_SEED_LEN>) -> Result<(PK, SK), SignatureError>,
     keypair_consistency_check: fn(&PK, &SK) -> Result<(), SignatureError>,
     pk_of: fn(&SK) -> PK,
-    mu_builder: fn(&PK, Option<&[u8]>) -> Result<MuBuilder, SignatureError>,
+    mu_builder: fn(&PK, &[u8]) -> Result<MuBuilder, SignatureError>,
     sign_mu: fn(&SK, &[u8; MLDSA_MU_LEN], &mut dyn RNG) -> Result<[u8; SIG_LEN], SignatureError>,
     sign_mu_deterministic: fn(&SK, &[u8; MLDSA_MU_LEN]) -> Result<[u8; SIG_LEN], SignatureError>,
     verify_mu: fn(&PK, &[u8; MLDSA_MU_LEN], &[u8; SIG_LEN]) -> Result<(), SignatureError>,
@@ -226,7 +226,7 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
         }
         MLDSAAction::Sign => {
             let ctx = read_ctx(files.ctx);
-            let ctx = Some(ctx.as_slice());
+            let ctx = ctx.as_slice();
             // `exit` runs no destructors, so the key and the signer are dropped before a
             // failure is reported or the signature written.
             let sig = {
@@ -234,7 +234,7 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
                 let mut rng = HashDRBG_SHA512::new_from_os();
                 match (prehash, deterministic) {
                     (None, false) => sk
-                        .create_signer(&mut rng, ctx)
+                        .create_signer(ctx, &mut rng)
                         .map_err(SignFailure::Start)
                         .and_then(sign_stream),
                     (None, true) => sk
@@ -276,7 +276,7 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
         MLDSAAction::Verify => {
             let pk = parse_pk(set, &read_required_file(files.pk, "pkfile"));
             let ctx = read_ctx(files.ctx);
-            let ctx = Some(ctx.as_slice());
+            let ctx = ctx.as_slice();
             let sig = read_required_file(files.sig, "sigfile");
             match prehash {
                 None => {
@@ -311,7 +311,7 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
             refuse_mu_with_prehash(prehash);
             let pk = parse_pk(set, &read_required_file(files.pk, "pkfile"));
             let ctx = read_ctx(files.ctx);
-            let mut mb = (set.mu_builder)(&pk, Some(&ctx)).unwrap_or_else(|e| signer_error(e));
+            let mut mb = (set.mu_builder)(&pk, &ctx).unwrap_or_else(|e| signer_error(e));
             stream_stdin(|chunk| mb.do_update(chunk));
             write_bytes_or_hex(&mb.do_final(), output_hex);
         }
@@ -412,7 +412,7 @@ impl SignFailure {
 fn sign_ph<P, H, const SIG_LEN: usize>(
     sk: &MLDSAPrivateKey<P>,
     rng: &mut dyn RNG,
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     deterministic: bool,
 ) -> Result<[u8; SIG_LEN], SignFailure>
 where
@@ -423,12 +423,12 @@ where
     if deterministic {
         sk.create_signer_deterministic(ctx).map_err(SignFailure::Start).and_then(sign_stream)
     } else {
-        sk.create_signer(rng, ctx).map_err(SignFailure::Start).and_then(sign_stream)
+        sk.create_signer(ctx, rng).map_err(SignFailure::Start).and_then(sign_stream)
     }
 }
 
 /// Verifies stdin against `sig` with the pre-hash `H`.
-fn verify_ph<P, H, const SIG_LEN: usize>(pk: &MLDSAPublicKey<P>, ctx: Option<&[u8]>, sig: &[u8])
+fn verify_ph<P, H, const SIG_LEN: usize>(pk: &MLDSAPublicKey<P>, ctx: &[u8], sig: &[u8])
 where
     P: SignatureLen<SIG_LEN>,
     H: PreHash,

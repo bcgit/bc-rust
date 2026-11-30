@@ -3,7 +3,7 @@
 
 use crate::camellia::BLOCK_LEN;
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Cfb;
+use crate::modes::CFBWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -24,7 +24,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// The segment size is the full block, so these are **CFB128**. SP 800-38A's `s = 8` variant is a
 /// different, non-interoperable mode with its own aliases --
 /// [`Camellia_CFB8_128`](crate::camellia::Camellia_CFB8_128) and friends -- and `s = 1` is not implemented;
-/// see the `bouncycastle_symmetric::modes::Cfb` docs.
+/// see the `bouncycastle_symmetric::modes::CFBWorker` docs.
 ///
 /// ```
 /// use bouncycastle_symmetric::camellia::Camellia128Key;
@@ -62,12 +62,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(rest, [1u8; 30]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type Camellia_CFB_128<'k, Dir> = Cfb<'k, Camellia128Internal, Dir, BLOCK_LEN>;
+pub type Camellia_CFB_128<'k, Dir> = CFBWorker<'k, Camellia128Internal, Dir, BLOCK_LEN>;
 
 /// Camellia-192 in CFB128 mode. See [`Camellia_CFB_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CFB_192<'k, Dir> = Cfb<'k, Camellia192Internal, Dir, BLOCK_LEN>;
+pub type Camellia_CFB_192<'k, Dir> = CFBWorker<'k, Camellia192Internal, Dir, BLOCK_LEN>;
 
 /// Camellia-256 in CFB128 mode. See [`Camellia_CFB_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CFB_256<'k, Dir> = Cfb<'k, Camellia256Internal, Dir, BLOCK_LEN>;
+pub type Camellia_CFB_256<'k, Dir> = CFBWorker<'k, Camellia256Internal, Dir, BLOCK_LEN>;

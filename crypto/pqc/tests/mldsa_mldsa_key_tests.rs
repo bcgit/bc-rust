@@ -5,18 +5,19 @@ mod mldsa_key_tests {
     use bouncycastle_core::hex;
     use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
     use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::traits::KeyPairFromSeed;
+    use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_core::traits::{PrivateKey, PublicKey};
     use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
     use bouncycastle_pqc::mldsa::{
-        MLDSA44, MLDSA44PrivateKey, MLDSA44PrivateKeyExpanded, MLDSA44PublicKey,
-        MLDSA44PublicKeyExpanded, MLDSA65, MLDSA65PrivateKey, MLDSA65PrivateKeyExpanded,
-        MLDSA65PublicKey, MLDSA65PublicKeyExpanded, MLDSA87, MLDSA87PrivateKey,
-        MLDSA87PrivateKeyExpanded, MLDSA87PublicKey, MLDSA87PublicKeyExpanded,
-        MLDSAPrivateKeyTrait, MLDSATrait,
-    };
-    use bouncycastle_pqc::mldsa::{
         MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA87_PK_LEN,
         MLDSA87_SK_LEN,
+    };
+    use bouncycastle_pqc::mldsa::{
+        MLDSA44PrivateKey, MLDSA44PrivateKeyExpanded, MLDSA44PublicKey, MLDSA44PublicKeyExpanded,
+        MLDSA65PrivateKey, MLDSA65PrivateKeyExpanded, MLDSA65PublicKey, MLDSA65PublicKeyExpanded,
+        MLDSA87PrivateKey, MLDSA87PrivateKeyExpanded, MLDSA87PublicKey, MLDSA87PublicKeyExpanded,
+        MLDSAPrivateKeyTrait,
     };
     use bouncycastle_rng::DefaultRNG;
 
@@ -25,13 +26,13 @@ mod mldsa_key_tests {
         let tf = TestFrameworkSignatureKeys::new();
 
         tf.test_keys::<MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_PK_LEN, MLDSA44_SK_LEN>(|| {
-            MLDSA44::keygen(&mut DefaultRNG::default())
+            MLDSA44PrivateKey::generate(&mut DefaultRNG::default())
         });
         tf.test_keys::<MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_PK_LEN, MLDSA65_SK_LEN>(|| {
-            MLDSA65::keygen(&mut DefaultRNG::default())
+            MLDSA65PrivateKey::generate(&mut DefaultRNG::default())
         });
         tf.test_keys::<MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_PK_LEN, MLDSA87_SK_LEN>(|| {
-            MLDSA87::keygen(&mut DefaultRNG::default())
+            MLDSA87PrivateKey::generate(&mut DefaultRNG::default())
         });
     }
 
@@ -69,11 +70,11 @@ mod mldsa_key_tests {
         )
         .unwrap();
 
-        let (pk1, sk1) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk1, sk1) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let pk1_bytes = pk1.encode();
         let sk1_bytes = sk1.encode();
 
-        let (pk2, sk2) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk2, sk2) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let pk2_bytes = pk2.encode();
         assert_eq!(pk1_bytes, pk2_bytes);
 
@@ -94,7 +95,7 @@ mod mldsa_key_tests {
 
         /* Expanded keys borrow the plain key, whose encoding is theirs */
 
-        let (pk1, sk1) = MLDSA65::keygen_from_seed(&seed).unwrap();
+        let (pk1, sk1) = MLDSA65PrivateKey::from_seed(&seed).unwrap();
         let pk1_expanded = MLDSA65PublicKeyExpanded::from(&pk1);
         let sk1_expanded = MLDSA65PrivateKeyExpanded::from(&sk1);
         assert_eq!(pk1_expanded.key().encode(), pk1.encode());
@@ -112,7 +113,7 @@ mod mldsa_key_tests {
 
         // todo change mlkem to also hold the whole keymaterial?
 
-        let (_pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
 
         assert_eq!(sk.seed(), Some(&seed));
 
@@ -136,53 +137,53 @@ mod mldsa_key_tests {
         .unwrap();
 
         // MLDSA44
-        let (_pk, sk) = MLDSA44::keygen_from_seed(&seed128).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed128).unwrap();
         assert_eq!(sk.seed(), Some(&seed128));
 
-        let (_pk, sk) = MLDSA44::keygen_from_seed(&seed192).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed192).unwrap();
         assert_eq!(sk.seed(), Some(&seed192));
 
-        let (_pk, sk) = MLDSA44::keygen_from_seed(&seed256).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed256).unwrap();
         assert_eq!(sk.seed(), Some(&seed256));
 
         // MLDSA65
-        match MLDSA65::keygen_from_seed(&seed128) {
+        match MLDSA65PrivateKey::from_seed(&seed128) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => {
                 panic!("unexpected error")
             }
         }
 
-        let (_pk, sk) = MLDSA65::keygen_from_seed(&seed192).unwrap();
+        let (_pk, sk) = MLDSA65PrivateKey::from_seed(&seed192).unwrap();
         assert_eq!(sk.seed(), Some(&seed192));
 
-        let (_pk, sk) = MLDSA65::keygen_from_seed(&seed256).unwrap();
+        let (_pk, sk) = MLDSA65PrivateKey::from_seed(&seed256).unwrap();
         assert_eq!(sk.seed(), Some(&seed256));
 
         // MLDSA87
-        match MLDSA87::keygen_from_seed(&seed128) {
+        match MLDSA87PrivateKey::from_seed(&seed128) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => {
                 panic!("unexpected error")
             }
         }
-        match MLDSA87::keygen_from_seed(&seed192) {
+        match MLDSA87PrivateKey::from_seed(&seed192) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => {
                 panic!("unexpected error")
             }
         }
-        let (_pk, sk) = MLDSA87::keygen_from_seed(&seed256).unwrap();
+        let (_pk, sk) = MLDSA87PrivateKey::from_seed(&seed256).unwrap();
         assert_eq!(sk.seed(), Some(&seed256));
 
         // now load a key from bytes so that it doesn't have a seed
-        let (_pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = sk.encode();
         let sk_no_seed = MLDSA44PrivateKey::from_bytes(&sk_bytes).unwrap();
         assert!(sk_no_seed.seed().is_none());
 
         /* Expanded key */
-        let (_pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let sk_expanded = MLDSA44PrivateKeyExpanded::from(&sk);
         match sk_expanded.seed() {
             Some(s) => assert_eq!(s, &seed),
@@ -225,7 +226,7 @@ mod mldsa_key_tests {
 
         // key is wrong length
 
-        let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         // too small
         let pk_bytes = pk.encode();
         let sk_bytes = sk.encode();
@@ -259,7 +260,7 @@ mod mldsa_key_tests {
     fn test_eq() {
         // MLDSA-44
         {
-            let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+            let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
             // basic equality checks
             assert_eq!(pk, pk);
@@ -287,7 +288,7 @@ mod mldsa_key_tests {
         // MLDSA-65
         mldsa65();
         fn mldsa65() {
-            let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+            let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
             // basic equality checks
             assert_eq!(pk, pk);
@@ -311,7 +312,7 @@ mod mldsa_key_tests {
         // MLDSA-87
         mldsa87();
         fn mldsa87() {
-            let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
+            let (pk, sk) = MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
             // basic equality checks
             assert_eq!(pk, pk);
@@ -335,7 +336,7 @@ mod mldsa_key_tests {
         /* Expanded keys */
         expanded_keys();
         fn expanded_keys() {
-            let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+            let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
             let pk_expanded = MLDSA65PublicKeyExpanded::from(&pk);
             let sk_expanded = MLDSA65PrivateKeyExpanded::from(&sk);
 
@@ -367,9 +368,9 @@ mod mldsa_key_tests {
     /// Tests that no private data is displayed
     #[test]
     fn test_display() {
-        let (pk44, sk44) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
-        let (pk65, sk65) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
-        let (pk87, sk87) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk44, sk44) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let (pk65, sk65) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let (pk87, sk87) = MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         /*** MLDSAPublicKey ***/
         // fmt

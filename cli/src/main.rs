@@ -83,7 +83,7 @@ use bouncycastle::digest::concatkdf::{
 };
 use bouncycastle::digest::x963kdf::{X963KDF_SHA256, X963KDF_SHA384, X963KDF_SHA512};
 use bouncycastle::symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use bouncycastle::symmetric::aes::{AES_GCM_SIV_128, AES_GCM_SIV_256};
+use bouncycastle::symmetric::aes::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key};
 use bouncycastle::symmetric::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
 use bouncycastle::symmetric::camellia::hazmat::{
     Camellia128Internal, Camellia192Internal, Camellia256Internal,
@@ -2303,7 +2303,7 @@ enum Subcommands {
     /// bytes it is given: a trailing newline is part of it. The working memory is
     /// `128 * r * (N + p + 1)` bytes.
     #[command(name = "scrypt")]
-    SCrypt {
+    Scrypt {
         /// log2 of the CPU/memory cost parameter N: 14 is N = 16384.
         #[arg(short = 'n', long)]
         log2_n: u8,
@@ -4953,7 +4953,7 @@ enum Subcommands {
     /// `--scheme`/`--hash`. PSS draws a fresh salt from the OS RNG each time it signs. `keygen`
     /// (FIPS 186-5 A.1.3, e = 65537) writes the private key to stdout and the public key to
     /// `--pkfile`. Private/public key files use the library's own raw fixed-width encoding (see
-    /// `RsaPrivateComponents`/`RsaPublicComponents`'s `# Encoding` docs), not PEM or ASN.1 DER.
+    /// `RSAPrivateComponents`/`RSAPublicComponents`'s `# Encoding` docs), not PEM or ASN.1 DER.
     RSA_2048 {
         action: RSAAction,
 
@@ -8010,7 +8010,7 @@ fn run() {
             aad_file,
             x,
         }) => {
-            gcm_siv_cmd::gcm_siv_cmd::<AES_GCM_SIV_128, 16>(
+            gcm_siv_cmd::gcm_siv_cmd::<AES_GCM_SIV_128_Key, 16>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *x, "AES-128",
             );
         }
@@ -8138,7 +8138,7 @@ fn run() {
             aad_file,
             x,
         }) => {
-            gcm_siv_cmd::gcm_siv_cmd::<AES_GCM_SIV_256, 32>(
+            gcm_siv_cmd::gcm_siv_cmd::<AES_GCM_SIV_256_Key, 32>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *x, "AES-256",
             );
         }
@@ -8337,7 +8337,7 @@ fn run() {
         Some(Subcommands::PBKDF2 { prf, password_file, salt, salt_file, iterations, len, x }) => {
             pbkdf2_cmd::pbkdf2_cmd(*prf, password_file, salt, salt_file, *iterations, *len, *x);
         }
-        Some(Subcommands::SCrypt {
+        Some(Subcommands::Scrypt {
             log2_n,
             r,
             p,
@@ -8945,8 +8945,8 @@ fn run() {
             mlkem_cmd::mlkem_hkdf_cmd(
                 &mlkem_cmd::MLKEM512_SET,
                 std::marker::PhantomData::<
-                    bouncycastle::pqc::mlkem::KdfParams<
-                        bouncycastle::digest::hkdf::HkdfDescription<
+                    bouncycastle::pqc::mlkem::KDFParams<
+                        bouncycastle::digest::hkdf::HKDFDescription<
                             bouncycastle::digest::sha2::SHA256,
                         >,
                         { bouncycastle::pqc::mlkem::MLKEM512_HKDF_SHA256_SS_LEN },
@@ -8977,8 +8977,8 @@ fn run() {
             mlkem_cmd::mlkem_hkdf_cmd(
                 &mlkem_cmd::MLKEM768_SET,
                 std::marker::PhantomData::<
-                    bouncycastle::pqc::mlkem::KdfParams<
-                        bouncycastle::digest::hkdf::HkdfDescription<
+                    bouncycastle::pqc::mlkem::KDFParams<
+                        bouncycastle::digest::hkdf::HKDFDescription<
                             bouncycastle::digest::sha2::SHA512,
                         >,
                         { bouncycastle::pqc::mlkem::MLKEM768_HKDF_SHA512_SS_LEN },
@@ -9009,8 +9009,8 @@ fn run() {
             mlkem_cmd::mlkem_hkdf_cmd(
                 &mlkem_cmd::MLKEM1024_SET,
                 std::marker::PhantomData::<
-                    bouncycastle::pqc::mlkem::KdfParams<
-                        bouncycastle::digest::hkdf::HkdfDescription<
+                    bouncycastle::pqc::mlkem::KDFParams<
+                        bouncycastle::digest::hkdf::HKDFDescription<
                             bouncycastle::digest::sha2::SHA512,
                         >,
                         { bouncycastle::pqc::mlkem::MLKEM1024_HKDF_SHA512_SS_LEN },

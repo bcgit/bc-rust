@@ -13,9 +13,9 @@ use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::FailingRNG;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_pqc::mldsa_lowmemory::{
-    MLDSA44, MLDSA44_SIG_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65, MLDSA65_SIG_LEN,
-    MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_SIG_LEN, MLDSA87PrivateKey,
-    MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MLDSATrait,
+    MLDSA44, MLDSA44_SIG_LEN, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65, MLDSA65_SIG_LEN,
+    MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA87, MLDSA87_SIG_LEN, MLDSA87PublicKey,
+    MLDSA87SeedPrivateKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MLDSATrait,
 };
 
 const ZEROIZED: SignatureError =
@@ -59,9 +59,9 @@ macro_rules! keygen_out_tests {
                 assert_eq!(pk_out.encode(), pk.encode());
                 assert_eq!(sk_out.encode(), sk.encode());
 
-                let sig = sk_out.sign_deterministic(b"msg", None).unwrap();
-                pk_out.verify(b"msg", None, &sig).unwrap();
-                pk.verify(b"msg", None, &sig).unwrap();
+                let sig = sk_out.sign_deterministic(b"msg", b"").unwrap();
+                pk_out.verify(b"msg", b"", &sig).unwrap();
+                pk.verify(b"msg", b"", &sig).unwrap();
             }
 
             /// A key that already holds one key pair holds exactly the new one afterwards.
@@ -87,7 +87,7 @@ macro_rules! keygen_out_tests {
                 assert_eq!(pk, $pk::zeroized());
                 assert_eq!(sk.encode(), [0u8; 32]);
                 assert!(sk.seed().is_none());
-                assert_eq!(sk.sign_deterministic(b"msg", None).unwrap_err(), ZEROIZED);
+                assert_eq!(sk.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
 
                 // An RNG weaker than the parameter set.
                 let (mut pk, mut sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
@@ -129,14 +129,14 @@ macro_rules! keygen_out_tests {
 
                 assert!(sk.seed().is_none());
                 assert_eq!(sk.encode(), [0u8; 32]);
-                assert_eq!(sk.create_signer(&mut rng(), None).err(), Some(ZEROIZED));
-                assert_eq!(sk.create_signer_deterministic(None).err(), Some(ZEROIZED));
-                assert_eq!(sk.sign_deterministic(b"msg", None).unwrap_err(), ZEROIZED);
+                assert_eq!(sk.create_signer(b"", &mut rng()).err(), Some(ZEROIZED));
+                assert_eq!(sk.create_signer_deterministic(b"").err(), Some(ZEROIZED));
+                assert_eq!(sk.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
                 assert_eq!(sk.sign_mu_deterministic_out(&mu, &mut out).unwrap_err(), ZEROIZED);
                 assert_eq!(out, [0u8; $sig_len]);
                 assert_eq!(sk.sign_mu(&mu, &mut rng()).unwrap_err(), ZEROIZED);
                 assert_eq!(
-                    sk.as_prehash::<SHA512>().sign_ph_deterministic(&ph, None).unwrap_err(),
+                    sk.as_prehash::<SHA512>().sign_ph_deterministic(&ph, b"").unwrap_err(),
                     ZEROIZED
                 );
             }
@@ -148,11 +148,11 @@ macro_rules! keygen_out_tests {
                 let mu = [0x5Au8; 64];
                 let ph = [0x33u8; 64];
 
-                assert_eq!(pk.create_verifier(None).err(), Some(ZEROIZED));
-                assert_eq!(pk.verify(b"msg", None, &sig).unwrap_err(), ZEROIZED);
+                assert_eq!(pk.create_verifier(b"").err(), Some(ZEROIZED));
+                assert_eq!(pk.verify(b"msg", b"", &sig).unwrap_err(), ZEROIZED);
                 assert_eq!(pk.verify_mu(&mu, &sig).unwrap_err(), ZEROIZED);
                 assert_eq!(
-                    pk.as_prehash::<SHA512>().verify_ph(&ph, None, &sig).unwrap_err(),
+                    pk.as_prehash::<SHA512>().verify_ph(&ph, b"", &sig).unwrap_err(),
                     ZEROIZED
                 );
             }
@@ -160,6 +160,6 @@ macro_rules! keygen_out_tests {
     };
 }
 
-keygen_out_tests!(mldsa44, MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN);
-keygen_out_tests!(mldsa65, MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN);
-keygen_out_tests!(mldsa87, MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN);
+keygen_out_tests!(mldsa44, MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA44_SIG_LEN);
+keygen_out_tests!(mldsa65, MLDSA65, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA65_SIG_LEN);
+keygen_out_tests!(mldsa87, MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSA87_SIG_LEN);

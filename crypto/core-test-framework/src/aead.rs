@@ -11,8 +11,8 @@
 //!   and under every chunking, which is where an implementor's own bookkeeping goes wrong. Every
 //!   encryption there is driven through a [`FixedSeedRNG`] so that the nonce is the same on every
 //!   path and streaming output can be compared byte for byte with one-shot output.
-//! * [`TestFrameworkAEADInPlace`] checks the in-place roles, [`AeadInPlaceEncryptionKey`] /
-//!   [`AeadInPlaceDecryptionKey`], and bounds on nothing else, so it is the suite for a key that
+//! * [`TestFrameworkAEADInPlace`] checks the in-place roles, [`AEADInPlaceEncryptionKey`] /
+//!   [`AEADInPlaceDecryptionKey`], and bounds on nothing else, so it is the suite for a key that
 //!   cannot stream. [`TestFrameworkAEADCipher`] runs it too.
 //!
 //! [`SymmetricCipherEncryptor`]: bouncycastle_core::traits::SymmetricCipherEncryptor
@@ -22,7 +22,7 @@ use crate::{DUMMY_SEED, FailingRNG, ShortRNG};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, RNG, SymmetricCipherDecryptor,
@@ -46,8 +46,8 @@ impl TestFrameworkAEADCipher {
         Self { fixed_message_len: None }
     }
 
-    /// The AEAD contract over an [`AeadEncryptionKey`] / [`AeadDecryptionKey`] pair that also
-    /// carries the in-place roles, [`AeadInPlaceEncryptionKey`] / [`AeadInPlaceDecryptionKey`],
+    /// The AEAD contract over an [`AEADEncryptionKey`] / [`AEADDecryptionKey`] pair that also
+    /// carries the in-place roles, [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`],
     /// whose one-shots must agree with the detached ones: the AAD and
     /// tag contract reached through a key object, with `rng` supplying every nonce draw that is not
     /// pinned. The key-policy checks are `TestFrameworkFromKeyMaterial`'s, and the no-AAD
@@ -66,10 +66,10 @@ impl TestFrameworkAEADCipher {
         const NONCE_LEN: usize,
         const TAG_LEN: usize,
         const FINAL_LEN: usize,
-        K: AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
-            + AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
-            + AeadInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
-            + AeadInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
+        K: AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
+            + AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
+            + AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
+            + AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
     >(
         &self,
         key: &K,
@@ -116,7 +116,7 @@ impl TestFrameworkAEADCipher {
                 );
                 let mut inline = vec![0u8; encrypt_out_len(len)];
                 assert!(
-                    key.encrypt_with_aad_out(rng, aad, msg, &mut inline).is_err(),
+                    key.encrypt_out(rng, aad, msg, &mut inline).is_err(),
                     "fixed length: a {len}-byte inline one-shot must be refused"
                 );
                 let (_, mut enc) = key.create_encryptor(rng).unwrap();
@@ -141,10 +141,10 @@ impl TestFrameworkAEADCipher {
             assert!(stale.iter().all(|&b| b == 0), "encrypt_detached_out must zeroize first");
             let mut stale = vec![0xA5u8; encrypt_out_len(len)];
             assert!(matches!(
-                key.encrypt_with_aad_out(&mut FailingRNG, aad, msg, &mut stale),
+                key.encrypt_out(&mut FailingRNG, aad, msg, &mut stale),
                 Err(SymmetricCipherError::RNGError(_))
             ));
-            assert!(stale.iter().all(|&b| b == 0), "encrypt_with_aad_out must zeroize first");
+            assert!(stale.iter().all(|&b| b == 0), "encrypt_out must zeroize first");
             // ... and when the RNG writes short, which is no nonce
             if NONCE_LEN > 0 {
                 let mut stale = vec![0xA5u8; encrypt_detached_out_len(len)];
@@ -186,17 +186,15 @@ impl TestFrameworkAEADCipher {
             detached.extend_from_slice(&detached_tag);
 
             let mut inline = vec![0u8; encrypt_out_len(len)];
-            let (inline_nonce, inline_len) =
-                key.encrypt_with_aad_out(rng, aad, msg, &mut inline).unwrap();
+            let (inline_nonce, inline_len) = key.encrypt_out(rng, aad, msg, &mut inline).unwrap();
             assert_eq!(
                 inline_len,
                 encrypt_detached_out_len(len) + TAG_LEN,
-                "encrypt_with_aad_out must write the ciphertext plus the tag, len {len}"
+                "encrypt_out must write the ciphertext plus the tag, len {len}"
             );
             let mut pt4 = vec![0xEEu8; decrypt_out_len(inline_len)];
-            let pt4_len = key
-                .decrypt_with_aad_out(&inline_nonce, aad, &inline[..inline_len], &mut pt4)
-                .unwrap();
+            let pt4_len =
+                key.decrypt_out(&inline_nonce, aad, &inline[..inline_len], &mut pt4).unwrap();
             assert_eq!(&pt4[..pt4_len], msg, "tagged one-shot round trip, len {len}");
 
             // the pinned inline one-shot, into a roomy buffer and an exact one. The roomy buffer
@@ -205,7 +203,7 @@ impl TestFrameworkAEADCipher {
             // in the other direction.
             let mut inline_rng = vec![0u8; encrypt_out_len(len) + 3];
             let (rng_nonce, rng_len) =
-                key.encrypt_with_aad_out(&mut fixed_rng(), aad, msg, &mut inline_rng).unwrap();
+                key.encrypt_out(&mut fixed_rng(), aad, msg, &mut inline_rng).unwrap();
             assert_eq!(rng_nonce, pinned_nonce, "the same RNG stream must give the same nonce");
             assert_eq!(
                 &inline_rng[..rng_len],
@@ -213,8 +211,7 @@ impl TestFrameworkAEADCipher {
                 "len {len}: the inline layout must be the detached ciphertext and its tag"
             );
             let mut exact = vec![0u8; encrypt_out_len(len)];
-            let (_, exact_len) =
-                key.encrypt_with_aad_out(&mut fixed_rng(), aad, msg, &mut exact).unwrap();
+            let (_, exact_len) = key.encrypt_out(&mut fixed_rng(), aad, msg, &mut exact).unwrap();
             assert_eq!(&exact[..exact_len], &detached[..], "len {len}: exact-size buffer");
 
             // the supplied-nonce forms: the nonce the pinned RNG produced, supplied directly,
@@ -227,24 +224,23 @@ impl TestFrameworkAEADCipher {
             by_nonce.extend_from_slice(&n_tag);
             assert_eq!(by_nonce, detached, "len {len}: encrypt_detached_nonce_out under the nonce");
             let mut by_nonce = vec![0u8; encrypt_out_len(len)];
-            let n_len =
-                key.encrypt_with_aad_nonce_out(&pinned_nonce, aad, msg, &mut by_nonce).unwrap();
-            assert_eq!(&by_nonce[..n_len], &detached[..], "len {len}: encrypt_with_aad_nonce_out");
+            let n_len = key.encrypt_nonce_out(&pinned_nonce, aad, msg, &mut by_nonce).unwrap();
+            assert_eq!(&by_nonce[..n_len], &detached[..], "len {len}: encrypt_nonce_out");
             let mut short = vec![0u8; encrypt_out_len(len) - 1];
-            match key.encrypt_with_aad_nonce_out(&pinned_nonce, aad, msg, &mut short) {
+            match key.encrypt_nonce_out(&pinned_nonce, aad, msg, &mut short) {
                 Err(SymmetricCipherError::OutputBufferTooSmall(n)) => {
                     assert_eq!(n, encrypt_out_len(len))
                 }
-                other => panic!("encrypt_with_aad_nonce_out into a short buffer: {other:?}"),
+                other => panic!("encrypt_nonce_out into a short buffer: {other:?}"),
             }
             let (mut alloc_ct, alloc_tag) =
                 key.encrypt_detached_nonce(&pinned_nonce, aad, msg).unwrap();
             alloc_ct.extend_from_slice(&alloc_tag);
             assert_eq!(alloc_ct, detached, "len {len}: encrypt_detached_nonce");
             assert_eq!(
-                key.encrypt_with_aad_nonce(&pinned_nonce, aad, msg).unwrap(),
+                key.encrypt_nonce(&pinned_nonce, aad, msg).unwrap(),
                 detached,
-                "len {len}: encrypt_with_aad_nonce"
+                "len {len}: encrypt_nonce"
             );
             let mut enc_n = key.create_encryptor_nonce(&pinned_nonce);
             enc_n.do_update_aad(aad).unwrap();
@@ -255,30 +251,27 @@ impl TestFrameworkAEADCipher {
             streamed.extend_from_slice(&last_n[..last_n_len]);
             assert_eq!(streamed, detached, "len {len}: create_encryptor_nonce streaming");
             let mut short = vec![0u8; encrypt_out_len(len) - 1];
-            match key.encrypt_with_aad_out(&mut fixed_rng(), aad, msg, &mut short) {
+            match key.encrypt_out(&mut fixed_rng(), aad, msg, &mut short) {
                 Err(SymmetricCipherError::OutputBufferTooSmall(n)) => {
                     assert_eq!(n, encrypt_out_len(len))
                 }
-                other => panic!("encrypt_with_aad_out into a short buffer: {other:?}"),
+                other => panic!("encrypt_out into a short buffer: {other:?}"),
             }
-            let (alloc_nonce, alloc_ct) = key.encrypt_with_aad(rng, aad, msg).unwrap();
-            assert_eq!(
-                alloc_ct.len(),
-                inline_len,
-                "encrypt_with_aad must return the bytes written"
-            );
-            let alloc_pt = key.decrypt_with_aad(&alloc_nonce, aad, &alloc_ct).unwrap();
+            let (alloc_nonce, alloc_ct) = key.encrypt(rng, aad, msg).unwrap();
+            assert_eq!(alloc_ct.len(), inline_len, "encrypt must return the bytes written");
+            let alloc_pt = key.decrypt(&alloc_nonce, aad, &alloc_ct).unwrap();
             assert_eq!(alloc_pt, msg, "allocating inline-with-AAD round trip, len {len}");
 
             // the in-place one-shots, drawing and supplied-nonce
             let mut buf = msg.to_vec();
-            let (ip_nonce, ip_tag) =
+            let (ip_nonce, _, ip_tag) =
                 key.encrypt_detached_inplace(&mut fixed_rng(), aad, &mut buf).unwrap();
             assert_eq!(ip_nonce, pinned_nonce, "len {len}: in place, the pinned nonce");
             assert_eq!((&buf[..], ip_tag), (&detached[..len], detached_tag), "len {len}: in place");
             key.decrypt_detached_inplace(&ip_nonce, aad, &mut buf, &ip_tag).unwrap();
             assert_eq!(&buf[..], msg, "len {len}: in-place round trip");
-            let ip_tag = key.encrypt_detached_inplace_nonce(&pinned_nonce, aad, &mut buf).unwrap();
+            let (_, ip_tag) =
+                key.encrypt_detached_inplace_nonce(&pinned_nonce, aad, &mut buf).unwrap();
             assert_eq!((&buf[..], ip_tag), (&detached[..len], detached_tag), "len {len}: in place");
             key.decrypt_detached_inplace(&pinned_nonce, aad, &mut buf, &ip_tag).unwrap();
             assert_eq!(&buf[..], msg, "len {len}: in-place round trip under the nonce");
@@ -339,9 +332,9 @@ impl TestFrameworkAEADCipher {
             }
             let need = encrypt_out_len(len);
             let mut short = vec![0u8; need - 1];
-            match key.encrypt_with_aad_out(rng, aad, msg, &mut short) {
+            match key.encrypt_out(rng, aad, msg, &mut short) {
                 Err(SymmetricCipherError::OutputBufferTooSmall(n)) => assert_eq!(n, need),
-                other => panic!("encrypt_with_aad_out into a short buffer: {other:?}"),
+                other => panic!("encrypt_out into a short buffer: {other:?}"),
             }
             let need = decrypt_detached_out_len(ct.len());
             if need > 0 {
@@ -354,9 +347,9 @@ impl TestFrameworkAEADCipher {
             let need = decrypt_out_len(inline_len);
             if need > 0 {
                 let mut short = vec![0u8; need - 1];
-                match key.decrypt_with_aad_out(&inline_nonce, aad, &inline, &mut short) {
+                match key.decrypt_out(&inline_nonce, aad, &inline, &mut short) {
                     Err(SymmetricCipherError::OutputBufferTooSmall(n)) => assert_eq!(n, need),
-                    other => panic!("decrypt_with_aad_out into a short buffer: {other:?}"),
+                    other => panic!("decrypt_out into a short buffer: {other:?}"),
                 }
             }
         }
@@ -508,7 +501,7 @@ impl TestFrameworkAEADCipher {
         assert_eq!(with_empty, without, "an empty AAD must be a no-op");
         let mut plain = vec![0u8; encrypt_out_len(msg.len())];
         let (nonce_plain, len_plain) =
-            key.encrypt_with_aad_out(&mut fixed_rng(), &[], msg, &mut plain).unwrap();
+            key.encrypt_out(&mut fixed_rng(), &[], msg, &mut plain).unwrap();
         assert_eq!(nonce_plain, nonce_none);
         assert_eq!(&plain[..len_plain - TAG_LEN], &without[..], "no-AAD inline ciphertext");
         assert_eq!(&plain[len_plain - TAG_LEN..len_plain], &tag_none, "no-AAD inline tag");
@@ -588,7 +581,7 @@ impl TestFrameworkAEADCipher {
             let aad_used: &[u8] = if with_aad { aad } else { &[] };
             // Without the AAD the tag was never going to verify; either way what matters is the
             // failure and the zeroized buffer.
-            match key.decrypt_with_aad_out(&nonce, aad_used, &tampered_inline, &mut buf) {
+            match key.decrypt_out(&nonce, aad_used, &tampered_inline, &mut buf) {
                 Err(SymmetricCipherError::AEADTagCheckFailed) => { /* good */ }
                 other => panic!("a modified inline ciphertext must fail, got {other:?}"),
             };
@@ -597,9 +590,9 @@ impl TestFrameworkAEADCipher {
                 "the inline one-shot (aad {with_aad}) must zeroize the buffer on a failed check"
             );
         }
-        match key.decrypt_with_aad(&nonce, aad, &tampered_inline) {
+        match key.decrypt(&nonce, aad, &tampered_inline) {
             Err(SymmetricCipherError::AEADTagCheckFailed) => { /* good */ }
-            other => panic!("decrypt_with_aad of a modified ciphertext must fail, got {other:?}"),
+            other => panic!("decrypt of a modified ciphertext must fail, got {other:?}"),
         };
 
         let mut wrong_tag = tag;
@@ -671,14 +664,14 @@ impl TestFrameworkAEADCipher {
 
         let need = encrypt_out_len(len);
         let mut sealed = vec![SENTINEL; need + EXTRA];
-        let (nonce, n) = key.encrypt_with_aad_out(rng, aad, msg, &mut sealed).unwrap();
-        assert_eq!(n, need, "encrypt_with_aad_out into an oversized buffer");
-        assert_tail_zeroed(&sealed, n, "encrypt_with_aad_out");
+        let (nonce, n) = key.encrypt_out(rng, aad, msg, &mut sealed).unwrap();
+        assert_eq!(n, need, "encrypt_out into an oversized buffer");
+        assert_tail_zeroed(&sealed, n, "encrypt_out");
         sealed.truncate(n);
         let mut pt = vec![SENTINEL; decrypt_out_len(sealed.len()) + EXTRA];
-        let n = key.decrypt_with_aad_out(&nonce, aad, &sealed, &mut pt).unwrap();
-        assert_eq!(&pt[..n], msg, "decrypt_with_aad_out into an oversized buffer");
-        assert_tail_zeroed(&pt, n, "decrypt_with_aad_out");
+        let n = key.decrypt_out(&nonce, aad, &sealed, &mut pt).unwrap();
+        assert_eq!(&pt[..n], msg, "decrypt_out into an oversized buffer");
+        assert_tail_zeroed(&pt, n, "decrypt_out");
 
         // the detached finals: each reports only what it wrote itself
         let (nonce, mut enc) = key.create_encryptor(rng).unwrap();
@@ -757,7 +750,7 @@ impl TestFrameworkAEADCipher {
         let (enc, nonce, mut ct) = boxed_encryptor();
         let (last, last_len) = enc.do_encrypt_final_boxed().unwrap();
         ct.extend_from_slice(&last[..last_len]);
-        assert_eq!(key.decrypt_with_aad(&nonce, aad, &ct).unwrap(), msg, "boxed, inline");
+        assert_eq!(key.decrypt(&nonce, aad, &ct).unwrap(), msg, "boxed, inline");
         let (dec, mut pt) = boxed_decryptor(&nonce, &ct);
         let (last, last_len) = dec.do_decrypt_final_boxed().unwrap();
         pt.extend_from_slice(&last[..last_len]);
@@ -778,8 +771,8 @@ impl TestFrameworkAEADCipher {
         const NONCE_LEN: usize,
         const TAG_LEN: usize,
         const FINAL_LEN: usize,
-        K: AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
-            + AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+        K: AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
+            + AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
     >(
         &self,
         key: &K,
@@ -909,7 +902,7 @@ impl TestFrameworkAEADCipher {
             let mut bad = streamed.clone();
             bad[flip] ^= 0x80;
             let mut pt = vec![0xEEu8; decrypt_out_len(ct_len)];
-            match key.decrypt_with_aad_out(&nonce, &[], &bad, &mut pt) {
+            match key.decrypt_out(&nonce, &[], &bad, &mut pt) {
                 Err(SymmetricCipherError::AEADTagCheckFailed) => {}
                 other => panic!("corrupted byte {flip} must fail the tag check, got {other:?}"),
             }
@@ -940,7 +933,7 @@ impl TestFrameworkAEADInPlace {
         Self { fixed_message_len: None }
     }
 
-    /// The contract of [`AeadInPlaceEncryptionKey`] / [`AeadInPlaceDecryptionKey`], over those two
+    /// The contract of [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`], over those two
     /// roles alone: a key needs no streaming worker to run it. `rng` supplies every nonce draw.
     ///
     /// Checks, in order:
@@ -961,8 +954,8 @@ impl TestFrameworkAEADInPlace {
         const KEY_LEN: usize,
         const NONCE_LEN: usize,
         const TAG_LEN: usize,
-        K: AeadInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
-            + AeadInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
+        K: AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
+            + AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
     >(
         &self,
         key: &K,
@@ -1005,7 +998,9 @@ impl TestFrameworkAEADInPlace {
             }
             for aad in [aad, &[]] {
                 let mut buf = msg.to_vec();
-                let (nonce, tag) = key.encrypt_detached_inplace(rng, aad, &mut buf).unwrap();
+                let (nonce, written, tag) =
+                    key.encrypt_detached_inplace(rng, aad, &mut buf).unwrap();
+                assert_eq!(written, len, "len {len}: the count is the buffer's length");
                 assert_eq!(buf.len(), len, "the ciphertext is the plaintext's length");
                 // Only assert the ciphertext differs from the plaintext once there is enough of
                 // it for an accidental match to be negligible rather than a 1-in-256 flake.
@@ -1018,15 +1013,20 @@ impl TestFrameworkAEADInPlace {
                 }
 
                 let mut again = msg.to_vec();
-                let tag_again =
+                let (written, tag_again) =
                     key.encrypt_detached_inplace_nonce(&nonce, aad, &mut again).unwrap();
+                assert_eq!(written, len, "len {len}: the count under a nonce");
                 assert_eq!(
                     (&again, tag_again),
                     (&buf, tag),
                     "len {len}: the supplied-nonce form must agree with the drawing one"
                 );
 
-                key.decrypt_detached_inplace(&nonce, aad, &mut buf, &tag).unwrap();
+                assert_eq!(
+                    key.decrypt_detached_inplace(&nonce, aad, &mut buf, &tag).unwrap(),
+                    len,
+                    "len {len}: the count of the decryption"
+                );
                 assert_eq!(&buf[..], msg, "len {len}: in-place round trip");
             }
         }
@@ -1056,7 +1056,7 @@ impl TestFrameworkAEADInPlace {
         for len in tamper_lens {
             let msg = &DUMMY_SEED[..len];
             let mut ct = msg.to_vec();
-            let (nonce, tag) = key.encrypt_detached_inplace(rng, aad, &mut ct).unwrap();
+            let (nonce, _, tag) = key.encrypt_detached_inplace(rng, aad, &mut ct).unwrap();
 
             for i in [0, TAG_LEN.saturating_sub(1)] {
                 if TAG_LEN == 0 {
@@ -1114,7 +1114,7 @@ impl TestFrameworkAEADInPlace {
             let mut seen = std::collections::BTreeSet::new();
             for _ in 0..16 {
                 let mut buf = msg.to_vec();
-                let (nonce, _) = key.encrypt_detached_inplace(rng, aad, &mut buf).unwrap();
+                let (nonce, _, _) = key.encrypt_detached_inplace(rng, aad, &mut buf).unwrap();
                 assert!(seen.insert(nonce), "a nonce repeated across encryptions");
             }
         }
@@ -1146,15 +1146,15 @@ impl TestFrameworkAEADTaggedLayout {
         FixedSeedRNG::new(core::array::from_fn::<u8, NONCE_LEN, _>(|i| 0xA5 ^ (i as u8)))
     }
 
-    /// The two tag layouts' contract over an [`AeadEncryptionKey`] /
-    /// [`AeadDecryptionKey`] pair; every nonce is drawn from the pinned RNG.
+    /// The two tag layouts' contract over an [`AEADEncryptionKey`] /
+    /// [`AEADDecryptionKey`] pair; every nonce is drawn from the pinned RNG.
     pub fn test_key<
         const KEY_LEN: usize,
         const NONCE_LEN: usize,
         const TAG_LEN: usize,
         const FINAL_LEN: usize,
-        K: AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
-            + AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+        K: AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>
+            + AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
     >(
         &self,
         key: &K,
@@ -1176,7 +1176,7 @@ impl TestFrameworkAEADTaggedLayout {
         let tagged_ct = |msg: &[u8]| -> (Vec<u8>, [u8; NONCE_LEN]) {
             let mut ct = vec![0u8; encrypt_out_len(msg.len())];
             let (nonce, written) =
-                key.encrypt_with_aad_out(&mut Self::rng::<NONCE_LEN>(), AAD, msg, &mut ct).unwrap();
+                key.encrypt_out(&mut Self::rng::<NONCE_LEN>(), AAD, msg, &mut ct).unwrap();
             assert_eq!(written, msg.len() + TAG_LEN, "inline layout is ciphertext || tag");
             ct.truncate(written);
             (ct, nonce)
@@ -1188,7 +1188,7 @@ impl TestFrameworkAEADTaggedLayout {
             let (ct, nonce) = tagged_ct(msg);
 
             let mut pt = vec![0xEEu8; decrypt_out_len(ct.len())];
-            let n = key.decrypt_with_aad_out(&nonce, AAD, &ct, &mut pt).unwrap();
+            let n = key.decrypt_out(&nonce, AAD, &ct, &mut pt).unwrap();
             assert_eq!(&pt[..n], msg, "len {len}: one-shot round trip");
 
             // The detached layout is the same ciphertext with the tag split off.
@@ -1266,7 +1266,7 @@ impl TestFrameworkAEADTaggedLayout {
         tampered[0] ^= 0xFF;
         let mut pt = vec![0xEEu8; tampered.len()];
         assert!(matches!(
-            key.decrypt_with_aad_out(&nonce, AAD, &tampered, &mut pt),
+            key.decrypt_out(&nonce, AAD, &tampered, &mut pt),
             Err(SymmetricCipherError::AEADTagCheckFailed)
         ));
         assert_eq!(pt, vec![0u8; tampered.len()], "the one-shot zeroizes on a failed tag check");
@@ -1298,7 +1298,7 @@ impl TestFrameworkAEADTaggedLayout {
             let mut pt = vec![0u8; TAG_LEN];
             assert!(
                 matches!(
-                    key.decrypt_with_aad_out(&nonce, AAD, &ct[..short_len], &mut pt),
+                    key.decrypt_out(&nonce, AAD, &ct[..short_len], &mut pt),
                     Err(SymmetricCipherError::DecryptionFailed)
                 ),
                 "{short_len} bytes cannot carry a {TAG_LEN}-byte tag (one-shot)"
@@ -1317,19 +1317,19 @@ impl TestFrameworkAEADTaggedLayout {
         let needed = encrypt_out_len(msg.len());
         assert_eq!(needed, msg.len() + TAG_LEN);
         let mut short = vec![0u8; needed - 1];
-        match key.encrypt_with_aad_out(&mut Self::rng::<NONCE_LEN>(), AAD, msg, &mut short) {
+        match key.encrypt_out(&mut Self::rng::<NONCE_LEN>(), AAD, msg, &mut short) {
             Err(SymmetricCipherError::OutputBufferTooSmall(n)) => assert_eq!(n, needed),
-            other => panic!("encrypt_with_aad_out into a short buffer: {other:?}"),
+            other => panic!("encrypt_out into a short buffer: {other:?}"),
         }
         let needed = decrypt_out_len(ct.len());
         assert_eq!(needed, msg.len());
         let mut short = vec![0u8; needed - 1];
-        match key.decrypt_with_aad_out(&nonce, AAD, &ct, &mut short) {
+        match key.decrypt_out(&nonce, AAD, &ct, &mut short) {
             Err(SymmetricCipherError::OutputBufferTooSmall(n)) => assert_eq!(n, needed),
-            other => panic!("decrypt_with_aad_out into a short buffer: {other:?}"),
+            other => panic!("decrypt_out into a short buffer: {other:?}"),
         }
         let mut exact = vec![0u8; needed];
-        let n = key.decrypt_with_aad_out(&nonce, AAD, &ct, &mut exact).unwrap();
+        let n = key.decrypt_out(&nonce, AAD, &ct, &mut exact).unwrap();
         assert_eq!(&exact[..n], msg, "a buffer of exactly `needed` bytes must be enough");
     }
 }

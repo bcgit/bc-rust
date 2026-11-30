@@ -1,7 +1,7 @@
 //! Generic behaviour tests for anything that implements [`XOF`].
 
 use bouncycastle_core::errors::HashError;
-use bouncycastle_core::traits::{XOF, XOFSqueezer};
+use bouncycastle_core::traits::{XOF, XOFOneShot, XOFSqueezer};
 
 /// Instance of the test framework.
 pub struct TestFrameworkXOF {
@@ -19,6 +19,15 @@ impl TestFrameworkXOF {
     ///
     pub fn new() -> Self {
         Self { enable_partial_byte_tests: true, do_final_binds_output_length: false }
+    }
+
+    /// The provided one-shots of [`XOFOneShot`]: `xof` and `xof_out` give `expected_output`, and
+    /// `xof_out` returns the length of the buffer it filled.
+    pub fn test_one_shot<X: XOFOneShot>(&self, input: &[u8], expected_output: &[u8]) {
+        assert_eq!(X::xof(input, expected_output.len()), expected_output, "xof");
+        let mut output = vec![0xFFu8; expected_output.len()];
+        assert_eq!(X::xof_out(input, &mut output), expected_output.len(), "xof_out's count");
+        assert_eq!(output, expected_output, "xof_out");
     }
 
     /// Exercises the trait against a known input-output pair.
@@ -123,22 +132,18 @@ impl TestFrameworkXOF {
             "do_final after a read must continue that stream"
         );
 
-        /*** fn xof(self, data: &[u8], result_len: usize) -> Vec<u8> ***/
-        // The one-shots name their length and never come back, so they read as do_final does: for
-        // a XOF that binds its output length they produce what do_final produced above, not the
-        // stream.
+        /*** fn finish_xof_into(&mut self, token, output) -> usize ***/
+        // What the one-shots are provided over. It names its length and never comes back, so it
+        // reads as do_final does: for a XOF that binds its output length it produces what
+        // do_final produced above, not the stream.
         let one_shot: &[u8] =
             if self.do_final_binds_output_length { &first_read } else { expected_output };
-        assert_eq!(
-            make().xof(input, expected_output.len()),
-            one_shot,
-            "the one-shot must equal update-then-do_final"
-        );
-
         let mut output = vec![0xFFu8; expected_output.len()];
-        let n = make().xof_out(input, &mut output);
+        let mut xof = make();
+        xof.do_update(input);
+        let n = xof.finish_xof_into(&bouncycastle_core::hazmat::finish_token(), &mut output);
         assert_eq!(n, expected_output.len());
-        assert_eq!(output, one_shot, "xof_out must agree with xof");
+        assert_eq!(output, one_shot, "finish_xof_into must equal update-then-do_final");
 
         /*** Clone: a XOF mid-absorb can be forked ***/
         // The clone continues from the same absorbed prefix and owns its own sponge.

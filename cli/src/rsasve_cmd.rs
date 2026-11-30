@@ -18,11 +18,14 @@
 //! The shared secret is RSASVE's raw secret value `Z`, the modulus's full length. It still needs
 //! a KDF (e.g. `hkdf`) before it can be used as a key.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::{
     WriteError, finish_stdout, read_input_file_or_stdin, read_secret_file, try_write_bytes_or_hex,
     try_write_bytes_or_hex_to_file, try_write_stdout, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::errors::KEMError;
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::traits::{PrivateKey, PublicKey, RNG};
@@ -58,8 +61,8 @@ fn require_secret(file: &Option<String>, flag_name: &str) -> crate::helpers::Sec
 
 /// One modulus size's RSASVE, per `action`.
 fn rsasve_cmd<
-    PK: PublicKey<PK_LEN> + EncapsulatingKey<(), CT_LEN, SS_LEN>,
-    SK: PrivateKey<SK_LEN> + DecapsulatingKey<(), CT_LEN, SS_LEN>,
+    PK: PublicKey<PK_LEN> + EncapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN>,
+    SK: PrivateKey<SK_LEN> + DecapsulatingKey<RawSharedSecret, CT_LEN, SS_LEN>,
     const PK_LEN: usize,
     const SK_LEN: usize,
     const CT_LEN: usize,
@@ -100,10 +103,12 @@ fn rsasve_cmd<
                 );
                 exit(-1);
             });
-            let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap_or_else(|e| {
-                eprintln!("Error: {alg_name} encapsulation failed: {e:?}");
-                exit(-1);
-            });
+            let (ct, ss) = pk
+                .encaps(&mut HashDRBG_SHA512::new_from_os(), RawSharedSecret)
+                .unwrap_or_else(|e| {
+                    eprintln!("Error: {alg_name} encapsulation failed: {e:?}");
+                    exit(-1);
+                });
             let written = match ctfile {
                 Some(ctfile) => {
                     try_write_bytes_or_hex_to_file(&ct, ctfile, output_hex).and_then(|()| {
@@ -128,7 +133,7 @@ fn rsasve_cmd<
                     let bytes = require_secret(skfile, "skfile");
                     SK::from_bytes(bytes.ref_to_bytes())
                 };
-                parsed.map(|sk| sk.decaps(&ct, ()))
+                parsed.map(|sk| sk.decaps(&ct, RawSharedSecret))
             };
             let ss = ss.unwrap_or_else(|e| {
                 eprintln!(
@@ -155,12 +160,10 @@ pub(crate) fn rsasve_2048_cmd(
     ctfile: &Option<String>,
     output_hex: bool,
 ) {
-    use rsa_2048::{
-        CT_LEN, PK_LEN, RSA2048KEMPrivateKey, RSA2048KEMPublicKey, RSASVE, SK_LEN, SS_LEN,
-    };
+    use rsa_2048::{CT_LEN, PK_LEN, RSA2048KEMPrivateKey, RSA2048KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA2048KEMPublicKey, RSA2048KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
-        RSASVE::keygen,
+        RSA2048KEMPrivateKey::generate,
         skfile,
         pkfile,
         ctfile,
@@ -176,12 +179,10 @@ pub(crate) fn rsasve_3072_cmd(
     ctfile: &Option<String>,
     output_hex: bool,
 ) {
-    use rsa_3072::{
-        CT_LEN, PK_LEN, RSA3072KEMPrivateKey, RSA3072KEMPublicKey, RSASVE, SK_LEN, SS_LEN,
-    };
+    use rsa_3072::{CT_LEN, PK_LEN, RSA3072KEMPrivateKey, RSA3072KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA3072KEMPublicKey, RSA3072KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
-        RSASVE::keygen,
+        RSA3072KEMPrivateKey::generate,
         skfile,
         pkfile,
         ctfile,
@@ -197,12 +198,10 @@ pub(crate) fn rsasve_4096_cmd(
     ctfile: &Option<String>,
     output_hex: bool,
 ) {
-    use rsa_4096::{
-        CT_LEN, PK_LEN, RSA4096KEMPrivateKey, RSA4096KEMPublicKey, RSASVE, SK_LEN, SS_LEN,
-    };
+    use rsa_4096::{CT_LEN, PK_LEN, RSA4096KEMPrivateKey, RSA4096KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA4096KEMPublicKey, RSA4096KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
-        RSASVE::keygen,
+        RSA4096KEMPrivateKey::generate,
         skfile,
         pkfile,
         ctfile,
@@ -218,12 +217,10 @@ pub(crate) fn rsasve_8192_cmd(
     ctfile: &Option<String>,
     output_hex: bool,
 ) {
-    use rsa_8192::{
-        CT_LEN, PK_LEN, RSA8192KEMPrivateKey, RSA8192KEMPublicKey, RSASVE, SK_LEN, SS_LEN,
-    };
+    use rsa_8192::{CT_LEN, PK_LEN, RSA8192KEMPrivateKey, RSA8192KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA8192KEMPublicKey, RSA8192KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
-        RSASVE::keygen,
+        RSA8192KEMPrivateKey::generate,
         skfile,
         pkfile,
         ctfile,

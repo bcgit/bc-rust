@@ -83,8 +83,8 @@ const FULL_BLOCK_BIT: u64 = 1 << 24;
 /// live in [`Secret`]s, zeroized on drop; there is no `Debug` and no way to read them back.
 ///
 /// A key authenticates one message, so it cannot be used again once consumed, cannot be cloned,
-/// and is neither a [`MacGenerationKey`](bouncycastle_core::symmetric_key::MacGenerationKey) nor a
-/// [`MacVerificationKey`](bouncycastle_core::symmetric_key::MacVerificationKey), whose keys
+/// and is neither a [`MACGenerationKey`](bouncycastle_core::symmetric_key::MACGenerationKey) nor a
+/// [`MACVerificationKey`](bouncycastle_core::symmetric_key::MACVerificationKey), whose keys
 /// authenticate any number. None of these compiles:
 ///
 /// ```compile_fail
@@ -100,30 +100,30 @@ const FULL_BLOCK_BIT: u64 = 1 << 24;
 /// cloneable::<Poly1305Key>();
 /// ```
 /// ```compile_fail
-/// # use bouncycastle_core::symmetric_key::MacGenerationKey;
+/// # use bouncycastle_core::symmetric_key::MACGenerationKey;
 /// # use bouncycastle_symmetric::poly1305::Poly1305Key;
-/// fn generation_key<K: MacGenerationKey<16>>() {}
+/// fn generation_key<K: MACGenerationKey<16>>() {}
 /// generation_key::<Poly1305Key>();
 /// ```
 /// ```compile_fail
-/// # use bouncycastle_core::symmetric_key::MacVerificationKey;
+/// # use bouncycastle_core::symmetric_key::MACVerificationKey;
 /// # use bouncycastle_symmetric::poly1305::Poly1305Key;
-/// fn verification_key<K: MacVerificationKey<16>>() {}
+/// fn verification_key<K: MACVerificationKey<16>>() {}
 /// verification_key::<Poly1305Key>();
 /// ```
 ///
 /// Each compiles without its last line, as does [`Poly1305`]'s:
 ///
 /// ```
-/// # use bouncycastle_core::symmetric_key::{MacGenerationKey, MacVerificationKey};
+/// # use bouncycastle_core::symmetric_key::{MACGenerationKey, MACVerificationKey};
 /// # use bouncycastle_core::traits::MACGenerator;
 /// # use bouncycastle_symmetric::poly1305::hazmat::key_from_bytes;
 /// # use bouncycastle_symmetric::poly1305::{Poly1305, Poly1305Key};
 /// let key = key_from_bytes(&[0x42; 32]);
 /// let first = key.into_generator().do_final();
 /// fn cloneable<T: Clone>() {}
-/// fn generation_key<K: MacGenerationKey<16>>() {}
-/// fn verification_key<K: MacVerificationKey<16>>() {}
+/// fn generation_key<K: MACGenerationKey<16>>() {}
+/// fn verification_key<K: MACVerificationKey<16>>() {}
 /// ```
 pub struct Poly1305Key {
     /// `r`, clamped, in five radix-2^26 limbs.

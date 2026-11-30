@@ -3,7 +3,7 @@
 //!
 //! # Nonce and Tag
 //!
-//! [`Gcm`] fixes the nonce at 96 bits (12 bytes, [`GCM_NONCE_LEN`]): SP 800-38D Sec 5.2.1.1
+//! [`GCMWorker`] fixes the nonce at 96 bits (12 bytes, [`GCM_NONCE_LEN`]): SP 800-38D Sec 5.2.1.1
 //! recommends that implementations "restrict support to the length of 96 bits", and the other IV
 //! lengths are not implemented. The nonce is drawn from the RNG the key is given, or supplied
 //! through the `_nonce` forms, which put its uniqueness on the caller.
@@ -14,11 +14,11 @@
 //!
 //! # Usage Examples
 //!
-//! [`Gcm`] is the worker a mode-bound key hands out -- [`GCM`] on a key type such as
+//! [`GCMWorker`] is the worker a mode-bound key hands out -- [`GCM`] on a key type such as
 //! `bouncycastle_symmetric::aes::AES128Key<GCM>`, whose AEAD role traits carry the one-shots -- and it
 //! implements [`AEADCipherEncryptor`] / [`AEADCipherDecryptor`] with `FINAL_LEN = TAG_LEN`, and the
 //! [`SymmetricCipherEncryptor`] / [`SymmetricCipherDecryptor`] traits they extend. The key holds a
-//! [`GcmKeyState`] and starts each message from it; over the toy permutation the key is the test
+//! [`GCMKeyState`] and starts each message from it; over the toy permutation the key is the test
 //! [`BlockCipherKey`](crate::BlockCipherKey), as it is for AES.
 //!
 //! Through the SymmetricCipher methods there is no additional associated data (aad), and the tag
@@ -77,7 +77,7 @@
 //! use bouncycastle_core::traits::{
 //!     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 //! };
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //! use bouncycastle_symmetric::modes::GCM;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
@@ -114,7 +114,7 @@
 //! use bouncycastle_core::traits::{
 //!     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 //! };
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //! use bouncycastle_symmetric::modes::GCM;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
@@ -175,19 +175,19 @@
 //! the end of the ciphertext has been reached, and the `do_decrypt_final` /
 //! `do_decrypt_final_detached` succeeds.
 //!
-//! The one-shots (`decrypt_out`, `decrypt_detached_out`, `decrypt_with_aad_out`) zeroize their
+//! The one-shots (`decrypt_out`, `decrypt_detached_out`, `decrypt_out`) zeroize their
 //! output buffer when the tag check fails, so nothing is released on failure.
 //!
-//! * **GMAC is GCM with no plaintext** (Sec 5.2): [`Gmac`](crate::modes::gmac) is this type fed
+//! * **GMAC is GCM with no plaintext** (Sec 5.2): [`GMACWorker`](crate::modes::gmac) is this type fed
 //!   only AAD, with the plaintext-free API.
 
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 use crate::modes::ModeNames;
-use crate::modes::hazmat::ctr_key_stream::CtrKeyStream;
+use crate::modes::hazmat::ctr_key_stream::CTRKeyStream;
 use crate::{Decrypting, Direction, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
-    AeadDecryptMode, AeadEncryptMode, AeadInPlaceDecryptMode, AeadInPlaceEncryptMode,
+    AEADDecryptMode, AEADEncryptMode, AEADInPlaceDecryptMode, AEADInPlaceEncryptMode,
     BlockPermutation, ElectronicCodeBook, Mode,
 };
 use bouncycastle_core::key_material::KeyType;
@@ -214,7 +214,7 @@ const MAX_DATA_LEN: u64 = (1 << 36) - 32;
 
 /// The GCM mode type: the `M` of a mode-bound key such as `AES128Key<GCM>`. `GCM` is GCM with
 /// the full 128-bit tag; `GCM<12>` and so on select a shorter tag, within the `12..=16` byte range
-/// [`Gcm`] accepts. The [`Mode`] and AEAD mode-trait impls below are generic over any
+/// [`GCMWorker`] accepts. The [`Mode`] and AEAD mode-trait impls below are generic over any
 /// [`BlockPermutation`] with a 128-bit block, so a permutation module's key type needs nothing of
 /// its own.
 pub struct GCM<const TAG_LEN: usize = 16>;
@@ -223,22 +223,22 @@ impl<P, const TAG_LEN: usize> Mode<P> for GCM<TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames + Clone,
 {
-    type KeyState = GcmKeyState<P>;
+    type KeyState = GCMKeyState<P>;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::GCM_ALG_NAME;
 
     fn key_state(perm: P) -> Self::KeyState {
-        GcmKeyState::new(perm)
+        GCMKeyState::new(perm)
     }
 }
 
 impl<P, const KEY_LEN: usize, const TAG_LEN: usize>
-    AeadEncryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN> for GCM<TAG_LEN>
+    AEADEncryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN> for GCM<TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Gcm<'k, P, Encrypting, TAG_LEN>
+        = GCMWorker<'k, P, Encrypting, TAG_LEN>
     where
         P: 'k;
 
@@ -246,24 +246,24 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; GCM_NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
-        Gcm::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)
+        GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)
     }
 
     fn encrypt_init_nonce<'k>(
         state: &'k Self::KeyState,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self::Encryptor<'k> {
-        Gcm::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce)
+        GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce)
     }
 }
 
 impl<P, const KEY_LEN: usize, const TAG_LEN: usize>
-    AeadDecryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN> for GCM<TAG_LEN>
+    AEADDecryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN> for GCM<TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Gcm<'k, P, Decrypting, TAG_LEN>
+        = GCMWorker<'k, P, Decrypting, TAG_LEN>
     where
         P: 'k;
 
@@ -271,12 +271,12 @@ where
         state: &'k Self::KeyState,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self::Decryptor<'k> {
-        Gcm::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce)
+        GCMWorker::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce)
     }
 }
 
 impl<P, const KEY_LEN: usize, const TAG_LEN: usize>
-    AeadInPlaceEncryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN> for GCM<TAG_LEN>
+    AEADInPlaceEncryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN> for GCM<TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
@@ -285,10 +285,10 @@ where
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; GCM_NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError> {
-        let (nonce, enc) = Gcm::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)?;
-        let tag = encrypt_detached_inplace(enc, aad, buf)?;
-        Ok((nonce, tag))
+    ) -> Result<([u8; GCM_NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        let (nonce, enc) = GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)?;
+        let (written, tag) = encrypt_detached_inplace(enc, aad, buf)?;
+        Ok((nonce, written, tag))
     }
 
     fn encrypt_detached_inplace_nonce(
@@ -296,14 +296,14 @@ where
         nonce: &[u8; GCM_NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
-        let enc = Gcm::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce);
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        let enc = GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce);
         encrypt_detached_inplace(enc, aad, buf)
     }
 }
 
 impl<P, const KEY_LEN: usize, const TAG_LEN: usize>
-    AeadInPlaceDecryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN> for GCM<TAG_LEN>
+    AEADInPlaceDecryptMode<P, KEY_LEN, GCM_NONCE_LEN, TAG_LEN> for GCM<TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
@@ -313,8 +313,8 @@ where
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
-        let dec = Gcm::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce);
+    ) -> Result<usize, SymmetricCipherError> {
+        let dec = GCMWorker::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce);
         decrypt_detached_inplace(dec, aad, buf, tag)
     }
 }
@@ -324,7 +324,7 @@ where
 /// `KeyState` of [`GCM`] over any permutation, built and consumed through the mode impls; a
 /// key object reaches it only to resume a suspended worker.
 #[derive(Clone)]
-pub struct GcmKeyState<P> {
+pub struct GCMKeyState<P> {
     perm: P,
     h: Secret<[u8; 16]>,
 }
@@ -332,15 +332,15 @@ pub struct GcmKeyState<P> {
 // Both fields are compared, joined with `&` rather than `&&` so that the time taken does not say
 // which of them differed. `P`'s equality is expected to be constant-time, as a keyed permutation's
 // must be; `H`'s is `Secret`'s.
-impl<P: PartialEq> PartialEq for GcmKeyState<P> {
+impl<P: PartialEq> PartialEq for GCMKeyState<P> {
     fn eq(&self, other: &Self) -> bool {
         (self.perm == other.perm) & (self.h == other.h)
     }
 }
 
-impl<P: Eq> Eq for GcmKeyState<P> {}
+impl<P: Eq> Eq for GCMKeyState<P> {}
 
-impl<P> GcmKeyState<P> {
+impl<P> GCMKeyState<P> {
     /// Derives `H` from `perm`.
     pub(in crate::framework::modes) fn new(perm: P) -> Self
     where
@@ -354,7 +354,7 @@ impl<P> GcmKeyState<P> {
     }
 }
 
-/// Which category of bytes `Gcm` is currently absorbing into GHASH: additional authenticated data,
+/// Which category of bytes `GCMWorker` is currently absorbing into GHASH: additional authenticated data,
 /// or plaintext/ciphertext. AAD is only accepted in the first phase (SP 800-38D Algorithm 4 absorbs
 /// `A` before `C`); the transition also pads the AAD to a block boundary (the `0^v` of step 5).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -367,21 +367,21 @@ enum Phase {
 /// [`Encrypting`] / [`Decrypting`]. See the module docs for the two APIs this type exposes and
 /// [`GCM_NONCE_LEN`] / `TAG_LEN` for what is fixed and what is chosen. A worker borrows the key
 /// state it was made from for `'k`: the schedule and `H` stay in the key.
-pub struct Gcm<'k, P, Dir, const TAG_LEN: usize>
+pub struct GCMWorker<'k, P, Dir, const TAG_LEN: usize>
 where
     P: BlockPermutation<16> + ModeNames,
 {
     /// `GCTR_K(inc32(J0), .)`: Algorithm 4 step 3 / Algorithm 5 step 4, started at counter 2 (see
-    /// [`Gcm::setup`]).
-    ctr: Ctr<'k, P, Dir, 16, GCM_NONCE_LEN>,
+    /// [`GCMWorker::setup`]).
+    ctr: CTRWorker<'k, P, Dir, 16, GCM_NONCE_LEN>,
     /// `GHASH_H` over `A || 0^v || C || 0^u`, Algorithm 4/5 step 5/6.
     ghash: Ghash,
     /// `CIPH_K(J0)`, the one-time mask for the tag (step 6's `GCTR_K(J0, S) = S (+) CIPH_K(J0)`,
     /// valid because `S` is exactly one block).
     ek_j0: Secret<[u8; 16]>,
-    /// `len(A)` in bytes so far; converted to bits at [`Gcm::tag_block`].
+    /// `len(A)` in bytes so far; converted to bits at [`GCMWorker::tag_block`].
     aad_len: u64,
-    /// `len(C)` in bytes so far; converted to bits at [`Gcm::tag_block`].
+    /// `len(C)` in bytes so far; converted to bits at [`GCMWorker::tag_block`].
     data_len: u64,
     phase: Phase,
     /// The last up to `TAG_LEN` bytes of ciphertext seen by [`SymmetricCipherDecryptor::do_decrypt_out`]
@@ -395,7 +395,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir, const TAG_LEN: usize> Gcm<'k, P, Dir, TAG_LEN>
+impl<'k, P, Dir, const TAG_LEN: usize> GCMWorker<'k, P, Dir, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
     Dir: Direction,
@@ -416,9 +416,9 @@ where
 
     /// Algorithm 4 step 2 and the precomputation for step 6's tag mask, over a key state that
     /// already holds step 1's `H`, which the worker borrows for `'k`.
-    fn setup_from_state(state: &'k GcmKeyState<P>, nonce: [u8; GCM_NONCE_LEN]) -> Self {
+    fn setup_from_state(state: &'k GCMKeyState<P>, nonce: [u8; GCM_NONCE_LEN]) -> Self {
         Self::check_shape();
-        let GcmKeyState { perm, h } = state;
+        let GCMKeyState { perm, h } = state;
 
         // Step 2 (len(IV) = 96 branch, the only one this type implements): J0 = IV || 0^31 || 1,
         // built directly in the `Secret` that will hold CIPH_K(J0).
@@ -432,7 +432,7 @@ where
         perm.encrypt_block(&mut ek_j0);
 
         // Step 3's inc32(J0): J0's rightmost 32 bits are 1, so inc32(J0) has counter field 2.
-        let ctr = Ctr::from_keystream(CtrKeyStream::start_at(perm, nonce, 2));
+        let ctr = CTRWorker::from_keystream(CTRKeyStream::start_at(perm, nonce, 2));
 
         Self {
             ctr,
@@ -538,7 +538,7 @@ where
     }
 }
 
-impl<'k, P, Dir, const TAG_LEN: usize> Algorithm for Gcm<'k, P, Dir, TAG_LEN>
+impl<'k, P, Dir, const TAG_LEN: usize> Algorithm for GCMWorker<'k, P, Dir, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
     Dir: Direction,
@@ -547,18 +547,18 @@ where
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
-impl<'k, P, const TAG_LEN: usize> Gcm<'k, P, Encrypting, TAG_LEN>
+impl<'k, P, const TAG_LEN: usize> GCMWorker<'k, P, Encrypting, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
     /// Begins an encryption over a key's stored state under a nonce drawn from `rng`: the
-    /// encryption constructor [`GCM`]'s `AeadEncryptMode` impl calls. Nothing is copied out of
+    /// encryption constructor [`GCM`]'s `AEADEncryptMode` impl calls. Nothing is copied out of
     /// `state`; the worker reads the schedule and `H` through the borrow and cannot outlive it.
     ///
     /// # Errors
     /// [`SymmetricCipherError::RNGError`] if the nonce draw fails; nothing else can.
     pub(in crate::framework::modes) fn from_key_state(
-        state: &'k GcmKeyState<P>,
+        state: &'k GCMKeyState<P>,
         rng: &mut dyn RNG,
     ) -> Result<([u8; GCM_NONCE_LEN], Self), SymmetricCipherError> {
         Self::check_shape();
@@ -567,9 +567,9 @@ where
     }
 
     /// As [`Self::from_key_state`] under a nonce the caller supplies: the constructor [`GCM`]'s
-    /// `AeadEncryptMode::encrypt_init_nonce` impl calls.
+    /// `AEADEncryptMode::encrypt_init_nonce` impl calls.
     pub(in crate::framework::modes) fn from_key_state_nonce(
-        state: &'k GcmKeyState<P>,
+        state: &'k GCMKeyState<P>,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self {
         Self::setup_from_state(state, *nonce)
@@ -580,7 +580,7 @@ where
     ///
     /// # Errors
     /// [`SymmetricCipherError::DataLimitExceeded`] if `data` would take the message past the
-    /// SP 800-38D Sec 5.2.1.1 bound `len(P) <= 2^39 - 256` bits, which is where the `Ctr`
+    /// SP 800-38D Sec 5.2.1.1 bound `len(P) <= 2^39 - 256` bits, which is where the `CTRWorker`
     /// counter would be exhausted. Nothing is consumed in that case.
     fn encrypt_inplace(&mut self, data: &mut [u8]) -> Result<(), SymmetricCipherError> {
         self.accepts_data(data.len())?;
@@ -602,7 +602,7 @@ where
 }
 
 impl<'k, P, const TAG_LEN: usize> SymmetricCipherEncryptor<GCM_NONCE_LEN, TAG_LEN>
-    for Gcm<'k, P, Encrypting, TAG_LEN>
+    for GCMWorker<'k, P, Encrypting, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -643,7 +643,7 @@ where
 /// `FINAL_LEN = TAG_LEN`. The encryptor holds nothing back, so the detached final flushes nothing
 /// and returns only the tag.
 impl<'k, P, const TAG_LEN: usize> AEADCipherEncryptor<GCM_NONCE_LEN, TAG_LEN, TAG_LEN>
-    for Gcm<'k, P, Encrypting, TAG_LEN>
+    for GCMWorker<'k, P, Encrypting, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -662,15 +662,15 @@ where
     }
 }
 
-impl<'k, P, const TAG_LEN: usize> Gcm<'k, P, Decrypting, TAG_LEN>
+impl<'k, P, const TAG_LEN: usize> GCMWorker<'k, P, Decrypting, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
     /// Begins the decryption of a message encrypted under `nonce` from a key's stored state: the
-    /// decryption constructor [`GCM`]'s `AeadDecryptMode` impl calls. Infallible: the state is
+    /// decryption constructor [`GCM`]'s `AEADDecryptMode` impl calls. Infallible: the state is
     /// already keyed and the nonce length is in the type.
     pub(in crate::framework::modes) fn from_key_state(
-        state: &'k GcmKeyState<P>,
+        state: &'k GCMKeyState<P>,
         nonce: &[u8; GCM_NONCE_LEN],
     ) -> Self {
         Self::setup_from_state(state, *nonce)
@@ -715,7 +715,7 @@ where
 }
 
 impl<'k, P, const TAG_LEN: usize> SymmetricCipherDecryptor<GCM_NONCE_LEN, TAG_LEN>
-    for Gcm<'k, P, Decrypting, TAG_LEN>
+    for GCMWorker<'k, P, Decrypting, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -802,7 +802,7 @@ where
 /// `FINAL_LEN = TAG_LEN`. The one-shots are the key's provided ones, which zeroize the output on
 /// a failed tag check.
 impl<'k, P, const TAG_LEN: usize> AEADCipherDecryptor<GCM_NONCE_LEN, TAG_LEN, TAG_LEN>
-    for Gcm<'k, P, Decrypting, TAG_LEN>
+    for GCMWorker<'k, P, Decrypting, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -837,7 +837,7 @@ pub(super) mod ghash {
     //! 6.4), and the GF(2^128) multiplication it is defined over.
     //!
     //! This is the only new cryptographic code GCM needs; everything else in this file is
-    //! plumbing around this and [`crate::modes::Ctr`].
+    //! plumbing around this and [`crate::modes::CTRWorker`].
     //!
     //! It is a submodule of GCM, not a top-level Hash function, because it is not used as a
     //! standalone hash function: GCM uses it, and POLYVAL (`modes::polyval`) borrows [`mul`].
@@ -1088,7 +1088,7 @@ pub(super) mod ghash {
         /// Appends `[aad_bits]_64 || [data_bits]_64` (Algorithm 4 step 5's final block) and writes
         /// `Y_m`, i.e. `S`, to `out` -- a `Secret`, since `S` is the tag with its mask removed.
         ///
-        /// Takes `&mut self` rather than `self`, so that `Gcm` keeps the rest of its state around
+        /// Takes `&mut self` rather than `self`, so that `GCMWorker` keeps the rest of its state around
         /// the call. Nothing asserts a "was padded" flag: the caller is
         /// expected to have called [`pad_to_block`](Self::pad_to_block) for both the AAD and the data
         /// phase already (the `0^v` and `0^u` of step 5), so by the time `finish` runs there is nothing
@@ -1286,17 +1286,17 @@ mod tests {
     use crate::modes::modes_common::{Toy, toy_key};
     use bouncycastle_core::hazmat::KeyExpansion;
 
-    fn key_state() -> GcmKeyState<Toy> {
+    fn key_state() -> GCMKeyState<Toy> {
         <GCM<16> as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap())
     }
 
     /// An encryptor that has absorbed AAD and nothing else, so its AAD phase is still open and
     /// its counter is at `inc32(J0)`, with the nonce it runs under.
     fn aad_only_encryptor(
-        state: &GcmKeyState<Toy>,
-    ) -> (Gcm<'_, Toy, Encrypting, 16>, [u8; GCM_NONCE_LEN]) {
+        state: &GCMKeyState<Toy>,
+    ) -> (GCMWorker<'_, Toy, Encrypting, 16>, [u8; GCM_NONCE_LEN]) {
         let nonce = [0x24u8; GCM_NONCE_LEN];
-        let mut enc: Gcm<'_, Toy, Encrypting, 16> = Gcm::setup_from_state(state, nonce);
+        let mut enc: GCMWorker<'_, Toy, Encrypting, 16> = GCMWorker::setup_from_state(state, nonce);
         enc.do_update_aad(b"header").unwrap();
         (enc, nonce)
     }
@@ -1304,10 +1304,10 @@ mod tests {
     /// The CTR half positioned at the last counter block under `nonce`: 16 bytes of keystream
     /// left, as a worker that had encrypted `2^32 - 3` blocks would have.
     fn ctr_at_the_last_block<Dir: Direction>(
-        state: &GcmKeyState<Toy>,
+        state: &GCMKeyState<Toy>,
         nonce: [u8; GCM_NONCE_LEN],
-    ) -> Ctr<'_, Toy, Dir, 16, GCM_NONCE_LEN> {
-        Ctr::from_keystream(CtrKeyStream::start_at(&state.perm, nonce, (1 << 32) - 1))
+    ) -> CTRWorker<'_, Toy, Dir, 16, GCM_NONCE_LEN> {
+        CTRWorker::from_keystream(CTRKeyStream::start_at(&state.perm, nonce, (1 << 32) - 1))
     }
 
     /// At Sec 5.2.1.1's `len(A)` and `len(P)` limits the final completes, where the length
@@ -1360,7 +1360,7 @@ mod tests {
 
         // The decryptor at the same counter: a call that would release more than the keystream
         // covers is refused with the output zeroed, and the block that fits then verifies.
-        let mut dec = Gcm::<'_, Toy, Decrypting, 16>::setup_from_state(&state, nonce);
+        let mut dec = GCMWorker::<'_, Toy, Decrypting, 16>::setup_from_state(&state, nonce);
         dec.do_update_aad(b"header").unwrap();
         dec.ctr = ctr_at_the_last_block(&state, nonce);
         let mut stream = last_block.to_vec();

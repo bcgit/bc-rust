@@ -24,7 +24,7 @@
 //!
 //! OpenSSL takes the whole 16-byte initial counter block as its `-iv`. Ours is a 12-byte nonce with
 //! the counter starting at zero, so the two line up exactly when the IV's low four bytes are zero,
-//! which is why the IV above ends in `00000000`. See the [`Ctr`] module docs.
+//! which is why the IV above ends in `00000000`. See the [`CTRWorker`] module docs.
 
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};

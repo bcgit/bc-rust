@@ -113,3 +113,24 @@ fn decode_test() {
         &[0x00, 0x01, 0x02, 0x03]
     );
 }
+
+#[test]
+fn decode_array_test() {
+    let a: [u8; 4] = hex::decode_array("00010203").unwrap();
+    assert_eq!(a, [0x00, 0x01, 0x02, 0x03]);
+    // What decode skips is skipped, upper case is accepted, and bytes are a valid input.
+    assert_eq!(hex::decode_array::<3>(b" 0A\n\\x0b\t0C\0").unwrap(), [0x0a, 0x0b, 0x0c]);
+    assert_eq!(hex::decode_array::<0>("").unwrap(), [0u8; 0]);
+
+    // One byte too few, one too many, and far too many.
+    assert!(matches!(hex::decode_array::<4>("000102"), Err(HexError::LengthMismatch)));
+    assert!(matches!(hex::decode_array::<4>("0001020304"), Err(HexError::LengthMismatch)));
+    assert!(matches!(hex::decode_array::<1>("00010203040506"), Err(HexError::LengthMismatch)));
+    assert!(matches!(hex::decode_array::<0>("00"), Err(HexError::LengthMismatch)));
+
+    // The decoder's own errors come through, with the index of the bad character.
+    assert!(matches!(hex::decode_array::<2>("0g01"), Err(HexError::InvalidHexCharacter(1))));
+    assert!(matches!(hex::decode_array::<2>("00010"), Err(HexError::OddLengthInput)));
+    // A bad character past the end of the array is still a length error first.
+    assert!(matches!(hex::decode_array::<1>("0001zz"), Err(HexError::LengthMismatch)));
+}

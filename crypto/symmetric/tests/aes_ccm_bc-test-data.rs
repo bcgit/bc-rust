@@ -47,7 +47,7 @@
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
-    AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, ElectronicCodeBook,
+    AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, ElectronicCodeBook,
 };
 use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data_json, hex_field};
@@ -86,7 +86,7 @@ where
 {
     let perm = P::new(key).expect("an ACVP key");
     let mut inline = plaintext.to_vec();
-    let tag =
+    let (_, tag) =
         CCM::<NONCE_LEN, TAG_LEN>::encrypt_detached_inplace_nonce(&perm, nonce, aad, &mut inline)
             .expect("CCM encryption of a valid ACVP case");
     inline.extend_from_slice(&tag);
@@ -109,7 +109,7 @@ where
     match CCM::<NONCE_LEN, TAG_LEN>::decrypt_detached_inplace(
         &perm, nonce, aad, &mut plaintext, tag,
     ) {
-        Ok(()) => Decrypted::Plaintext(plaintext),
+        Ok(_) => Decrypted::Plaintext(plaintext),
         Err(SymmetricCipherError::AEADTagCheckFailed) => {
             assert!(
                 plaintext.iter().all(|b| *b == 0),

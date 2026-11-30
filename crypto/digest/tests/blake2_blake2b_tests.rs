@@ -14,7 +14,7 @@ mod blake2b_tests {
     use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::symmetric_key::{
-        FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey,
+        FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey,
     };
     use bouncycastle_core::traits::{
         Algorithm, AlgorithmInfo, AlgorithmOID, Hash, HashAlgParams, HashOneShot, MACGenerator,

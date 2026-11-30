@@ -7,7 +7,7 @@
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
@@ -30,7 +30,7 @@ const NONCE: [u8; GCM_SIV_NONCE_LEN] = [0x24; GCM_SIV_NONCE_LEN];
 /// lengths, with the nonce drawn and with it supplied; the two forms agree under one nonce.
 fn round_trips<K, const N: usize>(key: &K)
 where
-    K: AeadInPlaceEncryptionKey<N, 12, 16> + AeadInPlaceDecryptionKey<N, 12, 16>,
+    K: AEADInPlaceEncryptionKey<N, 12, 16> + AEADInPlaceDecryptionKey<N, 12, 16>,
 {
     let mut rng = HashDRBG_SHA512::new_from_os();
     for len in (0..=64).chain([65, 127, 128, 129, 1000, 4097]) {
@@ -39,13 +39,14 @@ where
             let aad = message(aad_len);
 
             let mut buf = plaintext.clone();
-            let (nonce, tag) = key.encrypt_detached_inplace(&mut rng, &aad, &mut buf).unwrap();
+            let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng, &aad, &mut buf).unwrap();
             if len >= 8 {
                 assert_ne!(buf, plaintext, "length {len}, AAD {aad_len}");
             }
 
             let mut again = plaintext.clone();
-            let tag_again = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut again).unwrap();
+            let (_, tag_again) =
+                key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut again).unwrap();
             assert_eq!((&again, tag_again), (&buf, tag), "length {len}, AAD {aad_len}");
 
             key.decrypt_detached_inplace(&nonce, &aad, &mut buf, &tag).unwrap();
@@ -69,7 +70,7 @@ fn refused<K, const N: usize>(
     tag: &[u8; 16],
     what: &str,
 ) where
-    K: AeadInPlaceDecryptionKey<N, 12, 16>,
+    K: AEADInPlaceDecryptionKey<N, 12, 16>,
 {
     assert_eq!(
         key.decrypt_detached_inplace(nonce, aad, &mut buf, tag),
@@ -83,13 +84,13 @@ fn refused<K, const N: usize>(
 /// fails the tag check and leaves no plaintext, and no ciphertext, in the buffer.
 fn tampering<K, const N: usize>(key: &K, other_key: &K)
 where
-    K: AeadInPlaceEncryptionKey<N, 12, 16> + AeadInPlaceDecryptionKey<N, 12, 16>,
+    K: AEADInPlaceEncryptionKey<N, 12, 16> + AEADInPlaceDecryptionKey<N, 12, 16>,
 {
     let aad = b"additional data".to_vec();
     for len in [0usize, 1, 16, 17, 40] {
         let plaintext = message(len);
         let mut ciphertext = plaintext.clone();
-        let tag = key.encrypt_detached_inplace_nonce(&NONCE, &aad, &mut ciphertext).unwrap();
+        let (_, tag) = key.encrypt_detached_inplace_nonce(&NONCE, &aad, &mut ciphertext).unwrap();
 
         for i in 0..GCM_SIV_TAG_LEN {
             for bit in [0x01u8, 0x80] {
@@ -141,7 +142,7 @@ fn a_repeated_nonce_reveals_only_equality() {
     let key = key::<AES256Key<GCM_SIV>, 32>(1);
     let seal = |aad: &[u8], plaintext: &[u8]| {
         let mut buf = plaintext.to_vec();
-        let tag = key.encrypt_detached_inplace_nonce(&NONCE, aad, &mut buf).unwrap();
+        let (_, tag) = key.encrypt_detached_inplace_nonce(&NONCE, aad, &mut buf).unwrap();
         (buf, tag)
     };
 
@@ -163,7 +164,7 @@ fn a_repeated_nonce_reveals_only_equality() {
 
     // Under another nonce.
     let mut buf = plaintext.clone();
-    let nonce_tag = key.encrypt_detached_inplace_nonce(&[0x25; 12], b"aad", &mut buf).unwrap();
+    let (_, nonce_tag) = key.encrypt_detached_inplace_nonce(&[0x25; 12], b"aad", &mut buf).unwrap();
     assert_ne!(nonce_tag, tag);
     assert_ne!(buf[..16], ciphertext[..16]);
 }

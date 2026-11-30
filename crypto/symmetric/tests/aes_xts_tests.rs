@@ -18,7 +18,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES256Internal};
-use bouncycastle_symmetric::aes::{XTS_AES_128, XTS_AES_256};
+use bouncycastle_symmetric::aes::{XTS_AES_128_Key, XTS_AES_256_Key};
 use bouncycastle_symmetric::modes::{
     XTS_MAX_DATA_UNIT_LEN, XTS_MIN_DATA_UNIT_LEN, XTS_TWEAK_LEN, XTSKey,
 };
@@ -296,8 +296,8 @@ fn equal_blocks_encrypt_differently_at_every_position() {
 #[test]
 fn the_keys_enforce_the_material_policy() {
     let framework = TestFrameworkFromKeyMaterial::new();
-    framework.test::<32, XTS_AES_128>("XTS_AES_128", SecurityStrength::_128bit);
-    framework.test::<64, XTS_AES_256>("XTS_AES_256", SecurityStrength::_256bit);
+    framework.test::<32, XTS_AES_128_Key>("XTS_AES_128_Key", SecurityStrength::_128bit);
+    framework.test::<64, XTS_AES_256_Key>("XTS_AES_256_Key", SecurityStrength::_256bit);
 }
 
 // The refusals of the 32-byte key -- equal halves, a zero half, a short key -- are tested over
@@ -305,7 +305,7 @@ fn the_keys_enforce_the_material_policy() {
 // The 64-byte key is a second impl, which only a permutation with a 32-byte key reaches.
 
 fn refusal_256(key: &KeyMaterial<64>) -> KeyMaterialError {
-    match XTS_AES_256::from_key_material(key) {
+    match XTS_AES_256_Key::from_key_material(key) {
         Err(SymmetricCipherError::KeyMaterialError(e)) => e,
         Err(e) => panic!("refused, but not as a KeyMaterialError: {e:?}"),
         Ok(_) => panic!("accepted"),
@@ -318,7 +318,7 @@ fn xts_aes_256_refuses_equal_halves() {
     let mut bytes: [u8; 64] = core::array::from_fn(|i| (i % 32) as u8 + 0x40);
     assert!(matches!(refusal_256(&material(&bytes)), KeyMaterialError::GenericError(_)));
     bytes[63] ^= 0x01;
-    XTS_AES_256::from_key_material(&material(&bytes)).expect("halves that differ");
+    XTS_AES_256_Key::from_key_material(&material(&bytes)).expect("halves that differ");
 }
 
 /// A half that is all zeros is refused, as an all-zero AES key is; so is an all-zero key.
@@ -402,10 +402,10 @@ fn sizes() {
     assert_eq!(XTS_MIN_DATA_UNIT_LEN, 16);
     assert_eq!(XTS_MAX_DATA_UNIT_LEN, 1 << 24);
     // A key is its two schedules.
-    assert_eq!(size_of::<XTS_AES_128>(), 2 * size_of::<AES128Internal>());
-    assert_eq!(size_of::<XTS_AES_128>(), 352);
-    assert_eq!(size_of::<XTS_AES_256>(), 2 * size_of::<AES256Internal>());
-    assert_eq!(size_of::<XTS_AES_256>(), 480);
+    assert_eq!(size_of::<XTS_AES_128_Key>(), 2 * size_of::<AES128Internal>());
+    assert_eq!(size_of::<XTS_AES_128_Key>(), 352);
+    assert_eq!(size_of::<XTS_AES_256_Key>(), 2 * size_of::<AES256Internal>());
+    assert_eq!(size_of::<XTS_AES_256_Key>(), 480);
 }
 
 // ---- the known answers -------------------------------------------------------------------------

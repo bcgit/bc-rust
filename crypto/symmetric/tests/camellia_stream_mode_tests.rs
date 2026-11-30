@@ -20,7 +20,7 @@
 //!   then pinned as CTR's is: [`reference_ofb`], from the Sec 6.4 equations, is held to the
 //!   single-block vectors, and the `OFB` keys to the reference.
 //! * **CTR.** RFC 5528's nine Camellia-CTR test vectors (Sec 4.1). Its counter block is a 4-octet
-//!   nonce, an 8-octet IV and a 4-octet block counter **starting at one**, where `Ctr` here takes a
+//!   nonce, an 8-octet IV and a 4-octet block counter **starting at one**, where `CTRWorker` here takes a
 //!   12-byte nonce and a counter starting at zero, so the published counter blocks are one step
 //!   past the first block the `CTR` keys generate and cannot be reached through them. The vectors
 //!   therefore pin [`reference_ctr`], written from the SP 800-38A Sec 6.5 equations over the
@@ -666,7 +666,7 @@ fn the_cfb8_keys_agree_with_the_equations() {
 
 /// The counter limit, through a key: under `CTR<15>` the counter is one byte, so the 256th block
 /// is the last the mode will produce, and the byte after it is refused rather than repeating the
-/// keystream (`bouncycastle_symmetric::modes::Ctr`'s rule, pinned here on a Camellia key so that the
+/// keystream (`bouncycastle_symmetric::modes::CTRWorker`'s rule, pinned here on a Camellia key so that the
 /// key-object path reaches it).
 #[test]
 fn a_ctr_key_refuses_the_byte_after_the_counter_wraps() {

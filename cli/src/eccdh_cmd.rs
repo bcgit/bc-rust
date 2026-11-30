@@ -12,11 +12,12 @@ use crate::helpers::{
 };
 use bouncycastle::core::agreement_key::AgreementKey;
 use bouncycastle::core::errors::KeyAgreementError;
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle::ec::curve::Curve;
-use bouncycastle::ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, keygen};
+use bouncycastle::ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -47,7 +48,7 @@ pub(crate) fn eccdh_cmd<
     PK: PublicKey<PK_LEN>,
     SK: PrivateKey<SK_LEN>
         + KeyPairGenerator<PublicKey = PK, Error = KeyAgreementError>
-        + AgreementKey<(), SS_LEN, PublicKey = PK>,
+        + AgreementKey<RawSharedSecret, SS_LEN, PublicKey = PK>,
     const SK_LEN: usize,
     const PK_LEN: usize,
     const SS_LEN: usize,
@@ -106,7 +107,7 @@ pub(crate) fn eccdh_cmd<
                     read_secret_file_or_stdin(skfile).ref_to_bytes(),
                     alg_name,
                 );
-                sk.agree(&peer_pk, ())
+                sk.agree(&peer_pk, RawSharedSecret)
             };
             let z = z.unwrap_or_else(|e| {
                 eprintln!("Error: key agreement failed: {e:?}");
@@ -202,7 +203,7 @@ pub(crate) fn eccdh_p256_cmd(
         { P256::SCALAR_LEN },
         { P256::PK_UNCOMPRESSED_LEN },
         { P256::FE_LEN },
-    >(action, keygen::<P256>, skfile, pkfile, output_hex, "ECC CDH P-256")
+    >(action, ECCDHPrivateKey::<P256>::generate, skfile, pkfile, output_hex, "ECC CDH P-256")
 }
 
 pub(crate) fn eccdh_p384_cmd(
@@ -223,7 +224,7 @@ pub(crate) fn eccdh_p384_cmd(
         { P384::SCALAR_LEN },
         { P384::PK_UNCOMPRESSED_LEN },
         { P384::FE_LEN },
-    >(action, keygen::<P384>, skfile, pkfile, output_hex, "ECC CDH P-384")
+    >(action, ECCDHPrivateKey::<P384>::generate, skfile, pkfile, output_hex, "ECC CDH P-384")
 }
 
 pub(crate) fn eccdh_p521_cmd(
@@ -244,7 +245,7 @@ pub(crate) fn eccdh_p521_cmd(
         { P521::SCALAR_LEN },
         { P521::PK_UNCOMPRESSED_LEN },
         { P521::FE_LEN },
-    >(action, keygen::<P521>, skfile, pkfile, output_hex, "ECC CDH P-521")
+    >(action, ECCDHPrivateKey::<P521>::generate, skfile, pkfile, output_hex, "ECC CDH P-521")
 }
 
 pub(crate) fn eccdh_secp256k1_cmd(
@@ -259,7 +260,14 @@ pub(crate) fn eccdh_secp256k1_cmd(
         { Secp256K1::SCALAR_LEN },
         { Secp256K1::PK_UNCOMPRESSED_LEN },
         { Secp256K1::FE_LEN },
-    >(action, keygen::<Secp256K1>, skfile, pkfile, output_hex, "ECC CDH secp256k1")
+    >(
+        action,
+        ECCDHPrivateKey::<Secp256K1>::generate,
+        skfile,
+        pkfile,
+        output_hex,
+        "ECC CDH secp256k1",
+    )
 }
 
 pub(crate) fn eccdh_bp256r1_cmd(
@@ -274,7 +282,14 @@ pub(crate) fn eccdh_bp256r1_cmd(
         { Bp256r1::SCALAR_LEN },
         { Bp256r1::PK_UNCOMPRESSED_LEN },
         { Bp256r1::FE_LEN },
-    >(action, keygen::<Bp256r1>, skfile, pkfile, output_hex, "ECC CDH brainpoolP256r1")
+    >(
+        action,
+        ECCDHPrivateKey::<Bp256r1>::generate,
+        skfile,
+        pkfile,
+        output_hex,
+        "ECC CDH brainpoolP256r1",
+    )
 }
 
 pub(crate) fn eccdh_bp384r1_cmd(
@@ -289,7 +304,14 @@ pub(crate) fn eccdh_bp384r1_cmd(
         { Bp384r1::SCALAR_LEN },
         { Bp384r1::PK_UNCOMPRESSED_LEN },
         { Bp384r1::FE_LEN },
-    >(action, keygen::<Bp384r1>, skfile, pkfile, output_hex, "ECC CDH brainpoolP384r1")
+    >(
+        action,
+        ECCDHPrivateKey::<Bp384r1>::generate,
+        skfile,
+        pkfile,
+        output_hex,
+        "ECC CDH brainpoolP384r1",
+    )
 }
 
 pub(crate) fn eccdh_bp512r1_cmd(
@@ -304,5 +326,12 @@ pub(crate) fn eccdh_bp512r1_cmd(
         { Bp512r1::SCALAR_LEN },
         { Bp512r1::PK_UNCOMPRESSED_LEN },
         { Bp512r1::FE_LEN },
-    >(action, keygen::<Bp512r1>, skfile, pkfile, output_hex, "ECC CDH brainpoolP512r1")
+    >(
+        action,
+        ECCDHPrivateKey::<Bp512r1>::generate,
+        skfile,
+        pkfile,
+        output_hex,
+        "ECC CDH brainpoolP512r1",
+    )
 }

@@ -11,13 +11,13 @@
 use bouncycastle::core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::modexp::rsa::RSA2048;
-use bouncycastle::modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
-};
+use bouncycastle::modexp::rsa::RSASignatureAlgorithm;
 use bouncycastle::modexp::rsa::rsa_2048::{
-    RSASSA_PKCS1_v1_5_SHA256, RSASSA_PSS_SHA256, RSASSA_PSS_SHAKE128,
+    RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256, RSA2048_PSS_SHAKE128,
 };
-use bouncycastle::modexp::rsa::rsassa::RsaSignatureAlgorithm;
+use bouncycastle::modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
+};
 use std::io::{ErrorKind, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
@@ -164,15 +164,15 @@ fn temp_file(tag: &str, contents: &[u8]) -> String {
 
 /// The key material, decoded through one key type (the bytes carry no scheme) and handed out
 /// as the components, which each case types with the scheme it checks.
-fn sk_2048() -> RsaPrivateComponents<RSA2048> {
-    RsaPrivateKey::<RSASSA_PKCS1_v1_5_SHA256>::from_bytes(&unhex(SK_2048_HEX))
+fn sk_2048() -> RSAPrivateComponents<RSA2048> {
+    RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::from_bytes(&unhex(SK_2048_HEX))
         .expect("the documented key decodes")
         .components()
         .clone()
 }
 
-fn pk_2048() -> RsaPublicComponents<RSA2048> {
-    RsaPublicKey::<RSASSA_PKCS1_v1_5_SHA256>::from_bytes(&unhex(PK_2048_HEX))
+fn pk_2048() -> RSAPublicComponents<RSA2048> {
+    RSAPublicKey::<RSA2048_PKCS1_v1_5_SHA256>::from_bytes(&unhex(PK_2048_HEX))
         .expect("the documented key decodes")
         .components()
         .clone()
@@ -221,7 +221,7 @@ fn rsa_2048_pkcs1v15_signature_matches_the_library_and_verifies() {
     let msg = pseudo_random(5000, 7);
     let sig = rsa_2048_sign("pkcs1v15", "sha256", &msg);
     let expected =
-        sk_2048().into_key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(&msg, None).unwrap();
+        sk_2048().into_key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(&msg, ()).unwrap();
     assert_eq!(sig, expected.to_vec());
 
     let out = rsa_2048_verify("pkcs1v15", "sha256", &msg, &sig);
@@ -242,13 +242,13 @@ fn rsa_2048_pkcs1v15_signature_matches_the_library_and_verifies() {
 
 /// One PSS pairing: two CLI signatures of one message differ (a fresh salt each), and both
 /// verify -- through the library's `VerifyingKey` impl for `PK` and through the CLI.
-fn pss_case<A: RsaSignatureAlgorithm<Size = RSA2048>>(hash: &str, msg: &[u8]) {
+fn pss_case<A: RSASignatureAlgorithm<Size = RSA2048>>(hash: &str, msg: &[u8]) {
     let pk = pk_2048().into_key::<A>();
     let sig_a = rsa_2048_sign("pss", hash, msg);
     let sig_b = rsa_2048_sign("pss", hash, msg);
     assert_ne!(sig_a, sig_b, "PSS/{hash}: a fresh salt each time");
     for sig in [&sig_a, &sig_b] {
-        pk.verify(msg, None, sig).unwrap_or_else(|e| panic!("PSS/{hash}: library rejected {e:?}"));
+        pk.verify(msg, (), sig).unwrap_or_else(|e| panic!("PSS/{hash}: library rejected {e:?}"));
         let out = rsa_2048_verify("pss", hash, msg, sig);
         assert!(out.status.success(), "PSS/{hash}: {}", String::from_utf8_lossy(&out.stderr));
     }
@@ -259,8 +259,8 @@ fn pss_case<A: RsaSignatureAlgorithm<Size = RSA2048>>(hash: &str, msg: &[u8]) {
 #[test]
 fn rsa_2048_pss_signatures_are_fresh_and_verify_both_ways() {
     let msg = pseudo_random(3000, 11);
-    pss_case::<RSASSA_PSS_SHA256>("sha256", &msg);
-    pss_case::<RSASSA_PSS_SHAKE128>("shake128", &msg);
+    pss_case::<RSA2048_PSS_SHA256>("sha256", &msg);
+    pss_case::<RSA2048_PSS_SHAKE128>("shake128", &msg);
 }
 
 #[test]
@@ -339,7 +339,7 @@ fn rsa_2048_keygen_then_sign_and_verify() {
     assert_eq!(sk_hex.trim().len(), 2 * 648, "private key on stdout, hex");
     let pk_hex = std::fs::read_to_string(&pkfile).unwrap();
     assert_eq!(pk_hex.trim().len(), 2 * 264, "public key in --pkfile, hex");
-    let pk = RsaPublicKey::<RSASSA_PSS_SHA256>::from_bytes(&unhex(pk_hex.trim())).unwrap();
+    let pk = RSAPublicKey::<RSA2048_PSS_SHA256>::from_bytes(&unhex(pk_hex.trim())).unwrap();
     assert_eq!(pk.e(), 65537);
 
     // The keys came out in hex (`-x`); the files a command reads are raw bytes.
@@ -359,7 +359,7 @@ fn rsa_2048_keygen_then_sign_and_verify() {
         &msg,
     );
     assert!(String::from_utf8_lossy(&out).contains("Signature is valid."));
-    pk.verify(&msg, None, &sig).unwrap();
+    pk.verify(&msg, (), &sig).unwrap();
 
     let err = run_err(&["rsa-2048", "keygen", "--scheme", "pkcs1v15", "--hash", "sha256"], &[]);
     assert!(err.contains("--pkfile"), "stderr: {err}");

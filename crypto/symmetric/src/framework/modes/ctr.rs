@@ -14,7 +14,7 @@
 //! counter would repeat, which for a keystream mode means reusing keystream: the two-time-pad
 //! failure, within a single message.
 //!
-//! So [`Ctr`] **refuses** rather than wraps. Its keystream, `CtrKeyStream`, reports how many counter values are
+//! So [`CTRWorker`] **refuses** rather than wraps. Its keystream, `CTRKeyStream`, reports how many counter values are
 //! left, and a call that would need more keystream than that returns
 //! [`SymmetricCipherError::DataLimitExceeded`] and consumes nothing -- [`StreamCipher`] makes the check up
 //! front, against the whole call, so a message is never half-encrypted before the mode notices.
@@ -33,8 +33,8 @@
 //!
 //! # Usage Examples
 //!
-//! The direction is part of the type: [`Ctr<P, Encrypting, ..>`](Ctr) implements
-//! [`StreamCipherEncryptor`] and [`Ctr<P, Decrypting, ..>`](Ctr) implements
+//! The direction is part of the type: [`CTRWorker<P, Encrypting, ..>`](CTRWorker) implements
+//! [`StreamCipherEncryptor`] and [`CTRWorker<P, Decrypting, ..>`](CTRWorker) implements
 //! [`StreamCipherDecryptor`]. The data can be any length, and the ciphertext is exactly as long as
 //! the plaintext:
 //!
@@ -132,7 +132,7 @@
 //! > "if any plaintext block that is encrypted using a given counter block is known, then the output
 //! > of the forward cipher function can be determined easily from the associated ciphertext block"
 //!
-//! and used to recover any other plaintext encrypted under that same counter. That is why [`Ctr`]
+//! and used to recover any other plaintext encrypted under that same counter. That is why [`CTRWorker`]
 //! refuses to overflow the counter and returns a [`SymmetricCipherError::DataLimitExceeded`]
 //! instead, and why a key's `create_encryptor` draws the nonce: within one message the counter
 //! cannot repeat, and across messages a fresh random nonce is what keeps the counter blocks
@@ -140,7 +140,7 @@
 //! [`seek_to`](SeekableStreamCipher::seek_to) the obligation not to encrypt twice at one position.
 
 use crate::modes::ModeNames;
-use crate::modes::hazmat::ctr_key_stream::CtrKeyStream;
+use crate::modes::hazmat::ctr_key_stream::CTRKeyStream;
 use crate::modes::iv::random_iv;
 use crate::stream::StreamCipher;
 use crate::{Decrypting, Encrypting};
@@ -160,7 +160,7 @@ use bouncycastle_core::traits::{
 // end of imports needed for docs
 
 /// The CTR mode type: the `M` of a mode-bound key such as `AES128Key<CTR>`, on the symmetric key
-/// path with [`Ctr`] as its worker. `NONCE_LEN` is the init data length, `BLOCK_LEN - NONCE_LEN`
+/// path with [`CTRWorker`] as its worker. `NONCE_LEN` is the init data length, `BLOCK_LEN - NONCE_LEN`
 /// the counter width; the defaults are a 12-byte nonce on a 16-byte block, the `AES_CTR_*`
 /// aliases' shape. The block length is a parameter because the nonce does not fix it, and
 /// stable Rust cannot tie it to the permutation's from inside the mode impl. Its key state is the
@@ -185,7 +185,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Ctr<'k, P, Encrypting, BLOCK_LEN, NONCE_LEN>
+        = CTRWorker<'k, P, Encrypting, BLOCK_LEN, NONCE_LEN>
     where
         P: 'k;
 
@@ -200,14 +200,14 @@ where
             )
         };
         let nonce = random_iv::<NONCE_LEN>(rng)?;
-        Ok((nonce, StreamCipher::from_keystream(CtrKeyStream::from_perm(state, nonce))))
+        Ok((nonce, StreamCipher::from_keystream(CTRKeyStream::from_perm(state, nonce))))
     }
 
     fn encrypt_init_nonce<'k>(
         state: &'k Self::KeyState,
         nonce: &[u8; NONCE_LEN],
     ) -> Self::Encryptor<'k> {
-        StreamCipher::from_keystream(CtrKeyStream::from_perm(state, *nonce))
+        StreamCipher::from_keystream(CTRKeyStream::from_perm(state, *nonce))
     }
 }
 
@@ -217,7 +217,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Ctr<'k, P, Decrypting, BLOCK_LEN, NONCE_LEN>
+        = CTRWorker<'k, P, Decrypting, BLOCK_LEN, NONCE_LEN>
     where
         P: 'k;
 
@@ -225,12 +225,12 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; NONCE_LEN],
     ) -> Self::Decryptor<'k> {
-        StreamCipher::from_keystream(CtrKeyStream::from_perm(state, *init_data))
+        StreamCipher::from_keystream(CTRKeyStream::from_perm(state, *init_data))
     }
 }
 
 /// CTR mode over any [`ElectronicCodeBook`] permutation function, with the direction encoded in the type: the
-/// crate-private CTR keystream, `CtrKeyStream`, wrapped in a [`StreamCipher`].
+/// crate-private CTR keystream, `CTRKeyStream`, wrapped in a [`StreamCipher`].
 ///
 /// The counter block is the init data (the nonce) followed by a counter filling the rest of the
 /// block, so `INIT_DATA_LEN` chooses the counter length; see the module docs. `Dir` is
@@ -266,13 +266,13 @@ where
 /// // 1-byte counter
 /// let _ = CTR::<15>::encrypt_init(&<CTR<15> as Mode<ToyBlockCipher>>::key_state(perm), &mut rng).unwrap();
 /// ```
-pub type Ctr<'k, P, Dir, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> =
-    StreamCipher<CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>, Dir, INIT_DATA_LEN, BLOCK_LEN>;
+pub type CTRWorker<'k, P, Dir, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> =
+    StreamCipher<CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>, Dir, INIT_DATA_LEN, BLOCK_LEN>;
 
 /// XORs `Oj = CIPH_K(Tj)` into `blocks` for the next `blocks.len()` counter values, starting at
 /// `*next` and advancing it past them, where `Tj = counter_block(j)`.
 ///
-/// Shared by [`CtrKeyStream`] and CCM's keystream (SP 800-38C Sec 6.1 steps 5-7), which differ
+/// Shared by [`CTRKeyStream`] and CCM's keystream (SP 800-38C Sec 6.1 steps 5-7), which differ
 /// only in how a counter block is formatted. Walks the blocks in fours through
 /// [`BlockPermutation::encrypt_4blocks`], then pairs, then a single block: the counter blocks
 /// depend only on `j`, not on the data or on each other's cipher output, so the forward ciphers in

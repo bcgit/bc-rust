@@ -17,8 +17,8 @@ use bouncycastle_core::kem_key::DecapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_ec::P384;
-use bouncycastle_ec::eccdh::dhkem::derive_key_pair;
-use bouncycastle_ec::eccdh::keys::ECCDHPrivateKey;
+use bouncycastle_ec::dhkem::derive_key_pair;
+use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 
 struct Vector {
     ikm_r: &'static str,

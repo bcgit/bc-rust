@@ -10,13 +10,13 @@ mod common;
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::KDF;
-use bouncycastle_symmetric::kbkdf::{CounterPosition, KDF_Counter, Prf};
+use bouncycastle_symmetric::kbkdf::{CounterPosition, KDF_Counter, PRF};
 use common::{Check, Record};
 
 struct CounterMode;
 
 impl Check for CounterMode {
-    fn check<P: Prf>(&self, r: &Record) {
+    fn check<P: PRF>(&self, r: &Record) {
         let (fixed, position) = match r.ctr_location.as_str() {
             "BEFORE_FIXED" => (r.fixed.clone(), CounterPosition::BeforeFixedInput),
             "AFTER_FIXED" => (r.fixed.clone(), CounterPosition::AfterFixedInput),
@@ -26,7 +26,7 @@ impl Check for CounterMode {
             ),
             other => panic!("unexpected counter location {other}"),
         };
-        let kdf = KDF_Counter::<P>::with_counter(r.r.unwrap(), position);
+        let kdf = KDF_Counter::<P>::new().with_counter(r.r.unwrap(), position);
         let ki =
             KeyMaterial::<64>::from_bytes_as_type(&r.ki, KeyType::CryptographicRandom).unwrap();
         let mut out = KeyMaterial::<64>::new();

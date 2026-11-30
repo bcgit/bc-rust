@@ -7,7 +7,7 @@
 //!
 //! This is the CFB128 counterpart to `aes_cbc_bc-test-data.rs` (AES-CBC) and to
 //! `aes_ecb_bc-test-data.rs` (AES-ECB, the raw permutation). The `CFB128` file is
-//! the one that matches [`Cfb`]; `ACVP-AES-CFB8` matches `Cfb8` and is read by
+//! the one that matches [`CFBWorker`]; `ACVP-AES-CFB8` matches `CFB8Worker` and is read by
 //! `aes_cfb8_bc-test-data.rs`. `ACVP-AES-CFB1` is the one segment size this crate does not
 //! implement, and is deliberately not read.
 //!

@@ -13,7 +13,7 @@ mod hmac_tests {
     };
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::symmetric_key::{
-        FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey,
+        FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey,
     };
     use bouncycastle_core::traits::{Algorithm, Hash, MACGenerator, MACVerifier};
     use bouncycastle_core_test_framework::DUMMY_SEED;
@@ -34,7 +34,7 @@ mod hmac_tests {
         assert_eq!(zero_length_key.key_len(), 0);
         assert_eq!(zero_length_key.key_type(), KeyType::MACKey);
 
-        let mac_key = HmacKey::<SHA256>::from_key_material_allow_weak(&zero_length_key).unwrap();
+        let mac_key = HMACKey::<SHA256>::from_key_material_allow_weak(&zero_length_key).unwrap();
 
         let mut mac = mac_key.create_generator();
         mac.do_update("Hi There".as_bytes());
@@ -47,7 +47,7 @@ mod hmac_tests {
             KeyType::MACKey,
         )
         .unwrap();
-        let mac_key = HmacKey::<SHA224>::from_key_material(&key).unwrap();
+        let mac_key = HMACKey::<SHA224>::from_key_material(&key).unwrap();
         let mut mac = mac_key.create_generator();
         mac.do_update(b"Hi There");
         let output = mac.do_final();
@@ -59,7 +59,7 @@ mod hmac_tests {
             KeyType::MACKey,
         )
         .unwrap();
-        let mac_key = HmacKey::<SHA256>::from_key_material(&key).unwrap();
+        let mac_key = HMACKey::<SHA256>::from_key_material(&key).unwrap();
         let mac = mac_key.create_generator();
         // mac.do_update(b"").unwrap();
         let output = mac.do_final();
@@ -77,37 +77,37 @@ mod hmac_tests {
             KeyType::MACKey).unwrap();
 
         let _: HMAC_SHA224<Encrypting> =
-            HmacKey::<SHA224>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA224>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA256<Encrypting> =
-            HmacKey::<SHA256>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA256>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA384<Encrypting> =
-            HmacKey::<SHA384>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA384>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA512<Encrypting> =
-            HmacKey::<SHA512>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA512>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA512_224<Encrypting> =
-            HmacKey::<SHA512_224>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA512_224>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA512_256<Encrypting> =
-            HmacKey::<SHA512_256>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA512_256>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA3_224<Encrypting> =
-            HmacKey::<SHA3_224>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA3_224>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA3_256<Encrypting> =
-            HmacKey::<SHA3_256>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA3_256>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA3_384<Encrypting> =
-            HmacKey::<SHA3_384>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA3_384>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SHA3_512<Encrypting> =
-            HmacKey::<SHA3_512>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SHA3_512>::from_key_material(&key).unwrap().create_generator();
 
         let _: HMAC_SM3<Encrypting> =
-            HmacKey::<SM3>::from_key_material(&key).unwrap().create_generator();
+            HMACKey::<SM3>::from_key_material(&key).unwrap().create_generator();
     }
 
     #[test]
@@ -119,7 +119,7 @@ mod hmac_tests {
         .unwrap();
         assert_eq!(short_key.security_strength(), SecurityStrength::_112bit);
         // key is too short, so it is expected to fail
-        match HmacKey::<SHA256>::from_key_material(&short_key) {
+        match HMACKey::<SHA256>::from_key_material(&short_key) {
             Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(_))) => { /* good */ }
             _ => panic!(
                 "This should have thrown a KeyMaterialError::SecurityStrength error but it didn't"
@@ -127,7 +127,7 @@ mod hmac_tests {
         }
 
         // It works through the weak form
-        HmacKey::<SHA256>::from_key_material_allow_weak(&short_key).unwrap();
+        HMACKey::<SHA256>::from_key_material_allow_weak(&short_key).unwrap();
 
         // It works with a long enough key
         let key = KeyMaterial256::from_bytes_as_type(
@@ -135,7 +135,7 @@ mod hmac_tests {
             KeyType::MACKey,
         )
         .unwrap();
-        HmacKey::<SHA256>::from_key_material(&key).unwrap();
+        HMACKey::<SHA256>::from_key_material(&key).unwrap();
     }
 
     #[test]
@@ -147,7 +147,7 @@ mod hmac_tests {
         )
         .unwrap();
         assert_eq!(
-            HmacKey::<SHA256>::from_key_material(&key).unwrap().verify(
+            HMACKey::<SHA256>::from_key_material(&key).unwrap().verify(
                 b"Hi There",
                 &arr("4da0a0bb56f010db147b8f6e5f2dbecf7bb35ff00c8b9da31c9b94cc81815873")
             ),
@@ -161,7 +161,7 @@ mod hmac_tests {
         )
         .unwrap();
         assert_eq!(
-            HmacKey::<SHA256>::from_key_material(&key).unwrap().verify(
+            HMACKey::<SHA256>::from_key_material(&key).unwrap().verify(
                 b"Hi There",
                 &arr("5cb9475aba606afe8c82c2d1b3e1cfb1c814e8a72ce5a7b4fe43b0a0aac45144"),
             ),
@@ -177,23 +177,23 @@ mod hmac_tests {
 
         // SHA-512 has a 128-byte block, so use a 127-byte key
         let key = KeyMaterial::<200>::from_bytes_as_type(&[0x0B; 127], KeyType::MACKey).unwrap();
-        let mac_key = HmacKey::<SHA512>::from_key_material(&key).unwrap();
+        let mac_key = HMACKey::<SHA512>::from_key_material(&key).unwrap();
         let mut mac = mac_key.create_generator();
         mac.do_update(b"Hi There");
         let tag = mac.do_final();
         assert_eq!(
-            HmacKey::<SHA512>::from_key_material(&key).unwrap().verify(b"Hi There", &tag),
+            HMACKey::<SHA512>::from_key_material(&key).unwrap().verify(b"Hi There", &tag),
             Ok(())
         );
 
         // SHA3-224 has the largest block (144 bytes); a 143-byte key exercises the top of the range.
         let key = KeyMaterial::<200>::from_bytes_as_type(&[0x0B; 143], KeyType::MACKey).unwrap();
-        let mac_key = HmacKey::<SHA3_224>::from_key_material(&key).unwrap();
+        let mac_key = HMACKey::<SHA3_224>::from_key_material(&key).unwrap();
         let mut mac = mac_key.create_generator();
         mac.do_update(b"Hi There");
         let tag = mac.do_final();
         assert_eq!(
-            HmacKey::<SHA3_224>::from_key_material(&key).unwrap().verify(b"Hi There", &tag),
+            HMACKey::<SHA3_224>::from_key_material(&key).unwrap().verify(b"Hi There", &tag),
             Ok(())
         );
     }
@@ -206,11 +206,11 @@ mod hmac_tests {
         // it works with a zero key (through the weak form)
         // zero-len key
         let mut zero_key = KeyMaterial256::default();
-        HmacKey::<SHA256>::from_key_material_allow_weak(&zero_key).unwrap();
+        HMACKey::<SHA256>::from_key_material_allow_weak(&zero_key).unwrap();
 
         // non-zero len key of all-zero bytes
         do_hazardous_operations(&mut zero_key, |zero_key| zero_key.set_key_len(32)).unwrap();
-        HmacKey::<SHA256>::from_key_material_allow_weak(&zero_key).unwrap();
+        HMACKey::<SHA256>::from_key_material_allow_weak(&zero_key).unwrap();
 
         // Note: zero-len keys that are not Zeroized or MACKey are not allowed
 
@@ -220,7 +220,7 @@ mod hmac_tests {
         assert_eq!(key.security_strength(), SecurityStrength::_256bit);
         key.set_security_strength(SecurityStrength::_128bit).unwrap();
         // The call should fail, as the key's security strength is set below the required threshold
-        match HmacKey::<SHA512>::from_key_material(&key) {
+        match HMACKey::<SHA512>::from_key_material(&key) {
             Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(_))) => { /* fine */ }
             _ => {
                 panic!(
@@ -229,26 +229,26 @@ mod hmac_tests {
             }
         }
         // It passes through the weak form
-        let hmac_key = HmacKey::<SHA512>::from_key_material_allow_weak(&key).unwrap();
+        let hmac_key = HMACKey::<SHA512>::from_key_material_allow_weak(&key).unwrap();
         let mut hmac = hmac_key.create_generator();
         hmac.do_update(b"Hi There");
         hmac.do_final();
 
         // one-shot APIs still work with a weak key
-        let out = HmacKey::<SHA512>::from_key_material_allow_weak(&key).unwrap().mac(b"Hi There");
+        let out = HMACKey::<SHA512>::from_key_material_allow_weak(&key).unwrap().mac(b"Hi There");
         assert_eq!(
-            HmacKey::<SHA512>::from_key_material_allow_weak(&key)
+            HMACKey::<SHA512>::from_key_material_allow_weak(&key)
                 .unwrap()
                 .verify(b"Hi There", &out),
             Ok(())
         );
         // likewise with pre-allocated buffers
         let mut out = [0u8; 64];
-        HmacKey::<SHA512>::from_key_material_allow_weak(&key)
+        HMACKey::<SHA512>::from_key_material_allow_weak(&key)
             .unwrap()
             .mac_out(b"Hi There", &mut out);
         assert_eq!(
-            HmacKey::<SHA512>::from_key_material_allow_weak(&key)
+            HMACKey::<SHA512>::from_key_material_allow_weak(&key)
                 .unwrap()
                 .verify(b"Hi There", &out),
             Ok(())
@@ -264,30 +264,30 @@ mod hmac_tests {
         .unwrap();
 
         // get the known-good output
-        let out = HmacKey::<SHA224>::from_key_material(&key).unwrap().mac(b"Hi There");
+        let out = HMACKey::<SHA224>::from_key_material(&key).unwrap().mac(b"Hi There");
 
         // the right length but the wrong value -- the streaming verifier
-        let mac_key = HmacKey::<SHA224>::from_key_material(&key).unwrap();
+        let mac_key = HMACKey::<SHA224>::from_key_material(&key).unwrap();
         let mut mac = mac_key.create_verifier();
         mac.do_update(b"Hi There");
         assert_eq!(mac.do_verify_final(&[0x01_u8; 28]), Err(MACError::VerificationFailed));
 
         // the right length but the wrong value -- the key's one-shot
         assert_eq!(
-            HmacKey::<SHA224>::from_key_material(&key).unwrap().verify(b"Hi There", &[0x01_u8; 28]),
+            HMACKey::<SHA224>::from_key_material(&key).unwrap().verify(b"Hi There", &[0x01_u8; 28]),
             Err(MACError::VerificationFailed)
         );
 
         // the right tag over another message
         assert_eq!(
-            HmacKey::<SHA224>::from_key_material(&key).unwrap().verify(b"Hi there", &out),
+            HMACKey::<SHA224>::from_key_material(&key).unwrap().verify(b"Hi there", &out),
             Err(MACError::VerificationFailed)
         );
 
         // the right tag verifies, through both routes
-        let mac_key = HmacKey::<SHA3_224>::from_key_material(&key).unwrap();
+        let mac_key = HMACKey::<SHA3_224>::from_key_material(&key).unwrap();
         let mac_val = mac_key.mac(b"Polly want a cracker?");
-        let verifier_key = HmacKey::<SHA3_224>::from_key_material(&key).unwrap();
+        let verifier_key = HMACKey::<SHA3_224>::from_key_material(&key).unwrap();
         assert_eq!(verifier_key.verify(b"Polly want a cracker?", &mac_val), Ok(()));
         let mut verifier = verifier_key.create_verifier();
         verifier.do_update(b"Polly want a cracker?");
@@ -333,11 +333,11 @@ mod hmac_tests {
             .unwrap();
             let msg = hex::decode("2579f5df03e0fccde2b515944d88dc81ca3b4a20517cdc54170559f0d2f889e2f543eacf8a84b34563d0139351ea9a77399d274c5c6c1b0f488063b7255f9df648667fe800151ef288a68d6c8c24d57abd7e4f70eed149752beae4a9763cebf03c").unwrap();
             let expected = hex::decode("6e927067f724d4fedc96b310c5115979e8dde8a4").unwrap();
-            let full = HmacKey::<SHA512_224>::from_key_material(&key).unwrap().mac(&msg);
+            let full = HMACKey::<SHA512_224>::from_key_material(&key).unwrap().mac(&msg);
             assert_eq!(full.len(), 28);
             assert_eq!(&full[..20], &expected[..]);
             // the same vector through the streaming API in uneven chunks
-            let mac_key = HmacKey::<SHA512_224>::from_key_material(&key).unwrap();
+            let mac_key = HMACKey::<SHA512_224>::from_key_material(&key).unwrap();
             let mut mac = mac_key.create_generator();
             for chunk in msg.chunks(13) {
                 mac.do_update(chunk);
@@ -352,11 +352,11 @@ mod hmac_tests {
             .unwrap();
             let msg = hex::decode("dedb0cc1c2a9b960d3").unwrap();
             let expected = hex::decode("9cf6def15b5ead939e1fda675b52147a01a6ccb6").unwrap();
-            let full = HmacKey::<SHA512_224>::from_key_material(&key).unwrap().mac(&msg);
+            let full = HMACKey::<SHA512_224>::from_key_material(&key).unwrap().mac(&msg);
             assert_eq!(full.len(), 28);
             assert_eq!(&full[..20], &expected[..]);
             // the same vector through the streaming API in uneven chunks
-            let mac_key = HmacKey::<SHA512_224>::from_key_material(&key).unwrap();
+            let mac_key = HMACKey::<SHA512_224>::from_key_material(&key).unwrap();
             let mut mac = mac_key.create_generator();
             for chunk in msg.chunks(13) {
                 mac.do_update(chunk);
@@ -379,11 +379,11 @@ mod hmac_tests {
             .unwrap();
             let msg = hex::decode("").unwrap();
             let expected = hex::decode("7857d4737760e127f1533185c6ad183ac4e10bd9").unwrap();
-            let full = HmacKey::<SHA512_256>::from_key_material(&key).unwrap().mac(&msg);
+            let full = HMACKey::<SHA512_256>::from_key_material(&key).unwrap().mac(&msg);
             assert_eq!(full.len(), 32);
             assert_eq!(&full[..20], &expected[..]);
             // the same vector through the streaming API in uneven chunks
-            let mac_key = HmacKey::<SHA512_256>::from_key_material(&key).unwrap();
+            let mac_key = HMACKey::<SHA512_256>::from_key_material(&key).unwrap();
             let mut mac = mac_key.create_generator();
             for chunk in msg.chunks(13) {
                 mac.do_update(chunk);
@@ -399,11 +399,11 @@ mod hmac_tests {
             let msg =
                 hex::decode("9268f10c36fd3366012e841260e60227a968f6c8546dee6abc83b3").unwrap();
             let expected = hex::decode("3288232187dcf1ea421f5c12bdeb4fd9d0a0a25b").unwrap();
-            let full = HmacKey::<SHA512_256>::from_key_material(&key).unwrap().mac(&msg);
+            let full = HMACKey::<SHA512_256>::from_key_material(&key).unwrap().mac(&msg);
             assert_eq!(full.len(), 32);
             assert_eq!(&full[..20], &expected[..]);
             // the same vector through the streaming API in uneven chunks
-            let mac_key = HmacKey::<SHA512_256>::from_key_material(&key).unwrap();
+            let mac_key = HMACKey::<SHA512_256>::from_key_material(&key).unwrap();
             let mut mac = mac_key.create_generator();
             for chunk in msg.chunks(13) {
                 mac.do_update(chunk);
@@ -473,7 +473,7 @@ mod hmac_tests {
             .unwrap();
             // The tag is the full output; the truncated vector is its prefix.
             let full =
-                HmacKey::<SHA224>::from_key_material(&key).unwrap().mac(b"Test With Truncation");
+                HMACKey::<SHA224>::from_key_material(&key).unwrap().mac(b"Test With Truncation");
             assert_eq!(full[..16], hex::decode("0e2aea68a90c8d37c988bcdb9fca6fa8").unwrap()[..]);
 
             // RFC4231 Test Case 6 -- Test with a combined length of key and data that is larger than 64
@@ -553,7 +553,7 @@ mod hmac_tests {
             .unwrap();
             // The tag is the full output; the truncated vector is its prefix.
             let full =
-                HmacKey::<SHA256>::from_key_material(&key).unwrap().mac(b"Test With Truncation");
+                HMACKey::<SHA256>::from_key_material(&key).unwrap().mac(b"Test With Truncation");
             assert_eq!(full[..16], hex::decode("a3b6167473100ee06e0c796c2955552b").unwrap()[..]);
 
             // RFC4231 Test Case 6 -- Test with a combined length of key and data that is larger than 64
@@ -627,7 +627,7 @@ mod hmac_tests {
             .unwrap();
             // Key is shorter than HMAC security strength, so it needs the weak form. The tag is
             // the full output; the truncated vector is its prefix.
-            let hmac_key = HmacKey::<SHA384>::from_key_material_allow_weak(&key).unwrap();
+            let hmac_key = HMACKey::<SHA384>::from_key_material_allow_weak(&key).unwrap();
             let full = hmac_key.mac(b"Test With Truncation");
             assert_eq!(full[..16], hex::decode("3abf34c3503b2a23a46efc619baef897").unwrap()[..]);
 
@@ -703,7 +703,7 @@ mod hmac_tests {
             .unwrap();
             // Key is shorter than HMAC security strength, so it needs the weak form. The tag is
             // the full output; the truncated vector is its prefix.
-            let hmac_key = HmacKey::<SHA512>::from_key_material_allow_weak(&key).unwrap();
+            let hmac_key = HMACKey::<SHA512>::from_key_material_allow_weak(&key).unwrap();
             let full = hmac_key.mac(b"Test With Truncation");
             assert_eq!(full[..16], hex::decode("415fad6271580a531d4179bc891d87a6").unwrap()[..]);
 
@@ -760,7 +760,7 @@ mod hmac_tests {
         // zero-length key (weak; needs the weak form)
         let mut zero_length_key = KeyMaterial256::default();
         do_hazardous_operations(&mut zero_length_key, |k| k.set_key_type(KeyType::MACKey)).unwrap();
-        let mac_key = HmacKey::<SM3>::from_key_material_allow_weak(&zero_length_key).unwrap();
+        let mac_key = HMACKey::<SM3>::from_key_material_allow_weak(&zero_length_key).unwrap();
         let mut mac = mac_key.create_generator();
         mac.do_update(b"abc");
         assert_eq!(
@@ -777,7 +777,7 @@ mod hmac_tests {
             KeyType::MACKey,
         )
         .unwrap();
-        let hmac_key = HmacKey::<SHA256>::from_key_material(&key).unwrap();
+        let hmac_key = HMACKey::<SHA256>::from_key_material(&key).unwrap();
         let hmac = hmac_key.create_generator();
 
         // test fmt
@@ -791,7 +791,7 @@ mod hmac_tests {
     /// Exercises the `keygen_from_rng()` function of each HMAC type alias:
     ///   * the generated key must not be the all-zero array,
     ///   * `keygen_from_rng()` returns a ready-to-use `KeyType::MACKey` key, so that
-    ///   * `HmacKey::from_key_material(&key)` accepts the freshly generated key, without error.
+    ///   * `HMACKey::from_key_material(&key)` accepts the freshly generated key, without error.
     ///
     /// HashDRBG_SHA512 is used throughout because it is the only built-in DRBG that meets the
     /// 256-bit strength that HMAC-SHA512 and HMAC-SHA3-512 claim; see `keygen_rejects_weak_rng`.
@@ -800,7 +800,7 @@ mod hmac_tests {
             #[test]
             fn $test_name() {
                 let mut rng = HashDRBG_SHA512::new_from_os();
-                let key = HmacKey::<$hash>::keygen_from_rng(&mut rng)
+                let key = HMACKey::<$hash>::keygen_from_rng(&mut rng)
                     .expect("keygen_from_rng should succeed");
 
                 assert_eq!(key.key_len(), $n, "key should be the hash's output length");
@@ -810,8 +810,8 @@ mod hmac_tests {
                     "keygen produced an all-zero key"
                 );
 
-                HmacKey::<$hash>::from_key_material(&key)
-                    .expect("HmacKey should accept a freshly generated key");
+                HMACKey::<$hash>::from_key_material(&key)
+                    .expect("HMACKey should accept a freshly generated key");
             }
         };
     }
@@ -836,14 +836,14 @@ mod hmac_tests {
         let mut weak_rng = HashDRBG_SHA256::new_from_os();
         assert!(
             matches!(
-                HmacKey::<SHA512>::keygen_from_rng(&mut weak_rng),
+                HMACKey::<SHA512>::keygen_from_rng(&mut weak_rng),
                 Err(RNGError::SecurityStrengthInsufficientForAlgorithm)
             ),
             "a 128-bit RNG must not be accepted for a 256-bit HMAC"
         );
 
         let mut ok_rng = HashDRBG_SHA256::new_from_os();
-        HmacKey::<SHA256>::keygen_from_rng(&mut ok_rng)
+        HMACKey::<SHA256>::keygen_from_rng(&mut ok_rng)
             .expect("a 128-bit RNG is sufficient for a 128-bit HMAC");
     }
 
@@ -853,9 +853,9 @@ mod hmac_tests {
     fn keygen_refuses_a_short_draw() {
         use bouncycastle_core_test_framework::ShortRNG;
         assert_eq!(
-            HmacKey::<SHA256>::keygen_from_rng(&mut ShortRNG),
+            HMACKey::<SHA256>::keygen_from_rng(&mut ShortRNG),
             Err(RNGError::GenericError("the RNG wrote fewer bytes than it was asked for"))
         );
-        assert!(HmacKey::<SHA512>::keygen_from_rng(&mut ShortRNG).is_err());
+        assert!(HMACKey::<SHA512>::keygen_from_rng(&mut ShortRNG).is_err());
     }
 }

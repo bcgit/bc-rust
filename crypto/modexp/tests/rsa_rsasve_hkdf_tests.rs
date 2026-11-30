@@ -3,7 +3,8 @@
 //! strengths, and the parameters' length and info.
 
 use bouncycastle_core::errors::KEMError;
-use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -11,11 +12,11 @@ use bouncycastle_core::traits::{Algorithm, AlgorithmInfo, KEMDecapsulator};
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_core_test_framework::kem::TestFrameworkKEM;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_modexp::rsa::rsasve::{RsaKEMPrivateKey, RsaKEMPublicKey};
-use bouncycastle_modexp::rsa::rsasve_kdf::RSASVE_HKDF;
+use bouncycastle_modexp::rsa::RSASVE_HKDF;
 use bouncycastle_modexp::rsa::{RSA2048, RSA3072, RSA4096};
+use bouncycastle_modexp::rsa::{RSAKEMPrivateKey, RSAKEMPublicKey};
 use bouncycastle_rng::DefaultRNG;
 
 // A genuine RSA-2048 key pair (the `rsa` module docs' example key, Wycheproof's
@@ -54,9 +55,9 @@ const Q_INV: [u64; 16] = [
 
 const INFO: &[u8] = b"rsasve hkdf tests";
 
-fn key_pair() -> Result<(RsaKEMPublicKey<RSA2048>, RsaKEMPrivateKey<RSA2048>), KEMError> {
-    let sk = RsaKEMPrivateKey::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)?;
-    let pk = RsaKEMPublicKey::<RSA2048>::new(sk.n(), 65537)?;
+fn key_pair() -> Result<(RSAKEMPublicKey<RSA2048>, RSAKEMPrivateKey<RSA2048>), KEMError> {
+    let sk = RSAKEMPrivateKey::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)?;
+    let pk = RSAKEMPublicKey::<RSA2048>::new(sk.n(), 65537)?;
     Ok((pk, sk))
 }
 
@@ -68,16 +69,16 @@ fn salt() -> KeyMaterial<32> {
 #[test]
 fn core_framework_suite() {
     let salt = salt();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, INFO, KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, INFO, KeyLen::<32>);
     TestFrameworkKEM::new(false, true)
-        .test_kem::<KdfParams<'_, HkdfDescription<'_, SHA256>, 32>, _, _, 256, 32>(
+        .test_kem::<KDFParams<'_, HKDFDescription<'_, SHA256>, 32>, _, _, 256, 32>(
             key_pair, params, false,
         );
-    let no_salt = HkdfDescription::<SHA512>::new();
-    let params = KdfParams::new(&no_salt, b"", KeyLen::<64>);
+    let no_salt = HKDFDescription::<SHA512>::new();
+    let params = KDFParams::new(&no_salt, b"", KeyLen::<64>);
     TestFrameworkKEM::new(false, true)
-        .test_kem::<KdfParams<'_, HkdfDescription<'_, SHA512>, 64>, _, _, 256, 64>(
+        .test_kem::<KDFParams<'_, HKDFDescription<'_, SHA512>, 64>, _, _, 256, 64>(
             key_pair, params, false,
         );
 }
@@ -88,17 +89,17 @@ fn core_framework_suite() {
 fn the_derivation_is_hkdf_over_z() {
     let (pk, sk) = key_pair().unwrap();
     let salt = salt();
-    let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, INFO, KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, INFO, KeyLen::<32>);
     let mut rng = DefaultRNG::default();
 
-    let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+    let (ct, key) = pk.encaps(&mut rng, params).unwrap();
     assert_eq!(key.key_len(), 32);
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), SecurityStrength::_112bit);
     assert_eq!(sk.decaps(&ct, params).unwrap(), key);
 
-    let z = sk.decaps(&ct, ()).unwrap();
+    let z = sk.decaps(&ct, RawSharedSecret).unwrap();
     assert_eq!(z.key_len(), 256);
     let mut expected = KeyMaterial::<32>::new();
     HKDF_SHA256::extract_and_expand_out(&salt, &z, INFO, 32, &mut expected).unwrap();
@@ -106,15 +107,15 @@ fn the_derivation_is_hkdf_over_z() {
 
     // Another info is another key; the absent salt is another key; a shorter length is the
     // prefix (RFC 5869 Section 2.3), which is why two keys take two infos.
-    let other = KdfParams::new(&hkdf, b"another context", KeyLen::<32>);
+    let other = KDFParams::new(&hkdf, b"another context", KeyLen::<32>);
     assert!(!sk.decaps(&ct, other).unwrap().equals(&key));
     let absent = KeyMaterial0::new();
-    let no_salt = HkdfDescription::<SHA256>::with_salt(&absent).unwrap();
-    assert!(!sk.decaps(&ct, KdfParams::new(&no_salt, INFO, KeyLen::<32>)).unwrap().equals(&key));
-    let short = sk.decaps(&ct, KdfParams::new(&hkdf, INFO, KeyLen::<16>)).unwrap();
+    let no_salt = HKDFDescription::<SHA256>::new().with_salt(&absent).unwrap();
+    assert!(!sk.decaps(&ct, KDFParams::new(&no_salt, INFO, KeyLen::<32>)).unwrap().equals(&key));
+    let short = sk.decaps(&ct, KDFParams::new(&hkdf, INFO, KeyLen::<16>)).unwrap();
     assert_eq!(short.ref_to_bytes(), &key.ref_to_bytes()[..16]);
     assert_eq!(short.security_strength(), SecurityStrength::_112bit);
-    let long = sk.decaps(&ct, KdfParams::new(&hkdf, INFO, KeyLen::<{ 255 * 32 }>)).unwrap();
+    let long = sk.decaps(&ct, KDFParams::new(&hkdf, INFO, KeyLen::<{ 255 * 32 }>)).unwrap();
     assert_eq!(&long.ref_to_bytes()[..32], key.ref_to_bytes());
 
     // A ciphertext RSASVE refuses is refused here, with the buffer left zeroized.
@@ -139,8 +140,8 @@ fn names_and_strengths() {
     assert_eq!(RSASVE_HKDF::<RSA2048, SHA256>::MAX_LEN, 255 * 32);
 
     let (pk, sk) = key_pair().unwrap();
-    let hkdf = HkdfDescription::<SHA256>::new();
-    let params = KdfParams::new(&hkdf, INFO, KeyLen::<32>);
+    let hkdf = HKDFDescription::<SHA256>::new();
+    let params = KDFParams::new(&hkdf, INFO, KeyLen::<32>);
     assert_eq!(pk.create_encapsulator(params).unwrap().alg_name(), "RSASVE-2048-HKDF-SHA256");
     let worker = sk.create_decapsulator(params).unwrap();
     assert_eq!(worker.alg_name(), "RSASVE-2048-HKDF-SHA256");

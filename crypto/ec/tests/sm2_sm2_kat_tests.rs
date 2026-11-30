@@ -30,7 +30,7 @@
 
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
-use bouncycastle_ec::sm2::keys::{SM2PrivateKey, SM2PublicKey};
+use bouncycastle_ec::sm2::{SM2PrivateKey, SM2PublicKey, SM2SignerId};
 
 fn pubkey_from_hex(x_hex: &str, y_hex: &str) -> SM2PublicKey {
     let mut bytes = [0u8; 65];
@@ -91,7 +91,7 @@ fn known_answer_vectors_verify() {
         let pk = pubkey_from_hex(v.qx, v.qy);
         let msg = bouncycastle_core::hex::decode(v.msg_hex).unwrap();
         let sig = sig_from_hex(v.r, v.s);
-        pk.verify(&msg, Some(v.id), &sig)
+        pk.verify(&msg, SM2SignerId(v.id), &sig)
             .unwrap_or_else(|e| panic!("KAT vector failed to verify: {e:?}"));
     }
 }
@@ -103,7 +103,7 @@ fn known_answer_vectors_reject_tampered_r() {
         let msg = bouncycastle_core::hex::decode(v.msg_hex).unwrap();
         let mut sig = sig_from_hex(v.r, v.s);
         sig[0] ^= 0xFF;
-        assert!(pk.verify(&msg, Some(v.id), &sig).is_err());
+        assert!(pk.verify(&msg, SM2SignerId(v.id), &sig).is_err());
     }
 }
 
@@ -113,7 +113,7 @@ fn known_answer_vectors_reject_wrong_id() {
         let pk = pubkey_from_hex(v.qx, v.qy);
         let msg = bouncycastle_core::hex::decode(v.msg_hex).unwrap();
         let sig = sig_from_hex(v.r, v.s);
-        assert!(pk.verify(&msg, Some(b"wrong identity"), &sig).is_err());
+        assert!(pk.verify(&msg, SM2SignerId(b"wrong identity"), &sig).is_err());
     }
 }
 
@@ -139,9 +139,9 @@ fn bc_java_sm2p256v1_vector_verifies() {
     assert_eq!(pk, pubkey_from_hex(PA_X, PA_Y), "PA = [dA]G disagrees with the external vector");
 
     let sig = sig_from_hex(R, S);
-    pk.verify(MSG, Some(ID), &sig).expect("bc-java's signature must verify");
+    pk.verify(MSG, SM2SignerId(ID), &sig).expect("bc-java's signature must verify");
 
     // and it must be specific to that identity and message
-    assert!(pk.verify(MSG, Some(b"someone-else"), &sig).is_err());
-    assert!(pk.verify(b"hi chappy!", Some(ID), &sig).is_err());
+    assert!(pk.verify(MSG, SM2SignerId(b"someone-else"), &sig).is_err());
+    assert!(pk.verify(b"hi chappy!", SM2SignerId(ID), &sig).is_err());
 }

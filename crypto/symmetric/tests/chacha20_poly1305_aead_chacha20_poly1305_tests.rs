@@ -1,13 +1,13 @@
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Algorithm, SymmetricCipherDecryptor,
     SymmetricCipherEncryptor,
 };
 use bouncycastle_core_test_framework::aead::{
-    TestFrameworkAEADCipher, TestFrameworkAEADTaggedLayout,
+    TestFrameworkAEADCipher, TestFrameworkAEADInPlace, TestFrameworkAEADTaggedLayout,
 };
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_rng::HashDRBG_SHA512;
@@ -34,6 +34,8 @@ fn core_aead_and_symmetric_contracts() {
     TestFrameworkAEADCipher::new()
         .test_key::<32, 12, 16, 16, _>(&key, &mut HashDRBG_SHA512::new_from_os());
     TestFrameworkAEADTaggedLayout::new().test_key::<32, 12, 16, 16, _>(&key);
+    TestFrameworkAEADInPlace::new()
+        .test_key::<32, 12, 16, _>(&key, &mut HashDRBG_SHA512::new_from_os());
 }
 
 /// The key's construction suite: the type and strength policy of `from_key_material`.

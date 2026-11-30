@@ -14,7 +14,7 @@
 //! tag: the truncated two-key groups are counted and skipped.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data_json, hex_field};
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::CMAC;

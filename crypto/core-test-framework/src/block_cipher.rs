@@ -4,7 +4,7 @@
 use crate::DUMMY_SEED;
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{EcbDecryptionKey, EcbEncryptionKey};
+use bouncycastle_core::hazmat::{ECBDecryptionKey, ECBEncryptionKey};
 use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey};
 use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor, RNG};
 
@@ -103,12 +103,12 @@ impl TestFrameworkBlockCipher {
         assert_ne!(iv1, iv2);
     }
 
-    /// The same contract over an [`EcbEncryptionKey`] / [`EcbDecryptionKey`] pair: no init
+    /// The same contract over an [`ECBEncryptionKey`] / [`ECBDecryptionKey`] pair: no init
     /// data, so nothing is drawn and nothing can differ between two runs.
     pub fn test_ecb_key<
         const KEY_LEN: usize,
         const BLOCK_LEN: usize,
-        K: EcbEncryptionKey<KEY_LEN, BLOCK_LEN> + EcbDecryptionKey<KEY_LEN, BLOCK_LEN>,
+        K: ECBEncryptionKey<KEY_LEN, BLOCK_LEN> + ECBDecryptionKey<KEY_LEN, BLOCK_LEN>,
     >(
         &self,
         key: &K,

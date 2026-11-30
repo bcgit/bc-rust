@@ -14,11 +14,11 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
-use bouncycastle_core_test_framework::aead::TestFrameworkAEADCipher;
+use bouncycastle_core_test_framework::aead::{TestFrameworkAEADCipher, TestFrameworkAEADInPlace};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::ascon::{ASCON_AEAD128_NAME, Ascon_AEAD128, AsconAEAD128Key};
@@ -104,7 +104,7 @@ fn keys_compare_equal_exactly_when_their_material_does() {
 fn enc_oneshot(key: &[u8; 16], nonce: &[u8; 16], ad: &[u8], pt: &[u8]) -> Vec<u8> {
     let km = aead_key(key);
     let mut out = vec![0u8; Ascon_AEAD128::<Encrypting>::encrypt_out_len(pt.len())];
-    let n = km.encrypt_with_aad_nonce_out(nonce, ad, pt, &mut out).unwrap();
+    let n = km.encrypt_nonce_out(nonce, ad, pt, &mut out).unwrap();
     out.truncate(n);
     out
 }
@@ -117,7 +117,7 @@ fn dec_oneshot(
 ) -> Result<Vec<u8>, SymmetricCipherError> {
     let km = aead_key(key);
     let mut out = vec![0u8; Ascon_AEAD128::<Decrypting>::decrypt_out_len(ct.len())];
-    let n = km.decrypt_with_aad_out(nonce, ad, ct, &mut out)?;
+    let n = km.decrypt_out(nonce, ad, ct, &mut out)?;
     out.truncate(n);
     Ok(out)
 }
@@ -428,7 +428,7 @@ fn aead_tamper_leaves_no_plaintext_in_output_buffer() {
 
     let km = aead_key(&KEY);
     let mut out = vec![0xAAu8; pt.len()];
-    let n = km.decrypt_with_aad_out(&NONCE, ad, &tampered, &mut out);
+    let n = km.decrypt_out(&NONCE, ad, &tampered, &mut out);
     assert!(matches!(n, Err(SymmetricCipherError::AEADTagCheckFailed)));
     assert!(out.iter().all(|&b| b == 0), "output buffer must be zeroized on tag failure");
 }
@@ -438,7 +438,7 @@ fn aead_short_ciphertext_is_error() {
     let short = [0u8; 8]; // shorter than the 16-byte tag
     let km = aead_key(&KEY);
     let mut out = [0xEEu8; 16];
-    match km.decrypt_with_aad_out(&NONCE, &[], &short, &mut out) {
+    match km.decrypt_out(&NONCE, &[], &short, &mut out) {
         Err(SymmetricCipherError::DecryptionFailed) => {}
         other => panic!("expected DecryptionFailed for short ciphertext, got {other:?}"),
     }
@@ -486,6 +486,8 @@ fn aead_debug_display_are_masked() {
 fn aead128_key_framework() {
     TestFrameworkAEADCipher::new()
         .test_key::<16, 16, 16, 16, _>(&aead_key(&KEY), &mut HashDRBG_SHA512::new_from_os());
+    TestFrameworkAEADInPlace::new()
+        .test_key::<16, 16, 16, _>(&aead_key(&KEY), &mut HashDRBG_SHA512::new_from_os());
 }
 
 /// The key's construction suite: the type, binding and strength policy of `from_key_material`.
@@ -521,7 +523,7 @@ fn both_decrypt_entry_points_close_the_aad_phase_on_the_first_non_empty_call() {
 /// The two tag layouts must agree byte for byte: `direct_ciphertext || direct_tag`, produced by
 /// streaming [`Ascon_AEAD128<Encrypting>`] and taking the tag from `do_encrypt_final_detached_out`,
 /// must equal what the inline layout produces for the same key, nonce (driven by the same RNG
-/// stream), AAD and message -- through both `encrypt_with_aad_out` and the inherited
+/// stream), AAD and message -- through both `encrypt_out` and the inherited
 /// `do_encrypt_final` -- and either must decrypt back to the original plaintext.
 #[test]
 fn aead128_tagged_and_direct_layouts_agree() {
@@ -562,13 +564,11 @@ fn aead128_tagged_and_direct_layouts_agree() {
         // inline tag, one-shot: its own generated nonce, so what must match is the round trip
         // and the length, not the bytes.
         let mut one_shot = vec![0u8; Ascon_AEAD128::<Encrypting>::encrypt_out_len(pt.len())];
-        let (one_nonce, one_len) = km
-            .encrypt_with_aad_out(&mut HashDRBG_SHA512::new_from_os(), aad, &pt, &mut one_shot)
-            .unwrap();
+        let (one_nonce, one_len) =
+            km.encrypt_out(&mut HashDRBG_SHA512::new_from_os(), aad, &pt, &mut one_shot).unwrap();
         assert_eq!(one_len, tagged_out.len(), "pt_len {pt_len}: one-shot writes the same length");
         let mut one_back = vec![0u8; Ascon_AEAD128::<Decrypting>::decrypt_out_len(one_len)];
-        let one_n =
-            km.decrypt_with_aad_out(&one_nonce, aad, &one_shot[..one_len], &mut one_back).unwrap();
+        let one_n = km.decrypt_out(&one_nonce, aad, &one_shot[..one_len], &mut one_back).unwrap();
         assert_eq!(&one_back[..one_n], &pt[..], "pt_len {pt_len}: one-shot round trip");
 
         // ...and all of it decrypts back, each through its own view. The decryptor holds the
@@ -595,7 +595,7 @@ fn aead128_tagged_and_direct_layouts_agree() {
         assert_eq!(&tagged_pt[..got], &pt[..], "pt_len {pt_len}: tagged decrypt round trip");
 
         let mut one_pt = vec![0u8; Ascon_AEAD128::<Decrypting>::decrypt_out_len(tagged_out.len())];
-        let n = km.decrypt_with_aad_out(&tagged_nonce, aad, &tagged_out, &mut one_pt).unwrap();
+        let n = km.decrypt_out(&tagged_nonce, aad, &tagged_out, &mut one_pt).unwrap();
         assert_eq!(&one_pt[..n], &pt[..], "pt_len {pt_len}: streamed ciphertext, one-shot decrypt");
     }
 }
@@ -618,11 +618,11 @@ fn aead128_no_aad_one_shots_match_kat() {
 
         let mut ct = vec![0u8; Ascon_AEAD128::<Encrypting>::encrypt_out_len(pt.len())];
         let (nonce, n) =
-            km.encrypt_with_aad_out(&mut FixedSeedRNG::new(kat_nonce), &[], &pt, &mut ct).unwrap();
+            km.encrypt_out(&mut FixedSeedRNG::new(kat_nonce), &[], &pt, &mut ct).unwrap();
         assert_eq!(nonce, kat_nonce);
         assert_eq!(&ct[..n], &expected[..], "pt {pt_hex}: inline one-shot vs KAT");
 
-        let recovered = km.decrypt_with_aad(&kat_nonce, &[], &expected).unwrap();
+        let recovered = km.decrypt(&kat_nonce, &[], &expected).unwrap();
         assert_eq!(recovered, pt, "pt {pt_hex}: inline one-shot decrypt vs KAT");
         tested += 1;
     }

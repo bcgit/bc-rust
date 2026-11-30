@@ -26,7 +26,7 @@
 //! As a stream cipher producing an XOR key stream, the forward (encryption) and reverse (decryption)
 //! are the same: both directions apply `CIPH_K`.
 //!
-//! So [`Cfb<'k, P, Decrypting, ..>`](Cfb) is implemented over a permutation that impls [`ElectronicCodeBook`],
+//! So [`CFBWorker<'k, P, Decrypting, ..>`](CFBWorker) is implemented over a permutation that impls [`ElectronicCodeBook`],
 //! but never calls [`BlockPermutation::decrypt_block`]. A permutation that implements only the
 //! forward direction would still work here. The two directions differ only in which of the two
 //! values -- the byte that came in, or the byte that went out -- is the ciphertext to be fed back into
@@ -47,8 +47,8 @@
 //!
 //! # Usage Examples
 //!
-//! The direction is part of the type: [`Cfb<'k, P, Encrypting, ..>`](Cfb) implements
-//! [`StreamCipherEncryptor`] and nothing else, and [`Cfb<'k, P, Decrypting, ..>`](Cfb) implements
+//! The direction is part of the type: [`CFBWorker<'k, P, Encrypting, ..>`](CFBWorker) implements
+//! [`StreamCipherEncryptor`] and nothing else, and [`CFBWorker<'k, P, Decrypting, ..>`](CFBWorker) implements
 //! [`StreamCipherDecryptor`] and nothing else.
 //!
 //! They take a `&mut [u8]` of any length; there is no padding layer and the ciphertext is exactly
@@ -158,7 +158,7 @@ use crate::modes::cfb8;
 // End imports needed for docs
 
 /// The CFB mode type: the `M` of a mode-bound key such as `AES128Key<CFB>`, on the symmetric key
-/// path with [`Cfb`] as its worker. Its key state is the keyed permutation alone.
+/// path with [`CFBWorker`] as its worker. Its key state is the keyed permutation alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CFB;
 
@@ -178,7 +178,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Cfb<'k, P, Encrypting, BLOCK_LEN>
+        = CFBWorker<'k, P, Encrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -194,7 +194,7 @@ where
         };
         // `I1 = IV`.
         let iv = random_iv::<BLOCK_LEN>(rng)?;
-        Ok((iv, Cfb::start(state, iv)))
+        Ok((iv, CFBWorker::start(state, iv)))
     }
 
     fn encrypt_init_nonce<'k>(
@@ -207,7 +207,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        Cfb::start(state, *iv)
+        CFBWorker::start(state, *iv)
     }
 }
 
@@ -217,7 +217,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Cfb<'k, P, Decrypting, BLOCK_LEN>
+        = CFBWorker<'k, P, Decrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -225,7 +225,7 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
-        Cfb::start(state, *init_data)
+        CFBWorker::start(state, *init_data)
     }
 }
 
@@ -237,12 +237,12 @@ where
 /// blocks is handled.
 ///
 /// `Dir` is [`Encrypting`] or [`Decrypting`]. [`StreamCipherEncryptor`] is implemented only for the
-/// former and [`StreamCipherDecryptor`] only for the latter, so a `Cfb<'k, _, Encrypting, _, _>` has no
+/// former and [`StreamCipherDecryptor`] only for the latter, so a `CFBWorker<'k, _, Encrypting, _, _>` has no
 /// decryption methods at all -- using one in the wrong direction is a compile error rather than a
 /// runtime check.
 ///
 /// The initialization data is one block, so `INIT_DATA_LEN == BLOCK_LEN`.
-pub struct Cfb<'k, P, Dir, const BLOCK_LEN: usize>
+pub struct CFBWorker<'k, P, Dir, const BLOCK_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -268,7 +268,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Cfb<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> CFBWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -421,7 +421,7 @@ where
     }
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for Cfb<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for CFBWorker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -432,7 +432,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> SymmetricCipherEncryptor<BLOCK_LEN, 0>
-    for Cfb<'k, P, Encrypting, BLOCK_LEN>
+    for CFBWorker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -477,7 +477,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> StreamCipherEncryptor<BLOCK_LEN>
-    for Cfb<'k, P, Encrypting, BLOCK_LEN>
+    for CFBWorker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -502,7 +502,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> SymmetricCipherDecryptor<BLOCK_LEN, 0>
-    for Cfb<'k, P, Decrypting, BLOCK_LEN>
+    for CFBWorker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -548,7 +548,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> StreamCipherDecryptor<BLOCK_LEN>
-    for Cfb<'k, P, Decrypting, BLOCK_LEN>
+    for CFBWorker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {

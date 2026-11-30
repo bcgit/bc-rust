@@ -196,9 +196,9 @@ use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::traits::{CollisionResistantHash, PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::curve::Curve;
-use bouncycastle_ec::ecdsa::ecdsa::ECDSA;
-use bouncycastle_ec::ecdsa::ecdsa::EcdsaHash;
-use bouncycastle_ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey};
+use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::ECDSAHash;
+use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_rng::DefaultRNG;
 
 /// SEC 1 Section 2.3.3 case 3 (`04 || X || Y`), built dynamically rather than into a fixed-size
@@ -217,7 +217,7 @@ pub fn uncompressed_pk(qx: &[u8], qy: &[u8]) -> Vec<u8> {
 pub fn sigver<C, H, const PK_LEN: usize, const SIG_LEN: usize>(section: &str)
 where
     C: Curve<PkUncompressed = [u8; PK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash,
+    H: ECDSAHash,
 {
     let width = C::SCALAR_LEN;
     let content = get_test_data("ECDSA_SigVer.rsp");
@@ -240,7 +240,7 @@ where
         sig[width..].copy_from_slice(&s);
         let verified =
             ECDSAPublicKey::<C, H>::from_bytes(&uncompressed_pk(&qx, &qy)).ok().and_then(|pk| {
-                OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(&pk, &msg, None, &sig).ok()
+                OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(&pk, &msg, (), &sig).ok()
             });
         assert_eq!(
             verified.is_some(),
@@ -260,7 +260,7 @@ pub fn siggen<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usi
 where
     C: Curve
         + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     let width = C::SCALAR_LEN;
     let content = get_test_data("ECDSA_SigGen.txt");
@@ -286,13 +286,13 @@ where
             .expect("CAVP Q must be a valid public key");
 
         let mut rng = FixedBytesRng::new(k_minus_1);
-        let sig = OneShotSigningKey::<ECDSA<C, H>, SIG_LEN>::sign(&sk, &mut rng, &msg, None)
+        let sig = OneShotSigningKey::<ECDSA<C, H>, SIG_LEN>::sign(&sk, &msg, (), &mut rng)
             .expect("signing with a valid key and k must succeed");
         let mut expected = [0u8; SIG_LEN];
         expected[..width].copy_from_slice(&r);
         expected[width..].copy_from_slice(&s);
         assert_eq!(sig, expected, "{section}: mismatch for record {:?}", record.fields);
-        OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(&pk, &msg, None, &sig)
+        OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(&pk, &msg, (), &sig)
             .expect("NIST's own signature must verify");
     }
 }
@@ -330,7 +330,7 @@ pub fn keypair<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: us
 where
     C: Curve
         + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     let width = C::SCALAR_LEN;
     let content = get_test_data("ECDSA_KeyPair.rsp");
@@ -352,12 +352,12 @@ where
         assert_eq!(sk.pub_key().unwrap(), pk, "{section}: [d]G must be Q");
         let sig = OneShotSigningKey::<ECDSA<C, H>, SIG_LEN>::sign(
             &sk,
-            &mut DefaultRNG::default(),
             msg,
-            None,
+            (),
+            &mut DefaultRNG::default(),
         )
         .expect("signing with a valid key must succeed");
-        OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(&pk, msg, None, &sig)
+        OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(&pk, msg, (), &sig)
             .expect("Q must be [d]G for this (d, Q) pair to verify");
     }
 }

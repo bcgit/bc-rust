@@ -28,7 +28,7 @@
 
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
-use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
+use bouncycastle_core::traits::{Hash, XOF, XOFOneShot, XOFSqueezer};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
 
@@ -207,7 +207,7 @@ fn run_shake_variable_out_file(shake: ShakeBits, orientation: &str, filename: &s
 }
 
 /// SHA3VS s. 6.2.3 Monte Carlo test for SHAKE.
-fn run_shake_monte_file<X: XOF + Default>(orientation: &str, filename: &str) {
+fn run_shake_monte_file<X: XOFOneShot>(orientation: &str, filename: &str) {
     let Some(content) = bc_test_data(&format!("crypto/sha3/{orientation}"), filename) else {
         return;
     };
@@ -243,7 +243,7 @@ fn run_shake_monte_file<X: XOF + Default>(orientation: &str, filename: &str) {
             let n = output.len().min(16);
             m[..n].copy_from_slice(&output[..n]);
             // Output = SHAKE(Msg, Outputlen)
-            output = X::default().xof(&m, out_bytes);
+            output = X::xof(&m, out_bytes);
             // Rightmost_Output_bits = rightmost 16 bits of Output (big-endian integer)
             let l = output.len();
             let rightmost = u16::from_be_bytes([output[l - 2], output[l - 1]]) as usize;

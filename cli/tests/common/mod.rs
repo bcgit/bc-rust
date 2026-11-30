@@ -9,7 +9,7 @@
 use bouncycastle::core::hazmat::{BlockPermutation, ElectronicCodeBook, KeyExpansion};
 use bouncycastle::core::key_material::{KeyMaterial, KeyType};
 use bouncycastle::core::symmetric_key::{
-    AeadDecryptionKey, FromKeyMaterial, SymmetricDecryptionKey,
+    AEADDecryptionKey, FromKeyMaterial, SymmetricDecryptionKey,
 };
 use bouncycastle::core::traits::StreamCipherDecryptor;
 use bouncycastle::symmetric::BlockCipherKey;
@@ -166,7 +166,7 @@ where
 {
     let key = key_object::<KEY_LEN, BlockCipherKey<P, GCM>>(key_hex);
     let nonce: [u8; 12] = nonce.try_into().expect("a 12-byte nonce");
-    key.decrypt_with_aad(&nonce, aad, ciphertext).expect("the tag verifies")
+    key.decrypt(&nonce, aad, ciphertext).expect("the tag verifies")
 }
 
 /// The framing of a command's output around the body: what it writes before the body (a drawn

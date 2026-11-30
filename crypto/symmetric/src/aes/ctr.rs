@@ -3,7 +3,7 @@
 
 use crate::aes::AES_BLOCK_LEN;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -105,12 +105,12 @@ pub const CTR_NONCE_LEN: usize = 12;
 ///
 /// All security considerations from [`crate::modes::ctr`] apply.
 #[allow(non_camel_case_types)]
-pub type AES_CTR_128<'k, Dir> = Ctr<'k, AES128Internal, Dir, AES_BLOCK_LEN, CTR_NONCE_LEN>;
+pub type AES_CTR_128<'k, Dir> = CTRWorker<'k, AES128Internal, Dir, AES_BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// AES-192 in CTR mode with a 12-byte nonce.
 #[allow(non_camel_case_types)]
-pub type AES_CTR_192<'k, Dir> = Ctr<'k, AES192Internal, Dir, AES_BLOCK_LEN, CTR_NONCE_LEN>;
+pub type AES_CTR_192<'k, Dir> = CTRWorker<'k, AES192Internal, Dir, AES_BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// AES-256 in CTR mode with a 12-byte nonce. See [`AES_CTR_128`].
 #[allow(non_camel_case_types)]
-pub type AES_CTR_256<'k, Dir> = Ctr<'k, AES256Internal, Dir, AES_BLOCK_LEN, CTR_NONCE_LEN>;
+pub type AES_CTR_256<'k, Dir> = CTRWorker<'k, AES256Internal, Dir, AES_BLOCK_LEN, CTR_NONCE_LEN>;

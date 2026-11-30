@@ -22,7 +22,7 @@ use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 /// use bouncycastle_symmetric::aes::AES256Key;
 /// use bouncycastle_symmetric::modes::GCM;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherEncryptor};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -45,7 +45,7 @@ use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 ///
 /// // One-shots take the same path.
 /// let (nonce, n) = key
-///     .encrypt_with_aad_out(&mut rng, b"header", b"attack at dawn", &mut [0u8; 30])
+///     .encrypt_out(&mut rng, b"header", b"attack at dawn", &mut [0u8; 30])
 ///     .expect("one-shot");
 /// assert_eq!(n, 14 + 16);
 /// ```
@@ -56,7 +56,7 @@ use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 /// ```compile_fail
 /// # use bouncycastle_symmetric::aes::AES128Key;
 /// # use bouncycastle_symmetric::modes::GCM;
-/// # use bouncycastle_core::symmetric_key::{AeadDecryptionKey, FromKeyMaterial};
+/// # use bouncycastle_core::symmetric_key::{AEADDecryptionKey, FromKeyMaterial};
 /// # use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
 /// # let km = KeyMaterial128::from_bytes_as_type(&[1; 16], KeyType::SymmetricCipherKey).unwrap();
 /// let key = AES128Key::<GCM>::from_key_material(&km).unwrap();

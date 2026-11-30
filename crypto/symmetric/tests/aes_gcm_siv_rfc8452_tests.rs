@@ -9,7 +9,7 @@
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
 use bouncycastle_symmetric::modes::GCM_SIV;
@@ -238,8 +238,8 @@ fn check<K, const KEY_LEN: usize>(
     (section, key, nonce, plaintext, aad, result): &(&str, &str, &str, &str, &str, &str),
 ) where
     K: FromKeyMaterial<KEY_LEN>
-        + AeadInPlaceEncryptionKey<KEY_LEN, 12, 16>
-        + AeadInPlaceDecryptionKey<KEY_LEN, 12, 16>,
+        + AEADInPlaceEncryptionKey<KEY_LEN, 12, 16>
+        + AEADInPlaceDecryptionKey<KEY_LEN, 12, 16>,
 {
     let what = format!("{section}, plaintext {plaintext}, AAD {aad}");
     // The material is typed inside a hazardous-operations window because C.3's key is all
@@ -255,7 +255,7 @@ fn check<K, const KEY_LEN: usize>(
     let (ciphertext, tag) = result.split_at(plaintext.len());
 
     let mut buf = plaintext.clone();
-    let got_tag = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf).expect("encrypt");
+    let (_, got_tag) = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf).expect("encrypt");
     assert_eq!(buf, ciphertext, "{what}");
     assert_eq!(got_tag[..], *tag, "{what}");
 

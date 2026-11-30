@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that SM2 public key encryption and decryption (bouncycastle_ec::sm2::encryption), SM2
-# signing (bouncycastle_ec::sm2::sm2), and the handling of their private keys leave nothing of what
+# signing (bouncycastle_ec::sm2), and the handling of their private keys leave nothing of what
 # they handled on the stack they used, over dev_scripts/sm2_stack_harness: for each operation it
 # paints the stack, runs the operation, copies the dead stack out and searches the copy for the
 # words of every secret the operation handled (the private key, the RNG's output and k, as bytes and

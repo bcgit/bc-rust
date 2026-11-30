@@ -1,4 +1,4 @@
-//! Known-answer tests for [`Sm2ScalarField`] arithmetic mod the SM2 curve order `n`.
+//! Known-answer tests for [`SM2ScalarField`] arithmetic mod the SM2 curve order `n`.
 //! Expected values computed independently in Python:
 //!
 //! ```text
@@ -9,7 +9,7 @@
 //! # for each i: (-vals[i]) % n, pow(vals[i], n-2, n) if vals[i] != 0 else 0
 //! ```
 
-use bouncycastle_ec::hazmat::sm2_scalar::{N_LIMBS, Sm2PublicScalar, Sm2Scalar, Sm2ScalarField};
+use bouncycastle_ec::hazmat::sm2_scalar::{N_LIMBS, SM2PublicScalar, SM2Scalar, SM2ScalarField};
 use bouncycastle_utils::nat;
 
 const VALS_0: [u64; 4] =
@@ -141,8 +141,8 @@ const NEG_5: [u64; 4] =
 const INV_5: [u64; 4] =
     [0x0000000000000000, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000];
 
-fn fe(limbs: [u64; 4]) -> Sm2ScalarField {
-    Sm2ScalarField::from_limbs(limbs)
+fn fe(limbs: [u64; 4]) -> SM2ScalarField {
+    SM2ScalarField::from_limbs(limbs)
 }
 
 #[test]
@@ -205,14 +205,14 @@ fn to_limbs_round_trips() {
 fn identities() {
     let vals = [VALS_0, VALS_1, VALS_2, VALS_3, VALS_4, VALS_5].map(fe);
     for &v in &vals {
-        assert_eq!(v.add(&Sm2ScalarField::ZERO), v, "x + 0 == x");
-        assert_eq!(v.mul(&Sm2ScalarField::ONE), v, "x * 1 == x");
-        assert_eq!(v.sub(&v), Sm2ScalarField::ZERO, "x - x == 0");
-        assert_eq!(v.add(&v.negate()), Sm2ScalarField::ZERO, "x + (-x) == 0");
-        if v != Sm2ScalarField::ZERO {
-            assert_eq!(v.mul(&v.invert()), Sm2ScalarField::ONE, "x * x^-1 == 1");
+        assert_eq!(v.add(&SM2ScalarField::ZERO), v, "x + 0 == x");
+        assert_eq!(v.mul(&SM2ScalarField::ONE), v, "x * 1 == x");
+        assert_eq!(v.sub(&v), SM2ScalarField::ZERO, "x - x == 0");
+        assert_eq!(v.add(&v.negate()), SM2ScalarField::ZERO, "x + (-x) == 0");
+        if v != SM2ScalarField::ZERO {
+            assert_eq!(v.mul(&v.invert()), SM2ScalarField::ONE, "x * x^-1 == 1");
         } else {
-            assert_eq!(v.invert(), Sm2ScalarField::ZERO, "0^-1 == 0 by convention");
+            assert_eq!(v.invert(), SM2ScalarField::ZERO, "0^-1 == 0 by convention");
         }
     }
 }
@@ -230,33 +230,33 @@ fn eq_detects_a_difference_in_any_limb() {
 
 #[test]
 fn from_limbs_reduces_out_of_range_input() {
-    assert_eq!(fe(N_LIMBS), Sm2ScalarField::ZERO);
+    assert_eq!(fe(N_LIMBS), SM2ScalarField::ZERO);
     let n_plus_1: [u64; 4] =
         [0x53bbf40939d54124, 0x7203df6b21c6052b, 0xffffffffffffffff, 0xfffffffeffffffff];
-    assert_eq!(fe(n_plus_1), Sm2ScalarField::ONE);
+    assert_eq!(fe(n_plus_1), SM2ScalarField::ONE);
 }
 
 #[test]
 fn public_scalar_round_trips_and_reduces() {
     for limbs in [VALS_0, VALS_1, VALS_2, VALS_3, VALS_4, VALS_5] {
-        assert_eq!(Sm2PublicScalar::from_limbs(limbs).to_limbs(), limbs);
+        assert_eq!(SM2PublicScalar::from_limbs(limbs).to_limbs(), limbs);
     }
-    assert_eq!(Sm2PublicScalar::from_limbs(N_LIMBS).to_limbs(), [0, 0, 0, 0]);
+    assert_eq!(SM2PublicScalar::from_limbs(N_LIMBS).to_limbs(), [0, 0, 0, 0]);
     let n_plus_1: [u64; 4] =
         [0x53bbf40939d54124, 0x7203df6b21c6052b, 0xffffffffffffffff, 0xfffffffeffffffff];
-    assert_eq!(Sm2PublicScalar::from_limbs(n_plus_1).to_limbs(), [1, 0, 0, 0]);
+    assert_eq!(SM2PublicScalar::from_limbs(n_plus_1).to_limbs(), [1, 0, 0, 0]);
 }
 
 #[test]
 fn public_scalar_eq_detects_a_difference_in_any_limb() {
-    let base = Sm2PublicScalar::from_limbs(VALS_0);
-    assert_eq!(base, Sm2PublicScalar::from_limbs(VALS_0));
+    let base = SM2PublicScalar::from_limbs(VALS_0);
+    assert_eq!(base, SM2PublicScalar::from_limbs(VALS_0));
     for limb_idx in 0..4 {
         let mut other = VALS_0;
         other[limb_idx] ^= 1;
         assert_ne!(
             base,
-            Sm2PublicScalar::from_limbs(other),
+            SM2PublicScalar::from_limbs(other),
             "a difference in limb {limb_idx} must be detected"
         );
     }
@@ -265,8 +265,8 @@ fn public_scalar_eq_detects_a_difference_in_any_limb() {
 #[test]
 fn secret_scalar_be_bytes_round_trip() {
     for limbs in [VALS_0, VALS_1, VALS_2, VALS_3, VALS_4] {
-        let secret = Sm2Scalar::from_limbs(limbs);
-        let round_tripped = Sm2Scalar::from_be_bytes(&secret.to_be_bytes());
+        let secret = SM2Scalar::from_limbs(limbs);
+        let round_tripped = SM2Scalar::from_be_bytes(&secret.to_be_bytes());
         assert_eq!(round_tripped, secret);
     }
 }
@@ -277,14 +277,14 @@ fn secret_scalar_from_be_bytes_reduces_out_of_range_input() {
     for (i, limb) in N_LIMBS.iter().rev().enumerate() {
         n_bytes[i * 8..i * 8 + 8].copy_from_slice(&limb.to_be_bytes());
     }
-    assert_eq!(Sm2Scalar::from_be_bytes(&n_bytes), Sm2Scalar::from_limbs([0, 0, 0, 0]));
+    assert_eq!(SM2Scalar::from_be_bytes(&n_bytes), SM2Scalar::from_limbs([0, 0, 0, 0]));
 }
 
 #[test]
 fn scalar_field_from_secret_matches_from_limbs() {
     for limbs in [VALS_0, VALS_1, VALS_2, VALS_3, VALS_4, VALS_5] {
-        let secret = Sm2Scalar::from_limbs(limbs);
-        assert_eq!(Sm2ScalarField::from_secret(&secret), fe(limbs));
+        let secret = SM2Scalar::from_limbs(limbs);
+        assert_eq!(SM2ScalarField::from_secret(&secret), fe(limbs));
     }
 }
 
@@ -321,8 +321,8 @@ fn algebraic_identities_over_many_pseudorandom_values() {
         assert_eq!(a.mul(&b.add(&c)), a.mul(&b).add(&a.mul(&c)), "mul distributes over add");
         assert_eq!(a.sub(&b).add(&b), a, "(a - b) + b == a");
         assert_eq!(a.add(&b).sub(&b), a, "(a + b) - b == a");
-        if a != Sm2ScalarField::ZERO {
-            assert_eq!(a.mul(&a.invert()), Sm2ScalarField::ONE, "a * a^-1 == 1");
+        if a != SM2ScalarField::ZERO {
+            assert_eq!(a.mul(&a.invert()), SM2ScalarField::ONE, "a * a^-1 == 1");
         }
     }
 }
@@ -365,13 +365,13 @@ fn square_agrees_with_mul() {
 #[test]
 fn zeroize_clears_the_value() {
     let mut a = fe([1, 2, 3, 4]);
-    assert_ne!(a, Sm2ScalarField::ZERO, "precondition: the value starts non-zero");
+    assert_ne!(a, SM2ScalarField::ZERO, "precondition: the value starts non-zero");
     a.zeroize();
-    assert_eq!(a, Sm2ScalarField::ZERO, "zeroize must leave the value at zero");
+    assert_eq!(a, SM2ScalarField::ZERO, "zeroize must leave the value at zero");
 
     // and it is idempotent, so a caller scrubbing twice on overlapping paths is harmless
     a.zeroize();
-    assert_eq!(a, Sm2ScalarField::ZERO);
+    assert_eq!(a, SM2ScalarField::ZERO);
 }
 
 /// `is_zero` on the scalar field, pinned for both truth values and across every limb position
@@ -379,9 +379,9 @@ fn zeroize_clears_the_value() {
 /// special case.
 #[test]
 fn is_zero_distinguishes_zero_from_every_nonzero_limb_position() {
-    assert!(Sm2ScalarField::ZERO.is_zero().to_bool());
+    assert!(SM2ScalarField::ZERO.is_zero().to_bool());
     assert!(fe(bouncycastle_ec::hazmat::sm2_scalar::N_LIMBS).is_zero().to_bool(), "n reduces to 0");
-    assert!(!Sm2ScalarField::ONE.is_zero().to_bool());
+    assert!(!SM2ScalarField::ONE.is_zero().to_bool());
     for limb_idx in 0..4 {
         let mut limbs = [0u64; 4];
         limbs[limb_idx] = 1;
@@ -402,15 +402,15 @@ fn known_answer_at_n_minus_1() {
         fe([0x53bbf40939d54121, 0x7203df6b21c6052b, 0xffffffffffffffff, 0xfffffffeffffffff]);
 
     assert_eq!(n_minus_1.to_limbs(), n_minus_1_limbs, "Montgomery round trip of n-1");
-    assert_eq!(Sm2PublicScalar::from_limbs(n_minus_1_limbs).to_limbs(), n_minus_1_limbs);
+    assert_eq!(SM2PublicScalar::from_limbs(n_minus_1_limbs).to_limbs(), n_minus_1_limbs);
     assert_eq!(n_minus_1.add(&n_minus_1), n_minus_2, "(n-1) + (n-1) == n-2");
-    assert_eq!(n_minus_1.add(&Sm2ScalarField::ONE), Sm2ScalarField::ZERO, "(n-1) + 1 == 0");
-    assert_eq!(Sm2ScalarField::ZERO.sub(&Sm2ScalarField::ONE), n_minus_1, "0 - 1 == n-1");
-    assert_eq!(n_minus_1.mul(&n_minus_1), Sm2ScalarField::ONE, "(n-1)^2 == 1");
-    assert_eq!(n_minus_1.square(), Sm2ScalarField::ONE, "(n-1)^2 == 1, via square");
-    assert_eq!(n_minus_1.negate(), Sm2ScalarField::ONE, "-(n-1) == 1");
+    assert_eq!(n_minus_1.add(&SM2ScalarField::ONE), SM2ScalarField::ZERO, "(n-1) + 1 == 0");
+    assert_eq!(SM2ScalarField::ZERO.sub(&SM2ScalarField::ONE), n_minus_1, "0 - 1 == n-1");
+    assert_eq!(n_minus_1.mul(&n_minus_1), SM2ScalarField::ONE, "(n-1)^2 == 1");
+    assert_eq!(n_minus_1.square(), SM2ScalarField::ONE, "(n-1)^2 == 1, via square");
+    assert_eq!(n_minus_1.negate(), SM2ScalarField::ONE, "-(n-1) == 1");
     assert_eq!(n_minus_1.invert(), n_minus_1, "(n-1)^-1 == n-1");
-    assert_eq!(Sm2ScalarField::ONE.invert(), Sm2ScalarField::ONE, "1^-1 == 1");
+    assert_eq!(SM2ScalarField::ONE.invert(), SM2ScalarField::ONE, "1^-1 == 1");
 }
 
 /// Products whose REDC pre-reduction value lands in `[n, 2^256)` -- `acc[8] = 0` and `high >= n`
@@ -447,7 +447,7 @@ fn known_answer_mul_reaching_the_final_subtraction() {
             let prod = fe(a).mul(&fe(b));
             assert_eq!(prod.to_limbs(), expected, "a = {a:x?}");
             // The output must be canonical: unchanged by adding zero, and negating to n - expected.
-            assert_eq!(prod, prod.add(&Sm2ScalarField::ZERO), "non-canonical output, a = {a:x?}");
+            assert_eq!(prod, prod.add(&SM2ScalarField::ZERO), "non-canonical output, a = {a:x?}");
             let (n_minus_expected, _) = nat::sub(&N_LIMBS, &expected);
             assert_eq!(prod.negate().to_limbs(), n_minus_expected, "a = {a:x?}");
         }

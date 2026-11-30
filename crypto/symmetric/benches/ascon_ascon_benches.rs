@@ -3,12 +3,12 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{AeadEncryptionKey, FromKeyMaterial};
-use bouncycastle_core::traits::{HashOneShot, RNG, XOF};
+use bouncycastle_core::symmetric_key::{AEADEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::traits::{HashOneShot, RNG, XOFOneShot};
 use bouncycastle_symmetric::ascon::AsconAEAD128Key;
-use bouncycastle_symmetric::ascon::AsconCXof128;
+use bouncycastle_symmetric::ascon::AsconCXOF128;
 use bouncycastle_symmetric::ascon::AsconHash256;
-use bouncycastle_symmetric::ascon::AsconXof128;
+use bouncycastle_symmetric::ascon::AsconXOF128;
 
 const DATA_LEN: usize = 16 * 1024;
 
@@ -29,9 +29,9 @@ fn bench_aead128_encrypt(c: &mut Criterion) {
     let mut group = c.benchmark_group("ascon::Ascon_AEAD128");
     group.throughput(Throughput::Bytes(DATA_LEN as u64));
 
-    group.bench_function(format!("{DATA_LEN} bytes -- encrypt_with_aad_nonce_out"), |b| {
+    group.bench_function(format!("{DATA_LEN} bytes -- encrypt_nonce_out"), |b| {
         b.iter(|| {
-            key.encrypt_with_aad_nonce_out(&nonce, &[], black_box(&data), &mut out).unwrap();
+            key.encrypt_nonce_out(&nonce, &[], black_box(&data), &mut out).unwrap();
             black_box(&out);
         })
     });
@@ -60,14 +60,14 @@ fn bench_xof128(c: &mut Criterion) {
     let data = random_data(DATA_LEN);
     let mut out = [0u8; 64];
 
-    let mut group = c.benchmark_group("ascon::AsconXof128");
+    let mut group = c.benchmark_group("ascon::AsconXOF128");
     group.throughput(Throughput::Bytes((DATA_LEN + out.len()) as u64));
 
     group.bench_function(
         format!("input: {DATA_LEN} bytes, output: 64 bytes -- ::xof_out()"),
         |b| {
             b.iter(|| {
-                AsconXof128::new().xof_out(black_box(&data), &mut out);
+                AsconXOF128::xof_out(black_box(&data), &mut out);
                 black_box(&out);
             })
         },
@@ -81,14 +81,15 @@ fn bench_cxof128(c: &mut Criterion) {
     let customization = b"bench-customization";
     let mut out = [0u8; 64];
 
-    let mut group = c.benchmark_group("ascon::AsconCXof128");
+    let mut group = c.benchmark_group("ascon::AsconCXOF128");
     group.throughput(Throughput::Bytes((DATA_LEN + out.len()) as u64));
 
     group.bench_function(
         format!("input: {DATA_LEN} bytes, output: 64 bytes -- ::xof_out()"),
         |b| {
             b.iter(|| {
-                AsconCXof128::with_customization(customization)
+                AsconCXOF128::new()
+                    .with_customization(customization)
                     .unwrap()
                     .xof_out(black_box(&data), &mut out);
 

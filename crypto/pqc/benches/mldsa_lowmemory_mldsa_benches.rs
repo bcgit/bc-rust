@@ -2,9 +2,12 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
+use bouncycastle_core::traits::KeyPairFromSeed;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey;
 use bouncycastle_pqc::mldsa_lowmemory::{
-    MLDSA44, MLDSA44_SIG_LEN, MLDSA65, MLDSA65_SIG_LEN, MLDSA87, MLDSA87_SIG_LEN,
-    MLDSAPrivateKeyTrait, MLDSATrait,
+    MLDSA44_SIG_LEN, MLDSA65_SIG_LEN, MLDSA87_SIG_LEN, MLDSAPrivateKeyTrait,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -25,7 +28,7 @@ fn bench_mldsa_keygen(c: &mut Criterion) {
     group.bench_function("ML-DSA-44_lowmemory", |b| {
         b.iter(|| {
             for seed in seeds.iter() {
-                black_box(MLDSA44::keygen_from_seed(seed)).unwrap();
+                black_box(MLDSA44SeedPrivateKey::from_seed(seed)).unwrap();
             }
         })
     });
@@ -33,7 +36,7 @@ fn bench_mldsa_keygen(c: &mut Criterion) {
     group.bench_function("ML-DSA-65_lowmemory", |b| {
         b.iter(|| {
             for seed in seeds.iter() {
-                black_box(MLDSA65::keygen_from_seed(seed)).unwrap();
+                black_box(MLDSA65SeedPrivateKey::from_seed(seed)).unwrap();
             }
         })
     });
@@ -41,7 +44,7 @@ fn bench_mldsa_keygen(c: &mut Criterion) {
     group.bench_function("ML-DSA-87_lowmemory", |b| {
         b.iter(|| {
             for seed in seeds.iter() {
-                black_box(MLDSA87::keygen_from_seed(seed)).unwrap();
+                black_box(MLDSA87SeedPrivateKey::from_seed(seed)).unwrap();
             }
         })
     });
@@ -63,7 +66,7 @@ fn bench_mldsa_sign(c: &mut Criterion) {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     /*** ML-DSA-44 ***/
-    let (_mldsa44_pk, mldsa44_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+    let (_mldsa44_pk, mldsa44_sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
 
     // signing nonce; we'll increment each time
     let mut rnd = [0u8; 32];
@@ -72,7 +75,7 @@ fn bench_mldsa_sign(c: &mut Criterion) {
 
     group.bench_function("ML-DSA-44_lowmemory", |b| {
         b.iter(|| {
-            let mu = mldsa44_sk.compute_mu(msg, None).unwrap();
+            let mu = mldsa44_sk.compute_mu(msg, b"").unwrap();
             let sig = mldsa44_sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
             black_box(sig);
             rnd[31] = rnd[31].wrapping_add(1);
@@ -80,11 +83,11 @@ fn bench_mldsa_sign(c: &mut Criterion) {
     });
 
     /*** ML-DSA-65 ***/
-    let (_mldsa65_pk, mldsa65_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+    let (_mldsa65_pk, mldsa65_sk) = MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
 
     group.bench_function("ML-DSA-65_lowmemory", |b| {
         b.iter(|| {
-            let mu = mldsa65_sk.compute_mu(msg, None).unwrap();
+            let mu = mldsa65_sk.compute_mu(msg, b"").unwrap();
             let sig = mldsa65_sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
             black_box(sig);
             rnd[31] = rnd[31].wrapping_add(1);
@@ -93,11 +96,11 @@ fn bench_mldsa_sign(c: &mut Criterion) {
 
     /*** ML-DSA-87 ***/
 
-    let (_mldsa87_pk, mldsa87_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
+    let (_mldsa87_pk, mldsa87_sk) = MLDSA87SeedPrivateKey::from_seed(&seed).unwrap();
 
     group.bench_function("ML-DSA-87_lowmemory", |b| {
         b.iter(|| {
-            let mu = mldsa87_sk.compute_mu(msg, None).unwrap();
+            let mu = mldsa87_sk.compute_mu(msg, b"").unwrap();
             let sig = mldsa87_sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
             black_box(sig);
             rnd[31] = rnd[31].wrapping_add(1);
@@ -121,7 +124,7 @@ fn bench_mldsa_verify(c: &mut Criterion) {
     let msg = b"The quick brown fox jumped over the lazy dog";
 
     /*** ML-DSA-44 ***/
-    let (mldsa44_pk, mldsa44_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+    let (mldsa44_pk, mldsa44_sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
 
     // Create a vec of 1000  different signatures to verify
     // use ctx to make them different (in addition to the signing nonce being different)
@@ -129,9 +132,7 @@ fn bench_mldsa_verify(c: &mut Criterion) {
 
     for ctx in 0..1000u128 {
         sigs.push((
-            mldsa44_sk
-                .sign(&mut HashDRBG_SHA512::new_from_os(), msg, Some(&ctx.to_le_bytes()))
-                .unwrap(),
+            mldsa44_sk.sign(msg, &ctx.to_le_bytes(), &mut HashDRBG_SHA512::new_from_os()).unwrap(),
             ctx,
         ));
     }
@@ -141,13 +142,13 @@ fn bench_mldsa_verify(c: &mut Criterion) {
     group.bench_function("ML-DSA-44_lowmemory", |b| {
         b.iter(|| {
             for (sig, ctx) in &sigs {
-                black_box(mldsa44_pk.verify(msg, Some(&ctx.to_le_bytes()), sig)).unwrap();
+                black_box(mldsa44_pk.verify(msg, &ctx.to_le_bytes(), sig)).unwrap();
             }
         })
     });
 
     /*** ML-DSA-65 ***/
-    let (mldsa65_pk, mldsa65_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+    let (mldsa65_pk, mldsa65_sk) = MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
 
     // Create a vec of 1000  different signatures to verify
     // use ctx to make them different (in addition to the signing nonce being different)
@@ -155,9 +156,7 @@ fn bench_mldsa_verify(c: &mut Criterion) {
 
     for ctx in 0..1000u128 {
         sigs.push((
-            mldsa65_sk
-                .sign(&mut HashDRBG_SHA512::new_from_os(), msg, Some(&ctx.to_le_bytes()))
-                .unwrap(),
+            mldsa65_sk.sign(msg, &ctx.to_le_bytes(), &mut HashDRBG_SHA512::new_from_os()).unwrap(),
             ctx,
         ));
     }
@@ -167,13 +166,13 @@ fn bench_mldsa_verify(c: &mut Criterion) {
     group.bench_function("ML-DSA-65_lowmemory", |b| {
         b.iter(|| {
             for (sig, ctx) in &sigs {
-                black_box(mldsa65_pk.verify(msg, Some(&ctx.to_le_bytes()), sig)).unwrap();
+                black_box(mldsa65_pk.verify(msg, &ctx.to_le_bytes(), sig)).unwrap();
             }
         })
     });
 
     /*** ML-DSA-87 ***/
-    let (mldsa87_pk, mldsa87_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
+    let (mldsa87_pk, mldsa87_sk) = MLDSA87SeedPrivateKey::from_seed(&seed).unwrap();
 
     // Create a vec of 1000  different signatures to verify
     // use ctx to make them different (in addition to the signing nonce being different)
@@ -181,9 +180,7 @@ fn bench_mldsa_verify(c: &mut Criterion) {
 
     for ctx in 0..1000u128 {
         sigs.push((
-            mldsa87_sk
-                .sign(&mut HashDRBG_SHA512::new_from_os(), msg, Some(&ctx.to_le_bytes()))
-                .unwrap(),
+            mldsa87_sk.sign(msg, &ctx.to_le_bytes(), &mut HashDRBG_SHA512::new_from_os()).unwrap(),
             ctx,
         ));
     }
@@ -193,7 +190,7 @@ fn bench_mldsa_verify(c: &mut Criterion) {
     group.bench_function("ML-DSA-87_lowmemory", |b| {
         b.iter(|| {
             for (sig, ctx) in &sigs {
-                black_box(mldsa87_pk.verify(msg, Some(&ctx.to_le_bytes()), sig)).unwrap();
+                black_box(mldsa87_pk.verify(msg, &ctx.to_le_bytes(), sig)).unwrap();
             }
         })
     });

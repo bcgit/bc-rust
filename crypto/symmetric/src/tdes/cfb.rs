@@ -2,7 +2,7 @@
 //! [`TDES_CFB`], which the module root re-exports.
 
 use crate::Decrypting;
-use crate::modes::Cfb;
+use crate::modes::CFBWorker;
 use crate::tdes::BLOCK_LEN;
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 
@@ -63,9 +63,9 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// that SP 800-38A Appendix E says is "equivalent to the CFB mode in this recommendation, with the
 /// TDEA as the underlying block cipher". SP 800-38A's `s = 8` variant is a different,
 /// non-interoperable mode with its own alias, [`TDES_CFB8`](crate::tdes::TDES_CFB8); `s = 1` is not
-/// implemented. See the `bouncycastle_symmetric::modes::Cfb` docs.
+/// implemented. See the `bouncycastle_symmetric::modes::CFBWorker` docs.
 #[allow(non_camel_case_types)]
-pub type TDES_CFB<'k, Dir> = Cfb<'k, TDESInternal, Dir, BLOCK_LEN>;
+pub type TDES_CFB<'k, Dir> = CFBWorker<'k, TDESInternal, Dir, BLOCK_LEN>;
 
 /// Two-key TDES in CFB64 mode, **decryption only** (SP 800-131A Rev 2 Table 1). No direction
 /// parameter: this is the `Decrypting` direction, and the key's `create_encryptor` does not
@@ -91,4 +91,4 @@ pub type TDES_CFB<'k, Dir> = Cfb<'k, TDESInternal, Dir, BLOCK_LEN>;
 /// assert_eq!(data, [0xdc, 0xd3, 0xcf, 0x97, 0x46, 0xd6, 0xe4, 0x2b]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type TDES2_CFB<'k> = Cfb<'k, TDES2Internal, Decrypting, BLOCK_LEN>;
+pub type TDES2_CFB<'k> = CFBWorker<'k, TDES2Internal, Decrypting, BLOCK_LEN>;

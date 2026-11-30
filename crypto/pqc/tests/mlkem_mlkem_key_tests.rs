@@ -4,12 +4,14 @@ mod mlkem_key_tests {
     use bouncycastle_core::hex;
     use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
     use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::traits::KeyPairFromSeed;
+    use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_core::traits::{PrivateKey, PublicKey};
-    use bouncycastle_pqc::mlkem::{MLKEM512, MLKEM768, MLKEM1024};
+
     use bouncycastle_pqc::mlkem::{
         MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKeyExpanded, MLKEM512PublicKeyExpanded,
         MLKEM768_PK_LEN, MLKEM768_SK_LEN, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN, MLKEMPrivateKeyTrait,
-        MLKEMPublicKeyTrait, MLKEMTrait,
+        MLKEMPublicKeyTrait,
     };
     use bouncycastle_pqc::mlkem::{
         MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM768PrivateKey, MLKEM768PublicKey,
@@ -24,12 +26,12 @@ mod mlkem_key_tests {
         let tf = TestFrameworkKEMKeys::new();
 
         tf.test_keys::<MLKEM512PublicKey, MLKEM512PrivateKey, MLKEM512_PK_LEN, MLKEM512_SK_LEN>(
-            || MLKEM512::keygen(&mut DefaultRNG::default()),
+            || MLKEM512PrivateKey::generate(&mut DefaultRNG::default()),
         );
         tf.test_keys::<MLKEM768PublicKey, MLKEM768PrivateKey, MLKEM768_PK_LEN, MLKEM768_SK_LEN>(
-            || MLKEM768::keygen(&mut DefaultRNG::default()),
+            || MLKEM768PrivateKey::generate(&mut DefaultRNG::default()),
         );
-        tf.test_keys::<MLKEM1024PublicKey, MLKEM1024PrivateKey, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN>(|| MLKEM1024::keygen(&mut DefaultRNG::default()));
+        tf.test_keys::<MLKEM1024PublicKey, MLKEM1024PrivateKey, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN>(|| MLKEM1024PrivateKey::generate(&mut DefaultRNG::default()));
     }
 
     #[test]
@@ -74,7 +76,7 @@ mod mlkem_key_tests {
             KeyType::Seed,
         )
         .unwrap();
-        let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (pk, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
 
         // generation of KAT
         // let h_ek = pk.compute_hash();
@@ -132,11 +134,11 @@ mod mlkem_key_tests {
         )
         .unwrap();
 
-        let (pk1, sk1) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (pk1, sk1) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
         let pk1_bytes = pk1.encode();
         let sk1_bytes = sk1.encode();
 
-        let (pk2, sk2) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (pk2, sk2) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
         let pk2_bytes = pk2.encode();
         assert_eq!(pk2_bytes.len(), MLKEM512_PK_LEN);
         assert_eq!(pk1_bytes, pk2_bytes);
@@ -175,28 +177,28 @@ mod mlkem_key_tests {
         )
         .unwrap();
 
-        let (_pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
 
         assert!(sk.seed().is_some());
         assert_eq!(sk.seed().as_ref().unwrap(), &seed);
 
         // When you pop the seed out, its SecurityStrength will match the ML-KEM parameter set
-        let (_pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
         assert_eq!(sk.seed().unwrap().security_strength(), SecurityStrength::_128bit);
 
-        let (_pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
         assert_eq!(sk.seed().unwrap().security_strength(), SecurityStrength::_192bit);
 
-        let (_pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLKEM1024PrivateKey::from_seed(&seed).unwrap();
         assert_eq!(sk.seed().unwrap().security_strength(), SecurityStrength::_256bit);
         // now load a key from bytes so that it doesn't have a seed
-        let (_pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = sk.encode();
         let sk_no_seed = MLKEM512PrivateKey::from_bytes(&sk_bytes).unwrap();
         assert!(sk_no_seed.seed().is_none());
 
         /* Expanded key */
-        let (_pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
         let sk_expanded = MLKEM512PrivateKeyExpanded::from(&sk);
         match sk_expanded.seed() {
             Some(s) => assert_eq!(s, seed),
@@ -231,7 +233,7 @@ mod mlkem_key_tests {
     /// key is caught earlier by the H(ek) mismatch, so this is the case that reaches the check.
     #[test]
     fn private_key_coefficient_equal_to_q_is_refused() {
-        let (_pk, sk) = MLKEM512::keygen(&mut DefaultRNG::default()).unwrap();
+        let (_pk, sk) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let mut bytes = sk.encode();
         // ByteEncode12 is little-endian: coefficient 0 is byte 0 and the low nibble of byte 1.
         let coeff: u16 = 3329;
@@ -252,7 +254,7 @@ mod mlkem_key_tests {
     fn test_eq() {
         // MLKEM512
 
-        let (pk, sk) = MLKEM512::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // basic equality checks
         assert_eq!(pk, pk);
@@ -277,7 +279,7 @@ mod mlkem_key_tests {
 
         // MLKEM768
 
-        let (pk, sk) = MLKEM768::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLKEM768PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // basic equality checks
         assert_eq!(pk, pk);
@@ -299,7 +301,7 @@ mod mlkem_key_tests {
 
         // MLKEM1024
 
-        let (pk, sk) = MLKEM1024::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLKEM1024PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // basic equality checks
         assert_eq!(pk, pk);
@@ -321,7 +323,7 @@ mod mlkem_key_tests {
 
         /* Expanded keys */
 
-        let (pk, sk) = MLKEM512::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let pk_expanded = MLKEM512PublicKeyExpanded::from_bytes(&pk.encode()).unwrap();
         let sk_expanded = MLKEM512PrivateKeyExpanded::from_bytes(&sk.encode()).unwrap();
 
@@ -349,9 +351,9 @@ mod mlkem_key_tests {
     /// Tests that no private data is displayed
     #[test]
     fn test_display() {
-        let (pk512, sk512) = MLKEM512::keygen(&mut DefaultRNG::default()).unwrap();
-        let (pk768, sk768) = MLKEM768::keygen(&mut DefaultRNG::default()).unwrap();
-        let (pk1024, sk1024) = MLKEM1024::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk512, sk512) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let (pk768, sk768) = MLKEM768PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let (pk1024, sk1024) = MLKEM1024PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         /*** MLDSAPublicKey ***/
         // fmt
@@ -404,15 +406,15 @@ mod mlkem_key_tests {
         use bouncycastle_pqc::mlkem::{MLKEM768PrivateKeyExpanded, MLKEM768PublicKeyExpanded};
         use bouncycastle_pqc::mlkem::{MLKEM1024PrivateKeyExpanded, MLKEM1024PublicKeyExpanded};
 
-        let (pk512, sk512) = MLKEM512::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk512, sk512) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let pk512 = MLKEM512PublicKeyExpanded::from(&pk512);
         let sk512 = MLKEM512PrivateKeyExpanded::from(&sk512);
 
-        let (pk768, sk768) = MLKEM768::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk768, sk768) = MLKEM768PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let pk768 = MLKEM768PublicKeyExpanded::from(&pk768);
         let sk768 = MLKEM768PrivateKeyExpanded::from(&sk768);
 
-        let (pk1024, sk1024) = MLKEM1024::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk1024, sk1024) = MLKEM1024PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let pk1024 = MLKEM1024PublicKeyExpanded::from(&pk1024);
         let sk1024 = MLKEM1024PrivateKeyExpanded::from(&sk1024);
 

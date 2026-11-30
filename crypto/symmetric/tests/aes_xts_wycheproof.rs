@@ -1,4 +1,4 @@
-//! Project Wycheproof's `aes_xts_test.json` through `XTS_AES_128` and `XTS_AES_256`. Requires the
+//! Project Wycheproof's `aes_xts_test.json` through `XTS_AES_128_Key` and `XTS_AES_256_Key`. Requires the
 //! Wycheproof repository at `../wycheproof`; absent, the test warns and passes.
 //!
 //! Every case is a valid encryption of a pseudorandom message of 16 to 136 bytes, which between

@@ -4,29 +4,30 @@
 //! genuine key is the same one `tests/rsa_rsa_2048_pkcs1_v1_5_tests.rs` recovers from Wycheproof's
 //! `rsa_pkcs1_2048_sig_gen_test.json` (see that file for the full, sourced provenance).
 
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey,
 };
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_modexp::rsa::OAEPParams;
 use bouncycastle_modexp::rsa::RSA2048;
+use bouncycastle_modexp::rsa::RSASigningSize;
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048KEMPrivateKey, RSA2048KEMPublicKey};
-use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-use bouncycastle_modexp::rsa::size::RsaSigningSize;
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
 
-use bouncycastle_modexp::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
 use bouncycastle_modexp::rsa::rsa_2048::{
-    RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
-    RSASSA_PSS_SHA256, RSASSA_PSS_SHA384, RSASSA_PSS_SHA512, RSASSA_PSS_SHAKE128,
+    RSA2048_PKCS1_v1_5_SHA256, RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512,
+    RSA2048_PSS_SHA256, RSA2048_PSS_SHA384, RSA2048_PSS_SHA512, RSA2048_PSS_SHAKE128,
 };
+use bouncycastle_modexp::rsa::{RSAPrivateComponents, RSAPublicComponents};
 use bouncycastle_rng::DefaultRNG;
 
 const MSG: &[u8] = b"a representative message for benchmarking RSA-2048";
 
-fn genuine_key() -> RsaPrivateComponents<RSA2048> {
+fn genuine_key() -> RSAPrivateComponents<RSA2048> {
     let p: [u64; 16] = [
         0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9,
         0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788,
@@ -57,134 +58,134 @@ fn genuine_key() -> RsaPrivateComponents<RSA2048> {
         0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51,
         0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
     ];
-    RsaPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("genuine RSA-2048 CRT components must be accepted")
 }
 
 fn bench_rsa_2048(c: &mut Criterion) {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
 
-    let sig_pkcs1_256 = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, None).unwrap();
-    let sig_pkcs1_384 = sk.key::<RSASSA_PKCS1_v1_5_SHA384>().sign_deterministic(MSG, None).unwrap();
-    let sig_pkcs1_512 = sk.key::<RSASSA_PKCS1_v1_5_SHA512>().sign_deterministic(MSG, None).unwrap();
-    let sig_pss_256 = sk.key::<RSASSA_PSS_SHA256>().sign(&mut rng, MSG, None).unwrap();
-    let sig_pss_384 = sk.key::<RSASSA_PSS_SHA384>().sign(&mut rng, MSG, None).unwrap();
-    let sig_pss_512 = sk.key::<RSASSA_PSS_SHA512>().sign(&mut rng, MSG, None).unwrap();
-    let sig_pss_shake128 = sk.key::<RSASSA_PSS_SHAKE128>().sign(&mut rng, MSG, None).unwrap();
+    let sig_pkcs1_256 = sk.key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
+    let sig_pkcs1_384 = sk.key::<RSA2048_PKCS1_v1_5_SHA384>().sign_deterministic(MSG, ()).unwrap();
+    let sig_pkcs1_512 = sk.key::<RSA2048_PKCS1_v1_5_SHA512>().sign_deterministic(MSG, ()).unwrap();
+    let sig_pss_256 = sk.key::<RSA2048_PSS_SHA256>().sign(MSG, (), &mut rng).unwrap();
+    let sig_pss_384 = sk.key::<RSA2048_PSS_SHA384>().sign(MSG, (), &mut rng).unwrap();
+    let sig_pss_512 = sk.key::<RSA2048_PSS_SHA512>().sign(MSG, (), &mut rng).unwrap();
+    let sig_pss_shake128 = sk.key::<RSA2048_PSS_SHAKE128>().sign(MSG, (), &mut rng).unwrap();
 
     let mut group = c.benchmark_group("rsa_2048");
 
     group.bench_function("pkcs1v15_sign_sha256", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PKCS1_v1_5_SHA256>()
-                    .sign_deterministic(black_box(MSG), None)
+                sk.key::<RSA2048_PKCS1_v1_5_SHA256>()
+                    .sign_deterministic(black_box(MSG), ())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pkcs1v15_verify_sha256", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PKCS1_v1_5_SHA256>()
-                .verify(black_box(MSG), None, black_box(&sig_pkcs1_256))
+            pk.key::<RSA2048_PKCS1_v1_5_SHA256>()
+                .verify(black_box(MSG), (), black_box(&sig_pkcs1_256))
                 .unwrap()
         })
     });
     group.bench_function("pkcs1v15_sign_sha384", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PKCS1_v1_5_SHA384>()
-                    .sign_deterministic(black_box(MSG), None)
+                sk.key::<RSA2048_PKCS1_v1_5_SHA384>()
+                    .sign_deterministic(black_box(MSG), ())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pkcs1v15_verify_sha384", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PKCS1_v1_5_SHA384>()
-                .verify(black_box(MSG), None, black_box(&sig_pkcs1_384))
+            pk.key::<RSA2048_PKCS1_v1_5_SHA384>()
+                .verify(black_box(MSG), (), black_box(&sig_pkcs1_384))
                 .unwrap()
         })
     });
     group.bench_function("pkcs1v15_sign_sha512", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PKCS1_v1_5_SHA512>()
-                    .sign_deterministic(black_box(MSG), None)
+                sk.key::<RSA2048_PKCS1_v1_5_SHA512>()
+                    .sign_deterministic(black_box(MSG), ())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pkcs1v15_verify_sha512", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PKCS1_v1_5_SHA512>()
-                .verify(black_box(MSG), None, black_box(&sig_pkcs1_512))
+            pk.key::<RSA2048_PKCS1_v1_5_SHA512>()
+                .verify(black_box(MSG), (), black_box(&sig_pkcs1_512))
                 .unwrap()
         })
     });
     group.bench_function("pss_sign_sha256", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PSS_SHA256>()
-                    .sign(&mut DefaultRNG::default(), black_box(MSG), None)
+                sk.key::<RSA2048_PSS_SHA256>()
+                    .sign(black_box(MSG), (), &mut DefaultRNG::default())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pss_verify_sha256", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PSS_SHA256>()
-                .verify(black_box(MSG), None, black_box(&sig_pss_256))
+            pk.key::<RSA2048_PSS_SHA256>()
+                .verify(black_box(MSG), (), black_box(&sig_pss_256))
                 .unwrap()
         })
     });
     group.bench_function("pss_sign_sha384", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PSS_SHA384>()
-                    .sign(&mut DefaultRNG::default(), black_box(MSG), None)
+                sk.key::<RSA2048_PSS_SHA384>()
+                    .sign(black_box(MSG), (), &mut DefaultRNG::default())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pss_verify_sha384", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PSS_SHA384>()
-                .verify(black_box(MSG), None, black_box(&sig_pss_384))
+            pk.key::<RSA2048_PSS_SHA384>()
+                .verify(black_box(MSG), (), black_box(&sig_pss_384))
                 .unwrap()
         })
     });
     group.bench_function("pss_sign_sha512", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PSS_SHA512>()
-                    .sign(&mut DefaultRNG::default(), black_box(MSG), None)
+                sk.key::<RSA2048_PSS_SHA512>()
+                    .sign(black_box(MSG), (), &mut DefaultRNG::default())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pss_verify_sha512", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PSS_SHA512>()
-                .verify(black_box(MSG), None, black_box(&sig_pss_512))
+            pk.key::<RSA2048_PSS_SHA512>()
+                .verify(black_box(MSG), (), black_box(&sig_pss_512))
                 .unwrap()
         })
     });
     group.bench_function("pss_sign_shake128", |b| {
         b.iter(|| {
             black_box(
-                sk.key::<RSASSA_PSS_SHAKE128>()
-                    .sign(&mut DefaultRNG::default(), black_box(MSG), None)
+                sk.key::<RSA2048_PSS_SHAKE128>()
+                    .sign(black_box(MSG), (), &mut DefaultRNG::default())
                     .unwrap(),
             )
         })
     });
     group.bench_function("pss_verify_shake128", |b| {
         b.iter(|| {
-            pk.key::<RSASSA_PSS_SHAKE128>()
-                .verify(black_box(MSG), None, black_box(&sig_pss_shake128))
+            pk.key::<RSA2048_PSS_SHAKE128>()
+                .verify(black_box(MSG), (), black_box(&sig_pss_shake128))
                 .unwrap()
         })
     });
@@ -192,20 +193,23 @@ fn bench_rsa_2048(c: &mut Criterion) {
     // RSASVE (SP 800-56B Rev. 2 §7.2.1) under the same key material, re-read as KEM key types
     // through the shared raw encoding. Encapsulation is one public-exponent modexp plus the RNG
     // draw; decapsulation is the same CRT exponentiation signing does.
-    let kem_sk = RSA2048KEMPrivateKey::from_bytes(&sk.key::<RSASSA_PSS_SHA256>().encode()).unwrap();
-    let kem_pk = RSA2048KEMPublicKey::from_bytes(&pk.key::<RSASSA_PSS_SHA256>().encode()).unwrap();
-    let (_, kem_ct) = kem_pk.encaps(&mut rng, ()).unwrap();
+    let kem_sk =
+        RSA2048KEMPrivateKey::from_bytes(&sk.key::<RSA2048_PSS_SHA256>().encode()).unwrap();
+    let kem_pk = RSA2048KEMPublicKey::from_bytes(&pk.key::<RSA2048_PSS_SHA256>().encode()).unwrap();
+    let (kem_ct, _) = kem_pk.encaps(&mut rng, RawSharedSecret).unwrap();
     group.bench_function("rsasve_encaps", |b| {
-        b.iter(|| black_box(black_box(&kem_pk).encaps(&mut rng, ()).unwrap()))
+        b.iter(|| black_box(black_box(&kem_pk).encaps(&mut rng, RawSharedSecret).unwrap()))
     });
     group.bench_function("rsasve_decaps", |b| {
-        b.iter(|| black_box(black_box(&kem_sk).decaps(black_box(&kem_ct), ()).unwrap()))
+        b.iter(|| {
+            black_box(black_box(&kem_sk).decaps(black_box(&kem_ct), RawSharedSecret).unwrap())
+        })
     });
 
     // RSAES-OAEP (RFC 8017 §7.1) on the same KEM keys, with SHA-256: the encoding around the
     // same two exponentiations.
-    let oaep = OaepParams::<SHA256>::new(b"");
-    let (_, oaep_ct) = kem_pk.encaps(&mut rng, oaep).unwrap();
+    let oaep = OAEPParams::<SHA256>::new(b"");
+    let (oaep_ct, _) = kem_pk.encaps(&mut rng, oaep).unwrap();
     group.bench_function("oaep_sha256_encaps", |b| {
         b.iter(|| black_box(black_box(&kem_pk).encaps(&mut rng, oaep).unwrap()))
     });

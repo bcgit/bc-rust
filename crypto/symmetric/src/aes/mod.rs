@@ -22,16 +22,16 @@
 //! * [`AES_CMAC_128`], a MAC rather than a cipher
 //! * [`AES_CTR_128`]
 //! * [`AES_GCM_128`]
-//! * [`AES_GCM_SIV_128`], a key rather than a worker: the mode takes whole messages only
+//! * [`AES_GCM_SIV_128_Key`], a key rather than a worker: the mode takes whole messages only
 //! * [`AES_GMAC_128`], a nonce-based MAC rather than a cipher
 //! * [`AES_KW_128`] and [`AES_KWP_128`], key wraps rather than ciphers
 //! * [`AES_OFB_128`]
-//! * [`XTS_AES_128`], for storage: one data unit at a time, in place, under a tweak
+//! * [`XTS_AES_128_Key`], for storage: one data unit at a time, in place, under a tweak
 //!
 //! Each mode but XTS is used through a mode-bound key object such as
 //! [`AES256Key<GCM>`](AES256Key), which validates and expands the material once and hands out
 //! the mode's encryptors and decryptors; see [`AES128Key`]. XTS has a key type of its own,
-//! [`XTS_AES_128`], with no workers: the key encrypts and decrypts a data unit itself.
+//! [`XTS_AES_128_Key`], with no workers: the key encrypts and decrypts a data unit itself.
 //!
 //! AES in ECB mode, [`AES_ECB_128`](hazmat::AES_ECB_128) and friends, is under [`hazmat`] because
 //! it is a building block for other modes, not itself a confidentiality mode for data.
@@ -291,11 +291,11 @@ pub use ctr::{AES_CTR_128, AES_CTR_192, AES_CTR_256, CTR_NONCE_LEN};
 #[doc(no_inline)]
 pub use gcm::GCM_NONCE_LEN;
 pub use gcm::{AES_GCM_128, AES_GCM_192, AES_GCM_256};
-pub use gcm_siv::{AES_GCM_SIV_128, AES_GCM_SIV_256};
+pub use gcm_siv::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key};
 #[doc(no_inline)]
 pub use gcm_siv::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 pub use gmac::{AES_GMAC_128, AES_GMAC_192, AES_GMAC_256};
 pub use key::{AES128Key, AES192Key, AES256Key};
 pub use kw::{AES_KW_128, AES_KW_192, AES_KW_256, AES_KWP_128, AES_KWP_192, AES_KWP_256};
 pub use ofb::{AES_OFB_128, AES_OFB_192, AES_OFB_256};
-pub use xts::{XTS_AES_128, XTS_AES_256};
+pub use xts::{XTS_AES_128_Key, XTS_AES_256_Key};

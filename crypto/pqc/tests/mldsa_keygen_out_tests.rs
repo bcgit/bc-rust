@@ -64,9 +64,9 @@ macro_rules! keygen_out_tests {
                 assert_eq!(pk_out.encode(), pk.encode());
                 assert_eq!(sk_out.encode(), sk.encode());
 
-                let sig = sk_out.sign_deterministic(b"msg", None).unwrap();
-                pk_out.verify(b"msg", None, &sig).unwrap();
-                pk.verify(b"msg", None, &sig).unwrap();
+                let sig = sk_out.sign_deterministic(b"msg", b"").unwrap();
+                pk_out.verify(b"msg", b"", &sig).unwrap();
+                pk.verify(b"msg", b"", &sig).unwrap();
             }
 
             /// A key that already holds one key pair holds exactly the new one afterwards.
@@ -95,7 +95,7 @@ macro_rules! keygen_out_tests {
                 assert_eq!(pk.encode(), zero_pk);
                 assert_eq!(sk.encode(), zero_sk);
                 assert!(sk.seed().is_none());
-                assert_eq!(sk.sign_deterministic(b"msg", None).unwrap_err(), ZEROIZED);
+                assert_eq!(sk.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
 
                 // An RNG weaker than the parameter set.
                 let (mut pk, mut sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
@@ -152,17 +152,17 @@ macro_rules! keygen_out_tests {
             #[test]
             fn a_decoded_key_with_a_zero_marker_is_refused() {
                 let (pk, sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
-                let sig = sk.sign_deterministic(b"msg", None).unwrap();
+                let sig = sk.sign_deterministic(b"msg", b"").unwrap();
 
                 let mut pk_bytes = pk.encode();
                 pk_bytes[..32].fill(0);
                 let zero_rho = $pk::from_bytes(&pk_bytes).unwrap();
-                assert_eq!(zero_rho.verify(b"msg", None, &sig).unwrap_err(), ZEROIZED);
+                assert_eq!(zero_rho.verify(b"msg", b"", &sig).unwrap_err(), ZEROIZED);
 
                 let mut sk_bytes = sk.encode();
                 sk_bytes[64..128].fill(0);
                 let zero_tr = $sk::from_bytes(&sk_bytes).unwrap();
-                assert_eq!(zero_tr.sign_deterministic(b"msg", None).unwrap_err(), ZEROIZED);
+                assert_eq!(zero_tr.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
             }
 
             #[test]
@@ -173,12 +173,12 @@ macro_rules! keygen_out_tests {
                 let ph = [0x33u8; 64];
                 let mut out = [0xFFu8; $sig_len];
 
-                assert_eq!(sk.create_signer(&mut rng(), None).err(), Some(ZEROIZED));
-                assert_eq!(sk.create_signer_deterministic(None).err(), Some(ZEROIZED));
-                assert_eq!(exp.create_signer(&mut rng(), None).err(), Some(ZEROIZED));
-                assert_eq!(exp.create_signer_deterministic(None).err(), Some(ZEROIZED));
-                assert_eq!(sk.sign_deterministic(b"msg", None).unwrap_err(), ZEROIZED);
-                assert_eq!(exp.sign_deterministic(b"msg", None).unwrap_err(), ZEROIZED);
+                assert_eq!(sk.create_signer(b"", &mut rng()).err(), Some(ZEROIZED));
+                assert_eq!(sk.create_signer_deterministic(b"").err(), Some(ZEROIZED));
+                assert_eq!(exp.create_signer(b"", &mut rng()).err(), Some(ZEROIZED));
+                assert_eq!(exp.create_signer_deterministic(b"").err(), Some(ZEROIZED));
+                assert_eq!(sk.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
+                assert_eq!(exp.sign_deterministic(b"msg", b"").unwrap_err(), ZEROIZED);
 
                 assert_eq!(sk.sign_mu_deterministic_out(&mu, &mut out).unwrap_err(), ZEROIZED);
                 assert_eq!(out, [0u8; $sig_len]);
@@ -189,35 +189,35 @@ macro_rules! keygen_out_tests {
                 assert_eq!(exp.sign_mu(&mu, &mut rng()).unwrap_err(), ZEROIZED);
 
                 assert_eq!(
-                    sk.as_prehash::<SHA512>().create_signer(&mut rng(), None).err(),
+                    sk.as_prehash::<SHA512>().create_signer(b"", &mut rng()).err(),
                     Some(ZEROIZED)
                 );
                 assert_eq!(
-                    sk.as_prehash::<SHA512>().create_signer_deterministic(None).err(),
+                    sk.as_prehash::<SHA512>().create_signer_deterministic(b"").err(),
                     Some(ZEROIZED)
                 );
                 assert_eq!(
-                    exp.as_prehash::<SHA512>().create_signer(&mut rng(), None).err(),
+                    exp.as_prehash::<SHA512>().create_signer(b"", &mut rng()).err(),
                     Some(ZEROIZED)
                 );
                 assert_eq!(
-                    exp.as_prehash::<SHA512>().create_signer_deterministic(None).err(),
+                    exp.as_prehash::<SHA512>().create_signer_deterministic(b"").err(),
                     Some(ZEROIZED)
                 );
                 assert_eq!(
-                    sk.as_prehash::<SHA512>().sign_ph(&mut rng(), &ph, None).unwrap_err(),
+                    sk.as_prehash::<SHA512>().sign_ph(&ph, b"", &mut rng()).unwrap_err(),
                     ZEROIZED
                 );
                 out.fill(0xFF);
                 assert_eq!(
                     sk.as_prehash::<SHA512>()
-                        .sign_ph_deterministic_out(&ph, None, &mut out)
+                        .sign_ph_deterministic_out(&ph, b"", &mut out)
                         .unwrap_err(),
                     ZEROIZED
                 );
                 assert_eq!(out, [0u8; $sig_len]);
                 assert_eq!(
-                    exp.as_prehash::<SHA512>().sign_ph_deterministic(&ph, None).unwrap_err(),
+                    exp.as_prehash::<SHA512>().sign_ph_deterministic(&ph, b"").unwrap_err(),
                     ZEROIZED
                 );
             }
@@ -230,20 +230,20 @@ macro_rules! keygen_out_tests {
                 let mu = [0x5Au8; 64];
                 let ph = [0x33u8; 64];
 
-                assert_eq!(pk.create_verifier(None).err(), Some(ZEROIZED));
-                assert_eq!(exp.create_verifier(None).err(), Some(ZEROIZED));
-                assert_eq!(pk.verify(b"msg", None, &sig).unwrap_err(), ZEROIZED);
-                assert_eq!(exp.verify(b"msg", None, &sig).unwrap_err(), ZEROIZED);
+                assert_eq!(pk.create_verifier(b"").err(), Some(ZEROIZED));
+                assert_eq!(exp.create_verifier(b"").err(), Some(ZEROIZED));
+                assert_eq!(pk.verify(b"msg", b"", &sig).unwrap_err(), ZEROIZED);
+                assert_eq!(exp.verify(b"msg", b"", &sig).unwrap_err(), ZEROIZED);
                 assert_eq!(pk.verify_mu(&mu, &sig).unwrap_err(), ZEROIZED);
                 assert_eq!(exp.verify_mu(&mu, &sig).unwrap_err(), ZEROIZED);
-                assert_eq!(pk.as_prehash::<SHA512>().create_verifier(None).err(), Some(ZEROIZED));
-                assert_eq!(exp.as_prehash::<SHA512>().create_verifier(None).err(), Some(ZEROIZED));
+                assert_eq!(pk.as_prehash::<SHA512>().create_verifier(b"").err(), Some(ZEROIZED));
+                assert_eq!(exp.as_prehash::<SHA512>().create_verifier(b"").err(), Some(ZEROIZED));
                 assert_eq!(
-                    pk.as_prehash::<SHA512>().verify_ph(&ph, None, &sig).unwrap_err(),
+                    pk.as_prehash::<SHA512>().verify_ph(&ph, b"", &sig).unwrap_err(),
                     ZEROIZED
                 );
                 assert_eq!(
-                    exp.as_prehash::<SHA512>().verify_ph(&ph, None, &sig).unwrap_err(),
+                    exp.as_prehash::<SHA512>().verify_ph(&ph, b"", &sig).unwrap_err(),
                     ZEROIZED
                 );
             }

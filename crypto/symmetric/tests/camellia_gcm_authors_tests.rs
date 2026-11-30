@@ -16,7 +16,7 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial, NonceMacGenerationKey,
+    AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial, NonceMACGenerationKey,
 };
 use bouncycastle_symmetric::camellia::{Camellia128Key, Camellia256Key};
 use bouncycastle_symmetric::modes::{GCM, GMAC};
@@ -137,8 +137,8 @@ fn key<const KEY_LEN: usize, K: FromKeyMaterial<KEY_LEN>>(hex: &str) -> K {
 fn check<const KEY_LEN: usize, K>(case: Case)
 where
     K: FromKeyMaterial<KEY_LEN>
-        + AeadEncryptionKey<KEY_LEN, 12, 16, 16>
-        + AeadDecryptionKey<KEY_LEN, 12, 16, 16>,
+        + AEADEncryptionKey<KEY_LEN, 12, 16, 16>
+        + AEADDecryptionKey<KEY_LEN, 12, 16, 16>,
 {
     let (n, key_hex, iv, aad, pt, ct, tag) = case;
     let key: K = key::<KEY_LEN, K>(key_hex);
@@ -146,11 +146,11 @@ where
     let (aad, pt) = (unhex(aad), unhex(pt));
     let mut expected = unhex(ct);
     expected.extend_from_slice(&unhex(tag));
-    assert_eq!(key.encrypt_with_aad_nonce(&iv, &aad, &pt).unwrap(), expected, "case {n}: encrypt");
-    assert_eq!(key.decrypt_with_aad(&iv, &aad, &expected).unwrap(), pt, "case {n}: decrypt");
+    assert_eq!(key.encrypt_nonce(&iv, &aad, &pt).unwrap(), expected, "case {n}: encrypt");
+    assert_eq!(key.decrypt(&iv, &aad, &expected).unwrap(), pt, "case {n}: decrypt");
     let last = expected.len() - 1;
     expected[last] ^= 1;
-    assert!(key.decrypt_with_aad(&iv, &aad, &expected).is_err(), "case {n}: tag check");
+    assert!(key.decrypt(&iv, &aad, &expected).is_err(), "case {n}: tag check");
 }
 
 #[test]

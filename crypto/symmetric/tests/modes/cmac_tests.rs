@@ -6,19 +6,19 @@
 mod common;
 
 use bouncycastle_core::errors::MACError;
-use bouncycastle_core::hazmat::{KeyExpansion, MacMode, Mode};
+use bouncycastle_core::hazmat::{KeyExpansion, MACMode, Mode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{MACGenerator, MACVerifier};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CMAC, Cmac, ModeNames};
+use bouncycastle_symmetric::modes::{CMAC, CMACWorker, ModeNames};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::{TOY_LEN, Toy, toy_key};
 
-type ToyCmac<'k, Dir> = Cmac<'k, Toy, Dir, TOY_LEN>;
+type ToyCmac<'k, Dir> = CMACWorker<'k, Toy, Dir, TOY_LEN>;
 type ToyCmacKey = BlockCipherKey<Toy, CMAC>;
 
 fn cmac_key() -> ToyCmacKey {
@@ -35,11 +35,11 @@ fn key_state() -> <CMAC as Mode<Toy>>::KeyState {
 }
 
 fn mode_generator(state: &<CMAC as Mode<Toy>>::KeyState) -> ToyCmac<'_, Encrypting> {
-    <CMAC as MacMode<Toy, TOY_LEN>>::generate_init(state)
+    <CMAC as MACMode<Toy, TOY_LEN>>::generate_init(state)
 }
 
 fn mode_verifier(state: &<CMAC as Mode<Toy>>::KeyState) -> ToyCmac<'_, Decrypting> {
-    <CMAC as MacMode<Toy, TOY_LEN>>::verify_init(state)
+    <CMAC as MACMode<Toy, TOY_LEN>>::verify_init(state)
 }
 
 fn message(len: usize) -> Vec<u8> {

@@ -4,7 +4,8 @@
 //! The shape is [`crate::kem_key`]'s. A private key is bound to one key encoding and may serve
 //! several agreement algorithms with it (ECC CDH now, and a one-step KDF form over the same
 //! curve keys later). What tells them apart at the call is what a worker is made from beyond
-//! the key, `Params` in [`AgreementKey<Params, SS_LEN>`]: `()` for the raw primitive (ECC CDH,
+//! the key, `Params` in [`AgreementKey<Params, SS_LEN>`]:
+//! [`RawSharedSecret`](crate::kdf_params::RawSharedSecret) for the raw primitive (ECC CDH,
 //! SP 800-56Ar3 Section 5.7.1.2), the caller-configured KDF, with whatever salt or fixed info it
 //! needs, for an algorithm that derives its output. The parameter type selects the impl, and
 //! both parties are made to name the same parameter type. The algorithm itself is the impl's
@@ -13,9 +14,9 @@
 //! describes only an object that already exists.
 //!
 //! ```text
-//! let agreement = sk_a.create_agreement(())?;      // AgreementKey<(), _>, ECC CDH
-//! let z = agreement.agree(&pk_b)?;                 // the same Z as sk_b.agree(&pk_a, ())?
-//! agreement.agree_out(&pk_b, &mut z_buf)?;        // or into a buffer the caller owns
+//! let agreement = sk_a.create_agreement(RawSharedSecret)?; // AgreementKey<RawSharedSecret, _>
+//! let z = agreement.agree(&pk_b)?;         // the Z of sk_b.agree(&pk_a, RawSharedSecret)?
+//! agreement.agree_out(&pk_b, &mut z_buf)?; // or into a buffer the caller owns
 //! ```
 //!
 //! `Z` comes back as [`KeyMaterial`] typed [`KeyType::SharedSecret`](crate::key_material::KeyType::SharedSecret)
@@ -53,7 +54,8 @@ pub trait AgreementKey<Params, const SS_LEN: usize> {
     /// Makes an agreement worker from this key and `params`.
     ///
     /// # Errors
-    /// Whatever the algorithm rejects in `params`; an algorithm that takes `()` never fails.
+    /// Whatever the algorithm rejects in `params`; the raw primitive's
+    /// [`RawSharedSecret`](crate::kdf_params::RawSharedSecret) has nothing in it to reject.
     fn create_agreement<'k>(
         &'k self,
         params: Params,

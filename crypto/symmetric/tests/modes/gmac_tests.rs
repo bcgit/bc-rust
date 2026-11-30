@@ -1,5 +1,5 @@
 //! Structural tests for GMAC, driven by a toy permutation: the key and the mode's own route give
-//! the tag `Gcm` gives over AAD alone, streaming splits, tag, nonce and message sensitivity, and key
+//! the tag `GCMWorker` gives over AAD alone, streaming splits, tag, nonce and message sensitivity, and key
 //! validation.
 //! The known-answer tests (ACVP, Wycheproof) are in the `aes` module, `crypto/symmetric/tests/aes_gmac_*.rs`.
 
@@ -7,11 +7,11 @@ mod common;
 
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{KeyExpansion, Mode, NonceMacMode};
+use bouncycastle_core::hazmat::{KeyExpansion, Mode, NonceMACMode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadEncryptionKey, FromKeyMaterial, NonceMacGenerationKey, NonceMacVerificationKey,
+    AEADEncryptionKey, FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey,
 };
 use bouncycastle_core::traits::{MACGenerator, MACVerifier};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
@@ -82,31 +82,31 @@ fn every_route_gives_gcm_s_aad_only_tag() {
         type Full = GMAC<16>;
         type Short = GMAC<12>;
         let (nonce, gen_) =
-            <Full as NonceMacMode<Toy, GCM_NONCE_LEN, 16>>::generate_init(&state, &mut rng())
+            <Full as NonceMACMode<Toy, GCM_NONCE_LEN, 16>>::generate_init(&state, &mut rng())
                 .unwrap();
         assert_eq!(nonce, NONCE, "len {len}");
         assert_eq!(tag_of(gen_, &msg), expected, "generate_init, len {len}");
         assert_eq!(
             tag_of(
-                <Full as NonceMacMode<Toy, GCM_NONCE_LEN, 16>>::generate_init_nonce(&state, &NONCE),
+                <Full as NonceMACMode<Toy, GCM_NONCE_LEN, 16>>::generate_init_nonce(&state, &NONCE),
                 &msg
             ),
             expected,
             "generate_init_nonce, len {len}"
         );
         assert!(accepts(
-            <Full as NonceMacMode<Toy, GCM_NONCE_LEN, 16>>::verify_init(&state, &NONCE),
+            <Full as NonceMACMode<Toy, GCM_NONCE_LEN, 16>>::verify_init(&state, &NONCE),
             &msg,
             &expected
         ));
 
         let short = tag_of(
-            <Short as NonceMacMode<Toy, GCM_NONCE_LEN, 12>>::generate_init_nonce(&state, &NONCE),
+            <Short as NonceMACMode<Toy, GCM_NONCE_LEN, 12>>::generate_init_nonce(&state, &NONCE),
             &msg,
         );
         assert_eq!(short[..], expected[..12], "len {len}");
         assert!(accepts(
-            <Short as NonceMacMode<Toy, GCM_NONCE_LEN, 12>>::verify_init(&state, &NONCE),
+            <Short as NonceMACMode<Toy, GCM_NONCE_LEN, 12>>::verify_init(&state, &NONCE),
             &msg,
             &short
         ));

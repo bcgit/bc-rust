@@ -3,10 +3,13 @@
 
 #![allow(dead_code)] // each test file calls the functions it needs
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{KeyAgreementError, KeyDecodingError, KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, PrivateKey, PublicKey};
@@ -18,9 +21,8 @@ use bouncycastle_digest::concatkdf::ConcatKDF;
 use bouncycastle_digest::hkdf::HKDF_SHA256;
 use bouncycastle_digest::x963kdf::X963KDF;
 use bouncycastle_ec::curve::Curve;
-use bouncycastle_ec::eccdh::eccdh::{ECCDH, ECCDH_ConcatKDF, ECCDH_X963KDF, MatchedHash};
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, keygen, keygen_out};
-use bouncycastle_ec::eccdh::keys_common::AgreementKeyPair;
+use bouncycastle_ec::eccdh::{ECCDH, ECCDH_ConcatKDF, ECCDH_X963KDF, MatchedHash};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle_rng::DefaultRNG;
 
 /// The framework suites over the raw role and the key codecs, `pub_key` against `keygen`, and
@@ -33,9 +35,9 @@ pub fn framework_and_metadata<C, const PK_LEN: usize, const SK_LEN: usize, const
 {
     fn keygen_default<C: Curve>()
     -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KeyAgreementError> {
-        keygen::<C>(&mut DefaultRNG::default())
+        ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default())
     }
-    TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default::<C>, ());
+    TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default::<C>, RawSharedSecret);
     TestFrameworkKeyAgreementKeys::new()
         .test_keys::<ECCDHPublicKey<C>, ECCDHPrivateKey<C>, PK_LEN, SK_LEN>(keygen_default::<C>);
 
@@ -58,7 +60,7 @@ pub fn key_loading<C, const PK_LEN: usize, const SK_LEN: usize>()
 where
     C: Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN]>,
 {
-    let (pk, _sk) = keygen::<C>(&mut DefaultRNG::default()).unwrap();
+    let (pk, _sk) = ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap();
     let uncompressed = pk.encode();
     let compressed = {
         let (x, y) = C::decode(&uncompressed).unwrap();
@@ -113,7 +115,7 @@ where
 {
     let mut weak = FixedSeedRNG::new([0x5Au8; 96]);
     weak.set_security_strength(below);
-    match keygen::<C>(&mut weak) {
+    match ECCDHPrivateKey::<C>::generate(&mut weak) {
         Err(KeyAgreementError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => {}
         other => panic!("expected the RNG to be refused, got {other:?}"),
     }
@@ -121,18 +123,18 @@ where
     let seed = core::array::from_fn::<u8, 128, _>(|i| i as u8);
     let mut rng = FixedSeedRNG::new(seed);
     rng.set_security_strength(strength);
-    let (pk, sk) = keygen::<C>(&mut rng).unwrap();
+    let (pk, sk) = ECCDHPrivateKey::<C>::generate(&mut rng).unwrap();
     assert_eq!(sk.pub_key().unwrap(), pk);
 
-    let (pk1, sk1) = keygen::<C>(&mut FixedSeedRNG::new(seed)).unwrap();
-    let (pk2, sk2) = keygen::<C>(&mut FixedSeedRNG::new(seed)).unwrap();
+    let (pk1, sk1) = ECCDHPrivateKey::<C>::generate(&mut FixedSeedRNG::new(seed)).unwrap();
+    let (pk2, sk2) = ECCDHPrivateKey::<C>::generate(&mut FixedSeedRNG::new(seed)).unwrap();
     assert_eq!(pk1, pk2);
     assert_eq!(sk1, sk2);
-    let (pk3, _) = keygen::<C>(&mut FixedSeedRNG::new([0x42u8; 128])).unwrap();
+    let (pk3, _) = ECCDHPrivateKey::<C>::generate(&mut FixedSeedRNG::new([0x42u8; 128])).unwrap();
     assert_ne!(pk1, pk3);
 
     // A draw that comes back short is the RNG failing, refused rather than reduced.
-    match keygen::<C>(&mut ShortRNG) {
+    match ECCDHPrivateKey::<C>::generate(&mut ShortRNG) {
         Err(KeyAgreementError::RNGError(RNGError::GenericError(_))) => {}
         other => panic!("expected a short draw to be refused, got {other:?}"),
     }
@@ -146,9 +148,9 @@ pub fn kdf_variants<C, const PK_LEN: usize, const SS_LEN: usize, const KEY_LEN: 
 ) where
     C: MatchedHash + Curve<PkUncompressed = [u8; PK_LEN], FeBytes = [u8; SS_LEN]>,
 {
-    let (pk_a, sk_a) = keygen::<C>(&mut DefaultRNG::default()).unwrap();
-    let (pk_b, sk_b) = keygen::<C>(&mut DefaultRNG::default()).unwrap();
-    let z = sk_b.agree(&pk_a, ()).unwrap();
+    let (pk_a, sk_a) = ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap();
+    let (pk_b, sk_b) = ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap();
+    let z = sk_b.agree(&pk_a, RawSharedSecret).unwrap();
     assert_eq!(z.key_type(), KeyType::SharedSecret);
     assert_eq!(z.security_strength(), strength);
     let absent = KeyMaterial0::new();
@@ -159,11 +161,11 @@ pub fn kdf_variants<C, const PK_LEN: usize, const SS_LEN: usize, const KEY_LEN: 
 
     fn keygen_default<C: Curve>()
     -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KeyAgreementError> {
-        keygen::<C>(&mut DefaultRNG::default())
+        ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default())
     }
 
     let kdf = X963KDF::<C::Hash>::new();
-    let params = KdfParams::new(&kdf, b"eccdh x963 tests", KeyLen::<KEY_LEN>);
+    let params = KDFParams::new(&kdf, b"eccdh x963 tests", KeyLen::<KEY_LEN>);
     TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default::<C>, params);
     assert_eq!(
         ECCDH_X963KDF::<C, C::Hash>::ALG_NAME,
@@ -175,17 +177,17 @@ pub fn kdf_variants<C, const PK_LEN: usize, const SS_LEN: usize, const KEY_LEN: 
     assert_eq!(key.key_len(), KEY_LEN);
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), strength);
-    let z = sk_a.agree(&pk_b, ()).unwrap();
+    let z = sk_a.agree(&pk_b, RawSharedSecret).unwrap();
     let mut expected = KeyMaterial::<KEY_LEN>::new();
     X963KDF::<C::Hash>::derive_out(&z, b"eccdh x963 tests", KEY_LEN, &mut expected).unwrap();
     assert!(key.equals(&expected));
-    let other = KdfParams::new(&kdf, b"another context", KeyLen::<KEY_LEN>);
+    let other = KDFParams::new(&kdf, b"another context", KeyLen::<KEY_LEN>);
     assert!(!sk_a.agree(&pk_b, other).unwrap().equals(&key));
-    let none = KdfParams::new(&kdf, b"", KeyLen::<KEY_LEN>);
+    let none = KDFParams::new(&kdf, b"", KeyLen::<KEY_LEN>);
     assert!(!sk_a.agree(&pk_b, none).unwrap().equals(&key));
 
     let kdf = ConcatKDF::<C::Hash>::new();
-    let params = KdfParams::new(&kdf, b"eccdh concatkdf tests", KeyLen::<KEY_LEN>);
+    let params = KDFParams::new(&kdf, b"eccdh concatkdf tests", KeyLen::<KEY_LEN>);
     TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default::<C>, params);
     assert_eq!(
         ECCDH_ConcatKDF::<C, C::Hash>::ALG_NAME,
@@ -200,14 +202,13 @@ pub fn kdf_variants<C, const PK_LEN: usize, const SS_LEN: usize, const KEY_LEN: 
     let mut expected = KeyMaterial::<KEY_LEN>::new();
     ConcatKDF::<C::Hash>::derive_out(&z, b"eccdh concatkdf tests", KEY_LEN, &mut expected).unwrap();
     assert!(key.equals(&expected));
-    let other = KdfParams::new(&kdf, b"another context", KeyLen::<KEY_LEN>);
+    let other = KDFParams::new(&kdf, b"another context", KeyLen::<KEY_LEN>);
     assert!(!sk_a.agree(&pk_b, other).unwrap().equals(&key));
-    let none = KdfParams::new(&kdf, b"", KeyLen::<KEY_LEN>);
+    let none = KDFParams::new(&kdf, b"", KeyLen::<KEY_LEN>);
     assert!(!sk_a.agree(&pk_b, none).unwrap().equals(&key));
 }
 
-/// `keygen_out`: the key it fills runs the framework suite; it is the key `keygen` and the
-/// marker give from the same RNG output, and the marker's `generate_agreement_key_out` is it;
+/// `keygen_out`: the key it fills runs the framework suite; it is the key `generate` gives from the same RNG output;
 /// it clears a key it is handed and leaves it cleared on every error (a weak, a short and a
 /// failing RNG); and a key it never filled has no public key and makes no agreement, raw or
 /// through a KDF.
@@ -215,7 +216,6 @@ pub fn keygen_out_suite<C, const PK_LEN: usize, const SK_LEN: usize, const SS_LE
     below: SecurityStrength,
 ) where
     C: MatchedHash
-        + AgreementKeyPair<PrivateKey = ECCDHPrivateKey<C>>
         + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], FeBytes = [u8; SS_LEN]>,
 {
     fn keygen_out_default<C, const PK_LEN: usize>()
@@ -224,41 +224,39 @@ pub fn keygen_out_suite<C, const PK_LEN: usize, const SK_LEN: usize, const SS_LE
         C: Curve<PkUncompressed = [u8; PK_LEN]>,
     {
         let mut sk = ECCDHPrivateKey::zeroized();
-        keygen_out::<C>(&mut DefaultRNG::default(), &mut sk)?;
+        ECCDHPrivateKey::<C>::generate_out(&mut DefaultRNG::default(), &mut sk)?;
         Ok((sk.pub_key()?, sk))
     }
-    TestFrameworkKeyAgreement::new().test_key_agreement(keygen_out_default::<C, PK_LEN>, ());
+    TestFrameworkKeyAgreement::new()
+        .test_key_agreement(keygen_out_default::<C, PK_LEN>, RawSharedSecret);
 
     let seed = core::array::from_fn::<u8, 128, _>(|i| i as u8);
-    let (pk, expected) = keygen::<C>(&mut FixedSeedRNG::new(seed)).unwrap();
+    let (pk, expected) = ECCDHPrivateKey::<C>::generate(&mut FixedSeedRNG::new(seed)).unwrap();
     let mut sk = ECCDHPrivateKey::<C>::zeroized();
-    keygen_out::<C>(&mut FixedSeedRNG::new(seed), &mut sk).unwrap();
+    ECCDHPrivateKey::<C>::generate_out(&mut FixedSeedRNG::new(seed), &mut sk).unwrap();
     assert_eq!(sk, expected, "keygen_out is keygen's key for the same RNG output");
     assert_eq!(sk.pub_key().unwrap(), pk);
-    let mut from_marker = ECCDHPrivateKey::<C>::zeroized();
-    C::generate_agreement_key_out(&mut FixedSeedRNG::new(seed), &mut from_marker).unwrap();
-    assert_eq!(from_marker, expected);
     let other_seed = core::array::from_fn::<u8, 128, _>(|i| (i as u8).wrapping_mul(7));
-    keygen_out::<C>(&mut FixedSeedRNG::new(other_seed), &mut from_marker).unwrap();
-    assert_ne!(from_marker, expected, "a filled key is overwritten");
+    ECCDHPrivateKey::<C>::generate_out(&mut FixedSeedRNG::new(other_seed), &mut sk).unwrap();
+    assert_ne!(sk, expected, "a filled key is overwritten");
 
     // Every error clears the key it was handed, filled or not.
     let zero = ECCDHPrivateKey::<C>::zeroized();
     let mut weak = FixedSeedRNG::new(seed);
     weak.set_security_strength(below);
     assert!(matches!(
-        keygen_out::<C>(&mut weak, &mut sk),
+        ECCDHPrivateKey::<C>::generate_out(&mut weak, &mut sk),
         Err(KeyAgreementError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
     ));
     assert_eq!(sk, zero);
     sk = expected.clone();
     assert!(matches!(
-        C::generate_agreement_key_out(&mut ShortRNG, &mut sk),
+        ECCDHPrivateKey::<C>::generate_out(&mut ShortRNG, &mut sk),
         Err(KeyAgreementError::RNGError(RNGError::GenericError(_)))
     ));
     assert_eq!(sk, zero);
     sk = expected.clone();
-    assert!(keygen_out::<C>(&mut FailingRNG, &mut sk).is_err());
+    assert!(ECCDHPrivateKey::<C>::generate_out(&mut FailingRNG, &mut sk).is_err());
     assert_eq!(sk, zero);
 
     // The unfilled key: equal only to another, encoded as zeros, refused by every role.
@@ -268,14 +266,17 @@ pub fn keygen_out_suite<C, const PK_LEN: usize, const SK_LEN: usize, const SS_LE
     assert_eq!(zero, ECCDHPrivateKey::<C>::zeroized());
     assert!(zero.encode().as_ref().iter().all(|b| *b == 0));
     assert!(refused(zero.pub_key().map(|_| ())));
-    assert!(refused(zero.agree(&pk, ()).map(|_| ())));
-    assert!(refused(AgreementKey::<(), SS_LEN>::create_agreement(&zero, ()).map(|_| ())));
+    assert!(refused(zero.agree(&pk, RawSharedSecret).map(|_| ())));
+    assert!(refused(
+        AgreementKey::<RawSharedSecret, SS_LEN>::create_agreement(&zero, RawSharedSecret)
+            .map(|_| ())
+    ));
     let mut z = KeyMaterial::<SS_LEN>::new();
-    assert!(refused(zero.agree_out(&pk, (), &mut z).map(|_| ())));
+    assert!(refused(zero.agree_out(&pk, RawSharedSecret, &mut z).map(|_| ())));
     let kdf = X963KDF::<C::Hash>::new();
-    let params = KdfParams::new(&kdf, b"unfilled", KeyLen::<32>);
+    let params = KDFParams::new(&kdf, b"unfilled", KeyLen::<32>);
     assert!(refused(zero.agree(&pk, params).map(|_| ())));
     let kdf = ConcatKDF::<C::Hash>::new();
-    let params = KdfParams::new(&kdf, b"unfilled", KeyLen::<32>);
+    let params = KDFParams::new(&kdf, b"unfilled", KeyLen::<32>);
     assert!(refused(zero.agree(&pk, params).map(|_| ())));
 }

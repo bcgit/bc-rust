@@ -9,23 +9,22 @@
 //! fundamentally one primitive per modulus size.
 //!
 //! Every (size, scheme, hash) pairing is one of `bouncycastle_modexp::rsa`'s algorithm marker
-//! types (`rsa_2048::RSASSA_PKCS1_v1_5_SHA256` and siblings), and a key is a key for one of
-//! them, `RsaPrivateKey<A>` / `RsaPublicKey<A>`, so, as `ecdsa_cmd.rs` does for its curves, one
+//! types (`rsa_2048::RSA2048_PKCS1_v1_5_SHA256` and siblings), and a key is a key for one of
+//! them, `RSAPrivateKey<A>` / `RSAPublicKey<A>`, so, as `ecdsa_cmd.rs` does for its curves, one
 //! generic command per role ([`rsa_pss_cmd`] over `SigningKey`, [`rsa_pkcs1_cmd`] over
 //! `DeterministicSigningKey`) is monomorphised once per pairing below, and the message streams
 //! from stdin through the workers' `do_update` in this CLI's usual ~1 KB chunks rather than
 //! being read whole. A key file is decoded under the pairing of the command that reads it: the
 //! bytes carry no scheme, and the key type the command names is the one it is for. The traits'
-//! `ctx` is not exposed as a flag: RSA has no context input, and `bouncycastle_modexp::rsa` refuses a
-//! non-empty one, so every call below passes `None`.
+//! `ctx` is not exposed as a flag: RSA has no context input, so its context type is `()`.
 //!
 //! `keygen` (FIPS 186-5 Appendix A.1.3 through the size marker's per-scheme generators,
-//! `RSA2048::generate_pss_signature_key_pair::<SHA256>` and siblings) writes the private key
+//! `RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA256>>::generate` and siblings) writes the private key
 //! to stdout like the other key-generating commands, and -- unlike them -- also needs `--pkfile`
 //! to receive the public key: there is no `PkFromSk`/`CheckConsistency` here, so the public key
 //! has to be kept from generation time. Private and public key files use the raw fixed-width layout
-//! `RsaPrivateKey`/`RsaPublicKey`'s `PrivateKey`/`PublicKey` impls encode
-//! (documented under `# Encoding` on `RsaPrivateComponents`/`RsaPublicComponents`): not PEM,
+//! `RSAPrivateKey`/`RSAPublicKey`'s `PrivateKey`/`PublicKey` impls encode
+//! (documented under `# Encoding` on `RSAPrivateComponents`/`RSAPublicComponents`): not PEM,
 //! not ASN.1 DER -- the library has no encoder for either -- so a key produced by another RSA
 //! implementation cannot be fed to this CLI directly.
 //!
@@ -33,6 +32,12 @@
 //! Scope`), so `rsa_1024_cmd`/`rsa_1536_cmd` take no `action`/`skfile` at all: they only verify,
 //! through [`do_verify`], which needs only a `VerifyingKey` -- exactly the trait those sizes'
 //! types implement.
+
+use bouncycastle::core::traits::KeyPairGenerator;
+
+use bouncycastle::modexp::rsa::RSASSA_PKCS1_v1_5;
+
+use bouncycastle::modexp::rsa::RSASSA_PSS;
 
 use crate::helpers::{
     WriteError, finish_stdout, flush_stdout, println_stdout, read_input_file, read_secret_file,
@@ -44,14 +49,13 @@ use bouncycastle::core::signature_key::{DeterministicSigningKey, SigningKey, Ver
 use bouncycastle::core::traits::{PrivateKey, PublicKey, RNG, SignatureSigner, SignatureVerifier};
 use bouncycastle::digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle::digest::sha3::{SHAKE128, SHAKE256};
-use bouncycastle::modexp::rsa::keys::{RsaPrivateKey, RsaPublicKey};
-use bouncycastle::modexp::rsa::rsassa::{
-    RsaDeterministicSignatureAlgorithm, RsaRandomizedSignatureAlgorithm, RsaSignatureAlgorithm,
-};
-use bouncycastle::modexp::rsa::size::SignatureKeyPair;
 use bouncycastle::modexp::rsa::{
     RSA2048, RSA3072, RSA4096, RSA8192, rsa_1024, rsa_1536, rsa_2048, rsa_3072, rsa_4096, rsa_8192,
 };
+use bouncycastle::modexp::rsa::{
+    RSADeterministicSignatureAlgorithm, RSARandomizedSignatureAlgorithm, RSASignatureAlgorithm,
+};
+use bouncycastle::modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use std::process::exit;
@@ -117,7 +121,7 @@ fn unsupported(scheme: &RSAScheme, hash: &RSAHash, alg_name: &str) -> ! {
     exit(-1);
 }
 
-/// The private key in `--skfile`. See `RsaPrivateComponents`'s `# Encoding` docs for the
+/// The private key in `--skfile`. See `RSAPrivateComponents`'s `# Encoding` docs for the
 /// expected layout; a wrong-length file is one of the `DecodingError`s `PrivateKey::from_bytes`
 /// reports.
 fn load_sk<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(
@@ -142,7 +146,7 @@ fn load_sk<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(
     }
 }
 
-/// See `RsaPublicComponents`'s `# Encoding` docs for the expected layout; a wrong-length file
+/// See `RSAPublicComponents`'s `# Encoding` docs for the expected layout; a wrong-length file
 /// is one of the `DecodingError`s `PublicKey::from_bytes` reports.
 fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(bytes: &[u8], alg_name: &str) -> PK {
     match PK::from_bytes(bytes) {
@@ -162,18 +166,18 @@ fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(bytes: &[u8], alg_name: 
 /// directly by the verify-only sizes (`rsa_1024_cmd`, `rsa_1536_cmd`). A signature file of the
 /// wrong length is simply invalid (RFC 8017 §8.1.2/§8.2.2 step 1), as `do_verify_final` reports
 /// it.
-fn do_verify<A: RsaSignatureAlgorithm, const PK_LEN: usize, const SIG_LEN: usize>(
+fn do_verify<A: RSASignatureAlgorithm, const PK_LEN: usize, const SIG_LEN: usize>(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     alg_name: &str,
 ) where
-    RsaPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
+    RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
 {
-    let pk = parse_pk::<RsaPublicKey<A>, PK_LEN>(&require_file(pkfile, "pkfile"), alg_name);
+    let pk = parse_pk::<RSAPublicKey<A>, PK_LEN>(&require_file(pkfile, "pkfile"), alg_name);
     let sig = require_file(sigfile, "sigfile");
 
-    // `create_verifier` refuses a non-empty context and nothing else, so this unwrap cannot fire.
-    let mut verifier = VerifyingKey::<A, SIG_LEN>::create_verifier(&pk, None).unwrap();
+    // `create_verifier` refuses nothing, so this unwrap cannot fire.
+    let mut verifier = VerifyingKey::<A, SIG_LEN>::create_verifier(&pk, ()).unwrap();
     stream_stdin(|chunk| verifier.do_update(chunk));
 
     if verifier.do_verify_final(&sig).is_ok() {
@@ -185,18 +189,18 @@ fn do_verify<A: RsaSignatureAlgorithm, const PK_LEN: usize, const SIG_LEN: usize
 }
 
 /// The generator a command runs for its pairing: the size marker's, for the command's algorithm.
-type Keygen<A> = fn(&mut dyn RNG) -> Result<(RsaPublicKey<A>, RsaPrivateKey<A>), SignatureError>;
+type Keygen<A> = fn(&mut dyn RNG) -> Result<(RSAPublicKey<A>, RSAPrivateKey<A>), SignatureError>;
 
 /// Generates a key pair for one (size, scheme, hash) pairing: the private key to stdout and
 /// the public key to `--pkfile`. `keygen` is the size's FIPS 186-5 generator.
-fn rsa_keygen_cmd<A: RsaSignatureAlgorithm, const PK_LEN: usize, const SK_LEN: usize>(
+fn rsa_keygen_cmd<A: RSASignatureAlgorithm, const PK_LEN: usize, const SK_LEN: usize>(
     keygen: Keygen<A>,
     pkfile: &Option<String>,
     output_hex: bool,
     alg_name: &str,
 ) where
-    RsaPublicKey<A>: PublicKey<PK_LEN>,
-    RsaPrivateKey<A>: PrivateKey<SK_LEN>,
+    RSAPublicKey<A>: PublicKey<PK_LEN>,
+    RSAPrivateKey<A>: PrivateKey<SK_LEN>,
 {
     let Some(pkfile) = pkfile else {
         eprintln!(
@@ -220,7 +224,7 @@ fn rsa_keygen_cmd<A: RsaSignatureAlgorithm, const PK_LEN: usize, const SK_LEN: u
 /// an OS-seeded DRBG through [`SigningKey::create_signer`].
 #[allow(clippy::too_many_arguments)]
 fn rsa_pss_cmd<
-    A: RsaRandomizedSignatureAlgorithm,
+    A: RSARandomizedSignatureAlgorithm,
     const PK_LEN: usize,
     const SK_LEN: usize,
     const SIG_LEN: usize,
@@ -233,8 +237,8 @@ fn rsa_pss_cmd<
     output_hex: bool,
     alg_name: &str,
 ) where
-    RsaPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
-    RsaPrivateKey<A>: PrivateKey<SK_LEN> + SigningKey<A, SIG_LEN>,
+    RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
+    RSAPrivateKey<A>: PrivateKey<SK_LEN> + SigningKey<A, SIG_LEN>,
 {
     match action {
         RSAAction::Keygen => {
@@ -243,13 +247,13 @@ fn rsa_pss_cmd<
         RSAAction::Sign => {
             // `exit` runs no destructors, so the key is dropped before the result is looked at.
             let sig = {
-                let sk = load_sk::<RsaPrivateKey<A>, SK_LEN>(skfile, alg_name);
-                // No context, and an RNG that delivers: neither refusal of `create_signer`
+                let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name);
+                // A loaded key, and an RNG that delivers: neither refusal of `create_signer`
                 // applies, so this unwrap cannot fire.
                 let mut signer = SigningKey::<A, SIG_LEN>::create_signer(
                     &sk,
+                    (),
                     &mut HashDRBG_SHA512::new_from_os(),
-                    None,
                 )
                 .unwrap();
                 stream_stdin(|chunk| signer.do_update(chunk));
@@ -271,7 +275,7 @@ fn rsa_pss_cmd<
 /// through [`DeterministicSigningKey::create_signer_deterministic`].
 #[allow(clippy::too_many_arguments)]
 fn rsa_pkcs1_cmd<
-    A: RsaDeterministicSignatureAlgorithm,
+    A: RSADeterministicSignatureAlgorithm,
     const PK_LEN: usize,
     const SK_LEN: usize,
     const SIG_LEN: usize,
@@ -284,8 +288,8 @@ fn rsa_pkcs1_cmd<
     output_hex: bool,
     alg_name: &str,
 ) where
-    RsaPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
-    RsaPrivateKey<A>: PrivateKey<SK_LEN> + DeterministicSigningKey<A, SIG_LEN>,
+    RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
+    RSAPrivateKey<A>: PrivateKey<SK_LEN> + DeterministicSigningKey<A, SIG_LEN>,
 {
     match action {
         RSAAction::Keygen => {
@@ -294,10 +298,10 @@ fn rsa_pkcs1_cmd<
         RSAAction::Sign => {
             // `exit` runs no destructors, so the key is dropped before the result is looked at.
             let sig = {
-                let sk = load_sk::<RsaPrivateKey<A>, SK_LEN>(skfile, alg_name);
-                // No context, which is all `create_signer_deterministic` refuses.
+                let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name);
+                // A loaded key, and an unfilled one is all `create_signer_deterministic` refuses.
                 let mut signer =
-                    DeterministicSigningKey::<A, SIG_LEN>::create_signer_deterministic(&sk, None)
+                    DeterministicSigningKey::<A, SIG_LEN>::create_signer_deterministic(&sk, ())
                         .unwrap();
                 stream_stdin(|chunk| signer.do_update(chunk));
                 signer.do_final()
@@ -320,17 +324,17 @@ pub(crate) fn rsa_1024_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
 ) {
-    use rsa_1024::{PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, SIG_LEN};
+    use rsa_1024::{PK_LEN, RSA1024_PKCS1_v1_5_SHA256, RSA1024_PKCS1_v1_5_SHA384, SIG_LEN};
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
-            do_verify::<RSASSA_PKCS1_v1_5_SHA256, PK_LEN, SIG_LEN>(
+            do_verify::<RSA1024_PKCS1_v1_5_SHA256, PK_LEN, SIG_LEN>(
                 pkfile,
                 sigfile,
                 "RSA-1024/PKCS#1v1.5/SHA-256",
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha384) => {
-            do_verify::<RSASSA_PKCS1_v1_5_SHA384, PK_LEN, SIG_LEN>(
+            do_verify::<RSA1024_PKCS1_v1_5_SHA384, PK_LEN, SIG_LEN>(
                 pkfile,
                 sigfile,
                 "RSA-1024/PKCS#1v1.5/SHA-384",
@@ -347,26 +351,26 @@ pub(crate) fn rsa_1536_cmd(
     sigfile: &Option<String>,
 ) {
     use rsa_1536::{
-        PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
+        PK_LEN, RSA1536_PKCS1_v1_5_SHA256, RSA1536_PKCS1_v1_5_SHA384, RSA1536_PKCS1_v1_5_SHA512,
         SIG_LEN,
     };
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
-            do_verify::<RSASSA_PKCS1_v1_5_SHA256, PK_LEN, SIG_LEN>(
+            do_verify::<RSA1536_PKCS1_v1_5_SHA256, PK_LEN, SIG_LEN>(
                 pkfile,
                 sigfile,
                 "RSA-1536/PKCS#1v1.5/SHA-256",
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha384) => {
-            do_verify::<RSASSA_PKCS1_v1_5_SHA384, PK_LEN, SIG_LEN>(
+            do_verify::<RSA1536_PKCS1_v1_5_SHA384, PK_LEN, SIG_LEN>(
                 pkfile,
                 sigfile,
                 "RSA-1536/PKCS#1v1.5/SHA-384",
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha512) => {
-            do_verify::<RSASSA_PKCS1_v1_5_SHA512, PK_LEN, SIG_LEN>(
+            do_verify::<RSA1536_PKCS1_v1_5_SHA512, PK_LEN, SIG_LEN>(
                 pkfile,
                 sigfile,
                 "RSA-1536/PKCS#1v1.5/SHA-512",
@@ -388,15 +392,15 @@ pub(crate) fn rsa_2048_cmd(
     output_hex: bool,
 ) {
     use rsa_2048::{
-        PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
-        RSASSA_PSS_SHA256, RSASSA_PSS_SHA384, RSASSA_PSS_SHA512, RSASSA_PSS_SHAKE128, SIG_LEN,
+        PK_LEN, RSA2048_PKCS1_v1_5_SHA256, RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512,
+        RSA2048_PSS_SHA256, RSA2048_PSS_SHA384, RSA2048_PSS_SHA512, RSA2048_PSS_SHAKE128, SIG_LEN,
         SK_LEN,
     };
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA2048_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pkcs1_v1_5_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -405,9 +409,9 @@ pub(crate) fn rsa_2048_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha384) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA2048_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pkcs1_v1_5_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA2048, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -416,9 +420,9 @@ pub(crate) fn rsa_2048_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha512) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA2048_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pkcs1_v1_5_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA2048, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -427,9 +431,9 @@ pub(crate) fn rsa_2048_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha256) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA2048_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pss_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -438,9 +442,9 @@ pub(crate) fn rsa_2048_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha384) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA2048_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pss_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -449,9 +453,9 @@ pub(crate) fn rsa_2048_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha512) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA2048_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pss_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -460,9 +464,9 @@ pub(crate) fn rsa_2048_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Shake128) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHAKE128, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA2048_PSS_SHAKE128, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA2048::generate_pss_signature_key_pair::<SHAKE128>,
+                RSAPrivateKey::<RSASSA_PSS<RSA2048, SHAKE128>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -486,15 +490,15 @@ pub(crate) fn rsa_3072_cmd(
     output_hex: bool,
 ) {
     use rsa_3072::{
-        PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
-        RSASSA_PSS_SHA256, RSASSA_PSS_SHA384, RSASSA_PSS_SHA512, RSASSA_PSS_SHAKE128, SIG_LEN,
+        PK_LEN, RSA3072_PKCS1_v1_5_SHA256, RSA3072_PKCS1_v1_5_SHA384, RSA3072_PKCS1_v1_5_SHA512,
+        RSA3072_PSS_SHA256, RSA3072_PSS_SHA384, RSA3072_PSS_SHA512, RSA3072_PSS_SHAKE128, SIG_LEN,
         SK_LEN,
     };
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA3072_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pkcs1_v1_5_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA3072, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -503,9 +507,9 @@ pub(crate) fn rsa_3072_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha384) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA3072_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pkcs1_v1_5_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA3072, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -514,9 +518,9 @@ pub(crate) fn rsa_3072_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha512) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA3072_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pkcs1_v1_5_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA3072, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -525,9 +529,9 @@ pub(crate) fn rsa_3072_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha256) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA3072_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pss_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PSS<RSA3072, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -536,9 +540,9 @@ pub(crate) fn rsa_3072_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha384) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA3072_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pss_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PSS<RSA3072, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -547,9 +551,9 @@ pub(crate) fn rsa_3072_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha512) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA3072_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pss_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PSS<RSA3072, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -558,9 +562,9 @@ pub(crate) fn rsa_3072_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Shake128) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHAKE128, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA3072_PSS_SHAKE128, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA3072::generate_pss_signature_key_pair::<SHAKE128>,
+                RSAPrivateKey::<RSASSA_PSS<RSA3072, SHAKE128>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -584,15 +588,15 @@ pub(crate) fn rsa_4096_cmd(
     output_hex: bool,
 ) {
     use rsa_4096::{
-        PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
-        RSASSA_PSS_SHA256, RSASSA_PSS_SHA384, RSASSA_PSS_SHA512, RSASSA_PSS_SHAKE256, SIG_LEN,
+        PK_LEN, RSA4096_PKCS1_v1_5_SHA256, RSA4096_PKCS1_v1_5_SHA384, RSA4096_PKCS1_v1_5_SHA512,
+        RSA4096_PSS_SHA256, RSA4096_PSS_SHA384, RSA4096_PSS_SHA512, RSA4096_PSS_SHAKE256, SIG_LEN,
         SK_LEN,
     };
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA4096_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pkcs1_v1_5_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA4096, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -601,9 +605,9 @@ pub(crate) fn rsa_4096_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha384) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA4096_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pkcs1_v1_5_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA4096, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -612,9 +616,9 @@ pub(crate) fn rsa_4096_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha512) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA4096_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pkcs1_v1_5_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA4096, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -623,9 +627,9 @@ pub(crate) fn rsa_4096_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha256) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA4096_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pss_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PSS<RSA4096, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -634,9 +638,9 @@ pub(crate) fn rsa_4096_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha384) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA4096_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pss_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PSS<RSA4096, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -645,9 +649,9 @@ pub(crate) fn rsa_4096_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha512) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA4096_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pss_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PSS<RSA4096, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -656,9 +660,9 @@ pub(crate) fn rsa_4096_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Shake256) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHAKE256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA4096_PSS_SHAKE256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA4096::generate_pss_signature_key_pair::<SHAKE256>,
+                RSAPrivateKey::<RSASSA_PSS<RSA4096, SHAKE256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -682,14 +686,14 @@ pub(crate) fn rsa_8192_cmd(
     output_hex: bool,
 ) {
     use rsa_8192::{
-        PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
-        RSASSA_PSS_SHA256, RSASSA_PSS_SHA384, RSASSA_PSS_SHA512, SIG_LEN, SK_LEN,
+        PK_LEN, RSA8192_PKCS1_v1_5_SHA256, RSA8192_PKCS1_v1_5_SHA384, RSA8192_PKCS1_v1_5_SHA512,
+        RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, SIG_LEN, SK_LEN,
     };
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA8192_PKCS1_v1_5_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA8192::generate_pkcs1_v1_5_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA8192, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -698,9 +702,9 @@ pub(crate) fn rsa_8192_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha384) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA8192_PKCS1_v1_5_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA8192::generate_pkcs1_v1_5_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA8192, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -709,9 +713,9 @@ pub(crate) fn rsa_8192_cmd(
             )
         }
         (RSAScheme::Pkcs1v15, RSAHash::Sha512) => {
-            rsa_pkcs1_cmd::<RSASSA_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pkcs1_cmd::<RSA8192_PKCS1_v1_5_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA8192::generate_pkcs1_v1_5_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PKCS1_v1_5<RSA8192, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -720,9 +724,9 @@ pub(crate) fn rsa_8192_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha256) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA8192_PSS_SHA256, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA8192::generate_pss_signature_key_pair::<SHA256>,
+                RSAPrivateKey::<RSASSA_PSS<RSA8192, SHA256>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -731,9 +735,9 @@ pub(crate) fn rsa_8192_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha384) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA8192_PSS_SHA384, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA8192::generate_pss_signature_key_pair::<SHA384>,
+                RSAPrivateKey::<RSASSA_PSS<RSA8192, SHA384>>::generate,
                 skfile,
                 pkfile,
                 sigfile,
@@ -742,9 +746,9 @@ pub(crate) fn rsa_8192_cmd(
             )
         }
         (RSAScheme::Pss, RSAHash::Sha512) => {
-            rsa_pss_cmd::<RSASSA_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
+            rsa_pss_cmd::<RSA8192_PSS_SHA512, PK_LEN, SK_LEN, SIG_LEN>(
                 action,
-                RSA8192::generate_pss_signature_key_pair::<SHA512>,
+                RSAPrivateKey::<RSASSA_PSS<RSA8192, SHA512>>::generate,
                 skfile,
                 pkfile,
                 sigfile,

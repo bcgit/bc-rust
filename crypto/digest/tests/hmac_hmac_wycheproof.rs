@@ -13,9 +13,9 @@
 //! say about one.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_digest::hmac::{HMACParams, HmacKey};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_digest::sm3::SM3;
@@ -23,7 +23,7 @@ use bouncycastle_digest::sm3::SM3;
 /// The longest key in any of the files is 65 bytes.
 const MAX_KEY_LEN: usize = 128;
 
-/// Runs every case in one `hmac_*_test.json` file through `HmacKey<H>`, whose tags are `N` bytes.
+/// Runs every case in one `hmac_*_test.json` file through `HMACKey<H>`, whose tags are `N` bytes.
 fn run<const N: usize, H>(filename: &str, algorithm: &str)
 where
     H: HMACParams<MACKey = KeyMaterial<N>>,
@@ -52,7 +52,7 @@ where
                 KeyType::MACKey,
             )
             .expect("a MAC key");
-            let key = HmacKey::<H>::from_key_material_allow_weak(&material).expect("an HMAC key");
+            let key = HMACKey::<H>::from_key_material_allow_weak(&material).expect("an HMAC key");
 
             let ctx = format!("{filename} tcId {tc_id}");
             if let Ok(tag) = <[u8; N]>::try_from(tag.as_slice()) {

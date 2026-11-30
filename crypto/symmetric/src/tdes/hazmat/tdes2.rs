@@ -102,7 +102,7 @@ use bouncycastle_utils::secret::Secret;
 /// use bouncycastle_symmetric::BlockCipherKey;
 /// use bouncycastle_symmetric::modes::CMAC;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey};
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey};
 /// use bouncycastle_symmetric::tdes::hazmat::TDES2Internal;
 ///
 /// let bytes: [u8; 16] = core::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(1));

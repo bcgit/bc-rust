@@ -3,9 +3,9 @@
 //! CFB and CBF8 are the same construction at two segment sizes, resulting in different,
 //! non-interoperable modes. See [`cfb`] for the primary docs on this mode.
 //!
-//! The difference is the segment size `s` of Sec 6.3. `Cfb` uses `s = b`: each cipher call yields a
+//! The difference is the segment size `s` of Sec 6.3. `CFBWorker` uses `s = b`: each cipher call yields a
 //! whole block of keystream, and the next input block is simply the previous ciphertext block.
-//! `Cfb8` uses `s = 8` bits: each call to the underlying block permutation yields one keystream byte,
+//! `CFB8Worker` uses `s = 8` bits: each call to the underlying block permutation yields one keystream byte,
 //! the other `b - 8` are discarded, and the input block is a shift register. NIST SP 800-38A
 //! Sec 6.3:
 //!
@@ -14,7 +14,7 @@
 //!
 //! The smaller segment is not a security gain, but it makes the mode self-synchronising
 //! at byte granularity: after a dropped or inserted byte the shift register refills from ciphertext
-//! and decryption recovers `b/s` bytes later on its own, where `Cfb` and every other mode need the
+//! and decryption recovers `b/s` bytes later on its own, where `CFBWorker` and every other mode need the
 //! alignment "restored externally".
 //!
 //! # One cipher call per byte
@@ -66,7 +66,7 @@ use crate::modes::cfb;
 // End imports needed for docs
 
 /// The CFB8 mode type: the `M` of a mode-bound key such as `AES128Key<CFB8>`, on the symmetric
-/// key path with [`Cfb8`] as its worker. Its key state is the keyed permutation alone.
+/// key path with [`CFB8Worker`] as its worker. Its key state is the keyed permutation alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CFB8;
 
@@ -86,7 +86,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = Cfb8<'k, P, Encrypting, BLOCK_LEN>
+        = CFB8Worker<'k, P, Encrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -102,7 +102,7 @@ where
         };
         // `I1 = IV`.
         let iv = random_iv::<BLOCK_LEN>(rng)?;
-        Ok((iv, Cfb8 { perm: state, chain: iv, _dir: PhantomData }))
+        Ok((iv, CFB8Worker { perm: state, chain: iv, _dir: PhantomData }))
     }
 
     fn encrypt_init_nonce<'k>(
@@ -115,7 +115,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no encrypting worker may be made over it"
             )
         };
-        Cfb8 { perm: state, chain: *iv, _dir: PhantomData }
+        CFB8Worker { perm: state, chain: *iv, _dir: PhantomData }
     }
 }
 
@@ -125,7 +125,7 @@ where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = Cfb8<'k, P, Decrypting, BLOCK_LEN>
+        = CFB8Worker<'k, P, Decrypting, BLOCK_LEN>
     where
         P: 'k;
 
@@ -133,7 +133,7 @@ where
         state: &'k Self::KeyState,
         init_data: &[u8; BLOCK_LEN],
     ) -> Self::Decryptor<'k> {
-        Cfb8 { perm: state, chain: *init_data, _dir: PhantomData }
+        CFB8Worker { perm: state, chain: *init_data, _dir: PhantomData }
     }
 }
 
@@ -143,7 +143,7 @@ where
 /// interoperable with [`cfb`], which is `s = b`.
 ///
 /// `Dir` is [`Encrypting`] or [`Decrypting`]. [`StreamCipherEncryptor`] is implemented only for the
-/// former and [`StreamCipherDecryptor`] only for the latter, so a `Cfb8<'k, _, Encrypting, _, _>` has
+/// former and [`StreamCipherDecryptor`] only for the latter, so a `CFB8Worker<'k, _, Encrypting, _, _>` has
 /// no decryption methods at all -- using one in the wrong direction is a compile error rather than
 /// a runtime check.
 ///
@@ -151,14 +151,14 @@ where
 ///
 /// # State
 ///
-/// Two fields, the same size as `Cbc`: a reference to the permutation, whose key schedule stays
+/// Two fields, the same size as `CBCWorker`: a reference to the permutation, whose key schedule stays
 /// in the key, and one block holding the shift register `Ij`. `Ij` is built from the IV and ciphertext bytes, both of which are public, so it
 /// is deliberately not wrapped in a `Secret`.
 ///
 /// Note what is *not* stored: the output block `Oj`. It is recomputed from the register on each
 /// byte and lives only in a local, so no keystream outlives the call that used it. No partial
 /// segment is stored either, because a segment is one byte.
-pub struct Cfb8<'k, P, Dir, const BLOCK_LEN: usize>
+pub struct CFB8Worker<'k, P, Dir, const BLOCK_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -168,7 +168,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Cfb8<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> CFB8Worker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -226,7 +226,7 @@ where
     }
 }
 
-impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for Cfb8<'k, P, Dir, BLOCK_LEN>
+impl<'k, P, Dir, const BLOCK_LEN: usize> Algorithm for CFB8Worker<'k, P, Dir, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -237,7 +237,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> SymmetricCipherEncryptor<BLOCK_LEN, 0>
-    for Cfb8<'k, P, Encrypting, BLOCK_LEN>
+    for CFB8Worker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -282,7 +282,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> StreamCipherEncryptor<BLOCK_LEN>
-    for Cfb8<'k, P, Encrypting, BLOCK_LEN>
+    for CFB8Worker<'k, P, Encrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -302,7 +302,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> SymmetricCipherDecryptor<BLOCK_LEN, 0>
-    for Cfb8<'k, P, Decrypting, BLOCK_LEN>
+    for CFB8Worker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -348,7 +348,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> StreamCipherDecryptor<BLOCK_LEN>
-    for Cfb8<'k, P, Decrypting, BLOCK_LEN>
+    for CFB8Worker<'k, P, Decrypting, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {

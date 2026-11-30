@@ -3,7 +3,7 @@
 
 use crate::aria::BLOCK_LEN;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::Cfb;
+use crate::modes::CFBWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -23,7 +23,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 ///
 /// The segment size is the full block, so this is **CFB128**. SP 800-38A's `s = 8` variant is a
 /// different, non-interoperable mode with its own alias, [`ARIA_CFB8_128`](crate::aria::ARIA_CFB8_128),
-/// and `s = 1` is not implemented; see the `bouncycastle_symmetric::modes::Cfb` docs.
+/// and `s = 1` is not implemented; see the `bouncycastle_symmetric::modes::CFBWorker` docs.
 ///
 /// ```
 /// use bouncycastle_symmetric::aria::ARIA128Key;
@@ -60,12 +60,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(rest, [1u8; 30]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type ARIA_CFB_128<'k, Dir> = Cfb<'k, ARIA128Internal, Dir, BLOCK_LEN>;
+pub type ARIA_CFB_128<'k, Dir> = CFBWorker<'k, ARIA128Internal, Dir, BLOCK_LEN>;
 
 /// ARIA-192 in CFB128 mode. See [`ARIA_CFB_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_CFB_192<'k, Dir> = Cfb<'k, ARIA192Internal, Dir, BLOCK_LEN>;
+pub type ARIA_CFB_192<'k, Dir> = CFBWorker<'k, ARIA192Internal, Dir, BLOCK_LEN>;
 
 /// ARIA-256 in CFB128 mode. See [`ARIA_CFB_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_CFB_256<'k, Dir> = Cfb<'k, ARIA256Internal, Dir, BLOCK_LEN>;
+pub type ARIA_CFB_256<'k, Dir> = CFBWorker<'k, ARIA256Internal, Dir, BLOCK_LEN>;

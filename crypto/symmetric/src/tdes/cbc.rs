@@ -2,7 +2,7 @@
 //! with padding. The docs are on [`TDES_CBC`], which the module root re-exports.
 
 use crate::Direction;
-use crate::modes::Cbc;
+use crate::modes::CBCWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::tdes::BLOCK_LEN;
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
@@ -100,7 +100,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// workers, which accept input of any size; `NoPadding` accepts only whole blocks but goes through
 /// the same adapter. The workers come from a key: [`TDES3Key<CBC<PKCS7>>`](crate::tdes::TDES3Key) (or
 /// `CBC<NoPadding>`) hands them out through the [`SymmetricEncryptionKey`] /
-/// [`SymmetricDecryptionKey`] pair, `TDES3Key<CBC<Blocks>>` hands out the unpadded `Cbc` itself
+/// [`SymmetricDecryptionKey`] pair, `TDES3Key<CBC<Blocks>>` hands out the unpadded `CBCWorker` itself
 /// through the block pair, and [`TDES2Key`](crate::tdes::TDES2Key) hands out the decryptor alone.
 ///
 /// # Why the padding is part of the key
@@ -120,13 +120,13 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 #[allow(non_camel_case_types)]
 pub type TDES_CBC<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, TDESInternal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, TDESInternal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, TDESInternal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, TDESInternal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
@@ -164,7 +164,7 @@ pub type TDES_CBC<'k, Dir, Pad> = <Dir as Direction>::Select<
 /// ```
 #[allow(non_camel_case_types)]
 pub type TDES2_CBC<'k, Pad> = PaddedBlockCipherDecryptor<
-    Cbc<'k, TDES2Internal, Decrypting, BLOCK_LEN>,
+    CBCWorker<'k, TDES2Internal, Decrypting, BLOCK_LEN>,
     Pad,
     BLOCK_LEN,
     BLOCK_LEN,

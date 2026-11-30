@@ -12,7 +12,7 @@
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::GCM;
 
@@ -181,8 +181,8 @@ fn cases() -> Vec<Case> {
 fn run<K, const KEY_LEN: usize>(case: &Case)
 where
     K: FromKeyMaterial<KEY_LEN>
-        + AeadEncryptionKey<KEY_LEN, 12, 16, 16>
-        + AeadDecryptionKey<KEY_LEN, 12, 16, 16>,
+        + AEADEncryptionKey<KEY_LEN, 12, 16, 16>
+        + AEADDecryptionKey<KEY_LEN, 12, 16, 16>,
 {
     let key_bytes = hex::decode(&case.key).expect("valid hex key");
     // `KeyMaterial` tags an all-zero buffer as `KeyType::Zeroized` regardless of the type

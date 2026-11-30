@@ -8,7 +8,7 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial, MacGenerationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{AlgorithmInfo, MACGenerator};
 
 /// Instance of the test framework.
@@ -139,7 +139,7 @@ impl TestFrameworkFromAnyKeyMaterial {
     /// * material of the wrong [`KeyType`] is refused with [`KeyMaterialError::InvalidKeyType`];
     /// * [`FromAnyKeyMaterial::generate`] draws a usable key, and refuses an RNG that writes
     ///   short.
-    pub fn test<const MAC_LEN: usize, K: FromAnyKeyMaterial + MacGenerationKey<MAC_LEN>>(
+    pub fn test<const MAC_LEN: usize, K: FromAnyKeyMaterial + MACGenerationKey<MAC_LEN>>(
         &self,
         key: &impl KeyMaterialTrait,
     ) {

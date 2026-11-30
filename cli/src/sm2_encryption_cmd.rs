@@ -13,6 +13,8 @@
 //! As for the `*-ccm` commands, stdin is raw bytes in both directions whatever `--hex-input`
 //! says, which is for the key files, and `-x` writes hex followed by a newline.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::{
     SecretBytes, finish_stdout, read_input_file, read_secret_file, read_secret_file_or_stdin,
     read_secret_stdin_all, read_stdin_all, try_write_stdout, wipe, write_bytes_or_hex,
@@ -22,7 +24,7 @@ use bouncycastle::core::errors::PublicKeyEncryptionError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::ec::sm2::encryption::{
-    C1_LEN, C3_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey, keygen,
+    C1_LEN, C3_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -52,7 +54,8 @@ pub(crate) fn sm2_encryption_cmd(
         SM2EncryptionAction::Keygen => {
             // `exit` runs no destructors, so the key is dropped before a failed write exits.
             let written = {
-                let (_pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+                let (_pk, sk) =
+                    SM2EncryptionPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
                 write_private_key(&sk, output_hex)
             };
             finish_stdout(written);
@@ -70,7 +73,7 @@ pub(crate) fn sm2_encryption_cmd(
             // See the module docs on why this is not a streaming command.
             let mut buf = read_secret_stdin_all();
             match pk.encrypt_detached_inplace(&mut HashDRBG_SHA512::new_from_os(), &mut buf) {
-                Ok((c1, c3)) => {
+                Ok((c1, _, c3)) => {
                     // `buf` is C2 now.
                     write_bytes_or_hex(&c1, output_hex);
                     if c1c2c3 {

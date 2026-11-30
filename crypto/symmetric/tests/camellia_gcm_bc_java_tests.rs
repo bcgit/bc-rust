@@ -15,7 +15,7 @@
 mod common;
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_symmetric::camellia::{Camellia128Key, Camellia192Key, Camellia256Key};
 use bouncycastle_symmetric::modes::GCM;
 use common::bytes;
@@ -69,18 +69,18 @@ fn key<const KEY_LEN: usize, K: FromKeyMaterial<KEY_LEN>>(hex: &str) -> K {
 /// ciphertext bit refused.
 fn check<const KEY_LEN: usize, K>(key: &K, (_, ct, tag, empty_tag): (&str, &str, &str, &str))
 where
-    K: AeadEncryptionKey<KEY_LEN, 12, 16, 16> + AeadDecryptionKey<KEY_LEN, 12, 16, 16>,
+    K: AEADEncryptionKey<KEY_LEN, 12, 16, 16> + AEADDecryptionKey<KEY_LEN, 12, 16, 16>,
 {
     let mut expected = bytes::<45>(ct).to_vec();
     expected.extend_from_slice(&bytes::<16>(tag));
-    assert_eq!(key.encrypt_with_aad_nonce(&nonce(), &aad(), &msg()).unwrap(), expected);
-    assert_eq!(key.decrypt_with_aad(&nonce(), &aad(), &expected).unwrap(), msg());
+    assert_eq!(key.encrypt_nonce(&nonce(), &aad(), &msg()).unwrap(), expected);
+    assert_eq!(key.decrypt(&nonce(), &aad(), &expected).unwrap(), msg());
     let empty_tag = bytes::<16>(empty_tag);
-    assert_eq!(key.encrypt_with_aad_nonce(&nonce(), &[], &[]).unwrap(), empty_tag);
-    assert_eq!(key.decrypt_with_aad(&nonce(), &[], &empty_tag).unwrap(), []);
+    assert_eq!(key.encrypt_nonce(&nonce(), &[], &[]).unwrap(), empty_tag);
+    assert_eq!(key.decrypt(&nonce(), &[], &empty_tag).unwrap(), []);
     let mut wrong = expected.clone();
     wrong[0] ^= 1;
-    assert!(key.decrypt_with_aad(&nonce(), &aad(), &wrong).is_err());
+    assert!(key.decrypt(&nonce(), &aad(), &wrong).is_err());
 }
 
 #[test]

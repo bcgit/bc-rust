@@ -6,9 +6,9 @@
 //! (its candidate loop, small-factor sieve and `d` lower-bound check are what this follows), with
 //! FIPS 186-5 as the reference for every step and cited inline.
 //!
-//! The sizes wire this up as `RsaSigningSize::keygen`, which the size markers' generators wrap:
+//! The sizes wire this up as `RSASigningSize::keygen`, which the size markers' generators wrap:
 //! `nlen` is fixed by the width, `e` by
-//! [`PUBLIC_EXPONENT`], the Miller-Rabin round count by `RsaSigningSize::MR_ROUNDS` and the required
+//! [`PUBLIC_EXPONENT`], the Miller-Rabin round count by `RSASigningSize::MR_ROUNDS` and the required
 //! RNG strength by each size's row of SP 800-57 Part 1 Table 2.
 //!
 //! # What is and is not constant-time here
@@ -24,9 +24,9 @@
 //! uses; and the `MontgomeryContext` built over each candidate is the constant-time construction
 //! `rsa_core::rsasp1` builds over the secret primes on every signature.
 
-use crate::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
+use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents};
 use crate::rsa::modexp::{MontgomeryContext, check_widths, mod_pow, mul_mod, reduce_wide};
-use crate::rsa::size::{RsaSigningSize, RsaSize};
+use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
@@ -408,7 +408,7 @@ fn has_small_factor<const N: usize>(w: &[u64; N]) -> bool {
 /// For a candidate drawn at random, `rounds` must be at least the value FIPS 186-5 Table B.1
 /// gives for its length and the caller's target error probability. For a number from
 /// elsewhere only the bound that holds of every composite applies, `4^-rounds`; a key's primes
-/// are tested at that bound by `RsaPrivateComponents::validate`. The type rules out zero
+/// are tested at that bound by `RSAPrivateComponents::validate`. The type rules out zero
 /// rounds at compile time. Bases that fall outside `[2, w - 2]` are
 /// redrawn (step 4.2); an RNG that cannot produce one in 128 draws is reported as
 /// `Err(GenericError)`, so a broken RNG cannot hang the test.
@@ -654,7 +654,7 @@ fn at_least_sqrt2_scaled<const HALF: usize, const HALF2: usize>(x: &[u64; HALF])
 /// SP 800-56B Rev. 2 §6.4.1.4.3, `crt_pkv`: validation of a key pair held in the CRT form,
 /// whichever way its public exponent was chosen. The steps are §6.4.1.2.1's with that
 /// section's replacements, and the ones not computed here hold of every
-/// [`RsaPrivateComponents`]: its constructor has checked them, or the type cannot hold a key
+/// [`RSAPrivateComponents`]: its constructor has checked them, or the type cannot hold a key
 /// that fails them. `HALF2` is `2 * HALF` and `HALF21` is `2 * HALF + 1`.
 ///
 /// Not constant time in the key, as key generation is not: the same primality test, GCD and
@@ -665,11 +665,11 @@ pub(in crate::rsa) fn validate_key_pair<
     const HALF2: usize,
     const HALF21: usize,
 >(
-    sk: &RsaPrivateComponents<K>,
+    sk: &RSAPrivateComponents<K>,
     rng: &mut dyn RNG,
 ) -> Result<(), SignatureError>
 where
-    K: RsaSigningSize + RsaSize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
+    K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
 {
     const { check_widths::<HALF, HALF2, HALF21>() };
     let verdict = validate_key_pair_in_own_frame::<K, HALF, HALF2, HALF21>(sk, rng);
@@ -683,11 +683,11 @@ where
 /// caller's frame, where `wipe_stack_below_scaled` reaches it.
 #[inline(never)]
 fn validate_key_pair_in_own_frame<K, const HALF: usize, const HALF2: usize, const HALF21: usize>(
-    sk: &RsaPrivateComponents<K>,
+    sk: &RSAPrivateComponents<K>,
     rng: &mut dyn RNG,
 ) -> Result<(), SignatureError>
 where
-    K: RsaSigningSize + RsaSize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
+    K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
 {
     // The Miller-Rabin bases of step 5 come from the RNG (FIPS 186-5 Appendix B.3.1, "an
     // approved deterministic random bit generator"), held to the strength key generation
@@ -744,7 +744,7 @@ where
 /// HALF2` bits) built from two `HALF`-limb primes. `rounds` is the Miller-Rabin iteration count
 /// (at least Table B.1's) and `required_strength` the security strength SP 800-57 Part 1 associates with
 /// `nlen`, which the RNG must meet (step 3 and the paragraph above the process). The size modules
-/// fix all three; see `RSA2048`'s `RsaSigningSize` impl for the RSA-2048 values.
+/// fix all three; see `RSA2048`'s `RSASigningSize` impl for the RSA-2048 values.
 ///
 /// Returns the pair as this module's key types: `(n, e)` and the CRT quintuple, with `dP = e^-1 mod
 /// (p - 1)`, `dQ = e^-1 mod (q - 1)` (which equal `d mod (p - 1)` and `d mod (q - 1)` for the
@@ -764,7 +764,7 @@ where
 /// use bouncycastle_rng::DefaultRNG;
 /// use bouncycastle_modexp::rsa::RSA2048;
 /// use bouncycastle_modexp::rsa::keygen::keygen_from_rng;
-/// use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
+/// use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 /// let _ = keygen_from_rng::<RSA2048, 16, 32, 32>(
 ///     &mut DefaultRNG::default(),
 ///     RSA2048::MR_ROUNDS,
@@ -776,7 +776,7 @@ where
 /// use bouncycastle_rng::DefaultRNG;
 /// use bouncycastle_modexp::rsa::RSA2048;
 /// use bouncycastle_modexp::rsa::keygen::keygen_from_rng;
-/// use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
+/// use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 /// let _ = keygen_from_rng::<RSA2048, 16, 32, 33>(
 ///     &mut DefaultRNG::default(),
 ///     RSA2048::MR_ROUNDS,
@@ -787,9 +787,9 @@ pub fn keygen_from_rng<K, const HALF: usize, const HALF2: usize, const HALF21: u
     rng: &mut dyn RNG,
     rounds: NonZeroUsize,
     required_strength: SecurityStrength,
-) -> Result<(RsaPublicComponents<K>, RsaPrivateComponents<K>), SignatureError>
+) -> Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>
 where
-    K: RsaSigningSize + RsaSize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
+    K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
 {
     const { check_widths::<HALF, HALF2, HALF21>() };
     // The primes, the exponents and what is derived from them pass through locals, return
@@ -800,14 +800,14 @@ where
     keygen_in_own_frame::<K, HALF, HALF2, HALF21>(rng, rounds, required_strength)
 }
 
-/// [`RsaSigningSize::keygen`]'s pair handed to `finish`, which makes of it what the caller
+/// [`RSASigningSize::keygen`]'s pair handed to `finish`, which makes of it what the caller
 /// returns: keys for a scheme, key-establishment keys. `finish` runs inside a frame that is
 /// wiped, so a caller that ends with this call stages no copy of the new key in a frame of its
-/// own, as with `RsaPrivateComponents::from_crt_components_as`.
-pub(in crate::rsa) fn keygen_as<K: RsaSigningSize, T, E>(
+/// own, as with `RSAPrivateComponents::from_crt_components_as`.
+pub(in crate::rsa) fn keygen_as<K: RSASigningSize, T, E>(
     rng: &mut dyn RNG,
     finish: impl FnOnce(
-        Result<(RsaPublicComponents<K>, RsaPrivateComponents<K>), SignatureError>,
+        Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>,
     ) -> Result<T, E>,
 ) -> Result<T, E> {
     let _wipe =
@@ -818,10 +818,10 @@ pub(in crate::rsa) fn keygen_as<K: RsaSigningSize, T, E>(
 /// The work of [`keygen_as`]. Never inlined, so that what it leaves lies below its caller's
 /// frame, where `wipe_stack_below_scaled` reaches it.
 #[inline(never)]
-fn keygen_as_in_own_frame<K: RsaSigningSize, T, E>(
+fn keygen_as_in_own_frame<K: RSASigningSize, T, E>(
     rng: &mut dyn RNG,
     finish: impl FnOnce(
-        Result<(RsaPublicComponents<K>, RsaPrivateComponents<K>), SignatureError>,
+        Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>,
     ) -> Result<T, E>,
 ) -> Result<T, E> {
     finish(K::keygen(rng))
@@ -842,9 +842,9 @@ fn keygen_in_own_frame<K, const HALF: usize, const HALF2: usize, const HALF21: u
     rng: &mut dyn RNG,
     rounds: NonZeroUsize,
     required_strength: SecurityStrength,
-) -> Result<(RsaPublicComponents<K>, RsaPrivateComponents<K>), SignatureError>
+) -> Result<(RSAPublicComponents<K>, RSAPrivateComponents<K>), SignatureError>
 where
-    K: RsaSigningSize + RsaSize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
+    K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
 {
     // Step 3 (and A.1.3's preamble): the DRBG's strength must meet the modulus's.
     if rng.security_strength() < required_strength {
@@ -888,10 +888,10 @@ where
             &p, &q, PUBLIC_EXPONENT, &mut d_p, &mut d_q, &mut q_inv,
         )?;
 
-        let sk = RsaPrivateComponents::<K>::from_crt_components(
+        let sk = RSAPrivateComponents::<K>::from_crt_components(
             &p, &q, &d_p, &d_q, &q_inv, PUBLIC_EXPONENT,
         )?;
-        let pk = RsaPublicComponents::<K>::new(sk.n(), PUBLIC_EXPONENT)?;
+        let pk = RSAPublicComponents::<K>::new(sk.n(), PUBLIC_EXPONENT)?;
         return Ok((pk, sk));
     }
 }

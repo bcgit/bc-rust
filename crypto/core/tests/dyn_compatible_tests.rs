@@ -12,7 +12,7 @@
 
 use bouncycastle_core::errors::{HashError, MACError, SignatureError, SymmetricCipherError};
 use bouncycastle_core::hazmat::KeyStream;
-use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey};
+use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, BlockCipherDecryptor, BlockCipherEncryptor, Hash,
     KEMDecapsulator, KEMEncapsulator, KeyAgreement, KeyUnwrapper, KeyWrapper, MACGenerator,
@@ -28,8 +28,8 @@ fn symmetric(
 fn aead(_: &mut dyn AEADCipherEncryptor<12, 16, 16>, _: &mut dyn AEADCipherDecryptor<12, 16, 16>) {}
 /// A key role rather than a worker: a key that takes whole messages only is held as this.
 fn aead_in_place(
-    _: &dyn AeadInPlaceEncryptionKey<32, 12, 16>,
-    _: &dyn AeadInPlaceDecryptionKey<32, 12, 16>,
+    _: &dyn AEADInPlaceEncryptionKey<32, 12, 16>,
+    _: &dyn AEADInPlaceDecryptionKey<32, 12, 16>,
 ) {
 }
 fn stream(_: &mut dyn StreamCipherEncryptor<16>, _: &mut dyn StreamCipherDecryptor<16>) {}

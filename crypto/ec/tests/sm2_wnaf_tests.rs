@@ -4,10 +4,10 @@
 //! independently in Python from the affine group law (`a = -3`), the same way as
 //! `sm2_comb_tests.rs`, with `random.seed(808917)`.
 
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 use bouncycastle_ec::hazmat::sm2_comb::comb_multiply_base_point;
-use bouncycastle_ec::hazmat::sm2_point::Sm2JacobianPoint;
-use bouncycastle_ec::hazmat::sm2_scalar::{Sm2PublicScalar, Sm2Scalar};
+use bouncycastle_ec::hazmat::sm2_point::SM2JacobianPoint;
+use bouncycastle_ec::hazmat::sm2_scalar::{SM2PublicScalar, SM2Scalar};
 use bouncycastle_ec::hazmat::sm2_wnaf::shamir_multiply;
 
 const Q_X: [u64; 4] =
@@ -15,22 +15,22 @@ const Q_X: [u64; 4] =
 const Q_Y: [u64; 4] =
     [0xe1d32f6895b01fba, 0x15a5930808e4ebca, 0xe8c91327428a11ef, 0x8b8381a3b29ecdd5];
 
-fn q() -> Sm2JacobianPoint {
-    Sm2JacobianPoint::from_affine(
-        Sm2FieldElement::from_limbs(Q_X),
-        Sm2FieldElement::from_limbs(Q_Y),
+fn q() -> SM2JacobianPoint {
+    SM2JacobianPoint::from_affine(
+        SM2FieldElement::from_limbs(Q_X),
+        SM2FieldElement::from_limbs(Q_Y),
     )
 }
 
-fn scalar(limbs: [u64; 4]) -> Sm2PublicScalar {
-    Sm2PublicScalar::from_limbs(limbs)
+fn scalar(limbs: [u64; 4]) -> SM2PublicScalar {
+    SM2PublicScalar::from_limbs(limbs)
 }
 
 fn assert_result_is(u: [u64; 4], v: [u64; 4], expected_x: [u64; 4], expected_y: [u64; 4]) {
     let result = shamir_multiply(&scalar(u), &scalar(v), &q());
     let (rx, ry) = result.to_affine().expect("expected a non-infinity result");
-    assert_eq!(rx, Sm2FieldElement::from_limbs(expected_x), "x mismatch for u={u:x?} v={v:x?}");
-    assert_eq!(ry, Sm2FieldElement::from_limbs(expected_y), "y mismatch for u={u:x?} v={v:x?}");
+    assert_eq!(rx, SM2FieldElement::from_limbs(expected_x), "x mismatch for u={u:x?} v={v:x?}");
+    assert_eq!(ry, SM2FieldElement::from_limbs(expected_y), "y mismatch for u={u:x?} v={v:x?}");
 }
 
 #[test]
@@ -98,9 +98,9 @@ fn cross_checked_against_the_comb_multiplier_over_many_pseudorandom_scalars() {
     let mut rng = Xorshift64(0xE7C558A6A6E7F1DE);
     for _ in 0..500 {
         let k_limbs = rng.next_limbs();
-        let via_comb = comb_multiply_base_point(&Sm2Scalar::from_limbs(k_limbs));
+        let via_comb = comb_multiply_base_point(&SM2Scalar::from_limbs(k_limbs));
         let via_wnaf =
-            shamir_multiply(&Sm2PublicScalar::from_limbs(k_limbs), &scalar([0; 4]), &q());
+            shamir_multiply(&SM2PublicScalar::from_limbs(k_limbs), &scalar([0; 4]), &q());
         assert_eq!(via_comb.to_affine(), via_wnaf.to_affine(), "k = {k_limbs:x?}");
     }
 }
@@ -114,9 +114,9 @@ fn cross_checked_against_the_comb_multiplier_over_many_pseudorandom_scalars() {
 /// its own known-answer tests.
 #[test]
 fn edge_case_q_is_infinity_g_or_minus_g() {
-    let g = Sm2JacobianPoint::from_affine(
-        Sm2FieldElement::from_limbs(bouncycastle_ec::hazmat::sm2_domain::G_X_LIMBS),
-        Sm2FieldElement::from_limbs(bouncycastle_ec::hazmat::sm2_domain::G_Y_LIMBS),
+    let g = SM2JacobianPoint::from_affine(
+        SM2FieldElement::from_limbs(bouncycastle_ec::hazmat::sm2_domain::G_X_LIMBS),
+        SM2FieldElement::from_limbs(bouncycastle_ec::hazmat::sm2_domain::G_Y_LIMBS),
     );
     let mut u = [0u64; 4];
     u[0] = 12345;
@@ -126,11 +126,11 @@ fn edge_case_q_is_infinity_g_or_minus_g() {
     u_plus_v[0] = 19134;
     let mut u_minus_v = [0u64; 4];
     u_minus_v[0] = 5556;
-    let via_comb = |k: [u64; 4]| comb_multiply_base_point(&Sm2Scalar::from_limbs(k)).to_affine();
+    let via_comb = |k: [u64; 4]| comb_multiply_base_point(&SM2Scalar::from_limbs(k)).to_affine();
 
     // [u]G + [v]infinity == [u]G
     assert_eq!(
-        shamir_multiply(&scalar(u), &scalar(v), &Sm2JacobianPoint::INFINITY).to_affine(),
+        shamir_multiply(&scalar(u), &scalar(v), &SM2JacobianPoint::INFINITY).to_affine(),
         via_comb(u)
     );
     // [u]G + [v]G == [u+v]G

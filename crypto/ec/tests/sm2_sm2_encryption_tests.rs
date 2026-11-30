@@ -41,6 +41,8 @@
 //!   (`openssl genpkey -algorithm SM2`, `openssl pkeyutl -encrypt`), the four fields of its
 //!   DER `SM2Cipher` laid out as `C1 || C3 || C2`.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{
     KeyDecodingError, KeyMaterialError, PublicKeyEncryptionError, RNGError, SignatureError,
 };
@@ -52,9 +54,9 @@ use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
 use bouncycastle_ec::hazmat::sm2_scalar::N_LIMBS;
 use bouncycastle_ec::hazmat::sm2_sec1::be_bytes_from_limbs;
 use bouncycastle_ec::sm2::encryption::{
-    C1_LEN, OVERHEAD_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey, keygen,
+    C1_LEN, OVERHEAD_LEN, SM2EncryptionPrivateKey, SM2EncryptionPublicKey,
 };
-use bouncycastle_ec::sm2::keys::{SM2PrivateKey, SM2PublicKey};
+use bouncycastle_ec::sm2::{SM2PrivateKey, SM2PublicKey};
 use bouncycastle_rng::DefaultRNG;
 
 const ANNEX_C_DB: &str = "3945208f7b2144b13f36e38ac6d39f95889393692860b51a42fb81ef4df7c5b8";
@@ -303,7 +305,7 @@ fn a_key_stream_of_equal_bytes_is_not_all_zero() {
     let mut k_minus_1 = [0u8; 40];
     k_minus_1[39] = EQUAL_T_K - 1;
     let mut buf = EQUAL_T_M;
-    let (c1, c3) = sk
+    let (c1, _, c3) = sk
         .pub_key()
         .unwrap()
         .encrypt_detached_inplace(&mut FixedSeedRNG::new(k_minus_1), &mut buf)
@@ -323,18 +325,18 @@ fn a_shared_point_with_a_zero_x_coordinate_decrypts() {
 
 #[test]
 fn round_trips_over_message_lengths() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let mut rng = DefaultRNG::default();
     for len in [1, 2, 31, 32, 33, 63, 64, 65, 127, 128, 129, 4096, 5000] {
         let msg = message(len);
 
         // Detached, in place.
         let mut buf = msg.clone();
-        let (c1, c3) = pk.encrypt_detached_inplace(&mut rng, &mut buf).unwrap();
+        let (c1, _, c3) = pk.encrypt_detached_inplace(&mut rng, &mut buf).unwrap();
         assert_eq!(c1[0], 0x04);
         assert_ne!(buf, msg);
         let c2 = buf.clone();
-        sk.decrypt_detached_inplace(&c1, &c3, &mut buf).unwrap();
+        assert_eq!(sk.decrypt_detached_inplace(&c1, &c3, &mut buf).unwrap(), buf.len());
         assert_eq!(buf, msg);
 
         // The contiguous forms are the same three parts.
@@ -373,7 +375,7 @@ fn round_trips_over_message_lengths() {
 
 #[test]
 fn out_len_helpers_saturate() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert_eq!(pk.encrypt_out_len(0), 97);
     assert_eq!(pk.encrypt_out_len(usize::MAX), usize::MAX);
     assert_eq!(pk.encrypt_c1c2c3_out_len(usize::MAX - 96), usize::MAX);
@@ -385,7 +387,7 @@ fn out_len_helpers_saturate() {
 
 #[test]
 fn every_byte_of_a_ciphertext_is_covered() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = message(40);
     let mut ciphertext = vec![0u8; 40 + OVERHEAD_LEN];
     pk.encrypt_out(&mut DefaultRNG::default(), &msg, &mut ciphertext).unwrap();
@@ -416,9 +418,9 @@ fn every_byte_of_a_ciphertext_is_covered() {
 
 #[test]
 fn a_failed_detached_decryption_leaves_the_buffer_zeroized() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let mut buf = message(70);
-    let (c1, c3) = pk.encrypt_detached_inplace(&mut DefaultRNG::default(), &mut buf).unwrap();
+    let (c1, _, c3) = pk.encrypt_detached_inplace(&mut DefaultRNG::default(), &mut buf).unwrap();
     let c2 = buf.clone();
 
     let mut bad_c3 = c3;
@@ -583,8 +585,8 @@ fn c1_that_is_not_a_point_in_the_uncompressed_or_hybrid_form_is_refused() {
 
 #[test]
 fn the_wrong_private_key_does_not_decrypt() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
-    let (_, other_sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let (_, other_sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let mut ciphertext = vec![0u8; 50 + OVERHEAD_LEN];
     pk.encrypt_out(&mut DefaultRNG::default(), &message(50), &mut ciphertext).unwrap();
     assert_eq!(
@@ -595,7 +597,7 @@ fn the_wrong_private_key_does_not_decrypt() {
 
 #[test]
 fn an_empty_message_is_refused_both_ways() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let mut rng = DefaultRNG::default();
     let invalid_length =
         |r: Result<usize, _>| matches!(r, Err(PublicKeyEncryptionError::InvalidInputLength(_)));
@@ -615,7 +617,7 @@ fn an_empty_message_is_refused_both_ways() {
 
     // A real C1 and C3 with no C2, and everything shorter.
     let mut buf = [1u8];
-    let (c1, c3) = pk.encrypt_detached_inplace(&mut rng, &mut buf).unwrap();
+    let (c1, _, c3) = pk.encrypt_detached_inplace(&mut rng, &mut buf).unwrap();
     assert!(matches!(
         sk.decrypt_detached_inplace(&c1, &c3, &mut []),
         Err(PublicKeyEncryptionError::InvalidInputLength(_))
@@ -633,7 +635,7 @@ fn an_empty_message_is_refused_both_ways() {
 
 #[test]
 fn an_output_buffer_that_is_too_short_is_zeroized_and_refused() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let mut rng = DefaultRNG::default();
     let msg = message(20);
     let mut ciphertext = vec![0u8; 20 + OVERHEAD_LEN];
@@ -659,15 +661,15 @@ fn an_output_buffer_that_is_too_short_is_zeroized_and_refused() {
 
 #[test]
 fn two_encryptions_of_one_message_differ() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = message(48);
 
     // One RNG, drawn from twice.
     let mut rng = FixedSeedRNG::new(counting_seed());
     let mut first = msg.clone();
     let mut second = msg.clone();
-    let (c1_a, c3_a) = pk.encrypt_detached_inplace(&mut rng, &mut first).unwrap();
-    let (c1_b, c3_b) = pk.encrypt_detached_inplace(&mut rng, &mut second).unwrap();
+    let (c1_a, _, c3_a) = pk.encrypt_detached_inplace(&mut rng, &mut first).unwrap();
+    let (c1_b, _, c3_b) = pk.encrypt_detached_inplace(&mut rng, &mut second).unwrap();
     assert_ne!(c1_a, c1_b);
     assert_ne!(c3_a, c3_b);
     assert_ne!(first, second);
@@ -678,12 +680,15 @@ fn two_encryptions_of_one_message_differ() {
     // And the randomness is all that distinguishes them: the same draws give the same result.
     let mut rng = FixedSeedRNG::new(counting_seed());
     let mut again = msg.clone();
-    assert_eq!(pk.encrypt_detached_inplace(&mut rng, &mut again).unwrap(), (c1_a, c3_a));
+    assert_eq!(
+        pk.encrypt_detached_inplace(&mut rng, &mut again).unwrap(),
+        (c1_a, again.len(), c3_a)
+    );
 }
 
 #[test]
 fn an_rng_below_128_bits_is_refused() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let weak =
         Err(PublicKeyEncryptionError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm));
     let mut rng = FixedSeedRNG::new(counting_seed());
@@ -696,16 +701,16 @@ fn an_rng_below_128_bits_is_refused() {
     let mut out = [0xaa; 200];
     assert_eq!(pk.encrypt_out(&mut rng, &msg, &mut out).map(|_| ()), weak);
     assert_eq!(out, [0; 200]);
-    assert_eq!(keygen(&mut rng).map(|_| ()), weak);
+    assert_eq!(SM2EncryptionPrivateKey::generate(&mut rng).map(|_| ()), weak);
 
     rng.set_security_strength(SecurityStrength::_128bit);
     pk.encrypt_detached_inplace(&mut rng, &mut buf).unwrap();
-    keygen(&mut rng).unwrap();
+    SM2EncryptionPrivateKey::generate(&mut rng).unwrap();
 }
 
 #[test]
 fn an_rng_that_fails_or_delivers_short_is_an_error() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = message(10);
     for (short, expected) in [(false, RNGError::Uninitialized), (true, RNGError::GenericError(""))]
     {
@@ -725,7 +730,7 @@ fn an_rng_that_fails_or_delivers_short_is_an_error() {
         let mut out = [0xaa; 200];
         assert!(same_kind(pk.encrypt_out(&mut rng, &msg, &mut out).map(|_| ())));
         assert_eq!(out, [0; 200], "and the copy of it in the output buffer is not");
-        assert!(same_kind(keygen(&mut rng).map(|_| ())));
+        assert!(same_kind(SM2EncryptionPrivateKey::generate(&mut rng).map(|_| ())));
     }
 }
 
@@ -733,10 +738,11 @@ fn an_rng_that_fails_or_delivers_short_is_an_error() {
 fn key_encodings_round_trip() {
     TestFrameworkSignatureKeys::new()
         .test_keys::<SM2EncryptionPublicKey, SM2EncryptionPrivateKey, 65, 32>(|| {
-            keygen(&mut DefaultRNG::default()).map_err(|_| SignatureError::GenericError("keygen"))
+            SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default())
+                .map_err(|_| SignatureError::GenericError("keygen"))
         });
 
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert_eq!(sk.pub_key().unwrap(), pk);
     assert_eq!(SM2EncryptionPublicKey::from_bytes(&pk.encode()).unwrap(), pk);
     assert_eq!(SM2EncryptionPrivateKey::from_bytes(&sk.encode()).unwrap(), sk);
@@ -760,7 +766,8 @@ fn key_encodings_round_trip() {
     assert_eq!(SM2PrivateKey::from_bytes(&sk_out).unwrap().encode(), sk_out);
     assert_eq!(SM2PrivateKey::from_bytes(&sk_out).unwrap().pub_key().unwrap().encode(), pk_out);
 
-    let (other_pk, other_sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (other_pk, other_sk) =
+        SM2EncryptionPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert_ne!(pk, other_pk);
     assert_ne!(sk, other_sk);
     assert_ne!(format!("{pk}"), format!("{other_pk}"));
@@ -815,12 +822,15 @@ fn keys_out_of_range_or_off_the_curve_are_refused() {
 
 #[test]
 fn keygen_is_determined_by_the_rng_and_gives_a_working_pair() {
-    let (pk_a, sk_a) = keygen(&mut FixedSeedRNG::new(counting_seed())).unwrap();
-    let (pk_b, sk_b) = keygen(&mut FixedSeedRNG::new(counting_seed())).unwrap();
+    let (pk_a, sk_a) =
+        SM2EncryptionPrivateKey::generate(&mut FixedSeedRNG::new(counting_seed())).unwrap();
+    let (pk_b, sk_b) =
+        SM2EncryptionPrivateKey::generate(&mut FixedSeedRNG::new(counting_seed())).unwrap();
     assert_eq!((pk_a, &sk_a), (pk_b, &sk_b));
     let mut other_seed = counting_seed();
     other_seed[39] ^= 1;
-    let (pk_c, sk_c) = keygen(&mut FixedSeedRNG::new(other_seed)).unwrap();
+    let (pk_c, sk_c) =
+        SM2EncryptionPrivateKey::generate(&mut FixedSeedRNG::new(other_seed)).unwrap();
     assert_ne!(pk_a, pk_c);
 
     // The pair works, and it is a pair: the other private key does not decrypt.
@@ -839,7 +849,8 @@ fn keygen_is_determined_by_the_rng_and_gives_a_working_pair() {
 /// `[1, n-2]` (GB/T 32918.1-2016 Section 6.1 a)).
 #[test]
 fn keygen_known_answer_and_the_ends_of_its_range() {
-    let (pk, sk) = keygen(&mut FixedSeedRNG::new(counting_seed())).unwrap();
+    let (pk, sk) =
+        SM2EncryptionPrivateKey::generate(&mut FixedSeedRNG::new(counting_seed())).unwrap();
     assert_eq!(sk.encode().to_vec(), hex(KEYGEN_D));
     assert_eq!(pk.encode().to_vec(), hex(KEYGEN_PB));
 
@@ -848,7 +859,7 @@ fn keygen_known_answer_and_the_ends_of_its_range() {
         let mut seed = [0u8; 40];
         seed[8..].copy_from_slice(&n);
         seed[39] -= n_minus;
-        keygen(&mut FixedSeedRNG::new(seed)).unwrap().1.encode()
+        SM2EncryptionPrivateKey::generate(&mut FixedSeedRNG::new(seed)).unwrap().1.encode()
     };
     let mut n_minus_2 = n;
     n_minus_2[31] -= 2;
@@ -858,7 +869,10 @@ fn keygen_known_answer_and_the_ends_of_its_range() {
     assert_eq!(generated_from(3), n_minus_2);
     // n - 2 is the modulus, and wraps to the smallest: reduced mod n - 1 it would give n - 1.
     assert_eq!(generated_from(2), one);
-    assert_eq!(keygen(&mut FixedSeedRNG::new([0u8; 40])).unwrap().1.encode(), one);
+    assert_eq!(
+        SM2EncryptionPrivateKey::generate(&mut FixedSeedRNG::new([0u8; 40])).unwrap().1.encode(),
+        one
+    );
 }
 
 /// The smallest and the largest private key, 1 and `n - 2`, encrypt and decrypt.

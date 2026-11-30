@@ -2,9 +2,7 @@
 //! signature roles over them.
 
 use super::point::PublicPoint;
-use super::scheme::{
-    self, CONTEXT_MAX_LEN, ExpandedKey, PREHASH_LEN, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN,
-};
+use super::scheme::{self, CONTEXT_MAX_LEN, ExpandedKey, PK_LEN, PREHASH_LEN, SIG_LEN, SK_LEN};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
@@ -34,7 +32,7 @@ pub const ED448PH_NAME: &str = "Ed448ph";
 /// Unlike Ed25519, it takes a context, of at most [`CONTEXT_MAX_LEN`] octets and empty by
 /// default (RFC 8032 Section 5.2: "Value of context is set by signer and verifier (maximum of
 /// 255 octets; the default is empty string) and has to match octet by octet for verification
-/// to be successful"): `None` is the empty context, and a longer one is a
+/// to be successful"): a context longer than that is a
 /// [`SignatureError::LengthError`] from signing and from verification.
 pub struct Ed448;
 
@@ -46,7 +44,9 @@ impl Algorithm for Ed448 {
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_192bit;
 }
 
-impl SignatureAlgorithm for Ed448 {}
+impl SignatureAlgorithm for Ed448 {
+    type Context<'c> = &'c [u8];
+}
 
 /// `id-Ed448` (RFC 8410 Section 3), which identifies the public key, the private key and the
 /// signature alike. [`Ed448ph`] has none: RFC 8410 Section 1 "does not provide the
@@ -74,7 +74,9 @@ impl Algorithm for Ed448ph {
     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_192bit;
 }
 
-impl SignatureAlgorithm for Ed448ph {}
+impl SignatureAlgorithm for Ed448ph {
+    type Context<'c> = &'c [u8];
+}
 
 /// What the stack wipe overwrites, in 64-bit words, after the trait's `from_bytes` and `clone`
 /// build a key in a frame of their own, which the move out of it would otherwise leave holding
@@ -97,7 +99,9 @@ const KEYGEN_STACK_WORDS: usize = 192;
 /// [`SignatureError::ComputationFault`] if the computed public key fails its check, which no input
 /// causes; [`SignatureError::KeyGenError`] if the octets drawn are a private key this module
 /// refuses ([`Ed448PrivateKey`]), which is not known to happen. The generation is not retried.
-pub fn keygen(rng: &mut dyn RNG) -> Result<(Ed448PublicKey, Ed448PrivateKey), SignatureError> {
+pub(crate) fn keygen(
+    rng: &mut dyn RNG,
+) -> Result<(Ed448PublicKey, Ed448PrivateKey), SignatureError> {
     in_wiped_frame_scaled::<u64, 0, KEYGEN_STACK_WORDS, _>(|| {
         let mut sk = Ed448PrivateKey::zeroized();
         keygen_out(rng, &mut sk)?;
@@ -114,7 +118,10 @@ pub fn keygen(rng: &mut dyn RNG) -> Result<(Ed448PublicKey, Ed448PrivateKey), Si
 ///
 /// # Errors
 /// As [`keygen`].
-pub fn keygen_out(rng: &mut dyn RNG, sk: &mut Ed448PrivateKey) -> Result<(), SignatureError> {
+pub(crate) fn keygen_out(
+    rng: &mut dyn RNG,
+    sk: &mut Ed448PrivateKey,
+) -> Result<(), SignatureError> {
     sk.clear();
     if rng.security_strength() < Ed448::MAX_SECURITY_STRENGTH {
         return Err(RNGError::SecurityStrengthInsufficientForAlgorithm.into());
@@ -170,18 +177,18 @@ pub fn keypair_consistency_check(
 /// use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
 ///
 /// fn signer(sk: &Ed448PrivateKey) {
-///     let _ = sk.create_signer_deterministic(None);
+///     let _ = sk.create_signer_deterministic(b"");
 /// }
 /// ```
 pub struct Ed448PrivateKey {
     /// The private key as RFC 8032 has it, kept for the encoding.
-    private_key: Secret<[u8; PRIVATE_KEY_LEN]>,
+    private_key: Secret<[u8; SK_LEN]>,
     /// What signing uses: RFC 8032 Section 5.2.6, step 1, done ahead, and the public key.
     expanded: ExpandedKey,
 }
 
 impl Ed448PrivateKey {
-    /// The all-zero key: the key [`keygen_out`] writes into, so that the private key is drawn
+    /// The all-zero key: the key `Ed448PrivateKey::generate_out` writes into, so that the private key is drawn
     /// where it will live and never moved. It is not a generated key: until `keygen_out` fills
     /// it, it has no public key and signs nothing
     /// ([`KeyMaterialError::ActingOnZeroizedKey`]), and it is equal to no key that was
@@ -222,7 +229,7 @@ impl Ed448PrivateKey {
     /// As [`from_bytes`](PrivateKey::from_bytes).
     pub fn from_bytes_out(bytes: &[u8], sk: &mut Self) -> Result<(), KeyDecodingError> {
         sk.clear();
-        if bytes.len() != PRIVATE_KEY_LEN {
+        if bytes.len() != SK_LEN {
             return Err(KeyDecodingError("An Ed448 private key must be 57 bytes"));
         }
         sk.private_key.copy_from_slice(bytes);
@@ -263,16 +270,16 @@ impl Ed448PrivateKey {
 
 /// The encoding is the 57 octets of the private key as RFC 8032 Section 5.2.5 defines it (the
 /// "seed" of some other libraries), not the scalar derived from it.
-impl PrivateKey<PRIVATE_KEY_LEN> for Ed448PrivateKey {
+impl PrivateKey<SK_LEN> for Ed448PrivateKey {
     /// The private key as a plain array, the trait's contract; prefer `encode_out` into a
     /// buffer you own, since the array is moved out unwiped.
-    fn encode(&self) -> [u8; PRIVATE_KEY_LEN] {
+    fn encode(&self) -> [u8; SK_LEN] {
         *self.private_key
     }
 
-    fn encode_out(&self, out: &mut [u8; PRIVATE_KEY_LEN]) -> usize {
+    fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
         *out = *self.private_key;
-        PRIVATE_KEY_LEN
+        SK_LEN
     }
 
     /// Decoding derives the public key, which costs a fixed-base scalar multiplication.
@@ -332,7 +339,7 @@ impl Eq for Ed448PrivateKey {}
 /// use bouncycastle_ec::ed::ed448::Ed448PublicKey;
 ///
 /// fn verifier(pk: &Ed448PublicKey) {
-///     let _ = pk.create_verifier(None);
+///     let _ = pk.create_verifier(b"");
 /// }
 /// ```
 ///
@@ -340,7 +347,7 @@ impl Eq for Ed448PrivateKey {}
 /// variable-time scalar multiplication by the group order, comparable to verifying a signature;
 /// verification under a key that exists does not repeat it. Keep the key object rather than
 /// its encoding where one key verifies many signatures. The key of an
-/// [`Ed448PrivateKey`] comes from [`Ed448PrivateKey::pub_key`] or [`keygen`] without that cost.
+/// [`Ed448PrivateKey`] comes from [`Ed448PrivateKey::pub_key`] or `Ed448PrivateKey::generate` without that cost.
 #[derive(Clone)]
 pub struct Ed448PublicKey {
     point: PublicPoint,
@@ -356,16 +363,16 @@ impl Ed448PublicKey {
 
 /// The encoding is the 57 octets of RFC 8032 Section 5.2.5: the y-coordinate, little-endian,
 /// in the first 56, and the sign of x in the top bit of the last.
-impl PublicKey<PUBLIC_KEY_LEN> for Ed448PublicKey {
-    fn encode(&self) -> [u8; PUBLIC_KEY_LEN] {
-        let mut out = [0u8; PUBLIC_KEY_LEN];
+impl PublicKey<PK_LEN> for Ed448PublicKey {
+    fn encode(&self) -> [u8; PK_LEN] {
+        let mut out = [0u8; PK_LEN];
         self.point.encode(&mut out);
         out
     }
 
-    fn encode_out(&self, out: &mut [u8; PUBLIC_KEY_LEN]) -> usize {
+    fn encode_out(&self, out: &mut [u8; PK_LEN]) -> usize {
         self.point.encode(out);
-        PUBLIC_KEY_LEN
+        PK_LEN
     }
 
     /// Decodes and fully validates a public key: the octets must be the canonical encoding of
@@ -376,7 +383,7 @@ impl PublicKey<PUBLIC_KEY_LEN> for Ed448PublicKey {
     /// # Errors
     /// [`KeyDecodingError`] if `bytes` is not 57 octets or fails the validation.
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
-        let bytes: &[u8; PUBLIC_KEY_LEN] = bytes
+        let bytes: &[u8; PK_LEN] = bytes
             .try_into()
             .map_err(|_| KeyDecodingError("An Ed448 public key must be 57 bytes"))?;
         let point = PublicPoint::decode_var(bytes).ok_or(KeyDecodingError(
@@ -421,33 +428,32 @@ impl Debug for Ed448PublicKey {
 /// The errors beyond the role's are [`KeyMaterialError::ActingOnZeroizedKey`] for a key that
 /// was never filled, and [`SignatureError::ComputationFault`] if a computed point fails its check,
 /// which no input causes; `output` holds zeros after any of them.
-impl DeterministicOneShotSigningKey<Ed448, SIGNATURE_LEN> for Ed448PrivateKey {
+impl DeterministicOneShotSigningKey<Ed448, SIG_LEN> for Ed448PrivateKey {
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
-        output: &mut [u8; SIGNATURE_LEN],
+        ctx: &[u8],
+        output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         output.fill(0);
         self.check_filled()?;
         // `sign` checks the length of the context.
-        scheme::sign(&self.expanded, ctx.unwrap_or(&[]), msg, output)?;
-        Ok(SIGNATURE_LEN)
+        scheme::sign(&self.expanded, ctx, msg, output)?;
+        Ok(SIG_LEN)
     }
 }
 
 /// Ed448 verification (RFC 8032 Section 5.2.7), by the cofactored equation. The hash covers
 /// part of the signature before the message, so the message is taken whole.
-impl OneShotVerifyingKey<Ed448, SIGNATURE_LEN> for Ed448PublicKey {
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
+impl OneShotVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
+    fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
         // The context first, so that one that is too long is that error whatever the signature.
-        let ctx = ctx.unwrap_or(&[]);
         scheme::check_context(ctx)?;
         scheme::verify(signature_octets(sig)?, &self.point, ctx, msg)
     }
 }
 
-fn signature_octets(sig: &[u8]) -> Result<&[u8; SIGNATURE_LEN], SignatureError> {
+fn signature_octets(sig: &[u8]) -> Result<&[u8; SIG_LEN], SignatureError> {
     sig.try_into().map_err(|_| SignatureError::LengthError("An Ed448 signature is 114 bytes"))
 }
 
@@ -461,8 +467,7 @@ struct Context {
 }
 
 impl Context {
-    fn new(ctx: Option<&[u8]>) -> Result<Self, SignatureError> {
-        let ctx = ctx.unwrap_or(&[]);
+    fn new(ctx: &[u8]) -> Result<Self, SignatureError> {
         scheme::check_context(ctx)?;
         let mut octets = [0u8; CONTEXT_MAX_LEN];
         octets[..ctx.len()].copy_from_slice(ctx);
@@ -490,7 +495,7 @@ impl Algorithm for Ed448phSigner<'_> {
     const MAX_SECURITY_STRENGTH: SecurityStrength = Ed448ph::MAX_SECURITY_STRENGTH;
 }
 
-impl SignatureSigner<SIGNATURE_LEN> for Ed448phSigner<'_> {
+impl SignatureSigner<SIG_LEN> for Ed448phSigner<'_> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
         self.prehash.do_update(msg_chunk);
     }
@@ -498,7 +503,7 @@ impl SignatureSigner<SIGNATURE_LEN> for Ed448phSigner<'_> {
     fn finish_signature_into(
         &mut self,
         token: &FinishToken,
-        output: &mut [u8; SIGNATURE_LEN],
+        output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         // PH(M); the message is public, and so is its digest. As a hash SHAKE256 gives its
         // first 64 octets, which is PH, and is finished where it sits. `sign_ph` clears
@@ -506,7 +511,7 @@ impl SignatureSigner<SIGNATURE_LEN> for Ed448phSigner<'_> {
         let mut ph = [0u8; PREHASH_LEN];
         self.prehash.finish_into(token, &mut ph);
         scheme::sign_ph(&self.sk.expanded, self.context.as_slice(), &ph, output)?;
-        Ok(SIGNATURE_LEN)
+        Ok(SIG_LEN)
     }
 }
 
@@ -550,7 +555,7 @@ impl SignatureVerifier for Ed448phVerifier<'_> {
 /// use bouncycastle_ec::ed::ed448::{Ed448PrivateKey, Ed448phSigner};
 ///
 /// fn signer(sk: &Ed448PrivateKey) -> Ed448phSigner<'_> {
-///     sk.as_prehash().create_signer_deterministic(None).unwrap()
+///     sk.as_prehash().create_signer_deterministic(b"").unwrap()
 /// }
 /// ```
 ///
@@ -584,7 +589,7 @@ pub struct Ed448phPrivateKey<'k> {
 /// use bouncycastle_ec::ed::ed448::{Ed448, Ed448PublicKey};
 ///
 /// fn verify(pk: &Ed448PublicKey, sig: &[u8]) {
-///     let _ = OneShotVerifyingKey::<Ed448, 114>::verify(&pk.as_prehash(), b"msg", None, sig);
+///     let _ = OneShotVerifyingKey::<Ed448, 114>::verify(&pk.as_prehash(), b"msg", b"", sig);
 /// }
 /// ```
 #[derive(Clone, Copy)]
@@ -597,7 +602,7 @@ pub struct Ed448phPublicKey<'k> {
 /// The errors beyond the role's are [`KeyMaterialError::ActingOnZeroizedKey`] from the
 /// constructor for a key that was never filled, and [`SignatureError::ComputationFault`] from the
 /// signer's final if a computed point fails its check, which no input causes.
-impl<'a> DeterministicSigningKey<Ed448ph, SIGNATURE_LEN> for Ed448phPrivateKey<'a> {
+impl<'a> DeterministicSigningKey<Ed448ph, SIG_LEN> for Ed448phPrivateKey<'a> {
     // The signer borrows the key the view refers to, for the key's lifetime and not the
     // view's, so it outlives a view that was a temporary.
     type Signer<'k>
@@ -607,42 +612,39 @@ impl<'a> DeterministicSigningKey<Ed448ph, SIGNATURE_LEN> for Ed448phPrivateKey<'
 
     fn create_signer_deterministic<'k>(
         &'k self,
-        ctx: Option<&[u8]>,
+        ctx: &[u8],
     ) -> Result<Self::Signer<'k>, SignatureError> {
         self.sk.check_filled()?;
         Ok(Ed448phSigner { sk: self.sk, prehash: SHAKE256::new(), context: Context::new(ctx)? })
     }
 }
 
-impl DeterministicOneShotSigningKey<Ed448ph, SIGNATURE_LEN> for Ed448phPrivateKey<'_> {
+impl DeterministicOneShotSigningKey<Ed448ph, SIG_LEN> for Ed448phPrivateKey<'_> {
     fn sign_deterministic_out(
         &self,
         msg: &[u8],
-        ctx: Option<&[u8]>,
-        output: &mut [u8; SIGNATURE_LEN],
+        ctx: &[u8],
+        output: &mut [u8; SIG_LEN],
     ) -> Result<usize, SignatureError> {
         sign_out_with_signer(self.create_signer_deterministic(ctx), msg, output)
     }
 }
 
 /// Ed448ph verification, the message taken as it arrives.
-impl<'a> VerifyingKey<Ed448ph, SIGNATURE_LEN> for Ed448phPublicKey<'a> {
+impl<'a> VerifyingKey<Ed448ph, SIG_LEN> for Ed448phPublicKey<'a> {
     // As the signer: the verifier borrows the key, not the view.
     type Verifier<'k>
         = Ed448phVerifier<'a>
     where
         Self: 'k;
 
-    fn create_verifier<'k>(
-        &'k self,
-        ctx: Option<&[u8]>,
-    ) -> Result<Self::Verifier<'k>, SignatureError> {
+    fn create_verifier<'k>(&'k self, ctx: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
         Ok(Ed448phVerifier { pk: self.pk, prehash: SHAKE256::new(), context: Context::new(ctx)? })
     }
 }
 
-impl OneShotVerifyingKey<Ed448ph, SIGNATURE_LEN> for Ed448phPublicKey<'_> {
-    fn verify(&self, msg: &[u8], ctx: Option<&[u8]>, sig: &[u8]) -> Result<(), SignatureError> {
+impl OneShotVerifyingKey<Ed448ph, SIG_LEN> for Ed448phPublicKey<'_> {
+    fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
         verify_with_verifier(self.create_verifier(ctx)?, msg, sig)
     }
 }
@@ -650,6 +652,12 @@ impl OneShotVerifyingKey<Ed448ph, SIGNATURE_LEN> for Ed448phPublicKey<'_> {
 impl bouncycastle_core::traits::KeyPairGenerator for Ed448PrivateKey {
     type PublicKey = Ed448PublicKey;
     type Error = SignatureError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(rng: &mut dyn RNG) -> Result<(Ed448PublicKey, Self), SignatureError> {
+        keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()

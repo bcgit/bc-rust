@@ -5,7 +5,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromAnyKeyMaterial;
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
-use bouncycastle_digest::hmac::{HMACParams, HmacKey};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 
 /// What `TestFrameworkMAC::test_mac` ran per vector: the key built with the weak form (the RFC
 /// vectors' short keys are below the HMAC's strength), its workers against the vector, and the
@@ -16,9 +16,9 @@ pub fn test_hmac<const N: usize, H: HMACParams<MACKey = KeyMaterial<N>>>(
     expected: &[u8],
 ) {
     let expected: &[u8; N] = expected.try_into().expect("the hash's output length");
-    let hmac_key = HmacKey::<H>::from_key_material_allow_weak(key).unwrap();
+    let hmac_key = HMACKey::<H>::from_key_material_allow_weak(key).unwrap();
     TestFrameworkMAC::new().test_mac_key(&hmac_key, input, expected);
-    TestFrameworkFromAnyKeyMaterial::new().test::<N, HmacKey<H>>(key);
+    TestFrameworkFromAnyKeyMaterial::new().test::<N, HMACKey<H>>(key);
 }
 
 /// A tag from hex, as the array the roles take.

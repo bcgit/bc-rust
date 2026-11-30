@@ -15,9 +15,10 @@ use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{
-    FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable, XOF, XOFSqueezer,
+    FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable, XOF, XOFOneShot,
+    XOFSqueezer,
 };
 use bouncycastle_utils::stack_wipe::wipe_stack_below;
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
@@ -772,6 +773,7 @@ impl Default for BLAKE3 {
 }
 
 impl HashOneShot for BLAKE3 {}
+impl XOFOneShot for BLAKE3 {}
 
 impl Hash for BLAKE3 {
     /// BLAKE3 spec s. 2.2: the message block is 512 bits.
@@ -790,7 +792,7 @@ impl Hash for BLAKE3 {
     }
 
     /// Writes `min(output.len(), 32)` bytes of the default-length hash and zeroizes the rest of
-    /// `output`. To fill a longer buffer with extended output, use [`XOF::xof_out`] or
+    /// `output`. To fill a longer buffer with extended output, use [`XOFOneShot::xof_out`] or
     /// [`XOFSqueezer::do_output_out`].
     fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
         self.core.finish_default_len(output)
@@ -1155,6 +1157,27 @@ impl Hash for BLAKE3DeriveKey {
     }
 }
 
+impl BLAKE3DeriveKey {
+    /// One-shot: absorbs `data` and produces `result_len` bytes, read as
+    /// [`XOFSqueezer::do_output_final`](bouncycastle_core::traits::XOFSqueezer::do_output_final)
+    /// reads them. [`XOFOneShot`](bouncycastle_core::traits::XOFOneShot) is for the XOFs that
+    /// take no parameters; here they come with the instance, so the one-shot is a method.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn xof(self, data: &[u8], result_len: usize) -> alloc::vec::Vec<u8> {
+        let mut output = alloc::vec![0u8; result_len];
+        self.xof_out(data, &mut output);
+        output
+    }
+
+    /// As [`Self::xof`], into `output`, which is zeroized first; returns the bytes written.
+    pub fn xof_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
+        self.do_update(data);
+        self.finish_xof_into(&bouncycastle_core::hazmat::finish_token(), output)
+    }
+}
+
 impl XOF for BLAKE3DeriveKey {
     type Squeezer = BLAKE3DeriveKeySqueezer;
 
@@ -1195,8 +1218,8 @@ impl XOFSqueezer for BLAKE3DeriveKeySqueezer {
 ///
 /// Construction is [`FromAnyKeyMaterial`]: the material must be exactly 32 bytes, tagged
 /// [`KeyType::MACKey`] (or [`KeyType::Zeroized`]). An empty key is refused like any other length;
-/// unkeyed BLAKE3 is [`BLAKE3`]. The workers come from [`MacGenerationKey`] and
-/// [`MacVerificationKey`], each borrowing the key.
+/// unkeyed BLAKE3 is [`BLAKE3`]. The workers come from [`MACGenerationKey`] and
+/// [`MACVerificationKey`], each borrowing the key.
 #[derive(Clone)]
 pub struct BLAKE3KeyedHashKey {
     key_words: Secret<[u32; 8]>,
@@ -1282,7 +1305,7 @@ impl BLAKE3KeyedHashKey {
     }
 }
 
-impl MacGenerationKey<OUT_LEN> for BLAKE3KeyedHashKey {
+impl MACGenerationKey<OUT_LEN> for BLAKE3KeyedHashKey {
     type Generator<'k>
         = BLAKE3KeyedHash<'k, Encrypting>
     where
@@ -1293,7 +1316,7 @@ impl MacGenerationKey<OUT_LEN> for BLAKE3KeyedHashKey {
     }
 }
 
-impl MacVerificationKey<OUT_LEN> for BLAKE3KeyedHashKey {
+impl MACVerificationKey<OUT_LEN> for BLAKE3KeyedHashKey {
     type Verifier<'k>
         = BLAKE3KeyedHash<'k, Decrypting>
     where
@@ -1378,7 +1401,7 @@ impl MACVerifier<OUT_LEN> for BLAKE3KeyedHash<'_, Decrypting> {
 /// ```compile_fail
 /// use bouncycastle_digest::blake3::BLAKE3KeyedHashKey;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+/// use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 /// use bouncycastle_core::traits::Suspendable;
 ///
 /// let material = KeyMaterial256::from_bytes_as_type(&[0x42u8; 32], KeyType::MACKey).unwrap();

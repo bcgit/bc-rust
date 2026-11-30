@@ -2,7 +2,7 @@
 //! `AEAD_SM4_CCM`). The docs are on [`SM4_CCM`], which the module root re-exports.
 
 use crate::Direction;
-use crate::modes::{CcmPacketDecryptor, CcmPacketEncryptor};
+use crate::modes::{CCMPacketDecryptor, CCMPacketEncryptor};
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
@@ -31,7 +31,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// use bouncycastle_symmetric::modes::CCM;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_core::symmetric_key::{
-///     AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+///     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 /// };
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -43,7 +43,7 @@ pub const CCM_TAG_LEN: usize = 16;
 ///
 /// let aad = b"header";
 /// let mut buf = *b"a message of no particular length";
-/// let (nonce, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf).expect("encryption");
+/// let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf).expect("encryption");
 /// key.decrypt_detached_inplace(&nonce, aad, &mut buf, &tag).expect("decryption");
 /// assert_eq!(&buf, b"a message of no particular length");
 /// ```
@@ -56,6 +56,6 @@ pub type SM4_CCM<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, SM4Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, SM4Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, SM4Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, SM4Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;

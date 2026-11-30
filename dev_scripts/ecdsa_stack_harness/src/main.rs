@@ -26,7 +26,7 @@
 //!
 //! Reported and not failed: DHKEM over X25519, and the comparison of two runs of every X25519
 //! operation that multiplies by the scalar, whose scalar multiplication leaves part of its field
-//! inversion (`bouncycastle_ec::ed::x25519`'s Security Considerations), lines marked `left`.
+//! inversion (`bouncycastle_ec::x25519`'s Security Considerations), lines marked `left`.
 //!
 //!   target/release/ecdsa_stack_harness
 //!
@@ -34,13 +34,15 @@
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::KeyAgreementError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::kdf_params::{KdfParams, KeyLen};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey,
     OneShotVerifyingKey, SigningKey,
 };
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{
     CollisionResistantHash, Hash, PrivateKey, PublicKey, RNG, SignatureSigner, Suspendable,
 };
@@ -53,16 +55,14 @@ use bouncycastle_ec::curve::{
 };
 use bouncycastle_ec::dhkem::hazmat::{MAX_NH, labeled_expand, labeled_extract_out, salt_key};
 use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEMParams};
-use bouncycastle_ec::eccdh::dhkem::{DhkemCurve, derive_key_pair};
-use bouncycastle_ec::eccdh::eccdh::{ECCDH, MatchedHash};
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
-use bouncycastle_ec::eccdh::keys_common::AgreementKeyPair;
-use bouncycastle_ec::ecdsa::ecdsa::{ECDSA, EcdsaHash};
-use bouncycastle_ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_ec::ecdsa::keys_common::SignatureKeyPair;
-use bouncycastle_ec::ed::x448::{self, X448PrivateKey, X448PublicKey};
-use bouncycastle_ec::ed::x25519::{self, X25519PrivateKey, X25519PublicKey};
+use bouncycastle_ec::dhkem::{DHKEMCurve, derive_key_pair};
+use bouncycastle_ec::eccdh::{ECCDH, MatchedHash};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::ecdsa::{ECDSA, ECDSAHash};
+use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::ed::{ed448, ed25519};
+use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
+use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 use std::collections::HashSet;
@@ -432,7 +432,7 @@ fn field<C: Curve<ScalarBytes = [u8; SK]>, const SK: usize>(be: &[u8]) -> C::Sca
 fn k_of_signature<C, H, const SK: usize>(d: &[u8; SK], msg: &[u8], sig: &[u8]) -> [u8; SK]
 where
     C: Curve<ScalarBytes = [u8; SK]>,
-    H: EcdsaHash,
+    H: ECDSAHash,
 {
     let mut hash = H::default();
     hash.do_update(msg);
@@ -499,7 +499,7 @@ fn main() {
         &mut scan,
         "X448",
         0x0021,
-        x448::keygen,
+        X448PrivateKey::generate,
     );
     // X25519's scalar multiplication leaves part of its inversion, by decision: reported.
     scan.report_only = true;
@@ -507,7 +507,7 @@ fn main() {
         &mut scan,
         "X25519",
         0x0020,
-        x25519::keygen,
+        X25519PrivateKey::generate,
     );
     scan.report_only = false;
 
@@ -526,7 +526,7 @@ fn main() {
 fn ecdsa<C, H, const SK: usize, const PK: usize, const SIG: usize>(scan: &mut Scan, curve: &str)
 where
     C: Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], Signature = [u8; SIG]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     let draw_len = C::EXTRA_BITS_DRAW_LEN;
     // Two key draws, each giving the key a generation from it makes, and two draws of k.
@@ -562,20 +562,14 @@ where
         scan.clean(&op("with_hash"), &key_values(d));
     }
     scan.same(&op("with_hash"), &[], &[]);
-    for (name, generic) in [("keygen", false), ("generate_signature_key_pair", true)] {
+    {
+        let name = "generate";
         let mut publics = Vec::new();
         for (wide, d) in key_draws.iter().zip(&keys) {
             scan.keep();
             *rng = rng_of(wide);
-            let (generated_pk, generated_sk) = scan
-                .run(|| {
-                    if generic {
-                        C::generate_signature_key_pair::<H>(&mut *rng)
-                    } else {
-                        bouncycastle_ec::ecdsa::keys::keygen::<C, H>(&mut *rng)
-                    }
-                })
-                .unwrap();
+            let (generated_pk, generated_sk) =
+                scan.run(|| ECDSAPrivateKey::<C, H>::generate(&mut *rng)).unwrap();
             assert_eq!(generated_sk.encode(), *d, "not its reduction");
             let mut values = key_values(d);
             push_integer(&mut values, "RNG output", wide);
@@ -586,19 +580,13 @@ where
     }
     // Into a key held on the heap: nothing is handed out, so the two runs must leave the same
     // stack throughout.
-    for (name, generic) in [("keygen_out", false), ("generate_signature_key_out", true)] {
+    {
+        let name = "generate_out";
         for (wide, d) in key_draws.iter().zip(&keys) {
             scan.keep();
             *rng = rng_of(wide);
             *sk = ECDSAPrivateKey::zeroized();
-            scan.run(|| {
-                if generic {
-                    C::generate_signature_key_out::<H>(&mut *rng, &mut sk)
-                } else {
-                    bouncycastle_ec::ecdsa::keys::keygen_out::<C, H>(&mut *rng, &mut sk)
-                }
-            })
-            .unwrap();
+            scan.run(|| ECDSAPrivateKey::<C, H>::generate_out(&mut *rng, &mut sk)).unwrap();
             assert_eq!(sk.encode(), *d, "not its reduction");
             let mut values = key_values(d);
             push_integer(&mut values, "RNG output", wide);
@@ -644,7 +632,7 @@ where
     // What a signature under the i-th key is searched for: the key, the k recovered from the
     // signature, and the draw it was to come from, if any.
     let signing_values = |i: usize, sig: &[u8; SIG], wide: Option<&[u8]>| {
-        pks[i].verify(&msg, None, sig).unwrap();
+        pks[i].verify(&msg, (), sig).unwrap();
         let k = k_of_signature::<C, H, SK>(&keys[i], &msg, sig);
         let mut values = key_values(&keys[i]);
         push_integer(&mut values, "k", &k);
@@ -660,7 +648,7 @@ where
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
         *rng = rng_of(&k_draws[i]);
         let signer = scan
-            .run(|| SigningKey::<ECDSA<C, H>, SIG>::create_signer(&*sk, &mut *rng, None))
+            .run(|| SigningKey::<ECDSA<C, H>, SIG>::create_signer(&*sk, (), &mut *rng))
             .unwrap();
         let mut boxed: Box<dyn SignatureSigner<SIG> + '_> = Box::new(signer);
         boxed.do_update(&msg);
@@ -674,7 +662,7 @@ where
         scan.keep();
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
         *rng = rng_of(&k_draws[i]);
-        assert_eq!(scan.run(|| sk.sign_out(&mut *rng, &msg, None, &mut sig)), Ok(SIG));
+        assert_eq!(scan.run(|| sk.sign_out(&msg, (), &mut *rng, &mut sig)), Ok(SIG));
         scan.clean(&op("sign_out"), &signing_values(i, &sig, Some(&k_draws[i])));
         images.push(signature_image(&*sig));
     }
@@ -685,7 +673,7 @@ where
         scan.keep();
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
         *rng = rng_of(&k_draws[i]);
-        *sig = scan.run(|| sk.sign(&mut *rng, &msg, None)).unwrap();
+        *sig = scan.run(|| sk.sign(&msg, (), &mut *rng)).unwrap();
         scan.clean(&op("sign"), &signing_values(i, &sig, Some(&k_draws[i])));
         images.push(signature_image(&*sig));
     }
@@ -703,7 +691,7 @@ where
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
         *rng = rng_of(&k_draws[i]);
         let mut signer: Box<dyn SignatureSigner<SIG> + '_> =
-            Box::new(SigningKey::<ECDSA<C, H>, SIG>::create_signer(&*sk, &mut *rng, None).unwrap());
+            Box::new(SigningKey::<ECDSA<C, H>, SIG>::create_signer(&*sk, (), &mut *rng).unwrap());
         signer.do_update(&msg);
         scan.keep();
         assert_eq!(scan.run(|| signer.do_final_out_boxed(&mut sig)), Ok(SIG));
@@ -718,7 +706,7 @@ where
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
         let signer = scan
             .run(|| {
-                DeterministicSigningKey::<ECDSA<C, H>, SIG>::create_signer_deterministic(&*sk, None)
+                DeterministicSigningKey::<ECDSA<C, H>, SIG>::create_signer_deterministic(&*sk, ())
             })
             .unwrap();
         let mut boxed: Box<dyn SignatureSigner<SIG> + '_> = Box::new(signer);
@@ -732,7 +720,7 @@ where
     for i in 0..2 {
         scan.keep();
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
-        assert_eq!(scan.run(|| sk.sign_deterministic_out(&msg, None, &mut sig)), Ok(SIG));
+        assert_eq!(scan.run(|| sk.sign_deterministic_out(&msg, (), &mut sig)), Ok(SIG));
         scan.clean(&op("sign_deterministic_out"), &signing_values(i, &sig, None));
         images.push(signature_image(&*sig));
     }
@@ -742,7 +730,7 @@ where
     for i in 0..2 {
         scan.keep();
         *sk = ECDSAPrivateKey::from_bytes(&keys[i]).unwrap();
-        *sig = scan.run(|| sk.sign_deterministic(&msg, None)).unwrap();
+        *sig = scan.run(|| sk.sign_deterministic(&msg, ())).unwrap();
         scan.clean(&op("sign_deterministic"), &signing_values(i, &sig, None));
         images.push(signature_image(&*sig));
     }
@@ -759,7 +747,7 @@ where
         Box::new(
             DeterministicSigningKey::<ECDSA<C, H>, SIG>::create_signer_deterministic(
                 unsafe { &*key },
-                None,
+                (),
             )
             .unwrap(),
         )
@@ -834,20 +822,14 @@ where
         scan.clean(&op("from_bytes"), &key_values(d));
     }
     scan.same(&op("from_bytes"), &[], &[]);
-    for (name, generic) in [("keygen", false), ("generate_agreement_key_pair", true)] {
+    {
+        let name = "generate";
         let mut publics = Vec::new();
         for (wide, d) in key_draws.iter().zip(&keys) {
             scan.keep();
             *rng = rng_of(wide);
-            let (generated_pk, generated_sk): (ECCDHPublicKey<C>, ECCDHPrivateKey<C>) = scan
-                .run(|| {
-                    if generic {
-                        C::generate_agreement_key_pair(&mut *rng)
-                    } else {
-                        bouncycastle_ec::eccdh::keys::keygen::<C>(&mut *rng)
-                    }
-                })
-                .unwrap();
+            let (generated_pk, generated_sk): (ECCDHPublicKey<C>, ECCDHPrivateKey<C>) =
+                scan.run(|| ECCDHPrivateKey::<C>::generate(&mut *rng)).unwrap();
             assert_eq!(generated_sk.encode(), *d, "not its reduction");
             let mut values = key_values(d);
             push_integer(&mut values, "RNG output", wide);
@@ -860,19 +842,13 @@ where
     let mut sk = Box::new(ECCDHPrivateKey::<C>::from_bytes(&keys[0]).unwrap());
     // Into a key held on the heap: nothing is handed out, so the two runs must leave the same
     // stack throughout.
-    for (name, generic) in [("keygen_out", false), ("generate_agreement_key_out", true)] {
+    {
+        let name = "generate_out";
         for (wide, d) in key_draws.iter().zip(&keys) {
             scan.keep();
             *rng = rng_of(wide);
             *sk = ECCDHPrivateKey::zeroized();
-            scan.run(|| {
-                if generic {
-                    C::generate_agreement_key_out(&mut *rng, &mut sk)
-                } else {
-                    bouncycastle_ec::eccdh::keys::keygen_out::<C>(&mut *rng, &mut sk)
-                }
-            })
-            .unwrap();
+            scan.run(|| ECCDHPrivateKey::<C>::generate_out(&mut *rng, &mut sk)).unwrap();
             assert_eq!(sk.encode(), *d, "not its reduction");
             let mut values = key_values(d);
             push_integer(&mut values, "RNG output", wide);
@@ -922,7 +898,12 @@ where
     for d in &keys {
         *sk = ECCDHPrivateKey::from_bytes(d).unwrap();
         scan.keep();
-        assert_eq!(scan.run(|| AgreementKey::<(), FE>::agree_out(&*sk, &peer, (), &mut z)), Ok(FE));
+        assert_eq!(
+            scan.run(|| AgreementKey::<RawSharedSecret, FE>::agree_out(
+                &*sk, &peer, RawSharedSecret, &mut z
+            )),
+            Ok(FE)
+        );
         let values = agree_values(d);
         assert_eq!(z.ref_to_bytes(), &values[2].1[..], "not its Z");
         scan.clean(&op("agree_out"), &values);
@@ -930,7 +911,7 @@ where
     scan.same(&op("agree_out"), &[], &[]);
 
     let kdf = X963KDF::<C::Hash>::new();
-    let params = KdfParams::new(&kdf, b"stack harness", KeyLen::<32>);
+    let params = KDFParams::new(&kdf, b"stack harness", KeyLen::<32>);
     let mut key = Box::new(KeyMaterial::<32>::new());
     for d in &keys {
         *sk = ECCDHPrivateKey::from_bytes(d).unwrap();
@@ -943,7 +924,7 @@ where
     scan.same(&op("agree_out (X9.63 KDF)"), &[], &[]);
 
     let kdf = ConcatKDF::<C::Hash>::new();
-    let params = KdfParams::new(&kdf, b"stack harness", KeyLen::<32>);
+    let params = KDFParams::new(&kdf, b"stack harness", KeyLen::<32>);
     for d in &keys {
         *sk = ECCDHPrivateKey::from_bytes(d).unwrap();
         scan.keep();
@@ -987,7 +968,7 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
     scan: &mut Scan,
     curve: &str,
 ) where
-    C: DhkemCurve<SharedSecret = KeyMaterial<SS>>
+    C: DHKEMCurve<SharedSecret = KeyMaterial<SS>>
         + Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], FeBytes = [u8; FE]>,
     ECCDH<C>: DHKEMParams<PK, SK, FE, PrivateKey = ECCDHPrivateKey<C>>,
 {
@@ -1152,10 +1133,10 @@ fn x_key_values<SKT: PrivateKey<N>, const N: usize>(name: &str, raw: &[u8]) -> V
 /// The Diffie-Hellman output of the private key `raw` and `pk`, through the key's agreement.
 fn x_dh<SKT, PKT, const N: usize>(raw: &[u8], pk: &PKT) -> Vec<u8>
 where
-    SKT: PrivateKey<N> + AgreementKey<(), N, PublicKey = PKT>,
+    SKT: PrivateKey<N> + AgreementKey<RawSharedSecret, N, PublicKey = PKT>,
 {
     let mut z = KeyMaterial::<N>::new();
-    SKT::from_bytes(raw).unwrap().agree_out(pk, (), &mut z).unwrap();
+    SKT::from_bytes(raw).unwrap().agree_out(pk, RawSharedSecret, &mut z).unwrap();
     z.ref_to_bytes().to_vec()
 }
 
@@ -1171,7 +1152,7 @@ fn dhkem_x<SKT, PKT, H: HMACParams, const N: usize, const SS: usize>(
     SKT: PrivateKey<N>
         + DecapsulatingKey<(), N, SS>
         + AuthDecapsulatingKey<N, SS, SenderPublicKey = PKT>
-        + AgreementKey<(), N, PublicKey = PKT>,
+        + AgreementKey<RawSharedSecret, N, PublicKey = PKT>,
     PKT: PublicKey<N>
         + EncapsulatingKey<(), N, SS>
         + AuthEncapsulatingKey<N, SS, SenderPrivateKey = SKT>,

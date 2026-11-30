@@ -1,7 +1,6 @@
-//! The Edwards curve family includes curve25519 and curve448 which are used to construct
-//! the EdDSA signature schemes Ed25519 and Ed448, and the XDH key exchange schemes X25519 and X448.
-//! The module name is something of a misnomer, since X25519 and X448 work on the curves' Montgomery
-//! form rather than their Edwards form.
+//! The EdDSA signature schemes Ed25519 and Ed448, on the Edwards form of curve25519 and curve448.
+//! The XDH key agreement schemes on the same curves' Montgomery form are [`crate::x25519`] and
+//! [`crate::x448`], which share this module's field arithmetic.
 //!
 //! # Standards
 //!
@@ -17,27 +16,21 @@
 //!
 //! # Usage Examples
 //!
-//! See the [`x25519`] module for X25519 key generation and sample Alice-and-Bob key agreement schemes,
-//! the [`x448`] module for the same over Curve448,
-//! and the [`ed25519`] and [`ed448`] modules for the EdDSA signatures: Ed25519 and Ed25519ph, Ed448 and
-//! Ed448ph, with key generation, signing and verification.
+//! See the [`ed25519`] and [`ed448`] modules: Ed25519 and Ed25519ph, Ed448 and Ed448ph, with key
+//! generation, signing and verification.
 //!
 //! # Memory Usage
 //!
-//! Each scheme's module has its own table of key sizes and stack usage: [`x25519`], [`x448`],
-//! [`ed25519`] and [`ed448`].
+//! Each scheme's module has its own table of key sizes and stack usage.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! Each scheme's module carries the considerations for that scheme: [`x25519`], [`x448`],
-//! [`ed25519`] and [`ed448`].
+//! Each scheme's module carries the considerations for that scheme.
 
 mod bits;
-mod curve25519;
-mod curve448;
+pub(crate) mod curve25519;
+pub(crate) mod curve448;
 pub mod ed25519;
 pub mod ed448;
 mod nat;
 mod wnaf;
-pub mod x25519;
-pub mod x448;

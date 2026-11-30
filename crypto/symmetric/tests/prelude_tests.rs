@@ -21,9 +21,9 @@ fn aead() {
 
     // One-shots on the key.
     let mut ct = [0u8; 5 + 16];
-    let (nonce, n) = key.encrypt_with_aad_out(&mut rng, b"aad", b"hello", &mut ct).unwrap();
+    let (nonce, n) = key.encrypt_out(&mut rng, b"aad", b"hello", &mut ct).unwrap();
     let mut pt = [0u8; 5 + 16];
-    let m = key.decrypt_with_aad_out(&nonce, b"aad", &ct[..n], &mut pt).unwrap();
+    let m = key.decrypt_out(&nonce, b"aad", &ct[..n], &mut pt).unwrap();
     assert_eq!(&pt[..m], b"hello");
 
     // The streaming workers.

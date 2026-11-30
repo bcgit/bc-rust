@@ -18,6 +18,7 @@
 
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::hex::decode as hex_decode;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, wycheproof_json};
@@ -89,7 +90,7 @@ pub fn run<PK, SK, const PK_LEN: usize, const SK_LEN: usize, const SS_LEN: usize
     expected_agreed: usize,
 ) where
     PK: PublicKey<PK_LEN>,
-    SK: PrivateKey<SK_LEN> + AgreementKey<(), SS_LEN, PublicKey = PK>,
+    SK: PrivateKey<SK_LEN> + AgreementKey<RawSharedSecret, SS_LEN, PublicKey = PK>,
 {
     let doc = get_test_data(filename);
     assert_eq!(doc["numberOfTests"].as_u64().unwrap() as usize, expected, "{filename}");
@@ -144,7 +145,7 @@ pub fn run<PK, SK, const PK_LEN: usize, const SK_LEN: usize, const SS_LEN: usize
                     test["private"].as_str().unwrap(),
                 )?)
                 .ok()?;
-                sk.agree(&pk, ()).ok()
+                sk.agree(&pk, RawSharedSecret).ok()
             });
 
             match (result, z) {

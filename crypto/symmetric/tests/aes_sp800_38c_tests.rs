@@ -19,13 +19,13 @@
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, KeyExpansion};
+use bouncycastle_core::hazmat::{AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, KeyExpansion};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey, AeadDecryptionKey, AeadEncryptionKey,
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
@@ -36,7 +36,7 @@ use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::{
-    CCM, CCM_Packet, CcmPacketDecryptor, CcmPacketEncryptor, ModeNames,
+    CCM, CCM_Packet, CCMPacketDecryptor, CCMPacketEncryptor, ModeNames,
 };
 
 /// Appendix C's key, the same in all four examples: `40414243 44454647 48494a4b 4c4d4e4f`.
@@ -49,8 +49,8 @@ fn material<const N: usize>(hex_key: &str) -> KeyMaterial<N> {
         .expect("a symmetric cipher key")
 }
 
-/// The appendix key bound to the fixed-frame pair: its streams are [`CcmPacketEncryptor`] /
-/// [`CcmPacketDecryptor`] at `(NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN)`, and its one-shots take exactly
+/// The appendix key bound to the fixed-frame pair: its streams are [`CCMPacketEncryptor`] /
+/// [`CCMPacketDecryptor`] at `(NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN)`, and its one-shots take exactly
 /// `DATA_LEN` bytes.
 type FrameKey<const N: usize, const T: usize, const A: usize, const D: usize> =
     AES128Key<CCM_Packet<N, T, A, D>>;
@@ -117,7 +117,7 @@ fn check_vector<
 
     // --- Sec 6.1 and 6.2 in place, detached tag ---
     let mut buf = plaintext.clone();
-    let tag =
+    let (_, tag) =
         Mode::<NONCE_LEN, TAG_LEN>::encrypt_detached_inplace_nonce(&perm, &nonce, aad, &mut buf)
             .expect("encryption");
     assert_eq!(buf, want_ct, "{name}: ciphertext");
@@ -128,12 +128,11 @@ fn check_vector<
 
     // --- the appendix's own inline `ciphertext || tag` layout, through the key's one-shots ---
     let mut inline = vec![0u8; plaintext.len() + TAG_LEN];
-    let n =
-        key.encrypt_with_aad_nonce_out(&nonce, aad, &plaintext, &mut inline).expect("encryption");
+    let n = key.encrypt_nonce_out(&nonce, aad, &plaintext, &mut inline).expect("encryption");
     assert_eq!(n, c.len(), "{name}: inline output length");
     assert_eq!(inline, c, "{name}: the whole C string of Appendix C");
     let mut recovered = vec![0u8; plaintext.len()];
-    let n = key.decrypt_with_aad_out(&nonce, aad, &c, &mut recovered).expect("decryption");
+    let n = key.decrypt_out(&nonce, aad, &c, &mut recovered).expect("decryption");
     assert_eq!(n, plaintext.len());
     assert_eq!(recovered, plaintext, "{name}: inline round trip");
 
@@ -267,9 +266,9 @@ fn framework(data_len: usize) -> TestFrameworkAEADCipher {
     framework
 }
 
-/// The whole [`AeadEncryptionKey`] / [`AeadDecryptionKey`] contract, through the shared
+/// The whole [`AEADEncryptionKey`] / [`AEADDecryptionKey`] contract, through the shared
 /// framework, for a key bound to [`CCM_Packet`], whose streams are the fixed-frame
-/// [`CcmPacketEncryptor`] / [`CcmPacketDecryptor`] pair.
+/// [`CCMPacketEncryptor`] / [`CCMPacketDecryptor`] pair.
 ///
 /// `DATA_LEN` is 240, well above the few multiples of the tag the suite's one-shots try, so the
 /// one-shots and the streaming methods are exercised at exactly it and refused at every other
@@ -458,7 +457,7 @@ fn an_empty_update_does_not_close_the_aad_phase() {
     // The AAD really was absorbed: the one-shot with the same AAD must agree, and the
     // decryptor, given the same empty-then-AAD sequence, must verify it.
     let mut expected = [0u8; 7 + 16];
-    let n = key.encrypt_with_aad_nonce_out(&nonce, aad, message, &mut expected).expect("one-shot");
+    let n = key.encrypt_nonce_out(&nonce, aad, message, &mut expected).expect("one-shot");
     assert_eq!(n, 23);
     assert_eq!(&sealed[..], &expected[..7]);
     assert_eq!(&tag[..], &expected[7..]);
@@ -644,13 +643,13 @@ fn packet_key_one_shots_take_the_frame_and_agree_with_the_declared_length_key() 
             .unwrap_or_else(|e| panic!("{what}: {e:?}"));
         assert_eq!(written, msg_len);
         let mut direct = msg.clone();
-        let direct_tag =
+        let (_, direct_tag) =
             declared.encrypt_detached_inplace_nonce(&nonce, &aad, &mut direct).expect("in place");
         assert_eq!((&detached, tag), (&direct, direct_tag), "{what}: detached agrees");
 
         let mut inline = vec![0u8; msg_len + 16];
         let (nonce_i, written_i) = key
-            .encrypt_with_aad_out(&mut rng(), &aad, &msg, &mut inline)
+            .encrypt_out(&mut rng(), &aad, &msg, &mut inline)
             .unwrap_or_else(|e| panic!("{what}: {e:?}"));
         assert_eq!((nonce_i, written_i), (nonce, msg_len + 16));
         assert_eq!(&inline[..msg_len], &detached[..], "{what}: inline is detached plus tag");
@@ -663,10 +662,7 @@ fn packet_key_one_shots_take_the_frame_and_agree_with_the_declared_length_key() 
         );
         assert_eq!(pt, msg, "{what}: detached round trip");
         pt.fill(0xEE);
-        assert_eq!(
-            key.decrypt_with_aad_out(&nonce, &aad, &inline, &mut pt).expect("open"),
-            msg_len
-        );
+        assert_eq!(key.decrypt_out(&nonce, &aad, &inline, &mut pt).expect("open"), msg_len);
         assert_eq!(pt, msg, "{what}: inline round trip");
         declared.decrypt_detached_inplace(&nonce, &aad, &mut direct, &tag).expect("in place");
         assert_eq!(direct, msg, "{what}: in-place round trip");
@@ -675,9 +671,9 @@ fn packet_key_one_shots_take_the_frame_and_agree_with_the_declared_length_key() 
         let (w2, t2) = key.encrypt_detached_nonce_out(&nonce, &aad, &msg, &mut detached).unwrap();
         assert_eq!((w2, t2), (msg_len, tag));
         key.decrypt_detached_out(&nonce, &aad, &detached, &t2, &mut pt).expect("open");
-        let w3 = key.encrypt_with_aad_nonce_out(&nonce, &aad, &msg, &mut inline).unwrap();
+        let w3 = key.encrypt_nonce_out(&nonce, &aad, &msg, &mut inline).unwrap();
         assert_eq!(w3, msg_len + 16);
-        key.decrypt_with_aad_out(&nonce, &aad, &inline, &mut pt).expect("open");
+        key.decrypt_out(&nonce, &aad, &inline, &mut pt).expect("open");
     }
 
     // One byte either side of the frame, nothing, well past it, and AAD past the capacity: every
@@ -699,47 +695,44 @@ fn packet_key_one_shots_take_the_frame_and_agree_with_the_declared_length_key() 
         );
         let mut inline = vec![0u8; msg_len + 16];
         assert!(
-            key.encrypt_with_aad_out(&mut rng(), &aad, &msg, &mut inline).is_err(),
-            "{what}: encrypt_with_aad_out"
+            key.encrypt_out(&mut rng(), &aad, &msg, &mut inline).is_err(),
+            "{what}: encrypt_out"
         );
         assert!(
-            key.encrypt_with_aad_nonce_out(&nonce, &aad, &msg, &mut inline).is_err(),
-            "{what}: encrypt_with_aad_nonce_out"
+            key.encrypt_nonce_out(&nonce, &aad, &msg, &mut inline).is_err(),
+            "{what}: encrypt_nonce_out"
         );
 
         let mut direct = msg.clone();
-        let tag = declared
+        let (_, tag) = declared
             .encrypt_detached_inplace_nonce(&nonce, &aad, &mut direct)
             .unwrap_or_else(|e| panic!("{what}: the declared-length key takes any length: {e:?}"));
-        let n = declared.encrypt_with_aad_nonce_out(&nonce, &aad, &msg, &mut inline).unwrap();
+        let n = declared.encrypt_nonce_out(&nonce, &aad, &msg, &mut inline).unwrap();
         assert_eq!(n, msg_len + 16);
         let mut pt = vec![0xEEu8; msg_len];
         assert!(
             key.decrypt_detached_out(&nonce, &aad, &direct, &tag, &mut pt).is_err(),
             "{what}: decrypt_detached_out"
         );
-        assert!(
-            key.decrypt_with_aad_out(&nonce, &aad, &inline, &mut pt).is_err(),
-            "{what}: decrypt_with_aad_out"
-        );
+        assert!(key.decrypt_out(&nonce, &aad, &inline, &mut pt).is_err(), "{what}: decrypt_out");
     }
 
     // A failed tag leaves nothing behind, on all three decrypting forms.
     let msg = [0xA5u8; 48];
     let mut inline = [0u8; 64];
-    let (nonce, _) = key.encrypt_with_aad_out(&mut os_rng(), b"hdr", &msg, &mut inline).unwrap();
+    let (nonce, _) = key.encrypt_out(&mut os_rng(), b"hdr", &msg, &mut inline).unwrap();
     let mut forged = inline;
     forged[0] ^= 1;
     let mut pt = [0xEEu8; 48];
     assert!(matches!(
-        key.decrypt_with_aad_out(&nonce, b"hdr", &forged, &mut pt),
+        key.decrypt_out(&nonce, b"hdr", &forged, &mut pt),
         Err(SymmetricCipherError::AEADTagCheckFailed)
     ));
     assert_eq!(pt, [0u8; 48]);
     pt.fill(0xEE);
     assert!(
         matches!(
-            key.decrypt_with_aad_out(&nonce, &[], &inline, &mut pt),
+            key.decrypt_out(&nonce, &[], &inline, &mut pt),
             Err(SymmetricCipherError::AEADTagCheckFailed)
         ),
         "the AAD is missing"
@@ -913,7 +906,7 @@ fn every_final_refuses_a_payload_of_the_wrong_length() {
 /// A `C` of exactly `TAG_LEN` octets is *not* too short: it is the empty payload of Sec 5.3's
 /// footnote, and must authenticate.
 ///
-/// Both inline entry points -- the key's `decrypt_with_aad_out` and the decryptor's
+/// Both inline entry points -- the key's `decrypt_out` and the decryptor's
 /// `do_decrypt_final` -- must report the same malformed input with the same variant,
 /// [`SymmetricCipherError::DecryptionFailed`], which is what
 /// [`SymmetricCipherDecryptor::do_decrypt_final`] specifies for a malformed ciphertext; a caller
@@ -931,10 +924,10 @@ fn an_inline_ciphertext_shorter_than_the_tag_is_rejected() {
         let short = vec![0u8; len];
         assert!(
             matches!(
-                key.decrypt_with_aad_out(&nonce, &[], &short, &mut out),
+                key.decrypt_out(&nonce, &[], &short, &mut out),
                 Err(SymmetricCipherError::DecryptionFailed)
             ),
-            "a {len}-byte C cannot carry a 16-byte tag (decrypt_with_aad_out)"
+            "a {len}-byte C cannot carry a 16-byte tag (decrypt_out)"
         );
         let mut dec = key.create_decryptor(&nonce);
         dec.do_decrypt_out(&short, &mut nothing).expect("held back as a possible tag");
@@ -946,9 +939,9 @@ fn an_inline_ciphertext_shorter_than_the_tag_is_rejected() {
 
     // Exactly TAG_LEN: an empty payload plus its tag, which must verify, on both.
     let mut inline = [0u8; 16];
-    let n = key.encrypt_with_aad_nonce_out(&nonce, &[], &[], &mut inline).expect("encryption");
+    let n = key.encrypt_nonce_out(&nonce, &[], &[], &mut inline).expect("encryption");
     assert_eq!(n, 16);
-    assert_eq!(key.decrypt_with_aad_out(&nonce, &[], &inline, &mut out).expect("decryption"), 0);
+    assert_eq!(key.decrypt_out(&nonce, &[], &inline, &mut out).expect("decryption"), 0);
     let mut dec = key.create_decryptor(&nonce);
     assert_eq!(dec.do_decrypt_out(&inline, &mut nothing).expect("the tag"), 0);
     assert_eq!(dec.do_decrypt_final().expect("an empty frame still verifies").1, 0);
@@ -964,15 +957,14 @@ fn an_inline_ciphertext_shorter_than_the_tag_is_rejected() {
 #[test]
 fn a_short_inline_ciphertext_is_rejected_the_same_way_for_a_non_empty_frame() {
     const DATA_LEN: usize = 32;
-    type Enc<'k> = CcmPacketEncryptor<'k, AES128Internal, 16, 12, 16, 16, DATA_LEN>;
-    type Dec<'k> = CcmPacketDecryptor<'k, AES128Internal, 16, 12, 16, 16, DATA_LEN>;
+    type Enc<'k> = CCMPacketEncryptor<'k, AES128Internal, 16, 12, 16, 16, DATA_LEN>;
+    type Dec<'k> = CCMPacketDecryptor<'k, AES128Internal, 16, 12, 16, 16, DATA_LEN>;
     let key = frame_key::<12, 16, 16, DATA_LEN>();
     let declared = AES128Key::<CCM<12, 16>>::from_key_material(&material::<16>(APPENDIX_C_KEY))
         .expect("the appendix key");
     let frame = [0x5Au8; DATA_LEN];
     let mut sealed = vec![0u8; Enc::encrypt_out_len(DATA_LEN)];
-    let (nonce, n) =
-        key.encrypt_with_aad_out(&mut os_rng(), b"hdr", &frame, &mut sealed).expect("seal");
+    let (nonce, n) = key.encrypt_out(&mut os_rng(), b"hdr", &frame, &mut sealed).expect("seal");
     assert_eq!(n, DATA_LEN + 16);
 
     assert_eq!(Dec::decrypt_out_len(DATA_LEN + 16), DATA_LEN);
@@ -988,9 +980,9 @@ fn a_short_inline_ciphertext_is_rejected_the_same_way_for_a_non_empty_frame() {
         };
         let mut pt = vec![0u8; Dec::decrypt_out_len(len)];
         assert!(
-            one_shot_says(declared.decrypt_with_aad_out(&nonce, b"hdr", short, &mut pt)),
+            one_shot_says(declared.decrypt_out(&nonce, b"hdr", short, &mut pt)),
             "a {len}-byte C is too short for a tag, or a shorter message with the wrong one \
-             (decrypt_with_aad_out)"
+             (decrypt_out)"
         );
         let mut dec = key.create_decryptor(&nonce);
         dec.do_update_aad(b"hdr").expect("aad");
@@ -1004,9 +996,9 @@ fn a_short_inline_ciphertext_is_rejected_the_same_way_for_a_non_empty_frame() {
 
     // ...and the accepted length, through both, so the loop's bound is not off by one.
     let mut pt = vec![0u8; Dec::decrypt_out_len(sealed.len())];
-    assert_eq!(declared.decrypt_with_aad_out(&nonce, b"hdr", &sealed, &mut pt).expect("open"), 32);
+    assert_eq!(declared.decrypt_out(&nonce, b"hdr", &sealed, &mut pt).expect("open"), 32);
     assert_eq!(&pt[..], &frame[..]);
-    assert_eq!(key.decrypt_with_aad_out(&nonce, b"hdr", &sealed, &mut pt).expect("open"), 32);
+    assert_eq!(key.decrypt_out(&nonce, b"hdr", &sealed, &mut pt).expect("open"), 32);
     assert_eq!(&pt[..], &frame[..]);
 }
 
@@ -1025,17 +1017,14 @@ fn undersized_output_buffers_are_refused() {
 
     let mut too_small = [0u8; 39];
     assert_eq!(
-        buffer_len_error(key.encrypt_with_aad_nonce_out(&nonce, &[], &plaintext, &mut too_small)),
+        buffer_len_error(key.encrypt_nonce_out(&nonce, &[], &plaintext, &mut too_small)),
         Some(40)
     );
 
     let mut ct = [0u8; 40];
-    key.encrypt_with_aad_nonce_out(&nonce, &[], &plaintext, &mut ct).expect("encryption");
+    key.encrypt_nonce_out(&nonce, &[], &plaintext, &mut ct).expect("encryption");
     let mut too_small = [0u8; 23];
-    assert_eq!(
-        buffer_len_error(key.decrypt_with_aad_out(&nonce, &[], &ct, &mut too_small)),
-        Some(24)
-    );
+    assert_eq!(buffer_len_error(key.decrypt_out(&nonce, &[], &ct, &mut too_small)), Some(24));
 }
 
 /// The construction suite for both keys: the type, binding and strength policy of
@@ -1081,7 +1070,7 @@ fn each_direction_has_its_own_methods() {
 
 // ---- memory ------------------------------------------------------------------------------
 
-/// Pins the sizes: the fixed-frame pair is the mode's `Ccm` state over a borrowed schedule (96 B
+/// Pins the sizes: the fixed-frame pair is the mode's `CCMWorker` state over a borrowed schedule (96 B
 /// at every key length, independent of `NONCE_LEN`/`TAG_LEN`) plus the `AAD_LEN` buffer and a
 /// few words of bookkeeping, independent of `DATA_LEN`.
 #[test]
@@ -1089,28 +1078,28 @@ fn sizes_match_the_documented_memory_table() {
     use core::mem::size_of;
 
     // The pair holds no payload: a 4 KiB frame costs exactly what a 16-byte one does.
-    let enc_64 = size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, 12, 16, 64, 4096>>();
-    assert_eq!(enc_64, size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, 12, 16, 64, 16>>());
+    let enc_64 = size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, 12, 16, 64, 4096>>();
+    assert_eq!(enc_64, size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, 12, 16, 64, 16>>());
     assert_eq!(
         enc_64,
         96 + 64 + 16,
-        "the `Ccm` state, the AAD buffer, its length and the phase flag"
+        "the `CCMWorker` state, the AAD buffer, its length and the phase flag"
     );
     assert_eq!(
-        size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, 12, 16, 4096, 4096>>() - enc_64,
+        size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, 12, 16, 4096, 4096>>() - enc_64,
         4096 - 64,
         "the value grows by exactly the AAD capacity"
     );
     // Independent of NONCE_LEN and TAG_LEN: the nonce lives inside the counter template and the
     // tag is assembled at finalization, not held.
-    assert_eq!(enc_64, size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, 7, 4, 64, 4096>>());
-    assert_eq!(enc_64, size_of::<CcmPacketEncryptor<'_, AES128Internal, 16, 13, 16, 64, 4096>>());
+    assert_eq!(enc_64, size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, 7, 4, 64, 4096>>());
+    assert_eq!(enc_64, size_of::<CCMPacketEncryptor<'_, AES128Internal, 16, 13, 16, 64, 4096>>());
     // The key schedule stays in the key, so the key length makes no difference.
-    assert_eq!(size_of::<CcmPacketEncryptor<'_, AES192Internal, 16, 12, 16, 64, 4096>>(), enc_64);
-    assert_eq!(size_of::<CcmPacketEncryptor<'_, AES256Internal, 16, 12, 16, 64, 4096>>(), enc_64);
+    assert_eq!(size_of::<CCMPacketEncryptor<'_, AES192Internal, 16, 12, 16, 64, 4096>>(), enc_64);
+    assert_eq!(size_of::<CCMPacketEncryptor<'_, AES256Internal, 16, 12, 16, 64, 4096>>(), enc_64);
     // The decryptor adds the tag it holds back and that tag's length.
-    let dec_64 = size_of::<CcmPacketDecryptor<'_, AES128Internal, 16, 12, 16, 64, 4096>>();
-    assert_eq!(dec_64, size_of::<CcmPacketDecryptor<'_, AES128Internal, 16, 12, 16, 64, 16>>());
+    let dec_64 = size_of::<CCMPacketDecryptor<'_, AES128Internal, 16, 12, 16, 64, 4096>>();
+    assert_eq!(dec_64, size_of::<CCMPacketDecryptor<'_, AES128Internal, 16, 12, 16, 64, 16>>());
     assert_eq!(dec_64, enc_64 + 16 + 8);
 }
 
@@ -1231,14 +1220,12 @@ fn supplied_nonce_forms_agree_with_the_in_place_one_shot_at_any_a1_nonce_length(
         key.encrypt_detached_nonce_out(&nonce, &aad, &frame, &mut detached).expect("seal");
     assert_eq!(n, 48);
     let mut direct = frame;
-    let direct_tag = CCM::<13, 8>::encrypt_detached_inplace_nonce(&perm, &nonce, &aad, &mut direct)
-        .expect("in place");
+    let (_, direct_tag) =
+        CCM::<13, 8>::encrypt_detached_inplace_nonce(&perm, &nonce, &aad, &mut direct)
+            .expect("in place");
     assert_eq!((detached, tag), (direct, direct_tag), "the two routes to Sec 6.1 agree");
     let mut inline = [0u8; 56];
-    assert_eq!(
-        key.encrypt_with_aad_nonce_out(&nonce, &aad, &frame, &mut inline).expect("seal"),
-        56
-    );
+    assert_eq!(key.encrypt_nonce_out(&nonce, &aad, &frame, &mut inline).expect("seal"), 56);
     assert_eq!(&inline[..48], &detached);
     assert_eq!(&inline[48..], &tag);
 
@@ -1257,7 +1244,7 @@ fn supplied_nonce_forms_agree_with_the_in_place_one_shot_at_any_a1_nonce_length(
         48
     );
     assert_eq!(opened, frame);
-    assert_eq!(key.decrypt_with_aad_out(&nonce, &aad, &inline, &mut opened).expect("open"), 48);
+    assert_eq!(key.decrypt_out(&nonce, &aad, &inline, &mut opened).expect("open"), 48);
     assert!(matches!(
         key.decrypt_detached_out(&[0x12u8; 13], &aad, &detached, &tag, &mut opened),
         Err(SymmetricCipherError::AEADTagCheckFailed)

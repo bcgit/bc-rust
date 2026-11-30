@@ -26,17 +26,17 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::PrivateKey;
 use bouncycastle_core::traits::RNG;
-use bouncycastle_core_test_framework::signature::{CtxBehaviour, TestFrameworkSignature};
+use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_modexp::rsa::RSA2048;
 use bouncycastle_modexp::rsa::RSA3072;
 use bouncycastle_modexp::rsa::RSA4096;
 use bouncycastle_modexp::rsa::RSA8192;
+use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
 use bouncycastle_modexp::rsa::keygen::{PUBLIC_EXPONENT, is_probable_prime};
-use bouncycastle_modexp::rsa::keys::{RsaPrivateKey, RsaPublicKey};
-use bouncycastle_modexp::rsa::rsa_2048::{RSASSA_PKCS1_v1_5_SHA256, RSASSA_PSS_SHA256, SIG_LEN};
-use bouncycastle_modexp::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
-use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
+use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256, SIG_LEN};
+use bouncycastle_modexp::rsa::{RSAPrivateKey, RSAPublicKey};
+use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle_modexp::rsa::{rsa_3072, rsa_4096, rsa_8192};
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_utils::montgomery::widening_mul;
@@ -267,11 +267,11 @@ fn keygen_2048_meets_fips_186_5_criteria_and_signs() {
     // Every CRT component takes part in signing, so a round trip under both schemes is a
     // functional check of dP, dQ and qInv against n.
     let msg = b"signed with a freshly generated RSA-2048 key";
-    let sig = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(msg, None).unwrap();
-    pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(msg, None, &sig).unwrap();
-    assert!(pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(b"other", None, &sig).is_err());
-    let sig = sk.key::<RSASSA_PSS_SHA256>().sign(&mut DefaultRNG::default(), msg, None).unwrap();
-    pk.key::<RSASSA_PSS_SHA256>().verify(msg, None, &sig).unwrap();
+    let sig = sk.key::<RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(msg, ()).unwrap();
+    pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(msg, (), &sig).unwrap();
+    assert!(pk.key::<RSA2048_PKCS1_v1_5_SHA256>().verify(b"other", (), &sig).is_err());
+    let sig = sk.key::<RSA2048_PSS_SHA256>().sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    pk.key::<RSA2048_PSS_SHA256>().verify(msg, (), &sig).unwrap();
 
     // Two generations give two keys.
     let (pk2, _) = RSA2048::keygen(&mut DefaultRNG::default()).unwrap();
@@ -282,8 +282,8 @@ fn keygen_2048_meets_fips_186_5_criteria_and_signs() {
 /// pass theirs (the fixed-key runs elsewhere in this crate exist because keygen used not to).
 #[test]
 fn conformance_suite_with_generated_keys() {
-    TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused).test_deterministic_signature::<RSASSA_PKCS1_v1_5_SHA256, RsaPublicKey<RSASSA_PKCS1_v1_5_SHA256>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA256>, SIG_LEN>(
-            || RSA2048::keygen(&mut DefaultRNG::default()).map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA256>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA256>())), false);
+    TestFrameworkSignature::new().test_deterministic_signature::<RSA2048_PKCS1_v1_5_SHA256, RSAPublicKey<RSA2048_PKCS1_v1_5_SHA256>, RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, SIG_LEN>(
+            || RSA2048::keygen(&mut DefaultRNG::default()).map(|(pk, sk)| (pk.into_key::<RSA2048_PKCS1_v1_5_SHA256>(), sk.into_key::<RSA2048_PKCS1_v1_5_SHA256>())), false);
 }
 
 #[test]
@@ -295,8 +295,8 @@ fn keygen_3072_meets_fips_186_5_criteria_and_signs() {
         4,
     );
     let msg = b"signed with a freshly generated RSA-3072 key";
-    let sig = sk.key::<rsa_3072::RSASSA_PKCS1_v1_5_SHA384>().sign_deterministic(msg, None).unwrap();
-    pk.key::<rsa_3072::RSASSA_PKCS1_v1_5_SHA384>().verify(msg, None, &sig).unwrap();
+    let sig = sk.key::<rsa_3072::RSA3072_PKCS1_v1_5_SHA384>().sign_deterministic(msg, ()).unwrap();
+    pk.key::<rsa_3072::RSA3072_PKCS1_v1_5_SHA384>().verify(msg, (), &sig).unwrap();
 }
 
 #[test]
@@ -309,11 +309,9 @@ fn keygen_4096_meets_fips_186_5_criteria_and_signs() {
         4,
     );
     let msg = b"signed with a freshly generated RSA-4096 key";
-    let sig = sk
-        .key::<rsa_4096::RSASSA_PSS_SHA512>()
-        .sign(&mut DefaultRNG::default(), msg, None)
-        .unwrap();
-    pk.key::<rsa_4096::RSASSA_PSS_SHA512>().verify(msg, None, &sig).unwrap();
+    let sig =
+        sk.key::<rsa_4096::RSA4096_PSS_SHA512>().sign(msg, (), &mut DefaultRNG::default()).unwrap();
+    pk.key::<rsa_4096::RSA4096_PSS_SHA512>().verify(msg, (), &sig).unwrap();
 }
 
 #[test]
@@ -326,8 +324,8 @@ fn keygen_8192_meets_fips_186_5_criteria_and_signs() {
         4,
     );
     let msg = b"signed with a freshly generated RSA-8192 key";
-    let sig = sk.key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(msg, None).unwrap();
-    pk.key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().verify(msg, None, &sig).unwrap();
+    let sig = sk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(msg, ()).unwrap();
+    pk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().verify(msg, (), &sig).unwrap();
 }
 
 /// An RNG whose every output is the byte `fill`, reporting `strength`.

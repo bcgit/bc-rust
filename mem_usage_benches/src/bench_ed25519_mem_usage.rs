@@ -21,12 +21,14 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use bouncycastle::core::hazmat::FixedSeedRNG;
 use bouncycastle::core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 };
 use bouncycastle::core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle::ec::ed::ed25519::{Ed25519PrivateKey, Ed25519PublicKey, keygen, keygen_out};
+use bouncycastle::ec::ed::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
 use std::hint::black_box;
 
 /// The private key of RFC 8032 Section 7.1's TEST SHA(abc) and Section 7.3's TEST abc.
@@ -112,7 +114,7 @@ fn bench_ed25519_keygen() {
     eprintln!("Ed25519/KeyGen");
 
     measure(|| {
-        let (pk, _sk) = keygen(&mut FixedSeedRNG::new(SK)).unwrap();
+        let (pk, _sk) = Ed25519PrivateKey::generate(&mut FixedSeedRNG::new(SK)).unwrap();
         print!("{:x?}", pk.encode());
     });
 }
@@ -123,7 +125,7 @@ fn bench_ed25519_keygen_out() {
 
     let mut sk = Ed25519PrivateKey::zeroized();
     measure(|| {
-        keygen_out(&mut FixedSeedRNG::new(SK), &mut sk).unwrap();
+        Ed25519PrivateKey::generate_out(&mut FixedSeedRNG::new(SK), &mut sk).unwrap();
         print!("{:x?}", sk.pub_key().unwrap().encode());
     });
 }
@@ -177,7 +179,7 @@ fn bench_ed25519_sign() {
 
     let sk = load_sk();
     measure(|| {
-        let sig = sk.sign_deterministic(&MSG, None).unwrap();
+        let sig = sk.sign_deterministic(&MSG, ()).unwrap();
         print!("{:x?}", sig);
     });
 }
@@ -188,7 +190,7 @@ fn bench_ed25519_verify() {
 
     let pk = load_pk();
     measure(|| {
-        pk.verify(&MSG, None, &SIG).unwrap();
+        pk.verify(&MSG, (), &SIG).unwrap();
         print!("ok");
     });
 }
@@ -199,7 +201,7 @@ fn bench_ed25519ph_sign() {
 
     let sk = load_sk();
     measure(|| {
-        let mut signer = sk.as_prehash().create_signer_deterministic(None).unwrap();
+        let mut signer = sk.as_prehash().create_signer_deterministic(b"").unwrap();
         signer.do_update(&MSG_PH);
         let sig = signer.do_final().unwrap();
         print!("{:x?}", sig);
@@ -212,7 +214,7 @@ fn bench_ed25519ph_verify() {
 
     let pk = load_pk();
     measure(|| {
-        let mut verifier = pk.as_prehash().create_verifier(None).unwrap();
+        let mut verifier = pk.as_prehash().create_verifier(b"").unwrap();
         verifier.do_update(&MSG_PH);
         verifier.do_verify_final(&SIG_PH).unwrap();
         print!("ok");

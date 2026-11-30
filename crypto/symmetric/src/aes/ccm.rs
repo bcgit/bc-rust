@@ -4,7 +4,7 @@
 use crate::Direction;
 use crate::aes::AES_BLOCK_LEN;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::{CcmPacketDecryptor, CcmPacketEncryptor};
+use crate::modes::{CCMPacketDecryptor, CCMPacketEncryptor};
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -13,8 +13,8 @@ use crate::aes::AES128Key;
 use crate::{Decrypting, Encrypting};
 #[allow(unused_imports)]
 use bouncycastle_core::symmetric_key::{
-    AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey, AeadDecryptionKey, AeadEncryptionKey,
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey,
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
 };
 #[allow(unused_imports)]
 use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor};
@@ -38,7 +38,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// draws the nonce and whose `create_encryptor_nonce` and `_nonce` one-shots take the caller's;
 /// a drawn nonce needs `NONCE_LEN` of at least 12, a supplied one any A.1 length. `NONCE_LEN` must be 7..=13
 /// and `TAG_LEN` one of 4, 6, 8, 10, 12, 14, 16 (A.1); anything else is a compile error. Use
-/// [`CCM_NONCE_LEN`] and [`CCM_TAG_LEN`] if you have no reason to choose. See [`CcmPacketEncryptor`]
+/// [`CCM_NONCE_LEN`] and [`CCM_TAG_LEN`] if you have no reason to choose. See [`CCMPacketEncryptor`]
 /// for the rules.
 ///
 /// See [`crate::modes::ccm`] for details on the Counter with CBC-MAC construction.
@@ -52,15 +52,15 @@ pub const CCM_TAG_LEN: usize = 16;
 /// in the type as the const parameter `DATA_LEN` -- the fixed frame of a packet protocol -- hold
 /// back nothing but up to `AAD_LEN` bytes of AAD, and refuse any other amount of payload. They
 /// come from a key, [`AES128Key`]`<CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>>` and friends,
-/// through the [`AeadEncryptionKey`] / [`AeadDecryptionKey`] pair, whose one-shots take the
+/// through the [`AEADEncryptionKey`] / [`AEADDecryptionKey`] pair, whose one-shots take the
 /// frame length too. The nonce is drawn from the caller's RNG unless supplied through the
 /// `_nonce` forms, which CCM permits because it requires the nonce to be unique but not random
 /// (Sec 5.3), so a caller with a counter can do better than a draw from a DRBG.
 ///
 /// A message of any length goes through the other key, [`AES128Key`]`<CCM<NONCE_LEN, TAG_LEN>>`
-/// and friends: its [`AeadDeclaredEncryptionKey`] / [`AeadDeclaredDecryptionKey`] constructors take
+/// and friends: its [`AEADDeclaredEncryptionKey`] / [`AEADDeclaredDecryptionKey`] constructors take
 /// the AAD and payload lengths, so its workers hold nothing back, and its in-place one-shots
-/// ([`AeadInPlaceEncryptionKey`] / [`AeadInPlaceDecryptionKey`]) take any length with no second
+/// ([`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`]) take any length with no second
 /// buffer.
 ///
 /// # The nonce and tag length are parametrizable
@@ -106,7 +106,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// use bouncycastle_symmetric::aes::AES128Key;
 /// use bouncycastle_symmetric::modes::CCM_Packet;
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -151,7 +151,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// use bouncycastle_symmetric::aes::{AES256Key, CCM_NONCE_LEN, CCM_TAG_LEN};
 /// use bouncycastle_symmetric::modes::CCM;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, FromKeyMaterial};
 ///
 /// let material = KeyMaterial256::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey)
 ///     .expect("a 32-byte symmetric cipher key");
@@ -165,17 +165,17 @@ pub const CCM_TAG_LEN: usize = 16;
 /// let aad = b"header, sent in the clear";
 /// let message = b"a message of no particular length";
 ///
-/// let sealed = key.encrypt_with_aad_nonce(&nonce, aad, message).expect("encryption");
+/// let sealed = key.encrypt_nonce(&nonce, aad, message).expect("encryption");
 /// assert_eq!(sealed.len(), message.len() + CCM_TAG_LEN, "the ciphertext plus the tag");
 ///
-/// let opened = key.decrypt_with_aad(&nonce, aad, &sealed).expect("decryption");
+/// let opened = key.decrypt(&nonce, aad, &sealed).expect("decryption");
 /// assert_eq!(&opened[..], message);
 ///
 /// // Tampering with either the ciphertext or the associated data fails the tag check.
 /// let mut tampered = sealed.clone();
 /// tampered[0] ^= 1;
-/// assert!(key.decrypt_with_aad(&nonce, aad, &tampered).is_err());
-/// assert!(key.decrypt_with_aad(&nonce, b"other header", &sealed).is_err());
+/// assert!(key.decrypt(&nonce, aad, &tampered).is_err());
+/// assert!(key.decrypt(&nonce, b"other header", &sealed).is_err());
 /// ```
 ///
 /// ## In place
@@ -186,7 +186,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// use bouncycastle_symmetric::aes::AES128Key;
 /// use bouncycastle_symmetric::modes::CCM;
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial};
 ///
 /// let material = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 ///     .expect("a 16-byte symmetric cipher key");
@@ -195,7 +195,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// let nonce = [0x02u8; 12];
 ///
 /// let mut buf = *b"a short packet";
-/// let tag = key.encrypt_detached_inplace_nonce(&nonce, &[], &mut buf).expect("encryption");
+/// let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, &[], &mut buf).expect("encryption");
 /// key.decrypt_detached_inplace(&nonce, &[], &mut buf, &tag).expect("decryption");
 /// assert_eq!(&buf, b"a short packet");
 /// ```
@@ -238,8 +238,8 @@ pub type AES_CCM_128<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, AES128Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, AES128Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, AES128Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, AES128Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;
 
 /// AES-192 in CCM mode, as an [`AEADCipherEncryptor`] or [`AEADCipherDecryptor`] by `Dir`. See [`AES_CCM_128`].
@@ -252,8 +252,8 @@ pub type AES_CCM_192<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, AES192Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, AES192Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, AES192Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, AES192Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;
 
 /// AES-256 in CCM mode, as an [`AEADCipherEncryptor`] or [`AEADCipherDecryptor`] by `Dir`. See [`AES_CCM_128`].
@@ -266,6 +266,6 @@ pub type AES_CCM_256<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, AES256Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, AES256Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, AES256Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, AES256Internal, AES_BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;

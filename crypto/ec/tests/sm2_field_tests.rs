@@ -1,4 +1,4 @@
-//! Known-answer tests for [`Sm2FieldElement`] arithmetic. Expected values computed independently
+//! Known-answer tests for [`SM2FieldElement`] arithmetic. Expected values computed independently
 //! in Python:
 //!
 //! ```text
@@ -7,7 +7,7 @@
 //! vals = [random.randrange(1, p) for _ in range(3)]
 //! ```
 
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 
 const VALS_0: [u64; 4] =
     [0xa5a1f45ea143fd85, 0xb169fcb29ca305fd, 0xb041efa5f7f9075e, 0x8273a708ddcf1813];
@@ -48,8 +48,8 @@ const NEG_2: [u64; 4] =
 const INV_2: [u64; 4] =
     [0xe8af5ae64649385b, 0x6a4ae6428703f329, 0xa3206cd2ad67c05f, 0x4af82ae209016e95];
 
-fn fe(limbs: [u64; 4]) -> Sm2FieldElement {
-    Sm2FieldElement::from_limbs(limbs)
+fn fe(limbs: [u64; 4]) -> SM2FieldElement {
+    SM2FieldElement::from_limbs(limbs)
 }
 
 #[test]
@@ -84,11 +84,11 @@ fn known_answer_negate_and_invert() {
 fn identities() {
     let vals = [VALS_0, VALS_1, VALS_2].map(fe);
     for &v in &vals {
-        assert_eq!(v.add(&Sm2FieldElement::ZERO), v, "x + 0 == x");
-        assert_eq!(v.mul(&Sm2FieldElement::ONE), v, "x * 1 == x");
-        assert_eq!(v.sub(&v), Sm2FieldElement::ZERO, "x - x == 0");
-        assert_eq!(v.add(&v.negate()), Sm2FieldElement::ZERO, "x + (-x) == 0");
-        assert_eq!(v.mul(&v.invert()), Sm2FieldElement::ONE, "x * x^-1 == 1");
+        assert_eq!(v.add(&SM2FieldElement::ZERO), v, "x + 0 == x");
+        assert_eq!(v.mul(&SM2FieldElement::ONE), v, "x * 1 == x");
+        assert_eq!(v.sub(&v), SM2FieldElement::ZERO, "x - x == 0");
+        assert_eq!(v.add(&v.negate()), SM2FieldElement::ZERO, "x + (-x) == 0");
+        assert_eq!(v.mul(&v.invert()), SM2FieldElement::ONE, "x * x^-1 == 1");
     }
 }
 
@@ -113,7 +113,7 @@ fn eq_detects_a_difference_in_any_limb() {
 #[test]
 fn from_limbs_reduces_out_of_range_input() {
     use bouncycastle_ec::hazmat::sm2::P_LIMBS;
-    assert_eq!(fe(P_LIMBS), Sm2FieldElement::ZERO);
+    assert_eq!(fe(P_LIMBS), SM2FieldElement::ZERO);
 }
 
 /// xorshift64* PRNG, fixed seed: deterministic across runs, needs no external dependency.
@@ -149,8 +149,8 @@ fn algebraic_identities_over_many_pseudorandom_values() {
         assert_eq!(a.mul(&b.add(&c)), a.mul(&b).add(&a.mul(&c)), "mul distributes over add");
         assert_eq!(a.sub(&b).add(&b), a, "(a - b) + b == a");
         assert_eq!(a.add(&b).sub(&b), a, "(a + b) - b == a");
-        if a != Sm2FieldElement::ZERO {
-            assert_eq!(a.mul(&a.invert()), Sm2FieldElement::ONE, "a * a^-1 == 1");
+        if a != SM2FieldElement::ZERO {
+            assert_eq!(a.mul(&a.invert()), SM2FieldElement::ONE, "a * a^-1 == 1");
         }
     }
 }
@@ -295,9 +295,9 @@ fn square_agrees_with_mul() {
 /// would be caught.
 #[test]
 fn is_zero_distinguishes_zero_from_every_nonzero_limb_position() {
-    assert!(Sm2FieldElement::ZERO.is_zero().to_bool());
+    assert!(SM2FieldElement::ZERO.is_zero().to_bool());
     assert!(fe(bouncycastle_ec::hazmat::sm2::P_LIMBS).is_zero().to_bool(), "p reduces to 0");
-    assert!(!Sm2FieldElement::ONE.is_zero().to_bool());
+    assert!(!SM2FieldElement::ONE.is_zero().to_bool());
     for limb_idx in 0..4 {
         let mut limbs = [0u64; 4];
         limbs[limb_idx] = 1;
@@ -318,10 +318,10 @@ fn known_answer_add_carry_and_sub_borrow_at_the_extremes() {
     let two = fe([0x0000000000000002, 0x0000000000000000, 0x0000000000000000, 0x0000000000000000]);
 
     assert_eq!(p_minus_1.add(&p_minus_1), p_minus_2, "(p-1) + (p-1) == p-2");
-    assert_eq!(p_minus_1.add(&Sm2FieldElement::ONE), Sm2FieldElement::ZERO, "(p-1) + 1 == 0");
-    assert_eq!(Sm2FieldElement::ZERO.sub(&Sm2FieldElement::ONE), p_minus_1, "0 - 1 == p-1");
-    assert_eq!(Sm2FieldElement::ONE.sub(&p_minus_1), two, "1 - (p-1) == 2");
-    assert_eq!(p_minus_1.negate(), Sm2FieldElement::ONE, "-(p-1) == 1");
-    assert_eq!(Sm2FieldElement::ONE.invert(), Sm2FieldElement::ONE, "1^-1 == 1");
+    assert_eq!(p_minus_1.add(&SM2FieldElement::ONE), SM2FieldElement::ZERO, "(p-1) + 1 == 0");
+    assert_eq!(SM2FieldElement::ZERO.sub(&SM2FieldElement::ONE), p_minus_1, "0 - 1 == p-1");
+    assert_eq!(SM2FieldElement::ONE.sub(&p_minus_1), two, "1 - (p-1) == 2");
+    assert_eq!(p_minus_1.negate(), SM2FieldElement::ONE, "-(p-1) == 1");
+    assert_eq!(SM2FieldElement::ONE.invert(), SM2FieldElement::ONE, "1^-1 == 1");
     assert_eq!(p_minus_1.invert(), p_minus_1, "(p-1)^-1 == p-1, since (p-1)^2 == 1");
 }

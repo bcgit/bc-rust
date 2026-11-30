@@ -18,10 +18,11 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{AlgorithmInfo, BlockCipherDecryptor, BlockCipherEncryptor};
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
-use bouncycastle_symmetric::modes::hazmat::ecb::Ecb;
+use bouncycastle_symmetric::modes::hazmat::ecb::ECBWorker;
 use bouncycastle_symmetric::modes::{
-    CBC, Cbc, CcmDecryptor, CcmEncryptor, CcmPacketDecryptor, CcmPacketEncryptor, Cfb, Cfb8, Cmac,
-    Ctr, Gcm, Gmac, Kw, Kwp, Ofb, Tkw,
+    CBC, CBCWorker, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor, CCMPacketEncryptor, CFB8Worker,
+    CFBWorker, CMACWorker, CTRWorker, GCMWorker, GMACWorker, KWPWorker, KWWorker, OFBWorker,
+    TKWWorker,
 };
 use bouncycastle_symmetric::padding::{
     PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
@@ -82,26 +83,26 @@ macro_rules! not_clone {
 #[test]
 fn cipher_workers_are_not_clone() {
     not_clone!(
-        Cbc<'static, P, Encrypting, 16>,
-        Cbc<'static, P, Decrypting, 16>,
-        PaddedBlockCipherEncryptor<Cbc<'static, P, Encrypting, 16>, PKCS7, 16, 16>,
-        PaddedBlockCipherDecryptor<Cbc<'static, P, Decrypting, 16>, PKCS7, 16, 16>,
-        Cfb<'static, P, Encrypting, 16>,
-        Cfb<'static, P, Decrypting, 16>,
-        Cfb8<'static, P, Encrypting, 16>,
-        Cfb8<'static, P, Decrypting, 16>,
-        Ctr<'static, P, Encrypting, 16, 12>,
-        Ctr<'static, P, Decrypting, 16, 12>,
-        Ofb<'static, P, Encrypting, 16>,
-        Ofb<'static, P, Decrypting, 16>,
-        Ecb<'static, P, Encrypting, 16>,
-        Ecb<'static, P, Decrypting, 16>,
-        Gcm<'static, P, Encrypting, 16>,
-        Gcm<'static, P, Decrypting, 16>,
-        CcmEncryptor<'static, P, 12, 16>,
-        CcmDecryptor<'static, P, 12, 16>,
-        CcmPacketEncryptor<'static, P, 16, 12, 16, 64, 1024>,
-        CcmPacketDecryptor<'static, P, 16, 12, 16, 64, 1024>,
+        CBCWorker<'static, P, Encrypting, 16>,
+        CBCWorker<'static, P, Decrypting, 16>,
+        PaddedBlockCipherEncryptor<CBCWorker<'static, P, Encrypting, 16>, PKCS7, 16, 16>,
+        PaddedBlockCipherDecryptor<CBCWorker<'static, P, Decrypting, 16>, PKCS7, 16, 16>,
+        CFBWorker<'static, P, Encrypting, 16>,
+        CFBWorker<'static, P, Decrypting, 16>,
+        CFB8Worker<'static, P, Encrypting, 16>,
+        CFB8Worker<'static, P, Decrypting, 16>,
+        CTRWorker<'static, P, Encrypting, 16, 12>,
+        CTRWorker<'static, P, Decrypting, 16, 12>,
+        OFBWorker<'static, P, Encrypting, 16>,
+        OFBWorker<'static, P, Decrypting, 16>,
+        ECBWorker<'static, P, Encrypting, 16>,
+        ECBWorker<'static, P, Decrypting, 16>,
+        GCMWorker<'static, P, Encrypting, 16>,
+        GCMWorker<'static, P, Decrypting, 16>,
+        CCMEncryptor<'static, P, 12, 16>,
+        CCMDecryptor<'static, P, 12, 16>,
+        CCMPacketEncryptor<'static, P, 16, 12, 16, 64, 1024>,
+        CCMPacketDecryptor<'static, P, 16, 12, 16, 64, 1024>,
     );
 }
 
@@ -118,17 +119,17 @@ fn wrappers_are_not_clone_over_a_clone_inner_worker() {
 #[test]
 fn mac_and_key_wrap_workers_are_not_clone() {
     not_clone!(
-        Cmac<'static, P, Encrypting, 16>,
-        Cmac<'static, P, Decrypting, 16>,
-        Gmac<'static, P, Encrypting, 16>,
-        Gmac<'static, P, Decrypting, 16>,
-        Kw<'static, P, Encrypting>,
-        Kw<'static, P, Decrypting>,
-        Kwp<'static, P, Encrypting>,
-        Kwp<'static, P, Decrypting>,
+        CMACWorker<'static, P, Encrypting, 16>,
+        CMACWorker<'static, P, Decrypting, 16>,
+        GMACWorker<'static, P, Encrypting, 16>,
+        GMACWorker<'static, P, Decrypting, 16>,
+        KWWorker<'static, P, Encrypting>,
+        KWWorker<'static, P, Decrypting>,
+        KWPWorker<'static, P, Encrypting>,
+        KWPWorker<'static, P, Decrypting>,
         // TKW is over a 64-bit block, so over TDEA.
-        Tkw<'static, TDESInternal, Encrypting>,
-        Tkw<'static, TDESInternal, Decrypting>,
+        TKWWorker<'static, TDESInternal, Encrypting>,
+        TKWWorker<'static, TDESInternal, Decrypting>,
     );
 }
 

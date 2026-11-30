@@ -19,8 +19,8 @@
 //! - [`Ascon-AEAD128`](Ascon_AEAD128) — authenticated encryption (128-bit key/nonce/tag, 128-bit
 //!   single-key security), used through [`AsconAEAD128Key`].
 //! - [`Ascon-Hash256`](AsconHash256) — hash function (256-bit digest, 128-bit security).
-//! - [`Ascon-XOF128`](AsconXof128) — extendable-output function.
-//! - [`Ascon-CXOF128`](AsconCXof128) — customized extendable-output function.
+//! - [`Ascon-XOF128`](AsconXOF128) — extendable-output function.
+//! - [`Ascon-CXOF128`](AsconCXOF128) — customized extendable-output function.
 //!
 //! # Usage Examples
 //!
@@ -47,7 +47,7 @@
 //! ```
 //! use bouncycastle_symmetric::ascon::AsconAEAD128Key;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //!
 //! let material = KeyMaterial::<16>::from_bytes_as_type(&[0x42u8; 16], KeyType::SymmetricCipherKey).unwrap();
 //! let key = AsconAEAD128Key::from_key_material(&material).unwrap();
@@ -56,11 +56,11 @@
 //! let plaintext = b"secret message";
 //!
 //! let mut ct = vec![0u8; plaintext.len() + 16]; // ciphertext || 16-byte tag
-//! let n = key.encrypt_with_aad_nonce_out(&nonce, ad, plaintext, &mut ct).unwrap();
+//! let n = key.encrypt_nonce_out(&nonce, ad, plaintext, &mut ct).unwrap();
 //! ct.truncate(n);
 //!
 //! let mut pt = vec![0u8; ct.len() - 16];
-//! let m = key.decrypt_with_aad_out(&nonce, ad, &ct, &mut pt).unwrap();
+//! let m = key.decrypt_out(&nonce, ad, &ct, &mut pt).unwrap();
 //! pt.truncate(m);
 //! assert_eq!(&pt, plaintext);
 //! ```
@@ -71,7 +71,7 @@
 //! ```
 //! use bouncycastle_symmetric::ascon::AsconAEAD128Key;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //! use bouncycastle_core::traits::{
 //!     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 //! };
@@ -99,14 +99,14 @@
 //! ```
 //!
 //! For the inline `ciphertext || tag` layout that most wire formats and files use, the key's
-//! `encrypt_with_aad_out` / `decrypt_with_aad_out` are the one-shots, with an empty AAD when
+//! `encrypt_out` / `decrypt_out` are the one-shots, with an empty AAD when
 //! there is none, and the workers are also a
 //! [`bouncycastle_core::traits::SymmetricCipherEncryptor`] /
 //! [`bouncycastle_core::traits::SymmetricCipherDecryptor`] pair for streaming it:
 //! ```
 //! use bouncycastle_symmetric::ascon::AsconAEAD128Key;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
@@ -115,19 +115,20 @@
 //! let plaintext = b"secret message!!";
 //!
 //! let mut inline = [0u8; 32]; // plaintext.len() + 16
-//! let (nonce, len) = key.encrypt_with_aad_out(&mut rng, b"aad", plaintext, &mut inline).unwrap();
+//! let (nonce, len) = key.encrypt_out(&mut rng, b"aad", plaintext, &mut inline).unwrap();
 //! assert_eq!(len, plaintext.len() + 16); // ciphertext || tag
 //! let mut recovered = [0u8; 16];
-//! let n = key.decrypt_with_aad_out(&nonce, b"aad", &inline[..len], &mut recovered).unwrap();
+//! let n = key.decrypt_out(&nonce, b"aad", &inline[..len], &mut recovered).unwrap();
 //! assert_eq!(&recovered[..n], plaintext);
 //! ```
 //!
 //! Extendable output:
 //! ```
-//! use bouncycastle_symmetric::ascon::AsconXof128;
+//! use bouncycastle_core::traits::XOFOneShot;
+//! use bouncycastle_symmetric::ascon::AsconXOF128;
 //! use bouncycastle_core::traits::XOF;
 //!
-//! let out = AsconXof128::new().xof(b"input", 64);
+//! let out = AsconXOF128::xof(b"input", 64);
 //! assert_eq!(out.len(), 64);
 //! ```
 //!
@@ -144,8 +145,8 @@
 //! | [`Ascon_AEAD128<Encrypting>`] | 96 | |
 //! | [`Ascon_AEAD128<Decrypting>`] | 96 | |
 //! | [`AsconHash256`] | 64 | [`SUSPENDED_ASCON_HASH256_STATE_LEN`] (53) |
-//! | [`AsconXof128`] | 64 | [`SUSPENDED_ASCON_XOF128_STATE_LEN`] (54) |
-//! | [`AsconCXof128`] | 64 | [`SUSPENDED_ASCON_CXOF128_STATE_LEN`] (54) |
+//! | [`AsconXOF128`] | 64 | [`SUSPENDED_ASCON_XOF128_STATE_LEN`] (54) |
+//! | [`AsconCXOF128`] | 64 | [`SUSPENDED_ASCON_CXOF128_STATE_LEN`] (54) |
 //!
 //! "In-memory size" is `core::mem::size_of` on a 64-bit target. Both directions carry the 16 bytes
 //! the decrypting side holds back in case they are the inline tag, and their count; the encrypting
@@ -165,7 +166,7 @@
 //! | `do_encrypt_out` / `do_decrypt_out` | 184 B | 216 B |
 //! | `do_encrypt_final` / `do_decrypt_final` (tag inline) | 136 B | 216 B |
 //! | `do_encrypt_final_detached_out` / `do_decrypt_final_detached_out` | 136 B | 200 B |
-//! | `encrypt_with_aad_out` / `decrypt_with_aad_out` (one-shot) | 632 B | 456 B |
+//! | `encrypt_out` / `decrypt_out` (one-shot) | 632 B | 456 B |
 //!
 //! The encrypting `create_encryptor` figure includes the call into the caller's RNG but not the
 //! RNG's own stack; the one-shots are the role traits' provided bodies, which copy the message
@@ -202,8 +203,8 @@
 //! - **Decryption tag check failure:** a ciphertext decryption whose finalization returns
 //!   `Err(SymmetricCipherError::AEADTagCheckFailed)` must be treated as tampered, and the entire
 //!   plaintext rejected. The key's one-shots
-//!   ([`bouncycastle_core::symmetric_key::AeadDecryptionKey::decrypt_detached_out`] and
-//!   [`bouncycastle_core::symmetric_key::AeadDecryptionKey::decrypt_with_aad_out`]) zeroize
+//!   ([`bouncycastle_core::symmetric_key::AEADDecryptionKey::decrypt_detached_out`] and
+//!   [`bouncycastle_core::symmetric_key::AEADDecryptionKey::decrypt_out`]) zeroize
 //!   their output buffer before returning that error. The streaming API (`do_decrypt_out` followed by
 //!   [`bouncycastle_core::traits::AEADCipherDecryptor::do_decrypt_final_detached_out`] or
 //!   [`bouncycastle_core::traits::SymmetricCipherDecryptor::do_decrypt_final`]) does not: plaintext
@@ -223,9 +224,9 @@ pub use ascon_aead128::{
     ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN, Ascon_AEAD128,
     AsconAEAD128Key,
 };
-pub use ascon_cxof128::{AsconCXof128, AsconCXof128Squeezer, SUSPENDED_ASCON_CXOF128_STATE_LEN};
+pub use ascon_cxof128::{AsconCXOF128, AsconCXOF128Squeezer, SUSPENDED_ASCON_CXOF128_STATE_LEN};
 pub use ascon_hash256::{AsconHash256, SUSPENDED_ASCON_HASH256_STATE_LEN};
-pub use ascon_xof128::{AsconXof128, AsconXof128Squeezer, SUSPENDED_ASCON_XOF128_STATE_LEN};
+pub use ascon_xof128::{AsconXOF128, AsconXOF128Squeezer, SUSPENDED_ASCON_XOF128_STATE_LEN};
 
 /// Algorithm name for Ascon-AEAD128.
 pub const ASCON_AEAD128_NAME: &str = "Ascon-AEAD128";

@@ -1,13 +1,13 @@
 //! The KDF in Double-Pipeline Mode, SP 800-108r1 Section 4.3.
 
 use crate::kbkdf::prf::sealed::Token;
-use crate::kbkdf::prf::{MAX_PRF_OUTPUT_LEN, Prf};
+use crate::kbkdf::prf::{MAX_PRF_OUTPUT_LEN, PRF};
 use crate::kbkdf::{
     CounterSize, IterationCounterPosition, check_request, derive_blocks_out, iteration_input,
     max_len,
 };
 use bouncycastle_core::errors::KDFError;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KDF};
@@ -24,33 +24,33 @@ use core::marker::PhantomData;
 /// whole fixed input data, as for [`KDF_Counter`](crate::kbkdf::KDF_Counter). An instance holds only
 /// whether and where a counter is used; using one is Section 4.3's guard against key control.
 #[allow(non_camel_case_types)]
-pub struct KDF_DoublePipeline<P: Prf> {
+pub struct KDF_DoublePipeline<P: PRF> {
     counter: Option<(CounterSize, IterationCounterPosition)>,
     _prf: PhantomData<P>,
 }
 
 // Written out rather than derived: a derive would demand `P: Clone` of the PRF marker.
-impl<P: Prf> Clone for KDF_DoublePipeline<P> {
+impl<P: PRF> Clone for KDF_DoublePipeline<P> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<P: Prf> Copy for KDF_DoublePipeline<P> {}
+impl<P: PRF> Copy for KDF_DoublePipeline<P> {}
 
-impl<P: Prf> Default for KDF_DoublePipeline<P> {
+impl<P: PRF> Default for KDF_DoublePipeline<P> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<P: Prf> Algorithm for KDF_DoublePipeline<P> {
+impl<P: PRF> Algorithm for KDF_DoublePipeline<P> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
 /// The one parameter is a readable field ([`KDF_DoublePipeline::counter`]), so the KDF
 /// describes itself: the engine is a copy.
-impl<P: Prf> KdfDescription for KDF_DoublePipeline<P> {
+impl<P: PRF> KDFDescription for KDF_DoublePipeline<P> {
     type Engine = Self;
 
     fn engine(&self) -> Result<Self, KDFError> {
@@ -58,7 +58,7 @@ impl<P: Prf> KdfDescription for KDF_DoublePipeline<P> {
     }
 }
 
-impl<P: Prf> KDF_DoublePipeline<P> {
+impl<P: PRF> KDF_DoublePipeline<P> {
     const NAME: ConstStr<48> = ConstStr::concat(&["KDF-DoublePipeline-", P::NAME]);
 
     /// The double-pipeline mode with no counter.
@@ -66,9 +66,10 @@ impl<P: Prf> KDF_DoublePipeline<P> {
         Self { counter: None, _prf: PhantomData }
     }
 
-    /// The double-pipeline mode with a counter of `r` bits at `position`.
-    pub fn with_counter(r: CounterSize, position: IterationCounterPosition) -> Self {
-        Self { counter: Some((r, position)), _prf: PhantomData }
+    /// This KDF with a counter of `r` bits at `position`.
+    pub fn with_counter(mut self, r: CounterSize, position: IterationCounterPosition) -> Self {
+        self.counter = Some((r, position));
+        self
     }
 
     /// The counter's size and position, or `None` if no counter is used.
@@ -130,7 +131,7 @@ impl<P: Prf> KDF_DoublePipeline<P> {
     }
 }
 
-impl<P: Prf> KDF for KDF_DoublePipeline<P> {
+impl<P: PRF> KDF for KDF_DoublePipeline<P> {
     /// Section 4.3 with `K_IN` the key `ikm` and `fixed_info` the fixed input data.
     ///
     /// # Errors

@@ -1,7 +1,7 @@
 //! Type alias for SM4 in CTR mode (draft-ribose-cfrg-sm4-10 Sec 8.7; NIST SP 800-38A Sec 6.5). The
 //! docs are on [`SM4_CTR`], which the module root re-exports.
 
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
@@ -26,7 +26,7 @@ pub const CTR_NONCE_LEN: usize = 12;
 ///
 /// # The nonce length is 12, so the counter is 4
 ///
-/// `Ctr` splits the counter block into a nonce and a counter by the length of its init data, and
+/// `CTRWorker` splits the counter block into a nonce and a counter by the length of its init data, and
 /// this alias, like `CTR`'s default, chooses a **12-byte nonce**, leaving the 4-byte counter that
 /// is the mode's maximum. That allows 2^32 blocks -- 64 GiB -- in one message, and past it the
 /// mode errors rather than repeating keystream. A shorter message limit in exchange for more nonce
@@ -34,7 +34,7 @@ pub const CTR_NONCE_LEN: usize = 12;
 ///
 /// Sec 8.7 takes the counter sequence `T` as an input beside the nonce and requires only that "the
 /// counter could be any sequence that does not repeat within the block size", so `nonce || counter`
-/// is one admissible choice rather than a deviation; SP 800-38A Appendix B.2, which `Ctr`
+/// is one admissible choice rather than a deviation; SP 800-38A Appendix B.2, which `CTRWorker`
 /// implements, is the same construction spelled out. The draft's own Appendix A.2.5 examples take a
 /// different one -- the whole 16-byte IV is `T_1` and the block is incremented as a unit -- which
 /// this split cannot express, so those vectors drive a reference CTR over the permutation in
@@ -76,4 +76,4 @@ pub const CTR_NONCE_LEN: usize = 12;
 /// assert_eq!(rest, [1u8; 30]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type SM4_CTR<'k, Dir> = Ctr<'k, SM4Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type SM4_CTR<'k, Dir> = CTRWorker<'k, SM4Internal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;

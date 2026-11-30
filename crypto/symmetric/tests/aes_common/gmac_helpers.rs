@@ -1,5 +1,5 @@
 //! The GMAC known-answer suites' second route: each case through `AES*Key<GMAC<T>>`, beside the
-//! `Gcm` route `acvp_gcm_helpers.rs` runs. A valid case is generated under the vector's nonce, by
+//! `GCMWorker` route `acvp_gcm_helpers.rs` runs. A valid case is generated under the vector's nonce, by
 //! the pinned-RNG and the supplied-nonce constructors alike, and verified; an invalid one must
 //! fail verification.
 
@@ -10,7 +10,7 @@ mod cmac_helpers;
 
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, NonceMacGenerationKey, NonceMacVerificationKey,
+    FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey,
 };
 use bouncycastle_core::traits::MACGenerator;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};

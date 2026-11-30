@@ -5,10 +5,10 @@
 //! [`MACVerifier`] workers. The key takes material tagged [`KeyType::MACKey`]; its const parameter
 //! is the output length `L` in bytes, 32 for `KMAC128Key` and 64 for `KMAC256Key` unless named,
 //! bound into the function rather than a truncation of it (see [`KMAC128`]), and
-//! [`KMACKeyInternal::with_params`] chooses `S`:
+//! [`KMACKeyInternal::from_key_material_with_customization`] chooses `S`:
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 //! use bouncycastle_core::traits::MACGenerator;
 //! use bouncycastle_digest::sha3::kmac::KMAC128Key;
 //!
@@ -19,7 +19,9 @@
 //! assert!(key.verify(b"Hello, world!", &tag).is_ok());
 //!
 //! // 16-byte tags, under a customization string: a different function, so a different key.
-//! let short = KMAC128Key::<16>::with_params(&material, b"My Tagged Application").unwrap();
+//! let short =
+//!     KMAC128Key::<16>::from_key_material_with_customization(&material, b"My Tagged Application")
+//!         .unwrap();
 //! let mut kmac = short.create_generator();
 //! kmac.do_update(b"Hello, ");
 //! kmac.do_update(b"world!");
@@ -28,7 +30,7 @@
 //!
 //! # KMACXOF
 //! KMACXOF, is an arbitrary-output-length form of KMAC and it implements the [`XOF`] trait.
-//! It is a separate function from its fixed-length counterpart since its *final* read ([`XOF::xof`],
+//! It is a separate function from its fixed-length counterpart since its *final* read (the inherent `xof`,
 //! [`XOFSqueezer::do_output_final`]) binds its output length so that outputs of different lengths,
 //! even over the same input, are completely unrelated (ie they don't have the problem that one is
 //! a prefix of the other).
@@ -38,7 +40,7 @@
 //! Example of `KMACXOF128`:
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 //! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 //! use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMACXOF128};
 //!
@@ -67,7 +69,7 @@ use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::XOFSqueezer;
 use bouncycastle_core::traits::{
     Algorithm, FinishToken, Hash, MACGenerator, MACVerifier, RNG, Suspendable, XOF,
@@ -242,21 +244,25 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
     ///
     /// Sec 8.4.1 requires the key to be at least as long as the security strength for approved
     /// use; that is enforced through the key's [`SecurityStrength`] tag, exactly as HMAC does,
-    /// and [`Self::with_params_allow_weak`] is the escape hatch.
+    /// and [`Self::from_key_material_with_customization_allow_weak`] is the escape hatch.
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the key is not tagged as a MAC key, or is tagged below
     /// this KMAC's security strength.
-    pub fn with_params(key: &dyn KeyMaterialTrait, customization: &[u8]) -> Result<Self, MACError> {
+    pub fn from_key_material_with_customization(
+        key: &dyn KeyMaterialTrait,
+        customization: &[u8],
+    ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
         keyed_in_own_frame(|| Ok(Self { cshake: keyed_cshake(key, customization, false)? }))
     }
 
-    /// As [`with_params`](Self::with_params) without the strength check.
+    /// As [`from_key_material_with_customization`](Self::from_key_material_with_customization)
+    /// without the strength check.
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the key is not tagged as a MAC key.
-    pub fn with_params_allow_weak(
+    pub fn from_key_material_with_customization_allow_weak(
         key: &dyn KeyMaterialTrait,
         customization: &[u8],
     ) -> Result<Self, MACError> {
@@ -268,14 +274,15 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
 impl<PARAMS: SHAKEParams, const MAC_LEN: usize> FromAnyKeyMaterial
     for KMACKeyInternal<PARAMS, MAC_LEN>
 {
-    /// No customization string; the errors are [`with_params`](Self::with_params)'s.
+    /// No customization string; the errors are those of
+    /// [`from_key_material_with_customization`](Self::from_key_material_with_customization).
     fn from_key_material(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
-        Self::with_params(key, &[])
+        Self::from_key_material_with_customization(key, &[])
     }
 
     /// As [`from_key_material`](Self::from_key_material) without the strength check.
     fn from_key_material_allow_weak(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
-        Self::with_params_allow_weak(key, &[])
+        Self::from_key_material_with_customization_allow_weak(key, &[])
     }
 
     /// Draws a key of the security strength's length (Sec 8.4.1: 16 bytes for KMAC128, 32 for
@@ -294,7 +301,7 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> FromAnyKeyMaterial
     }
 }
 
-impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MacGenerationKey<MAC_LEN>
+impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MACGenerationKey<MAC_LEN>
     for KMACKeyInternal<PARAMS, MAC_LEN>
 {
     type Generator<'k>
@@ -307,7 +314,7 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MacGenerationKey<MAC_LEN>
     }
 }
 
-impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MacVerificationKey<MAC_LEN>
+impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MACVerificationKey<MAC_LEN>
     for KMACKeyInternal<PARAMS, MAC_LEN>
 {
     type Verifier<'k>
@@ -398,8 +405,8 @@ impl<'k, PARAMS: SHAKEParams, Dir, const MAC_LEN: usize> SuspendableComponent<'k
     }
 }
 
-// `Suspendable`, keyed though KMAC is: the key goes into the sponge in `with_params` and is never
-// touched again, so a re-supplied key could neither rebuild anything nor be checked, which is
+// `Suspendable`, keyed though KMAC is: the key goes into the sponge when the key object is made
+// and is never touched again, so a re-supplied key could neither rebuild anything nor be checked, which is
 // why KMAC suspends where HMAC (whose key is wanted again for the outer `K xor opad` step) does
 // not.
 /// The suspended state is not key-free: Keccak-f is a permutation, so anyone holding the state
@@ -471,7 +478,7 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> MACVerifier<MAC_LEN>
 /// one length is a prefix of output at a longer one, the opposite of fixed-length KMAC.
 ///
 /// Read as a *final* read, it is bound, because a caller that names a length and will not be back
-/// has said what `L` is: [`XOFSqueezer::do_output_final`] and [`XOF::xof`] absorb
+/// has said what `L` is: [`XOFSqueezer::do_output_final`] and the inherent `xof` absorb
 /// `right_encode(8n)` and so produce `KMAC(K, X, 8n, S)` exactly (see [`CSHAKESqueezer`]), and
 /// the [`Hash`] view -- [`Hash::do_final`] and the inherent [`hash`](Self::hash) and
 /// [`hash_out`](Self::hash_out) -- does the same at the nominal [`Hash::output_len`], since a
@@ -489,7 +496,8 @@ impl<PARAMS: SHAKEParams> Algorithm for KMACXOFInternal<PARAMS> {
 impl<PARAMS: SHAKEParams> KMACXOFInternal<PARAMS> {
     /// A new KMACXOF under `key`, optionally customized by `customization`.
     ///
-    /// The key requirements are [`KMACKeyInternal::with_params`]'s: tagged as a MAC key, and at
+    /// The key requirements are
+    /// [`KMACKeyInternal::from_key_material_with_customization`]'s: tagged as a MAC key, and at
     /// least the security strength unless `allow_weak_key`.
     ///
     /// # Errors
@@ -587,6 +595,27 @@ impl<PARAMS: SHAKEParams> Hash for KMACXOFInternal<PARAMS> {
     }
 }
 
+impl<PARAMS: SHAKEParams> KMACXOFInternal<PARAMS> {
+    /// One-shot: absorbs `data` and produces `result_len` bytes, read as
+    /// [`XOFSqueezer::do_output_final`]
+    /// reads them. [`XOFOneShot`](bouncycastle_core::traits::XOFOneShot) is for the XOFs that
+    /// take no parameters; here they come with the instance, so the one-shot is a method.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn xof(self, data: &[u8], result_len: usize) -> alloc::vec::Vec<u8> {
+        let mut output = alloc::vec![0u8; result_len];
+        self.xof_out(data, &mut output);
+        output
+    }
+
+    /// As [`Self::xof`], into `output`, which is zeroized first; returns the bytes written.
+    pub fn xof_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
+        self.do_update(data);
+        self.finish_xof_into(&bouncycastle_core::hazmat::finish_token(), output)
+    }
+}
+
 impl<PARAMS: SHAKEParams> XOF for KMACXOFInternal<PARAMS> {
     type Squeezer = CSHAKESqueezer<PARAMS>;
 
@@ -628,7 +657,7 @@ impl<PARAMS: SHAKEParams> KMACXOFInternal<PARAMS> {
     /// length. Afterwards the value has begun producing output: the caller lets it drop, as
     /// after a hash final, which is what the token stands for (see [`FinishToken`]). A second
     /// call continues the stream the first read chose; anything else that would absorb or
-    /// finish again ([`Hash::do_update`], the hash finals, [`XOF::into_squeezer`], [`XOF::xof`])
+    /// finish again ([`Hash::do_update`], the hash finals, [`XOF::into_squeezer`])
     /// panics from this call on, read or not, in every build, and produces nothing.
     ///
     /// [`XOFSqueezer::do_output_final`]: bouncycastle_core::traits::XOFSqueezer::do_output_final

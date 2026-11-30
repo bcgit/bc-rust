@@ -156,6 +156,9 @@ impl<const BLOCK_LEN: usize> BlockCipherPadding<BLOCK_LEN> for PKCS7 {
 /// formats that are defined on whole blocks (and, when used with ECB, with the raw block-by-block
 /// operation they specify) while keeping the arbitrary-length API shape.
 ///
+/// For whole blocks already in a buffer, [`Blocks`](crate::modes::Blocks) is the same
+/// transformation in place, with no final call: `CBC<Blocks>` rather than `CBC<NoPadding>`.
+///
 /// It offers nothing that authentication would; see this module's "Security Considerations".
 #[derive(Debug, Clone, Copy)]
 pub struct NoPadding;

@@ -1,53 +1,47 @@
 //! TupleHash, the tuple-hashing function of NIST SP 800-185 Sec 5.
 //!
 //! # TupleHash
-//! TupleHash is a [`Hash`] over a sequence of strings rather than one string: each
-//! [`Hash::do_update`] call is one tuple element, so the chunking is part of the input.
-//!
-//! The advantage of TupleHash over straight SHAKE is that `TupleHash( ("ab", "cd") )` and `TupleHash( ("a", "bcd") )`
-//! yield unrelated outputs.
-//!
-//! `TupleHash` has two interfaces: `.hash_tuple()` which takes an array-of-arrays, or successive calls to `.do_update()`.
+//! TupleHash hashes a sequence of strings rather than one string, so `TupleHash( ("ab", "cd") )`
+//! and `TupleHash( ("a", "bcd") )` are unrelated. An element is appended whole, with
+//! `do_update_element`; for that reason the types here do not implement
+//! [`Hash`](bouncycastle_core::traits::Hash), whose `do_update` promises that the chunking of the
+//! input does not matter.
 //!```
 //! # #[cfg(feature = "alloc")] {
-//! use bouncycastle_core::traits::Hash;
 //! use bouncycastle_digest::sha3::tuplehash::TupleHash128;
 //!
 //! // .hash_tuple() takes tuples as an array of arrays
 //! let tuple: [&[u8]; 2] = [b"user id", b"session"];
 //! let output: Vec<u8> = TupleHash128::new(b"", 32).unwrap().hash_tuple(&tuple);
 //!
-//! // The same computation, one element per .do_update()
+//! // The same computation, one element per .do_update_element()
 //! let mut th = TupleHash128::new(b"", 32).unwrap();
-//! th.do_update(b"user id");
-//! th.do_update(b"session");
+//! th.do_update_element(b"user id");
+//! th.do_update_element(b"session");
 //! assert_eq!(th.do_final(), output);
 //! # }
 //! ```
 //!
 //! # TupleHashXOF
-//! TupleHashXOF, is an arbitrary-output-length form of TupleHash and it implements the [`XOF`] trait.
-//! It is a separate function from its fixed-length counterpart since its *final* read ([`XOF::xof`],
-//! [`XOFSqueezer::do_output_final`]) binds its output length so that outputs of different lengths,
-//! even over the same input, are completely unrelated (ie they don't have the problem that one is
-//! a prefix of the other).
+//! TupleHashXOF is the arbitrary-output-length form. It is a separate function from its
+//! fixed-length counterpart, and its squeezer's *final* read
+//! ([`XOFSqueezer::do_output_final`]) binds the output length, so that outputs of different
+//! lengths over the same input are unrelated.
 //!
 //! See [`TupleHashXOF128`] for detail.
-//!
-//! Example of `TupleHashXOF128`:
 //!```
 //! # #[cfg(feature = "alloc")] {
-//! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
+//! use bouncycastle_core::traits::XOFSqueezer;
 //! use bouncycastle_digest::sha3::tuplehash::{TupleHash128, TupleHashXOF128};
 //!
 //! let mut tuplehash = TupleHashXOF128::new(b"");
-//! tuplehash.do_update(b"Hello, world!");
+//! tuplehash.do_update_element(b"Hello, world!");
 //! let mut squeezer = tuplehash.into_squeezer();
 //! let first: Vec<u8> = squeezer.do_output(16);
 //! let more: Vec<u8> = squeezer.do_output(1024);
 //!
-//! let bound: Vec<u8> = TupleHashXOF128::new(b"").xof(b"Hello, world!", 32);
-//! assert_eq!(bound, TupleHash128::new(b"", 32).unwrap().hash(b"Hello, world!"));
+//! let bound: Vec<u8> = TupleHashXOF128::new(b"").output_for(&[b"Hello, world!"]).do_output_final(32);
+//! assert_eq!(bound, TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"Hello, world!"]));
 //! assert_ne!(bound[..16], first[..]);
 //! # }
 //! ```
@@ -62,8 +56,9 @@ use crate::sha3::cshake::{
 use crate::sha3::{SHAKE128Params, SHAKE256Params, SHAKEParams};
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
+#[cfg(doc)]
 use bouncycastle_core::traits::XOFSqueezer;
-use bouncycastle_core::traits::{Algorithm, FinishToken, Hash, Suspendable, XOF};
+use bouncycastle_core::traits::{Algorithm, FinishToken, Suspendable};
 use bouncycastle_utils::suspendable_state::{
     Cursor, CursorMut, LIB_VERSION_LEN, SuspendableComponent, bounded_usize, resume_component,
     suspend_component,
@@ -95,7 +90,7 @@ pub const TUPLEHASH_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
 
 /// TupleHash128: the unambiguous tuple hash of NIST SP 800-185 Sec 5, 128-bit strength.
 ///
-/// Each [`Hash::do_update`] call appends one *tuple
+/// Each [`do_update_element`](TupleHashInternal::do_update_element) call appends one *tuple
 /// element*, not a run of bytes -- so unlike every other hash here, the chunking is part of the
 /// input. See [`TupleHashInternal`].
 pub type TupleHash128 = TupleHashInternal<SHAKE128Params>;
@@ -118,13 +113,11 @@ pub type TupleHashXOF256 = TupleHashXOFInternal<SHAKE256Params>;
 ///                                   L, "TupleHash", S)
 /// ```
 ///
-/// # `do_update` appends an element, it does not append bytes
+/// # Not a [`Hash`](bouncycastle_core::traits::Hash)
 ///
-/// This is the one place TupleHash departs from the usual [`Hash`] contract. For every other hash,
-/// feeding the input in pieces gives the same answer as feeding it at once; here each
-/// [`Hash::do_update`] call is one tuple element, so the chunking *is* the input. It is worth
-/// stating plainly, because code that treats a `TupleHash` as an interchangeable `Hash` and
-/// re-chunks its input will silently compute something else.
+/// For a hash, feeding the input in pieces gives the same answer as feeding it at once. Here
+/// each [`do_update_element`](Self::do_update_element) call is one tuple element, so the
+/// chunking *is* the input, and the type does not implement the trait.
 ///
 /// [`TupleHashXOFInternal`] is the arbitrary-output-length function of Sec 5.3.1.
 #[derive(Clone)]
@@ -155,17 +148,57 @@ impl<PARAMS: SHAKEParams> TupleHashInternal<PARAMS> {
         Ok(Self { cshake: CSHAKEInternal::new(TUPLEHASH_FUNCTION_NAME, customization), output_len })
     }
 
+    /// The output length in bytes this instance was made with.
+    pub fn output_len(&self) -> usize {
+        self.output_len
+    }
+
+    /// Appends one tuple element, whole: two calls are two elements, never one element in two
+    /// pieces.
+    pub fn do_update_element(&mut self, element: &[u8]) {
+        absorb_encoded_string_into(&mut self.cshake, element);
+    }
+
+    /// The hash of the elements appended so far.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn do_final(self) -> Vec<u8> {
+        let mut output = alloc::vec![0u8; self.output_len];
+        self.do_final_out(&mut output);
+        output
+    }
+
+    /// As [`do_final`](Self::do_final), into `output`; returns the number of bytes written. A
+    /// buffer shorter than [`output_len`](Self::output_len) takes the hash truncated, which is
+    /// not the TupleHash of the shorter length; a longer one is zero after the hash.
+    pub fn do_final_out(mut self, output: &mut [u8]) -> usize {
+        let n = self.output_len;
+        // `n` is bound into the computation either way: the buffer's length never reaches
+        // right_encode (Sec 5.3 step 4).
+        let written = n.min(output.len());
+        output[written..].fill(0);
+        self.cshake.finish_out_with_length((n as u64) * 8, &mut output[..written])
+    }
+
     /// Hashes a whole tuple in one call, the shape the specification is written in.
     ///
     /// Only available with the `alloc` feature.
     #[cfg(feature = "alloc")]
     pub fn hash_tuple(mut self, tuple: &[&[u8]]) -> Vec<u8> {
         for element in tuple {
-            self.do_update(element);
+            self.do_update_element(element);
         }
-        let mut output = alloc::vec![0u8; self.output_len()];
-        self.finish_into(&bouncycastle_core::hazmat::finish_token(), &mut output);
-        output
+        self.do_final()
+    }
+
+    /// As [`hash_tuple`](Self::hash_tuple), into `output` under the contract of
+    /// [`do_final_out`](Self::do_final_out); returns the number of bytes written.
+    pub fn hash_tuple_out(mut self, tuple: &[&[u8]], output: &mut [u8]) -> usize {
+        for element in tuple {
+            self.do_update_element(element);
+        }
+        self.do_final_out(output)
     }
 }
 
@@ -204,50 +237,6 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_TUPLEHASH_STATE_LEN> for TupleHa
     }
 }
 
-impl<PARAMS: SHAKEParams> Hash for TupleHashInternal<PARAMS> {
-    fn block_bitlen(&self) -> usize {
-        self.cshake.block_bitlen()
-    }
-
-    fn output_len(&self) -> usize {
-        self.output_len
-    }
-
-    /// Appends **one tuple element**. See the note on the type: this is not byte-wise streaming.
-    fn do_update(&mut self, data: &[u8]) {
-        absorb_encoded_string_into(&mut self.cshake, data);
-    }
-
-    fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
-        let n = self.output_len;
-        // Per Hash::do_final_out: a short buffer is filled and the digest truncated, a long one
-        // takes the digest in its first output_len bytes and zeros after it. `n` is bound into the
-        // computation either way -- the buffer's length never reaches right_encode above, so a
-        // truncated read is this TupleHash cut short, not the TupleHash of a shorter length.
-        let written = n.min(output.len());
-        output[written..].fill(0);
-        self.cshake.finish_out_with_length((n as u64) * 8, &mut output[..written])
-    }
-
-    /// # Errors
-    /// Always [`HashError::InvalidLength`] for a non-zero `num_bits`: `right_encode(L)` has to
-    /// follow the tuple, which a partial final byte would prevent.
-    fn finish_partial_bits_into(
-        &mut self,
-        token: &FinishToken,
-        _partial_byte: u8,
-        num_bits: usize,
-        output: &mut [u8],
-    ) -> Result<usize, HashError> {
-        if num_bits != 0 {
-            return Err(HashError::InvalidLength(
-                "TupleHash cannot take a partial final byte: the length encoding must follow",
-            ));
-        }
-        Ok(self.finish_into(token, output))
-    }
-}
-
 /// Internal struct for TupleHashXOF. Use [`TupleHashXOF128`] or [`TupleHashXOF256`].
 ///
 /// The arbitrary-output-length TupleHash of Sec 5.3.1: `right_encode(0)` in place of the length.
@@ -257,12 +246,12 @@ impl<PARAMS: SHAKEParams> Hash for TupleHashInternal<PARAMS> {
 /// output at a longer one.
 ///
 /// A *final* read binds it, because a caller that names a length and will not be back has said
-/// what `L` is: [`XOFSqueezer::do_output_final`] and [`XOF::xof`] produce the fixed-length
-/// TupleHash of Sec 5.3 (see [`CSHAKESqueezer`]), and the [`Hash`] view -- [`Hash::do_final`]
-/// and the inherent [`hash`](Self::hash) and [`hash_out`](Self::hash_out) -- does the same at the
-/// nominal [`Hash::output_len`], since a hash's output length is fixed by its type.
+/// what `L` is: [`XOFSqueezer::do_output_final`] produces the fixed-length TupleHash of Sec 5.3
+/// (see [`CSHAKESqueezer`]).
 ///
-/// [`Hash::do_update`] appends one tuple element, exactly as for [`TupleHashInternal`].
+/// [`do_update_element`](Self::do_update_element) appends one tuple element, exactly as for
+/// [`TupleHashInternal`], and for the same reason the type implements neither
+/// [`Hash`](bouncycastle_core::traits::Hash) nor [`XOF`](bouncycastle_core::traits::XOF).
 #[derive(Clone)]
 pub struct TupleHashXOFInternal<PARAMS: SHAKEParams> {
     cshake: CSHAKEInternal<PARAMS>,
@@ -279,12 +268,44 @@ impl<PARAMS: SHAKEParams> TupleHashXOFInternal<PARAMS> {
         Self { cshake: CSHAKEInternal::new(TUPLEHASH_FUNCTION_NAME, customization) }
     }
 
+    /// Appends one tuple element, whole: two calls are two elements, never one element in two
+    /// pieces.
+    ///
+    /// # Panics
+    /// If the value has lent out its squeezer through [`finish_squeezer`](Self::finish_squeezer).
+    pub fn do_update_element(&mut self, element: &[u8]) {
+        self.cshake.assert_not_lent();
+        absorb_encoded_string_into(&mut self.cshake, element);
+    }
+
+    /// Ends the input phase and begins producing output.
+    ///
+    /// # Panics
+    /// If the value was finished through [`finish_squeezer`](Self::finish_squeezer).
+    // The `right_encode` of Sec 5.3.1 step 4 is not absorbed here: whether it carries 0 or the
+    // length of a final read is CSHAKESqueezer's decision.
+    pub fn into_squeezer(self) -> CSHAKESqueezer<PARAMS> {
+        self.cshake.assert_not_finished();
+        CSHAKESqueezer::new(self.cshake)
+    }
+
     /// Hashes a whole tuple and returns the output stream.
     pub fn output_for(mut self, tuple: &[&[u8]]) -> CSHAKESqueezer<PARAMS> {
         for element in tuple {
-            self.do_update(element);
+            self.do_update_element(element);
         }
         self.into_squeezer()
+    }
+
+    /// Ends the input phase where the sponge sits and lends out its squeezing half:
+    /// [`into_squeezer`](Self::into_squeezer) without the move, as
+    /// [`KMACXOFInternal::finish_squeezer`](crate::sha3::kmac::KMACXOFInternal::finish_squeezer)
+    /// does. The squeezer reads as the one `into_squeezer` returns: a first read through
+    /// [`XOFSqueezer::do_output_final`] is the fixed-length TupleHash of that length. Afterwards
+    /// the value is finished (see [`FinishToken`]): a second call continues the stream the first
+    /// read chose, and anything else that would absorb or finish again panics, in every build.
+    pub fn finish_squeezer(&mut self, _token: &FinishToken) -> CSHAKEBorrowedSqueezer<'_, PARAMS> {
+        self.cshake.finish_squeezer_unbound()
     }
 }
 
@@ -319,138 +340,18 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_TUPLEHASHXOF_STATE_LEN>
     }
 }
 
-impl<PARAMS: SHAKEParams> Hash for TupleHashXOFInternal<PARAMS> {
-    fn block_bitlen(&self) -> usize {
-        self.cshake.block_bitlen()
-    }
-
-    /// The nominal length, 32 or 64 bytes: twice the security strength, the length at which the
-    /// output carries that strength in full. Bound by the [`Hash`] view and not by the XOF one --
-    /// see [`TupleHashXOFInternal`].
-    fn output_len(&self) -> usize {
-        self.cshake.output_len()
-    }
-
-    /// Appends **one tuple element**.
-    ///
-    /// # Panics
-    /// If the value has lent out its squeezer through
-    /// [`finish_squeezer`](TupleHashXOFInternal::finish_squeezer).
-    fn do_update(&mut self, data: &[u8]) {
-        self.cshake.assert_not_lent();
-        absorb_encoded_string_into(&mut self.cshake, data);
-    }
-
-    /// A final read at the nominal length, so `L` is bound: this is the fixed-length TupleHash of
-    /// Sec 5.3 at `n = ` [`Hash::output_len`], not a prefix of the TupleHashXOF stream.
-    fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
-        let n = self.output_len();
-        // Per Hash::do_final_out, as for the fixed-length form: a short buffer truncates this
-        // TupleHash rather than computing the TupleHash of a shorter length, because `n` is what
-        // reaches right_encode, not the buffer's length.
-        let written = n.min(output.len());
-        output[written..].fill(0);
-        self.cshake.finish_out_with_length((n as u64) * 8, &mut output[..written])
-    }
-
-    /// # Errors
-    /// Always [`HashError::InvalidLength`] for a non-zero `num_bits`; see
-    /// [`TupleHashInternal::do_final_partial_bits`].
-    fn finish_partial_bits_into(
-        &mut self,
-        token: &FinishToken,
-        _partial_byte: u8,
-        num_bits: usize,
-        output: &mut [u8],
-    ) -> Result<usize, HashError> {
-        if num_bits != 0 {
-            return Err(HashError::InvalidLength(
-                "TupleHashXOF cannot take a partial final byte: right_encode(0) must follow",
-            ));
-        }
-        Ok(self.finish_into(token, output))
-    }
-}
-
-impl<PARAMS: SHAKEParams> XOF for TupleHashXOFInternal<PARAMS> {
-    type Squeezer = CSHAKESqueezer<PARAMS>;
-
-    fn finish_xof_into(&mut self, token: &FinishToken, output: &mut [u8]) -> usize {
-        self.finish_squeezer(token).do_output_final_out(output)
-    }
-
-    // The `right_encode` of Sec 5.3.1 step 4 is not absorbed here: whether it carries 0 or the
-    // length of a final read is CSHAKESqueezer's decision.
-    fn into_squeezer(self) -> Self::Squeezer {
-        self.cshake.assert_not_finished();
-        CSHAKESqueezer::new(self.cshake)
-    }
-
-    fn into_squeezer_partial_bits(
-        self,
-        _partial_byte: u8,
-        num_bits: usize,
-    ) -> Result<Self::Squeezer, HashError> {
-        if num_bits != 0 {
-            return Err(HashError::InvalidLength(
-                "TupleHashXOF cannot take a partial final byte: right_encode(0) must follow",
-            ));
-        }
-        Ok(self.into_squeezer())
-    }
-}
-
 impl<PARAMS: SHAKEParams> TupleHashInternal<PARAMS> {
-    /// One-shot: hashes `data` with this instance's parameters.
-    /// [`HashOneShot`](bouncycastle_core::traits::HashOneShot) is for the hashes
-    /// that take none; here the parameters come with the instance, so the one-shot is a method.
+    /// One-shot: hashes `data` as a tuple of one element.
     ///
     /// Only available with the `alloc` feature.
     #[cfg(feature = "alloc")]
-    pub fn hash(mut self, data: &[u8]) -> Vec<u8> {
-        self.do_update(data);
-        let mut output = alloc::vec![0u8; self.output_len()];
-        self.finish_into(&bouncycastle_core::hazmat::finish_token(), &mut output);
-        output
+    pub fn hash(self, data: &[u8]) -> Vec<u8> {
+        self.hash_tuple(&[data])
     }
 
-    /// As [`Self::hash`], into `output`, which is zeroized first; returns the bytes written.
-    pub fn hash_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
-        self.do_update(data);
-        self.finish_into(&bouncycastle_core::hazmat::finish_token(), output)
-    }
-}
-
-impl<PARAMS: SHAKEParams> TupleHashXOFInternal<PARAMS> {
-    /// Ends the input phase where the sponge sits and lends out its squeezing half:
-    /// [`XOF::into_squeezer`] without the move, as
-    /// [`KMACXOFInternal::finish_squeezer`](crate::sha3::kmac::KMACXOFInternal::finish_squeezer)
-    /// does. The squeezer reads as the one [`XOF::into_squeezer`] returns: a first read through
-    /// [`XOFSqueezer::do_output_final`] is the fixed-length TupleHash of that length. Afterwards
-    /// the value is finished (see [`FinishToken`]): a second call continues the stream the first
-    /// read chose, and anything else that would absorb or finish again panics, in every build.
-    ///
-    /// [`XOFSqueezer::do_output_final`]: bouncycastle_core::traits::XOFSqueezer::do_output_final
-    pub fn finish_squeezer(&mut self, _token: &FinishToken) -> CSHAKEBorrowedSqueezer<'_, PARAMS> {
-        self.cshake.finish_squeezer_unbound()
-    }
-
-    /// One-shot: hashes `data` with this instance's parameters.
-    /// [`HashOneShot`](bouncycastle_core::traits::HashOneShot) is for the hashes
-    /// that take none; here the parameters come with the instance, so the one-shot is a method.
-    ///
-    /// Only available with the `alloc` feature.
-    #[cfg(feature = "alloc")]
-    pub fn hash(mut self, data: &[u8]) -> Vec<u8> {
-        self.do_update(data);
-        let mut output = alloc::vec![0u8; self.output_len()];
-        self.finish_into(&bouncycastle_core::hazmat::finish_token(), &mut output);
-        output
-    }
-
-    /// As [`Self::hash`], into `output`, which is zeroized first; returns the bytes written.
-    pub fn hash_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
-        self.do_update(data);
-        self.finish_into(&bouncycastle_core::hazmat::finish_token(), output)
+    /// As [`Self::hash`], into `output` under the contract of
+    /// [`do_final_out`](Self::do_final_out); returns the bytes written.
+    pub fn hash_out(self, data: &[u8], output: &mut [u8]) -> usize {
+        self.hash_tuple_out(&[data], output)
     }
 }

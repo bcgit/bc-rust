@@ -42,11 +42,11 @@ const M51: i64 = (1 << 51) - 1;
 /// point on the curve or its quadratic twist up to sign; ie it names the pair {P, -P}. Point
 /// doubling and scalar multiplication are well-defined on u-coordinates, since they commute with
 /// negation (k*(-A) = -(k*A)), but general point addition is not. XDH (RFC7748) only needs scalar
-/// multiplication, which the Montgomery ladder in [`crate::ed::x25519`] computes. Ed25519 uses the full
+/// multiplication, which the Montgomery ladder in [`crate::x25519`] computes. Ed25519 uses the full
 /// (x, y) coordinates on the equivalent twisted Edwards curve, where general addition is defined.
 #[derive(Clone, Default)]
 #[must_use] // to help catch bugs that x.sqr() actually returns a result rather than mutates x, so not using the return is a bug.
-pub(in crate::ed) struct FieldElement25519([i64; 5]);
+pub(crate) struct FieldElement25519([i64; 5]);
 
 impl FieldElement25519 {
     /// Wipes the limbs with volatile stores (`zeroize_in_place`); [`Drop`] calls it, so an
@@ -70,7 +70,7 @@ impl FieldElement25519 {
     /// a [`Self::mul`], [`Self::sqr`] or [`Self::mul_u32`], each of which reduces through
     /// [`Self::reduce_products`], so magnitudes never run away and an explicit carry pass is not
     /// needed.
-    pub(in crate::ed) fn add(&self, rhs: &Self) -> Self {
+    pub(crate) fn add(&self, rhs: &Self) -> Self {
         let [x0, x1, x2, x3, x4] = self.0;
         let [y0, y1, y2, y3, y4] = rhs.0;
         Self([x0 + y0, x1 + y1, x2 + y2, x3 + y3, x4 + y4])
@@ -84,11 +84,11 @@ impl FieldElement25519 {
     /// the ladder always wants the sum and the difference of the same pair.
     ///
     /// This is Section 5 of RFC7748's `A = x_2 + z_2` / `B = x_2 - z_2` pair, and equally its
-    /// `C = x_3 + z_3` / `D = x_3 - z_3`. It is the workhorse of the ladder in [`crate::ed::x25519`].
+    /// `C = x_3 + z_3` / `D = x_3 - z_3`. It is the workhorse of the ladder in [`crate::x25519`].
     ///
     /// Note on the name: RFC7748 does not name this operation -- it writes the two assignments out
     /// separately, so there is no spec name to match.
-    pub(in crate::ed) fn sum_and_difference(&self, rhs: &Self) -> (Self, Self) {
+    pub(crate) fn sum_and_difference(&self, rhs: &Self) -> (Self, Self) {
         let [x0, x1, x2, x3, x4] = self.0;
         let [y0, y1, y2, y3, y4] = rhs.0;
         (
@@ -102,7 +102,7 @@ impl FieldElement25519 {
     /// Constant time: both limb arrays are rewritten unconditionally with a masked exchange, so
     /// nothing about `cond` -- and hence nothing about the scalar bit driving it -- leaks through
     /// memory access patterns or timing.
-    pub(in crate::ed) fn cswap(cond: Condition<i64>, lhs: &mut Self, rhs: &mut Self) {
+    pub(crate) fn cswap(cond: Condition<i64>, lhs: &mut Self, rhs: &mut Self) {
         (lhs.0[0], rhs.0[0]) = cond.swap(lhs.0[0], rhs.0[0]);
         (lhs.0[1], rhs.0[1]) = cond.swap(lhs.0[1], rhs.0[1]);
         (lhs.0[2], rhs.0[2]) = cond.swap(lhs.0[2], rhs.0[2]);
@@ -124,7 +124,7 @@ impl FieldElement25519 {
     ///
     /// Input: 32 bytes, read as a little-endian integer.
     /// Output: The low 255 bits of that integer as a [`FieldElement25519`].
-    pub(in crate::ed) fn decode_255(bytes: &[u8; 32]) -> Self {
+    pub(crate) fn decode_255(bytes: &[u8; 32]) -> Self {
         /// Unpacks a 256-bit little-endian integer held as four 64-bit words into the five 51-bit limbs
         /// of a [`FieldElement25519`], where the represented value is
         /// `z0 + z1*2^51 + z2*2^102 + z3*2^153 + z4*2^204`. Each limb is a 51-bit window of the input,
@@ -173,7 +173,7 @@ impl FieldElement25519 {
     /// Scope: both x25519 and ed25519.
     // TODO -- a safegcd-style `mod_odd_inverse` would be asymptotically cheaper. Only worth
     //          revisiting if this shows up in a profile -- it is one call per scalar_mult_into.
-    pub(in crate::ed) fn inv(&self) -> Self {
+    pub(crate) fn inv(&self) -> Self {
         let mut x_cubed = Self::zero();
         let mut t = Self::zero();
         self.pow_p_sub5_div8(&mut x_cubed, &mut t);
@@ -187,7 +187,7 @@ impl FieldElement25519 {
     /// `2^255 == 19 mod p`, so those terms are pre-scaled by 19 -- that is what `t1..t4` are. The 25
     /// products accumulate in `i128` (a 51-bit by 56-bit product would overflow `i64`) and
     /// [`Self::reduce_products`] carries them back down to five `i64` limbs.
-    pub(in crate::ed) fn mul(&self, rhs: &Self) -> Self {
+    pub(crate) fn mul(&self, rhs: &Self) -> Self {
         #[inline(always)]
         fn m(x: i64, y: i64) -> i128 {
             x as i128 * y as i128
@@ -215,7 +215,7 @@ impl FieldElement25519 {
     /// Scope: X25519. This is the `a24 * E` of the Section 5 ladder, with
     /// `a24 = (486662 - 2) / 4 = 121665`; both callers here pass `121666`, the `(A + 2) / 4`
     /// form, see `C_A24` in `x25519.rs`.
-    pub(in crate::ed) fn mul_u32(&self, rhs: u32) -> Self {
+    pub(crate) fn mul_u32(&self, rhs: u32) -> Self {
         #[inline(always)]
         fn m(x: i64, y: i64) -> i128 {
             x as i128 * y as i128
@@ -256,12 +256,12 @@ impl FieldElement25519 {
     /// prime. The non-canonical values are 2^255 - 19 through 2^255 - 1": `v >= p` if and only
     /// if `v + 19 >= 2^255`. The `normalize_edge_values` unit test pins `p - 1`, `p` and
     /// `2^255 - 1`.
-    pub(in crate::ed) fn normalize(&self) -> NormalizedFieldElement25519 {
+    pub(crate) fn normalize(&self) -> NormalizedFieldElement25519 {
         NormalizedFieldElement25519(self.reduce(0).reduce(0).reduce(1).reduce(-1))
     }
 
     /// The multiplicative identity, 1, in canonical form.
-    pub(in crate::ed) fn one() -> Self {
+    pub(crate) fn one() -> Self {
         Self([1, 0, 0, 0, 0])
     }
 
@@ -386,7 +386,7 @@ impl FieldElement25519 {
     /// Same shape as [`Self::mul`], but a squaring's cross terms come in equal pairs, so pre-doubling
     /// `x0..x3` into `y0..y3` lets one product stand for two and drops the count from 25 to 15. The
     /// `19` fold for the `i + j >= 5` terms is folded into `t3`, `t4` as before.
-    pub(in crate::ed) fn sqr(&self) -> Self {
+    pub(crate) fn sqr(&self) -> Self {
         #[inline(always)]
         fn m(x: i64, y: i64) -> i128 {
             x as i128 * y as i128
@@ -421,14 +421,14 @@ impl FieldElement25519 {
     /// the result is congruent mod p but not normalized. Negative limbs are fine here --
     /// [`Self::reduce_products`] and [`Self::reduce`] both use arithmetic (sign-propagating) shifts,
     /// so a negative limb borrows correctly on the next reduction.
-    pub(in crate::ed) fn sub(&self, rhs: &Self) -> Self {
+    pub(crate) fn sub(&self, rhs: &Self) -> Self {
         let [x0, x1, x2, x3, x4] = self.0;
         let [y0, y1, y2, y3, y4] = rhs.0;
         Self([x0 - y0, x1 - y1, x2 - y2, x3 - y3, x4 - y4])
     }
 
     /// The additive identity, 0, in canonical form.
-    pub(in crate::ed) fn zero() -> Self {
+    pub(crate) fn zero() -> Self {
         Self([0; 5])
     }
 }
@@ -544,7 +544,7 @@ impl FieldElement25519 {
 /// any such operation is a [`FieldElement25519`] again.
 #[derive(Clone)]
 #[must_use]
-pub(in crate::ed) struct NormalizedFieldElement25519(FieldElement25519);
+pub(crate) struct NormalizedFieldElement25519(FieldElement25519);
 
 impl core::ops::Deref for NormalizedFieldElement25519 {
     type Target = FieldElement25519;
@@ -586,7 +586,7 @@ impl NormalizedFieldElement25519 {
     ///
     /// Input: self; a 32-byte output buffer.
     /// Output: The value written to `bytes` as a 255-bit little-endian integer.
-    pub(in crate::ed) fn encode_255(&self, bytes: &mut [u8; 32]) {
+    pub(crate) fn encode_255(&self, bytes: &mut [u8; 32]) {
         self.debug_check_range();
         let [w0, w1, w2, w3] = self.encode64_255();
         let (a, b, c, d) = (w0.to_le_bytes(), w1.to_le_bytes(), w2.to_le_bytes(), w3.to_le_bytes());
@@ -728,7 +728,7 @@ mod tests {
     /// last multiply of a scalar multiplication returns the representation `r + p` for many valid
     /// results (every `r` in about `[19, 2^207)`), so `[p, 2^255)` is reached routinely through
     /// the public API, which is why `normalize` has to be total; see the regression in
-    /// `tests/ed_x25519_tests.rs`.
+    /// `tests/x25519_tests.rs`.
     #[test]
     fn normalize_edge_values() {
         // p - 1 = 2^255 - 20: already canonical, unchanged.

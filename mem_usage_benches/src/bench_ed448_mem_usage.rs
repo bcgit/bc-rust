@@ -23,12 +23,14 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use bouncycastle::core::hazmat::FixedSeedRNG;
 use bouncycastle::core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 };
 use bouncycastle::core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle::ec::ed::ed448::{Ed448PrivateKey, Ed448PublicKey, keygen, keygen_out};
+use bouncycastle::ec::ed::ed448::{Ed448PrivateKey, Ed448PublicKey};
 use std::hint::black_box;
 
 /// The private key of RFC 8032 Section 7.4's "256 octets" vector.
@@ -137,7 +139,7 @@ fn bench_ed448_keygen() {
     eprintln!("Ed448/KeyGen");
 
     measure(|| {
-        let (pk, _sk) = keygen(&mut FixedSeedRNG::new(black_box(SK))).unwrap();
+        let (pk, _sk) = Ed448PrivateKey::generate(&mut FixedSeedRNG::new(black_box(SK))).unwrap();
         print!("{:x?}", pk.encode());
     });
 }
@@ -148,7 +150,7 @@ fn bench_ed448_keygen_out() {
 
     let mut sk = Ed448PrivateKey::zeroized();
     measure(|| {
-        keygen_out(&mut FixedSeedRNG::new(black_box(SK)), &mut sk).unwrap();
+        Ed448PrivateKey::generate_out(&mut FixedSeedRNG::new(black_box(SK)), &mut sk).unwrap();
         print!("{:x?}", sk.pub_key().unwrap().encode());
     });
 }
@@ -202,7 +204,7 @@ fn bench_ed448_sign() {
 
     let sk = load_sk();
     measure(|| {
-        let sig = black_box(&sk).sign_deterministic(black_box(&MSG), black_box(None)).unwrap();
+        let sig = black_box(&sk).sign_deterministic(black_box(&MSG), black_box(b"")).unwrap();
         print!("{:x?}", sig);
     });
 }
@@ -213,7 +215,7 @@ fn bench_ed448_verify() {
 
     let pk = load_pk();
     measure(|| {
-        black_box(&pk).verify(black_box(&MSG), black_box(None), black_box(&SIG)).unwrap();
+        black_box(&pk).verify(black_box(&MSG), black_box(b""), black_box(&SIG)).unwrap();
         print!("ok");
     });
 }
@@ -225,7 +227,7 @@ fn bench_ed448ph_sign() {
     let sk = load_sk();
     measure(|| {
         let mut signer =
-            black_box(&sk).as_prehash().create_signer_deterministic(black_box(None)).unwrap();
+            black_box(&sk).as_prehash().create_signer_deterministic(black_box(b"")).unwrap();
         signer.do_update(black_box(&MSG));
         let sig = signer.do_final().unwrap();
         print!("{:x?}", sig);
@@ -238,7 +240,7 @@ fn bench_ed448ph_verify() {
 
     let pk = load_pk();
     measure(|| {
-        let mut verifier = black_box(&pk).as_prehash().create_verifier(black_box(None)).unwrap();
+        let mut verifier = black_box(&pk).as_prehash().create_verifier(black_box(b"")).unwrap();
         verifier.do_update(black_box(&MSG));
         verifier.do_verify_final(black_box(&SIG_PH)).unwrap();
         print!("ok");

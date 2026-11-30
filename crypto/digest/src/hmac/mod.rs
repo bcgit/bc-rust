@@ -2,7 +2,7 @@
 //! NIST Implementation Guidance in FIPS 140-3 IG C.L, generic over the hash, and its instantiations
 //! over the library's hashes.
 //!
-//! [`HmacKey`] is the key object, which holds the two precomputed pad states RFC 2104 Section 4
+//! [`HMACKey`] is the key object, which holds the two precomputed pad states RFC 2104 Section 4
 //! describes and hands out workers; [`HMAC`] is the worker, one per message, which borrows the key
 //! it came from and generates (`HMAC<'k, H, Encrypting>`) or verifies (`HMAC<'k, H, Decrypting>`) a
 //! tag. Both are generic over any struct that implements [`Hash`] and [`HMACParams`], the extension
@@ -21,7 +21,7 @@
 //!
 //! A key of any length is accepted: per RFC 2104, a key longer than the hash's block
 //! (for SHA-3 the sponge *rate*, FIPS 202 Table 3's "Input block sizes for HMAC") is pre-hashed to
-//! the output length. The key's two pad states are computed once, when the [`HmacKey`] is built.
+//! the output length. The key's two pad states are computed once, when the [`HMACKey`] is built.
 //!
 //! # Usage
 //!
@@ -29,23 +29,23 @@
 //!   tagged at the security strength of the chosen hash; [`FromAnyKeyMaterial::generate`] draws a
 //!   key of the hash's output length. Where a protocol calls for a weak key (an all-zero salt,
 //!   say), [`FromAnyKeyMaterial::from_key_material_allow_weak`] skips the strength check.
-//! * [`MacGenerationKey::create_generator`] / [`MacVerificationKey::create_verifier`] start a
+//! * [`MACGenerationKey::create_generator`] / [`MACVerificationKey::create_verifier`] start a
 //!   worker, whose `do_update` takes the content in chunks and whose `do_final` /
-//!   [`MACVerifier::do_verify_final`] finish it. The key's own [`MacGenerationKey::mac`] and
-//!   [`MacVerificationKey::verify`] are the one-shots.
+//!   [`MACVerifier::do_verify_final`] finish it. The key's own [`MACGenerationKey::mac`] and
+//!   [`MACVerificationKey::verify`] are the one-shots.
 //!
 //! # Usage Examples
 //!
 //! A key is built once, from key material of any length, and used for any number of messages:
 //!
 //! ```
-//! use bouncycastle_digest::hmac::HmacKey;
+//! use bouncycastle_digest::hmac::HMACKey;
 //! use bouncycastle_digest::prelude::*;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA256;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let key = HmacKey::<SHA256>::generate(&mut rng).expect("a 32-byte MAC key from the RNG");
+//! let key = HMACKey::<SHA256>::generate(&mut rng).expect("a 32-byte MAC key from the RNG");
 //!
 //! let mut generator = key.create_generator();          // infallible, any number of times
 //! generator.do_update(b"part one");
@@ -63,15 +63,15 @@
 //! ```
 //! use bouncycastle_core::direction::Decrypting;
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacVerificationKey};
+//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACVerificationKey};
 //! use bouncycastle_core::traits::MACVerifier;
-//! use bouncycastle_digest::hmac::{HMAC_SHA256, HmacKey};
+//! use bouncycastle_digest::hmac::{HMAC_SHA256, HMACKey};
 //! use bouncycastle_digest::sha2::SHA256;
 //!
 //! let key_material = KeyMaterial256::from_bytes_as_type(
 //!             b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f",
 //!             KeyType::MACKey).unwrap();
-//! let key = HmacKey::<SHA256>::from_key_material(&key_material).unwrap();
+//! let key = HMACKey::<SHA256>::from_key_material(&key_material).unwrap();
 //!
 //! let mut hmac: HMAC_SHA256<Decrypting> = key.create_verifier();
 //! hmac.do_update(b"Hello,");
@@ -93,7 +93,7 @@
 //!    [`Hash`] is documented in `bouncycastle-core`; nothing about it is HMAC-specific.
 //! 2. Implement [`HMACParams`] for that hash type, supplying the HMAC's name, claimed security
 //!    strength and OID, plus `KeyMaterial<{OUTPUT_LEN}>` as the key type that
-//!    [`HmacKey::keygen_from_rng`] returns, which is also what fixes the tag length of the MAC
+//!    [`HMACKey::keygen_from_rng`] returns, which is also what fixes the tag length of the MAC
 //!    roles. This allows this module to provide blanket [`Algorithm`], [`AlgorithmOID`] and role
 //!    impls.
 //! 3. Publish a type alias for the instantiation, `HMAC<'k, SHA256, Dir>`.
@@ -126,9 +126,9 @@
 //!
 //! | Object                                                   | Size (bytes) |
 //! |----------------------------------------------------------|--------------|
-//! | `HmacKey` for `HMAC_SHA224`, `HMAC_SHA256`               | 224          |
-//! | `HmacKey` for `HMAC_SHA384`, `HMAC_SHA512`               | 416          |
-//! | `HmacKey` for `HMAC_SHA3_224` .. `HMAC_SHA3_512`         | 848          |
+//! | `HMACKey` for `HMAC_SHA224`, `HMAC_SHA256`               | 224          |
+//! | `HMACKey` for `HMAC_SHA384`, `HMAC_SHA512`               | 416          |
+//! | `HMACKey` for `HMAC_SHA3_224` .. `HMAC_SHA3_512`         | 848          |
 //! | `HMAC_SHA224`, `HMAC_SHA256` worker                      | 128          |
 //! | `HMAC_SHA384`, `HMAC_SHA512` worker                      | 224          |
 //! | `HMAC_SHA3_224` .. `HMAC_SHA3_512` worker                | 440          |
@@ -142,7 +142,7 @@
 //!
 //! * [`HMACParams::HMAC_MAX_SECURITY_STRENGTH`] is a claim that
 //!   [`FromAnyKeyMaterial::from_key_material`] enforces against the key's tagged strength, and
-//!   that [`HmacKey::keygen_from_rng`] enforces against the RNG's. Declaring a strength the
+//!   that [`HMACKey::keygen_from_rng`] enforces against the RNG's. Declaring a strength the
 //!   underlying hash cannot support does not make the construction stronger, it just makes the
 //!   check wrong. NIST SP 800-107-r1 Section 5.3.4 gives the ceiling: the effective strength is
 //!   `min(strength of K, 2C)` for an internal chaining value of `C` bits.
@@ -150,7 +150,7 @@
 //!   check. It exists for protocols that call for a weak or all-zero key -- an all-zero HKDF salt,
 //!   for example -- and should not be used to silence an error from
 //!   [`FromAnyKeyMaterial::from_key_material`].
-//! * Verification via [`MacVerificationKey::verify`] / [`MACVerifier::do_verify_final`] uses a
+//! * Verification via [`MACVerificationKey::verify`] / [`MACVerifier::do_verify_final`] uses a
 //!   constant-time comparison. Recomputing the MAC and comparing it with `==` leaks how many
 //!   leading bytes matched.
 //! * The tag is the hash's full output. A protocol that truncates it does so on the array it
@@ -159,7 +159,7 @@
 //!   140-3 IG C.L Resolution C.4 (formerly NIST SP 800-107r1 Section 5.3.3) sets the floor at
 //!   32 bits. A truncated tag cannot go through the verifier, which takes the full length.
 //! * The two pad states are key-equivalent, as RFC 2104 Section 4 says ("the stored intermediate
-//!   values need to be treated and protected the same as secret keys"). [`HmacKey`] and the worker
+//!   values need to be treated and protected the same as secret keys"). [`HMACKey`] and the worker
 //!   hold them as hash states, which the hash modules zeroize on drop; neither has a `Debug` that
 //!   prints them. The padded key block they are built from is a [`Secret`] scratch, zeroized when
 //!   construction returns, and the stack a worker uses to take the inner state and to finish a
@@ -176,7 +176,7 @@
 //!   needs one uses [`FromAnyKeyMaterial::from_key_material_allow_weak`].
 //!
 //! [`Secret`]: bouncycastle_utils::secret::Secret
-//! [`MacVerificationKey::verify`]: bouncycastle_core::symmetric_key::MacVerificationKey::verify
+//! [`MACVerificationKey::verify`]: bouncycastle_core::symmetric_key::MACVerificationKey::verify
 //! [`MACVerifier::do_verify_final`]: bouncycastle_core::traits::MACVerifier::do_verify_final
 
 pub mod hazmat;
@@ -186,7 +186,7 @@ use bouncycastle_core::errors::{KeyMaterialError, MACError, RNGError};
 use bouncycastle_core::hazmat::{WithoutCollisionResistance, do_hazardous_operations};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, FinishToken, HashAlgParams, HashOneShot, MACGenerator, MACVerifier,
     RNG,
@@ -208,7 +208,7 @@ use crate::sm3::SM3;
 /// [`HMAC`] itself is fully generic: it works with any [`Hash`], including hashes supplied by crates
 /// outside this library. What HMAC cannot derive on its own is the *metadata* of the resulting
 /// construction -- this trait supplies exactly that metadata, so the blanket [`Algorithm`], [`AlgorithmOID`] and
-/// [`HmacKey::keygen_from_rng`] can be impl'd generically rather than being written out once
+/// [`HMACKey::keygen_from_rng`] can be impl'd generically rather than being written out once
 /// per hash.
 ///
 /// This module implements it for the library's hashes and names the instantiations, such as
@@ -217,7 +217,7 @@ use crate::sm3::SM3;
 /// The block length and the generated-key length do not need to be restated here since they are already
 /// carried by the hash itself as [`HashAlgParams::BLOCK_LEN`] and [`HashAlgParams::OUTPUT_LEN`].
 pub trait HMACParams: HashOneShot + HashAlgParams + Clone {
-    /// The key type produced by [`HmacKey::keygen_from_rng`] and drawn by
+    /// The key type produced by [`HMACKey::keygen_from_rng`] and drawn by
     /// [`FromAnyKeyMaterial::generate`], sized to this hash's output length, which is also the
     /// tag length: the MAC role impls are generic over `N` and bound on
     /// `MACKey = KeyMaterial<N>`, which is how the output length reaches a const parameter.
@@ -471,7 +471,7 @@ pub const LARGEST_HASHER_BLOCK_LEN: usize = 144;
 /// the scratch the inner digest is finished into.
 const LARGEST_HASHER_OUTPUT_LEN: usize = 64;
 
-/// How much stack [`wipe_stack_below`] overwrites when an [`HmacKey`] is made, and again after a
+/// How much stack [`wipe_stack_below`] overwrites when an [`HMACKey`] is made, and again after a
 /// key longer than the block is hashed, in 64-bit words: more than either leaves written below
 /// the frame that wipes, with room for a compiler that lays the frames out less tightly. In the
 /// x86-64 release build the key's own frame is 1448 bytes for HMAC-SHA3 (1032 for SHA-512, 632
@@ -499,9 +499,9 @@ const FINISH_WIPED_STACK_WORDS: usize = 64;
 /// Every worker the key hands out starts from a clone of the inner state and borrows the key for
 /// the outer one, so the per-message cost of the key is one clone and no hashing. The key holds
 /// no key bytes: a caller who needs the material again keeps the `KeyMaterial`. Construction is
-/// [`FromAnyKeyMaterial`]; the workers come from [`MacGenerationKey`] and [`MacVerificationKey`],
+/// [`FromAnyKeyMaterial`]; the workers come from [`MACGenerationKey`] and [`MACVerificationKey`],
 /// whose tag length is the hash's output length.
-pub struct HmacKey<HASH: HMACParams> {
+pub struct HMACKey<HASH: HMACParams> {
     /// `H` after absorbing `K XOR ipad`: the start of RFC 2104 Section 2 step (4).
     inner: HASH,
     /// `H` after absorbing `K XOR opad`: the start of step (7).
@@ -509,13 +509,13 @@ pub struct HmacKey<HASH: HMACParams> {
 }
 
 // `Clone` is written out rather than derived so that it has no bound beyond the struct's own.
-impl<HASH: HMACParams> Clone for HmacKey<HASH> {
+impl<HASH: HMACParams> Clone for HMACKey<HASH> {
     fn clone(&self) -> Self {
         Self { inner: self.inner.clone(), outer: self.outer.clone() }
     }
 }
 
-impl<HASH: HMACParams> HmacKey<HASH> {
+impl<HASH: HMACParams> HMACKey<HASH> {
     /// RFC 2104 Section 2 steps (1), (2) and (5), plus Section 3's pre-hash of a key longer than
     /// the block, absorbed into the key's two states where they sit, so that they are ready for
     /// steps (4) and (7). No key checks: the callers do those.
@@ -601,7 +601,7 @@ impl<HASH: HMACParams> HmacKey<HASH> {
                 || key.security_strength() == SecurityStrength::None)
         {
             return Err(MACError::KeyMaterialError(KeyMaterialError::SecurityStrength(
-                "HmacKey: provided key has a lower security strength than the instantiated HMAC",
+                "HMACKey: provided key has a lower security strength than the instantiated HMAC",
             )));
         }
         let mut key_states = Self { inner: HASH::default(), outer: HASH::default() };
@@ -633,7 +633,7 @@ impl<HASH: HMACParams> HmacKey<HASH> {
     }
 }
 
-impl<HASH: HMACParams> FromAnyKeyMaterial for HmacKey<HASH> {
+impl<HASH: HMACParams> FromAnyKeyMaterial for HMACKey<HASH> {
     /// Builds the key from material tagged [`KeyType::MACKey`] (or [`KeyType::Zeroized`], for an
     /// all-zero key) whose security strength is at least
     /// [`HMACParams::HMAC_MAX_SECURITY_STRENGTH`] and is not [`SecurityStrength::None`].
@@ -672,7 +672,7 @@ impl<HASH: HMACParams> FromAnyKeyMaterial for HmacKey<HASH> {
     }
 }
 
-impl<HASH: HMACParams> HmacKey<HASH> {
+impl<HASH: HMACParams> HMACKey<HASH> {
     /// `H` after absorbing `K XOR ipad`, ready for the text: the start of RFC 2104 Section 2
     /// step (4), returned for [`hazmat`]; `finish_out` is its other half. A worker takes it
     /// through [`Self::load_inner_state`] instead.
@@ -734,7 +734,7 @@ impl<HASH: HMACParams> HmacKey<HASH> {
 // The role impls are generic over the tag length and bound through `MACKey = KeyMaterial<N>`,
 // which the solver resolves from the hash: stable Rust cannot name `HASH::OUTPUT_LEN` as a
 // const-generic argument, and this is the one place the parameters already spell it as a type.
-impl<HASH, const MAC_LEN: usize> MacGenerationKey<MAC_LEN> for HmacKey<HASH>
+impl<HASH, const MAC_LEN: usize> MACGenerationKey<MAC_LEN> for HMACKey<HASH>
 where
     HASH: HMACParams<MACKey = KeyMaterial<MAC_LEN>>,
 {
@@ -748,7 +748,7 @@ where
     }
 }
 
-impl<HASH, const MAC_LEN: usize> MacVerificationKey<MAC_LEN> for HmacKey<HASH>
+impl<HASH, const MAC_LEN: usize> MACVerificationKey<MAC_LEN> for HMACKey<HASH>
 where
     HASH: HMACParams<MACKey = KeyMaterial<MAC_LEN>>,
 {
@@ -766,7 +766,7 @@ where
 
 /// The HMAC worker for one message: the inner hash, absorbing the message, and the key it was made
 /// from, borrowed for `'k`, whose outer pad state it is finished through. Obtained from an
-/// [`HmacKey`]: `Dir` is [`Encrypting`] for the generator, which implements [`MACGenerator`],
+/// [`HMACKey`]: `Dir` is [`Encrypting`] for the generator, which implements [`MACGenerator`],
 /// and [`Decrypting`] for the verifier, which implements [`MACVerifier`]. Not `Clone`: a second
 /// worker comes from the key.
 ///
@@ -787,7 +787,7 @@ pub struct HMAC<'k, HASH: HMACParams, Dir> {
     /// first update (a consuming `do_final`, say) does copy it, into the caller's frame.
     keyed: bool,
     /// The key, for `H` after absorbing `K XOR opad` at step (7).
-    key: &'k HmacKey<HASH>,
+    key: &'k HMACKey<HASH>,
     dir: PhantomData<Dir>,
 }
 
@@ -809,7 +809,7 @@ const OPAD_BYTE: u8 = 0x5C;
 
 impl<'k, HASH: HMACParams, Dir> HMAC<'k, HASH, Dir> {
     /// A worker at the start of step (3), not yet holding the key's inner pad state.
-    fn new(key: &'k HmacKey<HASH>) -> Self {
+    fn new(key: &'k HMACKey<HASH>) -> Self {
         Self { hasher: HASH::default(), keyed: false, key, dir: PhantomData }
     }
 
@@ -827,7 +827,7 @@ impl<'k, HASH: HMACParams, Dir> HMAC<'k, HASH, Dir> {
         self.hasher.do_update(data)
     }
 
-    /// Steps (4), (6) and (7), through the key: [`HmacKey::finish_out`] into a buffer of the
+    /// Steps (4), (6) and (7), through the key: [`HMACKey::finish_out`] into a buffer of the
     /// hash's output length. `MAC_LEN` is that length by the role impls' bound; the check makes
     /// a foreign `HMACParams` whose `MACKey` says otherwise fail to compile.
     fn finish<const MAC_LEN: usize>(

@@ -32,13 +32,16 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use bouncycastle::core::agreement_key::AgreementKey;
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::ec::curve::Curve;
-use bouncycastle::ec::eccdh::dhkem::DhkemCurve;
-use bouncycastle::ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, keygen};
+use bouncycastle::ec::dhkem::DHKEMCurve;
+use bouncycastle::ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle::rng::DefaultRNG;
 
@@ -86,7 +89,7 @@ where
 {
     eprintln!("ECC CDH {name}/KeyGen");
 
-    let (pk, _sk) = measure(|| keygen::<C>(&mut DefaultRNG::default()).unwrap());
+    let (pk, _sk) = measure(|| ECCDHPrivateKey::<C>::generate(&mut DefaultRNG::default()).unwrap());
     println!("{:x?}", pk.encode());
 }
 
@@ -104,7 +107,7 @@ where
     bytes[SK_LEN - 1] = 0x07;
     let peer_pk = ECCDHPrivateKey::<C>::from_bytes(&bytes).unwrap().pub_key().unwrap();
 
-    let z = measure(|| sk.agree(&peer_pk, ()).unwrap());
+    let z = measure(|| sk.agree(&peer_pk, RawSharedSecret).unwrap());
     println!("{:x?}", z.ref_to_bytes());
 }
 
@@ -133,14 +136,14 @@ where
 /// ephemeral keygen and its RNG, since that is part of what an encapsulation costs.
 fn encaps_bench<C, const N_ENC: usize, const SK_LEN: usize, const N_SECRET: usize>(name: &str)
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>>
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>>
         + Curve<PkUncompressed = [u8; N_ENC], ScalarBytes = [u8; SK_LEN]>,
 {
     eprintln!("DHKEM {name}/Encaps");
 
     let pk = load_pk::<C, N_ENC, SK_LEN>();
     measure(|| {
-        let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
+        let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
         print!("{:x?}", ss);
         print!("{:x?}", ct);
     });
@@ -149,7 +152,7 @@ where
 /// DHKEM decapsulation on one curve with a fixed key; the ciphertext is the public key of d = 7.
 fn decaps_bench<C, const N_ENC: usize, const SK_LEN: usize, const N_SECRET: usize>(name: &str)
 where
-    C: DhkemCurve<SharedSecret = KeyMaterial<N_SECRET>>
+    C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>>
         + Curve<PkUncompressed = [u8; N_ENC], ScalarBytes = [u8; SK_LEN]>,
 {
     eprintln!("DHKEM {name}/Decaps");

@@ -26,11 +26,11 @@ use core::hint::black_box;
 use bouncycastle::core::direction::Encrypting;
 use bouncycastle::core::errors::{KDFError, MACError};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterial256, KeyMaterialTrait, KeyType};
-use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle::core::traits::{Hash, HashOneShot, Suspendable};
 use bouncycastle::digest::hkdf::HKDF_RIPEMD160;
 use bouncycastle::digest::hmac::HMAC_RIPEMD160;
-use bouncycastle::digest::hmac::HmacKey;
+use bouncycastle::digest::hmac::HMACKey;
 use bouncycastle::digest::ripemd::{
     RIPEMD128, RIPEMD160, RIPEMD256, RIPEMD320, SUSPENDED_RIPEMD128_STATE_LEN,
     SUSPENDED_RIPEMD160_STATE_LEN, SUSPENDED_RIPEMD256_STATE_LEN, SUSPENDED_RIPEMD320_STATE_LEN,
@@ -62,7 +62,7 @@ fn print_struct_sizes() {
     println!("SUSPENDED_RIPEMD256_STATE_LEN: {}", SUSPENDED_RIPEMD256_STATE_LEN);
     println!("SUSPENDED_RIPEMD320_STATE_LEN: {}", SUSPENDED_RIPEMD320_STATE_LEN);
     println!("size_of<HMAC_RIPEMD160>: {}", size_of::<HMAC_RIPEMD160<'static, Encrypting>>());
-    println!("size_of<HmacKey<RIPEMD160>>: {}", size_of::<HmacKey<RIPEMD160>>());
+    println!("size_of<HMACKey<RIPEMD160>>: {}", size_of::<HMACKey<RIPEMD160>>());
     println!("size_of<HKDF_RIPEMD160>: {}", size_of::<HKDF_RIPEMD160>());
 }
 
@@ -194,18 +194,18 @@ hash_benches!(ripemd256, RIPEMD256, 32, SUSPENDED_RIPEMD256_STATE_LEN);
 hash_benches!(ripemd320, RIPEMD320, 40, SUSPENDED_RIPEMD320_STATE_LEN);
 
 #[inline(never)]
-fn hmac_ripemd160_key() -> HmacKey<RIPEMD160> {
-    HmacKey::<RIPEMD160>::from_key_material(&key()).unwrap()
+fn hmac_ripemd160_key() -> HMACKey<RIPEMD160> {
+    HMACKey::<RIPEMD160>::from_key_material(&key()).unwrap()
 }
 
 #[inline(never)]
 fn bench_hmac_ripemd160_key() {
-    eprintln!("HmacKey::<RIPEMD160>::from_key_material");
+    eprintln!("HMACKey::<RIPEMD160>::from_key_material");
     let key = black_box(key());
     measure(move || {
         let op = black_box(
-            <HmacKey<RIPEMD160> as FromAnyKeyMaterial>::from_key_material
-                as fn(&dyn KeyMaterialTrait) -> Result<HmacKey<RIPEMD160>, MACError>,
+            <HMACKey<RIPEMD160> as FromAnyKeyMaterial>::from_key_material
+                as fn(&dyn KeyMaterialTrait) -> Result<HMACKey<RIPEMD160>, MACError>,
         );
         let k = op(&key).unwrap();
         black_box(&k);
@@ -214,14 +214,14 @@ fn bench_hmac_ripemd160_key() {
 
 #[inline(never)]
 fn bench_hmac_ripemd160_mac_out() {
-    eprintln!("HmacKey::<RIPEMD160>::mac_out, {MSG_LEN} B");
+    eprintln!("HMACKey::<RIPEMD160>::mac_out, {MSG_LEN} B");
     let k = black_box(hmac_ripemd160_key());
     let msg = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut out = [0u8; 20];
         let op = black_box(
-            <HmacKey<RIPEMD160> as MacGenerationKey<20>>::mac_out
-                as fn(&HmacKey<RIPEMD160>, &[u8], &mut [u8; 20]) -> usize,
+            <HMACKey<RIPEMD160> as MACGenerationKey<20>>::mac_out
+                as fn(&HMACKey<RIPEMD160>, &[u8], &mut [u8; 20]) -> usize,
         );
         let n = op(&k, &msg, &mut out);
         print!("{:x?}", &out[..n]);

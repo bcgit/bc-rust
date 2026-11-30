@@ -10,7 +10,7 @@
 //! * **A.2.4, SM4-CFB.** Straight known-answer tests through `SM4Key<CFB>`, with the vector's IV
 //!   supplied to the key's `create_encryptor_nonce` and `create_decryptor`.
 //! * **A.2.5, SM4-CTR.** The draft's counter sequence makes the whole 16-byte IV the first counter
-//!   block and increments it as a unit; `Ctr` splits the block into a 12-byte nonce and a 4-byte
+//!   block and increments it as a unit; `CTRWorker` splits the block into a 12-byte nonce and a 4-byte
 //!   counter that starts at zero (see the `SM4_CTR` docs, and Sec 8.7, which leaves the sequence to
 //!   the caller: "the counter could be any sequence that does not repeat within the block size").
 //!   The published counter blocks are therefore not ones the key can produce. The vectors instead
@@ -114,7 +114,7 @@ fn filler(len: usize, seed: u32) -> Vec<u8> {
 
 /// Both A.2.4 examples, each encrypted under the vector's own IV and decrypted back, in one call
 /// and then one block at a time. The chunked pass is the point of a stream cipher: the draft
-/// defines the mode on the whole message, and `Cfb` must give the same answer whatever the
+/// defines the mode on the whole message, and `CFBWorker` must give the same answer whatever the
 /// chunking.
 fn check_cfb(section: &str, key_hex: &str, expected: &str) {
     let key = SM4Key::<CFB>::from_key_material(&key_material(key_hex)).expect("a valid key");
@@ -350,7 +350,7 @@ fn the_cfb8_key_agrees_with_the_equations() {
 
 /// The counter limit, through a key: under `CTR<15>` the counter is one byte, so the 256th block
 /// is the last the mode will produce, and the byte after it is refused rather than repeating the
-/// keystream (`bouncycastle_symmetric::modes::Ctr`'s rule, pinned here on an SM4 key so that the
+/// keystream (`bouncycastle_symmetric::modes::CTRWorker`'s rule, pinned here on an SM4 key so that the
 /// key-object path reaches it).
 #[test]
 fn a_ctr_key_refuses_the_byte_after_the_counter_wraps() {

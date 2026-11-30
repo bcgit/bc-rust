@@ -13,14 +13,15 @@
 //! the flag. The `invalid` cases are public keys of 57 bytes (`PublicKeyTooLong`), which do
 //! not decode. A result class or a flag this test does not know fails it.
 
+use bouncycastle_core::traits::KeyPairFromSeed;
+
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::KeyAgreementError;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_ec::ed::x448::{
-    POINT_LEN, SCALAR_LEN, X448PrivateKey, X448PublicKey, keygen_from_seed,
-};
+use bouncycastle_ec::x448::{PK_LEN, SK_LEN, X448PrivateKey, X448PublicKey};
 
 /// Every flag the file uses at the pinned commit.
 const KNOWN_FLAGS: [&str; 12] = [
@@ -61,7 +62,7 @@ fn wycheproof_x448() {
             }
             let flagged = |flag: &str| flags.contains(&flag);
 
-            let k: [u8; SCALAR_LEN] =
+            let k: [u8; SK_LEN] =
                 hex_field(test, "private", tc_id).try_into().expect("a 56-byte private key");
             let k = sk_from_bytes(&k);
             let public = hex_field(test, "public", tc_id);
@@ -86,7 +87,7 @@ fn wycheproof_x448() {
                     // The only invalid cases are public keys of the wrong length, which the
                     // key type refuses; there is no shared secret to compare.
                     assert!(flagged("PublicKeyTooLong"), "{ctx}: invalid for an unknown reason");
-                    assert_ne!(public.len(), POINT_LEN, "{ctx}");
+                    assert_ne!(public.len(), PK_LEN, "{ctx}");
                     assert!(shared.is_empty(), "{ctx}");
                     assert!(X448PublicKey::from_bytes(&public).is_err(), "{ctx}: decoded");
                     continue;
@@ -97,9 +98,9 @@ fn wycheproof_x448() {
             twist += usize::from(flagged("Twist"));
             non_canonical += usize::from(flagged("NonCanonicalPublic"));
 
-            assert_eq!(shared.len(), POINT_LEN, "{ctx}: shared secret length");
+            assert_eq!(shared.len(), PK_LEN, "{ctx}: shared secret length");
             let u = X448PublicKey::from_bytes(&public).expect("a 56-byte public key");
-            match k.agree(&u, ()) {
+            match k.agree(&u, RawSharedSecret) {
                 Ok(r) => {
                     assert_eq!(r.ref_to_bytes(), shared.as_slice(), "{ctx}: shared secret");
                     assert!(!flagged("ZeroSharedSecret"), "{ctx}: flagged zero, not refused");
@@ -134,6 +135,6 @@ fn wycheproof_x448() {
 
 /// A private key from its 56 bytes, via [`keygen_from_seed`].
 fn sk_from_bytes(bytes: &[u8]) -> X448PrivateKey {
-    let seed = KeyMaterial::<SCALAR_LEN>::from_bytes_as_type(bytes, KeyType::Seed).unwrap();
-    keygen_from_seed(&seed).unwrap().1
+    let seed = KeyMaterial::<SK_LEN>::from_bytes_as_type(bytes, KeyType::Seed).unwrap();
+    X448PrivateKey::from_seed(&seed).unwrap().1
 }

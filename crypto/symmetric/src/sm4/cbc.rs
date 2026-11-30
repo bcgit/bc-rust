@@ -2,7 +2,7 @@
 //! padding. The docs are on [`SM4_CBC`], which the module root re-exports.
 
 use crate::Direction;
-use crate::modes::Cbc;
+use crate::modes::CBCWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
@@ -23,7 +23,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// workers, which accept input of any size; `NoPadding` accepts only whole blocks but goes through
 /// the same adapter. The workers come from a key: [`SM4Key<CBC<PKCS7>>`](crate::sm4::SM4Key) (or
 /// `CBC<NoPadding>`) hands them out through the [`SymmetricEncryptionKey`] /
-/// [`SymmetricDecryptionKey`] pair, and `SM4Key<CBC<Blocks>>` hands out the unpadded `Cbc` itself
+/// [`SymmetricDecryptionKey`] pair, and `SM4Key<CBC<Blocks>>` hands out the unpadded `CBCWorker` itself
 /// through the block pair.
 ///
 /// CBC is defined only on whole blocks (SP 800-38A Sec 5.2), so CBC on data of any other length is
@@ -77,13 +77,13 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 #[allow(non_camel_case_types)]
 pub type SM4_CBC<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, SM4Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, SM4Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, SM4Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, SM4Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,

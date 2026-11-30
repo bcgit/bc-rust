@@ -7,6 +7,8 @@
 //! draws a 32-byte key and transports it. `transport` / `recover` carry a key the caller
 //! supplies on stdin, of any length the modulus and hash allow.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::{
     WriteError, decode_hex_arg, finish_stdout, read_input_file, read_input_file_or_stdin,
     read_secret_file, read_secret_stdin, try_write_bytes_or_hex, try_write_bytes_or_hex_to_file,
@@ -19,10 +21,10 @@ use bouncycastle::core::key_transport_key::{KeyTransportDecryptingKey, KeyTransp
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::digest::sha1::SHA1;
 use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
-use bouncycastle::modexp::rsa::rsaes_oaep::{OaepHash, OaepParams};
-use bouncycastle::modexp::rsa::rsasve::{RSASVE, RsaKEMPrivateKey, RsaKEMPublicKey};
-use bouncycastle::modexp::rsa::size::{RsaSigningSize, RsaSize};
+use bouncycastle::modexp::rsa::{OAEPHash, OAEPParams};
 use bouncycastle::modexp::rsa::{RSA2048, RSA3072, RSA4096, RSA8192};
+use bouncycastle::modexp::rsa::{RSAKEMPrivateKey, RSAKEMPublicKey};
+use bouncycastle::modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use std::process::exit;
@@ -93,19 +95,19 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
     alg_name: &str,
 ) where
-    K: RsaSigningSize
-        + RsaSize<
+    K: RSASigningSize
+        + RSASize<
             Modulus = [u8; N],
             PublicKeyEncoded = [u8; PK_LEN],
             PrivateKeyEncoded = [u8; SK_LEN],
         >,
-    H: OaepHash,
-    M: OaepHash,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     let label = args.label.as_ref().map(|l| decode_hex_arg(l, "label")).unwrap_or_default();
-    let params = OaepParams::<H, M, KEM_KEY_LEN>::new(&label);
+    let params = OAEPParams::<H, M, KEM_KEY_LEN>::new(&label);
     let load_pk = |bytes: Vec<u8>| {
-        RsaKEMPublicKey::<K>::from_bytes(&bytes).unwrap_or_else(|e| {
+        RSAKEMPublicKey::<K>::from_bytes(&bytes).unwrap_or_else(|e| {
             eprintln!(
                 "Error: couldn't parse the input as a valid {alg_name} public key (must be \
                  exactly {PK_LEN} bytes): {e:?}"
@@ -117,7 +119,7 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     let load_sk = || {
         let parsed = {
             let bytes = read_secret_file(required(args.skfile, "skfile"));
-            RsaKEMPrivateKey::<K>::from_bytes(bytes.ref_to_bytes())
+            RSAKEMPrivateKey::<K>::from_bytes(bytes.ref_to_bytes())
         };
         parsed.unwrap_or_else(|e| {
             eprintln!(
@@ -141,8 +143,8 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     match args.action {
         RSAOAEPAction::Keygen => {
             let pkfile = required(args.pkfile, "pkfile");
-            let (pk, sk) =
-                RSASVE::<K>::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap_or_else(|e| {
+            let (pk, sk) = RSAKEMPrivateKey::<K>::generate(&mut HashDRBG_SHA512::new_from_os())
+                .unwrap_or_else(|e| {
                     eprintln!("Error: {alg_name} key generation failed: {e:?}");
                     exit(-1);
                 });
@@ -154,7 +156,7 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
         }
         RSAOAEPAction::Encaps => {
             let pk = load_pk(read_input_file_or_stdin(args.pkfile));
-            let (key, ct) =
+            let (ct, key) =
                 pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap_or_else(|e| {
                     eprintln!("Error: {alg_name} encapsulation failed: {e:?}");
                     exit(-1);
@@ -231,13 +233,13 @@ fn with_mgf<K, H, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
     alg_name: &str,
 ) where
-    K: RsaSigningSize
-        + RsaSize<
+    K: RSASigningSize
+        + RSASize<
             Modulus = [u8; N],
             PublicKeyEncoded = [u8; PK_LEN],
             PrivateKeyEncoded = [u8; SK_LEN],
         >,
-    H: OaepHash,
+    H: OAEPHash,
 {
     match args.mgf_hash.unwrap_or(args.hash) {
         RSAOAEPHash::Sha1 => run::<K, H, SHA1, N, PK_LEN, SK_LEN>(args, alg_name),
@@ -255,8 +257,8 @@ fn with_hash<K, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
     alg_name: &str,
 ) where
-    K: RsaSigningSize
-        + RsaSize<
+    K: RSASigningSize
+        + RSASize<
             Modulus = [u8; N],
             PublicKeyEncoded = [u8; PK_LEN],
             PrivateKeyEncoded = [u8; SK_LEN],

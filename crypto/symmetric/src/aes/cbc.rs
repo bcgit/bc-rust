@@ -4,7 +4,7 @@
 use crate::Direction;
 use crate::aes::AES_BLOCK_LEN;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::modes::Cbc;
+use crate::modes::CBCWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::{Decrypting, Encrypting};
 
@@ -23,10 +23,10 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 ///
 /// The aliases here name the padded workers, which accept input of any size; `NoPadding` accepts
 /// only whole blocks but goes through the same adapter. The unpadded mode underneath them, which
-/// implements the block-cipher traits directly, is [`Cbc`] and is not re-exported from this module.
+/// implements the block-cipher traits directly, is [`CBCWorker`] and is not re-exported from this module.
 /// The workers come from a key: [`AES128Key<CBC<PKCS7>>`](crate::aes::AES128Key) (or `CBC<NoPadding>`)
 /// hands them out through the [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] pair, and
-/// `AES128Key<CBC<Blocks>>` hands out [`Cbc`] itself through the block pair. The IV is drawn from
+/// `AES128Key<CBC<Blocks>>` hands out [`CBCWorker`] itself through the block pair. The IV is drawn from
 /// the caller's RNG by encryption and returned, or supplied to the key's `_nonce` forms
 /// by a caller who then must make it unpredictable (SP 800-38A Appendix C).
 ///
@@ -168,13 +168,13 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 #[allow(non_camel_case_types)]
 pub type AES_CBC_128<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, AES128Internal, Encrypting, AES_BLOCK_LEN>,
+        CBCWorker<'k, AES128Internal, Encrypting, AES_BLOCK_LEN>,
         Pad,
         AES_BLOCK_LEN,
         AES_BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, AES128Internal, Decrypting, AES_BLOCK_LEN>,
+        CBCWorker<'k, AES128Internal, Decrypting, AES_BLOCK_LEN>,
         Pad,
         AES_BLOCK_LEN,
         AES_BLOCK_LEN,
@@ -185,13 +185,13 @@ pub type AES_CBC_128<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type AES_CBC_192<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, AES192Internal, Encrypting, AES_BLOCK_LEN>,
+        CBCWorker<'k, AES192Internal, Encrypting, AES_BLOCK_LEN>,
         Pad,
         AES_BLOCK_LEN,
         AES_BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, AES192Internal, Decrypting, AES_BLOCK_LEN>,
+        CBCWorker<'k, AES192Internal, Decrypting, AES_BLOCK_LEN>,
         Pad,
         AES_BLOCK_LEN,
         AES_BLOCK_LEN,
@@ -202,13 +202,13 @@ pub type AES_CBC_192<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type AES_CBC_256<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, AES256Internal, Encrypting, AES_BLOCK_LEN>,
+        CBCWorker<'k, AES256Internal, Encrypting, AES_BLOCK_LEN>,
         Pad,
         AES_BLOCK_LEN,
         AES_BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, AES256Internal, Decrypting, AES_BLOCK_LEN>,
+        CBCWorker<'k, AES256Internal, Decrypting, AES_BLOCK_LEN>,
         Pad,
         AES_BLOCK_LEN,
         AES_BLOCK_LEN,

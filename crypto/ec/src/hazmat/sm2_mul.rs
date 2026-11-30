@@ -3,15 +3,15 @@
 //! peer. Identical in shape to [`crate::hazmat::p256_mul`] -- see its docs for why neither
 //! [`crate::hazmat::sm2_comb`] nor [`crate::hazmat::sm2_wnaf`] covers this case, for the
 //! fixed-window design, and for the width-4 choice, all of which apply unchanged here. The table
-//! is `16 * size_of::<Sm2JacobianPoint>()` = 1536 bytes of stack, scrubbed before returning to the
+//! is `16 * size_of::<SM2JacobianPoint>()` = 1536 bytes of stack, scrubbed before returning to the
 //! extent described there.
 //!
 //! Verified against [`crate::hazmat::sm2_comb`] (for `Q = G`), against
 //! [`crate::hazmat::sm2_wnaf`] and against `[a k mod n]G` (for `Q = [a]G`) in `sm2_mul_tests.rs`,
 //! with the same edge cases as P-256's, and against known answers computed outside this crate.
 
-use crate::hazmat::sm2_point::{Sm2JacobianPoint, select_point};
-use crate::hazmat::sm2_scalar::Sm2Scalar;
+use crate::hazmat::sm2_point::{SM2JacobianPoint, select_point};
+use crate::hazmat::sm2_scalar::SM2Scalar;
 use bouncycastle_utils::ct::Condition;
 
 const WIDTH: usize = 4;
@@ -28,12 +28,12 @@ const TABLE_SIZE: usize = 1 << WIDTH;
 /// the same constant time, on whichever curve `y^2 = x^3 + ax + b'` it does lie on, and the result
 /// then gives away `k` modulo the small factors of that curve's order (the invalid-curve attack).
 /// The caller validates a peer's point before calling this.
-pub fn multiply_point(k: &Sm2Scalar, q: &Sm2JacobianPoint) -> Sm2JacobianPoint {
+pub fn multiply_point(k: &SM2Scalar, q: &SM2JacobianPoint) -> SM2JacobianPoint {
     debug_assert!(
-        q.to_affine().is_none_or(|(x, y)| Sm2JacobianPoint::is_on_curve(&x, &y)),
+        q.to_affine().is_none_or(|(x, y)| SM2JacobianPoint::is_on_curve(&x, &y)),
         "Q is not on the curve"
     );
-    let mut table = [Sm2JacobianPoint::INFINITY; TABLE_SIZE];
+    let mut table = [SM2JacobianPoint::INFINITY; TABLE_SIZE];
     table[1] = *q;
     for i in 2..TABLE_SIZE {
         // Which entry is built how depends only on the (public) index, never on `k` or `Q`.
@@ -41,9 +41,9 @@ pub fn multiply_point(k: &Sm2Scalar, q: &Sm2JacobianPoint) -> Sm2JacobianPoint {
     }
 
     let limbs = k.limbs();
-    let mut r = Sm2JacobianPoint::INFINITY;
+    let mut r = SM2JacobianPoint::INFINITY;
     // The lookup's copy of the selected entry; declared here so one scrub after the loop covers it.
-    let mut entry = Sm2JacobianPoint::INFINITY;
+    let mut entry = SM2JacobianPoint::INFINITY;
     for round in 0..ROUNDS {
         let low_bit = (ROUNDS - 1 - round) * WIDTH;
         let window = window_at(limbs, low_bit);
@@ -75,8 +75,8 @@ fn window_at(limbs: &[u64; 4], low_bit: usize) -> usize {
 
 /// Table entry `secret_index`, selected by scanning every entry under a mask so the index never
 /// steers which memory is read.
-fn table_lookup(table: &[Sm2JacobianPoint; TABLE_SIZE], secret_index: usize) -> Sm2JacobianPoint {
-    let mut r = Sm2JacobianPoint::INFINITY;
+fn table_lookup(table: &[SM2JacobianPoint; TABLE_SIZE], secret_index: usize) -> SM2JacobianPoint {
+    let mut r = SM2JacobianPoint::INFINITY;
     for (i, entry) in table.iter().enumerate() {
         let is_this_entry = Condition::<u64>::is_equal(i as u64, secret_index as u64);
         r = select_point(is_this_entry, entry, &r);

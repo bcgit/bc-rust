@@ -14,8 +14,8 @@ fn bench_kbkdf(c: &mut Criterion) {
     let fixed = b"kbkdf bench: label\0context";
     let counter = (CounterSize::_32bit, IterationCounterPosition::AfterIterationVariable);
 
-    let feedback = KDF_Feedback_HMAC_SHA256::with_counter(b"", counter.0, counter.1);
-    let pipeline = KDF_DoublePipeline_HMAC_SHA256::with_counter(counter.0, counter.1);
+    let feedback = KDF_Feedback_HMAC_SHA256::new(b"").with_counter(counter.0, counter.1);
+    let pipeline = KDF_DoublePipeline_HMAC_SHA256::new().with_counter(counter.0, counter.1);
     let guarded = KDF_Counter_CMAC_AES256::new().with_key_control_guard();
     let kdfs: [(&str, &dyn KDF); 9] = [
         ("counter hmac-sha256", &KDF_Counter_HMAC_SHA256::new()),

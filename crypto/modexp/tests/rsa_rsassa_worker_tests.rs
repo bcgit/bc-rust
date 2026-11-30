@@ -1,19 +1,15 @@
 //! The signature workers name their algorithm, the random-salt `sign_from_hash` entry points
 //! of the PSS schemes sign what `verify_from_hash` accepts, and a non-empty context is refused.
 
-use bouncycastle_core::errors::SignatureError;
-use bouncycastle_core::signature_key::{
-    DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey,
-    OneShotVerifyingKey, SigningKey, VerifyingKey,
-};
-use bouncycastle_core::traits::{AlgorithmInfo, HashOneShot, SignatureSigner, SignatureVerifier};
+use bouncycastle_core::signature_key::{DeterministicSigningKey, SigningKey, VerifyingKey};
+use bouncycastle_core::traits::{AlgorithmInfo, HashOneShot};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_digest::sha3::SHAKE128;
+use bouncycastle_modexp::rsa;
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{RsaPrivateComponents, RsaPublicComponents};
-use bouncycastle_modexp::rsa::rsassa;
-use bouncycastle_modexp::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
-use bouncycastle_modexp::rsa::rsassa_pss::RSASSA_PSS;
+use bouncycastle_modexp::rsa::RSASSA_PKCS1_v1_5;
+use bouncycastle_modexp::rsa::RSASSA_PSS;
+use bouncycastle_modexp::rsa::{RSAPrivateComponents, RSAPublicComponents};
 use bouncycastle_rng::DefaultRNG;
 
 // The `rsa` module docs' example key (Wycheproof's rsa_pkcs1_2048_sig_gen_test.json first SHA-256 group).
@@ -48,11 +44,11 @@ const Q_INV: [u64; 16] = [
     0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
 ];
 
-fn key_pair() -> (RsaPublicComponents<RSA2048>, RsaPrivateComponents<RSA2048>) {
+fn key_pair() -> (RSAPublicComponents<RSA2048>, RSAPrivateComponents<RSA2048>) {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     (pk, sk)
 }
 
@@ -62,29 +58,29 @@ fn workers_name_their_algorithm() {
     let mut rng = DefaultRNG::default();
 
     let sk_rsassa_pkcs1_v1_5_rsa2048_sha256 = sk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>();
-    let signer = sk_rsassa_pkcs1_v1_5_rsa2048_sha256.create_signer_deterministic(None).unwrap();
+    let signer = sk_rsassa_pkcs1_v1_5_rsa2048_sha256.create_signer_deterministic(()).unwrap();
     assert_eq!(signer.alg_name(), "RSASSA-PKCS1-v1_5-SHA256");
     let pk_rsassa_pkcs1_v1_5_rsa2048_sha256 = pk.key::<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>();
 
-    let verifier = pk_rsassa_pkcs1_v1_5_rsa2048_sha256.create_verifier(None).unwrap();
+    let verifier = pk_rsassa_pkcs1_v1_5_rsa2048_sha256.create_verifier(()).unwrap();
     assert_eq!(verifier.alg_name(), "RSASSA-PKCS1-v1_5-SHA256");
 
     let sk_rsassa_pss_rsa2048_sha256 = sk.key::<RSASSA_PSS<RSA2048, SHA256>>();
 
-    let signer = sk_rsassa_pss_rsa2048_sha256.create_signer(&mut rng, None).unwrap();
+    let signer = sk_rsassa_pss_rsa2048_sha256.create_signer((), &mut rng).unwrap();
     assert_eq!(signer.alg_name(), "RSASSA-PSS-SHA256");
     let pk_rsassa_pss_rsa2048_sha256 = pk.key::<RSASSA_PSS<RSA2048, SHA256>>();
 
-    let verifier = pk_rsassa_pss_rsa2048_sha256.create_verifier(None).unwrap();
+    let verifier = pk_rsassa_pss_rsa2048_sha256.create_verifier(()).unwrap();
     assert_eq!(verifier.alg_name(), "RSASSA-PSS-SHA256");
 
     let sk_rsassa_pss_rsa2048_shake128 = sk.key::<RSASSA_PSS<RSA2048, SHAKE128>>();
 
-    let signer = sk_rsassa_pss_rsa2048_shake128.create_signer(&mut rng, None).unwrap();
+    let signer = sk_rsassa_pss_rsa2048_shake128.create_signer((), &mut rng).unwrap();
     assert_eq!(signer.alg_name(), "RSASSA-PSS-SHAKE128");
     let pk_rsassa_pss_rsa2048_shake128 = pk.key::<RSASSA_PSS<RSA2048, SHAKE128>>();
 
-    let verifier = pk_rsassa_pss_rsa2048_shake128.create_verifier(None).unwrap();
+    let verifier = pk_rsassa_pss_rsa2048_shake128.create_verifier(()).unwrap();
     assert_eq!(verifier.alg_name(), "RSASSA-PSS-SHAKE128");
 }
 
@@ -97,33 +93,33 @@ fn pss_sign_from_hash_draws_a_fresh_salt_and_verifies() {
     let mut digest = [0u8; 32];
     SHA256::hash_out(b"the message", &mut digest);
 
-    let a = rsassa::sign_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
+    let a = rsa::sign_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
         &sk.key::<RSASSA_PSS<RSA2048, SHA256>>(),
         &digest,
         &mut rng,
     )
     .unwrap();
-    let b = rsassa::sign_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
+    let b = rsa::sign_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
         &sk.key::<RSASSA_PSS<RSA2048, SHA256>>(),
         &digest,
         &mut rng,
     )
     .unwrap();
     assert_ne!(a, b);
-    rsassa::verify_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
+    rsa::verify_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
         &pk.key::<RSASSA_PSS<RSA2048, SHA256>>(),
         &digest,
         &a,
     )
     .unwrap();
-    rsassa::verify_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
+    rsa::verify_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
         &pk.key::<RSASSA_PSS<RSA2048, SHA256>>(),
         &digest,
         &b,
     )
     .unwrap();
     assert!(
-        rsassa::verify_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
+        rsa::verify_from_hash::<RSASSA_PSS<RSA2048, SHA256>, 256>(
             &pk.key::<RSASSA_PSS<RSA2048, SHA256>>(),
             &[0u8; 32],
             &a
@@ -133,114 +129,29 @@ fn pss_sign_from_hash_draws_a_fresh_salt_and_verifies() {
 
     let mut digest = [0u8; 32];
     SHAKE128::hash_out(b"the message", &mut digest);
-    let a = rsassa::sign_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
+    let a = rsa::sign_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
         &sk.key::<RSASSA_PSS<RSA2048, SHAKE128>>(),
         &digest,
         &mut rng,
     )
     .unwrap();
-    let b = rsassa::sign_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
+    let b = rsa::sign_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
         &sk.key::<RSASSA_PSS<RSA2048, SHAKE128>>(),
         &digest,
         &mut rng,
     )
     .unwrap();
     assert_ne!(a, b);
-    rsassa::verify_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
+    rsa::verify_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
         &pk.key::<RSASSA_PSS<RSA2048, SHAKE128>>(),
         &digest,
         &a,
     )
     .unwrap();
-    rsassa::verify_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
+    rsa::verify_from_hash::<RSASSA_PSS<RSA2048, SHAKE128>, 256>(
         &pk.key::<RSASSA_PSS<RSA2048, SHAKE128>>(),
         &digest,
         &b,
     )
     .unwrap();
-}
-
-const NO_CONTEXT: SignatureError = SignatureError::LengthError("RSA takes no context");
-
-/// RSA has no context input (RFC 8017 Section 8: the operations take a key and a message), so
-/// the absent and the empty context are the same and a non-empty one is refused, by signing and
-/// by verifying, one-shot and where a worker is made: RSASSA-PKCS1-v1_5.
-#[test]
-fn pkcs1_v1_5_refuses_a_context() {
-    type Alg = RSASSA_PKCS1_v1_5<RSA2048, SHA256>;
-    let (pk, sk) = key_pair();
-    let (pk, sk) = (pk.key::<Alg>(), sk.key::<Alg>());
-    let msg = b"no context to bind";
-
-    let sig = sk.sign_deterministic(msg, None).unwrap();
-    assert_eq!(sk.sign_deterministic(msg, Some(&[])).unwrap(), sig);
-    pk.verify(msg, None, &sig).unwrap();
-    pk.verify(msg, Some(&[]), &sig).unwrap();
-
-    for ctx in [&b"c"[..], b"a context"] {
-        assert_eq!(sk.sign_deterministic(msg, Some(ctx)), Err(NO_CONTEXT));
-        let mut out = [0xFFu8; 256];
-        assert_eq!(sk.sign_deterministic_out(msg, Some(ctx), &mut out), Err(NO_CONTEXT));
-        assert_eq!(out, [0u8; 256]);
-        assert!(matches!(sk.create_signer_deterministic(Some(ctx)), Err(NO_CONTEXT)));
-        assert_eq!(pk.verify(msg, Some(ctx), &sig), Err(NO_CONTEXT));
-        assert!(matches!(pk.create_verifier(Some(ctx)), Err(NO_CONTEXT)));
-    }
-
-    // Streaming under the empty context is streaming under none.
-    let mut signer = sk.create_signer_deterministic(Some(&[])).unwrap();
-    signer.do_update(msg);
-    assert_eq!(signer.do_final().unwrap(), sig);
-    let mut verifier = pk.create_verifier(Some(&[])).unwrap();
-    verifier.do_update(msg);
-    verifier.do_verify_final(&sig).unwrap();
-}
-
-/// The same for RSASSA-PSS, salted and unsalted, where a refused context draws no salt.
-#[test]
-fn pss_refuses_a_context() {
-    use bouncycastle_core::hazmat::FixedSeedRNG;
-    use bouncycastle_modexp::rsa::rsassa_pss::NoSalt;
-    type Alg = RSASSA_PSS<RSA2048, SHA256>;
-    let (pk, sk) = key_pair();
-    let (pk_pss, sk_pss) = (pk.key::<Alg>(), sk.key::<Alg>());
-    let msg = b"no context to bind";
-    let seed: [u8; 96] = core::array::from_fn(|i| i as u8);
-
-    let sig = sk_pss.sign(&mut FixedSeedRNG::new(seed), msg, None).unwrap();
-    // The empty context gives the signature the absent one gives, from the same draw.
-    assert_eq!(sk_pss.sign(&mut FixedSeedRNG::new(seed), msg, Some(&[])).unwrap(), sig);
-    pk_pss.verify(msg, None, &sig).unwrap();
-    pk_pss.verify(msg, Some(&[]), &sig).unwrap();
-
-    for ctx in [&b"c"[..], b"a context"] {
-        // Refused before the salt is drawn: the next signature is the one a fresh RNG gives.
-        let mut rng = FixedSeedRNG::new(seed);
-        assert_eq!(sk_pss.sign(&mut rng, msg, Some(ctx)), Err(NO_CONTEXT));
-        let mut out = [0xFFu8; 256];
-        assert_eq!(sk_pss.sign_out(&mut rng, msg, Some(ctx), &mut out), Err(NO_CONTEXT));
-        assert_eq!(out, [0u8; 256]);
-        assert!(matches!(sk_pss.create_signer(&mut rng, Some(ctx)), Err(NO_CONTEXT)));
-        assert_eq!(sk_pss.sign(&mut rng, msg, None).unwrap(), sig);
-        assert_eq!(pk_pss.verify(msg, Some(ctx), &sig), Err(NO_CONTEXT));
-        assert!(matches!(pk_pss.create_verifier(Some(ctx)), Err(NO_CONTEXT)));
-    }
-
-    let mut signer = sk_pss.create_signer(&mut FixedSeedRNG::new(seed), Some(&[])).unwrap();
-    signer.do_update(msg);
-    assert_eq!(signer.do_final().unwrap(), sig);
-    let mut verifier = pk_pss.create_verifier(Some(&[])).unwrap();
-    verifier.do_update(msg);
-    verifier.do_verify_final(&sig).unwrap();
-
-    // Unsalted PSS signs through the deterministic role.
-    type Unsalted = RSASSA_PSS<RSA2048, SHA256, NoSalt<SHA256>>;
-    let (pk_ns, sk_ns) = (pk.key::<Unsalted>(), sk.key::<Unsalted>());
-    let sig = sk_ns.sign_deterministic(msg, None).unwrap();
-    assert_eq!(sk_ns.sign_deterministic(msg, Some(&[])).unwrap(), sig);
-    pk_ns.verify(msg, Some(&[]), &sig).unwrap();
-    assert_eq!(sk_ns.sign_deterministic(msg, Some(b"a context")), Err(NO_CONTEXT));
-    assert!(matches!(sk_ns.create_signer_deterministic(Some(b"a context")), Err(NO_CONTEXT)));
-    assert_eq!(pk_ns.verify(msg, Some(b"a context"), &sig), Err(NO_CONTEXT));
-    assert!(matches!(pk_ns.create_verifier(Some(b"a context")), Err(NO_CONTEXT)));
 }

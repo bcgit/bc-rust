@@ -1,26 +1,16 @@
-//! The modulus size as a type: [`RsaSize`], implemented by the markers [`RSA1024`] to
-//! [`RSA8192`], names a size's limb and byte widths and routes to the width-fixed engine
-//! ([`crate::rsa::modexp`], `rsa_core`, [`crate::rsa::keygen`], the codec), so that the scheme types and
-//! the keys are written once over `K: RsaSize`. [`RsaSigningSize`] marks the sizes that sign
-//! and generate keys, RSA-2048 and up; RSA-1024 and RSA-1536 implement only [`RsaSize`], which
-//! is what keeps them verify-only (the `rsa` module's `# Scope`). Widths reach generic code as array
-//! types: `K::Modulus` is the `[u8; N]` a signature or ciphertext is, and where a `core` trait
-//! needs `N` itself an impl is bound `K: RsaSize<Modulus = [u8; N]>`, which the solver resolves
-//! from `K`.
+//! The modulus size as a type; described on [`RSASize`].
 
 use crate::rsa::codec::{be_bytes_from_limbs, limbs_from_be_bytes};
 use crate::rsa::keygen::{crt_from_primes, keygen_as, keygen_from_rng, validate_key_pair};
 use crate::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey, modulus_strength,
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, modulus_strength,
 };
 use crate::rsa::rsa_core;
-use crate::rsa::rsassa::RsaSignatureAlgorithm;
-use crate::rsa::rsassa_pkcs1_v1_5::RSASSA_PKCS1_v1_5;
-use crate::rsa::rsassa_pss::{PssHash, PssParams, RSASSA_PSS};
-use crate::rsa::rsasve::{RsaKEMPrivateKey, RsaKEMPublicKey};
+use crate::rsa::rsassa::RSASignatureAlgorithm;
+use crate::rsa::rsasve::{RSAKEMPrivateKey, RSAKEMPublicKey};
 use bouncycastle_core::errors::{KEMError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, RNG};
+use bouncycastle_core::traits::RNG;
 use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::montgomery;
 use bouncycastle_utils::nat;
@@ -53,30 +43,40 @@ impl<T: ZeroizablePrimitive + NoPadding + PartialEq + Eq + Debug + 'static, cons
 ///
 /// ```compile_fail,E0599
 /// use bouncycastle_modexp::rsa::RSA2048;
-/// use bouncycastle_modexp::rsa::size::RsaSize;
+/// use bouncycastle_modexp::rsa::RSASize;
 /// let _ = RSA2048::public_exp(&[3u64; 32], 65537, &[1u64; 32]);
 /// ```
 ///
 /// Nor through a bound, which reaches the method but cannot supply its last argument:
 ///
 /// ```compile_fail,E0277
-/// use bouncycastle_modexp::rsa::size::RsaSize;
-/// fn raw<K: RsaSize>(n: &K::Limbs, x: &K::Limbs) -> K::Limbs {
+/// use bouncycastle_modexp::rsa::RSASize;
+/// fn raw<K: RSASize>(n: &K::Limbs, x: &K::Limbs) -> K::Limbs {
 ///     K::public_exp(n, 65537, x, Default::default())
 /// }
 /// ```
 ///
 /// ```
 /// use bouncycastle_modexp::rsa::RSA2048;
-/// use bouncycastle_modexp::rsa::size::RsaSize;
-/// fn less<K: RsaSize>(x: &K::Limbs, y: &K::Limbs) -> bool {
+/// use bouncycastle_modexp::rsa::RSASize;
+/// fn less<K: RSASize>(x: &K::Limbs, y: &K::Limbs) -> bool {
 ///     K::is_less(x, y)
 /// }
 /// assert!(less::<RSA2048>(&[1u64; 32], &[3u64; 32]));
 /// ```
-pub trait RsaSize:
+///
+/// Implemented by the markers [`RSA1024`] to [`RSA8192`], it names a size's limb and byte
+/// widths and routes to the width-fixed engine
+/// ([`crate::rsa::modexp`], `rsa_core`, [`crate::rsa::keygen`], the codec), so that the scheme types and
+/// the keys are written once over `K: RSASize`. [`RSASigningSize`] marks the sizes that sign
+/// and generate keys, RSA-2048 and up; RSA-1024 and RSA-1536 implement only [`RSASize`], which
+/// is what keeps them verify-only (the `rsa` module's `# Scope`). Widths reach generic code as array
+/// types: `K::Modulus` is the `[u8; N]` a signature or ciphertext is, and where a `core` trait
+/// needs `N` itself an impl is bound `K: RSASize<Modulus = [u8; N]>`, which the solver resolves
+/// from `K`.
+pub trait RSASize:
     sealed::Sealed
-    + sealed::PublicKeyEngine<<Self as RsaSize>::Limbs>
+    + sealed::PublicKeyEngine<<Self as RSASize>::Limbs>
     + Copy
     + Clone
     + Debug
@@ -132,50 +132,50 @@ pub trait RsaSize:
 ///
 /// ```compile_fail,E0599
 /// use bouncycastle_modexp::rsa::RSA2048;
-/// use bouncycastle_modexp::rsa::keys::RsaPrivateComponents;
-/// use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
-/// fn raw(sk: &RsaPrivateComponents<RSA2048>, m: &[u64; 32], out: &mut [u64; 32]) {
+/// use bouncycastle_modexp::rsa::RSAPrivateComponents;
+/// use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
+/// fn raw(sk: &RSAPrivateComponents<RSA2048>, m: &[u64; 32], out: &mut [u64; 32]) {
 ///     let _ = RSA2048::crt_exp(sk, m, out);
 /// }
 /// ```
 ///
 /// ```
 /// use bouncycastle_modexp::rsa::RSA2048;
-/// use bouncycastle_modexp::rsa::keys::RsaPrivateComponents;
-/// use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
-/// fn modulus(sk: &RsaPrivateComponents<RSA2048>) -> [u8; 256] {
+/// use bouncycastle_modexp::rsa::RSAPrivateComponents;
+/// use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
+/// fn modulus(sk: &RSAPrivateComponents<RSA2048>) -> [u8; 256] {
 ///     RSA2048::be_bytes_from_limbs(sk.n())
 /// }
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use bouncycastle_modexp::rsa::keys::RsaPrivateComponents;
-/// use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
-/// fn raw<K: RsaSigningSize>(sk: &RsaPrivateComponents<K>, m: &K::Limbs, out: &mut K::Limbs) {
+/// use bouncycastle_modexp::rsa::RSAPrivateComponents;
+/// use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
+/// fn raw<K: RSASigningSize>(sk: &RSAPrivateComponents<K>, m: &K::Limbs, out: &mut K::Limbs) {
 ///     let _ = K::crt_exp(sk, m, out, Default::default());
 /// }
 /// ```
 ///
 /// ```
-/// use bouncycastle_modexp::rsa::keys::RsaPrivateComponents;
-/// use bouncycastle_modexp::rsa::size::{RsaSigningSize, RsaSize};
-/// fn modulus<K: RsaSigningSize>(sk: &RsaPrivateComponents<K>) -> K::Modulus {
+/// use bouncycastle_modexp::rsa::RSAPrivateComponents;
+/// use bouncycastle_modexp::rsa::{RSASigningSize, RSASize};
+/// fn modulus<K: RSASigningSize>(sk: &RSAPrivateComponents<K>) -> K::Modulus {
 ///     K::be_bytes_from_limbs(sk.n())
 /// }
 /// ```
-pub trait RsaSigningSize: RsaSize + sealed::PrivateKeyEngine {
+pub trait RSASigningSize: RSASize + sealed::PrivateKeyEngine {
     /// The Miller-Rabin rounds run on a prime of this size: 25 at every size, the count the FIPS
     /// 140-3 Implementation Guidance (IG C.F, option 2) strongly recommends in place of FIPS 186-5
     /// Table B.1's minimum, which is 5 for a 1024-bit prime and 4 for larger ones.
     const MR_ROUNDS: NonZeroUsize;
-    /// The Miller-Rabin rounds [`RsaPrivateComponents::validate`] runs on each prime of a key
+    /// The Miller-Rabin rounds [`RSAPrivateComponents::validate`] runs on each prime of a key
     /// from elsewhere: half of `ES(nBits)`, the strength SP 800-56B Rev. 2 Appendix D Table 4
     /// estimates for the modulus length (112, 128, 152 and 200 bits at 2048, 3072, 4096 and
     /// 8192), so that a composite passes with probability at most `2^-ES(nBits)` (§6.4.1.2.1
     /// step 5).
     const VALIDATION_MR_ROUNDS: NonZeroUsize;
     /// FIPS 186-5 Appendix A.1.3 key generation from `rng`, which must offer the size's
-    /// [`STRENGTH`](RsaSize::STRENGTH).
+    /// [`STRENGTH`](RSASize::STRENGTH).
     ///
     /// # Errors
     /// [`SignatureError::RNGError`] if the RNG is weaker than the size or fails to deliver;
@@ -183,7 +183,7 @@ pub trait RsaSigningSize: RsaSize + sealed::PrivateKeyEngine {
     /// no usable Miller-Rabin base in 128 draws.
     fn keygen(
         rng: &mut dyn RNG,
-    ) -> Result<(RsaPublicComponents<Self>, RsaPrivateComponents<Self>), SignatureError>;
+    ) -> Result<(RSAPublicComponents<Self>, RSAPrivateComponents<Self>), SignatureError>;
 
     // The private key's arithmetic: only a signing size has a private key, so only a signing
     // size routes it.
@@ -197,170 +197,76 @@ pub trait RsaSigningSize: RsaSize + sealed::PrivateKeyEngine {
     fn half_is_less(x: &Self::HalfLimbs, y: &Self::HalfLimbs) -> bool;
 }
 
-/// Implemented on a signing size marker: a signature key pair for one scheme and hash, so a
-/// caller starts from the size and spells the algorithm,
-/// `RSA2048::generate_pss_signature_key_pair::<SHA256>(&mut rng)`, and the pair is a key for
-/// that algorithm and no other (SP 800-57 Part 1 Rev. 5's one scheme per key pair). The hash
-/// is spelled, never defaulted, as on the ECDSA markers: the customary pairing is a convention
-/// that moves. All of them run [`RsaSigningSize::keygen`], FIPS 186-5 Appendix A.1.3; the RNG is
-/// an argument, not a default. The KEM pair is [`KemKeyPair`], a different type, as
-/// [`rsasve`](crate::rsa::rsasve)'s `# Key separation` asks.
-pub trait SignatureKeyPair: RsaSigningSize {
-    /// A key pair for RSASSA-PKCS1-v1_5 with `H`.
-    ///
-    /// # Errors
-    /// As [`RsaSigningSize::keygen`].
-    #[allow(clippy::type_complexity)]
-    fn generate_pkcs1_v1_5_signature_key_pair<H: HashOneShot + HashAlgParams + AlgorithmOID>(
-        rng: &mut dyn RNG,
-    ) -> Result<
-        (RsaPublicKey<RSASSA_PKCS1_v1_5<Self, H>>, RsaPrivateKey<RSASSA_PKCS1_v1_5<Self, H>>),
-        SignatureError,
-    >;
-
-    /// A key pair for RSASSA-PSS with `H` under its conventional parameters
-    /// ([`PssHash`]: MGF1 over `H` for SHA-2 and SHA-3, the XOF
-    /// itself for SHAKE).
-    ///
-    /// # Errors
-    /// As [`RsaSigningSize::keygen`].
-    #[allow(clippy::type_complexity)]
-    fn generate_pss_signature_key_pair<H: PssHash>(
-        rng: &mut dyn RNG,
-    ) -> Result<
-        (RsaPublicKey<RSASSA_PSS<Self, H>>, RsaPrivateKey<RSASSA_PSS<Self, H>>),
-        SignatureError,
-    >;
-
-    /// A key pair for RSASSA-PSS with `H` under the spelled parameters `P`: another MGF1 hash
-    /// or salt length ([`Mgf1`](crate::rsa::rsassa_pss::Mgf1)) or no salt
-    /// ([`NoSalt`](crate::rsa::rsassa_pss::NoSalt)).
-    ///
-    /// # Errors
-    /// As [`RsaSigningSize::keygen`].
-    #[allow(clippy::type_complexity)]
-    fn generate_pss_signature_key_pair_with<H: HashOneShot + HashAlgParams, P: PssParams<H>>(
-        rng: &mut dyn RNG,
-    ) -> Result<
-        (RsaPublicKey<RSASSA_PSS<Self, H, P>>, RsaPrivateKey<RSASSA_PSS<Self, H, P>>),
-        SignatureError,
-    >;
-
+/// The generator behind [`RSAPrivateKey`]'s `generate_out`, on a signing size marker: FIPS 186-5
+/// Appendix A.1.3 through [`RSASigningSize::keygen`], into a key of any signature scheme at the
+/// size. The KEM pair is [`KEMKeyPair`]'s, a different key type.
+pub(crate) trait SignatureKeyPair: RSASigningSize {
     /// Key generation into `sk`, a key you hold (made with
-    /// [`RsaPrivateKey::zeroized`]), for any signature scheme at this size: the key is written
-    /// where it sits from inside the frame [`RsaSigningSize::keygen`] runs in, which is
+    /// [`RSAPrivateKey::zeroized`]), for any signature scheme at this size: the key is written
+    /// where it sits from inside the frame [`RSASigningSize::keygen`] runs in, which is
     /// overwritten afterwards, so no copy of it is left on the way. The public key is read
-    /// from it afterwards with [`RsaPrivateKey::pub_key`]. `sk` is zeroized first and left so on
+    /// from it afterwards with [`RSAPrivateKey::pub_key`]. `sk` is zeroized first and left so on
     /// every error.
     ///
     /// # Errors
-    /// As [`RsaSigningSize::keygen`].
-    fn generate_signature_key_out<A: RsaSignatureAlgorithm<Size = Self>>(
+    /// As [`RSASigningSize::keygen`].
+    fn generate_signature_key_out<A: RSASignatureAlgorithm<Size = Self>>(
         rng: &mut dyn RNG,
-        sk: &mut RsaPrivateKey<A>,
+        sk: &mut RSAPrivateKey<A>,
     ) -> Result<(), SignatureError>;
 }
 
-impl<K: RsaSigningSize> SignatureKeyPair for K {
-    fn generate_signature_key_out<A: RsaSignatureAlgorithm<Size = K>>(
+impl<K: RSASigningSize> SignatureKeyPair for K {
+    fn generate_signature_key_out<A: RSASignatureAlgorithm<Size = K>>(
         rng: &mut dyn RNG,
-        sk: &mut RsaPrivateKey<A>,
+        sk: &mut RSAPrivateKey<A>,
     ) -> Result<(), SignatureError> {
-        *sk = RsaPrivateKey::zeroized();
+        *sk = RSAPrivateKey::zeroized();
         let result = keygen_as::<K, _, _>(rng, |pair| {
             let (_, components) = pair?;
             sk.components_mut().fill_from(&components);
             Ok(())
         });
         if result.is_err() {
-            *sk = RsaPrivateKey::zeroized();
+            *sk = RSAPrivateKey::zeroized();
         }
         result
     }
-
-    fn generate_pkcs1_v1_5_signature_key_pair<H: HashOneShot + HashAlgParams + AlgorithmOID>(
-        rng: &mut dyn RNG,
-    ) -> Result<
-        (RsaPublicKey<RSASSA_PKCS1_v1_5<K, H>>, RsaPrivateKey<RSASSA_PKCS1_v1_5<K, H>>),
-        SignatureError,
-    > {
-        keygen_as::<K, _, _>(rng, |pair| {
-            let (pk, sk) = pair?;
-            Ok((RsaPublicKey::from_components(pk), RsaPrivateKey::from_components(sk)))
-        })
-    }
-
-    fn generate_pss_signature_key_pair<H: PssHash>(
-        rng: &mut dyn RNG,
-    ) -> Result<(RsaPublicKey<RSASSA_PSS<K, H>>, RsaPrivateKey<RSASSA_PSS<K, H>>), SignatureError>
-    {
-        keygen_as::<K, _, _>(rng, |pair| {
-            let (pk, sk) = pair?;
-            Ok((RsaPublicKey::from_components(pk), RsaPrivateKey::from_components(sk)))
-        })
-    }
-
-    fn generate_pss_signature_key_pair_with<H: HashOneShot + HashAlgParams, P: PssParams<H>>(
-        rng: &mut dyn RNG,
-    ) -> Result<
-        (RsaPublicKey<RSASSA_PSS<K, H, P>>, RsaPrivateKey<RSASSA_PSS<K, H, P>>),
-        SignatureError,
-    > {
-        keygen_as::<K, _, _>(rng, |pair| {
-            let (pk, sk) = pair?;
-            Ok((RsaPublicKey::from_components(pk), RsaPrivateKey::from_components(sk)))
-        })
-    }
 }
 
-/// Implemented on a signing size marker: the RSASVE key-establishment pair
-/// (`RSA2048::generate_kem_key_pair(&mut rng)`), the same generator as the signature pair's,
-/// in the KEM key types.
-pub trait KemKeyPair {
+/// The generator behind [`RSAKEMPrivateKey`]'s `generate_out`, on a signing size marker: the same
+/// generator as the signature pair's, into the KEM key type.
+pub(crate) trait KEMKeyPair {
     /// The size's KEM public key.
     type PublicKey;
     /// The size's KEM private key.
     type PrivateKey;
-
-    /// Key pair generation from `rng`.
-    ///
-    /// # Errors
-    /// As [`RsaSigningSize::keygen`], as a [`KEMError`].
-    fn generate_kem_key_pair(
-        rng: &mut dyn RNG,
-    ) -> Result<(Self::PublicKey, Self::PrivateKey), KEMError>;
 
     /// Key generation into `sk`, a key you hold (made with `zeroized()`), as
     /// [`SignatureKeyPair::generate_signature_key_out`] does for a signature key; the public
     /// key is read from it afterwards with its `pub_key()`.
     ///
     /// # Errors
-    /// As [`Self::generate_kem_key_pair`]; `sk` is left zeroized.
+    /// As [`RSAKEMPrivateKey::<Self>::generate`]; `sk` is left zeroized.
     fn generate_kem_key_out(rng: &mut dyn RNG, sk: &mut Self::PrivateKey) -> Result<(), KEMError>;
 }
 
-impl<K: RsaSigningSize> KemKeyPair for K {
-    type PublicKey = RsaKEMPublicKey<K>;
-    type PrivateKey = RsaKEMPrivateKey<K>;
-
-    fn generate_kem_key_pair(
-        rng: &mut dyn RNG,
-    ) -> Result<(RsaKEMPublicKey<K>, RsaKEMPrivateKey<K>), KEMError> {
-        keygen_as::<K, _, _>(rng, crate::rsa::rsasve::keygen_from::<K>)
-    }
+impl<K: RSASigningSize> KEMKeyPair for K {
+    type PublicKey = RSAKEMPublicKey<K>;
+    type PrivateKey = RSAKEMPrivateKey<K>;
 
     fn generate_kem_key_out(
         rng: &mut dyn RNG,
-        sk: &mut RsaKEMPrivateKey<K>,
+        sk: &mut RSAKEMPrivateKey<K>,
     ) -> Result<(), KEMError> {
-        *sk = RsaKEMPrivateKey::zeroized();
+        *sk = RSAKEMPrivateKey::zeroized();
         let result = keygen_as::<K, _, _>(rng, |pair| {
             let (_, generated) = crate::rsa::rsasve::keygen_from::<K>(pair)?;
             sk.0.fill_from(&generated.0);
             Ok(())
         });
         if result.is_err() {
-            *sk = RsaKEMPrivateKey::zeroized();
+            *sk = RSAKEMPrivateKey::zeroized();
         }
         result
     }
@@ -372,9 +278,9 @@ pub const fn min_strength(a: SecurityStrength, b: SecurityStrength) -> SecurityS
     if (a as u8) <= (b as u8) { a } else { b }
 }
 
-/// The lengths an [`RsaSize`] impl states, checked against the array types it names and each
+/// The lengths an [`RSASize`] impl states, checked against the array types it names and each
 /// other; evaluated as a `const` beside every impl.
-pub const fn check_lengths<K: RsaSize>() {
+pub const fn check_lengths<K: RSASize>() {
     assert!(K::BITS % 64 == 0, "the modulus is whole limbs");
     assert!(K::K_LEN == K::BITS / 8, "K_LEN is the modulus's byte length");
     assert!(<K::Limbs as Array<u64>>::LEN * 8 == K::K_LEN, "Limbs spans the modulus");
@@ -402,7 +308,7 @@ pub struct RSA1024;
 
 impl sealed::Sealed for RSA1024 {}
 
-impl RsaSize for RSA1024 {
+impl RSASize for RSA1024 {
     const NAME: &'static str = "RSA-1024";
     const BITS_NAME: &'static str = "1024";
     const BITS: usize = 1024;
@@ -445,7 +351,7 @@ pub struct RSA1536;
 
 impl sealed::Sealed for RSA1536 {}
 
-impl RsaSize for RSA1536 {
+impl RSASize for RSA1536 {
     const NAME: &'static str = "RSA-1536";
     const BITS_NAME: &'static str = "1536";
     const BITS: usize = 1536;
@@ -488,7 +394,7 @@ pub struct RSA2048;
 
 impl sealed::Sealed for RSA2048 {}
 
-impl RsaSize for RSA2048 {
+impl RSASize for RSA2048 {
     const NAME: &'static str = "RSA-2048";
     const BITS_NAME: &'static str = "2048";
     const BITS: usize = 2048;
@@ -525,13 +431,13 @@ impl sealed::PublicKeyEngine<[u64; 32]> for RSA2048 {
 
 const _: () = check_lengths::<RSA2048>();
 
-impl RsaSigningSize for RSA2048 {
+impl RSASigningSize for RSA2048 {
     const MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(25).unwrap();
     const VALIDATION_MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(56).unwrap();
 
     fn keygen(
         rng: &mut dyn RNG,
-    ) -> Result<(RsaPublicComponents<Self>, RsaPrivateComponents<Self>), SignatureError> {
+    ) -> Result<(RSAPublicComponents<Self>, RSAPrivateComponents<Self>), SignatureError> {
         keygen_from_rng::<Self, 16, 32, 33>(rng, Self::MR_ROUNDS, Self::STRENGTH)
     }
 
@@ -566,7 +472,7 @@ impl sealed::PrivateKeyEngine for RSA2048 {
     }
 
     fn validate_key_pair(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         rng: &mut dyn RNG,
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
@@ -586,7 +492,7 @@ impl sealed::PrivateKeyEngine for RSA2048 {
     }
 
     fn crt_exp(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         m: &Self::Limbs,
         out: &mut Self::Limbs,
         _: sealed::EngineToken,
@@ -611,7 +517,7 @@ pub struct RSA3072;
 
 impl sealed::Sealed for RSA3072 {}
 
-impl RsaSize for RSA3072 {
+impl RSASize for RSA3072 {
     const NAME: &'static str = "RSA-3072";
     const BITS_NAME: &'static str = "3072";
     const BITS: usize = 3072;
@@ -648,13 +554,13 @@ impl sealed::PublicKeyEngine<[u64; 48]> for RSA3072 {
 
 const _: () = check_lengths::<RSA3072>();
 
-impl RsaSigningSize for RSA3072 {
+impl RSASigningSize for RSA3072 {
     const MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(25).unwrap();
     const VALIDATION_MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 
     fn keygen(
         rng: &mut dyn RNG,
-    ) -> Result<(RsaPublicComponents<Self>, RsaPrivateComponents<Self>), SignatureError> {
+    ) -> Result<(RSAPublicComponents<Self>, RSAPrivateComponents<Self>), SignatureError> {
         keygen_from_rng::<Self, 24, 48, 49>(rng, Self::MR_ROUNDS, Self::STRENGTH)
     }
 
@@ -689,7 +595,7 @@ impl sealed::PrivateKeyEngine for RSA3072 {
     }
 
     fn validate_key_pair(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         rng: &mut dyn RNG,
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
@@ -709,7 +615,7 @@ impl sealed::PrivateKeyEngine for RSA3072 {
     }
 
     fn crt_exp(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         m: &Self::Limbs,
         out: &mut Self::Limbs,
         _: sealed::EngineToken,
@@ -734,7 +640,7 @@ pub struct RSA4096;
 
 impl sealed::Sealed for RSA4096 {}
 
-impl RsaSize for RSA4096 {
+impl RSASize for RSA4096 {
     const NAME: &'static str = "RSA-4096";
     const BITS_NAME: &'static str = "4096";
     const BITS: usize = 4096;
@@ -771,13 +677,13 @@ impl sealed::PublicKeyEngine<[u64; 64]> for RSA4096 {
 
 const _: () = check_lengths::<RSA4096>();
 
-impl RsaSigningSize for RSA4096 {
+impl RSASigningSize for RSA4096 {
     const MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(25).unwrap();
     const VALIDATION_MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(76).unwrap();
 
     fn keygen(
         rng: &mut dyn RNG,
-    ) -> Result<(RsaPublicComponents<Self>, RsaPrivateComponents<Self>), SignatureError> {
+    ) -> Result<(RSAPublicComponents<Self>, RSAPrivateComponents<Self>), SignatureError> {
         keygen_from_rng::<Self, 32, 64, 65>(rng, Self::MR_ROUNDS, Self::STRENGTH)
     }
 
@@ -812,7 +718,7 @@ impl sealed::PrivateKeyEngine for RSA4096 {
     }
 
     fn validate_key_pair(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         rng: &mut dyn RNG,
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
@@ -832,7 +738,7 @@ impl sealed::PrivateKeyEngine for RSA4096 {
     }
 
     fn crt_exp(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         m: &Self::Limbs,
         out: &mut Self::Limbs,
         _: sealed::EngineToken,
@@ -857,7 +763,7 @@ pub struct RSA8192;
 
 impl sealed::Sealed for RSA8192 {}
 
-impl RsaSize for RSA8192 {
+impl RSASize for RSA8192 {
     const NAME: &'static str = "RSA-8192";
     const BITS_NAME: &'static str = "8192";
     const BITS: usize = 8192;
@@ -894,13 +800,13 @@ impl sealed::PublicKeyEngine<[u64; 128]> for RSA8192 {
 
 const _: () = check_lengths::<RSA8192>();
 
-impl RsaSigningSize for RSA8192 {
+impl RSASigningSize for RSA8192 {
     const MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(25).unwrap();
     const VALIDATION_MR_ROUNDS: NonZeroUsize = NonZeroUsize::new(100).unwrap();
 
     fn keygen(
         rng: &mut dyn RNG,
-    ) -> Result<(RsaPublicComponents<Self>, RsaPrivateComponents<Self>), SignatureError> {
+    ) -> Result<(RSAPublicComponents<Self>, RSAPrivateComponents<Self>), SignatureError> {
         keygen_from_rng::<Self, 64, 128, 129>(rng, Self::MR_ROUNDS, Self::STRENGTH)
     }
 
@@ -935,7 +841,7 @@ impl sealed::PrivateKeyEngine for RSA8192 {
     }
 
     fn validate_key_pair(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         rng: &mut dyn RNG,
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
@@ -955,7 +861,7 @@ impl sealed::PrivateKeyEngine for RSA8192 {
     }
 
     fn crt_exp(
-        sk: &RsaPrivateComponents<Self>,
+        sk: &RSAPrivateComponents<Self>,
         m: &Self::Limbs,
         out: &mut Self::Limbs,
         _: sealed::EngineToken,
@@ -975,8 +881,8 @@ impl sealed::PrivateKeyEngine for RSA8192 {
 }
 
 pub(in crate::rsa) mod sealed {
-    use super::{RsaSize, SignatureError};
-    use crate::rsa::keys::RsaPrivateComponents;
+    use super::{RSASize, SignatureError};
+    use crate::rsa::keys::RSAPrivateComponents;
     use bouncycastle_core::traits::RNG;
     use bouncycastle_utils::ct::Condition;
 
@@ -984,7 +890,7 @@ pub(in crate::rsa) mod sealed {
 
     /// What every method of the two engine traits below takes, and only this crate can
     /// make. A supertrait's methods are callable through a bound on the public trait
-    /// (`fn f<K: RsaSize>() { K::public_exp(..) }`) whether or not the supertrait can be
+    /// (`fn f<K: RSASize>() { K::public_exp(..) }`) whether or not the supertrait can be
     /// named, so it is this argument that keeps them to the crate.
     pub struct EngineToken(());
 
@@ -995,9 +901,9 @@ pub(in crate::rsa) mod sealed {
     }
 
     /// The public-key exponentiation at a size's width, `Limbs` being the size's
-    /// `RsaSize::Limbs`: what the schemes are built on and no part of the public API, RSAEP
-    /// and RSAVP1 being no way to encrypt or to verify. A supertrait of `RsaSize`, as
-    /// [`PrivateKeyEngine`] is of `RsaSigningSize`, whose method takes an [`EngineToken`].
+    /// `RSASize::Limbs`: what the schemes are built on and no part of the public API, RSAEP
+    /// and RSAVP1 being no way to encrypt or to verify. A supertrait of `RSASize`, as
+    /// [`PrivateKeyEngine`] is of `RSASigningSize`, whose method takes an [`EngineToken`].
     pub trait PublicKeyEngine<Limbs> {
         /// `x^e mod n`, the public-key operation (RSAVP1 / RSAEP's exponentiation), `x < n`,
         /// for the odd `n` of a key.
@@ -1006,9 +912,9 @@ pub(in crate::rsa) mod sealed {
 
     /// What a signing size routes of the private key's arithmetic and is no part of the
     /// public API: the checked exponentiation above all, which is RSADP on any key and a way
-    /// to sign nothing. A supertrait of `RsaSigningSize` whose methods each take an
+    /// to sign nothing. A supertrait of `RSASigningSize` whose methods each take an
     /// [`EngineToken`], so that code outside the crate cannot call them.
-    pub trait PrivateKeyEngine: RsaSize {
+    pub trait PrivateKeyEngine: RSASize {
         /// Whether the CRT components and `e` belong together, RFC 8017 §3.2, for odd `p` and
         /// `q`: `e * dP == 1 (mod (p - 1))`, `e * dQ == 1 (mod (q - 1))` and
         /// `q * qInv == 1 (mod p)`, in that order. Constant time in the components.
@@ -1022,9 +928,9 @@ pub(in crate::rsa) mod sealed {
             token: EngineToken,
         ) -> [Condition<u64>; 3];
         /// SP 800-56B Rev. 2 §6.4.1.4.3 validation of the key pair `sk` holds;
-        /// [`RsaPrivateComponents::validate`] is the way to it.
+        /// [`RSAPrivateComponents::validate`] is the way to it.
         fn validate_key_pair(
-            sk: &RsaPrivateComponents<Self>,
+            sk: &RSAPrivateComponents<Self>,
             rng: &mut dyn RNG,
             token: EngineToken,
         ) -> Result<(), SignatureError>;
@@ -1045,7 +951,7 @@ pub(in crate::rsa) mod sealed {
         /// `m` again, as it is for a sound key and a sound computation. Otherwise FALSE, with
         /// `out` zero, and the caller reports a failure.
         fn crt_exp(
-            sk: &RsaPrivateComponents<Self>,
+            sk: &RSAPrivateComponents<Self>,
             m: &Self::Limbs,
             out: &mut Self::Limbs,
             token: EngineToken,

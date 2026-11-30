@@ -8,14 +8,14 @@
 
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, AlgorithmInfo, HashAlgParams, KDF};
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_core_test_framework::kdf::TestFrameworkKDF;
 use bouncycastle_digest::hkdf::HKDF_RIPEMD160;
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::ripemd::RIPEMD160;
 
 /// Key material of any length and content, including empty or all-zero, as the RFC 5869
@@ -33,11 +33,11 @@ fn key(hex_str: &str, key_type: KeyType) -> KeyMaterial<100> {
 fn algorithm() {
     assert_eq!(HKDF_RIPEMD160::ALG_NAME, "HKDF-RIPEMD160");
     assert_eq!(HKDF_RIPEMD160::new().alg_name(), "HKDF-RIPEMD160");
-    assert_eq!(HkdfDescription::<RIPEMD160>::ALG_NAME, "HKDF-RIPEMD160");
+    assert_eq!(HKDFDescription::<RIPEMD160>::ALG_NAME, "HKDF-RIPEMD160");
     // The strength is the hash's: none, RIPEMD-160's collision strength being 80 bits.
     assert_eq!(HKDF_RIPEMD160::MAX_SECURITY_STRENGTH, SecurityStrength::None);
     assert_eq!(HKDF_RIPEMD160::new().max_security_strength(), SecurityStrength::None);
-    assert_eq!(HkdfDescription::<RIPEMD160>::MAX_SECURITY_STRENGTH, SecurityStrength::None);
+    assert_eq!(HKDFDescription::<RIPEMD160>::MAX_SECURITY_STRENGTH, SecurityStrength::None);
     assert_eq!(RIPEMD160::OUTPUT_LEN, 20);
 }
 
@@ -93,10 +93,10 @@ fn known_answers() {
 
         // The KDF trait, with the salt in the instance, and through the description's engine.
         let mut out = KeyMaterial::<100>::new();
-        let instance = HKDF_RIPEMD160::new_with_salt(&salt).unwrap();
+        let instance = HKDF_RIPEMD160::new().with_salt(&salt).unwrap();
         assert_eq!(instance.derive_key_out(&ikm, &info, okm.len(), &mut out), Ok(okm.len()));
         assert_eq!(out.ref_to_bytes(), &okm[..]);
-        let description = HkdfDescription::<RIPEMD160>::with_salt(&salt).unwrap();
+        let description = HKDFDescription::<RIPEMD160>::new().with_salt(&salt).unwrap();
         let engine = description.engine().unwrap();
         assert_eq!(engine.derive_key_out(&ikm, &info, okm.len(), &mut out), Ok(okm.len()));
         assert_eq!(out.ref_to_bytes(), &okm[..]);

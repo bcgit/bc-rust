@@ -15,7 +15,7 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_ec::ed::ed448::{Ed448PublicKey, SIGNATURE_LEN};
+use bouncycastle_ec::ed::ed448::{Ed448PublicKey, SIG_LEN};
 
 /// The flags of the file, with whether a case that carries one is a signature of the right
 /// length.
@@ -64,10 +64,10 @@ fn wycheproof_ed448() {
                 .position(|(known, _)| *known == flag)
                 .unwrap_or_else(|| panic!("{ctx}: unknown flag {flag}"));
             by_flag[index] += 1;
-            assert_eq!(sig.len() == SIGNATURE_LEN, FLAGS[index].1, "{ctx}: length under {flag}");
+            assert_eq!(sig.len() == SIG_LEN, FLAGS[index].1, "{ctx}: length under {flag}");
             assert_eq!(result == "valid", matches!(flag, "Valid" | "Ktv"), "{ctx}: {flag}");
 
-            let verdict = match pk.verify(&msg, None, &sig) {
+            let verdict = match pk.verify(&msg, b"", &sig) {
                 Ok(()) => Ok(()),
                 Err(SignatureError::LengthError(_)) => Err("length"),
                 Err(SignatureError::SignatureVerificationFailed) => Err("verify"),
@@ -77,21 +77,19 @@ fn wycheproof_ed448() {
                 "valid" => {
                     valid += 1;
                     assert_eq!(verdict, Ok(()), "{ctx}: a valid signature was refused");
-                    // The empty context is the absent one, and no other.
-                    let verify = |c| pk.verify(&msg, c, &sig);
-                    assert_eq!(verify(Some(&[][..])), Ok(()), "{ctx}");
-                    assert!(verify(Some(&b"c"[..])).is_err(), "{ctx}");
+                    // Under the empty context and no other.
+                    assert!(pk.verify(&msg, b"c", &sig).is_err(), "{ctx}");
                 }
                 "invalid" => {
                     invalid += 1;
                     match verdict {
                         Ok(()) => panic!("{ctx}: an invalid signature was accepted"),
                         Err("length") => {
-                            assert_ne!(sig.len(), SIGNATURE_LEN, "{ctx}");
+                            assert_ne!(sig.len(), SIG_LEN, "{ctx}");
                             at_length += 1;
                         }
                         Err(_) => {
-                            assert_eq!(sig.len(), SIGNATURE_LEN, "{ctx}");
+                            assert_eq!(sig.len(), SIG_LEN, "{ctx}");
                             at_verify += 1;
                         }
                     }

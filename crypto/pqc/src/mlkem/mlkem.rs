@@ -27,6 +27,8 @@
 //! therefore behave the same in every regard but speed and size.
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
 //! use bouncycastle_pqc::mlkem::{MLKEM768PublicKeyExpanded, MLKEM768PrivateKeyExpanded};
@@ -34,12 +36,12 @@
 //! use bouncycastle_core::errors::KEMError;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
 //!
 //! // Pre-expand the public key uses more memory, but has performance
 //! // improvements if doing multiple encapsulations for the same key
 //! let pk_expanded = MLKEM768PublicKeyExpanded::from(&pk);
-//! let (ss, ct) = pk_expanded.encaps(&mut rng, ()).unwrap();
+//! let (ct, ss) = pk_expanded.encaps(&mut rng, ()).unwrap();
 //!
 //! // Pre-expand the private key, which uses more memory, but has performance
 //! // improvements if doing multiple decapsulations with the same key
@@ -60,6 +62,8 @@
 //! Example usage:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
 //! use bouncycastle_core::kem_key::EncapsulatingKey;
@@ -74,10 +78,10 @@
 //! ).unwrap();
 //!
 //! // for this demo, it is necessary to run keygen only to get the public key
-//! let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+//! let (pk, _sk) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
 //!
 //! // Create the shared secret and ciphertext using the public key
-//! let (ss, ct) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+//! let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
 //!
 //! // Recover the shared secret using the private key seed
 //! let ss1 = match MLKEM768::decaps_from_seed(&seed, &ct) {
@@ -98,6 +102,8 @@
 //! randomness from the caller; its docs say when that is acceptable and why it is under `hazmat`.
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mlkem::hazmat::EncapsWithRandomness;
 //! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
@@ -105,13 +111,13 @@
 //! use bouncycastle_core::errors::KEMError;
 //! use bouncycastle_core::key_material::KeyMaterialTrait;
 //!
-//! let (pk, sk) = MLKEM768::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //! // note: totally insecure and for demonstration purposes only.
 //! //       The message `m` needs to be sourced from a cryptographically-secure RNG.
 //! let m: [u8; 32] = [0; 32];
 //!
 //! // Create the shared secret and ciphertext using the public key and the random message `m`
-//! let (ss, ct) = pk.encaps_with_randomness(m);
+//! let (ct, ss) = pk.encaps_with_randomness(m);
 //!
 //! // Recover the shared secret using the private key
 //! let ss1 = match sk.decaps(&ct, ()) {
@@ -940,6 +946,17 @@ impl<P: MLKEMParams + CiphertextLen<CT_LEN>, const CT_LEN: usize>
 }
 
 /// Generation is [`MLKEMTrait::keygen_out`]; the public key is a copy of the one the key holds.
+impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairFromSeed<64> for MLKEMPrivateKey<P> {
+    /// FIPS 203 ML-KEM.KeyGen_internal from the 64-byte seed `d || z`.
+    fn from_seed_out(seed: &KeyMaterial<64>, sk: &mut Self) -> Result<(), KEMError> {
+        MLKEM::<P>::keygen_from_seed_out(seed, sk)
+    }
+
+    fn from_seed(seed: &KeyMaterial<64>) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
+        MLKEM::<P>::keygen_from_seed(seed)
+    }
+}
+
 impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMPrivateKey<P> {
     type PublicKey = MLKEMPublicKey<P>;
     type Error = KEMError;

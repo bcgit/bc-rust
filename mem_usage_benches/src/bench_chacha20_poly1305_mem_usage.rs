@@ -23,7 +23,7 @@ use core::hint::black_box;
 use bouncycastle::core::errors::{RNGError, SymmetricCipherError};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
-use bouncycastle::core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle::core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, RNG, SymmetricCipherDecryptor,
     SymmetricCipherEncryptor,
@@ -138,7 +138,7 @@ fn decryptor() -> Dec {
 fn sealed() -> [u8; SEALED_LEN] {
     let mut out = [0u8; SEALED_LEN];
     key()
-        .encrypt_with_aad_out(
+        .encrypt_out(
             &mut FixedNonce,
             &message::<AAD_LEN>(0x5a),
             &message::<MSG_LEN>(0xa5),
@@ -180,7 +180,7 @@ fn bench_create_encryptor() {
     let k = key();
     measure(|| {
         let op = black_box(
-            <Key as AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::create_encryptor
+            <Key as AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::create_encryptor
                 as fn(&'static Key, &mut dyn RNG) -> Result<([u8; NONCE_LEN], Enc), CipherErr>,
         );
         let (nonce, enc) = op(k, &mut FixedNonce).unwrap();
@@ -195,7 +195,7 @@ fn bench_create_decryptor() {
     let k = key();
     measure(|| {
         let op = black_box(
-            <Key as AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::create_decryptor
+            <Key as AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::create_decryptor
                 as fn(&'static Key, &[u8; NONCE_LEN]) -> Dec,
         );
         let dec = op(k, &NONCE);
@@ -254,14 +254,14 @@ fn bench_encrypt_final() {
 /// The one-shot with AAD and the tag inline: init, AAD, data and final in one call.
 #[inline(never)]
 fn bench_encrypt_oneshot() {
-    eprintln!("ChaCha20Poly1305Key::encrypt_with_aad_out, {MSG_LEN} B");
+    eprintln!("ChaCha20Poly1305Key::encrypt_out, {MSG_LEN} B");
     let k = key();
     let aad = black_box(message::<AAD_LEN>(0x5a));
     let pt = black_box(message::<MSG_LEN>(0xa5));
     measure(move || {
         let mut ct = [0u8; SEALED_LEN];
         let op = black_box(
-            <Key as AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::encrypt_with_aad_out
+            <Key as AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::encrypt_out
                 as fn(
                     &'static Key,
                     &mut dyn RNG,
@@ -309,14 +309,14 @@ fn bench_decrypt_final() {
 /// The one-shot with AAD and the tag inline, a message that verifies.
 #[inline(never)]
 fn bench_decrypt_oneshot() {
-    eprintln!("ChaCha20Poly1305Key::decrypt_with_aad_out, {SEALED_LEN} B");
+    eprintln!("ChaCha20Poly1305Key::decrypt_out, {SEALED_LEN} B");
     let k = key();
     let aad = black_box(message::<AAD_LEN>(0x5a));
     let ct = black_box(sealed());
     measure(move || {
         let mut pt = [0u8; MSG_LEN];
         let op = black_box(
-            <Key as AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::decrypt_with_aad_out
+            <Key as AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>>::decrypt_out
                 as fn(
                     &'static Key,
                     &[u8; NONCE_LEN],

@@ -10,19 +10,20 @@ mod mlkem_hkdf_tests {
     use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
     use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
     use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_core::traits::{Algorithm, AlgorithmInfo, KEMDecapsulator};
     use bouncycastle_core_test_framework::DUMMY_SEED;
     use bouncycastle_core_test_framework::kem::TestFrameworkKEM;
-    use bouncycastle_digest::hkdf::HkdfDescription;
+    use bouncycastle_digest::hkdf::HKDFDescription;
     use bouncycastle_digest::hkdf::{HKDF_SHA256, HKDF_SHA512};
     use bouncycastle_digest::sha2::{SHA256, SHA512};
     use bouncycastle_pqc::mlkem::{
-        KdfParams, KeyLen, MLKEM512, MLKEM512_CT_LEN, MLKEM512_HKDF_SHA256,
-        MLKEM512_HKDF_SHA256_SS_LEN, MLKEM512PrivateKey, MLKEM512PrivateKeyExpanded,
-        MLKEM512PublicKey, MLKEM512PublicKeyExpanded, MLKEM768, MLKEM768_CT_LEN,
-        MLKEM768_HKDF_SHA512, MLKEM768_HKDF_SHA512_SS_LEN, MLKEM768PrivateKey, MLKEM768PublicKey,
-        MLKEM1024, MLKEM1024_CT_LEN, MLKEM1024_HKDF_SHA512, MLKEM1024_HKDF_SHA512_SS_LEN,
-        MLKEM1024PrivateKey, MLKEM1024PublicKey, MLKEMTrait,
+        KDFParams, KeyLen, MLKEM512_CT_LEN, MLKEM512_HKDF_SHA256, MLKEM512_HKDF_SHA256_SS_LEN,
+        MLKEM512PrivateKey, MLKEM512PrivateKeyExpanded, MLKEM512PublicKey,
+        MLKEM512PublicKeyExpanded, MLKEM768_CT_LEN, MLKEM768_HKDF_SHA512,
+        MLKEM768_HKDF_SHA512_SS_LEN, MLKEM768PrivateKey, MLKEM768PublicKey, MLKEM1024_CT_LEN,
+        MLKEM1024_HKDF_SHA512, MLKEM1024_HKDF_SHA512_SS_LEN, MLKEM1024PrivateKey,
+        MLKEM1024PublicKey,
     };
     use bouncycastle_rng::DefaultRNG;
 
@@ -38,49 +39,49 @@ mod mlkem_hkdf_tests {
     fn core_framework_tests() {
         let tf = TestFrameworkKEM::new(false, true);
         let salt = salt();
-        let hkdf256 = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-        let hkdf512 = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-        let sha256 = KdfParams::new(&hkdf256, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
-        let sha512 = KdfParams::new(&hkdf512, INFO, KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>);
+        let hkdf256 = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+        let hkdf512 = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+        let sha256 = KDFParams::new(&hkdf256, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
+        let sha512 = KDFParams::new(&hkdf512, INFO, KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>);
 
         tf.test_kem::<
-            KdfParams<'_, HkdfDescription<'_, SHA256>, MLKEM512_HKDF_SHA256_SS_LEN>,
+            KDFParams<'_, HKDFDescription<'_, SHA256>, MLKEM512_HKDF_SHA256_SS_LEN>,
             MLKEM512PublicKey,
             MLKEM512PrivateKey,
             MLKEM512_CT_LEN,
             MLKEM512_HKDF_SHA256_SS_LEN,
-        >(|| MLKEM512::keygen(&mut DefaultRNG::default()), sha256, false);
+        >(|| MLKEM512PrivateKey::generate(&mut DefaultRNG::default()), sha256, false);
         tf.test_kem::<
-            KdfParams<'_, HkdfDescription<'_, SHA512>, MLKEM768_HKDF_SHA512_SS_LEN>,
+            KDFParams<'_, HKDFDescription<'_, SHA512>, MLKEM768_HKDF_SHA512_SS_LEN>,
             MLKEM768PublicKey,
             MLKEM768PrivateKey,
             MLKEM768_CT_LEN,
             MLKEM768_HKDF_SHA512_SS_LEN,
-        >(|| MLKEM768::keygen(&mut DefaultRNG::default()), sha512, false);
+        >(|| MLKEM768PrivateKey::generate(&mut DefaultRNG::default()), sha512, false);
         // a derived key shorter than the strength's bytes carries what it can
-        tf.test_kem::<KdfParams<'_, HkdfDescription<'_, SHA512>, 16>, MLKEM768PublicKey, MLKEM768PrivateKey, MLKEM768_CT_LEN, 16>(
-            || MLKEM768::keygen(&mut DefaultRNG::default()),
-            KdfParams::new(&hkdf512, INFO, KeyLen::<16>),
+        tf.test_kem::<KDFParams<'_, HKDFDescription<'_, SHA512>, 16>, MLKEM768PublicKey, MLKEM768PrivateKey, MLKEM768_CT_LEN, 16>(
+            || MLKEM768PrivateKey::generate(&mut DefaultRNG::default()),
+            KDFParams::new(&hkdf512, INFO, KeyLen::<16>),
             false,
         );
         tf.test_kem::<
-            KdfParams<'_, HkdfDescription<'_, SHA512>, MLKEM1024_HKDF_SHA512_SS_LEN>,
+            KDFParams<'_, HKDFDescription<'_, SHA512>, MLKEM1024_HKDF_SHA512_SS_LEN>,
             MLKEM1024PublicKey,
             MLKEM1024PrivateKey,
             MLKEM1024_CT_LEN,
             MLKEM1024_HKDF_SHA512_SS_LEN,
-        >(|| MLKEM1024::keygen(&mut DefaultRNG::default()), sha512, false);
+        >(|| MLKEM1024PrivateKey::generate(&mut DefaultRNG::default()), sha512, false);
 
         // the expanded keys carry the same roles
         tf.test_kem::<
-            KdfParams<'_, HkdfDescription<'_, SHA256>, MLKEM512_HKDF_SHA256_SS_LEN>,
+            KDFParams<'_, HKDFDescription<'_, SHA256>, MLKEM512_HKDF_SHA256_SS_LEN>,
             MLKEM512PublicKeyExpanded,
             MLKEM512PrivateKeyExpanded,
             MLKEM512_CT_LEN,
             MLKEM512_HKDF_SHA256_SS_LEN,
         >(
             || {
-                let (pk, sk) = MLKEM512::keygen(&mut DefaultRNG::default())?;
+                let (pk, sk) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default())?;
                 Ok((MLKEM512PublicKeyExpanded::from(&pk), MLKEM512PrivateKeyExpanded::from(&sk)))
             },
             sha256,
@@ -94,12 +95,12 @@ mod mlkem_hkdf_tests {
     fn the_derived_key_is_hkdf_over_the_plain_secret() {
         let mut rng = DefaultRNG::default();
         let salt = salt();
-        let hkdf256 = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-        let hkdf512 = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
+        let hkdf256 = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+        let hkdf512 = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
 
-        let (pk, sk) = MLKEM512::keygen(&mut rng).unwrap();
-        let params = KdfParams::new(&hkdf256, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
-        let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+        let (pk, sk) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
+        let params = KDFParams::new(&hkdf256, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
+        let (ct, key) = pk.encaps(&mut rng, params).unwrap();
         let K = sk.decaps(&ct, ()).unwrap();
         let mut expected = KeyMaterial::<MLKEM512_HKDF_SHA256_SS_LEN>::new();
         HKDF_SHA256::extract_and_expand_out(
@@ -116,9 +117,9 @@ mod mlkem_hkdf_tests {
         assert_eq!(key.security_strength(), SecurityStrength::_128bit);
         assert_eq!(sk.decaps(&ct, params).unwrap(), expected);
 
-        let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
-        let params = KdfParams::new(&hkdf512, INFO, KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>);
-        let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+        let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
+        let params = KDFParams::new(&hkdf512, INFO, KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>);
+        let (ct, key) = pk.encaps(&mut rng, params).unwrap();
         let K = sk.decaps(&ct, ()).unwrap();
         let mut expected = KeyMaterial::<MLKEM768_HKDF_SHA512_SS_LEN>::new();
         HKDF_SHA512::extract_and_expand_out(
@@ -134,8 +135,8 @@ mod mlkem_hkdf_tests {
         assert_eq!(key.key_type(), KeyType::CryptographicRandom);
         assert_eq!(key.security_strength(), SecurityStrength::_192bit);
 
-        let (pk, sk) = MLKEM1024::keygen(&mut rng).unwrap();
-        let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+        let (pk, sk) = MLKEM1024PrivateKey::generate(&mut rng).unwrap();
+        let (ct, key) = pk.encaps(&mut rng, params).unwrap();
         let K = sk.decaps(&ct, ()).unwrap();
         let mut expected = KeyMaterial::<MLKEM1024_HKDF_SHA512_SS_LEN>::new();
         HKDF_SHA512::extract_and_expand_out(
@@ -156,24 +157,24 @@ mod mlkem_hkdf_tests {
     fn salt_and_info_select_the_key() {
         let mut rng = DefaultRNG::default();
         let salt = salt();
-        let hkdf256 = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-        let (pk, sk) = MLKEM512::keygen(&mut rng).unwrap();
-        let params = KdfParams::new(&hkdf256, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
-        let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+        let hkdf256 = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+        let (pk, sk) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
+        let params = KDFParams::new(&hkdf256, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
+        let (ct, key) = pk.encaps(&mut rng, params).unwrap();
 
         let other_info =
-            KdfParams::new(&hkdf256, b"another context", KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
+            KDFParams::new(&hkdf256, b"another context", KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
         assert_ne!(sk.decaps(&ct, other_info).unwrap(), key);
 
         let other_salt =
             KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[96..128], KeyType::MACKey).unwrap();
-        let hkdf_other_salt = HkdfDescription::<SHA256>::with_salt(&other_salt).unwrap();
-        let other = KdfParams::new(&hkdf_other_salt, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
+        let hkdf_other_salt = HKDFDescription::<SHA256>::new().with_salt(&other_salt).unwrap();
+        let other = KDFParams::new(&hkdf_other_salt, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
         assert_ne!(sk.decaps(&ct, other).unwrap(), key);
 
         let absent = KeyMaterial0::new();
-        let hkdf_absent = HkdfDescription::<SHA256>::with_salt(&absent).unwrap();
-        let no_salt = KdfParams::new(&hkdf_absent, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
+        let hkdf_absent = HKDFDescription::<SHA256>::new().with_salt(&absent).unwrap();
+        let no_salt = KDFParams::new(&hkdf_absent, INFO, KeyLen::<MLKEM512_HKDF_SHA256_SS_LEN>);
         let derived = sk.decaps(&ct, no_salt).unwrap();
         assert_ne!(derived, key);
         let K = sk.decaps(&ct, ()).unwrap();
@@ -197,30 +198,30 @@ mod mlkem_hkdf_tests {
     fn the_parameters_name_the_length() {
         let mut rng = DefaultRNG::default();
         let salt = salt();
-        let hkdf512 = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-        let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
-        let (key, ct) = pk.encaps(&mut rng, KdfParams::new(&hkdf512, INFO, KeyLen::<64>)).unwrap();
+        let hkdf512 = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+        let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
+        let (ct, key) = pk.encaps(&mut rng, KDFParams::new(&hkdf512, INFO, KeyLen::<64>)).unwrap();
 
-        let short = sk.decaps(&ct, KdfParams::new(&hkdf512, INFO, KeyLen::<32>)).unwrap();
+        let short = sk.decaps(&ct, KDFParams::new(&hkdf512, INFO, KeyLen::<32>)).unwrap();
         assert_eq!(short.key_len(), 32);
         assert_eq!(short.ref_to_bytes(), &key.ref_to_bytes()[..32]);
         assert_eq!(short.key_type(), KeyType::CryptographicRandom);
         assert_eq!(short.security_strength(), SecurityStrength::_192bit);
 
-        let tiny = sk.decaps(&ct, KdfParams::new(&hkdf512, INFO, KeyLen::<16>)).unwrap();
+        let tiny = sk.decaps(&ct, KDFParams::new(&hkdf512, INFO, KeyLen::<16>)).unwrap();
         assert_eq!(tiny.ref_to_bytes(), &key.ref_to_bytes()[..16]);
         assert_eq!(tiny.security_strength(), SecurityStrength::_128bit);
 
-        let long = sk.decaps(&ct, KdfParams::new(&hkdf512, INFO, KeyLen::<{ 255 * 64 }>)).unwrap();
+        let long = sk.decaps(&ct, KDFParams::new(&hkdf512, INFO, KeyLen::<{ 255 * 64 }>)).unwrap();
         assert_eq!(long.key_len(), 255 * 64);
         assert_eq!(&long.ref_to_bytes()[..64], key.ref_to_bytes());
         assert_eq!(long.security_strength(), SecurityStrength::_192bit);
 
         // HKDF-SHA256's cap is 255 of its own outputs
-        let hkdf256 = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
-        let (pk, sk) = MLKEM512::keygen(&mut rng).unwrap();
-        let (key, ct) = pk.encaps(&mut rng, KdfParams::new(&hkdf256, INFO, KeyLen::<32>)).unwrap();
-        let long = sk.decaps(&ct, KdfParams::new(&hkdf256, INFO, KeyLen::<{ 255 * 32 }>)).unwrap();
+        let hkdf256 = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
+        let (pk, sk) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
+        let (ct, key) = pk.encaps(&mut rng, KDFParams::new(&hkdf256, INFO, KeyLen::<32>)).unwrap();
+        let long = sk.decaps(&ct, KDFParams::new(&hkdf256, INFO, KeyLen::<{ 255 * 32 }>)).unwrap();
         assert_eq!(long.key_len(), 255 * 32);
         assert_eq!(&long.ref_to_bytes()[..32], key.ref_to_bytes());
     }
@@ -233,10 +234,10 @@ mod mlkem_hkdf_tests {
         let mut rng = DefaultRNG::default();
         let secret_salt =
             KeyMaterial::<64>::from_bytes_as_type(&DUMMY_SEED[..64], KeyType::MACKey).unwrap();
-        let hkdf512 = HkdfDescription::<SHA512>::with_salt(&secret_salt).unwrap();
-        let params = KdfParams::new(&hkdf512, INFO, KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>);
-        let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
-        let (key, ct) = pk.encaps(&mut rng, params).unwrap();
+        let hkdf512 = HKDFDescription::<SHA512>::new().with_salt(&secret_salt).unwrap();
+        let params = KDFParams::new(&hkdf512, INFO, KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>);
+        let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
+        let (ct, key) = pk.encaps(&mut rng, params).unwrap();
         assert_eq!(key.key_type(), KeyType::CryptographicRandom);
         assert_eq!(key.security_strength(), MLKEM768_HKDF_SHA512::MAX_SECURITY_STRENGTH);
         assert_eq!(key.security_strength(), SecurityStrength::_192bit);
@@ -263,14 +264,14 @@ mod mlkem_hkdf_tests {
     #[test]
     fn a_description_names_a_readable_salt_and_refuses_an_unknown_one() {
         let salt = salt();
-        let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
+        let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
         assert_eq!(hkdf.salt().unwrap().ref_to_bytes(), salt.ref_to_bytes());
         assert_eq!(hkdf.salt().unwrap().key_type(), KeyType::CryptographicRandom);
-        assert!(HkdfDescription::<SHA256>::new().salt().is_none());
+        assert!(HKDFDescription::<SHA256>::new().salt().is_none());
         let unknown =
             KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
         assert!(matches!(
-            HkdfDescription::<SHA256>::with_salt(&unknown),
+            HKDFDescription::<SHA256>::new().with_salt(&unknown),
             Err(KeyMaterialError::InvalidKeyType(_))
         ));
     }
@@ -285,10 +286,10 @@ mod mlkem_hkdf_tests {
         assert_eq!(MLKEM1024_HKDF_SHA512::MAX_SECURITY_STRENGTH, SecurityStrength::_256bit);
 
         let salt = salt();
-        let hkdf512 = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-        let (_pk, sk) = MLKEM768::keygen(&mut DefaultRNG::default()).unwrap();
+        let hkdf512 = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+        let (_pk, sk) = MLKEM768PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let worker = sk
-            .create_decapsulator(KdfParams::new(
+            .create_decapsulator(KDFParams::new(
                 &hkdf512,
                 INFO,
                 KeyLen::<MLKEM768_HKDF_SHA512_SS_LEN>,

@@ -3,7 +3,7 @@ mod hkdf_tests {
     use bouncycastle_core::errors::{KDFError, KeyMaterialError, MACError};
     use bouncycastle_core::hazmat::do_hazardous_operations;
     use bouncycastle_core::hex;
-    use bouncycastle_core::kdf_params::{KdfDescription, KdfParams, KeyLen};
+    use bouncycastle_core::kdf_params::{KDFDescription, KDFParams, KeyLen};
     use bouncycastle_core::key_material::{
         KeyMaterial, KeyMaterial0, KeyMaterial128, KeyMaterial256, KeyMaterial512,
         KeyMaterialTrait, KeyType,
@@ -15,9 +15,9 @@ mod hkdf_tests {
     };
     use bouncycastle_core_test_framework::DUMMY_SEED;
     use bouncycastle_core_test_framework::kdf::TestFrameworkKDF;
-    use bouncycastle_digest::hkdf::{HKDF, HKDFParams, HkdfDescription};
+    use bouncycastle_digest::hkdf::{HKDF, HKDFDescription, HKDFParams};
     use bouncycastle_digest::hkdf::{HKDF_SHA256, HKDF_SHA256_NAME, HKDF_SHA512, HKDF_SHA512_NAME};
-    use bouncycastle_digest::hmac::HmacKey;
+    use bouncycastle_digest::hmac::HMACKey;
     use bouncycastle_digest::hmac::hazmat as hmac_hazmat;
     use bouncycastle_digest::sha2::{SHA256, SHA512};
     use bouncycastle_utils::ct;
@@ -48,7 +48,7 @@ mod hkdf_tests {
             assert_eq!(H::HKDF_ALG_NAME, name);
             assert_eq!(HKDF::<H>::ALG_NAME, name);
             assert_eq!(HKDF::<H>::new().alg_name(), name);
-            assert_eq!(HkdfDescription::<H>::ALG_NAME, name);
+            assert_eq!(HKDFDescription::<H>::ALG_NAME, name);
             assert_eq!(<WithoutCollisionResistance<H> as HKDFParams>::HKDF_ALG_NAME, name);
         }
         check::<SHA224>("HKDF-SHA224");
@@ -87,7 +87,7 @@ mod hkdf_tests {
     #[test]
     fn derive_and_derive_from_multiple() {
         // No known answers here: the KDF trait's methods must agree with extract_and_expand_out,
-        // the salt being the instance's (HKDF::new_with_salt) or the absent one (HKDF::new), and
+        // the salt being the instance's (HKDF::with_salt) or the absent one (HKDF::new), and
         // the keys of derive_key_from_multiple the IKM in order.
         let info: &[u8] = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0A\x0B\x0C\x0D\x0E\0xF";
 
@@ -119,25 +119,26 @@ mod hkdf_tests {
 
         /* a salt and no IKM */
         let okm =
-            HKDF_SHA256::new_with_salt(&key1).unwrap().derive_key(&zero_key, info, 32).unwrap();
+            HKDF_SHA256::new().with_salt(&key1).unwrap().derive_key(&zero_key, info, 32).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&key1, &zero_key).ref_to_bytes()));
 
         /* a salt and one IKM */
-        let okm = HKDF_SHA256::new_with_salt(&key1).unwrap().derive_key(&key2, info, 32).unwrap();
+        let okm = HKDF_SHA256::new().with_salt(&key1).unwrap().derive_key(&key2, info, 32).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&key1, &key2).ref_to_bytes()));
 
         /* a salt and two IKMs: the keys concatenate */
         let key23 =
             KeyMaterial512::from_bytes_as_type(&DUMMY_SEED[32..96], KeyType::MACKey).unwrap();
         let keys: [&dyn KeyMaterialTrait; 2] = [&key2, &key3];
-        let okm = HKDF_SHA256::new_with_salt(&key1)
+        let okm = HKDF_SHA256::new()
+            .with_salt(&key1)
             .unwrap()
             .derive_key_from_multiple(&keys, info, 32)
             .unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&key1, &key23).ref_to_bytes()));
 
         /* the instance is reusable: a second derivation with the same salt gives the same key */
-        let hkdf = HKDF_SHA256::new_with_salt(&key1).unwrap();
+        let hkdf = HKDF_SHA256::new().with_salt(&key1).unwrap();
         let a = hkdf.derive_key(&key2, info, 32).unwrap();
         let b = hkdf.derive_key(&key2, info, 32).unwrap();
         assert!(ct::ct_eq_bytes(a.ref_to_bytes(), b.ref_to_bytes()));
@@ -146,7 +147,7 @@ mod hkdf_tests {
         let unknown =
             KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
         assert!(matches!(
-            HKDF_SHA256::new_with_salt(&unknown),
+            HKDF_SHA256::new().with_salt(&unknown),
             Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
         ));
     }
@@ -165,7 +166,7 @@ mod hkdf_tests {
             okm
         };
 
-        let mut hkdf = HKDF_SHA256::new_with_salt(&salt).unwrap();
+        let mut hkdf = HKDF_SHA256::new().with_salt(&salt).unwrap();
         assert_eq!(hkdf.get_entropy(), 32);
         for ikm in [&ikm_a, &ikm_b, &ikm_a] {
             let okm = hkdf.derive_key(ikm, b"info", 48).unwrap();
@@ -609,7 +610,7 @@ mod hkdf_tests {
         assert_eq!(salt_only.security_strength(), SecurityStrength::None);
     }
 
-    /// `KdfParams` borrows the KDF's description and the info: the description names the salt
+    /// `KDFParams` borrows the KDF's description and the info: the description names the salt
     /// (readable, a zero-length one being the absent salt), its engine is an instance keyed with
     /// it, a derivation through that is `extract_and_expand` with the salt, and the value is
     /// `Copy`.
@@ -619,10 +620,10 @@ mod hkdf_tests {
             KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..13], KeyType::CryptographicRandom)
                 .unwrap();
         let ikm = KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[32..64], KeyType::Seed).unwrap();
-        let hkdf = HkdfDescription::<SHA256>::with_salt(&salt).unwrap();
+        let hkdf = HKDFDescription::<SHA256>::new().with_salt(&salt).unwrap();
         assert_eq!(hkdf.salt().unwrap().ref_to_bytes(), salt.ref_to_bytes());
         assert_eq!(hkdf.alg_name(), HKDF_SHA256_NAME);
-        let params = KdfParams::new(&hkdf, b"info", KeyLen::<32>);
+        let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
         let copy = params;
         assert_eq!(params.info(), b"info");
         let via_params = params.kdf().engine().unwrap().derive_key(&ikm, copy.info(), 32).unwrap();
@@ -633,16 +634,16 @@ mod hkdf_tests {
         // the absent salt, as `new` and as a zero-length `with_salt`
         let absent = KeyMaterial0::new();
         for no_salt in
-            [HkdfDescription::<SHA256>::new(), HkdfDescription::with_salt(&absent).unwrap()]
+            [HKDFDescription::<SHA256>::new(), HKDFDescription::new().with_salt(&absent).unwrap()]
         {
-            let params = KdfParams::new(&no_salt, b"", KeyLen::<32>);
+            let params = KDFParams::new(&no_salt, b"", KeyLen::<32>);
             let via_params =
                 params.kdf().engine().unwrap().derive_key(&ikm, params.info(), 32).unwrap();
             let mut direct = KeyMaterial256::new();
             HKDF_SHA256::extract_and_expand_out(&absent, &ikm, b"", 32, &mut direct).unwrap();
             assert!(via_params.equals(&direct));
         }
-        assert!(HkdfDescription::<SHA256>::new().salt().is_none());
+        assert!(HKDFDescription::<SHA256>::new().salt().is_none());
 
         // a copy of a description is the same description: the salt comes with it
         let copied = hkdf;
@@ -655,10 +656,10 @@ mod hkdf_tests {
         let unknown =
             KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Unknown).unwrap();
         assert!(matches!(
-            HkdfDescription::<SHA256>::with_salt(&unknown),
+            HKDFDescription::<SHA256>::new().with_salt(&unknown),
             Err(KeyMaterialError::InvalidKeyType(_))
         ));
-        assert!(HKDF_SHA256::new_with_salt(&unknown).is_err());
+        assert!(HKDF_SHA256::new().with_salt(&unknown).is_err());
     }
 
     /// RFC 5869 Section 2.2 types the salt only as "a non-secret random value"; material of any
@@ -774,7 +775,7 @@ mod hkdf_tests {
         let hash_len = H::OUTPUT_LEN;
         for &n in lens {
             let prk = prk_of(n);
-            let key = HmacKey::<H>::from_key_material(&prk).unwrap();
+            let key = HMACKey::<H>::from_key_material(&prk).unwrap();
             let mut expected = [0u8; 128];
             // HMAC as its hazmat halves, which are generic over the hash where the role
             // impls want the tag length as a const.
@@ -998,7 +999,7 @@ mod hkdf_tests {
         assert_eq!(output_key.ref_to_bytes(), expected_key.ref_to_bytes());
 
         // The KDF trait with the vector's salt in the instance, at the vector's full length.
-        let hkdf = HKDF_SHA256::new_with_salt(&salt).unwrap();
+        let hkdf = HKDF_SHA256::new().with_salt(&salt).unwrap();
         let output_key = hkdf.derive_key(&ikm, &additional_input, 128).unwrap();
         assert_eq!(output_key.ref_to_bytes(), expected_key.ref_to_bytes());
 

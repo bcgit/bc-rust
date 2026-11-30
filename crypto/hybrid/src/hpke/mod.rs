@@ -8,13 +8,13 @@
 //! The KEM is the key's: every key with the
 //! [`EncapsulatingKey`](bouncycastle_core::kem_key::EncapsulatingKey) or
 //! [`DecapsulatingKey`](bouncycastle_core::kem_key::DecapsulatingKey) role over `()` whose
-//! algorithm is a [`bouncycastle_ec::dhkem::HpkeKem`] is an HPKE key: X25519's and X448's
-//! (`bouncycastle_ec::ed::x25519`, `bouncycastle_ec::ed::x448`) and the ECC CDH keys over P-256, P-384
+//! algorithm is a [`bouncycastle_ec::dhkem::HPKE_KEM`] is an HPKE key: X25519's and X448's
+//! (`bouncycastle_ec::x25519`, `bouncycastle_ec::x448`) and the ECC CDH keys over P-256, P-384
 //! and P-521 (`bouncycastle_ec::eccdh`), each through `bouncycastle_ec::dhkem`'s generic DHKEM.
 //!
-//! The Base and PSK modes are [`HpkeSender`] and [`HpkeRecipient`]. The Auth and AuthPSK modes
+//! The Base and PSK modes are [`HPKESender`] and [`HPKERecipient`]. The Auth and AuthPSK modes
 //! (RFC 9180 Sections 5.1.3 and 5.1.4), in which the sender also uses a key pair of its own
-//! whose public key the recipient holds, are [`HpkeAuthSender`] and [`HpkeAuthRecipient`].
+//! whose public key the recipient holds, are [`HPKEAuthSender`] and [`HPKEAuthRecipient`].
 //!
 //! # Usage Examples
 //!
@@ -25,18 +25,18 @@
 //! derived from its position.
 //!
 //! ```
+//! use bouncycastle_ec::x25519::X25519PrivateKey;
 //! use bouncycastle_symmetric::aes::AES128Key;
 //! use bouncycastle_symmetric::modes::GCM;
 //! use bouncycastle_core::key_material::KeyMaterial;
-//! use bouncycastle_ec::ed::x25519::keygen;
-//! use bouncycastle_hybrid::hpke::{HpkeParams, NT};
+//! use bouncycastle_hybrid::hpke::{HPKEParams, NT};
 //! use bouncycastle_hybrid::prelude::*;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA256;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk_r, sk_r) = keygen(&mut rng).unwrap();
-//! let params = HpkeParams::<SHA256, AES128Key<GCM>>::new(b"application info");
+//! let (pk_r, sk_r) = X25519PrivateKey::generate(&mut rng).unwrap();
+//! let params = HPKEParams::<SHA256, AES128Key<GCM>>::new(b"application info");
 //!
 //! // The sender: `enc` goes to the recipient with the ciphertexts.
 //! let (enc, mut sender) = pk_r.setup_sender(&mut rng, params)?;
@@ -54,13 +54,13 @@
 //! sender.export_out(b"exporter context", &mut a);
 //! recipient.export_out(b"exporter context", &mut b);
 //! assert_eq!(a.ref_to_bytes(), b.ref_to_bytes());
-//! # Ok::<(), bouncycastle_hybrid::hpke::HpkeError>(())
+//! # Ok::<(), bouncycastle_hybrid::hpke::HPKEError>(())
 //! ```
 //!
 //! To authenticate the sender by its key pair, the setups are
 //! `pk_r.setup_auth_sender(&mut rng, &sk_s, params)` and
 //! `sk_r.setup_auth_recipient(&enc, &pk_s, params)`.
-//! With a pre-shared key the parameters are `params.with_psk(Psk::new(&psk, b"psk id")?)` on
+//! With a pre-shared key the parameters are `params.with_psk(PSK::new(&psk, b"psk id")?)` on
 //! both sides. A single message needs no context: `pk_r.seal_out(..)` and `sk_r.open_out(..)`
 //! are a setup and one message, and `send_export_out` and `receive_export_out` a setup and one
 //! export, for which the AEAD can be [`ExportOnly`].
@@ -68,14 +68,14 @@
 //! # Memory Usage
 //!
 //! Nothing here allocates, and there are no lookup tables of this module's own. An
-//! [`HpkeContext`] holds the AEAD's key object, a 12-byte base nonce, the sequence number
+//! [`HPKEContext`] holds the AEAD's key object, a 12-byte base nonce, the sequence number
 //! and the exporter secret.
 //!
 //! Peak stack usage in bytes for DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, AES-128-GCM, as the
 //! deepest frame chain from the `mem_usage_benches` hpke harness's `measure` wrapper down, the
 //! wrapper's own frame included (release build, x86-64, rustc 1.97.0-nightly). The setups
 //! include the KEM operation; the figures for the DHKEM alone are in
-//! `bouncycastle_ec::ed::x25519`'s and `bouncycastle_ec::eccdh`'s Memory Usage tables.
+//! `bouncycastle_ec::x25519`'s and `bouncycastle_ec::eccdh`'s Memory Usage tables.
 //!
 //! | Operation              | Stack |
 //! |------------------------|-------|
@@ -98,7 +98,7 @@
 //!   identity is its public key and nothing else; bind any other identifier through `info`
 //!   (Section 5.1.3).
 //! * **A pre-shared key must be a key, not a password** (RFC 9180 Section 9.5): HKDF does not
-//!   slow a dictionary attack. [`Psk`] requires 32 bytes credited with 256 bits.
+//!   slow a dictionary attack. [`PSK`] requires 32 bytes credited with 256 bits.
 //! * **Messages open only in the order they were sealed**, and a context is for one direction
 //!   (Section 9.8); a reply needs its own setup, or keys exported from this one.
 //! * **The plaintext's length is not hidden** (Section 9.7.6): a ciphertext is 16 bytes longer.

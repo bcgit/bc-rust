@@ -12,7 +12,7 @@
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::KeyMaterial;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{AEADCipherDecryptor, SymmetricCipherDecryptor};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::GCM;
@@ -67,7 +67,7 @@ fn run_encrypt<K, const KEY_LEN: usize, const TAG_LEN: usize>(
     data: &mut [u8],
     expected_tag: &[u8],
 ) where
-    K: FromKeyMaterial<KEY_LEN> + AeadEncryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
+    K: FromKeyMaterial<KEY_LEN> + AEADEncryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
 {
     let key = K::from_key_material(key).expect("a valid key");
     let mut ct = vec![0u8; data.len()];
@@ -119,7 +119,7 @@ fn run_decrypt<K, const KEY_LEN: usize, const TAG_LEN: usize>(
     tag: &[u8],
     expected_pt: Option<&[u8]>,
 ) where
-    K: FromKeyMaterial<KEY_LEN> + AeadDecryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
+    K: FromKeyMaterial<KEY_LEN> + AEADDecryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
 {
     let key = K::from_key_material(key).expect("a valid key");
     let tag_arr: [u8; TAG_LEN] = tag.try_into().expect("tag length matches TAG_LEN");

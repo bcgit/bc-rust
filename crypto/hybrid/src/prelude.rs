@@ -5,5 +5,5 @@
 pub use bouncycastle_core::prelude::*;
 
 pub use crate::hpke::{
-    HpkeAuthRecipient as _, HpkeAuthSender as _, HpkeRecipient as _, HpkeSender as _,
+    HPKEAuthRecipient as _, HPKEAuthSender as _, HPKERecipient as _, HPKESender as _,
 };

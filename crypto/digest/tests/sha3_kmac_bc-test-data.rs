@@ -7,11 +7,13 @@
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::MacGenerationKey;
+use bouncycastle_core::symmetric_key::MACGenerationKey;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_core_test_framework::xof::TestFrameworkXOF;
+use bouncycastle_digest::sha3::SHAKEParams;
+use bouncycastle_digest::sha3::kmac::KMACXOFInternal;
 use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key, KMACXOF128, KMACXOF256};
 
 const TEST_DATA_DIR: &str = "crypto/sp800-185";
@@ -76,9 +78,18 @@ fn key_material(bytes: &[u8]) -> KeyMaterial<32> {
 /// the sample values and their derived checks use: the published 32 and the shorter 16 and 31.
 fn kmac128_at(key: &KeyMaterial<32>, s: &[u8], msg: &[u8], n: usize) -> Vec<u8> {
     match n {
-        16 => KMAC128Key::<16>::with_params(key, s).expect("a valid key").mac(msg).to_vec(),
-        31 => KMAC128Key::<31>::with_params(key, s).expect("a valid key").mac(msg).to_vec(),
-        32 => KMAC128Key::<32>::with_params(key, s).expect("a valid key").mac(msg).to_vec(),
+        16 => KMAC128Key::<16>::from_key_material_with_customization(key, s)
+            .expect("a valid key")
+            .mac(msg)
+            .to_vec(),
+        31 => KMAC128Key::<31>::from_key_material_with_customization(key, s)
+            .expect("a valid key")
+            .mac(msg)
+            .to_vec(),
+        32 => KMAC128Key::<32>::from_key_material_with_customization(key, s)
+            .expect("a valid key")
+            .mac(msg)
+            .to_vec(),
         other => panic!("no KMAC128 key type is instantiated at {other} bytes"),
     }
 }
@@ -86,9 +97,18 @@ fn kmac128_at(key: &KeyMaterial<32>, s: &[u8], msg: &[u8], n: usize) -> Vec<u8> 
 /// As [`kmac128_at`] for KMAC256: the published 64 and the shorter 32 and 63.
 fn kmac256_at(key: &KeyMaterial<32>, s: &[u8], msg: &[u8], n: usize) -> Vec<u8> {
     match n {
-        32 => KMAC256Key::<32>::with_params(key, s).expect("a valid key").mac(msg).to_vec(),
-        63 => KMAC256Key::<63>::with_params(key, s).expect("a valid key").mac(msg).to_vec(),
-        64 => KMAC256Key::<64>::with_params(key, s).expect("a valid key").mac(msg).to_vec(),
+        32 => KMAC256Key::<32>::from_key_material_with_customization(key, s)
+            .expect("a valid key")
+            .mac(msg)
+            .to_vec(),
+        63 => KMAC256Key::<63>::from_key_material_with_customization(key, s)
+            .expect("a valid key")
+            .mac(msg)
+            .to_vec(),
+        64 => KMAC256Key::<64>::from_key_material_with_customization(key, s)
+            .expect("a valid key")
+            .mac(msg)
+            .to_vec(),
         other => panic!("no KMAC256 key type is instantiated at {other} bytes"),
     }
 }
@@ -110,7 +130,8 @@ fn nist_sp800_185_kmac_sample_values() {
 
         match (v.strength, want) {
             (128, 32) => {
-                let k = KMAC128Key::<32>::with_params(&key, s).expect("a valid key");
+                let k = KMAC128Key::<32>::from_key_material_with_customization(&key, s)
+                    .expect("a valid key");
                 let expected: [u8; 32] = v.output.as_slice().try_into().expect("32 bytes");
                 assert_eq!(k.mac(&v.msg), expected, "{ctx}");
                 // The same function as a final read of a KMACXOF finished where it sits.
@@ -121,7 +142,8 @@ fn nist_sp800_185_kmac_sample_values() {
                 TestFrameworkMAC::new().test_mac_key(&k, &v.msg, &expected);
             }
             (256, 64) => {
-                let k = KMAC256Key::<64>::with_params(&key, s).expect("a valid key");
+                let k = KMAC256Key::<64>::from_key_material_with_customization(&key, s)
+                    .expect("a valid key");
                 let expected: [u8; 64] = v.output.as_slice().try_into().expect("64 bytes");
                 assert_eq!(k.mac(&v.msg), expected, "{ctx}");
                 // The same function as a final read of a KMACXOF finished where it sits.
@@ -242,8 +264,8 @@ fn do_final_binds_the_length_when_nothing_has_been_read() {
 /// One paired sample through `do_final`. `fixed_expected` is the published fixed-length value,
 /// `xof_expected` the published XOF value over the same inputs, and `fixed_of` computes the
 /// fixed-length function at a length no vector covers.
-fn check_do_final_binds_length<X: XOF>(
-    make: impl Fn() -> X,
+fn check_do_final_binds_length<P: SHAKEParams>(
+    make: impl Fn() -> KMACXOFInternal<P>,
     fixed_of: impl Fn(usize) -> Vec<u8>,
     msg: &[u8],
     fixed_expected: &[u8],
@@ -286,6 +308,7 @@ fn check_do_final_binds_length<X: XOF>(
     }
 
     // The one-shots name their length and never come back, so they bind it too.
+    #[cfg(feature = "alloc")]
     assert_eq!(make().xof(msg, n), fixed_expected, "{ctx}: xof binds the length");
 
     let mut buf = vec![0xFFu8; n];

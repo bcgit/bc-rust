@@ -11,7 +11,7 @@
 //!   supplied to the key's `create_encryptor_nonce` and `create_decryptor`.
 //! * The CTR vectors start from an **all-zero counter block** and their `NextIV` is `..0a` after
 //!   the 160-byte, ten-block message, so the counter runs 0, 1, ... 9. That is exactly what the
-//!   nonce/counter split of `Ctr` produces from a twelve-byte zero nonce (see the
+//!   nonce/counter split of `CTRWorker` produces from a twelve-byte zero nonce (see the
 //!   [`ARIA_CTR_128`](bouncycastle_symmetric::aria::ARIA_CTR_128) docs), so they are straight known-answer
 //!   tests through the key too.
 //!
@@ -352,7 +352,7 @@ fn aria_256_cfb8_vectors() {
 // ---- CTR -----------------------------------------------------------------------------------
 
 /// The vectors' counter block is all zeros, so the nonce these aliases split off it is twelve zero
-/// bytes and the counter starts at zero -- which is what `Ctr` does anyway.
+/// bytes and the counter starts at zero -- which is what `CTRWorker` does anyway.
 const CTR_NONCE: [u8; CTR_NONCE_LEN] = [0u8; CTR_NONCE_LEN];
 
 #[test]
@@ -404,7 +404,7 @@ fn the_published_cfb128_and_cfb8_vectors_differ_after_the_first_byte() {
 
 /// The counter limit, through a key: under `CTR<15>` the counter is one byte, so the 256th block
 /// is the last the mode will produce, and the byte after it is refused rather than repeating the
-/// keystream (`bouncycastle_symmetric::modes::Ctr`'s rule, pinned here on an ARIA key so that the
+/// keystream (`bouncycastle_symmetric::modes::CTRWorker`'s rule, pinned here on an ARIA key so that the
 /// key-object path reaches it).
 #[test]
 fn a_ctr_key_refuses_the_byte_after_the_counter_wraps() {

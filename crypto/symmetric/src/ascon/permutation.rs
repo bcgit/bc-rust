@@ -112,7 +112,7 @@ mod tests {
         );
     }
 
-    // Pins `AsconCXof128::new()`'s precomputed empty-customization state (see
+    // Pins `AsconCXOF128::new()`'s precomputed empty-customization state (see
     // `ascon_cxof128.rs`) by recomputing it from the Table 12 CXOF128 state above, following
     // SP 800-232 Algorithm 7 with |Z| = 0: XOR the length word Z_0 = int64(0) into S[0..63],
     // Ascon-p[12], then XOR the pad-only last customization block (Eq. 77: pad(empty, 64) =

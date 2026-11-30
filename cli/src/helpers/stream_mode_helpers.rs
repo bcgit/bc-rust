@@ -18,7 +18,7 @@
 //! # No alignment requirement, and no padding
 //!
 //! This is the one place the stream commands differ from the block ones. A stream cipher is defined
-//! on any length -- CFB8's segment is a byte, and `Cfb` extends the `s = b` equations to a short
+//! on any length -- CFB8's segment is a byte, and `CFBWorker` extends the `s = b` equations to a short
 //! final segment (see its module docs) -- so input of *any* size is accepted, nothing is padded,
 //! and the ciphertext is exactly as long as the plaintext. A partial read from stdin therefore
 //! needs no buffering to a block boundary: whatever arrives is processed immediately.

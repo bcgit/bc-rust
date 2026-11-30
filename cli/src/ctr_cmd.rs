@@ -77,7 +77,7 @@ pub(crate) fn ctr_cmd<P, const KEY_LEN: usize>(
     );
 }
 
-/// Dispatches to the shared streaming loops with `Ctr` filled in as the mode.
+/// Dispatches to the shared streaming loops with `CTRWorker` filled in as the mode.
 fn run<'k, K, const KEY_LEN: usize>(
     action: &CipherDirection,
     key: &'k K,

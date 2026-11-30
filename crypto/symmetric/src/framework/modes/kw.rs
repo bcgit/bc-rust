@@ -5,10 +5,10 @@
 //! is a whole number of 8-byte semiblocks -- under a key encryption key (KEK). There is no IV: the
 //! integrity check value ICV1 stands in for one, and wrapping the same data under the same KEK
 //! always gives the same ciphertext, which is one semiblock longer than the plaintext. For data
-//! of any other length, use [`Kwp`](crate::modes::kwp::Kwp).
+//! of any other length, use [`KWPWorker`](crate::modes::kwp::KWPWorker).
 //!
 //! The way onto it is a mode-bound key, built with `from_key_material`, whose state is the keyed
-//! permutation and which hands out the one-shot worker [`Kw`] through [`KW`], the marker a key type
+//! permutation and which hands out the one-shot worker [`KWWorker`] through [`KW`], the marker a key type
 //! such as `bouncycastle_symmetric::aes::AES128Key<KW>` is bound to. The key's roles,
 //! [`KeyWrappingKey`] / [`KeyUnwrappingKey`], carry the one-shots; the worker implements
 //! [`KeyWrapper`] / [`KeyUnwrapper`] over any [`ElectronicCodeBook`] whose block is 128 bits
@@ -75,7 +75,7 @@
 //!
 //! # The direction is in the type
 //!
-//! [`Kw<'k, P, Dir>`](Kw) carries [`Encrypting`] or [`Decrypting`] as the cipher modes do:
+//! [`KWWorker<'k, P, Dir>`](KWWorker) carries [`Encrypting`] or [`Decrypting`] as the cipher modes do:
 //! [`KeyWrapper`] is implemented for the encrypting worker alone and [`KeyUnwrapper`] for the
 //! decrypting one, so an unwrapper has no wrapping method to call, and a permutation that
 //! decrypts only ([`BlockPermutation::DECRYPT_ONLY`]) is refused a wrapper at compile time in
@@ -259,7 +259,7 @@ pub(in crate::framework::modes) fn w_inv<P, const BLOCK: usize, const SEMI: usiz
 }
 
 /// The KW mode type, as a key type names it: `AES128Key<KW>`. Its key state is the keyed
-/// permutation alone, and its workers are [`Kw`] on both sides.
+/// permutation alone, and its workers are [`KWWorker`] on both sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KW;
 
@@ -281,7 +281,7 @@ where
     P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
 {
     type Wrapper<'k>
-        = Kw<'k, P, Encrypting>
+        = KWWorker<'k, P, Encrypting>
     where
         P: 'k;
 
@@ -292,7 +292,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no wrapper may be made over it"
             )
         };
-        Kw::from_perm(state)
+        KWWorker::from_perm(state)
     }
 }
 
@@ -301,12 +301,12 @@ where
     P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
 {
     type Unwrapper<'k>
-        = Kw<'k, P, Decrypting>
+        = KWWorker<'k, P, Decrypting>
     where
         P: 'k;
 
     fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
-        Kw::from_perm(state)
+        KWWorker::from_perm(state)
     }
 }
 
@@ -316,7 +316,7 @@ where
 /// There is no state beyond the borrow; `Dir` is [`Encrypting`] for the wrapper, which alone
 /// implements [`KeyWrapper`], and [`Decrypting`] for the unwrapper, which alone implements
 /// [`KeyUnwrapper`]. See the module docs for usage and the security notes.
-pub struct Kw<'k, P, Dir>
+pub struct KWWorker<'k, P, Dir>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -324,7 +324,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir> Kw<'k, P, Dir>
+impl<'k, P, Dir> KWWorker<'k, P, Dir>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -335,7 +335,7 @@ where
     }
 }
 
-impl<'k, P, Dir> Algorithm for Kw<'k, P, Dir>
+impl<'k, P, Dir> Algorithm for KWWorker<'k, P, Dir>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -345,7 +345,7 @@ where
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
-impl<'k, P> KeyWrapper for Kw<'k, P, Encrypting>
+impl<'k, P> KeyWrapper for KWWorker<'k, P, Encrypting>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {
@@ -406,7 +406,7 @@ where
     }
 }
 
-impl<'k, P> KeyUnwrapper for Kw<'k, P, Decrypting>
+impl<'k, P> KeyUnwrapper for KWWorker<'k, P, Decrypting>
 where
     P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
 {

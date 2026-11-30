@@ -3,23 +3,23 @@
 //! role traits in [`crate::symmetric_key`] forward to. They take a bare key state, which is why
 //! they are hazmat: the safe route to an encryptor is `key.create_encryptor(rng)`.
 //!
-//! There are two shapes of constructor. [`AeadEncryptMode`] / [`AeadDecryptMode`] are handed a
+//! There are two shapes of constructor. [`AEADEncryptMode`] / [`AEADDecryptMode`] are handed a
 //! nonce and nothing else, which is every mode that can take its message as it comes. A mode that
 //! must commit to the lengths before its first byte -- CCM, whose `B0` carries the payload length
-//! and whose AAD is length-prefixed -- implements [`AeadDeclaredEncryptMode`] /
-//! [`AeadDeclaredDecryptMode`] instead, whose constructors take the AAD and payload lengths and
+//! and whose AAD is length-prefixed -- implements [`AEADDeclaredEncryptMode`] /
+//! [`AEADDeclaredDecryptMode`] instead, whose constructors take the AAD and payload lengths and
 //! whose workers then need no buffer for either. Both kinds also implement
-//! [`AeadInPlaceEncryptMode`] / [`AeadInPlaceDecryptMode`], the whole-message in-place one-shots,
+//! [`AEADInPlaceEncryptMode`] / [`AEADInPlaceDecryptMode`], the whole-message in-place one-shots,
 //! which name no worker and so are all a mode that cannot stream implements.
 //!
 //! The unauthenticated modes have the same two shapes
 //! with no tag: [`SymmetricEncryptMode`] / [`SymmetricDecryptMode`] for a mode that takes data of
 //! any length (padded CBC, CFB, CFB8, OFB, CTR), [`BlockEncryptMode`] / [`BlockDecryptMode`] for
-//! one that takes whole blocks (CBC with no padding layer), and [`EcbEncryptMode`] /
-//! [`EcbDecryptMode`] for ECB, which has no init data and so takes no RNG. Every other encrypting
+//! one that takes whole blocks (CBC with no padding layer), and [`ECBEncryptMode`] /
+//! [`ECBDecryptMode`] for ECB, which has no init data and so takes no RNG. Every other encrypting
 //! mode has a drawing constructor and a `_nonce` one that takes the caller's value, as the AEAD
-//! modes do. A MAC mode -- CMAC -- implements [`MacMode`], whose generator and verifier take no
-//! nonce; a nonce-based MAC -- GMAC -- implements [`NonceMacMode`], whose generator and verifier
+//! modes do. A MAC mode -- CMAC -- implements [`MACMode`], whose generator and verifier take no
+//! nonce; a nonce-based MAC -- GMAC -- implements [`NonceMACMode`], whose generator and verifier
 //! are made as an AEAD mode's workers are. A key-wrap mode -- KW, KWP -- implements [`KeyWrapMode`]
 //! / [`KeyUnwrapMode`], whose workers are one-shot and take no nonce either.
 //!
@@ -63,11 +63,11 @@ pub trait Mode<P> {
 // `KEY_LEN` is on these traits as the tie between a key's length and its permutation's: a mode
 // impl bounds `P: ElectronicCodeBook<KEY_LEN, ..>`, which only the permutation's own key length
 // satisfies, so a key object's role impls, which take `KEY_LEN` from here, exist for that one
-// length. The workers themselves never see it; `Mode<P>` and `MacMode<P>` bound on
+// length. The workers themselves never see it; `Mode<P>` and `MACMode<P>` bound on
 // `BlockPermutation` alone.
 
 /// The encryption side of an AEAD mode over `P`: the mode's own constructor for its encryptor.
-pub trait AeadEncryptMode<
+pub trait AEADEncryptMode<
     P,
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
@@ -90,7 +90,7 @@ pub trait AeadEncryptMode<
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError>;
 
     /// Begins an encryption from `state` under a nonce the caller supplies. Infallible, as
-    /// [`AeadDecryptMode::decrypt_init`] is: the state is keyed and the nonce length is in the
+    /// [`AEADDecryptMode::decrypt_init`] is: the state is keyed and the nonce length is in the
     /// type. The caller takes on the obligation [`encrypt_init`](Self::encrypt_init) discharges
     /// for it: the nonce must never repeat under this key.
     fn encrypt_init_nonce<'k>(
@@ -100,7 +100,7 @@ pub trait AeadEncryptMode<
 }
 
 /// The decryption side of an AEAD mode over `P`: the mode's own constructor for its decryptor.
-pub trait AeadDecryptMode<
+pub trait AEADDecryptMode<
     P,
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
@@ -121,7 +121,7 @@ pub trait AeadDecryptMode<
 /// The encryption side of an AEAD mode over `P` whose worker must know the AAD and payload
 /// lengths before its first byte. The constructors take both; the worker then accepts exactly
 /// that much of each, in any chunking, and holds nothing back.
-pub trait AeadDeclaredEncryptMode<
+pub trait AEADDeclaredEncryptMode<
     P,
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
@@ -161,8 +161,8 @@ pub trait AeadDeclaredEncryptMode<
 }
 
 /// The decryption side of an AEAD mode over `P` whose worker must know the AAD and payload
-/// lengths before its first byte; see [`AeadDeclaredEncryptMode`].
-pub trait AeadDeclaredDecryptMode<
+/// lengths before its first byte; see [`AEADDeclaredEncryptMode`].
+pub trait AEADDeclaredDecryptMode<
     P,
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
@@ -189,10 +189,10 @@ pub trait AeadDeclaredDecryptMode<
 }
 
 /// The encryption side of an AEAD mode over `P` for a whole message in its own buffer, tag
-/// detached: what [`crate::symmetric_key::AeadInPlaceEncryptionKey`] forwards to. Every AEAD mode
+/// detached: what [`crate::symmetric_key::AEADInPlaceEncryptionKey`] forwards to. Every AEAD mode
 /// implements it, beside its streaming pair if it has one; a mode with a streaming worker can
 /// write it over [`encrypt_detached_inplace`](crate::symmetric_key::encrypt_detached_inplace).
-pub trait AeadInPlaceEncryptMode<
+pub trait AEADInPlaceEncryptMode<
     P,
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
@@ -200,7 +200,7 @@ pub trait AeadInPlaceEncryptMode<
 >: Mode<P>
 {
     /// Encrypts `buf` in place from `state` under `aad` and a nonce drawn from `rng`, returning
-    /// the nonce and the detached tag.
+    /// the nonce, the number of bytes written (the length of `buf`) and the detached tag.
     ///
     /// # Errors
     /// [`SymmetricCipherError::RNGError`] if the nonce draw fails, which leaves `buf` untouched,
@@ -211,7 +211,7 @@ pub trait AeadInPlaceEncryptMode<
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError>;
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError>;
 
     /// As [`encrypt_detached_inplace`](Self::encrypt_detached_inplace) under a nonce the caller
     /// supplies, who takes on the obligation that it never repeat under this key.
@@ -224,19 +224,20 @@ pub trait AeadInPlaceEncryptMode<
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError>;
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError>;
 }
 
 /// The decryption side of an AEAD mode over `P` for a whole message in its own buffer; see
-/// [`AeadInPlaceEncryptMode`].
-pub trait AeadInPlaceDecryptMode<
+/// [`AEADInPlaceEncryptMode`].
+pub trait AEADInPlaceDecryptMode<
     P,
     const KEY_LEN: usize,
     const NONCE_LEN: usize,
     const TAG_LEN: usize,
 >: Mode<P>
 {
-    /// Decrypts `buf` in place from `state` under `nonce` and `aad`, and checks `tag`. A failure
+    /// Decrypts `buf` in place from `state` under `nonce` and `aad`, checks `tag`, and returns
+    /// the number of bytes written, the length of `buf`. A failure
     /// never leaves unauthenticated plaintext in `buf`: it is zeroized, or untouched if the
     /// message was refused for its length before any of it was processed.
     ///
@@ -249,7 +250,7 @@ pub trait AeadInPlaceDecryptMode<
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError>;
+    ) -> Result<usize, SymmetricCipherError>;
 }
 
 /// The encryption side of an unauthenticated mode over `P` that takes data of any length: the
@@ -359,7 +360,7 @@ pub trait BlockDecryptMode<
 /// The encryption side of ECB over `P`: a whole-block mode with no init data, so its constructor
 /// takes no RNG and cannot fail. Its own pair rather than [`BlockEncryptMode`] with
 /// `INIT_DATA_LEN = 0`, so that nothing is handed an RNG it has no use for.
-pub trait EcbEncryptMode<P, const KEY_LEN: usize, const BLOCK_LEN: usize>: Mode<P> {
+pub trait ECBEncryptMode<P, const KEY_LEN: usize, const BLOCK_LEN: usize>: Mode<P> {
     /// The streaming encryptor this mode produces over `P`, borrowing the key state for `'k`.
     type Encryptor<'k>: BlockCipherEncryptor<0, BLOCK_LEN>
     where
@@ -369,8 +370,8 @@ pub trait EcbEncryptMode<P, const KEY_LEN: usize, const BLOCK_LEN: usize>: Mode<
     fn encrypt_init<'k>(state: &'k Self::KeyState) -> Self::Encryptor<'k>;
 }
 
-/// The decryption side of ECB over `P`; see [`EcbEncryptMode`].
-pub trait EcbDecryptMode<P, const KEY_LEN: usize, const BLOCK_LEN: usize>: Mode<P> {
+/// The decryption side of ECB over `P`; see [`ECBEncryptMode`].
+pub trait ECBDecryptMode<P, const KEY_LEN: usize, const BLOCK_LEN: usize>: Mode<P> {
     /// The streaming decryptor this mode produces over `P`, borrowing the key state for `'k`.
     type Decryptor<'k>: BlockCipherDecryptor<0, BLOCK_LEN>
     where
@@ -381,9 +382,9 @@ pub trait EcbDecryptMode<P, const KEY_LEN: usize, const BLOCK_LEN: usize>: Mode<
 }
 
 /// A MAC mode over `P` -- CMAC -- whose tag is bound to no nonce: the mode's own constructors for
-/// its generator and verifier, which the role traits [`crate::symmetric_key::MacGenerationKey`]
-/// and [`crate::symmetric_key::MacVerificationKey`] forward to. `MAC_LEN` is the tag length.
-pub trait MacMode<P, const MAC_LEN: usize>: Mode<P> {
+/// its generator and verifier, which the role traits [`crate::symmetric_key::MACGenerationKey`]
+/// and [`crate::symmetric_key::MACVerificationKey`] forward to. `MAC_LEN` is the tag length.
+pub trait MACMode<P, const MAC_LEN: usize>: Mode<P> {
     /// The streaming generator this mode produces over `P`. It borrows the key state it was made
     /// from for `'k`: the schedule is read through the reference, never copied into the worker,
     /// and the worker cannot outlive the state.
@@ -436,9 +437,9 @@ pub trait KeyUnwrapMode<P, const KEK_LEN: usize>: Mode<P> {
 /// A nonce-based MAC mode over `P` -- GMAC -- whose tag is bound to a nonce, so its two sides are
 /// made as an AEAD mode's workers are: the generator under a nonce drawn from an RNG or supplied
 /// by the caller, the verifier under the nonce the tag was made under. The role traits
-/// [`crate::symmetric_key::NonceMacGenerationKey`] and
-/// [`crate::symmetric_key::NonceMacVerificationKey`] forward to it.
-pub trait NonceMacMode<P, const NONCE_LEN: usize, const MAC_LEN: usize>: Mode<P> {
+/// [`crate::symmetric_key::NonceMACGenerationKey`] and
+/// [`crate::symmetric_key::NonceMACVerificationKey`] forward to it.
+pub trait NonceMACMode<P, const NONCE_LEN: usize, const MAC_LEN: usize>: Mode<P> {
     /// The streaming generator this mode produces over `P`, borrowing the key state for `'k`.
     type Generator<'k>: MACGenerator<MAC_LEN>
     where

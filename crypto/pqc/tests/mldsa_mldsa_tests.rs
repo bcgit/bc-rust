@@ -61,6 +61,8 @@ mod mldsa_tests {
         DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SigningKey,
         VerifyingKey,
     };
+    use bouncycastle_core::traits::KeyPairFromSeed;
+    use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_core::traits::{
         Hash, PrivateKey, PublicKey, RNG, SignatureSigner, SignatureVerifier, Suspendable,
     };
@@ -81,18 +83,18 @@ mod mldsa_tests {
 
     #[test]
     fn test_framework_signature() {
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
+        let tf = TestFrameworkSignature::new();
 
         tf.test_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(
-            || MLDSA44::keygen(&mut DefaultRNG::default()),
+            || MLDSA44PrivateKey::generate(&mut DefaultRNG::default()),
             false,
         );
         tf.test_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(
-            || MLDSA65::keygen(&mut DefaultRNG::default()),
+            || MLDSA65PrivateKey::generate(&mut DefaultRNG::default()),
             false,
         );
         tf.test_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(
-            || MLDSA87::keygen(&mut DefaultRNG::default()),
+            || MLDSA87PrivateKey::generate(&mut DefaultRNG::default()),
             false,
         );
     }
@@ -101,114 +103,80 @@ mod mldsa_tests {
     #[test]
     fn test_framework_deterministic_signature() {
         use bouncycastle_pqc::mldsa::{MLDSA65PrivateKeyExpanded, MLDSA65PublicKeyExpanded};
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
-        tf.test_deterministic_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(|| MLDSA44::keygen(&mut DefaultRNG::default()), false);
-        tf.test_deterministic_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(|| MLDSA65::keygen(&mut DefaultRNG::default()), false);
-        tf.test_deterministic_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(|| MLDSA87::keygen(&mut DefaultRNG::default()), false);
+        let tf = TestFrameworkSignature::new();
+        tf.test_deterministic_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(|| MLDSA44PrivateKey::generate(&mut DefaultRNG::default()), false);
+        tf.test_deterministic_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(|| MLDSA65PrivateKey::generate(&mut DefaultRNG::default()), false);
+        tf.test_deterministic_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(|| MLDSA87PrivateKey::generate(&mut DefaultRNG::default()), false);
 
         // FIPS 204 Section 3.4: the deterministic variant is the hedged one with rnd all zeros,
         // on every path.
-        let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let msg = b"deterministic is hedged with rnd = 0";
-        let hedged_zero = sk.sign(&mut FixedSeedRNG::new([0u8; 32]), msg, Some(b"ctx")).unwrap();
-        assert_eq!(sk.sign_deterministic(msg, Some(b"ctx")).unwrap(), hedged_zero);
-        let mu = sk.compute_mu(msg, Some(b"ctx")).unwrap();
+        let hedged_zero = sk.sign(msg, b"ctx", &mut FixedSeedRNG::new([0u8; 32])).unwrap();
+        assert_eq!(sk.sign_deterministic(msg, b"ctx").unwrap(), hedged_zero);
+        let mu = sk.compute_mu(msg, b"ctx").unwrap();
         assert_eq!(sk.sign_mu_deterministic(&mu).unwrap(), hedged_zero);
         let mut out = [0u8; MLDSA65_SIG_LEN];
         assert_eq!(sk.sign_mu_deterministic_out(&mu, &mut out).unwrap(), MLDSA65_SIG_LEN);
         assert_eq!(out, hedged_zero);
-        pk.verify(msg, Some(b"ctx"), &hedged_zero).unwrap();
+        pk.verify(msg, b"ctx", &hedged_zero).unwrap();
 
         // the expanded keys sign and verify the deterministic variant like the keys they borrow
         let sk_expanded = MLDSA65PrivateKeyExpanded::from(&sk);
-        assert_eq!(sk_expanded.sign_deterministic(msg, Some(b"ctx")).unwrap(), hedged_zero);
+        assert_eq!(sk_expanded.sign_deterministic(msg, b"ctx").unwrap(), hedged_zero);
         assert_eq!(sk_expanded.sign_mu_deterministic(&mu).unwrap(), hedged_zero);
-        MLDSA65PublicKeyExpanded::from(&pk).verify(msg, Some(b"ctx"), &hedged_zero).unwrap();
+        MLDSA65PublicKeyExpanded::from(&pk).verify(msg, b"ctx", &hedged_zero).unwrap();
     }
 
     /// A key pair with only the one-shot roles, as a scheme that cannot stream has, is driven by
     /// the framework's one-shot suites: wrappers that forward to ML-DSA-44 and implement nothing
-    /// else. `REFUSE_CTX` makes the pair refuse a non-empty context, as a scheme without a
-    /// context input may, for the suites' third context behaviour.
+    /// else.
     #[test]
     fn test_framework_one_shot_only_keys() {
         use bouncycastle_core::signature_key::{
             DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey,
         };
         use bouncycastle_core::traits::RNG;
-        use bouncycastle_core_test_framework::signature::CtxBehaviour;
 
-        struct OneShotOnlyPk<const REFUSE_CTX: bool>(MLDSA44PublicKey);
-        struct OneShotOnlySk<const REFUSE_CTX: bool>(MLDSA44PrivateKey);
+        struct OneShotOnlyPk(MLDSA44PublicKey);
+        struct OneShotOnlySk(MLDSA44PrivateKey);
 
-        fn check_ctx<const REFUSE_CTX: bool>(ctx: Option<&[u8]>) -> Result<(), SignatureError> {
-            match ctx {
-                Some(ctx) if REFUSE_CTX && !ctx.is_empty() => {
-                    Err(SignatureError::LengthError("this scheme takes no context"))
-                }
-                _ => Ok(()),
-            }
-        }
-
-        impl<const REFUSE_CTX: bool> OneShotVerifyingKey<MLDSA44, MLDSA44_SIG_LEN>
-            for OneShotOnlyPk<REFUSE_CTX>
-        {
-            fn verify(
-                &self,
-                msg: &[u8],
-                ctx: Option<&[u8]>,
-                sig: &[u8],
-            ) -> Result<(), SignatureError> {
-                check_ctx::<REFUSE_CTX>(ctx)?;
+        impl OneShotVerifyingKey<MLDSA44, MLDSA44_SIG_LEN> for OneShotOnlyPk {
+            fn verify(&self, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
                 self.0.verify(msg, ctx, sig)
             }
         }
-        impl<const REFUSE_CTX: bool> OneShotSigningKey<MLDSA44, MLDSA44_SIG_LEN>
-            for OneShotOnlySk<REFUSE_CTX>
-        {
+        impl OneShotSigningKey<MLDSA44, MLDSA44_SIG_LEN> for OneShotOnlySk {
             fn sign_out(
                 &self,
-                rng: &mut dyn RNG,
                 msg: &[u8],
-                ctx: Option<&[u8]>,
+                ctx: &[u8],
+                rng: &mut dyn RNG,
                 output: &mut [u8; MLDSA44_SIG_LEN],
             ) -> Result<usize, SignatureError> {
                 output.fill(0);
-                check_ctx::<REFUSE_CTX>(ctx)?;
-                self.0.sign_out(rng, msg, ctx, output)
+                self.0.sign_out(msg, ctx, rng, output)
             }
         }
-        impl<const REFUSE_CTX: bool> DeterministicOneShotSigningKey<MLDSA44, MLDSA44_SIG_LEN>
-            for OneShotOnlySk<REFUSE_CTX>
-        {
+        impl DeterministicOneShotSigningKey<MLDSA44, MLDSA44_SIG_LEN> for OneShotOnlySk {
             fn sign_deterministic_out(
                 &self,
                 msg: &[u8],
-                ctx: Option<&[u8]>,
+                ctx: &[u8],
                 output: &mut [u8; MLDSA44_SIG_LEN],
             ) -> Result<usize, SignatureError> {
                 output.fill(0);
-                check_ctx::<REFUSE_CTX>(ctx)?;
                 self.0.sign_deterministic_out(msg, ctx, output)
             }
         }
-        fn keygen<const REFUSE_CTX: bool>()
-        -> Result<(OneShotOnlyPk<REFUSE_CTX>, OneShotOnlySk<REFUSE_CTX>), SignatureError> {
-            let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default())?;
+        fn keygen() -> Result<(OneShotOnlyPk, OneShotOnlySk), SignatureError> {
+            let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default())?;
             Ok((OneShotOnlyPk(pk), OneShotOnlySk(sk)))
         }
 
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
-        tf.test_one_shot_signature::<MLDSA44, _, _, MLDSA44_SIG_LEN>(keygen::<false>, false);
-        tf.test_deterministic_one_shot_signature::<MLDSA44, _, _, MLDSA44_SIG_LEN>(
-            keygen::<false>, false,
-        );
-
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused);
-        tf.test_one_shot_signature::<MLDSA44, _, _, MLDSA44_SIG_LEN>(keygen::<true>, false);
-        tf.test_deterministic_one_shot_signature::<MLDSA44, _, _, MLDSA44_SIG_LEN>(
-            keygen::<true>, false,
-        );
+        let tf = TestFrameworkSignature::new();
+        tf.test_one_shot_signature::<MLDSA44, _, _, MLDSA44_SIG_LEN>(keygen, false);
+        tf.test_deterministic_one_shot_signature::<MLDSA44, _, _, MLDSA44_SIG_LEN>(keygen, false);
     }
 
     /// The full bit-flipping suite of the framework, several minutes per parameter set:
@@ -216,18 +184,18 @@ mod mldsa_tests {
     #[test]
     #[ignore]
     fn test_framework_signature_extensive() {
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
+        let tf = TestFrameworkSignature::new();
 
         tf.test_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(
-            || MLDSA44::keygen(&mut DefaultRNG::default()),
+            || MLDSA44PrivateKey::generate(&mut DefaultRNG::default()),
             true,
         );
         tf.test_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(
-            || MLDSA65::keygen(&mut DefaultRNG::default()),
+            || MLDSA65PrivateKey::generate(&mut DefaultRNG::default()),
             true,
         );
         tf.test_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(
-            || MLDSA87::keygen(&mut DefaultRNG::default()),
+            || MLDSA87PrivateKey::generate(&mut DefaultRNG::default()),
             true,
         );
     }
@@ -261,7 +229,7 @@ mod mldsa_tests {
         assert_eq!(pk_bytes, expected_pk_bytes.as_slice());
 
         // run keygen from seed
-        let (derived_pk, derived_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = derived_sk.encode();
 
         assert_eq!(sk_bytes.len(), expected_sk_bytes.len());
@@ -302,7 +270,7 @@ mod mldsa_tests {
         assert_eq!(pk_bytes, expected_pk_bytes.as_slice());
 
         // run keygen from seed
-        let (derived_pk, derived_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA65PrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = derived_sk.encode();
 
         assert_eq!(sk_bytes.len(), expected_sk_bytes.len());
@@ -343,7 +311,7 @@ mod mldsa_tests {
         assert_eq!(pk_bytes, expected_pk_bytes.as_slice());
 
         // run keygen from seed
-        let (derived_pk, derived_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA87PrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = derived_sk.encode();
 
         assert_eq!(sk_bytes.len(), expected_sk_bytes.len());
@@ -380,23 +348,23 @@ mod mldsa_tests {
         let seed = KeyMaterial256::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
 
         // ML-DSA-44
-        let (pk_seed, sk_seed) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk_seed, sk_seed) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let mut rng = FixedSeedRNG::new(seed_bytes);
-        let (pk_rng, sk_rng) = MLDSA44::keygen(&mut rng).unwrap();
+        let (pk_rng, sk_rng) = MLDSA44PrivateKey::generate(&mut rng).unwrap();
         assert_eq!(pk_rng, pk_seed, "ML-DSA-44 pk from RNG must match pk from seed");
         assert_eq!(sk_rng, sk_seed, "ML-DSA-44 sk from RNG must match sk from seed");
 
         // ML-DSA-65
-        let (pk_seed, sk_seed) = MLDSA65::keygen_from_seed(&seed).unwrap();
+        let (pk_seed, sk_seed) = MLDSA65PrivateKey::from_seed(&seed).unwrap();
         let mut rng = FixedSeedRNG::new(seed_bytes);
-        let (pk_rng, sk_rng) = MLDSA65::keygen(&mut rng).unwrap();
+        let (pk_rng, sk_rng) = MLDSA65PrivateKey::generate(&mut rng).unwrap();
         assert_eq!(pk_rng, pk_seed, "ML-DSA-65 pk from RNG must match pk from seed");
         assert_eq!(sk_rng, sk_seed, "ML-DSA-65 sk from RNG must match sk from seed");
 
         // ML-DSA-87
-        let (pk_seed, sk_seed) = MLDSA87::keygen_from_seed(&seed).unwrap();
+        let (pk_seed, sk_seed) = MLDSA87PrivateKey::from_seed(&seed).unwrap();
         let mut rng = FixedSeedRNG::new(seed_bytes);
-        let (pk_rng, sk_rng) = MLDSA87::keygen(&mut rng).unwrap();
+        let (pk_rng, sk_rng) = MLDSA87PrivateKey::generate(&mut rng).unwrap();
         assert_eq!(pk_rng, pk_seed, "ML-DSA-87 pk from RNG must match pk from seed");
         assert_eq!(sk_rng, sk_seed, "ML-DSA-87 sk from RNG must match sk from seed");
 
@@ -405,7 +373,7 @@ mod mldsa_tests {
         // MLDSA44 -- RNG too weak
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_112bit);
-        match MLDSA44::keygen(&mut rng) {
+        match MLDSA44PrivateKey::generate(&mut rng) {
             Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => { /* good */
             }
             _ => {
@@ -416,12 +384,12 @@ mod mldsa_tests {
         // MLDSA44 -- RNG just right
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_128bit);
-        _ = MLDSA44::keygen(&mut rng).unwrap();
+        _ = MLDSA44PrivateKey::generate(&mut rng).unwrap();
 
         // MLDSA65 -- RNG too weak
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_128bit);
-        match MLDSA65::keygen(&mut rng) {
+        match MLDSA65PrivateKey::generate(&mut rng) {
             Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => { /* good */
             }
             _ => {
@@ -432,12 +400,12 @@ mod mldsa_tests {
         // MLDSA65 -- RNG just right
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_192bit);
-        _ = MLDSA65::keygen(&mut rng).unwrap();
+        _ = MLDSA65PrivateKey::generate(&mut rng).unwrap();
 
         // MLDSA87 -- RNG too weak
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_192bit);
-        match MLDSA87::keygen(&mut rng) {
+        match MLDSA87PrivateKey::generate(&mut rng) {
             Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => { /* good */
             }
             _ => {
@@ -448,7 +416,7 @@ mod mldsa_tests {
         // MLDSA87 -- RNG just right
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_256bit);
-        _ = MLDSA87::keygen(&mut rng).unwrap();
+        _ = MLDSA87PrivateKey::generate(&mut rng).unwrap();
     }
 
     #[test]
@@ -471,14 +439,14 @@ mod mldsa_tests {
             .try_into().unwrap();
         let expected_pk_bytes: [u8; MLDSA44_PK_LEN] = hex::decode("d7b2b47254aae0db45e7930d4a98d2c97d8f1397d1789dafa17024b316e9bec94fc9946d42f19b79a7413bbaa33e7149cb42ed5115693ac041facb988adeb5fe0e1d8631184995b592c397d2294e2e14f90aa414ba3826899ac43f4cccacbc26e9a832b95118d5cb433cbef9660b00138e0817f61e762ca274c36ad554eb22aac1162e4ab01acba1e38c4efd8f80b65b333d0f72e55dfe71ce9c1ebb9889e7c56106c0fd73803a2aecfeafded7aa3cb2ceda54d12bd8cd36a78cf975943b47abd25e880ac452e5742ed1e8d1a82afa86e590c758c15ae4d2840d92bca1a5090f40496597fca7d8b9513f1a1bda6e950aaa98de467507d4a4f5a4f0599216582c3572f62eda8905ab3581670c4a02777a33e0ca7295fd8f4ff6d1a0a3a7683d65f5f5f7fc60da023e826c5f92144c02f7d1ba1075987553ea9367fcd76d990b7fa99cd45afdb8836d43e459f5187df058479709a01ea6835935fa70460990cd3dc1ba401ba94bab1dde41ac67ab3319dcaca06048d4c4eef27ee13a9c17d0538f430f2d642dc2415660de78877d8d8abc72523978c042e4285f4319846c44126242976844c10e556ba215b5a719e59d0c6b2a96d39859071fdcc2cde7524a7bedae54e85b318e854e8fe2b2f3edfac9719128270aafd1e5044c3a4fdafd9ff31f90784b8e8e4596144a0daf586511d3d9962b9ea95af197b4e5fc60f2b1ed15de3a5bef5f89bdc79d91051d9b2816e74fa54531efdc1cbe74d448857f476bcd58f21c0b653b3b76a4e076a6559a302718555cc63f74859aabab925f023861ca8cd0f7badb2871f67d55326d7451135ad45f4a1ba69118fbb2c8a30eec9392ef3f977066c9add5c710cc647b1514d217d958c7017c3e90fd20c04e674b90486e9370a31a001d32f473979e4906749e7e477fa0b74508f8a5f2378312b83c25bd388ca0b0fff7478baf42b71667edaac97c46b129643e586e5b055a0c211946d4f36e675bed5860fa042a315d9826164d6a9237c35a5fbf495490a5bd4df248b95c4aae7784b605673166ac4245b5b4b082a09e9323e62f2078c5b76783446defd736ad3a3702d49b089844900a61833397bc4419b30d7a97a0b387c1911474c4d41b53e32a977acb6f0ea75db65bb39e59e701e76957def6f2d44559c31a77122b5204e3b5c219f1688b14ed0bc0b801b3e6e82dcd43e9c0e9f41744cd9815bd1bc8820d8bb123f04facd1b1b685dd5a2b1b8dbbf3ed933670f095a180b4f192d08b10b8fabbdfcc2b24518e32eea0a5e0c904ca844780083f3b0cd2d0b8b6af67bc355b9494025dc7b0a78fa80e3a2dbfeb51328851d6078198e9493651ae787ec0251f922ba30e9f51df62a6d72784cf3dd205393176dfa324a512bd94970a36dd34a514a86791f0eb36f0145b09ab64651b4a0313b299611a2a1c48891627598768a3114060ba4443486df51522a1ce88b30985c216f8e6ed178dd567b304a0d4cafba882a28342f17a9aa26ae58db630083d2c358fdf566c3f5d62a428567bc9ea8ce95caa0f35474b0bfa8f339a250ab4dfcf2083be8eefbc1055e18fe15370eecb260566d83ff06b211aaec43ca29b54ccd00f8815a2465ef0b46515cc7e41f3124f09efff739309ab58b29a1459a00bce5038e938c9678f72eb0e4ee5fdaae66d9f8573fc97fc42b4959f4bf8b61d78433e86b0335d6e9191c4d8bf487b3905c108cfd6ac24b0ceb7dcb7cf51f84d0ed687b95eaeb1c533c06f0d97023d92a70825837b59ba6cb7d4e56b0a87c203862ae8f315ba5925e8edefa679369a2202766151f16a965f9f81ece76cc070b55869e4db9784cf05c830b3242c8312").unwrap()
             .try_into().unwrap();
-        let (derived_pk, derived_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         assert_eq!(derived_sk.encode(), expected_sk_bytes.as_slice());
         assert_eq!(derived_pk.encode(), expected_pk_bytes.as_slice());
 
         // success case KeyType: BytesFullEntropy
         do_hazardous_operations(&mut seed, |seed| seed.set_key_type(KeyType::CryptographicRandom))
             .unwrap();
-        _ = MLDSA44::keygen_from_seed(&seed).unwrap();
+        _ = MLDSA44PrivateKey::from_seed(&seed).unwrap();
 
         // Failure case: key type != Seed || BytesFullEntropy
         let mac_seed = KeyMaterial256::from_bytes_as_type(
@@ -488,7 +456,7 @@ mod mldsa_tests {
         )
         .unwrap();
 
-        match MLDSA44::keygen_from_seed(&mac_seed) {
+        match MLDSA44PrivateKey::from_seed(&mac_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("expected KeyGenError"),
         }
@@ -501,7 +469,7 @@ mod mldsa_tests {
         .unwrap();
         assert_eq!(seed.key_len(), 25);
 
-        match MLDSA44::keygen_from_seed(&seed) {
+        match MLDSA44PrivateKey::from_seed(&seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("expected KeyGenError"),
         }
@@ -527,7 +495,7 @@ mod mldsa_tests {
         let mu = sk
             .compute_mu(
                 &hex::decode(MLDSA44_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
@@ -535,17 +503,14 @@ mod mldsa_tests {
         sk.derive_pk()
             .verify(
                 &hex::decode(MLDSA44_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
                 &sig,
             )
             .unwrap();
 
         // test the streaming API on the same value
         let mut s = sk
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA44_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -555,12 +520,12 @@ mod mldsa_tests {
 
         // Then with the message broken into chunks
         let mut s =
-            sk.create_signer(&mut FixedSeedRNG::new(rnd), Some(b"streaming API chunked")).unwrap();
+            sk.create_signer(b"streaming API chunked", &mut FixedSeedRNG::new(rnd)).unwrap();
         for msg_chunk in DUMMY_SEED.chunks(100) {
             s.do_update(msg_chunk);
         }
         let sig_val = s.do_final().unwrap();
-        sk.derive_pk().verify(DUMMY_SEED, Some(b"streaming API chunked"), &sig_val).unwrap();
+        sk.derive_pk().verify(DUMMY_SEED, b"streaming API chunked", &sig_val).unwrap();
 
         // ML-DSA-65
 
@@ -576,7 +541,7 @@ mod mldsa_tests {
         let mu = sk
             .compute_mu(
                 &hex::decode(MLDSA65_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA65_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA65_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
@@ -585,17 +550,14 @@ mod mldsa_tests {
         sk.derive_pk()
             .verify(
                 &hex::decode(MLDSA65_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA65_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA65_KAT1.ctx).unwrap(),
                 &sig,
             )
             .unwrap();
 
         // test the streaming API on the same value
         let mut s = sk
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA65_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA65_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA65_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -617,7 +579,7 @@ mod mldsa_tests {
         let mu = sk
             .compute_mu(
                 &hex::decode(MLDSA87_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA87_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA87_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
@@ -626,17 +588,14 @@ mod mldsa_tests {
         sk.derive_pk()
             .verify(
                 &hex::decode(MLDSA87_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA87_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA87_KAT1.ctx).unwrap(),
                 &sig,
             )
             .unwrap();
 
         // Test the streaming API on the same value
         let mut s = sk
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA87_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA87_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA87_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -655,13 +614,13 @@ mod mldsa_tests {
 
         /* ML-DSA-44 */
 
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         let sk_expanded = MLDSA44PrivateKeyExpanded::from(&sk);
-        let sig = sk_expanded.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let sig = sk_expanded.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
 
         let pk_expanded = MLDSA44PublicKeyExpanded::from(&pk);
-        match pk_expanded.verify(msg, None, &sig) {
+        match pk_expanded.verify(msg, b"", &sig) {
             Ok(()) => { /* Signature is valid! */ }
             Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
             Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -669,13 +628,13 @@ mod mldsa_tests {
 
         /* ML-DSA-65 */
 
-        let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         let sk_expanded = MLDSA65PrivateKeyExpanded::from(&sk);
-        let sig = sk_expanded.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let sig = sk_expanded.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
 
         let pk_expanded = MLDSA65PublicKeyExpanded::from(&pk);
-        match pk_expanded.verify(msg, None, &sig) {
+        match pk_expanded.verify(msg, b"", &sig) {
             Ok(()) => { /* Signature is valid! */ }
             Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
             Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -683,42 +642,42 @@ mod mldsa_tests {
 
         /* ML-DSA-87 */
 
-        let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         let sk_expanded = MLDSA87PrivateKeyExpanded::from(&sk);
-        let sig = sk_expanded.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let sig = sk_expanded.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
 
         let pk_expanded = MLDSA87PublicKeyExpanded::from(&pk);
-        match pk_expanded.verify(msg, None, &sig) {
+        match pk_expanded.verify(msg, b"", &sig) {
             Ok(()) => { /* Signature is valid! */ }
             Err(SignatureError::SignatureVerificationFailed) => { /* Signature is invalid! */ }
             Err(e) => panic!("Something else went wrong: {:?}", e),
         }
 
         /* sign_with_expanded_key_out */
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         let sk_expanded = MLDSA44PrivateKeyExpanded::from(&sk);
         let mut sig = [0u8; MLDSA44_SIG_LEN];
         let bytes_written =
-            sk_expanded.sign_out(&mut HashDRBG_SHA512::new_from_os(), msg, None, &mut sig).unwrap();
+            sk_expanded.sign_out(msg, b"", &mut HashDRBG_SHA512::new_from_os(), &mut sig).unwrap();
         assert_eq!(bytes_written, MLDSA44_SIG_LEN);
 
         let pk_expanded = MLDSA44PublicKeyExpanded::from(&pk);
-        match pk_expanded.verify(msg, None, &sig) {
+        match pk_expanded.verify(msg, b"", &sig) {
             Ok(()) => { /* Signature is valid! */ }
             Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
             Err(e) => panic!("Something else went wrong: {:?}", e),
         }
 
         /* external mu with an expanded key's matrix */
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         let sk_expanded = MLDSA44PrivateKeyExpanded::from(&sk);
         let mut sig = [0u8; MLDSA44_SIG_LEN];
         let bytes_written = sk_expanded
             .sign_mu_out(
-                &pk.compute_mu(msg, None).unwrap(),
+                &pk.compute_mu(msg, b"").unwrap(),
                 &mut HashDRBG_SHA512::new_from_os(),
                 &mut sig,
             )
@@ -726,7 +685,7 @@ mod mldsa_tests {
         assert_eq!(bytes_written, MLDSA44_SIG_LEN);
 
         let pk_expanded = MLDSA44PublicKeyExpanded::from(&pk);
-        match pk_expanded.verify(msg, None, &sig) {
+        match pk_expanded.verify(msg, b"", &sig) {
             Ok(()) => { /* Signature is valid! */ }
             Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
             Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -756,16 +715,16 @@ mod mldsa_tests {
 
         let tr: [u8; MLDSA_TR_LEN];
         {
-            let (_, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+            let (_, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
             tr = *sk.tr();
         }
 
         // BEGIN expected values
-        let (_, expected_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_, expected_sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let expected_mu = expected_sk
             .compute_mu(
                 &hex::decode(MLDSA44_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let mut expected_sig = [0u8; MLDSA44_SIG_LEN];
@@ -775,13 +734,12 @@ mod mldsa_tests {
         assert_eq!(bytes_written, MLDSA44_SIG_LEN);
         // END expected values
 
-        let mut mb =
-            MuBuilder::from_tr(&tr, Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap())).unwrap();
+        let mut mb = MuBuilder::from_tr(&tr, &hex::decode(MLDSA44_KAT1.ctx).unwrap()).unwrap();
         mb.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         let mu = mb.do_final();
         assert_eq!(&expected_mu, &mu);
 
-        let (_, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
         assert_eq!(&sig, &expected_sig);
 
@@ -790,10 +748,10 @@ mod mldsa_tests {
         assert_eq!(bytes_written, MLDSA44_SIG_LEN);
         assert_eq!(&sig, &expected_sig);
 
-        let (pk, _) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk, _) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         pk.verify(
             &hex::decode(MLDSA44_KAT1.message).unwrap(),
-            Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+            &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
             &sig,
         )
         .unwrap();
@@ -806,7 +764,7 @@ mod mldsa_tests {
         .unwrap();
         assert_eq!(wrong_len_seed.key_len(), 30);
 
-        match MLDSA44::keygen_from_seed(&wrong_len_seed) {
+        match MLDSA44PrivateKey::from_seed(&wrong_len_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("Expected KeyGenError"),
         };
@@ -819,7 +777,7 @@ mod mldsa_tests {
         .unwrap();
         assert_eq!(wrong_type_seed.key_type(), KeyType::SymmetricCipherKey);
 
-        match MLDSA44::keygen_from_seed(&wrong_type_seed) {
+        match MLDSA44PrivateKey::from_seed(&wrong_type_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("Expected KeyGenError"),
         };
@@ -836,7 +794,7 @@ mod mldsa_tests {
         })
         .unwrap();
         // a 128bit secure seed should be rejected by MLDSA87
-        MLDSA65::keygen_from_seed(&low_security_seed).unwrap();
+        MLDSA65PrivateKey::from_seed(&low_security_seed).unwrap();
 
         // seed SecurityStrength is too low
         let mut low_security_seed = KeyMaterial256::from_bytes_as_type(
@@ -850,19 +808,16 @@ mod mldsa_tests {
         })
         .unwrap();
         // a 128bit secure seed should be rejected by MLDSA87
-        match MLDSA87::keygen_from_seed(&low_security_seed) {
+        match MLDSA87PrivateKey::from_seed(&low_security_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("Expected KeyGenError"),
         };
 
         // test the streaming API on the same value
 
-        let (_pk, sk_from_seed) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk_from_seed) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
         let mut s = sk_from_seed
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA44_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -870,7 +825,7 @@ mod mldsa_tests {
 
         // Test also the streaming verifier
 
-        let mut v = pk.create_verifier(Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap())).unwrap();
+        let mut v = pk.create_verifier(&hex::decode(MLDSA44_KAT1.ctx).unwrap()).unwrap();
         v.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         v.do_verify_final(&expected_sig).unwrap();
     }
@@ -881,14 +836,14 @@ mod mldsa_tests {
 
         // ctx too long
         // this is common to all parameter sets, so only MLDSA44 is tested
-        let (_pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (_pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // ctx with len 255 works
-        sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), Some(&[1u8; 255])).unwrap();
+        sk.create_signer(&[1u8; 255], &mut HashDRBG_SHA512::new_from_os()).unwrap();
 
         // ctx with len 256 is too long
         let too_long_ctx = [1u8; 256];
-        match sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), Some(&too_long_ctx)) {
+        match sk.create_signer(&too_long_ctx, &mut HashDRBG_SHA512::new_from_os()) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for ctx too long"),
         }
@@ -898,10 +853,10 @@ mod mldsa_tests {
         // sig too long / too short
 
         // MLDSA44
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
-        let sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // too short
-        match pk.verify(msg, None, &sig[..MLDSA44_SIG_LEN - 1]) {
+        match pk.verify(msg, b"", &sig[..MLDSA44_SIG_LEN - 1]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
@@ -909,16 +864,16 @@ mod mldsa_tests {
         let mut sig_too_long = [0u8; MLDSA44_SIG_LEN + 2];
         sig_too_long[..MLDSA44_SIG_LEN].copy_from_slice(&sig);
         sig_too_long[MLDSA44_SIG_LEN..].copy_from_slice(&[1u8, 0u8]);
-        match pk.verify(msg, None, &sig_too_long) {
+        match pk.verify(msg, b"", &sig_too_long) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
 
         // MLDSA65
-        let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
-        let sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // too short
-        match pk.verify(msg, None, &sig[..MLDSA65_SIG_LEN - 1]) {
+        match pk.verify(msg, b"", &sig[..MLDSA65_SIG_LEN - 1]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
@@ -926,16 +881,16 @@ mod mldsa_tests {
         let mut sig_too_long = [0u8; MLDSA65_SIG_LEN + 2];
         sig_too_long[..MLDSA65_SIG_LEN].copy_from_slice(&sig);
         sig_too_long[MLDSA65_SIG_LEN..].copy_from_slice(&[1u8, 0u8]);
-        match pk.verify(msg, None, &sig_too_long) {
+        match pk.verify(msg, b"", &sig_too_long) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
 
         // MLDSA87
-        let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
-        let sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let (pk, sk) = MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // too short
-        match pk.verify(msg, None, &sig[..MLDSA44_SIG_LEN - 1]) {
+        match pk.verify(msg, b"", &sig[..MLDSA44_SIG_LEN - 1]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
@@ -943,7 +898,7 @@ mod mldsa_tests {
         let mut sig_too_long = [0u8; MLDSA87_SIG_LEN + 2];
         sig_too_long[..MLDSA87_SIG_LEN].copy_from_slice(&sig);
         sig_too_long[MLDSA87_SIG_LEN..].copy_from_slice(&[1u8, 0u8]);
-        match pk.verify(msg, None, &sig_too_long) {
+        match pk.verify(msg, b"", &sig_too_long) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too long"),
         }
@@ -1007,17 +962,17 @@ mod mldsa_tests {
         )
         .unwrap();
 
-        let (pk, _sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk, _sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
 
         // BEGIN GENERATE BUSTED SIG
-        // let (_pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
-        // let busted_sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        // let (_pk, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
+        // let busted_sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // // ^^ debug this with a breakpoint in aux_functions::sig_encode
         // // ^^ and go muck with the z coeffs
         // println!("{:?}", hex::encode(busted_sig.as_slice()));
         // END GENERATE BUSTED SIG
 
-        match pk.verify(msg, None, busted_sig.as_slice()) {
+        match pk.verify(msg, b"", busted_sig.as_slice()) {
             Err(SignatureError::SignatureVerificationFailed) => (),
             _ => panic!("Expected verification to fail due to busted signature"),
         }
@@ -1026,13 +981,13 @@ mod mldsa_tests {
     #[test]
     fn keypair_consistency_check() {
         // this is common to all parameter sets, so only MLDSA44 is tested
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // success case
         MLDSA44::keypair_consistency_check(&pk, &sk).unwrap();
 
         // failure case: different but valid key
-        let (pk2, sk2) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk2, sk2) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         match MLDSA44::keypair_consistency_check(&pk, &sk2) {
             Err(SignatureError::ConsistencyCheckFailed) => { /* good */ }
             _ => panic!("Expected error for different key"),
@@ -1064,23 +1019,23 @@ mod mldsa_tests {
     fn compute_mu() {
         let msg = b"The quick brown fox jumped over the lazy dog";
 
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-        let mu1 = sk.compute_mu(msg, None).unwrap();
-        let mu2 = pk.compute_mu(msg, None).unwrap();
-        let mu3 = pk.compute_mu(msg, None).unwrap();
+        let mu1 = sk.compute_mu(msg, b"").unwrap();
+        let mu2 = pk.compute_mu(msg, b"").unwrap();
+        let mu3 = pk.compute_mu(msg, b"").unwrap();
         assert_eq!(mu1, mu2);
         assert_eq!(mu2, mu3);
 
-        let mu4 = pk.compute_mu(msg, None).unwrap();
+        let mu4 = pk.compute_mu(msg, b"").unwrap();
         assert_eq!(mu1, mu4);
 
-        let mut mb = pk.create_mu_builder(None).unwrap();
+        let mut mb = pk.create_mu_builder(b"").unwrap();
         mb.do_update(msg);
         let mu5 = mb.do_final();
         assert_eq!(mu1, mu5);
 
-        let mut mb = pk.create_mu_builder(None).unwrap();
+        let mut mb = pk.create_mu_builder(b"").unwrap();
         mb.do_update(b"The quick brown fox ");
         mb.do_update(b"jumped over the lazy dog");
         let mu6 = mb.do_final();
@@ -1088,9 +1043,9 @@ mod mldsa_tests {
 
         // failure case: ctx too long
         // ctx len 255 should succeed
-        _ = pk.create_mu_builder(Some(&[1u8; 255])).unwrap();
+        _ = pk.create_mu_builder(&[1u8; 255]).unwrap();
         // ctx len 256 should fail
-        match pk.create_mu_builder(Some(&[1u8; 256])) {
+        match pk.create_mu_builder(&[1u8; 256]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected LengthError for ctx len 256"),
         }
@@ -1099,21 +1054,21 @@ mod mldsa_tests {
         let pk_expanded = MLDSA44PublicKeyExpanded::from(&pk);
         let sk_expanded = MLDSA44PrivateKeyExpanded::from(&sk);
 
-        let mu1 = sk_expanded.compute_mu(msg, None).unwrap();
-        let mu2 = pk_expanded.compute_mu(msg, None).unwrap();
-        let mu3 = pk_expanded.compute_mu(msg, None).unwrap();
+        let mu1 = sk_expanded.compute_mu(msg, b"").unwrap();
+        let mu2 = pk_expanded.compute_mu(msg, b"").unwrap();
+        let mu3 = pk_expanded.compute_mu(msg, b"").unwrap();
         assert_eq!(mu1, mu2);
         assert_eq!(mu2, mu3);
 
-        let mu4 = pk_expanded.compute_mu(msg, None).unwrap();
+        let mu4 = pk_expanded.compute_mu(msg, b"").unwrap();
         assert_eq!(mu1, mu4);
 
-        let mut mb = pk_expanded.create_mu_builder(None).unwrap();
+        let mut mb = pk_expanded.create_mu_builder(b"").unwrap();
         mb.do_update(msg);
         let mu5 = mb.do_final();
         assert_eq!(mu1, mu5);
 
-        let mut mb = pk_expanded.create_mu_builder(None).unwrap();
+        let mut mb = pk_expanded.create_mu_builder(b"").unwrap();
         mb.do_update(b"The quick brown fox ");
         mb.do_update(b"jumped over the lazy dog");
         let mu6 = mb.do_final();
@@ -1122,7 +1077,7 @@ mod mldsa_tests {
         // test SerializedState for MuBuilder
 
         // serializing and resuming after init
-        let mb = pk_expanded.create_mu_builder(None).unwrap();
+        let mb = pk_expanded.create_mu_builder(b"").unwrap();
         let serialized_state = mb.suspend();
 
         let mut mb_resumed = MuBuilder::from_suspended(serialized_state).unwrap();
@@ -1134,7 +1089,7 @@ mod mldsa_tests {
         let msg1 = b"The quick brown fox";
         let msg2 = b" jumped over the lazy dog";
 
-        let mut mb = pk_expanded.create_mu_builder(None).unwrap();
+        let mut mb = pk_expanded.create_mu_builder(b"").unwrap();
         mb.do_update(msg1);
 
         let serialized_state = mb.suspend();
@@ -1148,28 +1103,28 @@ mod mldsa_tests {
     fn external_mu() {
         let msg = b"The quick brown fox jumped over the lazy dog";
 
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-        let mu = pk.compute_mu(msg, None).unwrap();
+        let mu = pk.compute_mu(msg, b"").unwrap();
 
         let sig = sk.sign_mu(&mu, &mut HashDRBG_SHA512::new_from_os()).unwrap();
-        pk.verify(msg, None, &sig).unwrap();
+        pk.verify(msg, b"", &sig).unwrap();
 
         let mut sig_buf = [1u8; MLDSA44_SIG_LEN];
         sk.sign_mu_out(&mu, &mut HashDRBG_SHA512::new_from_os(), &mut sig_buf).unwrap();
-        pk.verify(msg, None, &sig_buf).unwrap();
+        pk.verify(msg, b"", &sig_buf).unwrap();
 
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new([0u8; 32])).unwrap();
-        pk.verify(msg, None, &sig).unwrap();
+        pk.verify(msg, b"", &sig).unwrap();
 
         sk.sign_mu_out(&mu, &mut FixedSeedRNG::new([1u8; 32]), &mut sig_buf).unwrap();
-        pk.verify(msg, None, &sig_buf).unwrap();
+        pk.verify(msg, b"", &sig_buf).unwrap();
     }
 
     #[test]
     fn sign_mu_out_clears_the_output_when_the_rng_fails() {
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
-        let mu = pk.compute_mu(b"message", None).unwrap();
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let mu = pk.compute_mu(b"message", b"").unwrap();
 
         let mut sig_buf = [0xA5u8; MLDSA44_SIG_LEN];
         assert!(matches!(
@@ -1197,7 +1152,7 @@ mod mldsa_tests {
         let msg = b"Colorless green ideas sleep furiously";
 
         // Put the builder into a mid-stream state (some, but not all, of the message absorbed).
-        let mut mb = MuBuilder::from_tr(&tr, None).unwrap();
+        let mut mb = MuBuilder::from_tr(&tr, b"").unwrap();
         mb.do_update(&msg[..10]);
 
         // Generic trait-conformance tests (version header present, [0,0,0] and future versions
@@ -1217,7 +1172,7 @@ mod mldsa_tests {
 
         // Anchor correctness to the existing one-shot path: streaming must match compute_mu.
         let one_shot = {
-            let mut mb = MuBuilder::from_tr(&tr, None).unwrap();
+            let mut mb = MuBuilder::from_tr(&tr, b"").unwrap();
             mb.do_update(msg);
             mb.do_final()
         };

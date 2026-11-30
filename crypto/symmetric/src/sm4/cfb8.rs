@@ -1,7 +1,7 @@
 //! Type alias for SM4 in CFB8 mode (draft-ribose-cfrg-sm4-10 Sec 8.5 with `s = 8`; NIST SP 800-38A
 //! Sec 6.3, `s = 8`). The docs are on [`SM4_CFB8`], which the module root re-exports.
 
-use crate::modes::Cfb8;
+use crate::modes::CFB8Worker;
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
@@ -23,7 +23,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// This is the draft's **SM4-CFB-8**, named in Sec 8.5.1 as "the 8-bit SM4-CFB mode, where s is set
 /// to 8". It is a **different, non-interoperable mode** from SM4-CFB-128, not a variant of it:
 /// their ciphertexts differ from the second byte, and it costs a full SM4 call per byte, sixteen
-/// times the work of [`SM4_CFB`](crate::sm4::SM4_CFB). See the `bouncycastle_symmetric::modes::Cfb8` docs
+/// times the work of [`SM4_CFB`](crate::sm4::SM4_CFB). See the `bouncycastle_symmetric::modes::CFB8Worker` docs
 /// for when that is the right trade.
 ///
 /// The draft defines the mode but publishes no example for it -- Appendix A.2.4's vectors are all
@@ -61,4 +61,4 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_ne!(as_cfb128, message);
 /// ```
 #[allow(non_camel_case_types)]
-pub type SM4_CFB8<'k, Dir> = Cfb8<'k, SM4Internal, Dir, BLOCK_LEN>;
+pub type SM4_CFB8<'k, Dir> = CFB8Worker<'k, SM4Internal, Dir, BLOCK_LEN>;

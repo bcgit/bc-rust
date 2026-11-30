@@ -7,6 +7,8 @@
 
 #![allow(dead_code)]
 
+use bouncycastle_core::traits::KeyPairFromSeed;
+
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -21,10 +23,9 @@ use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_pqc::mldsa::{
-    MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
-    MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN,
-    MLDSA87_SK_LEN, MLDSA87PrivateKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait,
-    MLDSATrait, MuBuilder,
+    MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65_PK_LEN,
+    MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87_PK_LEN, MLDSA87_SK_LEN,
+    MLDSA87PrivateKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MuBuilder,
 };
 
 const TEST_DATA_DIR: &str = "pqc/crypto/mldsa";
@@ -128,7 +129,7 @@ impl KeyGenTestCase {
 
         match self.parameter_set.as_str() {
             "ML-DSA-44" => {
-                let (pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLDSA44_PK_LEN] =
                     hex::decode(&self.pk).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -137,7 +138,7 @@ impl KeyGenTestCase {
                 assert_eq!(sk.encode(), sk_sized);
             }
             "ML-DSA-65" => {
-                let (pk, sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLDSA65PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLDSA65_PK_LEN] =
                     hex::decode(&self.pk).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -146,7 +147,7 @@ impl KeyGenTestCase {
                 assert_eq!(sk.encode(), sk_sized);
             }
             "ML-DSA-87" => {
-                let (pk, sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLDSA87PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLDSA87_PK_LEN] =
                     hex::decode(&self.pk).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -636,8 +637,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
         if self.no_context {
             BustedMuBuilder::compute_mu(&msg, tr).unwrap()
         } else {
-            let mut mb =
-                MuBuilder::from_tr(tr, Some(&hex::decode(&self.context).unwrap())).unwrap();
+            let mut mb = MuBuilder::from_tr(tr, &hex::decode(&self.context).unwrap()).unwrap();
             mb.do_update(&msg);
             mb.do_final()
         }
@@ -658,7 +658,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                 })
                 .unwrap();
 
-                let (pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLDSA44_PK_LEN] =
                     hex::decode(&self.pk).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -676,14 +676,14 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
 
                     let sig = sk
                         .as_prehash::<SHA512>()
-                        .sign_ph_deterministic(&ph, Some(&*hex::decode(&self.context).unwrap()))
+                        .sign_ph_deterministic(&ph, &*hex::decode(&self.context).unwrap())
                         .unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
 
                     pk.as_prehash::<SHA512>()
                         .verify_ph(
                             &SHA512::hash(&hex::decode(&self.msg).unwrap()),
-                            Some(&*hex::decode(&self.context).unwrap()),
+                            &*hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                         .unwrap_or_else(|_| {
@@ -710,7 +710,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                     } else {
                         pk.verify(
                             &hex::decode(&self.msg).unwrap(),
-                            Some(&hex::decode(&self.context).unwrap()),
+                            &hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                     }
@@ -730,7 +730,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                 })
                 .unwrap();
 
-                let (pk, sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLDSA65PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLDSA65_PK_LEN] =
                     hex::decode(&self.pk).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -748,14 +748,14 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
 
                     let sig = sk
                         .as_prehash::<SHA512>()
-                        .sign_ph_deterministic(&ph, Some(&*hex::decode(&self.context).unwrap()))
+                        .sign_ph_deterministic(&ph, &*hex::decode(&self.context).unwrap())
                         .unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
 
                     pk.as_prehash::<SHA512>()
                         .verify_ph(
                             &SHA512::hash(&hex::decode(&self.msg).unwrap()),
-                            Some(&*hex::decode(&self.context).unwrap()),
+                            &*hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                         .unwrap_or_else(|_| {
@@ -776,7 +776,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                     } else {
                         pk.verify(
                             &hex::decode(&self.msg).unwrap(),
-                            Some(&hex::decode(&self.context).unwrap()),
+                            &hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                     }
@@ -796,7 +796,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                 })
                 .unwrap();
 
-                let (pk, sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLDSA87PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLDSA87_PK_LEN] =
                     hex::decode(&self.pk).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -814,14 +814,14 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
 
                     let sig = sk
                         .as_prehash::<SHA512>()
-                        .sign_ph_deterministic(&ph, Some(&*hex::decode(&self.context).unwrap()))
+                        .sign_ph_deterministic(&ph, &*hex::decode(&self.context).unwrap())
                         .unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
 
                     pk.as_prehash::<SHA512>()
                         .verify_ph(
                             &SHA512::hash(&hex::decode(&self.msg).unwrap()),
-                            Some(&*hex::decode(&self.context).unwrap()),
+                            &*hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                         .unwrap();
@@ -837,7 +837,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                     } else {
                         pk.verify(
                             &hex::decode(&self.msg).unwrap(),
-                            Some(&hex::decode(&self.context).unwrap()),
+                            &hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                     }

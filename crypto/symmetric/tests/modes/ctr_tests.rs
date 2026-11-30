@@ -13,7 +13,7 @@
 //! # Why there is no SP 800-38A Appendix F.5 suite
 //!
 //! F.5 gives each vector a full 16-byte "Init. Counter" -- `f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff` --
-//! whose counter part starts at `0xfcfdfeff`, not at zero. [`Ctr`] takes a *nonce* as its init data
+//! whose counter part starts at `0xfcfdfeff`, not at zero. [`CTRWorker`] takes a *nonce* as its init data
 //! and always starts the counter at zero, so those vectors cannot be expressed through its API.
 //! What the F.5 counter blocks do confirm is the shape of the split this type uses: across the four
 //! blocks they increment only within the last four bytes (`fcfdfeff`, `fcfdff00`, `fcfdff01`,
@@ -35,19 +35,19 @@ use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CTR, Ctr, ModeNames};
+use bouncycastle_symmetric::modes::{CTR, CTRWorker, ModeNames};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::os_rng;
 use common::{ForwardOnlyToy, SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, toy_key};
 
 /// The default shape under test: a 12-byte nonce, so a 4-byte counter.
 const NONCE_LEN: usize = 12;
-type ToyCtr<'k, Dir> = Ctr<'k, Toy, Dir, TOY_LEN, NONCE_LEN>;
+type ToyCtr<'k, Dir> = CTRWorker<'k, Toy, Dir, TOY_LEN, NONCE_LEN>;
 
 /// A 15-byte nonce leaves a **1-byte** counter, so the whole counter space is 256 blocks -- 4 KiB
 /// of keystream. That makes the exhaustion behaviour reachable in a test.
 const SHORT_CTR_NONCE_LEN: usize = 15;
-type TinyCtr<'k, Dir> = Ctr<'k, Toy, Dir, TOY_LEN, SHORT_CTR_NONCE_LEN>;
+type TinyCtr<'k, Dir> = CTRWorker<'k, Toy, Dir, TOY_LEN, SHORT_CTR_NONCE_LEN>;
 
 type ToyCtrKey = BlockCipherKey<Toy, CTR<NONCE_LEN>>;
 

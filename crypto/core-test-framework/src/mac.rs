@@ -5,7 +5,7 @@
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::symmetric_key::{
-    MacGenerationKey, MacVerificationKey, NonceMacGenerationKey, NonceMacVerificationKey,
+    MACGenerationKey, MACVerificationKey, NonceMACGenerationKey, NonceMACVerificationKey,
 };
 use bouncycastle_core::traits::{AlgorithmInfo, MACGenerator, MACVerifier};
 
@@ -28,7 +28,7 @@ impl TestFrameworkMAC {
         Self {}
     }
 
-    /// The one-shots and the workers a [`MacGenerationKey`] / [`MacVerificationKey`] hands out,
+    /// The one-shots and the workers a [`MACGenerationKey`] / [`MACVerificationKey`] hands out,
     /// against the given input-output pair. This gives good baseline test coverage, but is not
     /// exhaustive; the key-policy checks are `TestFrameworkFromAnyKeyMaterial`'s and
     /// `TestFrameworkFromKeyMaterial`'s.
@@ -38,7 +38,7 @@ impl TestFrameworkMAC {
         input: &[u8],
         expected_output: &[u8; MAC_LEN],
     ) where
-        K: MacGenerationKey<MAC_LEN> + MacVerificationKey<MAC_LEN>,
+        K: MACGenerationKey<MAC_LEN> + MACVerificationKey<MAC_LEN>,
     {
         // the key's one-shots
         assert_eq!(key.mac(input), *expected_output);
@@ -108,7 +108,7 @@ impl TestFrameworkMAC {
         assert_eq!(key.mac(input), *expected_output);
     }
 
-    /// The one-shots and the workers a [`NonceMacGenerationKey`] / [`NonceMacVerificationKey`]
+    /// The one-shots and the workers a [`NonceMACGenerationKey`] / [`NonceMACVerificationKey`]
     /// hands out, against the given nonce and input-output pair. The nonce-drawing forms are
     /// run under a `FixedSeedRNG` seeded with `nonce`, so they must return it and give the same
     /// tag as the supplied-nonce forms.
@@ -119,7 +119,7 @@ impl TestFrameworkMAC {
         input: &[u8],
         expected_output: &[u8; MAC_LEN],
     ) where
-        K: NonceMacGenerationKey<NONCE_LEN, MAC_LEN> + NonceMacVerificationKey<NONCE_LEN, MAC_LEN>,
+        K: NonceMACGenerationKey<NONCE_LEN, MAC_LEN> + NonceMACVerificationKey<NONCE_LEN, MAC_LEN>,
     {
         let rng = || FixedSeedRNG::new(*nonce);
 

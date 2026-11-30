@@ -9,6 +9,7 @@
 //!
 //! # Usage Examples
 //! ```
+//! use bouncycastle_core::traits::XOFOneShot;
 //! use bouncycastle_core::traits::{Hash, HashOneShot, XOF, XOFSqueezer};
 //! use bouncycastle_digest::blake3::{BLAKE3, BLAKE3DeriveKey};
 //!
@@ -21,7 +22,7 @@
 //! blake3.do_update(b"c");
 //! let mut squeezer = blake3.into_squeezer();
 //! let long = [squeezer.do_output(40), squeezer.do_output(60)].concat();
-//! assert_eq!(long, BLAKE3::new().xof(b"abc", 100));
+//! assert_eq!(long, BLAKE3::xof(b"abc", 100));
 //! assert_eq!(long[..32], BLAKE3::hash(b"abc"));
 //!
 //! // derive_key: a hardcoded context string, then the key material as input.
@@ -33,7 +34,7 @@
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 //! use bouncycastle_core::symmetric_key::{
-//!     FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey,
+//!     FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey,
 //! };
 //! use bouncycastle_core::traits::{MACGenerator, XOFSqueezer};
 //! use bouncycastle_digest::blake3::BLAKE3KeyedHashKey;

@@ -1,11 +1,14 @@
 use bouncycastle_core::hex;
 use bouncycastle_core::kem_key::DecapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
+use bouncycastle_core::traits::KeyPairFromSeed;
+use bouncycastle_pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey;
+use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
+use bouncycastle_pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey;
 use bouncycastle_pqc::mlkem_lowmemory::hazmat::EncapsWithRandomness;
 use bouncycastle_pqc::mlkem_lowmemory::{
-    MLKEM_RND_LEN, MLKEM512, MLKEM512_CT_LEN, MLKEM512PrivateKeyExpanded, MLKEM768,
-    MLKEM768_CT_LEN, MLKEM768PrivateKeyExpanded, MLKEM1024, MLKEM1024_CT_LEN,
-    MLKEM1024PrivateKeyExpanded, MLKEMTrait,
+    MLKEM_RND_LEN, MLKEM512_CT_LEN, MLKEM512SeedPrivateKeyExpanded, MLKEM768_CT_LEN,
+    MLKEM768SeedPrivateKeyExpanded, MLKEM1024_CT_LEN, MLKEM1024SeedPrivateKeyExpanded,
 };
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
@@ -25,7 +28,7 @@ fn bench_mlkem_keygen(c: &mut Criterion) {
     group.bench_function("ML-KEM-512_lowmemory", |b| {
         b.iter(|| {
             for seed in seeds.iter() {
-                black_box(MLKEM512::keygen_from_seed(seed)).unwrap();
+                black_box(MLKEM512SeedPrivateKey::from_seed(seed)).unwrap();
             }
         })
     });
@@ -33,7 +36,7 @@ fn bench_mlkem_keygen(c: &mut Criterion) {
     group.bench_function("ML-KEM-768_lowmemory", |b| {
         b.iter(|| {
             for seed in seeds.iter() {
-                black_box(MLKEM768::keygen_from_seed(seed)).unwrap();
+                black_box(MLKEM768SeedPrivateKey::from_seed(seed)).unwrap();
             }
         })
     });
@@ -41,7 +44,7 @@ fn bench_mlkem_keygen(c: &mut Criterion) {
     group.bench_function("ML-KEM-1024_lowmemory", |b| {
         b.iter(|| {
             for seed in seeds.iter() {
-                black_box(MLKEM1024::keygen_from_seed(seed)).unwrap();
+                black_box(MLKEM1024SeedPrivateKey::from_seed(seed)).unwrap();
             }
         })
     });
@@ -74,7 +77,7 @@ fn bench_mlkem_encaps(c: &mut Criterion) {
     }
 
     /*** ML-KEM-512 ***/
-    let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    let (pk, _sk) = MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
 
@@ -87,7 +90,7 @@ fn bench_mlkem_encaps(c: &mut Criterion) {
     });
 
     /*** ML-KEM-768 ***/
-    let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    let (pk, _sk) = MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
 
@@ -100,7 +103,7 @@ fn bench_mlkem_encaps(c: &mut Criterion) {
     });
 
     /*** ML-KEM-1024 ***/
-    let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    let (pk, _sk) = MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
 
@@ -135,14 +138,14 @@ fn bench_mlkem_decaps(c: &mut Criterion) {
     const NUM_ELEMS: usize = 256;
 
     /*** ML-KEM-512 ***/
-    let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    let (pk, sk) = MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
 
     // create a bunch of ciphertexts to decaps
     let mut cts = [[0u8; MLKEM512_CT_LEN]; NUM_ELEMS];
     for (i, ct) in cts.iter_mut().enumerate() {
         // create each ct with a unique nonce
-        // encaps_with_randomness() returns (ss, ct) ... we only want ct, hence the ".1"
-        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).1);
+        // encaps_with_randomness() returns (ct, ss) ... we only want ct, hence the ".0"
+        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).0);
     }
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
@@ -156,14 +159,14 @@ fn bench_mlkem_decaps(c: &mut Criterion) {
     });
 
     /*** ML-KEM-768 ***/
-    let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    let (pk, sk) = MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
 
     // create a bunch of ciphertexts to decaps
     let mut cts = [[0u8; MLKEM768_CT_LEN]; NUM_ELEMS];
     for (i, ct) in cts.iter_mut().enumerate() {
         // create each ct with a unique nonce
-        // encaps_with_randomness() returns (ss, ct) ... we only want ct, hence the ".1"
-        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).1);
+        // encaps_with_randomness() returns (ct, ss) ... we only want ct, hence the ".0"
+        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).0);
     }
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
@@ -177,14 +180,14 @@ fn bench_mlkem_decaps(c: &mut Criterion) {
     });
 
     /*** ML-KEM-1024 ***/
-    let (pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    let (pk, sk) = MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
 
     // create a bunch of ciphertexts to decaps
     let mut cts = [[0u8; MLKEM1024_CT_LEN]; NUM_ELEMS];
     for (i, ct) in cts.iter_mut().enumerate() {
         // create each ct with a unique nonce
-        // encaps_with_randomness() returns (ss, ct) ... we only want ct, hence the ".1"
-        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).1);
+        // encaps_with_randomness() returns (ct, ss) ... we only want ct, hence the ".0"
+        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).0);
     }
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
@@ -220,15 +223,15 @@ fn bench_mlkem_decaps_with_expanded_key(c: &mut Criterion) {
     const NUM_ELEMS: usize = 256;
 
     /*** ML-KEM-512 ***/
-    let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
-    let sk_expanded = MLKEM512PrivateKeyExpanded::from(&sk);
+    let (pk, sk) = MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
+    let sk_expanded = MLKEM512SeedPrivateKeyExpanded::from(&sk);
 
     // create a bunch of ciphertexts to decaps
     let mut cts = [[0u8; MLKEM512_CT_LEN]; NUM_ELEMS];
     for (i, ct) in cts.iter_mut().enumerate() {
         // create each ct with a unique nonce
-        // encaps_with_randomness() returns (ss, ct) ... we only want ct, hence the ".1"
-        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).1);
+        // encaps_with_randomness() returns (ct, ss) ... we only want ct, hence the ".0"
+        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).0);
     }
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
@@ -242,15 +245,15 @@ fn bench_mlkem_decaps_with_expanded_key(c: &mut Criterion) {
     });
 
     /*** ML-KEM-768 ***/
-    let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
-    let sk_expanded = MLKEM768PrivateKeyExpanded::from(&sk);
+    let (pk, sk) = MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
+    let sk_expanded = MLKEM768SeedPrivateKeyExpanded::from(&sk);
 
     // create a bunch of ciphertexts to decaps
     let mut cts = [[0u8; MLKEM768_CT_LEN]; NUM_ELEMS];
     for (i, ct) in cts.iter_mut().enumerate() {
         // create each ct with a unique nonce
-        // encaps_with_randomness() returns (ss, ct) ... we only want ct, hence the ".1"
-        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).1);
+        // encaps_with_randomness() returns (ct, ss) ... we only want ct, hence the ".0"
+        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).0);
     }
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));
@@ -264,15 +267,15 @@ fn bench_mlkem_decaps_with_expanded_key(c: &mut Criterion) {
     });
 
     /*** ML-KEM-1024 ***/
-    let (pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
-    let sk_expanded = MLKEM1024PrivateKeyExpanded::from(&sk);
+    let (pk, sk) = MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
+    let sk_expanded = MLKEM1024SeedPrivateKeyExpanded::from(&sk);
 
     // create a bunch of ciphertexts to decaps
     let mut cts = [[0u8; MLKEM1024_CT_LEN]; NUM_ELEMS];
     for (i, ct) in cts.iter_mut().enumerate() {
         // create each ct with a unique nonce
-        // encaps_with_randomness() returns (ss, ct) ... we only want ct, hence the ".1"
-        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).1);
+        // encaps_with_randomness() returns (ct, ss) ... we only want ct, hence the ".0"
+        ct.copy_from_slice(&pk.encaps_with_randomness([i as u8; MLKEM_RND_LEN]).0);
     }
 
     group.throughput(criterion::Throughput::Elements(NUM_ELEMS as u64));

@@ -27,12 +27,12 @@ use bouncycastle_core::traits::{
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{Blocks, CBC, CFB, Cbc, Cfb, ModeNames};
+use bouncycastle_symmetric::modes::{Blocks, CBC, CBCWorker, CFB, CFBWorker, ModeNames};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::os_rng;
 use common::{ForwardOnlyToy, SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, toy_key};
 
-type ToyCfb<'k, Dir> = Cfb<'k, Toy, Dir, TOY_LEN>;
+type ToyCfb<'k, Dir> = CFBWorker<'k, Toy, Dir, TOY_LEN>;
 
 type ToyCfbKey = BlockCipherKey<Toy, CFB>;
 
@@ -140,7 +140,7 @@ fn cfb_conforms_to_the_stream_cipher_framework() {
 /// I1 = IV;  Ij = C_{j-1} (j >= 2);  Oj = CIPH_K(Ij);  Cj = Pj XOR Oj
 /// ```
 ///
-/// extended to a message that is not a whole number of blocks by the rule in the [`Cfb`] docs: the
+/// extended to a message that is not a whole number of blocks by the rule in the [`CFBWorker`] docs: the
 /// last `r` bytes are a short segment, `C#_n = P#_n XOR MSB_{8r}(On)`, and no input block is formed
 /// after it.
 ///
@@ -791,6 +791,6 @@ fn sizes_match_the_documented_memory_table() {
     // The docs say CFB is one `usize` bigger than CBC.
     assert_eq!(
         size_of::<ToyCfb<Encrypting>>(),
-        size_of::<Cbc<'_, Toy, Encrypting, TOY_LEN>>() + size_of::<usize>()
+        size_of::<CBCWorker<'_, Toy, Encrypting, TOY_LEN>>() + size_of::<usize>()
     );
 }

@@ -137,11 +137,11 @@ name = "sm2_sm2_benches"
 harness = false
 
 [[bench]]
-name = "ed_x25519_benches"
+name = "x25519_benches"
 harness = false
 
 [[bench]]
-name = "ed_x448_benches"
+name = "x448_benches"
 harness = false
 
 [[bench]]

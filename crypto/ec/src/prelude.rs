@@ -6,5 +6,3 @@
 pub use bouncycastle_core::prelude::*;
 
 pub use crate::dhkem::{AuthDecapsulatingKey as _, AuthEncapsulatingKey as _};
-pub use crate::eccdh::keys_common::AgreementKeyPair as _;
-pub use crate::ecdsa::keys_common::SignatureKeyPair as _;

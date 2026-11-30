@@ -1,5 +1,5 @@
-//! The CTR keystream (NIST SP 800-38A Sec 6.5), [`CtrKeyStream`]: a raw [`KeyStream`], used
-//! through [`Ctr`].
+//! The CTR keystream (NIST SP 800-38A Sec 6.5), [`CTRKeyStream`]: a raw [`KeyStream`], used
+//! through [`CTRWorker`].
 
 use crate::modes::ModeNames;
 use crate::modes::ctr::apply_counter_blocks;
@@ -10,13 +10,13 @@ use bouncycastle_core::traits::Algorithm;
 
 // Imports needed for docs
 #[allow(unused_imports)]
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 #[allow(unused_imports)]
 use crate::stream::{KeyStreamPolicy, StreamCipher};
 // end of imports needed for docs
 
 /// The CTR keystream `Oj = CIPH_K(Tj)` (SP 800-38A Sec 6.5) over any [`BlockPermutation`], with
-/// `Tj = N | [j]m` (SP 800-38A Appendix B.2); see the module docs. Use it through [`Ctr`].
+/// `Tj = N | [j]m` (SP 800-38A Appendix B.2); see the module docs. Use it through [`CTRWorker`].
 ///
 /// # 🚨 Security Considerations 🚨
 /// A raw [`KeyStream`]: constructed directly, it takes the nonce from the caller and does not
@@ -28,7 +28,7 @@ use crate::stream::{KeyStreamPolicy, StreamCipher};
 /// A reference to the permutation, which the key owns, the nonce and the next counter value. The
 /// nonce and the counter are both public, so they are plain fields; no keystream is kept between
 /// calls.
-pub struct CtrKeyStream<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize>
+pub struct CTRKeyStream<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -48,7 +48,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize>
-    CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
+    CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -123,7 +123,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> Algorithm
-    for CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
+    for CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -134,14 +134,14 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> crate::framework::sealed::Sealed
-    for CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
+    for CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> KeyStreamPolicy
-    for CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
+    for CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -149,7 +149,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> KeyStream<INIT_DATA_LEN, BLOCK_LEN>
-    for CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
+    for CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -172,7 +172,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> SeekableKeyStream
-    for CtrKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
+    for CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -192,7 +192,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests for [`CtrKeyStream`], which is `pub(in crate::framework::modes)` and so cannot be
+    //! Unit tests for [`CTRKeyStream`], which is `pub(in crate::framework::modes)` and so cannot be
     //! reached from `tests/modes/ctr_tests.rs` -- exactly the "high-risk code that cannot be
     //! reached through the public API" case QUALITY_AND_STYLE.md carves out for a unit test here
     //! rather than an integration test.
@@ -210,8 +210,8 @@ mod tests {
         include!("../../../../tests/common/toy_block_cipher.rs");
     }
 
-    type ToyKeyStream<'k> = CtrKeyStream<'k, ToyBlockCipher, 16, 12>;
-    type ToyCtr<'k> = Ctr<'k, ToyBlockCipher, Encrypting, 16, 12>;
+    type ToyKeyStream<'k> = CTRKeyStream<'k, ToyBlockCipher, 16, 12>;
+    type ToyCtr<'k> = CTRWorker<'k, ToyBlockCipher, Encrypting, 16, 12>;
 
     fn key() -> KeyMaterial<16> {
         KeyMaterial::<16>::from_bytes_as_type(&[0x5Au8; 16], KeyType::SymmetricCipherKey)
@@ -241,7 +241,7 @@ mod tests {
 
     /// The capacity left after starting at counter 2 is exactly `2^32 - 2` blocks -- the SP
     /// 800-38D Sec 5.2.1.1 plaintext length bound (`len(P) <= 2^39 - 256` bits, i.e. `2^32 - 2`
-    /// 128-bit blocks) that GCM relies on `Ctr`'s existing "counter exhausted" error to enforce.
+    /// 128-bit blocks) that GCM relies on `CTRWorker`'s existing "counter exhausted" error to enforce.
     #[test]
     fn start_at_capacity_is_block_limit_minus_the_starting_counter() {
         let perm = ToyBlockCipher::new(&key()).unwrap();
@@ -257,22 +257,22 @@ mod tests {
         let framework = TestFrameworkKeyStream::new();
         let toy = Toy::new(&key()).unwrap();
         framework.test::<12, TOY_LEN, _>(|nonce| {
-            CtrKeyStream::<Toy, TOY_LEN, 12>::from_perm(&toy, *nonce)
+            CTRKeyStream::<Toy, TOY_LEN, 12>::from_perm(&toy, *nonce)
         });
         framework.test::<15, TOY_LEN, _>(|nonce| {
-            CtrKeyStream::<Toy, TOY_LEN, 15>::from_perm(&toy, *nonce)
+            CTRKeyStream::<Toy, TOY_LEN, 15>::from_perm(&toy, *nonce)
         });
         let forward_only = ForwardOnlyToy::new(&key()).unwrap();
         framework.test::<12, TOY_LEN, _>(|nonce| {
-            CtrKeyStream::<ForwardOnlyToy, TOY_LEN, 12>::from_perm(&forward_only, *nonce)
+            CTRKeyStream::<ForwardOnlyToy, TOY_LEN, 12>::from_perm(&forward_only, *nonce)
         });
     }
 
-    /// The keystream reports the permutation's CTR name, not its bare `ALG_NAME`; `Ctr` forwards
+    /// The keystream reports the permutation's CTR name, not its bare `ALG_NAME`; `CTRWorker` forwards
     /// it, which `tests/modes/alg_name_tests.rs` checks.
     #[test]
     fn ctr_keystream_reports_the_ctr_name() {
-        assert_eq!(CtrKeyStream::<Toy, 16, 12>::ALG_NAME, Toy::CTR_ALG_NAME);
-        assert_eq!(CtrKeyStream::<Toy, 16, 12>::MAX_SECURITY_STRENGTH, Toy::MAX_SECURITY_STRENGTH);
+        assert_eq!(CTRKeyStream::<Toy, 16, 12>::ALG_NAME, Toy::CTR_ALG_NAME);
+        assert_eq!(CTRKeyStream::<Toy, 16, 12>::MAX_SECURITY_STRENGTH, Toy::MAX_SECURITY_STRENGTH);
     }
 }

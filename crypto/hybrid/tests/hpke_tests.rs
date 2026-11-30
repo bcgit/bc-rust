@@ -13,6 +13,8 @@
 //! `bc-test-data` is not checked out. The RFC has no vectors for P-384 or for HKDF-SHA384; those
 //! are in `hpke_bc_java_tests.rs`.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KEMError, SymmetricCipherError};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -20,14 +22,14 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_ec::dhkem::HpkeKem;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
-use bouncycastle_ec::ed::x448::{X448PrivateKey, X448PublicKey};
-use bouncycastle_ec::ed::x25519::{X25519PrivateKey, X25519PublicKey};
+use bouncycastle_ec::dhkem::HPKE_KEM;
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
+use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_ec::{P256, P384, P521};
 use bouncycastle_hybrid::hpke::{
-    ExportOnly, HpkeAead, HpkeAuthRecipient, HpkeAuthSender, HpkeCipher, HpkeContext, HpkeError,
-    HpkeKdf, HpkeParams, HpkeRecipient, HpkeSender, NN, NT, Psk, Recipient, Sender,
+    ExportOnly, HPKE_AEAD, HPKE_KDF, HPKEAuthRecipient, HPKEAuthSender, HPKECipher, HPKEContext,
+    HPKEError, HPKEParams, HPKERecipient, HPKESender, NN, NT, PSK, Recipient, Sender,
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
@@ -133,8 +135,8 @@ fn hpke_vectors() -> Option<Vec<Entry>> {
 }
 
 /// A recipient's context from `setup` exports the entry's values; returns how many.
-fn check_exports<H: HpkeKdf, A: HpkeAead>(
-    setup: impl Fn() -> HpkeContext<Recipient, H, A>,
+fn check_exports<H: HPKE_KDF, A: HPKE_AEAD>(
+    setup: impl Fn() -> HPKEContext<Recipient, H, A>,
     entry: &Entry,
 ) -> usize {
     let count = &entry.fields["count"];
@@ -150,8 +152,8 @@ fn check_exports<H: HpkeKdf, A: HpkeAead>(
 
 /// A recipient's context from `setup` opens the entry's ciphertexts, in order, to its
 /// plaintexts; returns how many.
-fn check_encryptions<H: HpkeKdf, A: HpkeCipher>(
-    setup: impl Fn() -> HpkeContext<Recipient, H, A>,
+fn check_encryptions<H: HPKE_KDF, A: HPKECipher>(
+    setup: impl Fn() -> HPKEContext<Recipient, H, A>,
     entry: &Entry,
 ) -> usize {
     let count = &entry.fields["count"];
@@ -172,8 +174,8 @@ fn run_vectors<SK, PK, const N_SK: usize, const N_ENC: usize, const N_SECRET: us
 ) -> Option<(usize, usize, usize)>
 where
     SK: PrivateKey<N_SK>
-        + HpkeRecipient<N_ENC, N_SECRET>
-        + HpkeAuthRecipient<N_ENC, N_SECRET, SenderPublicKey = PK>,
+        + HPKERecipient<N_ENC, N_SECRET>
+        + HPKEAuthRecipient<N_ENC, N_SECRET, SenderPublicKey = PK>,
     PK: PublicKey<N_ENC>,
 {
     let (mut entries, mut encryptions, mut exports) = (0, 0, 0);
@@ -185,15 +187,15 @@ where
         let enc: [u8; N_ENC] = get("enc").try_into().unwrap();
         let info = get("info");
         let psk = matches!(mode, "1" | "3").then(|| (psk_material(&get("psk")), get("psk_id")));
-        let psk = psk.as_ref().map(|(psk, id)| Psk::new(psk, id).unwrap());
+        let psk = psk.as_ref().map(|(psk, id)| PSK::new(psk, id).unwrap());
         let pk_s = matches!(mode, "2" | "3").then(|| PK::from_bytes(&get("pkSm")).unwrap());
 
         // The suite's two type parameters, and whether it encrypts.
-        fn params<'p, H: HpkeKdf, A: HpkeAead>(
+        fn params<'p, H: HPKE_KDF, A: HPKE_AEAD>(
             info: &'p [u8],
-            psk: Option<Psk<'p>>,
-        ) -> HpkeParams<'p, H, A> {
-            let params = HpkeParams::new(info);
+            psk: Option<PSK<'p>>,
+        ) -> HPKEParams<'p, H, A> {
+            let params = HPKEParams::new(info);
             match psk {
                 Some(psk) => params.with_psk(psk),
                 None => params,
@@ -273,7 +275,7 @@ fn rfc_9180_appendix_a_1_1_base_mode() {
     let sk = X25519PrivateKey::from_bytes(&h(A_1_1_SK_RM)).unwrap();
     let enc: [u8; 32] = h(A_1_1_ENC).try_into().unwrap();
     let info = h(A_1_1_INFO);
-    let params = HpkeParams::<SHA256, Aes128Gcm>::new(&info);
+    let params = HPKEParams::<SHA256, Aes128Gcm>::new(&info);
     let mut context = sk.setup_recipient(&enc, params).unwrap();
 
     let mut pt = [0u8; 64];
@@ -304,7 +306,7 @@ fn rfc_9180_appendix_a_1_2_psk_mode() {
     let info = h(A_1_2_INFO);
     let (psk, psk_id) = (psk_material(&h(A_1_2_PSK)), h(A_1_2_PSK_ID));
     let params =
-        HpkeParams::<SHA256, Aes128Gcm>::new(&info).with_psk(Psk::new(&psk, &psk_id).unwrap());
+        HPKEParams::<SHA256, Aes128Gcm>::new(&info).with_psk(PSK::new(&psk, &psk_id).unwrap());
     let mut context = sk.setup_recipient(&enc, params).unwrap();
 
     let mut pt = [0u8; 64];
@@ -318,20 +320,20 @@ fn rfc_9180_appendix_a_1_2_psk_mode() {
     assert_eq!(exported.ref_to_bytes(), h(A_1_2_EXPORTED_VALUE));
 
     // Without the PSK the context is another one: the vector's first message does not open.
-    let mut base = sk.setup_recipient(&enc, HpkeParams::<SHA256, Aes128Gcm>::new(&info)).unwrap();
+    let mut base = sk.setup_recipient(&enc, HPKEParams::<SHA256, Aes128Gcm>::new(&info)).unwrap();
     assert_eq!(
         base.open_out(&h(A_1_2_AAD_0), &h(A_1_2_CT_0), &mut pt),
-        Err(HpkeError::AEADError(SymmetricCipherError::AEADTagCheckFailed))
+        Err(HPKEError::AEADError(SymmetricCipherError::AEADTagCheckFailed))
     );
 }
 
 /// The identifiers of RFC 9180 Section 7, Tables 2, 3 and 5.
 #[test]
 fn the_suite_identifiers_are_the_rfcs() {
-    use bouncycastle_ec::eccdh::dhkem::{
+    use bouncycastle_ec::dhkem::{
         DHKEM_P256_HKDF_SHA256, DHKEM_P384_HKDF_SHA384, DHKEM_P521_HKDF_SHA512,
     };
-    use bouncycastle_ec::ed::x25519::DHKEM_X25519_HKDF_SHA256;
+    use bouncycastle_ec::x25519::DHKEM_X25519_HKDF_SHA256;
     assert_eq!(DHKEM_P256_HKDF_SHA256::KEM_ID, 0x0010);
     assert_eq!(DHKEM_P384_HKDF_SHA384::KEM_ID, 0x0011);
     assert_eq!(DHKEM_P521_HKDF_SHA512::KEM_ID, 0x0012);
@@ -350,22 +352,22 @@ fn the_suite_identifiers_are_the_rfcs() {
 /// and the single-shot forms.
 fn round_trip<PK, SK, H, A, const N_ENC: usize, const N_SECRET: usize>(pk: &PK, sk: &SK)
 where
-    PK: HpkeSender<N_ENC, N_SECRET>,
-    SK: HpkeRecipient<N_ENC, N_SECRET>,
-    H: HpkeKdf,
-    A: HpkeCipher,
+    PK: HPKESender<N_ENC, N_SECRET>,
+    SK: HPKERecipient<N_ENC, N_SECRET>,
+    H: HPKE_KDF,
+    A: HPKECipher,
 {
     let mut rng = HashDRBG_SHA512::new_from_os();
     let psk = psk_material(&[0x5A; 32]);
     for params in [
-        HpkeParams::<H, A>::new(b"round trip"),
-        HpkeParams::<H, A>::new(b"round trip").with_psk(Psk::new(&psk, b"id").unwrap()),
+        HPKEParams::<H, A>::new(b"round trip"),
+        HPKEParams::<H, A>::new(b"round trip").with_psk(PSK::new(&psk, b"id").unwrap()),
     ] {
         let (enc, mut sender) = pk.setup_sender(&mut rng, params).unwrap();
         let mut recipient = sk.setup_recipient(&enc, params).unwrap();
         for (i, pt) in [&b"first"[..], b"", b"the third message"].iter().enumerate() {
             let aad = [i as u8];
-            let mut ct = vec![0u8; HpkeContext::<Sender, H, A>::seal_out_len(pt.len())];
+            let mut ct = vec![0u8; HPKEContext::<Sender, H, A>::seal_out_len(pt.len())];
             let n = sender.seal_out(&aad, pt, &mut ct).unwrap();
             assert_eq!(n, pt.len() + NT);
             let mut out = vec![0xFFu8; n];
@@ -395,7 +397,8 @@ where
 }
 
 fn x25519_keys() -> (X25519PublicKey, X25519PrivateKey) {
-    bouncycastle_ec::ed::x25519::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap()
+    bouncycastle_ec::x25519::X25519PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())
+        .unwrap()
 }
 
 #[test]
@@ -406,11 +409,11 @@ fn round_trips_on_every_kem_kdf_and_aead() {
     round_trip::<_, _, SHA512, ChaCha20Poly1305Key, 32, 32>(&pk, &sk);
 
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, sk) = bouncycastle_ec::eccdh::keys::keygen::<P256>(&mut rng).unwrap();
+    let (pk, sk) = bouncycastle_ec::eccdh::ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     round_trip::<_, _, SHA256, ChaCha20Poly1305Key, 65, 32>(&pk, &sk);
-    let (pk, sk) = bouncycastle_ec::eccdh::keys::keygen::<P384>(&mut rng).unwrap();
+    let (pk, sk) = bouncycastle_ec::eccdh::ECCDHPrivateKey::<P384>::generate(&mut rng).unwrap();
     round_trip::<_, _, SHA384, Aes256Gcm, 97, 48>(&pk, &sk);
-    let (pk, sk) = bouncycastle_ec::eccdh::keys::keygen::<P521>(&mut rng).unwrap();
+    let (pk, sk) = bouncycastle_ec::eccdh::ECCDHPrivateKey::<P521>::generate(&mut rng).unwrap();
     round_trip::<_, _, SHA512, Aes256Gcm, 133, 64>(&pk, &sk);
 }
 
@@ -418,14 +421,14 @@ fn round_trips_on_every_kem_kdf_and_aead() {
 fn contexts(
     sender_info: &[u8],
     recipient_info: &[u8],
-) -> (HpkeContext<Sender, SHA256, Aes128Gcm>, HpkeContext<Recipient, SHA256, Aes128Gcm>) {
+) -> (HPKEContext<Sender, SHA256, Aes128Gcm>, HPKEContext<Recipient, SHA256, Aes128Gcm>) {
     let (pk, sk) = x25519_keys();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (enc, sender) = pk.setup_sender(&mut rng, HpkeParams::new(sender_info)).unwrap();
-    (sender, sk.setup_recipient(&enc, HpkeParams::new(recipient_info)).unwrap())
+    let (enc, sender) = pk.setup_sender(&mut rng, HPKEParams::new(sender_info)).unwrap();
+    (sender, sk.setup_recipient(&enc, HPKEParams::new(recipient_info)).unwrap())
 }
 
-const TAG_FAILED: HpkeError = HpkeError::AEADError(SymmetricCipherError::AEADTagCheckFailed);
+const TAG_FAILED: HPKEError = HPKEError::AEADError(SymmetricCipherError::AEADTagCheckFailed);
 
 #[test]
 fn a_failed_open_leaves_zeros_and_does_not_use_up_a_position() {
@@ -476,7 +479,7 @@ fn a_failed_seal_leaves_zeros_and_does_not_use_up_a_position() {
     let mut short = [0xFFu8; 4];
     assert!(matches!(
         sender.seal_out(b"", b"hello", &mut short),
-        Err(HpkeError::AEADError(SymmetricCipherError::OutputBufferTooSmall(_)))
+        Err(HPKEError::AEADError(SymmetricCipherError::OutputBufferTooSmall(_)))
     ));
     assert_eq!(short, [0u8; 4]);
     let mut ct = [0u8; 5 + NT];
@@ -489,7 +492,7 @@ fn a_failed_seal_leaves_zeros_and_does_not_use_up_a_position() {
 /// than a tag are errors that leave zeros and do not use up a position.
 #[test]
 fn the_plaintext_buffer_is_the_ciphertext_less_the_tag() {
-    type Ctx<Dir> = HpkeContext<Dir, SHA256, Aes128Gcm>;
+    type Ctx<Dir> = HPKEContext<Dir, SHA256, Aes128Gcm>;
     assert_eq!(Ctx::<Recipient>::open_out_len(5 + NT), 5);
     assert_eq!(Ctx::<Recipient>::open_out_len(NT), 0);
     assert_eq!(Ctx::<Recipient>::open_out_len(NT - 1), 0);
@@ -502,7 +505,7 @@ fn the_plaintext_buffer_is_the_ciphertext_less_the_tag() {
     let mut short = [0xFFu8; 4];
     assert!(matches!(
         recipient.open_out(b"", &ct, &mut short),
-        Err(HpkeError::AEADError(SymmetricCipherError::OutputBufferTooSmall(_)))
+        Err(HPKEError::AEADError(SymmetricCipherError::OutputBufferTooSmall(_)))
     ));
     assert_eq!(short, [0u8; 4]);
     let mut pt = [0xFFu8; 5];
@@ -543,7 +546,7 @@ fn the_info_and_the_psk_are_bound_into_the_context() {
     let mut rng = HashDRBG_SHA512::new_from_os();
     let (psk, other) = (psk_material(&[1; 32]), psk_material(&[2; 32]));
     let params =
-        |psk, id| HpkeParams::<SHA256, Aes128Gcm>::new(b"").with_psk(Psk::new(psk, id).unwrap());
+        |psk, id| HPKEParams::<SHA256, Aes128Gcm>::new(b"").with_psk(PSK::new(psk, id).unwrap());
     let (enc, mut sender) = pk.setup_sender(&mut rng, params(&psk, b"id")).unwrap();
     sender.seal_out(b"", b"", &mut ct).unwrap();
     for wrong in [params(&other, b"id"), params(&psk, b"ID")] {
@@ -557,27 +560,27 @@ fn the_info_and_the_psk_are_bound_into_the_context() {
 #[test]
 fn a_psk_needs_an_identifier_and_32_bytes_of_entropy() {
     let good = psk_material(&[7; 32]);
-    assert!(Psk::new(&good, b"id").is_ok());
-    assert!(matches!(Psk::new(&good, b""), Err(HpkeError::InvalidPsk(_))));
+    assert!(PSK::new(&good, b"id").is_ok());
+    assert!(matches!(PSK::new(&good, b""), Err(HPKEError::InvalidPSK(_))));
     // 31 bytes.
     let short = psk_material(&[7; 31]);
-    assert!(matches!(Psk::new(&short, b"id"), Err(HpkeError::InvalidPsk(_))));
+    assert!(matches!(PSK::new(&short, b"id"), Err(HPKEError::InvalidPSK(_))));
     // 32 bytes of unknown provenance carry no strength.
     let unknown = KeyMaterial::<64>::from_bytes(&[7; 32]).unwrap();
     assert_eq!(unknown.security_strength(), SecurityStrength::None);
-    assert!(matches!(Psk::new(&unknown, b"id"), Err(HpkeError::InvalidPsk(_))));
+    assert!(matches!(PSK::new(&unknown, b"id"), Err(HPKEError::InvalidPSK(_))));
     // 32 bytes credited with less than 256 bits.
     let mut weak = psk_material(&[7; 32]);
     weak.set_security_strength(SecurityStrength::_128bit).unwrap();
-    assert!(matches!(Psk::new(&weak, b"id"), Err(HpkeError::InvalidPsk(_))));
+    assert!(matches!(PSK::new(&weak, b"id"), Err(HPKEError::InvalidPSK(_))));
 }
 
 #[test]
 fn exports_depend_on_the_context_string_and_not_on_the_sequence() {
     let (mut sender, recipient) = contexts(b"", b"");
-    let export = |context: &HpkeContext<_, _, _>, exporter_context: &[u8]| {
+    let export = |context: &HPKEContext<_, _, _>, exporter_context: &[u8]| {
         let mut out = KeyMaterial::<32>::new();
-        assert_eq!(HpkeContext::export_out(context, exporter_context, &mut out), 32);
+        assert_eq!(HPKEContext::export_out(context, exporter_context, &mut out), 32);
         out.ref_to_bytes().to_vec()
     };
     let before = export(&sender, b"a");
@@ -608,18 +611,18 @@ fn an_exported_secret_carries_the_suites_strength() {
         pk: &PK,
     ) -> SecurityStrength
     where
-        PK: HpkeSender<N_ENC, N_SECRET>,
-        H: HpkeKdf,
+        PK: HPKESender<N_ENC, N_SECRET>,
+        H: HPKE_KDF,
     {
         let mut rng = HashDRBG_SHA512::new_from_os();
         let mut out = KeyMaterial::<L>::new();
-        pk.send_export_out(&mut rng, HpkeParams::<H, ExportOnly>::new(b""), b"", &mut out).unwrap();
+        pk.send_export_out(&mut rng, HPKEParams::<H, ExportOnly>::new(b""), b"", &mut out).unwrap();
         assert_eq!(out.key_type(), KeyType::CryptographicRandom);
         out.security_strength()
     }
     let (x25519, _) = x25519_keys();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (p521, _) = bouncycastle_ec::eccdh::keys::keygen::<P521>(&mut rng).unwrap();
+    let (p521, _) = bouncycastle_ec::eccdh::ECCDHPrivateKey::<P521>::generate(&mut rng).unwrap();
 
     // X25519 is 128 bits whatever the KDF.
     assert_eq!(strength::<_, SHA256, 32, 32, 32>(&x25519), SecurityStrength::_128bit);
@@ -637,10 +640,10 @@ fn the_kems_errors_are_reported_as_the_kems() {
     // The all-zero X25519 public key is a point of small order.
     let small_order = X25519PublicKey::from_bytes(&[0u8; 32]).unwrap();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let params = HpkeParams::<SHA256, Aes128Gcm>::new(b"");
+    let params = HPKEParams::<SHA256, Aes128Gcm>::new(b"");
     assert!(matches!(
         small_order.setup_sender(&mut rng, params),
-        Err(HpkeError::KEMError(KEMError::InvalidPublicKey(_)))
+        Err(HPKEError::KEMError(KEMError::InvalidPublicKey(_)))
     ));
     // The single-shot forms leave their output zeroized.
     let mut ct = [0xFFu8; NT];
@@ -651,11 +654,11 @@ fn the_kems_errors_are_reported_as_the_kems() {
     assert_eq!(out.key_type(), KeyType::Zeroized);
 
     // An enc that is not a point of P-256.
-    let (_, sk) = bouncycastle_ec::eccdh::keys::keygen::<P256>(&mut rng).unwrap();
+    let (_, sk) = bouncycastle_ec::eccdh::ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     let enc = [0x04u8; 65];
     assert!(matches!(
         sk.setup_recipient(&enc, params),
-        Err(HpkeError::KEMError(KEMError::DecapsulationFailed))
+        Err(HPKEError::KEMError(KEMError::DecapsulationFailed))
     ));
     let mut pt = [0xFFu8; NT];
     assert!(sk.open_out(&enc, params, b"", &[0u8; NT], &mut pt).is_err());
@@ -672,16 +675,16 @@ fn auth_round_trip<PK, SK, H, A, const N_ENC: usize, const N_SECRET: usize>(
     (pk_s, sk_s): &(PK, SK),
     (pk_other, _): &(PK, SK),
 ) where
-    PK: HpkeSender<N_ENC, N_SECRET> + HpkeAuthSender<N_ENC, N_SECRET, SenderPrivateKey = SK>,
-    SK: HpkeRecipient<N_ENC, N_SECRET> + HpkeAuthRecipient<N_ENC, N_SECRET, SenderPublicKey = PK>,
-    H: HpkeKdf,
-    A: HpkeCipher,
+    PK: HPKESender<N_ENC, N_SECRET> + HPKEAuthSender<N_ENC, N_SECRET, SenderPrivateKey = SK>,
+    SK: HPKERecipient<N_ENC, N_SECRET> + HPKEAuthRecipient<N_ENC, N_SECRET, SenderPublicKey = PK>,
+    H: HPKE_KDF,
+    A: HPKECipher,
 {
     let mut rng = HashDRBG_SHA512::new_from_os();
     let psk = psk_material(&[0x5A; 32]);
     for params in [
-        HpkeParams::<H, A>::new(b"auth"),
-        HpkeParams::<H, A>::new(b"auth").with_psk(Psk::new(&psk, b"id").unwrap()),
+        HPKEParams::<H, A>::new(b"auth"),
+        HPKEParams::<H, A>::new(b"auth").with_psk(PSK::new(&psk, b"id").unwrap()),
     ] {
         let (enc, mut sender) = pk_r.setup_auth_sender(&mut rng, sk_s, params).unwrap();
         let mut recipient = sk_r.setup_auth_recipient(&enc, pk_s, params).unwrap();
@@ -739,15 +742,15 @@ fn the_authenticated_modes_round_trip_and_bind_the_senders_key() {
     auth_round_trip::<_, _, SHA512, ChaCha20Poly1305Key, 32, 32>(&keys[0], &keys[1], &keys[2]);
 
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let mut p256 = || bouncycastle_ec::eccdh::keys::keygen::<P256>(&mut rng).unwrap();
+    let mut p256 = || bouncycastle_ec::eccdh::ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     let keys = [p256(), p256(), p256()];
     auth_round_trip::<_, _, SHA256, Aes128Gcm, 65, 32>(&keys[0], &keys[1], &keys[2]);
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let mut p384 = || bouncycastle_ec::eccdh::keys::keygen::<P384>(&mut rng).unwrap();
+    let mut p384 = || bouncycastle_ec::eccdh::ECCDHPrivateKey::<P384>::generate(&mut rng).unwrap();
     let keys = [p384(), p384(), p384()];
     auth_round_trip::<_, _, SHA384, Aes256Gcm, 97, 48>(&keys[0], &keys[1], &keys[2]);
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let mut p521 = || bouncycastle_ec::eccdh::keys::keygen::<P521>(&mut rng).unwrap();
+    let mut p521 = || bouncycastle_ec::eccdh::ECCDHPrivateKey::<P521>::generate(&mut rng).unwrap();
     let keys = [p521(), p521(), p521()];
     auth_round_trip::<_, _, SHA512, Aes256Gcm, 133, 64>(&keys[0], &keys[1], &keys[2]);
 }
@@ -757,13 +760,13 @@ fn the_authenticated_kems_errors_are_reported_as_the_kems() {
     let (pk_r, sk_r) = x25519_keys();
     let (pk_s, sk_s) = x25519_keys();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let params = HpkeParams::<SHA256, Aes128Gcm>::new(b"");
+    let params = HPKEParams::<SHA256, Aes128Gcm>::new(b"");
     let small_order = X25519PublicKey::from_bytes(&[0u8; 32]).unwrap();
 
     // The recipient's key refused by the sender, with the single-shot outputs left zeroized.
     assert!(matches!(
         small_order.setup_auth_sender(&mut rng, &sk_s, params),
-        Err(HpkeError::KEMError(KEMError::InvalidPublicKey(_)))
+        Err(HPKEError::KEMError(KEMError::InvalidPublicKey(_)))
     ));
     let mut ct = [0xFFu8; NT];
     assert!(small_order.auth_seal_out(&mut rng, &sk_s, params, b"", b"", &mut ct).is_err());
@@ -777,7 +780,7 @@ fn the_authenticated_kems_errors_are_reported_as_the_kems() {
     let (enc, _) = pk_r.setup_auth_sender(&mut rng, &sk_s, params).unwrap();
     assert!(matches!(
         sk_r.setup_auth_recipient(&enc, &small_order, params),
-        Err(HpkeError::KEMError(KEMError::InvalidPublicKey(_)))
+        Err(HPKEError::KEMError(KEMError::InvalidPublicKey(_)))
     ));
     let mut pt = [0xFFu8; NT];
     assert!(sk_r.auth_open_out(&enc, &small_order, params, b"", &[0u8; NT], &mut pt).is_err());
@@ -788,14 +791,14 @@ fn the_authenticated_kems_errors_are_reported_as_the_kems() {
     // And an enc the KEM refuses.
     assert!(matches!(
         sk_r.setup_auth_recipient(&[0u8; 32], &pk_s, params),
-        Err(HpkeError::KEMError(KEMError::DecapsulationFailed))
+        Err(HPKEError::KEMError(KEMError::DecapsulationFailed))
     ));
 }
 
-// `HpkeError` is `Error + Send + Sync + 'static`, or this fails to compile.
+// `HPKEError` is `Error + Send + Sync + 'static`, or this fails to compile.
 const _: () = {
     const fn is_error<T: core::error::Error + Send + Sync + 'static>() {}
-    is_error::<HpkeError>();
+    is_error::<HPKEError>();
 };
 
 /// Each variant prints a message of its own; a wrapping one prints its own, not the inner
@@ -806,10 +809,10 @@ fn hpke_error_display_and_source() {
     let kem = || KEMError::DecapsulationFailed;
     let aead = || SymmetricCipherError::AEADTagCheckFailed;
     let messages = [
-        HpkeError::KEMError(kem()),
-        HpkeError::AEADError(aead()),
-        HpkeError::MessageLimitReached,
-        HpkeError::InvalidPsk("p-psk"),
+        HPKEError::KEMError(kem()),
+        HPKEError::AEADError(aead()),
+        HPKEError::MessageLimitReached,
+        HPKEError::InvalidPSK("p-psk"),
     ]
     .map(|e| e.to_string());
     for (i, m) in messages.iter().enumerate() {
@@ -820,10 +823,10 @@ fn hpke_error_display_and_source() {
     assert_ne!(messages[0], kem().to_string());
     assert_ne!(messages[1], aead().to_string());
 
-    let e = HpkeError::KEMError(kem());
+    let e = HPKEError::KEMError(kem());
     assert_eq!(e.source().and_then(|s| s.downcast_ref::<KEMError>()), Some(&kem()));
-    let e = HpkeError::AEADError(aead());
+    let e = HPKEError::AEADError(aead());
     assert_eq!(e.source().and_then(|s| s.downcast_ref::<SymmetricCipherError>()), Some(&aead()));
-    assert!(HpkeError::MessageLimitReached.source().is_none());
-    assert!(HpkeError::InvalidPsk("p-psk").source().is_none());
+    assert!(HPKEError::MessageLimitReached.source().is_none());
+    assert!(HPKEError::InvalidPSK("p-psk").source().is_none());
 }

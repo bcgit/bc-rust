@@ -4,5 +4,3 @@
 //! limb conversions and the scheme-less `keygen`, are left out.
 
 pub use bouncycastle_core::prelude::*;
-
-pub use crate::rsa::size::{KemKeyPair as _, SignatureKeyPair as _};

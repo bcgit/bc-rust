@@ -60,7 +60,7 @@ pub(crate) fn cfb8_cmd<P, const KEY_LEN: usize>(
     );
 }
 
-/// Dispatches to the shared streaming loops with `Cfb8` filled in as the mode.
+/// Dispatches to the shared streaming loops with `CFB8Worker` filled in as the mode.
 fn run<'k, K, const KEY_LEN: usize>(
     action: &CipherDirection,
     key: &'k K,

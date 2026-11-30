@@ -35,7 +35,7 @@ const M56: i64 = (1 << 56) - 1;
 /// operands of `2^58` can overflow. A longer run of additions takes a [`Self::carry`] first.
 #[derive(Clone, Default)]
 #[must_use] // x.sqr() returns its result and leaves x alone, so dropping the result is a bug.
-pub(in crate::ed) struct FieldElement448([i64; 8]);
+pub(crate) struct FieldElement448([i64; 8]);
 
 impl FieldElement448 {
     /// Wipes the limbs with volatile stores (`zeroize_in_place`); [`Drop`] calls it, so an
@@ -69,7 +69,7 @@ impl FieldElement448 {
 
     /// `self + rhs`, limb by limb. Lazily reduced: no carry propagation, so limb magnitudes grow
     /// by up to one bit and the result is congruent mod p but not normalized.
-    pub(in crate::ed) fn add(&self, rhs: &Self) -> Self {
+    pub(crate) fn add(&self, rhs: &Self) -> Self {
         let [x0, x1, x2, x3, x4, x5, x6, x7] = self.0;
         let [y0, y1, y2, y3, y4, y5, y6, y7] = rhs.0;
         Self([x0 + y0, x1 + y1, x2 + y2, x3 + y3, x4 + y4, x5 + y5, x6 + y6, x7 + y7])
@@ -79,7 +79,7 @@ impl FieldElement448 {
     /// as [`Self::add`] and [`Self::sub`] are. The X448 ladder always wants both
     /// of the same pair: RFC 7748 Section 5's `A = x_2 + z_2` / `B = x_2 - z_2`, and its `C` and
     /// `D`.
-    pub(in crate::ed) fn sum_and_difference(&self, rhs: &Self) -> (Self, Self) {
+    pub(crate) fn sum_and_difference(&self, rhs: &Self) -> (Self, Self) {
         let [x0, x1, x2, x3, x4, x5, x6, x7] = self.0;
         let [y0, y1, y2, y3, y4, y5, y6, y7] = rhs.0;
         (
@@ -93,7 +93,7 @@ impl FieldElement448 {
     /// Constant time: both limb arrays are rewritten unconditionally with a masked exchange, so
     /// nothing about `cond`, and hence nothing about the scalar bit driving it, shows in memory
     /// access patterns or timing.
-    pub(in crate::ed) fn cswap(cond: Condition<i64>, lhs: &mut Self, rhs: &mut Self) {
+    pub(crate) fn cswap(cond: Condition<i64>, lhs: &mut Self, rhs: &mut Self) {
         (lhs.0[0], rhs.0[0]) = cond.swap(lhs.0[0], rhs.0[0]);
         (lhs.0[1], rhs.0[1]) = cond.swap(lhs.0[1], rhs.0[1]);
         (lhs.0[2], rhs.0[2]) = cond.swap(lhs.0[2], rhs.0[2]);
@@ -111,7 +111,7 @@ impl FieldElement448 {
     /// The result is reduced but NOT normalized: the value is in `[0, 2^448)`, so the encodings
     /// of `p .. 2^448 - 1` decode to values `>= p`. The caller owns the policy on those: X448
     /// accepts them (RFC 7748 Section 5), Ed448 rejects them (RFC 8032 Section 5.2.3).
-    pub(in crate::ed) fn decode_448(bytes: &[u8; 56]) -> Self {
+    pub(crate) fn decode_448(bytes: &[u8; 56]) -> Self {
         // Wiped, so that decoding a secret value leaves no copy of it here.
         let mut x: Secret<[u64; 7]> = Secret::new();
         let (chunks, _) = bytes.as_chunks::<8>(); // 56 bytes: exactly 7 chunks, no remainder
@@ -141,7 +141,7 @@ impl FieldElement448 {
     /// `inv(0) == 0`, and X448 depends on it: a small-order input point drives the ladder's
     /// `z_2` to zero, and the all-zero output RFC 7748 Section 6.2 lets a caller check for is
     /// what comes of the final `x_2 * z_2^-1`.
-    pub(in crate::ed) fn inv(&self) -> Self {
+    pub(crate) fn inv(&self) -> Self {
         self.pow_p_sub3_div4().sqr_n(2).mul(self)
     }
 
@@ -160,7 +160,7 @@ impl FieldElement448 {
     /// coefficients; coefficients 4 to 6 of the low part `t + u` carry a factor `phi` and move
     /// to the high part, and those of the high part `v - t` carry `phi^2` and so are added to
     /// both. The eight `i128` sums go to [`Self::reduce_products`].
-    pub(in crate::ed) fn mul(&self, rhs: &Self) -> Self {
+    pub(crate) fn mul(&self, rhs: &Self) -> Self {
         #[inline(always)]
         fn m(x: i64, y: i64) -> i128 {
             x as i128 * y as i128
@@ -216,7 +216,7 @@ impl FieldElement448 {
 
     /// `self * rhs` in GF(p) for a small unsigned constant: one product a limb, with no
     /// wrap-around terms. X448 uses it for the ladder's `a24 * E` (RFC 7748 Section 5).
-    pub(in crate::ed) fn mul_u32(&self, rhs: u32) -> Self {
+    pub(crate) fn mul_u32(&self, rhs: u32) -> Self {
         #[inline(always)]
         fn m(x: i64, y: i64) -> i128 {
             x as i128 * y as i128
@@ -263,12 +263,12 @@ impl FieldElement448 {
     /// Pass 3 is what implements RFC 7748 Section 5's "Implementations MUST accept
     /// non-canonical values and process them as if they had been reduced modulo the field
     /// prime": `V >= p` if and only if `V + 2^224 + 1 >= 2^448`.
-    pub(in crate::ed) fn normalize(&self) -> NormalizedFieldElement448 {
+    pub(crate) fn normalize(&self) -> NormalizedFieldElement448 {
         NormalizedFieldElement448(self.reduce(0).reduce(0).reduce(1).reduce(-1))
     }
 
     /// The multiplicative identity, 1, in canonical form.
-    pub(in crate::ed) fn one() -> Self {
+    pub(crate) fn one() -> Self {
         Self([1, 0, 0, 0, 0, 0, 0, 0])
     }
 
@@ -387,7 +387,7 @@ impl FieldElement448 {
 
     /// `self^2` in GF(p): the shape of [`Self::mul`], with each half-size product a squaring,
     /// whose cross terms come in equal pairs.
-    pub(in crate::ed) fn sqr(&self) -> Self {
+    pub(crate) fn sqr(&self) -> Self {
         #[inline(always)]
         fn m(x: i64, y: i64) -> i128 {
             x as i128 * y as i128
@@ -439,14 +439,14 @@ impl FieldElement448 {
 
     /// `self - rhs`, limb by limb. Lazily reduced, as [`Self::add`]: limbs may go negative,
     /// which the arithmetic shifts of the reductions carry correctly.
-    pub(in crate::ed) fn sub(&self, rhs: &Self) -> Self {
+    pub(crate) fn sub(&self, rhs: &Self) -> Self {
         let [x0, x1, x2, x3, x4, x5, x6, x7] = self.0;
         let [y0, y1, y2, y3, y4, y5, y6, y7] = rhs.0;
         Self([x0 - y0, x1 - y1, x2 - y2, x3 - y3, x4 - y4, x5 - y5, x6 - y6, x7 - y7])
     }
 
     /// The additive identity, 0, in canonical form.
-    pub(in crate::ed) fn zero() -> Self {
+    pub(crate) fn zero() -> Self {
         Self([0; 8])
     }
 }
@@ -555,7 +555,7 @@ impl FieldElement448 {
 /// a conversion; the result of any such operation is a [`FieldElement448`] again.
 #[derive(Clone)]
 #[must_use]
-pub(in crate::ed) struct NormalizedFieldElement448(FieldElement448);
+pub(crate) struct NormalizedFieldElement448(FieldElement448);
 
 impl core::ops::Deref for NormalizedFieldElement448 {
     type Target = FieldElement448;
@@ -596,7 +596,7 @@ impl NormalizedFieldElement448 {
 
     /// Encodes the field element as 56 little-endian bytes; the inverse of
     /// [`FieldElement448::decode_448`].
-    pub(in crate::ed) fn encode_448(&self, bytes: &mut [u8; 56]) {
+    pub(crate) fn encode_448(&self, bytes: &mut [u8; 56]) {
         self.debug_check_range();
         let [x0, x1, x2, x3, x4, x5, x6, x7] = self.0.0;
         // Each word takes a whole limb's remaining bits plus the low bits of the next. The

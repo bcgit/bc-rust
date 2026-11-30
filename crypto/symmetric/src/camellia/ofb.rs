@@ -3,7 +3,7 @@
 
 use crate::camellia::BLOCK_LEN;
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Ofb;
+use crate::modes::OFBWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -42,12 +42,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(data, message);
 /// ```
 #[allow(non_camel_case_types)]
-pub type Camellia_OFB_128<'k, Dir> = Ofb<'k, Camellia128Internal, Dir, BLOCK_LEN>;
+pub type Camellia_OFB_128<'k, Dir> = OFBWorker<'k, Camellia128Internal, Dir, BLOCK_LEN>;
 
 /// Camellia-192 in OFB mode. See [`Camellia_OFB_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_OFB_192<'k, Dir> = Ofb<'k, Camellia192Internal, Dir, BLOCK_LEN>;
+pub type Camellia_OFB_192<'k, Dir> = OFBWorker<'k, Camellia192Internal, Dir, BLOCK_LEN>;
 
 /// Camellia-256 in OFB mode. See [`Camellia_OFB_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_OFB_256<'k, Dir> = Ofb<'k, Camellia256Internal, Dir, BLOCK_LEN>;
+pub type Camellia_OFB_256<'k, Dir> = OFBWorker<'k, Camellia256Internal, Dir, BLOCK_LEN>;

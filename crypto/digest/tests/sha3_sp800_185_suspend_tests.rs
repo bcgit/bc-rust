@@ -8,7 +8,7 @@
 use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SuspendableError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{Hash, MACGenerator, MACVerifier, Suspendable, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::suspendable_state::TestFrameworkSuspendableState;
 use bouncycastle_digest::sha3::kmac::*;
@@ -32,7 +32,6 @@ fn key() -> KeyMaterial<32> {
 }
 
 /// Feeds `PART1`, suspends, resumes, feeds `PART2`: the digest must match the uninterrupted one.
-/// For TupleHash the two parts are two elements, on both sides.
 fn hash_round_trip<const N: usize, H: Hash + Suspendable<N> + Clone>(make: impl Fn() -> H) {
     let mut h = make();
     h.do_update(PART1);
@@ -104,7 +103,9 @@ fn kmac_round_trips() {
     mac_round_trip(|| KMAC128Key::<32>::from_key_material(&key()).unwrap().create_generator());
     mac_round_trip(|| KMAC256Key::<64>::from_key_material(&key()).unwrap().create_generator());
     mac_round_trip(|| {
-        KMAC128Key::<16>::with_params(&key(), b"My Tagged Application").unwrap().create_generator()
+        KMAC128Key::<16>::from_key_material_with_customization(&key(), b"My Tagged Application")
+            .unwrap()
+            .create_generator()
     });
 }
 
@@ -116,14 +117,65 @@ fn kmacxof_round_trips() {
     squeezer_round_trip(|| KMACXOF256::new(&key(), b"S", false).unwrap());
 }
 
+/// As `hash_round_trip` and `squeezer_round_trip`, an element on each side of the suspension:
+/// TupleHash is not a `Hash`, so it has runners of its own.
 #[test]
 fn tuplehash_round_trips() {
-    hash_round_trip(|| TupleHash128::new(b"", 32).unwrap());
-    hash_round_trip(|| TupleHash256::new(b"My Tuple App", 48).unwrap());
-    hash_round_trip(|| TupleHashXOF128::new(b""));
-    hash_round_trip(|| TupleHashXOF256::new(b"My Tuple App"));
-    squeezer_round_trip(|| TupleHashXOF128::new(b""));
-    squeezer_round_trip(|| TupleHashXOF256::new(b"My Tuple App"));
+    fn fixed<P: SHAKEParams>(make: impl Fn() -> TupleHashInternal<P>) {
+        let mut h = make();
+        h.do_update_element(PART1);
+        TestFrameworkSuspendableState::new().test(&h);
+        let state = h.clone().suspend();
+        h.do_update_element(PART2);
+        let mut expected = [0u8; 64];
+        let n = h.do_final_out(&mut expected);
+
+        let mut resumed =
+            TupleHashInternal::<P>::from_suspended(state).expect("a state resumes as its type");
+        resumed.do_update_element(PART2);
+        let mut out = [0u8; 64];
+        assert_eq!(resumed.do_final_out(&mut out), n);
+        assert_eq!(out, expected);
+    }
+    fn xof<P: SHAKEParams>(make: impl Fn() -> TupleHashXOFInternal<P>) {
+        let mut x = make();
+        x.do_update_element(PART1);
+        TestFrameworkSuspendableState::new().test(&x);
+        let state = x.clone().suspend();
+        x.do_update_element(PART2);
+        let expected = x.into_squeezer().do_output(48);
+
+        let mut resumed =
+            TupleHashXOFInternal::<P>::from_suspended(state).expect("a state resumes as its type");
+        resumed.do_update_element(PART2);
+        assert_eq!(resumed.into_squeezer().do_output(48), expected);
+
+        let mut x = make();
+        x.do_update_element(PART1);
+        let fixed = x.clone().into_squeezer().do_output_final(32);
+        let mut stream = x.into_squeezer();
+        TestFrameworkSuspendableState::new().test(&stream);
+        let unbound_state = stream.clone().suspend();
+        let first = stream.do_output(16);
+
+        let resumed = CSHAKESqueezer::<P>::from_suspended(unbound_state).expect("unbound resumes");
+        assert_eq!(
+            resumed.do_output_final(32),
+            fixed,
+            "a final read after resume binds its length"
+        );
+        let mut resumed = CSHAKESqueezer::<P>::from_suspended(unbound_state).unwrap();
+        assert_eq!(resumed.do_output(16), first, "a streamed read after resume is the XOF");
+
+        let squeezing_state = stream.clone().suspend();
+        let more = stream.do_output(100);
+        let mut resumed = CSHAKESqueezer::<P>::from_suspended(squeezing_state).unwrap();
+        assert_eq!(resumed.do_output(100), more, "the resumed stream continues where it stopped");
+    }
+    fixed(|| TupleHash128::new(b"", 32).unwrap());
+    fixed(|| TupleHash256::new(b"My Tuple App", 48).unwrap());
+    xof(|| TupleHashXOF128::new(b""));
+    xof(|| TupleHashXOF256::new(b"My Tuple App"));
 }
 
 #[test]
@@ -205,7 +257,7 @@ fn each_type_rejects_the_others() {
         "a KMAC128 state in KMAC256",
     );
     let mut t = TupleHash128::new(b"", 32).unwrap();
-    t.do_update(PART1);
+    t.do_update_element(PART1);
     rejected::<SUSPENDED_KMAC_STATE_LEN, KMAC128<Encrypting>>(
         t.suspend(),
         "a TupleHash128 state in KMAC128",
@@ -384,7 +436,7 @@ fn corrupt_fields_are_rejected() {
 
     // TupleHash: cSHAKE 3..416, then output_len, bounded as `new` bounds it.
     let mut t = TupleHash128::new(b"", 32).unwrap();
-    t.do_update(PART1);
+    t.do_update_element(PART1);
     let good = t.suspend();
     let output_len = good.len() - 8;
     let mut bad = good;

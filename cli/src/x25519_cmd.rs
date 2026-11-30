@@ -2,16 +2,19 @@
 //! DHKEM(X25519, HKDF-SHA256) (RFC 9180) through the KEM roles, on one key pair. `agree` writes
 //! the raw shared secret for a KDF (`hkdf-* --ikm-file` and the others), as `eccdh-*` does.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
     SecretBytes, finish_stdout, println_stdout, read_input_file, read_secret_file_or_stdin,
     write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::agreement_key::AgreementKey;
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
-use bouncycastle::ec::ed::x25519::{
-    POINT_LEN, SCALAR_LEN, X25519PrivateKey, X25519PublicKey, keygen_out, keypair_consistency_check,
+use bouncycastle::ec::x25519::{
+    PK_LEN, SK_LEN, X25519PrivateKey, X25519PublicKey, keypair_consistency_check,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -44,10 +47,11 @@ pub(crate) fn x25519_cmd(
         X25519Action::Keygen => {
             // The scalar is drawn straight into this key, never moved.
             let mut sk = X25519PrivateKey::zeroized();
-            keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk).unwrap_or_else(|e| {
-                eprintln!("Error: key generation failed: {e:?}");
-                exit(-1);
-            });
+            X25519PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
+                .unwrap_or_else(|e| {
+                    eprintln!("Error: key generation failed: {e:?}");
+                    exit(-1);
+                });
             let written = write_private_key(&sk, output_hex);
             // `exit` runs no destructors, so the key is dropped before a failed write exits.
             drop(sk);
@@ -74,7 +78,7 @@ pub(crate) fn x25519_cmd(
             // `exit` runs no destructors, so the key is dropped before the result is looked at.
             let z = {
                 let sk = load_sk(skfile);
-                sk.agree(&pk, ())
+                sk.agree(&pk, RawSharedSecret)
             };
             let z = z.unwrap_or_else(|e| {
                 eprintln!("Error: key agreement failed: {e:?}");
@@ -85,12 +89,10 @@ pub(crate) fn x25519_cmd(
             finish_stdout(written);
         }
         X25519Action::Encaps => {
-            encaps_cmd::<X25519PublicKey, POINT_LEN, POINT_LEN, 32>(
-                pkfile, ctfile, output_hex, "X25519",
-            );
+            encaps_cmd::<X25519PublicKey, PK_LEN, PK_LEN, 32>(pkfile, ctfile, output_hex, "X25519");
         }
         X25519Action::Decaps => {
-            decaps_cmd::<X25519PrivateKey, SCALAR_LEN, POINT_LEN, 32>(
+            decaps_cmd::<X25519PrivateKey, SK_LEN, PK_LEN, 32>(
                 skfile, ctfile, output_hex, "X25519",
             );
         }

@@ -3,7 +3,7 @@
 
 use crate::aria::BLOCK_LEN;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::Ofb;
+use crate::modes::OFBWorker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -42,12 +42,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(data, message);
 /// ```
 #[allow(non_camel_case_types)]
-pub type ARIA_OFB_128<'k, Dir> = Ofb<'k, ARIA128Internal, Dir, BLOCK_LEN>;
+pub type ARIA_OFB_128<'k, Dir> = OFBWorker<'k, ARIA128Internal, Dir, BLOCK_LEN>;
 
 /// ARIA-192 in OFB mode. See [`ARIA_OFB_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_OFB_192<'k, Dir> = Ofb<'k, ARIA192Internal, Dir, BLOCK_LEN>;
+pub type ARIA_OFB_192<'k, Dir> = OFBWorker<'k, ARIA192Internal, Dir, BLOCK_LEN>;
 
 /// ARIA-256 in OFB mode. See [`ARIA_OFB_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_OFB_256<'k, Dir> = Ofb<'k, ARIA256Internal, Dir, BLOCK_LEN>;
+pub type ARIA_OFB_256<'k, Dir> = OFBWorker<'k, ARIA256Internal, Dir, BLOCK_LEN>;

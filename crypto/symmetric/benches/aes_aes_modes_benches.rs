@@ -30,12 +30,12 @@
 //! criterion's untimed setup (`iter_batched`); the copy is not part of the timing.
 
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{AeadInPlaceEncryptMode, EcbEncryptionKey, KeyExpansion};
+use bouncycastle_core::hazmat::{AEADInPlaceEncryptMode, ECBEncryptionKey, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadEncryptionKey, AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, BlockDecryptionKey,
-    BlockEncryptionKey, FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MacGenerationKey,
-    NonceMacGenerationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, BlockDecryptionKey,
+    BlockEncryptionKey, FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MACGenerationKey,
+    NonceMACGenerationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{
     BlockCipherDecryptor, BlockCipherEncryptor, MACGenerator, StreamCipherDecryptor,
@@ -43,12 +43,13 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::aes::{
-    AES_GCM_SIV_128, AES_GCM_SIV_256, AES128Key, AES256Key, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN,
+    AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, AES128Key, AES256Key, GCM_SIV_NONCE_LEN,
+    GCM_SIV_TAG_LEN,
 };
-use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, Ecb};
+use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{
-    Blocks, CBC, CCM, CCM_Packet, CFB, CFB8, CMAC, CTR, Cfb, Cfb8, Ctr, GCM, GCM_NONCE_LEN, GMAC,
-    KW, KWP, OFB, Ofb,
+    Blocks, CBC, CCM, CCM_Packet, CFB, CFB8, CFB8Worker, CFBWorker, CMAC, CTR, CTRWorker, GCM,
+    GCM_NONCE_LEN, GMAC, KW, KWP, OFB, OFBWorker,
 };
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use criterion::{BatchSize, Criterion, Throughput, criterion_group, criterion_main};
@@ -59,8 +60,8 @@ const BLOCK_LEN: usize = 16;
 const NUM_BLOCKS: usize = 1024;
 const DATA_LEN: usize = NUM_BLOCKS * BLOCK_LEN;
 
-type Aes128Cfb<'k, Dir> = Cfb<'k, AES128Internal, Dir, BLOCK_LEN>;
-type Aes128Cfb8<'k, Dir> = Cfb8<'k, AES128Internal, Dir, BLOCK_LEN>;
+type Aes128Cfb<'k, Dir> = CFBWorker<'k, AES128Internal, Dir, BLOCK_LEN>;
+type Aes128Cfb8<'k, Dir> = CFB8Worker<'k, AES128Internal, Dir, BLOCK_LEN>;
 
 /// CCM at the parameters the ACVP vectors and most protocols use: a 12-byte nonce and a full
 /// 16-byte tag. The mode's in-place one-shots over the keyed permutation are the direct path;
@@ -80,9 +81,9 @@ type Aes128CcmFrameKey =
 const GCM_TAG_LEN: usize = 16;
 type Aes128GcmKey = AES128Key<GCM<GCM_TAG_LEN>>;
 type Aes256GcmKey = AES256Key<GCM<GCM_TAG_LEN>>;
-type Aes128Ctr<'k, Dir> = Ctr<'k, AES128Internal, Dir, BLOCK_LEN, 12>;
-type Aes128Ofb<'k, Dir> = Ofb<'k, AES128Internal, Dir, BLOCK_LEN>;
-type Aes128Ecb<'k, Dir> = Ecb<'k, AES128Internal, Dir, BLOCK_LEN>;
+type Aes128Ctr<'k, Dir> = CTRWorker<'k, AES128Internal, Dir, BLOCK_LEN, 12>;
+type Aes128Ofb<'k, Dir> = OFBWorker<'k, AES128Internal, Dir, BLOCK_LEN>;
+type Aes128Ecb<'k, Dir> = ECBWorker<'k, AES128Internal, Dir, BLOCK_LEN>;
 
 fn key<const N: usize>() -> KeyMaterial<N> {
     let bytes: [u8; N] = core::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(1));
@@ -393,7 +394,7 @@ fn bench_init(c: &mut Criterion) {
 ///
 /// Sec 5.2 builds CCM out of CTR for confidentiality and CBC-MAC for authenticity, over the same
 /// key. The CBC-MAC half is serial (Sec 6.1 step 3: `Yi` is the cipher of `Bi XOR Yi-1`); the CTR
-/// half batches as [`Ctr`] does. So a payload block costs one unbatched call plus one batched one,
+/// half batches as [`CTRWorker`] does. So a payload block costs one unbatched call plus one batched one,
 /// and the AAD-only measurement -- the CBC-MAC alone, one unbatched call per block -- should sit
 /// close to `aes_benches`' `encrypt_block` figure.
 ///
@@ -446,10 +447,10 @@ fn bench_ccm_aes128(c: &mut Criterion) {
     group.finish();
 }
 
-/// The frame key's [`AeadEncryptionKey`] one-shot against the mode's in-place one-shot on the
+/// The frame key's [`AEADEncryptionKey`] one-shot against the mode's in-place one-shot on the
 /// same message.
 ///
-/// Both end in the same `Ccm` implementation; the key form copies the message into the caller's
+/// Both end in the same `CCMWorker` implementation; the key form copies the message into the caller's
 /// output buffer and draws the nonce. A cheap deterministic RNG, created once outside the timed
 /// loop, isolates that draw from OS entropy and DRBG construction.
 fn bench_ccm_one_shot_pair(c: &mut Criterion) {
@@ -464,7 +465,7 @@ fn bench_ccm_one_shot_pair(c: &mut Criterion) {
     let mut group = c.benchmark_group("modes::ccm::one_shot");
     group.throughput(Throughput::Bytes(CCM_BUFFER_LEN as u64));
 
-    group.bench_function("AeadEncryptionKey::encrypt_detached_out 4KiB", |b| {
+    group.bench_function("AEADEncryptionKey::encrypt_detached_out 4KiB", |b| {
         b.iter_batched_ref(
             || [0u8; CCM_BUFFER_LEN],
             |out| {
@@ -582,8 +583,8 @@ fn bench_in_place<K, const KEY_LEN: usize, const LEN: usize>(
     size: &str,
     decrypt: bool,
 ) where
-    K: AeadInPlaceEncryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
-        + AeadInPlaceDecryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
+    K: AEADInPlaceEncryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
+        + AEADInPlaceDecryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
 {
     let nonce = [0x24u8; GCM_SIV_NONCE_LEN];
     let no_aad: [u8; 0] = [];
@@ -604,7 +605,8 @@ fn bench_in_place<K, const KEY_LEN: usize, const LEN: usize>(
 
     if decrypt {
         let mut ciphertext = plaintext;
-        let tag = key.encrypt_detached_inplace_nonce(&nonce, &no_aad, &mut ciphertext).unwrap();
+        let (_, tag) =
+            key.encrypt_detached_inplace_nonce(&nonce, &no_aad, &mut ciphertext).unwrap();
         group.bench_function(format!("{what} decrypt {size}"), |b| {
             b.iter_batched_ref(
                 || ciphertext,
@@ -625,7 +627,7 @@ fn bench_in_place<K, const KEY_LEN: usize, const LEN: usize>(
 /// `modes::gcm`'s figure.
 fn bench_gcm_siv(c: &mut Criterion) {
     let mut group = c.benchmark_group("modes::gcm_siv::AES_128");
-    let siv = AES_GCM_SIV_128::from_key_material(&key::<16>()).unwrap();
+    let siv = AES_GCM_SIV_128_Key::from_key_material(&key::<16>()).unwrap();
     let gcm = Aes128GcmKey::from_key_material(&key::<16>()).unwrap();
     bench_in_place::<_, 16, 64>(&mut group, &siv, "GCM-SIV", "64B", true);
     bench_in_place::<_, 16, 64>(&mut group, &gcm, "GCM", "64B", false);
@@ -633,7 +635,7 @@ fn bench_gcm_siv(c: &mut Criterion) {
     group.finish();
 
     let mut group = c.benchmark_group("modes::gcm_siv::AES_256");
-    let siv = AES_GCM_SIV_256::from_key_material(&key::<32>()).unwrap();
+    let siv = AES_GCM_SIV_256_Key::from_key_material(&key::<32>()).unwrap();
     let gcm = Aes256GcmKey::from_key_material(&key::<32>()).unwrap();
     bench_in_place::<_, 32, 64>(&mut group, &siv, "GCM-SIV", "64B", true);
     bench_in_place::<_, 32, 64>(&mut group, &gcm, "GCM", "64B", false);

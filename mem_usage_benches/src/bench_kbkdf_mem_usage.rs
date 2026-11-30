@@ -90,28 +90,28 @@ fn bench_counter_cmac_aes256() {
 fn bench_feedback_hmac_sha256() {
     run(
         "KDF_Feedback_HMAC_SHA256",
-        &KDF_Feedback_HMAC_SHA256::with_counter(b"", COUNTER.0, COUNTER.1),
+        &KDF_Feedback_HMAC_SHA256::new(b"").with_counter(COUNTER.0, COUNTER.1),
     )
 }
 
 fn bench_feedback_hmac_sha512() {
     run(
         "KDF_Feedback_HMAC_SHA512",
-        &KDF_Feedback_HMAC_SHA512::with_counter(b"", COUNTER.0, COUNTER.1),
+        &KDF_Feedback_HMAC_SHA512::new(b"").with_counter(COUNTER.0, COUNTER.1),
     )
 }
 
 fn bench_double_pipeline_hmac_sha256() {
     run(
         "KDF_DoublePipeline_HMAC_SHA256",
-        &KDF_DoublePipeline_HMAC_SHA256::with_counter(COUNTER.0, COUNTER.1),
+        &KDF_DoublePipeline_HMAC_SHA256::new().with_counter(COUNTER.0, COUNTER.1),
     )
 }
 
 fn bench_double_pipeline_hmac_sha512() {
     run(
         "KDF_DoublePipeline_HMAC_SHA512",
-        &KDF_DoublePipeline_HMAC_SHA512::with_counter(COUNTER.0, COUNTER.1),
+        &KDF_DoublePipeline_HMAC_SHA512::new().with_counter(COUNTER.0, COUNTER.1),
     )
 }
 

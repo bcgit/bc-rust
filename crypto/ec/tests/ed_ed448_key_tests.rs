@@ -1,6 +1,8 @@
 //! The Ed448 key objects: generation, `keygen_out` and the all-zero key it writes into,
 //! encoding and decoding, and the full validation of a decoded public key.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -10,8 +12,7 @@ use bouncycastle_core_test_framework::FailingRNG;
 use bouncycastle_core_test_framework::ShortRNG;
 use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
 use bouncycastle_ec::ed::ed448::{
-    Ed448PrivateKey, Ed448PublicKey, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, keygen, keygen_out,
-    keypair_consistency_check,
+    Ed448PrivateKey, Ed448PublicKey, PK_LEN, SK_LEN, keypair_consistency_check,
 };
 use bouncycastle_rng::DefaultRNG;
 
@@ -168,16 +169,15 @@ const FIVE_B: &str = concat!(
 
 #[test]
 fn key_encoding_framework() {
-    TestFrameworkSignatureKeys::new()
-        .test_keys::<Ed448PublicKey, Ed448PrivateKey, PUBLIC_KEY_LEN, PRIVATE_KEY_LEN>(|| {
-            keygen(&mut rng())
-        });
+    TestFrameworkSignatureKeys::new().test_keys::<Ed448PublicKey, Ed448PrivateKey, PK_LEN, SK_LEN>(
+        || Ed448PrivateKey::generate(&mut rng()),
+    );
 }
 
 /// The sizes the module's Memory Usage table gives.
 #[test]
 fn key_object_sizes() {
-    assert_eq!((PRIVATE_KEY_LEN, PUBLIC_KEY_LEN), (57, 57));
+    assert_eq!((SK_LEN, PK_LEN), (57, 57));
     assert_eq!(core::mem::size_of::<Ed448PublicKey>(), 128);
     assert_eq!(core::mem::size_of::<Ed448PrivateKey>(), 228);
 }
@@ -186,7 +186,7 @@ fn key_object_sizes() {
 /// derives from them.
 #[test]
 fn keygen_draws_the_private_key() {
-    let (pk, sk) = keygen(&mut rng()).unwrap();
+    let (pk, sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
     let drawn: [u8; 57] = core::array::from_fn(|i| i as u8);
     assert_eq!(sk.encode(), drawn);
     assert!(sk == Ed448PrivateKey::from_bytes(&drawn).unwrap());
@@ -195,8 +195,8 @@ fn keygen_draws_the_private_key() {
 
     // The next draw is another key.
     let mut rng = rng();
-    let (_, first) = keygen(&mut rng).unwrap();
-    let (pk2, second) = keygen(&mut rng).unwrap();
+    let (_, first) = Ed448PrivateKey::generate(&mut rng).unwrap();
+    let (pk2, second) = Ed448PrivateKey::generate(&mut rng).unwrap();
     assert!(first == sk && second != sk);
     assert_ne!(pk2, pk);
     assert_eq!(keypair_consistency_check(&pk2, &sk), Err(SignatureError::ConsistencyCheckFailed));
@@ -208,16 +208,16 @@ fn keygen_draws_the_private_key() {
 
 #[test]
 fn keygen_out_matches_keygen_and_signs() {
-    let (pk, sk) = keygen(&mut rng()).unwrap();
+    let (pk, sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
     let mut sk_out = Ed448PrivateKey::zeroized();
-    keygen_out(&mut rng(), &mut sk_out).unwrap();
+    Ed448PrivateKey::generate_out(&mut rng(), &mut sk_out).unwrap();
     assert_eq!(sk_out.pub_key().unwrap(), pk);
     assert!(sk_out == sk);
     assert_eq!(sk_out.encode(), sk.encode());
 
-    let sig = sk_out.sign_deterministic(b"msg", None).unwrap();
-    pk.verify(b"msg", None, &sig).unwrap();
-    assert_eq!(sig, sk.sign_deterministic(b"msg", None).unwrap());
+    let sig = sk_out.sign_deterministic(b"msg", b"").unwrap();
+    pk.verify(b"msg", b"", &sig).unwrap();
+    assert_eq!(sig, sk.sign_deterministic(b"msg", b"").unwrap());
 }
 
 /// A key that already holds one key pair holds exactly the new one afterwards.
@@ -225,9 +225,9 @@ fn keygen_out_matches_keygen_and_signs() {
 fn refilling_replaces_the_key() {
     let mut rng = rng();
     let mut sk = Ed448PrivateKey::zeroized();
-    keygen_out(&mut rng, &mut sk).unwrap();
+    Ed448PrivateKey::generate_out(&mut rng, &mut sk).unwrap();
     let pk1 = sk.pub_key().unwrap();
-    keygen_out(&mut rng, &mut sk).unwrap();
+    Ed448PrivateKey::generate_out(&mut rng, &mut sk).unwrap();
     assert_ne!(sk.pub_key().unwrap(), pk1);
     let second: [u8; 57] = core::array::from_fn(|i| 57 + i as u8);
     assert_eq!(sk.encode(), second);
@@ -241,10 +241,10 @@ fn a_failed_keygen_leaves_the_key_unfilled() {
     let mut weak = rng();
     weak.set_security_strength(SecurityStrength::_128bit);
     let insufficient = SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm);
-    assert_eq!(keygen(&mut weak).err(), Some(insufficient));
+    assert_eq!(Ed448PrivateKey::generate(&mut weak).err(), Some(insufficient));
     let mut exact = rng();
     exact.set_security_strength(SecurityStrength::_192bit);
-    assert!(keygen(&mut exact).is_ok());
+    assert!(Ed448PrivateKey::generate(&mut exact).is_ok());
 
     /// Strong enough, and fails to deliver.
     struct Dry;
@@ -277,8 +277,11 @@ fn a_failed_keygen_leaves_the_key_unfilled() {
     let failing: [&mut dyn bouncycastle_core::traits::RNG; 3] =
         [&mut FailingRNG, &mut weak, &mut Dry];
     for rng_that_fails in failing {
-        let (_, mut sk) = keygen(&mut rng()).unwrap();
-        assert!(matches!(keygen_out(rng_that_fails, &mut sk), Err(SignatureError::RNGError(_))));
+        let (_, mut sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
+        assert!(matches!(
+            Ed448PrivateKey::generate_out(rng_that_fails, &mut sk),
+            Err(SignatureError::RNGError(_))
+        ));
         assert!(sk == Ed448PrivateKey::zeroized());
         assert_eq!(sk.encode(), [0u8; 57]);
         assert_eq!(sk.pub_key().err(), Some(ZEROIZED));
@@ -311,12 +314,12 @@ fn the_unfilled_key() {
 /// held, and leaves it as `zeroized()` makes it when the octets are refused.
 #[test]
 fn from_bytes_out_fills_a_held_key() {
-    let (pk, sk) = keygen(&mut rng()).unwrap();
+    let (pk, sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
     let mut held = Ed448PrivateKey::zeroized();
     Ed448PrivateKey::from_bytes_out(&sk.encode(), &mut held).unwrap();
     assert!(held == sk);
     assert_eq!(held.pub_key().unwrap(), pk);
-    assert_eq!(held.sign_deterministic(b"msg", None), sk.sign_deterministic(b"msg", None));
+    assert_eq!(held.sign_deterministic(b"msg", b""), sk.sign_deterministic(b"msg", b""));
 
     Ed448PrivateKey::from_bytes_out(&[7u8; 57], &mut held).unwrap();
     assert!(held == Ed448PrivateKey::from_bytes(&[7u8; 57]).unwrap() && held != sk);
@@ -337,7 +340,7 @@ fn from_bytes_out_fills_a_held_key() {
 /// held, an unfilled source included.
 #[test]
 fn clone_and_clone_from() {
-    let (pk, sk) = keygen(&mut rng()).unwrap();
+    let (pk, sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
     assert!(sk.clone() == sk);
     assert_eq!(sk.clone().pub_key().unwrap(), pk);
 
@@ -346,7 +349,7 @@ fn clone_and_clone_from() {
     assert!(held == sk);
     assert_eq!(held.encode(), sk.encode());
     assert_eq!(held.pub_key().unwrap(), pk);
-    assert_eq!(held.sign_deterministic(b"msg", None), sk.sign_deterministic(b"msg", None));
+    assert_eq!(held.sign_deterministic(b"msg", b""), sk.sign_deterministic(b"msg", b""));
 
     held.clone_from(&Ed448PrivateKey::zeroized());
     assert!(held == Ed448PrivateKey::zeroized());
@@ -355,19 +358,19 @@ fn clone_and_clone_from() {
 
 #[test]
 fn keys_round_trip_through_their_encodings() {
-    let (pk, sk) = keygen(&mut rng()).unwrap();
+    let (pk, sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
 
     let sk_bytes = sk.encode();
-    let mut out = [0xA5u8; PRIVATE_KEY_LEN];
-    assert_eq!(sk.encode_out(&mut out), PRIVATE_KEY_LEN);
+    let mut out = [0xA5u8; SK_LEN];
+    assert_eq!(sk.encode_out(&mut out), SK_LEN);
     assert_eq!(out, sk_bytes);
     let sk2 = Ed448PrivateKey::from_bytes(&sk_bytes).unwrap();
     assert!(sk2 == sk && sk.clone() == sk);
     assert_eq!(sk2.pub_key().unwrap(), pk);
 
     let pk_bytes = pk.encode();
-    let mut out = [0xA5u8; PUBLIC_KEY_LEN];
-    assert_eq!(pk.encode_out(&mut out), PUBLIC_KEY_LEN);
+    let mut out = [0xA5u8; PK_LEN];
+    assert_eq!(pk.encode_out(&mut out), PK_LEN);
     assert_eq!(out, pk_bytes);
     let pk2 = Ed448PublicKey::from_bytes(&pk_bytes).unwrap();
     assert_eq!(pk2, pk);
@@ -438,13 +441,13 @@ fn keys_outside_the_prime_order_subgroup_are_refused() {
 #[test]
 fn the_unfilled_key_is_refused_before_a_bad_context() {
     // Both take a context of at most 255 octets.
-    let (bad, bad_ph) = (Some(&[0u8; 256][..]), Some(&[0u8; 256][..]));
+    let (bad, bad_ph) = (&[0u8; 256][..], &[0u8; 256][..]);
     let unfilled = Ed448PrivateKey::zeroized();
     assert_eq!(unfilled.sign_deterministic(b"msg", bad), Err(ZEROIZED));
     assert_eq!(unfilled.as_prehash().sign_deterministic(b"msg", bad_ph), Err(ZEROIZED));
 
     // A filled key gets the context's error.
-    let (_, sk) = keygen(&mut rng()).unwrap();
+    let (_, sk) = Ed448PrivateKey::generate(&mut rng()).unwrap();
     assert!(matches!(sk.sign_deterministic(b"msg", bad), Err(SignatureError::LengthError(_))));
     assert!(matches!(
         sk.as_prehash().sign_deterministic(b"msg", bad_ph),
@@ -459,8 +462,8 @@ fn a_short_draw_is_refused_and_leaves_the_key_unfilled() {
     let short = |r: Result<(), SignatureError>| {
         matches!(r, Err(SignatureError::RNGError(RNGError::GenericError(_))))
     };
-    assert!(short(keygen(&mut ShortRNG).map(|_| ())));
-    let (_, mut sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    assert!(short(keygen_out(&mut ShortRNG, &mut sk)));
+    assert!(short(Ed448PrivateKey::generate(&mut ShortRNG).map(|_| ())));
+    let (_, mut sk) = Ed448PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    assert!(short(Ed448PrivateKey::generate_out(&mut ShortRNG, &mut sk)));
     assert!(sk == Ed448PrivateKey::zeroized());
 }

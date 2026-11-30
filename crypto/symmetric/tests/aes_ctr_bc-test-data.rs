@@ -8,7 +8,7 @@
 //! # Only the zero-counter cases apply, and that is most of them
 //!
 //! ACVP gives each case a full 16-byte `iv`, which for CTR is the **initial counter block**.
-//! [`Ctr`] takes a *nonce* and starts its counter at zero, so a case is expressible through this
+//! [`CTRWorker`] takes a *nonce* and starts its counter at zero, so a case is expressible through this
 //! API exactly when its initial counter block ends in `CTR_LEN` zero bytes: then the nonce is the
 //! leading bytes and the counter is already where this mode starts.
 //!

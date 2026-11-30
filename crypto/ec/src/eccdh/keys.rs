@@ -6,7 +6,6 @@ use crate::curve::{
     KEYGEN_STACK_FIXED, KEYGEN_STACK_PER_LIMB, SecretScalar, keygen_scalar_into,
     private_key_from_be_bytes, public_point_wiped, scalar_is_filled, zero_scalar,
 };
-use crate::eccdh::keys_common::AgreementKeyPair;
 use bouncycastle_core::errors::{KeyAgreementError, KeyDecodingError, KeyMaterialError};
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
@@ -21,7 +20,7 @@ use core::fmt::{Debug, Display, Formatter};
 pub struct ECCDHPrivateKey<C: Curve>(C::Scalar);
 
 impl<C: Curve> ECCDHPrivateKey<C> {
-    /// The key [`keygen_out`] writes into, so that `d` is reduced where it will live and never
+    /// The key `ECCDHPrivateKey::generate_out` writes into, so that `d` is reduced where it will live and never
     /// moved: `d = 0`, which is not a key. Until `keygen_out` fills it, it has no public key and
     /// makes no agreement and no decapsulator ([`KeyMaterialError::ActingOnZeroizedKey`]), and
     /// it is equal to no key that was generated or decoded.
@@ -71,6 +70,12 @@ impl<C: Curve> ECCDHPrivateKey<C> {
 impl<C: Curve> KeyPairGenerator for ECCDHPrivateKey<C> {
     type PublicKey = ECCDHPublicKey<C>;
     type Error = KeyAgreementError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(rng: &mut dyn RNG) -> Result<(ECCDHPublicKey<C>, Self), KeyAgreementError> {
+        keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()
@@ -182,7 +187,7 @@ impl<C: Curve> Display for ECCDHPublicKey<C> {
 ///
 /// # Errors
 /// [`KeyAgreementError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
-pub fn keygen<C: Curve>(
+pub(crate) fn keygen<C: Curve>(
     rng: &mut dyn RNG,
 ) -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KeyAgreementError> {
     in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
@@ -202,7 +207,7 @@ pub fn keygen<C: Curve>(
 ///
 /// # Errors
 /// As [`keygen`].
-pub fn keygen_out<C: Curve>(
+pub(crate) fn keygen_out<C: Curve>(
     rng: &mut dyn RNG,
     sk: &mut ECCDHPrivateKey<C>,
 ) -> Result<(), KeyAgreementError> {
@@ -216,26 +221,4 @@ pub fn keygen_out<C: Curve>(
         return Err(e.into());
     }
     Ok(())
-}
-
-/// Every curve's [`generate_agreement_key_pair`](AgreementKeyPair::generate_agreement_key_pair)
-/// is [`keygen`], and its
-/// [`generate_agreement_key_out`](AgreementKeyPair::generate_agreement_key_out) is
-/// [`keygen_out`].
-impl<C: Curve> AgreementKeyPair for C {
-    type PublicKey = ECCDHPublicKey<C>;
-    type PrivateKey = ECCDHPrivateKey<C>;
-
-    fn generate_agreement_key_pair(
-        rng: &mut dyn RNG,
-    ) -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KeyAgreementError> {
-        keygen::<C>(rng)
-    }
-
-    fn generate_agreement_key_out(
-        rng: &mut dyn RNG,
-        sk: &mut ECCDHPrivateKey<C>,
-    ) -> Result<(), KeyAgreementError> {
-        keygen_out::<C>(rng, sk)
-    }
 }

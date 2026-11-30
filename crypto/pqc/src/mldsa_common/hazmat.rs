@@ -23,9 +23,9 @@ use bouncycastle_core::traits::{
 ///
 /// ```text
 /// let ph = SHA224::hash(msg);
-/// sk.as_prehash::<SHA224>().sign_ph_deterministic(&ph, None);       // ML-DSA-87: PreHashTooWeak
-/// let sig = sk.as_prehash::<AnyStrength<SHA224>>().sign_ph_deterministic(&ph, None)?;
-/// pk.as_prehash::<AnyStrength<SHA224>>().verify_ph(&ph, None, &sig)?;
+/// sk.as_prehash::<SHA224>().sign_ph_deterministic(&ph, b"");       // ML-DSA-87: PreHashTooWeak
+/// let sig = sk.as_prehash::<AnyStrength<SHA224>>().sign_ph_deterministic(&ph, b"")?;
+/// pk.as_prehash::<AnyStrength<SHA224>>().verify_ph(&ph, b"", &sig)?;
 /// ```
 ///
 /// # 🚨 Security Considerations 🚨

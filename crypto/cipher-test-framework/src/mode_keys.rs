@@ -6,13 +6,13 @@ use crate::Permutation;
 use crate::material::{mac_material, material, material_flipped, rng};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{EcbEncryptionKey, Mode};
+use bouncycastle_core::hazmat::{ECBEncryptionKey, Mode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey};
+use bouncycastle_core::symmetric_key::{AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey};
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial,
-    MacGenerationKey, MacVerificationKey, NonceMacGenerationKey, NonceMacVerificationKey,
+    AEADDecryptionKey, AEADEncryptionKey, BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial,
+    MACGenerationKey, MACVerificationKey, NonceMACGenerationKey, NonceMACVerificationKey,
     SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{BlockCipherEncryptor, MACGenerator};
@@ -29,7 +29,7 @@ use bouncycastle_core_test_framework::symmetric_ciphers::{
 };
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
-use bouncycastle_symmetric::modes::hazmat::gcm_siv::GcmSivPermutation;
+use bouncycastle_symmetric::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use bouncycastle_symmetric::modes::{
     Blocks, CBC, CCM_Packet, CFB, CFB8, CMAC, CTR, GCM, GCM_SIV, GMAC, KW, KWP, OFB,
 };
@@ -124,21 +124,32 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     framework.fixed_message_len = Some(32);
     framework.test_key::<KEY_LEN, 12, 16, 16, _>(&make_key::<P, Packet, KEY_LEN>(), &mut rng());
 
+    // the in-place roles, whose counts no other suite reads
+    TestFrameworkAEADInPlace::new()
+        .test_key::<KEY_LEN, 12, 16, _>(&make_key::<P, GCM, KEY_LEN>(), &mut rng());
+    TestFrameworkAEADInPlace::new().test_key::<KEY_LEN, 12, 16, _>(
+        &make_key::<P, bouncycastle_symmetric::modes::CCM<12, 16>, KEY_LEN>(),
+        &mut rng(),
+    );
+    let mut in_place = TestFrameworkAEADInPlace::new();
+    in_place.fixed_message_len = Some(32);
+    in_place.test_key::<KEY_LEN, 12, 16, _>(&make_key::<P, Packet, KEY_LEN>(), &mut rng());
+
     // the declared-length role's drawing one-shots zeroize the buffer before an RNG error too;
     // the core suite reaches only the plain AEAD role's
     let packet = make_key::<P, bouncycastle_symmetric::modes::CCM<12, 16>, KEY_LEN>();
     let msg = [0x42u8; 32];
     let mut stale = [0xA5u8; 48];
     assert!(
-        AeadDeclaredEncryptionKey::<KEY_LEN, 12, 16, 16>::encrypt_with_aad_out(
+        AEADDeclaredEncryptionKey::<KEY_LEN, 12, 16, 16>::encrypt_out(
             &packet, &mut FailingRNG, b"aad", &msg, &mut stale
         )
         .is_err()
     );
-    assert!(stale.iter().all(|&b| b == 0), "encrypt_with_aad_out must zeroize first");
+    assert!(stale.iter().all(|&b| b == 0), "encrypt_out must zeroize first");
     let mut stale = [0xA5u8; 32];
     assert!(
-        AeadDeclaredEncryptionKey::<KEY_LEN, 12, 16, 16>::encrypt_detached_out(
+        AEADDeclaredEncryptionKey::<KEY_LEN, 12, 16, 16>::encrypt_detached_out(
             &packet, &mut FailingRNG, b"aad", &msg, &mut stale
         )
         .is_err()
@@ -153,15 +164,15 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     let too_long = vec![0u8; 1 << 16];
     let mut stale = vec![0xA5u8; too_long.len() + 16];
     assert!(
-        AeadDeclaredEncryptionKey::<KEY_LEN, 13, 16, 16>::encrypt_with_aad_nonce_out(
+        AEADDeclaredEncryptionKey::<KEY_LEN, 13, 16, 16>::encrypt_nonce_out(
             &short_nonce_key, &nonce, b"aad", &too_long, &mut stale
         )
         .is_err()
     );
-    assert!(stale.iter().all(|&b| b == 0), "encrypt_with_aad_nonce_out must zeroize first");
+    assert!(stale.iter().all(|&b| b == 0), "encrypt_nonce_out must zeroize first");
     let mut stale = vec![0xA5u8; too_long.len()];
     assert!(
-        AeadDeclaredEncryptionKey::<KEY_LEN, 13, 16, 16>::encrypt_detached_nonce_out(
+        AEADDeclaredEncryptionKey::<KEY_LEN, 13, 16, 16>::encrypt_detached_nonce_out(
             &short_nonce_key, &nonce, b"aad", &too_long, &mut stale
         )
         .is_err()
@@ -169,7 +180,7 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     assert!(stale.iter().all(|&b| b == 0), "encrypt_detached_nonce_out must zeroize first");
     let mut stale = [0xA5u8; 32];
     assert!(
-        AeadDeclaredDecryptionKey::<KEY_LEN, 13, 16, 16>::decrypt_with_aad_out(
+        AEADDeclaredDecryptionKey::<KEY_LEN, 13, 16, 16>::decrypt_out(
             &short_nonce_key,
             &nonce,
             b"aad",
@@ -178,10 +189,10 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
         )
         .is_err()
     );
-    assert!(stale.iter().all(|&b| b == 0), "decrypt_with_aad_out must zeroize first");
+    assert!(stale.iter().all(|&b| b == 0), "decrypt_out must zeroize first");
     let mut stale = vec![0xA5u8; too_long.len()];
     assert!(
-        AeadDeclaredDecryptionKey::<KEY_LEN, 13, 16, 16>::decrypt_detached_out(
+        AEADDeclaredDecryptionKey::<KEY_LEN, 13, 16, 16>::decrypt_detached_out(
             &short_nonce_key, &nonce, b"aad", &too_long, &[0u8; 16], &mut stale
         )
         .is_err()
@@ -193,7 +204,7 @@ pub fn aead_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
 /// Apart from [`construction`] because only a permutation the mode is defined over has such a key.
 pub fn gcm_siv_construction<P, const KEY_LEN: usize>()
 where
-    P: Permutation<KEY_LEN> + GcmSivPermutation,
+    P: Permutation<KEY_LEN> + GCMSIVPermutation,
 {
     TestFrameworkFromKeyMaterial::new()
         .test::<KEY_LEN, BlockCipherKey<P, GCM_SIV>>(P::GCM_SIV_ALG_NAME, P::MAX_SECURITY_STRENGTH);
@@ -202,7 +213,7 @@ where
 /// The in-place AEAD suite over the GCM-SIV key, which has no other role.
 pub fn gcm_siv_in_place<P, const KEY_LEN: usize>()
 where
-    P: Permutation<KEY_LEN> + GcmSivPermutation,
+    P: Permutation<KEY_LEN> + GCMSIVPermutation,
 {
     TestFrameworkAEADInPlace::new()
         .test_key::<KEY_LEN, 12, 16, _>(&make_key::<P, GCM_SIV, KEY_LEN>(), &mut rng());

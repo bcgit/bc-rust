@@ -39,15 +39,16 @@
 use bouncycastle_core::hazmat::{BlockPermutation, FixedSeedRNG, KeyExpansion, finish_token};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromAnyKeyMaterial, FromKeyMaterial,
-    MacGenerationKey, MacVerificationKey,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromAnyKeyMaterial, FromKeyMaterial,
+    MACGenerationKey, MACVerificationKey,
 };
 use bouncycastle_core::traits::{
-    Hash, HashAlgParams, HashOneShot, KDF, MACGenerator, MACVerifier, Suspendable, XOF, XOFSqueezer,
+    Hash, HashAlgParams, HashOneShot, KDF, MACGenerator, MACVerifier, Suspendable, XOFOneShot,
+    XOFSqueezer,
 };
 use bouncycastle_digest::blake3::{BLAKE3, BLAKE3DeriveKey, BLAKE3KeyedHashKey, BLAKE3Squeezer};
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams, MAX_HMAC_OUTPUT_LEN};
-use bouncycastle_digest::hmac::{HMACParams, HmacKey};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 use bouncycastle_digest::pbkdf2::PBKDF2;
 use bouncycastle_digest::ripemd::RIPEMD160;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
@@ -589,7 +590,7 @@ where
         for i in 0..2 {
             let k = bytes_of(&format!("HMAC-{name} key {len} {i}"), len);
             *material = mac_key(&k);
-            let key = scan.run(|| HmacKey::<H>::from_key_material(&*material)).unwrap();
+            let key = scan.run(|| HMACKey::<H>::from_key_material(&*material)).unwrap();
             let trace = hmac_trace::<H>("key", &k, &msgs[i]);
             assert_eq!(key.mac(&msgs[i])[..], trace.tag[..], "not RFC 2104's tag");
             scan.clean(&op(what), &trace.key_parts);
@@ -597,7 +598,7 @@ where
         }
     }
 
-    let mut key = Box::new(HmacKey::<H>::from_key_material(&*material).unwrap());
+    let mut key = Box::new(HMACKey::<H>::from_key_material(&*material).unwrap());
     let mut tag = Box::new([0u8; N]);
     for i in 0..2 {
         let raw = bytes_of(&format!("HMAC-{name} key 64 {i}"), 64);
@@ -605,7 +606,7 @@ where
         let mut values = trace.key_parts.clone();
         values.extend(trace.message_parts.iter().cloned());
         values.push(named("message", &msgs[i]));
-        *key = HmacKey::<H>::from_key_material(&mac_key(&raw)).unwrap();
+        *key = HMACKey::<H>::from_key_material(&mac_key(&raw)).unwrap();
         msg.copy_from_slice(&msgs[i]);
 
         assert_eq!(scan.run(|| key.mac_out(&msg, &mut tag)), N);
@@ -707,7 +708,7 @@ fn hkdf<H: Chaining + HKDFParams>(scan: &mut Scan, name: &str) {
     let op = |what: &str| format!("HKDF-{name} {what}");
     let salt_bytes = bytes_of(&format!("HKDF-{name} salt"), 32);
     let salt = Box::new(mac_key(&salt_bytes));
-    let kdf = Box::new(HKDF::<H>::new_with_salt(&*salt).unwrap());
+    let kdf = Box::new(HKDF::<H>::new().with_salt(&*salt).unwrap());
     let info = b"symmetric stack harness";
     // Two and a half blocks of output, so that the last is cut short.
     let len = 2 * H::OUTPUT_LEN + H::OUTPUT_LEN / 2;
@@ -998,7 +999,7 @@ fn blake3(scan: &mut Scan, len: usize, size: &str) {
         scan.clean(&op("hash_out"), &values);
         scan.pair(i, &op("hash_out"), &out[..32]);
 
-        assert_eq!(scan.run(|| BLAKE3::new().xof_out(&msg, &mut out[..])), 200);
+        assert_eq!(scan.run(|| BLAKE3::xof_out(&msg, &mut out[..])), 200);
         assert_eq!(out[..], root.root_bytes(200)[..], "not BLAKE3's output");
         scan.clean(&op("xof_out"), &values);
         scan.pair(i, &op("xof_out"), &out[..]);
@@ -1250,8 +1251,8 @@ fn siv_trace<P: KeyExpansion<KL> + BlockPermutation<16>, const KL: usize>(
 fn gcm_siv<K, P, const KL: usize>(scan: &mut Scan, name: &str)
 where
     K: FromKeyMaterial<KL>
-        + AeadInPlaceEncryptionKey<KL, 12, 16>
-        + AeadInPlaceDecryptionKey<KL, 12, 16>,
+        + AEADInPlaceEncryptionKey<KL, 12, 16>
+        + AEADInPlaceDecryptionKey<KL, 12, 16>,
     P: KeyExpansion<KL> + BlockPermutation<16>,
 {
     let op = |what: &str| format!("{name}-GCM-SIV {what}");
@@ -1287,7 +1288,7 @@ where
         scan.report_only = report_only;
 
         buf.copy_from_slice(&pt);
-        *tag = scan.run(|| k.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf)).unwrap();
+        *tag = scan.run(|| k.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf)).unwrap().1;
         assert_eq!(*tag, trace.tag, "not RFC 8452's tag");
         assert_eq!(buf[..], ct[..], "not RFC 8452's ciphertext");
         scan.clean(&op("encrypt_detached_inplace_nonce"), &values);
@@ -1295,7 +1296,7 @@ where
 
         buf.copy_from_slice(&pt);
         *rng = FixedSeedRNG::new(nonce);
-        let (drawn, drawn_tag) =
+        let (drawn, _, drawn_tag) =
             scan.run(|| k.encrypt_detached_inplace(&mut *rng, &aad, &mut buf)).unwrap();
         assert_eq!((drawn, drawn_tag), (nonce, trace.tag), "not the drawn nonce's tag");
         assert_eq!(buf[..], ct[..], "not RFC 8452's ciphertext");

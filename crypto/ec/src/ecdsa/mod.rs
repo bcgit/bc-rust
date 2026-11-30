@@ -1,6 +1,6 @@
 //! ECDSA over seven curves and any hash: key generation (FIPS 186-5 Appendix A.2.1), signature
 //! generation (Section 6.4.1) and verification (Section 6.4.2), written once over
-//! [`crate::curve::Curve`] and [`EcdsaHash`](ecdsa::EcdsaHash), which every SHA-2 and
+//! [`crate::curve::Curve`] and [`ECDSAHash`], which every SHA-2 and
 //! SHA-3 hash implements. The algorithm is
 //! [`ECDSA<C, H>`](ecdsa::ECDSA) for a curve marker `C` from [`bouncycastle_ec`](crate) and a hash `H`,
 //! named `ECDSA-P256-SHA256` and so on, at the lesser of the curve's and the hash's strength;
@@ -8,10 +8,9 @@
 //! [`ECDSAPrivateKey<C, H>`](keys::ECDSAPrivateKey) name their pairing in full, with no default
 //! hash, since the customary pairing (SHA-256 for the 256-bit curves, SHA-384 for the 384-bit
 //! ones, SHA-512 for P-521 and brainpoolP512r1) is a convention that moves; the aliases
-//! [`ECDSAP256`](ecdsa::ECDSAP256) and siblings spell today's. A pair is
-//! generated from the curve's marker through [`SignatureKeyPair`](keys_common::SignatureKeyPair)
-//! (`P256::generate_signature_key_pair::<SHA256>(&mut rng)`) or [`keys::keygen`]; both take the
-//! hash spelled out. The private key signs
+//! [`ECDSAP256`] and siblings spell today's. A pair is
+//! generated on the private key type, the hash spelled out
+//! (`ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)`). The private key signs
 //! through the `core` key role traits, [`SigningKey`](bouncycastle_core::signature_key::SigningKey)
 //! with a random per-message `k` (Section 6.3.1, Appendix A.3.1) and
 //! [`DeterministicSigningKey`](bouncycastle_core::signature_key::DeterministicSigningKey) with
@@ -30,26 +29,27 @@
 //! differ; `sign_deterministic` takes no RNG and reproduces the same signature every time:
 //!
 //! ```
+//! use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 //! use bouncycastle_ec::P256;
 //! use bouncycastle_ec::prelude::*;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA256;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = P256::generate_signature_key_pair::<SHA256>(&mut rng)?;
+//! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
 //! let message = b"the message to sign";
 //!
-//! // ECDSA takes no context: the traits' `ctx` is `None` or empty, and anything else is refused.
-//! let random = sk.sign(&mut rng, message, None)?;
-//! assert_ne!(random, sk.sign(&mut rng, message, None)?, "a fresh k each time");
+//! // ECDSA takes no context: the traits' `ctx` is `()`.
+//! let random = sk.sign(message, (), &mut rng)?;
+//! assert_ne!(random, sk.sign(message, (), &mut rng)?, "a fresh k each time");
 //!
-//! let deterministic = sk.sign_deterministic(message, None)?;
-//! assert_eq!(deterministic, sk.sign_deterministic(message, None)?, "RFC 6979");
+//! let deterministic = sk.sign_deterministic(message, ())?;
+//! assert_eq!(deterministic, sk.sign_deterministic(message, ())?, "RFC 6979");
 //!
 //! // One verifier for both.
-//! pk.verify(message, None, &random)?;
-//! pk.verify(message, None, &deterministic)?;
-//! assert!(pk.verify(b"a different message", None, &random).is_err());
+//! pk.verify(message, (), &random)?;
+//! pk.verify(message, (), &deterministic)?;
+//! assert!(pk.verify(b"a different message", (), &random).is_err());
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
@@ -57,31 +57,32 @@
 //! when the signer is created, so the worker itself only hashes:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{
 //!     DeterministicSigningKey, OneShotVerifyingKey, SigningKey, VerifyingKey,
 //! };
 //! use bouncycastle_core::traits::{AlgorithmInfo, SignatureSigner, SignatureVerifier};
 //! use bouncycastle_ec::P256;
-//! use bouncycastle_ec::ecdsa::keys_common::SignatureKeyPair;
+//! use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA256;
 //!
-//! let (pk, sk) = P256::generate_signature_key_pair::<SHA256>(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //!
-//! let mut signer = sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), None)?;
+//! let mut signer = sk.create_signer((), &mut HashDRBG_SHA512::new_from_os())?;
 //! assert_eq!(signer.alg_name(), "ECDSA-P256-SHA256");
 //! signer.do_update(b"the first chunk, ");
 //! signer.do_update(b"then the second");
 //! let signature = signer.do_final()?;
 //!
-//! let mut verifier = pk.create_verifier(None)?;
+//! let mut verifier = pk.create_verifier(())?;
 //! verifier.do_update(b"the first chunk, then the second");
 //! verifier.do_verify_final(&signature)?;
 //!
-//! let mut signer = sk.create_signer_deterministic(None)?;
+//! let mut signer = sk.create_signer_deterministic(())?;
 //! assert_eq!(signer.alg_name(), "ECDetDSA-P256-SHA256");
 //! signer.do_update(b"the first chunk, then the second");
-//! pk.verify(b"the first chunk, then the second", None, &signer.do_final()?)?;
+//! pk.verify(b"the first chunk, then the second", (), &signer.do_final()?)?;
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
@@ -92,23 +93,24 @@
 //! at least the key pair's when signing:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 //! use bouncycastle_core::traits::{Algorithm, PublicKey};
 //! use bouncycastle_ec::P256;
-//! use bouncycastle_ec::ecdsa::ecdsa::ECDSA;
-//! use bouncycastle_ec::ecdsa::keys::ECDSAPublicKey;
-//! use bouncycastle_ec::ecdsa::keys_common::SignatureKeyPair;
+//! use bouncycastle_ec::ecdsa::ECDSA;
+//! use bouncycastle_ec::ecdsa::ECDSAPublicKey;
+//! use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::{SHA256, SHA384};
 //! use bouncycastle_digest::sha3::SHA3_256;
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = P256::generate_signature_key_pair::<SHA256>(&mut rng)?;
+//! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
 //!
 //! let sk_sha384 = sk.with_hash::<SHA384>();
-//! let sig = sk_sha384.sign(&mut rng, b"message", None)?;
+//! let sig = sk_sha384.sign(b"message", (), &mut rng)?;
 //! let pk_sha384 = ECDSAPublicKey::<P256, SHA384>::from_bytes(&pk.encode())?;
-//! pk_sha384.verify(b"message", None, &sig)?;
+//! pk_sha384.verify(b"message", (), &sig)?;
 //! assert_eq!(ECDSA::<P256, SHA384>::ALG_NAME, "ECDSA-P256-SHA384");
 //! assert_eq!(ECDSA::<P256, SHA3_256>::ALG_NAME, "ECDSA-P256-SHA3-256");
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
@@ -119,14 +121,14 @@
 //! malformed input rather than reinterpreting it:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA256;
 //! use bouncycastle_core::traits::{PrivateKey, PublicKey};
 //! use bouncycastle_ec::P256;
-//! use bouncycastle_ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey};
-//! use bouncycastle_ec::ecdsa::keys_common::SignatureKeyPair;
+//! use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 //!
-//! let (pk, sk) = P256::generate_signature_key_pair::<SHA256>(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //!
 //! let pk_bytes = pk.encode();
 //! assert_eq!(pk_bytes[0], 0x04);
@@ -145,29 +147,30 @@
 //! decodes it around the role traits:
 //!
 //! ```
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 //! use bouncycastle_ec::P256;
 //! use bouncycastle_ec::ecdsa::der;
-//! use bouncycastle_ec::ecdsa::keys_common::SignatureKeyPair;
+//! use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_digest::sha2::SHA256;
 //!
-//! let (pk, sk) = P256::generate_signature_key_pair::<SHA256>(&mut HashDRBG_SHA512::new_from_os())?;
-//! let raw = sk.sign(&mut HashDRBG_SHA512::new_from_os(), b"message", None)?;
+//! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut HashDRBG_SHA512::new_from_os())?;
+//! let raw = sk.sign(b"message", (), &mut HashDRBG_SHA512::new_from_os())?;
 //! let mut encoded = [0u8; der::max_len(32)];
 //! let len = der::encode(&raw[..32], &raw[32..], &mut encoded);
 //!
 //! let mut decoded = [0u8; 64];
 //! let (r, s) = decoded.split_at_mut(32);
 //! der::decode(&encoded[..len], r, s).expect("a well-formed SEQUENCE { r, s }");
-//! pk.verify(b"message", None, &decoded)?;
+//! pk.verify(b"message", (), &decoded)?;
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
 //! # Status
 //!
 //! Seven curves, P-256, P-384, P-521, secp256k1, brainpoolP256r1, brainpoolP384r1 and
-//! brainpoolP512r1, under any hash that implements [`EcdsaHash`](ecdsa::EcdsaHash):
+//! brainpoolP512r1, under any hash that implements [`ECDSAHash`]:
 //! the SHA-2 family, SHA-3 and SM3, and RIPEMD-160 for verification only; the SHAKE pairings of
 //! FIPS 186-5 (an XOF in place of the hash) are not implemented. The conventional pairing of
 //! each curve has an alias and is what the CLI offers. Tested against the CAVP SigGen and SigVer sets for P-256, P-384 and P-521 under
@@ -205,7 +208,7 @@
 //! stack wipe (see the Security Considerations); `encode` is also `encode_out`'s, and the final is
 //! the larger of the random and the deterministic signer's, on a signer held in a `Box`:
 //!
-//! | Curve                              | `from_bytes` | `encode` | `pub_key`   | `keygen` | `create_signer` | `sign_out` | `sign_deterministic_out` | final  |
+//! | Curve                              | `from_bytes` | `encode` | `pub_key`   | `generate` | `create_signer` | `sign_out` | `sign_deterministic_out` | final  |
 //! |------------------------------------|--------------|----------|-------------|----------|-----------------|------------|--------------------------|--------|
 //! | P-256, secp256k1, brainpoolP256r1  | 1,656        | 632      | 4,776       | 5,240    | 5,768           | 6,344      | 6,200                    | 5,976  |
 //! | P-384, brainpoolP384r1             | 1,656        | 632      | 6,088       | 6,776    | 7,304           | 8,280      | 7,976                    | 7,640  |
@@ -257,10 +260,10 @@
 //! - **A hash whose collision resistance is broken verifies and does not sign.** Signing and
 //!   key-pair generation require
 //!   [`CollisionResistantHash`](bouncycastle_core::traits::CollisionResistantHash), which
-//!   RIPEMD-160 lacks; see [`ECDSA`](ecdsa::ECDSA) for the hazmat wrapper that opts back in.
+//!   RIPEMD-160 lacks; see [`ECDSA`] for the hazmat wrapper that opts back in.
 //! - **The stack used to load, encode or generate a private key, to derive its public key, to
 //!   draw `k` and to sign is overwritten afterwards**: after `from_bytes`, `encode`,
-//!   `encode_out`, `pub_key`, `keygen`, `create_signer`, `sign_out` and the signers' finals,
+//!   `encode_out`, `pub_key`, `generate`, `create_signer`, `sign_out` and the signers' finals,
 //!   by 512 bytes after an encoding, 1,536 after `from_bytes` and, after the others, by 4,608 to
 //!   9,472 bytes by curve, sized from measurements of optimised x86-64 builds with rustc 1.88
 //!   and 1.97 and checked by `dev_scripts/check_ecdsa_stack.sh`, which covers those builds only.
@@ -268,14 +271,17 @@
 //!   `do_final` takes it by value, the place it was moved from is the caller's to look after, as
 //!   is a key the caller moves out of the `Result` it was returned in, or the array `encode`
 //!   returns.
-//! - **`ctx` must be absent or empty.** ECDSA has no context input (FIPS 186-5 Sections 6.4.1
-//!   and 6.4.2 list none), so nothing could bind one into a signature. A non-empty `ctx` is
-//!   refused with `SignatureError::LengthError` by every constructor and one-shot, signing and
-//!   verifying, rather than dropped. A protocol that needs the binding puts the context in the
-//!   message it signs.
+//! - **There is no context.** ECDSA has no context input (FIPS 186-5 Sections 6.4.1 and 6.4.2
+//!   list none), so nothing could bind one into a signature, and `ctx` is `()`. A protocol that
+//!   needs the binding puts the context in the message it signs.
 
 pub mod der;
-pub mod ecdsa;
-pub mod keys;
-pub mod keys_common;
+pub(crate) mod ecdsa;
+pub(crate) mod keys;
+
+pub use ecdsa::{
+    ECDSA, ECDSABp256r1, ECDSABp384r1, ECDSABp512r1, ECDSAHash, ECDSAP256, ECDSAP384, ECDSAP521,
+    ECDSASecp256K1, ECDSASigner, ECDSAVerifier, ECDetDSASigner,
+};
+pub use keys::{ECDSAPrivateKey, ECDSAPublicKey};
 pub(in crate::ecdsa) mod rfc6979;

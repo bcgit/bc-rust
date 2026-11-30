@@ -1,20 +1,20 @@
 //! PBKDF2 against RFC 7914 Section 11's PBKDF2-HMAC-SHA-256 vectors and RFC 8018 Section 5.2's
-//! steps by hand, with the limits, the typing of the output and the [`KDF`] trait's rules.
+//! steps by hand, with the limits, and the typing of the output.
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex::decode as hex_decode;
-use bouncycastle_core::kdf_params::KdfDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
-use bouncycastle_core::traits::{Algorithm, HashOneShot, KDF};
-use bouncycastle_digest::hmac::HmacKey;
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
+use bouncycastle_core::traits::{Algorithm, HashOneShot};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
+use bouncycastle_digest::pbkdf2::hazmat::pbkdf2_into;
 use bouncycastle_digest::pbkdf2::{
     PBKDF2, PBKDF2_HMAC_SHA3_256, PBKDF2_HMAC_SHA224, PBKDF2_HMAC_SHA256, PBKDF2_HMAC_SHA384,
     PBKDF2_HMAC_SHA512,
 };
-use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_digest::sha2::{SHA256, SHA512};
 use core::num::NonZeroU32;
 
 /// RFC 7914 Section 11: (P, S, c, DK), with dkLen = 64.
@@ -42,10 +42,22 @@ fn password(bytes: &[u8]) -> KeyMaterial<256> {
     KeyMaterial::<256>::from_bytes_as_type(bytes, KeyType::Unknown).unwrap()
 }
 
+/// `len` bytes from `password` under `salt` and `count` iterations.
+fn derive<H: HMACParams>(
+    password: &dyn KeyMaterialTrait,
+    salt: &[u8],
+    count: u32,
+    len: usize,
+) -> KeyMaterial<64> {
+    let mut out = KeyMaterial::<64>::new();
+    assert_eq!(PBKDF2::<H>::derive_out(password, salt, c(count), len, &mut out), Ok(len));
+    out
+}
+
 /// HMAC-SHA256 under `key` over `parts`, through the key object.
 fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let key = KeyMaterial::<144>::from_bytes_as_type(key, KeyType::MACKey).unwrap();
-    HmacKey::<SHA256>::from_key_material_allow_weak(&key).unwrap().mac(&parts.concat())
+    HMACKey::<SHA256>::from_key_material_allow_weak(&key).unwrap().mac(&parts.concat())
 }
 
 #[test]
@@ -57,10 +69,6 @@ fn rfc_7914_section_11() {
             PBKDF2_HMAC_SHA256::derive_out(&password(p), s, c(count), 64, &mut out).unwrap();
         assert_eq!(written, 64);
         assert_eq!(out.ref_to_bytes(), &expected[..], "c = {count}");
-
-        // The same through the trait, on an instance.
-        let kdf = PBKDF2_HMAC_SHA256::new(s, c(count));
-        assert_eq!(kdf.derive_key(&password(p), &[], 64).unwrap().ref_to_bytes(), &expected[..]);
     }
 }
 
@@ -111,40 +119,31 @@ fn matches_the_xor_of_the_prf_iterates() {
 }
 
 /// RFC 8018 Appendix B.1.1 through the function: a password longer than the hash's block keys
-/// HMAC as its hash does, whether it arrives as one key or several; one of exactly a block
-/// does not.
+/// HMAC as its hash does, whether it arrives as one key or, through the hazmat form, several;
+/// one of exactly a block does not.
 #[test]
 fn a_long_password_is_hashed_as_hmac_does() {
-    let kdf = PBKDF2_HMAC_SHA256::new(b"salt", c(3));
+    let kdf = |p: &[u8]| derive::<SHA256>(&password(p), b"salt", 3, 48);
+    let split = |a: &[u8], b: &[u8]| {
+        let mut out = [0u8; 48];
+        let keys: [&dyn KeyMaterialTrait; 2] = [&password(a), &password(b)];
+        assert_eq!(pbkdf2_into::<SHA256>(&keys, b"salt", c(3), &mut out), Ok(48));
+        out
+    };
     let long = [0x42u8; 65];
-    let expected = kdf.derive_key(&password(&SHA256::hash(&long)), &[], 48).unwrap();
-    assert_eq!(
-        kdf.derive_key(&password(&long), &[], 48).unwrap().ref_to_bytes(),
-        expected.ref_to_bytes()
-    );
-    let (a, b) = (password(&long[..40]), password(&long[40..]));
-    assert_eq!(
-        kdf.derive_key_from_multiple(&[&a, &b], &[], 48).unwrap().ref_to_bytes(),
-        expected.ref_to_bytes()
-    );
+    let expected = kdf(&SHA256::hash(&long));
+    assert_eq!(kdf(&long).ref_to_bytes(), expected.ref_to_bytes());
+    assert_eq!(&split(&long[..40], &long[40..])[..], expected.ref_to_bytes());
 
     let block = [0x42u8; 64];
-    let whole = kdf.derive_key(&password(&block), &[], 48).unwrap();
-    assert_ne!(
-        whole.ref_to_bytes(),
-        kdf.derive_key(&password(&SHA256::hash(&block)), &[], 48).unwrap().ref_to_bytes()
-    );
-    let (a, b) = (password(&block[..1]), password(&block[1..]));
-    assert_eq!(
-        kdf.derive_key_from_multiple(&[&a, &b], &[], 48).unwrap().ref_to_bytes(),
-        whole.ref_to_bytes()
-    );
+    let whole = kdf(&block);
+    assert_ne!(whole.ref_to_bytes(), kdf(&SHA256::hash(&block)).ref_to_bytes());
+    assert_eq!(&split(&block[..1], &block[1..])[..], whole.ref_to_bytes());
 }
 
 #[test]
 fn bad_requests_are_refused_with_the_buffer_zeroized() {
     let p = password(b"password");
-    let kdf = PBKDF2_HMAC_SHA256::new(b"salt", c(2));
     let stale = || {
         let mut out = KeyMaterial::<32>::new();
         out.set_bytes_as_type(&[0xAA; 32], KeyType::CryptographicRandom).unwrap();
@@ -154,29 +153,19 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
         assert!(matches!(r, Err(KDFError::InvalidLength(_))), "{what}");
         assert_eq!((out.key_type(), out.key_len()), (KeyType::Zeroized, 0), "{what}");
     };
+    let derive_out = |len: usize, out: &mut KeyMaterial<32>| {
+        PBKDF2_HMAC_SHA256::derive_out(&p, b"salt", c(2), len, out)
+    };
 
     let mut out = stale();
-    refused(kdf.derive_key_out(&p, &[], 0, &mut out), &out, "a zero length");
+    refused(derive_out(0, &mut out), &out, "a zero length");
     let mut out = stale();
-    refused(kdf.derive_key_out(&p, &[], 33, &mut out), &out, "more than the buffer holds");
-    let mut out = stale();
-    refused(kdf.derive_key_from_multiple_out(&[], &[], 16, &mut out), &out, "no keys");
-    // PBKDF2 has no fixed info, and says so through both forms.
-    let mut out = stale();
-    refused(kdf.derive_key_out(&p, b"info", 16, &mut out), &out, "fixed info");
-    let mut out = stale();
-    refused(kdf.derive_key_from_multiple_out(&[&p], b"i", 16, &mut out), &out, "fixed info");
-    // The static form refuses the same lengths.
-    let mut out = stale();
-    refused(PBKDF2_HMAC_SHA256::derive_out(&p, b"salt", c(2), 0, &mut out), &out, "zero, static");
-    let mut out = stale();
-    refused(PBKDF2_HMAC_SHA256::derive_out(&p, b"salt", c(2), 33, &mut out), &out, "long, static");
+    refused(derive_out(33, &mut out), &out, "more than the buffer holds");
 
-    // The buffer's whole capacity is fine, and the trait object works.
+    // The buffer's whole capacity is fine.
     let mut out = stale();
-    assert_eq!(kdf.derive_key_out(&p, &[], 32, &mut out), Ok(32));
-    let dyn_kdf: &dyn KDF = &kdf;
-    assert_eq!(dyn_kdf.derive_key(&p, &[], 32).unwrap().ref_to_bytes(), out.ref_to_bytes());
+    assert_eq!(derive_out(32, &mut out), Ok(32));
+    assert_eq!(out.ref_to_bytes(), &derive::<SHA256>(&p, b"salt", 2, 64).ref_to_bytes()[..32]);
 
     // Step 1's bound: (2^32 - 1) * hLen.
     assert_eq!(PBKDF2_HMAC_SHA256::MAX_LEN as u128, 32 * 0xFFFF_FFFFu128);
@@ -185,11 +174,11 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
     // buffer holds.
     let mut out = stale();
     assert_eq!(
-        kdf.derive_key_out(&p, &[], PBKDF2_HMAC_SHA256::MAX_LEN + 1, &mut out),
+        derive_out(PBKDF2_HMAC_SHA256::MAX_LEN + 1, &mut out),
         Err(KDFError::InvalidLength("derived key too long"))
     );
     assert_eq!(
-        kdf.derive_key_out(&p, &[], PBKDF2_HMAC_SHA256::MAX_LEN, &mut out),
+        derive_out(PBKDF2_HMAC_SHA256::MAX_LEN, &mut out),
         Err(KDFError::InvalidLength("the output buffer cannot hold dkLen bytes"))
     );
 }
@@ -206,42 +195,34 @@ fn the_output_is_typed_from_the_input() {
         do_hazardous_operations(&mut k, |k| k.set_security_strength(strength)).unwrap();
         k
     };
-    let label = |kdf: &dyn KDF, keys: &[&dyn KeyMaterialTrait], len: usize| {
-        let out = kdf.derive_key_from_multiple(keys, &[], len).unwrap();
+    fn label<H: HMACParams>(key: &dyn KeyMaterialTrait, len: usize) -> (KeyType, SecurityStrength) {
+        let out = derive::<H>(key, b"salt", 2, len);
         (out.key_type(), out.security_strength())
-    };
+    }
     let random = KeyType::CryptographicRandom;
     let unknown = (KeyType::Unknown, SecurityStrength::None);
-    let sha256 = PBKDF2_HMAC_SHA256::new(b"salt", c(2));
-    let sha512 = PBKDF2_HMAC_SHA512::new(b"salt", c(2));
 
-    assert_eq!(label(&sha256, &[&password(b"correct horse battery staple")], 32), unknown);
-    assert_eq!(label(&sha256, &[&KeyMaterial::<32>::new()], 32), unknown);
+    assert_eq!(label::<SHA256>(&password(b"correct horse battery staple"), 32), unknown);
+    assert_eq!(label::<SHA256>(&KeyMaterial::<32>::new(), 32), unknown);
     let unstated =
         KeyMaterial::<64>::from_bytes_as_type(&[0x33; 64], KeyType::SharedSecret).unwrap();
-    assert_eq!(label(&sha512, &[&unstated], 32), unknown);
+    assert_eq!(label::<SHA512>(&unstated, 32), unknown);
 
     let strong = typed(64, SecurityStrength::_256bit);
-    assert_eq!(label(&sha256, &[&strong], 64), (random, SecurityStrength::_128bit));
-    assert_eq!(label(&sha512, &[&strong], 64), (random, SecurityStrength::_256bit));
-    assert_eq!(label(&sha512, &[&strong], 16), (random, SecurityStrength::_128bit));
+    assert_eq!(label::<SHA256>(&strong, 64), (random, SecurityStrength::_128bit));
+    assert_eq!(label::<SHA512>(&strong, 64), (random, SecurityStrength::_256bit));
+    assert_eq!(label::<SHA512>(&strong, 16), (random, SecurityStrength::_128bit));
     assert_eq!(
-        label(&sha512, &[&typed(64, SecurityStrength::_112bit)], 64),
+        label::<SHA512>(&typed(64, SecurityStrength::_112bit), 64),
         (random, SecurityStrength::_112bit)
     );
     // Half a hash output seeds it; one byte less does not.
     assert_eq!(
-        label(&sha256, &[&typed(16, SecurityStrength::_128bit)], 32),
+        label::<SHA256>(&typed(16, SecurityStrength::_128bit), 32),
         (random, SecurityStrength::_128bit)
     );
-    assert_eq!(label(&sha256, &[&typed(15, SecurityStrength::_112bit)], 32), unknown);
-    assert_eq!(label(&sha512, &[&typed(31, SecurityStrength::_192bit)], 32), unknown);
-    // Two keys are credited together, at the stronger's strength; a password beside a key
-    // adds nothing and takes nothing away.
-    let (a, b) = (typed(14, SecurityStrength::_112bit), typed(16, SecurityStrength::_128bit));
-    assert_eq!(label(&sha256, &[&a], 32), unknown);
-    assert_eq!(label(&sha256, &[&a, &b], 32), (random, SecurityStrength::_128bit));
-    assert_eq!(label(&sha256, &[&b, &password(b"pw")], 32), (random, SecurityStrength::_128bit));
+    assert_eq!(label::<SHA256>(&typed(15, SecurityStrength::_112bit), 32), unknown);
+    assert_eq!(label::<SHA512>(&typed(31, SecurityStrength::_192bit), 32), unknown);
 }
 
 /// SP 800-132's figures for the key, the salt and the iteration count are the caller's to meet
@@ -249,13 +230,11 @@ fn the_output_is_typed_from_the_input() {
 /// change is noticed.
 #[test]
 fn no_minimum_is_enforced() {
-    let kdf = PBKDF2_HMAC_SHA256::new(b"", c(1));
-    let key = kdf.derive_key(&password(b"p"), &[], 1).unwrap();
-    assert_eq!(key.key_len(), 1);
+    assert_eq!(derive::<SHA256>(&password(b"p"), b"", 1, 1).key_len(), 1);
 }
 
 #[test]
-fn names_parameters_and_description() {
+fn names_and_parameters() {
     assert_eq!(PBKDF2_HMAC_SHA224::ALG_NAME, "PBKDF2-HMAC-SHA224");
     assert_eq!(PBKDF2_HMAC_SHA256::ALG_NAME, "PBKDF2-HMAC-SHA256");
     assert_eq!(PBKDF2_HMAC_SHA3_256::ALG_NAME, "PBKDF2-HMAC-SHA3-256");
@@ -263,28 +242,9 @@ fn names_parameters_and_description() {
     assert_eq!(PBKDF2_HMAC_SHA384::MAX_SECURITY_STRENGTH, SecurityStrength::_192bit);
     assert_eq!(PBKDF2_HMAC_SHA512::MAX_SECURITY_STRENGTH, SecurityStrength::_256bit);
 
-    let kdf = PBKDF2::<SHA256>::new(b"the salt", c(5));
-    assert_eq!(kdf.salt(), b"the salt");
-    assert_eq!(kdf.iterations().get(), 5);
-    #[allow(clippy::clone_on_copy)]
-    let copy = kdf.clone();
-    assert_eq!((copy.salt(), copy.iterations().get()), (&b"the salt"[..], 5));
-    // The description's engine is the KDF it describes.
-    let engine = kdf.engine().unwrap();
-    assert_eq!((engine.salt(), engine.iterations().get()), (&b"the salt"[..], 5));
-    let p = password(b"pw");
-    assert_eq!(
-        engine.derive_key(&p, &[], 40).unwrap().ref_to_bytes(),
-        kdf.derive_key(&p, &[], 40).unwrap().ref_to_bytes()
-    );
     // The salt and the count each change the output.
-    let base = kdf.derive_key(&p, &[], 32).unwrap();
-    assert_ne!(
-        PBKDF2::<SHA256>::new(b"the salt", c(6)).derive_key(&p, &[], 32).unwrap().ref_to_bytes(),
-        base.ref_to_bytes()
-    );
-    assert_ne!(
-        PBKDF2::<SHA256>::new(b"the salT", c(5)).derive_key(&p, &[], 32).unwrap().ref_to_bytes(),
-        base.ref_to_bytes()
-    );
+    let p = password(b"pw");
+    let base = derive::<SHA256>(&p, b"the salt", 5, 32);
+    assert_ne!(derive::<SHA256>(&p, b"the salt", 6, 32).ref_to_bytes(), base.ref_to_bytes());
+    assert_ne!(derive::<SHA256>(&p, b"the salT", 5, 32).ref_to_bytes(), base.ref_to_bytes());
 }

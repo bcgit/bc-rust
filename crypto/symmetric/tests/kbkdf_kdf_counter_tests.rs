@@ -8,7 +8,7 @@ mod common;
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex::decode as hex_decode;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, HashOneShot, KDF};
@@ -16,7 +16,7 @@ use bouncycastle_core_test_framework::kdf::TestFrameworkKDF;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_symmetric::kbkdf::{
     CounterPosition, CounterSize, KDF_Counter, KDF_Counter_HMAC_SHA3_256, KDF_Counter_HMAC_SHA256,
-    KDF_Counter_HMAC_SHA384, KDF_Counter_HMAC_SHA512, PRF_HMAC, Prf, fixed_input_out,
+    KDF_Counter_HMAC_SHA384, KDF_Counter_HMAC_SHA512, PRF, PRF_HMAC, fixed_input_out,
     fixed_input_out_len,
 };
 use common::{hmac_sha256, random};
@@ -74,19 +74,15 @@ fn matches_the_prf_of_counter_and_fixed_input() {
             expected.extend_from_slice(&hmac_sha256(&key, &[&input(i, fixed)]));
         }
         // 80 bytes: two whole blocks and half of a third.
-        let kdf = KDF_Counter_HMAC_SHA256::with_counter(r, position);
+        let kdf = KDF_Counter_HMAC_SHA256::new().with_counter(r, position);
         let out = kdf.derive_key(&k_in, fixed, 80).unwrap();
         assert_eq!(out.ref_to_bytes(), &expected[..80], "{r:?} {position:?}");
     }
     // The counter at the end of the fixed input data is the counter after it.
-    let at_end = KDF_Counter_HMAC_SHA256::with_counter(
-        CounterSize::_16bit,
-        CounterPosition::InFixedInput(fixed.len()),
-    );
-    let after = KDF_Counter_HMAC_SHA256::with_counter(
-        CounterSize::_16bit,
-        CounterPosition::AfterFixedInput,
-    );
+    let at_end = KDF_Counter_HMAC_SHA256::new()
+        .with_counter(CounterSize::_16bit, CounterPosition::InFixedInput(fixed.len()));
+    let after = KDF_Counter_HMAC_SHA256::new()
+        .with_counter(CounterSize::_16bit, CounterPosition::AfterFixedInput);
     assert_eq!(
         at_end.derive_key(&k_in, fixed, 80).unwrap().ref_to_bytes(),
         after.derive_key(&k_in, fixed, 80).unwrap().ref_to_bytes()
@@ -116,9 +112,9 @@ fn key_control_guard_appends_k0() {
         expected
             .extend_from_slice(&hmac_sha256(&key, &[&fixed[..5], &[i as u8], &fixed[5..], &k0]));
     }
-    let guarded =
-        KDF_Counter_HMAC_SHA256::with_counter(CounterSize::_8bit, CounterPosition::InFixedInput(5))
-            .with_key_control_guard();
+    let guarded = KDF_Counter_HMAC_SHA256::new()
+        .with_counter(CounterSize::_8bit, CounterPosition::InFixedInput(5))
+        .with_key_control_guard();
     assert_eq!(guarded.derive_key(&k_in, fixed, 64).unwrap().ref_to_bytes(), &expected[..]);
 
     let plain = KDF_Counter_HMAC_SHA256::new();
@@ -139,25 +135,19 @@ fn the_counter_bounds_the_length() {
         assert_eq!(CounterSize::from_bits(bits), None, "{bits} bits");
     }
 
-    let kdf = KDF_Counter_HMAC_SHA256::with_counter(
-        CounterSize::_8bit,
-        CounterPosition::BeforeFixedInput,
-    );
+    let kdf = KDF_Counter_HMAC_SHA256::new()
+        .with_counter(CounterSize::_8bit, CounterPosition::BeforeFixedInput);
     assert_eq!(kdf.max_len(), 255 * 32);
     assert_eq!(
-        KDF_Counter_HMAC_SHA512::with_counter(
-            CounterSize::_16bit,
-            CounterPosition::AfterFixedInput
-        )
-        .max_len(),
+        KDF_Counter_HMAC_SHA512::new()
+            .with_counter(CounterSize::_16bit, CounterPosition::AfterFixedInput)
+            .max_len(),
         65_535 * 64
     );
     assert_eq!(
-        KDF_Counter_HMAC_SHA256::with_counter(
-            CounterSize::_24bit,
-            CounterPosition::AfterFixedInput
-        )
-        .max_len(),
+        KDF_Counter_HMAC_SHA256::new()
+            .with_counter(CounterSize::_24bit, CounterPosition::AfterFixedInput)
+            .max_len(),
         16_777_215 * 32
     );
     assert_eq!(KDF_Counter_HMAC_SHA256::new().max_len() as u128, 32 * u32::MAX as u128);
@@ -204,8 +194,8 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
     assert_eq!(kdf.derive_key_out(&k_in, b"f", 32, &mut out), Ok(32));
 
     // A counter placed past the end of the fixed input data.
-    let past =
-        KDF_Counter_HMAC_SHA256::with_counter(CounterSize::_8bit, CounterPosition::InFixedInput(2));
+    let past = KDF_Counter_HMAC_SHA256::new()
+        .with_counter(CounterSize::_8bit, CounterPosition::InFixedInput(2));
     let mut out = stale();
     refused(past.derive_key_out(&k_in, b"f", 16, &mut out), &out, "a counter past the end");
     let mut out = stale();
@@ -338,7 +328,7 @@ fn names_strengths_and_description() {
     assert_eq!(KDF_Counter_HMAC_SHA256::MAX_SECURITY_STRENGTH, SecurityStrength::_128bit);
     assert_eq!(KDF_Counter_HMAC_SHA384::MAX_SECURITY_STRENGTH, SecurityStrength::_192bit);
     assert_eq!(KDF_Counter_HMAC_SHA512::MAX_SECURITY_STRENGTH, SecurityStrength::_256bit);
-    assert_eq!(<PRF_HMAC<SHA512> as Prf>::H_LEN, 64);
+    assert_eq!(<PRF_HMAC<SHA512> as PRF>::H_LEN, 64);
 
     // The default is Section 4.1's layout with a 32-bit counter.
     let kdf = KDF_Counter_HMAC_SHA256::default();
@@ -347,11 +337,9 @@ fn names_strengths_and_description() {
     assert!(!kdf.key_control_guard());
 
     // The description's engine is the KDF it describes, parameters included.
-    let described = KDF_Counter::<PRF_HMAC<SHA512>>::with_counter(
-        CounterSize::_16bit,
-        CounterPosition::InFixedInput(3),
-    )
-    .with_key_control_guard();
+    let described = KDF_Counter::<PRF_HMAC<SHA512>>::new()
+        .with_counter(CounterSize::_16bit, CounterPosition::InFixedInput(3))
+        .with_key_control_guard();
     let engine = described.engine().unwrap();
     assert_eq!(engine.r(), CounterSize::_16bit);
     assert_eq!(engine.position(), CounterPosition::InFixedInput(3));
@@ -367,11 +355,9 @@ fn names_strengths_and_description() {
 /// to what is left, whether the buffer is exactly `L` long or longer.
 #[test]
 fn a_partial_last_block_and_a_copy() {
-    let kdf = KDF_Counter_HMAC_SHA256::with_counter(
-        CounterSize::_16bit,
-        CounterPosition::InFixedInput(3),
-    )
-    .with_key_control_guard();
+    let kdf = KDF_Counter_HMAC_SHA256::new()
+        .with_counter(CounterSize::_16bit, CounterPosition::InFixedInput(3))
+        .with_key_control_guard();
     #[allow(clippy::clone_on_copy)]
     let copy = kdf.clone();
     assert_eq!(copy.r(), CounterSize::_16bit);

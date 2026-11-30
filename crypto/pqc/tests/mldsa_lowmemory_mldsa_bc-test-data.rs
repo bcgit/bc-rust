@@ -25,10 +25,10 @@ use bouncycastle_pqc::mldsa_lowmemory::mldsa::{
     MLDSA44_FULL_SK_LEN, MLDSA65_FULL_SK_LEN, MLDSA87_FULL_SK_LEN,
 };
 use bouncycastle_pqc::mldsa_lowmemory::{
-    MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
-    MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN,
-    MLDSA87_SK_LEN, MLDSA87PrivateKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait,
-    MLDSATrait, MuBuilder,
+    MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65,
+    MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA87,
+    MLDSA87_PK_LEN, MLDSA87_SK_LEN, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSAPrivateKeyTrait,
+    MLDSAPublicKeyTrait, MLDSATrait, MuBuilder,
 };
 
 const TEST_DATA_DIR: &str = "pqc/crypto/mldsa";
@@ -264,7 +264,8 @@ impl SigGenTestCase {
 
         match self.parameter_set.as_str() {
             "ML-DSA-44" => {
-                let sk = MLDSA44PrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
+                let sk =
+                    MLDSA44SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
 
                 // The vector is for the internal interface, so mu is built without the ctx framing.
                 let mut mb = BustedMuBuilder::do_init(&sk.tr()).unwrap();
@@ -288,7 +289,8 @@ impl SigGenTestCase {
                 );
             }
             "ML-DSA-65" => {
-                let sk = MLDSA65PrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
+                let sk =
+                    MLDSA65SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
 
                 // The vector is for the internal interface, so mu is built without the ctx framing.
                 let mut mb = BustedMuBuilder::do_init(&sk.tr()).unwrap();
@@ -304,7 +306,8 @@ impl SigGenTestCase {
                 assert_eq!(&sig, &*hex::decode(&self.signature).unwrap());
             }
             "ML-DSA-87" => {
-                let sk = MLDSA87PrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
+                let sk =
+                    MLDSA87SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
 
                 // The vector is for the internal interface, so mu is built without the ctx framing.
                 let mut mb = BustedMuBuilder::do_init(&sk.tr()).unwrap();
@@ -636,8 +639,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
         if self.no_context {
             BustedMuBuilder::compute_mu(&msg, tr).unwrap()
         } else {
-            let mut mb =
-                MuBuilder::from_tr(tr, Some(&hex::decode(&self.context).unwrap())).unwrap();
+            let mut mb = MuBuilder::from_tr(tr, &hex::decode(&self.context).unwrap()).unwrap();
             mb.do_update(&msg);
             mb.do_final()
         }
@@ -676,14 +678,14 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
 
                     let sig = sk
                         .as_prehash::<SHA512>()
-                        .sign_ph_deterministic(&ph, Some(&*hex::decode(&self.context).unwrap()))
+                        .sign_ph_deterministic(&ph, &*hex::decode(&self.context).unwrap())
                         .unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
 
                     pk.as_prehash::<SHA512>()
                         .verify_ph(
                             &SHA512::hash(&hex::decode(&self.msg).unwrap()),
-                            Some(&*hex::decode(&self.context).unwrap()),
+                            &*hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                         .unwrap_or_else(|_| {
@@ -710,7 +712,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                     } else {
                         pk.verify(
                             &hex::decode(&self.msg).unwrap(),
-                            Some(&hex::decode(&self.context).unwrap()),
+                            &hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                     }
@@ -748,14 +750,14 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
 
                     let sig = sk
                         .as_prehash::<SHA512>()
-                        .sign_ph_deterministic(&ph, Some(&*hex::decode(&self.context).unwrap()))
+                        .sign_ph_deterministic(&ph, &*hex::decode(&self.context).unwrap())
                         .unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
 
                     pk.as_prehash::<SHA512>()
                         .verify_ph(
                             &SHA512::hash(&hex::decode(&self.msg).unwrap()),
-                            Some(&*hex::decode(&self.context).unwrap()),
+                            &*hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                         .unwrap_or_else(|_| {
@@ -776,7 +778,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                     } else {
                         pk.verify(
                             &hex::decode(&self.msg).unwrap(),
-                            Some(&hex::decode(&self.context).unwrap()),
+                            &hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                     }
@@ -814,14 +816,14 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
 
                     let sig = sk
                         .as_prehash::<SHA512>()
-                        .sign_ph_deterministic(&ph, Some(&*hex::decode(&self.context).unwrap()))
+                        .sign_ph_deterministic(&ph, &*hex::decode(&self.context).unwrap())
                         .unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
 
                     pk.as_prehash::<SHA512>()
                         .verify_ph(
                             &SHA512::hash(&hex::decode(&self.msg).unwrap()),
-                            Some(&*hex::decode(&self.context).unwrap()),
+                            &*hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                         .unwrap();
@@ -837,7 +839,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                     } else {
                         pk.verify(
                             &hex::decode(&self.msg).unwrap(),
-                            Some(&hex::decode(&self.context).unwrap()),
+                            &hex::decode(&self.context).unwrap(),
                             &sig,
                         )
                     }

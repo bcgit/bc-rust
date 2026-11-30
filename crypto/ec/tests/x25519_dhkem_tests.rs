@@ -1,6 +1,10 @@
 //! X25519 as a KEM: DHKEM(X25519, HKDF-SHA256) of RFC 9180 Section 4.1, against the RFC 9180
 //! Appendix A.1 vectors and the core-test-framework KEM suites.
 
+use bouncycastle_core::traits::KeyPairFromSeed;
+
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
@@ -12,14 +16,14 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_core_test_framework::kem::{TestFrameworkKEM, TestFrameworkKEMKeys};
 use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams};
-use bouncycastle_ec::ed::x25519::{
-    DHKEM_SS_LEN, DHKEM_X25519_HKDF_SHA256, POINT_LEN, SCALAR_LEN, X25519, X25519PrivateKey,
-    X25519PublicKey, keygen, keygen_from_seed,
+use bouncycastle_ec::x25519::{
+    DHKEM_SS_LEN, DHKEM_X25519_HKDF_SHA256, PK_LEN, SK_LEN, X25519, X25519PrivateKey,
+    X25519PublicKey,
 };
 use bouncycastle_rng::{DefaultRNG, HashDRBG_SHA512};
 use bouncycastle_utils::secret::Secret;
 
-type X25519DHKEM = DHKEM<X25519, POINT_LEN, SCALAR_LEN, POINT_LEN, DHKEM_SS_LEN>;
+type X25519DHKEM = DHKEM<X25519, PK_LEN, SK_LEN, PK_LEN, DHKEM_SS_LEN>;
 
 /// The DHKEM values of one RFC 9180 Appendix A.1 vector set.
 struct Vector {
@@ -120,7 +124,8 @@ fn clamp(mut k: [u8; 32]) -> [u8; 32] {
 
 /// `keygen` with its error mapped, in the shape the KEM test framework takes.
 fn keygen_kem() -> Result<(X25519PublicKey, X25519PrivateKey), KEMError> {
-    keygen(&mut DefaultRNG::default()).map_err(|_| KEMError::KeyGenError("X25519 keygen failed"))
+    X25519PrivateKey::generate(&mut DefaultRNG::default())
+        .map_err(|_| KEMError::KeyGenError("X25519 keygen failed"))
 }
 
 /// `Encap` with the vector's ephemeral key: the RNG emits skEm, which keygen uses as the private
@@ -130,7 +135,7 @@ fn rfc9180_encaps() {
     for (i, v) in VECTORS.iter().enumerate() {
         let pk_r = X25519PublicKey::from_bytes(&decode_32(v.pk_rm)).unwrap();
         let mut rng = FixedSeedRNG::new(decode_32(v.sk_em));
-        let (ss, enc) = pk_r.encaps(&mut rng, ()).unwrap();
+        let (enc, ss) = pk_r.encaps(&mut rng, ()).unwrap();
         assert_eq!(enc, decode_32(v.enc), "vector {i}: enc");
         assert_eq!(enc, decode_32(v.pk_em), "vector {i}: enc = pkEm");
         assert_eq!(ss.ref_to_bytes(), decode_32(v.shared_secret), "vector {i}: shared_secret");
@@ -202,7 +207,7 @@ fn derive_key_pair_rejects_bad_ikm() {
 /// `encaps` rejects an RNG below 128 bits and accepts one at exactly 128 bits.
 #[test]
 fn encaps_rng_security_strength() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = X25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
     let mut weak = FixedSeedRNG::new([0x5A; 32]);
     weak.set_security_strength(SecurityStrength::_112bit);
@@ -240,7 +245,7 @@ impl RNG for FailingRNG {
 /// An RNG failure while generating the ephemeral key pair is passed through as the RNG's error.
 #[test]
 fn encaps_rng_passes_through_rng_failure() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = X25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     match pk.encaps(&mut FailingRNG, ()) {
         Err(KEMError::RNGError(RNGError::GenericError(_))) => { /* good */ }
         other => panic!("expected the RNG's error, got {other:?}"),
@@ -254,7 +259,7 @@ fn kem_framework() {
     // rejecting KEM. Every bit of enc is flipped: X25519 ignores bit 255 of a u-coordinate, but
     // enc is also in kem_context, so flipping any of its 256 bits changes the shared secret.
     TestFrameworkKEM::new(false, true)
-        .test_kem::<(), X25519PublicKey, X25519PrivateKey, POINT_LEN, DHKEM_SS_LEN>(
+        .test_kem::<(), X25519PublicKey, X25519PrivateKey, PK_LEN, DHKEM_SS_LEN>(
             keygen_kem,
             (),
             true,
@@ -264,7 +269,7 @@ fn kem_framework() {
 #[test]
 fn kem_keys_framework() {
     TestFrameworkKEMKeys::new()
-        .test_keys::<X25519PublicKey, X25519PrivateKey, POINT_LEN, SCALAR_LEN>(keygen_kem);
+        .test_keys::<X25519PublicKey, X25519PrivateKey, PK_LEN, SK_LEN>(keygen_kem);
 }
 
 /// Every public key in Wycheproof's `x25519_test.json` (testvectors_v1, tcId 32, 33, 63 to 68,
@@ -292,7 +297,7 @@ const LOW_ORDER_PUBLIC_KEYS: [&str; 14] = [
 /// both sides to reject.
 #[test]
 fn rejects_low_order_public_key() {
-    let (_, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (_, sk) = X25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
     for u in LOW_ORDER_PUBLIC_KEYS.map(decode_32) {
         match X25519PublicKey::from_bytes(&u)
@@ -323,12 +328,12 @@ fn private_key_encoding_is_clamped() {
     assert_eq!(out, clamp(raw));
 
     // A key from keygen_from_seed keeps the unclamped bytes, but is equal to the clamped one.
-    let (_, unclamped) = keygen_from_seed(&seed(VECTORS[0].sk_rm)).unwrap();
+    let (_, unclamped) = X25519PrivateKey::from_seed(&seed(VECTORS[0].sk_rm)).unwrap();
     assert!(unclamped == sk);
     assert_eq!(unclamped.encode(), clamp(raw));
     assert!(unclamped.clone() == sk);
 
-    let (_, other) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (_, other) = X25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert!(other != sk);
 }
 
@@ -351,28 +356,28 @@ fn public_key_encoding() {
 /// the buffers themselves): each leaves stale buffers zeroized when the key has small order.
 #[test]
 fn the_kem_workers_leave_stale_buffers_zeroized_on_a_small_order_key() {
-    let (_, sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    let zero_pk = X25519PublicKey::from_bytes(&[0u8; POINT_LEN]).unwrap();
+    let (_, sk) = X25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let zero_pk = X25519PublicKey::from_bytes(&[0u8; PK_LEN]).unwrap();
     let stale = || {
         KeyMaterial::<DHKEM_SS_LEN>::from_bytes_as_type(&[0xFF; DHKEM_SS_LEN], KeyType::Seed)
             .unwrap()
     };
 
     let encapsulator = zero_pk.create_encapsulator(()).unwrap();
-    let mut ct = [0xFFu8; POINT_LEN];
+    let mut ct = [0xFFu8; PK_LEN];
     let mut ss = stale();
     assert!(matches!(
         encapsulator.encaps_out(&mut HashDRBG_SHA512::new_from_os(), &mut ct, &mut ss),
         Err(KEMError::InvalidPublicKey(_))
     ));
-    assert_eq!(ct, [0u8; POINT_LEN]);
+    assert_eq!(ct, [0u8; PK_LEN]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
     assert_eq!(ss.key_len(), 0);
 
     let decapsulator = sk.create_decapsulator(()).unwrap();
     let mut ss = stale();
     assert!(matches!(
-        decapsulator.decaps_out(&[0u8; POINT_LEN], &mut ss),
+        decapsulator.decaps_out(&[0u8; PK_LEN], &mut ss),
         Err(KEMError::DecapsulationFailed)
     ));
     assert_eq!(ss.key_type(), KeyType::Zeroized);
@@ -382,7 +387,7 @@ fn the_kem_workers_leave_stale_buffers_zeroized_on_a_small_order_key() {
 /// The KEM roles name the KEM, not the function under it, and at X25519's strength.
 #[test]
 fn the_kem_workers_name_dhkem() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = X25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let encapsulator = pk.create_encapsulator(()).unwrap();
     let decapsulator = sk.create_decapsulator(()).unwrap();
     assert_eq!(encapsulator.alg_name(), "DHKEM(X25519, HKDF-SHA256)");
@@ -401,7 +406,7 @@ fn an_unfilled_key_makes_no_decapsulator() {
         Err(KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     ));
     assert!(matches!(
-        unfilled.decaps(&[9u8; POINT_LEN], ()),
+        unfilled.decaps(&[9u8; PK_LEN], ()),
         Err(KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     ));
 
@@ -409,23 +414,23 @@ fn an_unfilled_key_makes_no_decapsulator() {
     // refuses it, and the secret is left zeroized.
     let mut ss = KeyMaterial::<32>::from_bytes(&[7u8; 32]).unwrap();
     assert_eq!(
-        DHKEM::<X25519, 32, 32, 32, 32>::decap_out(&[9u8; POINT_LEN], &unfilled, &mut ss),
+        DHKEM::<X25519, 32, 32, 32, 32>::decap_out(&[9u8; PK_LEN], &unfilled, &mut ss),
         Err(KEMError::DecapsulationFailed)
     );
     assert_eq!(ss.key_type(), KeyType::Zeroized);
-    let mut dh = Secret::<[u8; POINT_LEN]>::new();
-    *dh = [0xFF; POINT_LEN];
-    let peer = X25519PublicKey::from_bytes(&[9u8; POINT_LEN]).unwrap();
+    let mut dh = Secret::<[u8; PK_LEN]>::new();
+    *dh = [0xFF; PK_LEN];
+    let peer = X25519PublicKey::from_bytes(&[9u8; PK_LEN]).unwrap();
     assert_eq!(
         <X25519 as DHKEMParams<32, 32, 32>>::dh_into(&unfilled, &peer, &mut dh),
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     );
-    assert_eq!(*dh, [0u8; POINT_LEN]);
+    assert_eq!(*dh, [0u8; PK_LEN]);
 
     // The generic authenticated forms, which reach the same hook: an unfilled sender key in
     // AuthEncap and an unfilled recipient key in AuthDecap, with the outputs left zeroized.
-    let filled = X25519PrivateKey::from_bytes(&[7u8; POINT_LEN]).unwrap();
-    let mut enc = [0xFFu8; POINT_LEN];
+    let filled = X25519PrivateKey::from_bytes(&[7u8; PK_LEN]).unwrap();
+    let mut enc = [0xFFu8; PK_LEN];
     let mut ss = KeyMaterial::<32>::from_bytes(&[7u8; 32]).unwrap();
     assert!(matches!(
         DHKEM::<X25519, 32, 32, 32, 32>::auth_encap_rng_out(
@@ -437,13 +442,11 @@ fn an_unfilled_key_makes_no_decapsulator() {
         ),
         Err(KEMError::InvalidPublicKey(_))
     ));
-    assert_eq!(enc, [0u8; POINT_LEN]);
+    assert_eq!(enc, [0u8; PK_LEN]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
     let mut ss = KeyMaterial::<32>::from_bytes(&[7u8; 32]).unwrap();
     assert_eq!(
-        DHKEM::<X25519, 32, 32, 32, 32>::auth_decap_out(
-            &[9u8; POINT_LEN], &unfilled, &peer, &mut ss
-        ),
+        DHKEM::<X25519, 32, 32, 32, 32>::auth_decap_out(&[9u8; PK_LEN], &unfilled, &peer, &mut ss),
         Err(KEMError::DecapsulationFailed)
     );
     assert_eq!(ss.key_type(), KeyType::Zeroized);
@@ -483,10 +486,10 @@ fn rfc9180_auth_encaps_and_auth_decaps() {
         let pk_s = X25519PublicKey::from_bytes(&decode_32(pk_sm)).unwrap();
         let sk_s = X25519PrivateKey::from_bytes(&decode_32(sk_sm)).unwrap();
 
-        let mut enc_out = [0xFFu8; POINT_LEN];
+        let mut enc_out = [0xFFu8; PK_LEN];
         let mut ss = KeyMaterial::<DHKEM_SS_LEN>::from_bytes(&[0xFF; 32]).unwrap();
         let mut rng = FixedSeedRNG::new(decode_32(sk_em));
-        assert_eq!(pk_r.auth_encaps_out(&mut rng, &sk_s, &mut enc_out, &mut ss), Ok(POINT_LEN));
+        assert_eq!(pk_r.auth_encaps_out(&mut rng, &sk_s, &mut enc_out, &mut ss), Ok(PK_LEN));
         assert_eq!(enc_out, decode_32(enc), "vector {i}: enc");
         assert_eq!(ss.ref_to_bytes(), decode_32(shared_secret), "vector {i}: shared_secret");
 
@@ -509,11 +512,11 @@ fn the_authenticated_forms_refuse_unusable_keys() {
     let unfilled = X25519PrivateKey::zeroized();
     let zeroized = KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
 
-    let mut enc_out = [0xFFu8; POINT_LEN];
+    let mut enc_out = [0xFFu8; PK_LEN];
     let mut ss = KeyMaterial::<DHKEM_SS_LEN>::from_bytes(&[0xFF; 32]).unwrap();
     let mut rng = FixedSeedRNG::new([0x5A; 64]);
     assert_eq!(pk_r.auth_encaps_out(&mut rng, &unfilled, &mut enc_out, &mut ss), Err(zeroized));
-    assert_eq!(enc_out, [0u8; POINT_LEN]);
+    assert_eq!(enc_out, [0u8; PK_LEN]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
 
     let zeroized = KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
@@ -521,7 +524,7 @@ fn the_authenticated_forms_refuse_unusable_keys() {
     assert_eq!(unfilled.auth_decaps_out(&enc, &pk_s, &mut ss), Err(zeroized));
     assert_eq!(ss.key_type(), KeyType::Zeroized);
 
-    let small_order = X25519PublicKey::from_bytes(&[0u8; POINT_LEN]).unwrap();
+    let small_order = X25519PublicKey::from_bytes(&[0u8; PK_LEN]).unwrap();
     let mut ss = KeyMaterial::<DHKEM_SS_LEN>::from_bytes(&[0xFF; 32]).unwrap();
     assert!(matches!(
         sk_r.auth_decaps_out(&enc, &small_order, &mut ss),

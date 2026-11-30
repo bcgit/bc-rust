@@ -30,6 +30,7 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::kdf_params::RawSharedSecret;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::signature_key::{
@@ -38,14 +39,14 @@ use bouncycastle::core::signature_key::{
 };
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::digest::sha2::SHA256;
-use bouncycastle::modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
-};
-use bouncycastle::modexp::rsa::rsaes_oaep::OaepParams;
-use bouncycastle::modexp::rsa::size::RsaSigningSize;
+use bouncycastle::modexp::rsa::OAEPParams;
+use bouncycastle::modexp::rsa::RSASigningSize;
 use bouncycastle::modexp::rsa::{
     RSA1024, RSA1536, RSA2048, RSA3072, RSA4096, RSA8192, rsa_1024, rsa_1536, rsa_2048, rsa_3072,
     rsa_4096, rsa_8192,
+};
+use bouncycastle::modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
 use bouncycastle::rng::DefaultRNG;
 
@@ -60,29 +61,29 @@ fn print_key_sizes() {
     println!("\nRSA-1024 (verification only)");
     println!("public key on disk (n || e): {} bytes", rsa_1024::PK_LEN);
     println!(
-        "size_of<RsaPublicComponents<RSA1024>>: {} bytes",
-        size_of::<RsaPublicKey<rsa_1024::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPublicComponents<RSA1024>>: {} bytes",
+        size_of::<RSAPublicKey<rsa_1024::RSA1024_PKCS1_v1_5_SHA256>>()
     );
     println!("signature: {} bytes", rsa_1024::SIG_LEN);
 
     println!("\nRSA-1536 (verification only)");
     println!("public key on disk (n || e): {} bytes", rsa_1536::PK_LEN);
     println!(
-        "size_of<RsaPublicComponents<RSA1536>>: {} bytes",
-        size_of::<RsaPublicKey<rsa_1536::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPublicComponents<RSA1536>>: {} bytes",
+        size_of::<RSAPublicKey<rsa_1536::RSA1536_PKCS1_v1_5_SHA256>>()
     );
     println!("signature: {} bytes", rsa_1536::SIG_LEN);
 
     println!("\nRSA-2048");
     println!("private key on disk (p||q||dP||dQ||qInv||e): {} bytes", rsa_2048::SK_LEN);
     println!(
-        "size_of<RsaPrivateComponents<RSA2048>>: {} bytes",
-        size_of::<RsaPrivateKey<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPrivateComponents<RSA2048>>: {} bytes",
+        size_of::<RSAPrivateKey<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>>()
     );
     println!("public key on disk (n || e): {} bytes", rsa_2048::PK_LEN);
     println!(
-        "size_of<RsaPublicComponents<RSA2048>>: {} bytes",
-        size_of::<RsaPublicKey<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPublicComponents<RSA2048>>: {} bytes",
+        size_of::<RSAPublicKey<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>>()
     );
     println!(
         "size_of<RSA2048KEMPrivateKey>: {} bytes",
@@ -99,13 +100,13 @@ fn print_key_sizes() {
     println!("\nRSA-3072");
     println!("private key on disk (p||q||dP||dQ||qInv||e): {} bytes", rsa_3072::SK_LEN);
     println!(
-        "size_of<RsaPrivateComponents<RSA3072>>: {} bytes",
-        size_of::<RsaPrivateKey<rsa_3072::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPrivateComponents<RSA3072>>: {} bytes",
+        size_of::<RSAPrivateKey<rsa_3072::RSA3072_PKCS1_v1_5_SHA256>>()
     );
     println!("public key on disk (n || e): {} bytes", rsa_3072::PK_LEN);
     println!(
-        "size_of<RsaPublicComponents<RSA3072>>: {} bytes",
-        size_of::<RsaPublicKey<rsa_3072::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPublicComponents<RSA3072>>: {} bytes",
+        size_of::<RSAPublicKey<rsa_3072::RSA3072_PKCS1_v1_5_SHA256>>()
     );
     println!(
         "size_of<RSA3072KEMPrivateKey>: {} bytes",
@@ -122,13 +123,13 @@ fn print_key_sizes() {
     println!("\nRSA-4096");
     println!("private key on disk (p||q||dP||dQ||qInv||e): {} bytes", rsa_4096::SK_LEN);
     println!(
-        "size_of<RsaPrivateComponents<RSA4096>>: {} bytes",
-        size_of::<RsaPrivateKey<rsa_4096::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPrivateComponents<RSA4096>>: {} bytes",
+        size_of::<RSAPrivateKey<rsa_4096::RSA4096_PKCS1_v1_5_SHA256>>()
     );
     println!("public key on disk (n || e): {} bytes", rsa_4096::PK_LEN);
     println!(
-        "size_of<RsaPublicComponents<RSA4096>>: {} bytes",
-        size_of::<RsaPublicKey<rsa_4096::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPublicComponents<RSA4096>>: {} bytes",
+        size_of::<RSAPublicKey<rsa_4096::RSA4096_PKCS1_v1_5_SHA256>>()
     );
     println!(
         "size_of<RSA4096KEMPrivateKey>: {} bytes",
@@ -145,13 +146,13 @@ fn print_key_sizes() {
     println!("\nRSA-8192");
     println!("private key on disk (p||q||dP||dQ||qInv||e): {} bytes", rsa_8192::SK_LEN);
     println!(
-        "size_of<RsaPrivateComponents<RSA8192>>: {} bytes",
-        size_of::<RsaPrivateKey<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPrivateComponents<RSA8192>>: {} bytes",
+        size_of::<RSAPrivateKey<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>>()
     );
     println!("public key on disk (n || e): {} bytes", rsa_8192::PK_LEN);
     println!(
-        "size_of<RsaPublicComponents<RSA8192>>: {} bytes",
-        size_of::<RsaPublicKey<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>>()
+        "size_of<RSAPublicComponents<RSA8192>>: {} bytes",
+        size_of::<RSAPublicKey<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>>()
     );
     println!(
         "size_of<RSA8192KEMPrivateKey>: {} bytes",
@@ -182,7 +183,7 @@ fn bench_1024_verify() {
         0xb909dd0f4c6014f2, 0x9c8a5810b6d05990, 0x40760d1f23fe9250, 0x90adb011a919575a,
         0x45e48572113cab28, 0xcb9ca9ec12000fc8, 0x91b4fcaf62a14595, 0xac9048a7a4f560af,
     ];
-    let pk = RsaPublicComponents::<RSA1024>::new(&n, 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA1024>::new(&n, 0x10001).unwrap();
     let mut sig = [0u8; 128];
     sig.copy_from_slice(
         &bouncycastle::core::hex::decode(
@@ -192,14 +193,14 @@ fn bench_1024_verify() {
     );
     let msg = bouncycastle::core::hex::decode("0000000000000000000000000000000000000000").unwrap();
 
-    if pk.key::<rsa_1024::RSASSA_PKCS1_v1_5_SHA256>().verify(&msg, None, &sig).is_ok() {
+    if pk.key::<rsa_1024::RSA1024_PKCS1_v1_5_SHA256>().verify(&msg, (), &sig).is_ok() {
         eprintln!("Verification succeeded!");
     } else {
         panic!("Verification failed! -- figure that out");
     }
 }
 
-fn genuine_2048_key() -> RsaPrivateComponents<RSA2048> {
+fn genuine_2048_key() -> RSAPrivateComponents<RSA2048> {
     let p: [u64; 16] = [
         0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9,
         0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788,
@@ -230,7 +231,7 @@ fn genuine_2048_key() -> RsaPrivateComponents<RSA2048> {
         0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51,
         0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
     ];
-    RsaPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .unwrap()
 }
 
@@ -240,31 +241,31 @@ fn genuine_2048_key() -> RsaPrivateComponents<RSA2048> {
 fn bench_2048_keygen() {
     eprintln!("RSA-2048/Keygen");
     let (pk, sk) = RSA2048::keygen(&mut DefaultRNG::default()).unwrap();
-    println!("{:x?}", pk.key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().encode());
-    println!("{}", sk.key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().encode().len());
+    println!("{:x?}", pk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode());
+    println!("{}", sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode().len());
 }
 
 fn bench_2048_sign() {
     eprintln!("RSA-2048/Sign");
     let sk = genuine_2048_key();
-    let sig = sk.key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, None).unwrap();
+    let sig = sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
     println!("{:x?}", sig);
 }
 
 fn bench_2048_verify() {
     eprintln!("RSA-2048/Verify");
     let sk = genuine_2048_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
-    let sig = sk.key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, None).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let sig = sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
 
-    if pk.key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().verify(MSG, None, &sig).is_ok() {
+    if pk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).is_ok() {
         eprintln!("Verification succeeded!");
     } else {
         panic!("Verification failed! -- figure that out");
     }
 }
 
-fn genuine_8192_key() -> RsaPrivateComponents<RSA8192> {
+fn genuine_8192_key() -> RSAPrivateComponents<RSA8192> {
     let p: [u64; 64] = [
         0xa9a87892c469b1e5, 0x038c3f4efcb198ac, 0xed4f14df1b8a1e1f, 0xef2330d78ee73020,
         0xd3093ddaf276904c, 0x94a438d69aeaff23, 0x48dbb3d700ad58ed, 0xbbd763b5346ff916,
@@ -355,24 +356,24 @@ fn genuine_8192_key() -> RsaPrivateComponents<RSA8192> {
         0xd1aac2fe108f98c0, 0x1e799537a42b3060, 0xdbcce6fc287e449b, 0x1985969e5afbc524,
         0x61ba61f820f83597, 0x65c8523f0767bccc, 0xde04e1644a214f9a, 0x9748f8d853be7131,
     ];
-    RsaPrivateComponents::<RSA8192>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA8192>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .unwrap()
 }
 
 fn bench_8192_sign() {
     eprintln!("RSA-8192/Sign");
     let sk = genuine_8192_key();
-    let sig = sk.key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, None).unwrap();
+    let sig = sk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
     println!("{:x?}", sig);
 }
 
 fn bench_8192_verify() {
     eprintln!("RSA-8192/Verify");
     let sk = genuine_8192_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
-    let sig = sk.key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, None).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let sig = sk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
 
-    if pk.key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().verify(MSG, None, &sig).is_ok() {
+    if pk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).is_ok() {
         eprintln!("Verification succeeded!");
     } else {
         panic!("Verification failed! -- figure that out");
@@ -434,7 +435,7 @@ const N_8192: [u64; 128] = [
 fn bench_2048_rsasve_encaps() {
     eprintln!("RSA-2048/RSASVE encaps");
     let pk = rsa_2048::RSA2048KEMPublicKey::new(&N_2048, 0x10001).unwrap();
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
     println!("{:x?}", ct);
     println!("{}", ss.key_len());
 }
@@ -444,12 +445,12 @@ fn bench_2048_rsasve_encaps() {
 fn bench_2048_rsasve_decaps() {
     eprintln!("RSA-2048/RSASVE decaps");
     let sk = rsa_2048::RSA2048KEMPrivateKey::from_bytes(
-        &genuine_2048_key().key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().encode(),
+        &genuine_2048_key().key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode(),
     )
     .unwrap();
     let mut ct = [0x5Au8; rsa_2048::CT_LEN];
     ct[0] = 0x01; // well inside (1, n - 1)
-    let ss = sk.decaps(&ct, ()).unwrap();
+    let ss = sk.decaps(&ct, RawSharedSecret).unwrap();
     println!("{}", ss.key_len());
 }
 
@@ -458,7 +459,7 @@ fn bench_2048_rsasve_decaps() {
 fn bench_8192_rsasve_encaps() {
     eprintln!("RSA-8192/RSASVE encaps");
     let pk = rsa_8192::RSA8192KEMPublicKey::new(&N_8192, 0x10001).unwrap();
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
     println!("{:x?}", ct);
     println!("{}", ss.key_len());
 }
@@ -468,12 +469,12 @@ fn bench_8192_rsasve_encaps() {
 fn bench_8192_rsasve_decaps() {
     eprintln!("RSA-8192/RSASVE decaps");
     let sk = rsa_8192::RSA8192KEMPrivateKey::from_bytes(
-        &genuine_8192_key().key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().encode(),
+        &genuine_8192_key().key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().encode(),
     )
     .unwrap();
     let mut ct = [0x5Au8; rsa_8192::CT_LEN];
     ct[0] = 0x01; // well inside (1, n - 1)
-    let ss = sk.decaps(&ct, ()).unwrap();
+    let ss = sk.decaps(&ct, RawSharedSecret).unwrap();
     println!("{}", ss.key_len());
 }
 
@@ -482,7 +483,7 @@ fn bench_8192_rsasve_decaps() {
 fn bench_2048_oaep_encaps() {
     eprintln!("RSA-2048/OAEP encaps");
     let pk = rsa_2048::RSA2048KEMPublicKey::new(&N_2048, 0x10001).unwrap();
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), OaepParams::<SHA256>::new(b"")).unwrap();
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), OAEPParams::<SHA256>::new(b"")).unwrap();
     println!("{:x?}", ct);
     println!("{}", ss.key_len());
 }
@@ -493,12 +494,12 @@ fn bench_2048_oaep_encaps() {
 fn bench_2048_oaep_decaps() {
     eprintln!("RSA-2048/OAEP decaps");
     let sk = rsa_2048::RSA2048KEMPrivateKey::from_bytes(
-        &genuine_2048_key().key::<rsa_2048::RSASSA_PKCS1_v1_5_SHA256>().encode(),
+        &genuine_2048_key().key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode(),
     )
     .unwrap();
     let mut ct = [0x5Au8; rsa_2048::CT_LEN];
     ct[0] = 0x01; // below n
-    let result = sk.decaps(&ct, OaepParams::<SHA256>::new(b""));
+    let result = sk.decaps(&ct, OAEPParams::<SHA256>::new(b""));
     println!("{}", result.is_err());
 }
 
@@ -507,7 +508,7 @@ fn bench_2048_oaep_decaps() {
 fn bench_8192_oaep_encaps() {
     eprintln!("RSA-8192/OAEP encaps");
     let pk = rsa_8192::RSA8192KEMPublicKey::new(&N_8192, 0x10001).unwrap();
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), OaepParams::<SHA256>::new(b"")).unwrap();
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), OAEPParams::<SHA256>::new(b"")).unwrap();
     println!("{:x?}", ct);
     println!("{}", ss.key_len());
 }
@@ -518,12 +519,12 @@ fn bench_8192_oaep_encaps() {
 fn bench_8192_oaep_decaps() {
     eprintln!("RSA-8192/OAEP decaps");
     let sk = rsa_8192::RSA8192KEMPrivateKey::from_bytes(
-        &genuine_8192_key().key::<rsa_8192::RSASSA_PKCS1_v1_5_SHA256>().encode(),
+        &genuine_8192_key().key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().encode(),
     )
     .unwrap();
     let mut ct = [0x5Au8; rsa_8192::CT_LEN];
     ct[0] = 0x01; // below n
-    let result = sk.decaps(&ct, OaepParams::<SHA256>::new(b""));
+    let result = sk.decaps(&ct, OAEPParams::<SHA256>::new(b""));
     println!("{}", result.is_err());
 }
 

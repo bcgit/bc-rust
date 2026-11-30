@@ -12,18 +12,18 @@
 //! spent by the call and must not be used again. `inner_state` returns the pad state, which is
 //! key-equivalent, by value: the copies that return and the caller's moves leave are the
 //! caller's to overwrite. Use the
-//! [`HMAC`] worker from [`HmacKey::create_generator`] unless the worker's borrow is what stands
+//! [`HMAC`] worker from [`HMACKey::create_generator`] unless the worker's borrow is what stands
 //! in the way.
 //!
 //! [`HMAC`]: crate::hmac::HMAC
-//! [`HmacKey::create_generator`]: bouncycastle_core::symmetric_key::MacGenerationKey::create_generator
+//! [`HMACKey::create_generator`]: bouncycastle_core::symmetric_key::MACGenerationKey::create_generator
 
-use crate::hmac::{HMACParams, HmacKey};
+use crate::hmac::{HMACKey, HMACParams};
 use bouncycastle_core::hazmat::finish_token;
 
 /// `H` after absorbing `K XOR ipad`, ready for the text: the start of RFC 2104 Section 2 step
 /// (4). What a worker's updates feed; [`finish_out`] is its other half.
-pub fn inner_state<HASH: HMACParams>(key: &HmacKey<HASH>) -> HASH {
+pub fn inner_state<HASH: HMACParams>(key: &HMACKey<HASH>) -> HASH {
     key.inner_state()
 }
 
@@ -34,7 +34,7 @@ pub fn inner_state<HASH: HMACParams>(key: &HmacKey<HASH>) -> HASH {
 /// after. Returns the number of bytes written. `inner` is finished where it sits and is spent
 /// by the call: finishing or feeding it again does not give an HMAC.
 pub fn finish_out<HASH: HMACParams>(
-    key: &HmacKey<HASH>,
+    key: &HMACKey<HASH>,
     inner: &mut HASH,
     out: &mut [u8],
 ) -> usize {

@@ -6,7 +6,7 @@
 //! stream holds to its frame, and which entry points release unauthenticated plaintext --
 //! independently of the known-answer vectors in the `aes` module's `aes_sp800_38c_tests.rs`,
 //! `aes_ccm_bc-test-data.rs` and `aes_ccm_wycheproof.rs`. The Appendix C file also carries the
-//! fixed-frame `CcmPacketEncryptor` / `CcmPacketDecryptor` pair's contract, the shared framework run and the
+//! fixed-frame `CCMPacketEncryptor` / `CCMPacketDecryptor` pair's contract, the shared framework run and the
 //! memory table, so none of those is repeated here.
 //!
 //! The one-shots are the mode's in-place pair on [`CCM`], which take any length; the streams are
@@ -21,8 +21,8 @@ use bouncycastle_core::hazmat::ElectronicCodeBook;
 use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDeclaredDecryptionKey, AeadDeclaredEncryptionKey, AeadDecryptionKey, AeadEncryptionKey,
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
@@ -68,7 +68,8 @@ fn seal<P: ElectronicCodeBook<TOY_LEN, TOY_LEN> + ModeNames + Clone>(
     plaintext: &[u8],
 ) -> (Vec<u8>, [u8; TAG_LEN]) {
     let mut buf = plaintext.to_vec();
-    let tag = declared_key::<P>().encrypt_detached_inplace_nonce(nonce, aad, &mut buf).unwrap();
+    let (_, tag) =
+        declared_key::<P>().encrypt_detached_inplace_nonce(nonce, aad, &mut buf).unwrap();
     (buf, tag)
 }
 
@@ -363,7 +364,7 @@ fn tag_length_changes_the_tag_but_not_the_ciphertext_and_tags_do_not_nest() {
             let key =
                 BlockCipherKey::<Toy, CCM<NONCE_LEN, $t>>::from_key_material(&toy_key()).unwrap();
             let mut buf = plaintext.clone();
-            let tag = key.encrypt_detached_inplace_nonce(&nonce, aad, &mut buf).unwrap();
+            let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, aad, &mut buf).unwrap();
             assert_eq!(buf, ct16, "ciphertext must not depend on TAG_LEN ({})", $t);
             key.decrypt_detached_inplace(&nonce, aad, &mut buf, &tag).unwrap();
             assert_eq!(buf, plaintext, "TAG_LEN={} round trip", $t);
@@ -418,7 +419,7 @@ fn every_permitted_nonce_length_works() {
         let nonce: [u8; N] = core::array::from_fn(|i| (i as u8).wrapping_mul(11).wrapping_add(3));
         let plaintext = message(100);
         let mut buf = plaintext.clone();
-        let tag = key.encrypt_detached_inplace_nonce(&nonce, b"aad", &mut buf).unwrap();
+        let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, b"aad", &mut buf).unwrap();
         assert_ne!(buf, plaintext, "nonce length {N}: must actually encrypt");
         let ct = buf.clone();
 
@@ -455,7 +456,7 @@ fn every_permitted_nonce_length_works() {
 /// Sec 6.2: "When the error message INVALID is returned, the payload P and the MAC T shall not
 /// be revealed." The in-place one-shot honours that -- the caller's buffer comes back zeroized --
 /// because it has the whole ciphertext before it starts. The stream cannot: Sec 6.2 recovers `P`
-/// (step 5) before it can verify it (step 10), and the fixed-frame `CcmPacketDecryptor` releases `P`
+/// (step 5) before it can verify it (step 10), and the fixed-frame `CCMPacketDecryptor` releases `P`
 /// as it is recovered rather than hold the frame back, so by the time the final rejects the tag
 /// the plaintext is already in the caller's buffer, as its docs warn. Pinning the difference
 /// makes it a documented property rather than an accident.
@@ -529,7 +530,7 @@ fn the_keys_enforce_the_material_policy() {
 /// A refused `do_encrypt_out` / `do_decrypt_out` on the any-length workers leaves nothing of the
 /// input in the caller's buffer, and zeroes the buffer first as every `_out` method must: payload
 /// offered while declared AAD is still owed, and payload past the declared length, on both sides.
-/// The refusal must come before the copy; the inner `Ccm` refuses the same calls, but only after
+/// The refusal must come before the copy; the inner `CCMWorker` refuses the same calls, but only after
 /// the bytes have been copied.
 #[test]
 fn a_refused_update_leaves_no_payload_in_the_output_buffer() {

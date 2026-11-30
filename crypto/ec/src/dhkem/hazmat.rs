@@ -16,7 +16,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_core::traits::HashAlgParams;
 use bouncycastle_digest::hmac::hazmat as hmac_hazmat;
-use bouncycastle_digest::hmac::{HMACParams, HmacKey};
+use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 
@@ -46,7 +46,7 @@ const SALT_KEY_STACK_WORDS: usize = 256;
 /// same HMAC key, as HMAC zero-pads its key.
 ///
 /// `salt` is at most [`MAX_NH`] bytes: it is empty, or a KEM shared secret of Nsecret bytes.
-pub fn salt_key<H: HMACParams>(salt: &[u8]) -> HmacKey<H> {
+pub fn salt_key<H: HMACParams>(salt: &[u8]) -> HMACKey<H> {
     // In a wiped frame: the key is moved out of the `Result`s HMAC builds it in, and the copies
     // of its pad states left behind are as good as the salt, which in HPKE's key schedule is the
     // KEM's shared secret (SALT_KEY_STACK_WORDS).
@@ -55,7 +55,7 @@ pub fn salt_key<H: HMACParams>(salt: &[u8]) -> HmacKey<H> {
         // accepts as a weak key, and the strength is not checked.
         let salt = KeyMaterial::<MAX_NH>::from_bytes_as_type(salt, KeyType::MACKey)
             .expect("a salt of at most MAX_NH bytes");
-        HmacKey::<H>::from_key_material_allow_weak(&salt).expect("a MAC key or a zeroized one")
+        HMACKey::<H>::from_key_material_allow_weak(&salt).expect("a MAC key or a zeroized one")
     })
 }
 
@@ -65,7 +65,7 @@ pub fn salt_key<H: HMACParams>(salt: &[u8]) -> HmacKey<H> {
 /// returns Nh.
 pub fn labeled_extract_out<H: HMACParams>(
     suite_id: &[u8],
-    salt: &HmacKey<H>,
+    salt: &HMACKey<H>,
     label: &[u8],
     ikm: &[&[u8]],
     out: &mut [u8; MAX_NH],
@@ -97,7 +97,7 @@ pub fn labeled_extract_out<H: HMACParams>(
 /// caller's buffer rather than returned, so that it is not moved.
 pub fn labeled_extract_prk_into<H: HMACParams>(
     suite_id: &[u8],
-    salt: &HmacKey<H>,
+    salt: &HMACKey<H>,
     label: &[u8],
     ikm: &[&[u8]],
     prk: &mut KeyMaterial<MAX_NH>,
@@ -106,7 +106,7 @@ pub fn labeled_extract_prk_into<H: HMACParams>(
     let nh = labeled_extract_out(suite_id, salt, label, ikm, &mut bytes);
     // nh <= MAX_NH bytes fit a KeyMaterial<MAX_NH>; the one way this fails is an all-zero
     // PRK (one HMAC output in 2^(8 * nh)), which the buffer types Zeroized and the expand's
-    // HmacKey then refuses. Not reachable in practice; a panic is the right report for it.
+    // HMACKey then refuses. Not reachable in practice; a panic is the right report for it.
     prk.set_bytes_as_type(&bytes[..nh], KeyType::MACKey)
         .expect("an all-zero PRK, one HMAC output in 2^(8 * nh)");
 }
@@ -135,10 +135,10 @@ pub fn labeled_expand<H: HMACParams>(
         let mut t = Secret::<[u8; MAX_NH]>::new();
         let mut t_len = 0;
         // N = ceil(L/HashLen); T = T(1) | T(2) | ... | T(N); OKM = first L octets of T
-        // The PRK keys one HmacKey for the whole expand, so that its pads are scheduled once
+        // The PRK keys one HMACKey for the whole expand, so that its pads are scheduled once
         // and not once per block. It refuses an
         // all-zero PRK, one HMAC output in 2^(8 * nh); see labeled_extract_prk_into.
-        let key = HmacKey::<H>::from_key_material(prk)
+        let key = HMACKey::<H>::from_key_material(prk)
             .expect("an all-zero PRK, one HMAC output in 2^(8 * nh)");
         // Each chunk of `out` is one T(i), the last one truncated.
         for (i, okm_chunk) in out.chunks_mut(nh).enumerate() {

@@ -17,7 +17,8 @@ mod blake3_tests {
     use bouncycastle_core::hex;
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::traits::{
-        Algorithm, AlgorithmInfo, Hash, HashAlgParams, HashOneShot, Suspendable, XOF, XOFSqueezer,
+        Algorithm, AlgorithmInfo, Hash, HashAlgParams, HashOneShot, Suspendable, XOF, XOFOneShot,
+        XOFSqueezer,
     };
     use bouncycastle_core_test_framework::hash::TestFrameworkHash;
     use bouncycastle_core_test_framework::suspendable_state::TestFrameworkSuspendableState;
@@ -41,7 +42,7 @@ mod blake3_tests {
             let len = case.input_len;
 
             assert_eq!(BLAKE3::hash(&msg), expected[..32], "hash / len {len}");
-            assert_eq!(BLAKE3::new().xof(&msg, OUTPUT_LEN), expected, "xof / len {len}");
+            assert_eq!(BLAKE3::xof(&msg, OUTPUT_LEN), expected, "xof / len {len}");
 
             let mut b = BLAKE3::new();
             b.do_update(&msg);
@@ -72,6 +73,9 @@ mod blake3_tests {
 
             assert_eq!(BLAKE3DeriveKey::new(CONTEXT).hash(&msg), expected[..32], "len {len}");
             assert_eq!(BLAKE3DeriveKey::new(CONTEXT).xof(&msg, OUTPUT_LEN), expected, "len {len}");
+            let mut out = [0xFFu8; OUTPUT_LEN];
+            assert_eq!(BLAKE3DeriveKey::new(CONTEXT).xof_out(&msg, &mut out), OUTPUT_LEN);
+            assert_eq!(out[..], expected[..], "xof_out / len {len}");
             let mut kdf = BLAKE3DeriveKey::new(CONTEXT);
             kdf.do_update(&msg);
             let got = kdf.finish_squeezer(&finish_token()).do_output(OUTPUT_LEN);
@@ -114,6 +118,7 @@ mod blake3_tests {
         for case in CASES.iter().filter(|c| c.input_len <= 8193) {
             let msg = input(case.input_len);
             tf.test_xof(BLAKE3::new, &msg, &h(case.hash));
+            tf.test_one_shot::<BLAKE3>(&msg, &h(case.hash));
             tf.test_xof(|| BLAKE3DeriveKey::new(CONTEXT), &msg, &h(case.derive_key));
         }
     }
@@ -647,7 +652,11 @@ mod blake3_tests {
         refused(&format!("{name}: finish_into"), || x.finish_into(&token, &mut out));
         assert_eq!(out, [0xAAu8; 32], "{name}: output after a refused final");
         refused(&format!("{name}: into_squeezer"), || drop(finished.clone().into_squeezer()));
-        refused(&format!("{name}: xof"), || finished.clone().xof(b"more", 32));
+        let mut x = finished.clone();
+        refused(&format!("{name}: finish_xof_into after input"), || {
+            x.do_update(b"more");
+            x.finish_xof_into(&token, &mut out)
+        });
         let mut x = finished.clone();
         refused(&format!("{name}: finish again"), || finish(&mut x));
         if let Some(suspend) = suspend {

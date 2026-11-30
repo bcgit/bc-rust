@@ -21,7 +21,7 @@ use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_symmetric::kbkdf::{
     CounterPosition, CounterSize, IterationCounterPosition, KDF_Counter, KDF_DoublePipeline,
-    KDF_Feedback, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC, Prf,
+    KDF_Feedback, PRF, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC,
 };
 use common::hex_value;
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ struct Case<'a> {
     key_out: Vec<u8>,
 }
 
-fn run<P: Prf>(c: &Case) -> Vec<u8> {
+fn run<P: PRF>(c: &Case) -> Vec<u8> {
     let k_in =
         KeyMaterial::<64>::from_bytes_as_type(&c.key_in, KeyType::CryptographicRandom).unwrap();
     let len = c.key_out.len();
@@ -62,7 +62,8 @@ fn run<P: Prf>(c: &Case) -> Vec<u8> {
                 "middle fixed data" => CounterPosition::InFixedInput(c.break_at),
                 other => panic!("unexpected counter location {other}"),
             };
-            KDF_Counter::<P>::with_counter(r, position)
+            KDF_Counter::<P>::new()
+                .with_counter(r, position)
                 .derive_key_out(&k_in, &c.fixed, len, &mut out)
         }
         ("feedback", None) => {
@@ -70,7 +71,8 @@ fn run<P: Prf>(c: &Case) -> Vec<u8> {
         }
         ("feedback", Some(r)) => {
             let (r, position) = iterated(r);
-            KDF_Feedback::<P>::with_counter(&c.iv, r, position)
+            KDF_Feedback::<P>::new(&c.iv)
+                .with_counter(r, position)
                 .derive_key_out(&k_in, &c.fixed, len, &mut out)
         }
         ("double pipeline iteration", None) => {
@@ -78,7 +80,8 @@ fn run<P: Prf>(c: &Case) -> Vec<u8> {
         }
         ("double pipeline iteration", Some(r)) => {
             let (r, position) = iterated(r);
-            KDF_DoublePipeline::<P>::with_counter(r, position)
+            KDF_DoublePipeline::<P>::new()
+                .with_counter(r, position)
                 .derive_key_out(&k_in, &c.fixed, len, &mut out)
         }
         other => panic!("unexpected mode {other:?}"),

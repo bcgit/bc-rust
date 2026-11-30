@@ -1,7 +1,7 @@
 //! Type alias for SM4 in CFB mode (draft-ribose-cfrg-sm4-10 Sec 8.5; NIST SP 800-38A Sec 6.3),
 //! full-block segment. The docs are on [`SM4_CFB`], which the module root re-exports.
 
-use crate::modes::Cfb;
+use crate::modes::CFBWorker;
 use crate::sm4::BLOCK_LEN;
 use crate::sm4::hazmat::SM4Internal;
 
@@ -26,9 +26,9 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// SM4-CFB mode, where s is set to 128." The `s = 8` variant is a different, non-interoperable mode
 /// with its own alias, [`SM4_CFB8`](crate::sm4::SM4_CFB8); `s = 1` and `s = 64` are not implemented.
 ///
-/// Sec 8.5 says the plaintext "must be a multiple of the block size". `Cfb` accepts any length and
+/// Sec 8.5 says the plaintext "must be a multiple of the block size". `CFBWorker` accepts any length and
 /// treats a short tail as a final segment of `s = 8r`, which is what every streaming CFB128
-/// implementation does; see "The final partial segment" in the `bouncycastle_symmetric::modes::Cfb`
+/// implementation does; see "The final partial segment" in the `bouncycastle_symmetric::modes::CFBWorker`
 /// docs for why that is well defined. On whole blocks -- the only lengths the draft's Appendix
 /// A.2.4 vectors cover -- the two readings coincide.
 ///
@@ -67,4 +67,4 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_eq!(rest, [1u8; 30]);
 /// ```
 #[allow(non_camel_case_types)]
-pub type SM4_CFB<'k, Dir> = Cfb<'k, SM4Internal, Dir, BLOCK_LEN>;
+pub type SM4_CFB<'k, Dir> = CFBWorker<'k, SM4Internal, Dir, BLOCK_LEN>;

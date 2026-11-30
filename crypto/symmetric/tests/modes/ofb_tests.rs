@@ -19,12 +19,12 @@ use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CFB, Cfb, ModeNames, OFB, Ofb};
+use bouncycastle_symmetric::modes::{CFB, CFBWorker, ModeNames, OFB, OFBWorker};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::os_rng;
 use common::{ForwardOnlyToy, SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, toy_key};
 
-type ToyOfb<'k, Dir> = Ofb<'k, Toy, Dir, TOY_LEN>;
+type ToyOfb<'k, Dir> = OFBWorker<'k, Toy, Dir, TOY_LEN>;
 
 type ToyOfbKey = BlockCipherKey<Toy, OFB>;
 
@@ -203,7 +203,7 @@ fn ofb_agrees_with_cfb_on_the_first_block_only() {
     let ofb_ct = enc(&mut pinned_encryptor(iv), &plaintext);
 
     let cfb_key = BlockCipherKey::<Toy, CFB>::from_key_material(&toy_key()).unwrap();
-    let (_, mut cfb): (_, Cfb<'_, Toy, Encrypting, TOY_LEN>) =
+    let (_, mut cfb): (_, CFBWorker<'_, Toy, Encrypting, TOY_LEN>) =
         cfb_key.create_encryptor(&mut pinned_rng(iv)).unwrap();
     let cfb_ct = enc(&mut cfb, &plaintext);
 

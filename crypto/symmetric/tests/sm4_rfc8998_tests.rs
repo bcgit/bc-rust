@@ -9,7 +9,7 @@
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle_symmetric::modes::{CCM, GCM};
 use bouncycastle_symmetric::sm4::{KEY_LEN, SM4Key};
@@ -60,7 +60,7 @@ fn a_1_sm4_gcm() {
     let aad: [u8; 20] = bytes(AAD);
 
     let mut buf: [u8; 64] = bytes(PLAINTEXT);
-    let tag = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf).expect("encryption");
+    let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf).expect("encryption");
     assert_eq!(buf, bytes::<64>(GCM_CT), "A.1 ciphertext");
     assert_eq!(tag, bytes::<16>(GCM_TAG), "A.1 tag");
 
@@ -79,7 +79,7 @@ fn a_2_sm4_ccm() {
     let aad: [u8; 20] = bytes(AAD);
 
     let mut buf: [u8; 64] = bytes(PLAINTEXT);
-    let tag = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf).expect("encryption");
+    let (_, tag) = key.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf).expect("encryption");
     assert_eq!(buf, bytes::<64>(CCM_CT), "A.2 ciphertext");
     assert_eq!(tag, bytes::<16>(CCM_TAG), "A.2 tag");
 

@@ -5,10 +5,10 @@
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::MacGenerationKey;
+use bouncycastle_core::symmetric_key::MACGenerationKey;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key, KMACXOF128, KMACXOF256};
-use bouncycastle_digest::sha3::{CSHAKE128, CSHAKE256, SHAKE128, SHAKE256};
+use bouncycastle_digest::sha3::{CSHAKE128, CSHAKE256, SHAKE128, SHAKE256, SHAKEParams};
 
 /// A message of `len` bytes with no period that divides a sponge rate.
 fn message(len: usize) -> Vec<u8> {
@@ -107,7 +107,9 @@ fn kmacxof_final_read_binds_the_length() {
 
     let mut out = [0xAAu8; 48];
     assert_eq!(x.clone().finish_squeezer(&token).do_output_final_out(&mut out), 48);
-    let kmac = KMAC128Key::<48>::with_params(&key(), b"custom").unwrap().mac(&msg);
+    let kmac = KMAC128Key::<48>::from_key_material_with_customization(&key(), b"custom")
+        .unwrap()
+        .mac(&msg);
     assert_eq!(out, kmac);
     assert_ne!(out[..], stream[..48]);
     assert_eq!(x.clone().finish_squeezer(&token).do_output_final(48), kmac);
@@ -117,7 +119,8 @@ fn kmacxof_final_read_binds_the_length() {
     // More than one block of output, on the 256-bit function.
     let mut y = KMACXOF256::new(&key(), b"", false).unwrap();
     y.do_update(&msg);
-    let kmac = KMAC256Key::<200>::with_params(&key(), b"").unwrap().mac(&msg);
+    let kmac =
+        KMAC256Key::<200>::from_key_material_with_customization(&key(), b"").unwrap().mac(&msg);
     assert_eq!(y.clone().finish_squeezer(&token).do_output_final(200), kmac);
     assert_eq!(y.clone().into_squeezer().do_output_final(200), kmac);
 
@@ -319,9 +322,17 @@ fn finished_takes_nothing<X: XOF + Clone>(
         refused(&at("into_squeezer_partial_bits"), || {
             drop(finished.clone().into_squeezer_partial_bits(0, 0))
         });
-        refused(&at("xof"), || finished.clone().xof(b"more", 32));
-        refused(&at("xof_out"), || finished.clone().xof_out(b"more", &mut out));
-        refused(&at("xof_out, no data"), || finished.clone().xof_out(b"", &mut out));
+        // What the XOF one-shots are provided over, with input before it and without.
+        let mut x = finished.clone();
+        refused(&at("finish_xof_into after input"), || {
+            x.do_update(b"more");
+            x.finish_xof_into(&token, &mut out)
+        });
+        let mut x = finished.clone();
+        refused(&at("finish_xof_into after an empty input"), || {
+            x.do_update(b"");
+            x.finish_xof_into(&token, &mut out)
+        });
         assert_eq!(out, [0xAAu8; 64], "{}", at("output after a refused xof"));
 
         // Lending the squeezer again is the one thing left, and goes on with the stream.
@@ -472,7 +483,7 @@ use bouncycastle_digest::sha3::parallelhash::{
     ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
 };
 use bouncycastle_digest::sha3::tuplehash::{
-    TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256,
+    TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256, TupleHashXOFInternal,
 };
 use core::num::NonZeroUsize;
 
@@ -480,19 +491,43 @@ fn block(n: usize) -> NonZeroUsize {
     NonZeroUsize::new(n).unwrap()
 }
 
-/// Read with `do_output`, the `right_encode(0)` streams of SP 800-185 Sec 5.3.1 and 6.3.1. Each
-/// `do_update` is a tuple element for TupleHash, and fills 7- and 200-byte blocks for
-/// ParallelHash, so the short last block is flushed by the borrow.
+/// TupleHashXOF is not an `XOF`, so it has the body of `matches_into_squeezer` to itself: the
+/// borrowed squeezer reads what `into_squeezer` reads, at every split and across two borrows.
+fn tuplehashxof_matches_into_squeezer<P: SHAKEParams>(
+    make: impl Fn() -> TupleHashXOFInternal<P>,
+    rate: usize,
+) {
+    let token = finish_token();
+    let total = 3 * rate + 7;
+    for msg_len in [0, 1, rate - 1, rate, rate + 1, 2 * rate + 5] {
+        let mut absorbed = make();
+        absorbed.do_update_element(&message(msg_len));
+        absorbed.do_update_element(b"a second element");
+        let expected = absorbed.clone().into_squeezer().do_output(total);
+
+        for split in 0..=total {
+            let mut x = absorbed.clone();
+            let mut out = vec![0xAAu8; total];
+            let mut squeezer = x.finish_squeezer(&token);
+            assert_eq!(squeezer.do_output_out(&mut out[..split]), split);
+            assert_eq!(squeezer.do_output_out(&mut out[split..]), total - split);
+            assert_eq!(out, expected, "msg_len {msg_len}, split at {split}");
+        }
+        for split in [0, 1, rate - 1, rate, rate + 1, 2 * rate, total] {
+            let mut x = absorbed.clone();
+            let mut out = x.finish_squeezer(&token).do_output(split);
+            out.extend(x.finish_squeezer(&token).do_output(total - split));
+            assert_eq!(out, expected, "msg_len {msg_len}, two borrows split at {split}");
+        }
+    }
+}
+
+/// Read with `do_output`, the `right_encode(0)` streams of SP 800-185 Sec 5.3.1 and 6.3.1.
+/// ParallelHash fills 7- and 200-byte blocks, so the short last block is flushed by the borrow.
 #[test]
 fn tuplehashxof_and_parallelhashxof_match_into_squeezer() {
-    matches_into_squeezer(
-        || TupleHashXOF128::new(b"custom"),
-        |x| Box::new(x.finish_squeezer(&finish_token())),
-    );
-    matches_into_squeezer(
-        || TupleHashXOF256::new(b""),
-        |x| Box::new(x.finish_squeezer(&finish_token())),
-    );
+    tuplehashxof_matches_into_squeezer(|| TupleHashXOF128::new(b"custom"), 168);
+    tuplehashxof_matches_into_squeezer(|| TupleHashXOF256::new(b""), 136);
     for b in [7, 200] {
         matches_into_squeezer(
             || ParallelHashXOF128::new(block(b), b"custom"),
@@ -513,17 +548,17 @@ fn tuplehashxof_and_parallelhashxof_final_read_binds_the_length() {
     let msg = message(300);
 
     let mut x = TupleHashXOF128::new(b"custom");
-    x.do_update(&msg[..100]);
-    x.do_update(&msg[100..]);
+    x.do_update_element(&msg[..100]);
+    x.do_update_element(&msg[100..]);
     let mut fixed = TupleHash128::new(b"custom", 48).unwrap();
-    fixed.do_update(&msg[..100]);
-    fixed.do_update(&msg[100..]);
+    fixed.do_update_element(&msg[..100]);
+    fixed.do_update_element(&msg[100..]);
     assert_eq!(x.finish_squeezer(&token).do_output_final(48), fixed.do_final());
 
     let mut x = TupleHashXOF256::new(b"");
-    x.do_update(&msg);
+    x.do_update_element(&msg);
     let mut fixed = TupleHash256::new(b"", 200).unwrap();
-    fixed.do_update(&msg);
+    fixed.do_update_element(&msg);
     assert_eq!(x.finish_squeezer(&token).do_output_final(200), fixed.do_final());
 
     for b in [7, 200, 1000] {
@@ -544,16 +579,23 @@ fn tuplehashxof_and_parallelhashxof_final_read_binds_the_length() {
 /// Finished from the call, as KMACXOF is; and a finished value is not suspended.
 #[test]
 fn a_finished_tuplehashxof_or_parallelhashxof_takes_nothing() {
-    finished_takes_nothing(
-        "TupleHashXOF128",
-        || TupleHashXOF128::new(b"custom"),
-        |x| Box::new(x.finish_squeezer(&finish_token())),
-    );
-    finished_takes_nothing(
-        "TupleHashXOF256",
-        || TupleHashXOF256::new(b""),
-        |x| Box::new(x.finish_squeezer(&finish_token())),
-    );
+    for read_first in [false, true] {
+        let mut finished = TupleHashXOF128::new(b"custom");
+        finished.do_update_element(b"a secret");
+        if read_first {
+            assert_eq!(finished.finish_squeezer(&finish_token()).do_output(16).len(), 16);
+        } else {
+            drop(finished.finish_squeezer(&finish_token()));
+        }
+        for n in [0usize, 1, 32, 200] {
+            let mut x = finished.clone();
+            refused(&format!("TupleHashXOF128 element of {n}, read first {read_first}"), || {
+                x.do_update_element(&message(n))
+            });
+        }
+        refused("TupleHashXOF128 into_squeezer", || finished.clone().into_squeezer());
+        refused("TupleHashXOF128 output_for", || finished.clone().output_for(&[b"x"]));
+    }
     finished_takes_nothing(
         "ParallelHashXOF128",
         || ParallelHashXOF128::new(block(7), b"custom"),

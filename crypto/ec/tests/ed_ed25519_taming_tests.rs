@@ -152,12 +152,12 @@ fn taming_vectors() {
             Err(_) => at_decode += 1,
             Ok(pk) => {
                 assert_eq!(
-                    pk.verify(&msg, None, &sig),
+                    pk.verify(&msg, (), &sig),
                     Err(SignatureError::SignatureVerificationFailed),
                     "vector {number}"
                 );
                 assert_eq!(
-                    pk.as_prehash().verify(&msg, None, &sig),
+                    pk.as_prehash().verify(&msg, b"", &sig),
                     Err(SignatureError::SignatureVerificationFailed),
                     "vector {number}"
                 );

@@ -1,25 +1,19 @@
-//! The ECC CDH primitive (SP 800-56A Rev. 3 Section 5.7.1.2) over any [`Curve`], on the
-//! key-agreement roles of [`bouncycastle_core::agreement_key`]: the marker [`ECCDH<C>`], the
-//! worker a private key hands out, the role impl over `()`, and the same keys under the ANSI
-//! X9.63 KDF ([`ECCDH_X963KDF`]) and the NIST concatenation KDF ([`ECCDH_ConcatKDF`]) over the
-//! hash matched to the curve's strength ([`MatchedHash`]), and on P-256 under HKDF-SHA256
-//! ([`ECCDH_HKDF_SHA256`]), the two-step key-derivation method of SP 800-56C Rev. 2 Section 5.1.
-//! The KDF type on the parameters selects the algorithm at the call; the pairing trait is in
-//! [`crate::eccdh::kdf`].
+//! The ECC CDH primitive and its roles; the docs are on [`ECCDH`].
 
 use crate::curve::{AGREE_STACK_FIXED, AGREE_STACK_PER_LIMB, Curve, FieldElement, JacobianPoint};
-use crate::eccdh::kdf::{KdfPairing, PairedKdf, derive};
+use crate::eccdh::kdf::{KDFPairing, PairedKDF, derive};
 use crate::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
 use crate::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_core::agreement_key::{AgreementKey, KeyAgreementAlgorithm};
 use bouncycastle_core::errors::{KeyAgreementError, KeyMaterialError};
 use bouncycastle_core::hazmat::do_hazardous_operations;
-use bouncycastle_core::kdf_params::{KdfDescription, KdfParams};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFDescription, KDFParams};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KeyAgreement};
 use bouncycastle_digest::concatkdf::{ConcatKDF, ConcatKDFParams};
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_digest::x963kdf::{X963KDF, X963KDFParams};
 use bouncycastle_utils::const_str::ConstStr;
@@ -28,11 +22,22 @@ use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::marker::PhantomData;
 
 /// ECC CDH over the curve `C`: the algorithm an [`ECCDHPrivateKey<C>`] runs when made into a
-/// worker from `()`. Every curve here has cofactor 1 (see the module docs), so `Z` is the same
+/// worker from `RawSharedSecret`. Every curve here has cofactor 1 (see the module docs), so `Z` is the same
 /// value plain ECDH gives; what the name says is that the peer key was fully validated and the
 /// identity checked, as Section 5.7.1.2 asks. Named `ECC-CDH-<curve>`, at the curve's strength.
 /// The shared secret `Z` is `C::FE_LEN` bytes, Appendix C.2's field-element-to-byte-string
 /// conversion of `x_P`.
+///
+/// # The roles
+///
+/// The ECC CDH primitive (SP 800-56A Rev. 3 Section 5.7.1.2) over any [`Curve`], on the
+/// key-agreement roles of [`bouncycastle_core::agreement_key`]: the marker [`ECCDH<C>`], the
+/// worker a private key hands out, the role impl over `RawSharedSecret`, and the same keys under the ANSI
+/// X9.63 KDF ([`ECCDH_X963KDF`]) and the NIST concatenation KDF ([`ECCDH_ConcatKDF`]) over the
+/// hash matched to the curve's strength ([`MatchedHash`]), and on P-256 under HKDF-SHA256
+/// ([`ECCDH_HKDF_SHA256`]), the two-step key-derivation method of SP 800-56C Rev. 2 Section 5.1.
+/// The KDF type on the parameters selects the algorithm at the call; the pairing trait is
+/// [`KDFPairing`](crate::eccdh::KDFPairing).
 pub struct ECCDH<C: Curve>(PhantomData<C>);
 
 impl<C: Curve> ECCDH<C> {
@@ -171,7 +176,7 @@ where
     }
 }
 
-impl<C, const SS_LEN: usize> AgreementKey<(), SS_LEN> for ECCDHPrivateKey<C>
+impl<C, const SS_LEN: usize> AgreementKey<RawSharedSecret, SS_LEN> for ECCDHPrivateKey<C>
 where
     C: Curve<FeBytes = [u8; SS_LEN]>,
 {
@@ -186,7 +191,7 @@ where
     /// never filled ([`KeyMaterialError::ActingOnZeroizedKey`]).
     fn create_agreement<'k>(
         &'k self,
-        _params: (),
+        _params: RawSharedSecret,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
         self.check_filled()?;
         Ok(ECCDHAgreement { sk: self })
@@ -228,7 +233,7 @@ impl MatchedHash for Bp512r1 {
 
 /// ECC CDH over `C` with the shared secret derived through HKDF-SHA256: the algorithm an
 /// [`ECCDHPrivateKey<C>`] runs when made into a worker from
-/// `KdfParams<'p, HkdfDescription<'s, SHA256>, LEN>`. The key is HKDF-SHA256(salt, Z, info) over
+/// `KDFParams<'p, HKDFDescription<'s, SHA256>, LEN>`. The key is HKDF-SHA256(salt, Z, info) over
 /// the primitive's `Z`, the salt the description's, of
 /// the length the parameters name, at the curve's strength, which HKDF-SHA256 caps at 128 bits;
 /// paired on P-256, whose strength that is. Named `ECC-CDH-<curve>-HKDF-SHA256`.
@@ -246,13 +251,13 @@ impl<C: Curve> Algorithm for ECCDH_HKDF_SHA256<C> {
 
 impl<C: Curve> KeyAgreementAlgorithm for ECCDH_HKDF_SHA256<C> {}
 
-impl<const SS_LEN: usize> KdfPairing<HkdfDescription<'_, SHA256>, SS_LEN> for ECCDH<P256> {
+impl<const SS_LEN: usize> KDFPairing<HKDFDescription<'_, SHA256>, SS_LEN> for ECCDH<P256> {
     type Algorithm = ECCDH_HKDF_SHA256<P256>;
 }
 
 /// ECC CDH over `C` with the keying data derived through the ANSI X9.63 KDF over `H` (SEC 1 v2
 /// Sections 3.6.1 and 6.1): the algorithm an [`ECCDHPrivateKey<C>`] runs when made into a worker
-/// from `KdfParams<'p, X963KDF<H>, LEN>`, `H` the curve's [`MatchedHash`]. The key is
+/// from `KDFParams<'p, X963KDF<H>, LEN>`, `H` the curve's [`MatchedHash`]. The key is
 /// `KDF(Z, SharedInfo)` with `keydatalen` the parameters' length, at the curve's strength. Named
 /// `ECC-CDH-<curve>-X963KDF-<hash>`.
 #[allow(non_camel_case_types)]
@@ -269,14 +274,14 @@ impl<C: Curve, H: X963KDFParams> Algorithm for ECCDH_X963KDF<C, H> {
 
 impl<C: Curve, H: X963KDFParams> KeyAgreementAlgorithm for ECCDH_X963KDF<C, H> {}
 
-impl<C: MatchedHash, const SS_LEN: usize> KdfPairing<X963KDF<C::Hash>, SS_LEN> for ECCDH<C> {
+impl<C: MatchedHash, const SS_LEN: usize> KDFPairing<X963KDF<C::Hash>, SS_LEN> for ECCDH<C> {
     type Algorithm = ECCDH_X963KDF<C, C::Hash>;
 }
 
 /// ECC CDH over `C` with the keying material derived through the NIST concatenation KDF over
 /// `H` (SP 800-56C Rev. 2 Section 4.1, Option 1, as SP 800-56A Rev. 3 Section 5.8 calls for):
 /// the algorithm an [`ECCDHPrivateKey<C>`] runs when made into a worker from
-/// `KdfParams<'p, ConcatKDF<H>, LEN>`, `H` the curve's [`MatchedHash`]. The key is
+/// `KDFParams<'p, ConcatKDF<H>, LEN>`, `H` the curve's [`MatchedHash`]. The key is
 /// `KDM(Z, OtherInput)` with `FixedInfo` the parameters' fixed info and `L` their length, at the
 /// curve's strength. Named `ECC-CDH-<curve>-ConcatKDF-<hash>`.
 #[allow(non_camel_case_types)]
@@ -294,38 +299,38 @@ impl<C: Curve, H: ConcatKDFParams> Algorithm for ECCDH_ConcatKDF<C, H> {
 
 impl<C: Curve, H: ConcatKDFParams> KeyAgreementAlgorithm for ECCDH_ConcatKDF<C, H> {}
 
-impl<C: MatchedHash, const SS_LEN: usize> KdfPairing<ConcatKDF<C::Hash>, SS_LEN> for ECCDH<C> {
+impl<C: MatchedHash, const SS_LEN: usize> KDFPairing<ConcatKDF<C::Hash>, SS_LEN> for ECCDH<C> {
     type Algorithm = ECCDH_ConcatKDF<C, C::Hash>;
 }
 
-/// The worker [`AgreementKey::create_agreement`] hands out over [`KdfParams`]: the own key and
+/// The worker [`AgreementKey::create_agreement`] hands out over [`KDFParams`]: the own key and
 /// the KDF's parameters, borrowed separately. Reusable against any number of peers.
-pub struct ECCDHKdfAgreement<
+pub struct ECCDHKDFAgreement<
     'k,
     'p,
     C: Curve,
-    D: KdfDescription + PairedKdf + ?Sized,
+    D: KDFDescription + PairedKDF + ?Sized,
     const SS_LEN: usize,
 > {
     sk: &'k ECCDHPrivateKey<C>,
-    params: KdfParams<'p, D, SS_LEN>,
+    params: KDFParams<'p, D, SS_LEN>,
 }
 
-impl<C: Curve, D: KdfDescription + PairedKdf + ?Sized, const SS_LEN: usize> Algorithm
-    for ECCDHKdfAgreement<'_, '_, C, D, SS_LEN>
+impl<C: Curve, D: KDFDescription + PairedKDF + ?Sized, const SS_LEN: usize> Algorithm
+    for ECCDHKDFAgreement<'_, '_, C, D, SS_LEN>
 where
-    ECCDH<C>: KdfPairing<D, SS_LEN>,
+    ECCDH<C>: KDFPairing<D, SS_LEN>,
 {
-    const ALG_NAME: &'static str = <ECCDH<C> as KdfPairing<D, SS_LEN>>::Algorithm::ALG_NAME;
+    const ALG_NAME: &'static str = <ECCDH<C> as KDFPairing<D, SS_LEN>>::Algorithm::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength =
-        <ECCDH<C> as KdfPairing<D, SS_LEN>>::Algorithm::MAX_SECURITY_STRENGTH;
+        <ECCDH<C> as KDFPairing<D, SS_LEN>>::Algorithm::MAX_SECURITY_STRENGTH;
 }
 
-impl<C, D: KdfDescription + PairedKdf + ?Sized, const Z_LEN: usize, const SS_LEN: usize>
-    KeyAgreement<ECCDHPublicKey<C>, SS_LEN> for ECCDHKdfAgreement<'_, '_, C, D, SS_LEN>
+impl<C, D: KDFDescription + PairedKDF + ?Sized, const Z_LEN: usize, const SS_LEN: usize>
+    KeyAgreement<ECCDHPublicKey<C>, SS_LEN> for ECCDHKDFAgreement<'_, '_, C, D, SS_LEN>
 where
     C: Curve<FeBytes = [u8; Z_LEN]>,
-    ECCDH<C>: KdfPairing<D, SS_LEN>,
+    ECCDH<C>: KDFPairing<D, SS_LEN>,
 {
     /// `Z` from the primitive, then the KDF into the caller's buffer (SP 800-56A Rev. 3 Section
     /// 5.8; SEC 1 Section 6.1's steps for the X9.63 KDF): `Z` is typed `SharedSecret`, which the
@@ -346,16 +351,16 @@ where
     }
 }
 
-impl<'p, C, D: KdfDescription + PairedKdf + ?Sized, const Z_LEN: usize, const SS_LEN: usize>
-    AgreementKey<KdfParams<'p, D, SS_LEN>, SS_LEN> for ECCDHPrivateKey<C>
+impl<'p, C, D: KDFDescription + PairedKDF + ?Sized, const Z_LEN: usize, const SS_LEN: usize>
+    AgreementKey<KDFParams<'p, D, SS_LEN>, SS_LEN> for ECCDHPrivateKey<C>
 where
     C: Curve<FeBytes = [u8; Z_LEN]>,
-    ECCDH<C>: KdfPairing<D, SS_LEN>,
+    ECCDH<C>: KDFPairing<D, SS_LEN>,
 {
-    type Algorithm = <ECCDH<C> as KdfPairing<D, SS_LEN>>::Algorithm;
+    type Algorithm = <ECCDH<C> as KDFPairing<D, SS_LEN>>::Algorithm;
     type PublicKey = ECCDHPublicKey<C>;
     type Agreement<'k>
-        = ECCDHKdfAgreement<'k, 'p, C, D, SS_LEN>
+        = ECCDHKDFAgreement<'k, 'p, C, D, SS_LEN>
     where
         Self: 'k;
 
@@ -363,10 +368,10 @@ where
     /// the KDF validated what it was made from when it was made.
     fn create_agreement<'k>(
         &'k self,
-        params: KdfParams<'p, D, SS_LEN>,
+        params: KDFParams<'p, D, SS_LEN>,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
         self.check_filled()?;
-        Ok(ECCDHKdfAgreement { sk: self, params })
+        Ok(ECCDHKDFAgreement { sk: self, params })
     }
 }
 

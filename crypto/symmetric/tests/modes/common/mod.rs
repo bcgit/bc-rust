@@ -203,14 +203,14 @@ impl BlockPermutation<TOY_LEN> for SwappedPairToy {
 /// A toy whose **inverse cipher function panics**.
 ///
 /// SP 800-38A Sec 6.3 applies the forward cipher function in both directions of CFB, so a correct
-/// `Cfb` never touches `decrypt_block`, `decrypt_2blocks` or `decrypt_4blocks`. Running a full CFB round trip over this
+/// `CFBWorker` never touches `decrypt_block`, `decrypt_2blocks` or `decrypt_4blocks`. Running a full CFB round trip over this
 /// permutation turns that claim into a test: if either decryption entry point is ever reached, the
 /// test panics with the message below rather than quietly producing a right answer for the wrong
 /// reason.
 ///
 /// This is deliberately not a valid [`ElectronicCodeBook`] -- it cannot pass
 /// `TestFrameworkElectronicCodeBook`, which exercises both directions -- so it is only ever used with
-/// `Cfb`. Its forward methods delegate to [`Toy`], including the pair and four-block methods, so a CFB round trip
+/// `CFBWorker`. Its forward methods delegate to [`Toy`], including the pair and four-block methods, so a CFB round trip
 /// over it must agree with one over `Toy`.
 #[derive(Clone)]
 pub struct ForwardOnlyToy {

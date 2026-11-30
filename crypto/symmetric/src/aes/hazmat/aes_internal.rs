@@ -75,7 +75,7 @@ use crate::aes::sbox::{inv_sbox, sbox};
 use crate::aes::schedule::{expand, round_key};
 use crate::aes::{AES128Params, AES192Params, AES256Params, AESParams};
 use crate::modes::ModeNames;
-use crate::modes::hazmat::gcm_siv::GcmSivPermutation;
+use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -340,10 +340,10 @@ impl Algorithm for AES256Internal {
 
 // AES-GCM-SIV is defined for 16- and 32-byte keys (RFC 8452 Sections 4 and 6), so AES-192 does
 // not carry the marker and `AES192Key<GCM_SIV>` is not a type.
-impl GcmSivPermutation for AES128Internal {
+impl GCMSIVPermutation for AES128Internal {
     const GCM_SIV_ALG_NAME: &'static str = "AES_GCM_SIV_128";
 }
-impl GcmSivPermutation for AES256Internal {
+impl GCMSIVPermutation for AES256Internal {
     const GCM_SIV_ALG_NAME: &'static str = "AES_GCM_SIV_256";
 }
 

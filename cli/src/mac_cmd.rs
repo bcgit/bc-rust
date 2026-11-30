@@ -11,11 +11,11 @@ use bouncycastle::core::errors::MACError;
 use bouncycastle::core::hazmat::finish_token;
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::symmetric_key::{
-    FromAnyKeyMaterial, FromKeyMaterial, MacGenerationKey, MacVerificationKey,
-    NonceMacGenerationKey, NonceMacVerificationKey,
+    FromAnyKeyMaterial, FromKeyMaterial, MACGenerationKey, MACVerificationKey,
+    NonceMACGenerationKey, NonceMACVerificationKey,
 };
 use bouncycastle::core::traits::{Hash, MACGenerator, MACVerifier, XOFSqueezer};
-use bouncycastle::digest::hmac::{HMACParams, HmacKey};
+use bouncycastle::digest::hmac::{HMACKey, HMACParams};
 use bouncycastle::digest::ripemd::RIPEMD160;
 use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle::digest::sha3::kmac::{
@@ -60,7 +60,7 @@ where
     H: HMACParams<MACKey = KeyMaterial<N>>,
 {
     let hmac_key =
-        HmacKey::<H>::from_key_material_allow_weak(key).unwrap_or_else(|e| mac_key_error(e));
+        HMACKey::<H>::from_key_material_allow_weak(key).unwrap_or_else(|e| mac_key_error(e));
     do_mac_with_key(&hmac_key, verify_val, output_hex);
 }
 
@@ -209,7 +209,7 @@ pub(crate) fn cmac_cmd<K, const KEY_LEN: usize>(
     verify_val: &Option<String>,
     output_hex: bool,
 ) where
-    K: FromKeyMaterial<KEY_LEN> + MacGenerationKey<16> + MacVerificationKey<16>,
+    K: FromKeyMaterial<KEY_LEN> + MACGenerationKey<16> + MACVerificationKey<16>,
 {
     let key: K = load_key_object_typed(key, key_file, alg, KeyType::MACKey);
     do_mac_with_key(&key, verify_val, output_hex);
@@ -258,8 +258,8 @@ fn gmac_run<K>(
     verify_val: &Option<String>,
     output_hex: bool,
 ) where
-    K: NonceMacGenerationKey<GMAC_NONCE_LEN, GMAC_TAG_LEN>
-        + NonceMacVerificationKey<GMAC_NONCE_LEN, GMAC_TAG_LEN>,
+    K: NonceMACGenerationKey<GMAC_NONCE_LEN, GMAC_TAG_LEN>
+        + NonceMACVerificationKey<GMAC_NONCE_LEN, GMAC_TAG_LEN>,
 {
     match verify_val {
         None => {
@@ -377,7 +377,7 @@ pub(crate) fn do_mac_with_key<const N: usize, K>(
     verify_val: &Option<String>,
     output_hex: bool,
 ) where
-    K: MacGenerationKey<N> + MacVerificationKey<N>,
+    K: MACGenerationKey<N> + MACVerificationKey<N>,
 {
     do_mac(|| key.create_generator(), || key.create_verifier(), verify_val, output_hex)
 }

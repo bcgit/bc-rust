@@ -1,15 +1,8 @@
-//! SM2 key types and key-pair generation (GB/T 32918.1-2016 §6.1, which GB/T 32918.2-2016 §5.3
-//! defers to for the signer's key pair). Shaped like [`crate::ecdsa::keys`],
-//! with SM2's own field/scalar types and the wide-DRBG-output reduction from
-//! [`crate::sm2::extra_bits`] substituted. §6.1 a) says only that `dA` is an integer in `[1, n-2]`
-//! produced "with a random number generator" (`draft-shen-sm2-ecdsa-02` says the same without a
-//! range), without specifying a DRBG-to-scalar conversion; this module uses the same FIPS 186-5
-//! Appendix A.4.1 "extra random bits" method as every curve in `crate::ecdsa`, for the same
-//! reason (see [`crate::sm2::extra_bits`]'s docs for the bias-bound derivation specific to SM2's `n`).
+//! The SM2 signature key types; the docs are on [`SM2PrivateKey`].
 
-use crate::hazmat::sm2::Sm2FieldElement;
+use crate::hazmat::sm2::SM2FieldElement;
 use crate::hazmat::sm2_comb::comb_multiply_base_point;
-use crate::hazmat::sm2_scalar::{Sm2Scalar, Sm2ScalarField};
+use crate::hazmat::sm2_scalar::{SM2Scalar, SM2ScalarField};
 use crate::hazmat::sm2_sec1;
 use crate::rng_draw::fill_bytes;
 use crate::sm2::extra_bits::{N_MINUS_1_LIMBS, reduce_wide_bits_mod_n_minus_2};
@@ -45,7 +38,7 @@ pub(in crate::sm2) const EXTRA_BITS_DRBG_OUTPUT_LEN: usize = 40;
 const WIPED_STACK_WORDS: usize = 640;
 
 /// An SM2 private key: `dA` in `[1, n-2]` (GB/T 32918.1-2016 §6.1 a); the draft states no range),
-/// held in [`bouncycastle_utils::secret::Secret`] via [`Sm2Scalar`].
+/// held in [`bouncycastle_utils::secret::Secret`] via [`SM2Scalar`].
 ///
 /// # Why the public key is carried alongside `dA`
 ///
@@ -58,7 +51,7 @@ const WIPED_STACK_WORDS: usize = 640;
 /// twice what key generation did, and slightly more than *verification*, which is backwards for
 /// any signature scheme.
 ///
-/// So `PA` is computed once, when the key is created ([`keygen`], which has it for free)
+/// So `PA` is computed once, when the key is created (`SM2PrivateKey::generate`, which has it for free)
 /// or loaded ([`PrivateKey::from_bytes`], which pays one multiplication once instead of
 /// one per signature), and kept here. The cost is [`core::mem::size_of`] for this struct rising
 /// from 32 bytes to 96 -- `PA` is two field elements -- which [`crate::sm2`]'s Memory Usage
@@ -71,21 +64,32 @@ const WIPED_STACK_WORDS: usize = 640;
 /// key alone, not on the message or `k`. Recomputing it per signature was a constant-time
 /// Fermat inversion each time -- roughly the same cost as `to_affine`'s field inversion, about a
 /// tenth of a signature on P-256-class hardware -- for a value that never changes. It is computed
-/// once, in `SM2PrivateKey::from_validated_scalar`, and held in [`Sm2Scalar`], the same
+/// once, in `SM2PrivateKey::from_validated_scalar`, and held in [`SM2Scalar`], the same
 /// [`bouncycastle_utils::secret::Secret`] wrapper as `dA`: anyone holding `(1 + dA)^-1` recovers
 /// `dA` by inverting and subtracting one, so it is exactly as sensitive. That is 32 more bytes in
 /// memory (128 in all, per [`crate::sm2`]'s Memory Usage table).
+///
+/// # Generation
+///
+/// SM2 key types and key-pair generation (GB/T 32918.1-2016 §6.1, which GB/T 32918.2-2016 §5.3
+/// defers to for the signer's key pair). Shaped like the ECDSA keys,
+/// with SM2's own field/scalar types and the wide-DRBG-output reduction from
+/// [`crate::sm2::extra_bits`] substituted. §6.1 a) says only that `dA` is an integer in `[1, n-2]`
+/// produced "with a random number generator" (`draft-shen-sm2-ecdsa-02` says the same without a
+/// range), without specifying a DRBG-to-scalar conversion; this module uses the same FIPS 186-5
+/// Appendix A.4.1 "extra random bits" method as every curve in `crate::ecdsa`, for the same
+/// reason (see [`crate::sm2::extra_bits`]'s docs for the bias-bound derivation specific to SM2's `n`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SM2PrivateKey {
-    d: Sm2Scalar,
+    d: SM2Scalar,
     /// `PA = [dA]G`, cached at construction; see the type's docs.
     pk: SM2PublicKey,
     /// `(1 + dA)^-1 mod n`, cached at construction; see the type's docs.
-    one_plus_d_inv: Sm2Scalar,
+    one_plus_d_inv: SM2Scalar,
 }
 
 impl SM2PrivateKey {
-    /// The key [`keygen_out`] writes into, so that `dA` is reduced where it will live and never
+    /// The key `SM2PrivateKey::generate_out` writes into, so that `dA` is reduced where it will live and never
     /// moved: `dA = 0`, which is not a key, and no public key. Until `keygen_out` fills it, it
     /// has no public key and signs nothing ([`KeyMaterialError::ActingOnZeroizedKey`]), and it
     /// is equal to no key that was generated or decoded.
@@ -97,9 +101,9 @@ impl SM2PrivateKey {
     /// generation failed.
     pub fn zeroized() -> Self {
         Self {
-            d: Sm2Scalar::from_limbs([0; 4]),
-            pk: SM2PublicKey { x: Sm2FieldElement::ZERO, y: Sm2FieldElement::ZERO },
-            one_plus_d_inv: Sm2Scalar::from_limbs([0; 4]),
+            d: SM2Scalar::from_limbs([0; 4]),
+            pk: SM2PublicKey { x: SM2FieldElement::ZERO, y: SM2FieldElement::ZERO },
+            one_plus_d_inv: SM2Scalar::from_limbs([0; 4]),
         }
     }
 
@@ -111,7 +115,7 @@ impl SM2PrivateKey {
     /// Refuses a key that was never generated or decoded. The stored public key says which it
     /// is: `[dA]G` is never `(0, 0)`, which is not on the curve (`b != 0`).
     pub(in crate::sm2) fn check_filled(&self) -> Result<(), SignatureError> {
-        if self.pk.x == Sm2FieldElement::ZERO && self.pk.y == Sm2FieldElement::ZERO {
+        if self.pk.x == SM2FieldElement::ZERO && self.pk.y == SM2FieldElement::ZERO {
             Err(KeyMaterialError::ActingOnZeroizedKey.into())
         } else {
             Ok(())
@@ -119,7 +123,7 @@ impl SM2PrivateKey {
     }
 
     /// Builds the key pair from an already-validated `dA` in `[1, n-2]`, computing `PA = [dA]G`.
-    fn from_validated_scalar(d: Sm2Scalar) -> Self {
+    fn from_validated_scalar(d: SM2Scalar) -> Self {
         let mut key = Self::zeroized();
         key.fill_from_validated_scalar(d);
         key
@@ -128,7 +132,7 @@ impl SM2PrivateKey {
     /// Fills this key from an already-validated `dA` in `[1, n-2]`, computing `PA = [dA]G` and
     /// `(1 + dA)^-1` where they will live. The single place `SM2PrivateKey`'s invariant (`pk`
     /// really is `[d]G`) is established.
-    fn fill_from_validated_scalar(&mut self, d: Sm2Scalar) {
+    fn fill_from_validated_scalar(&mut self, d: SM2Scalar) {
         let q = comb_multiply_base_point(&d);
         // dA is in [1, n-2] by construction (every caller validates first) and G has prime order n
         // (h = 1), so [dA]G is never the identity.
@@ -138,10 +142,10 @@ impl SM2PrivateKey {
         // three scalar-field intermediates reveal dA and are scrubbed, the same way sign_with_k
         // scrubs its own; the cached value itself goes into a Secret. 1 + dA is at most n - 1,
         // since dA <= n - 2, so the inverse is never of 0.
-        let mut d_field = Sm2ScalarField::from_secret(&d);
-        let mut one_plus_d = Sm2ScalarField::ONE.add(&d_field);
+        let mut d_field = SM2ScalarField::from_secret(&d);
+        let mut one_plus_d = SM2ScalarField::ONE.add(&d_field);
         let mut inverse = one_plus_d.invert();
-        self.one_plus_d_inv = Sm2Scalar::from_limbs(inverse.to_limbs());
+        self.one_plus_d_inv = SM2Scalar::from_limbs(inverse.to_limbs());
         d_field.zeroize();
         one_plus_d.zeroize();
         inverse.zeroize();
@@ -156,16 +160,16 @@ impl SM2PrivateKey {
     /// where `from_bytes`'s caller wants it, and to no frame above the wiped ones.
     #[inline(never)]
     fn from_validated_limbs_in_own_frame(limbs: &[u64; 4]) -> Result<Self, KeyDecodingError> {
-        Ok(Self::from_validated_scalar(Sm2Scalar::from_limbs(*limbs)))
+        Ok(Self::from_validated_scalar(SM2Scalar::from_limbs(*limbs)))
     }
 
     /// The wrapped scalar, for this module's own sign implementation to compute with.
-    pub(in crate::sm2) fn scalar(&self) -> &Sm2Scalar {
+    pub(in crate::sm2) fn scalar(&self) -> &SM2Scalar {
         &self.d
     }
 
     /// The cached `(1 + dA)^-1 mod n` (see the type's docs), for step A6 of signing.
-    pub(in crate::sm2) fn one_plus_d_inv(&self) -> &Sm2Scalar {
+    pub(in crate::sm2) fn one_plus_d_inv(&self) -> &SM2Scalar {
         &self.one_plus_d_inv
     }
 
@@ -198,7 +202,7 @@ impl PrivateKey<SK_LEN> for SM2PrivateKey {
         // Dropped last, after the key is where the caller wants it.
         let _wipe = WipeStackBelowOnDrop::<WIPED_STACK_WORDS>;
         // GB/T 32918.1-2016 S6.1 a): dA is in [1, n-2], checked on the value as encoded and not
-        // after a reduction, so that a key has one encoding: `Sm2Scalar::from_be_bytes` reduces
+        // after a reduction, so that a key has one encoding: `SM2Scalar::from_be_bytes` reduces
         // mod n, and would load `dA = n + 1` as `dA = 1`. Whether it is in range is all that the
         // branch below shows of it.
         let mut limbs = Secret::<[u64; 4]>::new();
@@ -214,11 +218,18 @@ impl PrivateKey<SK_LEN> for SM2PrivateKey {
     }
 }
 
+/// The signer's identity `IDA` (GB/T 32918.2-2016 S5.5), which `ZA` binds into every signature:
+/// the `ctx` of every SM2 signing and verifying call. It is an octet string the two parties
+/// agree on, of fewer than 8192 bytes (`ENTLA` is its bit length in two octets); a longer one is
+/// a [`SignatureError::GenericError`] from the call it is given to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SM2SignerId<'a>(pub &'a [u8]);
+
 /// An SM2 public key: `PA = [dA]G` (GB/T 32918.1-2016 §6.1 b)), stored as affine coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SM2PublicKey {
-    pub(in crate::sm2) x: Sm2FieldElement,
-    pub(in crate::sm2) y: Sm2FieldElement,
+    pub(in crate::sm2) x: SM2FieldElement,
+    pub(in crate::sm2) y: SM2FieldElement,
 }
 
 impl PublicKey<PK_LEN> for SM2PublicKey {
@@ -251,7 +262,7 @@ impl Display for SM2PublicKey {
 impl SM2PublicKey {
     /// The public key's affine `x`, `y` coordinates -- for `za`'s `ZA` computation, which
     /// needs them directly rather than through the SEC 1 encoding.
-    pub(in crate::sm2) fn affine(&self) -> (Sm2FieldElement, Sm2FieldElement) {
+    pub(in crate::sm2) fn affine(&self) -> (SM2FieldElement, SM2FieldElement) {
         (self.x, self.y)
     }
 }
@@ -269,7 +280,7 @@ impl SM2PublicKey {
 /// # Errors
 /// [`SignatureError::RNGError`] if `rng` offers less than 128 bits of security strength, fails,
 /// or writes fewer bytes than it was asked for.
-pub fn keygen(rng: &mut dyn RNG) -> Result<(SM2PublicKey, SM2PrivateKey), SignatureError> {
+pub(crate) fn keygen(rng: &mut dyn RNG) -> Result<(SM2PublicKey, SM2PrivateKey), SignatureError> {
     // Dropped last, after the result is where the caller wants it.
     let _wipe = WipeStackBelowOnDrop::<WIPED_STACK_WORDS>;
     key_pair_in_own_frame(rng)
@@ -298,7 +309,7 @@ fn key_pair_in_own_frame(
 ///
 /// # Errors
 /// As [`keygen`].
-pub fn keygen_out(rng: &mut dyn RNG, sk: &mut SM2PrivateKey) -> Result<(), SignatureError> {
+pub(crate) fn keygen_out(rng: &mut dyn RNG, sk: &mut SM2PrivateKey) -> Result<(), SignatureError> {
     sk.clear();
     // FIPS 186-5 Appendix A.2.1 step 3: the DRBG must offer at least the security strength
     // SM2's 256-bit curve order calls for (SP 800-57 Part 1 Rev. 5, Table 2: 128 bits).
@@ -329,6 +340,12 @@ fn fill_in_own_frame(extra_bits: &[u8; EXTRA_BITS_DRBG_OUTPUT_LEN], sk: &mut SM2
 impl bouncycastle_core::traits::KeyPairGenerator for SM2PrivateKey {
     type PublicKey = SM2PublicKey;
     type Error = SignatureError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(rng: &mut dyn RNG) -> Result<(SM2PublicKey, Self), SignatureError> {
+        keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()

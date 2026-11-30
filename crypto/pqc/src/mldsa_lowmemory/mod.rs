@@ -122,10 +122,12 @@
 //! ## Generating Keys
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MLDSATrait};
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //! ```
 //! That's it. That will use the library's default OS-backend RNG.
 //!
@@ -133,6 +135,8 @@
 //! a full private key as needed. This is offered through the library's [`KeyMaterialTrait`] object:
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_core::key_material::{KeyMaterial256, KeyType, KeyMaterialTrait};
 //! use bouncycastle_core::hex as hex;
 //! use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65, MLDSATrait};
@@ -142,7 +146,7 @@
 //!     KeyType::Seed,
 //! ).unwrap();
 //!
-//! let (pk, sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
 //! ```
 //!
 //! The private key is the seed: signing expands what it needs from the seed as it goes, so
@@ -151,6 +155,8 @@
 //! ## Generating and Verifying Signatures
 //!
 //! ```rust
+//! use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::errors::SignatureError;
 //! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 //! use bouncycastle_rng::HashDRBG_SHA512;
@@ -158,13 +164,13 @@
 //!
 //! let msg = b"The quick brown fox";
 //!
-//! let (pk, sk) = MLDSA65::keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let sig = sk.sign(&mut rng, msg, None).unwrap();
+//! let sig = sk.sign(msg, b"", &mut rng).unwrap();
 //! // This is the signature value that can be saved to a file or whatever it is need.
 //!
-//! match pk.verify(msg, None, &sig) {
+//! match pk.verify(msg, b"", &sig) {
 //!     Ok(()) => println!("Signature is valid!"),
 //!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
 //!     Err(e) => panic!("Something else went wrong: {:?}", e),
@@ -191,7 +197,7 @@
 //!   with a strong cryptographically secure PRNG, it must be kept secret, and it must never be reused.
 //!   A low-entropy, predictable, or disclosed seed yields a full key compromise,
 //!   not merely an unverifiable signature. The private key *is* the seed in this module, so
-//!   `MLDSA44PrivateKey::from_bytes` and its siblings take any 32 bytes as a seed of full
+//!   `MLDSA44SeedPrivateKey::from_bytes` and its siblings take any 32 bytes as a seed of full
 //!   strength: nothing can be checked at that point, and a key loaded from storage is trusted
 //!   to have been generated as above. [`MLDSA::keygen_from_seed`] on typed `KeyMaterial` is the
 //!   path that enforces the key type and strength.
@@ -256,10 +262,10 @@ pub use hash_mldsa::{HashMLDSA, HashMLDSAPrivateKey, HashMLDSAPublicKey};
 pub use hash_mldsa::{HashMLDSA44_with_SHA512, HashMLDSA65_with_SHA512, HashMLDSA87_with_SHA512};
 pub use mldsa::MuBuilder;
 pub use mldsa::{MLDSA, MLDSA44, MLDSA65, MLDSA87, MLDSATrait};
-pub use mldsa_keys::{
-    MLDSA44PrivateKey, MLDSA65PrivateKey, MLDSA87PrivateKey, MLDSASeedPrivateKey,
-};
 pub use mldsa_keys::{MLDSA44PublicKey, MLDSA65PublicKey, MLDSA87PublicKey, MLDSAPublicKey};
+pub use mldsa_keys::{
+    MLDSA44SeedPrivateKey, MLDSA65SeedPrivateKey, MLDSA87SeedPrivateKey, MLDSASeedPrivateKey,
+};
 pub use mldsa_keys::{MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait};
 pub use params::{FullPrivateKeyLen, PrivateKeyLen, PublicKeyLen, SignatureLen};
 pub use params::{MLDSA44Params, MLDSA65Params, MLDSA87Params};

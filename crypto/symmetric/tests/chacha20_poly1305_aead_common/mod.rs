@@ -1,7 +1,7 @@
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
@@ -40,10 +40,10 @@ pub fn check_valid(
     assert_eq!(n, msg.len());
     assert_eq!(&plaintext[..n], msg);
     assert_eq!(&plaintext[n..], &[0; 8], "bytes past the plaintext are zeroized");
-    assert_eq!(key.decrypt_with_aad_out(nonce, aad, &inline, &mut plaintext).unwrap(), msg.len());
+    assert_eq!(key.decrypt_out(nonce, aad, &inline, &mut plaintext).unwrap(), msg.len());
     assert_eq!(&plaintext[..msg.len()], msg);
     let mut sealed = vec![0xa5; inline.len()];
-    assert_eq!(key.encrypt_with_aad_nonce_out(nonce, aad, msg, &mut sealed).unwrap(), sealed.len());
+    assert_eq!(key.encrypt_nonce_out(nonce, aad, msg, &mut sealed).unwrap(), sealed.len());
     assert_eq!(sealed, inline);
 
     for &chunk in chunks {

@@ -22,7 +22,7 @@ fn drbg() {
     )
     .unwrap();
 
-    // `Sp80090ADrbg`, then `RNG` and `RNGExt`.
+    // `SP800_90A_DRBG`, then `RNG` and `RNGExt`.
     let mut a = [0u8; 32];
     assert_eq!(drbg.generate_out(&[], &mut a).unwrap(), 32);
     let b: [u8; 32] = drbg.next_array().unwrap();

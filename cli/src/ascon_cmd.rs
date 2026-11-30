@@ -8,14 +8,14 @@ use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
-use bouncycastle::core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle::core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle::symmetric::ascon::AsconAEAD128Key;
-use bouncycastle::symmetric::ascon::AsconCXof128;
+use bouncycastle::symmetric::ascon::AsconCXOF128;
 use bouncycastle::symmetric::ascon::AsconHash256;
-use bouncycastle::symmetric::ascon::AsconXof128;
+use bouncycastle::symmetric::ascon::AsconXOF128;
 
 use crate::helpers;
 use crate::helpers::{CHUNK_LEN, decode_hex_arg, load_secret, read_input_file, read_stdin_chunk};
@@ -74,12 +74,12 @@ pub(crate) fn hash256_cmd(output_hex: bool) {
 
 /// Ascon-XOF128 of stdin, producing `output_len` bytes. Streaming absorb.
 pub(crate) fn xof128_cmd(output_len: usize, output_hex: bool) {
-    helpers::stream_xof(AsconXof128::new(), output_len, output_hex);
+    helpers::stream_xof(AsconXOF128::new(), output_len, output_hex);
 }
 
 /// Ascon-CXOF128 of stdin with a customization string, producing `output_len` bytes.
 pub(crate) fn cxof128_cmd(customization: &[u8], output_len: usize, output_hex: bool) {
-    let x = AsconCXof128::with_customization(customization).unwrap_or_else(|_| {
+    let x = AsconCXOF128::new().with_customization(customization).unwrap_or_else(|_| {
         eprintln!("Error: the customization string exceeds 256 bytes.");
         exit(-1)
     });

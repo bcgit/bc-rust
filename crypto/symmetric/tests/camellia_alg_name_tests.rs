@@ -23,7 +23,9 @@ use bouncycastle_symmetric::camellia::{
     Camellia_KW_192, Camellia_KW_256, Camellia_OFB_128, Camellia_OFB_192, Camellia_OFB_256,
     Camellia128Key, LANES,
 };
-use bouncycastle_symmetric::modes::{CBC, CFB, CFB8, CTR, Cbc, Cfb, Cfb8, Ctr, OFB, Ofb};
+use bouncycastle_symmetric::modes::{
+    CBC, CBCWorker, CFB, CFB8, CFB8Worker, CFBWorker, CTR, CTRWorker, OFB, OFBWorker,
+};
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
 };
@@ -131,7 +133,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<Camellia_CBC_128<'_, Encrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, Camellia128Internal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, Camellia128Internal, Encrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -142,7 +144,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<Camellia_CBC_192<'_, Decrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherDecryptor<
-                Cbc<'_, Camellia192Internal, Decrypting, BLOCK_LEN>,
+                CBCWorker<'_, Camellia192Internal, Decrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -153,7 +155,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<Camellia_CBC_256<'_, Encrypting, NoPadding>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, Camellia256Internal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, Camellia256Internal, Encrypting, BLOCK_LEN>,
                 NoPadding,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -170,43 +172,43 @@ fn the_aliases_name_the_expected_types() {
 
     assert_eq!(
         size_of::<Camellia_CFB_128<'_, Encrypting>>(),
-        size_of::<Cfb<'_, Camellia128Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, Camellia128Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CFB_192<'_, Decrypting>>(),
-        size_of::<Cfb<'_, Camellia192Internal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, Camellia192Internal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CFB_256<'_, Encrypting>>(),
-        size_of::<Cfb<'_, Camellia256Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, Camellia256Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CFB8_128<'_, Encrypting>>(),
-        size_of::<Cfb8<'_, Camellia128Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, Camellia128Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CFB8_192<'_, Decrypting>>(),
-        size_of::<Cfb8<'_, Camellia192Internal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, Camellia192Internal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CFB8_256<'_, Encrypting>>(),
-        size_of::<Cfb8<'_, Camellia256Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, Camellia256Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CTR_128<'_, Encrypting>>(),
-        size_of::<Ctr<'_, Camellia128Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, Camellia128Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CTR_192<'_, Decrypting>>(),
-        size_of::<Ctr<'_, Camellia192Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, Camellia192Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_CTR_256<'_, Encrypting>>(),
-        size_of::<Ctr<'_, Camellia256Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, Camellia256Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<Camellia_OFB_128<'_, Encrypting>>(),
-        size_of::<Ofb<'_, Camellia128Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<OFBWorker<'_, Camellia128Internal, Encrypting, BLOCK_LEN>>()
     );
 
     // ...and the key hands out exactly those types.

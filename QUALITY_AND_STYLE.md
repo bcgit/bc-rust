@@ -103,7 +103,21 @@ All normal rust naming conventions from clippy apply, with one exception:
   `let A = ...; let a = ...;` is the right thing to do for code readability and correspondence with the spec. The point
   is that a reviewer with the specification open can match names by eye; that matters more here than rust convention.
 
+  The same holds inside a longer name: an acronym a specification writes in capitals stays in capitals in every public
+  type name, and CamelCase is for the library's own words (`HMACKey`, `HKDFDescription`, `RSAPrivateKey`,
+  `AEADEncryptionKey`, `KDFParams`, `AsconXOF128`; not `HmacKey`, `RsaPrivateKey`). Two acronyms that would run
+  together take an underscore (`HPKE_KEM`).
+
 In addition, some library-specific naming conventions:
+
+* No two public types differ only in case. A mode's marker is the mode's name (`GCM`, `CBC`, `KW`) and the worker a key
+  of that mode hands out is `GCMWorker`, `CBCWorker`, `KWWorker`.
+* An alias that names a key ends in `Key` (`AES128Key<GCM>`, `XTS_AES_128_Key`, `AES_GCM_SIV_128_Key`); the
+  `AES_<MODE>_<bits>` aliases without it are workers. An alias that fixes a size carries the size in its name, not only
+  in its module (`rsa_2048::RSA2048_PSS_SHA256`).
+* Lengths are `SK_LEN`, `PK_LEN`, `SIG_LEN`, `CT_LEN`, `SS_LEN`, `NONCE_LEN`, `TAG_LEN`: unprefixed in a module that
+  names one algorithm (`x25519::PK_LEN`), prefixed with the algorithm where a module holds several
+  (`MLKEM768_CT_LEN`).
 
 * In constants, "LEN" is the length of a value in bytes (typically used for sizing arrays), whereas "SIZE" is a value in
   bits (typically used as a security parameter). For example SHA256 could have constants `HASH_SIZE = 256` and
@@ -116,7 +130,7 @@ In addition, some library-specific naming conventions:
 
 Where possible, primitives should expose "one-shot APIs" that simply take data and return a result as a static member
 function that does not require object instantiation. The exception is anything keyed: a symmetric cipher or MAC is
-reached through a key object (`AES128Key<GCM>`, `HmacKey<SHA256>`, `KMAC128Key`, `AsconAEAD128Key`), built once from
+reached through a key object (`AES128Key<GCM>`, `HMACKey<SHA256>`, `KMAC128Key`, `AsconAEAD128Key`), built once from
 `KeyMaterial` by `FromKeyMaterial` / `FromAnyKeyMaterial`, and its one-shots and `create_*` constructors are methods on
 that key. The cipher and MAC traits in `core::traits` describe a worker that already exists and carry no constructor
 and no key-taking method, so a key's validation and expansion happen once, where the key is made, rather than per call.
@@ -148,8 +162,56 @@ holds even when the count is fully determined by the input -- a fixed-length `[u
 exactly `LEN` -- so that callers never have to remember which output-buffer methods report their length and which
 don't.
 
+An `_inplace` method is no exception: it returns the length of the buffer it worked in
+(`encrypt_detached_inplace` gives `(nonce, written, tag)`, `decrypt_detached_inplace` the count). The other side of the
+rule is the caller's: code that drives a streaming worker appends what every call reports, the final one's included,
+because a worker may hold bytes back until then. Sample code never writes
+`let (_, _, tag) = ..do_encrypt_final_detached()`.
+
 A function that returns a nonce, IV or other init data together with anything else returns it first, the rest keeping
-their order: `(nonce, encryptor)`, `(iv, written)`, `(nonce, written, tag)`, `(nonce, ciphertext, tag)`.
+their order: `(nonce, encryptor)`, `(iv, written)`, `(nonce, written, tag)`, `(nonce, ciphertext, tag)`. A KEM's
+ciphertext is what travels, so `encaps` returns `(ct, ss)`, the order `encaps_out` takes its buffers in.
+
+What an argument may be is its type, not a run-time check. Where a method takes something an algorithm may or may not
+have, the algorithm names the type, and a value that could only be ignored or refused cannot be written:
+
+* A signature's `ctx` is the algorithm's `SignatureAlgorithm::Context`: `()` for one with no context input (ECDSA, RSA,
+  Ed25519), `&[u8]` for a context string, empty where the application has none (ML-DSA, Ed448, the pre-hash forms), a
+  type of the algorithm's own where the input is required and is something else (`SM2SignerId`). There is no
+  `Option<&[u8]>`: it gave the empty context two spellings and made "no context here" an error at run time.
+* `()` as an algorithm's parameters means it has none (ML-KEM, DHKEM). A primitive whose output is keying material for
+  a KDF and not a key (ECC CDH, X25519, X448, RSASVE) is asked for it with `RawSharedSecret`, so that the unprocessed
+  secret is never the shortest thing to type, and returns it typed `KeyType::SharedSecret`.
+
+The signing methods take the message, then the context, then the RNG, then an output buffer: `sign(msg, ctx, rng)`,
+`sign_out(msg, ctx, rng, out)`, `create_signer(ctx, rng)`, `sign_mu(mu, rng)`. (The cipher, MAC and KEM key roles take
+the RNG first: `encrypt(rng, ..)`, `encaps(rng, params)`.)
+
+A primitive's public items are reached at its module, and the files under it are private layout:
+`bouncycastle_ec::ecdsa::ECDSAPrivateKey`, `bouncycastle_modexp::rsa::RSAPrivateKey`, not `ecdsa::keys::..` or
+`rsa::keys::..`. A sub-module stays public only where it is a namespace of its own (`ecdsa::der`, `sm2::encryption`,
+the `rsa::rsa_2048` size modules, every `hazmat`).
+
+A key pair comes from its private key type: `K::generate(rng)` and `K::generate_out(rng, &mut sk)`
+(`core::traits::KeyPairGenerator`), and `K::from_seed(&seed)` where the specification defines the expansion
+(`KeyPairFromSeed`: ML-KEM, ML-DSA, X25519, X448). Outside `hazmat` there is no free `keygen` function and no generator of keys on a curve or
+size marker. The ML-KEM and ML-DSA algorithm markers keep `keygen*`, for the forms that also fill a public key the
+caller holds, and `RSASize::keygen` gives the components a key is made of.
+
+A one-shot is a static function where the type has no parameters (`SHA256::hash(m)` through `HashOneShot`,
+`SHAKE128::xof(m, n)` through `XOFOneShot`) and a method on the instance where the instance carries them
+(`CSHAKE128::new(n, s).xof(m, len)`). The worker traits (`Hash`, `XOF`, the cipher and MAC workers) carry no one-shots.
+
+An AEAD key's one-shots always take the AAD, empty where there is none, so no name says `with_aad`: the plain names
+(`encrypt`, `encrypt_nonce`, `decrypt`) are the inline `ciphertext || tag` form and `_detached` is the other.
+
+A type implements a `core` trait only if it keeps the trait's contract. `Hash::do_update` promises that the chunking of
+the input does not matter, so TupleHash, where each call is one tuple element, does not implement `Hash`: its method is
+`do_update_element`.
+
+Two types with different encodings do not share a name. The low-memory ML-KEM and ML-DSA private keys encode as their
+seed, so their aliases are `MLKEM768SeedPrivateKey` and `MLDSA65SeedPrivateKey`, not the names of `pqc::mlkem`'s and
+`pqc::mldsa`'s keys.
 
 ### fn prefixes and suffixes
 
@@ -161,6 +223,13 @@ The following prefixes can be applied:
 
 * `do_`: this implies that it is part of a stateful streaming API, will typically take `&mut self`, and is likely
   accompanied by a `do_encrypt_final()`; the object comes from a key's `create_encryptor()`.
+* `new` / `with_`: `new(..)` takes what a value cannot be made without. `with_x(self, ..)` is a builder step on a
+  value that exists and sets one optional thing: `HKDF_SHA256::new().with_salt(&salt)?`,
+  `KDF_Counter::new().with_counter(r, position)`. Nothing else starts with `with_` but a key's view of itself under another parameter
+  (`ECDSAPrivateKey::with_hash`), and there is no `new_with_x`. A
+  second constructor is for a different set of required inputs and says which, `new_<variant>(..)`
+  (`new_from_os`, `new_key_control_guard`); a keyed type is made `from_key_material`, and a form of that which takes
+  more is named for it (`from_key_material_with_customization`).
 * `create_`: a key object's constructor for a worker -- `create_encryptor(&self, rng)`, `create_decryptor(&self,
   init_data)`, `create_generator(&self)`, `create_verifier(&self)`. Whatever draws randomness takes a `&mut dyn RNG`
   explicitly, so a key has no `_rng` twins and no method that reaches for a default RNG.

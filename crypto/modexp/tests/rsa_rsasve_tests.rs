@@ -23,14 +23,20 @@
 //!   These are the only third-party vectors at 8192 bits, and they are what the trait-conformance
 //!   suites below use as their fixed keys.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex::decode as hex_decode;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::kem::{TestFrameworkKEM, TestFrameworkKEMKeys};
+use bouncycastle_modexp::rsa::rsa_3072::RSA3072KEMPrivateKey;
+use bouncycastle_modexp::rsa::rsa_4096::RSA4096KEMPrivateKey;
+use bouncycastle_modexp::rsa::rsa_8192::RSA8192KEMPrivateKey;
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
 use std::fs;
@@ -94,8 +100,8 @@ macro_rules! rsasve_suite {
             use super::*;
             use bouncycastle_modexp::rsa::$size::{CT_LEN, PK_LEN, SK_LEN, SS_LEN};
 
-            type PK = bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey<bouncycastle_modexp::rsa::$marker>;
-            type SK = bouncycastle_modexp::rsa::rsasve::RsaKEMPrivateKey<bouncycastle_modexp::rsa::$marker>;
+            type PK = bouncycastle_modexp::rsa::RSAKEMPublicKey<bouncycastle_modexp::rsa::$marker>;
+            type SK = bouncycastle_modexp::rsa::RSAKEMPrivateKey<bouncycastle_modexp::rsa::$marker>;
 
             fn openssl_vectors() -> Value {
                 get_test_data(&format!("openssl/openssl_rsasve_{}.json", $bits))
@@ -133,9 +139,9 @@ macro_rules! rsasve_suite {
                 // Not deterministic (fresh `Z` per call). "Implicitly rejecting" in the test
                 // framework's sense: a corrupted but in-range ciphertext recovers a different `Z`
                 // rather than an error, since RSASVE has no redundancy to check.
-                TestFrameworkKEM::new(false, true).test_kem::<(), PK, SK, CT_LEN, SS_LEN>(
+                TestFrameworkKEM::new(false, true).test_kem::<RawSharedSecret, PK, SK, CT_LEN, SS_LEN>(
                     openssl_keypair,
-                    (),
+                    RawSharedSecret,
                     false,
                 );
             }
@@ -160,8 +166,8 @@ macro_rules! rsasve_suite {
                 assert_eq!(pk.e(), 65537);
                 // `Display` names the KEM key type and the size, then the public data.
                 assert!(format!("{pk}").starts_with(&format!(
-                    "RsaKEMPublicKey<{}> {{ n: ",
-                    <bouncycastle_modexp::rsa::$marker as bouncycastle_modexp::rsa::size::RsaSize>::NAME
+                    "RSAKEMPublicKey<{}> {{ n: ",
+                    <bouncycastle_modexp::rsa::$marker as bouncycastle_modexp::rsa::RSASize>::NAME
                 )));
             }
 
@@ -178,11 +184,11 @@ macro_rules! rsasve_suite {
                     let c = be_bytes::<CT_LEN>(enc["C"].as_str().unwrap());
                     let z = be_bytes::<SS_LEN>(enc["Z"].as_str().unwrap());
 
-                    let ss = sk.decaps(&c, ()).unwrap();
+                    let ss = sk.decaps(&c, RawSharedSecret).unwrap();
                     assert_eq!(ss.ref_to_bytes(), &z[..]);
 
-                    let (ss, ct) =
-                        pk.encaps(&mut rng_emitting(z, SecurityStrength::_256bit), ()).unwrap();
+                    let (ct, ss) =
+                        pk.encaps(&mut rng_emitting(z, SecurityStrength::_256bit), RawSharedSecret).unwrap();
                     assert_eq!(ct, c);
                     assert_eq!(ss.ref_to_bytes(), &z[..]);
                 }
@@ -191,13 +197,13 @@ macro_rules! rsasve_suite {
             #[test]
             fn shared_secret_is_labelled_with_the_modulus_strength() {
                 let (pk, sk) = openssl_keypair().unwrap();
-                let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
+                let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
                 assert_eq!(ss.key_len(), SS_LEN);
-                assert_eq!(ss.key_type(), KeyType::CryptographicRandom);
+                assert_eq!(ss.key_type(), KeyType::SharedSecret);
                 assert_eq!(ss.security_strength(), $strength);
-                let ss2 = sk.decaps(&ct, ()).unwrap();
+                let ss2 = sk.decaps(&ct, RawSharedSecret).unwrap();
                 assert_eq!(ss2.key_len(), SS_LEN);
-                assert_eq!(ss2.key_type(), KeyType::CryptographicRandom);
+                assert_eq!(ss2.key_type(), KeyType::SharedSecret);
                 assert_eq!(ss2.security_strength(), $strength);
                 assert_eq!(ss, ss2);
             }
@@ -223,9 +229,9 @@ macro_rules! rsasve_suite {
             #[test]
             fn encaps_accepts_exactly_the_modulus_strength_and_rejects_below_it() {
                 let (pk, _) = openssl_keypair().unwrap();
-                assert!(pk.encaps(&mut rng_emitting([0x5Au8; CT_LEN], $strength), ()).is_ok());
+                assert!(pk.encaps(&mut rng_emitting([0x5Au8; CT_LEN], $strength), RawSharedSecret).is_ok());
                 assert!(matches!(
-                    pk.encaps(&mut rng_emitting([0x5Au8; CT_LEN], $weaker), ()),
+                    pk.encaps(&mut rng_emitting([0x5Au8; CT_LEN], $weaker), RawSharedSecret),
                     Err(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
                 ));
             }
@@ -255,11 +261,11 @@ macro_rules! rsasve_suite {
                         let mut stream = [0u8; 2 * CT_LEN];
                         stream[..CT_LEN].copy_from_slice(&bad);
                         stream[CT_LEN..].copy_from_slice(&good);
-                        let (ss, ct) = pk
-                            .encaps(&mut rng_emitting(stream, SecurityStrength::_256bit), ())
+                        let (ct, ss) = pk
+                            .encaps(&mut rng_emitting(stream, SecurityStrength::_256bit), RawSharedSecret)
                             .unwrap();
                         assert_eq!(ss.ref_to_bytes(), &good[..]);
-                        assert_eq!(sk.decaps(&ct, ()).unwrap().ref_to_bytes(), &good[..]);
+                        assert_eq!(sk.decaps(&ct, RawSharedSecret).unwrap().ref_to_bytes(), &good[..]);
                     }
                 }
             }
@@ -269,18 +275,18 @@ macro_rules! rsasve_suite {
                 let (pk, _) = openssl_keypair().unwrap();
                 for stuck in [[0xFFu8; CT_LEN], [0u8; CT_LEN]] {
                     assert!(matches!(
-                        pk.encaps(&mut rng_emitting(stuck, SecurityStrength::_256bit), ()),
+                        pk.encaps(&mut rng_emitting(stuck, SecurityStrength::_256bit), RawSharedSecret),
                         Err(KEMError::GenericError(_))
                     ));
                 }
                 // One in-range draw after `MAX_GENERATE_ATTEMPTS - 1` rejected ones still succeeds:
                 // the cap is exactly `MAX_GENERATE_ATTEMPTS` draws, not one fewer.
-                const ATTEMPTS: usize = bouncycastle_modexp::rsa::rsasve::MAX_GENERATE_ATTEMPTS;
+                const ATTEMPTS: usize = bouncycastle_modexp::rsa::MAX_GENERATE_ATTEMPTS;
                 let mut stream = vec![0xFFu8; ATTEMPTS * CT_LEN];
                 stream[(ATTEMPTS - 1) * CT_LEN..].fill(0x5A);
                 let seed: [u8; ATTEMPTS * CT_LEN] = stream.try_into().unwrap();
                 let mut rng = FixedSeedRNG::new(seed);
-                let (ss, _) = pk.encaps(&mut rng, ()).unwrap();
+                let (_, ss) = pk.encaps(&mut rng, RawSharedSecret).unwrap();
                 assert_eq!(ss.ref_to_bytes(), &[0x5Au8; CT_LEN][..]);
             }
 
@@ -300,10 +306,10 @@ macro_rules! rsasve_suite {
                 one[CT_LEN - 1] = 1;
 
                 for bad in [[0u8; CT_LEN], one, n_minus_1, n, [0xFFu8; CT_LEN]] {
-                    assert!(matches!(sk.decaps(&bad, ()), Err(KEMError::DecapsulationFailed)));
+                    assert!(matches!(sk.decaps(&bad, RawSharedSecret), Err(KEMError::DecapsulationFailed)));
                 }
                 for good in [two, n_minus_2] {
-                    assert!(sk.decaps(&good, ()).is_ok());
+                    assert!(sk.decaps(&good, RawSharedSecret).is_ok());
                 }
             }
 
@@ -317,7 +323,7 @@ macro_rules! rsasve_suite {
                 for e in [3u64, 17, 65535] {
                     assert!(matches!(PK::new(&n, e), Err(KEMError::DecodingError(_))));
                 }
-                // Still rejected for being even (RsaPublicKey's own check).
+                // Still rejected for being even (RSAPublicKey's own check).
                 assert!(matches!(PK::new(&n, 65538), Err(KEMError::DecodingError(_))));
                 let mut even_n = n;
                 even_n[0] &= !1;
@@ -340,7 +346,7 @@ macro_rules! rsasve_suite {
             #[test]
             fn private_key_validation() {
                 let v = openssl_vectors();
-                // RsaPrivateKey's own checks come through as DecodingError: p == q.
+                // RSAPrivateKey's own checks come through as DecodingError: p == q.
                 assert!(matches!(
                     SK::from_crt_components(
                         &limbs(v["p"].as_str().unwrap()),
@@ -352,7 +358,7 @@ macro_rules! rsasve_suite {
                     ),
                     Err(KEMError::DecodingError(_))
                 ));
-                // p = 3, q = 5, dP = dQ = qInv = 1: every RsaPrivateKey check passes, but
+                // p = 3, q = 5, dP = dQ = qInv = 1: every RSAPrivateKey check passes, but
                 // n = 15 has its top bit clear.
                 let mut p = [0u64; $bits / 128];
                 p[0] = 3;
@@ -455,10 +461,12 @@ fn acvp_kas_ifc_ssc_kas1_2048() {
         let pk = RSA2048KEMPublicKey::new(&limbs(s("iutN")), e).unwrap();
         let c = be_bytes::<CT_LEN>(s("serverC"));
         let z = be_bytes::<CT_LEN>(s("serverZ"));
-        let recovered = sk.decaps(&c, ()).unwrap();
+        let recovered = sk.decaps(&c, RawSharedSecret).unwrap();
         if t["testPassed"].as_bool().unwrap() {
             assert_eq!(recovered.ref_to_bytes(), &z[..], "tcId {}", t["tcId"]);
-            let (_, ct) = pk.encaps(&mut rng_emitting(z, SecurityStrength::_256bit), ()).unwrap();
+            let (ct, _) = pk
+                .encaps(&mut rng_emitting(z, SecurityStrength::_256bit), RawSharedSecret)
+                .unwrap();
             assert_eq!(ct, c, "tcId {}", t["tcId"]);
             passed += 1;
         } else {
@@ -511,11 +519,12 @@ fn acvp_kas_ifc_ssc_kas2_3072() {
         for (pk, sk, c, z) in directions {
             let c = be_bytes::<CT_LEN>(c);
             let z = be_bytes::<CT_LEN>(z);
-            let recovered = sk.decaps(&c, ()).unwrap();
+            let recovered = sk.decaps(&c, RawSharedSecret).unwrap();
             if ok {
                 assert_eq!(recovered.ref_to_bytes(), &z[..], "tcId {}", t["tcId"]);
-                let (_, ct) =
-                    pk.encaps(&mut rng_emitting(z, SecurityStrength::_256bit), ()).unwrap();
+                let (ct, _) = pk
+                    .encaps(&mut rng_emitting(z, SecurityStrength::_256bit), RawSharedSecret)
+                    .unwrap();
                 assert_eq!(ct, c, "tcId {}", t["tcId"]);
             } else {
                 assert_ne!(recovered.ref_to_bytes(), &z[..], "tcId {}", t["tcId"]);
@@ -540,12 +549,8 @@ macro_rules! acvp_rsadp {
         #[test]
         fn $name() {
             use bouncycastle_modexp::rsa::$size::CT_LEN;
-            type SK = bouncycastle_modexp::rsa::rsasve::RsaKEMPrivateKey<
-                bouncycastle_modexp::rsa::$marker,
-            >;
-            type PK = bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey<
-                bouncycastle_modexp::rsa::$marker,
-            >;
+            type SK = bouncycastle_modexp::rsa::RSAKEMPrivateKey<bouncycastle_modexp::rsa::$marker>;
+            type PK = bouncycastle_modexp::rsa::RSAKEMPublicKey<bouncycastle_modexp::rsa::$marker>;
             let d = get_test_data("acvp/RSA-DecryptionPrimitive-Sp800-56Br2.json");
             let group = d["testGroups"]
                 .as_array()
@@ -571,19 +576,23 @@ macro_rules! acvp_rsadp {
                 if t["testPassed"].as_bool().unwrap() {
                     let pt = be_bytes::<CT_LEN>(s("pt"));
                     assert_eq!(
-                        sk.decaps(&ct, ()).unwrap().ref_to_bytes(),
+                        sk.decaps(&ct, RawSharedSecret).unwrap().ref_to_bytes(),
                         &pt[..],
                         "tcId {}",
                         t["tcId"]
                     );
                     let pk = PK::new(&limbs(s("n")), e).unwrap();
-                    let (_, c) =
-                        pk.encaps(&mut rng_emitting(pt, SecurityStrength::_256bit), ()).unwrap();
+                    let (c, _) = pk
+                        .encaps(&mut rng_emitting(pt, SecurityStrength::_256bit), RawSharedSecret)
+                        .unwrap();
                     assert_eq!(c, ct, "tcId {}", t["tcId"]);
                     passed += 1;
                 } else {
                     assert!(
-                        matches!(sk.decaps(&ct, ()), Err(KEMError::DecapsulationFailed)),
+                        matches!(
+                            sk.decaps(&ct, RawSharedSecret),
+                            Err(KEMError::DecapsulationFailed)
+                        ),
                         "tcId {}",
                         t["tcId"]
                     );
@@ -604,18 +613,18 @@ acvp_rsadp!(acvp_rsadp_crt_4096, rsa_4096, RSA4096, 4096, 13);
 /// only: key generation is the slow part), and `keygen` enforces the RNG strength.
 #[test]
 fn keygen_produces_working_kem_keys() {
-    use bouncycastle_modexp::rsa::rsa_2048::RSASVE;
-    let (pk, sk) = RSASVE::keygen(&mut DefaultRNG::default()).unwrap();
+    use bouncycastle_modexp::rsa::rsa_2048::RSA2048KEMPrivateKey;
+    let (pk, sk) = RSA2048KEMPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert_eq!(pk.e(), 65537);
     assert_eq!(pk.n(), sk.n());
-    let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
-    assert_eq!(sk.decaps(&ct, ()).unwrap(), ss);
+    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
+    assert_eq!(sk.decaps(&ct, RawSharedSecret).unwrap(), ss);
 
     // A stuck RNG exhausts FIPS 186-5 A.1.3's candidate limit (see `rsa_keygen_tests.rs`'s
     // `keygen_gives_up_on_a_stuck_rng`), and the KEM keygen passes that error through
     // as `GenericError` with key generation's own message, not a generic one.
     let mut stuck = FixedSeedRNG::new([0x42u8; 64]);
-    match RSASVE::keygen(&mut stuck) {
+    match RSA2048KEMPrivateKey::generate(&mut stuck) {
         Err(KEMError::GenericError(msg)) => assert!(msg.contains("candidate limit"), "{msg}"),
         other => panic!("expected GenericError, got {other:?}"),
     }
@@ -623,7 +632,7 @@ fn keygen_produces_working_kem_keys() {
     let mut weak = FixedSeedRNG::new([0x5Au8; 64]);
     weak.set_security_strength(SecurityStrength::None);
     assert!(matches!(
-        RSASVE::keygen(&mut weak),
+        RSA2048KEMPrivateKey::generate(&mut weak),
         Err(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
     ));
 }
@@ -631,28 +640,27 @@ fn keygen_produces_working_kem_keys() {
 /// `RSASVE::keygen` at the larger sizes, following `rsa_keygen_tests.rs`: 3072 runs by default, and
 /// 4096/8192 are `#[ignore]`d for the same reason as there.
 macro_rules! kem_keygen_round_trip {
-    ($name:ident, $size:ident $(, $ignore:meta)?) => {
+    ($name:ident, $alg:ident $(, $ignore:meta)?) => {
         #[test]
         $(#[$ignore])?
         fn $name() {
-            use bouncycastle_modexp::rsa::$size::RSASVE;
-            let (pk, sk) = RSASVE::keygen(&mut DefaultRNG::default()).unwrap();
+            let (pk, sk) = $alg::generate(&mut DefaultRNG::default()).unwrap();
             assert_eq!(pk.e(), 65537);
             assert_eq!(pk.n(), sk.n());
-            let (ss, ct) = pk.encaps(&mut DefaultRNG::default(), ()).unwrap();
-            assert_eq!(sk.decaps(&ct, ()).unwrap(), ss);
+            let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
+            assert_eq!(sk.decaps(&ct, RawSharedSecret).unwrap(), ss);
         }
     };
 }
 
-kem_keygen_round_trip!(kem_keygen_3072_round_trips, rsa_3072);
+kem_keygen_round_trip!(kem_keygen_3072_round_trips, RSA3072KEMPrivateKey);
 kem_keygen_round_trip!(
     kem_keygen_4096_round_trips,
-    rsa_4096,
+    RSA4096KEMPrivateKey,
     ignore = "tens of minutes in a debug build: run with --release --ignored"
 );
 kem_keygen_round_trip!(
     kem_keygen_8192_round_trips,
-    rsa_8192,
+    RSA8192KEMPrivateKey,
     ignore = "tens of minutes in a debug build: run with --release --ignored"
 );

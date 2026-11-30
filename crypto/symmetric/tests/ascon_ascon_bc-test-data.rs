@@ -12,15 +12,15 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, HashOneShot, SymmetricCipherDecryptor,
-    SymmetricCipherEncryptor, XOF,
+    SymmetricCipherEncryptor, XOFOneShot,
 };
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
-use bouncycastle_symmetric::ascon::AsconCXof128;
+use bouncycastle_symmetric::ascon::AsconCXOF128;
 use bouncycastle_symmetric::ascon::AsconHash256;
-use bouncycastle_symmetric::ascon::AsconXof128;
+use bouncycastle_symmetric::ascon::AsconXOF128;
 use bouncycastle_symmetric::ascon::{Ascon_AEAD128, AsconAEAD128Key};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use std::collections::BTreeMap;
@@ -124,7 +124,7 @@ fn ascon_aead128_kat() {
 
         // One-shot encrypt.
         let mut ct = vec![0u8; Ascon_AEAD128::<Encrypting>::encrypt_out_len(pt.len())];
-        let n = key.encrypt_with_aad_nonce_out(&nonce, &ad, &pt, &mut ct).unwrap();
+        let n = key.encrypt_nonce_out(&nonce, &ad, &pt, &mut ct).unwrap();
         ct.truncate(n);
 
         assert_eq!(ct, expected_ct, "encrypt mismatch (Count {})", field(case, &["Count"]));
@@ -132,7 +132,7 @@ fn ascon_aead128_kat() {
         // One-shot decrypt round-trip.
         let mut pt_out = vec![0u8; Ascon_AEAD128::<Decrypting>::decrypt_out_len(expected_ct.len())];
         let m = key
-            .decrypt_with_aad_out(&nonce, &ad, &expected_ct, &mut pt_out)
+            .decrypt_out(&nonce, &ad, &expected_ct, &mut pt_out)
             .expect("decrypt should authenticate");
 
         pt_out.truncate(m);
@@ -216,7 +216,7 @@ fn ascon_xof128_kat() {
         let msg = decode_hex(field(case, &["Msg"]));
         let expected = decode_hex(field(case, &["MD", "Output"]));
 
-        let got = AsconXof128::new().xof(&msg, expected.len());
+        let got = AsconXOF128::xof(&msg, expected.len());
 
         assert_eq!(got, expected, "XOF128 mismatch (Count {})", field(case, &["Count"]));
     }
@@ -239,7 +239,7 @@ fn ascon_cxof128_kat() {
         let z = decode_hex(field(case, &["Z", "Customization"]));
         let expected = decode_hex(field(case, &["MD", "Output"]));
 
-        let got = AsconCXof128::with_customization(&z).unwrap().xof(&msg, expected.len());
+        let got = AsconCXOF128::new().with_customization(&z).unwrap().xof(&msg, expected.len());
 
         assert_eq!(got, expected, "CXOF128 mismatch (Count {})", field(case, &["Count"]));
     }

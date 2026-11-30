@@ -1,13 +1,13 @@
 //! The KDF in Feedback Mode, SP 800-108r1 Section 4.2.
 
 use crate::kbkdf::prf::sealed::Token;
-use crate::kbkdf::prf::{MAX_PRF_OUTPUT_LEN, Prf};
+use crate::kbkdf::prf::{MAX_PRF_OUTPUT_LEN, PRF};
 use crate::kbkdf::{
     CounterSize, IterationCounterPosition, check_request, derive_blocks_out, iteration_input,
     max_len,
 };
 use bouncycastle_core::errors::KDFError;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KDF};
@@ -23,7 +23,7 @@ use core::marker::PhantomData;
 /// whole fixed input data, as for [`KDF_Counter`](crate::kbkdf::KDF_Counter). An instance holds the
 /// IV, which it borrows and which may be empty, and whether and where a counter is used.
 #[allow(non_camel_case_types)]
-pub struct KDF_Feedback<'iv, P: Prf> {
+pub struct KDF_Feedback<'iv, P: PRF> {
     /// `None` under Section 4.2's guard against key control, where the IV is derived.
     iv: Option<&'iv [u8]>,
     counter: Option<(CounterSize, IterationCounterPosition)>,
@@ -31,21 +31,21 @@ pub struct KDF_Feedback<'iv, P: Prf> {
 }
 
 // Written out rather than derived: a derive would demand `P: Clone` of the PRF marker.
-impl<P: Prf> Clone for KDF_Feedback<'_, P> {
+impl<P: PRF> Clone for KDF_Feedback<'_, P> {
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<P: Prf> Copy for KDF_Feedback<'_, P> {}
+impl<P: PRF> Copy for KDF_Feedback<'_, P> {}
 
-impl<P: Prf> Algorithm for KDF_Feedback<'_, P> {
+impl<P: PRF> Algorithm for KDF_Feedback<'_, P> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
 /// Every parameter is a readable field ([`KDF_Feedback::iv`], [`KDF_Feedback::counter`],
 /// [`KDF_Feedback::key_control_guard`]), so the KDF describes itself: the engine is a copy.
-impl<P: Prf> KdfDescription for KDF_Feedback<'_, P> {
+impl<P: PRF> KDFDescription for KDF_Feedback<'_, P> {
     type Engine = Self;
 
     fn engine(&self) -> Result<Self, KDFError> {
@@ -53,7 +53,7 @@ impl<P: Prf> KdfDescription for KDF_Feedback<'_, P> {
     }
 }
 
-impl<'iv, P: Prf> KDF_Feedback<'iv, P> {
+impl<'iv, P: PRF> KDF_Feedback<'iv, P> {
     const NAME: ConstStr<48> = ConstStr::concat(&["KDF-Feedback-", P::NAME]);
 
     /// The feedback mode with `K(0) = iv`, which may be empty, and no counter.
@@ -61,15 +61,16 @@ impl<'iv, P: Prf> KDF_Feedback<'iv, P> {
         Self { iv: Some(iv), counter: None, _prf: PhantomData }
     }
 
-    /// The feedback mode with `K(0) = iv` and a counter of `r` bits at `position`.
-    pub fn with_counter(iv: &'iv [u8], r: CounterSize, position: IterationCounterPosition) -> Self {
-        Self { iv: Some(iv), counter: Some((r, position)), _prf: PhantomData }
+    /// This KDF with a counter of `r` bits at `position`.
+    pub fn with_counter(mut self, r: CounterSize, position: IterationCounterPosition) -> Self {
+        self.counter = Some((r, position));
+        self
     }
 
     /// The feedback mode with Section 4.2's guard against key control: the IV is
     /// `PRF(K_IN, fixed input data)` and the counter, of `r` bits at `position`, is not
     /// optional. Both parties must apply it; see the module's Security Considerations.
-    pub fn with_key_control_guard(r: CounterSize, position: IterationCounterPosition) -> Self {
+    pub fn new_key_control_guard(r: CounterSize, position: IterationCounterPosition) -> Self {
         Self { iv: None, counter: Some((r, position)), _prf: PhantomData }
     }
 
@@ -149,7 +150,7 @@ impl<'iv, P: Prf> KDF_Feedback<'iv, P> {
     }
 }
 
-impl<P: Prf> KDF for KDF_Feedback<'_, P> {
+impl<P: PRF> KDF for KDF_Feedback<'_, P> {
     /// Section 4.2 with `K_IN` the key `ikm` and `fixed_info` the fixed input data.
     ///
     /// # Errors

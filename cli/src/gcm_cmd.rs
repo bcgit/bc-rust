@@ -18,7 +18,7 @@
 use crate::helpers::aead_cipher_helpers::{decrypt_aead, encrypt_aead, load_aad};
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
-use bouncycastle::core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey};
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::ModeNames;
 use bouncycastle::symmetric::modes::{GCM, GCM_NONCE_LEN};
@@ -48,7 +48,7 @@ pub(crate) fn gcm_cmd<P, const KEY_LEN: usize>(
     );
 }
 
-/// Dispatches to the shared AEAD streaming loops with `Gcm`'s 128-bit tag.
+/// Dispatches to the shared AEAD streaming loops with `GCMWorker`'s 128-bit tag.
 fn run<K, const KEY_LEN: usize>(
     action: &CipherDirection,
     key: &K,
@@ -56,7 +56,7 @@ fn run<K, const KEY_LEN: usize>(
     aad: &[u8],
     output_hex: bool,
 ) where
-    K: AeadEncryptionKey<KEY_LEN, 12, 16, 16> + AeadDecryptionKey<KEY_LEN, 12, 16, 16>,
+    K: AEADEncryptionKey<KEY_LEN, 12, 16, 16> + AEADDecryptionKey<KEY_LEN, 12, 16, 16>,
 {
     match action {
         CipherDirection::Encrypt => {

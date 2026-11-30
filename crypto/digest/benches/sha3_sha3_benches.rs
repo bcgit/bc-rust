@@ -1,10 +1,11 @@
+use bouncycastle_core::traits::XOFOneShot;
 use bouncycastle_rng as rng;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
-use bouncycastle_core::traits::{Hash, HashOneShot, RNG, XOF};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
+use bouncycastle_core::traits::{Hash, HashOneShot, RNG};
 use bouncycastle_digest::sha3::kmac::KMAC128Key;
 use bouncycastle_digest::sha3::parallelhash::ParallelHash128;
 use bouncycastle_digest::sha3::tuplehash::TupleHash128;
@@ -133,7 +134,7 @@ fn bench_shake128_64b(c: &mut Criterion) {
         format!("input: {} bytes, output: {} bytes -- ::hashes()", big_data.len(), digest.len()),
         |b| {
             b.iter(|| {
-                SHAKE128::new().xof_out(black_box(&big_data), &mut digest);
+                SHAKE128::xof_out(black_box(&big_data), &mut digest);
                 black_box(&digest);
             })
         },
@@ -157,7 +158,7 @@ fn bench_shake128_64k(c: &mut Criterion) {
         format!("input: {} bytes, output: {} bytes -- ::hashes()", big_data.len(), digest.len()),
         |b| {
             b.iter(|| {
-                SHAKE128::new().xof_out(black_box(&big_data), &mut digest);
+                SHAKE128::xof_out(black_box(&big_data), &mut digest);
                 black_box(&digest);
             })
         },
@@ -181,7 +182,7 @@ fn bench_shake256_64b(c: &mut Criterion) {
         format!("input: {} bytes, output: {} bytes -- ::hashes()", big_data.len(), digest.len()),
         |b| {
             b.iter(|| {
-                SHAKE256::new().xof_out(black_box(&big_data), &mut digest);
+                SHAKE256::xof_out(black_box(&big_data), &mut digest);
                 black_box(&digest);
             })
         },
@@ -205,7 +206,7 @@ fn bench_shake256_64k(c: &mut Criterion) {
         format!("input: {} bytes, output: {} bytes -- ::hashes()", big_data.len(), digest.len()),
         |b| {
             b.iter(|| {
-                SHAKE256::new().xof_out(black_box(&big_data), &mut digest);
+                SHAKE256::xof_out(black_box(&big_data), &mut digest);
                 black_box(&digest);
             })
         },

@@ -7,12 +7,12 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey, SigningKey};
 use bouncycastle_core::traits::SignatureSigner;
-use bouncycastle_core_test_framework::signature::{CtxBehaviour, TestFrameworkSignature};
+use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_modexp::rsa::RSA3072;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
+use bouncycastle_modexp::rsa::rsa_3072::{RSA3072_PSS_SHAKE128, SIG_LEN};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
-use bouncycastle_modexp::rsa::rsa_3072::{RSASSA_PSS_SHAKE128, SIG_LEN};
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
 use std::fs;
@@ -23,7 +23,7 @@ use std::path::Path;
 macro_rules! sign_with_salt {
     ($ty:ty, $sk:expr, $msg:expr, $salt:expr) => {{
         let sk_typed_ty = $sk.key::<$ty>();
-        let mut signer = sk_typed_ty.create_signer(&mut DefaultRNG::default(), None).unwrap();
+        let mut signer = sk_typed_ty.create_signer((), &mut DefaultRNG::default()).unwrap();
         signer.set_salt($salt);
         signer.do_update($msg);
         signer.do_final()
@@ -64,7 +64,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
 /// The same genuine RSA-3072 keypair `rsa_rsa_3072_tests.rs` recovers (from
 /// `rsa_pkcs1_3072_sig_gen_test.json`'s SHA-256 group) -- reused here as a plain, valid RSA-3072
 /// key, not because it has anything to do with SHA-256/MGF1 specifically.
-fn genuine_key() -> RsaPrivateComponents<RSA3072> {
+fn genuine_key() -> RSAPrivateComponents<RSA3072> {
     let p: [u64; 24] = [
         0xb26d973345bc4c5f, 0x23251a1d29962ca9, 0x554fc3f23d6c9046, 0x89ffe73b1401e9b8,
         0xe0b448b454670aca, 0xa73ea5c2413d1da2, 0xe9539bc7a8d3b351, 0x357984fc116af9cb,
@@ -105,45 +105,43 @@ fn genuine_key() -> RsaPrivateComponents<RSA3072> {
         0xfe6c3600d9b8e9a9, 0x744fac4daabf5488, 0xfbee6ec24b75fbf0, 0x8be552c8be44f139,
         0xfb0da96bd423759d, 0xb3443d93e7e8ca62, 0x36fe01b950885ecd, 0x214a1f73130e48b3,
     ];
-    RsaPrivateComponents::<RSA3072>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA3072>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("recovered CRT components must be accepted")
 }
 
 #[test]
 fn pss_shake128_sign_with_fixed_salt_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA3072>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA3072>::new(sk.n(), 0x10001).unwrap();
 
     let salt = [0x42u8; 32];
-    let sig = sign_with_salt!(RSASSA_PSS_SHAKE128, &sk, b"the message to sign", salt)
+    let sig = sign_with_salt!(RSA3072_PSS_SHAKE128, &sk, b"the message to sign", salt)
         .expect("signing must succeed");
-    pk.key::<RSASSA_PSS_SHAKE128>()
-        .verify(b"the message to sign", None, &sig)
-        .expect("must verify");
+    pk.key::<RSA3072_PSS_SHAKE128>().verify(b"the message to sign", (), &sig).expect("must verify");
 
-    let sig2 = sign_with_salt!(RSASSA_PSS_SHAKE128, &sk, b"the message to sign", salt).unwrap();
+    let sig2 = sign_with_salt!(RSA3072_PSS_SHAKE128, &sk, b"the message to sign", salt).unwrap();
     assert_eq!(sig, sig2);
 
-    assert!(pk.key::<RSASSA_PSS_SHAKE128>().verify(b"a different message", None, &sig).is_err());
+    assert!(pk.key::<RSA3072_PSS_SHAKE128>().verify(b"a different message", (), &sig).is_err());
 }
 
 #[test]
 fn pss_shake128_sign_with_rng_produces_fresh_salts_that_both_verify() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA3072>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA3072>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
 
     let sig_a = sk
-        .key::<RSASSA_PSS_SHAKE128>()
-        .sign(&mut rng, b"hello", None)
+        .key::<RSA3072_PSS_SHAKE128>()
+        .sign(b"hello", (), &mut rng)
         .expect("signing must succeed");
     let sig_b = sk
-        .key::<RSASSA_PSS_SHAKE128>()
-        .sign(&mut rng, b"hello", None)
+        .key::<RSA3072_PSS_SHAKE128>()
+        .sign(b"hello", (), &mut rng)
         .expect("signing must succeed");
     assert_ne!(sig_a, sig_b, "PSS is randomized: two signatures of the same message must differ");
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(b"hello", None, &sig_a).expect("sig_a must verify");
-    pk.key::<RSASSA_PSS_SHAKE128>().verify(b"hello", None, &sig_b).expect("sig_b must verify");
+    pk.key::<RSA3072_PSS_SHAKE128>().verify(b"hello", (), &sig_a).expect("sig_a must verify");
+    pk.key::<RSA3072_PSS_SHAKE128>().verify(b"hello", (), &sig_b).expect("sig_b must verify");
 }
 
 #[test]
@@ -163,7 +161,7 @@ fn rsa_pss_3072_shake128_wycheproof_vectors() {
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .expect("publicExponent fits in u64 for every group here");
         let pk =
-            RsaPublicComponents::<RSA3072>::new(&n, e).expect("group public key must be valid");
+            RSAPublicComponents::<RSA3072>::new(&n, e).expect("group public key must be valid");
 
         for test in group["tests"].as_array().unwrap() {
             num_tests += 1;
@@ -177,7 +175,7 @@ fn rsa_pss_3072_shake128_wycheproof_vectors() {
                 continue;
             };
 
-            let verified = pk.key::<RSASSA_PSS_SHAKE128>().verify(&msg, None, &sig).is_ok();
+            let verified = pk.key::<RSA3072_PSS_SHAKE128>().verify(&msg, (), &sig).is_ok();
             match test["result"].as_str().unwrap() {
                 "valid" => {
                     assert!(verified, "tcId {tc_id}: expected valid, got invalid");
@@ -200,16 +198,16 @@ fn rsa_pss_3072_shake128_wycheproof_vectors() {
 // ---- bouncycastle_core trait conformance ------------------------------------------------------
 
 fn fixed_keypair()
--> Result<(RsaPublicComponents<RSA3072>, RsaPrivateComponents<RSA3072>), SignatureError> {
+-> Result<(RSAPublicComponents<RSA3072>, RSAPrivateComponents<RSA3072>), SignatureError> {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA3072>::new(sk.n(), 0x10001)?;
+    let pk = RSAPublicComponents::<RSA3072>::new(sk.n(), 0x10001)?;
     Ok((pk, sk))
 }
 
 #[test]
 fn pss_shake128_trait_conformance_suite() {
-    TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused)
-        .test_signature::<RSASSA_PSS_SHAKE128, RsaPublicKey<RSASSA_PSS_SHAKE128>, RsaPrivateKey<RSASSA_PSS_SHAKE128>, SIG_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PSS_SHAKE128>(), sk.into_key::<RSASSA_PSS_SHAKE128>())), false,
+    TestFrameworkSignature::new()
+        .test_signature::<RSA3072_PSS_SHAKE128, RSAPublicKey<RSA3072_PSS_SHAKE128>, RSAPrivateKey<RSA3072_PSS_SHAKE128>, SIG_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA3072_PSS_SHAKE128>(), sk.into_key::<RSA3072_PSS_SHAKE128>())), false,
         );
 }

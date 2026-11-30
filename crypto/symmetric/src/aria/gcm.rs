@@ -2,10 +2,10 @@
 //! module root re-exports.
 
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::Gcm;
+use crate::modes::GCMWorker;
 
-/// ARIA-128 in GCM with a 128-bit tag: the `Gcm` worker of `bouncycastle_symmetric::modes` over the ARIA
-/// permutation, from an `ARIA128Key<GCM>` through the `AeadEncryptionKey` / `AeadDecryptionKey`
+/// ARIA-128 in GCM with a 128-bit tag: the `GCMWorker` worker of `bouncycastle_symmetric::modes` over the ARIA
+/// permutation, from an `ARIA128Key<GCM>` through the `AEADEncryptionKey` / `AEADDecryptionKey`
 /// pair. The construction, the API and its security considerations are those of
 /// [`crate::modes::gcm`] and, alias for alias, of `AES_GCM_128` in
 /// `bouncycastle_symmetric::aes`; only the permutation differs. RFC 5794 Appendix B names it
@@ -17,7 +17,7 @@ use crate::modes::Gcm;
 /// use bouncycastle_symmetric::aria::ARIA256Key;
 /// use bouncycastle_symmetric::modes::GCM;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+/// use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
@@ -31,12 +31,12 @@ use crate::modes::Gcm;
 /// assert!(key.decrypt_detached(&nonce, b"other header", &ciphertext, &tag).is_err());
 /// ```
 #[allow(non_camel_case_types)]
-pub type ARIA_GCM_128<'k, Dir> = Gcm<'k, ARIA128Internal, Dir, 16>;
+pub type ARIA_GCM_128<'k, Dir> = GCMWorker<'k, ARIA128Internal, Dir, 16>;
 
 /// ARIA-192 in GCM with a 128-bit tag. See [`ARIA_GCM_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_GCM_192<'k, Dir> = Gcm<'k, ARIA192Internal, Dir, 16>;
+pub type ARIA_GCM_192<'k, Dir> = GCMWorker<'k, ARIA192Internal, Dir, 16>;
 
 /// ARIA-256 in GCM with a 128-bit tag. See [`ARIA_GCM_128`].
 #[allow(non_camel_case_types)]
-pub type ARIA_GCM_256<'k, Dir> = Gcm<'k, ARIA256Internal, Dir, 16>;
+pub type ARIA_GCM_256<'k, Dir> = GCMWorker<'k, ARIA256Internal, Dir, 16>;

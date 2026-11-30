@@ -3,7 +3,7 @@
 //! a two-key key can do, decrypt.
 
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
-use bouncycastle_core::hazmat::{BlockPermutation, EcbDecryptionKey, KeyExpansion, Mode};
+use bouncycastle_core::hazmat::{BlockPermutation, ECBDecryptionKey, KeyExpansion, Mode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
@@ -268,7 +268,7 @@ fn a_mac_mode_key_refuses_every_material_consistently() {
 
 /// The counter limit, through a key: under `CTR<7, 8>` the counter is one byte, so the 256th
 /// block is the last the mode will produce, and the byte after it is refused rather than
-/// repeating the keystream (`bouncycastle_symmetric::modes::Ctr`'s rule, pinned here on a TDES key
+/// repeating the keystream (`bouncycastle_symmetric::modes::CTRWorker`'s rule, pinned here on a TDES key
 /// so that the key-object path reaches it).
 #[test]
 fn a_ctr_key_refuses_the_byte_after_the_counter_wraps() {

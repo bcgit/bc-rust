@@ -12,7 +12,9 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_rng::HashDRBG_SHA512;
-use bouncycastle_symmetric::modes::{CBC, CFB, CFB8, CTR, Cbc, Cfb, Cfb8, Ctr, OFB, Ofb};
+use bouncycastle_symmetric::modes::{
+    CBC, CBCWorker, CFB, CFB8, CFB8Worker, CFBWorker, CTR, CTRWorker, OFB, OFBWorker,
+};
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
 };
@@ -69,7 +71,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<SM4_CBC<'_, Encrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, SM4Internal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, SM4Internal, Encrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -80,7 +82,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<SM4_CBC<'_, Decrypting, PKCS7>>(),
         size_of::<
             PaddedBlockCipherDecryptor<
-                Cbc<'_, SM4Internal, Decrypting, BLOCK_LEN>,
+                CBCWorker<'_, SM4Internal, Decrypting, BLOCK_LEN>,
                 PKCS7,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -91,7 +93,7 @@ fn the_aliases_name_the_expected_types() {
         size_of::<SM4_CBC<'_, Encrypting, NoPadding>>(),
         size_of::<
             PaddedBlockCipherEncryptor<
-                Cbc<'_, SM4Internal, Encrypting, BLOCK_LEN>,
+                CBCWorker<'_, SM4Internal, Encrypting, BLOCK_LEN>,
                 NoPadding,
                 BLOCK_LEN,
                 BLOCK_LEN,
@@ -108,31 +110,31 @@ fn the_aliases_name_the_expected_types() {
 
     assert_eq!(
         size_of::<SM4_CFB<'_, Encrypting>>(),
-        size_of::<Cfb<'_, SM4Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, SM4Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<SM4_CFB<'_, Decrypting>>(),
-        size_of::<Cfb<'_, SM4Internal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFBWorker<'_, SM4Internal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<SM4_CFB8<'_, Encrypting>>(),
-        size_of::<Cfb8<'_, SM4Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, SM4Internal, Encrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<SM4_CFB8<'_, Decrypting>>(),
-        size_of::<Cfb8<'_, SM4Internal, Decrypting, BLOCK_LEN>>()
+        size_of::<CFB8Worker<'_, SM4Internal, Decrypting, BLOCK_LEN>>()
     );
     assert_eq!(
         size_of::<SM4_CTR<'_, Encrypting>>(),
-        size_of::<Ctr<'_, SM4Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, SM4Internal, Encrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<SM4_CTR<'_, Decrypting>>(),
-        size_of::<Ctr<'_, SM4Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
+        size_of::<CTRWorker<'_, SM4Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>>()
     );
     assert_eq!(
         size_of::<SM4_OFB<'_, Encrypting>>(),
-        size_of::<Ofb<'_, SM4Internal, Encrypting, BLOCK_LEN>>()
+        size_of::<OFBWorker<'_, SM4Internal, Encrypting, BLOCK_LEN>>()
     );
 
     // ...and the key hands out exactly those types.

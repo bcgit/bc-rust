@@ -23,9 +23,9 @@
 //! makes no such test when it decrypts.
 
 use crate::curve::FILLED_STACK_WORDS;
-use crate::hazmat::sm2::Sm2FieldElement;
+use crate::hazmat::sm2::SM2FieldElement;
 use crate::hazmat::sm2_comb::comb_multiply_base_point;
-use crate::hazmat::sm2_scalar::Sm2Scalar;
+use crate::hazmat::sm2_scalar::SM2Scalar;
 use crate::hazmat::sm2_sec1;
 use crate::sm2::encryption_core::{self, KEY_WIPED_STACK_WORDS};
 use crate::sm2::extra_bits::{N_MINUS_1_LIMBS, reduce_wide_bits_mod_n_minus_2};
@@ -71,17 +71,17 @@ impl Order {
 }
 
 /// An SM2 public key for encryption: `PB = [dB]G`, a point on the curve other than the point at
-/// infinity, which decoding checks. The encoding is that of [`crate::sm2::keys::SM2PublicKey`].
+/// infinity, which decoding checks. The encoding is that of [`crate::sm2::SM2PublicKey`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SM2EncryptionPublicKey {
-    x: Sm2FieldElement,
-    y: Sm2FieldElement,
+    x: SM2FieldElement,
+    y: SM2FieldElement,
 }
 
 impl SM2EncryptionPublicKey {
     /// Encrypts the message in `buf` where it lies: `buf` holds the message on entry and `C2`
-    /// on return, and `C1` and `C3` are returned. Each call draws a fresh `k` from `rng`, so two
-    /// encryptions of one message differ.
+    /// on return, and `C1`, the length of `C2` (that of `buf`) and `C3` are returned. Each call
+    /// draws a fresh `k` from `rng`, so two encryptions of one message differ.
     ///
     /// # Errors
     /// [`PublicKeyEncryptionError::InvalidInputLength`] for an empty message, or one of
@@ -95,8 +95,9 @@ impl SM2EncryptionPublicKey {
         &self,
         rng: &mut dyn RNG,
         buf: &mut [u8],
-    ) -> Result<([u8; C1_LEN], [u8; C3_LEN]), PublicKeyEncryptionError> {
-        encryption_core::encrypt_detached_inplace(&self.x, &self.y, rng, buf)
+    ) -> Result<([u8; C1_LEN], usize, [u8; C3_LEN]), PublicKeyEncryptionError> {
+        let (c1, c3) = encryption_core::encrypt_detached_inplace(&self.x, &self.y, rng, buf)?;
+        Ok((c1, buf.len(), c3))
     }
 
     /// The length of the ciphertext of a message of `plaintext_len` bytes, which is what
@@ -155,7 +156,7 @@ impl SM2EncryptionPublicKey {
         let (c3_range, c2_range) = order.ranges(plaintext.len());
         out[c2_range.clone()].copy_from_slice(plaintext);
         match self.encrypt_detached_inplace(rng, &mut out[c2_range.clone()]) {
-            Ok((c1, c3)) => {
+            Ok((c1, _, c3)) => {
                 out[..C1_LEN].copy_from_slice(&c1);
                 out[c3_range].copy_from_slice(&c3);
                 Ok(len)
@@ -197,14 +198,14 @@ impl Display for SM2EncryptionPublicKey {
 
 /// An SM2 private key for decryption: `dB` in `[1, n-2]` (GB/T 32918.1-2016 Section 6.1 a)),
 /// held in a [`Secret`] and zeroized when the key is dropped. The encoding is that of
-/// [`crate::sm2::keys::SM2PrivateKey`], 32 bytes big-endian.
+/// [`crate::sm2::SM2PrivateKey`], 32 bytes big-endian.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SM2EncryptionPrivateKey {
-    d: Sm2Scalar,
+    d: SM2Scalar,
 }
 
 impl SM2EncryptionPrivateKey {
-    /// The key [`keygen_out`] writes into, so that `dB` is reduced where it will live and never
+    /// The key `SM2EncryptionPrivateKey::generate_out` writes into, so that `dB` is reduced where it will live and never
     /// moved: `dB = 0`, which is not a key. Until `keygen_out` fills it, it has no public key and
     /// decrypts nothing ([`KeyMaterialError::ActingOnZeroizedKey`]), and it is equal to no key
     /// that was generated or decoded.
@@ -215,7 +216,7 @@ impl SM2EncryptionPrivateKey {
     /// is all zero, which decodes as no key. Do not store or send the encoding of a key whose
     /// generation failed.
     pub fn zeroized() -> Self {
-        Self { d: Sm2Scalar::from_limbs([0; 4]) }
+        Self { d: SM2Scalar::from_limbs([0; 4]) }
     }
 
     /// Refuses a key that was never generated or decoded: `dB = 0`, compared in constant time.
@@ -223,7 +224,7 @@ impl SM2EncryptionPrivateKey {
     /// spills of `dB` is, so it runs in a frame whose stack is overwritten afterwards.
     fn check_filled(&self) -> Result<(), PublicKeyEncryptionError> {
         let unfilled =
-            in_wiped_frame::<FILLED_STACK_WORDS, _>(|| self.d == Sm2Scalar::from_limbs([0; 4]));
+            in_wiped_frame::<FILLED_STACK_WORDS, _>(|| self.d == SM2Scalar::from_limbs([0; 4]));
         if unfilled { Err(KeyMaterialError::ActingOnZeroizedKey.into()) } else { Ok(()) }
     }
 
@@ -240,7 +241,7 @@ impl SM2EncryptionPrivateKey {
     }
 
     /// Decrypts `C2` in `buf` where it lies, given `C1` and `C3`: `buf` holds `C2` on entry and
-    /// the message on return.
+    /// the message on return, whose length (that of `buf`) is returned.
     ///
     /// The message is computed before it is checked against `C3`, so `buf` passes through a
     /// state in which it holds bytes nobody has authenticated; on any error `buf` is zeroized
@@ -258,12 +259,13 @@ impl SM2EncryptionPrivateKey {
         c1: &[u8; C1_LEN],
         c3: &[u8; C3_LEN],
         buf: &mut [u8],
-    ) -> Result<(), PublicKeyEncryptionError> {
+    ) -> Result<usize, PublicKeyEncryptionError> {
         if let Err(e) = self.check_filled() {
             encryption_core::wipe(buf);
             return Err(e);
         }
-        encryption_core::decrypt_detached_inplace(&self.d, c1, c3, buf)
+        encryption_core::decrypt_detached_inplace(&self.d, c1, c3, buf)?;
+        Ok(buf.len())
     }
 
     /// The length of the message in a ciphertext of `ciphertext_len` bytes, which is what
@@ -355,14 +357,14 @@ impl PrivateKey<SK_LEN> for SM2EncryptionPrivateKey {
         if any_bit == 0 || borrow != 1 {
             return Err(KeyDecodingError("SM2 private key must be in [1, n-2]"));
         }
-        Ok(Self { d: Sm2Scalar::from_limbs(*limbs) })
+        Ok(Self { d: SM2Scalar::from_limbs(*limbs) })
     }
 }
 
 /// `PB = [dB]G`. `dB` is in `[1, n-2]` and `G` has order `n`, so `[dB]G` is not the point at
 /// infinity, and the conversion that does not branch on it applies.
 #[inline]
-fn public_key(d: &Sm2Scalar) -> SM2EncryptionPublicKey {
+fn public_key(d: &SM2Scalar) -> SM2EncryptionPublicKey {
     let mut point = comb_multiply_base_point(d);
     let (x, y) = point.affine_of_nonidentity();
     point.zeroize();
@@ -372,7 +374,7 @@ fn public_key(d: &Sm2Scalar) -> SM2EncryptionPublicKey {
 /// [`public_key`], never inlined, so that what it and its callees leave lies below its
 /// caller's frame, where `wipe_stack_below` reaches it.
 #[inline(never)]
-fn public_key_in_own_frame(d: &Sm2Scalar) -> SM2EncryptionPublicKey {
+fn public_key_in_own_frame(d: &SM2Scalar) -> SM2EncryptionPublicKey {
     public_key(d)
 }
 
@@ -398,7 +400,7 @@ fn key_pair_in_own_frame(
     Ok((public_key(&sk.d), sk))
 }
 
-/// Generates an SM2 key pair for encryption, by the method of [`crate::sm2::keys::keygen`]:
+/// Generates an SM2 key pair for encryption, by the method of the signing key's generation:
 /// `dB` in `[1, n-2]` from 320 bits of `rng`'s output (see [`crate::sm2::extra_bits`]), and
 /// `PB = [dB]G`.
 ///
@@ -407,7 +409,7 @@ fn key_pair_in_own_frame(
 /// # Errors
 /// [`PublicKeyEncryptionError::RNGError`] if `rng` offers less than 128 bits of security
 /// strength or fails to deliver.
-pub fn keygen(
+pub(crate) fn keygen(
     rng: &mut dyn RNG,
 ) -> Result<(SM2EncryptionPublicKey, SM2EncryptionPrivateKey), PublicKeyEncryptionError> {
     // Dropped last, after the result is where the caller wants it.
@@ -424,7 +426,7 @@ pub fn keygen(
 ///
 /// # Errors
 /// As [`keygen`].
-pub fn keygen_out(
+pub(crate) fn keygen_out(
     rng: &mut dyn RNG,
     sk: &mut SM2EncryptionPrivateKey,
 ) -> Result<(), PublicKeyEncryptionError> {
@@ -443,6 +445,14 @@ pub fn keygen_out(
 impl bouncycastle_core::traits::KeyPairGenerator for SM2EncryptionPrivateKey {
     type PublicKey = SM2EncryptionPublicKey;
     type Error = PublicKeyEncryptionError;
+
+    // The by-value form has its own frame and wipe; the provided one would leave the key's
+    // copies where `generate_out` and `pub_key` put them.
+    fn generate(
+        rng: &mut dyn RNG,
+    ) -> Result<(SM2EncryptionPublicKey, Self), PublicKeyEncryptionError> {
+        keygen(rng)
+    }
 
     fn zeroized() -> Self {
         Self::zeroized()

@@ -1,4 +1,4 @@
-//! [`Sp80090ADrbg::generate_out`] over a DRBG seeded by the caller: its output buffer contract,
+//! [`SP800_90A_DRBG::generate_out`] over a DRBG seeded by the caller: its output buffer contract,
 //! SP 800-90A Rev. 1's limit on one request, and its agreement with `generate` where the `alloc`
 //! feature provides that. Nothing here draws from the operating system, so the suite runs
 //! without the crate's `std` feature.
@@ -8,7 +8,7 @@ use bouncycastle_core::key_material::{KeyMaterial0, KeyMaterial256, KeyMaterial5
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, Sp80090ADrbg};
+use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512, SP800_90A_DRBG};
 
 fn sha256_instance() -> HashDRBG_SHA256 {
     let mut drbg = HashDRBG_SHA256::new_uninitialized();
@@ -32,7 +32,7 @@ const LENS: [usize; 9] = [0, 1, 31, 32, 33, 64, 65, 200, 1024];
 #[cfg(feature = "alloc")]
 #[test]
 fn generate_and_generate_out_agree() {
-    fn check<D: Sp80090ADrbg>(mut a: D, mut b: D) {
+    fn check<D: SP800_90A_DRBG>(mut a: D, mut b: D) {
         for additional_input in [&[][..], &b"additional input"[..]] {
             for len in LENS {
                 let returned = a.generate(additional_input, len).unwrap();
@@ -85,7 +85,7 @@ fn an_error_leaves_the_buffer_zeroized() {
 /// instance goes on as one that was never asked.
 #[test]
 fn the_per_request_limit_is_on_the_buffer_length() {
-    fn check<D: Sp80090ADrbg>(mut a: D, mut b: D) {
+    fn check<D: SP800_90A_DRBG>(mut a: D, mut b: D) {
         let mut out = vec![0u8; 65537];
         assert_eq!(a.generate_out(&[], &mut out[..65536]).unwrap(), 65536);
         // The last hash block of the request was written.

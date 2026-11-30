@@ -56,14 +56,16 @@ mod mldsa_tests {
         DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SigningKey,
         VerifyingKey,
     };
+    use bouncycastle_core::traits::KeyPairFromSeed;
+    use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_core::traits::{
         Hash, PrivateKey, PublicKey, RNG, SignatureSigner, SignatureVerifier, Suspendable,
     };
     use bouncycastle_core_test_framework::signature::*;
     use bouncycastle_core_test_framework::{DUMMY_SEED, FailingRNG};
     use bouncycastle_pqc::mldsa_lowmemory::{
-        MLDSA_TR_LEN, MLDSA44, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65, MLDSA65PrivateKey,
-        MLDSA65PublicKey, MLDSA87, MLDSA87PrivateKey, MLDSA87PublicKey, MuBuilder,
+        MLDSA_TR_LEN, MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65, MLDSA65PublicKey,
+        MLDSA65SeedPrivateKey, MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MuBuilder,
     };
     use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44_SK_LEN};
     use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65_PK_LEN, MLDSA65_SIG_LEN, MLDSA65_SK_LEN};
@@ -88,23 +90,23 @@ mod mldsa_tests {
         let seed = KeyMaterial256::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
 
         // ML-DSA-44
-        let (pk_seed, sk_seed) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk_seed, sk_seed) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         let mut rng = FixedSeedRNG::new(seed_bytes);
-        let (pk_rng, sk_rng) = MLDSA44::keygen(&mut rng).unwrap();
+        let (pk_rng, sk_rng) = MLDSA44SeedPrivateKey::generate(&mut rng).unwrap();
         assert_eq!(pk_rng, pk_seed, "ML-DSA-44 pk from RNG must match pk from seed");
         assert_eq!(sk_rng, sk_seed, "ML-DSA-44 sk from RNG must match sk from seed");
 
         // ML-DSA-65
-        let (pk_seed, sk_seed) = MLDSA65::keygen_from_seed(&seed).unwrap();
+        let (pk_seed, sk_seed) = MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
         let mut rng = FixedSeedRNG::new(seed_bytes);
-        let (pk_rng, sk_rng) = MLDSA65::keygen(&mut rng).unwrap();
+        let (pk_rng, sk_rng) = MLDSA65SeedPrivateKey::generate(&mut rng).unwrap();
         assert_eq!(pk_rng, pk_seed, "ML-DSA-65 pk from RNG must match pk from seed");
         assert_eq!(sk_rng, sk_seed, "ML-DSA-65 sk from RNG must match sk from seed");
 
         // ML-DSA-87
-        let (pk_seed, sk_seed) = MLDSA87::keygen_from_seed(&seed).unwrap();
+        let (pk_seed, sk_seed) = MLDSA87SeedPrivateKey::from_seed(&seed).unwrap();
         let mut rng = FixedSeedRNG::new(seed_bytes);
-        let (pk_rng, sk_rng) = MLDSA87::keygen(&mut rng).unwrap();
+        let (pk_rng, sk_rng) = MLDSA87SeedPrivateKey::generate(&mut rng).unwrap();
         assert_eq!(pk_rng, pk_seed, "ML-DSA-87 pk from RNG must match pk from seed");
         assert_eq!(sk_rng, sk_seed, "ML-DSA-87 sk from RNG must match sk from seed");
 
@@ -113,7 +115,7 @@ mod mldsa_tests {
         // MLDSA44 -- RNG too weak
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_112bit);
-        match MLDSA44::keygen(&mut rng) {
+        match MLDSA44SeedPrivateKey::generate(&mut rng) {
             Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => { /* good */
             }
             _ => {
@@ -124,12 +126,12 @@ mod mldsa_tests {
         // MLDSA44 -- RNG just right
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_128bit);
-        _ = MLDSA44::keygen(&mut rng).unwrap();
+        _ = MLDSA44SeedPrivateKey::generate(&mut rng).unwrap();
 
         // MLDSA65 -- RNG too weak
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_128bit);
-        match MLDSA65::keygen(&mut rng) {
+        match MLDSA65SeedPrivateKey::generate(&mut rng) {
             Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => { /* good */
             }
             _ => {
@@ -140,12 +142,12 @@ mod mldsa_tests {
         // MLDSA65 -- RNG just right
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_192bit);
-        _ = MLDSA65::keygen(&mut rng).unwrap();
+        _ = MLDSA65SeedPrivateKey::generate(&mut rng).unwrap();
 
         // MLDSA87 -- RNG too weak
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_192bit);
-        match MLDSA87::keygen(&mut rng) {
+        match MLDSA87SeedPrivateKey::generate(&mut rng) {
             Err(SignatureError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm)) => { /* good */
             }
             _ => {
@@ -156,23 +158,23 @@ mod mldsa_tests {
         // MLDSA87 -- RNG just right
         let mut rng = FixedSeedRNG::new([0u8; 32]);
         rng.set_security_strength(SecurityStrength::_256bit);
-        _ = MLDSA87::keygen(&mut rng).unwrap();
+        _ = MLDSA87SeedPrivateKey::generate(&mut rng).unwrap();
     }
 
     #[test]
     fn test_framework_signature() {
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
+        let tf = TestFrameworkSignature::new();
 
-        tf.test_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(
-            || MLDSA44::keygen(&mut DefaultRNG::default()),
+        tf.test_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA44_SIG_LEN>(
+            || MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()),
             false,
         );
-        tf.test_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(
-            || MLDSA65::keygen(&mut DefaultRNG::default()),
+        tf.test_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA65_SIG_LEN>(
+            || MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()),
             false,
         );
-        tf.test_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(
-            || MLDSA87::keygen(&mut DefaultRNG::default()),
+        tf.test_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSA87_SIG_LEN>(
+            || MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()),
             false,
         );
     }
@@ -180,23 +182,23 @@ mod mldsa_tests {
     /// The deterministic variant, through the framework's suite, on the seed key.
     #[test]
     fn test_framework_deterministic_signature() {
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
-        tf.test_deterministic_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(|| MLDSA44::keygen(&mut DefaultRNG::default()), false);
-        tf.test_deterministic_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(|| MLDSA65::keygen(&mut DefaultRNG::default()), false);
-        tf.test_deterministic_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(|| MLDSA87::keygen(&mut DefaultRNG::default()), false);
+        let tf = TestFrameworkSignature::new();
+        tf.test_deterministic_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA44_SIG_LEN>(|| MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()), false);
+        tf.test_deterministic_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA65_SIG_LEN>(|| MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()), false);
+        tf.test_deterministic_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSA87_SIG_LEN>(|| MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()), false);
 
         // FIPS 204 Section 3.4: the deterministic variant is the hedged one with rnd all zeros,
         // on every path.
-        let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         let msg = b"deterministic is hedged with rnd = 0";
-        let hedged_zero = sk.sign(&mut FixedSeedRNG::new([0u8; 32]), msg, Some(b"ctx")).unwrap();
-        assert_eq!(sk.sign_deterministic(msg, Some(b"ctx")).unwrap(), hedged_zero);
-        let mu = sk.compute_mu(msg, Some(b"ctx")).unwrap();
+        let hedged_zero = sk.sign(msg, b"ctx", &mut FixedSeedRNG::new([0u8; 32])).unwrap();
+        assert_eq!(sk.sign_deterministic(msg, b"ctx").unwrap(), hedged_zero);
+        let mu = sk.compute_mu(msg, b"ctx").unwrap();
         assert_eq!(sk.sign_mu_deterministic(&mu).unwrap(), hedged_zero);
         let mut out = [0u8; MLDSA65_SIG_LEN];
         assert_eq!(sk.sign_mu_deterministic_out(&mu, &mut out).unwrap(), MLDSA65_SIG_LEN);
         assert_eq!(out, hedged_zero);
-        pk.verify(msg, Some(b"ctx"), &hedged_zero).unwrap();
+        pk.verify(msg, b"ctx", &hedged_zero).unwrap();
     }
 
     /// The full bit-flipping suite of the framework, several minutes per parameter set:
@@ -204,18 +206,18 @@ mod mldsa_tests {
     #[test]
     #[ignore]
     fn test_framework_signature_extensive() {
-        let tf = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Bound);
+        let tf = TestFrameworkSignature::new();
 
-        tf.test_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_SIG_LEN>(
-            || MLDSA44::keygen(&mut DefaultRNG::default()),
+        tf.test_signature::<MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA44_SIG_LEN>(
+            || MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()),
             true,
         );
-        tf.test_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_SIG_LEN>(
-            || MLDSA65::keygen(&mut DefaultRNG::default()),
+        tf.test_signature::<MLDSA65, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA65_SIG_LEN>(
+            || MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()),
             true,
         );
-        tf.test_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_SIG_LEN>(
-            || MLDSA87::keygen(&mut DefaultRNG::default()),
+        tf.test_signature::<MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSA87_SIG_LEN>(
+            || MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()),
             true,
         );
     }
@@ -241,7 +243,7 @@ mod mldsa_tests {
         assert_eq!(pk_bytes, expected_pk_bytes.as_slice());
 
         // run keygen from seed
-        let (derived_pk, derived_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = derived_sk.encode();
         assert_eq!(
             &sk_bytes,
@@ -281,7 +283,7 @@ mod mldsa_tests {
         assert_eq!(pk_bytes, expected_pk_bytes.as_slice());
 
         // run keygen from seed
-        let (derived_pk, derived_sk) = MLDSA65::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = derived_sk.encode();
         assert_eq!(
             &sk_bytes,
@@ -321,7 +323,7 @@ mod mldsa_tests {
         assert_eq!(pk_bytes, expected_pk_bytes.as_slice());
 
         // run keygen from seed
-        let (derived_pk, derived_sk) = MLDSA87::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, derived_sk) = MLDSA87SeedPrivateKey::from_seed(&seed).unwrap();
         let sk_bytes = derived_sk.encode();
         assert_eq!(
             &sk_bytes,
@@ -368,13 +370,13 @@ mod mldsa_tests {
         /* MLDSA44 */
         let expected_pk_bytes: [u8; MLDSA44_PK_LEN] = hex::decode("d7b2b47254aae0db45e7930d4a98d2c97d8f1397d1789dafa17024b316e9bec94fc9946d42f19b79a7413bbaa33e7149cb42ed5115693ac041facb988adeb5fe0e1d8631184995b592c397d2294e2e14f90aa414ba3826899ac43f4cccacbc26e9a832b95118d5cb433cbef9660b00138e0817f61e762ca274c36ad554eb22aac1162e4ab01acba1e38c4efd8f80b65b333d0f72e55dfe71ce9c1ebb9889e7c56106c0fd73803a2aecfeafded7aa3cb2ceda54d12bd8cd36a78cf975943b47abd25e880ac452e5742ed1e8d1a82afa86e590c758c15ae4d2840d92bca1a5090f40496597fca7d8b9513f1a1bda6e950aaa98de467507d4a4f5a4f0599216582c3572f62eda8905ab3581670c4a02777a33e0ca7295fd8f4ff6d1a0a3a7683d65f5f5f7fc60da023e826c5f92144c02f7d1ba1075987553ea9367fcd76d990b7fa99cd45afdb8836d43e459f5187df058479709a01ea6835935fa70460990cd3dc1ba401ba94bab1dde41ac67ab3319dcaca06048d4c4eef27ee13a9c17d0538f430f2d642dc2415660de78877d8d8abc72523978c042e4285f4319846c44126242976844c10e556ba215b5a719e59d0c6b2a96d39859071fdcc2cde7524a7bedae54e85b318e854e8fe2b2f3edfac9719128270aafd1e5044c3a4fdafd9ff31f90784b8e8e4596144a0daf586511d3d9962b9ea95af197b4e5fc60f2b1ed15de3a5bef5f89bdc79d91051d9b2816e74fa54531efdc1cbe74d448857f476bcd58f21c0b653b3b76a4e076a6559a302718555cc63f74859aabab925f023861ca8cd0f7badb2871f67d55326d7451135ad45f4a1ba69118fbb2c8a30eec9392ef3f977066c9add5c710cc647b1514d217d958c7017c3e90fd20c04e674b90486e9370a31a001d32f473979e4906749e7e477fa0b74508f8a5f2378312b83c25bd388ca0b0fff7478baf42b71667edaac97c46b129643e586e5b055a0c211946d4f36e675bed5860fa042a315d9826164d6a9237c35a5fbf495490a5bd4df248b95c4aae7784b605673166ac4245b5b4b082a09e9323e62f2078c5b76783446defd736ad3a3702d49b089844900a61833397bc4419b30d7a97a0b387c1911474c4d41b53e32a977acb6f0ea75db65bb39e59e701e76957def6f2d44559c31a77122b5204e3b5c219f1688b14ed0bc0b801b3e6e82dcd43e9c0e9f41744cd9815bd1bc8820d8bb123f04facd1b1b685dd5a2b1b8dbbf3ed933670f095a180b4f192d08b10b8fabbdfcc2b24518e32eea0a5e0c904ca844780083f3b0cd2d0b8b6af67bc355b9494025dc7b0a78fa80e3a2dbfeb51328851d6078198e9493651ae787ec0251f922ba30e9f51df62a6d72784cf3dd205393176dfa324a512bd94970a36dd34a514a86791f0eb36f0145b09ab64651b4a0313b299611a2a1c48891627598768a3114060ba4443486df51522a1ce88b30985c216f8e6ed178dd567b304a0d4cafba882a28342f17a9aa26ae58db630083d2c358fdf566c3f5d62a428567bc9ea8ce95caa0f35474b0bfa8f339a250ab4dfcf2083be8eefbc1055e18fe15370eecb260566d83ff06b211aaec43ca29b54ccd00f8815a2465ef0b46515cc7e41f3124f09efff739309ab58b29a1459a00bce5038e938c9678f72eb0e4ee5fdaae66d9f8573fc97fc42b4959f4bf8b61d78433e86b0335d6e9191c4d8bf487b3905c108cfd6ac24b0ceb7dcb7cf51f84d0ed687b95eaeb1c533c06f0d97023d92a70825837b59ba6cb7d4e56b0a87c203862ae8f315ba5925e8edefa679369a2202766151f16a965f9f81ece76cc070b55869e4db9784cf05c830b3242c8312").unwrap()
             .try_into().unwrap();
-        let (derived_pk, _derived_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (derived_pk, _derived_sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         assert_eq!(derived_pk.encode(), expected_pk_bytes.as_slice());
 
         // success case KeyType: BytesFullEntropy
         do_hazardous_operations(&mut seed, |seed| seed.set_key_type(KeyType::CryptographicRandom))
             .unwrap();
-        _ = MLDSA44::keygen_from_seed(&seed).unwrap();
+        _ = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
 
         // Failure case: key type != Seed || BytesFullEntropy
         let mac_seed = KeyMaterial256::from_bytes_as_type(
@@ -384,7 +386,7 @@ mod mldsa_tests {
         )
         .unwrap();
 
-        match MLDSA44::keygen_from_seed(&mac_seed) {
+        match MLDSA44SeedPrivateKey::from_seed(&mac_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("expected KeyGenError"),
         }
@@ -397,7 +399,7 @@ mod mldsa_tests {
         .unwrap();
         assert_eq!(seed.key_len(), 25);
 
-        match MLDSA44::keygen_from_seed(&seed) {
+        match MLDSA44SeedPrivateKey::from_seed(&seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("expected KeyGenError"),
         }
@@ -410,7 +412,7 @@ mod mldsa_tests {
 
         // ML-DSA-44
 
-        let sk = MLDSA44PrivateKey::from_bytes(&hex::decode(MLDSA44_KAT1.sk).unwrap()).unwrap();
+        let sk = MLDSA44SeedPrivateKey::from_bytes(&hex::decode(MLDSA44_KAT1.sk).unwrap()).unwrap();
         let rnd = if !MLDSA44_KAT1.deterministic {
             let mut rnd = [0u8; 32];
             bouncycastle_rng::DefaultRNG::default().next_bytes_out(&mut rnd).unwrap();
@@ -422,7 +424,7 @@ mod mldsa_tests {
         let mu = sk
             .compute_mu(
                 &hex::decode(MLDSA44_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
@@ -430,17 +432,14 @@ mod mldsa_tests {
         sk.derive_pk()
             .verify(
                 &hex::decode(MLDSA44_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
                 &sig,
             )
             .unwrap();
 
         // test the streaming API on the same value
         let mut s = sk
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA44_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -450,16 +449,16 @@ mod mldsa_tests {
 
         // Then with the message broken into chunks
         let mut s =
-            sk.create_signer(&mut FixedSeedRNG::new(rnd), Some(b"streaming API chunked")).unwrap();
+            sk.create_signer(b"streaming API chunked", &mut FixedSeedRNG::new(rnd)).unwrap();
         for msg_chunk in DUMMY_SEED.chunks(100) {
             s.do_update(msg_chunk);
         }
         let sig_val = s.do_final().unwrap();
-        sk.derive_pk().verify(DUMMY_SEED, Some(b"streaming API chunked"), &sig_val).unwrap();
+        sk.derive_pk().verify(DUMMY_SEED, b"streaming API chunked", &sig_val).unwrap();
 
         // ML-DSA-65
 
-        let sk = MLDSA65PrivateKey::from_bytes(&hex::decode(MLDSA65_KAT1.sk).unwrap()).unwrap();
+        let sk = MLDSA65SeedPrivateKey::from_bytes(&hex::decode(MLDSA65_KAT1.sk).unwrap()).unwrap();
         let rnd = if !MLDSA65_KAT1.deterministic {
             let mut rnd = [0u8; 32];
             bouncycastle_rng::DefaultRNG::default().next_bytes_out(&mut rnd).unwrap();
@@ -471,7 +470,7 @@ mod mldsa_tests {
         let mu = sk
             .compute_mu(
                 &hex::decode(MLDSA65_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA65_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA65_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
@@ -480,17 +479,14 @@ mod mldsa_tests {
         sk.derive_pk()
             .verify(
                 &hex::decode(MLDSA65_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA65_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA65_KAT1.ctx).unwrap(),
                 &sig,
             )
             .unwrap();
 
         // test the streaming API on the same value
         let mut s = sk
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA65_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA65_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA65_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -500,7 +496,7 @@ mod mldsa_tests {
 
         // ML-DSA-87
 
-        let sk = MLDSA87PrivateKey::from_bytes(&hex::decode(MLDSA87_KAT1.sk).unwrap()).unwrap();
+        let sk = MLDSA87SeedPrivateKey::from_bytes(&hex::decode(MLDSA87_KAT1.sk).unwrap()).unwrap();
         let rnd = if !MLDSA65_KAT1.deterministic {
             let mut rnd = [0u8; 32];
             bouncycastle_rng::DefaultRNG::default().next_bytes_out(&mut rnd).unwrap();
@@ -512,7 +508,7 @@ mod mldsa_tests {
         let mu = sk
             .compute_mu(
                 &hex::decode(MLDSA87_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA87_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA87_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
@@ -521,17 +517,14 @@ mod mldsa_tests {
         sk.derive_pk()
             .verify(
                 &hex::decode(MLDSA87_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA87_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA87_KAT1.ctx).unwrap(),
                 &sig,
             )
             .unwrap();
 
         // test the streaming API on the same value
         let mut s = sk
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA87_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA87_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA87_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -564,16 +557,16 @@ mod mldsa_tests {
 
         let tr: [u8; MLDSA_TR_LEN];
         {
-            let (_, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+            let (_, sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
             tr = *sk.tr();
         }
 
         // BEGIN expected values
-        let (_, expected_sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_, expected_sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         let expected_mu = expected_sk
             .compute_mu(
                 &hex::decode(MLDSA44_KAT1.message).unwrap(),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+                &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
             )
             .unwrap();
         let mut expected_sig = [0u8; MLDSA44_SIG_LEN];
@@ -583,13 +576,12 @@ mod mldsa_tests {
         assert_eq!(bytes_written, MLDSA44_SIG_LEN);
         // END expected values
 
-        let mut mb =
-            MuBuilder::from_tr(&tr, Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap())).unwrap();
+        let mut mb = MuBuilder::from_tr(&tr, &hex::decode(MLDSA44_KAT1.ctx).unwrap()).unwrap();
         mb.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         let mu = mb.do_final();
         assert_eq!(&expected_mu, &mu);
 
-        let (_, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_, sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new(rnd)).unwrap();
         assert_eq!(&sig, &expected_sig);
 
@@ -598,10 +590,10 @@ mod mldsa_tests {
         assert_eq!(bytes_written, MLDSA44_SIG_LEN);
         assert_eq!(&sig, &expected_sig);
 
-        let (pk, _) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk, _) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         pk.verify(
             &hex::decode(MLDSA44_KAT1.message).unwrap(),
-            Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
+            &hex::decode(MLDSA44_KAT1.ctx).unwrap(),
             &sig,
         )
         .unwrap();
@@ -614,7 +606,7 @@ mod mldsa_tests {
         .unwrap();
         assert_eq!(wrong_len_seed.key_len(), 30);
 
-        match MLDSA44::keygen_from_seed(&wrong_len_seed) {
+        match MLDSA44SeedPrivateKey::from_seed(&wrong_len_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("Expected KeyGenError"),
         };
@@ -627,7 +619,7 @@ mod mldsa_tests {
         .unwrap();
         assert_eq!(wrong_type_seed.key_type(), KeyType::SymmetricCipherKey);
 
-        match MLDSA44::keygen_from_seed(&wrong_type_seed) {
+        match MLDSA44SeedPrivateKey::from_seed(&wrong_type_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("Expected KeyGenError"),
         };
@@ -644,7 +636,7 @@ mod mldsa_tests {
         })
         .unwrap();
         // a 128bit secure seed should be rejected by MLDSA87
-        MLDSA65::keygen_from_seed(&low_security_seed).unwrap();
+        MLDSA65SeedPrivateKey::from_seed(&low_security_seed).unwrap();
 
         // seed SecurityStrength is too low
         let mut low_security_seed = KeyMaterial256::from_bytes_as_type(
@@ -658,19 +650,16 @@ mod mldsa_tests {
         })
         .unwrap();
         // a 128bit secure seed should be rejected by MLDSA87
-        match MLDSA87::keygen_from_seed(&low_security_seed) {
+        match MLDSA87SeedPrivateKey::from_seed(&low_security_seed) {
             Err(SignatureError::KeyGenError(_)) => { /* good */ }
             _ => panic!("Expected KeyGenError"),
         };
 
         // test the streaming API on the same value
 
-        let (_pk, sk_from_seed) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (_pk, sk_from_seed) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
         let mut s = sk_from_seed
-            .create_signer(
-                &mut FixedSeedRNG::new(rnd),
-                Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap()),
-            )
+            .create_signer(&hex::decode(MLDSA44_KAT1.ctx).unwrap(), &mut FixedSeedRNG::new(rnd))
             .unwrap();
         s.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         let sig = s.do_final().unwrap();
@@ -678,7 +667,7 @@ mod mldsa_tests {
 
         // while we're at it, test the streaming verifier cause I'm not sure where else this is being tested.
 
-        let mut v = pk.create_verifier(Some(&hex::decode(MLDSA44_KAT1.ctx).unwrap())).unwrap();
+        let mut v = pk.create_verifier(&hex::decode(MLDSA44_KAT1.ctx).unwrap()).unwrap();
         v.do_update(&hex::decode(MLDSA44_KAT1.message).unwrap());
         v.do_verify_final(&expected_sig).unwrap();
     }
@@ -689,14 +678,14 @@ mod mldsa_tests {
 
         // ctx too long
         // This is common to all parameter sets, so only MLDSA44 is tested
-        let (_pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (_pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // ctx with len 255 works
-        sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), Some(&[1u8; 255])).unwrap();
+        sk.create_signer(&[1u8; 255], &mut HashDRBG_SHA512::new_from_os()).unwrap();
 
         // ctx with len 256 is too long
         let too_long_ctx = [1u8; 256];
-        match sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), Some(&too_long_ctx)) {
+        match sk.create_signer(&too_long_ctx, &mut HashDRBG_SHA512::new_from_os()) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for ctx too long"),
         }
@@ -706,10 +695,10 @@ mod mldsa_tests {
         // sig too long / too short
 
         // MLDSA44
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
-        let sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // too short
-        match pk.verify(msg, None, &sig[..MLDSA44_SIG_LEN - 1]) {
+        match pk.verify(msg, b"", &sig[..MLDSA44_SIG_LEN - 1]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
@@ -717,16 +706,16 @@ mod mldsa_tests {
         let mut sig_too_long = [0u8; MLDSA44_SIG_LEN + 2];
         sig_too_long[..MLDSA44_SIG_LEN].copy_from_slice(&sig);
         sig_too_long[MLDSA44_SIG_LEN..].copy_from_slice(&[1u8, 0u8]);
-        match pk.verify(msg, None, &sig_too_long) {
+        match pk.verify(msg, b"", &sig_too_long) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too long"),
         }
 
         // MLDSA65
-        let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
-        let sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // too short
-        match pk.verify(msg, None, &sig[..MLDSA65_SIG_LEN - 1]) {
+        match pk.verify(msg, b"", &sig[..MLDSA65_SIG_LEN - 1]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
@@ -734,16 +723,16 @@ mod mldsa_tests {
         let mut sig_too_long = [0u8; MLDSA65_SIG_LEN + 2];
         sig_too_long[..MLDSA65_SIG_LEN].copy_from_slice(&sig);
         sig_too_long[MLDSA65_SIG_LEN..].copy_from_slice(&[1u8, 0u8]);
-        match pk.verify(msg, None, &sig_too_long) {
+        match pk.verify(msg, b"", &sig_too_long) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
 
         // MLDSA87
-        let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
-        let sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        let (pk, sk) = MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // too short
-        match pk.verify(msg, None, &sig[..MLDSA44_SIG_LEN - 1]) {
+        match pk.verify(msg, b"", &sig[..MLDSA44_SIG_LEN - 1]) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too short"),
         }
@@ -751,7 +740,7 @@ mod mldsa_tests {
         let mut sig_too_long = [0u8; MLDSA87_SIG_LEN + 2];
         sig_too_long[..MLDSA87_SIG_LEN].copy_from_slice(&sig);
         sig_too_long[MLDSA87_SIG_LEN..].copy_from_slice(&[1u8, 0u8]);
-        match pk.verify(msg, None, &sig_too_long) {
+        match pk.verify(msg, b"", &sig_too_long) {
             Err(SignatureError::LengthError(_)) => { /* good */ }
             _ => panic!("Expected error for sig too long"),
         }
@@ -760,7 +749,7 @@ mod mldsa_tests {
 
         // test to pin MLDSA65_GAMMA1_MINUS_BETA (produces the wrong sig val if MLDSA65_GAMMA1_MINUS_BETA is wrong)
         // this test doesn't work in the lowmemory version because I don't have the seed for this KAT's sk
-        // let sk = MLDSA65PrivateKey::from_bytes(&hex::decode("FAC3F0A1C095D7F14FE867233429E7FBECC3E56C1C47C5776F60FCC952271C16D701337CC4DB701037240B2CC96700E76D912695D01ECFD144A1A4480C9A7AFC6AEBFF85B31A51CEDCF03C089DB78D57D5736998094CED527BF62306D163DD076746390725A575F658812850340A6A22F21D1A4488F81CC9C51E34C7195E24E62743418082738460173216564147714141447322747378303064332088852786387656485685067602315841385530303073748288551114488671126472324211001632768375217888105730287103413366631348063456705643028124418424362865147136784028750605280522354664402012156867463840124312702746274317185820204146418146260428165381878680661671606625835681411564078617545272781118153404548772767065605505661113346550212253001708208871437608544687461742554212252531618480788375428626465682802665176276452816778253827888713776811675325120157277407836344676441366411518042352072878407260148473360521722835364503831153320866470060388717774746280482741018426182467855676081768764502460378420511274573338543580057135466786576641657141853703461273673864078756846882878275266371317370221447843022470612874036187668341702635480511522823511802187750128755208466178350262551186287764073638143070751153170178714610652685824431071335605871487821771381233638082075233653821363404721684841385534088177538652001225820118825132746376784420308558673853184746535462708561415062307838047410305386755301311878544252655175427735642725125852462520300512237334101417850348822685720422134232331416163464745560268223741265100778127023844048536253761851061180163560244303674215200615686636064370316373872671703546376007034507065834571177568604078030182100382824024244355146222000521887855141800051638076135301876078282783854476883578855568168226642036114282711266780675104628153263815046834464683021517741886573830273710441308840745348777606127672844722386630210200025302263135713023513144334831232011681183146135820156511536562848603567353564216431366041187872531665824337234157375170402400366431125740874338582777401587182726007834342527487856427375026483665335500311348218318404831768517434724867376286526385537375022315084547851162348038628580233345112714217535531172243054028425076334167574124642505645643703357747258152772101731762154367415443402180013310507803185561248014235117864462560741807827475862248680132084577068144204516541344387456176453454137741684473663420305220270013380651567340128517050186661163071768085126283043061688144133578020758648635074223303518423535803274805136544782015667213011858810228662670086040427500742786645441425845543080676585818187373073177826648377838253361800836061614077137087700227656343025125400007421502577613446081061602370815457845047316447020371536762643681172462742533741043757221578526022521413633247403254078850774373623685012472806652753134016260818410320635707047651107738122602141422051241873175027656625672307441218576154467471554748806141478270237022035541450228312172183426588573284554185388468111581188733140148403753651886533044825265188582527046117408104630522280766840883618814145722050535737005141474643706767817456415644868337004352380220517858504287578807218203860374826463502187671017880147716606130536501355309DEDE7F9572F3915A1C1B014B2FB3D7591DB0BED20443D420E8D4D3458381AF3506F93C6CB3561449E50A9E3349DC9B8CAD8AB1ECBF946CF6ECBBBC11A8B32B295D1E3CB23DF662E8A8625EE91ACCC74EE9AB059FB12A46AAEC343FF1B21BED35E135F46D05EE11877126A9961C897BFEA0D552E03BCB313AD1BEF5B21FFF09005417B0F531120D037D1106C4FFF3692C607108563B272D054D98299D1FEC0646536152FD6F915FBBD8ED1E864904149F919DA295CB79F4EE6A9123E82FC5DF0BC379743B0A650D8D26799B02C0A6F278B323BB7F58811E75CDDD6BA27200DD7BD5B94F6AF7AC76B791F12A1C464E2E112A591A12E3EE569C7B0BBF726C634737A7388D676BF36DA496E3A6DD4744D83D5379642261B61D6A08A164BE30360BEC7E05473A66CCDE29DE5F68006932739DD876E29954419750B6C2E282432E0E900F30C6DEFA5042216C398189F1072F3738DEA06AB44F7611BD995430B2204FCA4474A2A8DFAFC44607F9AABB80D5FF235BA93A74BCE8297D45A35322116117A5BD9C960A18758040EC670D8F0B5F75515DFAD91A60FE8F26A5048F9A955210B6CFFC7F6C963531E9B6EB0DAC6D744E63A22AC9E2935FCBD8FFDC6D1D5621266A338FFD3E28257C5F04B209DD1013C2EA6FBE2D197BBBC9B8F1A6DB84E361F1E1D6235566A289861E193CF51604CE29DB66C546C20CD3D769E128BE0C10C7E8EA640F23778F426DE99A675726CB837EBF6F2EDFD886E7522FEA3E9AE793E34B702493C6575828021B8A4E1DAB64DE98DB52126120B8B192AA8977143E11E7819A2C116598CA301670C51569432DC1C86270F72E474CC35B4A7621F0EF883BD9B187DF4EBF2BECB7487BE331A45E9CB43E5DB9225B21724D60CFFBE5A3817765B5DB2E111AE6445BFEDD6631A1FE8048E2008E5DF450E0FE622319217567AB202BE5F6E9D8859CADEB2210784D9FB1778BA039A98A2C47435EBA76EF170B9ACB2D3884D64831E910D2CE1E8346881490FEABFC5882C7CF9D6101916E4021B9CB723189345049B5048400307E0236F177329EE6CF9A67848A4D7C98349A94A68400EA141BDA866F5071F3F4A7B8B96372C5442B43A003962DA6A5F07B9A572E7EB8A057BE06C7AF19D4EA728B7BF7F0AA493C413190CEE7D9AA90033378A2FEAFB9F1F360A904BFFA62FE1161240FCCAD33473A93FDAD26DAADBBA4CD05BD1F5897C40FD60BBEA8ED0404347131B2251D4CE06A65BB5EC31BFF5D03CFEAFFD7D06D09CFE8D88706A0AED09DFBCD273C65E1797D65136325A78E56CC4836B39EBD5A964229D2E9A163FE0E12BF0355D6265D01B7F94874E579119AA7E8C7EA69C09A2FA46069FA64CF0CD2ADDE12ADCE6B422676C0F05951B5C85404E25455505730986415B693604F557E09A6C6F48F5C193BF7DDC0ADFFC91CCBE0D3F7577F9AF85BC039CF2787ACE3010A413E3A0613C323B00C5A42776789382EF804BA918646A27ADFF1C3BDB8D86D4D1237ADF4190FDA2D87510ED68CF9234A766EFAFF779EF9FC4F8337E147FB5C83227E97F67D497F675DA66D55A88E9611459D98473DBDDC0730B2F8C6FA606A22E26679E68BCA03A50DF3731992A97063A4A6AFFF8C268290422A9D094B85BD6851177BE2BC04FFC64CD96E866731B552DD3C779D49C7781BEB8DA3F85B942A9780E47675B11E5DD77ED1F343775E876A737CFA3CBDF5CBBD7614A3EABE4DB919BC3E13ADE651F45133A04DC5DE0DDBC0BE01DDD615BFE6666769CC663F4941131A80DE835C851EBC67DFA48024C07FFB50F5C7E0A5686D1AA9EA22E45F6DE2A07DFEF28E90B00C24074897A76FFBAAEDE6BBB9A0DC76D35E2163169C426B1F5221D0A33F06C25072A2B164521736C441D4547EBE8AC4C408D30EA34ABF595BCC4CDF6157E86D8F8C5950E9EF27290EA077D812941A1DBBB4C6D06D52583DF55547F657346373CA37BFE9CDD6010CB5B0033F643EE0D6C9052699FC8E2739B69E1896BA14C7BDAAA7305F5F424350979F60868CB7E9884C818444C0FC0481216D06AF22076B726DB17A496CD45E9BA344C9F49AAE12E2771DDC9AD40908A00F8A19B85F120DCB1BE238E77E15ABB6E24E4E8BC55A68DFA7D473ACF7519EB85F714C0F49908BF2A6F70AAFF77A3DF2500992E304E98F6641505B1A5DF02C66118492354EA720A7078827A1B769B308440864FDE478F312DD497F7C507AEEB9AE85933607F20E4FD1906FB6FD074B8935D0038A2793489136E8305131FB95296A42CCB66F4F90F7214642929DC6E6843CE5B83E58E3F22CA8A5586A1D93527D75691B1E485953FE1D3E56E1C3071965B8E8EBBFE0F3FAB5F24FC245D2AFC423AD67DBD22E69ED2619E42CA0AF8F30C06D969CD7C69AD0783E17D018DEF90E75198EFADE2AE031FAC1905D5911D198635A1972D9CD8C1E99F049FBD96E6F88A25773B9F6048B6C136B4110DA4F587EA5C27700BBB6800854C9A4D1375F9777E09B1E53AFAF73EECC5E7711F7B19E7026408DAA10E93B8D916ACB0A4AD57848C2B9F767C48709382A2CC57B9DF56264B8EA91A529B4ACC7BE8DD3F3DF30276CD459CAF32F65118B6914E22507C2D5E032038BC272442FF16A80224EE35A4CA90B2564EA78B3856858D985644B683F62FF5AFC04F4F6FAED8434B6CF4EAF116FE231FB7931968D7BBA18BA347628304EB13EC8BF83FAE853E208FD276EA60B2DA751B058D82EDEEB4099BE90A581B52415B3E043B39D570C6E3996F42733A1459A5E3667009FF1124C106D2ACA45107D242ED4FF486F1991A01B5E471D6D360C19D3D064B578147A82DEA65FE0F8B7897B7347038522A2EBEB7ED217E43C33D5B7ADDD9942B43F9D5B8D87416C425F3E6CA3BCD3D995051C02EA4EE84BCB3B877F27FB16993522A91539D3FF43925671FB256573017302DDCA5A562FFCEC07A1204560252C78C2D797DD4EBF300922D2891AF7D220D32C3AF68F20CC096F6D5F9038E5AE7BAD090F99F9AE7FF3A615EC4A7F1F759A52428F94DBD496A81B0B71278EE4127AA72599C97618BF1D053C471E85D888C2971D816E5147BB07AB2192FA473641495CE64596D543D37DF340181EC609E8EA8F72676C2DCDA357C19051A8642D99FA00F962D28B4830E81C8D0CD2DF26ABE514803C8192608E29B9ACB3B150A664C474C6E064F1BCAAD0A08344E911FBF8425A0893D71325012113B8F2FD74FC0E2966AAFD72F280D18D8D02F779B0B2C61DD5E4385B5B82242AC327C3DDB6AB8F288E8DDA24F1E5812A111860058DEA190208928F1AD208974AA2EDD53BAFF400888AA9D74C0071C65C30AFE4A02B99876621A0542BBCE337ECFC06F0A236C3E9C672B48E61EA70CDF82421C14B7F0D25474ED2B04DA1C570598B14CFF438BBC44AB3C931F47D65DD0E767DCD7DDA522CC4CB07EB78962A50D281BEC69B54A77D26C902D3759560DAB544404BE0AA3F80D3B84EC4731DFFD1579533004D2D1EBA09148AA84C93B6A2049AD019A0BDAB9F99389FA4").unwrap()).unwrap();
+        // let sk = MLDSA65SeedPrivateKey::from_bytes(&hex::decode("FAC3F0A1C095D7F14FE867233429E7FBECC3E56C1C47C5776F60FCC952271C16D701337CC4DB701037240B2CC96700E76D912695D01ECFD144A1A4480C9A7AFC6AEBFF85B31A51CEDCF03C089DB78D57D5736998094CED527BF62306D163DD076746390725A575F658812850340A6A22F21D1A4488F81CC9C51E34C7195E24E62743418082738460173216564147714141447322747378303064332088852786387656485685067602315841385530303073748288551114488671126472324211001632768375217888105730287103413366631348063456705643028124418424362865147136784028750605280522354664402012156867463840124312702746274317185820204146418146260428165381878680661671606625835681411564078617545272781118153404548772767065605505661113346550212253001708208871437608544687461742554212252531618480788375428626465682802665176276452816778253827888713776811675325120157277407836344676441366411518042352072878407260148473360521722835364503831153320866470060388717774746280482741018426182467855676081768764502460378420511274573338543580057135466786576641657141853703461273673864078756846882878275266371317370221447843022470612874036187668341702635480511522823511802187750128755208466178350262551186287764073638143070751153170178714610652685824431071335605871487821771381233638082075233653821363404721684841385534088177538652001225820118825132746376784420308558673853184746535462708561415062307838047410305386755301311878544252655175427735642725125852462520300512237334101417850348822685720422134232331416163464745560268223741265100778127023844048536253761851061180163560244303674215200615686636064370316373872671703546376007034507065834571177568604078030182100382824024244355146222000521887855141800051638076135301876078282783854476883578855568168226642036114282711266780675104628153263815046834464683021517741886573830273710441308840745348777606127672844722386630210200025302263135713023513144334831232011681183146135820156511536562848603567353564216431366041187872531665824337234157375170402400366431125740874338582777401587182726007834342527487856427375026483665335500311348218318404831768517434724867376286526385537375022315084547851162348038628580233345112714217535531172243054028425076334167574124642505645643703357747258152772101731762154367415443402180013310507803185561248014235117864462560741807827475862248680132084577068144204516541344387456176453454137741684473663420305220270013380651567340128517050186661163071768085126283043061688144133578020758648635074223303518423535803274805136544782015667213011858810228662670086040427500742786645441425845543080676585818187373073177826648377838253361800836061614077137087700227656343025125400007421502577613446081061602370815457845047316447020371536762643681172462742533741043757221578526022521413633247403254078850774373623685012472806652753134016260818410320635707047651107738122602141422051241873175027656625672307441218576154467471554748806141478270237022035541450228312172183426588573284554185388468111581188733140148403753651886533044825265188582527046117408104630522280766840883618814145722050535737005141474643706767817456415644868337004352380220517858504287578807218203860374826463502187671017880147716606130536501355309DEDE7F9572F3915A1C1B014B2FB3D7591DB0BED20443D420E8D4D3458381AF3506F93C6CB3561449E50A9E3349DC9B8CAD8AB1ECBF946CF6ECBBBC11A8B32B295D1E3CB23DF662E8A8625EE91ACCC74EE9AB059FB12A46AAEC343FF1B21BED35E135F46D05EE11877126A9961C897BFEA0D552E03BCB313AD1BEF5B21FFF09005417B0F531120D037D1106C4FFF3692C607108563B272D054D98299D1FEC0646536152FD6F915FBBD8ED1E864904149F919DA295CB79F4EE6A9123E82FC5DF0BC379743B0A650D8D26799B02C0A6F278B323BB7F58811E75CDDD6BA27200DD7BD5B94F6AF7AC76B791F12A1C464E2E112A591A12E3EE569C7B0BBF726C634737A7388D676BF36DA496E3A6DD4744D83D5379642261B61D6A08A164BE30360BEC7E05473A66CCDE29DE5F68006932739DD876E29954419750B6C2E282432E0E900F30C6DEFA5042216C398189F1072F3738DEA06AB44F7611BD995430B2204FCA4474A2A8DFAFC44607F9AABB80D5FF235BA93A74BCE8297D45A35322116117A5BD9C960A18758040EC670D8F0B5F75515DFAD91A60FE8F26A5048F9A955210B6CFFC7F6C963531E9B6EB0DAC6D744E63A22AC9E2935FCBD8FFDC6D1D5621266A338FFD3E28257C5F04B209DD1013C2EA6FBE2D197BBBC9B8F1A6DB84E361F1E1D6235566A289861E193CF51604CE29DB66C546C20CD3D769E128BE0C10C7E8EA640F23778F426DE99A675726CB837EBF6F2EDFD886E7522FEA3E9AE793E34B702493C6575828021B8A4E1DAB64DE98DB52126120B8B192AA8977143E11E7819A2C116598CA301670C51569432DC1C86270F72E474CC35B4A7621F0EF883BD9B187DF4EBF2BECB7487BE331A45E9CB43E5DB9225B21724D60CFFBE5A3817765B5DB2E111AE6445BFEDD6631A1FE8048E2008E5DF450E0FE622319217567AB202BE5F6E9D8859CADEB2210784D9FB1778BA039A98A2C47435EBA76EF170B9ACB2D3884D64831E910D2CE1E8346881490FEABFC5882C7CF9D6101916E4021B9CB723189345049B5048400307E0236F177329EE6CF9A67848A4D7C98349A94A68400EA141BDA866F5071F3F4A7B8B96372C5442B43A003962DA6A5F07B9A572E7EB8A057BE06C7AF19D4EA728B7BF7F0AA493C413190CEE7D9AA90033378A2FEAFB9F1F360A904BFFA62FE1161240FCCAD33473A93FDAD26DAADBBA4CD05BD1F5897C40FD60BBEA8ED0404347131B2251D4CE06A65BB5EC31BFF5D03CFEAFFD7D06D09CFE8D88706A0AED09DFBCD273C65E1797D65136325A78E56CC4836B39EBD5A964229D2E9A163FE0E12BF0355D6265D01B7F94874E579119AA7E8C7EA69C09A2FA46069FA64CF0CD2ADDE12ADCE6B422676C0F05951B5C85404E25455505730986415B693604F557E09A6C6F48F5C193BF7DDC0ADFFC91CCBE0D3F7577F9AF85BC039CF2787ACE3010A413E3A0613C323B00C5A42776789382EF804BA918646A27ADFF1C3BDB8D86D4D1237ADF4190FDA2D87510ED68CF9234A766EFAFF779EF9FC4F8337E147FB5C83227E97F67D497F675DA66D55A88E9611459D98473DBDDC0730B2F8C6FA606A22E26679E68BCA03A50DF3731992A97063A4A6AFFF8C268290422A9D094B85BD6851177BE2BC04FFC64CD96E866731B552DD3C779D49C7781BEB8DA3F85B942A9780E47675B11E5DD77ED1F343775E876A737CFA3CBDF5CBBD7614A3EABE4DB919BC3E13ADE651F45133A04DC5DE0DDBC0BE01DDD615BFE6666769CC663F4941131A80DE835C851EBC67DFA48024C07FFB50F5C7E0A5686D1AA9EA22E45F6DE2A07DFEF28E90B00C24074897A76FFBAAEDE6BBB9A0DC76D35E2163169C426B1F5221D0A33F06C25072A2B164521736C441D4547EBE8AC4C408D30EA34ABF595BCC4CDF6157E86D8F8C5950E9EF27290EA077D812941A1DBBB4C6D06D52583DF55547F657346373CA37BFE9CDD6010CB5B0033F643EE0D6C9052699FC8E2739B69E1896BA14C7BDAAA7305F5F424350979F60868CB7E9884C818444C0FC0481216D06AF22076B726DB17A496CD45E9BA344C9F49AAE12E2771DDC9AD40908A00F8A19B85F120DCB1BE238E77E15ABB6E24E4E8BC55A68DFA7D473ACF7519EB85F714C0F49908BF2A6F70AAFF77A3DF2500992E304E98F6641505B1A5DF02C66118492354EA720A7078827A1B769B308440864FDE478F312DD497F7C507AEEB9AE85933607F20E4FD1906FB6FD074B8935D0038A2793489136E8305131FB95296A42CCB66F4F90F7214642929DC6E6843CE5B83E58E3F22CA8A5586A1D93527D75691B1E485953FE1D3E56E1C3071965B8E8EBBFE0F3FAB5F24FC245D2AFC423AD67DBD22E69ED2619E42CA0AF8F30C06D969CD7C69AD0783E17D018DEF90E75198EFADE2AE031FAC1905D5911D198635A1972D9CD8C1E99F049FBD96E6F88A25773B9F6048B6C136B4110DA4F587EA5C27700BBB6800854C9A4D1375F9777E09B1E53AFAF73EECC5E7711F7B19E7026408DAA10E93B8D916ACB0A4AD57848C2B9F767C48709382A2CC57B9DF56264B8EA91A529B4ACC7BE8DD3F3DF30276CD459CAF32F65118B6914E22507C2D5E032038BC272442FF16A80224EE35A4CA90B2564EA78B3856858D985644B683F62FF5AFC04F4F6FAED8434B6CF4EAF116FE231FB7931968D7BBA18BA347628304EB13EC8BF83FAE853E208FD276EA60B2DA751B058D82EDEEB4099BE90A581B52415B3E043B39D570C6E3996F42733A1459A5E3667009FF1124C106D2ACA45107D242ED4FF486F1991A01B5E471D6D360C19D3D064B578147A82DEA65FE0F8B7897B7347038522A2EBEB7ED217E43C33D5B7ADDD9942B43F9D5B8D87416C425F3E6CA3BCD3D995051C02EA4EE84BCB3B877F27FB16993522A91539D3FF43925671FB256573017302DDCA5A562FFCEC07A1204560252C78C2D797DD4EBF300922D2891AF7D220D32C3AF68F20CC096F6D5F9038E5AE7BAD090F99F9AE7FF3A615EC4A7F1F759A52428F94DBD496A81B0B71278EE4127AA72599C97618BF1D053C471E85D888C2971D816E5147BB07AB2192FA473641495CE64596D543D37DF340181EC609E8EA8F72676C2DCDA357C19051A8642D99FA00F962D28B4830E81C8D0CD2DF26ABE514803C8192608E29B9ACB3B150A664C474C6E064F1BCAAD0A08344E911FBF8425A0893D71325012113B8F2FD74FC0E2966AAFD72F280D18D8D02F779B0B2C61DD5E4385B5B82242AC327C3DDB6AB8F288E8DDA24F1E5812A111860058DEA190208928F1AD208974AA2EDD53BAFF400888AA9D74C0071C65C30AFE4A02B99876621A0542BBCE337ECFC06F0A236C3E9C672B48E61EA70CDF82421C14B7F0D25474ED2B04DA1C570598B14CFF438BBC44AB3C931F47D65DD0E767DCD7DDA522CC4CB07EB78962A50D281BEC69B54A77D26C902D3759560DAB544404BE0AA3F80D3B84EC4731DFFD1579533004D2D1EBA09148AA84C93B6A2049AD019A0BDAB9F99389FA4").unwrap()).unwrap();
         // // because this is from the bc-test-data with busted mu values, need to fix the (busted) mu
         // let mu = hex::decode("dd6438e69fdbe810789fb22940fb451c28ac570c8e195f4aebc22db848cabe970a76c92011702d672478fc09f2bdc10b0b7c2b1752a9d99ea7ac3a6381684540").unwrap();
         // let expected_sig = hex::decode(
@@ -773,7 +762,7 @@ mod mldsa_tests {
 
         // test to pin MLDSA44_GAMMA2_MINUS_BETA (produces the wrong sig val if MLDSA44_GAMMA2_MINUS_BETA is wrong)
         // this can't be tested here because I don't have the seed for this KAT's sk
-        // let sk = MLDSA44PrivateKey::from_bytes(&hex::decode("1B8664E94372A180CAD8C3D93F57FC16F452EF524D2DACEF0A50C0DDED23FBC052EA7330489B17CA2FE4234FB0F9CCA63B6185963852374EE10116AB38AAE2A922693A91188E5F5057AB18485D98B87EB21CCFDF5E9F4B5C5787F5043988EF6790A47D70515D93C48C28A855111D73F245898C877BA4E6A646057579A111F59C1BC629D82652D388901B2961C2C270A3B68054329299362691889122320418918820132D03C28D8C144200B825E0A88198A210031328D4884D1126690AC38D1B1510089051C8142D02B390C8440564040800290CA4480EC4424D1A960409A58010472D42346911A4401481884830411B122589808981222E63164D11C165DB064C0A430412374AD19271400846409271001748C9124894064952C06D1C316AC0484C19B69103A70950100208460458084C49224EE4484559048D514265D99220E2A41162C231D01620C31800D4A45008390A22A67018B36882049103440642364E09B3484A8448DA382E5CA810E01810182466D446681B489102384D8B18510397259A400A00436992C40C129285C9C05060486450988884386220808D919268233401A0B8405B0662E4C42119B74099B265E2400860462AA0B40D1A3248CC06318304489BC6114A484503A4010CB68D11860111984CA21410CC2666E0A02C94B01183182C904805A4320860B29122B66142886DC9222D24C171A42211C9A08814854023034582A25183B6711BC88DD0480292387220B041238790C8081203C0099436918BA2244A422959042D48260194322860928C00A844D21264A0A6240C9870C4A6042134209CA4099B128A1B3249249651A022281B44640AB36C029969C4C2710B396D0B964509B6209CC87150142A80B620CB28121A93684B382E01350A88160520983181322104426E83A6481014495C304DCB1826000390A4386103314E02B3008A14440AC78111C5704018021426650BC68C53C4708098481B9044C242680C124E2049284A3671C9B08911A77049982403C0300A83654B426D99345110B82C021092999429A0124E98184D50242061908981282661B28108A6651B22450A342C9C984C4B382DC4086292188D41C46CE2C491D902419C1231C2120CA040440CB12D22062DA3901102286C580066801228C9083101872554244902C62CCCB28502168CD8422E24416D1C20924A0660892826D2329092922C03451258B2099B2481183804243390C2B44C5AB485C814610A188503852988409203A580C9C0E30E0791B8E694262282FDD2FA69AD5CA94D015922BB63BC690FD546BC1ACFA0E79B02E7D1C1E92F419DA68C30CB12C736E216FC72C394883FBF40CFF538A43D08CE8A390DC7B78542199A54EEFE8FCD49225596FC97B27CF8BDDB57209E48FB628909CF889D38855CFE04AB04486378D17DC5780E81168B5E1DF462FC2D43860031B59D80AF95AFF0278210B9D96023E8A88FF0E4403D710895C830049AF4B8BCB57C5972D067A579C8C0021E5C870E1EE10629518191E283E796B58700061BA656B9385F54AA6917EEF52E60669B7B4F4FD36063DFB7822CDB4F19D9DA4E2F41E4BAE8C5274E7A9EBDB80BC9555687827A10224D9044DB2E45A89F582A716B4D3B131AF7DBCEA95DB88D84C73281D4CA7961F752FFA520BA3FDCC245331849768CE4D4B1FC330DCE474F31558764395F97FFC847BE9147DC22A3021F666A4327FF7FBEF007683A84C9FD99F5088703784AFFB3D86F216405BB9218DF05BB4CFA100145C9358EDE1A0F4C69AD23F7BA56FE8755F711067D7D43CF9FE0A93D642383DB3A0086CF7FCCA3FC59379D416DACBCEB7B49DFF554748EE36DFBCC07D15270A0388DA88360E6CA476DCFF56DE0B7B359609E58A728EE4B3ABCC296E42CB76034C7E13BD0B5208EE8CDF451F6CCCE87E9A21C3DCB28B8B9805CA7115065757B3C6D2A39B28B8610A3F30092C2E9F43A744372FFDF6B5F69DA6589860C520882FBEC130B28E1788572252A5995EB00B4B008931220B27488FEF5D04BC28C1FFA9DB5D0F1ED49CC4D775EB3DEC26ACD92BBB8A33A195A0C2F5AB7386BEA3AC9A9EE90C762E005DEF59348B0B1A6A373CCCD0BCD4125E0602EAA2BE057603020C2DC849513333C019A22210B55BCDAD54279BFEC5F998C1D14F7590B31B403564ED2E54AD007EDA4F2DE06AB0315E4C3384BE2C5392BB9FF1D41C770A767E4947FF7B609CFEAFF54DC672E866BDB861B81CAD3CC646DC325A5E1CD37C45FD0E29D6C2117CDF4C8B3082249C4F8D3E736A1CC0628D5FCB322711D78B881E7AABF4FE8967C5D584296DE520B818966A9490C82063D0C3C743208B25EB69BAEF6CC65E3CFF0C0C02997F328D2F1D307D421A87EE8A2737C8D5E7F63141DE2E03F5BB1EA20C829C4A00407F2E500BA2877DA65D64B29E42F097164F09F69C9587E4F1A1A88F619B6D19F210C01D35443F21C7C987658DCFF4163C8646F7671D04ACCE322E32513737B35944D2E70D62924F922A35AE86347843CA971FDFE616FF0DF4C5F77C699B14A555E0D41FF39BA7BD156751E73EC64A25E80E93F59217A5AC8B2162CBA9416E54F04447A99F8073D881BDA47B7D8CAEC135C0D09A028DD2A3EA74BAEFDCECA0D08B8FA701B9ED25B59F39BAB7ECA16A9ACD0446827829EBD9393E8DEC95C2395704F8CAED2155CBE604B047F94A650A981BAA93F070C3142011BF4F1561DFFC4D2F2B7144AC4CCC8DB17FBC3811C421961B156DF1FDE2893FE87902385B0FB5538E996FC40CC9B5995297DB905C262E25145A3C35A6B6F2014CC9DDAF4EE05DED72B3D436E4A6711BBA6B802D0CBC4ED44AB923644CF9E4BA4F24EFE1427E44D0A3FA98C1AA92F37E56440BA282AE0A77831650AE866C86BB2AA49EDDA7AF27B13A612F6A185265D93097679A7ED5A3A38B4B40F16CF5B11B99E2F5B529B940A4583D38B46D388167B34458CAF13682B6070D4FC37700E0222B04B9C1CCFE8FA0BB2B193E743E93C38DFB5029561287C782D9A0BAEE67705C1DF3AB2D8A456EB7C3F5E5D117108C3C15C3F4D2D382A6F69A5716621D004E5F510C4226E4B6BF76C36E649DA5D6EAE2690B1ADA69D8570DFADDE392CE5D9AF4AC94085903C52B0CAA61856150DACA070342754BC3C71AF32F8EB6D5CDF10F0B20471971569E7F1490A32E6F4DAF129A6CAE4DBC977C6B0D18102B9F18226ADF28F168B24D307753BA24574808444E488D812E9E97827261801AB2DD2F62EA4F4C552E54735A018D7ACCB666F6FBA8BF9EA8280876591B8E73D6303B2F1E585BB86F4DA1769503E144D3BD503BA460802D9287CB7B2238C2FBF3490DCDE4D35F02A63463A4F488632070345CA7C19604FED48A7102562965BFD87F2776357B3D1B17AE98CEEC0159FBBE604AEE9D92570E526CF6A5806D1BFD3092007D3DE29B9860DA1DE62184B4F576A8E515BAB346E2A2A4DB1338F4490400CA5A3EBE9AC3A8173C1991839F3A62DF7B903F777B0E5608C7396719639C8BBE3CF8CB371A43F7C436796259728ED11C3AA32BA97FB0B9C708785FD00345543EB8CF195A442A42F6AFBBBCF597CA8230B019C283777830E70C19DCF018C7C0561A7F2FE").unwrap()).unwrap();
+        // let sk = MLDSA44SeedPrivateKey::from_bytes(&hex::decode("1B8664E94372A180CAD8C3D93F57FC16F452EF524D2DACEF0A50C0DDED23FBC052EA7330489B17CA2FE4234FB0F9CCA63B6185963852374EE10116AB38AAE2A922693A91188E5F5057AB18485D98B87EB21CCFDF5E9F4B5C5787F5043988EF6790A47D70515D93C48C28A855111D73F245898C877BA4E6A646057579A111F59C1BC629D82652D388901B2961C2C270A3B68054329299362691889122320418918820132D03C28D8C144200B825E0A88198A210031328D4884D1126690AC38D1B1510089051C8142D02B390C8440564040800290CA4480EC4424D1A960409A58010472D42346911A4401481884830411B122589808981222E63164D11C165DB064C0A430412374AD19271400846409271001748C9124894064952C06D1C316AC0484C19B69103A70950100208460458084C49224EE4484559048D514265D99220E2A41162C231D01620C31800D4A45008390A22A67018B36882049103440642364E09B3484A8448DA382E5CA810E01810182466D446681B489102384D8B18510397259A400A00436992C40C129285C9C05060486450988884386220808D919268233401A0B8405B0662E4C42119B74099B265E2400860462AA0B40D1A3248CC06318304489BC6114A484503A4010CB68D11860111984CA21410CC2666E0A02C94B01183182C904805A4320860B29122B66142886DC9222D24C171A42211C9A08814854023034582A25183B6711BC88DD0480292387220B041238790C8081203C0099436918BA2244A422959042D48260194322860928C00A844D21264A0A6240C9870C4A6042134209CA4099B128A1B3249249651A022281B44640AB36C029969C4C2710B396D0B964509B6209CC87150142A80B620CB28121A93684B382E01350A88160520983181322104426E83A6481014495C304DCB1826000390A4386103314E02B3008A14440AC78111C5704018021426650BC68C53C4708098481B9044C242680C124E2049284A3671C9B08911A77049982403C0300A83654B426D99345110B82C021092999429A0124E98184D50242061908981282661B28108A6651B22450A342C9C984C4B382DC4086292188D41C46CE2C491D902419C1231C2120CA040440CB12D22062DA3901102286C580066801228C9083101872554244902C62CCCB28502168CD8422E24416D1C20924A0660892826D2329092922C03451258B2099B2481183804243390C2B44C5AB485C814610A188503852988409203A580C9C0E30E0791B8E694262282FDD2FA69AD5CA94D015922BB63BC690FD546BC1ACFA0E79B02E7D1C1E92F419DA68C30CB12C736E216FC72C394883FBF40CFF538A43D08CE8A390DC7B78542199A54EEFE8FCD49225596FC97B27CF8BDDB57209E48FB628909CF889D38855CFE04AB04486378D17DC5780E81168B5E1DF462FC2D43860031B59D80AF95AFF0278210B9D96023E8A88FF0E4403D710895C830049AF4B8BCB57C5972D067A579C8C0021E5C870E1EE10629518191E283E796B58700061BA656B9385F54AA6917EEF52E60669B7B4F4FD36063DFB7822CDB4F19D9DA4E2F41E4BAE8C5274E7A9EBDB80BC9555687827A10224D9044DB2E45A89F582A716B4D3B131AF7DBCEA95DB88D84C73281D4CA7961F752FFA520BA3FDCC245331849768CE4D4B1FC330DCE474F31558764395F97FFC847BE9147DC22A3021F666A4327FF7FBEF007683A84C9FD99F5088703784AFFB3D86F216405BB9218DF05BB4CFA100145C9358EDE1A0F4C69AD23F7BA56FE8755F711067D7D43CF9FE0A93D642383DB3A0086CF7FCCA3FC59379D416DACBCEB7B49DFF554748EE36DFBCC07D15270A0388DA88360E6CA476DCFF56DE0B7B359609E58A728EE4B3ABCC296E42CB76034C7E13BD0B5208EE8CDF451F6CCCE87E9A21C3DCB28B8B9805CA7115065757B3C6D2A39B28B8610A3F30092C2E9F43A744372FFDF6B5F69DA6589860C520882FBEC130B28E1788572252A5995EB00B4B008931220B27488FEF5D04BC28C1FFA9DB5D0F1ED49CC4D775EB3DEC26ACD92BBB8A33A195A0C2F5AB7386BEA3AC9A9EE90C762E005DEF59348B0B1A6A373CCCD0BCD4125E0602EAA2BE057603020C2DC849513333C019A22210B55BCDAD54279BFEC5F998C1D14F7590B31B403564ED2E54AD007EDA4F2DE06AB0315E4C3384BE2C5392BB9FF1D41C770A767E4947FF7B609CFEAFF54DC672E866BDB861B81CAD3CC646DC325A5E1CD37C45FD0E29D6C2117CDF4C8B3082249C4F8D3E736A1CC0628D5FCB322711D78B881E7AABF4FE8967C5D584296DE520B818966A9490C82063D0C3C743208B25EB69BAEF6CC65E3CFF0C0C02997F328D2F1D307D421A87EE8A2737C8D5E7F63141DE2E03F5BB1EA20C829C4A00407F2E500BA2877DA65D64B29E42F097164F09F69C9587E4F1A1A88F619B6D19F210C01D35443F21C7C987658DCFF4163C8646F7671D04ACCE322E32513737B35944D2E70D62924F922A35AE86347843CA971FDFE616FF0DF4C5F77C699B14A555E0D41FF39BA7BD156751E73EC64A25E80E93F59217A5AC8B2162CBA9416E54F04447A99F8073D881BDA47B7D8CAEC135C0D09A028DD2A3EA74BAEFDCECA0D08B8FA701B9ED25B59F39BAB7ECA16A9ACD0446827829EBD9393E8DEC95C2395704F8CAED2155CBE604B047F94A650A981BAA93F070C3142011BF4F1561DFFC4D2F2B7144AC4CCC8DB17FBC3811C421961B156DF1FDE2893FE87902385B0FB5538E996FC40CC9B5995297DB905C262E25145A3C35A6B6F2014CC9DDAF4EE05DED72B3D436E4A6711BBA6B802D0CBC4ED44AB923644CF9E4BA4F24EFE1427E44D0A3FA98C1AA92F37E56440BA282AE0A77831650AE866C86BB2AA49EDDA7AF27B13A612F6A185265D93097679A7ED5A3A38B4B40F16CF5B11B99E2F5B529B940A4583D38B46D388167B34458CAF13682B6070D4FC37700E0222B04B9C1CCFE8FA0BB2B193E743E93C38DFB5029561287C782D9A0BAEE67705C1DF3AB2D8A456EB7C3F5E5D117108C3C15C3F4D2D382A6F69A5716621D004E5F510C4226E4B6BF76C36E649DA5D6EAE2690B1ADA69D8570DFADDE392CE5D9AF4AC94085903C52B0CAA61856150DACA070342754BC3C71AF32F8EB6D5CDF10F0B20471971569E7F1490A32E6F4DAF129A6CAE4DBC977C6B0D18102B9F18226ADF28F168B24D307753BA24574808444E488D812E9E97827261801AB2DD2F62EA4F4C552E54735A018D7ACCB666F6FBA8BF9EA8280876591B8E73D6303B2F1E585BB86F4DA1769503E144D3BD503BA460802D9287CB7B2238C2FBF3490DCDE4D35F02A63463A4F488632070345CA7C19604FED48A7102562965BFD87F2776357B3D1B17AE98CEEC0159FBBE604AEE9D92570E526CF6A5806D1BFD3092007D3DE29B9860DA1DE62184B4F576A8E515BAB346E2A2A4DB1338F4490400CA5A3EBE9AC3A8173C1991839F3A62DF7B903F777B0E5608C7396719639C8BBE3CF8CB371A43F7C436796259728ED11C3AA32BA97FB0B9C708785FD00345543EB8CF195A442A42F6AFBBBCF597CA8230B019C283777830E70C19DCF018C7C0561A7F2FE").unwrap()).unwrap();
         // // because this is from the bc-test-data with busted mu values, need to fix the (busted) mu
         // let mu = hex::decode("35fd0d24022864a6f16159a654290be0c26688439c30c979d14b9553299429cd7c01f9f9835121149c254f2615805f64a32feb0607d87e9417f2900e0d86e351").unwrap();
         // let expected_sig = hex::decode(
@@ -786,7 +775,7 @@ mod mldsa_tests {
 
         // test to pin MLDSA87_GAMMA2_MINUS_BETA (produces the wrong sig val if MLDSA87_GAMMA2_MINUS_BETA is wrong)
         // this can't be tested here because I don't have the seed for this KAT's sk
-        // let sk = MLDSA87PrivateKey::from_bytes(&hex::decode("381286DCCAFF85CC31536E8CFA4D6FFF74AA12D0004D0BC826F54D3EF0F632090C06B8D3D562D3EA6C5D9E486AEE773AB7CB8A08382A055C6339BC650523ABA7176BB4169C6294FC52FEC2E43BA13210D3CAF23124DF2D0B4F7BE6327B48DE145071503F0E9EAEF1136A0005F6F5B03FCAD1AF83C10EA38D288934417E86F3D69CB69044064090063248C6895AB0019B080D99189012892CE008495A0609031005C42668C0C64540C80D80164D58388A18A40C0804720AB55020110293B09061348D4AC40182006E089750DBB02823938CA28688421000511066932200D8A2805BB05003255023064D9B184E83448282148103454A540020DA048ECCC24011904D6348801C004244300922A6314B860C0A4985A1184C18888112442D531690E280249486488C300909997119030DC09820E20664618089E4B01041208484349023058601A83123A63103050464226954006C1AA930884052A082402221690449411A83050B278AC4003200B521CC345083A20D60C84019330E00162941A82DCB446592844C024631611608E2842988023121B4844B288921187188C0011103201238280BA6112303490107629C9625C416445236708338929022084AC60C1B00648202324024315B867100104DD1228E58404C1082119AC245DBB204D0084E5BA20D20245159342821B004C8166DD3260419B10100486010A90CD122489914404C288624080E1B436C49A00C59942051108CA2466822A1714A982140366E24A1251C3421E3060A91C40098185223865114C38DD2002D00B03189A8409B940860A0701898488AA4449000621295280C10055292705A260A1C80211913281339421C0146E31030D9848C13202D99462E0C10881384302431712447418132860B948110112C5838898314825110711A982904260C599230102072C23666CAB669E406861C8469843012C49421241820DA12520BC3214B900DDBA004118808DCB465123085C1448E1C11859226128910840B1864E2286998880C90A6011B08495C180261C88DA1184621C109199389244925503625198490922030E28651C49685CA460410456A1B3862632809A202641BB341CB369054262C1C054E1042718348649A4605A2086041A2900A110151366CC49208C0C444A1C080D9408404C0708032851C43608CC4309CA6800A404E63481019B830CAB82944160461348E84184A24181013019188362C93246612C06463961000C3909B9600438685E1188E18C6059CA064844429108445C9000281266AE11804E01004591426E3328023C405E198710C16328896640C33825B2245C9082619236E44224C12126AE4B811C98845100732DA40825BB2316392895C1826218265639820D30022802220DB9624E29440E2042D2432424832295828461A9145D2988D21999010112D5A866D93A844CC42481282288C988422A791249001113270104045E12610A11411A3820D0BB64DE138019A046124C76412496E1BA004A3B08C49026E5C0069214144C8082913C83018940560228A0AC9258286444A102509361018C32111302A1BB5092047614C10511A422699A40041426ED40681DCB48122020A00336D53C284138751D9C851C238325C809101174013366D64A86019962022A38858B02C08078002170ACBA670213805D0222624A640A1A08D181350E0B42CE0225001A6886444011B29890B000092026C48B62508B60060926019953110B311D022215B006C80B008D18205133924DBC049544820C318069C102AC888645A248018C04D0A038010A891A4086461880C0B002A02B98D24220EDB246D21C76DA4126A58026190B2311935858B462102C144C9864998B2641210486110899896850816050B1980E2C6080886610B040D1A1880A4B80104C52564449021109291202863242120066A4CA208190222529491120886933206C49211CA000461162A00000E43022E98928881228E0C456511882102849149C21010920D8B126E10B42014234101A521A2C220813291D2344580324A1C29824906824B2060001060D0322A43208050342D1013010A094ED0C06448262050886013A07000037114948420A30D21055282A8911149125A342CDC880849C8288306650B16501489048C3626A408709C908DA0100AC90060D046718BA208190760CB8085A1008E4A222A01858192844C98B22164C8000199887457577111119A9C0D695E5008224F1F8D3B293D5067D12EA5D9B1ACD120060BE64483AA869B34C317DC13C55FA59FB1939381A21B8E043795F95E4ECB1592217A42B07F3C9731ED0ABFB2CD487CDCF6F956D5DECAA394378DCCB079CE795E96A9BDE857502A1EE1DBB3D6400EFE25F81EA9AA71A2124C05A0E97A271BF8B166385A3AB1E01E235AF62546933E80906B47627F0DD508B22CD0FB34DC2459B21C1437DDBEF93F603CEF19929437CDC85AEA07303F84662E64973F65BA31B0142FA866EBD1CD858AC538E9A598EB1A2A80D463E84125461926FD53DA52C9D53EC1C8EE2E5FC63A7D3259FC69C7A973421A9B4B3BCF4E938450C17ED123D7428C6D17CBC6EDCC4673750B726A36E187A42221BBE039A9EAE4A01528B5CA3074A7448193E8F29C65AB065A551FA7827ADD240C06AAD74692AEE6C44BDD6EAB9F0DC88D3564C3EA09AEA275507B8B085DC4B3BBA5EE7E9A35A3F25FBF2855A76383DC498935BEFC14D32A0EF90EB2F604C0DADFA4B5C7D8FD79BAA318F68B2A529944F87CC4FA80F60C4BC351A95E00EFD0A0D8ECD2F998F30030CF6D9BEEF2F7D63077DBAFC7AD5E7667F8FA671E5B69BC0B0435C80B28ED28D8D884FD60766E030A570282D8110419820D437FBA52C82CC99C94631B5C8AA9B681DEC98957A2E19C6123721B0DD4722D62F7722B3678E5752DD91C4D0EF6A932960EC1312724C56F58F21D0BFCA70340DD4C48ACC5606387663313472E8194B65FCC048A858D6480DD9C2B83841E85205E6C5E9A95776BA29835BBBF8E567200C84E5499CDFBA85355A2067A170BB5897889A73C204CA5A93118E51A4595281A80B952CB35D5589673270142CDE60402FCA4C8D9E437134DA79E7944522FB72D35F3FDFF2C15D4585AF10C3B64A7A40F2418A336F4EE66CCB98AB0D1B082C62802C87A9778B86D9F304847A76420507978FAC7987E8BF667A8E40F15FA1D9B0DD6299458BA196D24E9C6906C26D04708B08F99FDD9D110094D5B36F48213B213C66F5F55F97D4BFB500157E03A074AF090B7609204A71CD1642D11BF34C76400C124D55CF7A80DA98FFCF52AB2B229720357ED071616BD8E03D7276561ADA1A746C4EC37C0B21F964DCE7B1AA303A9CD7CB8108D7E18E32DB22BCB89FB7E6408324ABF03E296572648FD2E335CD4463A64EC5CBDC8AD7953618D8B2E309F04A74302562FDE3CFFE805C4BB4C661EF131D37674AD6F9C5BBF2290727AA67EA3848C48E3C3CA5A35009FB91C0CC383005604C096422407F4337C17D63D885592A5F15F9851F5BF27EB5AB5095B95AC69C2F36A1664B0AE71E4BB131C3A576B41155A2F997BCBCA494584788ACF2F5CCBAE28D09E69F3A39C2CC394B3465358E1F2A23D2E8A3083E3E26E90121553309A1B8E24932CB64FE659EBCF38AF0D1A8819FDA08CF4F2B03D79208061E113F9B89A8B9563E5163C6CBCC9BC2048C15E2AE39CC2B64ABD6DD6CCE5D01ACCD8CC08A4F266491446C1CB9337DAEEFC6777CBEB3291F60CBCC3194706492B7F953009DD5E70245180651DA918647F05A2902F4719F6D97CF3AF5D855FD1A1C76C29910D518771C604AD7B802E264F39BAF16AD772B0EC9DA32FCA34A85FE2E2447CAF2EE925EFF5A442EE9DA327C38EAA22B8E67DE4A7AFC312CBFDEB44856F09015237E59D26244631A8B14AFED134805DEF32FF49058C72C2A7A4B77518EE2B162DAF6B90F1C96AF5225453C5E4D8CD401C6FE1C626D4CA037F380BF288DC428B9680B595E10BDDC9D8A2D2BC85DC316BD9239D557535F66B3802FFEA1095DD4DC2F1A9A1E6190619BC5A2E063EF8C95066F5AF92B3D99A418E26C68F8AB464374FF3A789F07B2C5A99084C7275DDC481BC1BBBE8BD6171DABEC4A5B01F115EBFADAB26C9AC17A4D4EBE37BC294F0ADE593A0DD4AAC258D106457748FDF0059752442E4B96F1294D6D92F6D9657E131D0288EB3AED6C89390E05DC84FA5EC0EAE33F4DA4DF2A7614FF1B4ADBBBC9ACE849366AB82D5902BF7C5C66C095BD92DABB145BCDF8A744FAD2FCF44AD868C349A6DF2F509EE92687123E39DDA96A735AAF57C09F5EEEDFE3CFBC0B9C05B5D51E2F66F8C0E77AB0302AE603DEC8CFCC79485948C012BFDF7D0B9E8FF0D6545EBC781054183785D95173510E65E0E52CEDBB241D8E23C997DA523B974C53ED07A8DA63958768C9520DA7EE6B7093721EDD8633B6192E12D19065F63EB79504B92C7BC31F176DBF4FF21F5DDE5E414FE6555C8D76A2A77B3B3CE1EF545CFF4E776EF9B440506392ECBDED301490678328FFA2D83DE6099B750C3C99A9797A14FA372A57BB2CB72BDBFC640144D1C100899E2E12F2A23147C0B30E4F162184E1E69C1FA770B46D213F52CB4B36864289FCC3DAD1D54216EF9D9FC81B709D6045DCE41E91E5A0C8B5518EEAAE07D2574DB1D53ACA5B2A4A2FCD6237388A86B4C58B4200511103CCCB2420E62789C13F87C82A90751E121788274C028D2106D5FBB0D9D3128618FCD7DC5B4801C01A2410ADA95A7CA902A8F03E2D538D783AFEE2B7DC674C1A71DCAFCDFFCCB00273B942D79A5435DA1CFB2C44C3FB3A4E221AA1B2868EC9F4FA43A522562AAC34BBDA07D337A12748A1B5120D176CD117110D4A7061BA6AEF3EFBAD21E998B78192214380FD84A5D08F9B11282A15BD9226AA54F019213AB6C0BFE8291ADF09B680A16770EAFB2B7042274EEB896DC7B6903113862B1BD5C523787693E65B6C2A85845768A3BC54DD7A02C4ECE6CA3DBAD2D83DC65CA1DBF7C3744EE4E4748507DCE7F913F4332CF5214D8EFC1B4E67C86AEDF09D545C354FFE6B8A4B8F15E765A8F8CB13B24062A17084C52E82964CF6657C808326ABAAFF60545BADEA8A44DAF0A038EDFA6F4A66C57C721A6ED2E8736EF92F4BB8D230DA58DAD187ABF58DFD17FD11A9764D3608D288AA2EF3F1DE94DD7DF07E829D5D07CAB1FFADDDB4DD460D9FF3DAAE1D918AF2AE195B0F95CFD4E1543B4920B20CC808C6473C58933B370C45E47416E973F42FE6FC9C4FB5FA95DDE7D8325A8837648625F722EF95B0D08803FF0299E6A8108122A1C7172FA96ABB263240FC560CF3E1BFFCB2ACA913A9788D5C02EA0EFAD07BEF958A144B15A902AFD13A0AF976044065068C77100066F68982C0B98BB77F814AB624EED9C84531969DB1257C7AEC11DC682434809C7594A02116D6840DD99630629C150CB0CEFDA1E851F35C50CEEE6689B8450E6E9C4F8DAC4F487AE4DFCC60B8641A780BBD724036C21B38BEB1C8ED30EE9AA03DF899678FFFECE5200DD2270A9332B9557E577BB7E5B3378E4512F0BF439CA3BC16E8575DC46B2E497988C7C6F4EF529A730D7D418FF548AA7710F6F3230503D92A8B6228FD19CDC53F1A40165BA1F3EF1FC68BD5717AAF0810AA56AB90604BC0DF466D92403C1B9CCE0B2662D415EA69A1BE094AA5583DFC472480EE0430A93B21BE5B1BD4E27026DF5ACBE51D891B0E49F70DDE93FF43CE43A4F9B82AB951DE14A8A9BF4650FC38D769F4850688103D0D3E4A9BA645DAEC785A571D573ED6ABB22D987C2B52C5102CAB5B14610196B8D71DE69103E59B5C2A682390290B508A693CF87AD0214DC8DF2541FFAC89B38E19D703AC52D1624216FAB0227BC1045A34FD658111F92DB7B97FDF1CDC56FF7CABDA8BC26EF8347A92A2D8A3C56C150C5E3094F3D34D4CEC3C371602907419D8259DA0C74E32F63A9225852B5C9208785E56D0F4DB3349F5DBD06A10397965453D4E70D2E1E7FE56AD98143720BF25FD8204497D0A5EE1F37BD8AD4364D9BAAF2BE2BF519316D1314E0D4801CB90FE52F66A82FCB4708EFDE4FD45F70C38E70B59206C221B42E840B72FE1FD0DE5C7B0B8C0BD1B6561899FC5771764733108B69F81888FDA9E8CF60044F3BDD3289637F6ACBAA5B9B1145DFF8CE247B438320535C514BCBD445146BC00EF8E1DF3CDE218775DBB135FDBE92B7F303B1C344FDDC2E381420544DC9694DBB142704A0F092BA281537176F17B0C1561F0BE320D79677887DEE7C27E01232BAD43D49D9D1FC1A6D8C887443FDD756EE7561C24FFE0FAEEE66DE9A6F05CF687EF4CF456C7DD624DF017E11F66231793FE81C958AF0DD89C0D088B17DF94304659B79E9F9C5196BC1A9F22CB5698C751B829427CFB437B16FE1E3960A70B223E7C46CFD9F1C6195386A170AA07074D7BF9F634CD834939F8520B73D2648D1994CE80FC17E549DFC87CC6164A9CFD77E6E1968D9C9B582FB70736B6163D1E01C4632D594E3A3532E61E1CE87FE5AB5A2E11F98224E95D7136B34D814F138CC5C557690B57DF3EFCE187CE9A01D1CDDE645DD10814E3B3FDD69947A0746C68D9F77B9AFC61474C55CFF7EAB24AA5643E6B451A4C6D84C2E6E3D7015C6F00FB264D55D8B2CFF5F87DB3050E7DA34F7612EE116A088180BD0E1F3AA1BD63B2CC029B3E96C9EFF4C2D1A2C53F25084503639819E5A6E73BC07EFA5212CD9075A6547710A1237AC4991445ECC76D0C11BA557E0BDBD7651A4A6E66E3F9DBCD532C2301BDBDF63307AB425E6AB902164925BC424C5E7B2892DBBED51E0AB5BF33976243D5AB4DB7272EC292D1DBFC494372B51526C9DC1380C3BA563D2CCFA3A20EE7F800ED8C2A7D199D2EA6F1FF7F4B6B4AC51041C974D740FE7E1EA1D7311B81E5ADBB600CDF62BE0").unwrap()).unwrap();
+        // let sk = MLDSA87SeedPrivateKey::from_bytes(&hex::decode("381286DCCAFF85CC31536E8CFA4D6FFF74AA12D0004D0BC826F54D3EF0F632090C06B8D3D562D3EA6C5D9E486AEE773AB7CB8A08382A055C6339BC650523ABA7176BB4169C6294FC52FEC2E43BA13210D3CAF23124DF2D0B4F7BE6327B48DE145071503F0E9EAEF1136A0005F6F5B03FCAD1AF83C10EA38D288934417E86F3D69CB69044064090063248C6895AB0019B080D99189012892CE008495A0609031005C42668C0C64540C80D80164D58388A18A40C0804720AB55020110293B09061348D4AC40182006E089750DBB02823938CA28688421000511066932200D8A2805BB05003255023064D9B184E83448282148103454A540020DA048ECCC24011904D6348801C004244300922A6314B860C0A4985A1184C18888112442D531690E280249486488C300909997119030DC09820E20664618089E4B01041208484349023058601A83123A63103050464226954006C1AA930884052A082402221690449411A83050B278AC4003200B521CC345083A20D60C84019330E00162941A82DCB446592844C024631611608E2842988023121B4844B288921187188C0011103201238280BA6112303490107629C9625C416445236708338929022084AC60C1B00648202324024315B867100104DD1228E58404C1082119AC245DBB204D0084E5BA20D20245159342821B004C8166DD3260419B10100486010A90CD122489914404C288624080E1B436C49A00C59942051108CA2466822A1714A982140366E24A1251C3421E3060A91C40098185223865114C38DD2002D00B03189A8409B940860A0701898488AA4449000621295280C10055292705A260A1C80211913281339421C0146E31030D9848C13202D99462E0C10881384302431712447418132860B948110112C5838898314825110711A982904260C599230102072C23666CAB669E406861C8469843012C49421241820DA12520BC3214B900DDBA004118808DCB465123085C1448E1C11859226128910840B1864E2286998880C90A6011B08495C180261C88DA1184621C109199389244925503625198490922030E28651C49685CA460410456A1B3862632809A202641BB341CB369054262C1C054E1042718348649A4605A2086041A2900A110151366CC49208C0C444A1C080D9408404C0708032851C43608CC4309CA6800A404E63481019B830CAB82944160461348E84184A24181013019188362C93246612C06463961000C3909B9600438685E1188E18C6059CA064844429108445C9000281266AE11804E01004591426E3328023C405E198710C16328896640C33825B2245C9082619236E44224C12126AE4B811C98845100732DA40825BB2316392895C1826218265639820D30022802220DB9624E29440E2042D2432424832295828461A9145D2988D21999010112D5A866D93A844CC42481282288C988422A791249001113270104045E12610A11411A3820D0BB64DE138019A046124C76412496E1BA004A3B08C49026E5C0069214144C8082913C83018940560228A0AC9258286444A102509361018C32111302A1BB5092047614C10511A422699A40041426ED40681DCB48122020A00336D53C284138751D9C851C238325C809101174013366D64A86019962022A38858B02C08078002170ACBA670213805D0222624A640A1A08D181350E0B42CE0225001A6886444011B29890B000092026C48B62508B60060926019953110B311D022215B006C80B008D18205133924DBC049544820C318069C102AC888645A248018C04D0A038010A891A4086461880C0B002A02B98D24220EDB246D21C76DA4126A58026190B2311935858B462102C144C9864998B2641210486110899896850816050B1980E2C6080886610B040D1A1880A4B80104C52564449021109291202863242120066A4CA208190222529491120886933206C49211CA000461162A00000E43022E98928881228E0C456511882102849149C21010920D8B126E10B42014234101A521A2C220813291D2344580324A1C29824906824B2060001060D0322A43208050342D1013010A094ED0C06448262050886013A07000037114948420A30D21055282A8911149125A342CDC880849C8288306650B16501489048C3626A408709C908DA0100AC90060D046718BA208190760CB8085A1008E4A222A01858192844C98B22164C8000199887457577111119A9C0D695E5008224F1F8D3B293D5067D12EA5D9B1ACD120060BE64483AA869B34C317DC13C55FA59FB1939381A21B8E043795F95E4ECB1592217A42B07F3C9731ED0ABFB2CD487CDCF6F956D5DECAA394378DCCB079CE795E96A9BDE857502A1EE1DBB3D6400EFE25F81EA9AA71A2124C05A0E97A271BF8B166385A3AB1E01E235AF62546933E80906B47627F0DD508B22CD0FB34DC2459B21C1437DDBEF93F603CEF19929437CDC85AEA07303F84662E64973F65BA31B0142FA866EBD1CD858AC538E9A598EB1A2A80D463E84125461926FD53DA52C9D53EC1C8EE2E5FC63A7D3259FC69C7A973421A9B4B3BCF4E938450C17ED123D7428C6D17CBC6EDCC4673750B726A36E187A42221BBE039A9EAE4A01528B5CA3074A7448193E8F29C65AB065A551FA7827ADD240C06AAD74692AEE6C44BDD6EAB9F0DC88D3564C3EA09AEA275507B8B085DC4B3BBA5EE7E9A35A3F25FBF2855A76383DC498935BEFC14D32A0EF90EB2F604C0DADFA4B5C7D8FD79BAA318F68B2A529944F87CC4FA80F60C4BC351A95E00EFD0A0D8ECD2F998F30030CF6D9BEEF2F7D63077DBAFC7AD5E7667F8FA671E5B69BC0B0435C80B28ED28D8D884FD60766E030A570282D8110419820D437FBA52C82CC99C94631B5C8AA9B681DEC98957A2E19C6123721B0DD4722D62F7722B3678E5752DD91C4D0EF6A932960EC1312724C56F58F21D0BFCA70340DD4C48ACC5606387663313472E8194B65FCC048A858D6480DD9C2B83841E85205E6C5E9A95776BA29835BBBF8E567200C84E5499CDFBA85355A2067A170BB5897889A73C204CA5A93118E51A4595281A80B952CB35D5589673270142CDE60402FCA4C8D9E437134DA79E7944522FB72D35F3FDFF2C15D4585AF10C3B64A7A40F2418A336F4EE66CCB98AB0D1B082C62802C87A9778B86D9F304847A76420507978FAC7987E8BF667A8E40F15FA1D9B0DD6299458BA196D24E9C6906C26D04708B08F99FDD9D110094D5B36F48213B213C66F5F55F97D4BFB500157E03A074AF090B7609204A71CD1642D11BF34C76400C124D55CF7A80DA98FFCF52AB2B229720357ED071616BD8E03D7276561ADA1A746C4EC37C0B21F964DCE7B1AA303A9CD7CB8108D7E18E32DB22BCB89FB7E6408324ABF03E296572648FD2E335CD4463A64EC5CBDC8AD7953618D8B2E309F04A74302562FDE3CFFE805C4BB4C661EF131D37674AD6F9C5BBF2290727AA67EA3848C48E3C3CA5A35009FB91C0CC383005604C096422407F4337C17D63D885592A5F15F9851F5BF27EB5AB5095B95AC69C2F36A1664B0AE71E4BB131C3A576B41155A2F997BCBCA494584788ACF2F5CCBAE28D09E69F3A39C2CC394B3465358E1F2A23D2E8A3083E3E26E90121553309A1B8E24932CB64FE659EBCF38AF0D1A8819FDA08CF4F2B03D79208061E113F9B89A8B9563E5163C6CBCC9BC2048C15E2AE39CC2B64ABD6DD6CCE5D01ACCD8CC08A4F266491446C1CB9337DAEEFC6777CBEB3291F60CBCC3194706492B7F953009DD5E70245180651DA918647F05A2902F4719F6D97CF3AF5D855FD1A1C76C29910D518771C604AD7B802E264F39BAF16AD772B0EC9DA32FCA34A85FE2E2447CAF2EE925EFF5A442EE9DA327C38EAA22B8E67DE4A7AFC312CBFDEB44856F09015237E59D26244631A8B14AFED134805DEF32FF49058C72C2A7A4B77518EE2B162DAF6B90F1C96AF5225453C5E4D8CD401C6FE1C626D4CA037F380BF288DC428B9680B595E10BDDC9D8A2D2BC85DC316BD9239D557535F66B3802FFEA1095DD4DC2F1A9A1E6190619BC5A2E063EF8C95066F5AF92B3D99A418E26C68F8AB464374FF3A789F07B2C5A99084C7275DDC481BC1BBBE8BD6171DABEC4A5B01F115EBFADAB26C9AC17A4D4EBE37BC294F0ADE593A0DD4AAC258D106457748FDF0059752442E4B96F1294D6D92F6D9657E131D0288EB3AED6C89390E05DC84FA5EC0EAE33F4DA4DF2A7614FF1B4ADBBBC9ACE849366AB82D5902BF7C5C66C095BD92DABB145BCDF8A744FAD2FCF44AD868C349A6DF2F509EE92687123E39DDA96A735AAF57C09F5EEEDFE3CFBC0B9C05B5D51E2F66F8C0E77AB0302AE603DEC8CFCC79485948C012BFDF7D0B9E8FF0D6545EBC781054183785D95173510E65E0E52CEDBB241D8E23C997DA523B974C53ED07A8DA63958768C9520DA7EE6B7093721EDD8633B6192E12D19065F63EB79504B92C7BC31F176DBF4FF21F5DDE5E414FE6555C8D76A2A77B3B3CE1EF545CFF4E776EF9B440506392ECBDED301490678328FFA2D83DE6099B750C3C99A9797A14FA372A57BB2CB72BDBFC640144D1C100899E2E12F2A23147C0B30E4F162184E1E69C1FA770B46D213F52CB4B36864289FCC3DAD1D54216EF9D9FC81B709D6045DCE41E91E5A0C8B5518EEAAE07D2574DB1D53ACA5B2A4A2FCD6237388A86B4C58B4200511103CCCB2420E62789C13F87C82A90751E121788274C028D2106D5FBB0D9D3128618FCD7DC5B4801C01A2410ADA95A7CA902A8F03E2D538D783AFEE2B7DC674C1A71DCAFCDFFCCB00273B942D79A5435DA1CFB2C44C3FB3A4E221AA1B2868EC9F4FA43A522562AAC34BBDA07D337A12748A1B5120D176CD117110D4A7061BA6AEF3EFBAD21E998B78192214380FD84A5D08F9B11282A15BD9226AA54F019213AB6C0BFE8291ADF09B680A16770EAFB2B7042274EEB896DC7B6903113862B1BD5C523787693E65B6C2A85845768A3BC54DD7A02C4ECE6CA3DBAD2D83DC65CA1DBF7C3744EE4E4748507DCE7F913F4332CF5214D8EFC1B4E67C86AEDF09D545C354FFE6B8A4B8F15E765A8F8CB13B24062A17084C52E82964CF6657C808326ABAAFF60545BADEA8A44DAF0A038EDFA6F4A66C57C721A6ED2E8736EF92F4BB8D230DA58DAD187ABF58DFD17FD11A9764D3608D288AA2EF3F1DE94DD7DF07E829D5D07CAB1FFADDDB4DD460D9FF3DAAE1D918AF2AE195B0F95CFD4E1543B4920B20CC808C6473C58933B370C45E47416E973F42FE6FC9C4FB5FA95DDE7D8325A8837648625F722EF95B0D08803FF0299E6A8108122A1C7172FA96ABB263240FC560CF3E1BFFCB2ACA913A9788D5C02EA0EFAD07BEF958A144B15A902AFD13A0AF976044065068C77100066F68982C0B98BB77F814AB624EED9C84531969DB1257C7AEC11DC682434809C7594A02116D6840DD99630629C150CB0CEFDA1E851F35C50CEEE6689B8450E6E9C4F8DAC4F487AE4DFCC60B8641A780BBD724036C21B38BEB1C8ED30EE9AA03DF899678FFFECE5200DD2270A9332B9557E577BB7E5B3378E4512F0BF439CA3BC16E8575DC46B2E497988C7C6F4EF529A730D7D418FF548AA7710F6F3230503D92A8B6228FD19CDC53F1A40165BA1F3EF1FC68BD5717AAF0810AA56AB90604BC0DF466D92403C1B9CCE0B2662D415EA69A1BE094AA5583DFC472480EE0430A93B21BE5B1BD4E27026DF5ACBE51D891B0E49F70DDE93FF43CE43A4F9B82AB951DE14A8A9BF4650FC38D769F4850688103D0D3E4A9BA645DAEC785A571D573ED6ABB22D987C2B52C5102CAB5B14610196B8D71DE69103E59B5C2A682390290B508A693CF87AD0214DC8DF2541FFAC89B38E19D703AC52D1624216FAB0227BC1045A34FD658111F92DB7B97FDF1CDC56FF7CABDA8BC26EF8347A92A2D8A3C56C150C5E3094F3D34D4CEC3C371602907419D8259DA0C74E32F63A9225852B5C9208785E56D0F4DB3349F5DBD06A10397965453D4E70D2E1E7FE56AD98143720BF25FD8204497D0A5EE1F37BD8AD4364D9BAAF2BE2BF519316D1314E0D4801CB90FE52F66A82FCB4708EFDE4FD45F70C38E70B59206C221B42E840B72FE1FD0DE5C7B0B8C0BD1B6561899FC5771764733108B69F81888FDA9E8CF60044F3BDD3289637F6ACBAA5B9B1145DFF8CE247B438320535C514BCBD445146BC00EF8E1DF3CDE218775DBB135FDBE92B7F303B1C344FDDC2E381420544DC9694DBB142704A0F092BA281537176F17B0C1561F0BE320D79677887DEE7C27E01232BAD43D49D9D1FC1A6D8C887443FDD756EE7561C24FFE0FAEEE66DE9A6F05CF687EF4CF456C7DD624DF017E11F66231793FE81C958AF0DD89C0D088B17DF94304659B79E9F9C5196BC1A9F22CB5698C751B829427CFB437B16FE1E3960A70B223E7C46CFD9F1C6195386A170AA07074D7BF9F634CD834939F8520B73D2648D1994CE80FC17E549DFC87CC6164A9CFD77E6E1968D9C9B582FB70736B6163D1E01C4632D594E3A3532E61E1CE87FE5AB5A2E11F98224E95D7136B34D814F138CC5C557690B57DF3EFCE187CE9A01D1CDDE645DD10814E3B3FDD69947A0746C68D9F77B9AFC61474C55CFF7EAB24AA5643E6B451A4C6D84C2E6E3D7015C6F00FB264D55D8B2CFF5F87DB3050E7DA34F7612EE116A088180BD0E1F3AA1BD63B2CC029B3E96C9EFF4C2D1A2C53F25084503639819E5A6E73BC07EFA5212CD9075A6547710A1237AC4991445ECC76D0C11BA557E0BDBD7651A4A6E66E3F9DBCD532C2301BDBDF63307AB425E6AB902164925BC424C5E7B2892DBBED51E0AB5BF33976243D5AB4DB7272EC292D1DBFC494372B51526C9DC1380C3BA563D2CCFA3A20EE7F800ED8C2A7D199D2EA6F1FF7F4B6B4AC51041C974D740FE7E1EA1D7311B81E5ADBB600CDF62BE0").unwrap()).unwrap();
         // // because this is from the bc-test-data with busted mu values, need to fix the (busted) mu
         // let mu = hex::decode("d6961b5a9cc085939e493d4cfabfabb4442604d4058c4bfea3fb5c25cd7a3e4551b34bd9735be6e05925132e0aac4aa374534867289a6af4503baf449e6f6b73").unwrap();
         // let expected_sig = hex::decode(
@@ -815,23 +804,23 @@ mod mldsa_tests {
         )
         .unwrap();
 
-        let (pk, _sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
+        let (pk, _sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
 
         // BEGIN GENERATE BUSTED SIG
-        // let (_pk, sk) = MLDSA44::keygen_from_seed(&seed).unwrap();
-        // let busted_sig = sk.sign(&mut HashDRBG_SHA512::new_from_os(), msg, None).unwrap();
+        // let (_pk, sk) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
+        // let busted_sig = sk.sign(msg, b"", &mut HashDRBG_SHA512::new_from_os()).unwrap();
         // // ^^ debug this with a breakpoint in aux_functions::sig_encode
         // // ^^ and go muck with the z coeffs
         // println!("{:?}", hex::encode(busted_sig.as_slice()));
         // END GENERATE BUSTED SIG
 
-        match pk.verify(msg, None, busted_sig.as_slice()) {
+        match pk.verify(msg, b"", busted_sig.as_slice()) {
             Err(SignatureError::SignatureVerificationFailed) => (),
             _ => panic!("Expected verification to fail due to busted signature"),
         }
 
         // a signature of all 1's exercises the "leftover bytes" check in the sig_decode()
-        match pk.verify(msg, None, &[1u8; MLDSA44_SIG_LEN]) {
+        match pk.verify(msg, b"", &[1u8; MLDSA44_SIG_LEN]) {
             Err(SignatureError::SignatureVerificationFailed) => (),
             _ => panic!("Expected verification to fail due to busted signature"),
         }
@@ -840,13 +829,13 @@ mod mldsa_tests {
     #[test]
     fn keypair_consistency_check() {
         // this is common to all parameter sets, so I'll just test MLDSA44
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
         // success case
         MLDSA44::keypair_consistency_check(&pk, &sk).unwrap();
 
         // failure case: different but valid key
-        let (pk2, sk2) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk2, sk2) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
         match MLDSA44::keypair_consistency_check(&pk, &sk2) {
             Err(SignatureError::ConsistencyCheckFailed) => { /* good */ }
             _ => panic!("Expected error for different key"),
@@ -867,7 +856,7 @@ mod mldsa_tests {
 
         let mut sk_bytes = sk.encode();
         sk_bytes[17] ^= 0x01;
-        let sk2 = MLDSA44PrivateKey::from_bytes(&sk_bytes).unwrap();
+        let sk2 = MLDSA44SeedPrivateKey::from_bytes(&sk_bytes).unwrap();
         match MLDSA44::keypair_consistency_check(&pk, &sk2) {
             Err(SignatureError::ConsistencyCheckFailed) => { /* good */ }
             _ => panic!("Expected error for different key"),
@@ -878,23 +867,23 @@ mod mldsa_tests {
     fn compute_mu() {
         let msg = b"The quick brown fox jumped over the lazy dog";
 
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-        let mu1 = sk.compute_mu(msg, None).unwrap();
-        let mu2 = pk.compute_mu(msg, None).unwrap();
-        let mu3 = pk.compute_mu(msg, None).unwrap();
+        let mu1 = sk.compute_mu(msg, b"").unwrap();
+        let mu2 = pk.compute_mu(msg, b"").unwrap();
+        let mu3 = pk.compute_mu(msg, b"").unwrap();
         assert_eq!(mu1, mu2);
         assert_eq!(mu2, mu3);
 
-        let mu4 = pk.compute_mu(msg, None).unwrap();
+        let mu4 = pk.compute_mu(msg, b"").unwrap();
         assert_eq!(mu1, mu4);
 
-        let mut mb = pk.create_mu_builder(None).unwrap();
+        let mut mb = pk.create_mu_builder(b"").unwrap();
         mb.do_update(msg);
         let mu5 = mb.do_final();
         assert_eq!(mu1, mu5);
 
-        let mut mb = pk.create_mu_builder(None).unwrap();
+        let mut mb = pk.create_mu_builder(b"").unwrap();
         mb.do_update(b"The quick brown fox ");
         mb.do_update(b"jumped over the lazy dog");
         let mu6 = mb.do_final();
@@ -903,7 +892,7 @@ mod mldsa_tests {
         // test SerializedState for MuBuilder
 
         // serializing and resuming after init
-        let mb = pk.create_mu_builder(None).unwrap();
+        let mb = pk.create_mu_builder(b"").unwrap();
         let serialized_state = mb.suspend();
 
         let mut mb_resumed = MuBuilder::from_suspended(serialized_state).unwrap();
@@ -915,7 +904,7 @@ mod mldsa_tests {
         let msg1 = b"The quick brown fox";
         let msg2 = b" jumped over the lazy dog";
 
-        let mut mb = pk.create_mu_builder(None).unwrap();
+        let mut mb = pk.create_mu_builder(b"").unwrap();
         mb.do_update(msg1);
 
         let serialized_state = mb.suspend();
@@ -935,7 +924,7 @@ mod mldsa_tests {
         let msg = b"Colorless green ideas sleep furiously";
 
         // Put the builder into a mid-stream state (some, but not all, of the message absorbed).
-        let mut mb = MuBuilder::from_tr(&tr, None).unwrap();
+        let mut mb = MuBuilder::from_tr(&tr, b"").unwrap();
         mb.do_update(&msg[..10]);
 
         // Generic trait-conformance tests (version header present, [0,0,0] and future versions
@@ -955,7 +944,7 @@ mod mldsa_tests {
 
         // Anchor correctness to the existing one-shot path: streaming must match compute_mu.
         let one_shot = {
-            let mut mb = MuBuilder::from_tr(&tr, None).unwrap();
+            let mut mb = MuBuilder::from_tr(&tr, b"").unwrap();
             mb.do_update(msg);
             mb.do_final()
         };
@@ -994,28 +983,28 @@ mod mldsa_tests {
     fn external_mu() {
         let msg = b"The quick brown fox jumped over the lazy dog";
 
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+        let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-        let mu = pk.compute_mu(msg, None).unwrap();
+        let mu = pk.compute_mu(msg, b"").unwrap();
 
         let sig = sk.sign_mu(&mu, &mut HashDRBG_SHA512::new_from_os()).unwrap();
-        pk.verify(msg, None, &sig).unwrap();
+        pk.verify(msg, b"", &sig).unwrap();
 
         let mut sig_buf = [1u8; MLDSA44_SIG_LEN];
         sk.sign_mu_out(&mu, &mut HashDRBG_SHA512::new_from_os(), &mut sig_buf).unwrap();
-        pk.verify(msg, None, &sig_buf).unwrap();
+        pk.verify(msg, b"", &sig_buf).unwrap();
 
         let sig = sk.sign_mu(&mu, &mut FixedSeedRNG::new([0u8; 32])).unwrap();
-        pk.verify(msg, None, &sig).unwrap();
+        pk.verify(msg, b"", &sig).unwrap();
 
         sk.sign_mu_out(&mu, &mut FixedSeedRNG::new([1u8; 32]), &mut sig_buf).unwrap();
-        pk.verify(msg, None, &sig_buf).unwrap();
+        pk.verify(msg, b"", &sig_buf).unwrap();
     }
 
     #[test]
     fn sign_mu_out_clears_the_output_when_the_rng_fails() {
-        let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
-        let mu = pk.compute_mu(b"message", None).unwrap();
+        let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        let mu = pk.compute_mu(b"message", b"").unwrap();
 
         let mut sig_buf = [0xA5u8; MLDSA44_SIG_LEN];
         assert!(matches!(
@@ -1072,9 +1061,9 @@ mod mldsa_tests {
 
         // `FULL_SK_LEN` is not a public constant, so it is checked through the encoding it sizes.
         let seed = KeyMaterial256::from_bytes_as_type(&[7u8; 32], KeyType::Seed).unwrap();
-        let (_, sk44) = MLDSA44::keygen_from_seed(&seed).unwrap();
-        let (_, sk65) = MLDSA65::keygen_from_seed(&seed).unwrap();
-        let (_, sk87) = MLDSA87::keygen_from_seed(&seed).unwrap();
+        let (_, sk44) = MLDSA44SeedPrivateKey::from_seed(&seed).unwrap();
+        let (_, sk65) = MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
+        let (_, sk87) = MLDSA87SeedPrivateKey::from_seed(&seed).unwrap();
         assert_eq!(sk44.encode().len(), 32, "the stored private key is the seed");
         assert_eq!(sk44.encode_full_sk().len(), 2560);
         assert_eq!(sk65.encode_full_sk().len(), 4032);

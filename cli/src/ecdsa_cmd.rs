@@ -11,9 +11,8 @@
 //! Each key signs through both `SigningKey` (random `k`) and `DeterministicSigningKey` (RFC 6979);
 //! `--deterministic` picks which one [`ecdsa_cmd`] calls.
 //!
-//! `ctx` is not exposed as a CLI flag here: ECDSA has no context input, and `bouncycastle_ec::ecdsa`
-//! refuses a non-empty one, so a `--ctxfile` flag could only fail -- every call below passes
-//! `None` directly instead. `SM2` (`sm2_cmd.rs`) is the curve this command
+//! `ctx` is not exposed as a CLI flag here: ECDSA has no context input, so its
+//! context type is `()`. `SM2` (`sm2_cmd.rs`) is the curve this command
 //! does NOT cover: its `ctx` is mandatory (it carries the signer's identity `IDA`), so it needs
 //! its own command function and its own `--idfile` flag.
 
@@ -31,10 +30,10 @@ use bouncycastle::core::traits::{
 };
 use bouncycastle::digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle::ec::curve::Curve;
-use bouncycastle::ec::ecdsa::ecdsa::{
+use bouncycastle::ec::ecdsa::{
     ECDSABp256r1, ECDSABp384r1, ECDSABp512r1, ECDSAP256, ECDSAP384, ECDSAP521, ECDSASecp256K1,
 };
-use bouncycastle::ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey, keygen};
+use bouncycastle::ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -57,7 +56,7 @@ pub(crate) enum ECDSAAction {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn ecdsa_cmd<
-    A: SignatureAlgorithm,
+    A: for<'c> SignatureAlgorithm<Context<'c> = ()>,
     PK: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
     SK: PrivateKey<SK_LEN>
         + KeyPairGenerator<PublicKey = PK, Error = SignatureError>
@@ -125,12 +124,12 @@ pub(crate) fn ecdsa_cmd<
 
                 // stream the message from stdin; ECDSA has no context string
                 if deterministic {
-                    let mut signer = sk.create_signer_deterministic(None).unwrap();
+                    let mut signer = sk.create_signer_deterministic(()).unwrap();
                     stream_stdin(|chunk| signer.do_update(chunk));
                     signer.do_final().unwrap()
                 } else {
                     let mut signer =
-                        sk.create_signer(&mut HashDRBG_SHA512::new_from_os(), None).unwrap();
+                        sk.create_signer((), &mut HashDRBG_SHA512::new_from_os()).unwrap();
                     stream_stdin(|chunk| signer.do_update(chunk));
                     signer.do_final().unwrap()
                 }
@@ -146,7 +145,7 @@ pub(crate) fn ecdsa_cmd<
             let sig = require_file(sigfile, "sigfile");
 
             // stream the message from stdin
-            let mut verifier = pk.create_verifier(None).unwrap();
+            let mut verifier = pk.create_verifier(()).unwrap();
             stream_stdin(|chunk| verifier.do_update(chunk));
 
             if verifier.do_verify_final(&sig).is_ok() {
@@ -220,7 +219,14 @@ pub(crate) fn ecdsa_p256_cmd(
         { P256::PK_UNCOMPRESSED_LEN },
         { P256::SIG_LEN },
     >(
-        action, keygen::<P256, _>, skfile, pkfile, sigfile, output_hex, deterministic, "ECDSA P-256"
+        action,
+        ECDSAPrivateKey::<P256, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
+        "ECDSA P-256",
     )
 }
 
@@ -240,7 +246,14 @@ pub(crate) fn ecdsa_p384_cmd(
         { P384::PK_UNCOMPRESSED_LEN },
         { P384::SIG_LEN },
     >(
-        action, keygen::<P384, _>, skfile, pkfile, sigfile, output_hex, deterministic, "ECDSA P-384"
+        action,
+        ECDSAPrivateKey::<P384, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
+        "ECDSA P-384",
     )
 }
 
@@ -260,7 +273,14 @@ pub(crate) fn ecdsa_p521_cmd(
         { P521::PK_UNCOMPRESSED_LEN },
         { P521::SIG_LEN },
     >(
-        action, keygen::<P521, _>, skfile, pkfile, sigfile, output_hex, deterministic, "ECDSA P-521"
+        action,
+        ECDSAPrivateKey::<P521, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
+        "ECDSA P-521",
     )
 }
 
@@ -280,7 +300,13 @@ pub(crate) fn ecdsa_secp256k1_cmd(
         { Secp256K1::PK_UNCOMPRESSED_LEN },
         { Secp256K1::SIG_LEN },
     >(
-        action, keygen::<Secp256K1, _>, skfile, pkfile, sigfile, output_hex, deterministic,
+        action,
+        ECDSAPrivateKey::<Secp256K1, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
         "ECDSA secp256k1",
     )
 }
@@ -301,7 +327,13 @@ pub(crate) fn ecdsa_bp256r1_cmd(
         { Bp256r1::PK_UNCOMPRESSED_LEN },
         { Bp256r1::SIG_LEN },
     >(
-        action, keygen::<Bp256r1, _>, skfile, pkfile, sigfile, output_hex, deterministic,
+        action,
+        ECDSAPrivateKey::<Bp256r1, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
         "ECDSA brainpoolP256r1",
     )
 }
@@ -322,7 +354,13 @@ pub(crate) fn ecdsa_bp384r1_cmd(
         { Bp384r1::PK_UNCOMPRESSED_LEN },
         { Bp384r1::SIG_LEN },
     >(
-        action, keygen::<Bp384r1, _>, skfile, pkfile, sigfile, output_hex, deterministic,
+        action,
+        ECDSAPrivateKey::<Bp384r1, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
         "ECDSA brainpoolP384r1",
     )
 }
@@ -343,7 +381,13 @@ pub(crate) fn ecdsa_bp512r1_cmd(
         { Bp512r1::PK_UNCOMPRESSED_LEN },
         { Bp512r1::SIG_LEN },
     >(
-        action, keygen::<Bp512r1, _>, skfile, pkfile, sigfile, output_hex, deterministic,
+        action,
+        ECDSAPrivateKey::<Bp512r1, _>::generate,
+        skfile,
+        pkfile,
+        sigfile,
+        output_hex,
+        deterministic,
         "ECDSA brainpoolP512r1",
     )
 }

@@ -1,40 +1,10 @@
-//! RSAES-OAEP (RFC 8017 §7.1; SP 800-56B Rev. 2 §7.2.2, RSA-OAEP) on the key-establishment
-//! keys [`RsaKEMPublicKey`] and [`RsaKEMPrivateKey`], as key transport: the plaintext is always
-//! a key.
-//!
-//! Two roles over one implementation, both selected by [`OaepParams`]:
-//!
-//! * **A KEM**, KTS-OAEP-basic of SP 800-56B Rev. 2 §9.2.3 with the key drawn here: the
-//!   [`EncapsulatingKey`] / [`DecapsulatingKey`] roles, whose shared secret is the transported
-//!   key, `LEN` bytes from the caller's RNG.
-//! * **Transport of a key the caller holds** (a CMS or JOSE content-encryption key): the
-//!   [`KeyTransportEncryptingKey`] / [`KeyTransportDecryptingKey`] roles.
-//!
-//! The parameters name the label hash `H` and the MGF1 hash `M`, which SP 800-56B Rev. 2
-//! §7.2.2.1 item 2 allows to differ, and carry the label `L` (the "additional input" `A` of
-//! §7.2.2.3), which both sides must supply and which may be empty.
-//!
-//! # 🚨 Security Considerations 🚨
-//!
-//! * **The ciphertext does not say who made it.** Anyone with the public key can transport a
-//!   key to its owner; a protocol that needs to know the sender must authenticate it.
-//! * **Every decryption failure is one error** ([`KEMError::DecapsulationFailed`],
-//!   [`KeyTransportError::DecryptionFailed`]), computed without branching on the padding, as
-//!   RFC 8017 §7.1.2's note asks; a private-key result that fails its check (the `rsa` module's
-//!   `# Security Considerations`) is that error as well, by the same path. A caller must keep
-//!   it that way: do not report, log or time anything that tells a peer why a ciphertext was
-//!   refused.
-//! * **The label is not secret and is not sent.** It binds a ciphertext to its use; a
-//!   ciphertext made under one label does not decrypt under another.
-//! * **The hashes are RFC 8017's** ([`OaepHash`]). **SHA-1** is among them, for peers that use it.
-//!   OAEP does not rest on collision resistance, so the algorithm's strength is the modulus's,
-//!   capped by what the shorter hash output can carry; prefer SHA-256 or longer where the
-//!   choice is open.
+//! RSAES-OAEP (RFC 8017 §7.1; SP 800-56B Rev. 2 §7.2.2) on the key-establishment keys: the marker,
+//! its parameters and the workers. Described on [`RSAES_OAEP`].
 
 use crate::rsa::eme_oaep::{self, HashBuf};
 use crate::rsa::keygen::fill_bytes;
-use crate::rsa::rsasve::{RsaKEMPrivateKey, RsaKEMPublicKey, in_open_range};
-use crate::rsa::size::{RsaSigningSize, RsaSize};
+use crate::rsa::rsasve::{RSAKEMPrivateKey, RSAKEMPublicKey, in_open_range};
+use crate::rsa::size::{RSASigningSize, RSASize};
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, KeyTransportError, RNGError};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -59,25 +29,25 @@ mod sealed {
 /// A hash RSAES-OAEP may use for its label and under MGF1: the `OAEP-PSSDigestAlgorithms` of
 /// RFC 8017 Appendix A.2.1, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224 and
 /// SHA-512/256. Sealed: the buffers and the strength below are sized for these.
-pub trait OaepHash: HashOneShot + HashAlgParams + sealed::Sealed {}
+pub trait OAEPHash: HashOneShot + HashAlgParams + sealed::Sealed {}
 
 impl sealed::Sealed for SHA1 {}
-impl OaepHash for SHA1 {}
+impl OAEPHash for SHA1 {}
 impl sealed::Sealed for SHA224 {}
-impl OaepHash for SHA224 {}
+impl OAEPHash for SHA224 {}
 impl sealed::Sealed for SHA256 {}
-impl OaepHash for SHA256 {}
+impl OAEPHash for SHA256 {}
 impl sealed::Sealed for SHA384 {}
-impl OaepHash for SHA384 {}
+impl OAEPHash for SHA384 {}
 impl sealed::Sealed for SHA512 {}
-impl OaepHash for SHA512 {}
+impl OAEPHash for SHA512 {}
 impl sealed::Sealed for SHA512_224 {}
-impl OaepHash for SHA512_224 {}
+impl OAEPHash for SHA512_224 {}
 impl sealed::Sealed for SHA512_256 {}
-impl OaepHash for SHA512_256 {}
+impl OAEPHash for SHA512_256 {}
 
 /// RSAES-OAEP at the modulus size `K` with the label hash `H` and MGF1 over `M`: the algorithm
-/// the key-establishment keys run under [`OaepParams`], named
+/// the key-establishment keys run under [`OAEPParams`], named
 /// `RSAES-OAEP-2048-SHA256-MGF1-SHA256` and so on.
 ///
 /// The encapsulating and key-transporting roles exist at a signing size, RSA-2048 and up, as
@@ -87,49 +57,78 @@ impl OaepHash for SHA512_256 {}
 /// ```compile_fail,E0277
 /// use bouncycastle_core::kem_key::EncapsulatingKey;
 /// use bouncycastle_modexp::rsa::RSA1024;
-/// use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-/// use bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey;
+/// use bouncycastle_modexp::rsa::OAEPParams;
+/// use bouncycastle_modexp::rsa::RSAKEMPublicKey;
 /// use bouncycastle_digest::sha2::SHA256;
 ///
-/// type Params = OaepParams<'static, SHA256, SHA256, 32>;
+/// type Params = OAEPParams<'static, SHA256, SHA256, 32>;
 /// fn encapsulates<PK: EncapsulatingKey<Params, N, 32>, const N: usize>() {}
-/// encapsulates::<RsaKEMPublicKey<RSA1024>, 128>();
+/// encapsulates::<RSAKEMPublicKey<RSA1024>, 128>();
 /// ```
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::key_transport_key::KeyTransportEncryptingKey;
 /// use bouncycastle_modexp::rsa::RSA1024;
-/// use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-/// use bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey;
+/// use bouncycastle_modexp::rsa::OAEPParams;
+/// use bouncycastle_modexp::rsa::RSAKEMPublicKey;
 /// use bouncycastle_digest::sha2::SHA256;
 ///
-/// type Params = OaepParams<'static, SHA256>;
+/// type Params = OAEPParams<'static, SHA256>;
 /// fn transports<PK: KeyTransportEncryptingKey<Params, N>, const N: usize>() {}
-/// transports::<RsaKEMPublicKey<RSA1024>, 128>();
+/// transports::<RSAKEMPublicKey<RSA1024>, 128>();
 /// ```
 ///
 /// ```
 /// use bouncycastle_core::kem_key::EncapsulatingKey;
 /// use bouncycastle_core::key_transport_key::KeyTransportEncryptingKey;
 /// use bouncycastle_modexp::rsa::RSA2048;
-/// use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-/// use bouncycastle_modexp::rsa::rsasve::RsaKEMPublicKey;
+/// use bouncycastle_modexp::rsa::OAEPParams;
+/// use bouncycastle_modexp::rsa::RSAKEMPublicKey;
 /// use bouncycastle_digest::sha2::SHA256;
 ///
-/// type Kem = OaepParams<'static, SHA256, SHA256, 32>;
-/// type Transport = OaepParams<'static, SHA256>;
+/// type Kem = OAEPParams<'static, SHA256, SHA256, 32>;
+/// type Transport = OAEPParams<'static, SHA256>;
 /// fn encapsulates<PK: EncapsulatingKey<Kem, N, 32>, const N: usize>() {}
 /// fn transports<PK: KeyTransportEncryptingKey<Transport, N>, const N: usize>() {}
-/// encapsulates::<RsaKEMPublicKey<RSA2048>, 256>();
-/// transports::<RsaKEMPublicKey<RSA2048>, 256>();
+/// encapsulates::<RSAKEMPublicKey<RSA2048>, 256>();
+/// transports::<RSAKEMPublicKey<RSA2048>, 256>();
 /// ```
+///
+/// Two roles over one implementation, both selected by [`OAEPParams`]:
+///
+/// * **A KEM**, KTS-OAEP-basic of SP 800-56B Rev. 2 §9.2.3 with the key drawn here: the
+///   [`EncapsulatingKey`] / [`DecapsulatingKey`] roles, whose shared secret is the transported
+///   key, `LEN` bytes from the caller's RNG.
+/// * **Transport of a key the caller holds** (a CMS or JOSE content-encryption key): the
+///   [`KeyTransportEncryptingKey`] / [`KeyTransportDecryptingKey`] roles.
+///
+/// The parameters name the label hash `H` and the MGF1 hash `M`, which SP 800-56B Rev. 2
+/// §7.2.2.1 item 2 allows to differ, and carry the label `L` (the "additional input" `A` of
+/// §7.2.2.3), which both sides must supply and which may be empty.
+///
+/// # 🚨 Security Considerations 🚨
+///
+/// * **The ciphertext does not say who made it.** Anyone with the public key can transport a
+///   key to its owner; a protocol that needs to know the sender must authenticate it.
+/// * **Every decryption failure is one error** ([`KEMError::DecapsulationFailed`],
+///   [`KeyTransportError::DecryptionFailed`]), computed without branching on the padding, as
+///   RFC 8017 §7.1.2's note asks; a private-key result that fails its check (the `rsa` module's
+///   `# Security Considerations`) is that error as well, by the same path. A caller must keep
+///   it that way: do not report, log or time anything that tells a peer why a ciphertext was
+///   refused.
+/// * **The label is not secret and is not sent.** It binds a ciphertext to its use; a
+///   ciphertext made under one label does not decrypt under another.
+/// * **The hashes are RFC 8017's** ([`OAEPHash`]). **SHA-1** is among them, for peers that use it.
+///   OAEP does not rest on collision resistance, so the algorithm's strength is the modulus's,
+///   capped by what the shorter hash output can carry; prefer SHA-256 or longer where the
+///   choice is open.
 #[allow(non_camel_case_types)]
-pub struct RSAES_OAEP<K: RsaSize, H, M = H> {
+pub struct RSAES_OAEP<K: RSASize, H, M = H> {
     _params: PhantomData<(K, H, M)>,
 }
 
 /// What a hash output of `h_len` bytes can carry as a preimage strength, which for the hashes
-/// of [`OaepHash`] is the output's length: OAEP's hashes are used as random oracles, not for
+/// of [`OAEPHash`] is the output's length: OAEP's hashes are used as random oracles, not for
 /// collision resistance.
 const fn hash_output_strength(h_len: usize) -> SecurityStrength {
     match h_len {
@@ -145,7 +144,7 @@ const fn min_strength(a: SecurityStrength, b: SecurityStrength) -> SecurityStren
     if (a as u8) < (b as u8) { a } else { b }
 }
 
-impl<K: RsaSize, H: OaepHash, M: OaepHash> RSAES_OAEP<K, H, M> {
+impl<K: RSASize, H: OAEPHash, M: OAEPHash> RSAES_OAEP<K, H, M> {
     const NAME: ConstStr<64> =
         ConstStr::concat(&["RSAES-OAEP-", K::BITS_NAME, "-", H::ALG_NAME, "-MGF1-", M::ALG_NAME]);
 
@@ -163,14 +162,14 @@ impl<K: RsaSize, H: OaepHash, M: OaepHash> RSAES_OAEP<K, H, M> {
     };
 }
 
-impl<K: RsaSize, H: OaepHash, M: OaepHash> Algorithm for RSAES_OAEP<K, H, M> {
+impl<K: RSASize, H: OAEPHash, M: OAEPHash> Algorithm for RSAES_OAEP<K, H, M> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength = Self::STRENGTH;
 }
 
-impl<K: RsaSize, H: OaepHash, M: OaepHash> KEMAlgorithm for RSAES_OAEP<K, H, M> {}
+impl<K: RSASize, H: OAEPHash, M: OAEPHash> KEMAlgorithm for RSAES_OAEP<K, H, M> {}
 
-impl<K: RsaSize, H: OaepHash, M: OaepHash> KeyTransportAlgorithm for RSAES_OAEP<K, H, M> {}
+impl<K: RSASize, H: OAEPHash, M: OAEPHash> KeyTransportAlgorithm for RSAES_OAEP<K, H, M> {}
 
 /// The parameters of RSAES-OAEP: the label hash `H`, the MGF1 hash `M` (the same hash unless
 /// spelled), the label, and for the KEM roles the length `LEN` of the key to transport.
@@ -182,29 +181,30 @@ impl<K: RsaSize, H: OaepHash, M: OaepHash> KeyTransportAlgorithm for RSAES_OAEP<
 /// ```compile_fail,E0080
 /// use bouncycastle_core::kem_key::EncapsulatingKey;
 /// use bouncycastle_rng::HashDRBG_SHA512;
-/// use bouncycastle_modexp::rsa::rsa_2048::RSASVE;
-/// use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
+/// use bouncycastle_core::traits::KeyPairGenerator;
+/// use bouncycastle_modexp::rsa::rsa_2048::RSA2048KEMPrivateKey;
+/// use bouncycastle_modexp::rsa::OAEPParams;
 /// use bouncycastle_digest::sha2::SHA256;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
-/// let (pk, _sk) = RSASVE::keygen(&mut rng).unwrap();
-/// let _ = pk.encaps(&mut rng, OaepParams::<SHA256, SHA256, 191>::new(b""));
+/// let (pk, _sk) = RSA2048KEMPrivateKey::generate(&mut rng).unwrap();
+/// let _ = pk.encaps(&mut rng, OAEPParams::<SHA256, SHA256, 191>::new(b""));
 /// ```
-pub struct OaepParams<'l, H, M = H, const LEN: usize = 32> {
+pub struct OAEPParams<'l, H, M = H, const LEN: usize = 32> {
     label: &'l [u8],
     _hashes: PhantomData<(H, M)>,
 }
 
 // Not derived: the derive would ask `H: Clone` and `M: Clone` of a marker that holds neither.
-impl<H, M, const LEN: usize> Clone for OaepParams<'_, H, M, LEN> {
+impl<H, M, const LEN: usize> Clone for OAEPParams<'_, H, M, LEN> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<H, M, const LEN: usize> Copy for OaepParams<'_, H, M, LEN> {}
+impl<H, M, const LEN: usize> Copy for OAEPParams<'_, H, M, LEN> {}
 
-impl<'l, H, M, const LEN: usize> OaepParams<'l, H, M, LEN> {
+impl<'l, H, M, const LEN: usize> OAEPParams<'l, H, M, LEN> {
     /// The parameters with the label `label`, which may be empty (RFC 8017 §7.1.1: "the
     /// default value for L, if L is not provided, is the empty string").
     pub fn new(label: &'l [u8]) -> Self {
@@ -216,16 +216,16 @@ impl<'l, H, M, const LEN: usize> OaepParams<'l, H, M, LEN> {
 /// zeroized first and left so on an error. The caller has checked `mLen <= k - 2hLen - 2` and
 /// the RNG's strength.
 fn encrypt<K, H, M, const N: usize>(
-    pk: &RsaKEMPublicKey<K>,
+    pk: &RSAKEMPublicKey<K>,
     label: &[u8],
     msg: &[u8],
     rng: &mut dyn RNG,
     ct: &mut [u8; N],
 ) -> Result<(), RNGError>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     ct.fill(0);
     let h_len = H::OUTPUT_LEN;
@@ -251,16 +251,16 @@ where
 /// zeroized first and left so on failure: the message length, or `None` for a decryption error
 /// of any kind. `exact_len` is as [`eme_oaep::decode_out`]'s.
 fn decrypt<K, H, M, const N: usize>(
-    sk: &RsaKEMPrivateKey<K>,
+    sk: &RSAKEMPrivateKey<K>,
     label: &[u8],
     ct: &[u8; N],
     exact_len: Option<usize>,
     out: &mut [u8],
 ) -> Option<usize>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     let len = decrypt_in_own_frame::<K, H, M, N>(sk, label, ct, exact_len, out);
     // The encoded message and the seed pass through return slots and through the frames of
@@ -282,16 +282,16 @@ const DECRYPT_STACK_FIXED: usize = 288;
 /// frame, where [`wipe_stack_below_scaled`] reaches it.
 #[inline(never)]
 fn decrypt_in_own_frame<K, H, M, const N: usize>(
-    sk: &RsaKEMPrivateKey<K>,
+    sk: &RSAKEMPrivateKey<K>,
     label: &[u8],
     ct: &[u8; N],
     exact_len: Option<usize>,
     out: &mut [u8],
 ) -> Option<usize>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     out.fill(0);
     // Step 2.a: c = OS2IP(C). RFC 8017 step 2.b refuses c >= n ("ciphertext representative
@@ -346,26 +346,26 @@ fn key_into<const N: usize>(
     Ok(())
 }
 
-/// The worker [`EncapsulatingKey::create_encapsulator`] hands out under [`OaepParams`]: the
+/// The worker [`EncapsulatingKey::create_encapsulator`] hands out under [`OAEPParams`]: the
 /// public key, borrowed, and the parameters.
-pub struct RsaOaepEncapsulator<'k, 'l, K: RsaSize, H, M, const LEN: usize> {
-    pk: &'k RsaKEMPublicKey<K>,
-    params: OaepParams<'l, H, M, LEN>,
+pub struct RSAOAEPEncapsulator<'k, 'l, K: RSASize, H, M, const LEN: usize> {
+    pk: &'k RSAKEMPublicKey<K>,
+    params: OAEPParams<'l, H, M, LEN>,
 }
 
-impl<K: RsaSize, H: OaepHash, M: OaepHash, const LEN: usize> Algorithm
-    for RsaOaepEncapsulator<'_, '_, K, H, M, LEN>
+impl<K: RSASize, H: OAEPHash, M: OAEPHash, const LEN: usize> Algorithm
+    for RSAOAEPEncapsulator<'_, '_, K, H, M, LEN>
 {
     const ALG_NAME: &'static str = RSAES_OAEP::<K, H, M>::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = RSAES_OAEP::<K, H, M>::MAX_SECURITY_STRENGTH;
 }
 
 impl<K, H, M, const N: usize, const LEN: usize> KEMEncapsulator<N, LEN>
-    for RsaOaepEncapsulator<'_, '_, K, H, M, LEN>
+    for RSAOAEPEncapsulator<'_, '_, K, H, M, LEN>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     /// KTS-OAEP-basic, party U (SP 800-56B Rev. 2 §9.2.3), with the keying material drawn
     /// here: `LEN` bytes from `rng` into `ss`, and `C = RSA-OAEP.ENCRYPT(PubKeyV, K, A)` into
@@ -395,26 +395,26 @@ where
     }
 }
 
-/// The worker [`DecapsulatingKey::create_decapsulator`] hands out under [`OaepParams`]: the
+/// The worker [`DecapsulatingKey::create_decapsulator`] hands out under [`OAEPParams`]: the
 /// private key, borrowed, and the parameters.
-pub struct RsaOaepDecapsulator<'k, 'l, K: RsaSize, H, M, const LEN: usize> {
-    sk: &'k RsaKEMPrivateKey<K>,
-    params: OaepParams<'l, H, M, LEN>,
+pub struct RSAOAEPDecapsulator<'k, 'l, K: RSASize, H, M, const LEN: usize> {
+    sk: &'k RSAKEMPrivateKey<K>,
+    params: OAEPParams<'l, H, M, LEN>,
 }
 
-impl<K: RsaSize, H: OaepHash, M: OaepHash, const LEN: usize> Algorithm
-    for RsaOaepDecapsulator<'_, '_, K, H, M, LEN>
+impl<K: RSASize, H: OAEPHash, M: OAEPHash, const LEN: usize> Algorithm
+    for RSAOAEPDecapsulator<'_, '_, K, H, M, LEN>
 {
     const ALG_NAME: &'static str = RSAES_OAEP::<K, H, M>::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = RSAES_OAEP::<K, H, M>::MAX_SECURITY_STRENGTH;
 }
 
 impl<K, H, M, const N: usize, const LEN: usize> KEMDecapsulator<N, LEN>
-    for RsaOaepDecapsulator<'_, '_, K, H, M, LEN>
+    for RSAOAEPDecapsulator<'_, '_, K, H, M, LEN>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     /// KTS-OAEP-basic, party V (SP 800-56B Rev. 2 §9.2.3):
     /// `K = RSA-OAEP.DECRYPT(PrivKeyV, C, A)` into `ss`, zeroized first and left so on error.
@@ -433,78 +433,78 @@ where
 }
 
 impl<'l, K, H, M, const N: usize, const LEN: usize>
-    EncapsulatingKey<OaepParams<'l, H, M, LEN>, N, LEN> for RsaKEMPublicKey<K>
+    EncapsulatingKey<OAEPParams<'l, H, M, LEN>, N, LEN> for RSAKEMPublicKey<K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     type Algorithm = RSAES_OAEP<K, H, M>;
     type Encapsulator<'k>
-        = RsaOaepEncapsulator<'k, 'l, K, H, M, LEN>
+        = RSAOAEPEncapsulator<'k, 'l, K, H, M, LEN>
     where
         Self: 'k;
 
     /// Cannot fail: the key length is checked against the modulus at compile time.
     fn create_encapsulator<'k>(
         &'k self,
-        params: OaepParams<'l, H, M, LEN>,
+        params: OAEPParams<'l, H, M, LEN>,
     ) -> Result<Self::Encapsulator<'k>, KEMError> {
         const {
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
-        Ok(RsaOaepEncapsulator { pk: self, params })
+        Ok(RSAOAEPEncapsulator { pk: self, params })
     }
 }
 
 impl<'l, K, H, M, const N: usize, const LEN: usize>
-    DecapsulatingKey<OaepParams<'l, H, M, LEN>, N, LEN> for RsaKEMPrivateKey<K>
+    DecapsulatingKey<OAEPParams<'l, H, M, LEN>, N, LEN> for RSAKEMPrivateKey<K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     type Algorithm = RSAES_OAEP<K, H, M>;
     type Decapsulator<'k>
-        = RsaOaepDecapsulator<'k, 'l, K, H, M, LEN>
+        = RSAOAEPDecapsulator<'k, 'l, K, H, M, LEN>
     where
         Self: 'k;
 
     /// As [`EncapsulatingKey::create_encapsulator`]: cannot fail.
     fn create_decapsulator<'k>(
         &'k self,
-        params: OaepParams<'l, H, M, LEN>,
+        params: OAEPParams<'l, H, M, LEN>,
     ) -> Result<Self::Decapsulator<'k>, KEMError> {
         const {
             assert!(LEN > 0, "a key has at least one byte");
             assert!(LEN <= RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN, "LEN > k - 2hLen - 2");
         }
         self.check_filled()?;
-        Ok(RsaOaepDecapsulator { sk: self, params })
+        Ok(RSAOAEPDecapsulator { sk: self, params })
     }
 }
 
 /// Transport of a key the caller holds: `C = RSA-OAEP.ENCRYPT(PubKeyV, K, A)` (SP 800-56B Rev. 2
 /// §9.2.3, party U). The parameters' `LEN` is not used: the key's own length is.
 impl<'l, K, H, M, const N: usize, const LEN: usize>
-    KeyTransportEncryptingKey<OaepParams<'l, H, M, LEN>, N> for RsaKEMPublicKey<K>
+    KeyTransportEncryptingKey<OAEPParams<'l, H, M, LEN>, N> for RSAKEMPublicKey<K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     type Algorithm = RSAES_OAEP<K, H, M>;
 
     /// `k - 2hLen - 2` (RFC 8017 §7.1.1 step 1.b).
-    fn max_key_len(&self, _params: OaepParams<'l, H, M, LEN>) -> usize {
+    fn max_key_len(&self, _params: OAEPParams<'l, H, M, LEN>) -> usize {
         RSAES_OAEP::<K, H, M>::MAX_MESSAGE_LEN
     }
 
     fn transport_out(
         &self,
         rng: &mut dyn RNG,
-        params: OaepParams<'l, H, M, LEN>,
+        params: OAEPParams<'l, H, M, LEN>,
         key: &dyn KeyMaterialTrait,
         ct: &mut [u8; N],
     ) -> Result<usize, KeyTransportError> {
@@ -528,18 +528,18 @@ where
 /// Recovery of a transported key: `K = RSA-OAEP.DECRYPT(PrivKeyV, C, A)` (SP 800-56B Rev. 2
 /// §9.2.3, party V). The parameters' `LEN` is not used: the key is as long as it was sent.
 impl<'l, K, H, M, const N: usize, const LEN: usize>
-    KeyTransportDecryptingKey<OaepParams<'l, H, M, LEN>, N> for RsaKEMPrivateKey<K>
+    KeyTransportDecryptingKey<OAEPParams<'l, H, M, LEN>, N> for RSAKEMPrivateKey<K>
 where
-    K: RsaSigningSize + RsaSize<Modulus = [u8; N]>,
-    H: OaepHash,
-    M: OaepHash,
+    K: RSASigningSize + RSASize<Modulus = [u8; N]>,
+    H: OAEPHash,
+    M: OAEPHash,
 {
     type Algorithm = RSAES_OAEP<K, H, M>;
 
     fn recover_out<const KEY_LEN: usize>(
         &self,
         ct: &[u8; N],
-        params: OaepParams<'l, H, M, LEN>,
+        params: OAEPParams<'l, H, M, LEN>,
         key: &mut KeyMaterial<KEY_LEN>,
     ) -> Result<usize, KeyTransportError> {
         key.zeroize();

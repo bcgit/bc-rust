@@ -29,17 +29,17 @@ use bouncycastle_core::key_material::KeyMaterial;
 pub trait EncapsWithRandomness<const CT_LEN: usize> {
     /// Encapsulates to this key using `m` as the randomness, returning the shared secret and the
     /// ciphertext.
-    fn encaps_with_randomness(&self, m: [u8; MLKEM_RND_LEN]) -> ([u8; MLKEM_SS_LEN], [u8; CT_LEN]);
+    fn encaps_with_randomness(&self, m: [u8; MLKEM_RND_LEN]) -> ([u8; CT_LEN], [u8; MLKEM_SS_LEN]);
 }
 
 impl<P: MLKEMParams + CiphertextLen<CT_LEN>, const CT_LEN: usize> EncapsWithRandomness<CT_LEN>
     for MLKEMPublicKey<P>
 {
-    fn encaps_with_randomness(&self, m: [u8; MLKEM_RND_LEN]) -> ([u8; MLKEM_SS_LEN], [u8; CT_LEN]) {
+    fn encaps_with_randomness(&self, m: [u8; MLKEM_RND_LEN]) -> ([u8; CT_LEN], [u8; MLKEM_SS_LEN]) {
         // The public contract returns `K` by value; the internal path writes into these.
         let mut K = [0u8; MLKEM_SS_LEN];
         let mut ct = [0u8; CT_LEN];
         MLKEM::<P>::encaps_internal_out::<CT_LEN>(self, &m, &mut ct, &mut K);
-        (K, ct)
+        (ct, K)
     }
 }

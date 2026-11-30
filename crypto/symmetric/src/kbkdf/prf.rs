@@ -2,7 +2,7 @@
 //! "this Recommendation approves the use of the keyed-Hash Message Authentication Code (HMAC)
 //! ..., the Cipher-based Message Authentication Code (CMAC) ..., and the Keccak-based Message
 //! Authentication Code (KMAC) ... as pseudorandom functions". KMAC is not iterated (Section 4.4)
-//! and so is not a [`Prf`].
+//! and so is not a [`PRF`].
 
 use crate::BlockCipherKey;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
@@ -14,10 +14,10 @@ use bouncycastle_core::hazmat::Mode;
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial, MacGenerationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, FromKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{Algorithm, MACGenerator};
 use bouncycastle_digest::hmac::{
-    HMACParams, HmacKey, LARGEST_HASHER_BLOCK_LEN, hazmat as hmac_hazmat,
+    HMACKey, HMACParams, LARGEST_HASHER_BLOCK_LEN, hazmat as hmac_hazmat,
 };
 use core::marker::PhantomData;
 
@@ -30,8 +30,8 @@ pub(in crate::kbkdf) mod sealed {
     use bouncycastle_core::key_material::KeyMaterialTrait;
     use bouncycastle_core::security_strength::SecurityStrength;
 
-    /// What the two keyed methods of [`PrfInternal`] take: only this module can make one, so only
-    /// this module can call them. A bound `P: Prf` reaches a supertrait's items from outside,
+    /// What the two keyed methods of [`PRFInternal`] take: only this module can make one, so only
+    /// this module can call them. A bound `P: PRF` reaches a supertrait's items from outside,
     /// and without this they would be a raw keyed PRF over a key built without its checks.
     pub struct Token(());
 
@@ -42,9 +42,9 @@ pub(in crate::kbkdf) mod sealed {
     }
 
     /// What the KDFs use of a PRF and a caller does not. As a supertrait that cannot be named
-    /// outside the module, it seals [`Prf`](super::Prf); its constants and `Key` can still be
-    /// read through a `P: Prf` bound, its methods cannot be called (see [`Token`]).
-    pub trait PrfInternal {
+    /// outside the module, it seals [`PRF`](super::PRF); its constants and `Key` can still be
+    /// read through a `P: PRF` bound, its methods cannot be called (see [`Token`]).
+    pub trait PRFInternal {
         /// The most a derivation over this PRF claims for its output.
         const MAX_SECURITY_STRENGTH: SecurityStrength;
         /// The bytes of full-entropy keying material a key-derivation key must carry for the
@@ -63,18 +63,18 @@ pub(in crate::kbkdf) mod sealed {
         ) -> Result<Self::Key, KDFError>;
 
         /// `PRF(K_IN, parts[0] || parts[1] || ...)` into the front of `out`, which must hold
-        /// [`Prf::H_LEN`](super::Prf::H_LEN) bytes; returns `H_LEN`.
+        /// [`PRF::H_LEN`](super::PRF::H_LEN) bytes; returns `H_LEN`.
         fn prf_into(key: &Self::Key, parts: &[&[u8]], out: &mut [u8], token: &Token) -> usize;
     }
 
-    /// Seals [`KmacKdfParams`](crate::kbkdf::KmacKdfParams).
+    /// Seals [`KMACKDFParams`](crate::kbkdf::KMACKDFParams).
     pub trait Sealed {}
 }
 
 /// A pseudorandom function `PRF(K_IN, x)` of SP 800-108r1 Section 3, as the iterated KDFs use
 /// one: keyed once with the key-derivation key, then run over each iteration's input. Sealed:
 /// the implementations are this module's.
-pub trait Prf: sealed::PrfInternal {
+pub trait PRF: sealed::PRFInternal {
     /// `h`, "the length of the output of a single invocation of the PRF", in bytes.
     const H_LEN: usize;
 }
@@ -86,17 +86,17 @@ pub struct PRF_HMAC<H: HMACParams> {
     _hash: PhantomData<H>,
 }
 
-impl<H: HMACParams> Prf for PRF_HMAC<H> {
+impl<H: HMACParams> PRF for PRF_HMAC<H> {
     const H_LEN: usize = H::OUTPUT_LEN;
 }
 
-impl<H: HMACParams> sealed::PrfInternal for PRF_HMAC<H> {
+impl<H: HMACParams> sealed::PRFInternal for PRF_HMAC<H> {
     const MAX_SECURITY_STRENGTH: SecurityStrength = H::HMAC_MAX_SECURITY_STRENGTH;
     /// The library's rule for a hash-based KDF, HKDF's: half a hash output.
     const SEED_LEN: usize = H::OUTPUT_LEN / 2;
     const NAME: &'static str = H::HMAC_ALG_NAME;
 
-    type Key = HmacKey<H>;
+    type Key = HMACKey<H>;
 
     fn key<K: KeyMaterialTrait + ?Sized>(
         keys: &[&K],
@@ -105,7 +105,7 @@ impl<H: HMACParams> sealed::PrfInternal for PRF_HMAC<H> {
         const { assert!(H::BLOCK_LEN <= LARGEST_HASHER_BLOCK_LEN) };
         const { assert!(H::OUTPUT_LEN <= MAX_PRF_OUTPUT_LEN) };
 
-        // [`HmacKey`] takes one `MACKey`, so K_IN is concatenated into one, typed as the MAC
+        // [`HMACKey`] takes one `MACKey`, so K_IN is concatenated into one, typed as the MAC
         // key it is here. RFC 2104 Section 3 replaces a key longer than a block by its hash,
         // which is done over the keys in order when their concatenation is that long, so HMAC
         // is keyed exactly as by the concatenation, and the key never outgrows a block.
@@ -123,7 +123,7 @@ impl<H: HMACParams> sealed::PrfInternal for PRF_HMAC<H> {
         })?;
         // A key-derivation key of any strength derives; what the output may claim is settled
         // by the KDF from the keys' own types, not here.
-        Ok(HmacKey::<H>::from_key_material_allow_weak(&mac_key)?)
+        Ok(HMACKey::<H>::from_key_material_allow_weak(&mac_key)?)
     }
 
     fn prf_into(key: &Self::Key, parts: &[&[u8]], out: &mut [u8], _: &sealed::Token) -> usize {
@@ -139,7 +139,7 @@ impl<H: HMACParams> sealed::PrfInternal for PRF_HMAC<H> {
 
 /// CMAC over the block cipher `P` as the PRF: "When CMAC is used as the PRF, K_IN is used as
 /// the block cipher key, and the other input data is used as the message M" (SP 800-108r1
-/// Section 4). A [`Prf`] for the three AES key lengths, [`PRF_CMAC_AES128`], [`PRF_CMAC_AES192`]
+/// Section 4). A [`PRF`] for the three AES key lengths, [`PRF_CMAC_AES128`], [`PRF_CMAC_AES192`]
 /// and [`PRF_CMAC_AES256`].
 ///
 /// The key-derivation key must be exactly the cipher's key length (Section 6.2: "an
@@ -180,7 +180,7 @@ where
 }
 
 /// CMAC under `key` over the concatenation of `parts`, into the front of `out`.
-fn cmac_into<Key: MacGenerationKey<AES_BLOCK_LEN>>(
+fn cmac_into<Key: MACGenerationKey<AES_BLOCK_LEN>>(
     key: &Key,
     parts: &[&[u8]],
     out: &mut [u8],
@@ -206,17 +206,17 @@ pub type PRF_CMAC_AES192 = PRF_CMAC<AES192Internal>;
 #[allow(non_camel_case_types)]
 pub type PRF_CMAC_AES256 = PRF_CMAC<AES256Internal>;
 
-impl Prf for PRF_CMAC_AES128 {
+impl PRF for PRF_CMAC_AES128 {
     const H_LEN: usize = AES_BLOCK_LEN;
 }
-impl Prf for PRF_CMAC_AES192 {
+impl PRF for PRF_CMAC_AES192 {
     const H_LEN: usize = AES_BLOCK_LEN;
 }
-impl Prf for PRF_CMAC_AES256 {
+impl PRF for PRF_CMAC_AES256 {
     const H_LEN: usize = AES_BLOCK_LEN;
 }
 
-impl sealed::PrfInternal for PRF_CMAC_AES128 {
+impl sealed::PRFInternal for PRF_CMAC_AES128 {
     const MAX_SECURITY_STRENGTH: SecurityStrength = AES128Internal::MAX_SECURITY_STRENGTH;
     /// The whole key.
     const SEED_LEN: usize = 16;
@@ -236,7 +236,7 @@ impl sealed::PrfInternal for PRF_CMAC_AES128 {
     }
 }
 
-impl sealed::PrfInternal for PRF_CMAC_AES192 {
+impl sealed::PRFInternal for PRF_CMAC_AES192 {
     const MAX_SECURITY_STRENGTH: SecurityStrength = AES192Internal::MAX_SECURITY_STRENGTH;
     /// The whole key.
     const SEED_LEN: usize = 24;
@@ -256,7 +256,7 @@ impl sealed::PrfInternal for PRF_CMAC_AES192 {
     }
 }
 
-impl sealed::PrfInternal for PRF_CMAC_AES256 {
+impl sealed::PRFInternal for PRF_CMAC_AES256 {
     const MAX_SECURITY_STRENGTH: SecurityStrength = AES256Internal::MAX_SECURITY_STRENGTH;
     /// The whole key.
     const SEED_LEN: usize = 32;

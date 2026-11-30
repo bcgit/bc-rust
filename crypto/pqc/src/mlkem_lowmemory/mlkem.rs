@@ -8,15 +8,17 @@
 //! this module exists to avoid.
 //!
 //! ```rust
+//! use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEM768PrivateKeyExpanded, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEM768SeedPrivateKeyExpanded, MLKEMTrait};
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
-//! let sk_expanded = MLKEM768PrivateKeyExpanded::from(&sk);
+//! let (pk, sk) = MLKEM768SeedPrivateKey::generate(&mut rng).unwrap();
+//! let sk_expanded = MLKEM768SeedPrivateKeyExpanded::from(&sk);
 //!
-//! let (ss, ct) = pk.encaps(&mut rng, ()).unwrap();
+//! let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
 //! let ss1 = sk_expanded.decaps(&ct, ()).unwrap();
 //! assert_eq!(ss, ss1);
 //! ```
@@ -697,6 +699,17 @@ impl<P: MLKEMParams + CiphertextLen<CT_LEN>, const CT_LEN: usize>
 }
 
 /// Generation is [`MLKEMTrait::keygen_out`]; the public key is derived again from the seed.
+impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairFromSeed<64> for MLKEMSeedPrivateKey<P> {
+    /// FIPS 203 ML-KEM.KeyGen_internal from the 64-byte seed `d || z`.
+    fn from_seed_out(seed: &KeyMaterial<64>, sk: &mut Self) -> Result<(), KEMError> {
+        MLKEM::<P>::keygen_from_seed_out(seed, sk)
+    }
+
+    fn from_seed(seed: &KeyMaterial<64>) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
+        MLKEM::<P>::keygen_from_seed(seed)
+    }
+}
+
 impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMSeedPrivateKey<P> {
     type PublicKey = MLKEMPublicKey<P>;
     type Error = KEMError;
@@ -711,5 +724,10 @@ impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMSeedPr
 
     fn pub_key(&self) -> Result<MLKEMPublicKey<P>, KEMError> {
         crate::mlkem_lowmemory::MLKEMPrivateKeyTrait::pk(self)
+    }
+
+    // One key generation: the provided form would derive the public key in a second.
+    fn generate(rng: &mut dyn RNG) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
+        MLKEM::<P>::keygen(rng)
     }
 }

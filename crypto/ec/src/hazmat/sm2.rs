@@ -45,7 +45,7 @@
 //! extreme-operand known answers in `sm2_field_tests.rs` pin the same corners from outside.
 //!
 //! The identity `2^256 = p + C` with `C = 2^224 + 2^96 - 2^64 + 1` (i.e. `2^256 mod p = C`)
-//! survives in two places: [`Sm2FieldElement::add`] uses it to correct a carry out of the top
+//! survives in two places: [`SM2FieldElement::add`] uses it to correct a carry out of the top
 //! limb, and `reduce`'s final fold uses it on the accumulator's top limb.
 
 use bouncycastle_utils::ct;
@@ -61,7 +61,7 @@ pub const P_LIMBS: [u64; 4] =
 const C_LIMBS: [u64; 4] =
     [0x0000000000000001, 0x00000000ffffffff, 0x0000000000000000, 0x0000000100000000];
 
-/// `p - 2`, little-endian `u64` limbs -- the public exponent [`Sm2FieldElement::invert`] raises
+/// `p - 2`, little-endian `u64` limbs -- the public exponent [`SM2FieldElement::invert`] raises
 /// its base to, per Fermat's little theorem.
 const P_MINUS_2_LIMBS: [u64; 4] =
     [0xfffffffffffffffd, 0xffffffff00000000, 0xffffffffffffffff, 0xfffffffeffffffff];
@@ -76,9 +76,9 @@ const FIVE_P_LIMBS: [u64; 5] = [
 
 /// An element of the SM2 base field GF(p), always held in canonical reduced form (`< p`).
 #[derive(Clone, Copy, Debug)]
-pub struct Sm2FieldElement([u64; 4]);
+pub struct SM2FieldElement([u64; 4]);
 
-impl Sm2FieldElement {
+impl SM2FieldElement {
     /// The additive identity.
     pub const ZERO: Self = Self([0, 0, 0, 0]);
 
@@ -226,7 +226,7 @@ impl Sm2FieldElement {
     }
 }
 
-impl PartialEq for Sm2FieldElement {
+impl PartialEq for SM2FieldElement {
     /// Constant-time: every limb is compared regardless of where (or whether) a difference is
     /// found.
     fn eq(&self, other: &Self) -> bool {
@@ -238,7 +238,7 @@ impl PartialEq for Sm2FieldElement {
     }
 }
 
-impl Eq for Sm2FieldElement {}
+impl Eq for SM2FieldElement {}
 
 /// Schoolbook widening multiply of two 4-limb (256-bit) operands into an 8-limb (512-bit)
 /// product. Not expressed generically over `Nat<L>`: stable Rust has no way to bound an output

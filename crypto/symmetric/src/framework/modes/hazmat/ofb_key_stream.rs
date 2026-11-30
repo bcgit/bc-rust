@@ -1,5 +1,5 @@
-//! The OFB keystream (NIST SP 800-38A Sec 6.4), [`OfbKeyStream`]: a raw [`KeyStream`], used
-//! through [`Ofb`].
+//! The OFB keystream (NIST SP 800-38A Sec 6.4), [`OFBKeyStream`]: a raw [`KeyStream`], used
+//! through [`OFBWorker`].
 
 use crate::modes::ModeNames;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyStream};
@@ -9,13 +9,13 @@ use bouncycastle_utils::secret::Secret;
 
 // Imports needed for docs
 #[allow(unused_imports)]
-use crate::modes::Ofb;
+use crate::modes::OFBWorker;
 #[allow(unused_imports)]
 use crate::stream::{KeyStreamPolicy, StreamCipher};
 // end of imports needed for docs
 
 /// The OFB keystream `Oj = CIPH_K(Ij)`, `I1 = IV`, `Ij = Oj-1` (SP 800-38A Sec 6.4) over any
-/// [`BlockPermutation`]. Use it through [`Ofb`].
+/// [`BlockPermutation`]. Use it through [`OFBWorker`].
 ///
 /// # 🚨 Security Considerations 🚨
 /// A raw [`KeyStream`]: constructed directly, it takes the IV from the caller. See
@@ -25,7 +25,7 @@ use crate::stream::{KeyStreamPolicy, StreamCipher};
 ///
 /// A reference to the permutation, which the key owns, and one block: `Oj-1`, which is both the
 /// last keystream block produced and the input to the next cipher call.
-pub struct OfbKeyStream<'k, P, const BLOCK_LEN: usize>
+pub struct OFBKeyStream<'k, P, const BLOCK_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -35,7 +35,7 @@ where
     next_input: Secret<[u8; BLOCK_LEN]>,
 }
 
-impl<'k, P, const BLOCK_LEN: usize> OfbKeyStream<'k, P, BLOCK_LEN>
+impl<'k, P, const BLOCK_LEN: usize> OFBKeyStream<'k, P, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -49,7 +49,7 @@ where
     }
 }
 
-impl<'k, P, const BLOCK_LEN: usize> Algorithm for OfbKeyStream<'k, P, BLOCK_LEN>
+impl<'k, P, const BLOCK_LEN: usize> Algorithm for OFBKeyStream<'k, P, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -60,13 +60,13 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> crate::framework::sealed::Sealed
-    for OfbKeyStream<'k, P, BLOCK_LEN>
+    for OFBKeyStream<'k, P, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
 }
 
-impl<'k, P, const BLOCK_LEN: usize> KeyStreamPolicy for OfbKeyStream<'k, P, BLOCK_LEN>
+impl<'k, P, const BLOCK_LEN: usize> KeyStreamPolicy for OFBKeyStream<'k, P, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -74,7 +74,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize> KeyStream<BLOCK_LEN, BLOCK_LEN>
-    for OfbKeyStream<'k, P, BLOCK_LEN>
+    for OFBKeyStream<'k, P, BLOCK_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -103,7 +103,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    //! Unit tests for [`OfbKeyStream`], which is `pub(in crate::framework::modes)` and so cannot be reached from
+    //! Unit tests for [`OFBKeyStream`], which is `pub(in crate::framework::modes)` and so cannot be reached from
     //! `tests/modes/ofb_tests.rs`; the same carve-out as `ctr_key_stream.rs`'s.
 
     use super::*;
@@ -124,26 +124,26 @@ mod tests {
         let framework = TestFrameworkKeyStream::new();
         let toy = Toy::new(&key()).unwrap();
         framework
-            .test::<TOY_LEN, TOY_LEN, _>(|iv| OfbKeyStream::<Toy, TOY_LEN>::from_perm(&toy, *iv));
+            .test::<TOY_LEN, TOY_LEN, _>(|iv| OFBKeyStream::<Toy, TOY_LEN>::from_perm(&toy, *iv));
         let forward_only = ForwardOnlyToy::new(&key()).unwrap();
         framework.test::<TOY_LEN, TOY_LEN, _>(|iv| {
-            OfbKeyStream::<ForwardOnlyToy, TOY_LEN>::from_perm(&forward_only, *iv)
+            OFBKeyStream::<ForwardOnlyToy, TOY_LEN>::from_perm(&forward_only, *iv)
         });
     }
 
-    /// The keystream reports the permutation's OFB name, not its bare `ALG_NAME`; `Ofb` forwards
+    /// The keystream reports the permutation's OFB name, not its bare `ALG_NAME`; `OFBWorker` forwards
     /// it, which `tests/modes/alg_name_tests.rs` checks.
     #[test]
     fn ofb_keystream_reports_the_ofb_name() {
-        assert_eq!(OfbKeyStream::<Toy, 16>::ALG_NAME, Toy::OFB_ALG_NAME);
-        assert_eq!(OfbKeyStream::<Toy, 16>::MAX_SECURITY_STRENGTH, Toy::MAX_SECURITY_STRENGTH);
+        assert_eq!(OFBKeyStream::<Toy, 16>::ALG_NAME, Toy::OFB_ALG_NAME);
+        assert_eq!(OFBKeyStream::<Toy, 16>::MAX_SECURITY_STRENGTH, Toy::MAX_SECURITY_STRENGTH);
     }
 
     /// `remaining_blocks` is `u64::MAX` before and after use: OFB has no per-message limit.
     #[test]
     fn ofb_keystream_reports_no_limit() {
         let toy = Toy::new(&key()).unwrap();
-        let mut ks = OfbKeyStream::<Toy, TOY_LEN>::from_perm(&toy, [0u8; TOY_LEN]);
+        let mut ks = OFBKeyStream::<Toy, TOY_LEN>::from_perm(&toy, [0u8; TOY_LEN]);
         assert_eq!(ks.remaining_blocks(), u64::MAX);
         ks.apply_blocks(&mut [[0u8; TOY_LEN]; 3]);
         assert_eq!(ks.remaining_blocks(), u64::MAX);

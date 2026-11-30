@@ -9,17 +9,18 @@
 //!
 //! ## Generating keys
 //!
-//! [`keygen`] draws the 57-octet private key from the caller's RNG, which must offer 192 bits;
-//! [`keygen_out`] does so into a key the caller holds. An existing key is imported with
+//! `Ed448PrivateKey::generate` draws the 57-octet private key from the caller's RNG, which must offer 192 bits;
+//! `Ed448PrivateKey::generate_out` does so into a key the caller holds. An existing key is imported with
 //! `from_bytes`, from its 57 octets, or with [`Ed448PrivateKey::from_bytes_out`] into a key
 //! the caller holds.
 //!
 //! ```rust
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::traits::{PrivateKey, PublicKey};
-//! use bouncycastle_ec::ed::ed448::{Ed448PrivateKey, Ed448PublicKey, keygen};
+//! use bouncycastle_ec::ed::ed448::{Ed448PrivateKey, Ed448PublicKey};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = Ed448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //! assert_eq!(sk.pub_key()?, pk);
 //!
 //! // Decoding a public key validates it in full, which costs about as much as a verification.
@@ -34,19 +35,20 @@
 //! Ed448 takes the whole message, through the one-shot roles, under an optional context:
 //!
 //! ```rust
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
-//! use bouncycastle_ec::ed::ed448::keygen;
+//! use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = Ed448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //!
-//! let sig = sk.sign_deterministic(b"msg", None)?;
-//! pk.verify(b"msg", None, &sig)?;
+//! let sig = sk.sign_deterministic(b"msg", b"")?;
+//! pk.verify(b"msg", b"", &sig)?;
 //!
-//! let ctx = Some(&b"my protocol"[..]);
+//! let ctx = b"my protocol";
 //! let sig = sk.sign_deterministic(b"msg", ctx)?;
 //! pk.verify(b"msg", ctx, &sig)?;
-//! assert!(pk.verify(b"msg", None, &sig).is_err());
+//! assert!(pk.verify(b"msg", b"", &sig).is_err());
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```
 //!
@@ -57,27 +59,28 @@
 //! key, so the view need not be kept.
 //!
 //! ```rust
+//! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{
 //!     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 //! };
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
-//! use bouncycastle_ec::ed::ed448::keygen;
+//! use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
-//! let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())?;
+//! let (pk, sk) = Ed448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //!
-//! let mut signer = sk.as_prehash().create_signer_deterministic(Some(b"my protocol"))?;
+//! let mut signer = sk.as_prehash().create_signer_deterministic(b"my protocol")?;
 //! signer.do_update(b"a message ");
 //! signer.do_update(b"in two parts");
 //! let sig = signer.do_final()?;
 //!
-//! let mut verifier = pk.as_prehash().create_verifier(Some(b"my protocol"))?;
+//! let mut verifier = pk.as_prehash().create_verifier(b"my protocol")?;
 //! verifier.do_update(b"a message in two parts");
 //! verifier.do_verify_final(&sig)?;
 //!
 //! // The one-shots give and take the same signature.
 //! let msg = b"a message in two parts";
-//! let ctx = Some(&b"my protocol"[..]);
+//! let ctx = b"my protocol";
 //! assert_eq!(sk.as_prehash().sign_deterministic(msg, ctx)?, sig);
 //! pk.as_prehash().verify(msg, ctx, &sig)?;
 //!
@@ -104,8 +107,8 @@
 //!
 //! | Entry point                        | Stack   |
 //! |------------------------------------|---------|
-//! | `keygen`                           | 6472 B  |
-//! | `keygen_out`                       | 5144 B  |
+//! | `generate`                         | 6472 B  |
+//! | `generate_out`                     | 5144 B  |
 //! | `Ed448PrivateKey::from_bytes`      | 5512 B  |
 //! | `Ed448PrivateKey::from_bytes_out`  | 4808 B  |
 //! | `Ed448PublicKey::from_bytes`       | 7232 B  |
@@ -122,7 +125,7 @@
 //! # 🚨 Security Considerations 🚨
 //!
 //! **Signatures are deterministic** (RFC 8032 Section 8.2): signing draws no randomness, the
-//! roles are the deterministic ones, and only [`keygen`] takes an RNG.
+//! roles are the deterministic ones, and only `Ed448PrivateKey::generate` takes an RNG.
 //!
 //! **Both algorithms take a context**, of up to 255 octets and empty by default, which "has to
 //! match octet by octet for verification to be successful" (RFC 8032 Section 5.2); Section 8.3
@@ -146,7 +149,7 @@
 //!
 //! **One private key is refused that RFC 8032 would take**: the one whose derived scalar is
 //! four times the group order, and whose public key is therefore the neutral element. Decoding
-//! it is an error and [`keygen`] fails on it without retrying. Finding such a key is finding a
+//! it is an error and `Ed448PrivateKey::generate` fails on it without retrying. Finding such a key is finding a
 //! SHAKE256 preimage, and none is known; see [`Ed448PrivateKey`].
 //!
 //! **Ed448ph trades strength for streaming.** RFC 8032 Section 8.5 says of the prehashed
@@ -159,7 +162,7 @@
 //! a digest cannot sign or verify it as Ed448ph.
 //!
 //! **Strength.** RFC 8032 Section 8.5 gives Ed448 and Ed448ph "the strength of 224". The
-//! library has no 224-bit level, so they are classed at 192 bits, which is what [`keygen`]
+//! library has no 224-bit level, so they are classed at 192 bits, which is what `Ed448PrivateKey::generate`
 //! asks of its RNG.
 //!
 //! **Constant time.** Key expansion and signing are constant time in the private key and
@@ -171,10 +174,10 @@
 //! **What is wiped, and what is not.** The private key, the scalar and prefix derived from it,
 //! and the secret intermediates of signing live in `Secret`s or self-wiping types and are
 //! cleared at the end of their lifetime. A value returned by value is moved, and a move does
-//! not wipe its source: that holds for the key pair of [`keygen`], for the trait's `from_bytes`,
-//! for `clone` and for the array `encode` returns. Use [`keygen_out`],
+//! not wipe its source: that holds for the key pair of `Ed448PrivateKey::generate`, for the trait's `from_bytes`,
+//! for `clone` and for the array `encode` returns. Use `Ed448PrivateKey::generate_out`,
 //! [`Ed448PrivateKey::from_bytes_out`], `clone_from` and `encode_out` into a key or buffer you
-//! own where that matters. [`keygen`], `from_bytes` and `clone` build the key in a frame of their
+//! own where that matters. `Ed448PrivateKey::generate`, `from_bytes` and `clone` build the key in a frame of their
 //! own whose stack is overwritten afterwards, so the copies left are those of the caller's
 //! moves, not of theirs.
 //!
@@ -188,7 +191,7 @@
 //! where it sits, and `bouncycastle_digest::sha3` overwrites the frame of each Keccak permutation,
 //! which spills lanes of the state. With both in place, a scan of the dead stack
 //! after each operation finds none of the private key, the scalar, the prefix, the digests,
-//! the nonce `r`, `r + k s` or those Keccak states after `keygen_out`, `from_bytes_out`,
+//! the nonce `r`, `r + k s` or those Keccak states after `generate_out`, `from_bytes_out`,
 //! `clone_from`, `encode_out`, `pk`, `==`, `keypair_consistency_check` and every form of
 //! signing, in release builds for x86-64 Linux (rustc 1.97.0-nightly) and arm64 Linux (rustc
 //! 1.100). The by-value forms leave what a move leaves, as above.
@@ -204,7 +207,6 @@ mod scheme;
 
 pub use keys::{
     ED448_NAME, ED448PH_NAME, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph, Ed448phPrivateKey,
-    Ed448phPublicKey, Ed448phSigner, Ed448phVerifier, keygen, keygen_out,
-    keypair_consistency_check,
+    Ed448phPublicKey, Ed448phSigner, Ed448phVerifier, keypair_consistency_check,
 };
-pub use scheme::{CONTEXT_MAX_LEN, PRIVATE_KEY_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN};
+pub use scheme::{CONTEXT_MAX_LEN, PK_LEN, SIG_LEN, SK_LEN};

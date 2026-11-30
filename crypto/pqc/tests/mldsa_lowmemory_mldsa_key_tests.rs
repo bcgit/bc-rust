@@ -14,9 +14,9 @@ mod mldsa_key_tests {
     use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
     use bouncycastle_pqc::mldsa_lowmemory::mldsa::{MLDSA_SEED_LEN, MLDSA44_FULL_SK_LEN};
     use bouncycastle_pqc::mldsa_lowmemory::{
-        MLDSA44, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65, MLDSA65PrivateKey, MLDSA65PublicKey,
-        MLDSA87, MLDSA87PrivateKey, MLDSA87PublicKey, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait,
-        MLDSATrait,
+        MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65, MLDSA65PublicKey,
+        MLDSA65SeedPrivateKey, MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey,
+        MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MLDSATrait,
     };
     use bouncycastle_pqc::mldsa_lowmemory::{MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44_SK_LEN};
     use bouncycastle_pqc::mldsa_lowmemory::{MLDSA65_PK_LEN, MLDSA65_SIG_LEN, MLDSA65_SK_LEN};
@@ -26,15 +26,15 @@ mod mldsa_key_tests {
     fn core_framework_tests() {
         let tf = TestFrameworkSignatureKeys::new();
 
-        tf.test_keys::<MLDSA44PublicKey, MLDSA44PrivateKey, MLDSA44_PK_LEN, MLDSA44_SK_LEN>(|| {
-            MLDSA44::keygen(&mut DefaultRNG::default())
-        });
-        tf.test_keys::<MLDSA65PublicKey, MLDSA65PrivateKey, MLDSA65_PK_LEN, MLDSA65_SK_LEN>(|| {
-            MLDSA65::keygen(&mut DefaultRNG::default())
-        });
-        tf.test_keys::<MLDSA87PublicKey, MLDSA87PrivateKey, MLDSA87_PK_LEN, MLDSA87_SK_LEN>(|| {
-            MLDSA87::keygen(&mut DefaultRNG::default())
-        });
+        tf.test_keys::<MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA44_PK_LEN, MLDSA44_SK_LEN>(
+            || MLDSA44::keygen(&mut DefaultRNG::default()),
+        );
+        tf.test_keys::<MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA65_PK_LEN, MLDSA65_SK_LEN>(
+            || MLDSA65::keygen(&mut DefaultRNG::default()),
+        );
+        tf.test_keys::<MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSA87_PK_LEN, MLDSA87_SK_LEN>(
+            || MLDSA87::keygen(&mut DefaultRNG::default()),
+        );
     }
 
     #[test]
@@ -171,7 +171,7 @@ mod mldsa_key_tests {
 
         assert_eq!(sk, sk);
         assert_eq!(sk, sk.clone());
-        assert_eq!(sk, MLDSA44PrivateKey::from_bytes(&sk.encode()).unwrap());
+        assert_eq!(sk, MLDSA44SeedPrivateKey::from_bytes(&sk.encode()).unwrap());
 
         // inequality checks
         let mut bytes = pk.encode();
@@ -180,7 +180,7 @@ mod mldsa_key_tests {
 
         let mut bytes = sk.encode();
         bytes[17] ^= 0x01;
-        assert_ne!(sk, MLDSA44PrivateKey::from_bytes(&bytes).unwrap());
+        assert_ne!(sk, MLDSA44SeedPrivateKey::from_bytes(&bytes).unwrap());
 
         // MLDSA-65
 
@@ -193,7 +193,7 @@ mod mldsa_key_tests {
 
         assert_eq!(sk, sk);
         assert_eq!(sk, sk.clone());
-        assert_eq!(sk, MLDSA65PrivateKey::from_bytes(&sk.encode()).unwrap());
+        assert_eq!(sk, MLDSA65SeedPrivateKey::from_bytes(&sk.encode()).unwrap());
 
         // inequality checks
         let mut bytes = pk.encode();
@@ -202,7 +202,7 @@ mod mldsa_key_tests {
 
         let mut bytes = sk.encode();
         bytes[17] ^= 0x01;
-        assert_ne!(sk, MLDSA65PrivateKey::from_bytes(&bytes).unwrap());
+        assert_ne!(sk, MLDSA65SeedPrivateKey::from_bytes(&bytes).unwrap());
 
         // MLDSA-87
 
@@ -215,7 +215,7 @@ mod mldsa_key_tests {
 
         assert_eq!(sk, sk);
         assert_eq!(sk, sk.clone());
-        assert_eq!(sk, MLDSA87PrivateKey::from_bytes(&sk.encode()).unwrap());
+        assert_eq!(sk, MLDSA87SeedPrivateKey::from_bytes(&sk.encode()).unwrap());
 
         // inequality checks
         let mut bytes = pk.encode();
@@ -224,7 +224,7 @@ mod mldsa_key_tests {
 
         let mut bytes = sk.encode();
         bytes[17] ^= 0x01;
-        assert_ne!(sk, MLDSA87PrivateKey::from_bytes(&bytes).unwrap());
+        assert_ne!(sk, MLDSA87SeedPrivateKey::from_bytes(&bytes).unwrap());
     }
 
     /// Tests that no private data is displayed

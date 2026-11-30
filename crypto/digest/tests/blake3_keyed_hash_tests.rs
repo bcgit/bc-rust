@@ -20,7 +20,7 @@ mod keyed_hash_tests {
     };
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::symmetric_key::{
-        FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey,
+        FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey,
     };
     use bouncycastle_core::traits::{
         Algorithm, AlgorithmInfo, HashOneShot, MACGenerator, MACVerifier, XOFSqueezer,

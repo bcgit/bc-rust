@@ -2,6 +2,8 @@
 //! copies nothing, the views carry the roles over `HashMLDSA<P, H>` and the ML-DSA keys those
 //! over `MLDSA<P>` alone, and a signature made by one verifies under no other.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::WithoutCollisionResistance;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -22,18 +24,17 @@ use bouncycastle_pqc::mldsa::{
     HASH_ML_DSA_44_with_SHA256_NAME, HASH_ML_DSA_44_with_SHA512_NAME,
     HASH_ML_DSA_65_with_SHA512_NAME, HASH_ML_DSA_87_with_SHA512_NAME, HashMLDSA,
     HashMLDSA44_with_SHA256, HashMLDSA44_with_SHA512, HashMLDSA65_with_SHA512,
-    HashMLDSA87_with_SHA512, HashMLDSAPrivateKey, HashMLDSAPublicKey, MLDSA44, MLDSA44_SIG_LEN,
-    MLDSA44Params, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65, MLDSA65Params, MLDSA87,
-    MLDSA87Params, MLDSATrait,
+    HashMLDSA87_with_SHA512, HashMLDSAPrivateKey, HashMLDSAPublicKey, MLDSA44_SIG_LEN,
+    MLDSA44Params, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65Params, MLDSA87Params,
 };
 use bouncycastle_rng::DefaultRNG;
 
 const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
-const CTX: Option<&[u8]> = Some(b"a view");
+const CTX: &[u8] = b"a view";
 const FAILED: Result<(), SignatureError> = Err(SignatureError::SignatureVerificationFailed);
 
 fn key_pair() -> (MLDSA44PublicKey, MLDSA44PrivateKey) {
-    MLDSA44::keygen(&mut DefaultRNG::default()).unwrap()
+    MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap()
 }
 
 /// The hash is named once, at `as_prehash`; no call after it names the algorithm. The one-shots
@@ -53,10 +54,10 @@ fn no_call_names_the_algorithm() {
     assert_eq!(pk.as_prehash::<SHA512>().verify(MSG, CTX, &sig), Ok(()));
     assert_eq!(pk.as_prehash::<SHA512>().verify_ph(&ph, CTX, &sig), Ok(()));
 
-    let hedged = sk.as_prehash::<SHA512>().sign(&mut DefaultRNG::default(), MSG, CTX).unwrap();
+    let hedged = sk.as_prehash::<SHA512>().sign(MSG, CTX, &mut DefaultRNG::default()).unwrap();
     assert_ne!(hedged, sig);
     assert_eq!(pk.as_prehash::<SHA512>().verify(MSG, CTX, &hedged), Ok(()));
-    let hedged = sk.as_prehash::<SHA512>().sign_ph(&mut DefaultRNG::default(), &ph, CTX).unwrap();
+    let hedged = sk.as_prehash::<SHA512>().sign_ph(&ph, CTX, &mut DefaultRNG::default()).unwrap();
     assert_eq!(pk.as_prehash::<SHA512>().verify(MSG, CTX, &hedged), Ok(()));
 
     // The views are gone at the end of each statement; the workers borrow the keys.
@@ -68,7 +69,7 @@ fn no_call_names_the_algorithm() {
     assert_eq!(verifier.do_verify_final(&sig), Ok(()));
 
     let (pk_ph, sk_ph) = (pk.as_prehash::<SHA512>(), sk.as_prehash::<SHA512>());
-    let mut signer = sk_ph.create_signer(&mut DefaultRNG::default(), CTX).unwrap();
+    let mut signer = sk_ph.create_signer(CTX, &mut DefaultRNG::default()).unwrap();
     let mut verifier = pk_ph.create_verifier(CTX).unwrap();
     signer.do_update(MSG);
     verifier.do_update(MSG);
@@ -79,11 +80,11 @@ fn no_call_names_the_algorithm() {
 /// return one made from a view it did not keep. That it cannot outlive the key is a
 /// `compile_fail` doctest on `HashMLDSAPrivateKey`.
 fn signer_of(sk: &MLDSA44PrivateKey) -> impl SignatureSigner<MLDSA44_SIG_LEN> + '_ {
-    sk.as_prehash::<SHA512>().create_signer_deterministic(None).unwrap()
+    sk.as_prehash::<SHA512>().create_signer_deterministic(b"").unwrap()
 }
 
 fn verifier_of(pk: &MLDSA44PublicKey) -> impl SignatureVerifier + '_ {
-    pk.as_prehash::<SHA512>().create_verifier(None).unwrap()
+    pk.as_prehash::<SHA512>().create_verifier(b"").unwrap()
 }
 
 #[test]
@@ -94,7 +95,7 @@ fn the_workers_outlive_the_view() {
     signer.do_update(MSG);
     verifier.do_update(MSG);
     let sig = signer.do_final().unwrap();
-    assert_eq!(sig, sk.as_prehash::<SHA512>().sign_deterministic(MSG, None).unwrap());
+    assert_eq!(sig, sk.as_prehash::<SHA512>().sign_deterministic(MSG, b"").unwrap());
     assert_eq!(verifier.do_verify_final(&sig), Ok(()));
 }
 
@@ -119,16 +120,16 @@ fn the_view_is_a_reference() {
     let (pk, sk) = key_pair();
     let (sk_ph, pk_ph) = (sk.as_prehash::<SHA512>(), pk.as_prehash::<SHA512>());
     let (sk_copy, pk_copy) = (sk_ph, pk_ph);
-    let sig = sk_ph.sign_deterministic(MSG, None).unwrap();
-    assert_eq!(sk_copy.sign_deterministic(MSG, None), Ok(sig));
-    assert_eq!(pk_copy.verify(MSG, None, &sig), Ok(()));
-    assert_eq!(pk_ph.verify(MSG, None, &sig), Ok(()));
+    let sig = sk_ph.sign_deterministic(MSG, b"").unwrap();
+    assert_eq!(sk_copy.sign_deterministic(MSG, b""), Ok(sig));
+    assert_eq!(pk_copy.verify(MSG, b"", &sig), Ok(()));
+    assert_eq!(pk_ph.verify(MSG, b"", &sig), Ok(()));
 }
 
 /// Code generic over the streaming roles, which is handed the keys or the views.
 fn streamed<A, SK, PK, const N: usize>(sk: &SK, pk: &PK) -> [u8; N]
 where
-    A: SignatureAlgorithm,
+    A: for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     SK: DeterministicSigningKey<A, N>,
     PK: VerifyingKey<A, N>,
 {
@@ -148,7 +149,7 @@ where
 /// Code generic over the digest-supplied roles, which takes the hash from the key.
 fn over_the_digest<A, SK, PK, const N: usize>(sk: &SK, pk: &PK) -> [u8; N]
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     A::Hash: CollisionResistantHash,
     SK: DeterministicPreHashSigningKey<A, N>,
     PK: PreHashVerifyingKey<A, N>,
@@ -252,17 +253,17 @@ fn the_marker_names_the_algorithm() {
     assert_eq!(H44::<AnyStrength<RIPEMD160>>::MAX_SECURITY_STRENGTH, SecurityStrength::None);
 
     let (pk, sk) = key_pair();
-    let signer = sk.as_prehash::<SHA256>().create_signer_deterministic(None).unwrap();
+    let signer = sk.as_prehash::<SHA256>().create_signer_deterministic(b"").unwrap();
     assert_eq!(signer.alg_name(), "HashML-DSA-44_with_SHA256");
     assert_eq!(signer.max_security_strength(), SecurityStrength::_128bit);
-    let signer = sk.as_prehash::<SHA512>().create_signer(&mut DefaultRNG::default(), None).unwrap();
+    let signer = sk.as_prehash::<SHA512>().create_signer(b"", &mut DefaultRNG::default()).unwrap();
     assert_eq!(signer.alg_name(), "HashML-DSA-44_with_SHA512");
-    let verifier = pk.as_prehash::<AnyStrength<RIPEMD160>>().create_verifier(None).unwrap();
+    let verifier = pk.as_prehash::<AnyStrength<RIPEMD160>>().create_verifier(b"").unwrap();
     assert_eq!(verifier.alg_name(), "HashML-DSA-44_with_RIPEMD160");
     assert_eq!(verifier.max_security_strength(), SecurityStrength::None);
     // The ML-DSA key's workers are ML-DSA's.
-    assert_eq!(sk.create_signer_deterministic(None).unwrap().alg_name(), "ML-DSA-44");
-    assert_eq!(pk.create_verifier(None).unwrap().alg_name(), "ML-DSA-44");
+    assert_eq!(sk.create_signer_deterministic(b"").unwrap().alg_name(), "ML-DSA-44");
+    assert_eq!(pk.create_verifier(b"").unwrap().alg_name(), "ML-DSA-44");
 }
 
 /// The expanded keys have the same conversion: a view of an expanded key signs and verifies as
@@ -288,7 +289,7 @@ fn the_expanded_keys_have_the_same_views() {
     assert_eq!(signer.alg_name(), "HashML-DSA-44_with_SHA512");
     signer.do_update(MSG);
     assert_eq!(signer.do_final().unwrap(), sig);
-    let hedged = sk_exp.as_prehash::<SHA512>().sign(&mut DefaultRNG::default(), MSG, CTX).unwrap();
+    let hedged = sk_exp.as_prehash::<SHA512>().sign(MSG, CTX, &mut DefaultRNG::default()).unwrap();
     assert_eq!(pk.as_prehash::<SHA512>().verify(MSG, CTX, &hedged), Ok(()));
 }
 
@@ -315,10 +316,10 @@ fn the_behaviour_matrix() {
     /// cells.
     fn sign_cell<A, SK, AW, PKW, const N: usize>(sk: &SK, pk_waived: &PKW) -> &'static str
     where
-        A: PreHashAlgorithm,
+        A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
         A::Hash: CollisionResistantHash,
         SK: PreHashSigningKey<A, N> + DeterministicPreHashSigningKey<A, N>,
-        AW: SignatureAlgorithm,
+        AW: for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
         PKW: OneShotVerifyingKey<AW, N>,
     {
         let ph = A::Hash::hash(MSG);
@@ -328,9 +329,9 @@ fn the_behaviour_matrix() {
         }
         let outcome = cell(det);
         assert_eq!(cell(sk.create_signer_deterministic(CTX).map(|_| ())), outcome);
-        assert_eq!(cell(sk.create_signer(&mut DefaultRNG::default(), CTX).map(|_| ())), outcome);
-        assert_eq!(cell(sk.sign(&mut DefaultRNG::default(), MSG, CTX)), outcome);
-        assert_eq!(cell(sk.sign_ph(&mut DefaultRNG::default(), &ph, CTX)), outcome);
+        assert_eq!(cell(sk.create_signer(CTX, &mut DefaultRNG::default()).map(|_| ())), outcome);
+        assert_eq!(cell(sk.sign(MSG, CTX, &mut DefaultRNG::default())), outcome);
+        assert_eq!(cell(sk.sign_ph(&ph, CTX, &mut DefaultRNG::default())), outcome);
         assert_eq!(cell(sk.sign_ph_deterministic(&ph, CTX)), outcome);
         outcome
     }
@@ -338,9 +339,9 @@ fn the_behaviour_matrix() {
     /// `sk_signs`, a view that signs over the same bare hash.
     fn verify_cell<A, PK, AS, SKS, const N: usize>(pk: &PK, sk_signs: &SKS) -> &'static str
     where
-        A: PreHashAlgorithm,
+        A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
         PK: PreHashVerifyingKey<A, N>,
-        AS: SignatureAlgorithm,
+        AS: for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
         SKS: DeterministicOneShotSigningKey<AS, N>,
     {
         let sig = sk_signs.sign_deterministic(MSG, CTX).unwrap();
@@ -409,9 +410,9 @@ fn the_behaviour_matrix() {
 
     let (pk44, sk44): (MLDSA44PublicKey, MLDSA44PrivateKey) = key_pair();
     let (pk65, sk65): (MLDSA65PublicKey, MLDSA65PrivateKey) =
-        MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+        MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let (pk87, sk87): (MLDSA87PublicKey, MLDSA87PrivateKey) =
-        MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
+        MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let mut table = String::new();
     for rows in [rows!("44", sk44, pk44), rows!("65", sk65, pk65), rows!("87", sk87, pk87)] {
         for (set, hash, cells) in rows {

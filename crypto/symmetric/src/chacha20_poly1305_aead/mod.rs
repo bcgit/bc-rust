@@ -2,11 +2,11 @@
 //!
 //! [`ChaCha20Poly1305Key`] is the key object: built once from 32 bytes of key material through
 //! [`FromKeyMaterial`], it hands out [`ChaCha20_Poly1305<Encrypting>`] /
-//! [`ChaCha20_Poly1305<Decrypting>`] workers through [`AeadEncryptionKey`] /
-//! [`AeadDecryptionKey`], whose one-shots and the workers' [`AEADCipherEncryptor`] /
+//! [`ChaCha20_Poly1305<Decrypting>`] workers through [`AEADEncryptionKey`] /
+//! [`AEADDecryptionKey`], whose one-shots and the workers' [`AEADCipherEncryptor`] /
 //! [`AEADCipherDecryptor`] streaming methods take the 16-byte tag inline or detached. Keys are 32
 //! bytes and nonces 12 bytes. Encryption draws the nonce from the RNG it is given; protocols that
-//! supply their own may use [`AeadEncryptionKey::create_encryptor_nonce`], taking responsibility
+//! supply their own may use [`AEADEncryptionKey::create_encryptor_nonce`], taking responsibility
 //! for nonce uniqueness. A key/nonce may encrypt at most `64 * (2^32 - 1)` bytes. AAD must precede
 //! all non-empty data updates; an empty data update, like empty AAD, is a no-op. Secret state is
 //! zeroized on drop; streaming and output-buffer methods do not allocate. This is the IETF
@@ -20,7 +20,7 @@
 //! ```
 //! use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let material = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey).unwrap();
@@ -38,7 +38,7 @@
 //! ```
 //! use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-//! use bouncycastle_core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey, FromKeyMaterial};
+//! use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 //! use bouncycastle_core::traits::{
 //!     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 //! };
@@ -88,12 +88,12 @@
 //! | `do_update_aad` | 152 B | 152 B |
 //! | `do_encrypt_out` / `do_decrypt_out` | 328 B | 472 B |
 //! | `do_encrypt_final` / `do_decrypt_final` | 488 B | 888 B |
-//! | `encrypt_with_aad_out` / `decrypt_with_aad_out` (one-shots) | 1800 B | 1640 B |
+//! | `encrypt_out` / `decrypt_out` (one-shots) | 1800 B | 1640 B |
 //!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - Never reuse a nonce under the same key. The key's `create_encryptor` and its one-shots draw
-//!   one; a caller of [`AeadEncryptionKey::create_encryptor_nonce`] or the `_nonce` one-shots is
+//!   one; a caller of [`AEADEncryptionKey::create_encryptor_nonce`] or the `_nonce` one-shots is
 //!   responsible for uniqueness. Reuse exposes the XOR of the plaintexts and lets an attacker forge
 //!   tags.
 //! - Streaming decryption releases **unauthenticated** bytes: do not use them until finalization
@@ -110,7 +110,7 @@ use bouncycastle_core::hazmat::{KeyStream, finish_token};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AeadDecryptionKey, AeadEncryptionKey, AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
     FromKeyMaterial,
 };
 use bouncycastle_core::traits::{
@@ -137,7 +137,7 @@ pub const MAX_MESSAGE_LEN: u64 = u32::MAX as u64 * 64;
 /// ```compile_fail
 /// # use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 /// # use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// # use bouncycastle_core::symmetric_key::{AeadDecryptionKey, FromKeyMaterial};
+/// # use bouncycastle_core::symmetric_key::{AEADDecryptionKey, FromKeyMaterial};
 /// # use bouncycastle_core::traits::{SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 /// # let material = KeyMaterial::<32>::from_bytes_as_type(&[7; 32], KeyType::SymmetricCipherKey).unwrap();
 /// # let key = ChaCha20Poly1305Key::from_key_material(&material).unwrap();
@@ -175,7 +175,7 @@ pub struct ChaCha20_Poly1305<'k, Dir> {
     data_started: bool,
     // Decrypting only: the newest up to `TAG_LEN` bytes of ciphertext, not yet released because
     // they may be the inline tag. Ciphertext, so not a `Secret`; the encrypting side carries them
-    // unused, as `Gcm` and `Ascon_AEAD128` do.
+    // unused, as `GCMWorker` and `Ascon_AEAD128` do.
     held: [u8; TAG_LEN],
     held_len: usize,
 }
@@ -304,7 +304,7 @@ impl ChaCha20_Poly1305<'_, Encrypting> {
     }
 
     /// A whole message encrypted where it lies, tag detached: the body of the key's
-    /// [`AeadInPlaceEncryptionKey`] methods, on a worker nothing has been fed to. On an error
+    /// [`AEADInPlaceEncryptionKey`] methods, on a worker nothing has been fed to. On an error
     /// `buf` is unchanged.
     fn encrypt_message_inplace(
         &mut self,
@@ -342,7 +342,7 @@ impl ChaCha20_Poly1305<'_, Decrypting> {
     }
 
     /// A whole message decrypted where it lies and checked against `tag`: the body of the key's
-    /// [`AeadInPlaceDecryptionKey`] method, on a worker nothing has been fed to. On any error
+    /// [`AEADInPlaceDecryptionKey`] method, on a worker nothing has been fed to. On any error
     /// `buf` is zeroized, since it may hold plaintext the tag has not vouched for.
     fn decrypt_message_inplace(
         &mut self,
@@ -544,7 +544,7 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Poly1305Key {
     }
 }
 
-impl AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly1305Key {
+impl AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly1305Key {
     type Encryptor<'k>
         = ChaCha20_Poly1305<'k, Encrypting>
     where
@@ -565,7 +565,7 @@ impl AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly130
     }
 }
 
-impl AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly1305Key {
+impl AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly1305Key {
     type Decryptor<'k>
         = ChaCha20_Poly1305<'k, Decrypting>
     where
@@ -576,16 +576,16 @@ impl AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly130
     }
 }
 
-impl AeadInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305Key {
+impl AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305Key {
     fn encrypt_detached_inplace(
         &self,
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError> {
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
         let (nonce, mut enc) = self.create_encryptor(rng)?;
         let tag = enc.encrypt_message_inplace(&finish_token(), aad, buf)?;
-        Ok((nonce, tag))
+        Ok((nonce, buf.len(), tag))
     }
 
     fn encrypt_detached_inplace_nonce(
@@ -593,20 +593,26 @@ impl AeadInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305K
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
-        self.create_encryptor_nonce(nonce).encrypt_message_inplace(&finish_token(), aad, buf)
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        let tag = self.create_encryptor_nonce(nonce).encrypt_message_inplace(
+            &finish_token(),
+            aad,
+            buf,
+        )?;
+        Ok((buf.len(), tag))
     }
 }
 
-impl AeadInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305Key {
+impl AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305Key {
     fn decrypt_detached_inplace(
         &self,
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
-        self.create_decryptor(nonce).decrypt_message_inplace(&finish_token(), aad, buf, tag)
+    ) -> Result<usize, SymmetricCipherError> {
+        self.create_decryptor(nonce).decrypt_message_inplace(&finish_token(), aad, buf, tag)?;
+        Ok(buf.len())
     }
 }
 

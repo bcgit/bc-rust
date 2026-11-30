@@ -3,7 +3,16 @@
 //! written returned, so an RNG that writes half and says so must not have its zeros used as
 //! half of a prime candidate, a salt, an OAEP seed, a transported key or a secret value.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
+use bouncycastle_modexp::rsa::RSAKEMPrivateKey;
+
+use bouncycastle_modexp::rsa::RSAPrivateKey;
+
+use bouncycastle_modexp::rsa::RSASSA_PSS;
+
 use bouncycastle_core::errors::{KEMError, KeyTransportError, RNGError, SignatureError};
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::EncapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::key_transport_key::KeyTransportEncryptingKey;
@@ -11,13 +20,13 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{OneShotSigningKey, SigningKey};
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_modexp::rsa::OAEPParams;
 use bouncycastle_modexp::rsa::RSA2048;
+use bouncycastle_modexp::rsa::RSAPrivateComponents;
+use bouncycastle_modexp::rsa::RSASigningSize;
 use bouncycastle_modexp::rsa::keygen::is_probable_prime;
-use bouncycastle_modexp::rsa::keys::RsaPrivateComponents;
-use bouncycastle_modexp::rsa::rsa_2048::{RSA2048KEMPublicKey, RSASSA_PSS_SHA256};
-use bouncycastle_modexp::rsa::rsaes_oaep::OaepParams;
-use bouncycastle_modexp::rsa::rsassa::sign_from_hash;
-use bouncycastle_modexp::rsa::size::{KemKeyPair, RsaSigningSize, SignatureKeyPair};
+use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PSS_SHA256, RSA2048KEMPublicKey};
+use bouncycastle_modexp::rsa::sign_from_hash;
 use core::num::NonZeroUsize;
 
 // A genuine RSA-2048 key: the first SHA-256 group of Wycheproof's
@@ -91,11 +100,11 @@ fn key_generation_refuses_a_short_draw() {
     assert_eq!(RSA2048::keygen(&mut rng).unwrap_err(), SignatureError::RNGError(SHORT));
     assert_eq!(rng.draws, 1);
     assert!(matches!(
-        RSA2048::generate_pss_signature_key_pair::<SHA256>(&mut WritesHalf { draws: 0 }),
+        RSAPrivateKey::<RSASSA_PSS<RSA2048, SHA256>>::generate(&mut WritesHalf { draws: 0 }),
         Err(SignatureError::RNGError(SHORT))
     ));
     assert!(matches!(
-        RSA2048::generate_kem_key_pair(&mut WritesHalf { draws: 0 }),
+        RSAKEMPrivateKey::<RSA2048>::generate(&mut WritesHalf { draws: 0 }),
         Err(KEMError::RNGError(SHORT))
     ));
     // 2^127 - 1 is prime and has no factor below the trial-division bound, so the test goes
@@ -116,20 +125,20 @@ fn key_generation_refuses_a_short_draw() {
 #[test]
 fn pss_signing_refuses_a_short_salt() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
-            .into_key::<RSASSA_PSS_SHA256>();
+            .into_key::<RSA2048_PSS_SHA256>();
     assert!(matches!(
-        sk.create_signer(&mut WritesHalf { draws: 0 }, None),
+        sk.create_signer((), &mut WritesHalf { draws: 0 }),
         Err(SignatureError::RNGError(SHORT))
     ));
     assert_eq!(
-        sk.sign(&mut WritesHalf { draws: 0 }, b"message", None),
+        sk.sign(b"message", (), &mut WritesHalf { draws: 0 }),
         Err(SignatureError::RNGError(SHORT))
     );
     let mut sig = [0xFFu8; 256];
     assert_eq!(
-        sk.sign_out(&mut WritesHalf { draws: 0 }, b"message", None, &mut sig),
+        sk.sign_out(b"message", (), &mut WritesHalf { draws: 0 }, &mut sig),
         Err(SignatureError::RNGError(SHORT))
     );
     assert_eq!(sig, [0u8; 256]);
@@ -144,10 +153,10 @@ fn pss_signing_refuses_a_short_salt() {
 #[test]
 fn oaep_refuses_a_short_key_and_a_short_seed() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap();
     let pk = RSA2048KEMPublicKey::new(sk.n(), 65537).unwrap();
-    let params = OaepParams::<SHA256>::new(b"label");
+    let params = OAEPParams::<SHA256>::new(b"label");
 
     // As a KEM the first draw is the key.
     let mut ct = [0xFFu8; 256];
@@ -179,15 +188,21 @@ fn oaep_refuses_a_short_key_and_a_short_seed() {
 #[test]
 fn rsasve_refuses_a_short_secret_value() {
     let sk =
-        RsaPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap();
     let pk = RSA2048KEMPublicKey::new(sk.n(), 65537).unwrap();
     let mut ct = [0xFFu8; 256];
     let mut ss = KeyMaterial::<256>::from_bytes(&[0xEE; 256]).unwrap();
     let mut rng = WritesHalf { draws: 0 };
-    assert_eq!(pk.encaps_out(&mut rng, (), &mut ct, &mut ss), Err(KEMError::RNGError(SHORT)));
+    assert_eq!(
+        pk.encaps_out(&mut rng, RawSharedSecret, &mut ct, &mut ss),
+        Err(KEMError::RNGError(SHORT))
+    );
     assert_eq!(rng.draws, 1);
     assert_eq!(ct, [0u8; 256]);
     assert_eq!(ss.key_type(), KeyType::Zeroized);
-    assert!(matches!(pk.encaps(&mut WritesHalf { draws: 0 }, ()), Err(KEMError::RNGError(SHORT))));
+    assert!(matches!(
+        pk.encaps(&mut WritesHalf { draws: 0 }, RawSharedSecret),
+        Err(KEMError::RNGError(SHORT))
+    ));
 }

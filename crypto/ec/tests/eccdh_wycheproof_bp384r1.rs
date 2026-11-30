@@ -6,7 +6,7 @@ mod wycheproof_common;
 
 use bouncycastle_ec::Bp384r1;
 use bouncycastle_ec::curve::Curve;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 
 #[test]
 fn ecdh_brainpoolp384r1_test() {

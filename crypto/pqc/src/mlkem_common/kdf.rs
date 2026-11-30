@@ -1,13 +1,13 @@
 //! ML-KEM with its shared secret derived through a KDF: the algorithm markers, the pairing
 //! of a parameter set with its KDF that the two ML-KEM modules implement the KEM roles over, with
-//! [`KdfParams`] as the parameters, and the workers those roles hand out.
+//! [`KDFParams`] as the parameters, and the workers those roles hand out.
 //!
 //! The derived key is KDF(𝐾, info), of the length the parameters name: 𝐾 is the shared secret
 //! key of FIPS 203 Algorithm 17 (ML-KEM.Encaps_internal), the KDF's input key material, and the
-//! KDF's description, the info and the length are the caller's [`KdfParams`], the length anything
+//! KDF's description, the info and the length are the caller's [`KDFParams`], the length anything
 //! from one byte to 255 hash outputs (RFC 5869 Section 2.3), checked when a worker is made or a
 //! derivation compiled. For the HKDF pairings that is HKDF-Hash(salt, 𝐾, info), the salt the
-//! description names ([`HkdfDescription`]), readable there by a key that cannot run the
+//! description names ([`HKDFDescription`]), readable there by a key that cannot run the
 //! derivation itself. The length is part of the protocol's
 //! agreement as the info is, and it is not folded into the info: the key at one length is a
 //! prefix of the key at a longer one under the same info (RFC 5869 Section 2.3), so a protocol
@@ -18,8 +18,8 @@
 //!
 //! The pairings are [`MLKEM512_HKDF_SHA256`], [`MLKEM768_HKDF_SHA512`] and
 //! [`MLKEM1024_HKDF_SHA512`]: the key types of either module implement the roles over
-//! `KdfParams<'p, HkdfDescription<'s, SHA256>, LEN>` for ML-KEM-512 and over
-//! `KdfParams<'p, HkdfDescription<'s, SHA512>, LEN>` for the other two, so the parameter type selects the algorithm and the length at the call. A marker's strength is the
+//! `KDFParams<'p, HKDFDescription<'s, SHA256>, LEN>` for ML-KEM-512 and over
+//! `KDFParams<'p, HKDFDescription<'s, SHA512>, LEN>` for the other two, so the parameter type selects the algorithm and the length at the call. A marker's strength is the
 //! lesser of the parameter set's and the KDF's, and the derived key carries no more than it, and
 //! no more than its length holds (a key under 14 bytes carries none): HKDF credits the
 //! 32-byte 𝐾 as seeding it fully, and caps the output at 𝐾's strength; the pairing then caps the
@@ -31,14 +31,14 @@ use crate::mlkem_common::params::{
     MLKEM512Params, MLKEM768Params, MLKEM1024Params, MLKEMParamsBase,
 };
 use bouncycastle_core::errors::KEMError;
-use bouncycastle_core::kdf_params::{KdfDescription, KdfParams};
+use bouncycastle_core::kdf_params::{KDFDescription, KDFParams};
 use bouncycastle_core::kem_key::KEMAlgorithm;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
     Algorithm, HashAlgParams, KDF, KEMDecapsulator, KEMEncapsulator, RNG,
 };
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::hkdf::{HKDF_SHA256, HKDF_SHA512};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use core::marker::PhantomData;
@@ -63,7 +63,7 @@ const fn min_strength(a: SecurityStrength, b: SecurityStrength) -> SecurityStren
 }
 
 /// ML-KEM-512 with the shared secret derived through HKDF-SHA256: the algorithm a plain
-/// ML-KEM-512 key runs when made into a worker from `KdfParams<'p, HkdfDescription<'s, SHA256>, LEN>`.
+/// ML-KEM-512 key runs when made into a worker from `KDFParams<'p, HKDFDescription<'s, SHA256>, LEN>`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MLKEM512_HKDF_SHA256;
@@ -77,7 +77,7 @@ impl Algorithm for MLKEM512_HKDF_SHA256 {
 impl KEMAlgorithm for MLKEM512_HKDF_SHA256 {}
 
 /// ML-KEM-768 with the shared secret derived through HKDF-SHA512: the algorithm a plain
-/// ML-KEM-768 key runs when made into a worker from `KdfParams<'p, HkdfDescription<'s, SHA512>, LEN>`.
+/// ML-KEM-768 key runs when made into a worker from `KDFParams<'p, HKDFDescription<'s, SHA512>, LEN>`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MLKEM768_HKDF_SHA512;
@@ -91,7 +91,7 @@ impl Algorithm for MLKEM768_HKDF_SHA512 {
 impl KEMAlgorithm for MLKEM768_HKDF_SHA512 {}
 
 /// ML-KEM-1024 with the shared secret derived through HKDF-SHA512: the algorithm a plain
-/// ML-KEM-1024 key runs when made into a worker from `KdfParams<'p, HkdfDescription<'s, SHA512>, LEN>`.
+/// ML-KEM-1024 key runs when made into a worker from `KDFParams<'p, HKDFDescription<'s, SHA512>, LEN>`.
 #[allow(non_camel_case_types)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MLKEM1024_HKDF_SHA512;
@@ -108,43 +108,43 @@ impl KEMAlgorithm for MLKEM1024_HKDF_SHA512 {}
 /// which is generic over the KDF, cannot be implemented outside this crate: the orphan rule
 /// would otherwise let a downstream crate pair a parameter set with a KDF of its own, under any
 /// name and strength, and the blanket role impls of both ML-KEM modules would take it.
-pub trait PairedKdf: sealed::Sealed {
+pub trait PairedKDF: sealed::Sealed {
     /// The most bytes one derivation produces: 255 hash outputs for HKDF (RFC 5869 Section 2.3).
     const MAX_LEN: usize;
 }
 
-impl PairedKdf for HkdfDescription<'_, SHA256> {
+impl PairedKDF for HKDFDescription<'_, SHA256> {
     const MAX_LEN: usize = 255 * SHA256::OUTPUT_LEN;
 }
-impl PairedKdf for HkdfDescription<'_, SHA512> {
+impl PairedKDF for HKDFDescription<'_, SHA512> {
     const MAX_LEN: usize = 255 * SHA512::OUTPUT_LEN;
 }
 
 mod sealed {
-    use bouncycastle_digest::hkdf::HkdfDescription;
+    use bouncycastle_digest::hkdf::HKDFDescription;
     use bouncycastle_digest::sha2::{SHA256, SHA512};
     pub trait Sealed {}
-    impl Sealed for HkdfDescription<'_, SHA256> {}
-    impl Sealed for HkdfDescription<'_, SHA512> {}
+    impl Sealed for HKDFDescription<'_, SHA256> {}
+    impl Sealed for HKDFDescription<'_, SHA512> {}
 }
 
-/// A parameter set paired with its KDF: `P: MLKEMKdfPairing<D, SS_LEN>` has one solution per
+/// A parameter set paired with its KDF: `P: MLKEMKDFPairing<D, SS_LEN>` has one solution per
 /// parameter set and length, so a role impl generic over `D` and `SS_LEN` and bound on it takes
-/// both from the parameter type, `KdfParams<'p, D, SS_LEN>`. The length is the caller's, from one
-/// byte to the KDF's [`PairedKdf::MAX_LEN`], checked by [`MLKEMKdfPairing::LEN_CHECK`] when a
+/// both from the parameter type, `KDFParams<'p, D, SS_LEN>`. The length is the caller's, from one
+/// byte to the KDF's [`PairedKDF::MAX_LEN`], checked by [`MLKEMKDFPairing::LEN_CHECK`] when a
 /// worker is made or a derivation compiled. Sealed on both sides,
-/// through [`MLKEMParamsBase`] and [`PairedKdf`]; the three impls are the pairings the library
+/// through [`MLKEMParamsBase`] and [`PairedKDF`]; the three impls are the pairings the library
 /// supports, so a key under a KDF it is not paired with has no role, and
-/// `pk.encaps(&mut rng, params)` with the wrong `KdfParams` is a compile error. The derivation
+/// `pk.encaps(&mut rng, params)` with the wrong `KDFParams` is a compile error. The derivation
 /// is the same for every pairing, so it is provided here.
-pub trait MLKEMKdfPairing<D: KdfDescription + PairedKdf + ?Sized, const SS_LEN: usize>:
+pub trait MLKEMKDFPairing<D: KDFDescription + PairedKDF + ?Sized, const SS_LEN: usize>:
     MLKEMParamsBase
 {
     /// The algorithm the pairing is.
     type Algorithm: KEMAlgorithm;
 
     /// The length check, a compile-time error where it is evaluated: `SS_LEN` is from one byte
-    /// to the KDF's [`PairedKdf::MAX_LEN`]. The role impls evaluate it when a worker is made,
+    /// to the KDF's [`PairedKDF::MAX_LEN`]. The role impls evaluate it when a worker is made,
     /// and [`derive`](Self::derive) does, so no worker exists at a length no derivation accepts.
     const LEN_CHECK: () = assert!(
         SS_LEN > 0 && SS_LEN <= D::MAX_LEN,
@@ -160,7 +160,7 @@ pub trait MLKEMKdfPairing<D: KdfDescription + PairedKdf + ?Sized, const SS_LEN: 
     /// description or deriving; [`KEMError::GenericError`] if it writes anything but `SS_LEN`
     /// bytes. `out` is left zeroized.
     fn derive(
-        params: KdfParams<'_, D, SS_LEN>,
+        params: KDFParams<'_, D, SS_LEN>,
         K: &KeyMaterial<MLKEM_SS_LEN>,
         out: &mut KeyMaterial<SS_LEN>,
     ) -> Result<(), KEMError> {
@@ -189,20 +189,20 @@ pub trait MLKEMKdfPairing<D: KdfDescription + PairedKdf + ?Sized, const SS_LEN: 
     }
 }
 
-impl<const SS_LEN: usize> MLKEMKdfPairing<HkdfDescription<'_, SHA256>, SS_LEN> for MLKEM512Params {
+impl<const SS_LEN: usize> MLKEMKDFPairing<HKDFDescription<'_, SHA256>, SS_LEN> for MLKEM512Params {
     type Algorithm = MLKEM512_HKDF_SHA256;
 }
 
-impl<const SS_LEN: usize> MLKEMKdfPairing<HkdfDescription<'_, SHA512>, SS_LEN> for MLKEM768Params {
+impl<const SS_LEN: usize> MLKEMKDFPairing<HKDFDescription<'_, SHA512>, SS_LEN> for MLKEM768Params {
     type Algorithm = MLKEM768_HKDF_SHA512;
 }
 
-impl<const SS_LEN: usize> MLKEMKdfPairing<HkdfDescription<'_, SHA512>, SS_LEN> for MLKEM1024Params {
+impl<const SS_LEN: usize> MLKEMKDFPairing<HKDFDescription<'_, SHA512>, SS_LEN> for MLKEM1024Params {
     type Algorithm = MLKEM1024_HKDF_SHA512;
 }
 
 /// The plain ML-KEM encapsulation of a public key, which is where the two ML-KEM modules
-/// differ: each implements it for its key types, and [`MLKEMKdfEncapsulator`] derives from the 𝐾
+/// differ: each implements it for its key types, and [`MLKEMKDFEncapsulator`] derives from the 𝐾
 /// it returns. Its impls are `#[inline(always)]` for the worker's peak stack, which the KDF rows
 /// of the stack harness measure.
 pub(crate) trait PlainEncaps<const CT_LEN: usize> {
@@ -229,52 +229,52 @@ pub(crate) trait PlainDecaps<const CT_LEN: usize> {
 
 /// The encapsulator an ML-KEM public key hands out through
 /// [`EncapsulatingKey`](bouncycastle_core::kem_key::EncapsulatingKey) over
-/// [`KdfParams`]: it borrows the key, holds the parameters, and derives the pairing's key from
+/// [`KDFParams`]: it borrows the key, holds the parameters, and derives the pairing's key from
 /// each encapsulation's 𝐾.
-pub struct MLKEMKdfEncapsulator<
+pub struct MLKEMKDFEncapsulator<
     'k,
     'p,
     P: MLKEMParamsBase,
-    D: KdfDescription + PairedKdf + ?Sized,
+    D: KDFDescription + PairedKDF + ?Sized,
     EK,
     const SS_LEN: usize,
 > {
     ek: &'k EK,
-    params: KdfParams<'p, D, SS_LEN>,
+    params: KDFParams<'p, D, SS_LEN>,
     _phantom: PhantomData<P>,
 }
 
 impl<
     'k,
     'p,
-    P: MLKEMKdfPairing<D, SS_LEN>,
-    D: KdfDescription + PairedKdf + ?Sized,
+    P: MLKEMKDFPairing<D, SS_LEN>,
+    D: KDFDescription + PairedKDF + ?Sized,
     EK,
     const SS_LEN: usize,
-> MLKEMKdfEncapsulator<'k, 'p, P, D, EK, SS_LEN>
+> MLKEMKDFEncapsulator<'k, 'p, P, D, EK, SS_LEN>
 {
     /// For the role impls of the two ML-KEM modules. The length is checked at compile time.
-    pub(crate) fn new(ek: &'k EK, params: KdfParams<'p, D, SS_LEN>) -> Self {
+    pub(crate) fn new(ek: &'k EK, params: KDFParams<'p, D, SS_LEN>) -> Self {
         const { P::LEN_CHECK };
         Self { ek, params, _phantom: PhantomData }
     }
 }
 
-impl<P: MLKEMKdfPairing<D, SS_LEN>, D: KdfDescription + PairedKdf + ?Sized, EK, const SS_LEN: usize>
-    Algorithm for MLKEMKdfEncapsulator<'_, '_, P, D, EK, SS_LEN>
+impl<P: MLKEMKDFPairing<D, SS_LEN>, D: KDFDescription + PairedKDF + ?Sized, EK, const SS_LEN: usize>
+    Algorithm for MLKEMKDFEncapsulator<'_, '_, P, D, EK, SS_LEN>
 {
-    const ALG_NAME: &'static str = <P as MLKEMKdfPairing<D, SS_LEN>>::Algorithm::ALG_NAME;
+    const ALG_NAME: &'static str = <P as MLKEMKDFPairing<D, SS_LEN>>::Algorithm::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength =
-        <P as MLKEMKdfPairing<D, SS_LEN>>::Algorithm::MAX_SECURITY_STRENGTH;
+        <P as MLKEMKDFPairing<D, SS_LEN>>::Algorithm::MAX_SECURITY_STRENGTH;
 }
 
 impl<
-    P: MLKEMKdfPairing<D, SS_LEN>,
-    D: KdfDescription + PairedKdf + ?Sized,
+    P: MLKEMKDFPairing<D, SS_LEN>,
+    D: KDFDescription + PairedKDF + ?Sized,
     EK: PlainEncaps<CT_LEN>,
     const CT_LEN: usize,
     const SS_LEN: usize,
-> KEMEncapsulator<CT_LEN, SS_LEN> for MLKEMKdfEncapsulator<'_, '_, P, D, EK, SS_LEN>
+> KEMEncapsulator<CT_LEN, SS_LEN> for MLKEMKDFEncapsulator<'_, '_, P, D, EK, SS_LEN>
 {
     /// Algorithm 20 ML-KEM.Encaps(ek) for 𝐾 and the ciphertext, then the pairing's KDF over 𝐾.
     fn encaps_out(
@@ -299,52 +299,52 @@ impl<
 
 /// The decapsulator an ML-KEM private key hands out through
 /// [`DecapsulatingKey`](bouncycastle_core::kem_key::DecapsulatingKey) over
-/// [`KdfParams`]: it borrows the key, holds the parameters, and derives the pairing's key from
+/// [`KDFParams`]: it borrows the key, holds the parameters, and derives the pairing's key from
 /// the 𝐾 of each decapsulation.
-pub struct MLKEMKdfDecapsulator<
+pub struct MLKEMKDFDecapsulator<
     'k,
     'p,
     P: MLKEMParamsBase,
-    D: KdfDescription + PairedKdf + ?Sized,
+    D: KDFDescription + PairedKDF + ?Sized,
     DK,
     const SS_LEN: usize,
 > {
     dk: &'k DK,
-    params: KdfParams<'p, D, SS_LEN>,
+    params: KDFParams<'p, D, SS_LEN>,
     _phantom: PhantomData<P>,
 }
 
 impl<
     'k,
     'p,
-    P: MLKEMKdfPairing<D, SS_LEN>,
-    D: KdfDescription + PairedKdf + ?Sized,
+    P: MLKEMKDFPairing<D, SS_LEN>,
+    D: KDFDescription + PairedKDF + ?Sized,
     DK,
     const SS_LEN: usize,
-> MLKEMKdfDecapsulator<'k, 'p, P, D, DK, SS_LEN>
+> MLKEMKDFDecapsulator<'k, 'p, P, D, DK, SS_LEN>
 {
     /// For the role impls of the two ML-KEM modules. The length is checked at compile time.
-    pub(crate) fn new(dk: &'k DK, params: KdfParams<'p, D, SS_LEN>) -> Self {
+    pub(crate) fn new(dk: &'k DK, params: KDFParams<'p, D, SS_LEN>) -> Self {
         const { P::LEN_CHECK };
         Self { dk, params, _phantom: PhantomData }
     }
 }
 
-impl<P: MLKEMKdfPairing<D, SS_LEN>, D: KdfDescription + PairedKdf + ?Sized, DK, const SS_LEN: usize>
-    Algorithm for MLKEMKdfDecapsulator<'_, '_, P, D, DK, SS_LEN>
+impl<P: MLKEMKDFPairing<D, SS_LEN>, D: KDFDescription + PairedKDF + ?Sized, DK, const SS_LEN: usize>
+    Algorithm for MLKEMKDFDecapsulator<'_, '_, P, D, DK, SS_LEN>
 {
-    const ALG_NAME: &'static str = <P as MLKEMKdfPairing<D, SS_LEN>>::Algorithm::ALG_NAME;
+    const ALG_NAME: &'static str = <P as MLKEMKDFPairing<D, SS_LEN>>::Algorithm::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength =
-        <P as MLKEMKdfPairing<D, SS_LEN>>::Algorithm::MAX_SECURITY_STRENGTH;
+        <P as MLKEMKDFPairing<D, SS_LEN>>::Algorithm::MAX_SECURITY_STRENGTH;
 }
 
 impl<
-    P: MLKEMKdfPairing<D, SS_LEN>,
-    D: KdfDescription + PairedKdf + ?Sized,
+    P: MLKEMKDFPairing<D, SS_LEN>,
+    D: KDFDescription + PairedKDF + ?Sized,
     DK: PlainDecaps<CT_LEN>,
     const CT_LEN: usize,
     const SS_LEN: usize,
-> KEMDecapsulator<CT_LEN, SS_LEN> for MLKEMKdfDecapsulator<'_, '_, P, D, DK, SS_LEN>
+> KEMDecapsulator<CT_LEN, SS_LEN> for MLKEMKDFDecapsulator<'_, '_, P, D, DK, SS_LEN>
 {
     /// Algorithm 21 ML-KEM.Decaps(dk, 𝑐) for 𝐾, then the pairing's KDF over it. ML-KEM rejects
     /// implicitly, so a damaged ciphertext yields a different key, not an error.

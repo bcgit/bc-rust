@@ -4,20 +4,20 @@
 //! `known_answer_large_k` and `n-1` (where `[k]G = -G`) were computed the same way (Python affine
 //! group law, `a = -3`), `random.seed(628917)` for the former.
 
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 use bouncycastle_ec::hazmat::sm2_comb::comb_multiply_base_point;
 use bouncycastle_ec::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
-use bouncycastle_ec::hazmat::sm2_scalar::Sm2Scalar;
+use bouncycastle_ec::hazmat::sm2_scalar::SM2Scalar;
 
-fn scalar(limbs: [u64; 4]) -> Sm2Scalar {
-    Sm2Scalar::from_limbs(limbs)
+fn scalar(limbs: [u64; 4]) -> SM2Scalar {
+    SM2Scalar::from_limbs(limbs)
 }
 
 fn assert_result_is(k_limbs: [u64; 4], x: [u64; 4], y: [u64; 4]) {
     let result = comb_multiply_base_point(&scalar(k_limbs));
     let (rx, ry) = result.to_affine().expect("[k]G must not be infinity for k in (0, n)");
-    assert_eq!(rx, Sm2FieldElement::from_limbs(x), "x mismatch for k = {k_limbs:x?}");
-    assert_eq!(ry, Sm2FieldElement::from_limbs(y), "y mismatch for k = {k_limbs:x?}");
+    assert_eq!(rx, SM2FieldElement::from_limbs(x), "x mismatch for k = {k_limbs:x?}");
+    assert_eq!(ry, SM2FieldElement::from_limbs(y), "y mismatch for k = {k_limbs:x?}");
 }
 
 #[test]

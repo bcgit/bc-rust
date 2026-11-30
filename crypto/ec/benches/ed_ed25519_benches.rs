@@ -2,8 +2,9 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 };
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle_ec::ed::ed25519::{Ed25519PrivateKey, Ed25519PublicKey, keygen};
+use bouncycastle_ec::ed::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 
@@ -16,13 +17,15 @@ const MSG_LENS: [usize; 2] = [64, 16 * 1024];
 const SEED: [u8; 32] = [0x2A; 32];
 
 fn bench_ed25519_keys(c: &mut Criterion) {
-    let (pk, sk) = keygen(&mut FixedSeedRNG::new(SEED)).unwrap();
+    let (pk, sk) = Ed25519PrivateKey::generate(&mut FixedSeedRNG::new(SEED)).unwrap();
     let sk_bytes = sk.encode();
     let pk_bytes = pk.encode();
 
     let mut group = c.benchmark_group("ed25519_keys");
     group.bench_function("keygen", |b| {
-        b.iter(|| black_box(keygen(&mut FixedSeedRNG::new(black_box(SEED))).unwrap()))
+        b.iter(|| {
+            black_box(Ed25519PrivateKey::generate(&mut FixedSeedRNG::new(black_box(SEED))).unwrap())
+        })
     });
     // Key expansion: SHA-512 and a fixed-base multiplication.
     group.bench_function("sk_from_bytes", |b| {
@@ -38,19 +41,19 @@ fn bench_ed25519_keys(c: &mut Criterion) {
 
 /// Ed25519 through the one-shots, its only form.
 fn bench_ed25519(c: &mut Criterion) {
-    let (pk, sk) = keygen(&mut FixedSeedRNG::new(SEED)).unwrap();
+    let (pk, sk) = Ed25519PrivateKey::generate(&mut FixedSeedRNG::new(SEED)).unwrap();
 
     let mut group = c.benchmark_group("ed25519");
     for len in MSG_LENS {
         let msg = vec![0xA5u8; len];
-        let sig = sk.sign_deterministic(&msg, None).unwrap();
+        let sig = sk.sign_deterministic(&msg, ()).unwrap();
 
         group.throughput(Throughput::Bytes(len as u64));
         group.bench_with_input(BenchmarkId::new("sign", len), &msg, |b, msg| {
-            b.iter(|| black_box(black_box(&sk).sign_deterministic(black_box(msg), None).unwrap()))
+            b.iter(|| black_box(black_box(&sk).sign_deterministic(black_box(msg), ()).unwrap()))
         });
         group.bench_with_input(BenchmarkId::new("verify", len), &msg, |b, msg| {
-            b.iter(|| black_box(&pk).verify(black_box(msg), None, black_box(&sig)).unwrap())
+            b.iter(|| black_box(&pk).verify(black_box(msg), (), black_box(&sig)).unwrap())
         });
     }
     group.finish();
@@ -58,12 +61,12 @@ fn bench_ed25519(c: &mut Criterion) {
 
 /// Ed25519ph through the workers; its one-shots run the same workers.
 fn bench_ed25519ph(c: &mut Criterion) {
-    let (pk, sk) = keygen(&mut FixedSeedRNG::new(SEED)).unwrap();
+    let (pk, sk) = Ed25519PrivateKey::generate(&mut FixedSeedRNG::new(SEED)).unwrap();
 
     let mut group = c.benchmark_group("ed25519ph");
     for len in MSG_LENS {
         let msg = vec![0xA5u8; len];
-        let mut signer = sk.as_prehash().create_signer_deterministic(None).unwrap();
+        let mut signer = sk.as_prehash().create_signer_deterministic(b"").unwrap();
         signer.do_update(&msg);
         let sig = signer.do_final().unwrap();
 
@@ -71,14 +74,14 @@ fn bench_ed25519ph(c: &mut Criterion) {
         group.bench_with_input(BenchmarkId::new("sign", len), &msg, |b, msg| {
             b.iter(|| {
                 let mut signer =
-                    black_box(&sk).as_prehash().create_signer_deterministic(None).unwrap();
+                    black_box(&sk).as_prehash().create_signer_deterministic(b"").unwrap();
                 signer.do_update(black_box(msg));
                 black_box(signer.do_final().unwrap())
             })
         });
         group.bench_with_input(BenchmarkId::new("verify", len), &msg, |b, msg| {
             b.iter(|| {
-                let mut verifier = black_box(&pk).as_prehash().create_verifier(None).unwrap();
+                let mut verifier = black_box(&pk).as_prehash().create_verifier(b"").unwrap();
                 verifier.do_update(black_box(msg));
                 verifier.do_verify_final(black_box(&sig)).unwrap()
             })

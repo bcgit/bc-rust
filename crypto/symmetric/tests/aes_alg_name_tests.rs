@@ -20,8 +20,8 @@ use bouncycastle_symmetric::aes::{
     AES_KWP_192, AES_KWP_256, AES_OFB_128, AES_OFB_192, AES_OFB_256, AES128Key, CCM_NONCE_LEN,
     CCM_TAG_LEN,
 };
-use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, Ecb};
-use bouncycastle_symmetric::modes::{CBC, Cbc, Gcm, OFB, Ofb};
+use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
+use bouncycastle_symmetric::modes::{CBC, CBCWorker, GCMWorker, OFB, OFBWorker};
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
 };
@@ -191,13 +191,25 @@ fn key_for<M: Mode<AES128Internal>>() -> AES128Key<M> {
 fn the_aliases_name_the_expected_types() {
     assert_eq!(
         size_of::<AES_CBC_128<'_, Encrypting, PKCS7>>(),
-        size_of::<PaddedBlockCipherEncryptor<Cbc<'_, AES128Internal, Encrypting, 16>, PKCS7, 16, 16>>(
-        )
+        size_of::<
+            PaddedBlockCipherEncryptor<
+                CBCWorker<'_, AES128Internal, Encrypting, 16>,
+                PKCS7,
+                16,
+                16,
+            >,
+        >()
     );
     assert_eq!(
         size_of::<AES_CBC_128<'_, Decrypting, PKCS7>>(),
-        size_of::<PaddedBlockCipherDecryptor<Cbc<'_, AES128Internal, Decrypting, 16>, PKCS7, 16, 16>>(
-        )
+        size_of::<
+            PaddedBlockCipherDecryptor<
+                CBCWorker<'_, AES128Internal, Decrypting, 16>,
+                PKCS7,
+                16,
+                16,
+            >,
+        >()
     );
     // The two directions are genuinely different types, so the encryptor and the decryptor do not
     // have to agree in size -- and here they do not, which is itself evidence the projection
@@ -209,22 +221,24 @@ fn the_aliases_name_the_expected_types() {
 
     assert_eq!(
         size_of::<AES_ECB_128<'_, Encrypting, PKCS7>>(),
-        size_of::<PaddedBlockCipherEncryptor<Ecb<'_, AES128Internal, Encrypting, 16>, PKCS7, 0, 16>>(
-        )
+        size_of::<
+            PaddedBlockCipherEncryptor<ECBWorker<'_, AES128Internal, Encrypting, 16>, PKCS7, 0, 16>,
+        >()
     );
     assert_eq!(
         size_of::<AES_ECB_128<'_, Decrypting, PKCS7>>(),
-        size_of::<PaddedBlockCipherDecryptor<Ecb<'_, AES128Internal, Decrypting, 16>, PKCS7, 0, 16>>(
-        )
+        size_of::<
+            PaddedBlockCipherDecryptor<ECBWorker<'_, AES128Internal, Decrypting, 16>, PKCS7, 0, 16>,
+        >()
     );
 
     assert_eq!(
         size_of::<AES_GCM_128<'_, Encrypting>>(),
-        size_of::<Gcm<'_, AES128Internal, Encrypting, 16>>()
+        size_of::<GCMWorker<'_, AES128Internal, Encrypting, 16>>()
     );
     assert_eq!(
         size_of::<AES_GCM_128<'_, Decrypting>>(),
-        size_of::<Gcm<'_, AES128Internal, Decrypting, 16>>()
+        size_of::<GCMWorker<'_, AES128Internal, Decrypting, 16>>()
     );
 
     // ...and the keys hand out exactly those types.
@@ -239,7 +253,7 @@ fn the_aliases_name_the_expected_types() {
     let _: AES_ECB_128<'_, Decrypting, PKCS7> = key.create_decryptor(&no_iv);
     assert_eq!(
         size_of::<AES_OFB_128<'_, Encrypting>>(),
-        size_of::<Ofb<'_, AES128Internal, Encrypting, 16>>()
+        size_of::<OFBWorker<'_, AES128Internal, Encrypting, 16>>()
     );
     let key = key_for::<OFB>();
     let (iv, enc) = key.create_encryptor(&mut rng).unwrap();

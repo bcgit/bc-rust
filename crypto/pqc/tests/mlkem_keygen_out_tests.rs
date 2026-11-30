@@ -8,10 +8,10 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{KEMDecapsulator, PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::FailingRNG;
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pqc::mlkem::{
-    KdfParams, KeyLen, MLKEM512, MLKEM512_CT_LEN, MLKEM512_HKDF_SHA256_SS_LEN, MLKEM512_PK_LEN,
+    KDFParams, KeyLen, MLKEM512, MLKEM512_CT_LEN, MLKEM512_HKDF_SHA256_SS_LEN, MLKEM512_PK_LEN,
     MLKEM512PrivateKey, MLKEM512PrivateKeyExpanded, MLKEM768, MLKEM768_CT_LEN,
     MLKEM768_HKDF_SHA512_SS_LEN, MLKEM768_PK_LEN, MLKEM768PrivateKey, MLKEM768PrivateKeyExpanded,
     MLKEM1024, MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEM1024PrivateKey,
@@ -61,7 +61,7 @@ macro_rules! keygen_out_tests {
                 assert_eq!(sk_out.pk().unwrap().encode(), pk.encode());
                 assert_eq!(sk_out.encode(), sk.encode());
 
-                let (ss, ct) = sk_out.pk().unwrap().encaps(&mut rng(), ()).unwrap();
+                let (ct, ss) = sk_out.pk().unwrap().encaps(&mut rng(), ()).unwrap();
                 assert!(sk_out.decaps(&ct, ()).unwrap() == ss);
                 assert!(sk.decaps(&ct, ()).unwrap() == ss);
             }
@@ -228,8 +228,8 @@ macro_rules! kdf_pairing_refuses_a_zeroized_key {
         fn $name() {
             let salt =
                 KeyMaterial::<32>::from_bytes_as_type(&[0x11u8; 32], KeyType::MACKey).unwrap();
-            let hkdf = HkdfDescription::<$hash>::with_salt(&salt).unwrap();
-            let params = KdfParams::new(&hkdf, b"info", KeyLen::<$ss_len>);
+            let hkdf = HKDFDescription::<$hash>::new().with_salt(&salt).unwrap();
+            let params = KDFParams::new(&hkdf, b"info", KeyLen::<$ss_len>);
             let ct = [0u8; $ct_len];
 
             let sk = $sk::zeroized();

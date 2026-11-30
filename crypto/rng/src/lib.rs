@@ -63,8 +63,8 @@
 //! and will therefore compromise any cryptographic operation built on top of those outputs.
 //! You should only be here if your application requires direct control over configuring the internals of the DRBG.
 //!
-//! This crate contains the [`Sp80090ADrbg`] trait, which is intentionally defined here and not in [`bouncycastle_core::traits`]
-//! since misuse of [`Sp80090ADrbg::instantiate`] can completely undermine the security of your entire
+//! This crate contains the [`SP800_90A_DRBG`] trait, which is intentionally defined here and not in [`bouncycastle_core::traits`]
+//! since misuse of [`SP800_90A_DRBG::instantiate`] can completely undermine the security of your entire
 //! cryptographic application. A DRBG with no seed at all comes only from
 //! [`hazmat::NewUninitialized`].
 //!
@@ -74,9 +74,9 @@
 //! * **The entropy input** carries at least the instantiation's security strength in entropy
 //!   (Section 8.6.3: "having less entropy than the assessed amount could be fatal to security"),
 //!   comes from an approved randomness source (Section 8.6.5) and stays secret (Section 8.6.6),
-//!   as does every seed given to [`Sp80090ADrbg::reseed`]. A constant, a serial number or a
+//!   as does every seed given to [`SP800_90A_DRBG::reseed`]. A constant, a serial number or a
 //!   clock reading is not an entropy input.
-//! * **The nonce** is Section 8.6.7's, quoted on [`Sp80090ADrbg::instantiate`]: it does not
+//! * **The nonce** is Section 8.6.7's, quoted on [`SP800_90A_DRBG::instantiate`]: it does not
 //!   repeat across instantiations, and need not be secret. With an empty nonce the entropy
 //!   input carries 3/2 of the security strength instead.
 //! * **The personalization string** (Section 8.7.1) is "optional (but recommended)" and tells
@@ -90,11 +90,11 @@
 //! * `std`, on by default, adds the constructors that seed from the operating system
 //!   (`new_from_os`, `new` and `Default`) and with them the dependency on `getrandom`. It
 //!   implies `alloc`.
-//! * `alloc` adds `Sp80090ADrbg::generate`, which returns a `Vec`.
+//! * `alloc` adds `SP800_90A_DRBG::generate`, which returns a `Vec`.
 //!
 //! With neither (`default-features = false`) the crate links no allocator and draws from no
 //! operating system: a DRBG is made by [`hazmat::NewUninitialized`] and seeded by
-//! [`Sp80090ADrbg::instantiate`], and there is no fallback seed. Neither feature turns on a
+//! [`SP800_90A_DRBG::instantiate`], and there is no fallback seed. Neither feature turns on a
 //! feature of `bouncycastle-core` or `bouncycastle-digest`.
 
 #![no_std]
@@ -139,7 +139,7 @@ pub type Default128BitRNG = HashDRBG_SHA256;
 /// The library's default RNG at the 256-bit security level.
 pub type Default256BitRNG = HashDRBG_SHA512;
 
-/// The shortest non-empty nonce [`Sp80090ADrbg::instantiate`] accepts, in bytes: a 64-bit
+/// The shortest non-empty nonce [`SP800_90A_DRBG::instantiate`] accepts, in bytes: a 64-bit
 /// timestamp, which can meet SP 800-90A Rev. 1 Section 8.6.7 b.
 pub const MIN_NONCE_LEN: usize = 8;
 
@@ -156,7 +156,8 @@ pub const MIN_NONCE_LEN: usize = 8;
 /// to the application). Both are the full reseed of Section 10.1.1.3, so the seed they take must
 /// carry at least the instance's security strength, as at instantiation; there is no automatic
 /// reseed from the OS.
-pub trait Sp80090ADrbg {
+#[allow(non_camel_case_types)]
+pub trait SP800_90A_DRBG {
     /// The input KeyMaterial must be of type [`KeyType::Seed`].
     ///
     /// """
@@ -239,7 +240,7 @@ pub trait Sp80090ADrbg {
     /// with any status other than SUCCESS.
     fn generate_out(&mut self, additional_input: &[u8], out: &mut [u8]) -> Result<usize, RNGError>;
 
-    /// [`Sp80090ADrbg::generate_out`] into a new `Vec` of `len` bytes, with its limits and
+    /// [`SP800_90A_DRBG::generate_out`] into a new `Vec` of `len` bytes, with its limits and
     /// errors. Only available with the `alloc` feature.
     #[cfg(feature = "alloc")]
     fn generate(
@@ -252,7 +253,7 @@ pub trait Sp80090ADrbg {
         Ok(out)
     }
 
-    /// As per [`Sp80090ADrbg::generate_out`], but writes to the provided KeyMaterial, which is
+    /// As per [`SP800_90A_DRBG::generate_out`], but writes to the provided KeyMaterial, which is
     /// filled to capacity and tagged [`KeyType::CryptographicRandom`] at Section 8.4's
     /// `min(output_length, DRBG_security_strength)`. Returns the number of bytes written.
     fn generate_keymaterial_out<K: KeyMaterialTrait + ?Sized>(

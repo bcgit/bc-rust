@@ -1,8 +1,8 @@
 //! Known-answer tests from NIST SP 800-38A Appendix F.3, "CFB Example Vectors".
 //!
 //! Sections **F.3.7 through F.3.12**: CFB8-AES128, CFB8-AES192 and CFB8-AES256, Encrypt and
-//! Decrypt. These are the `s = 8` subsections, the ones [`Cfb8`] implements. The `s = b`
-//! subsections F.3.13-F.3.18 belong to [`Cfb`](bouncycastle_symmetric::modes::Cfb) and are in
+//! Decrypt. These are the `s = 8` subsections, the ones [`CFB8Worker`] implements. The `s = b`
+//! subsections F.3.13-F.3.18 belong to [`CFBWorker`](bouncycastle_symmetric::modes::CFBWorker) and are in
 //! `aes_sp800_38a_cfb_tests.rs`; F.3.1-F.3.6 are CFB1, which this crate does not provide.
 //!
 //! All six share the same IV. The plaintext is the **first 18 bytes** of the Appendix F plaintext:
@@ -280,7 +280,7 @@ fn the_tabulated_blocks_are_the_shift_register() {
 ///
 /// The values below are quoted from **F.3.13 (CFB128-AES128.Encrypt)**, a different subsection from
 /// the ones this file is testing, so agreement on byte 1 is an independent check that the F.3.7
-/// transcription is right, and disagreement on byte 2 is a check that [`Cfb8`] is CFB8 and not
+/// transcription is right, and disagreement on byte 2 is a check that [`CFB8Worker`] is CFB8 and not
 /// CFB128.
 #[test]
 fn cfb8_agrees_with_cfb128_on_the_first_byte_only() {

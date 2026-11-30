@@ -4,7 +4,7 @@
 use std::process::exit;
 
 use bouncycastle::core::hazmat::finish_token;
-use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle::core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle::core::traits::{Hash, MACGenerator};
 use bouncycastle::digest::blake3::{BLAKE3, BLAKE3DeriveKey, BLAKE3KeyedHashKey};
 

@@ -22,7 +22,7 @@
 //!
 //! On a tag failure, `decrypt` has **already written plaintext to stdout**: the inline decryptor
 //! releases bytes as they clear the tail hold-back, well before the tag at the very end of the
-//! stream can be checked. This is the same trade-off `Gcm`'s streaming API documents; a script that
+//! stream can be checked. This is the same trade-off `GCMWorker`'s streaming API documents; a script that
 //! needs to know before acting on the output must use the one-shot instead (not exposed by this
 //! CLI) or check the exit code before trusting anything already written. On failure this command
 //! prints `Error: authentication failed` to stderr and exits non-zero.
@@ -42,7 +42,7 @@
 use crate::helpers::{
     decode_hex_arg, flush_stdout, read_input_file, write_bytes_or_hex, write_stdout,
 };
-use bouncycastle::core::symmetric_key::{AeadDecryptionKey, AeadEncryptionKey};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey};
 use bouncycastle::core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
@@ -79,7 +79,7 @@ pub fn encrypt_aead<
     aad: &[u8],
     output_hex: bool,
 ) where
-    K: AeadEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+    K: AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     let mut enc = match nonce {
         Some(nonce) => key.create_encryptor_nonce(&nonce),
@@ -146,7 +146,7 @@ pub fn decrypt_aead<
     aad: &[u8],
     output_hex: bool,
 ) where
-    K: AeadDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
+    K: AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     let nonce = nonce.unwrap_or_else(|| {
         let mut nonce = [0u8; NONCE_LEN];

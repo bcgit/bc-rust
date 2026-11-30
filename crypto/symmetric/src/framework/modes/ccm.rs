@@ -15,7 +15,7 @@
 //! CCM must know the payload length before it starts (Sec 3). A key bound to [`CCM`] takes the
 //! lengths per message through the AEAD *declared-length* role pair, and the in-place role pair's
 //! one-shots take any length with no second buffer; a key bound to [`CCM_Packet`] fixes them in the type, as the
-//! [`CcmPacketEncryptor`] / [`CcmPacketDecryptor`] streams it hands out do: `DATA_LEN` bytes of payload
+//! [`CCMPacketEncryptor`] / [`CCMPacketDecryptor`] streams it hands out do: `DATA_LEN` bytes of payload
 //! exactly, up to `AAD_LEN` of AAD. The nonce is drawn unless a `_nonce` form is used; CCM needs
 //! it unique, not random (Sec 5.3), so a caller with a counter supplies its own. The AAD is
 //! authenticated but not encrypted, and the tag is the extra output.
@@ -27,7 +27,7 @@
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::errors::SymmetricCipherError;
-//! use bouncycastle_core::hazmat::{AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
+//! use bouncycastle_core::hazmat::{AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
 //! use bouncycastle_symmetric::modes::CCM;
 //!
@@ -43,7 +43,8 @@
 //!
 //! // In place, with the tag detached.
 //! let mut buf = message.to_vec();
-//! let tag = Mode12::encrypt_detached_inplace_nonce(&state, &nonce, header, &mut buf).expect("encryption");
+//! let (_, tag) =
+//!     Mode12::encrypt_detached_inplace_nonce(&state, &nonce, header, &mut buf).expect("encryption");
 //! let ciphertext = buf.clone();
 //! Mode12::decrypt_detached_inplace(&state, &nonce, header, &mut buf, &tag).expect("decryption");
 //! assert_eq!(&buf[..], message);
@@ -101,8 +102,8 @@ use crate::modes::iv::random_iv;
 use crate::stream::{KeyStreamPolicy, StreamCipher};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
-    AeadDeclaredDecryptMode, AeadDeclaredEncryptMode, AeadDecryptMode, AeadEncryptMode,
-    AeadInPlaceDecryptMode, AeadInPlaceEncryptMode, BlockPermutation, ElectronicCodeBook,
+    AEADDeclaredDecryptMode, AEADDeclaredEncryptMode, AEADDecryptMode, AEADEncryptMode,
+    AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, BlockPermutation, ElectronicCodeBook,
     KeyStream, Mode, finish_token,
 };
 use bouncycastle_core::key_material::KeyType;
@@ -121,14 +122,14 @@ use crate::{Decrypting, Direction, Encrypting};
 /// CCM (SP 800-38C) over any [`ElectronicCodeBook`] with a 128-bit block, for Sec 3's "packet
 /// environment, i.e., when all of the data is available in storage before CCM is applied": the
 /// AAD and payload lengths are declared per message, and the nonce is the caller's. Crate-private:
-/// the trait-implementing pair, [`CcmPacketEncryptor`] / [`CcmPacketDecryptor`], is built on it, and the
+/// the trait-implementing pair, [`CCMPacketEncryptor`] / [`CCMPacketDecryptor`], is built on it, and the
 /// [`CCM`] mode's in-place one-shots run it over a message's own length.
 ///
-/// `Dir` is [`Encrypting`] or [`Decrypting`]: `Ccm<'k, P, Encrypting, ..>` has Sec 6.1's
-/// methods and nothing else, and `Ccm<'k, P, Decrypting, ..>` has Sec 6.2's. A.1's shape
+/// `Dir` is [`Encrypting`] or [`Decrypting`]: `CCMWorker<'k, P, Encrypting, ..>` has Sec 6.1's
+/// methods and nothing else, and `CCMWorker<'k, P, Decrypting, ..>` has Sec 6.2's. A.1's shape
 /// conditions on `NONCE_LEN` and `TAG_LEN` are asserted at compile time in `check_shape`, which
 /// every constructor runs; the pair's docs carry the `compile_fail` cases.
-pub(in crate::framework::modes) struct Ccm<
+pub(in crate::framework::modes) struct CCMWorker<
     'k,
     P,
     Dir,
@@ -140,7 +141,7 @@ pub(in crate::framework::modes) struct Ccm<
 {
     // The CTR half (Sec 6.1 steps 5-8): the payload keystream `S1 || S2 || ...`, and the key
     // schedule, which the CBC-MAC half below shares (Sec 5.2).
-    ctr: StreamCipher<CcmKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>, Dir, NONCE_LEN, BLOCK_LEN>,
+    ctr: StreamCipher<CCMKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>, Dir, NONCE_LEN, BLOCK_LEN>,
     // The CBC-MAC chaining value: `Y0` once the constructor has absorbed `B0` (Sec 6.1 step 2),
     // then `Yi` as further blocks arrive (step 3). Bytes are XORed into it in place, so part-way
     // through a block it holds `Yi-1 XOR (the part of Bi seen so far)`.
@@ -165,13 +166,13 @@ pub(in crate::framework::modes) struct Ccm<
 }
 
 impl<'k, P, Dir, const BLOCK_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    Ccm<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>
+    CCMWorker<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
     Dir: Direction,
 {
     /// The spec's `q`: the octet length of the payload-length field `Q`. A.1 requires `n + q = 15`.
-    const Q_LEN: usize = CcmKeyStream::<P, BLOCK_LEN, NONCE_LEN>::Q_LEN;
+    const Q_LEN: usize = CCMKeyStream::<P, BLOCK_LEN, NONCE_LEN>::Q_LEN;
 
     /// The largest payload this parameterization can carry, from A.1's "by definition, p<2^8q".
     ///
@@ -306,7 +307,7 @@ where
     /// The state *before* Sec 6.1 step 1: the keystream is positioned at `S1` and `payload_len`
     /// is owed, but nothing has been absorbed into the CBC-MAC, not even `B0`.
     ///
-    /// Crate-private, for [`CcmPacketEncryptor`] / [`CcmPacketDecryptor`]: the trait constructor they
+    /// Crate-private, for [`CCMPacketEncryptor`] / [`CCMPacketDecryptor`]: the trait constructor they
     /// implement is handed a key and no AAD, and `B0`'s Adata bit (A.2.2: "'0' if a=0 and '1' if
     /// a>0") cannot be set until the AAD is complete. They call [`Self::format_header`] when it
     /// is, and nothing else may touch the MAC before that. `payload_len` must already be at most
@@ -314,7 +315,7 @@ where
     fn from_perm_unformatted(perm: &'k P, nonce: &[u8; NONCE_LEN], payload_len: usize) -> Self {
         Self::check_shape();
         Self {
-            ctr: StreamCipher::from_keystream(CcmKeyStream::from_perm(perm, nonce)),
+            ctr: StreamCipher::from_keystream(CCMKeyStream::from_perm(perm, nonce)),
             // Sec 6.1 step 2 is `Y0 = CIPH_K(B0)`, with no XOR, unlike step 3's `Bi XOR Yi-1`.
             // Starting the chaining value at zero unifies the two: `B0 XOR 0 = B0`, so absorbing
             // `B0` through the same path as every other block yields exactly `Y0`.
@@ -419,7 +420,7 @@ where
             | ((((TAG_LEN - 2) / 2) as u8) << 3)
             | ((Self::Q_LEN - 1) as u8);
         b0[1..1 + NONCE_LEN].copy_from_slice(nonce);
-        CcmKeyStream::<P, BLOCK_LEN, NONCE_LEN>::put_q_field(&mut b0, payload_len);
+        CCMKeyStream::<P, BLOCK_LEN, NONCE_LEN>::put_q_field(&mut b0, payload_len);
         b0
     }
 
@@ -507,7 +508,7 @@ where
         // rather than a plain local that outlives this function's stack frame unzeroed.
         let keystream = self.ctr.keystream();
         let mut s0: Secret<[u8; BLOCK_LEN]> = Secret::new();
-        *s0 = CcmKeyStream::<P, BLOCK_LEN, NONCE_LEN>::counter_block(&keystream.ctr_template, 0);
+        *s0 = CCMKeyStream::<P, BLOCK_LEN, NONCE_LEN>::counter_block(&keystream.ctr_template, 0);
         keystream.perm.encrypt_block(&mut s0);
 
         // `MSB_Tlen` of a byte-aligned value is its first `TAG_LEN` bytes; A.1 makes `t` an octet
@@ -523,7 +524,7 @@ where
 /// Sec 6.1, the generation-encryption process. Present only on the encrypting direction, so a
 /// decryptor cannot be asked to produce a tag.
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    Ccm<'k, P, Encrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN>
+    CCMWorker<'k, P, Encrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -573,7 +574,7 @@ where
 /// Sec 6.2, the decryption-verification process. Present only on the decrypting direction, so an
 /// encryptor cannot be asked to verify a tag.
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    Ccm<'k, P, Decrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN>
+    CCMWorker<'k, P, Decrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -635,7 +636,7 @@ where
 }
 
 impl<'k, P, Dir, const BLOCK_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize> Algorithm
-    for Ccm<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>
+    for CCMWorker<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
     Dir: Direction,
@@ -650,9 +651,9 @@ where
 /// over counter blocks formatted as A.3 specifies.
 ///
 /// Crate-private: CCM's CTR half alone is an unauthenticated cipher, and is only reachable
-/// through `Ccm`. It shares its key schedule with the CBC-MAC half, which reaches it through
+/// through `CCMWorker`. It shares its key schedule with the CBC-MAC half, which reaches it through
 /// [`StreamCipher::keystream`].
-struct CcmKeyStream<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize>
+struct CCMKeyStream<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -667,7 +668,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize>
-    CcmKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
+    CCMKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -694,7 +695,7 @@ where
 
     /// The nonce `N`, read back out of the counter template: A.3 Table 3 puts it in octets
     /// `1 ... 15-q`, which is `1 ... NONCE_LEN` since `n + q = 15`. It is the same `N` that
-    /// `B0` carries (A.2.1 Table 2), so `Ccm::format_header` needs no second copy of it.
+    /// `B0` carries (A.2.1 Table 2), so `CCMWorker::format_header` needs no second copy of it.
     fn nonce(&self) -> [u8; NONCE_LEN] {
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&self.ctr_template[1..1 + NONCE_LEN]);
@@ -705,8 +706,8 @@ where
     /// Table 2) and the counter field of `Ctr_i` (A.3, Table 3), which occupy the same octets.
     ///
     /// `Q_LEN <= 8`, so the low `Q_LEN` bytes of a big-endian `u64` are exactly `[x]_8q`. Nothing
-    /// is ever truncated in a way that matters: `Ccm`'s constructors refuse a payload above
-    /// `Ccm::MAX_PAYLOAD_LEN`, and the counter cannot pass that either, since there is one
+    /// is ever truncated in a way that matters: `CCMWorker`'s constructors refuse a payload above
+    /// `CCMWorker::MAX_PAYLOAD_LEN`, and the counter cannot pass that either, since there is one
     /// counter block per `BLOCK_LEN` payload bytes.
     #[inline]
     fn put_q_field(block: &mut [u8; BLOCK_LEN], x: u64) {
@@ -726,7 +727,7 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize> Algorithm
-    for CcmKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
+    for CCMKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -735,14 +736,14 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize> crate::framework::sealed::Sealed
-    for CcmKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
+    for CCMKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize> KeyStreamPolicy
-    for CcmKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
+    for CCMKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -750,12 +751,12 @@ where
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const NONCE_LEN: usize> KeyStream<NONCE_LEN, BLOCK_LEN>
-    for CcmKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
+    for CCMKeyStream<'k, P, BLOCK_LEN, NONCE_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
     /// Every counter value from `next_ctr` to `2^8q - 1`. Never the binding limit in practice:
-    /// `Ccm`'s constructors cap the payload at `2^8q - 1` bytes, far fewer than that many blocks.
+    /// `CCMWorker`'s constructors cap the payload at `2^8q - 1` bytes, far fewer than that many blocks.
     fn remaining_blocks(&self) -> u64 {
         Self::MAX_COUNTER - self.next_ctr + 1
     }
@@ -773,7 +774,7 @@ where
     }
 }
 
-/// What [`CcmPacketEncryptor`] and [`CcmPacketDecryptor`] share: the `Ccm` state, which the trait
+/// What [`CCMPacketEncryptor`] and [`CCMPacketDecryptor`] share: the `CCMWorker` state, which the trait
 /// constructor builds before it has seen any AAD, and the AAD itself, held back until it is
 /// complete.
 ///
@@ -784,9 +785,9 @@ where
 /// buffer in either adapter, and `AAD_LEN` is its capacity: header-sized, by the caller's choice.
 ///
 /// `DATA_LEN` is an exact length, not a capacity, and is committed to `B0` here: the payload
-/// then streams through `Ccm`'s own `owed` accounting, which refuses more and whose finals
+/// then streams through `CCMWorker`'s own `owed` accounting, which refuses more and whose finals
 /// refuse less.
-struct CcmAdapter<
+struct CCMAdapter<
     'k,
     P,
     Dir,
@@ -798,7 +799,7 @@ struct CcmAdapter<
 > where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
-    ccm: Ccm<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>,
+    ccm: CCMWorker<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>,
     // Associated data is authenticated but not encrypted, and travels in the clear, so it is not
     // secret and is not wrapped.
     aad: [u8; AAD_LEN],
@@ -816,16 +817,16 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> CcmAdapter<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+> CCMAdapter<'k, P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
     Dir: Direction,
 {
-    /// The compile-time check for the trait adapters, run from both [`CcmPacketEncryptor`]'s and
-    /// [`CcmPacketDecryptor`]'s constructors and from their one-shots, which never build an adapter, so
+    /// The compile-time check for the trait adapters, run from both [`CCMPacketEncryptor`]'s and
+    /// [`CCMPacketDecryptor`]'s constructors and from their one-shots, which never build an adapter, so
     /// that a parameter set either names a usable pair or does not compile at all.
-    /// `Ccm::check_shape`'s own checks run as well, from the `Ccm` constructor underneath,
-    /// and the floor for a generated nonce is `CcmPacketEncryptor::check_random_nonce`'s, run only from
+    /// `CCMWorker::check_shape`'s own checks run as well, from the `CCMWorker` constructor underneath,
+    /// and the floor for a generated nonce is `CCMPacketEncryptor::check_random_nonce`'s, run only from
     /// the forms that draw one: every A.1 nonce length from 7 through 13 is usable here under a
     /// supplied nonce.
     #[inline]
@@ -834,7 +835,8 @@ where
             // `B0` could not carry it (A.1's `p < 2^8q`), and this is the one place the length is
             // known at compile time, so it is a compile error rather than the constructor's `Err`.
             assert!(
-                DATA_LEN as u64 <= Ccm::<P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>::MAX_PAYLOAD_LEN,
+                DATA_LEN as u64
+                    <= CCMWorker::<P, Dir, BLOCK_LEN, NONCE_LEN, TAG_LEN>::MAX_PAYLOAD_LEN,
                 "CCM: DATA_LEN exceeds the payload limit 2^8q - 1 that NONCE_LEN implies (A.1)"
             );
         }
@@ -845,7 +847,7 @@ where
     fn new(perm: &'k P, nonce: &[u8; NONCE_LEN]) -> Self {
         Self::check_shape();
         Self {
-            ccm: Ccm::from_perm_unformatted(perm, nonce, DATA_LEN),
+            ccm: CCMWorker::from_perm_unformatted(perm, nonce, DATA_LEN),
             aad: [0u8; AAD_LEN],
             aad_len: 0,
             formatted: false,
@@ -883,7 +885,7 @@ where
 
     /// Ends the AAD phase, the first time it is called: runs Sec 6.1 step 1 -- `B0`, the encoding
     /// of `a`, the AAD and its zero pad -- over the AAD held so far, which is now known to be all
-    /// of it. Called before any payload byte goes through `Ccm`, and from every final, so a
+    /// of it. Called before any payload byte goes through `CCMWorker`, and from every final, so a
     /// message with no payload at all still gets its header. Later calls do nothing.
     fn begin_data(&mut self) {
         if !self.formatted {
@@ -895,7 +897,7 @@ where
     }
 }
 
-/// Adapts `Ccm` to [`AEADCipherEncryptor`] and, through it, [`SymmetricCipherEncryptor`], for a
+/// Adapts `CCMWorker` to [`AEADCipherEncryptor`] and, through it, [`SymmetricCipherEncryptor`], for a
 /// payload of exactly `DATA_LEN` bytes.
 ///
 /// An AEAD key's `create_encryptor` is handed a nonce and nothing else, but CCM cannot
@@ -915,12 +917,12 @@ where
 /// `AAD_LEN` is a capacity, not an exact length: the trait's AAD is optional and open-ended, and
 /// the inherited [`SymmetricCipherEncryptor`] methods are this AEAD with none at all. Up to
 /// `AAD_LEN` bytes of it are held until the first payload byte, or the final, marks it complete;
-/// see `CcmAdapter`. More is refused.
+/// see `CCMAdapter`. More is refused.
 ///
 /// ```
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 /// # use toy::ToyBlockCipher;
-/// use bouncycastle_core::hazmat::{AeadDecryptMode, AeadEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
+/// use bouncycastle_core::hazmat::{AEADDecryptMode, AEADEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
 /// use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor};
 /// use bouncycastle_symmetric::modes::CCM_Packet;
@@ -964,14 +966,14 @@ where
 /// The forms that generate a nonce need `NONCE_LEN` of at least 12, to keep the random-collision
 /// bound useful; the check runs only when one of them is instantiated. The forms that take the
 /// caller's nonce -- the `_nonce` constructor and one-shots of a key bound to [`CCM_Packet`] -- and
-/// [`CcmPacketDecryptor`] accept every A.1 nonce length from 7 through 13, as the inherent `Ccm`
+/// [`CCMPacketDecryptor`] accept every A.1 nonce length from 7 through 13, as the inherent `CCMWorker`
 /// API does, with uniqueness the caller's to guarantee. So a short nonce compiles when it is
 /// supplied:
 ///
 /// ```
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 /// # use toy::ToyBlockCipher;
-/// use bouncycastle_core::hazmat::{AeadEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
+/// use bouncycastle_core::hazmat::{AEADEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_core::traits::{AEADCipherEncryptor, SymmetricCipherEncryptor};
 /// use bouncycastle_symmetric::modes::CCM_Packet;
@@ -994,7 +996,7 @@ where
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 /// # use toy::ToyBlockCipher;
-/// use bouncycastle_core::hazmat::{AeadEncryptMode, KeyExpansion, Mode};
+/// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_symmetric::modes::CCM_Packet;
 /// use bouncycastle_rng::HashDRBG_SHA512;
@@ -1010,7 +1012,7 @@ where
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 /// # use toy::ToyBlockCipher;
-/// use bouncycastle_core::hazmat::{AeadEncryptMode, KeyExpansion, Mode};
+/// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_symmetric::modes::CCM_Packet;
 /// use bouncycastle_rng::HashDRBG_SHA512;
@@ -1023,7 +1025,7 @@ where
 ///
 /// # Memory
 ///
-/// A value is the fixed-size `Ccm` state, the `AAD_LEN`-byte AAD buffer and two words of
+/// A value is the fixed-size `CCMWorker` state, the `AAD_LEN`-byte AAD buffer and two words of
 /// bookkeeping, independent of `DATA_LEN`; the finals return and write only the tag. Nothing
 /// scales with the message.
 ///
@@ -1032,7 +1034,7 @@ where
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 /// # use toy::ToyBlockCipher;
-/// use bouncycastle_core::hazmat::{AeadEncryptMode, KeyExpansion, Mode};
+/// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_symmetric::modes::CCM_Packet;
 ///
@@ -1048,7 +1050,7 @@ where
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
 /// # use toy::ToyBlockCipher;
-/// use bouncycastle_core::hazmat::{AeadEncryptMode, KeyExpansion, Mode};
+/// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_symmetric::modes::CCM_Packet;
 ///
@@ -1058,7 +1060,7 @@ where
 /// // t = 15 is not in {4, 6, 8, 10, 12, 14, 16}.
 /// let _ = CCM_Packet::<12, 15, 64, 256>::encrypt_init_nonce(&state, &[0u8; 12]);
 /// ```
-pub struct CcmPacketEncryptor<
+pub struct CCMPacketEncryptor<
     'k,
     P,
     const BLOCK_LEN: usize,
@@ -1066,7 +1068,7 @@ pub struct CcmPacketEncryptor<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
->(CcmAdapter<'k, P, Encrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>)
+>(CCMAdapter<'k, P, Encrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>)
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames;
 
@@ -1078,7 +1080,7 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> Algorithm for CcmPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+> Algorithm for CCMPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -1094,7 +1096,7 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> CcmPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+> CCMPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -1104,7 +1106,7 @@ where
     /// # Errors
     /// [`SymmetricCipherError::StateError`] if fewer than `DATA_LEN` payload bytes were supplied:
     /// `B0` committed to `DATA_LEN`, so a shorter message would get a tag no verifier could
-    /// reproduce, and `Ccm::finish_tag` refuses to produce one.
+    /// reproduce, and `CCMWorker::finish_tag` refuses to produce one.
     fn finish(&mut self, token: &FinishToken) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
         self.0.begin_data();
         self.0.ccm.finish_tag(token)
@@ -1130,7 +1132,7 @@ where
         perm: &'k P,
         nonce: &[u8; NONCE_LEN],
     ) -> Self {
-        Self(CcmAdapter::new(perm, nonce))
+        Self(CCMAdapter::new(perm, nonce))
     }
 
     /// The floor for a generated nonce, run from every form that draws one: the random-collision
@@ -1143,7 +1145,7 @@ where
         const {
             assert!(
                 NONCE_LEN >= 12,
-                "CCM: a generated nonce needs NONCE_LEN >= 12; supply the nonce (do_encrypt_init_nonce, the _nonce one-shots, or Ccm) for a shorter one"
+                "CCM: a generated nonce needs NONCE_LEN >= 12; supply the nonce (do_encrypt_init_nonce, the _nonce one-shots, or CCMWorker) for a shorter one"
             );
         }
     }
@@ -1158,7 +1160,7 @@ impl<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > SymmetricCipherEncryptor<NONCE_LEN, TAG_LEN>
-    for CcmPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+    for CCMPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -1191,7 +1193,7 @@ where
         // Before the length check, so that a refused oversized call still closes the AAD phase:
         // the phase order is about call history, and this call happened.
         self.0.begin_data();
-        // `Ccm::do_encrypt_inplace` would refuse this too, but only after the plaintext had been copied
+        // `CCMWorker::do_encrypt_inplace` would refuse this too, but only after the plaintext had been copied
         // into the caller's output buffer, and a refused call must not leave plaintext there.
         if plaintext.len() > self.0.ccm.owed {
             return Err(SymmetricCipherError::StateError(
@@ -1232,11 +1234,11 @@ impl<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > AEADCipherEncryptor<NONCE_LEN, TAG_LEN, TAG_LEN>
-    for CcmPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+    for CCMPacketEncryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
-    /// Holds back `aad` until the payload begins; see `CcmAdapter`.
+    /// Holds back `aad` until the payload begins; see `CCMAdapter`.
     ///
     /// # Errors
     /// [`SymmetricCipherError::StateError`] for a non-empty `aad` after the first non-empty
@@ -1260,8 +1262,8 @@ where
     }
 }
 
-/// Adapts `Ccm` to [`AEADCipherDecryptor`] and, through it, [`SymmetricCipherDecryptor`], for
-/// a payload of exactly `DATA_LEN` bytes; the mirror of [`CcmPacketEncryptor`], and see it for the
+/// Adapts `CCMWorker` to [`AEADCipherDecryptor`] and, through it, [`SymmetricCipherDecryptor`], for
+/// a payload of exactly `DATA_LEN` bytes; the mirror of [`CCMPacketEncryptor`], and see it for the
 /// parameters, the nonce floor and the memory.
 ///
 /// Knowing the payload length has a consequence no other decryptor in this crate enjoys: there is
@@ -1270,7 +1272,7 @@ where
 /// can only be an inline tag (Sec 6.2 step 6's `LSB_Tlen(C)`), and only those bytes -- at most
 /// `TAG_LEN` -- are held back for the final to check. A `C` of any other length than `DATA_LEN`
 /// (detached) or `DATA_LEN + TAG_LEN` (inline) is refused as malformed, by the one-shots of a key
-/// bound to [`CCM_Packet`] as much as by the streaming methods; see [`CcmPacketEncryptor`].
+/// bound to [`CCM_Packet`] as much as by the streaming methods; see [`CCMPacketEncryptor`].
 ///
 /// # 🚨 Security Considerations 🚨
 ///
@@ -1279,10 +1281,10 @@ where
 /// recovered rather than hold the whole frame back, so a forged ciphertext yields attacker-chosen
 /// bytes that only the final's [`SymmetricCipherError::AEADTagCheckFailed`] disowns. That is
 /// [`AEADCipherDecryptor`]'s general streaming caveat, and the inherent
-/// `Ccm::do_decrypt_inplace` has it too. Sec 6.2's "the payload P and the MAC T shall not be
+/// `CCMWorker::do_decrypt_inplace` has it too. Sec 6.2's "the payload P and the MAC T shall not be
 /// revealed" on INVALID is honoured by the one-shots, which zeroize what they wrote before
 /// returning the error.
-pub struct CcmPacketDecryptor<
+pub struct CCMPacketDecryptor<
     'k,
     P,
     const BLOCK_LEN: usize,
@@ -1293,7 +1295,7 @@ pub struct CcmPacketDecryptor<
 > where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
-    inner: CcmAdapter<'k, P, Decrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    inner: CCMAdapter<'k, P, Decrypting, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
     // The bytes past the `DATA_LEN`th, as they arrive: an inline tag, if the final says the
     // layout is inline, and excess ciphertext if it says detached. Public either way (the tag
     // travels in the clear), so not wrapped.
@@ -1309,7 +1311,7 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> Algorithm for CcmPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+> Algorithm for CCMPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -1325,25 +1327,25 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> CcmPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+> CCMPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
     /// Begins a decryption from a key schedule that has already been expanded: the constructor a
-    /// mode-bound key's `decrypt_init` uses. Infallible, as [`AeadDecryptMode::decrypt_init`] is.
+    /// mode-bound key's `decrypt_init` uses. Infallible, as [`AEADDecryptMode::decrypt_init`] is.
     ///
-    /// [`AeadDecryptMode::decrypt_init`]: bouncycastle_core::hazmat::AeadDecryptMode::decrypt_init
+    /// [`AEADDecryptMode::decrypt_init`]: bouncycastle_core::hazmat::AEADDecryptMode::decrypt_init
     pub(in crate::framework::modes) fn from_perm(perm: &'k P, nonce: &[u8; NONCE_LEN]) -> Self {
-        Self { inner: CcmAdapter::new(perm, nonce), tag: [0u8; TAG_LEN], tag_len: 0 }
+        Self { inner: CCMAdapter::new(perm, nonce), tag: [0u8; TAG_LEN], tag_len: 0 }
     }
 
     /// Every final comes here once it has settled which bytes are the tag: Sec 6.2 step 10,
-    /// through `Ccm::verify_tag`. The header goes in first if no payload call put it
+    /// through `CCMWorker::verify_tag`. The header goes in first if no payload call put it
     /// there, which is the `DATA_LEN = 0` message.
     ///
     /// # Errors
     /// [`SymmetricCipherError::AEADTagCheckFailed`] if the tag does not verify. The callers have
-    /// already refused a short payload, so `Ccm::verify_tag`'s own refusal of one is not
+    /// already refused a short payload, so `CCMWorker::verify_tag`'s own refusal of one is not
     /// reachable from here; it stays as the backstop it is for the inherent API.
     fn finish(
         &mut self,
@@ -1364,7 +1366,7 @@ impl<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN>
-    for CcmPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+    for CCMPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
@@ -1408,7 +1410,7 @@ where
                  declares plus an inline tag",
             ));
         }
-        // `release` is within what is owed, so `Ccm` cannot refuse it.
+        // `release` is within what is owed, so `CCMWorker` cannot refuse it.
         plaintext[..release].copy_from_slice(data);
         self.inner.ccm.do_decrypt_inplace(&mut plaintext[..release])?;
         self.tag[self.tag_len..self.tag_len + tail.len()].copy_from_slice(tail);
@@ -1448,7 +1450,7 @@ where
 }
 
 /// The AEAD view, with `FINAL_LEN = TAG_LEN`; the one-shots over it carry the frame, see
-/// [`CcmPacketEncryptor`].
+/// [`CCMPacketEncryptor`].
 impl<
     'k,
     P,
@@ -1458,11 +1460,11 @@ impl<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > AEADCipherDecryptor<NONCE_LEN, TAG_LEN, TAG_LEN>
-    for CcmPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+    for CCMPacketDecryptor<'k, P, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: BlockPermutation<BLOCK_LEN> + ModeNames,
 {
-    /// As [`CcmPacketEncryptor::do_update_aad`](AEADCipherEncryptor::do_update_aad); the concatenation
+    /// As [`CCMPacketEncryptor::do_update_aad`](AEADCipherEncryptor::do_update_aad); the concatenation
     /// must match the encryptor's byte for byte or the tag check fails.
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
         self.inner.do_update_aad(aad)
@@ -1495,10 +1497,10 @@ where
 ///
 /// CCM must commit to the AAD and payload lengths before its first byte (`B0` carries the
 /// payload length, A.2.2 length-prefixes the AAD), so the key's constructors take them: `CCM`
-/// implements the declared-length mode traits, and its workers, [`CcmEncryptor`] /
-/// [`CcmDecryptor`], then take exactly those amounts in any chunking and hold nothing
-/// back. The generic-trait pair with the frame in its type, [`CcmPacketEncryptor`] /
-/// [`CcmPacketDecryptor`], is the other way onto the same mode.
+/// implements the declared-length mode traits, and its workers, [`CCMEncryptor`] /
+/// [`CCMDecryptor`], then take exactly those amounts in any chunking and hold nothing
+/// back. The generic-trait pair with the frame in its type, [`CCMPacketEncryptor`] /
+/// [`CCMPacketDecryptor`], is the other way onto the same mode.
 pub struct CCM<const NONCE_LEN: usize, const TAG_LEN: usize>;
 
 impl<const NONCE_LEN: usize, const TAG_LEN: usize> CCM<NONCE_LEN, TAG_LEN> {
@@ -1511,8 +1513,8 @@ impl<const NONCE_LEN: usize, const TAG_LEN: usize> CCM<NONCE_LEN, TAG_LEN> {
 
 /// The encrypting worker a `CCM` key produces: Sec 6.1 over the lengths declared at
 /// construction, released as it is processed. The direction is in the type.
-pub struct CcmEncryptor<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>(
-    Ccm<'k, P, Encrypting, 16, NONCE_LEN, TAG_LEN>,
+pub struct CCMEncryptor<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>(
+    CCMWorker<'k, P, Encrypting, 16, NONCE_LEN, TAG_LEN>,
 )
 where
     P: BlockPermutation<16> + ModeNames;
@@ -1520,18 +1522,18 @@ where
 /// The decrypting worker a `CCM` key produces: Sec 6.2 over the lengths declared at
 /// construction. The payload is released as it is recovered, up to the declared length; what
 /// follows can only be the inline tag, and is held back for the final.
-pub struct CcmDecryptor<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>
+pub struct CCMDecryptor<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>
 where
     P: BlockPermutation<16> + ModeNames,
 {
-    ccm: Ccm<'k, P, Decrypting, 16, NONCE_LEN, TAG_LEN>,
+    ccm: CCMWorker<'k, P, Decrypting, 16, NONCE_LEN, TAG_LEN>,
     // Public either way (the tag travels in the clear), so not wrapped.
     tag: [u8; TAG_LEN],
     tag_len: usize,
 }
 
 impl<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize> Algorithm
-    for CcmEncryptor<'k, P, NONCE_LEN, TAG_LEN>
+    for CCMEncryptor<'k, P, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1540,7 +1542,7 @@ where
 }
 
 impl<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>
-    SymmetricCipherEncryptor<NONCE_LEN, TAG_LEN> for CcmEncryptor<'k, P, NONCE_LEN, TAG_LEN>
+    SymmetricCipherEncryptor<NONCE_LEN, TAG_LEN> for CCMEncryptor<'k, P, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1558,7 +1560,7 @@ where
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
         }
-        // Before the copy: `Ccm::do_encrypt_inplace` would refuse this too, but only after the
+        // Before the copy: `CCMWorker::do_encrypt_inplace` would refuse this too, but only after the
         // plaintext had been copied into the caller's buffer, and a refused call must not leave
         // plaintext there.
         self.0.accepts_payload(plaintext.len())?;
@@ -1581,7 +1583,7 @@ where
 }
 
 impl<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AEADCipherEncryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for CcmEncryptor<'k, P, NONCE_LEN, TAG_LEN>
+    AEADCipherEncryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for CCMEncryptor<'k, P, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1604,7 +1606,7 @@ where
 }
 
 impl<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize> Algorithm
-    for CcmDecryptor<'k, P, NONCE_LEN, TAG_LEN>
+    for CCMDecryptor<'k, P, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1613,7 +1615,7 @@ where
 }
 
 impl<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>
-    SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN> for CcmDecryptor<'k, P, NONCE_LEN, TAG_LEN>
+    SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN> for CCMDecryptor<'k, P, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1669,7 +1671,7 @@ where
 }
 
 impl<'k, P, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AEADCipherDecryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for CcmDecryptor<'k, P, NONCE_LEN, TAG_LEN>
+    AEADCipherDecryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for CCMDecryptor<'k, P, NONCE_LEN, TAG_LEN>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1713,12 +1715,12 @@ impl<P: Clone + ModeNames, const NONCE_LEN: usize, const TAG_LEN: usize> Mode<P>
 }
 
 impl<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AeadDeclaredEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
+    AEADDeclaredEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = CcmEncryptor<'k, P, NONCE_LEN, TAG_LEN>
+        = CCMEncryptor<'k, P, NONCE_LEN, TAG_LEN>
     where
         P: 'k;
 
@@ -1728,7 +1730,7 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
-        let nonce = Ccm::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::random_nonce(rng)?;
+        let nonce = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::random_nonce(rng)?;
         Ok((nonce, Self::encrypt_init_nonce(state, &nonce, aad_len, payload_len)?))
     }
 
@@ -1738,17 +1740,17 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<Self::Encryptor<'k>, SymmetricCipherError> {
-        Ok(CcmEncryptor(Ccm::from_perm_with_lengths(state, nonce, aad_len, payload_len)?))
+        Ok(CCMEncryptor(CCMWorker::from_perm_with_lengths(state, nonce, aad_len, payload_len)?))
     }
 }
 
 impl<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AeadDeclaredDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
+    AEADDeclaredDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = CcmDecryptor<'k, P, NONCE_LEN, TAG_LEN>
+        = CCMDecryptor<'k, P, NONCE_LEN, TAG_LEN>
     where
         P: 'k;
 
@@ -1758,8 +1760,8 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<Self::Decryptor<'k>, SymmetricCipherError> {
-        Ok(CcmDecryptor {
-            ccm: Ccm::from_perm_with_lengths(state, nonce, aad_len, payload_len)?,
+        Ok(CCMDecryptor {
+            ccm: CCMWorker::from_perm_with_lengths(state, nonce, aad_len, payload_len)?,
             tag: [0u8; TAG_LEN],
             tag_len: 0,
         })
@@ -1767,10 +1769,10 @@ where
 }
 
 // The lengths CCM must declare are the buffers' own. The drawing form goes through the streaming
-// encryptor; the other two run `Ccm` directly over the buffer.
+// encryptor; the other two run `CCMWorker` directly over the buffer.
 
 impl<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AeadInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
+    AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
@@ -1779,16 +1781,16 @@ where
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError> {
-        let (nonce, enc) = <Self as AeadDeclaredEncryptMode<
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        let (nonce, enc) = <Self as AEADDeclaredEncryptMode<
             P,
             KEY_LEN,
             NONCE_LEN,
             TAG_LEN,
             TAG_LEN,
         >>::encrypt_init(state, rng, aad.len(), buf.len())?;
-        let tag = encrypt_detached_inplace(enc, aad, buf)?;
-        Ok((nonce, tag))
+        let (written, tag) = encrypt_detached_inplace(enc, aad, buf)?;
+        Ok((nonce, written, tag))
     }
 
     fn encrypt_detached_inplace_nonce(
@@ -1796,16 +1798,21 @@ where
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
-        let mut ccm =
-            Ccm::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(state, nonce, aad, buf.len())?;
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        let mut ccm = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
+            state,
+            nonce,
+            aad,
+            buf.len(),
+        )?;
         ccm.do_encrypt_inplace(buf)?;
-        ccm.finish_tag(&finish_token())
+        let tag = ccm.finish_tag(&finish_token())?;
+        Ok((buf.len(), tag))
     }
 }
 
 impl<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
-    AeadInPlaceDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
+    AEADInPlaceDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
@@ -1817,21 +1824,25 @@ where
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
-        let mut ccm =
-            Ccm::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(state, nonce, aad, buf.len())?;
+    ) -> Result<usize, SymmetricCipherError> {
+        let mut ccm = CCMWorker::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
+            state,
+            nonce,
+            aad,
+            buf.len(),
+        )?;
         let result =
             ccm.do_decrypt_inplace(buf).and_then(|()| ccm.verify_tag(&finish_token(), tag));
         if result.is_err() {
             buf.fill(0);
         }
-        result
+        result.map(|()| buf.len())
     }
 }
 
 /// The mode type of the fixed-frame pair: the `M` of a mode-bound key such as
-/// `AES128Key<CCM_Packet<12, 16, 64, 1024>>`, on the AEAD key path with [`CcmPacketEncryptor`] /
-/// [`CcmPacketDecryptor`] as its workers, which take exactly `DATA_LEN` bytes of payload and up to
+/// `AES128Key<CCM_Packet<12, 16, 64, 1024>>`, on the AEAD key path with [`CCMPacketEncryptor`] /
+/// [`CCMPacketDecryptor`] as its workers, which take exactly `DATA_LEN` bytes of payload and up to
 /// `AAD_LEN` of AAD. The one-shots a key provides are written over those workers, so they take
 /// the frame length too; a message of any length goes through [`CCM`], whose constructors take
 /// the lengths. The key state is the keyed permutation alone, as for [`CCM`].
@@ -1867,13 +1878,13 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> AeadEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>
+> AEADEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>
     for CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     type Encryptor<'k>
-        = CcmPacketEncryptor<'k, P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+        = CCMPacketEncryptor<'k, P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
     where
         P: 'k;
 
@@ -1881,14 +1892,14 @@ where
         state: &'k Self::KeyState,
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
-        CcmPacketEncryptor::from_perm(state, rng)
+        CCMPacketEncryptor::from_perm(state, rng)
     }
 
     fn encrypt_init_nonce<'k>(
         state: &'k Self::KeyState,
         nonce: &[u8; NONCE_LEN],
     ) -> Self::Encryptor<'k> {
-        CcmPacketEncryptor::from_perm_nonce(state, nonce)
+        CCMPacketEncryptor::from_perm_nonce(state, nonce)
     }
 }
 
@@ -1899,18 +1910,18 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> AeadDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>
+> AEADDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>
     for CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     type Decryptor<'k>
-        = CcmPacketDecryptor<'k, P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
+        = CCMPacketDecryptor<'k, P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
     where
         P: 'k;
 
     fn decrypt_init<'k>(state: &'k Self::KeyState, nonce: &[u8; NONCE_LEN]) -> Self::Decryptor<'k> {
-        CcmPacketDecryptor::from_perm(state, nonce)
+        CCMPacketDecryptor::from_perm(state, nonce)
     }
 }
 
@@ -1923,7 +1934,7 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> AeadInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>
+> AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>
     for CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
@@ -1933,13 +1944,13 @@ where
         rng: &mut dyn RNG,
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<([u8; NONCE_LEN], [u8; TAG_LEN]), SymmetricCipherError> {
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
         let (nonce, enc) =
-            CcmPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm(
+            CCMPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm(
                 state, rng,
             )?;
-        let tag = encrypt_detached_inplace(enc, aad, buf)?;
-        Ok((nonce, tag))
+        let (written, tag) = encrypt_detached_inplace(enc, aad, buf)?;
+        Ok((nonce, written, tag))
     }
 
     fn encrypt_detached_inplace_nonce(
@@ -1947,9 +1958,9 @@ where
         nonce: &[u8; NONCE_LEN],
         aad: &[u8],
         buf: &mut [u8],
-    ) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
         let enc =
-            CcmPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm_nonce(
+            CCMPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm_nonce(
                 state, nonce,
             );
         encrypt_detached_inplace(enc, aad, buf)
@@ -1963,7 +1974,7 @@ impl<
     const TAG_LEN: usize,
     const AAD_LEN: usize,
     const DATA_LEN: usize,
-> AeadInPlaceDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>
+> AEADInPlaceDecryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>
     for CCM_Packet<NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>
 where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
@@ -1974,8 +1985,8 @@ where
         aad: &[u8],
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
-    ) -> Result<(), SymmetricCipherError> {
-        let dec = CcmPacketDecryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm(
+    ) -> Result<usize, SymmetricCipherError> {
+        let dec = CCMPacketDecryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm(
             state, nonce,
         );
         decrypt_detached_inplace(dec, aad, buf, tag)
@@ -2059,7 +2070,7 @@ mod tests {
     fn c1_b0_matches_the_spec() {
         let nonce = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16];
         assert_eq!(
-            Ccm::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, true, 4),
+            CCMWorker::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, true, 4),
             [0x4f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0, 0, 0, 0, 0, 0, 0, 4],
             "C.1 B0: flags 0x4f = Adata 1 | [(4-2)/2]_3 = 001 | [8-1]_3 = 111, then Q = [4]_64"
         );
@@ -2070,14 +2081,14 @@ mod tests {
     #[test]
     fn adata_flag_is_bit_6_of_the_flags_octet() {
         let nonce = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16];
-        let with = Ccm::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, true, 4);
-        let without = Ccm::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, false, 4);
+        let with = CCMWorker::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, true, 4);
+        let without = CCMWorker::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, false, 4);
         assert_eq!(without[0], 0x0f, "a = 0 clears bit 6, leaving the t and q fields alone");
         assert_eq!(with[0] ^ without[0], 1 << 6, "Adata is bit 6 and nothing else");
         assert_eq!(with[1..], without[1..], "the flag must not disturb N or Q");
     }
 
-    /// The constructor really does absorb the `B0` that [`Ccm::format_b0`] built. With the identity
+    /// The constructor really does absorb the `B0` that [`CCMWorker::format_b0`] built. With the identity
     /// permutation the CBC-MAC chaining value after one block is that block itself, so a
     /// no-AAD, no-payload construction leaves `B0` sitting in `y`.
     ///
@@ -2086,10 +2097,14 @@ mod tests {
     fn the_constructor_absorbs_b0() {
         let nonce = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16];
         let identity = Identity::new(&key()).unwrap();
-        let ccm =
-            Ccm::<Identity, Encrypting, 16, 7, 4>::from_perm_with_lengths(&identity, &nonce, 0, 4)
-                .unwrap();
-        assert_eq!(*ccm.y, Ccm::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, false, 4));
+        let ccm = CCMWorker::<Identity, Encrypting, 16, 7, 4>::from_perm_with_lengths(
+            &identity, &nonce, 0, 4,
+        )
+        .unwrap();
+        assert_eq!(
+            *ccm.y,
+            CCMWorker::<Identity, Encrypting, 16, 7, 4>::format_b0(&nonce, false, 4)
+        );
         assert_eq!(ccm.mac_pos, 0, "a whole block was absorbed, so nothing is part-filled");
     }
 
@@ -2102,7 +2117,7 @@ mod tests {
     fn c4_b0_matches_the_spec() {
         let nonce = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c];
         assert_eq!(
-            Ccm::<Identity, Encrypting, 16, 13, 14>::format_b0(&nonce, true, 32),
+            CCMWorker::<Identity, Encrypting, 16, 13, 14>::format_b0(&nonce, true, 32),
             [
                 0x71, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c,
                 0x00, 0x20
@@ -2119,9 +2134,9 @@ mod tests {
     #[test]
     fn counter_blocks_match_the_spec() {
         let nonce_c1 = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16];
-        let mut ks = CcmKeyStream::<Identity, 16, 7>::from_perm(&Identity, &nonce_c1);
+        let mut ks = CCMKeyStream::<Identity, 16, 7>::from_perm(&Identity, &nonce_c1);
         // `Ctr0` is the template with a zero counter field.
-        let ctr0 = CcmKeyStream::<Identity, 16, 7>::counter_block(&ks.ctr_template, 0);
+        let ctr0 = CCMKeyStream::<Identity, 16, 7>::counter_block(&ks.ctr_template, 0);
         assert_eq!(
             ctr0,
             [0x07, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -2137,9 +2152,9 @@ mod tests {
 
         let nonce_c4 =
             [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c];
-        let ks4 = CcmKeyStream::<Identity, 16, 13>::from_perm(&Identity, &nonce_c4);
+        let ks4 = CCMKeyStream::<Identity, 16, 13>::from_perm(&Identity, &nonce_c4);
         assert_eq!(
-            CcmKeyStream::<Identity, 16, 13>::counter_block(&ks4.ctr_template, 0),
+            CCMKeyStream::<Identity, 16, 13>::counter_block(&ks4.ctr_template, 0),
             [
                 0x01, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c,
                 0x00, 0x00
@@ -2156,15 +2171,15 @@ mod tests {
     #[test]
     fn a_fresh_keystream_has_every_counter_but_ctr0_left() {
         // n = 13, so q = 2: counters 1 ..= 65535.
-        let ks = CcmKeyStream::<Identity, 16, 13>::from_perm(&Identity, &[0u8; 13]);
+        let ks = CCMKeyStream::<Identity, 16, 13>::from_perm(&Identity, &[0u8; 13]);
         assert_eq!(ks.remaining_blocks(), 65535);
         // n = 7, so q = 8: counters 1 ..= 2^64 - 1, which is `u64::MAX` of them.
-        let ks = CcmKeyStream::<Identity, 16, 7>::from_perm(&Identity, &[0u8; 7]);
+        let ks = CCMKeyStream::<Identity, 16, 7>::from_perm(&Identity, &[0u8; 7]);
         assert_eq!(ks.remaining_blocks(), u64::MAX);
     }
 
     /// CCM's keystream against the shared [`KeyStream`] conformance suite. A unit test rather than
-    /// an integration test because `CcmKeyStream` is crate-private. Over the keyed toy rather than
+    /// an integration test because `CCMKeyStream` is crate-private. Over the keyed toy rather than
     /// the identity, which ignores the key and so could not pass the key-policy checks.
     #[test]
     fn ccm_keystream_conforms_to_the_key_stream_framework() {
@@ -2176,10 +2191,10 @@ mod tests {
         let perm = ToyBlockCipher::new(&key()).unwrap();
         let framework = TestFrameworkKeyStream::new();
         framework.test::<7, 16, _>(|nonce| {
-            CcmKeyStream::<ToyBlockCipher, 16, 7>::from_perm(&perm, nonce)
+            CCMKeyStream::<ToyBlockCipher, 16, 7>::from_perm(&perm, nonce)
         });
         framework.test::<13, 16, _>(|nonce| {
-            CcmKeyStream::<ToyBlockCipher, 16, 13>::from_perm(&perm, nonce)
+            CCMKeyStream::<ToyBlockCipher, 16, 13>::from_perm(&perm, nonce)
         });
     }
 
@@ -2194,7 +2209,7 @@ mod tests {
     /// which through the public API would need a 4 GiB AAD.
     #[test]
     fn aad_length_encoding_matches_a_2_2() {
-        type Mode<'k> = Ccm<'k, Identity, Encrypting, 16, 7, 4>;
+        type Mode<'k> = CCMWorker<'k, Identity, Encrypting, 16, 7, 4>;
 
         // Case 1: 0 < a < 2^16 - 2^8, two octets, `[a]_16`.
         assert_eq!(
@@ -2247,14 +2262,14 @@ mod tests {
         }
     }
 
-    /// The constructor really uses `Ccm::encode_aad_len`, and puts it *before* the AAD.
+    /// The constructor really uses `CCMWorker::encode_aad_len`, and puts it *before* the AAD.
     ///
     /// With the identity permutation the CBC-MAC is `y = B0 ^ B1 ^ ... ^ Br`, so with a one-block
     /// all-zero AAD the only nonzero contributions are `B0` and the length encoding. That makes the
     /// encoding readable back out, which is what pins the ordering rather than just the value.
     #[test]
     fn the_constructor_prefixes_the_aad_with_its_length() {
-        type Mode<'k> = Ccm<'k, Identity, Encrypting, 16, 7, 4>;
+        type Mode<'k> = CCMWorker<'k, Identity, Encrypting, 16, 7, 4>;
         let nonce = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16];
         // 14 zero bytes of AAD: the 2-byte length plus 14 bytes is exactly one 16-byte block, so
         // there is no padding to reason about.

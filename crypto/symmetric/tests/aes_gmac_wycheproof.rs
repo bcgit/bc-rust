@@ -11,7 +11,7 @@
 //! case must produce exactly `tag`, which must then verify; an `invalid` case must fail the tag
 //! check.
 //!
-//! `Gcm` fixes the IV at 96 bits, so the file's 128-bit-IV groups are counted as not supported, as
+//! `GCMWorker` fixes the IV at 96 bits, so the file's 128-bit-IV groups are counted as not supported, as
 //! in `aes_gcm_wycheproof.rs`.
 
 #[path = "aes_common/acvp_gcm_helpers.rs"]
@@ -72,5 +72,8 @@ fn wycheproof_aes_gmac() {
         valid_count + invalid_count
     );
     assert!(valid_count > 0 && invalid_count > 0, "expected both valid and invalid cases");
-    assert!(unsupported_groups > 0, "expected the 128-bit-IV groups to be outside Gcm's shape");
+    assert!(
+        unsupported_groups > 0,
+        "expected the 128-bit-IV groups to be outside GCMWorker's shape"
+    );
 }

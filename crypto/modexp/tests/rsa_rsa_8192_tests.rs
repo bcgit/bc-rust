@@ -23,18 +23,18 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::SignatureSigner;
 use bouncycastle_core_test_framework::signature::{
-    CtxBehaviour, TestFrameworkSignature, TestFrameworkSignatureKeys,
+    TestFrameworkSignature, TestFrameworkSignatureKeys,
 };
 use bouncycastle_modexp::rsa::RSA8192;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
-};
 use bouncycastle_modexp::rsa::rsa_8192::{
-    PK_LEN, RSASSA_PKCS1_v1_5_SHA256, RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512,
-    RSASSA_PSS_SHA256, RSASSA_PSS_SHA384, RSASSA_PSS_SHA512, SIG_LEN, SK_LEN,
+    PK_LEN, RSA8192_PKCS1_v1_5_SHA256, RSA8192_PKCS1_v1_5_SHA384, RSA8192_PKCS1_v1_5_SHA512,
+    RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, SIG_LEN, SK_LEN,
 };
-use bouncycastle_modexp::rsa::rsassa::{
-    RsaDeterministicSignatureAlgorithm, RsaRandomizedSignatureAlgorithm,
+use bouncycastle_modexp::rsa::{
+    RSADeterministicSignatureAlgorithm, RSARandomizedSignatureAlgorithm,
+};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
@@ -46,7 +46,7 @@ use std::path::Path;
 macro_rules! sign_with_salt {
     ($ty:ty, $sk:expr, $msg:expr, $salt:expr) => {{
         let sk_typed_ty = $sk.key::<$ty>();
-        let mut signer = sk_typed_ty.create_signer(&mut DefaultRNG::default(), None).unwrap();
+        let mut signer = sk_typed_ty.create_signer((), &mut DefaultRNG::default()).unwrap();
         signer.set_salt($salt);
         signer.do_update($msg);
         signer.do_final()
@@ -85,7 +85,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
 }
 
 /// The fresh, self-generated key used for the BC Java cross-check and for self-consistency.
-fn genuine_key() -> RsaPrivateComponents<RSA8192> {
+fn genuine_key() -> RSAPrivateComponents<RSA8192> {
     let p: [u64; 64] = [
         0xa9a87892c469b1e5, 0x038c3f4efcb198ac, 0xed4f14df1b8a1e1f, 0xef2330d78ee73020,
         0xd3093ddaf276904c, 0x94a438d69aeaff23, 0x48dbb3d700ad58ed, 0xbbd763b5346ff916,
@@ -176,7 +176,7 @@ fn genuine_key() -> RsaPrivateComponents<RSA8192> {
         0xd1aac2fe108f98c0, 0x1e799537a42b3060, 0xdbcce6fc287e449b, 0x1985969e5afbc524,
         0x61ba61f820f83597, 0x65c8523f0767bccc, 0xde04e1644a214f9a, 0x9748f8d853be7131,
     ];
-    RsaPrivateComponents::<RSA8192>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA8192>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("self-generated CRT components must be accepted")
 }
 
@@ -188,41 +188,41 @@ const BC_JAVA_PSS_SHA256_SIG: &str = "71c1b3dd982fd6e1e8be1e20c8a4d42fbe6a8b204a
 #[test]
 fn pkcs1_v1_5_matches_bc_java_byte_for_byte() {
     let sk = genuine_key();
-    let sig256 = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(b"hello", None).unwrap();
+    let sig256 = sk.key::<RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(b"hello", ()).unwrap();
     assert_eq!(sig256.to_vec(), hex_decode(BC_JAVA_SHA256_SIG).unwrap());
 
-    let sig384 = sk.key::<RSASSA_PKCS1_v1_5_SHA384>().sign_deterministic(b"hello", None).unwrap();
+    let sig384 = sk.key::<RSA8192_PKCS1_v1_5_SHA384>().sign_deterministic(b"hello", ()).unwrap();
     assert_eq!(sig384.to_vec(), hex_decode(BC_JAVA_SHA384_SIG).unwrap());
 
-    let sig512 = sk.key::<RSASSA_PKCS1_v1_5_SHA512>().sign_deterministic(b"hello", None).unwrap();
+    let sig512 = sk.key::<RSA8192_PKCS1_v1_5_SHA512>().sign_deterministic(b"hello", ()).unwrap();
     assert_eq!(sig512.to_vec(), hex_decode(BC_JAVA_SHA512_SIG).unwrap());
 }
 
 #[test]
 fn pkcs1_v1_5_verifies_bc_java_signatures() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let sig256: [u8; 1024] = hex_decode(BC_JAVA_SHA256_SIG).unwrap().try_into().unwrap();
     let sig384: [u8; 1024] = hex_decode(BC_JAVA_SHA384_SIG).unwrap().try_into().unwrap();
     let sig512: [u8; 1024] = hex_decode(BC_JAVA_SHA512_SIG).unwrap().try_into().unwrap();
-    pk.key::<RSASSA_PKCS1_v1_5_SHA256>()
-        .verify(b"hello", None, &sig256)
+    pk.key::<RSA8192_PKCS1_v1_5_SHA256>()
+        .verify(b"hello", (), &sig256)
         .expect("BC Java's SHA-256 sig must verify");
-    pk.key::<RSASSA_PKCS1_v1_5_SHA384>()
-        .verify(b"hello", None, &sig384)
+    pk.key::<RSA8192_PKCS1_v1_5_SHA384>()
+        .verify(b"hello", (), &sig384)
         .expect("BC Java's SHA-384 sig must verify");
-    pk.key::<RSASSA_PKCS1_v1_5_SHA512>()
-        .verify(b"hello", None, &sig512)
+    pk.key::<RSA8192_PKCS1_v1_5_SHA512>()
+        .verify(b"hello", (), &sig512)
         .expect("BC Java's SHA-512 sig must verify");
 }
 
 #[test]
 fn pss_verifies_bc_java_sha256_signature() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let sig: [u8; 1024] = hex_decode(BC_JAVA_PSS_SHA256_SIG).unwrap().try_into().unwrap();
-    pk.key::<RSASSA_PSS_SHA256>()
-        .verify(b"hello", None, &sig)
+    pk.key::<RSA8192_PSS_SHA256>()
+        .verify(b"hello", (), &sig)
         .expect("BC Java's PSS/SHA-256 signature (default salt length = hLen) must verify");
 }
 
@@ -235,81 +235,81 @@ fn pss_verifies_bc_java_sha256_signature() {
 #[test]
 fn pss_sha256_fixed_salt_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let salt = [0x33u8; 32];
     let sig =
-        sign_with_salt!(RSASSA_PSS_SHA256, &sk, b"hello", salt).expect("signing must succeed");
-    pk.key::<RSASSA_PSS_SHA256>().verify(b"hello", None, &sig).expect("must verify");
-    assert!(pk.key::<RSASSA_PSS_SHA256>().verify(b"goodbye", None, &sig).is_err());
+        sign_with_salt!(RSA8192_PSS_SHA256, &sk, b"hello", salt).expect("signing must succeed");
+    pk.key::<RSA8192_PSS_SHA256>().verify(b"hello", (), &sig).expect("must verify");
+    assert!(pk.key::<RSA8192_PSS_SHA256>().verify(b"goodbye", (), &sig).is_err());
 }
 
 #[test]
 fn pss_sha256_rng_produces_fresh_salts_that_both_verify() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
     let sig_a =
-        sk.key::<RSASSA_PSS_SHA256>().sign(&mut rng, b"hello", None).expect("signing must succeed");
+        sk.key::<RSA8192_PSS_SHA256>().sign(b"hello", (), &mut rng).expect("signing must succeed");
     let sig_b =
-        sk.key::<RSASSA_PSS_SHA256>().sign(&mut rng, b"hello", None).expect("signing must succeed");
+        sk.key::<RSA8192_PSS_SHA256>().sign(b"hello", (), &mut rng).expect("signing must succeed");
     assert_ne!(sig_a, sig_b, "PSS is randomized: two signatures of the same message must differ");
-    pk.key::<RSASSA_PSS_SHA256>().verify(b"hello", None, &sig_a).expect("sig_a must verify");
-    pk.key::<RSASSA_PSS_SHA256>().verify(b"hello", None, &sig_b).expect("sig_b must verify");
+    pk.key::<RSA8192_PSS_SHA256>().verify(b"hello", (), &sig_a).expect("sig_a must verify");
+    pk.key::<RSA8192_PSS_SHA256>().verify(b"hello", (), &sig_b).expect("sig_b must verify");
 }
 
 #[test]
 fn pss_sha384_fixed_salt_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let salt = [0x11u8; 48];
     let sig =
-        sign_with_salt!(RSASSA_PSS_SHA384, &sk, b"hello", salt).expect("signing must succeed");
-    pk.key::<RSASSA_PSS_SHA384>().verify(b"hello", None, &sig).expect("must verify");
-    assert!(pk.key::<RSASSA_PSS_SHA384>().verify(b"goodbye", None, &sig).is_err());
+        sign_with_salt!(RSA8192_PSS_SHA384, &sk, b"hello", salt).expect("signing must succeed");
+    pk.key::<RSA8192_PSS_SHA384>().verify(b"hello", (), &sig).expect("must verify");
+    assert!(pk.key::<RSA8192_PSS_SHA384>().verify(b"goodbye", (), &sig).is_err());
 }
 
 #[test]
 fn pss_sha384_rng_produces_fresh_salts_that_both_verify() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
     let sig_a =
-        sk.key::<RSASSA_PSS_SHA384>().sign(&mut rng, b"hello", None).expect("signing must succeed");
+        sk.key::<RSA8192_PSS_SHA384>().sign(b"hello", (), &mut rng).expect("signing must succeed");
     let sig_b =
-        sk.key::<RSASSA_PSS_SHA384>().sign(&mut rng, b"hello", None).expect("signing must succeed");
+        sk.key::<RSA8192_PSS_SHA384>().sign(b"hello", (), &mut rng).expect("signing must succeed");
     assert_ne!(sig_a, sig_b, "PSS is randomized: two signatures of the same message must differ");
-    pk.key::<RSASSA_PSS_SHA384>().verify(b"hello", None, &sig_a).expect("sig_a must verify");
-    pk.key::<RSASSA_PSS_SHA384>().verify(b"hello", None, &sig_b).expect("sig_b must verify");
+    pk.key::<RSA8192_PSS_SHA384>().verify(b"hello", (), &sig_a).expect("sig_a must verify");
+    pk.key::<RSA8192_PSS_SHA384>().verify(b"hello", (), &sig_b).expect("sig_b must verify");
 }
 
 #[test]
 fn pss_sha512_fixed_salt_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let salt = [0x22u8; 64];
     let sig =
-        sign_with_salt!(RSASSA_PSS_SHA512, &sk, b"hello", salt).expect("signing must succeed");
-    pk.key::<RSASSA_PSS_SHA512>().verify(b"hello", None, &sig).expect("must verify");
-    assert!(pk.key::<RSASSA_PSS_SHA512>().verify(b"goodbye", None, &sig).is_err());
+        sign_with_salt!(RSA8192_PSS_SHA512, &sk, b"hello", salt).expect("signing must succeed");
+    pk.key::<RSA8192_PSS_SHA512>().verify(b"hello", (), &sig).expect("must verify");
+    assert!(pk.key::<RSA8192_PSS_SHA512>().verify(b"goodbye", (), &sig).is_err());
 }
 
 #[test]
 fn pss_sha512_rng_produces_fresh_salts_that_both_verify() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let mut rng = DefaultRNG::default();
     let sig_a =
-        sk.key::<RSASSA_PSS_SHA512>().sign(&mut rng, b"hello", None).expect("signing must succeed");
+        sk.key::<RSA8192_PSS_SHA512>().sign(b"hello", (), &mut rng).expect("signing must succeed");
     let sig_b =
-        sk.key::<RSASSA_PSS_SHA512>().sign(&mut rng, b"hello", None).expect("signing must succeed");
+        sk.key::<RSA8192_PSS_SHA512>().sign(b"hello", (), &mut rng).expect("signing must succeed");
     assert_ne!(sig_a, sig_b, "PSS is randomized: two signatures of the same message must differ");
-    pk.key::<RSASSA_PSS_SHA512>().verify(b"hello", None, &sig_a).expect("sig_a must verify");
-    pk.key::<RSASSA_PSS_SHA512>().verify(b"hello", None, &sig_b).expect("sig_b must verify");
+    pk.key::<RSA8192_PSS_SHA512>().verify(b"hello", (), &sig_a).expect("sig_a must verify");
+    pk.key::<RSA8192_PSS_SHA512>().verify(b"hello", (), &sig_b).expect("sig_b must verify");
 }
 
 fn run_pkcs1_v1_5_verify_vectors(
     filename: &str,
-    verify: impl Fn(&RsaPublicComponents<RSA8192>, &[u8], &[u8; 1024]) -> bool,
+    verify: impl Fn(&RSAPublicComponents<RSA8192>, &[u8], &[u8; 1024]) -> bool,
     expected_sha: &str,
     expected_valid: usize,
     expected_invalid: usize,
@@ -324,7 +324,7 @@ fn run_pkcs1_v1_5_verify_vectors(
         let n: [u64; 128] = limbs_from_hex(group["publicKey"]["modulus"].as_str().unwrap());
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .unwrap();
-        let pk = RsaPublicComponents::<RSA8192>::new(&n, e).unwrap();
+        let pk = RSAPublicComponents::<RSA8192>::new(&n, e).unwrap();
 
         for test in group["tests"].as_array().unwrap() {
             let tc_id = test["tcId"].as_u64().unwrap();
@@ -366,7 +366,7 @@ fn run_pkcs1_v1_5_verify_vectors(
 fn rsa_signature_8192_sha256_wycheproof_vectors() {
     run_pkcs1_v1_5_verify_vectors(
         "rsa_signature_8192_sha256_test.json",
-        |pk, msg, sig| pk.key::<RSASSA_PKCS1_v1_5_SHA256>().verify(msg, None, sig).is_ok(),
+        |pk, msg, sig| pk.key::<RSA8192_PKCS1_v1_5_SHA256>().verify(msg, (), sig).is_ok(),
         "SHA-256",
         7,
         250,
@@ -377,7 +377,7 @@ fn rsa_signature_8192_sha256_wycheproof_vectors() {
 fn rsa_signature_8192_sha384_wycheproof_vectors() {
     run_pkcs1_v1_5_verify_vectors(
         "rsa_signature_8192_sha384_test.json",
-        |pk, msg, sig| pk.key::<RSASSA_PKCS1_v1_5_SHA384>().verify(msg, None, sig).is_ok(),
+        |pk, msg, sig| pk.key::<RSA8192_PKCS1_v1_5_SHA384>().verify(msg, (), sig).is_ok(),
         "SHA-384",
         7,
         251,
@@ -388,7 +388,7 @@ fn rsa_signature_8192_sha384_wycheproof_vectors() {
 fn rsa_signature_8192_sha512_wycheproof_vectors() {
     run_pkcs1_v1_5_verify_vectors(
         "rsa_signature_8192_sha512_test.json",
-        |pk, msg, sig| pk.key::<RSASSA_PKCS1_v1_5_SHA512>().verify(msg, None, sig).is_ok(),
+        |pk, msg, sig| pk.key::<RSA8192_PKCS1_v1_5_SHA512>().verify(msg, (), sig).is_ok(),
         "SHA-512",
         7,
         251,
@@ -398,9 +398,9 @@ fn rsa_signature_8192_sha512_wycheproof_vectors() {
 // ---- bouncycastle_core trait conformance ------------------------------------------------------
 
 fn fixed_keypair()
--> Result<(RsaPublicComponents<RSA8192>, RsaPrivateComponents<RSA8192>), SignatureError> {
+-> Result<(RSAPublicComponents<RSA8192>, RSAPrivateComponents<RSA8192>), SignatureError> {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA8192>::new(sk.n(), 0x10001)?;
+    let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001)?;
     Ok((pk, sk))
 }
 
@@ -409,60 +409,60 @@ fn fixed_keypair()
 /// slower still in a debug build).
 #[test]
 fn pkcs1_v1_5_sha256_trait_conformance_suite() {
-    TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused).test_deterministic_signature::<RSASSA_PKCS1_v1_5_SHA256, RsaPublicKey<RSASSA_PKCS1_v1_5_SHA256>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA256>, SIG_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA256>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA256>())), false);
+    TestFrameworkSignature::new().test_deterministic_signature::<RSA8192_PKCS1_v1_5_SHA256, RSAPublicKey<RSA8192_PKCS1_v1_5_SHA256>, RSAPrivateKey<RSA8192_PKCS1_v1_5_SHA256>, SIG_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA8192_PKCS1_v1_5_SHA256>(), sk.into_key::<RSA8192_PKCS1_v1_5_SHA256>())), false);
 }
 
 #[test]
 fn key_trait_boundary_conditions() {
     TestFrameworkSignatureKeys::new()
-        .test_keys::<RsaPublicKey<RSASSA_PKCS1_v1_5_SHA256>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA256>, PK_LEN, SK_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA256>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA256>())),
+        .test_keys::<RSAPublicKey<RSA8192_PKCS1_v1_5_SHA256>, RSAPrivateKey<RSA8192_PKCS1_v1_5_SHA256>, PK_LEN, SK_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA8192_PKCS1_v1_5_SHA256>(), sk.into_key::<RSA8192_PKCS1_v1_5_SHA256>())),
         );
 }
 
 /// Sign one-shot and streamed, verify both, and reject a different message -- what a wrong width
 /// constant in this size's aliases would break. PSS, through `SigningKey`.
-fn pss_round_trip<A: RsaRandomizedSignatureAlgorithm<Size = RSA8192>>(
-    pk: &RsaPublicComponents<RSA8192>,
-    sk: &RsaPrivateComponents<RSA8192>,
+fn pss_round_trip<A: RSARandomizedSignatureAlgorithm<Size = RSA8192>>(
+    pk: &RSAPublicComponents<RSA8192>,
+    sk: &RSAPrivateComponents<RSA8192>,
 ) {
     let msg = b"RSA-8192 trait round trip";
     let mut rng = DefaultRNG::default();
-    let sig = sk.key::<A>().sign(&mut rng, msg, None).unwrap();
-    pk.key::<A>().verify(msg, None, &sig).unwrap();
+    let sig = sk.key::<A>().sign(msg, (), &mut rng).unwrap();
+    pk.key::<A>().verify(msg, (), &sig).unwrap();
     let sk_typed_a = sk.key::<A>();
-    let mut signer = sk_typed_a.create_signer(&mut rng, None).unwrap();
+    let mut signer = sk_typed_a.create_signer((), &mut rng).unwrap();
     signer.do_update(&msg[..8]);
     signer.do_update(&msg[8..]);
-    pk.key::<A>().verify(msg, None, &signer.do_final().unwrap()).unwrap();
-    assert!(pk.key::<A>().verify(b"a different message", None, &sig).is_err());
+    pk.key::<A>().verify(msg, (), &signer.do_final().unwrap()).unwrap();
+    assert!(pk.key::<A>().verify(b"a different message", (), &sig).is_err());
 }
 
 /// As [`pss_round_trip`], for PKCS#1 v1.5 through `DeterministicSigningKey`.
-fn pkcs1_round_trip<A: RsaDeterministicSignatureAlgorithm<Size = RSA8192>>(
-    pk: &RsaPublicComponents<RSA8192>,
-    sk: &RsaPrivateComponents<RSA8192>,
+fn pkcs1_round_trip<A: RSADeterministicSignatureAlgorithm<Size = RSA8192>>(
+    pk: &RSAPublicComponents<RSA8192>,
+    sk: &RSAPrivateComponents<RSA8192>,
 ) {
     let msg = b"RSA-8192 trait round trip";
-    let sig = sk.key::<A>().sign_deterministic(msg, None).unwrap();
-    pk.key::<A>().verify(msg, None, &sig).unwrap();
+    let sig = sk.key::<A>().sign_deterministic(msg, ()).unwrap();
+    pk.key::<A>().verify(msg, (), &sig).unwrap();
     let sk_typed_a = sk.key::<A>();
-    let mut signer = sk_typed_a.create_signer_deterministic(None).unwrap();
+    let mut signer = sk_typed_a.create_signer_deterministic(()).unwrap();
     signer.do_update(&msg[..8]);
     signer.do_update(&msg[8..]);
     assert_eq!(signer.do_final().unwrap(), sig);
-    assert!(pk.key::<A>().verify(b"a different message", None, &sig).is_err());
+    assert!(pk.key::<A>().verify(b"a different message", (), &sig).is_err());
 }
 
 #[test]
 fn remaining_pairings_trait_round_trips() {
     let (pk, sk) = fixed_keypair().unwrap();
-    pkcs1_round_trip::<RSASSA_PKCS1_v1_5_SHA384>(&pk, &sk);
-    pkcs1_round_trip::<RSASSA_PKCS1_v1_5_SHA512>(&pk, &sk);
-    pss_round_trip::<RSASSA_PSS_SHA256>(&pk, &sk);
-    pss_round_trip::<RSASSA_PSS_SHA384>(&pk, &sk);
-    pss_round_trip::<RSASSA_PSS_SHA512>(&pk, &sk);
+    pkcs1_round_trip::<RSA8192_PKCS1_v1_5_SHA384>(&pk, &sk);
+    pkcs1_round_trip::<RSA8192_PKCS1_v1_5_SHA512>(&pk, &sk);
+    pss_round_trip::<RSA8192_PSS_SHA256>(&pk, &sk);
+    pss_round_trip::<RSA8192_PSS_SHA384>(&pk, &sk);
+    pss_round_trip::<RSA8192_PSS_SHA512>(&pk, &sk);
 }
 
 /// The trait path reproduces BC Java's RSA-8192/PKCS#1 v1.5/SHA-256 signature byte for byte and
@@ -471,8 +471,8 @@ fn remaining_pairings_trait_round_trips() {
 #[test]
 fn trait_matches_bc_java() {
     let (pk, sk) = fixed_keypair().unwrap();
-    let sig = sk.key::<RSASSA_PKCS1_v1_5_SHA256>().sign_deterministic(b"hello", None).unwrap();
+    let sig = sk.key::<RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(b"hello", ()).unwrap();
     assert_eq!(sig.to_vec(), hex_decode(BC_JAVA_SHA256_SIG).unwrap());
     let pss = hex_decode(BC_JAVA_PSS_SHA256_SIG).unwrap();
-    pk.key::<RSASSA_PSS_SHA256>().verify(b"hello", None, &pss).unwrap();
+    pk.key::<RSA8192_PSS_SHA256>().verify(b"hello", (), &pss).unwrap();
 }

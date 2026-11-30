@@ -4,7 +4,7 @@
 use crate::Direction;
 use crate::camellia::BLOCK_LEN;
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Cbc;
+use crate::modes::CBCWorker;
 use crate::padding::{PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor};
 use crate::{Decrypting, Encrypting};
 
@@ -25,7 +25,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// the same adapter. The workers come from a key:
 /// [`Camellia128Key<CBC<PKCS7>>`](crate::camellia::Camellia128Key)
 /// (or `CBC<NoPadding>`) hands them out through the [`SymmetricEncryptionKey`] /
-/// [`SymmetricDecryptionKey`] pair, and `Camellia128Key<CBC<Blocks>>` hands out the unpadded `Cbc`
+/// [`SymmetricDecryptionKey`] pair, and `Camellia128Key<CBC<Blocks>>` hands out the unpadded `CBCWorker`
 /// itself through the block pair.
 ///
 /// CBC is defined only on whole blocks (SP 800-38A Sec 5.2), so CBC on data of any other length is
@@ -80,13 +80,13 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 #[allow(non_camel_case_types)]
 pub type Camellia_CBC_128<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, Camellia128Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, Camellia128Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, Camellia128Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, Camellia128Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
@@ -97,13 +97,13 @@ pub type Camellia_CBC_128<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type Camellia_CBC_192<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, Camellia192Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, Camellia192Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, Camellia192Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, Camellia192Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
@@ -114,13 +114,13 @@ pub type Camellia_CBC_192<'k, Dir, Pad> = <Dir as Direction>::Select<
 #[allow(non_camel_case_types)]
 pub type Camellia_CBC_256<'k, Dir, Pad> = <Dir as Direction>::Select<
     PaddedBlockCipherEncryptor<
-        Cbc<'k, Camellia256Internal, Encrypting, BLOCK_LEN>,
+        CBCWorker<'k, Camellia256Internal, Encrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,
     >,
     PaddedBlockCipherDecryptor<
-        Cbc<'k, Camellia256Internal, Decrypting, BLOCK_LEN>,
+        CBCWorker<'k, Camellia256Internal, Decrypting, BLOCK_LEN>,
         Pad,
         BLOCK_LEN,
         BLOCK_LEN,

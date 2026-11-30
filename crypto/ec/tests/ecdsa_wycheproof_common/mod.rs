@@ -24,10 +24,10 @@ use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_ec::curve::Curve;
+use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::ECDSAHash;
+use bouncycastle_ec::ecdsa::ECDSAPublicKey;
 use bouncycastle_ec::ecdsa::der;
-use bouncycastle_ec::ecdsa::ecdsa::ECDSA;
-use bouncycastle_ec::ecdsa::ecdsa::EcdsaHash;
-use bouncycastle_ec::ecdsa::keys::ECDSAPublicKey;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -69,7 +69,7 @@ pub fn run<C, H, const PK_LEN: usize, const SIG_LEN: usize>(
 ) -> usize
 where
     C: Curve<PkUncompressed = [u8; PK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash,
+    H: ECDSAHash,
 {
     let contents = get_test_data(file);
     let doc: Value = serde_json::from_str(&contents).unwrap();
@@ -107,7 +107,7 @@ where
 
             let result = pk.as_ref().and_then(|pk| match encoding {
                 Encoding::P1363 => {
-                    OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(pk, &msg, None, &sig).ok()
+                    OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(pk, &msg, (), &sig).ok()
                 }
                 Encoding::Der => verify_der::<C, H, SIG_LEN>(pk, &msg, &sig),
             });
@@ -133,10 +133,10 @@ fn verify_der<C, H, const SIG_LEN: usize>(
 ) -> Option<()>
 where
     C: Curve<Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash,
+    H: ECDSAHash,
 {
     let mut raw = [0u8; SIG_LEN];
     let (r, s) = raw.split_at_mut(SIG_LEN / 2);
     der::decode(sig, r, s)?;
-    OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(pk, msg, None, &raw).ok()
+    OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(pk, msg, (), &raw).ok()
 }

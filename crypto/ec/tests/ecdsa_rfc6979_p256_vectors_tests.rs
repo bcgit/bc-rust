@@ -9,9 +9,9 @@ use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVe
 use bouncycastle_core::traits::{Algorithm, CollisionResistantHash, PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_ec::P256;
-use bouncycastle_ec::ecdsa::ecdsa::ECDSA;
-use bouncycastle_ec::ecdsa::ecdsa::EcdsaHash;
-use bouncycastle_ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey};
+use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::ECDSAHash;
+use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 
 const SCALAR_LEN: usize = 32;
 const SIG_LEN: usize = 64;
@@ -83,7 +83,7 @@ fn bytes(hex: &str) -> [u8; SCALAR_LEN] {
     hex_decode(hex).unwrap().try_into().unwrap()
 }
 
-fn key_pair<H: EcdsaHash>() -> (ECDSAPublicKey<P256, H>, ECDSAPrivateKey<P256, H>) {
+fn key_pair<H: ECDSAHash>() -> (ECDSAPublicKey<P256, H>, ECDSAPrivateKey<P256, H>) {
     let sk = ECDSAPrivateKey::<P256, H>::from_bytes(&bytes(X)).unwrap();
     let mut uncompressed = [0u8; 1 + 2 * SCALAR_LEN];
     uncompressed[0] = 0x04;
@@ -100,18 +100,15 @@ fn public_key_matches_vector() {
 }
 
 /// The deterministic signature under `H` is the appendix's `(r, s)`, and verifies.
-fn check<H: EcdsaHash + CollisionResistantHash>(vectors: &[Vector]) {
+fn check<H: ECDSAHash + CollisionResistantHash>(vectors: &[Vector]) {
     let (pk, sk) = key_pair::<H>();
     for v in vectors {
-        let sig = sk.sign_deterministic(v.msg, None).unwrap();
+        let sig = sk.sign_deterministic(v.msg, ()).unwrap();
         let mut expected = [0u8; SIG_LEN];
         expected[..SCALAR_LEN].copy_from_slice(&bytes(v.r));
         expected[SCALAR_LEN..].copy_from_slice(&bytes(v.s));
         assert_eq!(sig, expected, "{} over {:?}", ECDSA::<P256, H>::ALG_NAME, v.msg);
-        pk.verify(v.msg, None, &sig).unwrap();
-        // The empty context is the absent one.
-        assert_eq!(sk.sign_deterministic(v.msg, Some(&[])).unwrap(), sig);
-        pk.verify(v.msg, Some(&[]), &sig).unwrap();
+        pk.verify(v.msg, (), &sig).unwrap();
     }
 }
 

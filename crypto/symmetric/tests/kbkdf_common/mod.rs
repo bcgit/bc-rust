@@ -5,12 +5,12 @@
 #![allow(dead_code)]
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data, bc_test_data_json};
-use bouncycastle_digest::hmac::HmacKey;
+use bouncycastle_digest::hmac::HMACKey;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_symmetric::kbkdf::{
-    CounterSize, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC, Prf,
+    CounterSize, PRF, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC,
 };
 
 /// `bytes` as full-entropy key material.
@@ -21,7 +21,7 @@ pub fn random(bytes: &[u8]) -> KeyMaterial<512> {
 /// HMAC-SHA256 under `key` over `parts`, through the key object.
 pub fn hmac_sha256(key: &[u8], parts: &[&[u8]]) -> Vec<u8> {
     let key = KeyMaterial::<144>::from_bytes_as_type(key, KeyType::MACKey).unwrap();
-    HmacKey::<SHA256>::from_key_material_allow_weak(&key).unwrap().mac(&parts.concat()).to_vec()
+    HMACKey::<SHA256>::from_key_material_allow_weak(&key).unwrap().mac(&parts.concat()).to_vec()
 }
 
 /// `v` decoded from hex; an empty string is no bytes.
@@ -76,7 +76,7 @@ pub fn load(filename: &str) -> Vec<Record> {
 
 /// What a CAVP suite does with one record, over the record's PRF.
 pub trait Check {
-    fn check<P: Prf>(&self, r: &Record);
+    fn check<P: PRF>(&self, r: &Record);
 }
 
 /// Hands every record over a PRF the module has to `check`, and counts the others, so that a

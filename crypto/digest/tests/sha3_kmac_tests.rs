@@ -4,7 +4,7 @@
 use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{KeyMaterialError, MACError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{Algorithm, Hash, MACGenerator, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromAnyKeyMaterial;
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
@@ -25,8 +25,10 @@ fn key_material(bytes: &[u8]) -> KeyMaterial<32> {
 #[test]
 fn output_length_changes_the_function() {
     let key = key_material(&[0x42u8; 32]);
-    let short: [u8; 16] = KMAC128Key::<16>::with_params(&key, b"").unwrap().mac(b"abc");
-    let long: [u8; 32] = KMAC128Key::<32>::with_params(&key, b"").unwrap().mac(b"abc");
+    let short: [u8; 16] =
+        KMAC128Key::<16>::from_key_material_with_customization(&key, b"").unwrap().mac(b"abc");
+    let long: [u8; 32] =
+        KMAC128Key::<32>::from_key_material_with_customization(&key, b"").unwrap().mac(b"abc");
 
     assert_ne!(&long[..16], &short[..], "a longer KMAC must not extend a shorter one");
 }
@@ -35,8 +37,12 @@ fn output_length_changes_the_function() {
 #[test]
 fn customization_separates_the_functions() {
     let key = key_material(&[0x42u8; 32]);
-    let plain = KMAC128Key::<32>::with_params(&key, b"").unwrap().mac(b"abc");
-    let custom = KMAC128Key::<32>::with_params(&key, b"My Tagged Application").unwrap().mac(b"abc");
+    let plain =
+        KMAC128Key::<32>::from_key_material_with_customization(&key, b"").unwrap().mac(b"abc");
+    let custom =
+        KMAC128Key::<32>::from_key_material_with_customization(&key, b"My Tagged Application")
+            .unwrap()
+            .mac(b"abc");
     assert_ne!(plain, custom, "a customization string must change the output");
 }
 
@@ -47,7 +53,7 @@ fn streaming_and_verification() {
     let key = key_material(&[0x11u8; 32]);
     let msg: Vec<u8> = (0..=255u8).collect();
 
-    let key128 = KMAC128Key::<32>::with_params(&key, b"").unwrap();
+    let key128 = KMAC128Key::<32>::from_key_material_with_customization(&key, b"").unwrap();
     let one = key128.mac(&msg);
     let mut k = key128.create_generator();
     for chunk in msg.chunks(13) {
@@ -56,10 +62,10 @@ fn streaming_and_verification() {
     assert_eq!(k.do_final(), one, "chunked input must equal the one-shot");
     TestFrameworkMAC::new().test_mac_key(&key128, &msg, &one);
 
-    let key256 = KMAC256Key::<64>::with_params(&key, b"S").unwrap();
+    let key256 = KMAC256Key::<64>::from_key_material_with_customization(&key, b"S").unwrap();
     TestFrameworkMAC::new().test_mac_key(&key256, &msg, &key256.mac(&msg));
 
-    let key16 = KMAC128Key::<16>::with_params(&key, b"").unwrap();
+    let key16 = KMAC128Key::<16>::from_key_material_with_customization(&key, b"").unwrap();
     TestFrameworkMAC::new().test_mac_key(&key16, &msg, &key16.mac(&msg));
 }
 
@@ -81,8 +87,8 @@ fn weak_keys_are_refused_unless_allowed() {
         KMAC256Key::<64>::from_key_material_allow_weak(&weak).is_ok(),
         "... unless explicitly allowed"
     );
-    assert!(KMAC256Key::<16>::with_params(&weak, b"S").is_err());
-    assert!(KMAC256Key::<16>::with_params_allow_weak(&weak, b"S").is_ok());
+    assert!(KMAC256Key::<16>::from_key_material_with_customization(&weak, b"S").is_err());
+    assert!(KMAC256Key::<16>::from_key_material_with_customization_allow_weak(&weak, b"S").is_ok());
     assert!(KMAC128Key::<32>::from_key_material(&weak).is_ok(), "but it is enough for KMAC128");
 }
 
@@ -102,11 +108,20 @@ fn the_keys_enforce_the_material_policy() {
 fn from_key_material_has_no_customization() {
     let key = key_material(&[0x42u8; 32]);
     let nominal: [u8; 32] = KMAC128Key::<32>::from_key_material(&key).unwrap().mac(b"abc");
-    assert_eq!(nominal, KMAC128Key::<32>::with_params(&key, b"").unwrap().mac(b"abc"));
+    assert_eq!(
+        nominal,
+        KMAC128Key::<32>::from_key_material_with_customization(&key, b"").unwrap().mac(b"abc")
+    );
     let nominal: [u8; 64] = KMAC256Key::<64>::from_key_material(&key).unwrap().mac(b"abc");
-    assert_eq!(nominal, KMAC256Key::<64>::with_params(&key, b"").unwrap().mac(b"abc"));
+    assert_eq!(
+        nominal,
+        KMAC256Key::<64>::from_key_material_with_customization(&key, b"").unwrap().mac(b"abc")
+    );
     let short: [u8; 8] = KMAC256Key::<8>::from_key_material(&key).unwrap().mac(b"abc");
-    assert_eq!(short, KMAC256Key::<8>::with_params(&key, b"").unwrap().mac(b"abc"));
+    assert_eq!(
+        short,
+        KMAC256Key::<8>::from_key_material_with_customization(&key, b"").unwrap().mac(b"abc")
+    );
 }
 
 /// `generate` draws a key of the strength's length and tags it a MAC key, so the key it builds
@@ -173,6 +188,19 @@ fn kmacxof_rejects_a_partial_final_byte() {
         Err(bouncycastle_core::errors::HashError::InvalidLength(_))
     ));
 
+    // The one-shots name their length and never come back, so they are final reads: the same as
+    // the squeezer's, and not the stream's prefix.
+    let final_read = |n| {
+        let mut k = KMACXOF128::new(&key, b"", false).unwrap();
+        k.do_update(b"abc");
+        k.into_squeezer().do_output_final(n)
+    };
+    let mut out = [0xFFu8; 16];
+    assert_eq!(KMACXOF128::new(&key, b"", false).unwrap().xof_out(b"abc", &mut out), 16);
+    assert_eq!(out[..], final_read(16)[..]);
+    assert_eq!(KMACXOF128::new(&key, b"", false).unwrap().xof(b"abc", 16), final_read(16));
+    assert_ne!(out[..], final_read(32)[..16]);
+
     // ... but zero bits means the message ended on a byte boundary, which is fine.
     let mut k = KMACXOF128::new(&key, b"", false).unwrap();
     k.do_update(b"abc");
@@ -210,7 +238,7 @@ fn key_type_is_checked() {
         Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
     ));
     assert!(matches!(
-        KMAC128Key::<32>::with_params_allow_weak(&cipher_key, b""),
+        KMAC128Key::<32>::from_key_material_with_customization_allow_weak(&cipher_key, b""),
         Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(_)))
     ));
     assert!(matches!(
@@ -225,7 +253,7 @@ fn key_type_is_checked() {
         "a zeroized key has no security strength"
     );
     assert!(
-        KMAC128Key::<32>::with_params_allow_weak(&zero, b"").is_ok(),
+        KMAC128Key::<32>::from_key_material_with_customization_allow_weak(&zero, b"").is_ok(),
         "... but is the right type"
     );
     assert!(KMAC128Key::<32>::from_key_material_allow_weak(&zero).is_ok());
@@ -267,7 +295,8 @@ fn kmacxof_hash_view_partial_bits() {
 fn the_shortest_output_length_works() {
     let key = key_material(&[0x42; 32]);
     assert_eq!(KMAC_MIN_OUTPUT_LEN, 4);
-    let shortest = KMAC128Key::<KMAC_MIN_OUTPUT_LEN>::with_params(&key, b"").unwrap();
+    let shortest =
+        KMAC128Key::<KMAC_MIN_OUTPUT_LEN>::from_key_material_with_customization(&key, b"").unwrap();
     let tag = shortest.mac(b"abc");
     assert_eq!(shortest.verify(b"abc", &tag), Ok(()));
     assert_eq!(shortest.verify(b"abd", &tag), Err(MACError::VerificationFailed));
@@ -313,10 +342,10 @@ fn a_suspended_worker_does_not_carry_the_key() {
     let bytes: [u8; 200] = core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(11));
     for len in [32, 100, 168, 200] {
         let key = KeyMaterial::<200>::from_bytes_as_type(&bytes[..len], KeyType::MACKey).unwrap();
-        let k128 = KMAC128Key::<32>::with_params(&key, b"S").unwrap();
+        let k128 = KMAC128Key::<32>::from_key_material_with_customization(&key, b"S").unwrap();
         let state = k128.create_generator().suspend();
         assert!(!contains_any_window(&state, &bytes[..len]), "KMAC128, {len}-byte key");
-        let k256 = KMAC256Key::<64>::with_params(&key, b"").unwrap();
+        let k256 = KMAC256Key::<64>::from_key_material_with_customization(&key, b"").unwrap();
         let state = k256.create_generator().suspend();
         assert!(!contains_any_window(&state, &bytes[..len]), "KMAC256, {len}-byte key");
         let xof = KMACXOF128::new(&key, b"", false).unwrap();

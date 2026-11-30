@@ -150,9 +150,9 @@ pub(crate) const COMB_TABLE_Y: [[u64; 4]; 64] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hazmat::sm2::Sm2FieldElement;
+    use crate::hazmat::sm2::SM2FieldElement;
     use crate::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
-    use crate::hazmat::sm2_point::Sm2JacobianPoint;
+    use crate::hazmat::sm2_point::SM2JacobianPoint;
 
     const WIDTH: usize = 6;
     const BITS: usize = 256;
@@ -164,9 +164,9 @@ mod tests {
     /// `table[idx] = sum of pow2[b] for each bit b set in idx`.
     #[test]
     fn regenerated_table_matches_checked_in_constants() {
-        let g = Sm2JacobianPoint::from_affine(
-            Sm2FieldElement::from_limbs(G_X_LIMBS),
-            Sm2FieldElement::from_limbs(G_Y_LIMBS),
+        let g = SM2JacobianPoint::from_affine(
+            SM2FieldElement::from_limbs(G_X_LIMBS),
+            SM2FieldElement::from_limbs(G_Y_LIMBS),
         );
 
         let mut pow2 = [g; WIDTH];
@@ -178,7 +178,7 @@ mod tests {
             pow2[i] = p;
         }
 
-        let mut table = [Sm2JacobianPoint::INFINITY; TABLE_SIZE];
+        let mut table = [SM2JacobianPoint::INFINITY; TABLE_SIZE];
         for bit in (0..WIDTH).rev() {
             let step = 1usize << bit;
             let pw = pow2[bit];

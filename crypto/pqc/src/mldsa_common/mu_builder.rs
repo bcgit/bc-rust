@@ -25,12 +25,7 @@ impl MuBuilder {
     /// holding the key (Algorithm 7, line 6: "may optionally be computed in a different
     /// cryptographic module"); `tr` is `compute_tr()` of the public key. `ctx` longer than 255
     /// bytes is the error of Algorithm 2, line 1.
-    pub fn from_tr(tr: &[u8; MLDSA_TR_LEN], ctx: Option<&[u8]>) -> Result<Self, SignatureError> {
-        let ctx = match ctx {
-            Some(ctx) => ctx,
-            None => &[],
-        };
-
+    pub fn from_tr(tr: &[u8; MLDSA_TR_LEN], ctx: &[u8]) -> Result<Self, SignatureError> {
         // Algorithm 2
         // 1: if |𝑐𝑡𝑥| > 255 then
         if ctx.len() > 255 {
@@ -105,12 +100,10 @@ impl Suspendable<SUSPENDED_SHA3_STATE_LEN> for MuBuilder {
 /// line 1).
 pub fn compute_mu_ph(
     tr: &[u8; MLDSA_TR_LEN],
-    ctx: Option<&[u8]>,
+    ctx: &[u8],
     oid_der: &[u8],
     ph: &[u8],
 ) -> Result<[u8; MLDSA_MU_LEN], SignatureError> {
-    let ctx = ctx.unwrap_or(&[]);
-
     // Algorithm 4
     // 1: if |𝑐𝑡𝑥| > 255 then
     if ctx.len() > 255 {

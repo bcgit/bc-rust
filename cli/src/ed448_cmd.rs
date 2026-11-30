@@ -6,6 +6,8 @@
 //! verifies. Ed448ph signs the 64-octet SHAKE256 digest of the message, so `ed448ph` streams
 //! it. Unlike Ed25519, both take a context.
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use crate::helpers::{
     CHUNK_LEN, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_input_file,
     read_secret_file, read_secret_file_or_stdin, read_stdin_all, stream_stdin, write_bytes_or_hex,
@@ -18,8 +20,7 @@ use bouncycastle::core::signature_key::{
 };
 use bouncycastle::core::traits::{PublicKey, SignatureSigner, SignatureVerifier};
 use bouncycastle::ec::ed::ed448::{
-    CONTEXT_MAX_LEN, Ed448PrivateKey, Ed448PublicKey, SIGNATURE_LEN, keygen_out,
-    keypair_consistency_check,
+    CONTEXT_MAX_LEN, Ed448PrivateKey, Ed448PublicKey, SIG_LEN, keypair_consistency_check,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
@@ -65,10 +66,11 @@ pub(crate) fn ed448_cmd(
         Ed448Action::Keygen => {
             // The private key is drawn straight into this key, never moved.
             let mut sk = Ed448PrivateKey::zeroized();
-            keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk).unwrap_or_else(|e| {
-                eprintln!("Error: key generation failed: {e:?}");
-                exit(-1);
-            });
+            Ed448PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
+                .unwrap_or_else(|e| {
+                    eprintln!("Error: key generation failed: {e:?}");
+                    exit(-1);
+                });
             let written = write_private_key(&sk, output_hex);
             // `exit` runs no destructors, so the key is dropped before a failed write exits.
             drop(sk);
@@ -162,16 +164,14 @@ enum SignFailure {
 
 /// The signature: over the message already read for Ed448, and over stdin in chunks for
 /// Ed448ph. Nothing here ends the process, the private key being alive throughout.
-fn sign(input: &SignInput, sk: &Ed448PrivateKey) -> Result<[u8; SIGNATURE_LEN], SignFailure> {
+fn sign(input: &SignInput, sk: &Ed448PrivateKey) -> Result<[u8; SIG_LEN], SignFailure> {
     match input {
         SignInput::Message { ctx, msg } => {
-            sk.sign_deterministic(msg, Some(ctx)).map_err(SignFailure::Signature)
+            sk.sign_deterministic(msg, ctx).map_err(SignFailure::Signature)
         }
         SignInput::Context(ctx) => {
-            let mut signer = sk
-                .as_prehash()
-                .create_signer_deterministic(Some(ctx))
-                .map_err(SignFailure::Signature)?;
+            let mut signer =
+                sk.as_prehash().create_signer_deterministic(ctx).map_err(SignFailure::Signature)?;
             let mut stdin = std::io::stdin();
             let mut buf = [0u8; CHUNK_LEN];
             loop {
@@ -195,10 +195,10 @@ fn verify(
     match variant {
         Ed448Variant::Pure => {
             let msg = read_stdin_all();
-            pk.verify(&msg, Some(ctx), sig)
+            pk.verify(&msg, ctx, sig)
         }
         Ed448Variant::Prehash => {
-            let mut verifier = pk.as_prehash().create_verifier(Some(ctx))?;
+            let mut verifier = pk.as_prehash().create_verifier(ctx)?;
             stream_stdin(|chunk| verifier.do_update(chunk));
             verifier.do_verify_final(sig)
         }

@@ -66,7 +66,7 @@ impl TestFrameworkKEM {
         let (pk, sk) = keygen().unwrap();
 
         // one-shots
-        let (ss, ct) = pk.encaps(&mut rng, params).unwrap();
+        let (ct, ss) = pk.encaps(&mut rng, params).unwrap();
         let ss1 = sk.decaps(&ct, params).unwrap();
         assert_eq!(ss, ss1);
 
@@ -90,8 +90,8 @@ impl TestFrameworkKEM {
         // `_out` reports the whole ciphertext written
         {
             let seed = [0x5A; 64];
-            let (ss_a, ct_a) = pk.encaps(&mut FixedSeedRNG::new(seed), params).unwrap();
-            let (ss_b, ct_b) = encapsulator.encaps(&mut FixedSeedRNG::new(seed)).unwrap();
+            let (ct_a, ss_a) = pk.encaps(&mut FixedSeedRNG::new(seed), params).unwrap();
+            let (ct_b, ss_b) = encapsulator.encaps(&mut FixedSeedRNG::new(seed)).unwrap();
             // the `_out` buffers are prefilled: whatever was there is gone
             let stale = || {
                 KeyMaterial::<SS_LEN>::from_bytes_as_type(&[0xFF; SS_LEN], KeyType::Seed).unwrap()
@@ -131,7 +131,7 @@ impl TestFrameworkKEM {
         {
             let dyn_enc: &dyn KEMEncapsulator<CT_LEN, SS_LEN> = &encapsulator;
             let dyn_dec: &dyn KEMDecapsulator<CT_LEN, SS_LEN> = &decapsulator;
-            let (ss_e, ct_e) = dyn_enc.encaps(&mut rng).unwrap();
+            let (ct_e, ss_e) = dyn_enc.encaps(&mut rng).unwrap();
             assert_eq!(dyn_dec.decaps(&ct_e).unwrap(), ss_e);
             let mut ss_g = KeyMaterial::<SS_LEN>::new();
             assert_eq!(dyn_dec.decaps_out(&ct_e, &mut ss_g).unwrap(), SS_LEN);
@@ -140,15 +140,15 @@ impl TestFrameworkKEM {
 
         // Test non-determinism
         if !self.alg_is_deterministic {
-            let (ss1, ct1) = pk.encaps(&mut rng, params).unwrap();
-            let (ss2, ct2) = encapsulator.encaps(&mut rng).unwrap();
+            let (ct1, ss1) = pk.encaps(&mut rng, params).unwrap();
+            let (ct2, ss2) = encapsulator.encaps(&mut rng).unwrap();
             assert_ne!(ss1, ss2);
             assert_ne!(ct1, ct2);
         }
 
         // Test that decaps fails for a damaged ciphertext
         let (pk, sk) = keygen().unwrap();
-        let (ss, mut ct) = pk.encaps(&mut rng, params).unwrap();
+        let (mut ct, ss) = pk.encaps(&mut rng, params).unwrap();
         const { assert!(CT_LEN > 17, "the suite damages byte 17, so a ciphertext must be longer") };
         ct[17] ^= 0xFF;
         self.check_rejection(&sk, params, &ss, &ct);
@@ -221,7 +221,7 @@ impl TestFrameworkKEMKeys {
     }
 
     /// Since key generation is not part of the KEM traits, the caller supplies a
-    /// `keygen` function pointer (the inherent `keygen` associated function on the algorithm struct).
+    /// `keygen` function pointer (the key type's `generate`).
     pub fn test_keys<
         PK: PublicKey<PK_LEN>,
         SK: PrivateKey<SK_LEN>,
@@ -461,7 +461,7 @@ mod tests {
     fn different_params_give_different_secrets() {
         let (pk, sk) = keygen::<false>().unwrap();
         let mut rng = FixedSeedRNG::new([0x33u8; 64]);
-        let (ss, ct) = pk.encaps(&mut rng, &MockKdf { label: 1 }).unwrap();
+        let (ct, ss) = pk.encaps(&mut rng, &MockKdf { label: 1 }).unwrap();
         assert_eq!(sk.decaps(&ct, &MockKdf { label: 1 }).unwrap(), ss);
         assert_ne!(sk.decaps(&ct, &MockKdf { label: 2 }).unwrap(), ss);
     }

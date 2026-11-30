@@ -53,7 +53,7 @@ use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::core::key_material::KeyMaterial;
 use bouncycastle::core::symmetric_key::{
-    AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 };
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::CCM;
@@ -283,7 +283,7 @@ fn go<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>(
 
     if encrypt {
         match key.encrypt_detached_inplace_nonce(&nonce, aad, &mut input) {
-            Ok(tag) => {
+            Ok((_, tag)) => {
                 helpers::write_bytes_or_hex(&input, output_hex);
                 helpers::write_bytes_or_hex(&tag, output_hex);
                 if output_hex {
@@ -310,7 +310,7 @@ fn go<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>(
             exit(-1)
         };
         match key.decrypt_detached_inplace(&nonce, aad, data, tag) {
-            Ok(()) => {
+            Ok(_) => {
                 helpers::write_bytes_or_hex(data, output_hex);
                 if output_hex {
                     crate::helpers::write_stdout(b"\n");

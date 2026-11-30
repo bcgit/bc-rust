@@ -5,6 +5,8 @@
 //! cloned alongside this repo at "../bc-test-data", under `pqc/crypto/mlkem/`. If it is not
 //! present the tests print a warning and pass vacuously.
 
+use bouncycastle_core::traits::KeyPairFromSeed;
+
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::kem_key::DecapsulatingKey;
@@ -14,10 +16,9 @@ use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_pqc::mlkem::hazmat::EncapsWithRandomness;
 use bouncycastle_pqc::mlkem::{
-    MLKEM512, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKey,
-    MLKEM512PublicKey, MLKEM768, MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768_SK_LEN,
-    MLKEM768PrivateKey, MLKEM768PublicKey, MLKEM1024, MLKEM1024_CT_LEN, MLKEM1024_PK_LEN,
-    MLKEM1024_SK_LEN, MLKEM1024PrivateKey, MLKEM1024PublicKey, MLKEMTrait,
+    MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKey, MLKEM512PublicKey,
+    MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768_SK_LEN, MLKEM768PrivateKey, MLKEM768PublicKey,
+    MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN, MLKEM1024PrivateKey, MLKEM1024PublicKey,
 };
 
 const TEST_DATA_DIR: &str = "pqc/crypto/mlkem";
@@ -127,7 +128,7 @@ impl KeyGenTestCase {
 
         match self.parameter_set.as_str() {
             "ML-KEM-512" => {
-                let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLKEM512_PK_LEN] =
                     hex::decode(&self.ek).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -136,7 +137,7 @@ impl KeyGenTestCase {
                 assert_eq!(sk.encode(), sk_sized);
             }
             "ML-KEM-768" => {
-                let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLKEM768_PK_LEN] =
                     hex::decode(&self.ek).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -145,7 +146,7 @@ impl KeyGenTestCase {
                 assert_eq!(sk.encode(), sk_sized);
             }
             "ML-KEM-1024" => {
-                let (pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLKEM1024PrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLKEM1024_PK_LEN] =
                     hex::decode(&self.ek).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -264,7 +265,7 @@ impl EncapDecapTestCase {
                         let pk =
                             MLKEM512PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap();
                         let m: [u8; 32] = hex::decode(&self.m).unwrap().try_into().unwrap();
-                        let (ss, ct) = pk.encaps_with_randomness(m);
+                        let (ct, ss) = pk.encaps_with_randomness(m);
 
                         let expected_ss = hex::decode(&self.k).unwrap();
                         let expected_ct = hex::decode(&self.c).unwrap();
@@ -291,7 +292,7 @@ impl EncapDecapTestCase {
                         let pk =
                             MLKEM768PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap();
                         let m: [u8; 32] = hex::decode(&self.m).unwrap().try_into().unwrap();
-                        let (ss, ct) = pk.encaps_with_randomness(m);
+                        let (ct, ss) = pk.encaps_with_randomness(m);
 
                         let expected_ss = hex::decode(&self.k).unwrap();
                         let expected_ct = hex::decode(&self.c).unwrap();
@@ -318,7 +319,7 @@ impl EncapDecapTestCase {
                         let pk = MLKEM1024PublicKey::from_bytes(&hex::decode(&self.ek).unwrap())
                             .unwrap();
                         let m: [u8; 32] = hex::decode(&self.m).unwrap().try_into().unwrap();
-                        let (ss, ct) = pk.encaps_with_randomness(m);
+                        let (ct, ss) = pk.encaps_with_randomness(m);
 
                         let expected_ss = hex::decode(&self.k).unwrap();
                         let expected_ct = hex::decode(&self.c).unwrap();

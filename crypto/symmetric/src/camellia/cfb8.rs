@@ -3,7 +3,7 @@
 
 use crate::camellia::BLOCK_LEN;
 use crate::camellia::hazmat::{Camellia128Internal, Camellia192Internal, Camellia256Internal};
-use crate::modes::Cfb8;
+use crate::modes::CFB8Worker;
 
 // Imports needed for docs
 #[allow(unused_imports)]
@@ -23,7 +23,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// CFB8 is a **different, non-interoperable mode** from CFB128, not a variant of it: their
 /// ciphertexts differ from the second byte, and it costs a full Camellia call per byte, sixteen
 /// times the work of [`Camellia_CFB_128`](crate::camellia::Camellia_CFB_128). See the
-/// `bouncycastle_symmetric::modes::Cfb8` docs for when that is the right trade.
+/// `bouncycastle_symmetric::modes::CFB8Worker` docs for when that is the right trade.
 ///
 /// ```
 /// use bouncycastle_symmetric::camellia::Camellia128Key;
@@ -56,12 +56,12 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// assert_ne!(as_cfb128, message);
 /// ```
 #[allow(non_camel_case_types)]
-pub type Camellia_CFB8_128<'k, Dir> = Cfb8<'k, Camellia128Internal, Dir, BLOCK_LEN>;
+pub type Camellia_CFB8_128<'k, Dir> = CFB8Worker<'k, Camellia128Internal, Dir, BLOCK_LEN>;
 
 /// Camellia-192 in CFB8 mode. See [`Camellia_CFB8_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CFB8_192<'k, Dir> = Cfb8<'k, Camellia192Internal, Dir, BLOCK_LEN>;
+pub type Camellia_CFB8_192<'k, Dir> = CFB8Worker<'k, Camellia192Internal, Dir, BLOCK_LEN>;
 
 /// Camellia-256 in CFB8 mode. See [`Camellia_CFB8_128`].
 #[allow(non_camel_case_types)]
-pub type Camellia_CFB8_256<'k, Dir> = Cfb8<'k, Camellia256Internal, Dir, BLOCK_LEN>;
+pub type Camellia_CFB8_256<'k, Dir> = CFB8Worker<'k, Camellia256Internal, Dir, BLOCK_LEN>;

@@ -24,14 +24,16 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
+use bouncycastle::core::traits::KeyPairGenerator;
+
 use bouncycastle::core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey,
 };
 use bouncycastle::core::traits::{CollisionResistantHash, PrivateKey, PublicKey};
 use bouncycastle::digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle::ec::curve::Curve;
-use bouncycastle::ec::ecdsa::ecdsa::EcdsaHash;
-use bouncycastle::ec::ecdsa::keys::{ECDSAPrivateKey, ECDSAPublicKey, keygen};
+use bouncycastle::ec::ecdsa::ECDSAHash;
+use bouncycastle::ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle::rng::DefaultRNG;
 
@@ -40,7 +42,7 @@ use bouncycastle::rng::DefaultRNG;
 const MSG: &[u8] = b"peak stack usage of ECDSA sign/verify, held constant across every curve";
 
 /// The in-memory size of a curve's key structs, plus their on-disk encoded length.
-fn print_sizes<C: Curve, H: EcdsaHash>(name: &str) {
+fn print_sizes<C: Curve, H: ECDSAHash>(name: &str) {
     use core::mem::size_of;
 
     println!("\nECDSA {name}");
@@ -74,7 +76,7 @@ fn bench_do_nothing() {
 fn fixed_key<C, H, const SK_LEN: usize>() -> ECDSAPrivateKey<C, H>
 where
     C: Curve<ScalarBytes = [u8; SK_LEN]>,
-    H: EcdsaHash,
+    H: ECDSAHash,
 {
     let mut bytes = [0u8; SK_LEN];
     bytes[SK_LEN - 1] = 0x2A;
@@ -84,50 +86,50 @@ where
 fn keygen_bench<C, H, const PK_LEN: usize>(name: &str)
 where
     C: Curve<PkUncompressed = [u8; PK_LEN]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDSA {name}/KeyGen");
 
-    let (pk, _sk) = keygen::<C, H>(&mut DefaultRNG::default()).unwrap();
+    let (pk, _sk) = ECDSAPrivateKey::<C, H>::generate(&mut DefaultRNG::default()).unwrap();
     println!("{:x?}", pk.encode());
 }
 
 fn sign_bench<C, H, const SK_LEN: usize, const SIG_LEN: usize>(name: &str)
 where
     C: Curve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDSA {name}/Sign");
 
     let sk = fixed_key::<C, H, SK_LEN>();
-    let sig = sk.sign(&mut DefaultRNG::default(), MSG, None).unwrap();
+    let sig = sk.sign(MSG, (), &mut DefaultRNG::default()).unwrap();
     println!("{:x?}", sig);
 }
 
 fn sign_deterministic_bench<C, H, const SK_LEN: usize, const SIG_LEN: usize>(name: &str)
 where
     C: Curve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDetDSA {name}/Sign");
 
     let sk = fixed_key::<C, H, SK_LEN>();
-    let sig = sk.sign_deterministic(MSG, None).unwrap();
+    let sig = sk.sign_deterministic(MSG, ()).unwrap();
     println!("{:x?}", sig);
 }
 
 fn verify_bench<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>(name: &str)
 where
     C: Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
-    H: EcdsaHash + CollisionResistantHash,
+    H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDSA {name}/Verify");
 
     let sk = fixed_key::<C, H, SK_LEN>();
     let pk = sk.pub_key().unwrap();
-    let sig = sk.sign(&mut DefaultRNG::default(), MSG, None).unwrap();
+    let sig = sk.sign(MSG, (), &mut DefaultRNG::default()).unwrap();
 
-    if pk.verify(MSG, None, &sig).is_ok() {
+    if pk.verify(MSG, (), &sig).is_ok() {
         eprintln!("Verification succeeded!");
     } else {
         panic!("Verification failed! -- figure that out");

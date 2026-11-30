@@ -4,10 +4,11 @@
 
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::hex::decode as hex_decode;
+use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_ec::Bp256r1;
-use bouncycastle_ec::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey};
+use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 
 const D_A: &str = "81DB1EE100150FF2EA338D708271BE38300CB54241D79950F77B063039804F1D";
 const X_QA: &str = "44106E913F92BC02A1705D9953A8414DB95E1AAA49E81D9E85F929A8E3100BE5";
@@ -32,6 +33,14 @@ fn rfc7027_appendix_a_1() {
     assert_eq!(sk_b.pub_key().unwrap(), pk_b, "Q_B = [d_B]G");
 
     let x_z = hex_decode(X_Z).unwrap();
-    assert_eq!(sk_a.agree(&pk_b, ()).unwrap().ref_to_bytes(), x_z.as_slice(), "x_Z from A");
-    assert_eq!(sk_b.agree(&pk_a, ()).unwrap().ref_to_bytes(), x_z.as_slice(), "x_Z from B");
+    assert_eq!(
+        sk_a.agree(&pk_b, RawSharedSecret).unwrap().ref_to_bytes(),
+        x_z.as_slice(),
+        "x_Z from A"
+    );
+    assert_eq!(
+        sk_b.agree(&pk_a, RawSharedSecret).unwrap().ref_to_bytes(),
+        x_z.as_slice(),
+        "x_Z from B"
+    );
 }

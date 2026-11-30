@@ -8,7 +8,7 @@ use bouncycastle_core::key_material::{KeyMaterial0, KeyMaterial256, KeyMaterialT
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{RNG, RNGExt};
 use bouncycastle_rng::hazmat::NewUninitialized;
-use bouncycastle_rng::{HashDRBG_SHA256, Sp80090ADrbg};
+use bouncycastle_rng::{HashDRBG_SHA256, SP800_90A_DRBG};
 
 /// A counting pattern longer than the draws below, so that consecutive draws differ:
 /// `FixedSeedRNG` repeats its bytes.

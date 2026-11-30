@@ -13,10 +13,10 @@
 //!
 //! [`encode_uncompressed`] is SEC 1 §2.3.3 case 3 (`04 || X || Y`) and [`encode_compressed`] is
 //! case 2 (`02 || X` or `03 || X`, tag selected by `y mod 2`). Both take affine coordinates
-//! directly rather than a [`Sm2JacobianPoint`], not a `[u8; 1]` "point at infinity" case: SEC 1
+//! directly rather than a [`SM2JacobianPoint`], not a `[u8; 1]` "point at infinity" case: SEC 1
 //! §2.3.3 case 1 encodes `∅` as a single `0x00` octet, but an SM2 public key -- the only
 //! caller -- can never legitimately be `∅`, so pushing the infinity check to the type (a caller
-//! must have already gotten `Some(x, y)` out of [`Sm2JacobianPoint::to_affine`]) makes encoding
+//! must have already gotten `Some(x, y)` out of [`SM2JacobianPoint::to_affine`]) makes encoding
 //! infinity a compile error instead of a runtime one.
 //!
 //! [`decode`] is SEC 1 §2.3.4 cases 2 and 3 (again, no case 1, for the same reason). It performs
@@ -42,9 +42,9 @@
 //! 300 random points' known `y` (recomputed from `x` and `y`'s parity bit), and that a non-residue
 //! `x` is correctly rejected.
 
-use crate::hazmat::sm2::{P_LIMBS, Sm2FieldElement};
+use crate::hazmat::sm2::{P_LIMBS, SM2FieldElement};
 use crate::hazmat::sm2_domain::B_LIMBS;
-use crate::hazmat::sm2_point::Sm2JacobianPoint;
+use crate::hazmat::sm2_point::SM2JacobianPoint;
 use bouncycastle_utils::nat;
 
 /// `(p + 1) / 4`, the exponent [`decode`]'s compressed-point square root raises `α` to.
@@ -84,8 +84,8 @@ fn either_out_of_range(x_limbs: &[u64; 4], y_limbs: &[u64; 4]) -> bool {
 /// `base^SQRT_EXPONENT mod p`. Plain (not masked) square-and-multiply: `decode`'s only caller,
 /// unlike everywhere else in this crate, only ever runs on public data (an incoming encoded
 /// point), so there is nothing to protect here.
-fn pow_public(base: &Sm2FieldElement, exponent_limbs: &[u64; 4]) -> Sm2FieldElement {
-    let mut result = Sm2FieldElement::ONE;
+fn pow_public(base: &SM2FieldElement, exponent_limbs: &[u64; 4]) -> SM2FieldElement {
+    let mut result = SM2FieldElement::ONE;
     for limb_idx in (0..4).rev() {
         let limb = exponent_limbs[limb_idx];
         for bit in (0..64).rev() {
@@ -99,7 +99,7 @@ fn pow_public(base: &Sm2FieldElement, exponent_limbs: &[u64; 4]) -> Sm2FieldElem
 }
 
 /// SEC 1 §2.3.3 case 3: `04 || X || Y`, 65 bytes.
-pub fn encode_uncompressed(x: &Sm2FieldElement, y: &Sm2FieldElement) -> [u8; 65] {
+pub fn encode_uncompressed(x: &SM2FieldElement, y: &SM2FieldElement) -> [u8; 65] {
     let mut out = [0u8; 65];
     out[0] = 0x04;
     out[1..33].copy_from_slice(&be_bytes_from_limbs(&x.to_limbs()));
@@ -108,7 +108,7 @@ pub fn encode_uncompressed(x: &Sm2FieldElement, y: &Sm2FieldElement) -> [u8; 65]
 }
 
 /// SEC 1 §2.3.3 case 2: `02 || X` or `03 || X`, 33 bytes, tag selected by `y mod 2`.
-pub fn encode_compressed(x: &Sm2FieldElement, y: &Sm2FieldElement) -> [u8; 33] {
+pub fn encode_compressed(x: &SM2FieldElement, y: &SM2FieldElement) -> [u8; 33] {
     let mut out = [0u8; 33];
     out[0] = if y.to_limbs()[0] & 1 == 0 { 0x02 } else { 0x03 };
     out[1..33].copy_from_slice(&be_bytes_from_limbs(&x.to_limbs()));
@@ -119,7 +119,7 @@ pub fn encode_compressed(x: &Sm2FieldElement, y: &Sm2FieldElement) -> [u8; 33] {
 /// or 65 bytes (uncompressed, tag `0x04`). See the module docs for exactly which SP 800-186
 /// Appendix D.1.1.1 checks this performs and why it constitutes full (not merely partial)
 /// validation for SM2. Returns `None` for anything invalid.
-pub fn decode(bytes: &[u8]) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
+pub fn decode(bytes: &[u8]) -> Option<(SM2FieldElement, SM2FieldElement)> {
     match bytes.len() {
         33 => {
             let y_tilde: u64 = match bytes[0] {
@@ -132,10 +132,10 @@ pub fn decode(bytes: &[u8]) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
             if !limbs_less_than_p(&x_limbs) {
                 return None;
             }
-            let x = Sm2FieldElement::from_limbs(x_limbs);
+            let x = SM2FieldElement::from_limbs(x_limbs);
             let x_cubed = x.mul(&x).mul(&x);
             let three_x = x.add(&x).add(&x);
-            let alpha = x_cubed.sub(&three_x).add(&Sm2FieldElement::from_limbs(B_LIMBS));
+            let alpha = x_cubed.sub(&three_x).add(&SM2FieldElement::from_limbs(B_LIMBS));
             let beta = pow_public(&alpha, &SQRT_EXPONENT);
             if beta.mul(&beta) != alpha {
                 return None;
@@ -156,15 +156,15 @@ pub fn decode(bytes: &[u8]) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
 
 /// `X || Y` as a point: both coordinates below `p` and on the curve (SEC 1 §2.3.4 steps 3.3 to
 /// 3.5), whatever the tag in front of them said.
-fn decode_coordinates(xy: &[u8; 64]) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
+fn decode_coordinates(xy: &[u8; 64]) -> Option<(SM2FieldElement, SM2FieldElement)> {
     let x_limbs = limbs_from_be_bytes(xy[..32].try_into().ok()?);
     let y_limbs = limbs_from_be_bytes(xy[32..].try_into().ok()?);
     if either_out_of_range(&x_limbs, &y_limbs) {
         return None;
     }
-    let x = Sm2FieldElement::from_limbs(x_limbs);
-    let y = Sm2FieldElement::from_limbs(y_limbs);
-    if !Sm2JacobianPoint::is_on_curve(&x, &y) {
+    let x = SM2FieldElement::from_limbs(x_limbs);
+    let y = SM2FieldElement::from_limbs(y_limbs);
+    if !SM2JacobianPoint::is_on_curve(&x, &y) {
         return None;
     }
     Some((x, y))
@@ -182,7 +182,7 @@ fn decode_coordinates(xy: &[u8; 64]) -> Option<(Sm2FieldElement, Sm2FieldElement
 /// branch.
 pub fn decode_uncompressed_or_hybrid(
     bytes: &[u8; 65],
-) -> Option<(Sm2FieldElement, Sm2FieldElement)> {
+) -> Option<(SM2FieldElement, SM2FieldElement)> {
     let y_tilde: Option<u64> = match bytes[0] {
         0x04 => None,
         0x06 => Some(0),
@@ -197,16 +197,16 @@ pub fn decode_uncompressed_or_hybrid(
 }
 
 /// Decodes and validates an encoded public key (see [`decode`]) directly into a
-/// [`Sm2JacobianPoint`].
-pub fn decode_point(bytes: &[u8]) -> Option<Sm2JacobianPoint> {
+/// [`SM2JacobianPoint`].
+pub fn decode_point(bytes: &[u8]) -> Option<SM2JacobianPoint> {
     let (x, y) = decode(bytes)?;
-    Some(Sm2JacobianPoint::from_affine(x, y))
+    Some(SM2JacobianPoint::from_affine(x, y))
 }
 
-/// [`decode_uncompressed_or_hybrid`] directly into a [`Sm2JacobianPoint`].
-pub fn decode_point_uncompressed_or_hybrid(bytes: &[u8; 65]) -> Option<Sm2JacobianPoint> {
+/// [`decode_uncompressed_or_hybrid`] directly into a [`SM2JacobianPoint`].
+pub fn decode_point_uncompressed_or_hybrid(bytes: &[u8; 65]) -> Option<SM2JacobianPoint> {
     let (x, y) = decode_uncompressed_or_hybrid(bytes)?;
-    Some(Sm2JacobianPoint::from_affine(x, y))
+    Some(SM2JacobianPoint::from_affine(x, y))
 }
 
 // `limbs_less_than_p` and `either_out_of_range` are private. Through `decode` a coordinate at or

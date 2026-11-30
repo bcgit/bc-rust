@@ -7,7 +7,7 @@
 //! The set includes 8- and 56-bit tags, so every case is computed as the full tag and compared
 //! on its first `macLen` bits; the full-length cases also go through the key's `verify`.
 
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data_json, hex_field};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::CMAC;

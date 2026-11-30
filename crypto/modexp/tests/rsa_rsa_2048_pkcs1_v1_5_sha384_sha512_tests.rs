@@ -16,13 +16,13 @@
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
-use bouncycastle_core_test_framework::signature::{CtxBehaviour, TestFrameworkSignature};
+use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::keys::{
-    RsaPrivateComponents, RsaPrivateKey, RsaPublicComponents, RsaPublicKey,
-};
 use bouncycastle_modexp::rsa::rsa_2048::{
-    RSASSA_PKCS1_v1_5_SHA384, RSASSA_PKCS1_v1_5_SHA512, SIG_LEN,
+    RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512, SIG_LEN,
+};
+use bouncycastle_modexp::rsa::{
+    RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
 use serde_json::Value;
 use std::fs;
@@ -62,7 +62,7 @@ fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {
 /// The same genuine RSA-2048 keypair `rsa_rsa_2048_pkcs1_v1_5_tests.rs` recovers (from
 /// `rsa_pkcs1_2048_sig_gen_test.json`'s SHA-256 group) -- reused here as a plain, valid RSA-2048
 /// key, not because it has anything to do with SHA-256 specifically.
-fn genuine_key() -> RsaPrivateComponents<RSA2048> {
+fn genuine_key() -> RSAPrivateComponents<RSA2048> {
     let p: [u64; 16] = [
         0x0ea36cfb3a5b18f1, 0x48a6e65332119129, 0x110ad9e7b48a1c93, 0x569156b90113e2e9,
         0xe79813a575cfad9c, 0x69d659d143ec6f17, 0xe81e6bab5ddaa783, 0xbff1c5b80a69f788,
@@ -93,37 +93,37 @@ fn genuine_key() -> RsaPrivateComponents<RSA2048> {
         0xe923e1097c0c562f, 0xc968b48a91c38b5b, 0x933e85179c0320b0, 0x7993d0445f758d51,
         0x9bfc042ee0924b1b, 0x41f956d90fa8a793, 0xee7a87b6483a66ee, 0x2640fbfbcfefb163,
     ];
-    RsaPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
+    RSAPrivateComponents::<RSA2048>::from_crt_components(&p, &q, &d_p, &d_q, &q_inv, 0x10001)
         .expect("recovered CRT components must be accepted")
 }
 
 #[test]
 fn pkcs1_v1_5_sha384_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let sig = sk
-        .key::<RSASSA_PKCS1_v1_5_SHA384>()
-        .sign_deterministic(b"hello", None)
+        .key::<RSA2048_PKCS1_v1_5_SHA384>()
+        .sign_deterministic(b"hello", ())
         .expect("signing must succeed");
-    pk.key::<RSASSA_PKCS1_v1_5_SHA384>().verify(b"hello", None, &sig).expect("must verify");
-    assert!(pk.key::<RSASSA_PKCS1_v1_5_SHA384>().verify(b"goodbye", None, &sig).is_err());
+    pk.key::<RSA2048_PKCS1_v1_5_SHA384>().verify(b"hello", (), &sig).expect("must verify");
+    assert!(pk.key::<RSA2048_PKCS1_v1_5_SHA384>().verify(b"goodbye", (), &sig).is_err());
 }
 
 #[test]
 fn pkcs1_v1_5_sha512_round_trips() {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let sig = sk
-        .key::<RSASSA_PKCS1_v1_5_SHA512>()
-        .sign_deterministic(b"hello", None)
+        .key::<RSA2048_PKCS1_v1_5_SHA512>()
+        .sign_deterministic(b"hello", ())
         .expect("signing must succeed");
-    pk.key::<RSASSA_PKCS1_v1_5_SHA512>().verify(b"hello", None, &sig).expect("must verify");
-    assert!(pk.key::<RSASSA_PKCS1_v1_5_SHA512>().verify(b"goodbye", None, &sig).is_err());
+    pk.key::<RSA2048_PKCS1_v1_5_SHA512>().verify(b"hello", (), &sig).expect("must verify");
+    assert!(pk.key::<RSA2048_PKCS1_v1_5_SHA512>().verify(b"goodbye", (), &sig).is_err());
 }
 
 fn run_verify_vectors(
     filename: &str,
-    verify: impl Fn(&RsaPublicComponents<RSA2048>, &[u8], &[u8; 256]) -> bool,
+    verify: impl Fn(&RSAPublicComponents<RSA2048>, &[u8], &[u8; 256]) -> bool,
     expected_sha: &str,
     expected_num_tests: usize,
     expected_num_valid: usize,
@@ -142,7 +142,7 @@ fn run_verify_vectors(
         let e = u64::from_str_radix(group["publicKey"]["publicExponent"].as_str().unwrap(), 16)
             .expect("publicExponent fits in u64 for every group here");
         let pk =
-            RsaPublicComponents::<RSA2048>::new(&n, e).expect("group public key must be valid");
+            RSAPublicComponents::<RSA2048>::new(&n, e).expect("group public key must be valid");
 
         for test in group["tests"].as_array().unwrap() {
             num_tests += 1;
@@ -192,7 +192,7 @@ fn run_verify_vectors(
 fn rsa_signature_sha384_wycheproof_vectors() {
     run_verify_vectors(
         "rsa_signature_2048_sha384_test.json",
-        |pk, msg, sig| pk.key::<RSASSA_PKCS1_v1_5_SHA384>().verify(msg, None, sig).is_ok(),
+        |pk, msg, sig| pk.key::<RSA2048_PKCS1_v1_5_SHA384>().verify(msg, (), sig).is_ok(),
         "SHA-384",
         258,
         7,
@@ -204,7 +204,7 @@ fn rsa_signature_sha384_wycheproof_vectors() {
 fn rsa_signature_sha512_wycheproof_vectors() {
     run_verify_vectors(
         "rsa_signature_2048_sha512_test.json",
-        |pk, msg, sig| pk.key::<RSASSA_PKCS1_v1_5_SHA512>().verify(msg, None, sig).is_ok(),
+        |pk, msg, sig| pk.key::<RSA2048_PKCS1_v1_5_SHA512>().verify(msg, (), sig).is_ok(),
         "SHA-512",
         259,
         8,
@@ -215,9 +215,9 @@ fn rsa_signature_sha512_wycheproof_vectors() {
 // ---- bouncycastle_core trait conformance ------------------------------------------------------
 
 fn fixed_keypair()
--> Result<(RsaPublicComponents<RSA2048>, RsaPrivateComponents<RSA2048>), SignatureError> {
+-> Result<(RSAPublicComponents<RSA2048>, RSAPrivateComponents<RSA2048>), SignatureError> {
     let sk = genuine_key();
-    let pk = RsaPublicComponents::<RSA2048>::new(sk.n(), 0x10001)?;
+    let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001)?;
     Ok((pk, sk))
 }
 
@@ -226,9 +226,9 @@ fn fixed_keypair()
 /// suite, over the same generic code.
 #[test]
 fn pkcs1_v1_5_sha384_sha512_trait_conformance_suite() {
-    let framework = TestFrameworkSignature::with_ctx_behaviour(CtxBehaviour::Refused);
-    framework.test_deterministic_signature::<RSASSA_PKCS1_v1_5_SHA384, RsaPublicKey<RSASSA_PKCS1_v1_5_SHA384>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA384>, SIG_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA384>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA384>())), false);
-    framework.test_deterministic_signature::<RSASSA_PKCS1_v1_5_SHA512, RsaPublicKey<RSASSA_PKCS1_v1_5_SHA512>, RsaPrivateKey<RSASSA_PKCS1_v1_5_SHA512>, SIG_LEN>(
-            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSASSA_PKCS1_v1_5_SHA512>(), sk.into_key::<RSASSA_PKCS1_v1_5_SHA512>())), false);
+    let framework = TestFrameworkSignature::new();
+    framework.test_deterministic_signature::<RSA2048_PKCS1_v1_5_SHA384, RSAPublicKey<RSA2048_PKCS1_v1_5_SHA384>, RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA384>, SIG_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA2048_PKCS1_v1_5_SHA384>(), sk.into_key::<RSA2048_PKCS1_v1_5_SHA384>())), false);
+    framework.test_deterministic_signature::<RSA2048_PKCS1_v1_5_SHA512, RSAPublicKey<RSA2048_PKCS1_v1_5_SHA512>, RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA512>, SIG_LEN>(
+            || fixed_keypair().map(|(pk, sk)| (pk.into_key::<RSA2048_PKCS1_v1_5_SHA512>(), sk.into_key::<RSA2048_PKCS1_v1_5_SHA512>())), false);
 }

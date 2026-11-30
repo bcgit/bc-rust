@@ -4,7 +4,7 @@
 use crate::Direction;
 use crate::aria::BLOCK_LEN;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
-use crate::modes::{CcmPacketDecryptor, CcmPacketEncryptor};
+use crate::modes::{CCMPacketDecryptor, CCMPacketEncryptor};
 
 /// The nonce length to use unless there is a reason not to: 12 bytes, which leaves `q = 3` and
 /// so a payload of up to 16 MiB - 1 bytes. The same choice as `bouncycastle_symmetric::aes`'s.
@@ -31,7 +31,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// use bouncycastle_symmetric::modes::CCM;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_core::symmetric_key::{
-///     AeadInPlaceDecryptionKey, AeadInPlaceEncryptionKey, FromKeyMaterial,
+///     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
 /// };
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
@@ -43,7 +43,7 @@ pub const CCM_TAG_LEN: usize = 16;
 ///
 /// let aad = b"header";
 /// let mut buf = *b"a message of no particular length";
-/// let (nonce, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf).expect("encryption");
+/// let (nonce, _, tag) = key.encrypt_detached_inplace(&mut rng, aad, &mut buf).expect("encryption");
 /// key.decrypt_detached_inplace(&nonce, aad, &mut buf, &tag).expect("decryption");
 /// assert_eq!(&buf, b"a message of no particular length");
 /// ```
@@ -56,8 +56,8 @@ pub type ARIA_CCM_128<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, ARIA128Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, ARIA128Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, ARIA128Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, ARIA128Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;
 
 /// ARIA-192 in CCM mode. See [`ARIA_CCM_128`].
@@ -70,8 +70,8 @@ pub type ARIA_CCM_192<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, ARIA192Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, ARIA192Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, ARIA192Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, ARIA192Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;
 
 /// ARIA-256 in CCM mode. See [`ARIA_CCM_128`].
@@ -84,6 +84,6 @@ pub type ARIA_CCM_256<
     const AAD_LEN: usize,
     const DATA_LEN: usize,
 > = <Dir as Direction>::Select<
-    CcmPacketEncryptor<'k, ARIA256Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
-    CcmPacketDecryptor<'k, ARIA256Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketEncryptor<'k, ARIA256Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
+    CCMPacketDecryptor<'k, ARIA256Internal, BLOCK_LEN, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>,
 >;

@@ -8,10 +8,10 @@ mod common;
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
-use bouncycastle_core::kdf_params::KdfDescription;
+use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{Algorithm, KDF};
 use bouncycastle_core_test_framework::kdf::TestFrameworkKDF;
 use bouncycastle_digest::hkdf::HKDF;
@@ -22,8 +22,8 @@ use bouncycastle_symmetric::kbkdf::{
     KDF_Counter_CMAC_AES192, KDF_Counter_CMAC_AES256, KDF_Counter_HMAC_SHA256,
     KDF_DoublePipeline_CMAC_AES128, KDF_DoublePipeline_HMAC_SHA256, KDF_DoublePipeline_HMAC_SHA512,
     KDF_Feedback_CMAC_AES128, KDF_Feedback_CMAC_AES256, KDF_Feedback_HMAC_SHA3_512,
-    KDF_Feedback_HMAC_SHA256, KDF_Feedback_HMAC_SHA512, PRF_CMAC_AES128, PRF_CMAC_AES192,
-    PRF_CMAC_AES256, Prf,
+    KDF_Feedback_HMAC_SHA256, KDF_Feedback_HMAC_SHA512, PRF, PRF_CMAC_AES128, PRF_CMAC_AES192,
+    PRF_CMAC_AES256,
 };
 use bouncycastle_symmetric::modes::CMAC;
 use common::{hmac_sha256, random};
@@ -74,7 +74,7 @@ fn feedback_matches_the_prf_of_the_previous_block() {
             }
             let kdf = match counter {
                 None => KDF_Feedback_HMAC_SHA256::new(iv),
-                Some((r, position)) => KDF_Feedback_HMAC_SHA256::with_counter(iv, r, position),
+                Some((r, position)) => KDF_Feedback_HMAC_SHA256::new(iv).with_counter(r, position),
             };
             assert_eq!(kdf.iv(), Some(iv));
             assert_eq!(kdf.counter(), counter);
@@ -100,7 +100,7 @@ fn double_pipeline_matches_the_two_pipelines() {
         }
         let kdf = match counter {
             None => KDF_DoublePipeline_HMAC_SHA256::new(),
-            Some((r, position)) => KDF_DoublePipeline_HMAC_SHA256::with_counter(r, position),
+            Some((r, position)) => KDF_DoublePipeline_HMAC_SHA256::new().with_counter(r, position),
         };
         assert_eq!(kdf.counter(), counter);
         let out = kdf.derive_key(&k_in, FIXED, 80).unwrap();
@@ -116,8 +116,8 @@ fn double_pipeline_matches_the_two_pipelines() {
 fn hkdf_expand_is_the_feedback_mode() {
     let prk = random(&[0xC3; 32]);
     let info = b"hkdf info";
-    let kdf =
-        KDF_Feedback_HMAC_SHA256::with_counter(b"", CounterSize::_8bit, Position::AfterFixedInput);
+    let kdf = KDF_Feedback_HMAC_SHA256::new(b"")
+        .with_counter(CounterSize::_8bit, Position::AfterFixedInput);
     for len in [1usize, 32, 33, 100] {
         let mut okm = KeyMaterial::<128>::new();
         HKDF::<SHA256>::expand_out(&prk, info, len, &mut okm).unwrap();
@@ -130,11 +130,8 @@ fn hkdf_expand_is_the_feedback_mode() {
 #[test]
 fn one_block_of_feedback_is_one_block_of_counter_mode() {
     let k_in = random(&KEY);
-    let feedback = KDF_Feedback_HMAC_SHA256::with_counter(
-        b"",
-        CounterSize::_32bit,
-        Position::AfterIterationVariable,
-    );
+    let feedback = KDF_Feedback_HMAC_SHA256::new(b"")
+        .with_counter(CounterSize::_32bit, Position::AfterIterationVariable);
     let counter = KDF_Counter_HMAC_SHA256::new();
     assert_eq!(
         feedback.derive_key(&k_in, FIXED, 32).unwrap().ref_to_bytes(),
@@ -151,7 +148,7 @@ fn one_block_of_feedback_is_one_block_of_counter_mode() {
 #[test]
 fn feedback_key_control_guard_derives_the_iv() {
     let k_in = random(&KEY);
-    let guarded = KDF_Feedback_HMAC_SHA256::with_key_control_guard(
+    let guarded = KDF_Feedback_HMAC_SHA256::new_key_control_guard(
         CounterSize::_16bit,
         Position::AfterIterationVariable,
     );
@@ -160,11 +157,8 @@ fn feedback_key_control_guard_derives_the_iv() {
     assert_eq!(guarded.counter(), Some((CounterSize::_16bit, Position::AfterIterationVariable)));
 
     let iv = hmac_sha256(&KEY, &[FIXED]);
-    let given = KDF_Feedback_HMAC_SHA256::with_counter(
-        &iv,
-        CounterSize::_16bit,
-        Position::AfterIterationVariable,
-    );
+    let given = KDF_Feedback_HMAC_SHA256::new(&iv)
+        .with_counter(CounterSize::_16bit, Position::AfterIterationVariable);
     assert_eq!(
         guarded.derive_key(&k_in, FIXED, 80).unwrap().ref_to_bytes(),
         given.derive_key(&k_in, FIXED, 80).unwrap().ref_to_bytes()
@@ -174,8 +168,8 @@ fn feedback_key_control_guard_derives_the_iv() {
         guarded.engine().unwrap().derive_key(&k_in, FIXED, 80).unwrap().ref_to_bytes(),
         guarded.derive_key(&k_in, FIXED, 80).unwrap().ref_to_bytes()
     );
-    let described =
-        KDF_DoublePipeline_HMAC_SHA256::with_counter(CounterSize::_8bit, Position::AfterFixedInput);
+    let described = KDF_DoublePipeline_HMAC_SHA256::new()
+        .with_counter(CounterSize::_8bit, Position::AfterFixedInput);
     assert_eq!(described.engine().unwrap().counter(), described.counter());
 }
 
@@ -184,20 +178,16 @@ fn feedback_key_control_guard_derives_the_iv() {
 fn the_limits_of_the_iterated_modes() {
     let k_in = random(&KEY);
     let with_8 = Some((CounterSize::_8bit, Position::AfterIterationVariable));
-    let feedback = KDF_Feedback_HMAC_SHA256::with_counter(
-        b"",
-        CounterSize::_8bit,
-        Position::AfterIterationVariable,
-    );
-    let pipeline = KDF_DoublePipeline_HMAC_SHA256::with_counter(
-        CounterSize::_8bit,
-        Position::AfterIterationVariable,
-    );
+    let feedback = KDF_Feedback_HMAC_SHA256::new(b"")
+        .with_counter(CounterSize::_8bit, Position::AfterIterationVariable);
+    let pipeline = KDF_DoublePipeline_HMAC_SHA256::new()
+        .with_counter(CounterSize::_8bit, Position::AfterIterationVariable);
     assert_eq!(feedback.counter(), with_8);
     assert_eq!(feedback.max_len(), 255 * 32);
     assert_eq!(pipeline.max_len(), 255 * 32);
     assert_eq!(
-        KDF_Feedback_HMAC_SHA512::with_counter(b"", CounterSize::_16bit, Position::AfterFixedInput)
+        KDF_Feedback_HMAC_SHA512::new(b"")
+            .with_counter(CounterSize::_16bit, Position::AfterFixedInput)
             .max_len(),
         65_535 * 64
     );
@@ -278,10 +268,8 @@ fn cmac_modes_match_the_prf() {
     for i in 1..=3u8 {
         expected.extend_from_slice(&cmac(&key, &[&[i], FIXED]));
     }
-    let counter = KDF_Counter_CMAC_AES128::with_counter(
-        CounterSize::_8bit,
-        CounterPosition::BeforeFixedInput,
-    );
+    let counter = KDF_Counter_CMAC_AES128::new()
+        .with_counter(CounterSize::_8bit, CounterPosition::BeforeFixedInput);
     assert_eq!(counter.derive_key(&k_in, FIXED, 40).unwrap().ref_to_bytes(), &expected[..40]);
 
     // Section 4.1's guard, which is what CMAC is offered it for.
@@ -447,18 +435,13 @@ fn names_and_strengths() {
 #[test]
 fn a_partial_last_block_and_a_copy() {
     let k_in = random(&KEY);
-    let pipeline = KDF_DoublePipeline_HMAC_SHA256::with_counter(
-        CounterSize::_24bit,
-        Position::AfterFixedInput,
-    );
+    let pipeline = KDF_DoublePipeline_HMAC_SHA256::new()
+        .with_counter(CounterSize::_24bit, Position::AfterFixedInput);
     #[allow(clippy::clone_on_copy)]
     let copy = pipeline.clone();
     assert_eq!(copy.counter(), Some((CounterSize::_24bit, Position::AfterFixedInput)));
-    let feedback = KDF_Feedback_HMAC_SHA256::with_counter(
-        b"iv",
-        CounterSize::_8bit,
-        Position::BeforeIterationVariable,
-    );
+    let feedback = KDF_Feedback_HMAC_SHA256::new(b"iv")
+        .with_counter(CounterSize::_8bit, Position::BeforeIterationVariable);
     #[allow(clippy::clone_on_copy)]
     let copy = feedback.clone();
     assert_eq!(copy.iv(), Some(&b"iv"[..]));
@@ -498,12 +481,10 @@ fn cmac_derives_from_an_all_zero_key() {
 
     let zero =
         KeyMaterial::<16>::from_bytes_as_type(&[0u8; 16], KeyType::CryptographicRandom).unwrap();
-    let out = KDF_Counter_CMAC_AES128::with_counter(
-        CounterSize::_8bit,
-        CounterPosition::BeforeFixedInput,
-    )
-    .derive_key(&zero, FIXED, 16)
-    .unwrap();
+    let out = KDF_Counter_CMAC_AES128::new()
+        .with_counter(CounterSize::_8bit, CounterPosition::BeforeFixedInput)
+        .derive_key(&zero, FIXED, 16)
+        .unwrap();
     assert_eq!(out.key_type(), KeyType::Unknown);
     // The key object refuses an all-zero MAC key, so there is no by-hand value to compare with
     // here; the output is a function of the key all the same.

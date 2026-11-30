@@ -32,8 +32,8 @@ macro_rules! cross_check {
             );
 
             let msg = b"the two ML-DSA crates must agree byte for byte";
-            let mu_full = pk_full.compute_mu(msg, None).unwrap();
-            let mu_low = pk_low.compute_mu(msg, None).unwrap();
+            let mu_full = pk_full.compute_mu(msg, b"").unwrap();
+            let mu_low = pk_low.compute_mu(msg, b"").unwrap();
             assert_eq!(mu_full, mu_low, "mu");
 
             let rnd = [0x5au8; 32];
@@ -41,8 +41,8 @@ macro_rules! cross_check {
             let sig_low = sk_low.sign_mu(&mu_low, &mut FixedSeedRNG::new(rnd)).unwrap();
             assert_eq!(sig_full.as_slice(), sig_low.as_slice(), "signature bytes");
 
-            pk_full.verify(msg, None, &sig_low).unwrap();
-            pk_low.verify(msg, None, &sig_full).unwrap();
+            pk_full.verify(msg, b"", &sig_low).unwrap();
+            pk_low.verify(msg, b"", &sig_full).unwrap();
         }
     };
 }

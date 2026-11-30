@@ -19,11 +19,11 @@ use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_utils::secret::Secret;
 
 /// Octets in an Ed25519 private key (RFC 8032 Section 5.1.5).
-pub const PRIVATE_KEY_LEN: usize = 32;
+pub const SK_LEN: usize = 32;
 /// Octets in an Ed25519 public key (RFC 8032 Section 5.1.5).
-pub const PUBLIC_KEY_LEN: usize = 32;
+pub const PK_LEN: usize = 32;
 /// Octets in an Ed25519 or Ed25519ph signature (RFC 8032 Section 5.1.6).
-pub const SIGNATURE_LEN: usize = 64;
+pub const SIG_LEN: usize = 64;
 /// Octets in the SHA-512 pre-hash of Ed25519ph.
 pub(in crate::ed) const PREHASH_LEN: usize = 64;
 /// The longest Ed25519ph context, in octets (RFC 8032 Section 5.1: "maximum of 255 octets").
@@ -54,20 +54,20 @@ pub(in crate::ed) struct ExpandedKey {
     prefix: Secret<[u8; 32]>,
     /// The public key. All zero exactly while the key is unfilled: an all-zero encoding is
     /// y = 0, which no multiple of B has, and the result check refuses.
-    A: [u8; PUBLIC_KEY_LEN],
+    A: [u8; PK_LEN],
 }
 
 impl ExpandedKey {
     /// An all-zero, unfilled value for [`Self::expand`] to fill where it will live.
     pub(in crate::ed) const fn zeroized() -> Self {
-        Self { s: Secret::new(), prefix: Secret::new(), A: [0; PUBLIC_KEY_LEN] }
+        Self { s: Secret::new(), prefix: Secret::new(), A: [0; PK_LEN] }
     }
 
     /// Back to the unfilled value, the scalar and the prefix wiped.
     pub(in crate::ed) fn clear(&mut self) {
         self.s.zeroize();
         self.prefix.zeroize();
-        self.A = [0; PUBLIC_KEY_LEN];
+        self.A = [0; PK_LEN];
     }
 
     /// Makes `self` a copy of `source`, field by field, with nothing staged on the way.
@@ -79,16 +79,13 @@ impl ExpandedKey {
 
     /// Whether [`Self::expand`] has filled the key.
     pub(in crate::ed) fn is_filled(&self) -> bool {
-        self.A != [0; PUBLIC_KEY_LEN]
+        self.A != [0; PK_LEN]
     }
 
     /// Fills `self` from the private key `sk` (RFC 8032 Section 5.1.5, steps 1 to 4).
     /// Constant time; the digest is wiped on return. The only error is the multiplication
     /// failing its own result check, when `self` is left unfilled.
-    pub(in crate::ed) fn expand(
-        &mut self,
-        sk: &[u8; PRIVATE_KEY_LEN],
-    ) -> Result<(), SignatureError> {
+    pub(in crate::ed) fn expand(&mut self, sk: &[u8; SK_LEN]) -> Result<(), SignatureError> {
         // Step 1: "Hash the 32-byte private key using SHA-512, storing the digest in a
         // 64-octet large buffer, denoted h."
         // The hash is finished where it sits, so that its state, which has absorbed the
@@ -119,7 +116,7 @@ impl ExpandedKey {
     }
 
     /// The public key, the encoding of `[s]B`; all zero for an unfilled key.
-    pub(in crate::ed) fn public_key(&self) -> &[u8; PUBLIC_KEY_LEN] {
+    pub(in crate::ed) fn public_key(&self) -> &[u8; PK_LEN] {
         &self.A
     }
 
@@ -143,7 +140,7 @@ impl ExpandedKey {
 pub(in crate::ed) fn sign(
     key: &ExpandedKey,
     M: &[u8],
-    sig: &mut [u8; SIGNATURE_LEN],
+    sig: &mut [u8; SIG_LEN],
 ) -> Result<(), SignatureError> {
     sign_core(key, None, M, sig)
 }
@@ -155,7 +152,7 @@ pub(in crate::ed) fn sign_ph(
     key: &ExpandedKey,
     context: &[u8],
     prehash: &[u8; PREHASH_LEN],
-    sig: &mut [u8; SIGNATURE_LEN],
+    sig: &mut [u8; SIG_LEN],
 ) -> Result<(), SignatureError> {
     sign_core(key, Some(context), prehash, sig)
 }
@@ -164,7 +161,7 @@ pub(in crate::ed) fn sign_ph(
 /// `SignatureVerificationFailed` is the only error.
 #[allow(non_snake_case)]
 pub(in crate::ed) fn verify(
-    sig: &[u8; SIGNATURE_LEN],
+    sig: &[u8; SIG_LEN],
     A: &PublicPoint,
     M: &[u8],
 ) -> Result<(), SignatureError> {
@@ -176,7 +173,7 @@ pub(in crate::ed) fn verify(
 /// `SignatureVerificationFailed` otherwise.
 #[allow(non_snake_case)]
 pub(in crate::ed) fn verify_ph(
-    sig: &[u8; SIGNATURE_LEN],
+    sig: &[u8; SIG_LEN],
     A: &PublicPoint,
     context: &[u8],
     prehash: &[u8; PREHASH_LEN],
@@ -215,7 +212,7 @@ fn sign_core(
     key: &ExpandedKey,
     context: Option<&[u8]>,
     PH_M: &[u8],
-    sig: &mut [u8; SIGNATURE_LEN],
+    sig: &mut [u8; SIG_LEN],
 ) -> Result<(), SignatureError> {
     sig.fill(0);
     check_context(context)?;
@@ -265,7 +262,7 @@ fn sign_core(
 /// made.
 #[allow(non_snake_case)]
 fn verify_core(
-    sig: &[u8; SIGNATURE_LEN],
+    sig: &[u8; SIG_LEN],
     A: &PublicPoint,
     context: Option<&[u8]>,
     PH_M: &[u8],
@@ -747,7 +744,7 @@ mod tests {
     }
 
     /// The expanded key and the public key of a private key.
-    fn key_pair(sk: &[u8; PRIVATE_KEY_LEN]) -> (ExpandedKey, [u8; PUBLIC_KEY_LEN]) {
+    fn key_pair(sk: &[u8; SK_LEN]) -> (ExpandedKey, [u8; PK_LEN]) {
         let mut key = ExpandedKey::zeroized();
         key.expand(sk).unwrap();
         let pk = *key.public_key();
@@ -761,7 +758,7 @@ mod tests {
         let (key, public) = key_pair(&octets(sk));
         assert_eq!(public, octets::<32>(pk), "{name}");
         let m = bytes(m);
-        let mut signature = [0xA5_u8; SIGNATURE_LEN];
+        let mut signature = [0xA5_u8; SIG_LEN];
         sign(&key, &m, &mut signature).unwrap();
         assert_eq!(signature, octets::<64>(sig), "{name}");
 
@@ -774,7 +771,7 @@ mod tests {
         let (key, public) = key_pair(&octets(sk));
         assert_eq!(public, octets::<32>(pk), "{name}");
         let (context, prehash) = (bytes(context), sha512(&bytes(m)));
-        let mut signature = [0xA5_u8; SIGNATURE_LEN];
+        let mut signature = [0xA5_u8; SIG_LEN];
         sign_ph(&key, &context, &prehash, &mut signature).unwrap();
         assert_eq!(signature, octets::<64>(sig), "{name}");
 
@@ -852,11 +849,11 @@ mod tests {
         let (key, public) = key_pair(&octets(sk));
         let point = PublicPoint::decode_var(&public).unwrap();
         let m = bytes(m);
-        let mut signature = [0_u8; SIGNATURE_LEN];
+        let mut signature = [0_u8; SIG_LEN];
         sign(&key, &m, &mut signature).unwrap();
         assert_eq!(verify(&signature, &point, &m), Ok(()));
 
-        for bit in 0..8 * SIGNATURE_LEN {
+        for bit in 0..8 * SIG_LEN {
             let mut changed = signature;
             changed[bit / 8] ^= 1 << (bit % 8);
             assert_eq!(verify(&changed, &point, &m), FAILED, "signature bit {bit}");
@@ -891,12 +888,12 @@ mod tests {
     /// both operations before anything else, and the signature buffer is cleared.
     #[test]
     fn the_context_is_at_most_255_octets() {
-        let (key, public) = key_pair(&[7; PRIVATE_KEY_LEN]);
+        let (key, public) = key_pair(&[7; SK_LEN]);
         let point = PublicPoint::decode_var(&public).unwrap();
         let prehash = sha512(b"message");
         let context = [0x5A_u8; CONTEXT_MAX_LEN + 1];
 
-        let mut signature = [0xA5_u8; SIGNATURE_LEN];
+        let mut signature = [0xA5_u8; SIG_LEN];
         sign_ph(&key, &context[..CONTEXT_MAX_LEN], &prehash, &mut signature).unwrap();
         assert_eq!(verify_ph(&signature, &point, &context[..CONTEXT_MAX_LEN], &prehash), Ok(()));
         assert_eq!(
@@ -909,7 +906,7 @@ mod tests {
         };
         assert!(too_long(verify_ph(&signature, &point, &context, &prehash)));
         assert!(too_long(sign_ph(&key, &context, &prehash, &mut signature)));
-        assert_eq!(signature, [0; SIGNATURE_LEN]);
+        assert_eq!(signature, [0; SIG_LEN]);
     }
 
     /// A signature built by hand from a chosen `R` encoding: `S = k s mod L` for the `k` of
@@ -917,10 +914,10 @@ mod tests {
     /// as the neutral element.
     fn signature_with_r(
         key: &ExpandedKey,
-        public: &[u8; PUBLIC_KEY_LEN],
+        public: &[u8; PK_LEN],
         r_encoding: &[u8; 32],
         m: &[u8],
-    ) -> [u8; SIGNATURE_LEN] {
+    ) -> [u8; SIG_LEN] {
         let mut k_digest = [0_u8; 64];
         let mut hash = SHA512::new();
         hash.do_update(r_encoding);
@@ -932,7 +929,7 @@ mod tests {
         let mut s_part = [0_u8; 32];
         scalar::calculate_S(&[0; 32], &k, &key.s, &mut s_part);
 
-        let mut signature = [0_u8; SIGNATURE_LEN];
+        let mut signature = [0_u8; SIG_LEN];
         signature[..32].copy_from_slice(r_encoding);
         signature[32..].copy_from_slice(&s_part);
         signature
@@ -943,10 +940,10 @@ mod tests {
     /// group equation if they were reduced first.
     #[test]
     fn verification_rejects_non_canonical_s_and_r() {
-        let (key, public) = key_pair(&[9; PRIVATE_KEY_LEN]);
+        let (key, public) = key_pair(&[9; SK_LEN]);
         let point = PublicPoint::decode_var(&public).unwrap();
         let m = b"message";
-        let mut signature = [0_u8; SIGNATURE_LEN];
+        let mut signature = [0_u8; SIG_LEN];
         sign(&key, m, &mut signature).unwrap();
 
         // S + L, which is S mod L and still fits 32 octets.
@@ -993,7 +990,7 @@ mod tests {
             "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
             "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85",
         ];
-        let (key, public) = key_pair(&[11; PRIVATE_KEY_LEN]);
+        let (key, public) = key_pair(&[11; SK_LEN]);
         let point = PublicPoint::decode_var(&public).unwrap();
         let m = b"message";
 

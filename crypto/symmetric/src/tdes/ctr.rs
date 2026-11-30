@@ -2,7 +2,7 @@
 //! the module root re-exports.
 
 use crate::Decrypting;
-use crate::modes::Ctr;
+use crate::modes::CTRWorker;
 use crate::tdes::BLOCK_LEN;
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 
@@ -76,7 +76,7 @@ pub const CTR_NONCE_LEN: usize = 6;
 ///
 /// # The nonce is 6 bytes, so the counter is 2
 ///
-/// `Ctr` splits the 8-byte counter block into a nonce and a counter by the length of its init
+/// `CTRWorker` splits the 8-byte counter block into a nonce and a counter by the length of its init
 /// data. A 64-bit block leaves very little room, and the split is a trade between two limits:
 ///
 /// * The counter bounds one message. Two bytes is 65 536 blocks, 512 KiB, after which the mode
@@ -92,7 +92,7 @@ pub const CTR_NONCE_LEN: usize = 6;
 /// whose counter can still reach a useful message size, and it is what [`CTR_NONCE_LEN`] chooses.
 /// Name `CTR<N, 8>` with another `N` as the key's mode for a different split.
 #[allow(non_camel_case_types)]
-pub type TDES_CTR<'k, Dir> = Ctr<'k, TDESInternal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type TDES_CTR<'k, Dir> = CTRWorker<'k, TDESInternal, Dir, BLOCK_LEN, CTR_NONCE_LEN>;
 
 /// Two-key TDES in CTR mode with a 6-byte nonce, **decryption only** (SP 800-131A Rev 2 Table 1).
 /// No direction parameter: this is the `Decrypting` direction, and the key's `create_encryptor`
@@ -126,4 +126,4 @@ pub type TDES_CTR<'k, Dir> = Ctr<'k, TDESInternal, Dir, BLOCK_LEN, CTR_NONCE_LEN
 /// assert_eq!(data, plaintext);
 /// ```
 #[allow(non_camel_case_types)]
-pub type TDES2_CTR<'k> = Ctr<'k, TDES2Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>;
+pub type TDES2_CTR<'k> = CTRWorker<'k, TDES2Internal, Decrypting, BLOCK_LEN, CTR_NONCE_LEN>;

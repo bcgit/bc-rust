@@ -5,7 +5,7 @@
 #![allow(private_bounds)]
 
 use crate::hazmat::NewUninitialized;
-use crate::{MIN_NONCE_LEN, Sp80090ADrbg};
+use crate::{MIN_NONCE_LEN, SP800_90A_DRBG};
 
 use bouncycastle_core::errors::{KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -120,7 +120,7 @@ fn test_working_state_display() {
 }
 
 /// The constructors that seed from the operating system; without the `std` feature there are
-/// none, and a DRBG is made by [`NewUninitialized`] and seeded by [`Sp80090ADrbg::instantiate`].
+/// none, and a DRBG is made by [`NewUninitialized`] and seeded by [`SP800_90A_DRBG::instantiate`].
 #[cfg(feature = "std")]
 impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     /// Creates a new instance using the local OS RNG as a source of seed entropy.
@@ -159,7 +159,7 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
 
 impl<H: HashDRBG80090AParams> NewUninitialized for HashDRBG80090A<H> {
     /// The state is all zeros and `instantiated` is false, so every output method refuses until
-    /// [`Sp80090ADrbg::instantiate`] has run.
+    /// [`SP800_90A_DRBG::instantiate`] has run.
     fn new_uninitialized() -> Self {
         Self {
             _phantom: core::marker::PhantomData,
@@ -186,7 +186,7 @@ impl<H: HashDRBG80090AParams> Default for HashDRBG80090A<H> {
     }
 }
 
-impl<H: HashDRBG80090AParams> Sp80090ADrbg for HashDRBG80090A<H> {
+impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
     /// Output:
     /// 1. initial_working_state: The initial values for V, C, and reseed_counter (see Section 10.1.1.1).
     fn instantiate(

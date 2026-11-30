@@ -1,10 +1,6 @@
-//! Behavioural tests for [`SM2`]. Does not reuse
-//! `bouncycastle_core_test_framework::signature::TestFrameworkSignature`: that framework calls
-//! `sign(&sk, msg, None)` unconditionally in several of its checks (basic sign/verify, `sign_out`,
-//! the large-message case), which is incompatible with SM2's requirement that `ctx` always carry
-//! the signer's identity `IDA` (see the `sm2` module's docs) -- every other primitive the
-//! framework covers treats `ctx` as optional. This file instead covers the same ground by hand,
-//! always passing `ctx = Some(id)`, plus a dedicated test that `ctx = None` is rejected.
+//! Behavioural tests for [`SM2`], by hand rather than through the signature framework's suites.
+
+use bouncycastle_core::traits::KeyPairGenerator;
 
 use bouncycastle_core::errors::{KeyDecodingError, RNGError, SignatureError};
 use bouncycastle_core::key_material::KeyMaterialTrait;
@@ -18,68 +14,53 @@ use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
 use bouncycastle_ec::hazmat::sm2_scalar::N_LIMBS;
 use bouncycastle_ec::hazmat::sm2_sec1::be_bytes_from_limbs;
-use bouncycastle_ec::sm2::keys::{SM2PrivateKey, SM2PublicKey, keygen};
+use bouncycastle_ec::sm2::{SM2PrivateKey, SM2PublicKey, SM2SignerId};
 use bouncycastle_rng::DefaultRNG;
 
 const ID: &[u8] = b"test-identity@example.com";
 
 #[test]
 fn key_boundary_conditions() {
-    TestFrameworkSignatureKeys::new()
-        .test_keys::<SM2PublicKey, SM2PrivateKey, 65, 32>(|| keygen(&mut DefaultRNG::default()));
+    TestFrameworkSignatureKeys::new().test_keys::<SM2PublicKey, SM2PrivateKey, 65, 32>(|| {
+        SM2PrivateKey::generate(&mut DefaultRNG::default())
+    });
 }
 
 #[test]
 fn pub_key_matches_keygen() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert_eq!(sk.pub_key().unwrap(), pk);
 }
 
 #[test]
 fn sign_then_verify_round_trips() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"The quick brown fox jumped over the lazy dog";
 
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-    pk.verify(msg, Some(ID), &sig).unwrap();
+    let sig = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    pk.verify(msg, SM2SignerId(ID), &sig).unwrap();
 }
 
 #[test]
 fn sign_is_non_deterministic() {
     // GB/T 32918.2-2016 S6.1 step A3: k is drawn fresh from randomness each call, unlike
     // bouncycastle_ec::ecdsa's RFC-6979-deterministic default.
-    let (_, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (_, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"same message, different k";
 
-    let sig1 = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-    let sig2 = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
+    let sig1 = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    let sig2 = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
     assert_ne!(sig1, sig2);
 }
 
 #[test]
-fn sign_and_verify_require_ctx() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    let msg = b"message";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-
-    match sk.sign(&mut DefaultRNG::default(), msg, None) {
-        Err(SignatureError::GenericError(_)) => {}
-        other => panic!("expected GenericError, got {other:?}"),
-    }
-    match pk.verify(msg, None, &sig) {
-        Err(SignatureError::GenericError(_)) => {}
-        other => panic!("expected GenericError, got {other:?}"),
-    }
-}
-
-#[test]
 fn different_ctx_values_produce_signatures_valid_only_under_their_own_ctx() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
 
-    let sig_a = sk.sign(&mut DefaultRNG::default(), msg, Some(b"identity-a")).unwrap();
-    pk.verify(msg, Some(b"identity-a"), &sig_a).unwrap();
-    match pk.verify(msg, Some(b"identity-b"), &sig_a) {
+    let sig_a = sk.sign(msg, SM2SignerId(b"identity-a"), &mut DefaultRNG::default()).unwrap();
+    pk.verify(msg, SM2SignerId(b"identity-a"), &sig_a).unwrap();
+    match pk.verify(msg, SM2SignerId(b"identity-b"), &sig_a) {
         Err(SignatureError::SignatureVerificationFailed) => {}
         other => panic!("expected SignatureVerificationFailed, got {other:?}"),
     }
@@ -87,11 +68,11 @@ fn different_ctx_values_produce_signatures_valid_only_under_their_own_ctx() {
 
 #[test]
 fn verify_rejects_signature_under_wrong_key() {
-    let (_, sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    let (other_pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (_, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let (other_pk, _) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-    match other_pk.verify(msg, Some(ID), &sig) {
+    let sig = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    match other_pk.verify(msg, SM2SignerId(ID), &sig) {
         Err(SignatureError::SignatureVerificationFailed) => {}
         other => panic!("expected SignatureVerificationFailed, got {other:?}"),
     }
@@ -99,15 +80,15 @@ fn verify_rejects_signature_under_wrong_key() {
 
 #[test]
 fn verify_rejects_bitflipped_signature() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
+    let sig = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
 
     for i in 0..sig.len() {
         for j in 0..8u8 {
             let mut tampered = sig;
             tampered[i] ^= 1 << j;
-            match pk.verify(msg, Some(ID), &tampered) {
+            match pk.verify(msg, SM2SignerId(ID), &tampered) {
                 Err(SignatureError::SignatureVerificationFailed) => {}
                 _ => panic!("bit flip at byte {i} bit {j} should have failed verification"),
             }
@@ -117,59 +98,59 @@ fn verify_rejects_bitflipped_signature() {
 
 #[test]
 fn sign_randomized_produces_distinct_valid_signatures() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"randomised SM2 signing";
 
-    let sig1 = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-    let sig2 = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
+    let sig1 = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    let sig2 = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
     assert_ne!(sig1, sig2);
 
-    pk.verify(msg, Some(ID), &sig1).unwrap();
-    pk.verify(msg, Some(ID), &sig2).unwrap();
+    pk.verify(msg, SM2SignerId(ID), &sig1).unwrap();
+    pk.verify(msg, SM2SignerId(ID), &sig2).unwrap();
 }
 
 #[test]
 fn sign_out_produces_a_verifiable_signature() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
 
     let mut out = [0xFFu8; 64];
-    let written = sk.sign_out(&mut DefaultRNG::default(), msg, Some(ID), &mut out).unwrap();
+    let written = sk.sign_out(msg, SM2SignerId(ID), &mut DefaultRNG::default(), &mut out).unwrap();
     assert_eq!(written, 64);
-    pk.verify(msg, Some(ID), &out).unwrap();
+    pk.verify(msg, SM2SignerId(ID), &out).unwrap();
 }
 
 #[test]
 fn large_message_round_trips() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    let sig = sk.sign(&mut DefaultRNG::default(), DUMMY_SEED, Some(ID)).unwrap();
-    pk.verify(DUMMY_SEED, Some(ID), &sig).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let sig = sk.sign(DUMMY_SEED, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    pk.verify(DUMMY_SEED, SM2SignerId(ID), &sig).unwrap();
 }
 
 #[test]
 fn streaming_sign_and_verify_single_update() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-    let mut s = sk.create_signer(&mut DefaultRNG::default(), Some(ID)).unwrap();
+    let mut s = sk.create_signer(SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
     s.do_update(DUMMY_SEED);
     let sig = s.do_final().unwrap();
 
-    let mut v = pk.create_verifier(Some(ID)).unwrap();
+    let mut v = pk.create_verifier(SM2SignerId(ID)).unwrap();
     v.do_update(DUMMY_SEED);
     v.do_verify_final(&sig).unwrap();
 }
 
 #[test]
 fn streaming_sign_and_verify_chunked() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-    let mut s = sk.create_signer(&mut DefaultRNG::default(), Some(ID)).unwrap();
+    let mut s = sk.create_signer(SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
     for chunk in DUMMY_SEED.chunks(100) {
         s.do_update(chunk);
     }
     let sig = s.do_final().unwrap();
 
-    let mut v = pk.create_verifier(Some(ID)).unwrap();
+    let mut v = pk.create_verifier(SM2SignerId(ID)).unwrap();
     for chunk in DUMMY_SEED.chunks(100) {
         v.do_update(chunk);
     }
@@ -178,10 +159,10 @@ fn streaming_sign_and_verify_chunked() {
 
 #[test]
 fn streaming_verify_rejects_wrong_message() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
-    let sig = sk.sign(&mut DefaultRNG::default(), DUMMY_SEED, Some(ID)).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let sig = sk.sign(DUMMY_SEED, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
 
-    let mut v = pk.create_verifier(Some(ID)).unwrap();
+    let mut v = pk.create_verifier(SM2SignerId(ID)).unwrap();
     v.do_update(b"this is the wrong message");
     match v.do_verify_final(&sig) {
         Err(SignatureError::SignatureVerificationFailed) => {}
@@ -191,23 +172,23 @@ fn streaming_verify_rejects_wrong_message() {
 
 #[test]
 fn sign_final_out_matches_sign_final() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 
-    let mut s = sk.create_signer(&mut DefaultRNG::default(), Some(ID)).unwrap();
+    let mut s = sk.create_signer(SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
     s.do_update(DUMMY_SEED);
     let mut sig = [0u8; 64];
     let written = s.do_final_out(&mut sig).unwrap();
     assert_eq!(written, 64);
 
-    pk.verify(DUMMY_SEED, Some(ID), &sig).unwrap();
+    pk.verify(DUMMY_SEED, SM2SignerId(ID), &sig).unwrap();
 }
 
 #[test]
 fn verify_rejects_signature_of_the_wrong_length() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-    pk.verify(msg, Some(ID), &sig).expect("the untampered signature must verify");
+    let sig = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    pk.verify(msg, SM2SignerId(ID), &sig).expect("the untampered signature must verify");
 
     // Trailing bytes must not be ignored: otherwise one valid signature yields unlimited distinct
     // byte strings that all verify, which breaks any caller that compares or deduplicates
@@ -215,14 +196,14 @@ fn verify_rejects_signature_of_the_wrong_length() {
     for extra in 1..=3 {
         let mut too_long = sig.to_vec();
         too_long.extend(core::iter::repeat_n(0xAAu8, extra));
-        match pk.verify(msg, Some(ID), &too_long) {
+        match pk.verify(msg, SM2SignerId(ID), &too_long) {
             Err(SignatureError::LengthError(_)) => {}
             other => panic!("{extra} trailing byte(s) should have failed, got {other:?}"),
         }
     }
 
     for short in 1..=3 {
-        match pk.verify(msg, Some(ID), &sig[..64 - short]) {
+        match pk.verify(msg, SM2SignerId(ID), &sig[..64 - short]) {
             Err(SignatureError::LengthError(_)) => {}
             other => panic!("{short} byte(s) short should have failed, got {other:?}"),
         }
@@ -231,7 +212,7 @@ fn verify_rejects_signature_of_the_wrong_length() {
 
 #[test]
 fn public_key_uncompressed_and_compressed_round_trip() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let uncompressed = pk.encode();
     assert_eq!(uncompressed[0], 0x04);
     assert_eq!(SM2PublicKey::from_bytes(&uncompressed).unwrap(), pk);
@@ -258,7 +239,7 @@ fn private_key_encode_round_trips_exact_bytes() {
 
 #[test]
 fn public_key_encode_out_matches_encode() {
-    let (pk, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, _) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let encoded = pk.encode();
 
     let mut out = [0xFFu8; 65];
@@ -269,8 +250,8 @@ fn public_key_encode_out_matches_encode() {
 
 #[test]
 fn public_key_display_differs_for_different_keys() {
-    let (pk1, _) = keygen(&mut DefaultRNG::default()).unwrap();
-    let (pk2, _) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk1, _) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let (pk2, _) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert_ne!(format!("{pk1}"), format!("{pk2}"));
 }
 
@@ -311,8 +292,12 @@ fn private_key_rejects_values_outside_1_to_n_minus_2() {
     assert_eq!(sk.encode(), n_minus_2, "dA = n - 2 must round-trip unchanged");
 
     let msg = b"dA = n - 2: step A6 divides by 1 + dA = n - 1";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).expect("dA = n - 2 must sign");
-    sk.pub_key().unwrap().verify(msg, Some(ID), &sig).expect("and its signature must verify");
+    let sig =
+        sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).expect("dA = n - 2 must sign");
+    sk.pub_key()
+        .unwrap()
+        .verify(msg, SM2SignerId(ID), &sig)
+        .expect("and its signature must verify");
 }
 
 #[test]
@@ -346,8 +331,8 @@ fn keygen_is_deterministic_given_a_deterministic_rng() {
         }
     }
 
-    let (pk1, sk1) = bouncycastle_ec::sm2::keys::keygen(&mut FixedRng).unwrap();
-    let (pk2, sk2) = bouncycastle_ec::sm2::keys::keygen(&mut FixedRng).unwrap();
+    let (pk1, sk1) = bouncycastle_ec::sm2::SM2PrivateKey::generate(&mut FixedRng).unwrap();
+    let (pk2, sk2) = bouncycastle_ec::sm2::SM2PrivateKey::generate(&mut FixedRng).unwrap();
     assert_eq!(sk1, sk2);
     assert_eq!(pk1, pk2);
 }
@@ -387,7 +372,7 @@ fn keygen_rejects_an_rng_below_the_required_strength() {
     }
 
     assert!(matches!(
-        bouncycastle_ec::sm2::keys::keygen(&mut WeakRng),
+        bouncycastle_ec::sm2::SM2PrivateKey::generate(&mut WeakRng),
         Err(SignatureError::RNGError(
             bouncycastle_core::errors::RNGError::SecurityStrengthInsufficientForAlgorithm
         ))
@@ -400,17 +385,17 @@ fn keygen_rejects_an_rng_below_the_required_strength() {
 /// rejects the result.
 #[test]
 fn verify_rejects_r_or_s_outside_1_to_n_minus_1() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"range-checked r and s";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
-    pk.verify(msg, Some(ID), &sig).expect("the untampered signature must verify");
+    let sig = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
+    pk.verify(msg, SM2SignerId(ID), &sig).expect("the untampered signature must verify");
 
     let n = be_bytes_from_limbs(&N_LIMBS);
     for (name, bad) in [("0", [0u8; 32]), ("n", n), ("2^256 - 1", [0xffu8; 32])] {
         for (half, offset) in [("r", 0usize), ("s", 32usize)] {
             let mut tampered = sig;
             tampered[offset..offset + 32].copy_from_slice(&bad);
-            match pk.verify(msg, Some(ID), &tampered) {
+            match pk.verify(msg, SM2SignerId(ID), &tampered) {
                 Err(SignatureError::SignatureVerificationFailed) => {}
                 other => panic!("{half} = {name} should have been rejected, got {other:?}"),
             }
@@ -423,9 +408,9 @@ fn verify_rejects_r_or_s_outside_1_to_n_minus_1() {
 /// `t` zero -- a signature that would otherwise reach the point multiplication with `[0]PA`.
 #[test]
 fn verify_rejects_s_equal_to_n_minus_r() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"t = r + s must not be zero";
-    let sig = sk.sign(&mut DefaultRNG::default(), msg, Some(ID)).unwrap();
+    let sig = sk.sign(msg, SM2SignerId(ID), &mut DefaultRNG::default()).unwrap();
 
     let r_limbs =
         bouncycastle_ec::hazmat::sm2_sec1::limbs_from_be_bytes(&sig[..32].try_into().unwrap());
@@ -434,7 +419,7 @@ fn verify_rejects_s_equal_to_n_minus_r() {
 
     let mut tampered = sig;
     tampered[32..].copy_from_slice(&be_bytes_from_limbs(&n_minus_r));
-    match pk.verify(msg, Some(ID), &tampered) {
+    match pk.verify(msg, SM2SignerId(ID), &tampered) {
         Err(SignatureError::SignatureVerificationFailed) => {}
         other => panic!("expected SignatureVerificationFailed, got {other:?}"),
     }
@@ -446,20 +431,21 @@ fn verify_rejects_s_equal_to_n_minus_r() {
 /// not. The limit applies on both sides, since verification computes `ZA` too.
 #[test]
 fn identity_longer_than_entla_can_encode_is_rejected() {
-    let (pk, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
 
     let longest = vec![0x41u8; 8191];
-    let sig =
-        sk.sign(&mut DefaultRNG::default(), msg, Some(&longest)).expect("8191 bytes fits in ENTLA");
-    pk.verify(msg, Some(&longest), &sig).unwrap();
+    let sig = sk
+        .sign(msg, SM2SignerId(&longest), &mut DefaultRNG::default())
+        .expect("8191 bytes fits in ENTLA");
+    pk.verify(msg, SM2SignerId(&longest), &sig).unwrap();
 
     let too_long = vec![0x41u8; 8192];
-    match sk.sign(&mut DefaultRNG::default(), msg, Some(&too_long)) {
+    match sk.sign(msg, SM2SignerId(&too_long), &mut DefaultRNG::default()) {
         Err(SignatureError::GenericError(_)) => {}
         other => panic!("expected GenericError on sign, got {other:?}"),
     }
-    match pk.verify(msg, Some(&too_long), &sig) {
+    match pk.verify(msg, SM2SignerId(&too_long), &sig) {
         Err(SignatureError::GenericError(_)) => {}
         other => panic!("expected GenericError on verify, got {other:?}"),
     }
@@ -500,13 +486,13 @@ fn is_short_draw<T>(result: Result<T, SignatureError>) -> bool {
 /// refuse it rather than reduce what was written.
 #[test]
 fn a_short_draw_is_an_error() {
-    assert!(is_short_draw(keygen(&mut ShortRng)));
+    assert!(is_short_draw(SM2PrivateKey::generate(&mut ShortRng)));
 
-    let (_, sk) = keygen(&mut DefaultRNG::default()).unwrap();
+    let (_, sk) = SM2PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let msg = b"message";
-    assert!(is_short_draw(sk.create_signer(&mut ShortRng, Some(ID)).map(|_| ())));
-    assert!(is_short_draw(sk.sign(&mut ShortRng, msg, Some(ID))));
+    assert!(is_short_draw(sk.create_signer(SM2SignerId(ID), &mut ShortRng).map(|_| ())));
+    assert!(is_short_draw(sk.sign(msg, SM2SignerId(ID), &mut ShortRng)));
     let mut out = [0xaa; 64];
-    assert!(is_short_draw(sk.sign_out(&mut ShortRng, msg, Some(ID), &mut out)));
+    assert!(is_short_draw(sk.sign_out(msg, SM2SignerId(ID), &mut ShortRng, &mut out)));
     assert_eq!(out, [0; 64], "the output is zeroized");
 }

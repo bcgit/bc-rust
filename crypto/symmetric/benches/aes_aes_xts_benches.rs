@@ -15,7 +15,7 @@ use bouncycastle_core::hazmat::BlockPermutation;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES256Internal};
-use bouncycastle_symmetric::aes::{XTS_AES_128, XTS_AES_256};
+use bouncycastle_symmetric::aes::{XTS_AES_128_Key, XTS_AES_256_Key};
 use bouncycastle_symmetric::modes::XTSKey;
 use criterion::measurement::WallTime;
 use criterion::{
@@ -69,7 +69,7 @@ fn data_unit<P, const KEY_LEN: usize>(
 }
 
 fn bench_xts_aes_128(c: &mut Criterion) {
-    let mut group = c.benchmark_group("modes::xts::XTS_AES_128");
+    let mut group = c.benchmark_group("modes::xts::XTS_AES_128_Key");
     data_unit::<AES128Internal, 32>(&mut group, 16, "16B (one block)");
     data_unit::<AES128Internal, 32>(&mut group, 512, "512B sector");
     data_unit::<AES128Internal, 32>(&mut group, 4096, "4KiB sector");
@@ -79,7 +79,7 @@ fn bench_xts_aes_128(c: &mut Criterion) {
 }
 
 fn bench_xts_aes_256(c: &mut Criterion) {
-    let mut group = c.benchmark_group("modes::xts::XTS_AES_256");
+    let mut group = c.benchmark_group("modes::xts::XTS_AES_256_Key");
     data_unit::<AES256Internal, 64>(&mut group, 16, "16B (one block)");
     data_unit::<AES256Internal, 64>(&mut group, 512, "512B sector");
     data_unit::<AES256Internal, 64>(&mut group, 4096, "4KiB sector");
@@ -93,11 +93,11 @@ fn bench_xts_init(c: &mut Criterion) {
     let mut group = c.benchmark_group("modes::xts::init");
     let material_128 = key::<32>();
     let material_256 = key::<64>();
-    group.bench_function("XTS_AES_128 from_key_material (two key schedules)", |b| {
-        b.iter(|| black_box(XTS_AES_128::from_key_material(black_box(&material_128))))
+    group.bench_function("XTS_AES_128_Key from_key_material (two key schedules)", |b| {
+        b.iter(|| black_box(XTS_AES_128_Key::from_key_material(black_box(&material_128))))
     });
-    group.bench_function("XTS_AES_256 from_key_material (two key schedules)", |b| {
-        b.iter(|| black_box(XTS_AES_256::from_key_material(black_box(&material_256))))
+    group.bench_function("XTS_AES_256_Key from_key_material (two key schedules)", |b| {
+        b.iter(|| black_box(XTS_AES_256_Key::from_key_material(black_box(&material_256))))
     });
     group.finish();
 }

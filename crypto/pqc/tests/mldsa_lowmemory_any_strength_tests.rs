@@ -3,12 +3,14 @@
 //! entry point; a pairing it allows gives the same signature either way. The hash is named where
 //! the HashML-DSA key is made, `as_prehash::<AnyStrength<H>>()`.
 
+use bouncycastle_core::traits::KeyPairGenerator;
+
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicPreHashSigningKey, PreHash, PreHashAlgorithm, PreHashSigningKey,
-    PreHashVerifyingKey, VerifyingKey,
+    PreHashVerifyingKey, SignatureAlgorithm, VerifyingKey,
 };
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmInfo, AlgorithmOID, CollisionResistantHash, HashAlgParams, HashOneShot,
@@ -16,15 +18,18 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256};
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
+use bouncycastle_pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey;
 use bouncycastle_pqc::mldsa_lowmemory::hazmat::AnyStrength;
 use bouncycastle_pqc::mldsa_lowmemory::{
     MLDSA44, MLDSA44_SIG_LEN, MLDSA65, MLDSA87, MLDSA87_SIG_LEN, MLDSAPrivateKeyTrait,
-    MLDSAPublicKeyTrait, MLDSATrait,
+    MLDSAPublicKeyTrait,
 };
 use bouncycastle_rng::DefaultRNG;
 
 const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
-const CTX: Option<&[u8]> = Some(b"any strength");
+const CTX: &[u8] = b"any strength";
 
 /// What the wrapper reports is `H`'s, the strength included; the rule is the one difference.
 /// That it also computes what `H` does is tested in `pqc::mldsa_common`.
@@ -63,7 +68,7 @@ fn every_entry_point<A, PK, SK, const SIG_LEN: usize>(
     sk: &SK,
 ) -> ([u8; SIG_LEN], [u8; SIG_LEN])
 where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     A::Hash: CollisionResistantHash,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
     SK: PreHashSigningKey<A, SIG_LEN> + DeterministicPreHashSigningKey<A, SIG_LEN>,
@@ -81,9 +86,9 @@ where
     assert_eq!(signer.do_final().unwrap(), det);
 
     // hedged: likewise
-    let hedged = sk.sign_ph(&mut FixedSeedRNG::new(rnd), &ph, CTX).unwrap();
-    assert_eq!(sk.sign(&mut FixedSeedRNG::new(rnd), MSG, CTX).unwrap(), hedged);
-    let mut signer = sk.create_signer(&mut FixedSeedRNG::new(rnd), CTX).unwrap();
+    let hedged = sk.sign_ph(&ph, CTX, &mut FixedSeedRNG::new(rnd)).unwrap();
+    assert_eq!(sk.sign(MSG, CTX, &mut FixedSeedRNG::new(rnd)).unwrap(), hedged);
+    let mut signer = sk.create_signer(CTX, &mut FixedSeedRNG::new(rnd)).unwrap();
     signer.do_update(MSG);
     assert_eq!(signer.do_final().unwrap(), hedged);
     assert_ne!(hedged, det);
@@ -98,7 +103,7 @@ where
         verifier.do_verify_final(sig).unwrap();
 
         // and it is still a verification: another context, message or signature fails
-        assert_eq!(pk.verify_ph(&ph, None, sig), Err(SignatureError::SignatureVerificationFailed));
+        assert_eq!(pk.verify_ph(&ph, b"", sig), Err(SignatureError::SignatureVerificationFailed));
         let mut verifier = pk.create_verifier(CTX).unwrap();
         verifier.do_update(b"another message");
         assert_eq!(verifier.do_verify_final(sig), Err(SignatureError::SignatureVerificationFailed));
@@ -121,11 +126,11 @@ fn weak_pairing<A, PK, SK, AW, PKW, SKW, const SIG_LEN: usize>(
     pk_waived: &PKW,
     sk_waived: &SKW,
 ) where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     A::Hash: CollisionResistantHash,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
     SK: PreHashSigningKey<A, SIG_LEN> + DeterministicPreHashSigningKey<A, SIG_LEN>,
-    AW: PreHashAlgorithm,
+    AW: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     AW::Hash: CollisionResistantHash,
     PKW: PreHashVerifyingKey<AW, SIG_LEN>,
     SKW: PreHashSigningKey<AW, SIG_LEN> + DeterministicPreHashSigningKey<AW, SIG_LEN>,
@@ -134,9 +139,9 @@ fn weak_pairing<A, PK, SK, AW, PKW, SKW, const SIG_LEN: usize>(
     let mut rng = DefaultRNG::default();
     let too_weak = Err(SignatureError::PreHashTooWeak);
 
-    assert!(matches!(sk.create_signer(&mut rng, CTX), Err(SignatureError::PreHashTooWeak)));
-    assert_eq!(sk.sign(&mut rng, MSG, CTX), too_weak);
-    assert_eq!(sk.sign_ph(&mut rng, &ph, CTX), too_weak);
+    assert!(matches!(sk.create_signer(CTX, &mut rng), Err(SignatureError::PreHashTooWeak)));
+    assert_eq!(sk.sign(MSG, CTX, &mut rng), too_weak);
+    assert_eq!(sk.sign_ph(&ph, CTX, &mut rng), too_weak);
     assert!(matches!(sk.create_signer_deterministic(CTX), Err(SignatureError::PreHashTooWeak)));
     assert_eq!(sk.sign_deterministic(MSG, CTX), too_weak);
     assert_eq!(sk.sign_ph_deterministic(&ph, CTX), too_weak);
@@ -182,11 +187,11 @@ fn strong_pairing<A, PK, SK, AW, PKW, SKW, const SIG_LEN: usize>(
     sk_waived: &SKW,
     strength: SecurityStrength,
 ) where
-    A: PreHashAlgorithm,
+    A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     A::Hash: CollisionResistantHash,
     PK: PreHashVerifyingKey<A, SIG_LEN>,
     SK: PreHashSigningKey<A, SIG_LEN> + DeterministicPreHashSigningKey<A, SIG_LEN>,
-    AW: PreHashAlgorithm,
+    AW: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>,
     AW::Hash: CollisionResistantHash,
     PKW: PreHashVerifyingKey<AW, SIG_LEN>,
     SKW: PreHashSigningKey<AW, SIG_LEN> + DeterministicPreHashSigningKey<AW, SIG_LEN>,
@@ -235,17 +240,17 @@ macro_rules! strong_pairing {
 
 #[test]
 fn weak_pairings_need_the_wrapper() {
-    let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     weak_pairing!(pk, sk, SHA224);
     weak_pairing!(pk, sk, SHA512_224);
     weak_pairing!(pk, sk, SHA3_224);
 
-    let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     weak_pairing!(pk, sk, SHA224);
     weak_pairing!(pk, sk, SHA256);
     weak_pairing!(pk, sk, SHAKE128);
 
-    let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     weak_pairing!(pk, sk, SHA224);
     weak_pairing!(pk, sk, SHA512_256);
     weak_pairing!(pk, sk, SHA384);
@@ -254,16 +259,16 @@ fn weak_pairings_need_the_wrapper() {
 
 #[test]
 fn the_wrapper_changes_no_output() {
-    let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     strong_pairing!(pk, sk, SHA256, MLDSA44);
     strong_pairing!(pk, sk, SHAKE128, MLDSA44);
     strong_pairing!(pk, sk, SHA3_512, MLDSA44);
 
-    let (pk, sk) = MLDSA65::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA65SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     strong_pairing!(pk, sk, SHA384, MLDSA65);
     strong_pairing!(pk, sk, SHA512, MLDSA65);
 
-    let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     strong_pairing!(pk, sk, SHA512, MLDSA87);
     strong_pairing!(pk, sk, SHAKE256, MLDSA87);
 }
@@ -273,8 +278,8 @@ fn the_wrapper_changes_no_output() {
 /// checked through the external-mu path, so two hashes of one digest length stay distinct.
 #[test]
 fn the_signature_carries_the_wrapped_hash() {
-    let (pk, sk) = MLDSA87::keygen(&mut DefaultRNG::default()).unwrap();
-    let ctx = CTX.unwrap();
+    let (pk, sk) = MLDSA87SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let ctx = CTX;
     let ph = SHA224::hash(MSG);
 
     // mu = H(tr || 0x01 || |ctx| || ctx || OID || PH_M, 64)
@@ -318,7 +323,7 @@ fn a_hash_without_collision_resistance_verifies_and_signs_only_when_named() {
     type Inside = AnyStrength<WithoutCollisionResistance<RIPEMD160>>;
     type Outside = WithoutCollisionResistance<AnyStrength<RIPEMD160>>;
 
-    let (pk, sk) = MLDSA44::keygen(&mut DefaultRNG::default()).unwrap();
+    let (pk, sk) = MLDSA44SeedPrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     let (det, hedged) = every_entry_point(&pk.as_prehash::<Inside>(), &sk.as_prehash::<Inside>());
     let (det_outside, hedged_outside) =
         every_entry_point(&pk.as_prehash::<Outside>(), &sk.as_prehash::<Outside>());
@@ -327,7 +332,7 @@ fn a_hash_without_collision_resistance_verifies_and_signs_only_when_named() {
 
     // the known answer: ML-DSA over mu = H(tr || 0x01 || |ctx| || ctx || OID || PH_M, 64) with
     // RIPEMD-160's OID (FIPS 204 Algorithm 4, line 23, and Algorithm 7, line 6)
-    let ctx = CTX.unwrap();
+    let ctx = CTX;
     let ph = RIPEMD160::hash(MSG);
     let mut tr_m_prime = pk.compute_tr().to_vec();
     tr_m_prime.extend_from_slice(&[0x01, ctx.len() as u8]);

@@ -8,7 +8,7 @@
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, MacGenerationKey, MacVerificationKey};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::MACVerifier;
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::CMAC;

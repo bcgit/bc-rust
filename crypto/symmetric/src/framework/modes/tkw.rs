@@ -1,6 +1,6 @@
 //! The TDEA Key Wrap algorithm, TKW (NIST SP 800-38F Sec 7), over any 64-bit block permutation.
 //!
-//! TKW is [`Kw`](crate::modes::kw::Kw) at half the width: the same wrapping function over 4-byte
+//! TKW is [`KWWorker`](crate::modes::kw::KWWorker) at half the width: the same wrapping function over 4-byte
 //! semiblocks with a 32-bit step counter (TW, Algorithm 7) and the 32-bit ICV3
 //! `0xA6A6A6A6`, wrapping data that is a whole number of 4-byte semiblocks under a TDEA key
 //! encryption key. Everything in the [`kw`](crate::modes::kw) module docs -- the key path, the
@@ -18,7 +18,7 @@
 //! permutation that decrypts only
 //! ([`BlockPermutation::DECRYPT_ONLY`]) refuses to make a wrapper at compile time, as the
 //! encrypting modes refuse their encryptors, while its unwrapper works -- and the unwrapper,
-//! `Tkw<'k, P, Decrypting>`, is a distinct type with no wrapping method.
+//! `TKWWorker<'k, P, Decrypting>`, is a distinct type with no wrapping method.
 //!
 //! # The length limits
 //!
@@ -77,7 +77,7 @@ pub(in crate::framework::modes) const fn tkw_wrapped_len(len: usize) -> usize {
 }
 
 /// The TKW mode type, as a key type names it: `TDES3Key<TKW>`. Its key state is the keyed
-/// permutation alone, and its workers are [`Tkw`] on both sides.
+/// permutation alone, and its workers are [`TKWWorker`] on both sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TKW;
 
@@ -99,7 +99,7 @@ where
     P: ElectronicCodeBook<KEK_LEN, TKW_BLOCK_LEN> + ModeNames + Clone,
 {
     type Wrapper<'k>
-        = Tkw<'k, P, Encrypting>
+        = TKWWorker<'k, P, Encrypting>
     where
         P: 'k;
 
@@ -110,7 +110,7 @@ where
                 "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no wrapper may be made over it"
             )
         };
-        Tkw::from_perm(state)
+        TKWWorker::from_perm(state)
     }
 }
 
@@ -119,21 +119,21 @@ where
     P: ElectronicCodeBook<KEK_LEN, TKW_BLOCK_LEN> + ModeNames + Clone,
 {
     type Unwrapper<'k>
-        = Tkw<'k, P, Decrypting>
+        = TKWWorker<'k, P, Decrypting>
     where
         P: 'k;
 
     fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
-        Tkw::from_perm(state)
+        TKWWorker::from_perm(state)
     }
 }
 
 /// TKW over any 64-bit permutation that impls [`BlockPermutation`]: the one-shot worker a
 /// [`TKW`]-bound key hands out, borrowing the keyed permutation for `'k` and carrying its
-/// direction in `Dir`, as [`Kw`](super::kw::Kw) does. It reports the permutation's
+/// direction in `Dir`, as [`KWWorker`](super::kw::KWWorker) does. It reports the permutation's
 /// [`ModeNames::KW_ALG_NAME`], since a permutation has one block length and so one key-wrap
 /// algorithm. See the module docs.
-pub struct Tkw<'k, P, Dir>
+pub struct TKWWorker<'k, P, Dir>
 where
     P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
 {
@@ -141,7 +141,7 @@ where
     _dir: PhantomData<Dir>,
 }
 
-impl<'k, P, Dir> Tkw<'k, P, Dir>
+impl<'k, P, Dir> TKWWorker<'k, P, Dir>
 where
     P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
 {
@@ -152,7 +152,7 @@ where
     }
 }
 
-impl<'k, P, Dir> Algorithm for Tkw<'k, P, Dir>
+impl<'k, P, Dir> Algorithm for TKWWorker<'k, P, Dir>
 where
     P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
 {
@@ -162,7 +162,7 @@ where
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
-impl<'k, P> KeyWrapper for Tkw<'k, P, Encrypting>
+impl<'k, P> KeyWrapper for TKWWorker<'k, P, Encrypting>
 where
     P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
 {
@@ -223,7 +223,7 @@ where
     }
 }
 
-impl<'k, P> KeyUnwrapper for Tkw<'k, P, Decrypting>
+impl<'k, P> KeyUnwrapper for TKWWorker<'k, P, Decrypting>
 where
     P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
 {

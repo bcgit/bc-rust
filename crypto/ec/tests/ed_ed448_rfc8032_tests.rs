@@ -268,11 +268,6 @@ fn key_pair(name: &str, sk: &str, pk: &str) -> (Ed448PublicKey, Ed448PrivateKey)
     (pk, sk)
 }
 
-/// The context of a vector as the roles take it, and its other spelling when it is empty.
-fn contexts(ctx: &[u8]) -> Vec<Option<&[u8]>> {
-    if ctx.is_empty() { vec![None, Some(ctx)] } else { vec![Some(ctx)] }
-}
-
 #[test]
 fn rfc_8032_section_7_4_ed448() {
     assert_eq!(RFC8032_ED448.len(), 9);
@@ -283,7 +278,7 @@ fn rfc_8032_section_7_4_ed448() {
         let (msg, ctx, sig) = (bytes(msg), bytes(ctx), bytes(sig));
         with_context += usize::from(!ctx.is_empty());
 
-        for ctx in contexts(&ctx) {
+        for ctx in [ctx.as_slice()] {
             let signed = sk.sign_deterministic(&msg, ctx).unwrap();
             assert_eq!(signed.as_slice(), sig, "{name}: signature");
             pk.verify(&msg, ctx, &sig).unwrap();
@@ -291,7 +286,7 @@ fn rfc_8032_section_7_4_ed448() {
             assert!(pk.as_prehash().verify(&msg, ctx, &sig).is_err());
         }
         // Nor a signature under another context.
-        assert!(pk.verify(&msg, Some(b"fo"), &sig).is_err());
+        assert!(pk.verify(&msg, b"fo", &sig).is_err());
     }
     assert_eq!(with_context, 1);
 }
@@ -305,7 +300,7 @@ fn rfc_8032_section_7_5_ed448ph() {
         let (msg, ctx, sig) = (bytes(msg), bytes(ctx), bytes(sig));
         with_context += usize::from(!ctx.is_empty());
 
-        for ctx in contexts(&ctx) {
+        for ctx in [ctx.as_slice()] {
             let signed = sk.as_prehash().sign_deterministic(&msg, ctx).unwrap();
             assert_eq!(signed.as_slice(), sig, "{name}: signature");
             pk.as_prehash().verify(&msg, ctx, &sig).unwrap();

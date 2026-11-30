@@ -33,11 +33,11 @@ macro_rules! cross_check {
             assert_eq!(pk_full.compute_hash(), *sk_low.pk_hash(), "H(ek)");
 
             let m = [0x5au8; 32];
-            let (ss_full, ct_full) = {
+            let (ct_full, ss_full) = {
                 use full::hazmat::EncapsWithRandomness;
                 pk_full.encaps_with_randomness(m)
             };
-            let (ss_low, ct_low) = {
+            let (ct_low, ss_low) = {
                 use low::hazmat::EncapsWithRandomness;
                 pk_low.encaps_with_randomness(m)
             };

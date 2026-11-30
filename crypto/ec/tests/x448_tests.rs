@@ -1,19 +1,19 @@
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::{KeyAgreementError, KeyMaterialError};
 use bouncycastle_core::hex;
-use bouncycastle_core::kdf_params::{KdfDescription, KdfParams, KeyLen};
+use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::kdf_params::{KDFDescription, KDFParams, KeyLen};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::traits::KeyPairFromSeed;
+use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{KDF, KeyAgreement, PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_core_test_framework::key_agreement::TestFrameworkKeyAgreement;
 use bouncycastle_digest::hkdf::HKDF_SHA512;
-use bouncycastle_digest::hkdf::HkdfDescription;
+use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::sha2::SHA512;
-use bouncycastle_ec::ed::x448::{
-    HKDF_SHA512_MAX_LEN, POINT_LEN, SCALAR_LEN, X448PrivateKey, X448PublicKey, keygen,
-    keygen_from_seed,
-};
+use bouncycastle_ec::x448::{HKDF_SHA512_MAX_LEN, PK_LEN, SK_LEN, X448PrivateKey, X448PublicKey};
 use bouncycastle_rng::DefaultRNG;
 
 // Every known answer below is lifted from the text of RFC 7748 by a script, in the two lines
@@ -26,17 +26,17 @@ const ALICE_SK: &str = concat!(
 );
 
 fn keygen_default() -> Result<(X448PublicKey, X448PrivateKey), KeyAgreementError> {
-    keygen(&mut DefaultRNG::default())
+    X448PrivateKey::generate(&mut DefaultRNG::default())
 }
 
 /// The framework's agreement suite over the raw primitive and over the HKDF-SHA512 pairing.
 #[test]
 fn core_framework_tests() {
-    TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default, ());
-    let hkdf = HkdfDescription::<SHA512>::new();
+    TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default, RawSharedSecret);
+    let hkdf = HKDFDescription::<SHA512>::new();
     TestFrameworkKeyAgreement::new().test_key_agreement(
         keygen_default,
-        KdfParams::new(&hkdf, b"X448 framework info", KeyLen::<32>),
+        KDFParams::new(&hkdf, b"X448 framework info", KeyLen::<32>),
     );
 }
 
@@ -47,16 +47,16 @@ fn raw_z_is_a_shared_secret_and_the_pairing_is_hkdf_over_it() {
     let (alice_pk, alice_sk) = keygen_default().unwrap();
     let (bob_pk, bob_sk) = keygen_default().unwrap();
 
-    let z = alice_sk.agree(&bob_pk, ()).unwrap();
+    let z = alice_sk.agree(&bob_pk, RawSharedSecret).unwrap();
     assert_eq!(z.key_type(), KeyType::SharedSecret);
     assert_eq!(z.security_strength(), SecurityStrength::_192bit);
-    assert_eq!(z.key_len(), POINT_LEN);
+    assert_eq!(z.key_len(), PK_LEN);
 
-    let mut info = [0u8; 2 * POINT_LEN];
-    info[..POINT_LEN].copy_from_slice(&alice_pk.encode());
-    info[POINT_LEN..].copy_from_slice(&bob_pk.encode());
-    let hkdf = HkdfDescription::<SHA512>::new();
-    let derived = bob_sk.agree(&alice_pk, KdfParams::new(&hkdf, &info, KeyLen::<48>)).unwrap();
+    let mut info = [0u8; 2 * PK_LEN];
+    info[..PK_LEN].copy_from_slice(&alice_pk.encode());
+    info[PK_LEN..].copy_from_slice(&bob_pk.encode());
+    let hkdf = HKDFDescription::<SHA512>::new();
+    let derived = bob_sk.agree(&alice_pk, KDFParams::new(&hkdf, &info, KeyLen::<48>)).unwrap();
     let mut by_hand = KeyMaterial::<48>::new();
     hkdf.engine().unwrap().derive_key_out(&z, &info, 48, &mut by_hand).unwrap();
     assert!(derived.equals(&by_hand));
@@ -73,8 +73,8 @@ fn the_pairing_takes_the_descriptions_salt() {
     let salt =
         KeyMaterial::<64>::from_bytes_as_type(&DUMMY_SEED[..64], KeyType::CryptographicRandom)
             .unwrap();
-    let hkdf = HkdfDescription::<SHA512>::with_salt(&salt).unwrap();
-    let params = KdfParams::new(&hkdf, b"X448 salted info", KeyLen::<LEN>);
+    let hkdf = HKDFDescription::<SHA512>::new().with_salt(&salt).unwrap();
+    let params = KDFParams::new(&hkdf, b"X448 salted info", KeyLen::<LEN>);
     TestFrameworkKeyAgreement::new().test_key_agreement(keygen_default, params);
 
     let (alice_pk, alice_sk) = keygen_default().unwrap();
@@ -85,17 +85,17 @@ fn the_pairing_takes_the_descriptions_salt() {
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), SecurityStrength::_192bit);
 
-    let z = alice_sk.agree(&bob_pk, ()).unwrap();
+    let z = alice_sk.agree(&bob_pk, RawSharedSecret).unwrap();
     let mut expected = KeyMaterial::<LEN>::new();
     HKDF_SHA512::extract_and_expand_out(&salt, &z, b"X448 salted info", LEN, &mut expected)
         .unwrap();
     assert!(key.equals(&expected));
 
-    let other_info = KdfParams::new(&hkdf, b"another context", KeyLen::<LEN>);
+    let other_info = KDFParams::new(&hkdf, b"another context", KeyLen::<LEN>);
     assert!(!alice_sk.agree(&bob_pk, other_info).unwrap().equals(&key));
     let absent = KeyMaterial0::new();
-    let hkdf_absent = HkdfDescription::<SHA512>::with_salt(&absent).unwrap();
-    let no_salt = KdfParams::new(&hkdf_absent, b"X448 salted info", KeyLen::<LEN>);
+    let hkdf_absent = HKDFDescription::<SHA512>::new().with_salt(&absent).unwrap();
+    let no_salt = KDFParams::new(&hkdf_absent, b"X448 salted info", KeyLen::<LEN>);
     assert!(!alice_sk.agree(&bob_pk, no_salt).unwrap().equals(&key));
 }
 
@@ -106,12 +106,12 @@ fn the_pairing_derives_its_longest_key() {
     assert_eq!(HKDF_SHA512_MAX_LEN, 16320);
     let (alice_pk, alice_sk) = keygen_default().unwrap();
     let (bob_pk, bob_sk) = keygen_default().unwrap();
-    let hkdf = HkdfDescription::<SHA512>::new();
+    let hkdf = HKDFDescription::<SHA512>::new();
     let key_a = alice_sk
-        .agree(&bob_pk, KdfParams::new(&hkdf, b"longest", KeyLen::<HKDF_SHA512_MAX_LEN>))
+        .agree(&bob_pk, KDFParams::new(&hkdf, b"longest", KeyLen::<HKDF_SHA512_MAX_LEN>))
         .unwrap();
     let key_b = bob_sk
-        .agree(&alice_pk, KdfParams::new(&hkdf, b"longest", KeyLen::<HKDF_SHA512_MAX_LEN>))
+        .agree(&alice_pk, KDFParams::new(&hkdf, b"longest", KeyLen::<HKDF_SHA512_MAX_LEN>))
         .unwrap();
     assert_eq!(key_a.key_len(), HKDF_SHA512_MAX_LEN);
     assert!(key_a.equals(&key_b));
@@ -130,9 +130,9 @@ fn iterated() {
 }
 
 /// Ignored because it's quite slow, can be run with
-///     cargo test -p bouncycastle-ec --test ed_x448_tests -- --ignored
+///     cargo test -p bouncycastle-ec --test x448_tests -- --ignored
 /// or
-///     cargo test -p bouncycastle-ec --test ed_x448_tests -- --include-ignored
+///     cargo test -p bouncycastle-ec --test x448_tests -- --include-ignored
 #[ignore]
 #[test]
 fn iterated_full() {
@@ -212,8 +212,8 @@ fn rfc7748_section_6_2() {
         "07fff4181ac6cc95ec1c16a94a0f74d12da232ce40a77552281d282b",
         "b60c0b56fd2464c335543936521c24403085d59a449a5037514a879d",
     );
-    let alice_k = alice_sk.agree(&bob_pk, ()).unwrap();
-    let bob_k = bob_sk.agree(&alice_pk, ()).unwrap();
+    let alice_k = alice_sk.agree(&bob_pk, RawSharedSecret).unwrap();
+    let bob_k = bob_sk.agree(&alice_pk, RawSharedSecret).unwrap();
     check_value(alice_k.ref_to_bytes(), "Section 6.2 K (Alice)", k);
     check_value(bob_k.ref_to_bytes(), "Section 6.2 K (Bob)", k);
 }
@@ -253,15 +253,17 @@ fn key_agreement_rejects_all_zero_shared_secret() {
     for u in LOW_ORDER_PUBLIC_KEYS.map(decode_56) {
         let sk = sk_from_bytes(&decode_56(ALICE_SK));
         let pk = X448PublicKey::from_bytes(&u).unwrap();
-        match sk.agree(&pk, ()) {
+        match sk.agree(&pk, RawSharedSecret) {
             Err(KeyAgreementError::AgreementFailed) => { /* good */ }
             Err(e) => panic!("expected AgreementFailed for u = {u:02x?}, got {e:?}"),
             Ok(_) => panic!("expected AgreementFailed for u = {u:02x?}, got Ok"),
         }
         let mut ss =
-            KeyMaterial::<POINT_LEN>::from_bytes_as_type(&[0xFF; POINT_LEN], KeyType::Seed)
-                .unwrap();
-        assert!(matches!(sk.agree_out(&pk, (), &mut ss), Err(KeyAgreementError::AgreementFailed)));
+            KeyMaterial::<PK_LEN>::from_bytes_as_type(&[0xFF; PK_LEN], KeyType::Seed).unwrap();
+        assert!(matches!(
+            sk.agree_out(&pk, RawSharedSecret, &mut ss),
+            Err(KeyAgreementError::AgreementFailed)
+        ));
         assert_eq!(ss.key_type(), KeyType::Zeroized);
         assert_eq!(ss.key_len(), 0);
     }
@@ -277,18 +279,20 @@ fn decode_56(s: &str) -> [u8; 56] {
 #[test]
 fn non_canonical_u_coordinates_agree_as_their_reduced_value() {
     let sk = sk_from_bytes(&decode_56(ALICE_SK));
-    let mut three = [0_u8; POINT_LEN];
+    let mut three = [0_u8; PK_LEN];
     three[0] = 3;
     // p + 3 = 2^448 - 2^224 + 2: the high 224 bits set, over 2.
-    let mut p_plus_3 = [0xFF_u8; POINT_LEN];
+    let mut p_plus_3 = [0xFF_u8; PK_LEN];
     p_plus_3[..28].fill(0);
     p_plus_3[0] = 2;
-    let mut two_224 = [0_u8; POINT_LEN];
+    let mut two_224 = [0_u8; PK_LEN];
     two_224[28] = 1;
 
-    for (reduced, non_canonical) in [(three, p_plus_3), (two_224, [0xFF_u8; POINT_LEN])] {
-        let expected = sk.agree(&X448PublicKey::from_bytes(&reduced).unwrap(), ()).unwrap();
-        let k = sk.agree(&X448PublicKey::from_bytes(&non_canonical).unwrap(), ()).unwrap();
+    for (reduced, non_canonical) in [(three, p_plus_3), (two_224, [0xFF_u8; PK_LEN])] {
+        let expected =
+            sk.agree(&X448PublicKey::from_bytes(&reduced).unwrap(), RawSharedSecret).unwrap();
+        let k =
+            sk.agree(&X448PublicKey::from_bytes(&non_canonical).unwrap(), RawSharedSecret).unwrap();
         assert_eq!(k.ref_to_bytes(), expected.ref_to_bytes(), "u = {non_canonical:02x?}");
     }
 }
@@ -317,21 +321,28 @@ fn the_scalar_four_times_the_order_is_a_key_whose_public_key_is_zero() {
     let bytes = decode_56(FOUR_TIMES_ORDER);
     for sk in [X448PrivateKey::from_bytes(&bytes).unwrap(), sk_from_bytes(&bytes)] {
         assert_eq!(sk.encode(), bytes);
-        assert_eq!(sk.pub_key().unwrap().as_bytes(), &[0_u8; POINT_LEN]);
+        assert_eq!(sk.pub_key().unwrap().as_bytes(), &[0_u8; PK_LEN]);
 
         let (on_curve, other_sk) = keygen_default().unwrap();
-        assert!(matches!(sk.agree(&on_curve, ()), Err(KeyAgreementError::AgreementFailed)));
+        assert!(matches!(
+            sk.agree(&on_curve, RawSharedSecret),
+            Err(KeyAgreementError::AgreementFailed)
+        ));
 
-        let mut six = [0_u8; POINT_LEN];
+        let mut six = [0_u8; PK_LEN];
         six[0] = 6;
         let on_twist = X448PublicKey::from_bytes(&six).unwrap();
-        let k = sk.agree(&on_twist, ()).unwrap();
+        let k = sk.agree(&on_twist, RawSharedSecret).unwrap();
         check_value(k.ref_to_bytes(), "X448(4 * order, 6)", FOUR_TIMES_ORDER_TIMES_6);
         // And Diffie-Hellman over the twist commutes with it: X448(a, X448(b, 6)) is
         // X448(b, X448(a, 6)).
-        let b_6 = other_sk.agree(&on_twist, ()).unwrap();
-        let ab = sk.agree(&X448PublicKey::from_bytes(b_6.ref_to_bytes()).unwrap(), ()).unwrap();
-        let ba = other_sk.agree(&X448PublicKey::from_bytes(k.ref_to_bytes()).unwrap(), ()).unwrap();
+        let b_6 = other_sk.agree(&on_twist, RawSharedSecret).unwrap();
+        let ab = sk
+            .agree(&X448PublicKey::from_bytes(b_6.ref_to_bytes()).unwrap(), RawSharedSecret)
+            .unwrap();
+        let ba = other_sk
+            .agree(&X448PublicKey::from_bytes(k.ref_to_bytes()).unwrap(), RawSharedSecret)
+            .unwrap();
         assert_eq!(ab.ref_to_bytes(), ba.ref_to_bytes());
     }
 }
@@ -343,11 +354,11 @@ fn an_unfilled_key_makes_no_agreement() {
     let unfilled = X448PrivateKey::zeroized();
     let (pk, _) = keygen_default().unwrap();
     assert!(matches!(
-        unfilled.agree(&pk, ()),
+        unfilled.agree(&pk, RawSharedSecret),
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
     ));
-    let description = HkdfDescription::<SHA512>::new();
-    let params = KdfParams::new(&description, b"info", KeyLen::<32>);
+    let description = HKDFDescription::<SHA512>::new();
+    let params = KDFParams::new(&description, b"info", KeyLen::<32>);
     assert!(matches!(
         unfilled.agree(&pk, params),
         Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
@@ -355,16 +366,16 @@ fn an_unfilled_key_makes_no_agreement() {
 
     // A generated key is unaffected, including the one whose bytes are all zero: its scalar
     // clamps to 2^447 and its public key is not zero.
-    let zero_bytes = X448PrivateKey::from_bytes(&[0u8; SCALAR_LEN]).unwrap();
-    assert_ne!(zero_bytes.pub_key().unwrap().as_bytes(), &[0u8; POINT_LEN]);
-    assert!(zero_bytes.agree(&pk, ()).is_ok());
+    let zero_bytes = X448PrivateKey::from_bytes(&[0u8; SK_LEN]).unwrap();
+    assert_ne!(zero_bytes.pub_key().unwrap().as_bytes(), &[0u8; PK_LEN]);
+    assert!(zero_bytes.agree(&pk, RawSharedSecret).is_ok());
     assert!(zero_bytes.agree(&pk, params).is_ok());
 }
 
 /// A private key from its 56 bytes, via [`keygen_from_seed`].
 fn sk_from_bytes(bytes: &[u8]) -> X448PrivateKey {
-    let seed = KeyMaterial::<SCALAR_LEN>::from_bytes_as_type(bytes, KeyType::Seed).unwrap();
-    keygen_from_seed(&seed).unwrap().1
+    let seed = KeyMaterial::<SK_LEN>::from_bytes_as_type(bytes, KeyType::Seed).unwrap();
+    X448PrivateKey::from_seed(&seed).unwrap().1
 }
 
 /// The iterated test of RFC 7748 Section 5.2: starting from k = u = 5, each iteration sets k to
@@ -382,7 +393,9 @@ fn rfc7748_check_iterated(count: usize) {
     let mut iterations = 0;
     let mut checked = 0;
     while iterations < count {
-        let r = sk_from_bytes(&k).agree(&X448PublicKey::from_bytes(&u).unwrap(), ()).unwrap();
+        let r = sk_from_bytes(&k)
+            .agree(&X448PublicKey::from_bytes(&u).unwrap(), RawSharedSecret)
+            .unwrap();
 
         u = k;
         k.copy_from_slice(r.ref_to_bytes());
@@ -419,7 +432,7 @@ fn check_vector(sk: &str, su: &str, se: &str, text: &str) {
     let k = sk_from_bytes(&decode_56(sk));
     let u = X448PublicKey::from_bytes(&decode_56(su)).unwrap();
 
-    let r = k.agree(&u, ()).unwrap();
+    let r = k.agree(&u, RawSharedSecret).unwrap();
     check_value(r.ref_to_bytes(), text, se);
 }
 
@@ -428,17 +441,16 @@ fn check_vector(sk: &str, su: &str, se: &str, text: &str) {
 #[test]
 fn the_workers_leave_a_stale_buffer_zeroized_on_a_small_order_peer() {
     let (_, sk) = keygen_default().unwrap();
-    let zero_pk = X448PublicKey::from_bytes(&[0u8; POINT_LEN]).unwrap();
+    let zero_pk = X448PublicKey::from_bytes(&[0u8; PK_LEN]).unwrap();
 
-    let raw = sk.create_agreement(()).unwrap();
-    let mut ss =
-        KeyMaterial::<POINT_LEN>::from_bytes_as_type(&[0xFF; POINT_LEN], KeyType::Seed).unwrap();
+    let raw = sk.create_agreement(RawSharedSecret).unwrap();
+    let mut ss = KeyMaterial::<PK_LEN>::from_bytes_as_type(&[0xFF; PK_LEN], KeyType::Seed).unwrap();
     assert!(matches!(raw.agree_out(&zero_pk, &mut ss), Err(KeyAgreementError::AgreementFailed)));
     assert_eq!(ss.key_type(), KeyType::Zeroized);
     assert_eq!(ss.key_len(), 0);
 
-    let hkdf = HkdfDescription::<SHA512>::new();
-    let paired = sk.create_agreement(KdfParams::new(&hkdf, b"info", KeyLen::<32>)).unwrap();
+    let hkdf = HKDFDescription::<SHA512>::new();
+    let paired = sk.create_agreement(KDFParams::new(&hkdf, b"info", KeyLen::<32>)).unwrap();
     let mut ss = KeyMaterial::<32>::from_bytes_as_type(&[0xFF; 32], KeyType::Seed).unwrap();
     assert!(matches!(paired.agree_out(&zero_pk, &mut ss), Err(KeyAgreementError::AgreementFailed)));
     assert_eq!(ss.key_type(), KeyType::Zeroized);
@@ -450,14 +462,13 @@ fn the_workers_leave_a_stale_buffer_zeroized_on_a_small_order_peer() {
 fn the_workers_report_the_bytes_they_wrote() {
     let (pk, _) = keygen_default().unwrap();
     let (_, sk) = keygen_default().unwrap();
-    let raw = sk.create_agreement(()).unwrap();
-    let mut ss =
-        KeyMaterial::<POINT_LEN>::from_bytes_as_type(&[0xFF; POINT_LEN], KeyType::Seed).unwrap();
-    assert_eq!(raw.agree_out(&pk, &mut ss).unwrap(), POINT_LEN);
-    assert!(ss.equals(&sk.agree(&pk, ()).unwrap()));
+    let raw = sk.create_agreement(RawSharedSecret).unwrap();
+    let mut ss = KeyMaterial::<PK_LEN>::from_bytes_as_type(&[0xFF; PK_LEN], KeyType::Seed).unwrap();
+    assert_eq!(raw.agree_out(&pk, &mut ss).unwrap(), PK_LEN);
+    assert!(ss.equals(&sk.agree(&pk, RawSharedSecret).unwrap()));
 
-    let hkdf = HkdfDescription::<SHA512>::new();
-    let params = KdfParams::new(&hkdf, b"info", KeyLen::<40>);
+    let hkdf = HKDFDescription::<SHA512>::new();
+    let params = KDFParams::new(&hkdf, b"info", KeyLen::<40>);
     let paired = sk.create_agreement(params).unwrap();
     let mut ss = KeyMaterial::<40>::from_bytes_as_type(&[0xFF; 40], KeyType::Seed).unwrap();
     assert_eq!(paired.agree_out(&pk, &mut ss).unwrap(), 40);

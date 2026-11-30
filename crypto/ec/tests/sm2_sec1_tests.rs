@@ -7,7 +7,7 @@
 //! coordinates independently in Python via plain big-endian byte packing.
 
 use bouncycastle_core::hex::decode as hex_decode;
-use bouncycastle_ec::hazmat::sm2::Sm2FieldElement;
+use bouncycastle_ec::hazmat::sm2::SM2FieldElement;
 use bouncycastle_ec::hazmat::sm2_domain::{G_X_LIMBS, G_Y_LIMBS};
 use bouncycastle_ec::hazmat::sm2_sec1::{
     decode, decode_point, encode_compressed, encode_uncompressed,
@@ -46,8 +46,8 @@ const COMPRESSED_TWO_G: [u8; 33] = [
     0x52,
 ];
 
-fn fe(limbs: [u64; 4]) -> Sm2FieldElement {
-    Sm2FieldElement::from_limbs(limbs)
+fn fe(limbs: [u64; 4]) -> SM2FieldElement {
+    SM2FieldElement::from_limbs(limbs)
 }
 
 #[test]

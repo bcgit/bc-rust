@@ -39,7 +39,7 @@
 //! use bouncycastle_symmetric::kbkdf::{CounterPosition, CounterSize, KDF_Counter_HMAC_SHA512};
 //!
 //! let k_in = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::CryptographicRandom).unwrap();
-//! let kdf = KDF_Counter_HMAC_SHA512::with_counter(CounterSize::_8bit, CounterPosition::AfterFixedInput);
+//! let kdf = KDF_Counter_HMAC_SHA512::new().with_counter(CounterSize::_8bit, CounterPosition::AfterFixedInput);
 //! let key = kdf.derive_key(&k_in, b"the protocol's own encoding", 48).unwrap();
 //! ```
 //!
@@ -94,7 +94,7 @@
 //! - **Key control.** A party who knows `K_IN` and chooses part of the fixed input data can
 //!   steer the output when the PRF is CMAC (Section 6.7, Appendix B), which is why Section 3
 //!   advises HMAC or KMAC unless AES is all the platform has. [`KDF_Counter::with_key_control_guard`]
-//!   and [`KDF_Feedback::with_key_control_guard`] apply the guards of Sections 4.1 and 4.2, and
+//!   and [`KDF_Feedback::new_key_control_guard`] apply the guards of Sections 4.1 and 4.2, and
 //!   a counter is Section 4.3's for [`KDF_DoublePipeline`]; a guard changes the output, so both
 //!   parties must use it.
 //! - **A long HMAC key gains nothing.** Section 6.2: a key-derivation key longer than the
@@ -116,11 +116,11 @@ pub use counter::{CounterPosition, KDF_Counter};
 pub use double_pipeline::KDF_DoublePipeline;
 pub use feedback::KDF_Feedback;
 pub use kmac::{
-    KDF_KMAC, KDF_KMAC128, KDF_KMAC128_NAME, KDF_KMAC256, KDF_KMAC256_NAME, KmacKdfParams,
+    KDF_KMAC, KDF_KMAC128, KDF_KMAC128_NAME, KDF_KMAC256, KDF_KMAC256_NAME, KMACKDFParams,
     MAX_KMAC_KDK_LEN,
 };
 use prf::MAX_PRF_OUTPUT_LEN;
-pub use prf::{PRF_CMAC, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC, Prf};
+pub use prf::{PRF, PRF_CMAC, PRF_CMAC_AES128, PRF_CMAC_AES192, PRF_CMAC_AES256, PRF_HMAC};
 
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::{do_hazardous_operations, label_kdf_output};
@@ -222,7 +222,7 @@ pub(in crate::kbkdf) fn iteration_input<'a>(
 
 /// The most bytes a derivation produces over `P`: `2^r - 1` PRF outputs with a counter of `r`
 /// bits, `2^32 - 1` without one; `usize::MAX` where that does not fit.
-pub(in crate::kbkdf) fn max_len<P: Prf>(r: Option<CounterSize>) -> usize {
+pub(in crate::kbkdf) fn max_len<P: PRF>(r: Option<CounterSize>) -> usize {
     let n = match r {
         None => u32::MAX,
         Some(r) => r.max_count(),
@@ -233,7 +233,7 @@ pub(in crate::kbkdf) fn max_len<P: Prf>(r: Option<CounterSize>) -> usize {
 /// The checks the three iterated modes make of a request before any PRF call, in this order,
 /// with `dkm` zeroized first: `len` is not zero, there is a key, `len` is at most `max_len`
 /// (step 2 of Sections 4.1 to 4.3, refused with `too_long`), and `dkm` can hold `len` bytes.
-pub(in crate::kbkdf) fn check_request<P: Prf, K: KeyMaterialTrait + ?Sized>(
+pub(in crate::kbkdf) fn check_request<P: PRF, K: KeyMaterialTrait + ?Sized>(
     keys: &[&K],
     len: usize,
     max_len: usize,
@@ -270,7 +270,7 @@ pub(in crate::kbkdf) fn check_request<P: Prf, K: KeyMaterialTrait + ?Sized>(
 // the deepest frame chain of a CMAC-AES256 derivation is 48 bytes longer, while the HMAC ones'
 // are up to 384 bytes shorter (measured as for the module's Memory Usage).
 #[inline(always)]
-pub(in crate::kbkdf) fn derive_blocks_out<P: Prf, K: KeyMaterialTrait + ?Sized>(
+pub(in crate::kbkdf) fn derive_blocks_out<P: PRF, K: KeyMaterialTrait + ?Sized>(
     keys: &[&K],
     len: usize,
     dkm: &mut (impl KeyMaterialTrait + ?Sized),

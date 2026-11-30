@@ -11,7 +11,7 @@ mod common;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::KDF;
 use bouncycastle_symmetric::kbkdf::{
-    CounterSize, IterationCounterPosition, KDF_DoublePipeline, KDF_Feedback, Prf,
+    CounterSize, IterationCounterPosition, KDF_DoublePipeline, KDF_Feedback, PRF,
 };
 use common::{Check, Record};
 
@@ -33,7 +33,7 @@ fn counter(r: &Record) -> Option<(CounterSize, IterationCounterPosition)> {
 }
 
 impl Check for Mode {
-    fn check<P: Prf>(&self, r: &Record) {
+    fn check<P: PRF>(&self, r: &Record) {
         let ki =
             KeyMaterial::<64>::from_bytes_as_type(&r.ki, KeyType::CryptographicRandom).unwrap();
         let mut out = KeyMaterial::<512>::new();
@@ -41,17 +41,15 @@ impl Check for Mode {
             (Mode::Feedback, None) => {
                 KDF_Feedback::<P>::new(&r.iv).derive_key_out(&ki, &r.fixed, r.len, &mut out)
             }
-            (Mode::Feedback, Some((size, position))) => {
-                KDF_Feedback::<P>::with_counter(&r.iv, size, position)
-                    .derive_key_out(&ki, &r.fixed, r.len, &mut out)
-            }
+            (Mode::Feedback, Some((size, position))) => KDF_Feedback::<P>::new(&r.iv)
+                .with_counter(size, position)
+                .derive_key_out(&ki, &r.fixed, r.len, &mut out),
             (Mode::DoublePipeline, None) => {
                 KDF_DoublePipeline::<P>::new().derive_key_out(&ki, &r.fixed, r.len, &mut out)
             }
-            (Mode::DoublePipeline, Some((size, position))) => {
-                KDF_DoublePipeline::<P>::with_counter(size, position)
-                    .derive_key_out(&ki, &r.fixed, r.len, &mut out)
-            }
+            (Mode::DoublePipeline, Some((size, position))) => KDF_DoublePipeline::<P>::new()
+                .with_counter(size, position)
+                .derive_key_out(&ki, &r.fixed, r.len, &mut out),
         }
         .unwrap_or_else(|e| panic!("{}: {e:?}", r.name()));
         assert_eq!(written, r.len, "{}", r.name());

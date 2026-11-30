@@ -1,5 +1,5 @@
 //! Type aliases for XTS-AES (NIST SP 800-38E; IEEE Std 1619-2007). The docs are on
-//! [`XTS_AES_128`], which the module root re-exports.
+//! [`XTS_AES_128_Key`], which the module root re-exports.
 
 use crate::aes::hazmat::{AES128Internal, AES256Internal};
 use crate::modes::XTSKey;
@@ -21,7 +21,7 @@ use crate::modes::XTSKey;
 /// seven bytes, so the last two blocks are ciphertext-stolen -- under sequence number 202:
 ///
 /// ```
-/// use bouncycastle_symmetric::aes::XTS_AES_128;
+/// use bouncycastle_symmetric::aes::XTS_AES_128_Key;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_core::symmetric_key::FromKeyMaterial;
 ///
@@ -32,7 +32,7 @@ use crate::modes::XTSKey;
 /// ];
 /// let material = KeyMaterial::<32>::from_bytes_as_type(&key_bytes, KeyType::SymmetricCipherKey)
 ///     .expect("a 32-byte symmetric cipher key");
-/// let key = XTS_AES_128::from_key_material(&material).expect("a valid XTS-AES-128 key");
+/// let key = XTS_AES_128_Key::from_key_material(&material).expect("a valid XTS-AES-128 key");
 ///
 /// let plaintext = [
 ///     0xea, 0xfd, 0xbd, 0x33, 0x05, 0x11, 0xba, 0xa1, 0xc9, 0x12, 0xea, 0x24, 0xb7, 0xb1,
@@ -57,12 +57,13 @@ use crate::modes::XTSKey;
 /// A run of 4096-byte sectors under a fresh XTS-AES-256 key, each under its own sequence number:
 ///
 /// ```
-/// use bouncycastle_symmetric::aes::XTS_AES_256;
+/// use bouncycastle_core::traits::KeyPairGenerator;
+/// use bouncycastle_symmetric::aes::XTS_AES_256_Key;
 /// use bouncycastle_core::symmetric_key::FromKeyMaterial;
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let mut rng = HashDRBG_SHA512::new_from_os();
-/// let key = XTS_AES_256::generate(&mut rng).expect("a 256-bit RNG");
+/// let key = XTS_AES_256_Key::generate(&mut rng).expect("a 256-bit RNG");
 ///
 /// let mut disk = vec![0u8; 8 * 4096];
 /// for (n, sector) in (100u128..).zip(disk.chunks_exact_mut(4096)) {
@@ -90,9 +91,9 @@ use crate::modes::XTSKey;
 ///
 /// [`FromKeyMaterial`]: bouncycastle_core::symmetric_key::FromKeyMaterial
 #[allow(non_camel_case_types)]
-pub type XTS_AES_128 = XTSKey<AES128Internal>;
+pub type XTS_AES_128_Key = XTSKey<AES128Internal>;
 
 /// XTS-AES-256 (NIST SP 800-38E; IEEE Std 1619-2007): a 512-bit key `Key_1 | Key_2`, each half
-/// an AES-256 key. See [`XTS_AES_128`].
+/// an AES-256 key. See [`XTS_AES_128_Key`].
 #[allow(non_camel_case_types)]
-pub type XTS_AES_256 = XTSKey<AES256Internal>;
+pub type XTS_AES_256_Key = XTSKey<AES256Internal>;

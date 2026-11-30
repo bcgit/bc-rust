@@ -6,7 +6,7 @@
 
 mod common;
 use bouncycastle::core::hazmat::BlockPermutation;
-use bouncycastle::symmetric::aes::{XTS_AES_128, XTS_AES_256};
+use bouncycastle::symmetric::aes::{XTS_AES_128_Key, XTS_AES_256_Key};
 use bouncycastle::symmetric::modes::{XTS_MAX_DATA_UNIT_LEN, XTS_MIN_DATA_UNIT_LEN, XTSKey};
 use common::{
     KEY32, key_object, listed_in_help, pseudo_random, run, run_err_silent, run_ok, unhex,
@@ -42,12 +42,12 @@ fn library<P: BlockPermutation<16>>(
 
 /// [`library`] under the XTS-AES-128 key `key`.
 fn library_128(key: &str, first: &str, len: usize, data: &[u8], encrypt: bool) -> Vec<u8> {
-    library(&key_object::<32, XTS_AES_128>(key), first, len, data, encrypt)
+    library(&key_object::<32, XTS_AES_128_Key>(key), first, len, data, encrypt)
 }
 
 /// [`library`] under the XTS-AES-256 key `key`.
 fn library_256(key: &str, first: &str, len: usize, data: &[u8], encrypt: bool) -> Vec<u8> {
-    library(&key_object::<64, XTS_AES_256>(key), first, len, data, encrypt)
+    library(&key_object::<64, XTS_AES_256_Key>(key), first, len, data, encrypt)
 }
 
 /// The arguments of `cmd` in `direction` under `key`, from `tweak`, in `len`-byte data units.
