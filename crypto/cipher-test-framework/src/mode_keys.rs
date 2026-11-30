@@ -33,8 +33,8 @@ use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
 use bouncycastle_symmetric::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use bouncycastle_symmetric::modes::{
-    Blocks, CBC, CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, CCM_Packet, CFB, CFB8, CMAC, CTR,
-    GCM, GCM_SIV, GMAC, KW, KWP, OFB,
+    Blocks, CBC, CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames, CCM_Packet, CFB, CFB8,
+    CMAC, CTR, GCM, GCM_SIV, GMAC, KW, KWP, OFB,
 };
 use bouncycastle_symmetric::padding::{NoPadding, PKCS7};
 
@@ -51,7 +51,7 @@ where
 
 /// The construction suite -- key type, strength and `generate` -- for every mode a key can carry,
 /// against the name the permutation gives that mode.
-pub fn construction<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
+pub fn construction<P: Permutation<KEY_LEN> + CBCCSNames, const KEY_LEN: usize>() {
     fn suite<P: Permutation<KEY_LEN>, M: Mode<P>, const KEY_LEN: usize>(name: &'static str) {
         TestFrameworkFromKeyMaterial::new()
             .test::<KEY_LEN, BlockCipherKey<P, M>>(name, P::MAX_SECURITY_STRENGTH);
@@ -114,7 +114,7 @@ pub fn padded_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
 
 /// The symmetric-cipher suite over the three ciphertext-stealing modes, which take a message of
 /// at least one block: every shorter one must be refused, in both directions.
-pub fn stealing_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
+pub fn stealing_modes<P: Permutation<KEY_LEN> + CBCCSNames, const KEY_LEN: usize>() {
     let mut framework = TestFrameworkSymmetricCipher::new();
     framework.min_message_len = 16;
     framework.test_key::<KEY_LEN, 16, CBC_CS_FINAL_LEN, _, AsIV>(
@@ -137,7 +137,7 @@ pub fn stealing_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
 /// two blocks swapped under CBC-CS3; and with a partial last block of `d` bytes it is CBC over the
 /// zero-padded message with the second-to-last block cut to `d` bytes (Sec 2 steps 2 to 4), in
 /// CBC's order under CBC-CS1 and with the last two portions swapped under CBC-CS2 and CBC-CS3.
-pub fn cbc_cs_agrees_with_cbc<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
+pub fn cbc_cs_agrees_with_cbc<P: Permutation<KEY_LEN> + CBCCSNames, const KEY_LEN: usize>() {
     let iv = [0x5Au8; 16];
     let cbc = make_key::<P, CBC<Blocks>, KEY_LEN>();
     let cs1 = make_key::<P, CBC_CS1, KEY_LEN>();

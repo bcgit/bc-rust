@@ -5,7 +5,7 @@ use crate::camellia::schedule::{
     Camellia128Params, Camellia192Params, Camellia256Params, CamelliaParams, expand, k, ke, kw,
 };
 use crate::camellia::{BLOCK_LEN, LANES};
-use crate::modes::ModeNames;
+use crate::modes::{CBCCSNames, ModeNames};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -309,9 +309,6 @@ impl BlockPermutation<BLOCK_LEN> for Camellia256Internal {
 // keys carry the matching role pairs, with GMAC's pair inherent on the key.
 impl ModeNames for Camellia128Internal {
     const CBC_ALG_NAME: &'static str = "Camellia_CBC_128";
-    const CBC_CS1_ALG_NAME: &'static str = "Camellia_CBC_CS1_128";
-    const CBC_CS2_ALG_NAME: &'static str = "Camellia_CBC_CS2_128";
-    const CBC_CS3_ALG_NAME: &'static str = "Camellia_CBC_CS3_128";
     const CCM_ALG_NAME: &'static str = "Camellia_CCM_128";
     const CFB_ALG_NAME: &'static str = "Camellia_CFB_128";
     const CFB8_ALG_NAME: &'static str = "Camellia_CFB8_128";
@@ -325,11 +322,14 @@ impl ModeNames for Camellia128Internal {
     const OFB_ALG_NAME: &'static str = "Camellia_OFB_128";
 }
 
+impl CBCCSNames for Camellia128Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "Camellia_CBC_CS1_128";
+    const CBC_CS2_ALG_NAME: &'static str = "Camellia_CBC_CS2_128";
+    const CBC_CS3_ALG_NAME: &'static str = "Camellia_CBC_CS3_128";
+}
+
 impl ModeNames for Camellia192Internal {
     const CBC_ALG_NAME: &'static str = "Camellia_CBC_192";
-    const CBC_CS1_ALG_NAME: &'static str = "Camellia_CBC_CS1_192";
-    const CBC_CS2_ALG_NAME: &'static str = "Camellia_CBC_CS2_192";
-    const CBC_CS3_ALG_NAME: &'static str = "Camellia_CBC_CS3_192";
     const CCM_ALG_NAME: &'static str = "Camellia_CCM_192";
     const CFB_ALG_NAME: &'static str = "Camellia_CFB_192";
     const CFB8_ALG_NAME: &'static str = "Camellia_CFB8_192";
@@ -343,11 +343,14 @@ impl ModeNames for Camellia192Internal {
     const OFB_ALG_NAME: &'static str = "Camellia_OFB_192";
 }
 
+impl CBCCSNames for Camellia192Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "Camellia_CBC_CS1_192";
+    const CBC_CS2_ALG_NAME: &'static str = "Camellia_CBC_CS2_192";
+    const CBC_CS3_ALG_NAME: &'static str = "Camellia_CBC_CS3_192";
+}
+
 impl ModeNames for Camellia256Internal {
     const CBC_ALG_NAME: &'static str = "Camellia_CBC_256";
-    const CBC_CS1_ALG_NAME: &'static str = "Camellia_CBC_CS1_256";
-    const CBC_CS2_ALG_NAME: &'static str = "Camellia_CBC_CS2_256";
-    const CBC_CS3_ALG_NAME: &'static str = "Camellia_CBC_CS3_256";
     const CCM_ALG_NAME: &'static str = "Camellia_CCM_256";
     const CFB_ALG_NAME: &'static str = "Camellia_CFB_256";
     const CFB8_ALG_NAME: &'static str = "Camellia_CFB8_256";
@@ -359,6 +362,12 @@ impl ModeNames for Camellia256Internal {
     const KW_ALG_NAME: &'static str = "Camellia_KW_256";
     const KWP_ALG_NAME: &'static str = "Camellia_KWP_256";
     const OFB_ALG_NAME: &'static str = "Camellia_OFB_256";
+}
+
+impl CBCCSNames for Camellia256Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "Camellia_CBC_CS1_256";
+    const CBC_CS2_ALG_NAME: &'static str = "Camellia_CBC_CS2_256";
+    const CBC_CS3_ALG_NAME: &'static str = "Camellia_CBC_CS3_256";
 }
 
 impl<P: CamelliaParams> core::fmt::Debug for CamelliaInternal<P> {

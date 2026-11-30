@@ -19,7 +19,7 @@ use crate::helpers::block_mode_helpers::{
 use bouncycastle::core::hazmat::{ElectronicCodeBook, SymmetricIVEncryptionKey};
 use bouncycastle::core::symmetric_key::SymmetricDecryptionKey;
 use bouncycastle::symmetric::BlockCipherKey;
-use bouncycastle::symmetric::modes::{CBC_CS, CBC_CS_FINAL_LEN, CSVariant, ModeNames};
+use bouncycastle::symmetric::modes::{CBC_CS, CBC_CS_FINAL_LEN, CBCCSNames, CSVariant, ModeNames};
 
 /// The 128-bit block the variants are implemented over.
 const BLOCK_LEN: usize = 16;
@@ -35,7 +35,7 @@ pub(crate) fn cbc_cs_cmd<P, V, const KEY_LEN: usize>(
     output_hex: bool,
     alg: &str,
 ) where
-    P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + CBCCSNames + Clone,
     V: CSVariant<P>,
 {
     run::<_, KEY_LEN>(

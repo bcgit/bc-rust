@@ -219,7 +219,8 @@ pub mod xts;
 pub use cbc::{CBC, CBCWorker};
 #[doc(no_inline)]
 pub use cbc_cs::{
-    CBC_CS, CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSWorker, CS1, CS2, CS3, CSVariant, CTS,
+    CBC_CS, CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames, CBCCSWorker, CS1, CS2, CS3,
+    CSVariant, CTS,
 };
 #[doc(no_inline)]
 pub use ccm::{
@@ -271,12 +272,6 @@ pub struct Blocks;
 pub trait ModeNames {
     /// Reported by [`CBCWorker`].
     const CBC_ALG_NAME: &'static str;
-    /// Reported by [`CBCCSWorker`] under [`CBC_CS1`].
-    const CBC_CS1_ALG_NAME: &'static str;
-    /// Reported by [`CBCCSWorker`] under [`CBC_CS2`].
-    const CBC_CS2_ALG_NAME: &'static str;
-    /// Reported by [`CBCCSWorker`] under [`CBC_CS3`], and so under [`CTS`].
-    const CBC_CS3_ALG_NAME: &'static str;
     /// Reported by [`CCMPacketEncryptor`] and [`CCMPacketDecryptor`].
     const CCM_ALG_NAME: &'static str;
     /// Reported by [`CFBWorker`].

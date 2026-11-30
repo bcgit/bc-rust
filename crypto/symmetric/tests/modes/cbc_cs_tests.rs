@@ -14,7 +14,7 @@ use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::symmetric_ciphers::{AsIV, TestFrameworkSymmetricCipher};
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, ModeNames};
+use bouncycastle_symmetric::modes::{CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames};
 use common::{SwappedFourToy, SwappedPairToy, TOY_LEN, Toy, os_rng, toy_key};
 
 fn key<P, M>() -> BlockCipherKey<P, M>

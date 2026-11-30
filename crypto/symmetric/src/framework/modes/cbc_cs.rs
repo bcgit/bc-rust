@@ -130,6 +130,27 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// named through the aliases [`CBC_CS1`], [`CBC_CS2`], [`CBC_CS3`] and [`CTS`]. Its key state is the
 /// keyed permutation alone: as CBC, it derives nothing from the key.
 ///
+/// Only a 128-bit [`BlockPermutation`] that implements [`CBCCSNames`] has these modes: a key for a
+/// 64-bit block cipher such as TDEA under one of them is not a type:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_symmetric::BlockCipherKey;
+/// use bouncycastle_symmetric::modes::CBC_CS3;
+/// use bouncycastle_symmetric::tdes::hazmat::TDESInternal;
+///
+/// fn stealing(_: &BlockCipherKey<TDESInternal, CBC_CS3>) {}
+/// ```
+///
+/// while one under CBC is:
+///
+/// ```
+/// use bouncycastle_symmetric::BlockCipherKey;
+/// use bouncycastle_symmetric::modes::{Blocks, CBC};
+/// use bouncycastle_symmetric::tdes::hazmat::TDESInternal;
+///
+/// fn chaining(_: &BlockCipherKey<TDESInternal, CBC<Blocks>>) {}
+/// ```
+///
 /// Over a permutation that decrypts only ([`BlockPermutation::DECRYPT_ONLY`]) a key makes no
 /// encryptor, which is a compile error:
 ///
@@ -141,7 +162,7 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// # use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// # use bouncycastle_core::security_strength::SecurityStrength;
 /// # use bouncycastle_core::traits::Algorithm;
-/// # use bouncycastle_symmetric::modes::ModeNames;
+/// # use bouncycastle_symmetric::modes::{CBCCSNames, ModeNames};
 /// use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 /// use bouncycastle_core::symmetric_key::FromKeyMaterial;
 /// use bouncycastle_symmetric::BlockCipherKey;
@@ -170,9 +191,6 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// # }
 /// # impl ModeNames for DecryptOnly {
 /// #     const CBC_ALG_NAME: &'static str = "";
-/// #     const CBC_CS1_ALG_NAME: &'static str = "";
-/// #     const CBC_CS2_ALG_NAME: &'static str = "";
-/// #     const CBC_CS3_ALG_NAME: &'static str = "DecryptOnly_CBC_CS3";
 /// #     const CCM_ALG_NAME: &'static str = "";
 /// #     const CFB_ALG_NAME: &'static str = "";
 /// #     const CFB8_ALG_NAME: &'static str = "";
@@ -184,6 +202,11 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// #     const KW_ALG_NAME: &'static str = "";
 /// #     const KWP_ALG_NAME: &'static str = "";
 /// #     const OFB_ALG_NAME: &'static str = "";
+/// # }
+/// # impl CBCCSNames for DecryptOnly {
+/// #     const CBC_CS1_ALG_NAME: &'static str = "";
+/// #     const CBC_CS2_ALG_NAME: &'static str = "";
+/// #     const CBC_CS3_ALG_NAME: &'static str = "DecryptOnly_CBC_CS3";
 /// # }
 ///
 /// let material = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
@@ -203,7 +226,7 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// # use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// # use bouncycastle_core::security_strength::SecurityStrength;
 /// # use bouncycastle_core::traits::Algorithm;
-/// # use bouncycastle_symmetric::modes::ModeNames;
+/// # use bouncycastle_symmetric::modes::{CBCCSNames, ModeNames};
 /// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 /// use bouncycastle_symmetric::BlockCipherKey;
 /// use bouncycastle_symmetric::modes::CBC_CS3;
@@ -231,9 +254,6 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// # }
 /// # impl ModeNames for DecryptOnly {
 /// #     const CBC_ALG_NAME: &'static str = "";
-/// #     const CBC_CS1_ALG_NAME: &'static str = "";
-/// #     const CBC_CS2_ALG_NAME: &'static str = "";
-/// #     const CBC_CS3_ALG_NAME: &'static str = "DecryptOnly_CBC_CS3";
 /// #     const CCM_ALG_NAME: &'static str = "";
 /// #     const CFB_ALG_NAME: &'static str = "";
 /// #     const CFB8_ALG_NAME: &'static str = "";
@@ -245,6 +265,11 @@ pub const CBC_CS_FINAL_LEN: usize = 2 * BLOCK_LEN;
 /// #     const KW_ALG_NAME: &'static str = "";
 /// #     const KWP_ALG_NAME: &'static str = "";
 /// #     const OFB_ALG_NAME: &'static str = "";
+/// # }
+/// # impl CBCCSNames for DecryptOnly {
+/// #     const CBC_CS1_ALG_NAME: &'static str = "";
+/// #     const CBC_CS2_ALG_NAME: &'static str = "";
+/// #     const CBC_CS3_ALG_NAME: &'static str = "DecryptOnly_CBC_CS3";
 /// # }
 ///
 /// let material = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
@@ -298,11 +323,23 @@ impl sealed::Sealed for CS1 {}
 impl sealed::Sealed for CS2 {}
 impl sealed::Sealed for CS3 {}
 
+/// The names of the three ciphertext-stealing modes over a permutation, which a key bound to one
+/// of them, and its workers, report as their
+/// [`ALG_NAME`](bouncycastle_core::traits::Algorithm::ALG_NAME). A permutation has the [`CBC_CS`]
+/// modes only if it is a 128-bit [`BlockPermutation`] and implements this trait.
+pub trait CBCCSNames {
+    /// The name under [`CBC_CS1`].
+    const CBC_CS1_ALG_NAME: &'static str;
+    /// The name under [`CBC_CS2`].
+    const CBC_CS2_ALG_NAME: &'static str;
+    /// The name under [`CBC_CS3`], and so under [`CTS`].
+    const CBC_CS3_ALG_NAME: &'static str;
+}
+
 /// What sets the three variants apart: the order of the last two portions, and the name under a
 /// permutation `P`. Sealed: [`CS1`], [`CS2`] and [`CS3`] are the only implementors.
-pub trait CSVariant<P: ModeNames>: sealed::Sealed {
-    /// The permutation's name for the mode under this variant, one of [`ModeNames`]'
-    /// `CBC_CS*_ALG_NAME`.
+pub trait CSVariant<P: CBCCSNames>: sealed::Sealed {
+    /// The permutation's name for the mode under this variant, one of [`CBCCSNames`]' constants.
     const ALG_NAME: &'static str;
 
     /// Whether the variant writes the last two portions as `Cn || Cn-1*` rather than
@@ -310,7 +347,7 @@ pub trait CSVariant<P: ModeNames>: sealed::Sealed {
     fn swaps(partial: bool) -> bool;
 }
 
-impl<P: ModeNames> CSVariant<P> for CS1 {
+impl<P: CBCCSNames> CSVariant<P> for CS1 {
     const ALG_NAME: &'static str = P::CBC_CS1_ALG_NAME;
 
     /// Never: Sec 2, CBC-CS1-Encrypt step 5, "Return C1||C2||…||Cn-2||Cn-1*||Cn".
@@ -319,7 +356,7 @@ impl<P: ModeNames> CSVariant<P> for CS1 {
     }
 }
 
-impl<P: ModeNames> CSVariant<P> for CS2 {
+impl<P: CBCCSNames> CSVariant<P> for CS2 {
     const ALG_NAME: &'static str = P::CBC_CS2_ALG_NAME;
 
     /// When the last block is partial: Sec 3, CBC-CS2-Encrypt step 3, "If d=b, return
@@ -329,7 +366,7 @@ impl<P: ModeNames> CSVariant<P> for CS2 {
     }
 }
 
-impl<P: ModeNames> CSVariant<P> for CS3 {
+impl<P: CBCCSNames> CSVariant<P> for CS3 {
     const ALG_NAME: &'static str = P::CBC_CS3_ALG_NAME;
 
     /// Always: Sec 4, CBC-CS3-Encrypt step 2, "Return C1||C2||…||Cn-2||Cn||Cn-1*", where "Cn-1* and
@@ -366,7 +403,11 @@ impl<P: ModeNames> CSVariant<P> for CS3 {
 /// ```
 impl<V> bouncycastle_core::hazmat::UnpredictableIVMode for CBC_CS<V> {}
 
-impl<P: Clone + ModeNames, V: CSVariant<P>> Mode<P> for CBC_CS<V> {
+impl<P, V> Mode<P> for CBC_CS<V>
+where
+    P: BlockPermutation<BLOCK_LEN> + CBCCSNames + Clone,
+    V: CSVariant<P>,
+{
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = V::ALG_NAME;
@@ -379,7 +420,7 @@ impl<P: Clone + ModeNames, V: CSVariant<P>> Mode<P> for CBC_CS<V> {
 impl<P, V, const KEY_LEN: usize> SymmetricEncryptMode<P, KEY_LEN, BLOCK_LEN, CBC_CS_FINAL_LEN>
     for CBC_CS<V>
 where
-    P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + CBCCSNames + Clone,
     V: CSVariant<P>,
 {
     type Encryptor<'k>
@@ -418,7 +459,7 @@ where
 impl<P, V, const KEY_LEN: usize> SymmetricDecryptMode<P, KEY_LEN, BLOCK_LEN, CBC_CS_FINAL_LEN>
     for CBC_CS<V>
 where
-    P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + CBCCSNames + Clone,
     V: CSVariant<P>,
 {
     type Decryptor<'k>
@@ -517,7 +558,7 @@ fn shorter_than_a_block() -> SymmetricCipherError {
 
 impl<'k, P, Dir, V> Algorithm for CBCCSWorker<'k, P, Dir, V>
 where
-    P: BlockPermutation<BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<BLOCK_LEN> + ModeNames + CBCCSNames,
     V: CSVariant<P>,
 {
     /// The permutation's name for the mode under this variant.
@@ -533,7 +574,7 @@ where
 impl<'k, P, V> SymmetricCipherEncryptor<BLOCK_LEN, CBC_CS_FINAL_LEN>
     for CBCCSWorker<'k, P, Encrypting, V>
 where
-    P: BlockPermutation<BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<BLOCK_LEN> + ModeNames + CBCCSNames,
     V: CSVariant<P>,
 {
     /// The whole blocks that more than one further block of the message follows.
@@ -611,7 +652,7 @@ where
 impl<'k, P, V> SymmetricCipherDecryptor<BLOCK_LEN, CBC_CS_FINAL_LEN>
     for CBCCSWorker<'k, P, Decrypting, V>
 where
-    P: BlockPermutation<BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<BLOCK_LEN> + ModeNames + CBCCSNames,
     V: CSVariant<P>,
 {
     /// The whole blocks that more than one further block of the message follows.

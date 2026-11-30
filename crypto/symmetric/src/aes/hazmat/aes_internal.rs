@@ -74,8 +74,8 @@ use crate::aes::round::{add_round_key, inv_mix_columns, inv_shift_rows, mix_colu
 use crate::aes::sbox::{inv_sbox, sbox};
 use crate::aes::schedule::{expand, round_key};
 use crate::aes::{AES128Params, AES192Params, AES256Params, AESParams};
-use crate::modes::ModeNames;
 use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
+use crate::modes::{CBCCSNames, ModeNames};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -352,9 +352,6 @@ impl GCMSIVPermutation for AES256Internal {
 
 impl ModeNames for AES128Internal {
     const CBC_ALG_NAME: &'static str = "AES_CBC_128";
-    const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_128";
-    const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_128";
-    const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_128";
     const CCM_ALG_NAME: &'static str = "AES_CCM_128";
     const CFB_ALG_NAME: &'static str = "AES_CFB_128";
     const CFB8_ALG_NAME: &'static str = "AES_CFB8_128";
@@ -368,11 +365,14 @@ impl ModeNames for AES128Internal {
     const OFB_ALG_NAME: &'static str = "AES_OFB_128";
 }
 
+impl CBCCSNames for AES128Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_128";
+    const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_128";
+    const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_128";
+}
+
 impl ModeNames for AES192Internal {
     const CBC_ALG_NAME: &'static str = "AES_CBC_192";
-    const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_192";
-    const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_192";
-    const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_192";
     const CCM_ALG_NAME: &'static str = "AES_CCM_192";
     const CFB_ALG_NAME: &'static str = "AES_CFB_192";
     const CFB8_ALG_NAME: &'static str = "AES_CFB8_192";
@@ -386,11 +386,14 @@ impl ModeNames for AES192Internal {
     const OFB_ALG_NAME: &'static str = "AES_OFB_192";
 }
 
+impl CBCCSNames for AES192Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_192";
+    const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_192";
+    const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_192";
+}
+
 impl ModeNames for AES256Internal {
     const CBC_ALG_NAME: &'static str = "AES_CBC_256";
-    const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_256";
-    const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_256";
-    const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_256";
     const CCM_ALG_NAME: &'static str = "AES_CCM_256";
     const CFB_ALG_NAME: &'static str = "AES_CFB_256";
     const CFB8_ALG_NAME: &'static str = "AES_CFB8_256";
@@ -402,4 +405,10 @@ impl ModeNames for AES256Internal {
     const KW_ALG_NAME: &'static str = "AES_KW_256";
     const KWP_ALG_NAME: &'static str = "AES_KWP_256";
     const OFB_ALG_NAME: &'static str = "AES_OFB_256";
+}
+
+impl CBCCSNames for AES256Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "AES_CBC_CS1_256";
+    const CBC_CS2_ALG_NAME: &'static str = "AES_CBC_CS2_256";
+    const CBC_CS3_ALG_NAME: &'static str = "AES_CBC_CS3_256";
 }

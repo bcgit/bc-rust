@@ -1,4 +1,5 @@
-//! Each mode reports the [`ModeNames`] constant for *its* mode, and the wrappers forward it.
+//! Each mode reports the [`ModeNames`] or [`CBCCSNames`] constant for *its* mode, and the wrappers
+//! forward it.
 //!
 //! The toy gives every mode a different name, so a mode that read another mode's constant -- CFB's
 //! for CFB8, say -- or fell back to the permutation's own `ALG_NAME` fails here, independently of
@@ -11,7 +12,7 @@ use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{
-    Blocks, CBC, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSWorker, CBCWorker, CCM, CCM_Packet,
+    Blocks, CBC, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames, CBCCSWorker, CBCWorker, CCM, CCM_Packet,
     CCMPacketDecryptor, CCMPacketEncryptor, CFB, CFB8, CFB8Worker, CFBWorker, CMACWorker, CS1, CS2,
     CS3, CTR, CTRWorker, CTS, GCMWorker, GMACWorker, KWPWorker, KWWorker, ModeNames, OFB,
     OFBWorker,

@@ -23,7 +23,7 @@ use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_symmetric::modes::ModeNames;
+use bouncycastle_symmetric::modes::{CBCCSNames, ModeNames};
 
 /// Block and key length of the toy ciphers, chosen to match AES so the tests exercise the same
 /// shapes the real thing will.
@@ -62,9 +62,6 @@ impl Algorithm for Toy {
 
 impl ModeNames for Toy {
     const CBC_ALG_NAME: &'static str = "Toy_CBC";
-    const CBC_CS1_ALG_NAME: &'static str = "Toy_CBC_CS1";
-    const CBC_CS2_ALG_NAME: &'static str = "Toy_CBC_CS2";
-    const CBC_CS3_ALG_NAME: &'static str = "Toy_CBC_CS3";
     const CCM_ALG_NAME: &'static str = "Toy_CCM";
     const CFB_ALG_NAME: &'static str = "Toy_CFB";
     const CFB8_ALG_NAME: &'static str = "Toy_CFB8";
@@ -76,6 +73,12 @@ impl ModeNames for Toy {
     const KW_ALG_NAME: &'static str = "Toy_KW";
     const KWP_ALG_NAME: &'static str = "Toy_KWP";
     const OFB_ALG_NAME: &'static str = "Toy_OFB";
+}
+
+impl CBCCSNames for Toy {
+    const CBC_CS1_ALG_NAME: &'static str = "Toy_CBC_CS1";
+    const CBC_CS2_ALG_NAME: &'static str = "Toy_CBC_CS2";
+    const CBC_CS3_ALG_NAME: &'static str = "Toy_CBC_CS3";
 }
 
 impl KeyExpansion<TOY_LEN> for Toy {
@@ -146,9 +149,6 @@ impl Algorithm for SwappedPairToy {
 
 impl ModeNames for SwappedPairToy {
     const CBC_ALG_NAME: &'static str = "SwappedPairToy_CBC";
-    const CBC_CS1_ALG_NAME: &'static str = "SwappedPairToy_CBC_CS1";
-    const CBC_CS2_ALG_NAME: &'static str = "SwappedPairToy_CBC_CS2";
-    const CBC_CS3_ALG_NAME: &'static str = "SwappedPairToy_CBC_CS3";
     const CCM_ALG_NAME: &'static str = "SwappedPairToy_CCM";
     const CFB_ALG_NAME: &'static str = "SwappedPairToy_CFB";
     const CFB8_ALG_NAME: &'static str = "SwappedPairToy_CFB8";
@@ -160,6 +160,12 @@ impl ModeNames for SwappedPairToy {
     const KW_ALG_NAME: &'static str = "SwappedPairToy_KW";
     const KWP_ALG_NAME: &'static str = "SwappedPairToy_KWP";
     const OFB_ALG_NAME: &'static str = "SwappedPairToy_OFB";
+}
+
+impl CBCCSNames for SwappedPairToy {
+    const CBC_CS1_ALG_NAME: &'static str = "SwappedPairToy_CBC_CS1";
+    const CBC_CS2_ALG_NAME: &'static str = "SwappedPairToy_CBC_CS2";
+    const CBC_CS3_ALG_NAME: &'static str = "SwappedPairToy_CBC_CS3";
 }
 
 impl KeyExpansion<TOY_LEN> for SwappedPairToy {
@@ -230,9 +236,6 @@ impl Algorithm for ForwardOnlyToy {
 
 impl ModeNames for ForwardOnlyToy {
     const CBC_ALG_NAME: &'static str = "ForwardOnlyToy_CBC";
-    const CBC_CS1_ALG_NAME: &'static str = "ForwardOnlyToy_CBC_CS1";
-    const CBC_CS2_ALG_NAME: &'static str = "ForwardOnlyToy_CBC_CS2";
-    const CBC_CS3_ALG_NAME: &'static str = "ForwardOnlyToy_CBC_CS3";
     const CCM_ALG_NAME: &'static str = "ForwardOnlyToy_CCM";
     const CFB_ALG_NAME: &'static str = "ForwardOnlyToy_CFB";
     const CFB8_ALG_NAME: &'static str = "ForwardOnlyToy_CFB8";
@@ -296,9 +299,6 @@ impl Algorithm for SwappedFourToy {
 
 impl ModeNames for SwappedFourToy {
     const CBC_ALG_NAME: &'static str = "SwappedFourToy_CBC";
-    const CBC_CS1_ALG_NAME: &'static str = "SwappedFourToy_CBC_CS1";
-    const CBC_CS2_ALG_NAME: &'static str = "SwappedFourToy_CBC_CS2";
-    const CBC_CS3_ALG_NAME: &'static str = "SwappedFourToy_CBC_CS3";
     const CCM_ALG_NAME: &'static str = "SwappedFourToy_CCM";
     const CFB_ALG_NAME: &'static str = "SwappedFourToy_CFB";
     const CFB8_ALG_NAME: &'static str = "SwappedFourToy_CFB8";
@@ -310,6 +310,12 @@ impl ModeNames for SwappedFourToy {
     const KW_ALG_NAME: &'static str = "SwappedFourToy_KW";
     const KWP_ALG_NAME: &'static str = "SwappedFourToy_KWP";
     const OFB_ALG_NAME: &'static str = "SwappedFourToy_OFB";
+}
+
+impl CBCCSNames for SwappedFourToy {
+    const CBC_CS1_ALG_NAME: &'static str = "SwappedFourToy_CBC_CS1";
+    const CBC_CS2_ALG_NAME: &'static str = "SwappedFourToy_CBC_CS2";
+    const CBC_CS3_ALG_NAME: &'static str = "SwappedFourToy_CBC_CS3";
 }
 
 impl KeyExpansion<TOY_LEN> for SwappedFourToy {
