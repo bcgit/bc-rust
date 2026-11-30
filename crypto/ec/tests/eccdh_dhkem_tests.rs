@@ -403,6 +403,14 @@ where
     let mut got = KeyMaterial::<N_SECRET>::from_bytes(&[0xFF; 32]).unwrap();
     assert_eq!(sk_r.auth_decaps_out(&enc, &pk_s, &mut got), Ok(N_SECRET));
     assert!(got.equals(&ss));
+    // The by-value forms agree with each other and are typed as the `_out` forms' secret is.
+    let (enc_value, ss_value) = pk_r.auth_encaps(&mut rng, &sk_s).unwrap();
+    let got_value = sk_r.auth_decaps(&enc_value, &pk_s).unwrap();
+    assert!(got_value.equals(&ss_value));
+    assert_eq!(
+        (got_value.key_type(), got_value.security_strength()),
+        (got.key_type(), got.security_strength())
+    );
     // Another sender's public key gives another secret, not an error.
     assert_eq!(sk_r.auth_decaps_out(&enc, &pk_other, &mut got), Ok(N_SECRET));
     assert!(!got.equals(&ss));

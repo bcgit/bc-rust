@@ -498,6 +498,16 @@ fn rfc9180_auth_encaps_and_auth_decaps() {
         assert_eq!(ss.ref_to_bytes(), decode_32(shared_secret), "vector {i}: AuthDecap");
         assert_eq!(ss.key_type(), KeyType::CryptographicRandom);
         assert_eq!(ss.security_strength(), SecurityStrength::_128bit);
+
+        // The by-value forms give the same, typed the same.
+        let typing = (KeyType::CryptographicRandom, SecurityStrength::_128bit);
+        let mut rng = FixedSeedRNG::new(decode_32(sk_em));
+        let (enc_value, ss_value) = pk_r.auth_encaps(&mut rng, &sk_s).unwrap();
+        assert_eq!((enc_value, ss_value.ref_to_bytes()), (enc_out, ss.ref_to_bytes()));
+        assert_eq!((ss_value.key_type(), ss_value.security_strength()), typing);
+        let ss_value = sk_r.auth_decaps(&enc_value, &pk_s).unwrap();
+        assert_eq!(ss_value.ref_to_bytes(), ss.ref_to_bytes());
+        assert_eq!((ss_value.key_type(), ss_value.security_strength()), typing);
     }
 }
 
@@ -523,6 +533,10 @@ fn the_authenticated_forms_refuse_unusable_keys() {
     let mut ss = KeyMaterial::<DHKEM_SS_LEN>::from_bytes(&[0xFF; 32]).unwrap();
     assert_eq!(unfilled.auth_decaps_out(&enc, &pk_s, &mut ss), Err(zeroized));
     assert_eq!(ss.key_type(), KeyType::Zeroized);
+    // The by-value forms give the `_out` forms' errors.
+    let zeroized = || KEMError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey);
+    assert_eq!(pk_r.auth_encaps(&mut rng, &unfilled).err(), Some(zeroized()));
+    assert_eq!(unfilled.auth_decaps(&enc, &pk_s).err(), Some(zeroized()));
 
     let small_order = X25519PublicKey::from_bytes(&[0u8; PK_LEN]).unwrap();
     let mut ss = KeyMaterial::<DHKEM_SS_LEN>::from_bytes(&[0xFF; 32]).unwrap();

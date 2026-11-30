@@ -87,6 +87,22 @@ pub trait AuthEncapsulatingKey<const N_ENC: usize, const N_SECRET: usize> {
         enc: &mut [u8; N_ENC],
         ss: &mut KeyMaterial<N_SECRET>,
     ) -> Result<usize, KEMError>;
+
+    /// [`auth_encaps_out`](Self::auth_encaps_out) returning the ciphertext and the shared
+    /// secret.
+    ///
+    /// # Errors
+    /// As [`auth_encaps_out`](Self::auth_encaps_out).
+    fn auth_encaps(
+        &self,
+        rng: &mut dyn RNG,
+        sk_s: &Self::SenderPrivateKey,
+    ) -> Result<([u8; N_ENC], KeyMaterial<N_SECRET>), KEMError> {
+        let mut enc = [0u8; N_ENC];
+        let mut ss = KeyMaterial::<N_SECRET>::new();
+        self.auth_encaps_out(rng, sk_s, &mut enc, &mut ss)?;
+        Ok((enc, ss))
+    }
 }
 
 /// `AuthDecap` of an authenticated KEM (RFC 9180 Section 4), on the recipient's private key.
@@ -109,6 +125,20 @@ pub trait AuthDecapsulatingKey<const N_ENC: usize, const N_SECRET: usize> {
         pk_s: &Self::SenderPublicKey,
         ss: &mut KeyMaterial<N_SECRET>,
     ) -> Result<usize, KEMError>;
+
+    /// [`auth_decaps_out`](Self::auth_decaps_out) returning the shared secret.
+    ///
+    /// # Errors
+    /// As [`auth_decaps_out`](Self::auth_decaps_out).
+    fn auth_decaps(
+        &self,
+        enc: &[u8; N_ENC],
+        pk_s: &Self::SenderPublicKey,
+    ) -> Result<KeyMaterial<N_SECRET>, KEMError> {
+        let mut ss = KeyMaterial::<N_SECRET>::new();
+        self.auth_decaps_out(enc, pk_s, &mut ss)?;
+        Ok(ss)
+    }
 }
 
 /// The Diffie-Hellman group of a DHKEM, and the KDF it is paired with: DHKEM(Group, KDF) in RFC 9180

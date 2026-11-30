@@ -64,6 +64,12 @@ impl TestFrameworkKeyTransport {
             let mut recovered = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
             assert_eq!(sk.recover_out(ct, params, &mut recovered), Ok(32));
             assert_eq!(recovered.ref_to_bytes(), key_bytes);
+            let by_value = sk.recover::<64>(ct, params).unwrap();
+            assert_eq!(by_value.ref_to_bytes(), key_bytes);
+            assert_eq!(
+                (by_value.key_type(), by_value.security_strength()),
+                (recovered.key_type(), recovered.security_strength())
+            );
             // The key comes back as full-entropy material at the lesser of the algorithm's
             // strength and what 32 bytes carry.
             assert_eq!(recovered.key_type(), KeyType::CryptographicRandom);

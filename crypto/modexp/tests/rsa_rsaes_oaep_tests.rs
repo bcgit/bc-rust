@@ -134,6 +134,15 @@ fn printed_known_answers() {
     assert_eq!(key.ref_to_bytes(), msg.as_slice());
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), SecurityStrength::None, "six bytes carry no strength");
+    // The by-value form gives the same, and the same refusal.
+    let by_value: KeyMaterial<64> = sk.recover(&ct(LABELLED_CT_HEX), labelled).unwrap();
+    assert_eq!(by_value.ref_to_bytes(), msg.as_slice());
+    assert_eq!(by_value.key_type(), KeyType::CryptographicRandom);
+    assert_eq!(by_value.security_strength(), SecurityStrength::None);
+    assert_eq!(
+        sk.recover::<64>(&ct(LABELLED_CT_HEX), OAEPParams::<SHA256>::new(b"")).err(),
+        Some(KeyTransportError::DecryptionFailed)
+    );
     assert_eq!(
         sk.recover_out(&ct(LABELLED_CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Err(KeyTransportError::DecryptionFailed)

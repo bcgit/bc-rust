@@ -73,4 +73,19 @@ pub trait KeyTransportDecryptingKey<Params, const CT_LEN: usize> {
         params: Params,
         key: &mut KeyMaterial<N>,
     ) -> Result<usize, KeyTransportError>;
+
+    /// [`recover_out`](Self::recover_out) returning the key, in a buffer that holds one of up
+    /// to `N` bytes.
+    ///
+    /// # Errors
+    /// As [`recover_out`](Self::recover_out).
+    fn recover<const N: usize>(
+        &self,
+        ct: &[u8; CT_LEN],
+        params: Params,
+    ) -> Result<KeyMaterial<N>, KeyTransportError> {
+        let mut key = KeyMaterial::<N>::new();
+        self.recover_out(ct, params, &mut key)?;
+        Ok(key)
+    }
 }

@@ -591,6 +591,13 @@ fn exports_depend_on_the_context_string_and_not_on_the_sequence() {
     let mut out = KeyMaterial::<32>::new();
     recipient.export_out(b"a", &mut out);
     assert_eq!(before, out.ref_to_bytes());
+    // The by-value form gives the same, typed the same.
+    let by_value = recipient.export::<32>(b"a");
+    assert_eq!(by_value.ref_to_bytes(), out.ref_to_bytes());
+    assert_eq!(
+        (by_value.key_type(), by_value.security_strength()),
+        (out.key_type(), out.security_strength())
+    );
 
     // A longer export is not an extension of a shorter one: L is an input of LabeledExpand.
     let mut long = KeyMaterial::<64>::new();

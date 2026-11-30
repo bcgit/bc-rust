@@ -583,6 +583,13 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
         }
         L
     }
+
+    /// [`export_out`](Self::export_out) returning the secret.
+    pub fn export<const L: usize>(&self, exporter_context: &[u8]) -> KeyMaterial<L> {
+        let mut out = KeyMaterial::<L>::new();
+        self.export_out(exporter_context, &mut out);
+        out
+    }
 }
 
 impl<Dir, H: HPKE_KDF, A: HPKECipher> HPKEContext<Dir, H, A> {

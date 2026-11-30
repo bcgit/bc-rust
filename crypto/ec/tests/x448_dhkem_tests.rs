@@ -290,6 +290,12 @@ fn check_entry(entry: &Entry) -> usize {
             (ss.key_type(), ss.security_strength()),
             (KeyType::CryptographicRandom, strength)
         );
+        let by_value = sk_r.auth_decaps(&get("enc"), &pk_s).unwrap();
+        assert_eq!(by_value.ref_to_bytes(), shared_secret, "count {count}: auth_decaps");
+        assert_eq!(
+            (by_value.key_type(), by_value.security_strength()),
+            (KeyType::CryptographicRandom, strength)
+        );
         // The unauthenticated Decap of the same enc, without pkS, is another secret.
         assert_ne!(sk_r.decaps(&get("enc"), ()).unwrap().ref_to_bytes(), shared_secret);
     }
