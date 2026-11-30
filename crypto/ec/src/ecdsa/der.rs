@@ -32,6 +32,8 @@
 //! this module's own tests (`ecdsa_der_tests.rs`) as well as `crate::ecdsa`'s wycheproof suites,
 //! several of which include DER-encoding-error test vectors.
 
+use bouncycastle_core::errors::SignatureError;
+
 /// Upper bound on the DER encoding of a `SEQUENCE { r, s }` where `r` and `s` are each `n` bytes
 /// wide (the curve's scalar width): each `INTEGER`'s content is at most `n + 1` bytes (the `+1` for
 /// a sign-avoiding `0x00` pad, per this module's docs), so each `INTEGER` TLV is at most `n + 3`
@@ -157,13 +159,32 @@ fn parse_integer(bytes: &[u8], pos: usize, out: &mut [u8]) -> Option<usize> {
 }
 
 /// Decodes a DER `SEQUENCE { r, s }`, writing `r`/`s` right-aligned (zero-padded) into `r_out`/
-/// `s_out` (which must be the same length: the curve's scalar width), or `None` if malformed, if
-/// either integer doesn't fit, or if `bytes` has trailing data beyond the `SEQUENCE` -- see the
-/// module docs for exactly which checks this performs and why.
-pub fn decode(bytes: &[u8], r_out: &mut [u8], s_out: &mut [u8]) -> Option<()> {
+/// `s_out` (which must be the same length: the curve's scalar width) -- see the module docs for
+/// exactly which checks this performs and why.
+///
+/// Both outputs are zeroized first and left so on an error.
+///
+/// # Errors
+/// * [`SignatureError::LengthError`] if `r_out` and `s_out` differ in length.
+/// * [`SignatureError::DecodingError`] if `bytes` is malformed, if either integer doesn't fit,
+///   or if `bytes` has trailing data beyond the `SEQUENCE`; the causes are not distinguished.
+pub fn decode(bytes: &[u8], r_out: &mut [u8], s_out: &mut [u8]) -> Result<(), SignatureError> {
+    r_out.fill(0);
+    s_out.fill(0);
     if r_out.len() != s_out.len() {
-        return None;
+        return Err(SignatureError::LengthError("r_out and s_out are one scalar width each"));
     }
+    if decode_checked(bytes, r_out, s_out).is_none() {
+        // An integer may have been written before a later check failed.
+        r_out.fill(0);
+        s_out.fill(0);
+        return Err(SignatureError::DecodingError("not a DER Ecdsa-Sig-Value for this curve"));
+    }
+    Ok(())
+}
+
+/// The parsing of [`decode`], `None` for every refusal.
+fn decode_checked(bytes: &[u8], r_out: &mut [u8], s_out: &mut [u8]) -> Option<()> {
     if *bytes.first()? != 0x30 {
         return None;
     }

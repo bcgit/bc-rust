@@ -162,7 +162,7 @@
 //!
 //! let mut decoded = [0u8; 64];
 //! let (r, s) = decoded.split_at_mut(32);
-//! der::decode(&encoded[..len], r, s).expect("a well-formed SEQUENCE { r, s }");
+//! der::decode(&encoded[..len], r, s)?;
 //! pk.verify(b"message", (), &decoded)?;
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```

@@ -6,6 +6,7 @@
 //! wrap both `INTEGER` TLVs in a `SEQUENCE` TLV, using the short-form length under 128 and the
 //! one-octet long form (`0x81 <len>`) at or above it. `random.seed(20260915)`.
 
+use bouncycastle_core::errors::SignatureError;
 use bouncycastle_ec::ecdsa::der::{decode, encode, max_len};
 
 fn round_trip(r: &[u8], s: &[u8], expected_der: &[u8]) {
@@ -189,9 +190,40 @@ fn decode_rejects_indefinite_length_even_when_the_rest_looks_like_a_valid_128_by
     let mut malformed = vec![0x30, 0x80];
     malformed.extend_from_slice(&out[3..len]);
 
-    let mut r_out = vec![0u8; 61];
-    let mut s_out = vec![0u8; 61];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_none());
+    let mut r_out = vec![0xEEu8; 61];
+    let mut s_out = vec![0xEEu8; 61];
+    // The one error every malformed encoding gives, with both outputs left zeroized.
+    assert!(matches!(
+        decode(&malformed, &mut r_out, &mut s_out),
+        Err(SignatureError::DecodingError(_))
+    ));
+    assert!(r_out.iter().chain(s_out.iter()).all(|b| *b == 0));
+}
+
+/// Outputs of different widths are the caller's mistake, not the encoding's: both integers of
+/// this signature fit both buffers, and it is still refused, with the buffers zeroized.
+#[test]
+fn decode_refuses_outputs_of_different_widths_as_a_length_error() {
+    let (_, _, der) = valid_der();
+    let (mut r_out, mut s_out) = ([0xEEu8; 33], [0xEEu8; 32]);
+    assert!(matches!(decode(&der, &mut r_out, &mut s_out), Err(SignatureError::LengthError(_))));
+    assert!(r_out.iter().chain(s_out.iter()).all(|b| *b == 0));
+}
+
+/// A refusal after `r` was read leaves nothing of it behind: `s` here is negative.
+#[test]
+fn decode_zeroizes_r_when_s_is_refused() {
+    let mut der = vec![0u8; max_len(32)];
+    let len = encode(&[7u8; 32], &[9u8; 32], &mut der);
+    let (mut r_out, mut s_out) = ([0xEEu8; 32], [0xEEu8; 32]);
+    // 30 44 02 20 r 02 20 s: the first content octet of `s` is at 38, and its top bit is the sign.
+    assert_eq!((len, der[36], der[37]), (70, 0x02, 0x20));
+    der[38] = 0x80;
+    assert!(matches!(
+        decode(&der[..len], &mut r_out, &mut s_out),
+        Err(SignatureError::DecodingError(_))
+    ));
+    assert!(r_out.iter().chain(s_out.iter()).all(|b| *b == 0));
 }
 
 fn valid_der() -> ([u8; 32], [u8; 32], Vec<u8>) {
@@ -209,7 +241,7 @@ fn decode_rejects_trailing_bytes() {
     der.push(0x00);
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 32];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_none(), "must reject a trailing extra byte");
+    assert!(decode(&der, &mut r_out, &mut s_out).is_err(), "must reject a trailing extra byte");
 }
 
 #[test]
@@ -219,7 +251,7 @@ fn decode_rejects_truncated_input() {
     let mut s_out = [0u8; 32];
     for cut in 1..der.len() {
         assert!(
-            decode(&der[..cut], &mut r_out, &mut s_out).is_none(),
+            decode(&der[..cut], &mut r_out, &mut s_out).is_err(),
             "must reject truncation to {cut} bytes"
         );
     }
@@ -231,7 +263,7 @@ fn decode_rejects_wrong_outer_tag() {
     der[0] = 0x31; // SET instead of SEQUENCE
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 32];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -240,7 +272,7 @@ fn decode_rejects_wrong_integer_tag() {
     der[2] = 0x03; // BIT STRING instead of INTEGER
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 32];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -250,7 +282,7 @@ fn decode_rejects_non_canonical_leading_zero_pad() {
     let malformed: [u8; 9] = [0x30, 0x07, 0x02, 0x02, 0x00, 0x07, 0x02, 0x01, 0x09];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -262,7 +294,7 @@ fn decode_rejects_negative_integer() {
     let mut s_out = [0u8; 1];
     // second INTEGER's content_len 0 also invalid (empty content), but the negative check on the
     // first INTEGER must reject before that's even reached.
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -272,7 +304,7 @@ fn decode_rejects_indefinite_length() {
     let der: [u8; 9] = [0x30, 0x80, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x00];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -282,7 +314,7 @@ fn decode_rejects_non_minimal_long_form_length() {
     let malformed: [u8; 10] = [0x30, 0x81, 0x06, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x00];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -290,7 +322,7 @@ fn decode_rejects_integer_wider_than_output() {
     let (_, _, der) = valid_der();
     let mut r_out = [0u8; 16]; // r is actually 32 bytes wide
     let mut s_out = [0u8; 16];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -298,7 +330,7 @@ fn decode_rejects_mismatched_output_widths() {
     let (_, _, der) = valid_der();
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 16];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
 }
 
 /// xorshift64* PRNG, fixed seed: same rationale as this crate's field-arithmetic property tests.
@@ -350,7 +382,7 @@ fn round_trips_over_many_pseudorandom_widths_and_values() {
                 flipped[bit_pos] ^= 0xFF;
                 let mut fr = vec![0u8; n];
                 let mut fs = vec![0u8; n];
-                if decode(&flipped, &mut fr, &mut fs).is_some() {
+                if decode(&flipped, &mut fr, &mut fs).is_ok() {
                     assert!(
                         fr != r || fs != s,
                         "corrupting byte {bit_pos} must not be silently ok"
@@ -370,7 +402,7 @@ fn decode_rejects_empty_integer_content() {
     let malformed: [u8; 7] = [0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x09];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -381,5 +413,5 @@ fn decode_rejects_sequence_content_not_exactly_filled_by_the_two_integers() {
     let malformed: [u8; 10] = [0x30, 0x08, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x05, 0x00];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_none());
+    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
 }
