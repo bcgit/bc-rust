@@ -7,6 +7,7 @@ use crate::curve::{
 };
 use crate::ecdsa::ecdsa::ECDSAHash;
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
+use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::traits::{
     CollisionResistantHash, KeyPairGenerator, PrivateKey, PublicKey, RNG,
 };
@@ -266,9 +267,14 @@ impl<C: Curve, H: ECDSAHash> Clone for ECDSAPrivateKey<C, H> {
     }
 }
 
+/// The key's type and the identifier of its public key
+/// ([`bouncycastle_core::key_id::public_key_id`] of the SEC 1 uncompressed encoding), which is
+/// computed for it; nothing of the private key.
 impl<C: Curve, H: ECDSAHash> Debug for ECDSAPrivateKey<C, H> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ECDSAPrivateKey").field("d", &self.d).finish()
+        let encoded = self.pub_key().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
+        let public: Option<&[u8]> = encoded.as_ref().map(|e| e.as_ref());
+        fmt_private_key(f, format_args!("ECDSAPrivateKey<{}, {}>", C::NAME, H::ALG_NAME), public)
     }
 }
 

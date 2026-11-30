@@ -1,3 +1,4 @@
+use crate::key_id::fmt_private_key;
 use crate::mlkem::aux_functions::expandA;
 use crate::mlkem::matrix::MatrixTrait;
 use crate::mlkem::matrix::VectorTrait;
@@ -737,29 +738,18 @@ impl<P: MLKEMParams> PartialEq for MLKEMPrivateKey<P> {
     }
 }
 
-/// Debug impl mainly to prevent the secret key from being printed in logs.
+/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `H(ek)`), or
+/// `no key` for a key never filled; nothing of the private key.
 impl<P: MLKEMParams> fmt::Debug for MLKEMPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLKEMPrivateKey {{ alg: {}, pub_key_hash: {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.pk_hash,
-            self.seed_d.is_some(),
-        )
+        fmt_private_key(f, format_args!("MLKEMPrivateKey<{}>", P::ALG_NAME), &self.pk_hash)
     }
 }
 
-/// Display impl mainly to prevent the secret key from being printed in logs.
+/// The same as `Debug`.
 impl<P: MLKEMParams> Display for MLKEMPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLKEMPrivateKey {{ alg: {}, pub_key_hash: {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.pk_hash,
-            self.seed_d.is_some(),
-        )
+        fmt::Debug::fmt(self, f)
     }
 }
 
@@ -816,27 +806,22 @@ impl<P: MLKEMParams> PartialEq for MLKEMPrivateKeyExpanded<P> {
 
 impl<P: MLKEMParams> Eq for MLKEMPrivateKeyExpanded<P> {}
 
+/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `H(ek)`), or
+/// `no key` for a key never filled; nothing of the private key.
 impl<P: MLKEMParams> Debug for MLKEMPrivateKeyExpanded<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
+        fmt_private_key(
             f,
-            "MLKEMPrivateKeyExpanded {{ alg: {}, pub_key_hash: {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.dk.pk_hash(),
-            self.dk.seed_d.is_some(),
+            format_args!("MLKEMPrivateKeyExpanded<{}>", P::ALG_NAME),
+            &self.dk.pk_hash,
         )
     }
 }
 
+/// The same as `Debug`.
 impl<P: MLKEMParams> Display for MLKEMPrivateKeyExpanded<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLKEMPrivateKeyExpanded {{ alg: {}, pub_key_hash: {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.dk.pk_hash(),
-            self.dk.seed_d.is_some(),
-        )
+        fmt::Debug::fmt(self, f)
     }
 }
 

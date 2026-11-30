@@ -354,8 +354,9 @@ mod mlkem_tests {
                 assert_eq!($expanded::from_keymaterial(&sk.seed()).unwrap(), sk_expanded);
 
                 // and prints no key material
-                let shown = format!("{sk_expanded} {sk_expanded:?}");
-                assert!(shown.contains("pub_key_hash"));
+                assert_eq!(format!("{sk_expanded}"), format!("{sk_expanded:?}"));
+                let shown = format!("{sk_expanded:?}");
+                assert!(shown.starts_with("MLKEMSeedPrivateKeyExpanded<"));
                 assert!(!shown.contains(&hex::encode(sk.encode())));
             }};
         }

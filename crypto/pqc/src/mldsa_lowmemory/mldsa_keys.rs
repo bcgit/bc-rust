@@ -1,3 +1,4 @@
+use crate::key_id::fmt_private_key;
 use crate::mldsa_common::aux_functions::{
     bit_pack_eta, bit_pack_t0, power_2_round, rej_bounded_poly_out, simple_bit_pack_t1,
     simple_bit_unpack_t1,
@@ -462,17 +463,18 @@ impl<P: MLDSAParams> PartialEq for MLDSASeedPrivateKey<P> {
 
 impl<P: MLDSAParams> Eq for MLDSASeedPrivateKey<P> {}
 
+/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `tr`), or
+/// `no key` for a key never filled; nothing of the private key.
 impl<P: MLDSAParams> Debug for MLDSASeedPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let alg = P::ALG_NAME;
-        write!(f, "MLDSASeedPrivateKey {{ alg: {}, pub_key_hash (tr): {:x?} }}", alg, self.tr(),)
+        fmt_private_key(f, format_args!("MLDSASeedPrivateKey<{}>", P::ALG_NAME), &self.tr)
     }
 }
 
+/// The same as `Debug`.
 impl<P: MLDSAParams> Display for MLDSASeedPrivateKey<P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let alg = P::ALG_NAME;
-        write!(f, "MLDSASeedPrivateKey {{ alg: {}, pub_key_hash (tr): {:x?} }}", alg, self.tr(),)
+        fmt::Debug::fmt(self, f)
     }
 }
 

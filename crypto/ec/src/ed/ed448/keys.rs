@@ -4,6 +4,7 @@
 use super::point::PublicPoint;
 use super::scheme::{self, CONTEXT_MAX_LEN, ExpandedKey, PK_LEN, PREHASH_LEN, SIG_LEN, SK_LEN};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
+use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
@@ -11,7 +12,7 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, FinishToken, Hash, PrivateKey, PublicKey, RNG, SignatureSigner,
-    SignatureVerifier,
+    SignatureVerifier, XOFOneShot,
 };
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -165,7 +166,8 @@ pub fn keypair_consistency_check(
 /// and none are known.
 ///
 /// The derivation runs once, when the key is generated or decoded, so signing does not repeat
-/// it. Everything secret is wiped when the key is dropped, and the type has no `Debug`.
+/// it. Everything secret is wiped when the key is dropped, and `Debug` shows only the type and an
+/// identifier of the public key.
 ///
 /// It is a key of [`Ed448`], the algorithm `id-Ed448` names (RFC 8410 Section 3), and signs a
 /// whole message through [`DeterministicOneShotSigningKey`]. The same octets sign with
@@ -265,6 +267,21 @@ impl Ed448PrivateKey {
     /// key material is copied or moved.
     pub fn as_prehash(&self) -> Ed448phPrivateKey<'_> {
         Ed448phPrivateKey { sk: self }
+    }
+}
+
+/// The key's type and an identifier of its public key, the first 20 bytes of SHAKE256 over the
+/// public key's encoding; nothing of the private key. A key never filled shows `no key`.
+impl core::fmt::Debug for Ed448PrivateKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.pub_key() {
+            Ok(pk) => {
+                let mut id = [0u8; KEY_ID_LEN];
+                SHAKE256::xof_out(&pk.encode(), &mut id);
+                fmt_private_key_with_id(f, "Ed448PrivateKey", Some(&id))
+            }
+            Err(_) => fmt_private_key_with_id(f, "Ed448PrivateKey", None),
+        }
     }
 }
 

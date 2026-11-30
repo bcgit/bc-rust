@@ -1,0 +1,119 @@
+//! What `Debug` shows of the ML-KEM and ML-DSA private keys: the key's type with its parameter
+//! set and an identifier of its public key, here 20 bytes of SHAKE128 over the hash of the public
+//! key that the key holds (`H(ek)`, `tr`), and `no key` for a key never filled. The standard and
+//! low-memory forms of one key show the same identifier. The framework's key suites hold every
+//! key type to showing nothing of the private key. `Display` on these keys is the same text.
+
+use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::traits::{KeyPairFromSeed, XOFOneShot};
+use bouncycastle_digest::sha3::SHAKE128;
+use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory};
+use bouncycastle_rng::HashDRBG_SHA512;
+
+/// The identifier: 20 bytes of SHAKE128 over the hash of the public key.
+fn id(pk_hash: &[u8]) -> String {
+    let mut id = [0u8; 20];
+    SHAKE128::xof_out(pk_hash, &mut id);
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn seed<const N: usize>() -> KeyMaterial<N> {
+    KeyMaterial::<N>::from_rng_as_type(&mut HashDRBG_SHA512::new_from_os(), N, KeyType::Seed)
+        .unwrap()
+}
+
+#[test]
+fn mlkem_keys_show_the_hashed_public_key_hash() {
+    let seed = seed::<64>();
+    let (_, full) = mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
+    let (_, low) = mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
+
+    let expected = id(mlkem::MLKEMPrivateKeyTrait::pk_hash(&full));
+    assert_eq!(format!("{full:?}"), format!("MLKEMPrivateKey<ML-KEM-768>({expected})"));
+    // The seed key of the same pair holds the same hash.
+    assert_eq!(expected, id(mlkem_lowmemory::MLKEMPrivateKeyTrait::pk_hash(&low)));
+    assert_eq!(format!("{low:?}"), format!("MLKEMSeedPrivateKey<ML-KEM-768>({expected})"));
+
+    // The expanded forms show the key they were made from.
+    let expanded = mlkem::MLKEM768PrivateKeyExpanded::from(&full);
+    assert_eq!(format!("{expanded:?}"), format!("MLKEMPrivateKeyExpanded<ML-KEM-768>({expected})"));
+    let expanded = mlkem_lowmemory::MLKEM768SeedPrivateKeyExpanded::from(&low);
+    assert_eq!(
+        format!("{expanded:?}"),
+        format!("MLKEMSeedPrivateKeyExpanded<ML-KEM-768>({expected})")
+    );
+}
+
+#[test]
+fn mldsa_keys_show_the_hashed_tr() {
+    let seed = seed::<32>();
+    let (_, full) = mldsa::MLDSA65PrivateKey::from_seed(&seed).unwrap();
+    let (_, low) = mldsa_lowmemory::MLDSA65SeedPrivateKey::from_seed(&seed).unwrap();
+
+    let expected = id(mldsa::MLDSAPrivateKeyTrait::tr(&full));
+    assert_eq!(format!("{full:?}"), format!("MLDSAPrivateKey<ML-DSA-65>({expected})"));
+    assert_eq!(expected, id(mldsa_lowmemory::MLDSAPrivateKeyTrait::tr(&low)));
+    assert_eq!(format!("{low:?}"), format!("MLDSASeedPrivateKey<ML-DSA-65>({expected})"));
+
+    let expanded = mldsa::MLDSA65PrivateKeyExpanded::from(&full);
+    assert_eq!(format!("{expanded:?}"), format!("MLDSAPrivateKeyExpanded<ML-DSA-65>({expected})"));
+}
+
+#[test]
+fn a_key_never_filled_shows_no_key() {
+    assert_eq!(
+        format!("{:?}", mlkem::MLKEM768PrivateKey::zeroized()),
+        "MLKEMPrivateKey<ML-KEM-768>(no key)"
+    );
+    assert_eq!(
+        format!("{:?}", mlkem_lowmemory::MLKEM768SeedPrivateKey::zeroized()),
+        "MLKEMSeedPrivateKey<ML-KEM-768>(no key)"
+    );
+    assert_eq!(
+        format!("{:?}", mldsa::MLDSA65PrivateKey::zeroized()),
+        "MLDSAPrivateKey<ML-DSA-65>(no key)"
+    );
+    assert_eq!(
+        format!("{:?}", mldsa_lowmemory::MLDSA65SeedPrivateKey::zeroized()),
+        "MLDSASeedPrivateKey<ML-DSA-65>(no key)"
+    );
+
+    // An expanded form of one shows the same.
+    let unfilled = mlkem::MLKEM768PrivateKey::zeroized();
+    assert_eq!(
+        format!("{:?}", mlkem::MLKEM768PrivateKeyExpanded::from(&unfilled)),
+        "MLKEMPrivateKeyExpanded<ML-KEM-768>(no key)"
+    );
+    let unfilled = mlkem_lowmemory::MLKEM768SeedPrivateKey::zeroized();
+    assert_eq!(
+        format!("{:?}", mlkem_lowmemory::MLKEM768SeedPrivateKeyExpanded::from(&unfilled)),
+        "MLKEMSeedPrivateKeyExpanded<ML-KEM-768>(no key)"
+    );
+    let unfilled = mldsa::MLDSA65PrivateKey::zeroized();
+    assert_eq!(
+        format!("{:?}", mldsa::MLDSA65PrivateKeyExpanded::from(&unfilled)),
+        "MLDSAPrivateKeyExpanded<ML-DSA-65>(no key)"
+    );
+}
+
+#[test]
+fn display_is_the_same_as_debug() {
+    let (_, full) = mlkem::MLKEM768PrivateKey::from_seed(&seed::<64>()).unwrap();
+    let (_, low) = mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed::<64>()).unwrap();
+    assert_eq!(format!("{full}"), format!("{full:?}"));
+    assert_eq!(format!("{low}"), format!("{low:?}"));
+    let expanded = mlkem::MLKEM768PrivateKeyExpanded::from(&full);
+    assert_eq!(format!("{expanded}"), format!("{expanded:?}"));
+    let expanded = mlkem_lowmemory::MLKEM768SeedPrivateKeyExpanded::from(&low);
+    assert_eq!(format!("{expanded}"), format!("{expanded:?}"));
+
+    let (_, full) = mldsa::MLDSA65PrivateKey::from_seed(&seed::<32>()).unwrap();
+    let (_, low) = mldsa_lowmemory::MLDSA65SeedPrivateKey::from_seed(&seed::<32>()).unwrap();
+    assert_eq!(format!("{full}"), format!("{full:?}"));
+    assert_eq!(format!("{low}"), format!("{low:?}"));
+    let expanded = mldsa::MLDSA65PrivateKeyExpanded::from(&full);
+    assert_eq!(format!("{expanded}"), format!("{expanded:?}"));
+
+    let unfilled = mlkem::MLKEM768PrivateKey::zeroized();
+    assert_eq!(format!("{unfilled}"), "MLKEMPrivateKey<ML-KEM-768>(no key)");
+}

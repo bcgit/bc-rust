@@ -38,6 +38,7 @@
 #![forbid(unsafe_code)]
 #![forbid(missing_docs)]
 
+mod key_id;
 pub mod mldsa;
 pub mod mldsa_common;
 pub mod mldsa_lowmemory;

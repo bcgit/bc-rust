@@ -1,3 +1,4 @@
+use crate::key_id::fmt_private_key;
 use crate::mldsa::aux_functions::{expandA, expandS, power_2_round_vec};
 use crate::mldsa::matrix::{MatrixTrait, VectorTrait};
 use crate::mldsa::mldsa::{H, MuBuilder, Rnd, draw_rnd, sign_internal, verify_internal};
@@ -947,29 +948,19 @@ impl<P: MLDSAParams> PartialEq for MLDSAPrivateKey<P> {
     }
 }
 
-/// Debug impl mainly to prevent the secret key from being printed in logs.
+/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `tr`), or
+/// `no key` for a key never filled; nothing of the private key. For a decoded
+/// key, `tr` is as its encoding gave it.
 impl<P: MLDSAParams> fmt::Debug for MLDSAPrivateKey<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPrivateKey {{ alg: {}, pub_key_hash (tr): {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.tr,
-            self.seed.is_some(),
-        )
+        fmt_private_key(f, format_args!("MLDSAPrivateKey<{}>", P::ALG_NAME), &self.tr)
     }
 }
 
-/// Display impl mainly to prevent the secret key from being printed in logs.
+/// The same as `Debug`.
 impl<P: MLDSAParams> Display for MLDSAPrivateKey<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPrivateKey {{ alg: {}, pub_key_hash (tr): {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.tr,
-            self.seed.is_some(),
-        )
+        fmt::Debug::fmt(self, f)
     }
 }
 
@@ -1004,27 +995,19 @@ impl<P: MLDSAParams> PartialEq for MLDSAPrivateKeyExpanded<'_, P> {
 
 impl<P: MLDSAParams> Eq for MLDSAPrivateKeyExpanded<'_, P> {}
 
+/// The key's type and an identifier of its public key (20 bytes of SHAKE128 over `tr`), or
+/// `no key` for a key never filled; nothing of the private key. For a decoded
+/// key, `tr` is as its encoding gave it.
 impl<P: MLDSAParams> Debug for MLDSAPrivateKeyExpanded<'_, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPrivateKeyExpanded {{ alg: {}, pub_key_hash (tr): {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.sk.tr(),
-            self.sk.seed().is_some(),
-        )
+        fmt_private_key(f, format_args!("MLDSAPrivateKeyExpanded<{}>", P::ALG_NAME), &self.sk.tr)
     }
 }
 
+/// The same as `Debug`.
 impl<P: MLDSAParams> Display for MLDSAPrivateKeyExpanded<'_, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "MLDSAPrivateKeyExpanded {{ alg: {}, pub_key_hash (tr): {:x?}, has_seed: {} }}",
-            P::ALG_NAME,
-            self.sk.tr(),
-            self.sk.seed().is_some(),
-        )
+        fmt::Debug::fmt(self, f)
     }
 }
 

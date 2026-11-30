@@ -397,23 +397,23 @@ mod mldsa_key_tests {
         /*** MLDSAPrivateKey ***/
         // fmt
         let sk_str = format!("{}", sk44);
-        assert!(sk_str.contains("MLDSAPrivateKey { alg: ML-DSA-44, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKey<ML-DSA-44>("));
 
         let sk_str = format!("{}", sk65);
-        assert!(sk_str.contains("MLDSAPrivateKey { alg: ML-DSA-65, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKey<ML-DSA-65>("));
 
         let sk_str = format!("{}", sk87);
-        assert!(sk_str.contains("MLDSAPrivateKey { alg: ML-DSA-87, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKey<ML-DSA-87>("));
 
         // debug
         let sk_str = format!("{:?}", sk44);
-        assert!(sk_str.contains("MLDSAPrivateKey { alg: ML-DSA-44, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKey<ML-DSA-44>("), "{sk_str}");
 
         let sk_str = format!("{:?}", sk65);
-        assert!(sk_str.contains("MLDSAPrivateKey { alg: ML-DSA-65, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKey<ML-DSA-65>("), "{sk_str}");
 
         let sk_str = format!("{:?}", sk87);
-        assert!(sk_str.contains("MLDSAPrivateKey { alg: ML-DSA-87, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKey<ML-DSA-87>("), "{sk_str}");
 
         /*** MLDSAPublicKeyExpanded ***/
         let pk44_expanded = MLDSA44PublicKeyExpanded::from(&pk44);
@@ -448,22 +448,22 @@ mod mldsa_key_tests {
         /*** MLDSAPrivateKey ***/
         // fmt
         let sk_str = format!("{}", sk44_expanded);
-        assert!(sk_str.contains("MLDSAPrivateKeyExpanded { alg: ML-DSA-44, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKeyExpanded<ML-DSA-44>("));
 
         let sk_str = format!("{}", sk65_expanded);
-        assert!(sk_str.contains("MLDSAPrivateKeyExpanded { alg: ML-DSA-65, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKeyExpanded<ML-DSA-65>("));
 
         let sk_str = format!("{}", sk87_expanded);
-        assert!(sk_str.contains("MLDSAPrivateKeyExpanded { alg: ML-DSA-87, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKeyExpanded<ML-DSA-87>("));
 
         // debug
         let sk_str = format!("{:?}", sk44_expanded);
-        assert!(sk_str.contains("MLDSAPrivateKeyExpanded { alg: ML-DSA-44, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKeyExpanded<ML-DSA-44>("), "{sk_str}");
 
         let sk_str = format!("{:?}", sk65_expanded);
-        assert!(sk_str.contains("MLDSAPrivateKeyExpanded { alg: ML-DSA-65, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKeyExpanded<ML-DSA-65>("), "{sk_str}");
 
         let sk_str = format!("{:?}", sk87_expanded);
-        assert!(sk_str.contains("MLDSAPrivateKeyExpanded { alg: ML-DSA-87, pub_key_hash (tr):"));
+        assert!(sk_str.starts_with("MLDSAPrivateKeyExpanded<ML-DSA-87>("), "{sk_str}");
     }
 }

@@ -7,8 +7,10 @@ use crate::hazmat::sm2_sec1;
 use crate::rng_draw::fill_bytes;
 use crate::sm2::extra_bits::{N_MINUS_1_LIMBS, reduce_wide_bits_mod_n_minus_2};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, RNGError, SignatureError};
+use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{PrivateKey, PublicKey, RNG};
+use bouncycastle_core::traits::{HashOneShot, PrivateKey, PublicKey, RNG};
+use bouncycastle_digest::sm3::SM3;
 use bouncycastle_utils::nat;
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 use bouncycastle_utils::stack_wipe::WipeStackBelowOnDrop;
@@ -79,7 +81,7 @@ const WIPED_STACK_WORDS: usize = 640;
 /// range), without specifying a DRBG-to-scalar conversion; this module uses the same FIPS 186-5
 /// Appendix A.4.1 "extra random bits" method as every curve in `crate::ecdsa`, for the same
 /// reason (see [`crate::sm2::extra_bits`]'s docs for the bias-bound derivation specific to SM2's `n`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SM2PrivateKey {
     d: SM2Scalar,
     /// `PA = [dA]G`, cached at construction; see the type's docs.
@@ -182,6 +184,21 @@ impl SM2PrivateKey {
     pub fn pub_key(&self) -> Result<SM2PublicKey, SignatureError> {
         self.check_filled()?;
         Ok(self.pk)
+    }
+}
+
+/// The key's type and an identifier of its public key, the first 20 bytes of SM3 over the
+/// public key's encoding; nothing of the private key. A key never filled shows `no key`.
+impl core::fmt::Debug for SM2PrivateKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.pub_key() {
+            Ok(pk) => {
+                let mut id = [0u8; KEY_ID_LEN];
+                SM3::hash_out(&pk.encode(), &mut id);
+                fmt_private_key_with_id(f, "SM2PrivateKey", Some(&id))
+            }
+            Err(_) => fmt_private_key_with_id(f, "SM2PrivateKey", None),
+        }
     }
 }
 

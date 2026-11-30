@@ -5,6 +5,7 @@
 //! `core-test-framework`'s `test_keys` in each size's own test file; these pin the layout itself.
 
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, RNGError, SignatureError};
+use bouncycastle_core::key_id::public_key_id;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
@@ -831,8 +832,13 @@ fn typed_keys_expose_e_debug_names_the_algorithm_and_eq_compares_material() {
         RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 0x10001)
             .unwrap()
             .into_key::<Pss256>();
-    let shown = format!("{sk:?}");
-    assert!(shown.starts_with("RSAPrivateKey { algorithm: \"RSASSA-PSS-SHA256\", components: "));
+    // The type, its algorithm, and the identifier of the public key: the modulus folded to 20
+    // bytes. Nothing of the private components.
+    let id: String = public_key_id(&sk.pub_key().unwrap().encode()[..256])
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(format!("{sk:?}"), format!("RSAPrivateKey<RSASSA-PSS-SHA256>({id})"));
     let sk_other = RSAPrivateComponents::<RSA2048>::from_crt_components(
         &P, &Q, &E_WIDE_D_P, &E_WIDE_D_Q, &Q_INV, E_WIDE,
     )

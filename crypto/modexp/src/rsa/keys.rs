@@ -676,6 +676,22 @@ impl<K: RSASize> RSAPrivateComponents<K> {
     pub(in crate::rsa) fn q_inv(&self) -> &K::HalfLimbs {
         &self.q_inv
     }
+
+    /// The `Debug` of a private key over these components: `key_type` and an identifier of the
+    /// public key, the modulus `n` as big-endian bytes folded to 20 bytes by XOR
+    /// ([`bouncycastle_core::key_id::public_key_id`]), or `no key` for components never filled.
+    /// Nothing of the private components.
+    pub(in crate::rsa) fn fmt_private_key(
+        &self,
+        f: &mut Formatter<'_>,
+        key_type: impl fmt::Display,
+    ) -> fmt::Result {
+        if !self.is_filled() {
+            return bouncycastle_core::key_id::fmt_private_key(f, key_type, None);
+        }
+        let modulus = K::be_bytes_from_limbs(&self.n);
+        bouncycastle_core::key_id::fmt_private_key(f, key_type, Some(modulus.as_ref()))
+    }
 }
 
 impl<K: RSASigningSize> RSAPrivateComponents<K> {
@@ -1035,12 +1051,10 @@ impl<A: RSASignatureAlgorithm> Clone for RSAPrivateKey<A> {
     }
 }
 
+/// The key's type and the identifier of its public key; nothing of the private key.
 impl<A: RSASignatureAlgorithm> Debug for RSAPrivateKey<A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RSAPrivateKey")
-            .field("algorithm", &A::ALG_NAME)
-            .field("components", &self.components)
-            .finish()
+        self.components.fmt_private_key(f, format_args!("RSAPrivateKey<{}>", A::ALG_NAME))
     }
 }
 

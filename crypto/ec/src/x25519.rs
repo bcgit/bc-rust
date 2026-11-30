@@ -210,6 +210,7 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::kdf_params::KDFParams;
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
+use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
@@ -559,8 +560,8 @@ impl<'p, 's, const LEN: usize> AgreementKey<KDFParams<'p, HKDFDescription<'s, SH
 ///
 /// Any 32 bytes are a valid scalar. The fixed bits `decodeScalar25519` sets and clears
 /// ("clamping") are applied each time the scalar is used, so keys that differ only in those bits
-/// are the same key, and compare equal. Held in a [`Secret`], so it is zeroized on drop and
-/// redacted from `Debug`.
+/// are the same key, and compare equal. Held in a [`Secret`], so it is zeroized on drop; `Debug`
+/// shows only the type and an identifier of the public key.
 ///
 /// The public key is computed once, when the private key is created or decoded, and stored with
 /// it.
@@ -649,6 +650,17 @@ fn clamp(k: &mut [u8; SK_LEN]) {
     k[0] &= 248;
     k[31] &= 127;
     k[31] |= 64;
+}
+
+/// The key's type and the identifier of its public key
+/// ([`bouncycastle_core::key_id::public_key_id`]); nothing of the private key.
+impl core::fmt::Debug for X25519PrivateKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.pub_key() {
+            Ok(pk) => fmt_private_key(f, "X25519PrivateKey", Some(&pk.encode())),
+            Err(_) => fmt_private_key(f, "X25519PrivateKey", None),
+        }
+    }
 }
 
 /// The encoding is the 32 key bytes, clamped (the bit operations of `decodeScalar25519`, RFC 7748

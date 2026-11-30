@@ -168,8 +168,15 @@ impl<K: RSASize> Display for RSAKEMPublicKey<K> {
 
 /// An RSA key-establishment private key at the size `K`: [`RSAPrivateComponents`] under the KEM roles
 /// and the `# Key validation` checks, encoded as it is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RSAKEMPrivateKey<K: RSASize>(pub(in crate::rsa) RSAPrivateComponents<K>);
+
+/// The key's type and the identifier of its public key; nothing of the private key.
+impl<K: RSASize> fmt::Debug for RSAKEMPrivateKey<K> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        self.0.fmt_private_key(f, format_args!("RSAKEMPrivateKey<{}>", K::NAME))
+    }
+}
 
 impl<K: RSASigningSize> RSAKEMPrivateKey<K> {
     /// Builds a private key from its CRT components and the public exponent of its key pair.

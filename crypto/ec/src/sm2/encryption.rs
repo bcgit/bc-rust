@@ -33,8 +33,10 @@ use crate::sm2::keys::{EXTRA_BITS_DRBG_OUTPUT_LEN, PK_LEN, SK_LEN};
 use bouncycastle_core::errors::{
     KeyDecodingError, KeyMaterialError, PublicKeyEncryptionError, RNGError,
 };
+use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{PrivateKey, PublicKey, RNG};
+use bouncycastle_core::traits::{HashOneShot, PrivateKey, PublicKey, RNG};
+use bouncycastle_digest::sm3::SM3;
 use bouncycastle_utils::nat;
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 use bouncycastle_utils::stack_wipe::{WipeStackBelowOnDrop, in_wiped_frame, wipe_stack_below};
@@ -199,7 +201,7 @@ impl Display for SM2EncryptionPublicKey {
 /// An SM2 private key for decryption: `dB` in `[1, n-2]` (GB/T 32918.1-2016 Section 6.1 a)),
 /// held in a [`Secret`] and zeroized when the key is dropped. The encoding is that of
 /// [`crate::sm2::SM2PrivateKey`], 32 bytes big-endian.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SM2EncryptionPrivateKey {
     d: SM2Scalar,
 }
@@ -329,6 +331,22 @@ impl SM2EncryptionPrivateKey {
         out[..len].copy_from_slice(&ciphertext[c2_range]);
         self.decrypt_detached_inplace(c1, c3, &mut out[..len])?;
         Ok(len)
+    }
+}
+
+/// The key's type and an identifier of its public key, which is computed for it: the first 20
+/// bytes of SM3 over the public key's encoding. Nothing of the private key; a key never filled
+/// shows `no key`.
+impl core::fmt::Debug for SM2EncryptionPrivateKey {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.pub_key() {
+            Ok(pk) => {
+                let mut id = [0u8; KEY_ID_LEN];
+                SM3::hash_out(&pk.encode(), &mut id);
+                fmt_private_key_with_id(f, "SM2EncryptionPrivateKey", Some(&id))
+            }
+            Err(_) => fmt_private_key_with_id(f, "SM2EncryptionPrivateKey", None),
+        }
     }
 }
 

@@ -739,6 +739,7 @@ impl TestFrameworkSignatureKeys {
         keygen: fn() -> Result<(PK, SK), SignatureError>,
     ) {
         let (pk, sk) = keygen().unwrap();
+        crate::key_pair::check_private_key_debug(&sk, &keygen().unwrap().1);
 
         let pk_bytes = pk.encode();
         assert_eq!(pk_bytes.len(), PK_LEN);

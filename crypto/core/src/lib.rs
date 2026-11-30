@@ -30,6 +30,7 @@ pub mod hazmat;
 pub mod hex;
 pub mod kdf_params;
 pub mod kem_key;
+pub mod key_id;
 pub mod key_material;
 pub mod key_transport_key;
 pub mod prelude;

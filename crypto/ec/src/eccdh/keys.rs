@@ -7,6 +7,7 @@ use crate::curve::{
     private_key_from_be_bytes, public_point_wiped, scalar_is_filled, zero_scalar,
 };
 use bouncycastle_core::errors::{KeyAgreementError, KeyDecodingError, KeyMaterialError};
+use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::fmt;
@@ -16,8 +17,19 @@ use core::fmt::{Debug, Display, Formatter};
 /// [`bouncycastle_utils::secret::Secret`] via the curve's scalar type. A key-establishment key:
 /// never also a signing key (Section 5.6.3.2 item 5), which is why this is not the ECDSA type.
 /// Encoded as SEC 1 Section 2.3.7's integer-to-octet-string of `d`, `C::SCALAR_LEN` bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ECCDHPrivateKey<C: Curve>(C::Scalar);
+
+/// The key's type and the identifier of its public key
+/// ([`bouncycastle_core::key_id::public_key_id`] of the SEC 1 uncompressed encoding), which is
+/// computed for it; nothing of the private key.
+impl<C: Curve> Debug for ECCDHPrivateKey<C> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let encoded = self.pub_key().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
+        let public: Option<&[u8]> = encoded.as_ref().map(|e| e.as_ref());
+        fmt_private_key(f, format_args!("ECCDHPrivateKey<{}>", C::NAME), public)
+    }
+}
 
 impl<C: Curve> ECCDHPrivateKey<C> {
     /// The key `ECCDHPrivateKey::generate_out` writes into, so that `d` is reduced where it will live and never

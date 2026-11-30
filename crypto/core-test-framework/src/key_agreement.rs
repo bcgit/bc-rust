@@ -113,6 +113,7 @@ impl TestFrameworkKeyAgreementKeys {
         keygen: fn() -> Result<(PK, SK), KeyAgreementError>,
     ) {
         let (pk, sk) = keygen().unwrap();
+        crate::key_pair::check_private_key_debug(&sk, &keygen().unwrap().1);
 
         let pk_bytes = pk.encode();
         assert_eq!(pk_bytes.len(), PK_LEN);
@@ -206,6 +207,13 @@ mod tests {
     struct MockPublicKey(u64);
     #[derive(Clone, PartialEq, Eq)]
     struct MockPrivateKey(u64);
+
+    impl fmt::Debug for MockPrivateKey {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            let pk = pow_mod(G, self.0 as u128) as u64;
+            bouncycastle_core::key_id::fmt_private_key(f, "MockPrivateKey", Some(&pk.to_be_bytes()))
+        }
+    }
 
     impl fmt::Display for MockPublicKey {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

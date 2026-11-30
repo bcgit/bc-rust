@@ -566,6 +566,17 @@ and `_iv` suffixes, module depth, no panics on caller-chosen lengths); the mecha
   second salt, so both return `KDFError`, with the same variant for the shared refusal, rather
   than the narrower `KeyMaterialError`. (HKDF's static one-shots still report that refusal as
   `KDFError::MACError`; unifying them is open.)
+- **Private keys print a type and a 20-byte public-key identifier (`core::key_id`).**
+  `PrivateKey` requires `Debug`. An algorithm with a hash of its own shows the first 20 bytes of
+  it through `fmt_private_key_with_id`: Ed25519 SHA-512, Ed448 SHAKE256 and SM2 SM3 over the
+  public key, ML-KEM and ML-DSA SHAKE128 over the public-key hash they hold (`pqc::key_id`).
+  The others XOR-fold through `fmt_private_key`: ECDSA, ECC CDH, X25519 and X448 the public
+  key, RSA its modulus. ECDSA, ECC CDH and SM2 encryption keys hold only the scalar and compute
+  the public key to print, through the wiped `pub_key()`. The framework check
+  (`key_pair::check_private_key_debug`, run from the signature, KEM and key-agreement key
+  suites) compares two key pairs' identifiers only when the keys differ, because some suites
+  run over one fixed key. A new key type implements `Debug` with one of the two formatters and
+  adds a line to its crate's `private_key_debug_tests.rs`.
 - **Docs moved from a private module keep their old point of view.** "The types here" in
   TupleHash's docs meant three types in its file and every SHA-3 type in `sha3`'s; doc comments
   moved onto a trait-impl method still named the removed function's parameters. Reread moved

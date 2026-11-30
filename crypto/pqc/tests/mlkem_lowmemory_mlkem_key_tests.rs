@@ -264,11 +264,13 @@ mod mlkem_key_tests {
 
         // Display and Debug name the algorithm and never print the seed
         let seed_hex = hex::encode(sk.encode());
-        for text in [format!("{}", expanded), format!("{:?}", expanded)] {
-            assert!(
-                text.contains("MLKEMSeedPrivateKeyExpanded { alg: ML-KEM-512, pub_key_hash:"),
-                "{text}"
-            );
+        let shown = format!("{}", expanded);
+        assert!(shown.starts_with("MLKEMSeedPrivateKeyExpanded<ML-KEM-512>("), "{shown}");
+        let debug = format!("{:?}", expanded);
+        assert!(debug.starts_with("MLKEMSeedPrivateKeyExpanded<ML-KEM-512>("), "{debug}");
+        // ...and the expanded key shows the identifier of the key it was made from
+        assert_eq!(debug.split_once('(').unwrap().1, format!("{sk:?}").split_once('(').unwrap().1);
+        for text in [shown, debug] {
             assert!(!text.contains(&seed_hex));
         }
     }
@@ -306,22 +308,22 @@ mod mlkem_key_tests {
         /*** MLDSAPrivateKey ***/
         // fmt
         let sk_str = format!("{}", sk512);
-        assert!(sk_str.contains("MLKEMSeedPrivateKey { alg: ML-KEM-512, pub_key_hash:"));
+        assert!(sk_str.starts_with("MLKEMSeedPrivateKey<ML-KEM-512>("));
 
         let sk_str = format!("{}", sk768);
-        assert!(sk_str.contains("MLKEMSeedPrivateKey { alg: ML-KEM-768, pub_key_hash:"));
+        assert!(sk_str.starts_with("MLKEMSeedPrivateKey<ML-KEM-768>("));
 
         let sk_str = format!("{}", sk1024);
-        assert!(sk_str.contains("MLKEMSeedPrivateKey { alg: ML-KEM-1024, pub_key_hash:"));
+        assert!(sk_str.starts_with("MLKEMSeedPrivateKey<ML-KEM-1024>("));
 
         // debug
         let sk_str = format!("{:?}", sk512);
-        assert!(sk_str.contains("MLKEMSeedPrivateKey { alg: ML-KEM-512, pub_key_hash:"));
+        assert!(sk_str.starts_with("MLKEMSeedPrivateKey<ML-KEM-512>("), "{sk_str}");
 
         let sk_str = format!("{:?}", sk768);
-        assert!(sk_str.contains("MLKEMSeedPrivateKey { alg: ML-KEM-768, pub_key_hash:"));
+        assert!(sk_str.starts_with("MLKEMSeedPrivateKey<ML-KEM-768>("), "{sk_str}");
 
         let sk_str = format!("{:?}", sk1024);
-        assert!(sk_str.contains("MLKEMSeedPrivateKey { alg: ML-KEM-1024, pub_key_hash:"));
+        assert!(sk_str.starts_with("MLKEMSeedPrivateKey<ML-KEM-1024>("), "{sk_str}");
     }
 }

@@ -151,6 +151,17 @@ Any struct that holds sensitive data must keep it in a `bouncycastle_utils::secr
 `KeyMaterial`, which is built on it, or in a `SecretVec` where the length is known only at run time), so that it is
 zeroized on drop and redacted from `Debug` and `Display`.
 
+Every private key type implements `Debug`, which `core::traits::PrivateKey` requires, and it is always
+`core::key_id::fmt_private_key` or `fmt_private_key_with_id`: the key's type, with its algorithm where the type has
+parameters, and in brackets a 20-byte identifier of the public key in hex,
+`X25519PrivateKey(6445d18f686b1de100ac5b7cf51ef121a0b1c2d3)`, or `(no key)` for a key made to be filled and not yet
+filled. Where the algorithm has a hash of its own the identifier is the first 20 bytes of it: SHA-512 over the public
+key for Ed25519, SHAKE256 over it for Ed448, SM3 over it for SM2, and for ML-KEM and ML-DSA SHAKE128 over the
+public-key hash the key holds. Otherwise it is an XOR fold to 20 bytes, of the public key's encoding, or for RSA of the
+modulus. It is for telling keys apart in a log, never for authenticating one. A private key type that implements
+`Display` forwards it to `Debug`. A private key type never derives `Debug`, and the frameworks' key suites fail one
+whose `Debug` is not of that form, or shows eight consecutive bytes of the private encoding or the fold of it.
+
 A primitive whose safe use depends on the caller composing it correctly -- a raw block permutation, a raw keystream
 -- lives under a `hazmat` module in its crate or sub-module, never at the crate root or next to the safe API;
 so does a single operation of an otherwise safe type whose requirement the type cannot check, as a trait the caller

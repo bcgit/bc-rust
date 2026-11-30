@@ -1254,7 +1254,10 @@ pub trait BlockCipherPadding<const BLOCK_LEN: usize> {
 /// and as a KEM) implements it once, and what the key does is said by the role traits of
 /// [`kem_key`](crate::kem_key), [`agreement_key`](crate::agreement_key) and
 /// [`signature_key`](crate::signature_key).
-pub trait PrivateKey<const SK_LEN: usize>: PartialEq + Eq + Clone + Sized {
+///
+/// `Debug` shows the key's type and a short identifier of its public key, through
+/// [`key_id`](crate::key_id), and nothing of the private key.
+pub trait PrivateKey<const SK_LEN: usize>: PartialEq + Eq + Clone + Debug + Sized {
     /// Write it out to bytes in its standard encoding.
     fn encode(&self) -> [u8; SK_LEN];
     /// Write it out to bytes in its standard encoding.
