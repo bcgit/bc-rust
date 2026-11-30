@@ -4,7 +4,7 @@
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::traits::{Algorithm, Hash, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::hash::TestFrameworkHash;
-use bouncycastle_digest::sha3::parallelhash::{
+use bouncycastle_digest::sha3::{
     PARALLELHASH_MAX_OUTPUT_LEN, ParallelHash128, ParallelHash256, ParallelHashXOF128,
     ParallelHashXOF256,
 };

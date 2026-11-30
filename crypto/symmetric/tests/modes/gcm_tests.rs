@@ -94,7 +94,7 @@ fn chunking_is_independent_for_aad_and_data() {
             let mut ct = [0u8; 50];
             let n = enc.do_encrypt_out(&message[..data_split], &mut ct).unwrap();
             enc.do_encrypt_out(&message[data_split..], &mut ct[n..]).unwrap();
-            let (_, _, tag) = enc.do_encrypt_final_detached().unwrap();
+            let (_, tag) = enc.do_encrypt_final_detached().unwrap();
             assert_eq!(&ct[..], &expected_ct[..], "aad_split {aad_split}, data_split {data_split}");
             assert_eq!(tag, expected_tag, "aad_split {aad_split}, data_split {data_split}");
         }
@@ -198,8 +198,8 @@ fn update_out_len_is_exact_across_irregular_chunking() {
     let expect = dec.do_decrypt_out_len(rest.len());
     let mut buf = vec![0u8; expect];
     dec.do_decrypt_out(rest, &mut buf).unwrap();
-    let (_last, last_len) = dec.do_decrypt_final().unwrap();
-    assert_eq!(last_len, 0);
+    let _last = dec.do_decrypt_final().unwrap();
+    assert_eq!(_last.len(), 0);
 }
 
 /// A forged tag leaves the one-shot's output buffer zeroized, while the streaming path (by its

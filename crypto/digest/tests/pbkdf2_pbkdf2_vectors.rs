@@ -28,7 +28,7 @@ fn derive<H: HMACParams>(password: &[u8], salt: &[u8], iterations: u64, len: usi
     let password = KeyMaterial::<512>::from_bytes_as_type(password, KeyType::Unknown).unwrap();
     let iterations = NonZeroU32::new(u32::try_from(iterations).unwrap()).unwrap();
     let mut out = KeyMaterial::<512>::new();
-    assert_eq!(PBKDF2::<H>::derive_out(&password, salt, iterations, len, &mut out), Ok(len));
+    assert_eq!(PBKDF2::<H>::derive_key_out(&password, salt, iterations, len, &mut out), Ok(len));
     out.ref_to_bytes().to_vec()
 }
 

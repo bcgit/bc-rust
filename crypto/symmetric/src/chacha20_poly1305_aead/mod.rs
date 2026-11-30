@@ -54,7 +54,7 @@
 //!     let n = enc.do_encrypt_out(piece, &mut out).unwrap();
 //!     sealed.extend_from_slice(&out[..n]);
 //! }
-//! let (tag, _) = enc.do_encrypt_final().unwrap();
+//! let tag = enc.do_encrypt_final().unwrap();
 //! sealed.extend_from_slice(&tag);
 //!
 //! let mut dec = key.create_decryptor(&nonce);
@@ -62,7 +62,7 @@
 //! let mut plaintext = vec![0u8; sealed.len()];
 //! let n = dec.do_decrypt_out(&sealed, &mut plaintext).unwrap();
 //! // Only once do_decrypt_final succeeds is plaintext[..n] authenticated.
-//! let (_, m) = dec.do_decrypt_final().unwrap();
+//! let m = dec.do_decrypt_final().unwrap().len();
 //! assert_eq!(&plaintext[..n + m], b"first part, second part");
 //! ```
 //!
@@ -688,7 +688,7 @@ mod tests {
         let mut enc = near_limit::<Encrypting>(&key);
         let mut inline = [0; 80];
         enc.do_encrypt_out(&[0x42; 64], &mut inline[..64]).unwrap();
-        inline[64..].copy_from_slice(&enc.do_encrypt_final().unwrap().0);
+        inline[64..].copy_from_slice(&enc.do_encrypt_final().unwrap());
         let mut dec = near_limit::<Decrypting>(&key);
         let mut out = [0xa5; 65];
         assert!(matches!(
@@ -700,7 +700,7 @@ mod tests {
         assert!(!dec.data_started);
         assert_eq!(dec.do_decrypt_out(&inline, &mut out).unwrap(), 64);
         assert_eq!(dec.data_len, MAX_MESSAGE_LEN);
-        assert_eq!(dec.do_decrypt_final().unwrap().1, 0);
+        assert_eq!(dec.do_decrypt_final().unwrap().len(), 0);
         assert_eq!(&out[..64], &[0x42; 64]);
         assert_eq!(out[64], 0, "bytes past the returned count are zero");
     }
@@ -733,6 +733,6 @@ mod tests {
         reference.absorb_aad(&[1]).unwrap();
         cipher.absorb_aad(&[]).unwrap();
         assert_eq!(cipher.aad_len, u64::MAX);
-        assert_eq!(cipher.do_encrypt_final().unwrap().0, reference.do_encrypt_final().unwrap().0);
+        assert_eq!(cipher.do_encrypt_final().unwrap(), reference.do_encrypt_final().unwrap());
     }
 }

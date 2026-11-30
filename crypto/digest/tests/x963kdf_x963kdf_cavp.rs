@@ -5,6 +5,7 @@
 //! has no SHA-1. A missing `bc-test-data` checkout fails the test rather than skipping it.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::traits::KDF as _;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::x963kdf::{
     X963KDF_SHA224, X963KDF_SHA256, X963KDF_SHA384, X963KDF_SHA512,
@@ -74,10 +75,10 @@ fn cavp_ansx963_2001() {
         let mut out = KeyMaterial::<128>::new();
         let written = match r.hash.as_str() {
             "SHA-1" => continue,
-            "SHA-224" => X963KDF_SHA224::derive_out(&z, &r.shared_info, len, &mut out),
-            "SHA-256" => X963KDF_SHA256::derive_out(&z, &r.shared_info, len, &mut out),
-            "SHA-384" => X963KDF_SHA384::derive_out(&z, &r.shared_info, len, &mut out),
-            "SHA-512" => X963KDF_SHA512::derive_out(&z, &r.shared_info, len, &mut out),
+            "SHA-224" => X963KDF_SHA224::new().derive_key_out(&z, &r.shared_info, len, &mut out),
+            "SHA-256" => X963KDF_SHA256::new().derive_key_out(&z, &r.shared_info, len, &mut out),
+            "SHA-384" => X963KDF_SHA384::new().derive_key_out(&z, &r.shared_info, len, &mut out),
+            "SHA-512" => X963KDF_SHA512::new().derive_key_out(&z, &r.shared_info, len, &mut out),
             other => panic!("unexpected hash section {other}"),
         }
         .unwrap_or_else(|e| panic!("{} COUNT {}: {e:?}", r.hash, r.count));

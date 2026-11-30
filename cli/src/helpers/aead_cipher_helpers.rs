@@ -121,11 +121,11 @@ pub fn encrypt_aead<
 
     // The detached final returns whatever ciphertext was held back (none, for the AEADs here)
     // and the tag, written last.
-    let (last, last_len, tag) = enc.do_encrypt_final_detached().unwrap_or_else(|e| {
+    let (last, tag) = enc.do_encrypt_final_detached().unwrap_or_else(|e| {
         eprintln!("Error: encryption failed: {e:?}");
         exit(-1);
     });
-    write_bytes_or_hex(&last[..last_len], output_hex);
+    write_bytes_or_hex(&last, output_hex);
     write_bytes_or_hex(&tag, output_hex);
     finish(output_hex);
 }

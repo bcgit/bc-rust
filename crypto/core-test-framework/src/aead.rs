@@ -247,8 +247,8 @@ impl TestFrameworkAEADCipher {
             let mut streamed = vec![0u8; enc_n.do_encrypt_out_len(len)];
             let w = enc_n.do_encrypt_out(msg, &mut streamed).unwrap();
             streamed.truncate(w);
-            let (last_n, last_n_len) = enc_n.do_encrypt_final().unwrap();
-            streamed.extend_from_slice(&last_n[..last_n_len]);
+            let last_n = enc_n.do_encrypt_final().unwrap();
+            streamed.extend_from_slice(&last_n);
             assert_eq!(streamed, detached, "len {len}: create_encryptor_nonce streaming");
             let mut short = vec![0u8; encrypt_out_len(len) - 1];
             match key.encrypt_out(&mut fixed_rng(), aad, msg, &mut short) {
@@ -284,8 +284,8 @@ impl TestFrameworkAEADCipher {
             let mut inline5 = vec![0u8; enc5.do_encrypt_out_len(len)];
             let written5 = enc5.do_encrypt_out(msg, &mut inline5).unwrap();
             inline5.truncate(written5);
-            let (last5, last5_len) = enc5.do_encrypt_final().unwrap();
-            inline5.extend_from_slice(&last5[..last5_len]);
+            let last5 = enc5.do_encrypt_final().unwrap();
+            inline5.extend_from_slice(&last5);
             assert_eq!(
                 inline5.len(),
                 inline_len,
@@ -300,8 +300,8 @@ impl TestFrameworkAEADCipher {
             let mut pt5 = vec![0u8; dec5.do_decrypt_out_len(inline5.len())];
             let got5 = dec5.do_decrypt_out(&inline5, &mut pt5).unwrap();
             pt5.truncate(got5);
-            let (last, data_len) = dec5.do_decrypt_final().unwrap();
-            pt5.extend_from_slice(&last[..data_len]);
+            let last = dec5.do_decrypt_final().unwrap();
+            pt5.extend_from_slice(&last);
             assert_eq!(pt5, msg, "tagged streaming round trip, len {len}");
 
             // a stream that ends before a whole tag has been seen is a failed decryption
@@ -457,8 +457,8 @@ impl TestFrameworkAEADCipher {
         let mut ct = vec![0u8; enc.do_encrypt_out_len(msg.len())];
         let n = enc.do_encrypt_out(msg, &mut ct).unwrap();
         ct.truncate(n);
-        let (last, last_len, tag) = enc.do_encrypt_final_detached().unwrap();
-        ct.extend_from_slice(&last[..last_len]);
+        let (last, tag) = enc.do_encrypt_final_detached().unwrap();
+        ct.extend_from_slice(&last);
         assert_eq!(ct, ct_ref, "do_encrypt_final_detached must give the one-shot ciphertext");
         assert_eq!(tag, tag_ref, "do_encrypt_final_detached must give the one-shot tag");
         let mut dec = key.create_decryptor(&nonce);
@@ -466,8 +466,8 @@ impl TestFrameworkAEADCipher {
         let mut pt = vec![0u8; dec.do_decrypt_out_len(ct.len())];
         let n = dec.do_decrypt_out(&ct, &mut pt).unwrap();
         pt.truncate(n);
-        let (last, data_len) = dec.do_decrypt_final_detached(&tag).unwrap();
-        pt.extend_from_slice(&last[..data_len]);
+        let last = dec.do_decrypt_final_detached(&tag).unwrap();
+        pt.extend_from_slice(&last);
         assert_eq!(pt, msg, "do_decrypt_final_detached must round trip");
         let mut dec = key.create_decryptor(&nonce);
         dec.do_update_aad(aad).unwrap();
@@ -748,12 +748,12 @@ impl TestFrameworkAEADCipher {
         );
 
         let (enc, nonce, mut ct) = boxed_encryptor();
-        let (last, last_len) = enc.do_encrypt_final_boxed().unwrap();
-        ct.extend_from_slice(&last[..last_len]);
+        let last = enc.do_encrypt_final_boxed().unwrap();
+        ct.extend_from_slice(&last);
         assert_eq!(key.decrypt(&nonce, aad, &ct).unwrap(), msg, "boxed, inline");
         let (dec, mut pt) = boxed_decryptor(&nonce, &ct);
-        let (last, last_len) = dec.do_decrypt_final_boxed().unwrap();
-        pt.extend_from_slice(&last[..last_len]);
+        let last = dec.do_decrypt_final_boxed().unwrap();
+        pt.extend_from_slice(&last);
         assert_eq!(pt, msg, "boxed decryptor, inline");
 
         // the in-place roles' own contract, which has one home
@@ -1210,9 +1210,9 @@ impl TestFrameworkAEADTaggedLayout {
                 for piece in msg.chunks(chunk) {
                     written += enc.do_encrypt_out(piece, &mut stream_ct[written..]).unwrap();
                 }
-                let (last, last_len) = enc.do_encrypt_final().unwrap();
-                stream_ct[written..written + last_len].copy_from_slice(&last[..last_len]);
-                written += last_len;
+                let last = enc.do_encrypt_final().unwrap();
+                stream_ct[written..written + last.len()].copy_from_slice(&last);
+                written += last.len();
                 stream_ct.truncate(written);
                 assert_eq!(
                     stream_ct, ct,
@@ -1228,14 +1228,14 @@ impl TestFrameworkAEADTaggedLayout {
                     written += dec.do_decrypt_out(piece, &mut out[written..]).unwrap();
                 }
                 assert!(written <= len, "len {len}, chunk {chunk}: the tag must be held back");
-                let (last, data_len) = dec.do_decrypt_final().unwrap();
+                let last = dec.do_decrypt_final().unwrap();
                 assert_eq!(
-                    written + data_len,
+                    written + last.len(),
                     len,
                     "len {len}, chunk {chunk}: the final call releases exactly the rest"
                 );
-                out[written..written + data_len].copy_from_slice(&last[..data_len]);
-                out.truncate(written + data_len);
+                out[written..written + last.len()].copy_from_slice(&last);
+                out.truncate(written + last.len());
                 assert_eq!(out, msg, "len {len}, chunk {chunk}: streaming round trip");
 
                 // The same held-back bytes are ciphertext if the tag is detached.

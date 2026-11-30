@@ -50,7 +50,7 @@ fn derive<H: HMACParams>(
     len: usize,
 ) -> KeyMaterial<64> {
     let mut out = KeyMaterial::<64>::new();
-    assert_eq!(PBKDF2::<H>::derive_out(password, salt, c(count), len, &mut out), Ok(len));
+    assert_eq!(PBKDF2::<H>::derive_key_out(password, salt, c(count), len, &mut out), Ok(len));
     out
 }
 
@@ -66,7 +66,7 @@ fn rfc_7914_section_11() {
         let expected = hex_decode(dk).unwrap();
         let mut out = KeyMaterial::<64>::new();
         let written =
-            PBKDF2_HMAC_SHA256::derive_out(&password(p), s, c(count), 64, &mut out).unwrap();
+            PBKDF2_HMAC_SHA256::derive_key_out(&password(p), s, c(count), 64, &mut out).unwrap();
         assert_eq!(written, 64);
         assert_eq!(out.ref_to_bytes(), &expected[..], "c = {count}");
     }
@@ -90,7 +90,10 @@ fn matches_the_xor_of_the_prf_iterates() {
         }
         // 80 bytes: two whole blocks and half of a third.
         let mut out = KeyMaterial::<128>::new();
-        assert_eq!(PBKDF2_HMAC_SHA256::derive_out(&password(p), s, c(count), 80, &mut out), Ok(80));
+        assert_eq!(
+            PBKDF2_HMAC_SHA256::derive_key_out(&password(p), s, c(count), 80, &mut out),
+            Ok(80)
+        );
         assert_eq!(out.ref_to_bytes(), &expected[..80], "c = {count}");
         // Nothing of the last block is left past dkLen.
         let mut capacity = Vec::new();
@@ -103,7 +106,7 @@ fn matches_the_xor_of_the_prf_iterates() {
         // A buffer of exactly dkLen bytes.
         let mut exact = KeyMaterial::<80>::new();
         assert_eq!(
-            PBKDF2_HMAC_SHA256::derive_out(&password(p), s, c(count), 80, &mut exact),
+            PBKDF2_HMAC_SHA256::derive_key_out(&password(p), s, c(count), 80, &mut exact),
             Ok(80)
         );
         assert_eq!(exact.ref_to_bytes(), &expected[..80]);
@@ -112,7 +115,7 @@ fn matches_the_xor_of_the_prf_iterates() {
     let u = hmac_sha256(b"", &[&1u32.to_be_bytes()]);
     let mut out = KeyMaterial::<32>::new();
     assert_eq!(
-        PBKDF2_HMAC_SHA256::derive_out(&KeyMaterial::<32>::new(), b"", c(1), 32, &mut out),
+        PBKDF2_HMAC_SHA256::derive_key_out(&KeyMaterial::<32>::new(), b"", c(1), 32, &mut out),
         Ok(32)
     );
     assert_eq!(out.ref_to_bytes(), &u[..]);
@@ -154,7 +157,7 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
         assert_eq!((out.key_type(), out.key_len()), (KeyType::Zeroized, 0), "{what}");
     };
     let derive_out = |len: usize, out: &mut KeyMaterial<32>| {
-        PBKDF2_HMAC_SHA256::derive_out(&p, b"salt", c(2), len, out)
+        PBKDF2_HMAC_SHA256::derive_key_out(&p, b"salt", c(2), len, out)
     };
 
     let mut out = stale();

@@ -61,7 +61,7 @@ fn sm4_kw_matches_rfc3394_over_the_raw_permutation() {
         let plaintext: Vec<u8> = (0..len as u8).map(|i| i.wrapping_mul(0x9D)).collect();
         let expected = rfc3394_wrap(&perm, [0xA6; 8], &registers(&plaintext));
         assert_eq!(kek.wrap(&plaintext).unwrap(), expected, "{len} bytes");
-        assert_eq!(kek.unwrap(&expected).unwrap(), plaintext, "{len} bytes");
+        assert_eq!(kek.unwrap(&expected).unwrap(), plaintext[..], "{len} bytes");
     }
 }
 
@@ -88,6 +88,6 @@ fn sm4_kwp_matches_rfc5649_over_the_raw_permutation() {
             rfc3394_wrap(&perm, aiv, &registers(&padded))
         };
         assert_eq!(kek.wrap(&plaintext).unwrap(), expected, "{len} bytes");
-        assert_eq!(kek.unwrap(&expected).unwrap(), plaintext, "{len} bytes");
+        assert_eq!(kek.unwrap(&expected).unwrap(), plaintext[..], "{len} bytes");
     }
 }

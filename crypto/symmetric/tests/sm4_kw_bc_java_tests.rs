@@ -66,7 +66,12 @@ fn rfc3394_wrap_engine_over_sm4() {
     let kek = SM4Key::<KW>::from_key_material(&material()).expect("a valid SM4 KEK");
     for (pt, ct) in KW_VECTORS {
         assert_eq!(kek.wrap(&unhex(pt)).unwrap(), unhex(ct), "wrap of {} bytes", pt.len() / 2);
-        assert_eq!(kek.unwrap(&unhex(ct)).unwrap(), unhex(pt), "unwrap to {} bytes", pt.len() / 2);
+        assert_eq!(
+            kek.unwrap(&unhex(ct)).unwrap(),
+            unhex(pt)[..],
+            "unwrap to {} bytes",
+            pt.len() / 2
+        );
     }
 }
 
@@ -75,6 +80,11 @@ fn rfc5649_wrap_engine_over_sm4() {
     let kek = SM4Key::<KWP>::from_key_material(&material()).expect("a valid SM4 KEK");
     for (pt, ct) in KWP_VECTORS {
         assert_eq!(kek.wrap(&unhex(pt)).unwrap(), unhex(ct), "wrap of {} bytes", pt.len() / 2);
-        assert_eq!(kek.unwrap(&unhex(ct)).unwrap(), unhex(pt), "unwrap to {} bytes", pt.len() / 2);
+        assert_eq!(
+            kek.unwrap(&unhex(ct)).unwrap(),
+            unhex(pt)[..],
+            "unwrap to {} bytes",
+            pt.len() / 2
+        );
     }
 }

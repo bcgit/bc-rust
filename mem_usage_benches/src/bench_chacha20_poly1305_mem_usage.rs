@@ -25,7 +25,7 @@ use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
 use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle::core::traits::{
-    AEADCipherDecryptor, AEADCipherEncryptor, RNG, SymmetricCipherDecryptor,
+    AEADCipherDecryptor, AEADCipherEncryptor, FinalBytes, RNG, SymmetricCipherDecryptor,
     SymmetricCipherEncryptor,
 };
 use bouncycastle::symmetric::chacha20_poly1305_aead::{
@@ -244,10 +244,10 @@ fn bench_encrypt_final() {
     measure(move || {
         let op = black_box(
             <Enc as SymmetricCipherEncryptor<NONCE_LEN, TAG_LEN>>::do_encrypt_final
-                as fn(Enc) -> Result<([u8; TAG_LEN], usize), CipherErr>,
+                as fn(Enc) -> Result<FinalBytes<TAG_LEN>, CipherErr>,
         );
-        let (tag, n) = op(enc).unwrap();
-        print!("{:x?}", &tag[..n]);
+        let tag = op(enc).unwrap();
+        print!("{:x?}", &tag[..]);
     });
 }
 
@@ -300,7 +300,7 @@ fn bench_decrypt_final() {
     measure(move || {
         let op = black_box(
             <Dec as SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN>>::do_decrypt_final
-                as fn(Dec) -> Result<([u8; TAG_LEN], usize), CipherErr>,
+                as fn(Dec) -> Result<FinalBytes<TAG_LEN>, CipherErr>,
         );
         print!("{}", op(dec).is_ok());
     });

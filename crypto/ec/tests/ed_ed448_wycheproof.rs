@@ -15,7 +15,7 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_ec::ed::ed448::{Ed448PublicKey, SIG_LEN};
+use bouncycastle_ec::ed448::{Ed448PublicKey, SIG_LEN};
 
 /// The flags of the file, with whether a case that carries one is a signature of the right
 /// length.

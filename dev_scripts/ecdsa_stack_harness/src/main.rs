@@ -1,7 +1,7 @@
 //! What ECDSA signing and the handling of its private keys (bouncycastle_ec::ecdsa), ECC CDH's
 //! private keys and agreement (bouncycastle_ec::eccdh), DHKEM over the NIST curves, X448 and
 //! X25519 with its labeled HKDF steps (bouncycastle_ec::dhkem), and Ed25519, Ed448, X25519 and
-//! X448 with their keys (bouncycastle_ec::ed, in [`ed`]) leave on the dead stack, for
+//! X448 with their keys (`bouncycastle_ec`, in [`ed`]) leave on the dead stack, for
 //! `../check_ecdsa_stack.sh`. For each operation the stack below the call is painted, the
 //! operation run with its results going to the heap or to a live frame above, the dead stack
 //! copied out, and the copy searched for the 8-byte words of every secret the operation handled:
@@ -60,7 +60,7 @@ use bouncycastle_ec::eccdh::{ECCDH, MatchedHash};
 use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSAHash};
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_ec::ed::{ed448, ed25519};
+use bouncycastle_ec::{ed448, ed25519};
 use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
 use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};

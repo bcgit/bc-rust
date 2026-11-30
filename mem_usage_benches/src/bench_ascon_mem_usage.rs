@@ -64,8 +64,8 @@ use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
 use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle::core::traits::{
-    AEADCipherDecryptor, AEADCipherEncryptor, Hash, HashOneShot, RNG, SymmetricCipherDecryptor,
-    SymmetricCipherEncryptor, XOF, XOFOneShot, XOFSqueezer,
+    AEADCipherDecryptor, AEADCipherEncryptor, FinalBytes, Hash, HashOneShot, RNG,
+    SymmetricCipherDecryptor, SymmetricCipherEncryptor, XOF, XOFOneShot, XOFSqueezer,
 };
 use bouncycastle::symmetric::ascon::{
     ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN,
@@ -359,10 +359,10 @@ fn bench_aead_encrypt_final() {
     measure(move || {
         let op = black_box(
             <Enc as SymmetricCipherEncryptor<ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>>::do_encrypt_final
-                as fn(Enc) -> Result<([u8; ASCON_AEAD128_TAG_LEN], usize), CipherErr>,
+                as fn(Enc) -> Result<FinalBytes<ASCON_AEAD128_TAG_LEN>, CipherErr>,
         );
-        let (tag, n) = op(enc).unwrap();
-        print!("{:x?}", &tag[..n]);
+        let tag = op(enc).unwrap();
+        print!("{:x?}", &tag[..]);
     });
 }
 
@@ -484,9 +484,9 @@ fn bench_aead_decrypt_final() {
     measure(move || {
         let op = black_box(
             <Dec as SymmetricCipherDecryptor<ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN>>::do_decrypt_final
-                as fn(Dec) -> Result<([u8; ASCON_AEAD128_TAG_LEN], usize), CipherErr>,
+                as fn(Dec) -> Result<FinalBytes<ASCON_AEAD128_TAG_LEN>, CipherErr>,
         );
-        let (_, n) = op(dec).unwrap();
+        let n = op(dec).unwrap().len();
         print!("{n}");
     });
 }

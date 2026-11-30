@@ -75,7 +75,7 @@ fn matches_the_prf_of_counter_and_fixed_input() {
         }
         // 80 bytes: two whole blocks and half of a third.
         let kdf = KDF_Counter_HMAC_SHA256::new().with_counter(r, position);
-        let out = kdf.derive_key(&k_in, fixed, 80).unwrap();
+        let out = kdf.derive_key::<80>(&k_in, fixed).unwrap();
         assert_eq!(out.ref_to_bytes(), &expected[..80], "{r:?} {position:?}");
     }
     // The counter at the end of the fixed input data is the counter after it.
@@ -84,8 +84,8 @@ fn matches_the_prf_of_counter_and_fixed_input() {
     let after = KDF_Counter_HMAC_SHA256::new()
         .with_counter(CounterSize::_16bit, CounterPosition::AfterFixedInput);
     assert_eq!(
-        at_end.derive_key(&k_in, fixed, 80).unwrap().ref_to_bytes(),
-        after.derive_key(&k_in, fixed, 80).unwrap().ref_to_bytes()
+        at_end.derive_key::<80>(&k_in, fixed).unwrap().ref_to_bytes(),
+        after.derive_key::<80>(&k_in, fixed).unwrap().ref_to_bytes()
     );
 }
 
@@ -104,7 +104,7 @@ fn key_control_guard_appends_k0() {
     }
     let guarded = KDF_Counter_HMAC_SHA256::new().with_key_control_guard();
     assert!(guarded.key_control_guard());
-    assert_eq!(guarded.derive_key(&k_in, fixed, 64).unwrap().ref_to_bytes(), &expected[..]);
+    assert_eq!(guarded.derive_key::<64>(&k_in, fixed).unwrap().ref_to_bytes(), &expected[..]);
 
     // With the counter inside the fixed input data, K(0) is over the whole of it and still last.
     let mut expected = Vec::new();
@@ -115,12 +115,12 @@ fn key_control_guard_appends_k0() {
     let guarded = KDF_Counter_HMAC_SHA256::new()
         .with_counter(CounterSize::_8bit, CounterPosition::InFixedInput(5))
         .with_key_control_guard();
-    assert_eq!(guarded.derive_key(&k_in, fixed, 64).unwrap().ref_to_bytes(), &expected[..]);
+    assert_eq!(guarded.derive_key::<64>(&k_in, fixed).unwrap().ref_to_bytes(), &expected[..]);
 
     let plain = KDF_Counter_HMAC_SHA256::new();
     assert!(!plain.key_control_guard());
     assert_eq!(
-        plain.derive_key(&k_in, fixed, 32).unwrap().ref_to_bytes(),
+        plain.derive_key::<32>(&k_in, fixed).unwrap().ref_to_bytes(),
         &hmac_sha256(&key, &[&1u32.to_be_bytes(), fixed])[..]
     );
 }
@@ -214,7 +214,8 @@ fn the_output_is_typed_from_the_key() {
         k
     };
     let label = |kdf: &dyn KDF, k: &KeyMaterial<64>, len: usize| {
-        let out = kdf.derive_key(k, b"f", len).unwrap();
+        let mut out = KeyMaterial::<1024>::new();
+        kdf.derive_key_out(k, b"f", len, &mut out).unwrap();
         (out.key_type(), out.security_strength())
     };
     let sha256 = KDF_Counter_HMAC_SHA256::new();
@@ -248,9 +249,9 @@ fn the_output_is_typed_from_the_key() {
     // Two keys are credited together, at the stronger's strength.
     let a = typed(14, SecurityStrength::_112bit);
     let b = typed(16, SecurityStrength::_128bit);
-    let out = sha256.derive_key_from_multiple(&[&a, &b], b"f", 32).unwrap();
+    let out = sha256.derive_key_from_multiple::<32>(&[&a, &b], b"f").unwrap();
     assert_eq!((out.key_type(), out.security_strength()), (random, SecurityStrength::_128bit));
-    let out = sha256.derive_key_from_multiple(&[&a], b"f", 32).unwrap();
+    let out = sha256.derive_key_from_multiple::<32>(&[&a], b"f").unwrap();
     assert_eq!((out.key_type(), out.security_strength()), unknown);
 }
 
@@ -261,28 +262,31 @@ fn the_output_is_typed_from_the_key() {
 fn a_long_key_is_hashed_as_hmac_does() {
     let kdf = KDF_Counter_HMAC_SHA256::new();
     let long = [0x42u8; 65];
-    let expected = kdf.derive_key(&random(&SHA256::hash(&long)), b"f", 48).unwrap();
+    let expected = kdf.derive_key::<48>(&random(&SHA256::hash(&long)), b"f").unwrap();
     assert_eq!(
-        kdf.derive_key(&random(&long), b"f", 48).unwrap().ref_to_bytes(),
+        kdf.derive_key::<48>(&random(&long), b"f").unwrap().ref_to_bytes(),
         expected.ref_to_bytes()
     );
     let (a, b) = (random(&long[..40]), random(&long[40..]));
     assert_eq!(
-        kdf.derive_key_from_multiple(&[&a, &b], b"f", 48).unwrap().ref_to_bytes(),
+        kdf.derive_key_from_multiple::<48>(&[&a, &b], b"f").unwrap().ref_to_bytes(),
         expected.ref_to_bytes()
     );
 
     let block = [0x42u8; 64];
     let k1 = hmac_sha256(&block, &[&1u32.to_be_bytes(), b"f"]);
-    assert_eq!(kdf.derive_key(&random(&block), b"f", 32).unwrap().ref_to_bytes(), &k1[..]);
+    assert_eq!(kdf.derive_key::<32>(&random(&block), b"f").unwrap().ref_to_bytes(), &k1[..]);
     let (a, b) = (random(&block[..1]), random(&block[1..]));
-    assert_eq!(kdf.derive_key_from_multiple(&[&a, &b], b"f", 32).unwrap().ref_to_bytes(), &k1[..]);
+    assert_eq!(
+        kdf.derive_key_from_multiple::<32>(&[&a, &b], b"f").unwrap().ref_to_bytes(),
+        &k1[..]
+    );
 
     // SHA-512's block is 128 bytes: a 65-byte key is used as it is.
     let sha512 = KDF_Counter_HMAC_SHA512::new();
     assert_ne!(
-        sha512.derive_key(&random(&long), b"f", 48).unwrap().ref_to_bytes(),
-        sha512.derive_key(&random(&SHA512::hash(&long)), b"f", 48).unwrap().ref_to_bytes()
+        sha512.derive_key::<48>(&random(&long), b"f").unwrap().ref_to_bytes(),
+        sha512.derive_key::<48>(&random(&SHA512::hash(&long)), b"f").unwrap().ref_to_bytes()
     );
 }
 
@@ -346,8 +350,8 @@ fn names_strengths_and_description() {
     assert!(engine.key_control_guard());
     let k_in = ki();
     assert_eq!(
-        engine.derive_key(&k_in, b"fixed", 40).unwrap().ref_to_bytes(),
-        described.derive_key(&k_in, b"fixed", 40).unwrap().ref_to_bytes()
+        engine.derive_key::<40>(&k_in, b"fixed").unwrap().ref_to_bytes(),
+        described.derive_key::<40>(&k_in, b"fixed").unwrap().ref_to_bytes()
     );
 }
 
@@ -365,7 +369,7 @@ fn a_partial_last_block_and_a_copy() {
     assert!(copy.key_control_guard());
 
     let k_in = ki();
-    let whole = kdf.derive_key(&k_in, b"fixed", 64).unwrap();
+    let whole = kdf.derive_key::<64>(&k_in, b"fixed").unwrap();
     let mut exact = KeyMaterial::<40>::new();
     assert_eq!(kdf.derive_key_out(&k_in, b"fixed", 40, &mut exact), Ok(40));
     assert_eq!(exact.ref_to_bytes(), &whole.ref_to_bytes()[..40]);

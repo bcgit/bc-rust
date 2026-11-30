@@ -277,8 +277,8 @@ fn a_buffering_pair_is_handled_by_every_default_method() {
                 assert_eq!(n, expect, "len {len} chunk {chunk}: update_out_len must be exact");
                 pt.extend_from_slice(&buf[..n]);
             }
-            let (last, data_len) = dec.do_decrypt_final().unwrap();
-            pt.extend_from_slice(&last[..data_len]);
+            let last = dec.do_decrypt_final().unwrap();
+            pt.extend_from_slice(&last);
             assert_eq!(pt, msg, "len {len} chunk {chunk}: inline round trip");
         }
 
@@ -289,8 +289,8 @@ fn a_buffering_pair_is_handled_by_every_default_method() {
         let mut inline = vec![0u8; enc.do_encrypt_out_len(len)];
         let written = enc.do_encrypt_out(msg, &mut inline).unwrap();
         assert!(written < len || len == 0, "len {len}: the toy must be holding something back");
-        let (last, last_len) = enc.do_encrypt_final().unwrap();
-        inline.extend_from_slice(&last[..last_len]);
+        let last = enc.do_encrypt_final().unwrap();
+        inline.extend_from_slice(&last);
         assert_eq!(
             inline.len(),
             len + TAG_LEN,

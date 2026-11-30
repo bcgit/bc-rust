@@ -75,7 +75,7 @@ fn failed_update_can_be_retried_without_ending_aad() {
     enc.do_update_aad(b"aad").unwrap();
     let mut ct = [0u8; 65];
     enc.do_encrypt_out(&msg, &mut ct).unwrap();
-    let (tag, _) = enc.do_encrypt_final().unwrap();
+    let tag: [u8; 16] = enc.do_encrypt_final().unwrap()[..].try_into().unwrap();
     let mut dec = key.create_decryptor(&nonce);
     let mut short = [0xa5; 48];
     assert_eq!(
@@ -86,8 +86,8 @@ fn failed_update_can_be_retried_without_ending_aad() {
     dec.do_update_aad(b"aad").unwrap();
     let mut pt = [0u8; 65];
     let n = dec.do_decrypt_out(&ct, &mut pt).unwrap();
-    let (last, m) = dec.do_decrypt_final_detached(&tag).unwrap();
-    pt[n..n + m].copy_from_slice(&last[..m]);
+    let last = dec.do_decrypt_final_detached(&tag).unwrap();
+    pt[n..n + last.len()].copy_from_slice(&last);
     assert_eq!(pt, msg);
 }
 

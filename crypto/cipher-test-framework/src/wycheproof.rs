@@ -724,7 +724,7 @@ where
     match test["result"].as_str().unwrap() {
         "valid" => {
             assert_eq!(kek.wrap(msg).unwrap(), ct, "tcId {tc_id}: wrap");
-            assert_eq!(kek.unwrap(ct).unwrap(), msg, "tcId {tc_id}: unwrap");
+            assert_eq!(kek.unwrap(ct).unwrap(), *msg, "tcId {tc_id}: unwrap");
         }
         "invalid" | "acceptable" => {
             assert!(kek.unwrap(ct).is_err(), "tcId {tc_id}: the ciphertext must not unwrap");

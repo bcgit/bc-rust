@@ -50,11 +50,12 @@
 //!             KeyType::Seed).unwrap();
 //!
 //! let hkdf = HKDF_SHA256::new();
-//! let key = hkdf.derive_key(&key, b"extra input", 32).unwrap();
+//! let key = hkdf.derive_key::<32>(&key, b"extra input").unwrap();
 //! ```
 //!
-//! [`KDF::derive_key`] takes the length to produce, up to `255 * HashLen` (RFC 5869 Section 2.3);
-//! [`KDF::derive_key_out`] writes it into a buffer of the caller's. An instance from
+//! [`KDF::derive_key`] returns a key whose length is its type's, up to `255 * HashLen` (RFC 5869
+//! Section 2.3); [`KDF::derive_key_out`] writes a length chosen at run time into a buffer of the
+//! caller's. An instance from
 //! [`HKDF::with_salt`] runs the extract phase with that salt, one from [`HKDF::new`] with the
 //! absent salt.
 //!
@@ -174,13 +175,12 @@
 //! let ikm = KeyMaterial256::from_bytes_as_type(
 //!             b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f",
 //!             KeyType::Seed).unwrap();
-//! let okm = HKDF_SHA224::new().derive_key(&ikm, b"extra input", 28).unwrap();
+//! let okm = HKDF_SHA224::new().derive_key::<28>(&ikm, b"extra input").unwrap();
 //! ```
 //!
 //! # Memory Usage
 //!
-//! The [`HKDF`] object uses no heap memory, and the `*_out` methods allocate nothing; the
-//! `Box<dyn KeyMaterialTrait>`-returning one-shots of the `KDF` trait allocate their output.
+//! The [`HKDF`] object uses no heap memory, and no method of it or of the `KDF` trait allocates.
 //!
 //! | Object           | Size (bytes) |
 //! |------------------|--------------|

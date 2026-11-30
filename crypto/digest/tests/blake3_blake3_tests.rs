@@ -12,9 +12,10 @@ mod vectors;
 mod blake3_tests {
     use super::vectors::{CASES, CONTEXT, OUTPUT_LEN, input};
     use bouncycastle_core::direction::Encrypting;
-    use bouncycastle_core::errors::{HashError, SuspendableError};
+    use bouncycastle_core::errors::{HashError, KDFError, SuspendableError};
     use bouncycastle_core::hazmat::finish_token;
     use bouncycastle_core::hex;
+    use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::traits::{
         Algorithm, AlgorithmInfo, Hash, HashAlgParams, HashOneShot, Suspendable, XOF, XOFOneShot,
@@ -81,6 +82,79 @@ mod blake3_tests {
             let got = kdf.finish_squeezer(&finish_token()).do_output(OUTPUT_LEN);
             assert_eq!(got, expected, "finish_squeezer / len {len}");
         }
+    }
+
+    /// [`BLAKE3DeriveKey::derive_key_out`] gives the official `derive_key` output for key material
+    /// held in a `KeyMaterial`, at 32 and 131 bytes.
+    #[test]
+    fn official_vectors_derive_key_over_key_material() {
+        let mut checked = 0;
+        for case in CASES.iter().filter(|c| (2..=1024).contains(&c.input_len)) {
+            let ikm = KeyMaterial::<1024>::from_bytes_as_type(
+                &input(case.input_len),
+                KeyType::CryptographicRandom,
+            )
+            .unwrap();
+            let expected = h(case.derive_key);
+            for len in [32, OUTPUT_LEN] {
+                let mut okm = KeyMaterial::<OUTPUT_LEN>::new();
+                assert_eq!(
+                    BLAKE3DeriveKey::new(CONTEXT).derive_key_out(&ikm, len, &mut okm),
+                    Ok(len)
+                );
+                assert_eq!(okm.ref_to_bytes(), &expected[..len], "input {}", case.input_len);
+            }
+            checked += 1;
+        }
+        assert!(checked >= 5, "the vector set has cases in range");
+    }
+
+    /// The output is `CryptographicRandom` from 16 bytes of full-entropy input, capped at
+    /// BLAKE3's 128 bits and at the output's length, and `Unknown` from anything less.
+    #[test]
+    fn derive_key_out_types_its_output() {
+        let derive = |ikm: &KeyMaterial<64>, len: usize| {
+            let mut okm = KeyMaterial::<64>::new();
+            BLAKE3DeriveKey::new(CONTEXT).derive_key_out(ikm, len, &mut okm).unwrap();
+            (okm.key_len(), okm.key_type(), okm.security_strength())
+        };
+        let random = |len: usize| {
+            KeyMaterial::<64>::from_bytes_as_type(&input(65)[1..=len], KeyType::CryptographicRandom)
+                .unwrap()
+        };
+        let strong = (KeyType::CryptographicRandom, SecurityStrength::_128bit);
+        assert_eq!(derive(&random(32), 32), (32, strong.0, strong.1));
+        assert_eq!(derive(&random(64), 64), (64, strong.0, strong.1), "128 bits is BLAKE3's most");
+        assert_eq!(derive(&random(16), 16), (16, strong.0, strong.1), "16 bytes is enough");
+        assert_eq!(
+            derive(&random(32), 14),
+            (14, KeyType::CryptographicRandom, SecurityStrength::_112bit),
+            "a 14-byte key carries 112 bits"
+        );
+        let unknown = (KeyType::Unknown, SecurityStrength::None);
+        assert_eq!(derive(&random(15), 32), (32, unknown.0, unknown.1), "15 bytes is not");
+        let password =
+            KeyMaterial::<64>::from_bytes_as_type(&input(64)[1..33], KeyType::Unknown).unwrap();
+        assert_eq!(derive(&password, 32), (32, unknown.0, unknown.1));
+    }
+
+    #[test]
+    fn derive_key_out_refuses_a_bad_length_and_zeroizes() {
+        let ikm =
+            KeyMaterial::<32>::from_bytes_as_type(&input(33)[1..], KeyType::CryptographicRandom)
+                .unwrap();
+        for len in [0usize, 33] {
+            let mut okm = KeyMaterial::<32>::from_bytes(&[0xEE; 32]).unwrap();
+            assert!(matches!(
+                BLAKE3DeriveKey::new(CONTEXT).derive_key_out(&ikm, len, &mut okm),
+                Err(KDFError::InvalidLength(_))
+            ));
+            assert_eq!(okm.key_type(), KeyType::Zeroized, "len {len}");
+            assert_eq!(okm.key_len(), 0, "len {len}");
+        }
+        // The whole capacity is usable.
+        let mut okm = KeyMaterial::<32>::new();
+        assert_eq!(BLAKE3DeriveKey::new(CONTEXT).derive_key_out(&ikm, 32, &mut okm), Ok(32));
     }
 
     /// The derive_key context goes through the full tree, so a context longer than one chunk must

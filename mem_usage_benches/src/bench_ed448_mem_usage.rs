@@ -30,7 +30,7 @@ use bouncycastle::core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 };
 use bouncycastle::core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle::ec::ed::ed448::{Ed448PrivateKey, Ed448PublicKey};
+use bouncycastle::ec::ed448::{Ed448PrivateKey, Ed448PublicKey};
 use std::hint::black_box;
 
 /// The private key of RFC 8032 Section 7.4's "256 octets" vector.

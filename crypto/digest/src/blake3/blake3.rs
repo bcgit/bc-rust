@@ -12,13 +12,16 @@ use crate::blake3::compress::{
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 use bouncycastle_core::direction::{Decrypting, Encrypting};
-use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
+use bouncycastle_core::errors::{
+    HashError, KDFError, KeyMaterialError, MACError, SuspendableError,
+};
+use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token, label_kdf_output};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
 use bouncycastle_core::traits::{
-    FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable, XOF, XOFOneShot,
-    XOFSqueezer,
+    Algorithm, FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable, XOF,
+    XOFOneShot, XOFSqueezer,
 };
 use bouncycastle_utils::stack_wipe::wipe_stack_below;
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
@@ -1095,6 +1098,11 @@ impl Suspendable<SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN> for BLAKE3Squeezer {
 #[derive(Clone)]
 pub struct BLAKE3DeriveKey(BLAKE3);
 
+/// The least full-entropy input [`BLAKE3DeriveKey::derive_key_out`] types its output
+/// `CryptographicRandom` for: half the 32-byte default output, as the hash-based KDFs take half a
+/// hash output.
+const DERIVE_KEY_SEED_LEN: usize = 16;
+
 impl BLAKE3DeriveKey {
     /// A new `derive_key` instance for the given context string.
     pub fn new(context: &[u8]) -> Self {
@@ -1117,6 +1125,58 @@ impl BLAKE3DeriveKey {
     pub fn hash_out(mut self, data: &[u8], output: &mut [u8]) -> usize {
         self.do_update(data);
         self.finish_into(&bouncycastle_core::hazmat::finish_token(), output)
+    }
+
+    /// One-shot over typed key material: `len` bytes of key derived from `key_material` under
+    /// this instance's context, written to the front of `okm`, which is zeroized first. Returns
+    /// the number of bytes written, `len`. The bytes are those [`Self::xof_out`] gives for the
+    /// same input; this is the form that keeps both ends in [`KeyMaterialTrait`] buffers.
+    ///
+    /// The output is typed by the [`KDF`](bouncycastle_core::traits::KDF) trait's rule:
+    /// `CryptographicRandom` at the least of `key_material`'s strength, BLAKE3's 128 bits and
+    /// the length's when `key_material` is full-entropy material of at least 16 bytes, else
+    /// `Unknown`.
+    ///
+    /// # Errors
+    /// [`KDFError::InvalidLength`] if `len` is zero or exceeds `okm`'s capacity; `okm` is left
+    /// zeroized.
+    pub fn derive_key_out(
+        mut self,
+        key_material: &(impl KeyMaterialTrait + ?Sized),
+        len: usize,
+        okm: &mut (impl KeyMaterialTrait + ?Sized),
+    ) -> Result<usize, KDFError> {
+        // The `_out` rule: nothing stale survives, whichever way this returns.
+        okm.zeroize();
+        if len == 0 {
+            return Err(KDFError::InvalidLength("a zero-length derivation is refused"));
+        }
+        if len > okm.capacity() {
+            return Err(KDFError::InvalidLength("the output buffer cannot hold len bytes"));
+        }
+
+        self.do_update(key_material.ref_to_bytes());
+        let filled = do_hazardous_operations(okm, |okm| {
+            let out = okm.ref_to_bytes_mut()?;
+            self.finish_xof_into(&finish_token(), &mut out[..len]);
+            Ok(())
+        });
+        let labelled = filled.and_then(|()| {
+            label_kdf_output(
+                &[key_material],
+                len,
+                DERIVE_KEY_SEED_LEN,
+                Self::MAX_SECURITY_STRENGTH,
+                okm,
+            )
+        });
+        // The key is in `okm` by now, so the error path's promise is kept here, although no
+        // setter fails on a buffer that passed the checks above.
+        if labelled.is_err() {
+            okm.zeroize();
+        }
+        labelled?;
+        Ok(len)
     }
 
     /// Ends the input where the hasher sits and returns the squeezer [`XOF::into_squeezer`]

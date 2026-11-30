@@ -7,9 +7,7 @@ use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 };
 use bouncycastle_core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle_ec::ed::ed25519::{
-    Ed25519PrivateKey, Ed25519PublicKey, keypair_consistency_check,
-};
+use bouncycastle_ec::ed25519::{Ed25519PrivateKey, Ed25519PublicKey, keypair_consistency_check};
 
 // (test name, secret key, public key, message, signature)
 const RFC8032_ED25519: &[(&str, &str, &str, &str, &str)] = &[

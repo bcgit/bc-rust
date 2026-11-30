@@ -90,7 +90,7 @@ fn every_form_takes_any_length_and_agrees_with_the_pair() {
             written += dec.do_decrypt_out(piece, &mut opened[written..]).unwrap();
         }
         assert_eq!(written, len, "len {len}: the payload is released, the tag held");
-        assert_eq!(dec.do_decrypt_final().unwrap().1, 0);
+        assert_eq!(dec.do_decrypt_final().unwrap().len(), 0);
         assert_eq!(opened, msg, "len {len}: streamed round trip");
     }
 }

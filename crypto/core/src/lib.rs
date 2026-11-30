@@ -3,8 +3,8 @@
 //! # Features
 //!
 //! * `alloc` gates everything that needs a heap: the one-shots that return a `Vec`, a `String`
-//!   or a `Box<dyn KeyMaterialTrait>`, and the `_boxed` finals of the worker traits, which finish
-//!   a worker held as `Box<dyn ..>`.
+//!   or a `SecretVec`, and the `_boxed` finals of the worker traits, which finish a worker held
+//!   as `Box<dyn ..>`.
 //! * `std`, on by default, implies `alloc` and gates nothing of its own: the crate uses nothing
 //!   from `std`.
 //!

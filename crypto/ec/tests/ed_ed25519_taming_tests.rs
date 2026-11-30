@@ -21,7 +21,7 @@
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
-use bouncycastle_ec::ed::ed25519::Ed25519PublicKey;
+use bouncycastle_ec::ed25519::Ed25519PublicKey;
 
 // (number, message, public key, signature)
 const TAMING: &[(usize, &str, &str, &str)] = &[

@@ -351,11 +351,11 @@ pub(crate) fn encrypt_stream_bounded<E, const INIT_DATA_LEN: usize, const BLOCK_
         check_aligned::<BLOCK_LEN>(mode, total);
     }
     // The padded final block; under `NoPadding` an aligned message has none, and this reports 0.
-    let (last, last_len) = enc.do_encrypt_final().unwrap_or_else(|e| {
+    let last = enc.do_encrypt_final().unwrap_or_else(|e| {
         eprintln!("Error: encryption failed: {e:?}");
         exit(-1);
     });
-    write_bytes_or_hex(&last[..last_len], output_hex);
+    write_bytes_or_hex(&last, output_hex);
 
     finish(output_hex);
 }

@@ -16,7 +16,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::MACGenerationKey;
 use bouncycastle_core::traits::{Algorithm, KDF};
-use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key};
+use bouncycastle_digest::sha3::{KMAC128Key, KMAC256Key};
 use bouncycastle_symmetric::kbkdf::{KDF_KMAC128, KDF_KMAC256, MAX_KMAC_KDK_LEN};
 use common::{hex_value, random};
 use std::collections::HashMap;
@@ -75,20 +75,20 @@ fn is_kmac_of_the_context_at_the_length() {
     let kdf = KDF_KMAC128::new(label);
     assert_eq!(kdf.label(), label);
     assert_eq!(
-        kdf.derive_key(&k_in, context, 32).unwrap().ref_to_bytes(),
+        kdf.derive_key::<32>(&k_in, context).unwrap().ref_to_bytes(),
         &KMAC128Key::<32>::from_key_material_with_customization_allow_weak(&mac_key, label)
             .unwrap()
             .mac(context)[..]
     );
     assert_eq!(
-        kdf.derive_key(&k_in, context, 48).unwrap().ref_to_bytes(),
+        kdf.derive_key::<48>(&k_in, context).unwrap().ref_to_bytes(),
         &KMAC128Key::<48>::from_key_material_with_customization_allow_weak(&mac_key, label)
             .unwrap()
             .mac(context)[..]
     );
     let kdf = KDF_KMAC256::new(label);
     assert_eq!(
-        kdf.derive_key(&k_in, context, 64).unwrap().ref_to_bytes(),
+        kdf.derive_key::<64>(&k_in, context).unwrap().ref_to_bytes(),
         &KMAC256Key::<64>::from_key_material_with_customization(&mac_key, label)
             .unwrap()
             .mac(context)[..]
@@ -96,7 +96,7 @@ fn is_kmac_of_the_context_at_the_length() {
     // The default has the empty Label.
     assert_eq!(KDF_KMAC256::default().label(), b"");
     assert_eq!(
-        KDF_KMAC256::default().derive_key(&k_in, context, 64).unwrap().ref_to_bytes(),
+        KDF_KMAC256::default().derive_key::<64>(&k_in, context).unwrap().ref_to_bytes(),
         &KMAC256Key::<64>::from_key_material_with_customization(&mac_key, b"")
             .unwrap()
             .mac(context)[..]
@@ -105,27 +105,30 @@ fn is_kmac_of_the_context_at_the_length() {
     // L is bound: a shorter output is not a prefix of a longer one, and the Label and the
     // variant both change it.
     let kdf = KDF_KMAC128::new(label);
-    let long = kdf.derive_key(&k_in, context, 48).unwrap();
-    let short = kdf.derive_key(&k_in, context, 32).unwrap();
+    let long = kdf.derive_key::<48>(&k_in, context).unwrap();
+    let short = kdf.derive_key::<32>(&k_in, context).unwrap();
     assert_ne!(short.ref_to_bytes(), &long.ref_to_bytes()[..32]);
     assert_ne!(
-        KDF_KMAC128::new(b"KDF").derive_key(&k_in, context, 32).unwrap().ref_to_bytes(),
+        KDF_KMAC128::new(b"KDF").derive_key::<32>(&k_in, context).unwrap().ref_to_bytes(),
         short.ref_to_bytes()
     );
     assert_ne!(
-        KDF_KMAC256::new(label).derive_key(&k_in, context, 32).unwrap().ref_to_bytes(),
+        KDF_KMAC256::new(label).derive_key::<32>(&k_in, context).unwrap().ref_to_bytes(),
         short.ref_to_bytes()
     );
 
     // K_IN as two keys is their concatenation, and the description's engine is the same KDF.
     let (a, b) = (random(&key[..5]), random(&key[5..]));
     assert_eq!(
-        kdf.derive_key_from_multiple(&[&a, &b], context, 32).unwrap().ref_to_bytes(),
+        kdf.derive_key_from_multiple::<32>(&[&a, &b], context).unwrap().ref_to_bytes(),
         short.ref_to_bytes()
     );
     let engine = kdf.engine().unwrap();
     assert_eq!(engine.label(), label);
-    assert_eq!(engine.derive_key(&k_in, context, 32).unwrap().ref_to_bytes(), short.ref_to_bytes());
+    assert_eq!(
+        engine.derive_key::<32>(&k_in, context).unwrap().ref_to_bytes(),
+        short.ref_to_bytes()
+    );
 }
 
 /// The trait's suite cannot run as it is: it checks that a shorter output is a prefix, which
@@ -136,16 +139,18 @@ fn kdf_trait_behaviour() {
     let kdf = KDF_KMAC128::new(b"label");
     let dyn_kdf: &dyn KDF = &kdf;
     assert_eq!(dyn_kdf.alg_name(), "KDF-KMAC128");
+    let mut through_dyn = KeyMaterial::<40>::new();
+    assert_eq!(dyn_kdf.derive_key_out(&k_in, b"context", 40, &mut through_dyn), Ok(40));
     assert_eq!(
-        dyn_kdf.derive_key(&k_in, b"context", 40).unwrap().ref_to_bytes(),
-        kdf.derive_key(&k_in, b"context", 40).unwrap().ref_to_bytes()
+        through_dyn.ref_to_bytes(),
+        kdf.derive_key::<40>(&k_in, b"context").unwrap().ref_to_bytes()
     );
     assert_ne!(
-        kdf.derive_key(&k_in, b"", 40).unwrap().ref_to_bytes(),
-        kdf.derive_key(&k_in, b"context", 40).unwrap().ref_to_bytes()
+        kdf.derive_key::<40>(&k_in, b"").unwrap().ref_to_bytes(),
+        kdf.derive_key::<40>(&k_in, b"context").unwrap().ref_to_bytes()
     );
     // K_IN as two keys is their concatenation.
-    let expected = kdf.derive_key(&k_in, b"context", 40).unwrap();
+    let expected = kdf.derive_key::<40>(&k_in, b"context").unwrap();
     let (a, b) = (random(&[0x5A; 10]), random(&[0x5A; 22]));
     let mut out = KeyMaterial::<64>::new();
     assert_eq!(kdf.derive_key_from_multiple_out(&[&a, &b], b"context", 40, &mut out), Ok(40));
@@ -203,7 +208,8 @@ fn the_output_is_typed_from_the_key() {
         k
     };
     let label = |kdf: &dyn KDF, keys: &[&dyn KeyMaterialTrait], len: usize| {
-        let out = kdf.derive_key_from_multiple(keys, b"c", len).unwrap();
+        let mut out = KeyMaterial::<1024>::new();
+        kdf.derive_key_from_multiple_out(keys, b"c", len, &mut out).unwrap();
         (out.key_type(), out.security_strength())
     };
     let random = KeyType::CryptographicRandom;
@@ -250,7 +256,7 @@ fn a_copy_and_the_buffer_past_the_length() {
     assert_eq!(copy.label(), b"a label");
 
     let k_in = random(&[0x5A; 32]);
-    let expected = kdf.derive_key(&k_in, b"context", 40).unwrap();
+    let expected = kdf.derive_key::<40>(&k_in, b"context").unwrap();
     let mut exact = KeyMaterial::<40>::new();
     assert_eq!(kdf.derive_key_out(&k_in, b"context", 40, &mut exact), Ok(40));
     assert_eq!(exact.ref_to_bytes(), expected.ref_to_bytes());
@@ -269,7 +275,7 @@ fn a_copy_and_the_buffer_past_the_length() {
     let unstated =
         KeyMaterial::<64>::from_bytes_as_type(&[0x33; 64], KeyType::SharedSecret).unwrap();
     assert_eq!(unstated.security_strength(), SecurityStrength::None);
-    let out = kdf.derive_key(&unstated, b"context", 32).unwrap();
+    let out = kdf.derive_key::<32>(&unstated, b"context").unwrap();
     assert_eq!(
         (out.key_type(), out.security_strength()),
         (KeyType::Unknown, SecurityStrength::None)

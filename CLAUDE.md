@@ -129,8 +129,8 @@ A family crate holds its primitives as modules, each with the layout it had as a
 `bouncycastle-hybrid` (`crypto/hybrid`: `hpke`), `bouncycastle-modexp` (`crypto/modexp`: `rsa`),
 `bouncycastle-digest` (`crypto/digest`: `blake2`,
 `blake3`, `concatkdf`, `hkdf`, `hmac`, `pbkdf2`, `ripemd`, `scrypt`, `sha1`, `sha2`, `sha3`, `sm3`,
-`x963kdf`), `bouncycastle-ec` (`crypto/ec`: `dhkem`, `eccdh`, `ecdsa`, `ed`, `sm2`, `x25519`, `x448`, beside the
-curve arithmetic at the crate root), `bouncycastle-symmetric`
+`x963kdf`), `bouncycastle-ec` (`crypto/ec`: `dhkem`, `eccdh`, `ecdsa`, `ed25519`, `ed448`, `sm2`, `x25519`, `x448`, beside the
+curve arithmetic at the crate root; the two EdDSA modules are under the private `src/ed/` and re-exported), `bouncycastle-symmetric`
 (`crypto/symmetric`: `aes`, `aria`, `ascon`, `camellia`, `chacha20`, `chacha20_poly1305_aead`,
 `kbkdf`, `poly1305`, `sm4`, `tdes`, under the block cipher modes, padding, stream helpers and
 `BlockCipherKey` at its root, which live in the private module `src/framework/` and are
@@ -165,7 +165,7 @@ one that has features with `default-features = false`, so a `--no-default-featur
 umbrella, has no `std` and no allocator. Each of `core`, `digest`, `symmetric`, `ec`, `pqc`, `modexp`, `hybrid`, `rng`
 and the umbrella has `default = ["std"]`, `std` implying `alloc`, and both forwarding to the crates below, except that
 `rng`'s forward to nothing (see the third point). `alloc` gates everything that needs a heap (the `Vec`-, `String`- and
-`Box`-returning one-shots and the `_boxed` finals in `core`, scrypt's `derive_out` and the `Vec` one-shots in `digest` and
+`SecretVec`-returning one-shots and the `_boxed` finals in `core`, scrypt's `derive_key_out` and the `Vec` one-shots in `digest` and
 `symmetric`, `SP800_90A_DRBG::generate` in `rng`). Nothing is gated on `std` alone except `bouncycastle-rng`'s
 constructors that seed from the operating system (`new`, `new_from_os`, `Default`) and its optional `getrandom`
 dependency, so without `std` a DRBG is seeded by the caller (`hazmat::NewUninitialized`, then `instantiate`) and there

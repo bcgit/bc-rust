@@ -3,11 +3,11 @@
 
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::traits::{Algorithm, Hash, XOF, XOFSqueezer};
-use bouncycastle_digest::sha3::tuplehash::{
+use bouncycastle_digest::sha3::{CSHAKE128, SHAKEParams};
+use bouncycastle_digest::sha3::{
     TUPLEHASH_MAX_OUTPUT_LEN, TupleHash128, TupleHash256, TupleHashInternal, TupleHashXOF128,
     TupleHashXOF256,
 };
-use bouncycastle_digest::sha3::{CSHAKE128, SHAKEParams};
 
 /// Sec 5.1, the reason TupleHash exists: the boundaries between elements are part of the hash, so
 /// re-splitting the same bytes gives an unrelated result. Every other hash in this library has the

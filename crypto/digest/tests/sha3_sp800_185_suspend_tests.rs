@@ -11,9 +11,6 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{Hash, MACGenerator, MACVerifier, Suspendable, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::suspendable_state::TestFrameworkSuspendableState;
-use bouncycastle_digest::sha3::kmac::*;
-use bouncycastle_digest::sha3::parallelhash::*;
-use bouncycastle_digest::sha3::tuplehash::*;
 use bouncycastle_digest::sha3::*;
 use core::num::NonZeroUsize;
 

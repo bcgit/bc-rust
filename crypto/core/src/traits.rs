@@ -118,11 +118,11 @@ pub trait AEADCipherDecryptor<const NONCE_LEN: usize, const TAG_LEN: usize, cons
     ) -> Result<usize, SymmetricCipherError>;
 
     /// As [`do_decrypt_final_detached_out`](Self::do_decrypt_final_detached_out), returning
-    /// the final buffer together with the number of leading bytes of it that are plaintext, the
-    /// shape of [`SymmetricCipherDecryptor::do_decrypt_final`]. On failure no buffer is returned,
-    /// so nothing unauthenticated is left behind by this call. On success the plaintext is
-    /// returned by value, as from [`SymmetricCipherDecryptor::do_decrypt_final`];
-    /// [`do_decrypt_final_detached_out`](Self::do_decrypt_final_detached_out) leaves no copy.
+    /// the last bytes of the plaintext, as
+    /// [`SymmetricCipherDecryptor::do_decrypt_final`] does. On failure nothing is returned,
+    /// so nothing unauthenticated is left behind by this call. A move of the returned value may
+    /// leave a copy; [`do_decrypt_final_detached_out`](Self::do_decrypt_final_detached_out)
+    /// leaves none.
     ///
     /// # Errors
     /// As [`do_decrypt_final_detached_out`](Self::do_decrypt_final_detached_out).
@@ -132,14 +132,14 @@ pub trait AEADCipherDecryptor<const NONCE_LEN: usize, const TAG_LEN: usize, cons
     fn do_decrypt_final_detached(
         mut self,
         tag: &[u8; TAG_LEN],
-    ) -> Result<([u8; FINAL_LEN], usize), SymmetricCipherError>
+    ) -> Result<FinalBytes<FINAL_LEN>, SymmetricCipherError>
     where
         Self: Sized,
     {
         let mut plaintext = [0u8; FINAL_LEN];
         let data_len =
             self.finish_decrypt_detached_into(&FinishToken::new(), tag, &mut plaintext)?;
-        Ok((plaintext, data_len))
+        Ok(FinalBytes::new(plaintext, data_len))
     }
 
     /// An upper bound on the plaintext recovered from `ciphertext_len` bytes of ciphertext with
@@ -272,20 +272,20 @@ pub trait AEADCipherEncryptor<const NONCE_LEN: usize, const TAG_LEN: usize, cons
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError>;
 
     /// As [`do_encrypt_final_detached_out`](Self::do_encrypt_final_detached_out), returning
-    /// the final buffer, the number of leading bytes of it that are ciphertext, and the tag -- the
-    /// shape of [`SymmetricCipherEncryptor::do_encrypt_final`] with the tag alongside. Provided
+    /// the last bytes of the ciphertext and the tag: what
+    /// [`SymmetricCipherEncryptor::do_encrypt_final`] returns, with the tag alongside. Provided
     /// over the `_out` form, the other way round from the base trait's pair; see
     /// [`AEADCipherDecryptor::do_decrypt_final_detached`].
     fn do_encrypt_final_detached(
         mut self,
-    ) -> Result<([u8; FINAL_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError>
+    ) -> Result<(FinalBytes<FINAL_LEN>, [u8; TAG_LEN]), SymmetricCipherError>
     where
         Self: Sized,
     {
         let mut ciphertext = [0u8; FINAL_LEN];
         let (out_len, tag) =
             self.finish_encrypt_detached_into(&FinishToken::new(), &mut ciphertext)?;
-        Ok((ciphertext, out_len, tag))
+        Ok((FinalBytes::new(ciphertext, out_len), tag))
     }
 
     /// The exact ciphertext length for a `plaintext_len`-byte plaintext with the tag detached, i.e.
@@ -455,6 +455,71 @@ impl FinishToken {
     /// [`crate::hazmat::finish_token`].
     pub(crate) fn new() -> Self {
         Self(())
+    }
+}
+
+/// The last bytes of a message, as a cipher worker's by-value final returns them: a padded block,
+/// a tag, the plaintext a decryptor held back, or nothing. It dereferences to exactly the bytes
+/// that are output, so they are appended as `out.extend_from_slice(&last)`, and there is no
+/// buffer whose unused part could be taken for output.
+///
+/// `N` is the most a final can return, the worker's `FINAL_LEN`.
+///
+/// It is not a [`Secret`]: a decryptor's last bytes are plaintext, and they are not wiped on
+/// drop, are printed by `Debug`, and are compared in variable time. The `_out` finals write into
+/// a buffer the caller controls.
+///
+/// ```
+/// use bouncycastle_core::traits::FinalBytes;
+///
+/// fn append<const N: usize>(message: &mut Vec<u8>, last: FinalBytes<N>) {
+///     message.extend_from_slice(&last);
+/// }
+/// ```
+#[derive(Clone, Copy)]
+pub struct FinalBytes<const N: usize> {
+    buf: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> FinalBytes<N> {
+    /// The leading `len` bytes of `buf`; a `len` above `N` is taken as `N`.
+    pub(crate) fn new(buf: [u8; N], len: usize) -> Self {
+        Self { buf, len: len.min(N) }
+    }
+
+    /// The bytes that are output.
+    pub fn as_slice(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+impl<const N: usize> core::ops::Deref for FinalBytes<N> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+impl<const N: usize> AsRef<[u8]> for FinalBytes<N> {
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
+}
+
+/// Compares the bytes that are output, and nothing past them.
+impl<const N: usize> PartialEq for FinalBytes<N> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<const N: usize> Eq for FinalBytes<N> {}
+
+impl<const N: usize> Debug for FinalBytes<N> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("FinalBytes").field(&self.as_slice()).finish()
     }
 }
 
@@ -704,11 +769,6 @@ pub trait HashAlgParams: Algorithm {
     const PRE_HASH_STRENGTH_RULE: PreHashStrengthRule = PreHashStrengthRule::ENFORCED;
 }
 
-/// The most keying material the provided one-shots [`KDF::derive_key`] and
-/// [`KDF::derive_key_from_multiple`] return at once; the `_out` methods take any length the
-/// function and the buffer allow.
-pub const KDF_ONE_SHOT_MAX_LEN: usize = 1024;
-
 /// A key derivation function that already holds whatever parameters it has (HKDF its salt; the
 /// X9.63 KDF none), deriving keying material of a requested length from input
 /// keying material and a context string, SP 800-56C's `FixedInfo`. Every method takes `&self`,
@@ -768,55 +828,44 @@ pub trait KDF: AlgorithmInfo {
         output_key: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError>;
 
-    /// One-shot: `len` bytes, at most [`KDF_ONE_SHOT_MAX_LEN`], as new key material. Provided
-    /// over [`derive_key_out`](Self::derive_key_out). Only available with the `alloc` feature.
+    /// One-shot: `N` bytes of keying material, returned as a key of that length. Provided over
+    /// [`derive_key_out`](Self::derive_key_out), which is the form for a length chosen at run
+    /// time, for a `dyn KDF`, and for a caller that wants no copy of the key left by a move.
     ///
     /// # Errors
-    /// [`KDFError::InvalidLength`] if `len` exceeds [`KDF_ONE_SHOT_MAX_LEN`], else as
-    /// [`derive_key_out`](Self::derive_key_out).
-    #[cfg(feature = "alloc")]
-    fn derive_key(
+    /// As [`derive_key_out`](Self::derive_key_out) for a `len` of `N`.
+    fn derive_key<const N: usize>(
         &self,
         ikm: &dyn KeyMaterialTrait,
         fixed_info: &[u8],
-        len: usize,
-    ) -> Result<Box<dyn KeyMaterialTrait>, KDFError> {
-        if len > KDF_ONE_SHOT_MAX_LEN {
-            return Err(KDFError::InvalidLength(ONE_SHOT_TOO_LONG));
-        }
-        // Derived into the box, so that no copy of the key is left where it was made.
-        let mut output_key = Box::new(KeyMaterial::<KDF_ONE_SHOT_MAX_LEN>::new());
-        self.derive_key_out(ikm, fixed_info, len, &mut *output_key)?;
+    ) -> Result<KeyMaterial<N>, KDFError>
+    where
+        Self: Sized,
+    {
+        let mut output_key = KeyMaterial::<N>::new();
+        self.derive_key_out(ikm, fixed_info, N, &mut output_key)?;
         Ok(output_key)
     }
 
-    /// One-shot over [`derive_key_from_multiple_out`](Self::derive_key_from_multiple_out). Only
-    /// available with the `alloc` feature.
+    /// One-shot over [`derive_key_from_multiple_out`](Self::derive_key_from_multiple_out), as
+    /// [`derive_key`](Self::derive_key).
     ///
     /// # Errors
-    /// As [`derive_key`](Self::derive_key).
-    #[cfg(feature = "alloc")]
-    fn derive_key_from_multiple(
+    /// As [`derive_key_from_multiple_out`](Self::derive_key_from_multiple_out) for a `len` of
+    /// `N`.
+    fn derive_key_from_multiple<const N: usize>(
         &self,
         ikms: &[&dyn KeyMaterialTrait],
         fixed_info: &[u8],
-        len: usize,
-    ) -> Result<Box<dyn KeyMaterialTrait>, KDFError> {
-        if len > KDF_ONE_SHOT_MAX_LEN {
-            return Err(KDFError::InvalidLength(ONE_SHOT_TOO_LONG));
-        }
-        // Derived into the box, as in `derive_key`.
-        let mut output_key = Box::new(KeyMaterial::<KDF_ONE_SHOT_MAX_LEN>::new());
-        self.derive_key_from_multiple_out(ikms, fixed_info, len, &mut *output_key)?;
+    ) -> Result<KeyMaterial<N>, KDFError>
+    where
+        Self: Sized,
+    {
+        let mut output_key = KeyMaterial::<N>::new();
+        self.derive_key_from_multiple_out(ikms, fixed_info, N, &mut output_key)?;
         Ok(output_key)
     }
 }
-
-/// The one-shots' refusal of a length past [`KDF_ONE_SHOT_MAX_LEN`]; the `_out` forms take any
-/// length the function and the buffer allow.
-#[cfg(feature = "alloc")]
-const ONE_SHOT_TOO_LONG: &str =
-    "the KDF one-shots derive at most KDF_ONE_SHOT_MAX_LEN bytes; use the _out form for more";
 
 /// The decapsulating half of a KEM: the worker a decapsulating key hands out through
 /// [`DecapsulatingKey`](crate::kem_key::DecapsulatingKey). The key and any parameters the
@@ -1727,8 +1776,8 @@ pub trait SymmetricCipherDecryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
         out: &mut [u8; FINAL_LEN],
     ) -> Result<usize, SymmetricCipherError>;
 
-    /// As [`do_decrypt_final_out`](Self::do_decrypt_final_out), returning the final buffer
-    /// together with the number of leading bytes of it that are plaintext; the rest is 0.
+    /// As [`do_decrypt_final_out`](Self::do_decrypt_final_out), returning the last bytes of the
+    /// plaintext.
     ///
     /// The plaintext is returned by value, so the copies of it the move leaves on the stack are
     /// not wiped. [`do_decrypt_final_out`](Self::do_decrypt_final_out) writes straight into the
@@ -1736,13 +1785,13 @@ pub trait SymmetricCipherDecryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
     ///
     /// # Errors
     /// As [`do_decrypt_final_out`](Self::do_decrypt_final_out).
-    fn do_decrypt_final(mut self) -> Result<([u8; FINAL_LEN], usize), SymmetricCipherError>
+    fn do_decrypt_final(mut self) -> Result<FinalBytes<FINAL_LEN>, SymmetricCipherError>
     where
         Self: Sized,
     {
         let mut plaintext = [0u8; FINAL_LEN];
         let data_len = self.finish_decrypt_into(&FinishToken::new(), &mut plaintext)?;
-        Ok((plaintext, data_len))
+        Ok(FinalBytes::new(plaintext, data_len))
     }
 
     /// [`do_decrypt_final`](Self::do_decrypt_final) for a worker held as
@@ -1756,10 +1805,10 @@ pub trait SymmetricCipherDecryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
     #[cfg(feature = "alloc")]
     fn do_decrypt_final_boxed(
         mut self: Box<Self>,
-    ) -> Result<([u8; FINAL_LEN], usize), SymmetricCipherError> {
+    ) -> Result<FinalBytes<FINAL_LEN>, SymmetricCipherError> {
         let mut plaintext = [0u8; FINAL_LEN];
         let data_len = self.finish_decrypt_into(&FinishToken::new(), &mut plaintext)?;
-        Ok((plaintext, data_len))
+        Ok(FinalBytes::new(plaintext, data_len))
     }
 
     /// An upper bound on the plaintext recovered from `ciphertext_len` bytes of ciphertext, i.e.
@@ -1858,21 +1907,21 @@ pub trait SymmetricCipherEncryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
     }
 
     /// Finishes the encryption, consuming the encryptor: pads and encrypts whatever was buffered,
-    /// or computes the tag, and returns the final buffer together with the number of leading bytes
-    /// of it that are ciphertext -- the last bytes of the message. For most ciphers that is always
-    /// `FINAL_LEN` (the padded block, the tag); a padding scheme that adds nothing to aligned data
-    /// returns 0 for an aligned message. The remainder of the buffer is not output.
+    /// or computes the tag, and returns the last bytes of the message. For most ciphers that is
+    /// always `FINAL_LEN` of them (the padded block, the tag); a padding scheme that adds nothing
+    /// to aligned data returns none for an aligned message.
     ///
     /// # Errors
     /// [`SymmetricCipherError::PaddingError`] if the buffered data cannot be finished -- with a
     /// scheme that adds no padding, a message that is not a whole number of blocks -- and
     /// [`SymmetricCipherError::StateError`] from an implementor whose message length is fixed by
     /// its type (see [`AEADCipherEncryptor`]) that was given less than it.
-    fn do_encrypt_final(mut self) -> Result<([u8; FINAL_LEN], usize), SymmetricCipherError>
+    fn do_encrypt_final(mut self) -> Result<FinalBytes<FINAL_LEN>, SymmetricCipherError>
     where
         Self: Sized,
     {
-        self.finish_encrypt(&FinishToken::new())
+        let (last, len) = self.finish_encrypt(&FinishToken::new())?;
+        Ok(FinalBytes::new(last, len))
     }
 
     /// [`do_encrypt_final`](Self::do_encrypt_final) for a worker held as
@@ -1884,13 +1933,15 @@ pub trait SymmetricCipherEncryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
     #[cfg(feature = "alloc")]
     fn do_encrypt_final_boxed(
         mut self: Box<Self>,
-    ) -> Result<([u8; FINAL_LEN], usize), SymmetricCipherError> {
-        self.finish_encrypt(&FinishToken::new())
+    ) -> Result<FinalBytes<FINAL_LEN>, SymmetricCipherError> {
+        let (last, len) = self.finish_encrypt(&FinishToken::new())?;
+        Ok(FinalBytes::new(last, len))
     }
 
     /// Finishes the encryption where the worker sits: the one finishing method an implementor
-    /// writes, with [`do_encrypt_final`](Self::do_encrypt_final)'s contract. Callable only by
-    /// the provided finals; see [`FinishToken`].
+    /// writes, with [`do_encrypt_final`](Self::do_encrypt_final)'s contract, returning a buffer
+    /// and the number of leading bytes of it that are output. Callable only by the provided
+    /// finals; see [`FinishToken`].
     fn finish_encrypt(
         &mut self,
         token: &FinishToken,

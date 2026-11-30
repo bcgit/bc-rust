@@ -158,11 +158,10 @@
 //! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut HashDRBG_SHA512::new_from_os())?;
 //! let raw = sk.sign(b"message", (), &mut HashDRBG_SHA512::new_from_os())?;
 //! let mut encoded = [0u8; der::max_len(32)];
-//! let len = der::encode(&raw[..32], &raw[32..], &mut encoded);
+//! let len = der::encode(&raw, &mut encoded)?;
 //!
 //! let mut decoded = [0u8; 64];
-//! let (r, s) = decoded.split_at_mut(32);
-//! der::decode(&encoded[..len], r, s)?;
+//! der::decode(&encoded[..len], &mut decoded)?;
 //! pk.verify(b"message", (), &decoded)?;
 //! # Ok::<(), bouncycastle_core::errors::SignatureError>(())
 //! ```

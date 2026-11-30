@@ -65,7 +65,7 @@ fn run<H: HMACParams>(name: &str) {
     let iterations = NonZeroU32::new(black_box(1_000)).unwrap();
     let mut out = KeyMaterial::<64>::new();
     measure(|| {
-        PBKDF2::<H>::derive_out(&password, &salt, iterations, 64, &mut out).unwrap();
+        PBKDF2::<H>::derive_key_out(&password, &salt, iterations, 64, &mut out).unwrap();
     });
     print!("{:x?}", out.ref_to_bytes());
 }

@@ -134,8 +134,8 @@ fn enc_chunked(key: &[u8; 16], nonce: &[u8; 16], ad: &[u8], pt: &[u8], chunk: us
         let n = enc.do_encrypt_out(piece, &mut buf).unwrap();
         out.extend_from_slice(&buf[..n]);
     }
-    let (last, n) = enc.do_encrypt_final().unwrap();
-    out.extend_from_slice(&last[..n]);
+    let last = enc.do_encrypt_final().unwrap();
+    out.extend_from_slice(&last);
     out
 }
 
@@ -157,8 +157,8 @@ fn dec_chunked(
         let n = dec.do_decrypt_out(piece, &mut buf)?;
         out.extend_from_slice(&buf[..n]);
     }
-    let (last, n) = dec.do_decrypt_final()?;
-    out.extend_from_slice(&last[..n]);
+    let last = dec.do_decrypt_final()?;
+    out.extend_from_slice(&last);
     Ok(out)
 }
 
@@ -247,8 +247,8 @@ fn aead_chunked_aad_matches_one_shot() {
         }
         let mut out = vec![0u8; pt.len() + 16];
         let n = e.do_encrypt_out(&pt, &mut out[..pt.len()]).unwrap();
-        let (last, m) = e.do_encrypt_final().unwrap();
-        out[n..n + m].copy_from_slice(&last[..m]);
+        let last = e.do_encrypt_final().unwrap();
+        out[n..n + last.len()].copy_from_slice(&last);
         assert_eq!(out, ct_ref, "chunked AAD mismatch (chunk={chunk})");
     }
 }
@@ -271,8 +271,8 @@ fn inplace_streaming_matches_one_shot() {
             for piece in buf.chunks_mut(chunk) {
                 e.do_encrypt_inplace(piece);
             }
-            let (last, n) = e.do_encrypt_final().unwrap();
-            buf.extend_from_slice(&last[..n]);
+            let last = e.do_encrypt_final().unwrap();
+            buf.extend_from_slice(&last);
             assert_eq!(buf, ct_ref, "in-place encrypt mismatch (pt_len={pt_len}, chunk={chunk})");
 
             let mut d = km.create_decryptor(&NONCE);
@@ -283,8 +283,8 @@ fn inplace_streaming_matches_one_shot() {
                 let n = d.do_decrypt_inplace(piece);
                 back.extend_from_slice(&piece[..n]);
             }
-            let (last, n) = d.do_decrypt_final().unwrap();
-            back.extend_from_slice(&last[..n]);
+            let last = d.do_decrypt_final().unwrap();
+            back.extend_from_slice(&last);
             assert_eq!(back, pt, "in-place decrypt mismatch (pt_len={pt_len}, chunk={chunk})");
 
             // The two decrypt forms interleave, since they share the hold-back.
@@ -302,8 +302,8 @@ fn inplace_streaming_matches_one_shot() {
                     back.extend_from_slice(&out[..n]);
                 }
             }
-            let (last, n) = d.do_decrypt_final().unwrap();
-            back.extend_from_slice(&last[..n]);
+            let last = d.do_decrypt_final().unwrap();
+            back.extend_from_slice(&last);
             assert_eq!(back, pt, "mixed decrypt mismatch (pt_len={pt_len}, chunk={chunk})");
         }
     }
@@ -590,7 +590,7 @@ fn aead128_tagged_and_direct_layouts_agree() {
         let mut tagged_pt = vec![0u8; tagged_out.len()];
         let got = tagged_dec.do_decrypt_out(&tagged_out, &mut tagged_pt).unwrap();
         assert_eq!(got, pt_len, "pt_len {pt_len}: all but the tag is released");
-        let (_, data_len) = tagged_dec.do_decrypt_final().unwrap();
+        let data_len = tagged_dec.do_decrypt_final().unwrap().len();
         assert_eq!(data_len, 0, "pt_len {pt_len}: nothing but the tag was held back");
         assert_eq!(&tagged_pt[..got], &pt[..], "pt_len {pt_len}: tagged decrypt round trip");
 

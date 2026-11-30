@@ -66,6 +66,13 @@ use bouncycastle_utils::{ct, min};
 use core::cmp::{Ordering, PartialOrd};
 use core::fmt;
 
+#[cfg(feature = "alloc")]
+use alloc::{vec, vec::Vec};
+#[cfg(feature = "alloc")]
+use bouncycastle_utils::secret::zeroize_in_place;
+#[cfg(feature = "alloc")]
+use core::ops::{Deref, DerefMut};
+
 /// For when it is necessary to get a zero-length dummy key (an empty HMAC salt, for example).
 pub type KeyMaterial0 = KeyMaterial<0>;
 /// Named type for a 128-bit (16-byte) key, for convenience.
@@ -733,6 +740,110 @@ impl<const KEY_LEN: usize> fmt::Debug for KeyMaterial<KEY_LEN> {
     }
 }
 
+/// Secret bytes whose length is known only at run time, on the heap: what [`Secret`] is for a
+/// value of fixed size. The bytes are zeroized when it is dropped, are redacted from `Debug` and
+/// `Display`, and are compared in constant time. Like [`Secret`] it carries no key type and no
+/// security strength: it is what a key unwrapped from a ciphertext of run-time length comes back
+/// in, where nothing is known of how the bytes were made.
+///
+/// It dereferences to the bytes. Its length is public, and is what a comparison of two of
+/// different lengths reveals.
+///
+/// Only available with the `alloc` feature.
+///
+/// # 🚨 Security Considerations 🚨
+///
+/// As with [`Secret`], only this copy is wiped: bytes copied out of it (`to_vec()`, a `Vec` it is
+/// extended into) are the caller's to zeroize.
+#[cfg(feature = "alloc")]
+pub struct SecretVec {
+    /// Never reallocated, and wiped in full on drop, the part past `len` included.
+    buf: Vec<u8>,
+    len: usize,
+}
+
+#[cfg(feature = "alloc")]
+impl SecretVec {
+    /// `len` zero bytes, to be written in place through `DerefMut`, so that no unprotected copy
+    /// of the secret is made on the way in.
+    pub fn new(len: usize) -> Self {
+        Self { buf: vec![0u8; len], len }
+    }
+
+    /// Shortens the secret to its first `len` bytes; a `len` at or above the current length
+    /// changes nothing. The bytes cut off stay allocated, out of reach, until the drop wipes
+    /// them.
+    pub fn truncate(&mut self, len: usize) {
+        self.len = *min(&self.len, &len);
+    }
+
+    /// Overwrites every byte with zero, those [`truncate`](Self::truncate) cut off included;
+    /// the length is unchanged. Done on drop; call it to scrub the value early.
+    pub fn zeroize(&mut self) {
+        for byte in self.buf.iter_mut() {
+            zeroize_in_place(byte);
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Drop for SecretVec {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Deref for SecretVec {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.buf[..self.len]
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl DerefMut for SecretVec {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut self.buf[..self.len]
+    }
+}
+
+/// Constant-time in the bytes; two secrets of different lengths are unequal.
+#[cfg(feature = "alloc")]
+impl PartialEq for SecretVec {
+    fn eq(&self, other: &Self) -> bool {
+        ct::ct_eq_bytes(self, other)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Eq for SecretVec {}
+
+/// Constant-time in the bytes; a slice of another length is unequal.
+#[cfg(feature = "alloc")]
+impl PartialEq<[u8]> for SecretVec {
+    fn eq(&self, other: &[u8]) -> bool {
+        ct::ct_eq_bytes(self, other)
+    }
+}
+
+/// Redacting: prints the length but never the contents.
+#[cfg(feature = "alloc")]
+impl fmt::Debug for SecretVec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SecretVec(<{} bytes redacted>)", self.len)
+    }
+}
+
+/// Redacting: never prints the contents.
+#[cfg(feature = "alloc")]
+impl fmt::Display for SecretVec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("<redacted>")
+    }
+}
+
 /* Hazardous Operations Runner */
 
 /// Internal-use trait holding the low-level hazardous-operations guard toggle.
@@ -743,7 +854,7 @@ impl<const KEY_LEN: usize> fmt::Debug for KeyMaterial<KEY_LEN> {
 ///
 /// This is a supertrait of [`KeyMaterialTrait`], so anything that implements [`KeyMaterialTrait`]
 /// also implements this. [`KeyMaterialTrait`] therefore stays dyn-compatible (both methods here are
-/// object-safe), which matters because `Box<dyn KeyMaterialTrait>` is used widely as a return type.
+/// object-safe), which matters because `&dyn KeyMaterialTrait` is what the KDF and key traits take.
 pub(crate) trait KeyMaterialInternalTrait {
     /// Whether this instance is currently allowed to perform potentially hazardous operations.
     fn allows_hazardous_operations(&self) -> bool;
@@ -774,5 +885,23 @@ impl<const KEY_LEN: usize> KeyMaterialInternalTrait for KeyMaterial<KEY_LEN> {
     }
     fn drop_hazardous_operations(&mut self) {
         self.allow_hazardous_operations = false;
+    }
+}
+
+#[cfg(all(test, feature = "alloc"))]
+mod tests {
+    use super::SecretVec;
+
+    /// The bytes `truncate` cuts off are out of reach through the public API, so that
+    /// `zeroize`, which the drop runs, wipes them too is checked on the private buffer.
+    #[test]
+    fn zeroize_wipes_the_bytes_truncate_cut_off() {
+        let mut secret = SecretVec::new(4);
+        secret.copy_from_slice(&[1, 2, 3, 4]);
+        secret.truncate(2);
+        assert_eq!(secret.buf, [1, 2, 3, 4], "truncate keeps the allocation as it was");
+        secret.zeroize();
+        assert_eq!(secret.buf, [0, 0, 0, 0]);
+        assert_eq!(secret.len, 2);
     }
 }

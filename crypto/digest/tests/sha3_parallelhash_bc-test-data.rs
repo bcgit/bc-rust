@@ -9,9 +9,9 @@ use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
+use bouncycastle_digest::sha3::ParallelHashXOFInternal;
 use bouncycastle_digest::sha3::SHAKEParams;
-use bouncycastle_digest::sha3::parallelhash::ParallelHashXOFInternal;
-use bouncycastle_digest::sha3::parallelhash::{
+use bouncycastle_digest::sha3::{
     ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
 };
 use core::num::NonZeroUsize;

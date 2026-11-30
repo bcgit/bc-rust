@@ -1,49 +1,4 @@
-//! ParallelHash, the parallelisable hash of NIST SP 800-185 Sec 6: the input is cut into
-//! `B`-byte blocks, each block is hashed on its own, and the block hashes go through one cSHAKE
-//! under the function name "ParallelHash" (Sec 6.1). The block size is part of the function, as
-//! the customization string and the output length are.
-//!
-//! # ParallelHash
-//!
-//!```
-//! # #[cfg(feature = "alloc")] {
-//! use core::num::NonZeroUsize;
-//! use bouncycastle_core::traits::Hash;
-//! use bouncycastle_digest::sha3::parallelhash::ParallelHash128;
-//!
-//! let block_size = NonZeroUsize::new(8192).unwrap();
-//! let output: Vec<u8> = ParallelHash128::new(block_size, b"", 32).unwrap().hash(b"Hello, world!");
-//! # }
-//! ```
-//!
-//! # ParallelHashXOF
-//! ParallelHashXOF, is an arbitrary-output-length form of ParallelHash and it implements the [`XOF`] trait.
-//! It is a separate function from its fixed-length counterpart since its *final* read (the inherent `xof`,
-//! [`XOFSqueezer::do_output_final`]) binds its output length so that outputs of different lengths,
-//! even over the same input, are completely unrelated (ie they don't have the problem that one is
-//! a prefix of the other).
-//!
-//! See [`ParallelHash128`] for detail.
-//!
-//! Example of `ParallelHashXOF128`:
-//! ```
-//! # #[cfg(feature = "alloc")] {
-//! use core::num::NonZeroUsize;
-//! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
-//! use bouncycastle_digest::sha3::parallelhash::{ParallelHash128, ParallelHashXOF128};
-//!
-//! let block_size = NonZeroUsize::new(8192).unwrap();
-//! let mut parallelhash = ParallelHashXOF128::new(block_size, b"");
-//! parallelhash.do_update(b"Hello, world!");
-//! let mut squeezer = parallelhash.into_squeezer();
-//! let first: Vec<u8> = squeezer.do_output(16);
-//! let more: Vec<u8> = squeezer.do_output(1024);
-//!
-//! let bound: Vec<u8> = ParallelHashXOF128::new(block_size, b"").xof(b"Hello, world!", 32);
-//! assert_eq!(bound, ParallelHash128::new(block_size, b"", 32).unwrap().hash(b"Hello, world!"));
-//! assert_ne!(bound[..16], first[..]);
-//! # }
-//! ```
+//! ParallelHash, the parallelisable hash of NIST SP 800-185 Sec 6.
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -86,7 +41,7 @@ const PARALLEL_STATE_LEN: usize = CSHAKE_COMPONENT_LEN + SHA3_FAMILY_STATE_LEN +
 const PARALLELHASH_FUNCTION_NAME: &[u8] = b"ParallelHash";
 
 /// The largest `output_len` [`ParallelHashInternal::new`] accepts, and the bound a resumed state
-/// is held to; see [`crate::sha3::tuplehash::TUPLEHASH_MAX_OUTPUT_LEN`] for the reasoning, which is the
+/// is held to; see [`crate::sha3::TUPLEHASH_MAX_OUTPUT_LEN`] for the reasoning, which is the
 /// same here (Sec 6.3.1 step 5 encodes `L` in bits).
 pub const PARALLELHASH_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
 
@@ -372,7 +327,7 @@ impl<PARAMS: SHAKEParams> ParallelHashXOFInternal<PARAMS> {
 
     /// Ends the input phase where the sponge sits and lends out its squeezing half:
     /// [`XOF::into_squeezer`] without the move, as
-    /// [`KMACXOFInternal::finish_squeezer`](crate::sha3::kmac::KMACXOFInternal::finish_squeezer)
+    /// [`KMACXOFInternal::finish_squeezer`](crate::sha3::KMACXOFInternal::finish_squeezer)
     /// does. The squeezer reads as the one [`XOF::into_squeezer`] returns: a first read through
     /// [`XOFSqueezer::do_output_final`] is the fixed-length ParallelHash of that length. Afterwards
     /// the value is finished (see [`FinishToken`]): a second call continues the stream the first

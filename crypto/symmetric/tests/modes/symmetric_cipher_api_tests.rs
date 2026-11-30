@@ -82,10 +82,9 @@ fn the_two_apis_agree_byte_for_byte() {
             let mut dec_as_sym = key.create_decryptor(&init);
             let mut out = vec![0u8; plaintext.len()];
             let n = dec_as_sym.do_decrypt_out(&in_place, &mut out).unwrap();
-            let (last, last_len) = dec_as_sym.do_decrypt_final().unwrap();
+            let last = dec_as_sym.do_decrypt_final().unwrap();
             assert_eq!(n, plaintext.len(), "{name}, len {len}: everything is released immediately");
-            assert_eq!(last, [0u8; 0], "{name}: a stream cipher has no final output");
-            assert_eq!(last_len, 0, "{name}: ...and none of it is data");
+            assert_eq!(last.len(), 0, "{name}: a stream cipher has no final output");
             assert_eq!(out, plaintext, "{name}, len {len}: the two APIs must agree");
         }
     }

@@ -15,7 +15,7 @@ use bouncycastle_core::errors::MACError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{MACGenerationKey, MACVerificationKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key};
+use bouncycastle_digest::sha3::{KMAC128Key, KMAC256Key};
 
 /// The longest key in either file is 129 bytes.
 const MAX_KEY_LEN: usize = 160;

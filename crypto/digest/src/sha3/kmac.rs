@@ -1,62 +1,4 @@
 //! KMAC, the Keccak Message Authentication Code of NIST SP 800-185 Sec 4.
-//!
-//! # KMAC
-//! KMAC is reached through a [`KMAC128Key`] / [`KMAC256Key`], which hands out [`MACGenerator`] /
-//! [`MACVerifier`] workers. The key takes material tagged [`KeyType::MACKey`]; its const parameter
-//! is the output length `L` in bytes, 32 for `KMAC128Key` and 64 for `KMAC256Key` unless named,
-//! bound into the function rather than a truncation of it (see [`KMAC128`]), and
-//! [`KMACKeyInternal::from_key_material_with_customization`] chooses `S`:
-//! ```
-//! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
-//! use bouncycastle_core::traits::MACGenerator;
-//! use bouncycastle_digest::sha3::kmac::KMAC128Key;
-//!
-//! let material = KeyMaterial256::from_bytes_as_type(&[0x42u8; 32], KeyType::MACKey).unwrap();
-//! let key: KMAC128Key = KMAC128Key::from_key_material(&material).unwrap();
-//!
-//! let tag: [u8; 32] = key.mac(b"Hello, world!");
-//! assert!(key.verify(b"Hello, world!", &tag).is_ok());
-//!
-//! // 16-byte tags, under a customization string: a different function, so a different key.
-//! let short =
-//!     KMAC128Key::<16>::from_key_material_with_customization(&material, b"My Tagged Application")
-//!         .unwrap();
-//! let mut kmac = short.create_generator();
-//! kmac.do_update(b"Hello, ");
-//! kmac.do_update(b"world!");
-//! let tag: [u8; 16] = kmac.do_final();
-//! ```
-//!
-//! # KMACXOF
-//! KMACXOF, is an arbitrary-output-length form of KMAC and it implements the [`XOF`] trait.
-//! It is a separate function from its fixed-length counterpart since its *final* read (the inherent `xof`,
-//! [`XOFSqueezer::do_output_final`]) binds its output length so that outputs of different lengths,
-//! even over the same input, are completely unrelated (ie they don't have the problem that one is
-//! a prefix of the other).
-//!
-//! See [`KMACXOF128`] for detail.
-//!
-//! Example of `KMACXOF128`:
-//! ```
-//! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
-//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
-//! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
-//! use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMACXOF128};
-//!
-//! let key = KeyMaterial256::from_bytes_as_type(&[0x42u8; 32], KeyType::MACKey).unwrap();
-//!
-//! let mut kmac = KMACXOF128::new(&key, b"", false).unwrap();
-//! kmac.do_update(b"Hello, world!");
-//! let mut squeezer = kmac.into_squeezer();
-//! let first: Vec<u8> = squeezer.do_output(16);
-//! let more: Vec<u8> = squeezer.do_output(1024);
-//!
-//! // A final read of 32 bytes is KMAC128 at its nominal length, not a prefix of the stream above.
-//! let bound: Vec<u8> = KMACXOF128::new(&key, b"", false).unwrap().xof(b"Hello, world!", 32);
-//! assert_eq!(bound, KMAC128Key::<32>::from_key_material(&key).unwrap().mac(b"Hello, world!"));
-//! assert_ne!(bound[..16], first[..]);
-//! ```
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -113,7 +55,7 @@ pub const KMAC_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
 /// ```compile_fail,E0080
 /// use bouncycastle_core::direction::Decrypting;
 /// use bouncycastle_core::traits::{MACVerifier, Suspendable};
-/// use bouncycastle_digest::sha3::kmac::{KMAC128, SUSPENDED_KMAC_STATE_LEN};
+/// use bouncycastle_digest::sha3::{KMAC128, SUSPENDED_KMAC_STATE_LEN};
 ///
 /// let forged = [0u8; SUSPENDED_KMAC_STATE_LEN];
 /// if let Ok(verifier) = KMAC128::<Decrypting, 0>::from_suspended(forged) {
@@ -126,7 +68,7 @@ pub const KMAC_MAX_OUTPUT_LEN: usize = (u64::MAX / 8) as usize;
 /// ```compile_fail,E0080
 /// use bouncycastle_core::direction::Encrypting;
 /// use bouncycastle_core::traits::{MACGenerator, Suspendable};
-/// use bouncycastle_digest::sha3::kmac::{KMAC128, SUSPENDED_KMAC_STATE_LEN};
+/// use bouncycastle_digest::sha3::{KMAC128, SUSPENDED_KMAC_STATE_LEN};
 ///
 /// let forged = [0u8; SUSPENDED_KMAC_STATE_LEN];
 /// if let Ok(generator) = KMAC128::<Encrypting, 3>::from_suspended(forged) {

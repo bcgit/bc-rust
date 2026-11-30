@@ -10,7 +10,7 @@ use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, Hash, KDF, XOFSqueezer};
-use bouncycastle_digest::sha3::kmac::KMACXOFInternal;
+use bouncycastle_digest::sha3::KMACXOFInternal;
 use bouncycastle_digest::sha3::{SHAKE128Params, SHAKE256Params, SHAKEParams};
 use core::marker::PhantomData;
 

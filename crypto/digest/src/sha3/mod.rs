@@ -118,11 +118,154 @@
 //! "used by NIST to define functions based on cSHAKE. When no function other than cSHAKE is
 //! desired, N is set to the empty string." Pass `N` empty and put everything of your own in `S`.
 //!
-//! See:
+//! ### KMAC
+//! KMAC is reached through a [`KMAC128Key`] / [`KMAC256Key`], which hands out [`MACGenerator`] /
+//! [`MACVerifier`] workers. The key takes material tagged [`KeyType::MACKey`]; its const parameter
+//! is the output length `L` in bytes, 32 for `KMAC128Key` and 64 for `KMAC256Key` unless named,
+//! bound into the function rather than a truncation of it (see [`KMAC128`]), and
+//! [`KMACKeyInternal::from_key_material_with_customization`] chooses `S`:
+//! ```
+//! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
+//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
+//! use bouncycastle_core::traits::MACGenerator;
+//! use bouncycastle_digest::sha3::KMAC128Key;
 //!
-//! * [`kmac`]
-//! * [`parallelhash`]
-//! * [`tuplehash`]
+//! let material = KeyMaterial256::from_bytes_as_type(&[0x42u8; 32], KeyType::MACKey).unwrap();
+//! let key: KMAC128Key = KMAC128Key::from_key_material(&material).unwrap();
+//!
+//! let tag: [u8; 32] = key.mac(b"Hello, world!");
+//! assert!(key.verify(b"Hello, world!", &tag).is_ok());
+//!
+//! // 16-byte tags, under a customization string: a different function, so a different key.
+//! let short =
+//!     KMAC128Key::<16>::from_key_material_with_customization(&material, b"My Tagged Application")
+//!         .unwrap();
+//! let mut kmac = short.create_generator();
+//! kmac.do_update(b"Hello, ");
+//! kmac.do_update(b"world!");
+//! let tag: [u8; 16] = kmac.do_final();
+//! ```
+//!
+//! ### KMACXOF
+//! KMACXOF, is an arbitrary-output-length form of KMAC and it implements the [`XOF`] trait.
+//! It is a separate function from its fixed-length counterpart since its *final* read (the inherent `xof`,
+//! [`XOFSqueezer::do_output_final`]) binds its output length so that outputs of different lengths,
+//! even over the same input, are completely unrelated (ie they don't have the problem that one is
+//! a prefix of the other).
+//!
+//! See [`KMACXOF128`] for detail.
+//!
+//! Example of `KMACXOF128`:
+//! ```
+//! use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
+//! use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
+//! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
+//! use bouncycastle_digest::sha3::{KMAC128Key, KMACXOF128};
+//!
+//! let key = KeyMaterial256::from_bytes_as_type(&[0x42u8; 32], KeyType::MACKey).unwrap();
+//!
+//! let mut kmac = KMACXOF128::new(&key, b"", false).unwrap();
+//! kmac.do_update(b"Hello, world!");
+//! let mut squeezer = kmac.into_squeezer();
+//! let first: Vec<u8> = squeezer.do_output(16);
+//! let more: Vec<u8> = squeezer.do_output(1024);
+//!
+//! // A final read of 32 bytes is KMAC128 at its nominal length, not a prefix of the stream above.
+//! let bound: Vec<u8> = KMACXOF128::new(&key, b"", false).unwrap().xof(b"Hello, world!", 32);
+//! assert_eq!(bound, KMAC128Key::<32>::from_key_material(&key).unwrap().mac(b"Hello, world!"));
+//! assert_ne!(bound[..16], first[..]);
+//! ```
+//!
+//! ### ParallelHash
+//! ParallelHash (SP 800-185 Sec 6) cuts the input into `B`-byte blocks, hashes each block on its
+//! own, and puts the block hashes through one cSHAKE under the function name "ParallelHash"
+//! (Sec 6.1). The block size is part of the function, as the customization string and the output
+//! length are.
+//!
+//!```
+//! # #[cfg(feature = "alloc")] {
+//! use core::num::NonZeroUsize;
+//! use bouncycastle_core::traits::Hash;
+//! use bouncycastle_digest::sha3::ParallelHash128;
+//!
+//! let block_size = NonZeroUsize::new(8192).unwrap();
+//! let output: Vec<u8> = ParallelHash128::new(block_size, b"", 32).unwrap().hash(b"Hello, world!");
+//! # }
+//! ```
+//!
+//! ### ParallelHashXOF
+//! ParallelHashXOF, is an arbitrary-output-length form of ParallelHash and it implements the [`XOF`] trait.
+//! It is a separate function from its fixed-length counterpart since its *final* read (the inherent `xof`,
+//! [`XOFSqueezer::do_output_final`]) binds its output length so that outputs of different lengths,
+//! even over the same input, are completely unrelated (ie they don't have the problem that one is
+//! a prefix of the other).
+//!
+//! See [`ParallelHash128`] for detail.
+//!
+//! Example of `ParallelHashXOF128`:
+//! ```
+//! # #[cfg(feature = "alloc")] {
+//! use core::num::NonZeroUsize;
+//! use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
+//! use bouncycastle_digest::sha3::{ParallelHash128, ParallelHashXOF128};
+//!
+//! let block_size = NonZeroUsize::new(8192).unwrap();
+//! let mut parallelhash = ParallelHashXOF128::new(block_size, b"");
+//! parallelhash.do_update(b"Hello, world!");
+//! let mut squeezer = parallelhash.into_squeezer();
+//! let first: Vec<u8> = squeezer.do_output(16);
+//! let more: Vec<u8> = squeezer.do_output(1024);
+//!
+//! let bound: Vec<u8> = ParallelHashXOF128::new(block_size, b"").xof(b"Hello, world!", 32);
+//! assert_eq!(bound, ParallelHash128::new(block_size, b"", 32).unwrap().hash(b"Hello, world!"));
+//! assert_ne!(bound[..16], first[..]);
+//! # }
+//! ```
+//!
+//! ### TupleHash
+//! TupleHash hashes a sequence of strings rather than one string, so `TupleHash( ("ab", "cd") )`
+//! and `TupleHash( ("a", "bcd") )` are unrelated. An element is appended whole, with
+//! `do_update_element`; for that reason the TupleHash types do not implement [`Hash`], whose
+//! `do_update` promises that the chunking of the input does not matter.
+//!```
+//! # #[cfg(feature = "alloc")] {
+//! use bouncycastle_digest::sha3::TupleHash128;
+//!
+//! // .hash_tuple() takes tuples as an array of arrays
+//! let tuple: [&[u8]; 2] = [b"user id", b"session"];
+//! let output: Vec<u8> = TupleHash128::new(b"", 32).unwrap().hash_tuple(&tuple);
+//!
+//! // The same computation, one element per .do_update_element()
+//! let mut th = TupleHash128::new(b"", 32).unwrap();
+//! th.do_update_element(b"user id");
+//! th.do_update_element(b"session");
+//! assert_eq!(th.do_final(), output);
+//! # }
+//! ```
+//!
+//! ### TupleHashXOF
+//! TupleHashXOF is the arbitrary-output-length form. It is a separate function from its
+//! fixed-length counterpart, and its squeezer's *final* read
+//! ([`XOFSqueezer::do_output_final`]) binds the output length, so that outputs of different
+//! lengths over the same input are unrelated.
+//!
+//! See [`TupleHashXOF128`] for detail.
+//!```
+//! # #[cfg(feature = "alloc")] {
+//! use bouncycastle_core::traits::XOFSqueezer;
+//! use bouncycastle_digest::sha3::{TupleHash128, TupleHashXOF128};
+//!
+//! let mut tuplehash = TupleHashXOF128::new(b"");
+//! tuplehash.do_update_element(b"Hello, world!");
+//! let mut squeezer = tuplehash.into_squeezer();
+//! let first: Vec<u8> = squeezer.do_output(16);
+//! let more: Vec<u8> = squeezer.do_output(1024);
+//!
+//! let bound: Vec<u8> = TupleHashXOF128::new(b"").output_for(&[b"Hello, world!"]).do_output_final(32);
+//! assert_eq!(bound, TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"Hello, world!"]));
+//! assert_ne!(bound[..16], first[..]);
+//! # }
+//! ```
 //!
 //! # Suspending and resuming execution
 //!
@@ -209,7 +352,7 @@
 //!   (checked on x86-64 and aarch64): an unoptimised build's larger frame is not covered. It
 //!   costs 3 to 4% of hashing time on x86-64 and 336 bytes of stack below the caller.
 //! * KMAC's security rests on its key and output lengths (SP 800-185 Sec 8.4): the key check is
-//!   [`kmac::KMACKeyInternal::from_key_material_with_customization`]'s, with its `_allow_weak`
+//!   [`KMACKeyInternal::from_key_material_with_customization`]'s, with its `_allow_weak`
 //!   form as the bypass, and
 //!   the output length is the key type's const parameter, with a length shorter than 8 bytes the
 //!   caller's to justify (Sec 8.4.2: never below 4, and below 8 only after a risk analysis).
@@ -235,9 +378,9 @@ use bouncycastle_core::traits::{
 };
 // end of doc-only imports
 
-pub mod kmac;
-pub mod parallelhash;
-pub mod tuplehash;
+pub(crate) mod kmac;
+pub(crate) mod parallelhash;
+pub(crate) mod tuplehash;
 
 mod cshake;
 mod keccak;
@@ -264,6 +407,26 @@ pub use keccak::{KeccakSize, SUSPENDED_SHA3_STATE_LEN};
 pub use sha3::SHA3Internal;
 
 pub use shake::{SHAKEBorrowedSqueezer, SHAKEInternal, SHAKESqueezer};
+
+pub use kmac::{
+    KMAC_MAX_OUTPUT_LEN, KMAC_MIN_OUTPUT_LEN, KMAC128, KMAC128_NAME, KMAC128Key, KMAC256,
+    KMAC256_NAME, KMAC256Key, KMACInternal, KMACKeyInternal, KMACXOF128, KMACXOF128_NAME,
+    KMACXOF256, KMACXOF256_NAME, KMACXOFInternal, SUSPENDED_KMAC_STATE_LEN,
+    SUSPENDED_KMACXOF_STATE_LEN,
+};
+
+pub use parallelhash::{
+    PARALLELHASH_MAX_OUTPUT_LEN, PARALLELHASH128_NAME, PARALLELHASH256_NAME,
+    PARALLELHASHXOF128_NAME, PARALLELHASHXOF256_NAME, ParallelHash128, ParallelHash256,
+    ParallelHashInternal, ParallelHashXOF128, ParallelHashXOF256, ParallelHashXOFInternal,
+    SUSPENDED_PARALLELHASH_STATE_LEN, SUSPENDED_PARALLELHASHXOF_STATE_LEN,
+};
+
+pub use tuplehash::{
+    SUSPENDED_TUPLEHASH_STATE_LEN, SUSPENDED_TUPLEHASHXOF_STATE_LEN, TUPLEHASH_MAX_OUTPUT_LEN,
+    TUPLEHASH128_NAME, TUPLEHASH256_NAME, TUPLEHASHXOF128_NAME, TUPLEHASHXOF256_NAME, TupleHash128,
+    TupleHash256, TupleHashInternal, TupleHashXOF128, TupleHashXOF256, TupleHashXOFInternal,
+};
 
 pub use cshake::{
     CSHAKE128, CSHAKE256, CSHAKEBorrowedSqueezer, CSHAKEInternal, CSHAKESqueezer,

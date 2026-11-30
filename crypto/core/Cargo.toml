@@ -5,7 +5,7 @@ edition.workspace = true
 
 [features]
 # `alloc` gates everything that needs a heap: the one-shots that return a `Vec`, a `String` or a
-# `Box<dyn KeyMaterialTrait>`, and the `_boxed` finals of the worker traits, which take
+# `SecretVec`, and the `_boxed` finals of the worker traits, which take
 # `self: Box<Self>`. Without it the crate links no allocator. `std` implies `alloc` and gates
 # nothing of its own: the crate uses nothing from `std`, and the feature is what the crates above
 # forward to.
@@ -37,6 +37,14 @@ required-features = ["alloc"]
 # The `_boxed` finals.
 [[test]]
 name = "dyn_compatible_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "final_bytes_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "secret_vec_tests"
 required-features = ["alloc"]
 
 [[bench]]

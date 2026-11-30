@@ -53,15 +53,15 @@ fn password() -> KeyMaterial<64> {
 /// scrypt with N = 2^14, r = 8, p = 1 (RFC 7914 Section 12's third parameter set), 64 bytes
 /// of key; the stack does not depend on N.
 fn bench_scrypt() {
-    eprintln!("Scrypt::derive_with_memory_out");
+    eprintln!("Scrypt::derive_key_with_memory_out");
     let password = password();
     let salt = black_box([0x5Au8; 16]);
     let params = ScryptParams::new(black_box(14), 8, 1).unwrap();
     let mut work = vec![0u8; params.work_len()];
     let mut out = KeyMaterial::<64>::new();
     measure(|| {
-        Scrypt::new(&salt, params)
-            .derive_with_memory_out(&password, 64, &mut work, &mut out)
+        Scrypt::new(params)
+            .derive_key_with_memory_out(&password, &salt, 64, &mut work, &mut out)
             .unwrap();
     });
     print!("{:x?}", out.ref_to_bytes());

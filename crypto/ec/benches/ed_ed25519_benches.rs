@@ -4,7 +4,7 @@ use bouncycastle_core::signature_key::{
 };
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::{PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle_ec::ed::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
+use bouncycastle_ec::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::hint::black_box;
 

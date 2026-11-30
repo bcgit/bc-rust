@@ -6,7 +6,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-# `alloc` gates scrypt's `derive_out`, which allocates the working memory, and
+# `alloc` gates scrypt's `derive_key_out`, which allocates the working memory, and
 # BLAKE3's and SHA-3's `Vec`-returning one-shots, and turns on `bouncycastle-core`'s; without it
 # `scrypt` is the caller-supplied-memory function alone, and the crate and what it depends on
 # link no allocator. `std` implies `alloc` and gates nothing of its own: it is a forward.

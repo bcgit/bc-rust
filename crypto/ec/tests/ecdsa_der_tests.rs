@@ -9,14 +9,29 @@
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_ec::ecdsa::der::{decode, encode, max_len};
 
+/// [`encode`] over `r` and `s` held apart, as the vectors below have them.
+fn encode_rs(r: &[u8], s: &[u8], out: &mut [u8]) -> usize {
+    encode(&[r, s].concat(), out).expect("a signature of two equal widths and room for it")
+}
+
+/// [`decode`] into `r_out` and `s_out` held apart, which are the same width.
+fn decode_rs(bytes: &[u8], r_out: &mut [u8], s_out: &mut [u8]) -> Result<(), SignatureError> {
+    let mut sig = vec![0xEEu8; r_out.len() + s_out.len()];
+    let result = decode(bytes, &mut sig);
+    let (r, s) = sig.split_at(r_out.len());
+    r_out.copy_from_slice(r);
+    s_out.copy_from_slice(s);
+    result
+}
+
 fn round_trip(r: &[u8], s: &[u8], expected_der: &[u8]) {
     let mut out = vec![0u8; max_len(r.len())];
-    let len = encode(r, s, &mut out);
+    let len = encode_rs(r, s, &mut out);
     assert_eq!(&out[..len], expected_der, "encode mismatch for r={r:x?} s={s:x?}");
 
     let mut r_out = vec![0u8; r.len()];
     let mut s_out = vec![0u8; s.len()];
-    decode(&out[..len], &mut r_out, &mut s_out).expect("decode must accept its own encoding");
+    decode_rs(&out[..len], &mut r_out, &mut s_out).expect("decode must accept its own encoding");
     assert_eq!(r_out, r, "decoded r mismatch");
     assert_eq!(s_out, s, "decoded s mismatch");
 }
@@ -157,7 +172,7 @@ fn round_trip_at_the_sequence_content_length_128_boundary() {
     let r = [0xffu8; 61];
     let s = [0xffu8; 61];
     let mut out = vec![0u8; max_len(61)];
-    let len = encode(&r, &s, &mut out);
+    let len = encode_rs(&r, &s, &mut out);
     assert_eq!(len, 131);
     assert_eq!(
         &out[..3],
@@ -167,7 +182,7 @@ fn round_trip_at_the_sequence_content_length_128_boundary() {
 
     let mut r_out = vec![0u8; 61];
     let mut s_out = vec![0u8; 61];
-    decode(&out[..len], &mut r_out, &mut s_out)
+    decode_rs(&out[..len], &mut r_out, &mut s_out)
         .expect("must accept a minimal long-form length of exactly 128");
     assert_eq!(r_out, r);
     assert_eq!(s_out, s);
@@ -184,7 +199,7 @@ fn decode_rejects_indefinite_length_even_when_the_rest_looks_like_a_valid_128_by
     let r = [0xffu8; 61];
     let s = [0xffu8; 61];
     let mut out = vec![0u8; max_len(61)];
-    let len = encode(&r, &s, &mut out);
+    let len = encode_rs(&r, &s, &mut out);
     assert_eq!(&out[..3], &[0x30, 0x81, 0x80]);
 
     let mut malformed = vec![0x30, 0x80];
@@ -194,33 +209,104 @@ fn decode_rejects_indefinite_length_even_when_the_rest_looks_like_a_valid_128_by
     let mut s_out = vec![0xEEu8; 61];
     // The one error every malformed encoding gives, with both outputs left zeroized.
     assert!(matches!(
-        decode(&malformed, &mut r_out, &mut s_out),
+        decode_rs(&malformed, &mut r_out, &mut s_out),
         Err(SignatureError::DecodingError(_))
     ));
     assert!(r_out.iter().chain(s_out.iter()).all(|b| *b == 0));
 }
 
-/// Outputs of different widths are the caller's mistake, not the encoding's: both integers of
-/// this signature fit both buffers, and it is still refused, with the buffers zeroized.
+/// An output that is not two equal widths is the caller's mistake, not the encoding's: both
+/// integers of this signature would fit, and it is still refused, with the buffer zeroized.
 #[test]
-fn decode_refuses_outputs_of_different_widths_as_a_length_error() {
+fn decode_refuses_an_output_that_is_not_two_widths_as_a_length_error() {
     let (_, _, der) = valid_der();
-    let (mut r_out, mut s_out) = ([0xEEu8; 33], [0xEEu8; 32]);
-    assert!(matches!(decode(&der, &mut r_out, &mut s_out), Err(SignatureError::LengthError(_))));
-    assert!(r_out.iter().chain(s_out.iter()).all(|b| *b == 0));
+    let mut odd = [0xEEu8; 65];
+    assert!(matches!(decode(&der, &mut odd), Err(SignatureError::LengthError(_))));
+    assert_eq!(odd, [0u8; 65]);
+    assert!(matches!(decode(&der, &mut []), Err(SignatureError::LengthError(_))));
+}
+
+#[test]
+fn encode_refuses_a_signature_that_is_not_two_widths() {
+    let mut out = [0xEEu8; 72];
+    assert!(matches!(encode(&[7u8; 63], &mut out), Err(SignatureError::LengthError(_))));
+    assert_eq!(out, [0u8; 72], "a refused call zeroizes its output buffer");
+    out.fill(0xEE);
+    assert!(matches!(encode(&[], &mut out), Err(SignatureError::LengthError(_))));
+    assert_eq!(out, [0u8; 72]);
+}
+
+/// The encoding of this signature is 70 bytes, two short of `max_len(32)`: 70 are enough, and 69
+/// are refused with nothing written.
+#[test]
+fn encode_needs_only_the_length_it_writes() {
+    let (r, s, der) = valid_der();
+    assert_eq!(der.len(), 70);
+    let sig = [r, s].concat();
+    let mut exact = [0xEEu8; 70];
+    assert_eq!(encode(&sig, &mut exact), Ok(70));
+    assert_eq!(exact[..], der[..]);
+    let mut short = [0xEEu8; 69];
+    assert!(matches!(encode(&sig, &mut short), Err(SignatureError::LengthError(_))));
+    assert_eq!(short, [0u8; 69]);
+    // One of the three header octets short, where the content needs the long-form length.
+    let mut short = [0xEEu8; 130];
+    assert!(matches!(encode(&[0xFFu8; 122], &mut short), Err(SignatureError::LengthError(_))));
+    assert_eq!(short, [0u8; 130]);
+}
+
+/// The SEQUENCE's content is described by one length octet: 255 bytes is the most, which two
+/// 124-byte integers with a pad byte each (2 * 127 = 254) fit and two of 125 (256) do not.
+#[test]
+fn encode_refuses_a_signature_wider_than_one_length_octet_describes() {
+    let mut out = [0xEEu8; 300];
+    assert_eq!(encode(&[0xFFu8; 248], &mut out), Ok(3 + 254));
+    assert_eq!(out[..3], [0x30, 0x81, 0xFE]);
+    assert!(matches!(encode(&[0xFFu8; 250], &mut out), Err(SignatureError::LengthError(_))));
+    assert_eq!(out, [0u8; 300]);
+    // Without the pad bytes the same widths give 2 * 127 = 254: the content decides, not the width.
+    assert_eq!(encode(&[0x7Fu8; 250], &mut out), Ok(3 + 254));
+    // Exactly 255: one integer with its pad byte (128) and one without (127).
+    let at_bound = [[0xFFu8; 125], [0x7Fu8; 125]].concat();
+    assert_eq!(encode(&at_bound, &mut out), Ok(3 + 255));
+    assert_eq!(out[..3], [0x30, 0x81, 0xFF]);
+}
+
+/// An INTEGER whose own content reaches 128 bytes takes two length octets, which the SEQUENCE's
+/// length and the room asked of `out` both count: 127 bytes of 0xFF need a pad byte, so `r` is
+/// `02 81 80 00 FF..` (131 bytes), a zero `s` is `02 01 00`, and the whole is 137.
+#[test]
+fn encode_counts_an_integer_with_a_long_form_length() {
+    let sig = [[0xFFu8; 127], [0x00u8; 127]].concat();
+    let mut short = [0xEEu8; 136];
+    assert!(matches!(encode(&sig, &mut short), Err(SignatureError::LengthError(_))));
+    assert_eq!(short, [0u8; 136]);
+
+    let mut out = [0xEEu8; 137];
+    assert_eq!(encode(&sig, &mut out), Ok(137));
+    assert_eq!(out[..8], [0x30, 0x81, 0x86, 0x02, 0x81, 0x80, 0x00, 0xFF]);
+    assert_eq!(out[134..], [0x02, 0x01, 0x00]);
+    let mut back = [0xEEu8; 254];
+    decode(&out, &mut back).expect("decode accepts encode's output");
+    assert_eq!(back[..], sig[..]);
+
+    // Two such integers, 131 and 129 bytes, are past what one length octet describes.
+    let wide = [[0xFFu8; 127], [0x7Fu8; 127]].concat();
+    let mut out = [0xEEu8; 300];
+    assert!(matches!(encode(&wide, &mut out), Err(SignatureError::LengthError(_))));
 }
 
 /// A refusal after `r` was read leaves nothing of it behind: `s` here is negative.
 #[test]
 fn decode_zeroizes_r_when_s_is_refused() {
     let mut der = vec![0u8; max_len(32)];
-    let len = encode(&[7u8; 32], &[9u8; 32], &mut der);
+    let len = encode_rs(&[7u8; 32], &[9u8; 32], &mut der);
     let (mut r_out, mut s_out) = ([0xEEu8; 32], [0xEEu8; 32]);
     // 30 44 02 20 r 02 20 s: the first content octet of `s` is at 38, and its top bit is the sign.
     assert_eq!((len, der[36], der[37]), (70, 0x02, 0x20));
     der[38] = 0x80;
     assert!(matches!(
-        decode(&der[..len], &mut r_out, &mut s_out),
+        decode_rs(&der[..len], &mut r_out, &mut s_out),
         Err(SignatureError::DecodingError(_))
     ));
     assert!(r_out.iter().chain(s_out.iter()).all(|b| *b == 0));
@@ -230,7 +316,7 @@ fn valid_der() -> ([u8; 32], [u8; 32], Vec<u8>) {
     let r = [7u8; 32];
     let s = [9u8; 32];
     let mut out = vec![0u8; max_len(32)];
-    let len = encode(&r, &s, &mut out);
+    let len = encode_rs(&r, &s, &mut out);
     out.truncate(len);
     (r, s, out)
 }
@@ -241,7 +327,7 @@ fn decode_rejects_trailing_bytes() {
     der.push(0x00);
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 32];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_err(), "must reject a trailing extra byte");
+    assert!(decode_rs(&der, &mut r_out, &mut s_out).is_err(), "must reject a trailing extra byte");
 }
 
 #[test]
@@ -251,7 +337,7 @@ fn decode_rejects_truncated_input() {
     let mut s_out = [0u8; 32];
     for cut in 1..der.len() {
         assert!(
-            decode(&der[..cut], &mut r_out, &mut s_out).is_err(),
+            decode_rs(&der[..cut], &mut r_out, &mut s_out).is_err(),
             "must reject truncation to {cut} bytes"
         );
     }
@@ -263,7 +349,7 @@ fn decode_rejects_wrong_outer_tag() {
     der[0] = 0x31; // SET instead of SEQUENCE
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 32];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -272,7 +358,7 @@ fn decode_rejects_wrong_integer_tag() {
     der[2] = 0x03; // BIT STRING instead of INTEGER
     let mut r_out = [0u8; 32];
     let mut s_out = [0u8; 32];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -282,7 +368,7 @@ fn decode_rejects_non_canonical_leading_zero_pad() {
     let malformed: [u8; 9] = [0x30, 0x07, 0x02, 0x02, 0x00, 0x07, 0x02, 0x01, 0x09];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -294,7 +380,7 @@ fn decode_rejects_negative_integer() {
     let mut s_out = [0u8; 1];
     // second INTEGER's content_len 0 also invalid (empty content), but the negative check on the
     // first INTEGER must reject before that's even reached.
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -304,7 +390,7 @@ fn decode_rejects_indefinite_length() {
     let der: [u8; 9] = [0x30, 0x80, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x00];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&der, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -314,7 +400,7 @@ fn decode_rejects_non_minimal_long_form_length() {
     let malformed: [u8; 10] = [0x30, 0x81, 0x06, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x00];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -322,15 +408,7 @@ fn decode_rejects_integer_wider_than_output() {
     let (_, _, der) = valid_der();
     let mut r_out = [0u8; 16]; // r is actually 32 bytes wide
     let mut s_out = [0u8; 16];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
-}
-
-#[test]
-fn decode_rejects_mismatched_output_widths() {
-    let (_, _, der) = valid_der();
-    let mut r_out = [0u8; 32];
-    let mut s_out = [0u8; 16];
-    assert!(decode(&der, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&der, &mut r_out, &mut s_out).is_err());
 }
 
 /// xorshift64* PRNG, fixed seed: same rationale as this crate's field-arithmetic property tests.
@@ -364,12 +442,12 @@ fn round_trips_over_many_pseudorandom_widths_and_values() {
             let r = rng.next_bytes(n);
             let s = rng.next_bytes(n);
             let mut out = vec![0u8; max_len(n)];
-            let len = encode(&r, &s, &mut out);
+            let len = encode_rs(&r, &s, &mut out);
             assert!(len <= max_len(n));
 
             let mut r_out = vec![0u8; n];
             let mut s_out = vec![0u8; n];
-            decode(&out[..len], &mut r_out, &mut s_out).expect("round trip must decode");
+            decode_rs(&out[..len], &mut r_out, &mut s_out).expect("round trip must decode");
             assert_eq!(r_out, r);
             assert_eq!(s_out, s);
 
@@ -382,7 +460,7 @@ fn round_trips_over_many_pseudorandom_widths_and_values() {
                 flipped[bit_pos] ^= 0xFF;
                 let mut fr = vec![0u8; n];
                 let mut fs = vec![0u8; n];
-                if decode(&flipped, &mut fr, &mut fs).is_ok() {
+                if decode_rs(&flipped, &mut fr, &mut fs).is_ok() {
                     assert!(
                         fr != r || fs != s,
                         "corrupting byte {bit_pos} must not be silently ok"
@@ -402,7 +480,7 @@ fn decode_rejects_empty_integer_content() {
     let malformed: [u8; 7] = [0x30, 0x05, 0x02, 0x00, 0x02, 0x01, 0x09];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&malformed, &mut r_out, &mut s_out).is_err());
 }
 
 #[test]
@@ -413,5 +491,5 @@ fn decode_rejects_sequence_content_not_exactly_filled_by_the_two_integers() {
     let malformed: [u8; 10] = [0x30, 0x08, 0x02, 0x01, 0x07, 0x02, 0x01, 0x09, 0x05, 0x00];
     let mut r_out = [0u8; 1];
     let mut s_out = [0u8; 1];
-    assert!(decode(&malformed, &mut r_out, &mut s_out).is_err());
+    assert!(decode_rs(&malformed, &mut r_out, &mut s_out).is_err());
 }

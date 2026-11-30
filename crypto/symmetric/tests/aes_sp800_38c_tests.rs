@@ -148,7 +148,7 @@ fn check_vector<
             for piece in plaintext.chunks(chunk) {
                 written += enc.do_encrypt_out(piece, &mut streamed[written..]).expect("update");
             }
-            let (_, _, streamed_tag) = enc.do_encrypt_final_detached().expect("final");
+            let (_, streamed_tag) = enc.do_encrypt_final_detached().expect("final");
             assert_eq!(streamed, want_ct, "{name}: ciphertext, streamed in {chunk}-byte chunks");
             assert_eq!(&streamed_tag, want_tag, "{name}: tag, streamed in {chunk}-byte chunks");
 
@@ -359,8 +359,8 @@ fn the_fixed_frame_pair_agrees_with_the_direct_api_on_appendix_c3() {
     enc.do_update_aad(&aad).expect("aad");
     let mut inline = vec![0u8; 24];
     enc.do_encrypt_out(&plaintext, &mut inline).expect("update");
-    let (last, last_len) = enc.do_encrypt_final().expect("final");
-    inline.extend_from_slice(&last[..last_len]);
+    let last = enc.do_encrypt_final().expect("final");
+    inline.extend_from_slice(&last);
     assert_eq!(&inline[..], &c[..], "C.3 `C` via the inline do_encrypt_final");
     let mut dec = key.create_decryptor(&nonce);
     dec.do_update_aad(&aad).expect("aad");
@@ -370,7 +370,7 @@ fn the_fixed_frame_pair_agrees_with_the_direct_api_on_appendix_c3() {
         let n = dec.do_decrypt_out(piece, &mut buf).expect("update");
         pt.extend_from_slice(&buf[..n]);
     }
-    let (_, n) = dec.do_decrypt_final().expect("tag check");
+    let n = dec.do_decrypt_final().expect("tag check").len();
     assert_eq!(n, 0, "the inline final releases nothing: the payload already went out");
     assert_eq!(&pt[..], &plaintext[..], "C.3 plaintext via the inline do_decrypt_final");
 }
@@ -451,8 +451,7 @@ fn an_empty_update_does_not_close_the_aad_phase() {
         matches!(enc.do_update_aad(aad), Err(SymmetricCipherError::StateError(_))),
         "a non-empty update still closes the AAD phase"
     );
-    let (tag, tag_len) = enc.do_encrypt_final().expect("final");
-    assert_eq!(tag_len, 16);
+    let tag: [u8; 16] = enc.do_encrypt_final().expect("final")[..].try_into().unwrap();
 
     // The AAD really was absorbed: the one-shot with the same AAD must agree, and the
     // decryptor, given the same empty-then-AAD sequence, must verify it.
@@ -471,7 +470,7 @@ fn an_empty_update_does_not_close_the_aad_phase() {
         matches!(dec.do_update_aad(aad), Err(SymmetricCipherError::StateError(_))),
         "a non-empty update still closes the AAD phase"
     );
-    let (_, opened_len) = dec.do_decrypt_final().expect("tag check");
+    let opened_len = dec.do_decrypt_final().expect("tag check").len();
     assert_eq!(opened_len, 0);
     assert_eq!(&opened[..], message);
 }
@@ -491,7 +490,7 @@ fn exact_lengths_are_accepted_whole_and_split() {
     enc.do_update_aad(&aad).expect("AAD exactly filling the capacity is accepted");
     let mut sealed = [0u8; 48];
     assert_eq!(enc.do_encrypt_out(&message, &mut sealed).expect("exactly DATA_LEN"), 32);
-    let (tag, _) = enc.do_encrypt_final().expect("final");
+    let tag: [u8; 16] = enc.do_encrypt_final().expect("final")[..].try_into().unwrap();
     sealed[32..].copy_from_slice(&tag);
 
     let (_, mut enc) = key.create_encryptor(&mut FixedSeedRNG::new(nonce_seed)).expect("init");
@@ -500,7 +499,7 @@ fn exact_lengths_are_accepted_whole_and_split() {
     let mut split = [0u8; 48];
     assert_eq!(enc.do_encrypt_out(&message[..20], &mut split).expect("fits"), 20);
     assert_eq!(enc.do_encrypt_out(&message[20..], &mut split[20..]).expect("the rest"), 12);
-    let (tag, _) = enc.do_encrypt_final().expect("final");
+    let tag: [u8; 16] = enc.do_encrypt_final().expect("final")[..].try_into().unwrap();
     split[32..].copy_from_slice(&tag);
     assert_eq!(split, sealed, "the chunking must not change the answer");
 
@@ -546,7 +545,7 @@ fn the_aad_capacity_and_the_payload_length_are_independent() {
         enc.do_update_aad(aad).expect("within AAD_LEN");
         let mut sealed = [0u8; 64];
         enc.do_encrypt_out(&message, &mut sealed).expect("exactly DATA_LEN");
-        let (_, _, tag) = enc.do_encrypt_final_detached().expect("final");
+        let (_, tag) = enc.do_encrypt_final_detached().expect("final");
 
         let mut direct = [0u8; 64];
         let (_, direct_tag) =
@@ -573,7 +572,7 @@ fn the_decryptor_releases_the_payload_and_holds_back_only_the_tag() {
     let (nonce, mut enc) = key.create_encryptor(&mut os_rng()).expect("init");
     let mut inline = [0u8; 48];
     enc.do_encrypt_out(&message, &mut inline).expect("the frame");
-    let (tag, _) = enc.do_encrypt_final().expect("final");
+    let tag: [u8; 16] = enc.do_encrypt_final().expect("final")[..].try_into().unwrap();
     inline[32..].copy_from_slice(&tag);
 
     // Inline: 40 bytes release the 32 of payload and hold 8 of tag; the last 8 release nothing.
@@ -586,7 +585,7 @@ fn the_decryptor_releases_the_payload_and_holds_back_only_the_tag() {
     );
     assert_eq!(out, message, "the payload is out before the tag has been seen");
     assert_eq!(dec.do_decrypt_out(&inline[40..], &mut []).expect("the rest of the tag"), 0);
-    let (_, n) = dec.do_decrypt_final().expect("tag check");
+    let n = dec.do_decrypt_final().expect("tag check").len();
     assert_eq!(n, 0, "nothing is left to release");
 
     // One byte past the frame with its tag is refused, and the final still verifies.
@@ -806,17 +805,18 @@ fn every_final_refuses_a_payload_of_the_wrong_length() {
         );
     }
     // The positive controls, which also produce the ciphertext for the decrypting side.
-    let (tag, n) = enc(8).do_encrypt_final().expect("do_encrypt_final on a whole frame");
-    assert_eq!(n, 16);
+    let tag: [u8; 16] = enc(8).do_encrypt_final().expect("do_encrypt_final on a whole frame")[..]
+        .try_into()
+        .expect("the final of a whole frame is the 16-byte tag");
     let mut buf = [0u8; 16];
     assert_eq!(
         enc(8).do_encrypt_final_out(&mut buf).expect("do_encrypt_final_out on a whole frame"),
         16
     );
     assert_eq!(buf, tag);
-    let (_, n, tag2) =
+    let (last, tag2) =
         enc(8).do_encrypt_final_detached().expect("do_encrypt_final_detached on a whole frame");
-    assert_eq!((n, tag2), (0, tag));
+    assert_eq!((last.len(), tag2), (0, tag));
     let (n, tag3) = enc(8)
         .do_encrypt_final_detached_out(&mut buf)
         .expect("do_encrypt_final_detached_out on a whole frame");
@@ -855,7 +855,7 @@ fn every_final_refuses_a_payload_of_the_wrong_length() {
             "do_decrypt_final_out after {short} of 24 bytes"
         );
     }
-    assert_eq!(dec(24).do_decrypt_final().expect("do_decrypt_final on a whole frame").1, 0);
+    assert_eq!(dec(24).do_decrypt_final().expect("do_decrypt_final on a whole frame").len(), 0);
     assert_eq!(
         dec(24).do_decrypt_final_out(&mut buf).expect("do_decrypt_final_out on a whole frame"),
         0
@@ -882,7 +882,7 @@ fn every_final_refuses_a_payload_of_the_wrong_length() {
         dec(8)
             .do_decrypt_final_detached(&tag)
             .expect("do_decrypt_final_detached on a whole frame")
-            .1,
+            .len(),
         0
     );
     assert_eq!(
@@ -944,7 +944,7 @@ fn an_inline_ciphertext_shorter_than_the_tag_is_rejected() {
     assert_eq!(key.decrypt_out(&nonce, &[], &inline, &mut out).expect("decryption"), 0);
     let mut dec = key.create_decryptor(&nonce);
     assert_eq!(dec.do_decrypt_out(&inline, &mut nothing).expect("the tag"), 0);
-    assert_eq!(dec.do_decrypt_final().expect("an empty frame still verifies").1, 0);
+    assert_eq!(dec.do_decrypt_final().expect("an empty frame still verifies").len(), 0);
 }
 
 /// A truncated `C` on a frame that is not empty, where the frame key's stream and the declared-length
@@ -1058,7 +1058,7 @@ fn each_direction_has_its_own_methods() {
     enc.do_update_aad(b"aad").expect("aad");
     let mut data = [0u8; 4];
     enc.do_encrypt_out(&[1u8, 2, 3, 4], &mut data).expect("encrypt update");
-    let (_, _, tag) = enc.do_encrypt_final_detached().expect("encrypt final");
+    let (_, tag) = enc.do_encrypt_final_detached().expect("encrypt final");
 
     let mut dec = key.create_decryptor(&nonce);
     dec.do_update_aad(b"aad").expect("aad");
@@ -1157,7 +1157,7 @@ fn check_progressive_aad<
     }
     let mut data = vec![0u8; DATA_LEN];
     enc.do_encrypt_out(&plaintext, &mut data).unwrap();
-    let (_, _, tag) = enc.do_encrypt_final_detached().unwrap();
+    let (_, tag) = enc.do_encrypt_final_detached().unwrap();
     assert_eq!(data, want_ct, "{label}: ciphertext, AAD in {chunk}-byte pieces");
     assert_eq!(&tag, want_tag, "{label}: tag, AAD in {chunk}-byte pieces");
 
@@ -1234,7 +1234,7 @@ fn supplied_nonce_forms_agree_with_the_in_place_one_shot_at_any_a1_nonce_length(
     enc.do_update_aad(&aad).expect("aad");
     let mut streamed = [0u8; 48];
     assert_eq!(enc.do_encrypt_out(&frame, &mut streamed).expect("released"), 48);
-    let (_, _, streamed_tag) = enc.do_encrypt_final_detached().expect("tag");
+    let (_, streamed_tag) = enc.do_encrypt_final_detached().expect("tag");
     assert_eq!((streamed, streamed_tag), (detached, tag));
 
     // Opened by the decryptor at the same parameters, and not under another nonce.

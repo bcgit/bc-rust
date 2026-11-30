@@ -105,7 +105,7 @@ fn stream_encrypt<
         written += enc.do_encrypt_out(piece, &mut out[written..]).unwrap();
     }
     assert_eq!(written, plaintext.len(), "CCM never holds back payload");
-    let (_, _, tag) = enc.do_encrypt_final_detached().unwrap();
+    let (_, tag) = enc.do_encrypt_final_detached().unwrap();
     (out, tag)
 }
 
@@ -269,7 +269,7 @@ fn every_split_agrees_with_the_one_shot_in_both_directions() {
         let mut streamed = vec![0u8; LEN];
         enc.do_encrypt_out(&plaintext[..split], &mut streamed).unwrap();
         enc.do_encrypt_out(&plaintext[split..], &mut streamed[split..]).unwrap();
-        let (_, _, streamed_tag) = enc.do_encrypt_final_detached().unwrap();
+        let (_, streamed_tag) = enc.do_encrypt_final_detached().unwrap();
         assert_eq!(streamed_tag, tag, "tag, split at {split}");
         assert_eq!(streamed, ct, "ciphertext, split at {split}");
 

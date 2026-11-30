@@ -40,7 +40,7 @@ use crate::sm4::hazmat::SM4Internal;
 /// let kek = SM4Key::<KWP>::from_key_material(&material).expect("a valid SM4 KEK");
 /// let payload = b"an encoded private key, of whatever length it happens to be";
 /// let wrapped = kek.wrap(payload).expect("wrapping");
-/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), payload);
+/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), payload[..]);
 /// ```
 ///
 /// # Memory Usage

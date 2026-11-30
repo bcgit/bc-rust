@@ -788,14 +788,14 @@ fn pbkdf2(scan: &mut Scan) {
 
         let iterations = NonZeroU32::new(ITERATIONS).unwrap();
         assert_eq!(
-            scan.run(|| PBKDF2::<SHA256>::derive_out(
+            scan.run(|| PBKDF2::<SHA256>::derive_key_out(
                 &*password_key, salt, iterations, len, &mut *dk
             )),
             Ok(len)
         );
         assert_eq!(dk.ref_to_bytes(), &expected[..], "not RFC 8018's DK");
-        scan.clean("PBKDF2-HMAC-SHA-256 derive_out", &values);
-        scan.pair(i, "PBKDF2-HMAC-SHA-256 derive_out", &expected);
+        scan.clean("PBKDF2-HMAC-SHA-256 derive_key_out", &values);
+        scan.pair(i, "PBKDF2-HMAC-SHA-256 derive_key_out", &expected);
     }
 }
 

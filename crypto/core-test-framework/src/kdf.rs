@@ -6,7 +6,34 @@ use bouncycastle_core::key_material::{
     KeyMaterial, KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
 };
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{KDF, KDF_ONE_SHOT_MAX_LEN};
+use bouncycastle_core::traits::KDF;
+
+/// The buffer the run-time-length derivations below are made into.
+const BUF_LEN: usize = 1024;
+
+/// `len` bytes through [`KDF::derive_key_out`], on the instance as a trait object.
+fn derive(
+    kdf: &dyn KDF,
+    key: &dyn KeyMaterialTrait,
+    fixed_info: &[u8],
+    len: usize,
+) -> KeyMaterial<BUF_LEN> {
+    let mut output = KeyMaterial::<BUF_LEN>::new();
+    assert_eq!(kdf.derive_key_out(key, fixed_info, len, &mut output).unwrap(), len);
+    output
+}
+
+/// `len` bytes through [`KDF::derive_key_from_multiple_out`], on the instance as a trait object.
+fn derive_from_multiple(
+    kdf: &dyn KDF,
+    keys: &[&dyn KeyMaterialTrait],
+    fixed_info: &[u8],
+    len: usize,
+) -> KeyMaterial<BUF_LEN> {
+    let mut output = KeyMaterial::<BUF_LEN>::new();
+    assert_eq!(kdf.derive_key_from_multiple_out(keys, fixed_info, len, &mut output).unwrap(), len);
+    output
+}
 
 /// Instance of the test framework.
 pub struct TestFrameworkKDF {
@@ -21,10 +48,11 @@ impl TestFrameworkKDF {
 
     /// Every member of [`KDF`] on `kdf` with one input key, an instance holding no credited keying
     /// material of its own (an HKDF with a secret `MACKey` salt does; one with a public salt or
-    /// none does not), since the entropy checks below run on it: the one-shot and the `_out` form give
-    /// `expected_output` at its length, a shorter length is its prefix, `fixed_info` changes the
-    /// output, the length bounds are refused with the buffer zeroized, the entropy accounting
-    /// follows the trait's rule, and the instance works as `&dyn KDF`.
+    /// none does not), since the entropy checks below run on it: the `_out` form gives
+    /// `expected_output`, of at least 10 bytes, at its length, a shorter length is its prefix
+    /// and what the by-value one-shot returns, `fixed_info` changes the output, the length
+    /// bounds are refused with the buffer zeroized, the entropy accounting follows the trait's
+    /// rule, and the instance works as `&dyn KDF`.
     pub fn test_kdf_single_key(
         &self,
         kdf: &impl KDF,
@@ -34,13 +62,13 @@ impl TestFrameworkKDF {
     ) {
         let len = expected_output.key_len();
 
-        /*** derive_key() ***/
-        let output = kdf.derive_key(key, fixed_info, len).unwrap();
-        assert_eq!(output.key_len(), len);
-        assert_eq!(output.ref_to_bytes(), expected_output.ref_to_bytes());
+        /*** derive_key(): the length is the type's ***/
+        let output = kdf.derive_key::<10>(key, fixed_info).unwrap();
+        assert_eq!(output.key_len(), 10);
+        assert_eq!(output.ref_to_bytes(), &expected_output.ref_to_bytes()[..10]);
 
         /*** derive_key_out() ***/
-        let mut output = KeyMaterial::<KDF_ONE_SHOT_MAX_LEN>::new();
+        let mut output = KeyMaterial::<BUF_LEN>::new();
         let bytes_written = kdf.derive_key_out(key, fixed_info, len, &mut output).unwrap();
         assert_eq!(bytes_written, len);
         assert_eq!(output.key_len(), len);
@@ -54,8 +82,8 @@ impl TestFrameworkKDF {
         assert_eq!(output.ref_to_bytes(), &expected_output.ref_to_bytes()[..10]);
 
         /*** fixed_info changes the output ***/
-        let out_key1 = kdf.derive_key(key, &[0u8; 0], len).unwrap();
-        let out_key2 = kdf.derive_key(key, b"some additional input", len).unwrap();
+        let out_key1 = derive(kdf, key, &[0u8; 0], len);
+        let out_key2 = derive(kdf, key, b"some additional input", len);
         assert_ne!(out_key1.ref_to_bytes(), out_key2.ref_to_bytes());
 
         /*** a length the buffer cannot hold is refused and the buffer left zeroized ***/
@@ -70,7 +98,7 @@ impl TestFrameworkKDF {
 
         /*** the instance works as a trait object ***/
         let dyn_kdf: &dyn KDF = kdf;
-        let output = dyn_kdf.derive_key(key, fixed_info, len).unwrap();
+        let output = derive(dyn_kdf, key, fixed_info, len);
         assert_eq!(output.ref_to_bytes(), expected_output.ref_to_bytes());
 
         /*** entropy accounting ***/
@@ -78,21 +106,21 @@ impl TestFrameworkKDF {
         // was credited
         let zeroized_key = KeyMaterial256::new();
         assert_eq!(zeroized_key.key_type(), KeyType::Zeroized);
-        let out_key = kdf.derive_key(&zeroized_key, &[0u8; 10], 10).unwrap();
+        let out_key = kdf.derive_key::<10>(&zeroized_key, &[0u8; 10]).unwrap();
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
         // Unknown -> Unknown
         let low_entropy_key =
             KeyMaterial256::from_bytes_as_type(&[1u8; 16], KeyType::Unknown).unwrap();
-        let out_key = kdf.derive_key(&low_entropy_key, &[0u8; 10], 10).unwrap();
+        let out_key = kdf.derive_key::<10>(&low_entropy_key, &[0u8; 10]).unwrap();
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
         // full entropy, but too little of it to seed the function -> Unknown
         let low_entropy_key =
             KeyMaterial256::from_bytes_as_type(&[1u8; 6], KeyType::CryptographicRandom).unwrap();
-        let out_key = kdf.derive_key(&low_entropy_key, &[0u8; 10], 10).unwrap();
+        let out_key = kdf.derive_key::<10>(&low_entropy_key, &[0u8; 10]).unwrap();
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
@@ -101,9 +129,18 @@ impl TestFrameworkKDF {
         let has_strength = kdf.max_security_strength() > SecurityStrength::None;
         let full_entropy_key =
             KeyMaterial512::from_bytes_as_type(&[1u8; 64], KeyType::CryptographicRandom).unwrap();
-        let out_key = kdf.derive_key(&full_entropy_key, &[0u8; 10], len).unwrap();
+        let out_key = derive(kdf, &full_entropy_key, &[0u8; 10], len);
         assert_eq!(out_key.key_type(), KeyType::CryptographicRandom);
         assert_eq!(out_key.security_strength() > SecurityStrength::None, has_strength);
+
+        // ... and the by-value one-shot types its key the same way
+        let by_value = kdf.derive_key::<32>(&full_entropy_key, &[0u8; 10]).unwrap();
+        assert_eq!(by_value.key_type(), KeyType::CryptographicRandom);
+        assert_eq!(by_value.security_strength() > SecurityStrength::None, has_strength);
+        assert_eq!(
+            by_value.ref_to_bytes(),
+            derive(kdf, &full_entropy_key, &[0u8; 10], 32).ref_to_bytes()
+        );
 
         // the output is the KDF's, not the input's: a Seed, a MACKey or a SharedSecret with a
         // strength in gives CryptographicRandom out
@@ -115,7 +152,7 @@ impl TestFrameworkKDF {
                 })
                 .unwrap();
             }
-            let out_key = kdf.derive_key(&typed, &[0u8; 10], len).unwrap();
+            let out_key = derive(kdf, &typed, &[0u8; 10], len);
             assert_eq!(out_key.key_type(), KeyType::CryptographicRandom, "{key_type:?} in");
             assert_eq!(
                 out_key.security_strength() > SecurityStrength::None,
@@ -128,25 +165,22 @@ impl TestFrameworkKDF {
         // stated none
         let z = KeyMaterial512::from_bytes_as_type(&[3u8; 64], KeyType::SharedSecret).unwrap();
         assert_eq!(z.security_strength(), SecurityStrength::None);
-        let out_key = kdf.derive_key(&z, &[0u8; 10], len).unwrap();
+        let out_key = derive(kdf, &z, &[0u8; 10], len);
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
-        /*** a zero-length derivation is refused, and the one-shot refuses a length past its cap ***/
-        assert!(matches!(kdf.derive_key(key, fixed_info, 0), Err(KDFError::InvalidLength(_))));
+        /*** a zero-length derivation is refused ***/
+        assert!(matches!(kdf.derive_key::<0>(key, fixed_info), Err(KDFError::InvalidLength(_))));
         let mut zero = KeyMaterial::<10>::new();
         assert!(matches!(
             kdf.derive_key_out(key, fixed_info, 0, &mut zero),
             Err(KDFError::InvalidLength(_))
         ));
-        assert!(matches!(
-            kdf.derive_key(key, fixed_info, KDF_ONE_SHOT_MAX_LEN + 1),
-            Err(KDFError::InvalidLength(_))
-        ));
     }
 
     /// The multi-key members of [`KDF`] on `kdf`: `keys` concatenated must give
-    /// `expected_output` at its length through both forms, a shorter length is a prefix,
+    /// `expected_output`, of at least 10 bytes, at its length, a shorter length is a prefix and
+    /// what the by-value one-shot returns,
     /// `fixed_info` changes the output, and the entropy credited is the keys' sum.
     pub fn test_kdf_multiple_key(
         &self,
@@ -157,13 +191,13 @@ impl TestFrameworkKDF {
     ) {
         let len = expected_output.key_len();
 
-        /*** derive_key_from_multiple() ***/
-        let output = kdf.derive_key_from_multiple(keys, fixed_info, len).unwrap();
-        assert_eq!(output.key_len(), len);
-        assert_eq!(output.ref_to_bytes(), expected_output.ref_to_bytes());
+        /*** derive_key_from_multiple(): the length is the type's ***/
+        let output = kdf.derive_key_from_multiple::<10>(keys, fixed_info).unwrap();
+        assert_eq!(output.key_len(), 10);
+        assert_eq!(output.ref_to_bytes(), &expected_output.ref_to_bytes()[..10]);
 
         /*** derive_key_from_multiple_out() ***/
-        let mut output = KeyMaterial::<KDF_ONE_SHOT_MAX_LEN>::new();
+        let mut output = KeyMaterial::<BUF_LEN>::new();
         let bytes_written =
             kdf.derive_key_from_multiple_out(keys, fixed_info, len, &mut output).unwrap();
         assert_eq!(bytes_written, len);
@@ -178,16 +212,16 @@ impl TestFrameworkKDF {
         assert_eq!(output.ref_to_bytes(), &expected_output.ref_to_bytes()[..10]);
 
         /*** fixed_info changes the output ***/
-        let out_key1 = kdf.derive_key_from_multiple(keys, &[0u8; 0], len).unwrap();
-        let out_key2 = kdf.derive_key_from_multiple(keys, b"some additional input", len).unwrap();
+        let out_key1 = derive_from_multiple(kdf, keys, &[0u8; 0], len);
+        let out_key2 = derive_from_multiple(kdf, keys, b"some additional input", len);
         assert_ne!(out_key1.ref_to_bytes(), out_key2.ref_to_bytes());
 
         /*** a derivation from no keys is refused ***/
         assert!(matches!(
-            kdf.derive_key_from_multiple(&[], fixed_info, len),
+            kdf.derive_key_from_multiple::<10>(&[], fixed_info),
             Err(KDFError::InvalidLength(_))
         ));
-        let mut none = KeyMaterial::<KDF_ONE_SHOT_MAX_LEN>::new();
+        let mut none = KeyMaterial::<BUF_LEN>::new();
         assert!(matches!(
             kdf.derive_key_from_multiple_out(&[], fixed_info, len, &mut none),
             Err(KDFError::InvalidLength(_))
@@ -197,7 +231,7 @@ impl TestFrameworkKDF {
         // two zeroized keys -> Unknown
         let zeroized_key = KeyMaterial256::new();
         let keys: [&dyn KeyMaterialTrait; 2] = [&zeroized_key, &zeroized_key];
-        let out_key = kdf.derive_key_from_multiple(&keys, &[0u8; 10], 10).unwrap();
+        let out_key = kdf.derive_key_from_multiple::<10>(&keys, &[0u8; 10]).unwrap();
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
@@ -205,7 +239,7 @@ impl TestFrameworkKDF {
         let low_entropy_key =
             KeyMaterial256::from_bytes_as_type(&[1u8; 16], KeyType::Unknown).unwrap();
         let keys: [&dyn KeyMaterialTrait; 2] = [&zeroized_key, &low_entropy_key];
-        let out_key = kdf.derive_key_from_multiple(&keys, &[0u8; 10], 10).unwrap();
+        let out_key = kdf.derive_key_from_multiple::<10>(&keys, &[0u8; 10]).unwrap();
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
@@ -213,7 +247,7 @@ impl TestFrameworkKDF {
         let low_entropy_key =
             KeyMaterial256::from_bytes_as_type(&[1u8; 6], KeyType::CryptographicRandom).unwrap();
         let keys: [&dyn KeyMaterialTrait; 2] = [&zeroized_key, &low_entropy_key];
-        let out_key = kdf.derive_key_from_multiple(&keys, &[0u8; 10], 10).unwrap();
+        let out_key = kdf.derive_key_from_multiple::<10>(&keys, &[0u8; 10]).unwrap();
         assert_eq!(out_key.key_type(), KeyType::Unknown);
         assert_eq!(out_key.security_strength(), SecurityStrength::None);
 
@@ -222,10 +256,19 @@ impl TestFrameworkKDF {
         let full_entropy_key =
             KeyMaterial512::from_bytes_as_type(&[1u8; 64], KeyType::CryptographicRandom).unwrap();
         let keys: [&dyn KeyMaterialTrait; 2] = [&zeroized64_key, &full_entropy_key];
-        let out_key = kdf.derive_key_from_multiple(&keys, &[0u8; 10], len).unwrap();
+        let out_key = derive_from_multiple(kdf, &keys, &[0u8; 10], len);
         assert_eq!(out_key.key_type(), KeyType::CryptographicRandom);
         let has_strength = kdf.max_security_strength() > SecurityStrength::None;
         assert_eq!(out_key.security_strength() > SecurityStrength::None, has_strength);
+
+        // ... and the by-value one-shot types its key the same way
+        let by_value = kdf.derive_key_from_multiple::<32>(&keys, &[0u8; 10]).unwrap();
+        assert_eq!(by_value.key_type(), KeyType::CryptographicRandom);
+        assert_eq!(by_value.security_strength() > SecurityStrength::None, has_strength);
+        assert_eq!(
+            by_value.ref_to_bytes(),
+            derive_from_multiple(kdf, &keys, &[0u8; 10], 32).ref_to_bytes()
+        );
 
         // two halves credit as their sum: 32 + 32 bytes seed what one 64-byte key does
         let half_a =
@@ -233,7 +276,7 @@ impl TestFrameworkKDF {
         let half_b =
             KeyMaterial256::from_bytes_as_type(&[2u8; 32], KeyType::CryptographicRandom).unwrap();
         let keys: [&dyn KeyMaterialTrait; 2] = [&half_a, &half_b];
-        let out_key = kdf.derive_key_from_multiple(&keys, &[0u8; 10], len).unwrap();
+        let out_key = derive_from_multiple(kdf, &keys, &[0u8; 10], len);
         assert_eq!(out_key.key_type(), KeyType::CryptographicRandom);
     }
 }

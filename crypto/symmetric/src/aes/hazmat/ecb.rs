@@ -78,8 +78,8 @@
 //!     // If that doesn't complete a block, then nothing is written.
 //!     ciphertext.extend_from_slice(&out[..bytes_written]);
 //! }
-//! let (last_block, last_len) = encryptor.do_encrypt_final().expect("padding the final block");
-//! ciphertext.extend_from_slice(&last_block[..last_len]);
+//! let last_block = encryptor.do_encrypt_final().expect("padding the final block");
+//! ciphertext.extend_from_slice(&last_block);
 //! assert_eq!(ciphertext.len(), 64, "50 bytes padded out to four blocks");
 //!
 //! // Decrypt the ciphertext in 19-byte pieces; the decryptor is infallible to set up.

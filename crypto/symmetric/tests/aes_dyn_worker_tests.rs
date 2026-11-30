@@ -48,8 +48,8 @@ fn cbc_streams_through_a_trait_object() {
 
     let mut ct = stream_through(&mut enc, MSG);
     // The final is the concrete value's: `do_encrypt_final` takes `self`.
-    let (last, n) = enc.do_encrypt_final().unwrap();
-    ct.extend_from_slice(&last[..n]);
+    let last = enc.do_encrypt_final().unwrap();
+    ct.extend_from_slice(&last);
 
     assert_eq!(key.decrypt(&iv, &ct).unwrap(), MSG);
 }
@@ -79,8 +79,8 @@ fn gcm_streams_through_a_trait_object() {
     let (nonce, mut enc) = key.create_encryptor(&mut rng).unwrap();
 
     let mut ct = aad_and_stream_through(&mut enc, b"header", MSG);
-    let (last, n) = enc.do_encrypt_final().unwrap();
-    ct.extend_from_slice(&last[..n]);
+    let last = enc.do_encrypt_final().unwrap();
+    ct.extend_from_slice(&last);
 
     assert_eq!(key.decrypt(&nonce, b"header", &ct).unwrap(), MSG);
     assert!(key.decrypt(&nonce, b"other", &ct).is_err(), "the AAD was bound");
@@ -101,8 +101,8 @@ impl Session<'_> {
         out.extend_from_slice(&buf[..n]);
     }
     fn finish_encrypt(&mut self, out: &mut Vec<u8>) {
-        let (last, n) = self.enc.take().expect("not finished").do_encrypt_final_boxed().unwrap();
-        out.extend_from_slice(&last[..n]);
+        let last = self.enc.take().expect("not finished").do_encrypt_final_boxed().unwrap();
+        out.extend_from_slice(&last);
     }
     fn decrypt(&mut self, piece: &[u8], out: &mut Vec<u8>) {
         let dec = self.dec.as_mut().expect("not finished");
@@ -111,8 +111,8 @@ impl Session<'_> {
         out.extend_from_slice(&buf[..n]);
     }
     fn finish_decrypt(&mut self, out: &mut Vec<u8>) -> Result<(), SymmetricCipherError> {
-        let (last, n) = self.dec.take().expect("not finished").do_decrypt_final_boxed()?;
-        out.extend_from_slice(&last[..n]);
+        let last = self.dec.take().expect("not finished").do_decrypt_final_boxed()?;
+        out.extend_from_slice(&last);
         Ok(())
     }
 }
@@ -153,8 +153,8 @@ fn gcm_stored_as_a_box_finishes_through_the_boxed_finals() {
     let (nonce, enc) = key.create_encryptor(&mut FixedSeedRNG::new([9u8; 12])).unwrap();
     let mut enc: Box<dyn AEADCipherEncryptor<12, 16, 16> + '_> = Box::new(enc);
     let mut ct = aad_and_stream_through(enc.as_mut(), b"header", MSG);
-    let (last, n) = enc.do_encrypt_final_boxed().unwrap();
-    ct.extend_from_slice(&last[..n]);
+    let last = enc.do_encrypt_final_boxed().unwrap();
+    ct.extend_from_slice(&last);
     assert_eq!(key.decrypt(&nonce, b"header", &ct).unwrap(), MSG);
 
     // Tag detached, through the AEAD twin.

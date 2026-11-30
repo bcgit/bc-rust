@@ -1,4 +1,4 @@
-//! Ed25519 and Ed448 (`bouncycastle_ec::ed::{ed25519, ed448}`), and X25519 and X448 agreement
+//! Ed25519 and Ed448 (`bouncycastle_ec::{ed25519, ed448}`), and X25519 and X448 agreement
 //! (`bouncycastle_ec::{x25519, x448}`), run over the painted stack as the rest of the harness
 //! runs ECDSA. An EdDSA key is searched for its private key, the digest it is expanded from and
 //! the scalar `s` and `prefix` taken from that, and a signature also for the digest of step 2 and
@@ -20,8 +20,8 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_digest::sha3::SHAKE256;
-use bouncycastle_ec::ed::ed448::{self, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph};
-use bouncycastle_ec::ed::ed25519::{self, Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519ph};
+use bouncycastle_ec::ed448::{self, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph};
+use bouncycastle_ec::ed25519::{self, Ed25519, Ed25519PrivateKey, Ed25519PublicKey, Ed25519ph};
 use bouncycastle_ec::x448::{self, X448PrivateKey, X448PublicKey};
 use bouncycastle_ec::x25519::{self, X25519PrivateKey, X25519PublicKey};
 

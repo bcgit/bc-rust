@@ -48,7 +48,7 @@ fn three_key_tkw_matches_algorithm_9_as_written() {
         let plaintext: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(0x9D)).collect();
         let expected = tkw_ae_as_written(&perm, &plaintext);
         assert_eq!(kek.wrap(&plaintext).unwrap(), expected, "{len} bytes");
-        assert_eq!(kek.unwrap(&expected).unwrap(), plaintext, "{len} bytes");
+        assert_eq!(kek.unwrap(&expected).unwrap(), plaintext[..], "{len} bytes");
     }
 }
 
@@ -61,7 +61,7 @@ fn two_key_tkw_unwraps_what_algorithm_9_wrapped() {
     for len in [8usize, 16, 20, 256] {
         let plaintext: Vec<u8> = (0..len).map(|i| (i as u8).wrapping_mul(0x9D)).collect();
         let mut ciphertext = tkw_ae_as_written(&perm, &plaintext);
-        assert_eq!(kek.unwrap(&ciphertext).unwrap(), plaintext, "{len} bytes");
+        assert_eq!(kek.unwrap(&ciphertext).unwrap(), plaintext[..], "{len} bytes");
         ciphertext[len / 2] ^= 0x01;
         assert!(kek.unwrap(&ciphertext).is_err(), "{len} bytes, modified");
     }

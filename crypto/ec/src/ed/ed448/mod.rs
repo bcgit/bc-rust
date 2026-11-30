@@ -2,7 +2,7 @@
 //! Section 7), on the signature roles. [`Ed448PrivateKey`] and [`Ed448PublicKey`] are keys of
 //! [`Ed448`], and [`Ed448ph`] is reached through a key's `as_prehash()`, which gives a view that
 //! borrows the key: [`Ed448phPrivateKey`], [`Ed448phPublicKey`]. The module has the shape of
-//! [`ed25519`](crate::ed::ed25519); what differs is that both algorithms take a context, and the
+//! [`ed25519`](crate::ed25519); what differs is that both algorithms take a context, and the
 //! lengths.
 //!
 //! # Usage Examples
@@ -17,7 +17,7 @@
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::traits::{PrivateKey, PublicKey};
-//! use bouncycastle_ec::ed::ed448::{Ed448PrivateKey, Ed448PublicKey};
+//! use bouncycastle_ec::ed448::{Ed448PrivateKey, Ed448PublicKey};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let (pk, sk) = Ed448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
@@ -37,7 +37,7 @@
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
-//! use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
+//! use bouncycastle_ec::ed448::Ed448PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let (pk, sk) = Ed448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
@@ -64,7 +64,7 @@
 //!     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 //! };
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
-//! use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
+//! use bouncycastle_ec::ed448::Ed448PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let (pk, sk) = Ed448PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;

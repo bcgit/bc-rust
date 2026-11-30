@@ -206,7 +206,7 @@ fn bench_streaming_decrypt() {
     for chunk in sealed.chunks(1024) {
         written += dec.do_decrypt_out(chunk, &mut opened[written..]).unwrap();
     }
-    let (_, m) = dec.do_decrypt_final().unwrap();
+    let m = dec.do_decrypt_final().unwrap().len();
     print!("{}", written + m);
 }
 

@@ -131,7 +131,7 @@ pub const CCM_TAG_LEN: usize = 16;
 /// let mut sealed = vec![0u8; 2048];
 /// let n = enc.do_encrypt_out(&frame, &mut sealed).expect("the whole frame comes out");
 /// assert_eq!(n, 2048);
-/// let (_, _, tag) = enc.do_encrypt_final_detached().expect("the tag");
+/// let (_, tag) = enc.do_encrypt_final_detached().expect("the tag");
 ///
 /// let mut dec = key.create_decryptor(&nonce);
 /// dec.do_update_aad(b"header").expect("aad");

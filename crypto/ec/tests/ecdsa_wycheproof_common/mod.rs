@@ -136,7 +136,6 @@ where
     H: ECDSAHash,
 {
     let mut raw = [0u8; SIG_LEN];
-    let (r, s) = raw.split_at_mut(SIG_LEN / 2);
-    der::decode(sig, r, s).ok()?;
+    der::decode(sig, &mut raw).ok()?;
     OneShotVerifyingKey::<ECDSA<C, H>, SIG_LEN>::verify(pk, msg, (), &raw).ok()
 }

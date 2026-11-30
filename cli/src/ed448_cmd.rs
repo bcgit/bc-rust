@@ -19,7 +19,7 @@ use bouncycastle::core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 };
 use bouncycastle::core::traits::{PublicKey, SignatureSigner, SignatureVerifier};
-use bouncycastle::ec::ed::ed448::{
+use bouncycastle::ec::ed448::{
     CONTEXT_MAX_LEN, Ed448PrivateKey, Ed448PublicKey, SIG_LEN, keypair_consistency_check,
 };
 use bouncycastle::rng::HashDRBG_SHA512;

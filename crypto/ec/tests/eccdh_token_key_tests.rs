@@ -136,7 +136,7 @@ fn a_token_key_reads_the_description_and_agrees_with_a_software_key() {
 
     // The engine the description builds is what the software side ran.
     let z = sk_soft.agree(&pk_token, RawSharedSecret).unwrap();
-    let by_engine = hkdf.engine().unwrap().derive_key(&z, b"token key tests", 32).unwrap();
+    let by_engine = hkdf.engine().unwrap().derive_key::<32>(&z, b"token key tests").unwrap();
     assert!(by_engine.equals(&from_software));
 
     // The absent salt reaches the device as such.

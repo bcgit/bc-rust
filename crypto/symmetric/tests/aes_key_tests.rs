@@ -113,8 +113,8 @@ fn create_encryptor_matches_the_key_state_route() {
     enc_key.do_update_aad(AAD).unwrap();
     enc_state.do_encrypt_out(MSG, &mut ct_state).unwrap();
     enc_key.do_encrypt_out(MSG, &mut ct_key).unwrap();
-    let (_, _, tag_state) = enc_state.do_encrypt_final_detached().unwrap();
-    let (_, _, tag_key) = enc_key.do_encrypt_final_detached().unwrap();
+    let (_, tag_state) = enc_state.do_encrypt_final_detached().unwrap();
+    let (_, tag_key) = enc_key.do_encrypt_final_detached().unwrap();
 
     assert_eq!(ct_state, ct_key);
     assert_eq!(tag_state, tag_key);
@@ -206,7 +206,7 @@ fn the_key_and_the_key_state_route_interoperate_at_every_key_length() {
         enc.do_update_aad(AAD).unwrap();
         let mut ct = vec![0u8; MSG.len()];
         enc.do_encrypt_out(MSG, &mut ct).unwrap();
-        let (_, _, tag) = enc.do_encrypt_final_detached().unwrap();
+        let (_, tag) = enc.do_encrypt_final_detached().unwrap();
         let pt = decrypt_via_key::<N, K>(key, &nonce, &ct, &tag).expect("a valid tag");
         assert_eq!(pt, MSG);
 
@@ -244,12 +244,12 @@ fn a_shorter_tag_is_a_different_key_type_over_the_same_material() {
     let (nonce, mut enc) = key12.create_encryptor(&mut rng()).unwrap();
     let mut ct = vec![0u8; MSG.len()];
     enc.do_encrypt_out(MSG, &mut ct).unwrap();
-    let (_, _, tag): (_, _, [u8; 12]) = enc.do_encrypt_final_detached().unwrap();
+    let (_, tag): (_, [u8; 12]) = enc.do_encrypt_final_detached().unwrap();
 
     let (_, mut enc16) = key16.create_encryptor(&mut rng()).unwrap();
     let mut ct16 = vec![0u8; MSG.len()];
     enc16.do_encrypt_out(MSG, &mut ct16).unwrap();
-    let (_, _, tag16) = enc16.do_encrypt_final_detached().unwrap();
+    let (_, tag16) = enc16.do_encrypt_final_detached().unwrap();
     assert_eq!(ct, ct16);
     assert_eq!(tag, tag16[..12]);
 

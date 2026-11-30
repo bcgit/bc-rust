@@ -9,7 +9,7 @@
 //!
 //! # Usage Examples
 //!
-//! A key from a password, [`PBKDF2::derive_out`]:
+//! A key from a password, [`PBKDF2::derive_key_out`]:
 //!
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -22,7 +22,7 @@
 //! let iterations = NonZeroU32::new(600_000).unwrap();
 //!
 //! let mut key = KeyMaterial::<32>::new();
-//! let written = PBKDF2_HMAC_SHA256::derive_out(&password, &salt, iterations, 32, &mut key).unwrap();
+//! let written = PBKDF2_HMAC_SHA256::derive_key_out(&password, &salt, iterations, 32, &mut key).unwrap();
 //! assert_eq!(written, 32);
 //! // The library cannot vouch for a password's entropy, so it does not vouch for the key's.
 //! assert_eq!(key.key_type(), KeyType::Unknown);
@@ -148,7 +148,7 @@ impl<H: HMACParams> PBKDF2<H> {
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero, exceeds [`PBKDF2::MAX_LEN`] ("derived key
     /// too long", step 1) or exceeds `dk`'s capacity; `dk` is left zeroized.
-    pub fn derive_out(
+    pub fn derive_key_out(
         password: &(impl KeyMaterialTrait + ?Sized),
         salt: &[u8],
         iterations: NonZeroU32,

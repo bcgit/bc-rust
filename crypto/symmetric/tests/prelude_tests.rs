@@ -31,8 +31,8 @@ fn aead() {
     enc.do_update_aad(b"aad").unwrap();
     let mut streamed = [0u8; 5 + 16];
     let w = enc.do_encrypt_out(b"hello", &mut streamed).unwrap();
-    let (tag, tag_len) = enc.do_encrypt_final().unwrap();
-    streamed[w..w + tag_len].copy_from_slice(&tag[..tag_len]);
+    let tag = enc.do_encrypt_final().unwrap();
+    streamed[w..w + tag.len()].copy_from_slice(&tag);
     assert_eq!(streamed, ct);
 
     let mut dec = key.create_decryptor(&nonce);

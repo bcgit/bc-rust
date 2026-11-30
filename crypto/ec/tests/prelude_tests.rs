@@ -10,8 +10,8 @@ use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPublicKey;
-use bouncycastle_ec::ed::ed25519;
-use bouncycastle_ec::ed::ed25519::Ed25519PrivateKey;
+use bouncycastle_ec::ed25519;
+use bouncycastle_ec::ed25519::Ed25519PrivateKey;
 use bouncycastle_ec::prelude::*;
 use bouncycastle_rng::HashDRBG_SHA512;
 

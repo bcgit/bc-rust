@@ -86,8 +86,8 @@ enum Phase {
 /// let (nonce, mut enc) = key.create_encryptor(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 /// let mut ciphertext = [0u8; 5 + 16]; // Enc::encrypt_out_len(5): ciphertext || tag
 /// let written = enc.do_encrypt_out(message, &mut ciphertext).expect("encryption");
-/// let (tag, tag_len) = enc.do_encrypt_final().expect("the tag");
-/// ciphertext[written..].copy_from_slice(&tag[..tag_len]);
+/// let tag = enc.do_encrypt_final().expect("the tag");
+/// ciphertext[written..].copy_from_slice(&tag);
 ///
 /// let mut dec = key.create_decryptor(&nonce);
 /// let mut plaintext = [0u8; 5]; // Dec::decrypt_out_len(21)

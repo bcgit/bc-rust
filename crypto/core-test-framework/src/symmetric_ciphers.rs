@@ -153,8 +153,8 @@ impl TestFrameworkSymmetricCipher {
             let mut ct = vec![0u8; enc.do_encrypt_out_len(len)];
             let n = enc.do_encrypt_out(msg, &mut ct).unwrap();
             ct.truncate(n);
-            let (last, last_len) = enc.do_encrypt_final_boxed().unwrap();
-            ct.extend_from_slice(&last[..last_len]);
+            let last = enc.do_encrypt_final_boxed().unwrap();
+            ct.extend_from_slice(&last);
             assert_eq!(key.decrypt(&init_data, &ct).unwrap(), msg, "boxed encryptor");
 
             let mut dec: Box<dyn SymmetricCipherDecryptor<INIT_DATA_LEN, FINAL_LEN> + '_> =
@@ -162,8 +162,8 @@ impl TestFrameworkSymmetricCipher {
             let mut pt = vec![0u8; dec.do_decrypt_out_len(ct.len())];
             let n = dec.do_decrypt_out(&ct, &mut pt).unwrap();
             pt.truncate(n);
-            let (last, last_len) = dec.do_decrypt_final_boxed().unwrap();
-            pt.extend_from_slice(&last[..last_len]);
+            let last = dec.do_decrypt_final_boxed().unwrap();
+            pt.extend_from_slice(&last);
             assert_eq!(pt, msg, "boxed decryptor");
         }
 
@@ -216,14 +216,13 @@ impl TestFrameworkSymmetricCipher {
                     assert_eq!(n, expect, "update_out_len must be exact (decrypt, chunk {chunk})");
                     rec.extend_from_slice(&buf[..n]);
                 }
-                let (block, data_len) = if use_out {
+                if use_out {
                     let mut block = [0u8; FINAL_LEN];
                     let data_len = dec.do_decrypt_final_out(&mut block).unwrap();
-                    (block, data_len)
+                    rec.extend_from_slice(&block[..data_len]);
                 } else {
-                    dec.do_decrypt_final().unwrap()
-                };
-                rec.extend_from_slice(&block[..data_len]);
+                    rec.extend_from_slice(&dec.do_decrypt_final().unwrap());
+                }
                 assert_eq!(
                     rec, msg,
                     "streamed round trip (chunk {chunk}, do_decrypt_final_out {use_out})"
@@ -243,8 +242,8 @@ impl TestFrameworkSymmetricCipher {
                 enc.do_encrypt_out(&DUMMY_SEED[..1], &mut more).is_err(),
                 "fixed length: one byte more must be refused at the update"
             );
-            let (last, last_len) = enc.do_encrypt_final().unwrap();
-            ct.extend_from_slice(&last[..last_len]);
+            let last = enc.do_encrypt_final().unwrap();
+            ct.extend_from_slice(&last);
             let mut pt = vec![0u8; decrypt_out_len(ct.len())];
             let m = key.decrypt_out(&init_data, &ct, &mut pt).unwrap();
             assert_eq!(&pt[..m], msg, "fixed length: a refused update must not disturb the state");
@@ -274,8 +273,8 @@ impl TestFrameworkSymmetricCipher {
                 dec.do_decrypt_out(&DUMMY_SEED[..1], &mut more).is_err(),
                 "fixed length: one byte more must be refused at the update (decrypt)"
             );
-            let (last, data_len) = dec.do_decrypt_final().unwrap();
-            rec.extend_from_slice(&last[..data_len]);
+            let last = dec.do_decrypt_final().unwrap();
+            rec.extend_from_slice(&last);
             assert_eq!(
                 rec, msg,
                 "fixed length: a refused update must not disturb the state (decrypt)"
@@ -290,8 +289,8 @@ impl TestFrameworkSymmetricCipher {
             let mut streamed = vec![0u8; enc.do_encrypt_out_len(len)];
             let n = enc.do_encrypt_out(msg, &mut streamed).unwrap();
             streamed.truncate(n);
-            let (last, last_len) = enc.do_encrypt_final().unwrap();
-            streamed.extend_from_slice(&last[..last_len]);
+            let last = enc.do_encrypt_final().unwrap();
+            streamed.extend_from_slice(&last);
             let mut one_shot = vec![0u8; encrypt_out_len(len)];
             let (init_data2, n2) =
                 key.encrypt_out(&mut FixedSeedRNG::new(seed), msg, &mut one_shot).unwrap();
@@ -308,8 +307,8 @@ impl TestFrameworkSymmetricCipher {
             let mut supplied = vec![0u8; enc.do_encrypt_out_len(len)];
             let n = enc.do_encrypt_out(msg, &mut supplied).unwrap();
             supplied.truncate(n);
-            let (last, last_len) = enc.do_encrypt_final().unwrap();
-            supplied.extend_from_slice(&last[..last_len]);
+            let last = enc.do_encrypt_final().unwrap();
+            supplied.extend_from_slice(&last);
             assert_eq!(supplied, streamed, "create_encryptor_nonce must reproduce the ciphertext");
             let mut one_shot = vec![0u8; encrypt_out_len(len)];
             let n3 = key.encrypt_nonce_out(&seed, msg, &mut one_shot).unwrap();

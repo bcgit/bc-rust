@@ -52,6 +52,8 @@
 use crate::errors::{KeyMaterialError, MACError, SymmetricCipherError};
 // The in-place AEAD one-shot bodies over a streaming worker, for a key or mode that has one to
 // implement `AEADInPlaceEncryptionKey` / `AEADInPlaceDecryptionKey` with.
+#[cfg(feature = "alloc")]
+use crate::key_material::SecretVec;
 use crate::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 pub use crate::provided::{decrypt_detached_inplace, encrypt_detached_inplace};
 #[cfg(feature = "alloc")]
@@ -1507,16 +1509,17 @@ pub trait KeyUnwrappingKey<const KEK_LEN: usize> {
         self.create_unwrapper().unwrap_out(ciphertext, plaintext)
     }
 
-    /// As [`unwrap_out`](Self::unwrap_out), allocating the plaintext, sized to what was recovered.
-    /// A `Vec` is not zeroized on drop: prefer [`unwrap_key`](Self::unwrap_key) when the length is
-    /// known at compile time, and zeroize this one when done with it.
+    /// As [`unwrap_out`](Self::unwrap_out), allocating the plaintext, sized to what was recovered,
+    /// in a [`SecretVec`], which is zeroized on drop: untyped bytes, as from
+    /// [`unwrap_key`](Self::unwrap_key), which is the form to prefer when the length is known at
+    /// compile time.
     ///
     /// # Errors
     /// As [`unwrap_out`](Self::unwrap_out).
     #[cfg(feature = "alloc")]
-    fn unwrap(&self, ciphertext: &[u8]) -> Result<Vec<u8>, SymmetricCipherError> {
+    fn unwrap(&self, ciphertext: &[u8]) -> Result<SecretVec, SymmetricCipherError> {
         let unwrapper = self.create_unwrapper();
-        let mut plaintext = vec![0u8; unwrapper.unwrap_out_max_len(ciphertext.len())];
+        let mut plaintext = SecretVec::new(unwrapper.unwrap_out_max_len(ciphertext.len()));
         let written = unwrapper.unwrap_out(ciphertext, &mut plaintext)?;
         plaintext.truncate(written);
         Ok(plaintext)

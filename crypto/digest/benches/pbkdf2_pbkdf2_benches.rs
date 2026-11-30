@@ -17,22 +17,28 @@ fn bench_pbkdf2(c: &mut Criterion) {
         group.bench_function(format!("hmac-sha256, {iterations} iterations, 32 bytes"), |b| {
             let mut out = KeyMaterial::<32>::new();
             b.iter(|| {
-                PBKDF2_HMAC_SHA256::derive_out(black_box(&password), &salt, count, 32, &mut out)
+                PBKDF2_HMAC_SHA256::derive_key_out(black_box(&password), &salt, count, 32, &mut out)
                     .unwrap()
             })
         });
         group.bench_function(format!("hmac-sha512, {iterations} iterations, 64 bytes"), |b| {
             let mut out = KeyMaterial::<64>::new();
             b.iter(|| {
-                PBKDF2_HMAC_SHA512::derive_out(black_box(&password), &salt, count, 64, &mut out)
+                PBKDF2_HMAC_SHA512::derive_key_out(black_box(&password), &salt, count, 64, &mut out)
                     .unwrap()
             })
         });
         group.bench_function(format!("hmac-sha3-256, {iterations} iterations, 32 bytes"), |b| {
             let mut out = KeyMaterial::<32>::new();
             b.iter(|| {
-                PBKDF2_HMAC_SHA3_256::derive_out(black_box(&password), &salt, count, 32, &mut out)
-                    .unwrap()
+                PBKDF2_HMAC_SHA3_256::derive_key_out(
+                    black_box(&password),
+                    &salt,
+                    count,
+                    32,
+                    &mut out,
+                )
+                .unwrap()
             })
         });
     }

@@ -3,6 +3,7 @@
 #[path = "eccdh_eccdh_common/mod.rs"]
 mod eccdh_common;
 
+use bouncycastle_core::traits::KDF as _;
 use bouncycastle_core::traits::KeyPairGenerator;
 
 use bouncycastle_core::kdf_params::RawSharedSecret;
@@ -133,7 +134,7 @@ fn the_parameters_name_the_length() {
     assert_eq!(key48.key_len(), 48);
     assert_eq!(key48.security_strength(), SecurityStrength::_128bit);
     let mut expected = KeyMaterial::<48>::new();
-    X963KDF_SHA256::derive_out(&z, b"info", 48, &mut expected).unwrap();
+    X963KDF_SHA256::new().derive_key_out(&z, b"info", 48, &mut expected).unwrap();
     assert!(key48.equals(&expected));
 }
 

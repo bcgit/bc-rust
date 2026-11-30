@@ -132,8 +132,8 @@ use bouncycastle_core::traits::{
 ///     ciphertext.extend_from_slice(&out[..bytes_written]);
 /// }
 /// // The tag is computed over everything, so it is the last thing out.
-/// let (tag, tag_len) = encryptor.do_encrypt_final().expect("the tag");
-/// ciphertext.extend_from_slice(&tag[..tag_len]);
+/// let tag = encryptor.do_encrypt_final().expect("the tag");
+/// ciphertext.extend_from_slice(&tag);
 /// assert_eq!(ciphertext.len(), plaintext.len() + 16);
 ///
 /// // Decrypt in 19-byte pieces. The decryptor holds back the last 16 bytes it has seen, since

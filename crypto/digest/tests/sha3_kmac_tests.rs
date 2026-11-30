@@ -8,7 +8,7 @@ use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MAC
 use bouncycastle_core::traits::{Algorithm, Hash, MACGenerator, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromAnyKeyMaterial;
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
-use bouncycastle_digest::sha3::kmac::{
+use bouncycastle_digest::sha3::{
     KMAC_MIN_OUTPUT_LEN, KMAC128, KMAC128Key, KMAC256, KMAC256Key, KMACXOF128, KMACXOF256,
 };
 

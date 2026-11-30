@@ -6,9 +6,9 @@ use std::hint::black_box;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey};
 use bouncycastle_core::traits::{Hash, HashOneShot, RNG};
-use bouncycastle_digest::sha3::kmac::KMAC128Key;
-use bouncycastle_digest::sha3::parallelhash::ParallelHash128;
-use bouncycastle_digest::sha3::tuplehash::TupleHash128;
+use bouncycastle_digest::sha3::KMAC128Key;
+use bouncycastle_digest::sha3::ParallelHash128;
+use bouncycastle_digest::sha3::TupleHash128;
 use bouncycastle_digest::sha3::{
     CSHAKE128, SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256,
 };

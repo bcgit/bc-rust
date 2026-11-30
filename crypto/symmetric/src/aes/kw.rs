@@ -91,7 +91,7 @@ use crate::modes::{KWPWorker, KWWorker};
 /// let payload = b"an encoded private key, of whatever length it happens to be";
 /// let wrapped = kek.wrap(payload).expect("wrapping");
 /// assert_eq!(wrapped.len(), kek.wrap_out_len(payload.len()));
-/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), payload);
+/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), payload[..]);
 /// ```
 ///
 /// # Memory Usage

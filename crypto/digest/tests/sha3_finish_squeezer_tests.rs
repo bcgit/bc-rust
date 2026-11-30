@@ -7,8 +7,8 @@ use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::MACGenerationKey;
 use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
-use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key, KMACXOF128, KMACXOF256};
 use bouncycastle_digest::sha3::{CSHAKE128, CSHAKE256, SHAKE128, SHAKE256, SHAKEParams};
+use bouncycastle_digest::sha3::{KMAC128Key, KMAC256Key, KMACXOF128, KMACXOF256};
 
 /// A message of `len` bytes with no period that divides a sponge rate.
 fn message(len: usize) -> Vec<u8> {
@@ -479,10 +479,10 @@ fn a_value_finished_by_finish_into_takes_nothing() {
 
 // ---- TupleHashXOF and ParallelHashXOF ------------------------------------------------------
 
-use bouncycastle_digest::sha3::parallelhash::{
+use bouncycastle_digest::sha3::{
     ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
 };
-use bouncycastle_digest::sha3::tuplehash::{
+use bouncycastle_digest::sha3::{
     TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256, TupleHashXOFInternal,
 };
 use core::num::NonZeroUsize;

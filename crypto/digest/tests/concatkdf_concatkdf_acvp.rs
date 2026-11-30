@@ -9,6 +9,7 @@
 //! checkout fails the test rather than skipping it.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::traits::KDF as _;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data_json};
 use bouncycastle_digest::concatkdf::{
     ConcatKDF_SHA3_224, ConcatKDF_SHA3_256, ConcatKDF_SHA3_384, ConcatKDF_SHA3_512,
@@ -44,16 +45,16 @@ fn party_info(v: &Value) -> Vec<u8> {
 fn derive(aux: &str, z: &KeyMaterial<8192>, fixed_info: &[u8], len: usize) -> Vec<u8> {
     let mut out = KeyMaterial::<256>::new();
     let written = match aux {
-        "SHA2-224" => ConcatKDF_SHA224::derive_out(z, fixed_info, len, &mut out),
-        "SHA2-256" => ConcatKDF_SHA256::derive_out(z, fixed_info, len, &mut out),
-        "SHA2-384" => ConcatKDF_SHA384::derive_out(z, fixed_info, len, &mut out),
-        "SHA2-512" => ConcatKDF_SHA512::derive_out(z, fixed_info, len, &mut out),
-        "SHA2-512/224" => ConcatKDF_SHA512_224::derive_out(z, fixed_info, len, &mut out),
-        "SHA2-512/256" => ConcatKDF_SHA512_256::derive_out(z, fixed_info, len, &mut out),
-        "SHA3-224" => ConcatKDF_SHA3_224::derive_out(z, fixed_info, len, &mut out),
-        "SHA3-256" => ConcatKDF_SHA3_256::derive_out(z, fixed_info, len, &mut out),
-        "SHA3-384" => ConcatKDF_SHA3_384::derive_out(z, fixed_info, len, &mut out),
-        "SHA3-512" => ConcatKDF_SHA3_512::derive_out(z, fixed_info, len, &mut out),
+        "SHA2-224" => ConcatKDF_SHA224::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA2-256" => ConcatKDF_SHA256::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA2-384" => ConcatKDF_SHA384::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA2-512" => ConcatKDF_SHA512::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA2-512/224" => ConcatKDF_SHA512_224::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA2-512/256" => ConcatKDF_SHA512_256::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA3-224" => ConcatKDF_SHA3_224::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA3-256" => ConcatKDF_SHA3_256::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA3-384" => ConcatKDF_SHA3_384::new().derive_key_out(z, fixed_info, len, &mut out),
+        "SHA3-512" => ConcatKDF_SHA3_512::new().derive_key_out(z, fixed_info, len, &mut out),
         other => panic!("unexpected auxiliary function {other}"),
     }
     .unwrap();

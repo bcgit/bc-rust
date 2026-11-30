@@ -72,6 +72,13 @@ fn integer_content_len(v: &[u8]) -> usize {
     (v.len() - i) + if v[i] & 0x80 != 0 { 1 } else { 0 }
 }
 
+/// The length of `v`'s whole DER `INTEGER` TLV: the tag, the length octets [`write_length`]
+/// writes for its content (two once that reaches 128), and the content.
+fn integer_tlv_len(v: &[u8]) -> usize {
+    let content_len = integer_content_len(v);
+    1 + if content_len < 0x80 { 1 } else { 2 } + content_len
+}
+
 /// Writes `v`'s DER `INTEGER` TLV to `out[pos..]`, returning the number of octets written.
 fn write_integer(v: &[u8], out: &mut [u8], pos: usize) -> usize {
     let mut i = 0;
@@ -91,18 +98,36 @@ fn write_integer(v: &[u8], out: &mut [u8], pos: usize) -> usize {
     p + (v.len() - i)
 }
 
-/// Encodes `r`/`s` (equal-length big-endian magnitudes) as a DER `SEQUENCE { r INTEGER, s INTEGER
-/// }` into `out`, returning the number of bytes written. `out` must be at least
-/// `max_len(r.len())` bytes and `r.len() == s.len()` (both encode the same curve's scalars). That
-/// is the caller's contract and there is no error path: an `out` too short for the encoding
-/// panics on a slice index, and unequal widths are a debug assertion.
-pub fn encode(r: &[u8], s: &[u8], out: &mut [u8]) -> usize {
-    debug_assert_eq!(r.len(), s.len(), "r and s must be the same width");
-    let content_len = 2 + integer_content_len(r) + 2 + integer_content_len(s);
+/// Encodes a raw signature `sig`, `r || s` with both the curve's scalar width, as a DER
+/// `SEQUENCE { r INTEGER, s INTEGER }` into `out`, returning the number of bytes written.
+/// `max_len(sig.len() / 2)` bytes of `out` are always enough; less is accepted where the
+/// encoding is shorter.
+///
+/// `out` is zeroized first and left so on an error.
+///
+/// # Errors
+/// [`SignatureError::LengthError`] if `sig` is empty or of odd length, is wider than the one
+/// length octet this module writes can describe, or if `out` is too short for the encoding.
+pub fn encode(sig: &[u8], out: &mut [u8]) -> Result<usize, SignatureError> {
+    out.fill(0);
+    if sig.is_empty() || sig.len() % 2 != 0 {
+        return Err(SignatureError::LengthError("a raw signature is r || s, two scalar widths"));
+    }
+    let (r, s) = sig.split_at(sig.len() / 2);
+    let content_len = integer_tlv_len(r) + integer_tlv_len(s);
+    // `write_length` has the short form and the one-octet long form only. The bound holds each
+    // INTEGER's own content to one length octet too.
+    if content_len > 0xFF {
+        return Err(SignatureError::LengthError("signature too wide for this encoder"));
+    }
+    let header_len = if content_len < 0x80 { 2 } else { 3 };
+    if out.len() < header_len + content_len {
+        return Err(SignatureError::LengthError("out is too short for the DER encoding"));
+    }
     out[0] = 0x30;
     let mut pos = 1 + write_length(content_len, out, 1);
     pos = write_integer(r, out, pos);
-    write_integer(s, out, pos)
+    Ok(write_integer(s, out, pos))
 }
 
 /// Parses DER length octets at `bytes[pos..]` (short form, or the one-octet long form -- see the
@@ -158,26 +183,25 @@ fn parse_integer(bytes: &[u8], pos: usize, out: &mut [u8]) -> Option<usize> {
     Some(1 + len_octets + content_len)
 }
 
-/// Decodes a DER `SEQUENCE { r, s }`, writing `r`/`s` right-aligned (zero-padded) into `r_out`/
-/// `s_out` (which must be the same length: the curve's scalar width) -- see the module docs for
-/// exactly which checks this performs and why.
+/// Decodes a DER `SEQUENCE { r, s }` into the raw signature `sig_out`, `r || s`, each
+/// right-aligned (zero-padded) in its half; `sig_out` is two of the curve's scalar widths. See
+/// the module docs for exactly which checks this performs and why.
 ///
-/// Both outputs are zeroized first and left so on an error.
+/// `sig_out` is zeroized first and left so on an error.
 ///
 /// # Errors
-/// * [`SignatureError::LengthError`] if `r_out` and `s_out` differ in length.
+/// * [`SignatureError::LengthError`] if `sig_out` is empty or of odd length.
 /// * [`SignatureError::DecodingError`] if `bytes` is malformed, if either integer doesn't fit,
 ///   or if `bytes` has trailing data beyond the `SEQUENCE`; the causes are not distinguished.
-pub fn decode(bytes: &[u8], r_out: &mut [u8], s_out: &mut [u8]) -> Result<(), SignatureError> {
-    r_out.fill(0);
-    s_out.fill(0);
-    if r_out.len() != s_out.len() {
-        return Err(SignatureError::LengthError("r_out and s_out are one scalar width each"));
+pub fn decode(bytes: &[u8], sig_out: &mut [u8]) -> Result<(), SignatureError> {
+    sig_out.fill(0);
+    if sig_out.is_empty() || sig_out.len() % 2 != 0 {
+        return Err(SignatureError::LengthError("a raw signature is r || s, two scalar widths"));
     }
+    let (r_out, s_out) = sig_out.split_at_mut(sig_out.len() / 2);
     if decode_checked(bytes, r_out, s_out).is_none() {
         // An integer may have been written before a later check failed.
-        r_out.fill(0);
-        s_out.fill(0);
+        sig_out.fill(0);
         return Err(SignatureError::DecodingError("not a DER Ecdsa-Sig-Value for this curve"));
     }
     Ok(())

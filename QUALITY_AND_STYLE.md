@@ -147,7 +147,7 @@ subsequent calls can be made to this object (as opposed to the usual pattern of 
 very little) object state to track and return errors about.
 
 Any struct that holds sensitive data must keep it in a `bouncycastle_utils::secret::Secret<T>` field (or in a
-`KeyMaterial`, which is built on it), so that it is zeroized on drop and redacted from `Debug` and `Display`.
+`KeyMaterial`, which is built on it, or in a `SecretVec` where the length is known only at run time), so that it is zeroized on drop and redacted from `Debug` and `Display`.
 
 A primitive whose safe use depends on the caller composing it correctly -- a raw block permutation, a raw keystream
 -- lives under a `hazmat` module in its crate or sub-module, never at the crate root or next to the safe API;
@@ -166,7 +166,8 @@ An `_inplace` method is no exception: it returns the length of the buffer it wor
 (`encrypt_detached_inplace` gives `(nonce, written, tag)`, `decrypt_detached_inplace` the count). The other side of the
 rule is the caller's: code that drives a streaming worker appends what every call reports, the final one's included,
 because a worker may hold bytes back until then. Sample code never writes
-`let (_, _, tag) = ..do_encrypt_final_detached()`.
+`let (_, tag) = ..do_encrypt_final_detached()`. A by-value final returns those last bytes as a `FinalBytes`, which
+dereferences to exactly what is output, so there is no buffer-and-count pair to misuse.
 
 A function that returns a nonce, IV or other init data together with anything else returns it first, the rest keeping
 their order: `(nonce, encryptor)`, `(iv, written)`, `(nonce, written, tag)`, `(nonce, ciphertext, tag)`. A KEM's
@@ -201,6 +202,13 @@ caller holds, and `RSASize::keygen` gives the components a key is made of.
 A one-shot is a static function where the type has no parameters (`SHA256::hash(m)` through `HashOneShot`,
 `SHAKE128::xof(m, n)` through `XOFOneShot`) and a method on the instance where the instance carries them
 (`CSHAKE128::new(n, s).xof(m, len)`). The worker traits (`Hash`, `XOF`, the cipher and MAC workers) carry no one-shots.
+
+A derivation of keying material is `derive_key_out`, on the `KDF` trait and on a function that is not a `KDF`
+(`PBKDF2_HMAC_SHA256::derive_key_out`, `Scrypt::derive_key_out`, `BLAKE3DeriveKey::derive_key_out`); a `KDF` type adds
+no inherent twin of it. The by-value form is `derive_key::<N>(ikm, info)`, a `KeyMaterial<N>` whose length is its
+type's; a length chosen at run time, a `dyn KDF` and a caller that wants no copy left by a move use `derive_key_out`.
+An instance holds what a deployment fixes (HKDF's salt, scrypt's cost parameters); what belongs to one secret, a
+password's salt, is an argument of the call.
 
 An AEAD key's one-shots always take the AAD, empty where there is none, so no name says `with_aad`: the plain names
 (`encrypt`, `encrypt_nonce`, `decrypt`) are the inline `ciphertext || tag` form and `_detached` is the other.

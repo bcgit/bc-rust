@@ -31,7 +31,7 @@ fn z() -> KeyMaterial<128> {
 fn acvp_vector() {
     let mut out = KeyMaterial::<128>::new();
     let info = hex_decode(FIXED_INFO).unwrap();
-    assert_eq!(ConcatKDF_SHA512::derive_out(&z(), &info, 128, &mut out).unwrap(), 128);
+    assert_eq!(ConcatKDF_SHA512::new().derive_key_out(&z(), &info, 128, &mut out).unwrap(), 128);
     assert_eq!(out.ref_to_bytes(), hex_decode(DKM).unwrap().as_slice());
 }
 
@@ -71,7 +71,7 @@ fn matches_the_hash_of_counter_z_fixed_info() {
     }
     for len in [1usize, 31, 32, 33, 64, 65, 96] {
         let mut out = KeyMaterial::<96>::new();
-        assert_eq!(ConcatKDF_SHA256::derive_out(&z, info, len, &mut out).unwrap(), len);
+        assert_eq!(ConcatKDF_SHA256::new().derive_key_out(&z, info, len, &mut out).unwrap(), len);
         assert_eq!(out.key_len(), len);
         assert_eq!(out.ref_to_bytes(), &by_hand[..len], "L = {} bytes", len);
     }
@@ -81,7 +81,7 @@ fn matches_the_hash_of_counter_z_fixed_info() {
     msg.extend_from_slice(z.ref_to_bytes());
     msg.extend_from_slice(info);
     let mut out = KeyMaterial::<32>::new();
-    ConcatKDF_SHA3_256::derive_out(&z, info, 32, &mut out).unwrap();
+    ConcatKDF_SHA3_256::new().derive_key_out(&z, info, 32, &mut out).unwrap();
     assert_eq!(out.ref_to_bytes(), SHA3_256::hash(&msg).as_slice());
 }
 
@@ -96,7 +96,7 @@ fn length_bounds_are_refused_and_the_buffer_zeroized() {
     if let Some(bound) = bound {
         out.set_bytes_as_type(&[0xAA; 64], KeyType::CryptographicRandom).unwrap();
         assert!(matches!(
-            ConcatKDF_SHA256::derive_out(&z, b"", bound + 1, &mut out),
+            ConcatKDF_SHA256::new().derive_key_out(&z, b"", bound + 1, &mut out),
             Err(KDFError::InvalidLength(m)) if m.contains("reps")
         ));
         assert_eq!(out.key_len(), 0);
@@ -105,14 +105,14 @@ fn length_bounds_are_refused_and_the_buffer_zeroized() {
 
     out.set_bytes_as_type(&[0xAA; 64], KeyType::CryptographicRandom).unwrap();
     assert!(matches!(
-        ConcatKDF_SHA256::derive_out(&z, b"", 65, &mut out),
+        ConcatKDF_SHA256::new().derive_key_out(&z, b"", 65, &mut out),
         Err(KDFError::InvalidLength(_))
     ));
     assert_eq!(out.key_len(), 0);
 
     out.set_bytes_as_type(&[0xAA; 64], KeyType::CryptographicRandom).unwrap();
     assert!(matches!(
-        ConcatKDF_SHA256::derive_out(&z, b"", 0, &mut out),
+        ConcatKDF_SHA256::new().derive_key_out(&z, b"", 0, &mut out),
         Err(KDFError::InvalidLength(_))
     ));
     assert_eq!(out.key_len(), 0);
@@ -122,7 +122,7 @@ fn length_bounds_are_refused_and_the_buffer_zeroized() {
     if let Some(bound) = bound {
         assert_eq!(ConcatKDF_SHA256::MAX_LEN, bound);
         assert!(matches!(
-            ConcatKDF_SHA256::derive_out(&z, b"", bound, &mut out),
+            ConcatKDF_SHA256::new().derive_key_out(&z, b"", bound, &mut out),
             Err(KDFError::InvalidLength(m)) if m.contains("buffer")
         ));
         assert_eq!(ConcatKDF::<SHA512>::MAX_LEN as u128, 64u128 * 0xFFFF_FFFF);
@@ -144,7 +144,7 @@ fn no_keys_are_refused_and_an_empty_key_derives_unknown_output() {
     ));
 
     let empty = KeyMaterial::<32>::new();
-    assert_eq!(ConcatKDF_SHA256::derive_out(&empty, b"", 32, &mut out).unwrap(), 32);
+    assert_eq!(ConcatKDF_SHA256::new().derive_key_out(&empty, b"", 32, &mut out).unwrap(), 32);
     assert_eq!(out.key_type(), KeyType::Unknown);
     assert_eq!(out.security_strength(), SecurityStrength::None);
     assert_eq!(out.ref_to_bytes(), &SHA256::hash(&1u32.to_be_bytes()));
@@ -155,7 +155,7 @@ fn no_keys_are_refused_and_an_empty_key_derives_unknown_output() {
         ConcatKDF_SHA256::new().derive_key_from_multiple_out(&padded, b"", 32, &mut out).unwrap(),
         32
     );
-    assert!(out.equals(&*ConcatKDF_SHA256::new().derive_key(&z, b"", 32).unwrap()));
+    assert!(out.equals(&ConcatKDF_SHA256::new().derive_key::<32>(&z, b"").unwrap()));
 }
 
 /// The output is credited only from typed full-entropy material of at least half a hash output,
@@ -172,40 +172,40 @@ fn entropy_accounting() {
         z.set_security_strength(SecurityStrength::_128bit)
     })
     .unwrap();
-    ConcatKDF_SHA256::derive_out(&z, info, 32, &mut out).unwrap();
+    ConcatKDF_SHA256::new().derive_key_out(&z, info, 32, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::CryptographicRandom);
     assert_eq!(out.security_strength(), SecurityStrength::_128bit);
 
     // the output length caps it: 8 bytes cannot carry 128 bits
-    ConcatKDF_SHA256::derive_out(&z, info, 8, &mut out).unwrap();
+    ConcatKDF_SHA256::new().derive_key_out(&z, info, 8, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::CryptographicRandom);
     assert_eq!(out.security_strength(), SecurityStrength::None);
 
     // a SharedSecret whose producer stated no strength credits nothing
     let unstated = z_unstated();
-    ConcatKDF_SHA256::derive_out(&unstated, info, 32, &mut out).unwrap();
+    ConcatKDF_SHA256::new().derive_key_out(&unstated, info, 32, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::Unknown);
 
     // the hash caps it: a 256-bit key into SHA-256 reports SHA-256's strength
     let strong =
         KeyMaterial::<64>::from_bytes_as_type(&DUMMY_SEED[..64], KeyType::CryptographicRandom)
             .unwrap();
-    ConcatKDF_SHA256::derive_out(&strong, info, 64, &mut out).unwrap();
+    ConcatKDF_SHA256::new().derive_key_out(&strong, info, 64, &mut out).unwrap();
     assert_eq!(out.security_strength(), SHA256::MAX_SECURITY_STRENGTH);
-    ConcatKDF_SHA512::derive_out(&strong, info, 64, &mut out).unwrap();
+    ConcatKDF_SHA512::new().derive_key_out(&strong, info, 64, &mut out).unwrap();
     assert_eq!(out.security_strength(), SecurityStrength::_256bit);
 
     // below half a hash output of typed material: Unknown (32 bytes seed SHA-512, 31 do not)
     let short =
         KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..31], KeyType::CryptographicRandom)
             .unwrap();
-    ConcatKDF_SHA512::derive_out(&short, info, 64, &mut out).unwrap();
+    ConcatKDF_SHA512::new().derive_key_out(&short, info, 64, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::Unknown);
     assert_eq!(out.security_strength(), SecurityStrength::None);
     let just =
         KeyMaterial::<32>::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::CryptographicRandom)
             .unwrap();
-    ConcatKDF_SHA512::derive_out(&just, info, 64, &mut out).unwrap();
+    ConcatKDF_SHA512::new().derive_key_out(&just, info, 64, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::CryptographicRandom);
 
     // two keys credit their sum: 16 + 16 bytes seed SHA-512 where neither does alone
@@ -218,13 +218,13 @@ fn entropy_accounting() {
     let keys: [&dyn KeyMaterialTrait; 2] = [&half_a, &half_b];
     ConcatKDF_SHA512::new().derive_key_from_multiple_out(&keys, info, 64, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::CryptographicRandom);
-    ConcatKDF_SHA512::derive_out(&half_a, info, 64, &mut out).unwrap();
+    ConcatKDF_SHA512::new().derive_key_out(&half_a, info, 64, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::Unknown);
 
     // Unknown-typed input is computed over but credits nothing
     let unknown =
         KeyMaterial::<64>::from_bytes_as_type(&DUMMY_SEED[..64], KeyType::Unknown).unwrap();
-    ConcatKDF_SHA256::derive_out(&unknown, info, 32, &mut out).unwrap();
+    ConcatKDF_SHA256::new().derive_key_out(&unknown, info, 32, &mut out).unwrap();
     assert_eq!(out.key_type(), KeyType::Unknown);
     assert_eq!(out.key_len(), 32);
 }
@@ -238,18 +238,18 @@ fn z_unstated() -> KeyMaterial<32> {
 fn a_partial_last_block_fits_an_exact_buffer() {
     let z = z();
     let mut out = KeyMaterial::<33>::new();
-    assert_eq!(ConcatKDF_SHA256::derive_out(&z, b"", 33, &mut out).unwrap(), 33);
+    assert_eq!(ConcatKDF_SHA256::new().derive_key_out(&z, b"", 33, &mut out).unwrap(), 33);
     let mut longer = KeyMaterial::<64>::new();
-    ConcatKDF_SHA256::derive_out(&z, b"", 64, &mut longer).unwrap();
+    ConcatKDF_SHA256::new().derive_key_out(&z, b"", 64, &mut longer).unwrap();
     assert_eq!(out.ref_to_bytes(), &longer.ref_to_bytes()[..33]);
 }
 
 #[test]
 fn fixed_info_selects_the_key() {
     let z = z();
-    let a = ConcatKDF_SHA256::new().derive_key(&z, b"context a", 32).unwrap();
-    let b = ConcatKDF_SHA256::new().derive_key(&z, b"context b", 32).unwrap();
-    let none = ConcatKDF_SHA256::new().derive_key(&z, b"", 32).unwrap();
+    let a = ConcatKDF_SHA256::new().derive_key::<32>(&z, b"context a").unwrap();
+    let b = ConcatKDF_SHA256::new().derive_key::<32>(&z, b"context b").unwrap();
+    let none = ConcatKDF_SHA256::new().derive_key::<32>(&z, b"").unwrap();
     assert_ne!(a.ref_to_bytes(), b.ref_to_bytes());
     assert_ne!(a.ref_to_bytes(), none.ref_to_bytes());
 }

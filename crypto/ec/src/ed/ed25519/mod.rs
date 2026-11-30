@@ -17,7 +17,7 @@
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::traits::{PrivateKey, PublicKey};
-//! use bouncycastle_ec::ed::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
+//! use bouncycastle_ec::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let (pk, sk) = Ed25519PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
@@ -37,7 +37,7 @@
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, OneShotVerifyingKey};
-//! use bouncycastle_ec::ed::ed25519::Ed25519PrivateKey;
+//! use bouncycastle_ec::ed25519::Ed25519PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let (pk, sk) = Ed25519PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;
@@ -59,7 +59,7 @@
 //!     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, VerifyingKey,
 //! };
 //! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
-//! use bouncycastle_ec::ed::ed25519::Ed25519PrivateKey;
+//! use bouncycastle_ec::ed25519::Ed25519PrivateKey;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let (pk, sk) = Ed25519PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os())?;

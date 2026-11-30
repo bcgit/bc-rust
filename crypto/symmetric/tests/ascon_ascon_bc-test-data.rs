@@ -150,8 +150,8 @@ fn ascon_aead128_kat() {
             stream_ct.extend_from_slice(&out[..n]);
         }
 
-        let (last, n) = enc.do_encrypt_final().unwrap();
-        stream_ct.extend_from_slice(&last[..n]);
+        let last = enc.do_encrypt_final().unwrap();
+        stream_ct.extend_from_slice(&last);
 
         assert_eq!(
             stream_ct,
@@ -170,8 +170,8 @@ fn ascon_aead128_kat() {
             stream_pt.extend_from_slice(&out[..n]);
         }
 
-        let (last, n) = dec.do_decrypt_final().expect("streaming decrypt should authenticate");
-        stream_pt.extend_from_slice(&last[..n]);
+        let last = dec.do_decrypt_final().expect("streaming decrypt should authenticate");
+        stream_pt.extend_from_slice(&last);
 
         assert_eq!(stream_pt, pt, "streaming decrypt mismatch (Count {})", field(case, &["Count"]));
     }

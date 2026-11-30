@@ -11,7 +11,7 @@ use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::FailingRNG;
 use bouncycastle_core_test_framework::ShortRNG;
 use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
-use bouncycastle_ec::ed::ed25519::{
+use bouncycastle_ec::ed25519::{
     Ed25519PrivateKey, Ed25519PublicKey, PK_LEN, SK_LEN, keypair_consistency_check,
 };
 use bouncycastle_rng::DefaultRNG;

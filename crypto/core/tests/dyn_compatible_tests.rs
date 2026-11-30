@@ -14,9 +14,9 @@ use bouncycastle_core::errors::{HashError, MACError, SignatureError, SymmetricCi
 use bouncycastle_core::hazmat::KeyStream;
 use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey};
 use bouncycastle_core::traits::{
-    AEADCipherDecryptor, AEADCipherEncryptor, BlockCipherDecryptor, BlockCipherEncryptor, Hash,
-    KEMDecapsulator, KEMEncapsulator, KeyAgreement, KeyUnwrapper, KeyWrapper, MACGenerator,
-    MACVerifier, RNG, SignatureSigner, SignatureVerifier, StreamCipherDecryptor,
+    AEADCipherDecryptor, AEADCipherEncryptor, BlockCipherDecryptor, BlockCipherEncryptor,
+    FinalBytes, Hash, KEMDecapsulator, KEMEncapsulator, KeyAgreement, KeyUnwrapper, KeyWrapper,
+    MACGenerator, MACVerifier, RNG, SignatureSigner, SignatureVerifier, StreamCipherDecryptor,
     StreamCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor, XOF, XOFSqueezer,
 };
 
@@ -47,8 +47,8 @@ fn rng(_: &mut dyn RNG) {}
 /// A XOF names its squeezer type, so the object type is `dyn XOF<Squeezer = S>`.
 fn xof<S: XOFSqueezer>(_: &mut dyn XOF<Squeezer = S>, _: &mut dyn XOFSqueezer) {}
 
-type Final = Result<([u8; 16], usize), SymmetricCipherError>;
-type StreamFinal = Result<([u8; 0], usize), SymmetricCipherError>;
+type Final = Result<FinalBytes<16>, SymmetricCipherError>;
+type StreamFinal = Result<FinalBytes<0>, SymmetricCipherError>;
 
 fn boxed_symmetric(
     enc: Box<dyn SymmetricCipherEncryptor<16, 16>>,

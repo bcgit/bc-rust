@@ -39,7 +39,7 @@ use crate::modes::KWWorker;
 ///
 /// // Lengths known only at run time, through the allocating one-shots.
 /// let wrapped = kek.wrap(&[0x5Au8; 40]).expect("wrapping");
-/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), [0x5Au8; 40]);
+/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), [0x5Au8; 40][..]);
 /// ```
 ///
 /// # Memory Usage

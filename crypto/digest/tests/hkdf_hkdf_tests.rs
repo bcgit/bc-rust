@@ -10,9 +10,7 @@ mod hkdf_tests {
     };
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
-    use bouncycastle_core::traits::{
-        Algorithm, AlgorithmInfo, HashAlgParams, HashOneShot, KDF, KDF_ONE_SHOT_MAX_LEN,
-    };
+    use bouncycastle_core::traits::{Algorithm, AlgorithmInfo, HashAlgParams, HashOneShot, KDF};
     use bouncycastle_core_test_framework::DUMMY_SEED;
     use bouncycastle_core_test_framework::kdf::TestFrameworkKDF;
     use bouncycastle_digest::hkdf::{HKDF, HKDFDescription, HKDFParams};
@@ -104,26 +102,27 @@ mod hkdf_tests {
         };
 
         /* no salt, no IKM */
-        let okm = HKDF_SHA256::new().derive_key(&zero_key, info, 32).unwrap();
+        let okm = HKDF_SHA256::new().derive_key::<32>(&zero_key, info).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&zero_key, &zero_key).ref_to_bytes()));
         let keys: [&dyn KeyMaterialTrait; 2] = [&KeyMaterial0::new(), &KeyMaterial0::new()];
-        let okm = HKDF_SHA256::new().derive_key_from_multiple(&keys, info, 32).unwrap();
+        let okm = HKDF_SHA256::new().derive_key_from_multiple::<32>(&keys, info).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&zero_key, &zero_key).ref_to_bytes()));
 
         /* no salt, one IKM: derive_key and the one-key multi form agree with the absent salt */
-        let okm = HKDF_SHA256::new().derive_key(&key1, info, 32).unwrap();
+        let okm = HKDF_SHA256::new().derive_key::<32>(&key1, info).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&zero_key, &key1).ref_to_bytes()));
         let keys: [&dyn KeyMaterialTrait; 1] = [&key1];
-        let okm = HKDF_SHA256::new().derive_key_from_multiple(&keys, info, 32).unwrap();
+        let okm = HKDF_SHA256::new().derive_key_from_multiple::<32>(&keys, info).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&zero_key, &key1).ref_to_bytes()));
 
         /* a salt and no IKM */
         let okm =
-            HKDF_SHA256::new().with_salt(&key1).unwrap().derive_key(&zero_key, info, 32).unwrap();
+            HKDF_SHA256::new().with_salt(&key1).unwrap().derive_key::<32>(&zero_key, info).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&key1, &zero_key).ref_to_bytes()));
 
         /* a salt and one IKM */
-        let okm = HKDF_SHA256::new().with_salt(&key1).unwrap().derive_key(&key2, info, 32).unwrap();
+        let okm =
+            HKDF_SHA256::new().with_salt(&key1).unwrap().derive_key::<32>(&key2, info).unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&key1, &key2).ref_to_bytes()));
 
         /* a salt and two IKMs: the keys concatenate */
@@ -133,14 +132,14 @@ mod hkdf_tests {
         let okm = HKDF_SHA256::new()
             .with_salt(&key1)
             .unwrap()
-            .derive_key_from_multiple(&keys, info, 32)
+            .derive_key_from_multiple::<32>(&keys, info)
             .unwrap();
         assert!(ct::ct_eq_bytes(okm.ref_to_bytes(), expected(&key1, &key23).ref_to_bytes()));
 
         /* the instance is reusable: a second derivation with the same salt gives the same key */
         let hkdf = HKDF_SHA256::new().with_salt(&key1).unwrap();
-        let a = hkdf.derive_key(&key2, info, 32).unwrap();
-        let b = hkdf.derive_key(&key2, info, 32).unwrap();
+        let a = hkdf.derive_key::<32>(&key2, info).unwrap();
+        let b = hkdf.derive_key::<32>(&key2, info).unwrap();
         assert!(ct::ct_eq_bytes(a.ref_to_bytes(), b.ref_to_bytes()));
 
         /* a salt typed Unknown is refused by the constructor */
@@ -169,14 +168,14 @@ mod hkdf_tests {
         let mut hkdf = HKDF_SHA256::new().with_salt(&salt).unwrap();
         assert_eq!(hkdf.get_entropy(), 32);
         for ikm in [&ikm_a, &ikm_b, &ikm_a] {
-            let okm = hkdf.derive_key(ikm, b"info", 48).unwrap();
+            let okm = hkdf.derive_key::<48>(ikm, b"info").unwrap();
             assert!(okm.equals(&expected(&salt, ikm)));
             assert_eq!(okm.key_type(), expected(&salt, ikm).key_type());
             assert_eq!(okm.security_strength(), expected(&salt, ikm).security_strength());
             assert_eq!(hkdf.get_entropy(), 32, "the IKM is not credited to the instance");
         }
         let keys: [&dyn KeyMaterialTrait; 2] = [&ikm_a, &ikm_b];
-        let both = hkdf.derive_key_from_multiple(&keys, b"info", 48).unwrap();
+        let both = hkdf.derive_key_from_multiple::<48>(&keys, b"info").unwrap();
         let ikm_ab =
             KeyMaterial512::from_bytes_as_type(&DUMMY_SEED[32..96], KeyType::Seed).unwrap();
         assert!(both.equals(&expected(&salt, &ikm_ab)));
@@ -191,12 +190,12 @@ mod hkdf_tests {
         let absent = KeyMaterial0::new();
         let mut unkeyed = HKDF_SHA256::new();
         for ikm in [&ikm_a, &ikm_b, &ikm_a] {
-            let okm = unkeyed.derive_key(ikm, b"info", 48).unwrap();
+            let okm = unkeyed.derive_key::<48>(ikm, b"info").unwrap();
             assert!(okm.equals(&expected(&absent, ikm)));
         }
         assert_eq!(unkeyed.get_entropy(), 0);
         unkeyed.do_extract_init(&salt).unwrap();
-        let okm = unkeyed.derive_key(&ikm_a, b"info", 48).unwrap();
+        let okm = unkeyed.derive_key::<48>(&ikm_a, b"info").unwrap();
         assert!(okm.equals(&expected(&salt, &ikm_a)));
     }
 
@@ -285,7 +284,7 @@ mod hkdf_tests {
 
         // the KDF trait's keys are IKM, never the salt, so an Unknown one is derived from
         let keys: [&dyn KeyMaterialTrait; 1] = [&low_entropy_key];
-        let okm_unknown = HKDF_SHA256::new().derive_key_from_multiple(&keys, &[], 32).unwrap();
+        let okm_unknown = HKDF_SHA256::new().derive_key_from_multiple::<32>(&keys, &[]).unwrap();
         assert_eq!(okm_unknown.key_type(), KeyType::Unknown);
 
         // as both salt and ikm
@@ -308,7 +307,7 @@ mod hkdf_tests {
         };
 
         let keys: [&dyn KeyMaterialTrait; 2] = [&low_entropy_key, &low_entropy_key];
-        let okm_unknown = HKDF_SHA256::new().derive_key_from_multiple(&keys, &[], 32).unwrap();
+        let okm_unknown = HKDF_SHA256::new().derive_key_from_multiple::<32>(&keys, &[]).unwrap();
         assert_eq!(okm_unknown.key_type(), KeyType::Unknown);
 
         // zero-length salt is allowed -- zeroized ikm
@@ -592,20 +591,21 @@ mod hkdf_tests {
         let key =
             KeyMaterial128::from_bytes_as_type(&DUMMY_SEED[..8], KeyType::CryptographicRandom)
                 .unwrap();
-        let single = HKDF_SHA256::new().derive_key(&key, b"info", 32).unwrap();
+        let single = HKDF_SHA256::new().derive_key::<32>(&key, b"info").unwrap();
         assert_eq!(single.key_type(), KeyType::Unknown);
         assert_eq!(single.security_strength(), SecurityStrength::None);
 
         // An empty first key is the absent salt, so this is derive_key(&key) through the other path.
         let multi = HKDF_SHA256::new()
-            .derive_key_from_multiple(&[&KeyMaterial128::new(), &key], b"info", 32)
+            .derive_key_from_multiple::<32>(&[&KeyMaterial128::new(), &key], b"info")
             .unwrap();
         assert_eq!(multi.key_type(), KeyType::Unknown);
         assert_eq!(multi.security_strength(), SecurityStrength::None);
         assert_eq!(multi.ref_to_bytes(), single.ref_to_bytes());
 
         // The key alone, as the salt.
-        let salt_only = HKDF_SHA256::new().derive_key_from_multiple(&[&key], b"info", 32).unwrap();
+        let salt_only =
+            HKDF_SHA256::new().derive_key_from_multiple::<32>(&[&key], b"info").unwrap();
         assert_eq!(salt_only.key_type(), KeyType::Unknown);
         assert_eq!(salt_only.security_strength(), SecurityStrength::None);
     }
@@ -626,7 +626,8 @@ mod hkdf_tests {
         let params = KDFParams::new(&hkdf, b"info", KeyLen::<32>);
         let copy = params;
         assert_eq!(params.info(), b"info");
-        let via_params = params.kdf().engine().unwrap().derive_key(&ikm, copy.info(), 32).unwrap();
+        let via_params =
+            params.kdf().engine().unwrap().derive_key::<32>(&ikm, copy.info()).unwrap();
         let mut direct = KeyMaterial256::new();
         HKDF_SHA256::extract_and_expand_out(&salt, &ikm, b"info", 32, &mut direct).unwrap();
         assert!(via_params.equals(&direct));
@@ -638,7 +639,7 @@ mod hkdf_tests {
         {
             let params = KDFParams::new(&no_salt, b"", KeyLen::<32>);
             let via_params =
-                params.kdf().engine().unwrap().derive_key(&ikm, params.info(), 32).unwrap();
+                params.kdf().engine().unwrap().derive_key::<32>(&ikm, params.info()).unwrap();
             let mut direct = KeyMaterial256::new();
             HKDF_SHA256::extract_and_expand_out(&absent, &ikm, b"", 32, &mut direct).unwrap();
             assert!(via_params.equals(&direct));
@@ -682,7 +683,7 @@ mod hkdf_tests {
         let b =
             KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[32..64], KeyType::CryptographicRandom)
                 .unwrap();
-        let okm = HKDF_SHA256::new().derive_key_from_multiple(&[&a, &b], b"", 32).unwrap();
+        let okm = HKDF_SHA256::new().derive_key_from_multiple::<32>(&[&a, &b], b"").unwrap();
         assert_eq!(okm.key_type(), KeyType::CryptographicRandom);
     }
 
@@ -1000,7 +1001,7 @@ mod hkdf_tests {
 
         // The KDF trait with the vector's salt in the instance, at the vector's full length.
         let hkdf = HKDF_SHA256::new().with_salt(&salt).unwrap();
-        let output_key = hkdf.derive_key(&ikm, &additional_input, 128).unwrap();
+        let output_key = hkdf.derive_key::<128>(&ikm, &additional_input).unwrap();
         assert_eq!(output_key.ref_to_bytes(), expected_key.ref_to_bytes());
 
         testframework.test_kdf_single_key(&hkdf, &ikm, &additional_input, &expected_key);
@@ -1081,33 +1082,6 @@ mod hkdf_tests {
         let prk = HKDF_SHA512::extract(&salt, &z).unwrap();
         assert_eq!(prk.key_type(), KeyType::CryptographicRandom);
         assert_eq!(prk.security_strength(), SecurityStrength::_128bit);
-    }
-
-    /// The provided one-shots derive exactly `KDF_ONE_SHOT_MAX_LEN` bytes and refuse one more,
-    /// before the function's own bound, which for HKDF-SHA256 lies well past it.
-    #[test]
-    fn the_one_shots_derive_up_to_their_cap() {
-        let ikm = KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Seed).unwrap();
-        let hkdf = HKDF_SHA256::new();
-        let at_cap = hkdf.derive_key(&ikm, b"info", KDF_ONE_SHOT_MAX_LEN).unwrap();
-        assert_eq!(at_cap.key_len(), KDF_ONE_SHOT_MAX_LEN);
-        let keys: [&dyn KeyMaterialTrait; 1] = [&ikm];
-        let multiple = hkdf.derive_key_from_multiple(&keys, b"info", KDF_ONE_SHOT_MAX_LEN).unwrap();
-        assert!(multiple.equals(&*at_cap));
-        assert!(matches!(
-            hkdf.derive_key(&ikm, b"info", KDF_ONE_SHOT_MAX_LEN + 1),
-            Err(KDFError::InvalidLength(_))
-        ));
-        assert!(matches!(
-            hkdf.derive_key_from_multiple(&keys, b"info", KDF_ONE_SHOT_MAX_LEN + 1),
-            Err(KDFError::InvalidLength(_))
-        ));
-        // the _out form takes the length the function allows
-        let mut long = KeyMaterial::<{ KDF_ONE_SHOT_MAX_LEN + 1 }>::new();
-        assert_eq!(
-            hkdf.derive_key_out(&ikm, b"info", KDF_ONE_SHOT_MAX_LEN + 1, &mut long).unwrap(),
-            KDF_ONE_SHOT_MAX_LEN + 1
-        );
     }
 
     /// RFC 5869 Sec 2.3: "OKM = first L octets of T", for any L up to 255 * HashLen, so a shorter

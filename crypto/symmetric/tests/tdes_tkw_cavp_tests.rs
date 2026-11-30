@@ -91,7 +91,7 @@ fn tkw_ae() {
         let plaintext = case.plaintext.as_ref().expect("an AE case has a plaintext");
         let kek = kek(case);
         assert_eq!(kek.wrap(plaintext).unwrap(), case.ciphertext, "{where_}: wrap");
-        assert_eq!(kek.unwrap(&case.ciphertext).unwrap(), *plaintext, "{where_}: unwrap");
+        assert_eq!(kek.unwrap(&case.ciphertext).unwrap(), plaintext[..], "{where_}: unwrap");
     }
 }
 
@@ -104,7 +104,7 @@ fn tkw_ad() {
         let kek = kek(case);
         let result = kek.unwrap(&case.ciphertext);
         match &case.plaintext {
-            Some(plaintext) => assert_eq!(result.unwrap(), *plaintext, "{where_}: unwrap"),
+            Some(plaintext) => assert_eq!(result.unwrap(), plaintext[..], "{where_}: unwrap"),
             None => {
                 assert!(
                     matches!(result, Err(SymmetricCipherError::DecryptionFailed)),

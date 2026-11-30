@@ -42,7 +42,7 @@ use crate::modes::{KWPWorker, KWWorker};
 /// let kek = ARIA128Key::<KWP>::from_key_material(&material).expect("a valid ARIA-128 KEK");
 /// let payload = b"an encoded private key, of whatever length it happens to be";
 /// let wrapped = kek.wrap(payload).expect("wrapping");
-/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), payload);
+/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), payload[..]);
 /// ```
 ///
 /// # Memory Usage

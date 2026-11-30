@@ -111,9 +111,9 @@ fn streaming_matches_one_shot_for_every_chunking() {
             assert_eq!(n, expect, "update_out_len must be exact");
             ct.extend_from_slice(&buf[..n]);
         }
-        let (last, last_len) = enc.do_encrypt_final().unwrap();
-        assert_eq!(last_len, B, "PKCS7 always emits a final block");
-        ct.extend_from_slice(&last[..last_len]);
+        let last = enc.do_encrypt_final().unwrap();
+        assert_eq!(last.len(), B, "PKCS7 always emits a final block");
+        ct.extend_from_slice(&last);
         assert_eq!(ct.len(), Enc::encrypt_out_len(len));
 
         // one-shot decrypt
@@ -131,8 +131,8 @@ fn streaming_matches_one_shot_for_every_chunking() {
             assert_eq!(n, expect, "update_out_len must be exact (decrypt)");
             rec.extend_from_slice(&buf[..n]);
         }
-        let (block, data_len) = dec.do_decrypt_final().unwrap();
-        rec.extend_from_slice(&block[..data_len]);
+        let block = dec.do_decrypt_final().unwrap();
+        rec.extend_from_slice(&block);
         assert_eq!(rec, pt, "chunk {chunk}");
     }
 }
@@ -156,8 +156,8 @@ fn decryptor_lags_by_exactly_one_block() {
     assert_eq!(dec.do_decrypt_out(&ct[B..2 * B], &mut out).unwrap(), B);
     // third block: releases the second
     assert_eq!(dec.do_decrypt_out(&ct[2 * B..], &mut out[B..]).unwrap(), B);
-    let (last, n) = dec.do_decrypt_final().unwrap();
-    assert_eq!(n, 0, "block-aligned plaintext => final block is all padding");
+    let last = dec.do_decrypt_final().unwrap();
+    assert_eq!(last.len(), 0, "block-aligned plaintext => final block is all padding");
     assert_eq!(&out[..2 * B], &msg(2 * B)[..]);
     let _ = last;
 }
@@ -338,7 +338,7 @@ fn no_padding_adds_nothing_to_aligned_data() {
         let (_, mut enc) = key_np.create_encryptor(&mut os_rng()).unwrap();
         let mut buf = vec![0u8; enc.do_encrypt_out_len(len)];
         assert_eq!(enc.do_encrypt_out(&pt, &mut buf).unwrap(), len);
-        let (_, last_len) = enc.do_encrypt_final().unwrap();
+        let last_len = enc.do_encrypt_final().unwrap().len();
         assert_eq!(last_len, 0, "{blocks} blocks: no final block");
     }
 }
@@ -379,7 +379,7 @@ fn no_padding_decryptor_accepts_empty_and_rejects_unaligned() {
     let mut out = [0u8; 0];
     assert_eq!(key_np.decrypt_out(&iv, &[], &mut out).unwrap(), 0);
     let dec = key_np.create_decryptor(&iv);
-    assert_eq!(dec.do_decrypt_final().unwrap().1, 0);
+    assert_eq!(dec.do_decrypt_final().unwrap().len(), 0);
 
     for len in [1usize, B - 1, B + 1, 2 * B + 5] {
         let mut out = vec![0u8; len];

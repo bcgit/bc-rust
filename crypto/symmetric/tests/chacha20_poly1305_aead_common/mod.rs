@@ -79,13 +79,13 @@ pub fn check_valid(
                 assert_eq!(n, expected);
                 written += n;
             }
-            let (last, n) = if detached {
+            let last = if detached {
                 dec.do_decrypt_final_detached(tag).unwrap()
             } else {
                 dec.do_decrypt_final().unwrap()
             };
-            recovered[written..written + n].copy_from_slice(&last[..n]);
-            assert_eq!(written + n, msg.len());
+            recovered[written..written + last.len()].copy_from_slice(&last);
+            assert_eq!(written + last.len(), msg.len());
             assert_eq!(recovered, msg);
         }
     }

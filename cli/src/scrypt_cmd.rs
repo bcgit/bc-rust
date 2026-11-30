@@ -60,9 +60,9 @@ pub(crate) fn scrypt_cmd(
         exit(-1);
     }
 
-    let kdf = Scrypt::new(&salt, params).with_max_work_len(max_work_len);
+    let kdf = Scrypt::new(params).with_max_work_len(max_work_len);
     let mut out_key = KeyMaterial::<MAX_OUT_LEN>::new();
-    if let Err(e) = kdf.derive_out(&password, len, &mut out_key) {
+    if let Err(e) = kdf.derive_key_out(&password, &salt, len, &mut out_key) {
         eprintln!("Error: key derivation failed: {e:?}");
         exit(-1);
     }

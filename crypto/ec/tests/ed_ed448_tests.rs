@@ -12,7 +12,7 @@ use bouncycastle_core::signature_key::{
 use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
 use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_digest::sha3::SHAKE256;
-use bouncycastle_ec::ed::ed448::{
+use bouncycastle_ec::ed448::{
     CONTEXT_MAX_LEN, ED448_NAME, ED448PH_NAME, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph,
     Ed448phPrivateKey, Ed448phPublicKey, Ed448phSigner, Ed448phVerifier, SIG_LEN,
 };

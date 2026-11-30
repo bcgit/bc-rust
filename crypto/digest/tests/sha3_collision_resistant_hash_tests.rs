@@ -4,16 +4,14 @@
 
 use bouncycastle_core_test_framework::assert_not_collision_resistant_hash;
 use bouncycastle_core_test_framework::hash::test_collision_resistant_hash;
-use bouncycastle_digest::sha3::kmac::{KMACXOF128, KMACXOF256};
-use bouncycastle_digest::sha3::parallelhash::{
-    ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
-};
-use bouncycastle_digest::sha3::tuplehash::{
-    TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256,
-};
 use bouncycastle_digest::sha3::{
     CSHAKE128, CSHAKE256, SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256,
 };
+use bouncycastle_digest::sha3::{KMACXOF128, KMACXOF256};
+use bouncycastle_digest::sha3::{
+    ParallelHash128, ParallelHash256, ParallelHashXOF128, ParallelHashXOF256,
+};
+use bouncycastle_digest::sha3::{TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256};
 
 #[test]
 fn sha3_and_shake_carry_the_marker() {

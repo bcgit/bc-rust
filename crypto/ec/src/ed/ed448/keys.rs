@@ -174,7 +174,7 @@ pub fn keypair_consistency_check(
 ///
 /// ```compile_fail,E0599
 /// use bouncycastle_core::signature_key::DeterministicSigningKey;
-/// use bouncycastle_ec::ed::ed448::Ed448PrivateKey;
+/// use bouncycastle_ec::ed448::Ed448PrivateKey;
 ///
 /// fn signer(sk: &Ed448PrivateKey) {
 ///     let _ = sk.create_signer_deterministic(b"");
@@ -336,7 +336,7 @@ impl Eq for Ed448PrivateKey {}
 ///
 /// ```compile_fail,E0599
 /// use bouncycastle_core::signature_key::VerifyingKey;
-/// use bouncycastle_ec::ed::ed448::Ed448PublicKey;
+/// use bouncycastle_ec::ed448::Ed448PublicKey;
 ///
 /// fn verifier(pk: &Ed448PublicKey) {
 ///     let _ = pk.create_verifier(b"");
@@ -552,7 +552,7 @@ impl SignatureVerifier for Ed448phVerifier<'_> {
 ///
 /// ```
 /// use bouncycastle_core::signature_key::DeterministicSigningKey;
-/// use bouncycastle_ec::ed::ed448::{Ed448PrivateKey, Ed448phSigner};
+/// use bouncycastle_ec::ed448::{Ed448PrivateKey, Ed448phSigner};
 ///
 /// fn signer(sk: &Ed448PrivateKey) -> Ed448phSigner<'_> {
 ///     sk.as_prehash().create_signer_deterministic(b"").unwrap()
@@ -563,7 +563,7 @@ impl SignatureVerifier for Ed448phVerifier<'_> {
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
-/// use bouncycastle_ec::ed::ed448::{Ed448, Ed448PrivateKey};
+/// use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey};
 ///
 /// fn sign(sk: &Ed448PrivateKey) {
 ///     let _ = DeterministicOneShotSigningKey::<Ed448, 114>::sign_deterministic(
@@ -586,7 +586,7 @@ pub struct Ed448phPrivateKey<'k> {
 ///
 /// ```compile_fail,E0277
 /// use bouncycastle_core::signature_key::OneShotVerifyingKey;
-/// use bouncycastle_ec::ed::ed448::{Ed448, Ed448PublicKey};
+/// use bouncycastle_ec::ed448::{Ed448, Ed448PublicKey};
 ///
 /// fn verify(pk: &Ed448PublicKey, sig: &[u8]) {
 ///     let _ = OneShotVerifyingKey::<Ed448, 114>::verify(&pk.as_prehash(), b"msg", b"", sig);

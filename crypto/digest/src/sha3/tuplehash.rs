@@ -1,50 +1,4 @@
 //! TupleHash, the tuple-hashing function of NIST SP 800-185 Sec 5.
-//!
-//! # TupleHash
-//! TupleHash hashes a sequence of strings rather than one string, so `TupleHash( ("ab", "cd") )`
-//! and `TupleHash( ("a", "bcd") )` are unrelated. An element is appended whole, with
-//! `do_update_element`; for that reason the types here do not implement
-//! [`Hash`](bouncycastle_core::traits::Hash), whose `do_update` promises that the chunking of the
-//! input does not matter.
-//!```
-//! # #[cfg(feature = "alloc")] {
-//! use bouncycastle_digest::sha3::tuplehash::TupleHash128;
-//!
-//! // .hash_tuple() takes tuples as an array of arrays
-//! let tuple: [&[u8]; 2] = [b"user id", b"session"];
-//! let output: Vec<u8> = TupleHash128::new(b"", 32).unwrap().hash_tuple(&tuple);
-//!
-//! // The same computation, one element per .do_update_element()
-//! let mut th = TupleHash128::new(b"", 32).unwrap();
-//! th.do_update_element(b"user id");
-//! th.do_update_element(b"session");
-//! assert_eq!(th.do_final(), output);
-//! # }
-//! ```
-//!
-//! # TupleHashXOF
-//! TupleHashXOF is the arbitrary-output-length form. It is a separate function from its
-//! fixed-length counterpart, and its squeezer's *final* read
-//! ([`XOFSqueezer::do_output_final`]) binds the output length, so that outputs of different
-//! lengths over the same input are unrelated.
-//!
-//! See [`TupleHashXOF128`] for detail.
-//!```
-//! # #[cfg(feature = "alloc")] {
-//! use bouncycastle_core::traits::XOFSqueezer;
-//! use bouncycastle_digest::sha3::tuplehash::{TupleHash128, TupleHashXOF128};
-//!
-//! let mut tuplehash = TupleHashXOF128::new(b"");
-//! tuplehash.do_update_element(b"Hello, world!");
-//! let mut squeezer = tuplehash.into_squeezer();
-//! let first: Vec<u8> = squeezer.do_output(16);
-//! let more: Vec<u8> = squeezer.do_output(1024);
-//!
-//! let bound: Vec<u8> = TupleHashXOF128::new(b"").output_for(&[b"Hello, world!"]).do_output_final(32);
-//! assert_eq!(bound, TupleHash128::new(b"", 32).unwrap().hash_tuple(&[b"Hello, world!"]));
-//! assert_ne!(bound[..16], first[..]);
-//! # }
-//! ```
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -299,7 +253,7 @@ impl<PARAMS: SHAKEParams> TupleHashXOFInternal<PARAMS> {
 
     /// Ends the input phase where the sponge sits and lends out its squeezing half:
     /// [`into_squeezer`](Self::into_squeezer) without the move, as
-    /// [`KMACXOFInternal::finish_squeezer`](crate::sha3::kmac::KMACXOFInternal::finish_squeezer)
+    /// [`KMACXOFInternal::finish_squeezer`](crate::sha3::KMACXOFInternal::finish_squeezer)
     /// does. The squeezer reads as the one `into_squeezer` returns: a first read through
     /// [`XOFSqueezer::do_output_final`] is the fixed-length TupleHash of that length. Afterwards
     /// the value is finished (see [`FinishToken`]): a second call continues the stream the first

@@ -43,8 +43,8 @@
 //!     key.create_encryptor(&mut HashDRBG_SHA512::new_from_os()).expect("nonce draw");
 //! let mut ciphertext = vec![0u8; 16 + 16];
 //! let n = enc.do_encrypt_out(&plaintext, &mut ciphertext).expect("encrypt");
-//! let (tag, tag_len) = enc.do_encrypt_final().expect("the tag");
-//! ciphertext[n..].copy_from_slice(&tag[..tag_len]);
+//! let tag = enc.do_encrypt_final().expect("the tag");
+//! ciphertext[n..].copy_from_slice(&tag);
 //!
 //! let open = |ct: &[u8]| -> Result<Vec<u8>, SymmetricCipherError> {
 //!     let mut dec = key.create_decryptor(&nonce);
@@ -128,8 +128,8 @@
 //! enc.do_update_aad(aad).unwrap();
 //! let mut ct = vec![0u8; message.len()];
 //! enc.do_encrypt_out(message, &mut ct).unwrap();
-//! let (tag_block, tag_len) = enc.do_encrypt_final().unwrap();
-//! ct.extend_from_slice(&tag_block[..tag_len]);
+//! let tag_block = enc.do_encrypt_final().unwrap();
+//! ct.extend_from_slice(&tag_block);
 //!
 //! let mut dec = key.create_decryptor(&nonce);
 //! dec.do_update_aad(aad).unwrap();
@@ -1356,7 +1356,7 @@ mod tests {
             enc.do_encrypt_out(&plaintext[..1], &mut [0u8; 1]),
             Err(SymmetricCipherError::DataLimitExceeded)
         ));
-        let (tag, _) = enc.do_encrypt_final().unwrap();
+        let tag = enc.do_encrypt_final().unwrap();
 
         // The decryptor at the same counter: a call that would release more than the keystream
         // covers is refused with the output zeroed, and the block that fits then verifies.

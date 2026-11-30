@@ -25,7 +25,7 @@
 //! let mut fixed = [0u8; 64];
 //! let n = fixed_input_out(b"session keys", b"alice|bob|session 7", 32, &mut fixed).unwrap();
 //!
-//! let key = KDF_Counter_HMAC_SHA256::new().derive_key(&k_in, &fixed[..n], 32).unwrap();
+//! let key = KDF_Counter_HMAC_SHA256::new().derive_key::<32>(&k_in, &fixed[..n]).unwrap();
 //! assert_eq!(key.key_len(), 32);
 //! assert_eq!(key.key_type(), KeyType::CryptographicRandom);
 //! ```
@@ -40,7 +40,7 @@
 //!
 //! let k_in = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::CryptographicRandom).unwrap();
 //! let kdf = KDF_Counter_HMAC_SHA512::new().with_counter(CounterSize::_8bit, CounterPosition::AfterFixedInput);
-//! let key = kdf.derive_key(&k_in, b"the protocol's own encoding", 48).unwrap();
+//! let key = kdf.derive_key::<48>(&k_in, b"the protocol's own encoding").unwrap();
 //! ```
 //!
 //! The KDF Using KMAC takes the Label when it is made and the Context as the fixed input data:
@@ -51,7 +51,7 @@
 //! use bouncycastle_symmetric::kbkdf::KDF_KMAC256;
 //!
 //! let k_in = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::CryptographicRandom).unwrap();
-//! let key = KDF_KMAC256::new(b"KDF").derive_key(&k_in, b"alice|bob|session 7", 32).unwrap();
+//! let key = KDF_KMAC256::new(b"KDF").derive_key::<32>(&k_in, b"alice|bob|session 7").unwrap();
 //! assert_eq!(key.key_len(), 32);
 //! ```
 //!

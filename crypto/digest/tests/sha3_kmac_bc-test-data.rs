@@ -12,9 +12,9 @@ use bouncycastle_core::traits::{Hash, XOF, XOFSqueezer};
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_core_test_framework::xof::TestFrameworkXOF;
+use bouncycastle_digest::sha3::KMACXOFInternal;
 use bouncycastle_digest::sha3::SHAKEParams;
-use bouncycastle_digest::sha3::kmac::KMACXOFInternal;
-use bouncycastle_digest::sha3::kmac::{KMAC128Key, KMAC256Key, KMACXOF128, KMACXOF256};
+use bouncycastle_digest::sha3::{KMAC128Key, KMAC256Key, KMACXOF128, KMACXOF256};
 
 const TEST_DATA_DIR: &str = "crypto/sp800-185";
 

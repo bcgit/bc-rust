@@ -48,7 +48,7 @@ fn run<H: HMACParams>(
     output_hex: bool,
 ) -> io::Result<()> {
     let mut out_key = KeyMaterial::<MAX_OUT_LEN>::new();
-    if let Err(e) = PBKDF2::<H>::derive_out(password, salt, iterations, len, &mut out_key) {
+    if let Err(e) = PBKDF2::<H>::derive_key_out(password, salt, iterations, len, &mut out_key) {
         eprintln!("Error: key derivation failed: {e:?}");
         exit(-1);
     }

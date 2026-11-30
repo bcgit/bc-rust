@@ -43,7 +43,7 @@ use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 ///
 /// // Lengths known only at run time, through the allocating one-shots.
 /// let wrapped = kek.wrap(&[0x5Au8; 24]).expect("wrapping");
-/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), [0x5Au8; 24]);
+/// assert_eq!(kek.unwrap(&wrapped).expect("unwrapping"), [0x5Au8; 24][..]);
 /// ```
 ///
 /// `Dir` is [`Encrypting`](crate::Encrypting) for the wrapper and [`Decrypting`]

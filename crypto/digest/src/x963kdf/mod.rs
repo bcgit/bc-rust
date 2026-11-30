@@ -13,12 +13,13 @@
 //!
 //! # Usage Examples
 //!
-//! Keying data of any length from a shared secret, [`X963KDF::derive_out`]:
+//! Keying data of any length from a shared secret, [`KDF::derive_key_out`]:
 //!
 //! ```
 //! use bouncycastle_core::hazmat::do_hazardous_operations;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 //! use bouncycastle_core::security_strength::SecurityStrength;
+//! use bouncycastle_core::traits::KDF;
 //! use bouncycastle_digest::x963kdf::X963KDF_SHA256;
 //!
 //! // The Z of a key agreement, typed for a KDF at the scheme's strength, which its producer
@@ -27,12 +28,12 @@
 //! do_hazardous_operations(&mut z, |z| z.set_security_strength(SecurityStrength::_128bit)).unwrap();
 //!
 //! let mut keying_data = KeyMaterial::<48>::new();
-//! let written = X963KDF_SHA256::derive_out(&z, b"example protocol v1", 48, &mut keying_data).unwrap();
+//! let written = X963KDF_SHA256::new().derive_key_out(&z, b"example protocol v1", 48, &mut keying_data).unwrap();
 //! assert_eq!(written, 48);
 //! assert_eq!(keying_data.key_type(), KeyType::CryptographicRandom);
 //! ```
 //!
-//! Through the [`KDF`] trait, with `SharedInfo` as the fixed info and the length asked for:
+//! A key by value, its length the type's, [`KDF::derive_key`]:
 //!
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -40,7 +41,7 @@
 //! use bouncycastle_digest::x963kdf::X963KDF_SHA256;
 //!
 //! let z = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::SharedSecret).unwrap();
-//! let key = X963KDF_SHA256::new().derive_key(&z, b"example protocol v1", 32).unwrap();
+//! let key = X963KDF_SHA256::new().derive_key::<32>(&z, b"example protocol v1").unwrap();
 //! assert_eq!(key.key_len(), 32);
 //! ```
 //!
@@ -127,7 +128,7 @@ pub type X963KDF_SHA384 = X963KDF<SHA384>;
 pub type X963KDF_SHA512 = X963KDF<SHA512>;
 
 /// The ANSI X9.63 KDF (SEC 1 v2 Section 3.6.1) over the hash `H`. It holds no state: the
-/// derivation is [`X963KDF::derive_out`], which the [`KDF`] trait's methods run.
+/// derivation is the [`KDF`] trait's.
 pub struct X963KDF<H: X963KDFParams> {
     _hash: PhantomData<H>,
 }
@@ -162,32 +163,12 @@ impl<H: X963KDFParams> KDFDescription for X963KDF<H> {
 }
 
 impl<H: X963KDFParams> X963KDF<H> {
-    /// A KDF instance, for the [`KDF`] trait; [`X963KDF::derive_out`] needs none.
+    /// A KDF instance; it holds nothing.
     pub fn new() -> Self {
         Self { _hash: PhantomData }
     }
 
-    /// SEC 1 v2 Section 3.6.1: `keydatalen` octets of keying data from the shared secret `Z` and
-    /// `SharedInfo`, written to the front of `okm`, which is zeroized first. Returns the number
-    /// of bytes written, `key_data_len`.
-    ///
-    /// The output is typed as the module docs' Security Considerations say: `CryptographicRandom`
-    /// at the least of `z`'s, the hash's and the length's strengths when `z` is full-entropy
-    /// material of at least half a hash output, else `Unknown`.
-    ///
-    /// # Errors
-    /// [`KDFError::InvalidLength`] if `key_data_len` is not below `hashlen * (2^32 - 1)`
-    /// (Section 3.6.1 step 2), is zero, or exceeds `okm`'s capacity; `okm` is left zeroized.
-    pub fn derive_out(
-        z: &(impl KeyMaterialTrait + ?Sized),
-        shared_info: &[u8],
-        key_data_len: usize,
-        okm: &mut (impl KeyMaterialTrait + ?Sized),
-    ) -> Result<usize, KDFError> {
-        Self::derive_keys_out(&[z], shared_info, key_data_len, okm)
-    }
-
-    /// [`X963KDF::derive_out`] with `Z` the concatenation of `keys`, as the [`KDF`] trait's
+    /// [`KDF::derive_key_out`] with `Z` the concatenation of `keys`, as the [`KDF`] trait's
     /// multi-key methods define their input: this library's convention, a bare concatenation
     /// with no length framing, since SEC 1 specifies the KDF over one `Z`. The entropy credited
     /// is the sum of the full-entropy keys', at the strongest's strength.
@@ -261,7 +242,17 @@ impl<H: X963KDFParams> X963KDF<H> {
 }
 
 impl<H: X963KDFParams> KDF for X963KDF<H> {
-    /// [`X963KDF::derive_out`], `SharedInfo` being `fixed_info`.
+    /// SEC 1 v2 Section 3.6.1: `keydatalen = len` octets of keying data from the shared secret
+    /// `Z`, which is `ikm`, and `SharedInfo`, which is `fixed_info`, written to the front of
+    /// `output_key`, which is zeroized first. Returns the number of bytes written, `len`.
+    ///
+    /// The output is typed as the module docs' Security Considerations say: `CryptographicRandom`
+    /// at the least of `ikm`'s, the hash's and the length's strengths when `ikm` is full-entropy
+    /// material of at least half a hash output, else `Unknown`.
+    ///
+    /// # Errors
+    /// [`KDFError::InvalidLength`] if `len` is not below `hashlen * (2^32 - 1)` (Section 3.6.1
+    /// step 2), is zero, or exceeds `output_key`'s capacity; `output_key` is left zeroized.
     fn derive_key_out(
         &self,
         ikm: &dyn KeyMaterialTrait,
@@ -269,10 +260,10 @@ impl<H: X963KDFParams> KDF for X963KDF<H> {
         len: usize,
         output_key: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError> {
-        Self::derive_out(ikm, fixed_info, len, output_key)
+        Self::derive_keys_out(&[ikm], fixed_info, len, output_key)
     }
 
-    /// [`X963KDF::derive_out`] with `Z` the bare concatenation of `ikms`, with no length framing
+    /// [`KDF::derive_key_out`] with `Z` the bare concatenation of `ikms`, with no length framing
     /// (this library's convention for the multi-key forms); an empty `ikms` is
     /// [`KDFError::InvalidLength`].
     fn derive_key_from_multiple_out(

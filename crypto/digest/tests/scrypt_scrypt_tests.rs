@@ -17,12 +17,12 @@ fn check(index: usize) {
     let (p, s, log2_n, r, par, dk) = RFC_7914[index];
     let expected = hex_decode(dk).unwrap();
     let params = ScryptParams::new(log2_n, r, par).unwrap();
-    let kdf = Scrypt::new(s, params);
+    let kdf = Scrypt::new(params);
 
     // With the caller's working memory, one byte more than needed and dirty.
     let mut work = vec![0xEEu8; params.work_len() + 1];
     let mut out = KeyMaterial::<64>::new();
-    assert_eq!(kdf.derive_with_memory_out(&password(p), 64, &mut work, &mut out), Ok(64));
+    assert_eq!(kdf.derive_key_with_memory_out(&password(p), s, 64, &mut work, &mut out), Ok(64));
     assert_eq!(out.ref_to_bytes(), &expected[..], "vector {index}");
     // What was used is wiped; what was not is left alone.
     assert!(work[..params.work_len()].iter().all(|b| *b == 0), "vector {index}");
@@ -31,7 +31,7 @@ fn check(index: usize) {
     // In memory the call allocates.
     let kdf = kdf.with_max_work_len(params.work_len());
     let mut out = KeyMaterial::<64>::new();
-    assert_eq!(kdf.derive_out(&password(p), 64, &mut out), Ok(64));
+    assert_eq!(kdf.derive_key_out(&password(p), s, 64, &mut out), Ok(64));
     assert_eq!(out.ref_to_bytes(), &expected[..]);
 }
 
@@ -86,7 +86,7 @@ fn the_parameter_rules() {
 fn bad_requests_are_refused_with_the_buffer_zeroized() {
     let p = password(b"password");
     let params = ScryptParams::new(4, 1, 1).unwrap();
-    let kdf = Scrypt::new(b"salt", params);
+    let kdf = Scrypt::new(params);
     let stale = || {
         let mut out = KeyMaterial::<32>::new();
         out.set_bytes_as_type(&[0xAA; 32], KeyType::CryptographicRandom).unwrap();
@@ -101,38 +101,50 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
     // Working memory one byte short.
     let mut out = stale();
     let short = params.work_len() - 1;
-    refused(kdf.derive_with_memory_out(&p, 16, &mut work[..short], &mut out), &out, "short work");
+    refused(
+        kdf.derive_key_with_memory_out(&p, b"salt", 16, &mut work[..short], &mut out),
+        &out,
+        "short work",
+    );
     // Exactly enough.
     let mut out = stale();
-    assert_eq!(kdf.derive_with_memory_out(&p, 32, &mut work, &mut out), Ok(32));
+    assert_eq!(kdf.derive_key_with_memory_out(&p, b"salt", 32, &mut work, &mut out), Ok(32));
     let good = out.ref_to_bytes().to_vec();
 
     let mut out = stale();
     work.fill(0xEE);
-    refused(kdf.derive_with_memory_out(&p, 0, &mut work, &mut out), &out, "a zero length");
+    refused(
+        kdf.derive_key_with_memory_out(&p, b"salt", 0, &mut work, &mut out),
+        &out,
+        "a zero length",
+    );
     assert!(work.iter().all(|b| *b == 0), "the working memory is wiped on a refusal too");
     let mut out = stale();
-    refused(kdf.derive_with_memory_out(&p, 33, &mut work, &mut out), &out, "past the buffer");
+    refused(
+        kdf.derive_key_with_memory_out(&p, b"salt", 33, &mut work, &mut out),
+        &out,
+        "past the buffer",
+    );
     let mut out = stale();
     assert_eq!(
-        kdf.derive_with_memory_out(&p, 32 * 0xFFFF_FFFF + 1, &mut work, &mut out),
+        kdf.derive_key_with_memory_out(&p, b"salt", 32 * 0xFFFF_FFFF + 1, &mut work, &mut out),
         Err(KDFError::InvalidLength("derived key too long"))
     );
     assert_eq!(
-        kdf.derive_with_memory_out(&p, 32 * 0xFFFF_FFFF, &mut work, &mut out),
+        kdf.derive_key_with_memory_out(&p, b"salt", 32 * 0xFFFF_FFFF, &mut work, &mut out),
         Err(KDFError::InvalidLength("the output buffer cannot hold dkLen bytes"))
     );
 
     // The allocating form: the same, and the memory limit besides.
     let mut out = stale();
-    refused(kdf.derive_out(&p, 0, &mut out), &out, "zero, allocating");
+    refused(kdf.derive_key_out(&p, b"salt", 0, &mut out), &out, "zero, allocating");
     let limited = kdf.with_max_work_len(params.work_len() - 1);
     assert_eq!(limited.max_work_len(), params.work_len() - 1);
     let mut out = stale();
-    refused(limited.derive_out(&p, 16, &mut out), &out, "over the memory limit");
+    refused(limited.derive_key_out(&p, b"salt", 16, &mut out), &out, "over the memory limit");
     // The limit does not bound memory the caller supplies.
     let mut out = stale();
-    assert_eq!(limited.derive_with_memory_out(&p, 32, &mut work, &mut out), Ok(32));
+    assert_eq!(limited.derive_key_with_memory_out(&p, b"salt", 32, &mut work, &mut out), Ok(32));
     assert_eq!(out.ref_to_bytes(), &good[..]);
     // Working memory that cannot be allocated is an error, not an abort: these parameters need
     // more than `isize::MAX` bytes, which no allocation can be. The length is checked first, so
@@ -141,24 +153,31 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
     {
         let huge = ScryptParams::new(36, 1 << 20, 1).unwrap();
         assert!(huge.work_len() > isize::MAX as usize);
-        let unlimited = Scrypt::new(b"salt", huge).with_max_work_len(usize::MAX);
+        let unlimited = Scrypt::new(huge).with_max_work_len(usize::MAX);
         let mut out = stale();
         assert_eq!(
-            unlimited.derive_out(&p, 16, &mut out),
+            unlimited.derive_key_out(&p, b"salt", 16, &mut out),
             Err(KDFError::GenericError("the working memory could not be allocated"))
         );
         assert_eq!(out.key_len(), 0, "the buffer is cleared when the allocation fails");
         let mut out = stale();
-        refused(unlimited.derive_out(&p, 0, &mut out), &out, "zero, before allocating");
+        refused(
+            unlimited.derive_key_out(&p, b"salt", 0, &mut out),
+            &out,
+            "zero, before allocating",
+        );
         let mut small = KeyMaterial::<8>::new();
         assert_eq!(
-            unlimited.derive_out(&p, 16, &mut small),
+            unlimited.derive_key_out(&p, b"salt", 16, &mut small),
             Err(KDFError::InvalidLength("the output buffer cannot hold dkLen bytes"))
         );
     }
     // At the limit, the allocating form derives the same key.
     let mut out = stale();
-    assert_eq!(kdf.with_max_work_len(params.work_len()).derive_out(&p, 32, &mut out), Ok(32));
+    assert_eq!(
+        kdf.with_max_work_len(params.work_len()).derive_key_out(&p, b"salt", 32, &mut out),
+        Ok(32)
+    );
     assert_eq!(out.ref_to_bytes(), &good[..]);
 }
 
@@ -168,8 +187,8 @@ fn every_input_counts() {
     let p = password(b"password");
     let derive = |salt: &[u8], log2_n: u8, r: u32, par: u32| {
         let mut out = KeyMaterial::<32>::new();
-        Scrypt::new(salt, ScryptParams::new(log2_n, r, par).unwrap())
-            .derive_out(&p, 32, &mut out)
+        Scrypt::new(ScryptParams::new(log2_n, r, par).unwrap())
+            .derive_key_out(&p, salt, 32, &mut out)
             .unwrap();
         out.ref_to_bytes().to_vec()
     };
@@ -186,9 +205,9 @@ fn every_input_counts() {
 /// `CryptographicRandom`, capped by HMAC-SHA256's strength and the length's.
 #[test]
 fn the_output_is_typed_from_the_input() {
-    let kdf = Scrypt::new(b"salt", ScryptParams::new(4, 1, 1).unwrap());
+    let kdf = Scrypt::new(ScryptParams::new(4, 1, 1).unwrap());
     let mut out = KeyMaterial::<64>::new();
-    kdf.derive_out(&password(b"correct horse battery staple"), 32, &mut out).unwrap();
+    kdf.derive_key_out(&password(b"correct horse battery staple"), b"salt", 32, &mut out).unwrap();
     assert_eq!(
         (out.key_type(), out.security_strength()),
         (KeyType::Unknown, SecurityStrength::None)
@@ -197,7 +216,7 @@ fn the_output_is_typed_from_the_input() {
     let mut k = KeyMaterial::<64>::from_bytes_as_type(&[0x33; 64], KeyType::SharedSecret).unwrap();
     do_hazardous_operations(&mut k, |k| k.set_security_strength(SecurityStrength::_256bit))
         .unwrap();
-    kdf.derive_out(&k, 64, &mut out).unwrap();
+    kdf.derive_key_out(&k, b"salt", 64, &mut out).unwrap();
     assert_eq!(
         (out.key_type(), out.security_strength()),
         (KeyType::CryptographicRandom, SecurityStrength::_128bit)
@@ -212,13 +231,9 @@ fn names_and_parameters() {
     assert_eq!(DEFAULT_MAX_WORK_LEN, 256 * 1024 * 1024);
 
     let params = ScryptParams::new(5, 2, 3).unwrap();
-    let kdf = Scrypt::new(b"the salt", params);
-    assert_eq!(kdf.salt(), b"the salt");
+    let kdf = Scrypt::new(params);
     assert_eq!(kdf.params(), params);
     assert_eq!(kdf.max_work_len(), DEFAULT_MAX_WORK_LEN);
     let limited = kdf.with_max_work_len(1 << 20);
-    assert_eq!(
-        (limited.salt(), limited.params(), limited.max_work_len()),
-        (&b"the salt"[..], params, 1 << 20)
-    );
+    assert_eq!((limited.params(), limited.max_work_len()), (params, 1 << 20));
 }

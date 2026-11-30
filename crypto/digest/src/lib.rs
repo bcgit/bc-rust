@@ -30,7 +30,7 @@
 //!
 //! # Features
 //!
-//! `alloc` gates [`scrypt`]'s `derive_out`, which allocates its working memory, and
+//! `alloc` gates [`scrypt`]'s `derive_key_out`, which allocates its working memory, and
 //! [`blake3`]'s and [`sha3`]'s one-shots that return a `Vec`, and turns on `bouncycastle-core`'s
 //! `alloc`; without it `scrypt` is the caller-supplied-memory function alone and the crate needs
 //! no allocator. `std`, on by default, implies `alloc` and gates nothing of its own.

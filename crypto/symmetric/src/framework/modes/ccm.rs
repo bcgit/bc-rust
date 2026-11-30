@@ -946,7 +946,7 @@ where
 ///     written += enc.do_encrypt_out(piece, &mut ct[written..]).expect("within DATA_LEN");
 /// }
 /// assert_eq!(written, 40);
-/// let (_, _, tag) = enc.do_encrypt_final_detached().expect("exactly DATA_LEN was supplied");
+/// let (_, tag) = enc.do_encrypt_final_detached().expect("exactly DATA_LEN was supplied");
 ///
 /// let mut dec = Frame::decrypt_init(&state, &nonce);
 /// dec.do_update_aad(header).expect("within AAD_LEN");
@@ -986,9 +986,9 @@ where
 /// enc.do_update_aad(b"hdr").unwrap();
 /// let mut sealed = [0u8; 256 + 16];
 /// let n = enc.do_encrypt_out(&[0x5A; 256], &mut sealed).unwrap();
-/// let (tag, tag_len) = enc.do_encrypt_final().unwrap();
-/// sealed[n..].copy_from_slice(&tag[..tag_len]);
-/// assert_eq!(n + tag_len, 256 + 16);
+/// let tag = enc.do_encrypt_final().unwrap();
+/// sealed[n..].copy_from_slice(&tag);
+/// assert_eq!(n + tag.len(), 256 + 16);
 /// ```
 ///
 /// ...and not when it would be drawn:

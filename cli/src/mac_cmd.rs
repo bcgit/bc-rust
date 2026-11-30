@@ -18,7 +18,7 @@ use bouncycastle::core::traits::{Hash, MACGenerator, MACVerifier, XOFSqueezer};
 use bouncycastle::digest::hmac::{HMACKey, HMACParams};
 use bouncycastle::digest::ripemd::RIPEMD160;
 use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
-use bouncycastle::digest::sha3::kmac::{
+use bouncycastle::digest::sha3::{
     KMAC_MAX_OUTPUT_LEN, KMAC_MIN_OUTPUT_LEN, KMACXOF128, KMACXOF256, KMACXOFInternal,
 };
 use bouncycastle::digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKEParams};

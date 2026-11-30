@@ -23,8 +23,21 @@
 //! | [`ecdsa`] | ECDSA (FIPS 186-5), randomized and deterministic (RFC 6979)               |
 //! | [`eccdh`] | ECC CDH key agreement (SP 800-56A Rev. 3 Section 5.7.1.2)                 |
 //! | [`sm2`]   | SM2 signatures (GB/T 32918.2-2016) and encryption (GB/T 32918.4-2016)     |
-//! | [`ed`]    | Ed25519 and Ed448 (RFC 8032), X25519 and X448 (RFC 7748)                  |
+//! | [`ed25519`], [`ed448`] | Ed25519 and Ed448, with their pre-hash forms (RFC 8032)      |
+//! | [`x25519`], [`x448`]   | X25519 and X448 key agreement (RFC 7748)                     |
 //! | [`dhkem`] | The DHKEM of RFC 9180, generic over the Diffie-Hellman group              |
+//!
+//! # Standards for the Edwards and Montgomery curves
+//!
+//! Standardization of the Edwards Curve algorithms is spread across a number of documents:
+//! * RFC7748 specifies the core elliptic curves "curve25519" and "curve448", as well as the XDH key exchange algorithms X25519 and X448 built on top of them.
+//! * RFC8032 specifies the EdDSA digital signature algorithms, also built on top of curve25519 and curve448.
+//! * FIPS 186-5 section 7 specifies the EdDSA digital signature algorithms, essentially re-published from RFC 8032.
+//! * NIST SP 800-186 gives an excellent treatment of the mathematics of all the families of elliptic curves used in cryptography, including Edwards curves.
+//!
+//! Note that NIST SP 800-186 §3.2.2 specifies the curves Curve25519 and Curve448, but its Table 2
+//! does not list them for key establishment, and NIST SP 800-56A Rev. 3 does not include XDH
+//! (X25519 / X448), so X25519 and X448 are not NIST-approved key agreement schemes.
 //!
 //! # Usage Examples
 //!
@@ -219,7 +232,7 @@ mod curves;
 pub mod dhkem;
 pub mod eccdh;
 pub mod ecdsa;
-pub mod ed;
+pub(crate) mod ed;
 pub mod hazmat;
 pub mod inverse_vartime;
 pub mod prelude;
@@ -229,3 +242,4 @@ pub mod x25519;
 pub mod x448;
 
 pub use curves::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+pub use ed::{ed448, ed25519};

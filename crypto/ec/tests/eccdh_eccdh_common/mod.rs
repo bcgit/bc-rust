@@ -3,6 +3,7 @@
 
 #![allow(dead_code)] // each test file calls the functions it needs
 
+use bouncycastle_core::traits::KDF as _;
 use bouncycastle_core::traits::KeyPairGenerator;
 
 use bouncycastle_core::agreement_key::AgreementKey;
@@ -179,7 +180,9 @@ pub fn kdf_variants<C, const PK_LEN: usize, const SS_LEN: usize, const KEY_LEN: 
     assert_eq!(key.security_strength(), strength);
     let z = sk_a.agree(&pk_b, RawSharedSecret).unwrap();
     let mut expected = KeyMaterial::<KEY_LEN>::new();
-    X963KDF::<C::Hash>::derive_out(&z, b"eccdh x963 tests", KEY_LEN, &mut expected).unwrap();
+    X963KDF::<C::Hash>::new()
+        .derive_key_out(&z, b"eccdh x963 tests", KEY_LEN, &mut expected)
+        .unwrap();
     assert!(key.equals(&expected));
     let other = KDFParams::new(&kdf, b"another context", KeyLen::<KEY_LEN>);
     assert!(!sk_a.agree(&pk_b, other).unwrap().equals(&key));
@@ -200,7 +203,9 @@ pub fn kdf_variants<C, const PK_LEN: usize, const SS_LEN: usize, const KEY_LEN: 
     assert_eq!(key.key_type(), KeyType::CryptographicRandom);
     assert_eq!(key.security_strength(), strength);
     let mut expected = KeyMaterial::<KEY_LEN>::new();
-    ConcatKDF::<C::Hash>::derive_out(&z, b"eccdh concatkdf tests", KEY_LEN, &mut expected).unwrap();
+    ConcatKDF::<C::Hash>::new()
+        .derive_key_out(&z, b"eccdh concatkdf tests", KEY_LEN, &mut expected)
+        .unwrap();
     assert!(key.equals(&expected));
     let other = KDFParams::new(&kdf, b"another context", KeyLen::<KEY_LEN>);
     assert!(!sk_a.agree(&pk_b, other).unwrap().equals(&key));

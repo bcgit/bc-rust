@@ -120,7 +120,7 @@ fn the_absent_salt_is_hash_len_zeros() {
     let zeros = key(&"00".repeat(20), KeyType::MACKey);
     let prk_key = HKDF_RIPEMD160::extract(&zeros, &ikm).unwrap();
     assert_eq!(prk_key.ref_to_bytes(), hex::decode(prk).unwrap());
-    let out = HKDF_RIPEMD160::new().derive_key(&ikm, b"", 42).unwrap();
+    let out = HKDF_RIPEMD160::new().derive_key::<42>(&ikm, b"").unwrap();
     assert_eq!(out.ref_to_bytes(), hex::decode(okm).unwrap());
     let absent = KeyMaterial0::new();
     let prk_key = HKDF_RIPEMD160::extract(&absent, &ikm).unwrap();

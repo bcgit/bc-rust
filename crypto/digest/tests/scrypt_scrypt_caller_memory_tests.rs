@@ -19,8 +19,13 @@ fn rfc_7914_section_12_in_caller_memory() {
         let params = ScryptParams::new(*log2_n, *r, *par).unwrap();
         let mut work = vec![0xEEu8; params.work_len() + 1];
         let mut out = KeyMaterial::<64>::new();
-        let written =
-            Scrypt::new(s, params).derive_with_memory_out(&password(p), 64, &mut work, &mut out);
+        let written = Scrypt::new(params).derive_key_with_memory_out(
+            &password(p),
+            s,
+            64,
+            &mut work,
+            &mut out,
+        );
         assert_eq!(written, Ok(64), "vector {index}");
         assert_eq!(out.ref_to_bytes(), &expected[..], "vector {index}");
         assert!(work[..params.work_len()].iter().all(|b| *b == 0), "vector {index}");
@@ -32,7 +37,7 @@ fn rfc_7914_section_12_in_caller_memory() {
 fn bad_requests_are_refused_in_caller_memory() {
     let p = password(b"password");
     let params = ScryptParams::new(4, 1, 1).unwrap();
-    let kdf = Scrypt::new(b"salt", params);
+    let kdf = Scrypt::new(params);
     let stale = || {
         let mut out = KeyMaterial::<32>::new();
         out.set_bytes_as_type(&[0xAA; 32], KeyType::CryptographicRandom).unwrap();
@@ -43,14 +48,14 @@ fn bad_requests_are_refused_in_caller_memory() {
     let short = params.work_len() - 1;
     let mut out = stale();
     assert_eq!(
-        kdf.derive_with_memory_out(&p, 16, &mut work[..short], &mut out),
+        kdf.derive_key_with_memory_out(&p, b"salt", 16, &mut work[..short], &mut out),
         Err(KDFError::InvalidLength("the working memory is shorter than work_len"))
     );
     assert_eq!(out.key_len(), 0);
 
     let mut out = stale();
     assert_eq!(
-        kdf.derive_with_memory_out(&p, 0, &mut work, &mut out),
+        kdf.derive_key_with_memory_out(&p, b"salt", 0, &mut work, &mut out),
         Err(KDFError::InvalidLength("a zero-length derivation is refused"))
     );
     assert_eq!(out.key_len(), 0);
@@ -58,7 +63,7 @@ fn bad_requests_are_refused_in_caller_memory() {
 
     let mut out = stale();
     assert_eq!(
-        kdf.derive_with_memory_out(&p, 33, &mut work, &mut out),
+        kdf.derive_key_with_memory_out(&p, b"salt", 33, &mut work, &mut out),
         Err(KDFError::InvalidLength("the output buffer cannot hold dkLen bytes"))
     );
     assert_eq!(out.key_len(), 0);
@@ -66,7 +71,7 @@ fn bad_requests_are_refused_in_caller_memory() {
     // The memory limit is the allocating path's: it does not bound memory the caller supplies.
     let mut out = stale();
     assert_eq!(
-        kdf.with_max_work_len(1).derive_with_memory_out(&p, 32, &mut work, &mut out),
+        kdf.with_max_work_len(1).derive_key_with_memory_out(&p, b"salt", 32, &mut work, &mut out),
         Ok(32)
     );
 }

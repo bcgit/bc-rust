@@ -2,10 +2,10 @@
 //! `DK = scrypt(P, S, N, r, p, dkLen)`, a derived key from a password, a salt and three cost
 //! parameters.
 //!
-//! [`Scrypt`] holds the salt and the [`ScryptParams`], and the password is the key it is
+//! [`Scrypt`] holds the [`ScryptParams`]; the password and the salt are what a derivation is
 //! given. The derivation needs `128 * r * N` bytes of working memory and more besides
-//! ([`ScryptParams::work_len`]); [`Scrypt::derive_with_memory_out`] takes that memory from the
-//! caller, and with the `alloc` feature [`Scrypt::derive_out`] allocates it, up to a limit the
+//! ([`ScryptParams::work_len`]); [`Scrypt::derive_key_with_memory_out`] takes that memory from the
+//! caller, and with the `alloc` feature [`Scrypt::derive_key_out`] allocates it, up to a limit the
 //! instance carries. As PBKDF2, it is not a [`KDF`](bouncycastle_core::traits::KDF).
 //!
 //! # Usage Examples
@@ -23,8 +23,8 @@
 //!
 //! let mut work = vec![0u8; params.work_len()];
 //! let mut key = KeyMaterial::<32>::new();
-//! let written = Scrypt::new(&salt, params)
-//!     .derive_with_memory_out(&password, 32, &mut work, &mut key)
+//! let written = Scrypt::new(params)
+//!     .derive_key_with_memory_out(&password, &salt, 32, &mut work, &mut key)
 //!     .unwrap();
 //! assert_eq!(written, 32);
 //! // The library cannot vouch for a password's entropy, so it does not vouch for the key's.
@@ -41,15 +41,15 @@
 //! let password = KeyMaterial::<64>::from_bytes_as_type(b"correct horse battery staple", KeyType::Unknown).unwrap();
 //! let salt = [0x5Au8; 16];
 //! let mut key = KeyMaterial::<32>::new();
-//! let scrypt = Scrypt::new(&salt, ScryptParams::new(10, 8, 1).unwrap());
-//! assert_eq!(scrypt.derive_out(&password, 32, &mut key).unwrap(), 32);
+//! let scrypt = Scrypt::new(ScryptParams::new(10, 8, 1).unwrap());
+//! assert_eq!(scrypt.derive_key_out(&password, &salt, 32, &mut key).unwrap(), 32);
 //! # }
 //! ```
 //!
 //! # Memory Usage
 //!
 //! The working memory is [`ScryptParams::work_len`] bytes, `128 * r * (N + p + 1)`: 16 MiB at
-//! `N = 2^14, r = 8, p = 1`. It is the caller's buffer, or with [`Scrypt::derive_out`] a heap
+//! `N = 2^14, r = 8, p = 1`. It is the caller's buffer, or with [`Scrypt::derive_key_out`] a heap
 //! allocation; either way it is wiped before the derivation returns. Beside it the peak stack
 //! is 5288 bytes, whatever the parameters (x86-64, release, rustc 1.97.0-nightly, the deepest
 //! frame chain of `bench_scrypt_mem_usage`).
@@ -66,8 +66,8 @@
 //! - **Parameters from an untrusted source are a denial of service.** Section 14: "Systems
 //!   should protect against a denial-of-service attack resulting from attackers presenting
 //!   unreasonably large parameters." With caller-supplied memory the buffer is the bound; the
-//!   allocating [`Scrypt::derive_out`] refuses parameters needing more than its instance's limit
-//!   ([`DEFAULT_MAX_WORK_LEN`] unless set).
+//!   allocating [`Scrypt::derive_key_out`] refuses parameters needing more than its instance's
+//!   limit ([`DEFAULT_MAX_WORK_LEN`] unless set).
 //! - **Which memory is read depends on the password.** ROMix indexes its table by a value
 //!   derived from the password and the salt; that is the function's design, and it is visible
 //!   to an attacker who can observe the cache.
@@ -87,8 +87,8 @@ use core::num::NonZeroU32;
 /// The name of the algorithm.
 pub const SCRYPT_NAME: &str = "scrypt";
 
-/// The working memory [`Scrypt::derive_out`] allocates at most, unless an instance is given another
-/// limit: 256 MiB, which admits `N` up to `2^17` at `r = 8`.
+/// The working memory [`Scrypt::derive_key_out`] allocates at most, unless an instance is given
+/// another limit: 256 MiB, which admits `N` up to `2^17` at `r = 8`.
 pub const DEFAULT_MAX_WORK_LEN: usize = 1 << 28;
 
 /// A Salsa20/8 block, in bytes.
@@ -171,40 +171,35 @@ impl ScryptParams {
     }
 }
 
-/// scrypt (RFC 7914), holding the salt `S`, which it borrows, and the cost parameters.
+/// scrypt (RFC 7914), holding the cost parameters, which are a deployment's and serve any
+/// number of passwords.
 ///
-/// The password `P` is the key a derivation is given.
+/// The password `P` and the salt `S` are what a derivation is given.
 #[derive(Clone, Copy)]
-pub struct Scrypt<'s> {
-    salt: &'s [u8],
+pub struct Scrypt {
     params: ScryptParams,
     max_work_len: usize,
 }
 
-impl Algorithm for Scrypt<'_> {
+impl Algorithm for Scrypt {
     const ALG_NAME: &'static str = SCRYPT_NAME;
     /// HMAC-SHA256's, which the first and last steps run through.
     const MAX_SECURITY_STRENGTH: SecurityStrength =
         <PBKDF2_HMAC_SHA256 as Algorithm>::MAX_SECURITY_STRENGTH;
 }
 
-impl<'s> Scrypt<'s> {
-    /// scrypt with the salt `salt` and the cost parameters `params`.
-    pub fn new(salt: &'s [u8], params: ScryptParams) -> Self {
-        Self { salt, params, max_work_len: DEFAULT_MAX_WORK_LEN }
+impl Scrypt {
+    /// scrypt with the cost parameters `params`.
+    pub fn new(params: ScryptParams) -> Self {
+        Self { params, max_work_len: DEFAULT_MAX_WORK_LEN }
     }
 
-    /// This instance with `max_work_len` as the most working memory [`Scrypt::derive_out`] will
+    /// This instance with `max_work_len` as the most working memory [`Scrypt::derive_key_out`] will
     /// allocate, in place of [`DEFAULT_MAX_WORK_LEN`]. It does not bound
-    /// [`Scrypt::derive_with_memory_out`], whose memory is the caller's.
+    /// [`Scrypt::derive_key_with_memory_out`], whose memory is the caller's.
     pub fn with_max_work_len(mut self, max_work_len: usize) -> Self {
         self.max_work_len = max_work_len;
         self
-    }
-
-    /// The salt `S`.
-    pub fn salt(&self) -> &'s [u8] {
-        self.salt
     }
 
     /// The cost parameters.
@@ -212,14 +207,14 @@ impl<'s> Scrypt<'s> {
         self.params
     }
 
-    /// The most working memory [`Scrypt::derive_out`] will allocate.
+    /// The most working memory [`Scrypt::derive_key_out`] will allocate.
     pub fn max_work_len(&self) -> usize {
         self.max_work_len
     }
 
-    /// RFC 7914 Section 6: `dkLen = len` bytes of derived key from the password, written to
-    /// the front of `dk`, which is zeroized first, using `work` as the working memory. Returns
-    /// the number of bytes written, `len`.
+    /// RFC 7914 Section 6: `dkLen = len` bytes of derived key from the password and `salt`,
+    /// written to the front of `dk`, which is zeroized first, using `work` as the working
+    /// memory. Returns the number of bytes written, `len`.
     ///
     /// `work` must be at least [`ScryptParams::work_len`] bytes; that much of it is used, and
     /// wiped before this returns, whichever way it returns. The output is typed as PBKDF2's is:
@@ -228,9 +223,10 @@ impl<'s> Scrypt<'s> {
     /// # Errors
     /// [`KDFError::InvalidLength`] if `work` is too short, or if `len` is zero, exceeds
     /// `(2^32 - 1) * 32` or exceeds `dk`'s capacity; `dk` is left zeroized.
-    pub fn derive_with_memory_out(
+    pub fn derive_key_with_memory_out(
         &self,
         password: &dyn KeyMaterialTrait,
+        salt: &[u8],
         len: usize,
         work: &mut [u8],
         dk: &mut dyn KeyMaterialTrait,
@@ -241,7 +237,7 @@ impl<'s> Scrypt<'s> {
         let Some(work) = work.get_mut(..self.params.work_len) else {
             return Err(KDFError::InvalidLength("the working memory is shorter than work_len"));
         };
-        let derived = self.derive_in(password, len, work, dk);
+        let derived = self.derive_in(password, salt, len, work, dk);
         // B, V and X are derived from the password, so the memory is wiped on every path.
         for byte in work.iter_mut() {
             zeroize_in_place(byte);
@@ -256,6 +252,7 @@ impl<'s> Scrypt<'s> {
     fn derive_in(
         &self,
         password: &dyn KeyMaterialTrait,
+        salt: &[u8],
         len: usize,
         work: &mut [u8],
         dk: &mut dyn KeyMaterialTrait,
@@ -268,7 +265,7 @@ impl<'s> Scrypt<'s> {
         // Step 1: B[0] || B[1] || ... || B[p - 1] = PBKDF2-HMAC-SHA256 (P, S, 1, p * 128 * r).
         // A bad request is refused here, before any work is done, by the final step's own rules.
         Self::check_request(len, dk)?;
-        pbkdf2_into::<SHA256>(&[password], self.salt, ONE, b)?;
+        pbkdf2_into::<SHA256>(&[password], salt, ONE, b)?;
 
         // Step 2: for i = 0 to p - 1 do B[i] = scryptROMix (r, B[i], N).
         for block in b.chunks_exact_mut(block_len) {
@@ -276,7 +273,7 @@ impl<'s> Scrypt<'s> {
         }
 
         // Step 3: DK = PBKDF2-HMAC-SHA256 (P, B[0] || B[1] || ... || B[p - 1], 1, dkLen).
-        PBKDF2_HMAC_SHA256::derive_out(password, b, ONE, len, dk)
+        PBKDF2_HMAC_SHA256::derive_key_out(password, b, ONE, len, dk)
     }
 
     /// The checks that need no work done, in the order PBKDF2 makes them: `dkLen` not zero,
@@ -294,7 +291,7 @@ impl<'s> Scrypt<'s> {
         Ok(())
     }
 
-    /// [`Scrypt::derive_with_memory_out`] in working memory allocated for the call and wiped
+    /// [`Scrypt::derive_key_with_memory_out`] in working memory allocated for the call and wiped
     /// after it.
     ///
     /// # Errors
@@ -303,9 +300,10 @@ impl<'s> Scrypt<'s> {
     /// capacity; [`KDFError::GenericError`] if the working memory cannot be allocated. `dk` is
     /// left zeroized.
     #[cfg(feature = "alloc")]
-    pub fn derive_out(
+    pub fn derive_key_out(
         &self,
         password: &dyn KeyMaterialTrait,
+        salt: &[u8],
         len: usize,
         dk: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError> {
@@ -323,7 +321,7 @@ impl<'s> Scrypt<'s> {
         work.try_reserve_exact(self.params.work_len)
             .map_err(|_| KDFError::GenericError("the working memory could not be allocated"))?;
         work.resize(self.params.work_len, 0u8);
-        self.derive_with_memory_out(password, len, &mut work, dk)
+        self.derive_key_with_memory_out(password, salt, len, &mut work, dk)
     }
 }
 

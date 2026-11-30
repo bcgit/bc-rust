@@ -156,7 +156,7 @@ impl TestFrameworkKeyWrap {
         /* Allocating one-shots agree with the fixed-length API */
 
         assert_eq!(kek.wrap(&key).unwrap(), ct);
-        assert_eq!(kek.unwrap(&ct).unwrap(), key);
+        assert_eq!(kek.unwrap(&ct).unwrap(), key[..]);
 
         // several workers in flight from one key, and the key unchanged by use
         let a = kek.create_wrapper();
@@ -290,7 +290,7 @@ impl TestFrameworkKeyWrap {
         assert_eq!(&buf[..bytes_written], key);
 
         assert_eq!(kek.wrap(key).unwrap(), expected_ct);
-        assert_eq!(kek.unwrap(expected_ct).unwrap(), key);
+        assert_eq!(kek.unwrap(expected_ct).unwrap(), key[..]);
     }
 }
 

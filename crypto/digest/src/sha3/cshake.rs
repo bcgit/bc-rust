@@ -614,7 +614,7 @@ impl<PARAMS: SHAKEParams> XOFSqueezer for CSHAKESqueezer<PARAMS> {
 }
 
 /// The squeezing phase of KMACXOF that stays where it is: what
-/// [`KMACXOFInternal::finish_squeezer`](crate::sha3::kmac::KMACXOFInternal::finish_squeezer) lends
+/// [`KMACXOFInternal::finish_squeezer`](crate::sha3::KMACXOFInternal::finish_squeezer) lends
 /// out. It reads as [`CSHAKESqueezer`] does: the first read chooses `right_encode(L)`, 0 for
 /// [`XOFSqueezer::do_output`] and the length for [`XOFSqueezer::do_output_final`].
 pub struct CSHAKEBorrowedSqueezer<'s, PARAMS: SHAKEParams> {

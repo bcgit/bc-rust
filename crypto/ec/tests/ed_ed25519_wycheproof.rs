@@ -16,7 +16,7 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
-use bouncycastle_ec::ed::ed25519::{Ed25519PublicKey, SIG_LEN};
+use bouncycastle_ec::ed25519::{Ed25519PublicKey, SIG_LEN};
 
 #[test]
 fn wycheproof_ed25519() {

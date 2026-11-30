@@ -9,10 +9,8 @@ use bouncycastle_core::hex;
 use bouncycastle_core::traits::XOFSqueezer;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha3::SHAKEParams;
-use bouncycastle_digest::sha3::tuplehash::{
-    TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256,
-};
-use bouncycastle_digest::sha3::tuplehash::{TupleHashInternal, TupleHashXOFInternal};
+use bouncycastle_digest::sha3::{TupleHash128, TupleHash256, TupleHashXOF128, TupleHashXOF256};
+use bouncycastle_digest::sha3::{TupleHashInternal, TupleHashXOFInternal};
 
 const TEST_DATA_DIR: &str = "crypto/sp800-185";
 

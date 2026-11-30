@@ -3,12 +3,14 @@
 //! S. Neves, Z. Wilcox-O'Hearn, "BLAKE3: one function, fast everywhere", version 20211102173700).
 //!
 //! * [`BLAKE3`]: the `hash` mode, as a [`Hash`] and a [`XOF`].
-//! * [`BLAKE3DeriveKey`]: the `derive_key` mode, as a [`Hash`] and a [`XOF`].
+//! * [`BLAKE3DeriveKey`]: the `derive_key` mode, as a [`Hash`] and a [`XOF`], and over
+//!   key material with [`BLAKE3DeriveKey::derive_key_out`].
 //! * [`BLAKE3KeyedHashKey`]: the `keyed_hash` key, which hands out [`BLAKE3KeyedHash`] workers, a
 //!   MAC with extended keyed output via [`BLAKE3KeyedHash::into_squeezer`].
 //!
 //! # Usage Examples
 //! ```
+//! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 //! use bouncycastle_core::traits::XOFOneShot;
 //! use bouncycastle_core::traits::{Hash, HashOneShot, XOF, XOFSqueezer};
 //! use bouncycastle_digest::blake3::{BLAKE3, BLAKE3DeriveKey};
@@ -25,9 +27,13 @@
 //! assert_eq!(long, BLAKE3::xof(b"abc", 100));
 //! assert_eq!(long[..32], BLAKE3::hash(b"abc"));
 //!
-//! // derive_key: a hardcoded context string, then the key material as input.
+//! // derive_key: a hardcoded context string, then the key material, typed at both ends.
 //! const CONTEXT: &[u8] = b"example.com 2019-12-25 16:18:03 session tokens v1";
-//! let derived: Vec<u8> = BLAKE3DeriveKey::new(CONTEXT).xof(&[0x0bu8; 32], 64);
+//! let ikm = KeyMaterial::<32>::from_bytes_as_type(&[0x0bu8; 32], KeyType::CryptographicRandom)?;
+//! let mut derived = KeyMaterial::<64>::new();
+//! BLAKE3DeriveKey::new(CONTEXT).derive_key_out(&ikm, 64, &mut derived)?;
+//! assert_eq!(derived.key_type(), KeyType::CryptographicRandom);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! The `keyed_hash` mode takes a 32-byte key tagged [`KeyType::MACKey`]:

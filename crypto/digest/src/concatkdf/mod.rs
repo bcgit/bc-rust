@@ -13,12 +13,13 @@
 //!
 //! # Usage Examples
 //!
-//! Keying material of any length from a shared secret, [`ConcatKDF::derive_out`]:
+//! Keying material of any length from a shared secret, [`KDF::derive_key_out`]:
 //!
 //! ```
 //! use bouncycastle_core::hazmat::do_hazardous_operations;
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 //! use bouncycastle_core::security_strength::SecurityStrength;
+//! use bouncycastle_core::traits::KDF;
 //! use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 //!
 //! // The Z of a key agreement, typed for a KDF at the scheme's strength, which its producer
@@ -27,12 +28,12 @@
 //! do_hazardous_operations(&mut z, |z| z.set_security_strength(SecurityStrength::_128bit)).unwrap();
 //!
 //! let mut dkm = KeyMaterial::<48>::new();
-//! let written = ConcatKDF_SHA256::derive_out(&z, b"example protocol v1", 48, &mut dkm).unwrap();
+//! let written = ConcatKDF_SHA256::new().derive_key_out(&z, b"example protocol v1", 48, &mut dkm).unwrap();
 //! assert_eq!(written, 48);
 //! assert_eq!(dkm.key_type(), KeyType::CryptographicRandom);
 //! ```
 //!
-//! Through the [`KDF`] trait, with `FixedInfo` as the fixed info and the length asked for:
+//! A key by value, its length the type's, [`KDF::derive_key`]:
 //!
 //! ```
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -40,7 +41,7 @@
 //! use bouncycastle_digest::concatkdf::ConcatKDF_SHA256;
 //!
 //! let z = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::SharedSecret).unwrap();
-//! let key = ConcatKDF_SHA256::new().derive_key(&z, b"example protocol v1", 32).unwrap();
+//! let key = ConcatKDF_SHA256::new().derive_key::<32>(&z, b"example protocol v1").unwrap();
 //! assert_eq!(key.key_len(), 32);
 //! ```
 //!
@@ -176,7 +177,7 @@ pub type ConcatKDF_SHA3_384 = ConcatKDF<SHA3_384>;
 pub type ConcatKDF_SHA3_512 = ConcatKDF<SHA3_512>;
 
 /// The concatenation KDF (SP 800-56C Rev. 2 Section 4.1, Option 1) over the hash `H`. It holds
-/// no state: the derivation is [`ConcatKDF::derive_out`], which the [`KDF`] trait's methods run.
+/// no state: the derivation is the [`KDF`] trait's.
 pub struct ConcatKDF<H: ConcatKDFParams> {
     _hash: PhantomData<H>,
 }
@@ -218,32 +219,12 @@ impl<H: ConcatKDFParams> ConcatKDF<H> {
         if max > usize::MAX as u128 { usize::MAX } else { max as usize }
     };
 
-    /// A KDF instance, for the [`KDF`] trait; [`ConcatKDF::derive_out`] needs none.
+    /// A KDF instance; it holds nothing.
     pub fn new() -> Self {
         Self { _hash: PhantomData }
     }
 
-    /// SP 800-56C Rev. 2 Section 4.1, Option 1: `L = 8 * len` bits of keying material from the
-    /// shared secret `Z` and `FixedInfo`, written to the front of `dkm`, which is zeroized first.
-    /// Returns the number of bytes written, `len`.
-    ///
-    /// The output is typed as the module docs' Security Considerations say: `CryptographicRandom`
-    /// at the least of `z`'s, the hash's and the length's strengths when `z` is full-entropy
-    /// material of at least half a hash output, else `Unknown`.
-    ///
-    /// # Errors
-    /// [`KDFError::InvalidLength`] if `len` is zero (step 1), exceeds [`ConcatKDF::MAX_LEN`]
-    /// (step 2), or exceeds `dkm`'s capacity; `dkm` is left zeroized.
-    pub fn derive_out(
-        z: &(impl KeyMaterialTrait + ?Sized),
-        fixed_info: &[u8],
-        len: usize,
-        dkm: &mut (impl KeyMaterialTrait + ?Sized),
-    ) -> Result<usize, KDFError> {
-        Self::derive_keys_out(&[z], fixed_info, len, dkm)
-    }
-
-    /// [`ConcatKDF::derive_out`] with `Z` the concatenation of `keys`, as the [`KDF`] trait's
+    /// [`KDF::derive_key_out`] with `Z` the concatenation of `keys`, as the [`KDF`] trait's
     /// multi-key methods define their input: a bare concatenation with no length framing, which
     /// is SP 800-56C Rev. 2 Section 2's hybrid `Z' = Z || T` only when the parties have agreed
     /// the format and length of `T`, as that section requires and the caller is left to meet.
@@ -321,7 +302,17 @@ impl<H: ConcatKDFParams> ConcatKDF<H> {
 }
 
 impl<H: ConcatKDFParams> KDF for ConcatKDF<H> {
-    /// [`ConcatKDF::derive_out`], `FixedInfo` being `fixed_info`.
+    /// SP 800-56C Rev. 2 Section 4.1, Option 1: `L = 8 * len` bits of keying material from the
+    /// shared secret `Z`, which is `ikm`, and `FixedInfo`, which is `fixed_info`, written to the
+    /// front of `output_key`, which is zeroized first. Returns the number of bytes written, `len`.
+    ///
+    /// The output is typed as the module docs' Security Considerations say: `CryptographicRandom`
+    /// at the least of `ikm`'s, the hash's and the length's strengths when `ikm` is full-entropy
+    /// material of at least half a hash output, else `Unknown`.
+    ///
+    /// # Errors
+    /// [`KDFError::InvalidLength`] if `len` is zero (step 1), exceeds [`ConcatKDF::MAX_LEN`]
+    /// (step 2), or exceeds `output_key`'s capacity; `output_key` is left zeroized.
     fn derive_key_out(
         &self,
         ikm: &dyn KeyMaterialTrait,
@@ -329,10 +320,10 @@ impl<H: ConcatKDFParams> KDF for ConcatKDF<H> {
         len: usize,
         output_key: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError> {
-        Self::derive_out(ikm, fixed_info, len, output_key)
+        Self::derive_keys_out(&[ikm], fixed_info, len, output_key)
     }
 
-    /// [`ConcatKDF::derive_out`] with `Z` the bare concatenation of `ikms`, with no length framing
+    /// [`KDF::derive_key_out`] with `Z` the bare concatenation of `ikms`, with no length framing
     /// (this library's convention for the multi-key forms); an empty `ikms` is
     /// [`KDFError::InvalidLength`].
     fn derive_key_from_multiple_out(
