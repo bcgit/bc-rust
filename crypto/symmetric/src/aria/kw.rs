@@ -28,9 +28,12 @@ use crate::modes::{KWPWorker, KWWorker};
 ///     .expect("a 32-byte symmetric cipher key");
 /// let kek = ARIA256Key::<KW>::from_key_material(&material).expect("a valid ARIA-256 KEK");
 ///
-/// // A 16-byte key wraps to 24 bytes; any other pair of lengths is a compile error.
+/// // A 16-byte key wraps to 24 bytes; a ciphertext of any other length is refused.
 /// let key_to_wrap = [0x5Au8; 16];
-/// let wrapped: [u8; 24] = kek.wrap_key(&key_to_wrap).expect("wrapping");
+/// // The key to wrap goes in as key material; wrapping strips its type.
+/// let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&key_to_wrap, KeyType::SymmetricCipherKey)
+///     .expect("the key to wrap");
+/// let wrapped: [u8; 24] = kek.wrap_key(&to_wrap).expect("wrapping");
 /// assert_eq!(*kek.unwrap_key::<16, 24>(&wrapped).expect("unwrapping"), key_to_wrap);
 ///
 /// // KWP takes any length, here through the allocating one-shots.

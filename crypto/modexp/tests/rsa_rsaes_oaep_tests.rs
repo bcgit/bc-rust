@@ -18,6 +18,7 @@ use bouncycastle_core::errors::{KEMError, KeyTransportError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
+use bouncycastle_core::key_material::Secret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -117,42 +118,45 @@ const INVALID_CT_HEX: &str = concat!(
 fn printed_known_answers() {
     let sk = RSAKEMPrivateKey::<RSA2048>::from_bytes(&hex_decode(KAT_SK_HEX).unwrap()).unwrap();
     let ct = |hex: &str| -> [u8; 256] { hex_decode(hex).unwrap().try_into().unwrap() };
-    let mut key = KeyMaterial::<64>::new();
+    let mut key = Secret::<[u8; 64]>::new();
 
+    // tcId 2's message is twenty zero bytes: a value like any other.
     let msg = hex_decode(MSG_HEX).unwrap();
     assert_eq!(
         sk.recover_out(&ct(CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Ok(msg.len())
     );
-    assert_eq!(key.ref_to_bytes(), msg.as_slice());
-    // tcId 2's message is twenty zero bytes: a value, typed as the zeros it is.
-    assert_eq!(key.key_type(), KeyType::Zeroized);
+    assert_eq!(&key[..msg.len()], msg.as_slice());
 
     let (msg, label) = (hex_decode(LABELLED_MSG_HEX).unwrap(), hex_decode(LABEL_HEX).unwrap());
     let labelled = OAEPParams::<SHA256>::new(&label);
+    key.fill(0xEE);
     assert_eq!(sk.recover_out(&ct(LABELLED_CT_HEX), labelled, &mut key), Ok(msg.len()));
-    assert_eq!(key.ref_to_bytes(), msg.as_slice());
-    assert_eq!(key.key_type(), KeyType::CryptographicRandom);
-    assert_eq!(key.security_strength(), SecurityStrength::None, "six bytes carry no strength");
-    // The by-value form gives the same, and the same refusal.
-    let by_value: KeyMaterial<64> = sk.recover(&ct(LABELLED_CT_HEX), labelled).unwrap();
-    assert_eq!(by_value.ref_to_bytes(), msg.as_slice());
-    assert_eq!(by_value.key_type(), KeyType::CryptographicRandom);
-    assert_eq!(by_value.security_strength(), SecurityStrength::None);
+    assert_eq!(&key[..msg.len()], msg.as_slice());
+    assert!(key[msg.len()..].iter().all(|b| *b == 0), "nothing stale is left past the key");
+    // By value the key's length is the type's: six bytes here, and no other.
+    assert_eq!(&sk.recover::<6>(&ct(LABELLED_CT_HEX), labelled).unwrap()[..], msg.as_slice());
     assert_eq!(
-        sk.recover::<64>(&ct(LABELLED_CT_HEX), OAEPParams::<SHA256>::new(b"")).err(),
+        sk.recover::<7>(&ct(LABELLED_CT_HEX), labelled).err(),
         Some(KeyTransportError::DecryptionFailed)
     );
+    assert_eq!(
+        sk.recover::<6>(&ct(LABELLED_CT_HEX), OAEPParams::<SHA256>::new(b"")).err(),
+        Some(KeyTransportError::DecryptionFailed)
+    );
+    key.fill(0xEE);
     assert_eq!(
         sk.recover_out(&ct(LABELLED_CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Err(KeyTransportError::DecryptionFailed)
     );
+    assert_eq!(*key, [0u8; 64]);
 
+    key.fill(0xEE);
     assert_eq!(
         sk.recover_out(&ct(INVALID_CT_HEX), OAEPParams::<SHA256>::new(b""), &mut key),
         Err(KeyTransportError::DecryptionFailed)
     );
-    assert_eq!(key.key_type(), KeyType::Zeroized);
+    assert_eq!(*key, [0u8; 64]);
 }
 
 /// `(valid recovered, invalid refused, skipped)`.
@@ -196,7 +200,8 @@ where
         let ct = hex_decode(test["ct"].as_str().unwrap()).unwrap();
         let params = OAEPParams::<H, M>::new(&label);
         // A ciphertext of the wrong length is not a ciphertext: RFC 8017 §7.1.2 step 1.b.
-        let mut recovered = KeyMaterial::<1024>::new();
+        let mut recovered = Secret::<[u8; 1024]>::new();
+        recovered.fill(0xEE);
         let result = <[u8; N]>::try_from(ct.as_slice())
             .map_err(|_| KeyTransportError::DecryptionFailed)
             .and_then(|ct| sk.recover_out(&ct, params, &mut recovered));
@@ -205,19 +210,16 @@ where
             // ciphertext), which RFC 8017 gives no reason to refuse.
             "valid" | "acceptable" => {
                 assert_eq!(result, Ok(msg.len()), "tcId {tc_id}");
-                assert_eq!(recovered.ref_to_bytes(), msg.as_slice(), "tcId {tc_id}");
-                // An empty or all-zero message is typed as what it is; any other is a key.
-                let expected = if msg.iter().all(|b| *b == 0) {
-                    KeyType::Zeroized
-                } else {
-                    KeyType::CryptographicRandom
-                };
-                assert_eq!(recovered.key_type(), expected, "tcId {tc_id}");
+                assert_eq!(&recovered[..msg.len()], msg.as_slice(), "tcId {tc_id}");
+                assert!(recovered[msg.len()..].iter().all(|b| *b == 0), "tcId {tc_id}");
                 valid += 1;
             }
             "invalid" => {
                 assert_eq!(result, Err(KeyTransportError::DecryptionFailed), "tcId {tc_id}");
-                assert_eq!(recovered.key_type(), KeyType::Zeroized, "tcId {tc_id}");
+                // A ciphertext of the wrong length never reaches the key, which is left alone.
+                if ct.len() == N {
+                    assert!(recovered.iter().all(|b| *b == 0), "tcId {tc_id}");
+                }
                 invalid += 1;
             }
             other => panic!("tcId {tc_id}: unexpected result {other}"),
@@ -230,9 +232,7 @@ where
     let params = OAEPParams::<H, M>::new(b"round trip");
     let sent = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::MACKey).unwrap();
     let ct = pk.transport(&mut HashDRBG_SHA512::new_from_os(), params, &sent).unwrap();
-    let mut recovered = KeyMaterial::<32>::new();
-    assert_eq!(sk.recover_out(&ct, params, &mut recovered), Ok(32));
-    assert_eq!(recovered.ref_to_bytes(), [0x42; 32]);
+    assert_eq!(*sk.recover::<32>(&ct, params).unwrap(), [0x42; 32]);
 
     (valid, invalid, 0)
 }
@@ -412,9 +412,9 @@ fn the_kem_and_the_transport_roles_interoperate() {
     let params = OAEPParams::<SHA256>::new(b"");
 
     let (ct, ss) = pk.encaps(&mut rng, params).unwrap();
-    let mut recovered = KeyMaterial::<64>::new();
+    let mut recovered = Secret::<[u8; 64]>::new();
     assert_eq!(sk.recover_out(&ct, params, &mut recovered), Ok(32));
-    assert_eq!(recovered.ref_to_bytes(), ss.ref_to_bytes());
+    assert_eq!(&recovered[..32], ss.ref_to_bytes());
 
     let key = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::MACKey).unwrap();
     let ct = pk.transport(&mut rng, params, &key).unwrap();
@@ -438,12 +438,13 @@ fn ciphertexts_out_of_range_are_refused() {
     one[255] = 1;
     for ct in [[0xFFu8; 256], [0u8; 256], one] {
         assert_eq!(sk.decaps(&ct, params), Err(KEMError::DecapsulationFailed));
-        let mut recovered = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
+        let mut recovered = Secret::<[u8; 64]>::new();
+        recovered.fill(0xEE);
         assert_eq!(
             sk.recover_out(&ct, params, &mut recovered),
             Err(KeyTransportError::DecryptionFailed)
         );
-        assert_eq!(recovered.key_type(), KeyType::Zeroized);
+        assert_eq!(*recovered, [0u8; 64]);
     }
 }
 

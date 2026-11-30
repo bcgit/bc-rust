@@ -102,7 +102,7 @@ pub enum KeyTransportError {
     /// The ciphertext did not decrypt to a key, for whatever reason: the one error a recipient
     /// reports, so that the causes cannot be told apart.
     DecryptionFailed,
-    /// The key to transport is not usable, or the recovered key could not be typed.
+    /// The key to transport is not usable, or the private key is unfilled.
     KeyMaterialError(KeyMaterialError),
     /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),

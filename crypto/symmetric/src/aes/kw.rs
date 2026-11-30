@@ -41,7 +41,10 @@ use crate::modes::{KWPWorker, KWWorker};
 ///     .expect("a 16-byte symmetric cipher key");
 /// let kek = AES128Key::<KW>::from_key_material(&material).expect("a valid AES-128 KEK");
 ///
-/// let wrapped: [u8; 24] = kek.wrap_key(&key_data).expect("wrapping");
+/// // The key to wrap goes in as key material; wrapping strips its type.
+/// let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&key_data, KeyType::SymmetricCipherKey)
+///     .expect("the key to wrap");
+/// let wrapped: [u8; 24] = kek.wrap_key(&to_wrap).expect("wrapping");
 /// assert_eq!(
 ///     wrapped,
 ///     [
@@ -72,7 +75,10 @@ use crate::modes::{KWPWorker, KWWorker};
 /// let kek = AES192Key::<KWP>::from_key_material(&material).expect("a valid AES-192 KEK");
 /// let key_data = [0x46, 0x6f, 0x72, 0x50, 0x61, 0x73, 0x69];
 ///
-/// let wrapped: [u8; 16] = kek.wrap_key(&key_data).expect("wrapping");
+/// // The key to wrap goes in as key material; wrapping strips its type.
+/// let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&key_data, KeyType::SymmetricCipherKey)
+///     .expect("the key to wrap");
+/// let wrapped: [u8; 16] = kek.wrap_key(&to_wrap).expect("wrapping");
 /// assert_eq!(
 ///     wrapped,
 ///     [

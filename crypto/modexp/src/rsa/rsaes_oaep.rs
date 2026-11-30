@@ -110,6 +110,12 @@ impl OAEPHash for SHA512_256 {}
 ///
 /// * **The ciphertext does not say who made it.** Anyone with the public key can transport a
 ///   key to its owner; a protocol that needs to know the sender must authenticate it.
+/// * **The ciphertext does not say how its key was made either.** The two roles share one
+///   ciphertext format, so a key sent through the transport role decapsulates if it is `LEN`
+///   bytes long. The KEM role types its secret as a KEM's, random at the algorithm's strength,
+///   and that is true of what `decaps` returns only if the peer ran `encaps`: use the KEM role
+///   where the protocol says so, and the transport role, whose `recover` returns untyped bytes,
+///   where the sender chooses the key.
 /// * **Every decryption failure is one error** ([`KEMError::DecapsulationFailed`],
 ///   [`KeyTransportError::DecryptionFailed`]), computed without branching on the padding, as
 ///   RFC 8017 §7.1.2's note asks; a private-key result that fails its check (the `rsa` module's
@@ -319,7 +325,7 @@ where
     eme_oaep::decode_out::<H, M>(&l_hash[..h_len], &mut *em, exact_len, out)
 }
 
-/// The transported key into the caller's buffer, typed `CryptographicRandom` at the lesser of
+/// The KEM's shared secret into the caller's buffer, typed `CryptographicRandom` at the lesser of
 /// `strength` and what its length carries; zeroized first and left so on error. An empty or
 /// all-zero key is a value, not an error: the buffer types it `Zeroized`, with no strength.
 fn key_into<const N: usize>(
@@ -540,14 +546,25 @@ where
         &self,
         ct: &[u8; N],
         params: OAEPParams<'l, H, M, LEN>,
-        key: &mut KeyMaterial<KEY_LEN>,
+        key: &mut Secret<[u8; KEY_LEN]>,
     ) -> Result<usize, KeyTransportError> {
         key.zeroize();
         self.check_filled()?;
-        let mut bytes = Secret::<[u8; KEY_LEN]>::new();
-        let len = decrypt::<K, H, M, N>(self, params.label, ct, None, &mut *bytes)
+        decrypt::<K, H, M, N>(self, params.label, ct, None, &mut **key)
+            .ok_or(KeyTransportError::DecryptionFailed)
+    }
+
+    // The length is part of the decoder's one check, as for the KEM: the provided form would
+    // test it after the padding had been accepted.
+    fn recover<const KEY_LEN: usize>(
+        &self,
+        ct: &[u8; N],
+        params: OAEPParams<'l, H, M, LEN>,
+    ) -> Result<Secret<[u8; KEY_LEN]>, KeyTransportError> {
+        self.check_filled()?;
+        let mut key = Secret::<[u8; KEY_LEN]>::new();
+        decrypt::<K, H, M, N>(self, params.label, ct, Some(KEY_LEN), &mut *key)
             .ok_or(KeyTransportError::DecryptionFailed)?;
-        key_into(&bytes[..len], RSAES_OAEP::<K, H, M>::STRENGTH, key)?;
-        Ok(len)
+        Ok(key)
     }
 }

@@ -53,11 +53,15 @@
 //!
 //! See [`do_hazardous_operations`] for documentation and sample code.
 
+/// The wrapper for secret bytes that carry no key type: what key unwrapping and key transport
+/// hand back. Re-exported so that a caller can name it without depending on `bouncycastle-utils`.
+pub use bouncycastle_utils::secret::Secret;
+
 use crate::errors::{KeyMaterialError, SuspendableError};
 use crate::hazmat::do_hazardous_operations;
 use crate::security_strength::SecurityStrength;
 use crate::traits::{RNG, RNGExt};
-use bouncycastle_utils::{ct, min, secret::Secret};
+use bouncycastle_utils::{ct, min};
 
 use core::cmp::{Ordering, PartialOrd};
 use core::fmt;

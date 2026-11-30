@@ -6,7 +6,8 @@
 //! argument selects the algorithm a key runs: `pk.transport(&mut rng, params, &key)`.
 
 use crate::errors::KeyTransportError;
-use crate::key_material::{KeyMaterial, KeyMaterialTrait};
+use crate::key_material::KeyMaterialTrait;
+use crate::key_material::Secret;
 use crate::traits::{Algorithm, RNG};
 
 /// Marks an [`Algorithm`] as a key-transport scheme: what the roles name.
@@ -58,11 +59,13 @@ pub trait KeyTransportDecryptingKey<Params, const CT_LEN: usize> {
     /// The algorithm the key runs under these parameters.
     type Algorithm: KeyTransportAlgorithm;
 
-    /// Recovers the key in `ct` into `key`, which is zeroized first and left so on an error,
-    /// and returns its length in bytes. The key comes back as
-    /// [`KeyType::CryptographicRandom`](crate::key_material::KeyType) at the lesser of the
-    /// algorithm's strength and what its length carries: the scheme transports bytes, not their
-    /// type, and does not say who sent them.
+    /// Recovers the key in `ct` into the front of `key`, which is zeroized first and left so
+    /// on an error, and returns its length in bytes; the rest of `key` stays zero.
+    ///
+    /// The key comes back as bytes in a [`Secret`], with no type and no strength: the scheme
+    /// transports octets, and the recipient learns neither how the sender made them nor who the
+    /// sender was. What they are fit for is the protocol's to say, and the caller's to assert
+    /// when it makes a key of them.
     ///
     /// # Errors
     /// [`KeyTransportError::DecryptionFailed`] if `ct` is not a ciphertext for this key under
@@ -71,21 +74,23 @@ pub trait KeyTransportDecryptingKey<Params, const CT_LEN: usize> {
         &self,
         ct: &[u8; CT_LEN],
         params: Params,
-        key: &mut KeyMaterial<N>,
+        key: &mut Secret<[u8; N]>,
     ) -> Result<usize, KeyTransportError>;
 
-    /// [`recover_out`](Self::recover_out) returning the key, in a buffer that holds one of up
-    /// to `N` bytes.
+    /// The key in `ct`, which must be exactly `N` bytes long.
     ///
     /// # Errors
-    /// As [`recover_out`](Self::recover_out).
+    /// As [`recover_out`](Self::recover_out), and [`KeyTransportError::DecryptionFailed`] for a
+    /// key of any other length than `N`.
     fn recover<const N: usize>(
         &self,
         ct: &[u8; CT_LEN],
         params: Params,
-    ) -> Result<KeyMaterial<N>, KeyTransportError> {
-        let mut key = KeyMaterial::<N>::new();
-        self.recover_out(ct, params, &mut key)?;
+    ) -> Result<Secret<[u8; N]>, KeyTransportError> {
+        let mut key = Secret::<[u8; N]>::new();
+        if self.recover_out(ct, params, &mut key)? != N {
+            return Err(KeyTransportError::DecryptionFailed);
+        }
         Ok(key)
     }
 }

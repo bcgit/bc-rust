@@ -229,9 +229,9 @@
 //! // ...and through the key-transport roles the caller supplies it, as CMS and JOSE do.
 //! use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
 //! let ct = pk.transport(&mut DefaultRNG::default(), oaep, &key_a).expect("a 32-byte key fits");
-//! let mut key_c = bouncycastle_core::key_material::KeyMaterial::<32>::new();
-//! sk.recover_out(&ct, oaep, &mut key_c).expect("the ciphertext is ours");
-//! assert_eq!(key_c.ref_to_bytes(), key_a.ref_to_bytes());
+//! // What comes back is bytes in a `Secret`, untyped: the recipient cannot know how they were made.
+//! let key_c = sk.recover::<32>(&ct, oaep).expect("the ciphertext is ours, and its key 32 bytes");
+//! assert_eq!(&key_c[..], key_a.ref_to_bytes());
 //! # Ok::<(), bouncycastle_core::errors::KEMError>(())
 //! ```
 //!

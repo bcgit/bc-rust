@@ -49,7 +49,7 @@
 //! [`AEADEncryptMode`]: crate::hazmat::AEADEncryptMode
 //! [`AEADDecryptMode`]: crate::hazmat::AEADDecryptMode
 
-use crate::errors::{MACError, SymmetricCipherError};
+use crate::errors::{KeyMaterialError, MACError, SymmetricCipherError};
 // The in-place AEAD one-shot bodies over a streaming worker, for a key or mode that has one to
 // implement `AEADInPlaceEncryptionKey` / `AEADInPlaceDecryptionKey` with.
 use crate::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -1362,7 +1362,7 @@ pub trait NonceMACVerificationKey<const NONCE_LEN: usize, const MAC_LEN: usize> 
 /// [`KeyUnwrappingKey`] and not this, which is what an unwrap-only key is.
 ///
 /// The KEK's type and strength were checked when the key was made, so the only errors left are
-/// the lengths and, on unwrapping, authenticity; see [`KeyWrapper`] and [`KeyUnwrapper`].
+/// the lengths, a key to wrap that is zeroized and, on unwrapping, authenticity; see [`KeyWrapper`] and [`KeyUnwrapper`].
 pub trait KeyWrappingKey<const KEK_LEN: usize> {
     /// The one-shot worker this key produces for wrapping, borrowing the key for `'k`.
     type Wrapper<'k>: KeyWrapper
@@ -1372,29 +1372,50 @@ pub trait KeyWrappingKey<const KEK_LEN: usize> {
     /// A wrapper over this key. Infallible: there is nothing to draw and nothing left to check.
     fn create_wrapper<'k>(&'k self) -> Self::Wrapper<'k>;
 
-    /// One-shot: wraps `key`, whose length is fixed at compile time, returning the ciphertext.
-    /// `(KEY_LEN, CT_LEN)` must be a pair the mode defines; see [`KeyWrapper::wrap_key_out`].
+    /// One-shot: wraps `key`, returning the ciphertext, whose length `CT_LEN` must be the
+    /// wrapped length of the key ([`wrap_out_len`](Self::wrap_out_len) of its length).
+    ///
+    /// The key is taken as key material, which wrapping strips of its type and strength: what
+    /// comes back from [`KeyUnwrappingKey::unwrap_key`] is bytes. Data that is not a key goes
+    /// through [`wrap_out`](Self::wrap_out).
     ///
     /// # Errors
-    /// None for a valid pair of lengths.
-    fn wrap_key<const KEY_LEN: usize, const CT_LEN: usize>(
+    /// As [`wrap_key_out`](Self::wrap_key_out).
+    fn wrap_key<const CT_LEN: usize>(
         &self,
-        key: &[u8; KEY_LEN],
+        key: &dyn KeyMaterialTrait,
     ) -> Result<[u8; CT_LEN], SymmetricCipherError> {
-        self.create_wrapper().wrap_key(key)
+        let mut ciphertext = [0u8; CT_LEN];
+        self.wrap_key_out(key, &mut ciphertext)?;
+        Ok(ciphertext)
     }
 
-    /// One-shot: as [`wrap_key`](Self::wrap_key), into `ciphertext`; returns the number of bytes
-    /// written, always `CT_LEN`.
+    /// One-shot: as [`wrap_key`](Self::wrap_key), into `ciphertext`, which is zeroized first
+    /// and left so on an error; returns the number of bytes written, always `CT_LEN`.
     ///
     /// # Errors
-    /// None for a valid pair of lengths.
-    fn wrap_key_out<const KEY_LEN: usize, const CT_LEN: usize>(
+    /// * [`SymmetricCipherError::KeyMaterialError`] if `key` is zeroized, which is how key
+    ///   material types an all-zero key of any length: such bytes go through
+    ///   [`wrap_out`](Self::wrap_out).
+    /// * [`SymmetricCipherError::InvalidInputLength`] if the mode is not defined on the key's
+    ///   length, or `CT_LEN` is not its wrapped length.
+    fn wrap_key_out<const CT_LEN: usize>(
         &self,
-        key: &[u8; KEY_LEN],
+        key: &dyn KeyMaterialTrait,
         ciphertext: &mut [u8; CT_LEN],
     ) -> Result<usize, SymmetricCipherError> {
-        self.create_wrapper().wrap_key_out(key, ciphertext)
+        ciphertext.fill(0);
+        if key.key_type() == KeyType::Zeroized {
+            return Err(KeyMaterialError::ActingOnZeroizedKey.into());
+        }
+        let wrapper = self.create_wrapper();
+        // The run-time form reports a short buffer, and would leave a long one part filled.
+        if wrapper.wrap_out_len(key.key_len()) != CT_LEN {
+            return Err(SymmetricCipherError::InvalidInputLength(
+                "the ciphertext is not the wrapped length of the key",
+            ));
+        }
+        wrapper.wrap_out(key.ref_to_bytes(), ciphertext)
     }
 
     /// The exact ciphertext length for a plaintext of `plaintext_len` bytes: what

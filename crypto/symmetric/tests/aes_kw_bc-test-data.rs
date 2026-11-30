@@ -16,7 +16,7 @@
 //! `testPassed: false` in the response; those must be rejected with `DecryptionFailed` and nothing
 //! else, and the test counts them so the coverage stays visible. Every case is run through the
 //! run-time (`wrap_out` / `unwrap_out`) API, and since all three payload lengths are fixed, through
-//! the compile-time (`wrap_key` / `unwrap_key`) API as well.
+//! the fixed-length (`wrap_key` / `unwrap_key`) API as well.
 //!
 //! `kwCipher` is `"cipher"` throughout: the forward cipher is the designated cipher function
 //! (SP 800-38F Sec 5.1). The "inverse" variant, where decryption wraps, is not implemented and
@@ -24,6 +24,7 @@
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::Mode;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, bc_test_data_json, hex_field};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -76,14 +77,19 @@ fn run_case<K, const KEK_LEN: usize>(
             .unwrap_or_else(|e| panic!("tcId {tc_id}: wrap_out: {e:?}"));
         assert_eq!(&out[..n], ct, "tcId {tc_id}: wrap_out ciphertext");
 
-        // The fixed-length API, for the payload lengths the set uses.
-        let fixed = match input.len() {
-            16 => kek.wrap_key::<16, 24>(input.try_into().unwrap()).map(|c| c.to_vec()),
-            24 => kek.wrap_key::<24, 32>(input.try_into().unwrap()).map(|c| c.to_vec()),
-            64 => kek.wrap_key::<64, 72>(input.try_into().unwrap()).map(|c| c.to_vec()),
-            other => panic!("tcId {tc_id}: unexpected payload length {other}"),
-        };
-        assert_eq!(fixed.unwrap().as_slice(), ct, "tcId {tc_id}: wrap_key ciphertext");
+        // The fixed-length API, for the payload lengths the set uses. It takes key material,
+        // which types an all-zero payload as zeroized and so refuses it.
+        let key =
+            KeyMaterial::<64>::from_bytes_as_type(input, KeyType::SymmetricCipherKey).unwrap();
+        if key.key_type() != KeyType::Zeroized {
+            let fixed = match input.len() {
+                16 => kek.wrap_key::<24>(&key).map(|c| c.to_vec()),
+                24 => kek.wrap_key::<32>(&key).map(|c| c.to_vec()),
+                64 => kek.wrap_key::<72>(&key).map(|c| c.to_vec()),
+                other => panic!("tcId {tc_id}: unexpected payload length {other}"),
+            };
+            assert_eq!(fixed.unwrap().as_slice(), ct, "tcId {tc_id}: wrap_key ciphertext");
+        }
     } else {
         let mut out = vec![0u8; kek.unwrap_out_max_len(input.len())];
         let result = kek.unwrap_out(input, &mut out);

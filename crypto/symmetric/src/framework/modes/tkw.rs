@@ -22,8 +22,8 @@
 //!
 //! # The length limits
 //!
-//! Table 1: a plaintext of 2 to 2^28 - 1 semiblocks, a ciphertext of 3 to 2^28. The fixed-length
-//! API checks them at compile time and the run-time API returns
+//! Table 1: a plaintext of 2 to 2^28 - 1 semiblocks, a ciphertext of 3 to 2^28. The worker's fixed-length
+//! API checks them at compile time and the others return
 //! [`SymmetricCipherError::InvalidInputLength`] outside them.
 
 use super::ModeNames;

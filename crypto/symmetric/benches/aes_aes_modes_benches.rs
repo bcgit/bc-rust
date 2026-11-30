@@ -715,19 +715,21 @@ fn bench_kw_aes128(c: &mut Criterion) {
     let kw = AES128Key::<KW>::from_key_material(&key::<16>()).unwrap();
     let kwp = AES128Key::<KWP>::from_key_material(&key::<16>()).unwrap();
     let key_to_wrap = [0x5Au8; 32];
-    let kw_ct: [u8; 40] = kw.wrap_key(&key_to_wrap).unwrap();
-    let kwp_ct: [u8; 40] = kwp.wrap_key(&key_to_wrap).unwrap();
+    let to_wrap =
+        KeyMaterial::<32>::from_bytes_as_type(&key_to_wrap, KeyType::SymmetricCipherKey).unwrap();
+    let kw_ct: [u8; 40] = kw.wrap_key(&to_wrap).unwrap();
+    let kwp_ct: [u8; 40] = kwp.wrap_key(&to_wrap).unwrap();
 
     let mut group = c.benchmark_group("modes::kw::AES_128");
     group.throughput(Throughput::Bytes(key_to_wrap.len() as u64));
     group.bench_function("KW wrap 32-byte key", |b| {
-        b.iter(|| black_box(kw.wrap_key::<32, 40>(black_box(&key_to_wrap)).unwrap()))
+        b.iter(|| black_box(kw.wrap_key::<40>(black_box(&to_wrap)).unwrap()))
     });
     group.bench_function("KW unwrap 32-byte key", |b| {
         b.iter(|| black_box(kw.unwrap_key::<32, 40>(black_box(&kw_ct)).unwrap()))
     });
     group.bench_function("KWP wrap 32-byte key", |b| {
-        b.iter(|| black_box(kwp.wrap_key::<32, 40>(black_box(&key_to_wrap)).unwrap()))
+        b.iter(|| black_box(kwp.wrap_key::<40>(black_box(&to_wrap)).unwrap()))
     });
     group.bench_function("KWP unwrap 32-byte key", |b| {
         b.iter(|| black_box(kwp.unwrap_key::<32, 40>(black_box(&kwp_ct)).unwrap()))

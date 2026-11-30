@@ -13,6 +13,7 @@
 //!
 //! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
 use bouncycastle_core::kdf_params::RawSharedSecret;
+use bouncycastle_core::key_material::Secret;
 use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait};
@@ -520,7 +521,7 @@ macro_rules! scan_size {
             });
             assert_eq!(key32.ref_to_bytes(), sent.ref_to_bytes());
             scan.clean("RSAES-OAEP decaps_out", &values);
-            let mut key64: Box<KeyMaterial<64>> = Box::new(KeyMaterial::new());
+            let mut key64: Box<Secret<[u8; 64]>> = Box::new(Secret::new());
             scan.run(|| {
                 sk_kem.recover_out(&ct_oaep, oaep(), &mut key64).unwrap();
             });

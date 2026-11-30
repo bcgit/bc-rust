@@ -140,9 +140,15 @@ fn an_unfilled_kem_key_is_refused() {
     let params = OAEPParams::<SHA256>::new(b"label");
     let r: Result<KeyMaterial<32>, KEMError> = sk.decaps(&ct, params);
     assert!(matches!(r, Err(KEMError::KeyMaterialError(ZEROIZED))));
-    let mut key = KeyMaterial::<32>::new();
+    let mut key = bouncycastle_core::key_material::Secret::<[u8; 32]>::new();
+    key.fill(0xEE);
     assert!(matches!(
         sk.recover_out(&ct, params, &mut key),
+        Err(KeyTransportError::KeyMaterialError(ZEROIZED))
+    ));
+    assert_eq!(*key, [0u8; 32], "nothing stale is left when the key is refused");
+    assert!(matches!(
+        sk.recover::<32>(&ct, params),
         Err(KeyTransportError::KeyMaterialError(ZEROIZED))
     ));
 }

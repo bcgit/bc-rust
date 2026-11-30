@@ -30,14 +30,20 @@
 //!
 //! // 20 bytes pad to 24, plus the 8-byte header: 32 bytes of ciphertext.
 //! let data = [0x5Au8; 20];
-//! let wrapped: [u8; 32] = key.wrap_key(&data).expect("wrapping");
+//! // The key to wrap goes in as key material; wrapping strips its type.
+//! let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey)
+//!     .expect("the key to wrap");
+//! let wrapped: [u8; 32] = key.wrap_key(&to_wrap).expect("wrapping");
 //! let recovered = key.unwrap_key::<20, 32>(&wrapped).expect("unwrapping");
 //! assert_eq!(*recovered, data);
 //!
 //! // Up to 8 bytes fit in a single block with the header, which is enciphered directly
 //! // (Algorithm 5, step 5) rather than through the wrapping function.
 //! let short = *b"short";
-//! let wrapped: [u8; 16] = key.wrap_key(&short).expect("wrapping");
+//! // The key to wrap goes in as key material; wrapping strips its type.
+//! let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&short, KeyType::SymmetricCipherKey)
+//!     .expect("the key to wrap");
+//! let wrapped: [u8; 16] = key.wrap_key(&to_wrap).expect("wrapping");
 //! assert_eq!(*key.unwrap_key::<5, 16>(&wrapped).expect("unwrapping"), short);
 //! ```
 //!

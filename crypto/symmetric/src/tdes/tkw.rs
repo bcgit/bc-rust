@@ -33,9 +33,12 @@ use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 ///     .expect("a 24-byte symmetric cipher key");
 /// let kek = TDES3Key::<TKW>::from_key_material(&material).expect("a valid key bundle");
 ///
-/// // A 16-byte key wraps to 20 bytes; any other pair of lengths is a compile error.
+/// // A 16-byte key wraps to 20 bytes; a ciphertext of any other length is refused.
 /// let key_to_wrap = [0x5Au8; 16];
-/// let wrapped: [u8; 20] = kek.wrap_key(&key_to_wrap).expect("wrapping");
+/// // The key to wrap goes in as key material; wrapping strips its type.
+/// let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&key_to_wrap, KeyType::SymmetricCipherKey)
+///     .expect("the key to wrap");
+/// let wrapped: [u8; 20] = kek.wrap_key(&to_wrap).expect("wrapping");
 /// assert_eq!(*kek.unwrap_key::<16, 20>(&wrapped).expect("unwrapping"), key_to_wrap);
 ///
 /// // Lengths known only at run time, through the allocating one-shots.

@@ -16,7 +16,7 @@ use crate::helpers::{
     write_secret_bytes_or_hex,
 };
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait};
+use bouncycastle::core::key_material::{KeyMaterialTrait, Secret};
 use bouncycastle::core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::digest::sha1::SHA1;
@@ -212,16 +212,16 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
         }
         RSAOAEPAction::Recover => {
             let ct = load_ct();
-            let mut key = KeyMaterial::<1024>::new();
+            let mut key = Secret::<[u8; 1024]>::new();
             let result = {
                 let sk = load_sk();
                 sk.recover_out(&ct, params, &mut key)
             };
-            if result.is_err() {
+            let Ok(len) = result else {
                 eprintln!("Error: {alg_name} decryption failed.");
                 exit(-1);
-            }
-            let written = write_secret_bytes_or_hex(key.ref_to_bytes(), args.output_hex);
+            };
+            let written = write_secret_bytes_or_hex(&key[..len], args.output_hex);
             drop(key);
             finish_stdout(written);
         }

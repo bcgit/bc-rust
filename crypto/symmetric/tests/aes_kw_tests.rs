@@ -199,9 +199,21 @@ fn kwp_conforms_to_the_framework() {
 #[test]
 fn the_three_key_lengths_are_not_interchangeable() {
     let data = [0x5Au8; 16];
-    let ct128: [u8; 24] = key128::<KW>(&RFC3394_KEK[..32]).wrap_key(&data).unwrap();
-    let ct192: [u8; 24] = key192::<KW>(&RFC3394_KEK[..48]).wrap_key(&data).unwrap();
-    let ct256: [u8; 24] = key256::<KW>(RFC3394_KEK).wrap_key(&data).unwrap();
+    let ct128: [u8; 24] = key128::<KW>(&RFC3394_KEK[..32])
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
+    let ct192: [u8; 24] = key192::<KW>(&RFC3394_KEK[..48])
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
+    let ct256: [u8; 24] = key256::<KW>(RFC3394_KEK)
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
     assert_ne!(ct128, ct192);
     assert_ne!(ct192, ct256);
     assert_ne!(ct128, ct256);

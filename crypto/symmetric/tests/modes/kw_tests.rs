@@ -9,6 +9,7 @@ mod common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, KeyUnwrapMode, KeyWrapMode, Mode};
+use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey};
 use bouncycastle_core::traits::{KeyUnwrapper, KeyWrapper};
@@ -45,7 +46,11 @@ fn the_key_and_the_mode_route_agree() {
 
     let key = kw_key();
     let state = <KW as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap());
-    let from_key: [u8; 40] = key.wrap_key(&data).unwrap();
+    let from_key: [u8; 40] = key
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
     let from_worker: [u8; 40] =
         <KW as KeyWrapMode<Toy, TOY_LEN>>::wrap_init(&state).wrap_key(&data).unwrap();
     assert_eq!(from_key, from_worker);
@@ -56,7 +61,11 @@ fn the_key_and_the_mode_route_agree() {
     let key = kwp_key();
     let state = <KWP as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap());
     let short: [u8; 20] = data[..20].try_into().unwrap();
-    let from_key: [u8; 32] = key.wrap_key(&short).unwrap();
+    let from_key: [u8; 32] = key
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&short, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
     let from_worker: [u8; 32] =
         <KWP as KeyWrapMode<Toy, TOY_LEN>>::wrap_init(&state).wrap_key(&short).unwrap();
     assert_eq!(from_key, from_worker);
@@ -73,8 +82,16 @@ fn kw_and_kwp_ciphertexts_are_not_interchangeable() {
     let kwp = kwp_key();
     let data = [0x5Au8; 16];
 
-    let kw_ct: [u8; 24] = kw.wrap_key(&data).unwrap();
-    let kwp_ct: [u8; 24] = kwp.wrap_key(&data).unwrap();
+    let kw_ct: [u8; 24] = kw
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
+    let kwp_ct: [u8; 24] = kwp
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
     assert_ne!(kw_ct, kwp_ct);
 
     assert!(matches!(
@@ -95,7 +112,11 @@ fn kwp_single_block_path_is_one_raw_block_encryption() {
     let key = kwp_key();
     let data = *b"12345";
 
-    let ct: [u8; 16] = key.wrap_key(&data).unwrap();
+    let ct: [u8; 16] = key
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
+        )
+        .unwrap();
 
     let mut s = [0u8; 16];
     s[..4].copy_from_slice(&[0xA6, 0x59, 0x59, 0xA6]);
@@ -111,7 +132,12 @@ fn kwp_single_block_path_is_one_raw_block_encryption() {
 #[test]
 fn kwp_unwrap_key_rejects_a_recovered_length_other_than_key_len() {
     let key = kwp_key();
-    let ct: [u8; 24] = key.wrap_key(&[0x33u8; 12]).unwrap();
+    let ct: [u8; 24] = key
+        .wrap_key(
+            &KeyMaterial::<128>::from_bytes_as_type(&[0x33u8; 12], KeyType::SymmetricCipherKey)
+                .unwrap(),
+        )
+        .unwrap();
 
     assert_eq!(*key.unwrap_key::<12, 24>(&ct).unwrap(), [0x33u8; 12]);
     assert!(matches!(key.unwrap_key::<13, 24>(&ct), Err(SymmetricCipherError::DecryptionFailed)));
@@ -180,6 +206,11 @@ fn the_length_rules_match_table_1() {
     assert!(invalid(kw.wrap_out(&[0u8; 0], &mut buf)));
     assert!(invalid(kw.wrap_out(&[0u8; 8], &mut buf)));
     assert!(invalid(kw.wrap_out(&[0u8; 12], &mut buf)));
+    // The same through the key's `wrap_key`, at the ciphertext length that key length would have.
+    let twelve = KeyMaterial::<12>::from_bytes_as_type(&[0x5Au8; 12], KeyType::MACKey).unwrap();
+    let mut stale = [0xEEu8; 20];
+    assert!(invalid(kw.wrap_key_out(&twelve, &mut stale)));
+    assert_eq!(stale, [0u8; 20]);
     assert_eq!(kw.wrap_out(&[0u8; 16], &mut buf).unwrap(), 24);
     assert_eq!(kw.wrap_out(&[0u8; 24], &mut buf).unwrap(), 32);
     assert!(invalid(kw.unwrap_out(&[0u8; 16], &mut buf)));

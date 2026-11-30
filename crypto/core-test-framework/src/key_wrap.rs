@@ -3,11 +3,11 @@
 //! The key-type and strength policy of the construction is `TestFrameworkFromKeyMaterial`'s.
 
 use crate::DUMMY_SEED;
-use bouncycastle_core::errors::SymmetricCipherError;
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
+use bouncycastle_core::key_material::Secret;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey};
 use bouncycastle_core::traits::{KeyUnwrapper, KeyWrapper};
-use bouncycastle_utils::secret::Secret;
 
 /// Size of the scratch buffers used for the variable-length APIs.
 const BUF_LEN: usize = 1024;
@@ -51,6 +51,9 @@ impl TestFrameworkKeyWrap {
 
         let kek: K = Self::key(0);
         let key: [u8; KEY_LEN] = DUMMY_SEED[100..100 + KEY_LEN].try_into().unwrap();
+        // The key as the role's one-shots take it; wrapping strips its type.
+        let key_material =
+            KeyMaterial::<KEY_LEN>::from_bytes_as_type(&key, KeyType::MACKey).unwrap();
 
         /* Length helpers, on the key and on the workers */
 
@@ -69,11 +72,11 @@ impl TestFrameworkKeyWrap {
 
         /* Fixed-length API */
 
-        let ct = kek.wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap();
+        let ct = kek.wrap_key::<CT_LEN>(&key_material).unwrap();
 
         // wrap_key() and wrap_key_out() agree, on the key and on the worker
-        let mut ct_out = [0u8; CT_LEN];
-        let bytes_written = kek.wrap_key_out(&key, &mut ct_out).unwrap();
+        let mut ct_out = [0xFFu8; CT_LEN];
+        let bytes_written = kek.wrap_key_out(&key_material, &mut ct_out).unwrap();
         assert_eq!(bytes_written, CT_LEN);
         assert_eq!(ct, ct_out);
         assert_eq!(kek.create_wrapper().wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap(), ct);
@@ -82,7 +85,36 @@ impl TestFrameworkKeyWrap {
         assert_eq!(ct, ct_out);
 
         // key wrapping is deterministic
-        assert_eq!(ct, kek.wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap());
+        assert_eq!(ct, kek.wrap_key::<CT_LEN>(&key_material).unwrap());
+
+        // a zeroized key is refused, and a ciphertext of any length but the key's wrapped
+        // length, each with the buffer left zeroized
+        let mut stale = [0xFFu8; CT_LEN];
+        assert_eq!(
+            kek.wrap_key_out(&KeyMaterial::<KEY_LEN>::new(), &mut stale),
+            Err(SymmetricCipherError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
+        );
+        assert_eq!(stale, [0u8; CT_LEN]);
+        for other in
+            [kek.wrap_key::<1>(&key_material).err(), kek.wrap_key::<BUF_LEN>(&key_material).err()]
+        {
+            assert!(matches!(other, Some(SymmetricCipherError::InvalidInputLength(_))));
+        }
+        let mut long = [0xFFu8; BUF_LEN];
+        assert!(matches!(
+            kek.wrap_key_out(&key_material, &mut long),
+            Err(SymmetricCipherError::InvalidInputLength(_))
+        ));
+        assert_eq!(long, [0u8; BUF_LEN]);
+        // an all-zero key of the right length is zeroized to key material, and refused as such
+        let mut zeros = KeyMaterial::<KEY_LEN>::new();
+        let _ = zeros.set_bytes_as_type(&[0u8; KEY_LEN], KeyType::MACKey);
+        stale.fill(0xFF);
+        assert_eq!(
+            kek.wrap_key_out(&zeros, &mut stale),
+            Err(SymmetricCipherError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey))
+        );
+        assert_eq!(stale, [0u8; CT_LEN]);
 
         // round trip through unwrap_key() and unwrap_key_out(), on the key and on the worker
         let recovered: Secret<[u8; KEY_LEN]> = kek.unwrap_key(&ct).unwrap();
@@ -132,7 +164,7 @@ impl TestFrameworkKeyWrap {
         assert_eq!(a.wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap(), ct);
         assert_eq!(*b.unwrap_key::<KEY_LEN, CT_LEN>(&ct).unwrap(), key);
         assert_eq!(a.wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap(), ct);
-        assert_eq!(kek.wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap(), ct);
+        assert_eq!(kek.wrap_key::<CT_LEN>(&key_material).unwrap(), ct);
 
         /* Error case: output buffers too small */
 
@@ -217,7 +249,7 @@ impl TestFrameworkKeyWrap {
             _ => panic!("Should have failed to unwrap under the wrong KEK"),
         }
         assert_ne!(
-            wrong_kek.wrap_key::<KEY_LEN, CT_LEN>(&key).unwrap(),
+            wrong_kek.wrap_key::<CT_LEN>(&key_material).unwrap(),
             ct,
             "two KEKs must not wrap to the same ciphertext"
         );
@@ -239,8 +271,13 @@ impl TestFrameworkKeyWrap {
             KeyMaterial::<KEK_LEN>::from_bytes_as_type(kek, KeyType::SymmetricCipherKey).unwrap();
         let kek = K::from_key_material(&kek).expect("the vector's KEK");
 
-        let ct = kek.wrap_key::<KEY_LEN, CT_LEN>(key).unwrap();
-        assert_eq!(&ct, expected_ct);
+        assert_eq!(&kek.create_wrapper().wrap_key::<KEY_LEN, CT_LEN>(key).unwrap(), expected_ct);
+        // Through the role, which takes key material and refuses an all-zero key.
+        let key_material =
+            KeyMaterial::<KEY_LEN>::from_bytes_as_type(key, KeyType::MACKey).unwrap();
+        if key_material.key_type() != KeyType::Zeroized {
+            assert_eq!(&kek.wrap_key::<CT_LEN>(&key_material).unwrap(), expected_ct);
+        }
 
         let recovered: Secret<[u8; KEY_LEN]> = kek.unwrap_key(expected_ct).unwrap();
         assert_eq!(&*recovered, key);
@@ -480,8 +517,11 @@ mod tests {
         let kek_material =
             KeyMaterial::<MOCK_KEK_LEN>::from_bytes_as_type(&kek, KeyType::SymmetricCipherKey)
                 .unwrap();
-        let expected: [u8; 16] =
-            MockKeyWrapKey::from_key_material(&kek_material).unwrap().wrap_key(&key).unwrap();
+        let expected: [u8; 16] = MockKeyWrapKey::from_key_material(&kek_material)
+            .unwrap()
+            .create_wrapper()
+            .wrap_key(&key)
+            .unwrap();
         TestFrameworkKeyWrap::new()
             .test_kat::<MOCK_KEK_LEN, 4, 16, MockKeyWrapKey>(&kek, &key, &expected);
     }

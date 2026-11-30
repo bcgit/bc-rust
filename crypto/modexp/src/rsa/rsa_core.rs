@@ -446,6 +446,7 @@ mod tests {
         use bouncycastle_digest::hkdf::HKDFDescription;
         use bouncycastle_digest::sha2::SHA256;
         use bouncycastle_rng::DefaultRNG;
+        use bouncycastle_utils::secret::Secret;
 
         // A genuine RSA-2048 key: the first SHA-256 group of Wycheproof's
         // `rsa_pkcs1_2048_sig_gen_test.json` (`tests/rsa_rsa_2048_pkcs1_v1_5_tests.rs` has the provenance),
@@ -671,18 +672,19 @@ mod tests {
             assert_eq!(sound.decaps(&ct, params).unwrap(), ss);
             let sent = KeyMaterial::<48>::from_bytes_as_type(&[0x42; 48], KeyType::MACKey).unwrap();
             let ct_sent = pk.transport(&mut rng, params, &sent).unwrap();
-            let mut recovered = KeyMaterial::<64>::new();
+            let mut recovered = Secret::<[u8; 64]>::new();
             assert_eq!(sound.recover_out(&ct_sent, params, &mut recovered), Ok(48));
-            assert_eq!(recovered.ref_to_bytes(), [0x42; 48]);
+            assert_eq!(recovered[..48], [0x42; 48]);
 
             // What any other decryption failure looks like: the sound key under the wrong label.
             let wrong = OAEPParams::<SHA256>::new(b"another label");
-            let mut out = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
+            let mut out = Secret::<[u8; 64]>::new();
+            out.fill(0xEE);
             assert_eq!(
                 sound.recover_out(&ct_sent, wrong, &mut out),
                 Err(KeyTransportError::DecryptionFailed)
             );
-            assert_eq!(out.key_type(), KeyType::Zeroized);
+            assert_eq!(*out, [0u8; 64]);
 
             for (what, sk) in damaged {
                 let sk = kem_key(&sk);
@@ -698,14 +700,14 @@ mod tests {
                 );
                 assert_eq!(ss.key_type(), KeyType::Zeroized, "{what}");
 
-                let mut out = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
+                let mut out = Secret::<[u8; 64]>::new();
+                out.fill(0xEE);
                 assert_eq!(
                     sk.recover_out(&ct_sent, params, &mut out),
                     Err(KeyTransportError::DecryptionFailed),
                     "{what}"
                 );
-                assert_eq!(out.key_type(), KeyType::Zeroized, "{what}");
-                assert_eq!(out.key_len(), 0, "{what}");
+                assert_eq!(*out, [0u8; 64], "{what}");
             }
         }
     }

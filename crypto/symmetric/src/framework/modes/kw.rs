@@ -35,9 +35,11 @@
 //! let key = BlockCipherKey::<ToyBlockCipher, KW>::from_key_material(&kek).expect("a valid KEK");
 //! let key_to_wrap = [0x5Au8; 32];
 //!
-//! // Lengths fixed at compile time: a 32-byte key wraps to 40 bytes, and any other pair of
-//! // lengths is a compile error, not a runtime one.
-//! let wrapped: [u8; 40] = key.wrap_key(&key_to_wrap).expect("wrapping");
+//! // A 32-byte key wraps to 40 bytes. The key to wrap goes in as key material, which wrapping
+//! // strips of its type; a ciphertext of any other length is refused.
+//! let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&key_to_wrap, KeyType::SymmetricCipherKey)
+//!     .expect("the key to wrap");
+//! let wrapped: [u8; 40] = key.wrap_key(&to_wrap).expect("wrapping");
 //! let recovered = key.unwrap_key::<32, 40>(&wrapped).expect("unwrapping");
 //! assert_eq!(*recovered, key_to_wrap);
 //!
@@ -65,7 +67,10 @@
 //! # let kek = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //! #     .expect("a 16-byte symmetric cipher key");
 //! # let key = BlockCipherKey::<ToyBlockCipher, KW>::from_key_material(&kek).expect("a valid KEK");
-//! # let mut wrapped: [u8; 40] = key.wrap_key(&[0x5Au8; 32]).expect("wrapping");
+//! # // as key material
+//! # let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&[0x5Au8; 32], KeyType::SymmetricCipherKey)
+//! #     .expect("the key to wrap");
+//! # let mut wrapped: [u8; 40] = key.wrap_key(&to_wrap).expect("wrapping");
 //! wrapped[3] ^= 0x01;
 //! assert!(matches!(
 //!     key.unwrap_key::<32, 40>(&wrapped),
@@ -114,8 +119,8 @@
 //! ## The length limits are part of the security argument
 //!
 //! Table 1 limits a KW plaintext to fewer than 2^54 semiblocks so that the forgery probability
-//! stays below 2^-64 (Appendix A.4). The fixed-length API checks the limits at compile time and
-//! the run-time API returns [`SymmetricCipherError::InvalidInputLength`] outside them.
+//! stays below 2^-64 (Appendix A.4). The worker's fixed-length API checks the limits at compile time and
+//! the others return [`SymmetricCipherError::InvalidInputLength`] outside them.
 //!
 //! [`KeyWrappingKey`]: bouncycastle_core::symmetric_key::KeyWrappingKey
 //! [`KeyUnwrappingKey`]: bouncycastle_core::symmetric_key::KeyUnwrappingKey

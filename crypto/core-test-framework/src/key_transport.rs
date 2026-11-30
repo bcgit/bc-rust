@@ -3,11 +3,11 @@
 
 use bouncycastle_core::errors::{KeyMaterialError, KeyTransportError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
+use bouncycastle_core::key_material::Secret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_utils::min;
 
 /// Instance of the test framework.
 pub struct TestFrameworkKeyTransport {
@@ -61,53 +61,50 @@ impl TestFrameworkKeyTransport {
             assert_eq!(ct, ct_out);
         }
         for ct in [&ct, &ct_out] {
-            let mut recovered = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
+            let mut recovered = Secret::<[u8; 64]>::new();
+            recovered.fill(0xEE);
             assert_eq!(sk.recover_out(ct, params, &mut recovered), Ok(32));
-            assert_eq!(recovered.ref_to_bytes(), key_bytes);
-            let by_value = sk.recover::<64>(ct, params).unwrap();
-            assert_eq!(by_value.ref_to_bytes(), key_bytes);
-            assert_eq!(
-                (by_value.key_type(), by_value.security_strength()),
-                (recovered.key_type(), recovered.security_strength())
-            );
-            // The key comes back as full-entropy material at the lesser of the algorithm's
-            // strength and what 32 bytes carry.
-            assert_eq!(recovered.key_type(), KeyType::CryptographicRandom);
-            let expected =
-                *min(&PK::Algorithm::MAX_SECURITY_STRENGTH, &SecurityStrength::from_bytes(32));
-            assert_eq!(recovered.security_strength(), expected);
+            assert_eq!(recovered[..32], key_bytes);
+            assert_eq!(recovered[32..], [0u8; 32], "nothing stale is left past the key");
+            // By value, the key is exactly the length asked for or it is refused.
+            assert_eq!(*sk.recover::<32>(ct, params).unwrap(), key_bytes);
+            for other in [sk.recover::<31>(ct, params).err(), sk.recover::<33>(ct, params).err()] {
+                assert_eq!(other, Some(KeyTransportError::DecryptionFailed));
+            }
         }
-        // Into a buffer of exactly the key's length.
-        let mut exact = KeyMaterial::<32>::new();
-        assert_eq!(sk.recover_out(&ct, params, &mut exact), Ok(32));
-        assert_eq!(exact.ref_to_bytes(), key_bytes);
 
         // A key longer than the recipient's buffer, a damaged ciphertext and another private
         // key are the one error, with the buffer left zeroized.
         let failures: [(&SK, [u8; CT_LEN]); 2] = [(sk, damaged(&ct)), (other_sk, ct)];
         for (sk, ct) in failures {
-            let mut recovered = KeyMaterial::<64>::from_bytes(&[0xEE; 64]).unwrap();
+            let mut recovered = Secret::<[u8; 64]>::new();
+            recovered.fill(0xEE);
             assert_eq!(
                 sk.recover_out(&ct, params, &mut recovered),
                 Err(KeyTransportError::DecryptionFailed)
             );
-            assert_eq!(recovered.key_type(), KeyType::Zeroized);
+            assert_eq!(*recovered, [0u8; 64]);
+            assert_eq!(
+                sk.recover::<32>(&ct, params).err(),
+                Some(KeyTransportError::DecryptionFailed)
+            );
         }
-        let mut short = KeyMaterial::<31>::from_bytes(&[0xEE; 31]).unwrap();
+        let mut short = Secret::<[u8; 31]>::new();
+        short.fill(0xEE);
         assert_eq!(
             sk.recover_out(&ct, params, &mut short),
             Err(KeyTransportError::DecryptionFailed)
         );
-        assert_eq!(short.key_type(), KeyType::Zeroized);
+        assert_eq!(*short, [0u8; 31]);
 
         // The longest key goes through; one byte more does not, and neither does a zeroized
         // key, each leaving the ciphertext buffer zeroized.
         let longest =
             KeyMaterial::<4096>::from_bytes_as_type(&vec![0x5A; max], KeyType::Seed).unwrap();
         let ct = pk.transport(&mut rng, params, &longest).unwrap();
-        let mut recovered = KeyMaterial::<4096>::new();
+        let mut recovered = Secret::<[u8; 4096]>::new();
         assert_eq!(sk.recover_out(&ct, params, &mut recovered), Ok(max));
-        assert_eq!(recovered.ref_to_bytes(), longest.ref_to_bytes());
+        assert_eq!(&recovered[..max], longest.ref_to_bytes());
         let too_long =
             KeyMaterial::<4096>::from_bytes_as_type(&vec![0x5A; max + 1], KeyType::Seed).unwrap();
         let mut ct_out = [0xFFu8; CT_LEN];
