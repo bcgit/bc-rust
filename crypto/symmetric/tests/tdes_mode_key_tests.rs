@@ -6,8 +6,9 @@ use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, ECBDecryptionKey, KeyExpansion, Mode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
 use bouncycastle_core::symmetric_key::{
-    BlockDecryptionKey, FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    BlockDecryptionKey, FromKeyMaterial, SymmetricDecryptionKey,
 };
 use bouncycastle_core::traits::{
     BlockCipherDecryptor, StreamCipherDecryptor, StreamCipherEncryptor,
@@ -15,6 +16,7 @@ use bouncycastle_core::traits::{
 use bouncycastle_core_test_framework::block_cipher::TestFrameworkBlockCipher;
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::key_wrap::TestFrameworkKeyWrap;
+use bouncycastle_core_test_framework::symmetric_ciphers::{AsIV, AsNonce};
 use bouncycastle_core_test_framework::symmetric_ciphers::{
     TestFrameworkSeekableStreamCipher, TestFrameworkStreamCipher, TestFrameworkSymmetricCipher,
 };
@@ -97,25 +99,26 @@ fn ecb_blocks_key_passes_the_block_cipher_framework() {
 #[test]
 fn padded_keys_pass_the_symmetric_cipher_framework() {
     let framework = TestFrameworkSymmetricCipher::new();
-    framework.test_key::<KEY_LEN, BLOCK_LEN, BLOCK_LEN, _>(&key3::<CBC<PKCS7>>(), &mut rng());
-    framework.test_key::<KEY_LEN, 0, BLOCK_LEN, _>(&key3::<ECB<PKCS7>>(), &mut rng());
+    framework.test_key::<KEY_LEN, BLOCK_LEN, BLOCK_LEN, _, AsIV>(&key3::<CBC<PKCS7>>(), &mut rng());
+    framework.test_key::<KEY_LEN, 0, BLOCK_LEN, _, AsNonce>(&key3::<ECB<PKCS7>>(), &mut rng());
 }
 
 #[test]
 fn no_padding_keys_pass_the_symmetric_cipher_framework() {
     let mut framework = TestFrameworkSymmetricCipher::new();
     framework.required_alignment = BLOCK_LEN;
-    framework.test_key::<KEY_LEN, BLOCK_LEN, BLOCK_LEN, _>(&key3::<CBC<NoPadding>>(), &mut rng());
-    framework.test_key::<KEY_LEN, 0, BLOCK_LEN, _>(&key3::<ECB<NoPadding>>(), &mut rng());
+    framework
+        .test_key::<KEY_LEN, BLOCK_LEN, BLOCK_LEN, _, AsIV>(&key3::<CBC<NoPadding>>(), &mut rng());
+    framework.test_key::<KEY_LEN, 0, BLOCK_LEN, _, AsNonce>(&key3::<ECB<NoPadding>>(), &mut rng());
 }
 
 #[test]
 fn stream_mode_keys_pass_the_stream_cipher_framework() {
     let framework = TestFrameworkStreamCipher::new();
-    framework.test_key::<KEY_LEN, BLOCK_LEN, _>(&key3::<CFB>(), &mut rng());
-    framework.test_key::<KEY_LEN, BLOCK_LEN, _>(&key3::<CFB8>(), &mut rng());
-    framework.test_key::<KEY_LEN, BLOCK_LEN, _>(&key3::<OFB>(), &mut rng());
-    framework.test_key::<KEY_LEN, CTR_NONCE_LEN, _>(&key3::<Ctr6>(), &mut rng());
+    framework.test_key::<KEY_LEN, BLOCK_LEN, _, AsIV>(&key3::<CFB>(), &mut rng());
+    framework.test_key::<KEY_LEN, BLOCK_LEN, _, AsIV>(&key3::<CFB8>(), &mut rng());
+    framework.test_key::<KEY_LEN, BLOCK_LEN, _, AsNonce>(&key3::<OFB>(), &mut rng());
+    framework.test_key::<KEY_LEN, CTR_NONCE_LEN, _, AsNonce>(&key3::<Ctr6>(), &mut rng());
 }
 
 /// The CTR workers seek, up to the end of the 2-byte counter: `2^16` blocks of 8 bytes.

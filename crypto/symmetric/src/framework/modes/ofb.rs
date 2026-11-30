@@ -126,6 +126,22 @@ use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OFB;
 
+/// An OFB IV need only be unique (SP 800-38A Appendix C), so an OFB key takes one through its
+/// `_nonce` forms and has no `hazmat` `_iv` ones.
+///
+/// ```compile_fail
+/// use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
+/// use bouncycastle_core::symmetric_key::FromKeyMaterial;
+/// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
+/// use bouncycastle_symmetric::aes::AES256Key;
+/// use bouncycastle_symmetric::modes::OFB;
+///
+/// let material = KeyMaterial256::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey).unwrap();
+/// let key = AES256Key::<OFB>::from_key_material(&material).unwrap();
+/// let _ = key.create_encryptor_iv(&[0u8; 16]); // no such method on an OFB key
+/// ```
+impl bouncycastle_core::hazmat::NonceInitMode for OFB {}
+
 impl<P: Clone + ModeNames> Mode<P> for OFB {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;

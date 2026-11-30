@@ -4,12 +4,136 @@
 
 use crate::{DUMMY_SEED, FailingRNG, ShortRNG};
 use bouncycastle_core::errors::SymmetricCipherError;
-use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
+use bouncycastle_core::hazmat::{FixedSeedRNG, SymmetricIVEncryptionKey};
+use bouncycastle_core::symmetric_key::{
+    SymmetricDecryptionKey, SymmetricEncryptionKey, SymmetricNonceEncryptionKey,
+};
 use bouncycastle_core::traits::{
     RNG, SeekableStreamCipher, StreamCipherDecryptor, StreamCipherEncryptor,
     SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
+
+/// Which forms a key under test takes init data from the caller through: [`AsNonce`] for a key
+/// with the `_nonce` forms of [`SymmetricNonceEncryptionKey`], [`AsIV`] for one with the `_iv`
+/// forms of [`SymmetricIVEncryptionKey`]. The suites are generic over both kinds of key, and
+/// name this to reach the forms the key has.
+pub trait SuppliedInit<
+    const KEY_LEN: usize,
+    const INIT_DATA_LEN: usize,
+    const FINAL_LEN: usize,
+    K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, FINAL_LEN>,
+>
+{
+    /// The key's `create_encryptor_nonce` or `create_encryptor_iv`.
+    fn create_encryptor<'k>(key: &'k K, init_data: &[u8; INIT_DATA_LEN]) -> K::Encryptor<'k>;
+
+    /// The key's `encrypt_nonce_out` or `encrypt_iv_out`.
+    fn encrypt_out(
+        key: &K,
+        init_data: &[u8; INIT_DATA_LEN],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError>;
+
+    /// The key's `encrypt_nonce` or `encrypt_iv`.
+    fn encrypt(
+        key: &K,
+        init_data: &[u8; INIT_DATA_LEN],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, SymmetricCipherError>;
+
+    /// The key's `encrypt_inplace_nonce` or `encrypt_inplace_iv`.
+    fn encrypt_inplace<'k>(
+        key: &'k K,
+        init_data: &[u8; INIT_DATA_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError>
+    where
+        K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>;
+}
+
+/// [`SuppliedInit`] for a key whose init data is a nonce (CTR, OFB, a stream cipher) or empty
+/// (padded ECB).
+pub struct AsNonce;
+
+/// [`SuppliedInit`] for a key whose IV must be unpredictable (padded CBC, CFB, CFB8).
+pub struct AsIV;
+
+impl<const KEY_LEN: usize, const INIT_DATA_LEN: usize, const FINAL_LEN: usize, K>
+    SuppliedInit<KEY_LEN, INIT_DATA_LEN, FINAL_LEN, K> for AsNonce
+where
+    K: SymmetricNonceEncryptionKey<KEY_LEN, INIT_DATA_LEN, FINAL_LEN>,
+{
+    fn create_encryptor<'k>(key: &'k K, init_data: &[u8; INIT_DATA_LEN]) -> K::Encryptor<'k> {
+        key.create_encryptor_nonce(init_data)
+    }
+
+    fn encrypt_out(
+        key: &K,
+        init_data: &[u8; INIT_DATA_LEN],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        key.encrypt_nonce_out(init_data, plaintext, ciphertext)
+    }
+
+    fn encrypt(
+        key: &K,
+        init_data: &[u8; INIT_DATA_LEN],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, SymmetricCipherError> {
+        key.encrypt_nonce(init_data, plaintext)
+    }
+
+    fn encrypt_inplace<'k>(
+        key: &'k K,
+        init_data: &[u8; INIT_DATA_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError>
+    where
+        K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
+    {
+        key.encrypt_inplace_nonce(init_data, data)
+    }
+}
+
+impl<const KEY_LEN: usize, const INIT_DATA_LEN: usize, const FINAL_LEN: usize, K>
+    SuppliedInit<KEY_LEN, INIT_DATA_LEN, FINAL_LEN, K> for AsIV
+where
+    K: SymmetricIVEncryptionKey<KEY_LEN, INIT_DATA_LEN, FINAL_LEN>,
+{
+    fn create_encryptor<'k>(key: &'k K, init_data: &[u8; INIT_DATA_LEN]) -> K::Encryptor<'k> {
+        key.create_encryptor_iv(init_data)
+    }
+
+    fn encrypt_out(
+        key: &K,
+        init_data: &[u8; INIT_DATA_LEN],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        key.encrypt_iv_out(init_data, plaintext, ciphertext)
+    }
+
+    fn encrypt(
+        key: &K,
+        init_data: &[u8; INIT_DATA_LEN],
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, SymmetricCipherError> {
+        key.encrypt_iv(init_data, plaintext)
+    }
+
+    fn encrypt_inplace<'k>(
+        key: &'k K,
+        init_data: &[u8; INIT_DATA_LEN],
+        data: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError>
+    where
+        K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
+    {
+        key.encrypt_inplace_iv(init_data, data)
+    }
+}
 
 /// Instance of the test framework.
 pub struct TestFrameworkSymmetricCipher {
@@ -45,6 +169,7 @@ impl TestFrameworkSymmetricCipher {
         const FINAL_LEN: usize,
         K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, FINAL_LEN>
             + SymmetricDecryptionKey<KEY_LEN, INIT_DATA_LEN, FINAL_LEN>,
+        S: SuppliedInit<KEY_LEN, INIT_DATA_LEN, FINAL_LEN, K>,
     >(
         &self,
         key: &K,
@@ -303,25 +428,28 @@ impl TestFrameworkSymmetricCipher {
 
             // the supplied-init-data twin gives the drawn encryptor's ciphertext for the same
             // init data, through the worker and the one-shot
-            let mut enc = key.create_encryptor_nonce(&seed);
+            let mut enc = S::create_encryptor(key, &seed);
             let mut supplied = vec![0u8; enc.do_encrypt_out_len(len)];
             let n = enc.do_encrypt_out(msg, &mut supplied).unwrap();
             supplied.truncate(n);
             let last = enc.do_encrypt_final().unwrap();
             supplied.extend_from_slice(&last);
-            assert_eq!(supplied, streamed, "create_encryptor_nonce must reproduce the ciphertext");
+            assert_eq!(
+                supplied, streamed,
+                "the supplied-init encryptor must reproduce the ciphertext"
+            );
             let mut one_shot = vec![0u8; encrypt_out_len(len)];
-            let n3 = key.encrypt_nonce_out(&seed, msg, &mut one_shot).unwrap();
-            assert_eq!(&one_shot[..n3], &streamed[..], "encrypt_nonce_out");
-            let ct_std = key.encrypt_nonce(&seed, msg).unwrap();
-            assert_eq!(ct_std, streamed, "encrypt_nonce must agree with encrypt_nonce_out");
+            let n3 = S::encrypt_out(key, &seed, msg, &mut one_shot).unwrap();
+            assert_eq!(&one_shot[..n3], &streamed[..], "the supplied-init _out one-shot");
+            let ct_std = S::encrypt(key, &seed, msg).unwrap();
+            assert_eq!(ct_std, streamed, "the supplied-init one-shots must agree");
             // ...and other init data gives other ciphertext (a message of at least a block,
             // so a feedback mode's first segment cannot coincide by chance)
             if len >= 16 {
                 let mut other = seed;
                 other[0] ^= 0x80;
                 let mut other_ct = vec![0u8; encrypt_out_len(len)];
-                let n4 = key.encrypt_nonce_out(&other, msg, &mut other_ct).unwrap();
+                let n4 = S::encrypt_out(key, &other, msg, &mut other_ct).unwrap();
                 assert_ne!(&other_ct[..n4], &streamed[..], "other init data, other ciphertext");
             }
 
@@ -481,6 +609,7 @@ impl TestFrameworkStreamCipher {
         const INIT_DATA_LEN: usize,
         K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>
             + SymmetricDecryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
+        S: SuppliedInit<KEY_LEN, INIT_DATA_LEN, 0, K>,
     >(
         &self,
         key: &'k K,
@@ -588,12 +717,12 @@ impl TestFrameworkStreamCipher {
 
         // the supplied-init-data twins give the same ciphertext for the same init data
         let mut buf3 = *DUMMY_SEED;
-        assert_eq!(key.encrypt_inplace_nonce(&iv, &mut buf3).unwrap(), buf3.len());
-        assert_eq!(&buf3[..], &buf[..], "encrypt_inplace_nonce");
+        assert_eq!(S::encrypt_inplace(key, &iv, &mut buf3).unwrap(), buf3.len());
+        assert_eq!(&buf3[..], &buf[..], "the supplied-init in-place one-shot");
         let mut buf4 = *DUMMY_SEED;
-        let mut supplied = key.create_encryptor_nonce(&iv);
+        let mut supplied = S::create_encryptor(key, &iv);
         supplied.do_encrypt_inplace(&mut buf4).unwrap();
-        assert_eq!(&buf4[..], &buf[..], "create_encryptor_nonce");
+        assert_eq!(&buf4[..], &buf[..], "the supplied-init encryptor");
 
         // the init data is random: not the same on two runs, and different init data under the
         // same key gives different ciphertext
@@ -643,7 +772,7 @@ impl TestFrameworkSeekableStreamCipher {
         'k,
         const KEY_LEN: usize,
         const INIT_DATA_LEN: usize,
-        K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>
+        K: SymmetricNonceEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>
             + SymmetricDecryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
     >(
         &self,

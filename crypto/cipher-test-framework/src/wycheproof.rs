@@ -12,6 +12,7 @@ use crate::material::{cipher_key, mac_key};
 use bouncycastle_core::errors::{PaddingError, SymmetricCipherError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::Mode;
+use bouncycastle_core::hazmat::SymmetricIVEncryptionKey as _;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
     AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
@@ -153,7 +154,7 @@ fn cbc_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
         > as SymmetricCipherEncryptor<BLOCK_LEN, BLOCK_LEN>>::encrypt_out_len(msg.len());
         let mut ct = vec![0u8; ct_len];
         let written = key
-            .encrypt_nonce_out(&iv, msg, &mut ct)
+            .encrypt_iv_out(&iv, msg, &mut ct)
             .unwrap_or_else(|e| panic!("tcId {tc_id}: valid case failed to encrypt: {e:?}"));
         ct.truncate(written);
         assert_eq!(ct, expected_ct, "tcId {tc_id}: ciphertext mismatch");

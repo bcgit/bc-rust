@@ -20,7 +20,7 @@ use crate::helpers::block_mode_helpers::{
     CipherDirection, decrypt_stream, encrypt_stream, load_key_object, start_encryptor,
 };
 use bouncycastle::core::hazmat::ElectronicCodeBook;
-use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
+use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricNonceEncryptionKey};
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::ModeNames;
 use bouncycastle::symmetric::modes::hazmat::ecb::ECB;
@@ -51,7 +51,7 @@ pub(crate) fn ecb_cmd<P, const KEY_LEN: usize>(
 
 fn run<K, const KEY_LEN: usize>(action: &CipherDirection, key: &K, output_hex: bool)
 where
-    K: SymmetricEncryptionKey<KEY_LEN, 0, BLOCK_LEN>
+    K: SymmetricNonceEncryptionKey<KEY_LEN, 0, BLOCK_LEN>
         + SymmetricDecryptionKey<KEY_LEN, 0, BLOCK_LEN>,
 {
     match action {

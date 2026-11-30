@@ -16,6 +16,7 @@ mod electronic_code_book;
 mod finish_token;
 mod fixed_seed_rng;
 mod hazardous_operations;
+mod iv_key;
 mod kdf_output;
 mod key_stream;
 mod mode;
@@ -27,13 +28,14 @@ pub use electronic_code_book::{BlockPermutation, ElectronicCodeBook, KeyExpansio
 pub use finish_token::finish_token;
 pub use fixed_seed_rng::FixedSeedRNG;
 pub use hazardous_operations::do_hazardous_operations;
+pub use iv_key::{BlockIVEncryptionKey, SymmetricIVEncryptionKey};
 pub use kdf_output::{KDFCredit, label_kdf_output};
 pub use key_stream::KeyStream;
 pub use mode::{
     AEADDeclaredDecryptMode, AEADDeclaredEncryptMode, AEADDecryptMode, AEADEncryptMode,
     AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, BlockDecryptMode, BlockEncryptMode,
-    ECBDecryptMode, ECBEncryptMode, KeyUnwrapMode, KeyWrapMode, MACMode, Mode, NonceMACMode,
-    SymmetricDecryptMode, SymmetricEncryptMode,
+    ECBDecryptMode, ECBEncryptMode, KeyUnwrapMode, KeyWrapMode, MACMode, Mode, NonceInitMode,
+    NonceMACMode, SymmetricDecryptMode, SymmetricEncryptMode, UnpredictableIVMode,
 };
 pub use pre_hash_strength::waive_pre_hash_strength_rule;
 pub use without_collision_resistance::WithoutCollisionResistance;

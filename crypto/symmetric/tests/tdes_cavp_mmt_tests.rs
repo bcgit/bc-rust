@@ -23,7 +23,8 @@
 //! time, as well as through the four-block path where the message is long enough.
 //!
 //! The CBC, CFB and OFB vectors carry an IV, which three-key encryption supplies to the key's
-//! `create_encryptor_nonce` and decryption to `create_decryptor`. The keys are made under the modes the `TDES_*` aliases name, so the
+//! `create_encryptor_iv` (`create_encryptor_nonce` for OFB) and decryption to
+//! `create_decryptor`. The keys are made under the modes the `TDES_*` aliases name, so the
 //! aliases' parameter choices (an 8-byte block, an 8-byte IV) are what is under test.
 //!
 //! Two-key TDEA is decryption-only -- `create_encryptor` does not compile on [`TDES2Key`] -- so its
@@ -34,16 +35,17 @@
 //! The Monte Carlo Test files (`tdesmct_intermediate.zip`) are **not** used: their chained update
 //! rule is defined by SP 800-20, and implementing it is a separate piece of work from the engine.
 
+use bouncycastle_core::hazmat::BlockIVEncryptionKey;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, Mode};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{
-    BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial, SymmetricDecryptionKey,
-    SymmetricEncryptionKey,
+    BlockDecryptionKey, FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{
     BlockCipherDecryptor, BlockCipherEncryptor, StreamCipherDecryptor, StreamCipherEncryptor,
 };
+use bouncycastle_core_test_framework::symmetric_ciphers::{AsIV, AsNonce, SuppliedInit};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_symmetric::modes::{Blocks, CBC, CFB, CFB8, OFB};
 use bouncycastle_symmetric::tdes::hazmat::{TDES2Internal, TDESInternal};
@@ -219,7 +221,7 @@ fn tcbcmmt3() {
         let iv = iv(case);
         let name = label("TCBCMMT3", case);
 
-        let mut enc = key.create_encryptor_nonce(&iv);
+        let mut enc = key.create_encryptor_iv(&iv);
         let mut buf = case.plaintext.clone();
         enc.do_encrypt_blocks_inplace(buf.as_chunks_mut::<BLOCK_LEN>().0).unwrap();
         assert_eq!(buf, case.ciphertext, "{name}: encrypt");
@@ -245,16 +247,17 @@ fn tcbcmmt2_decrypts() {
 }
 
 /// One CFB64 or CFB8 case through a three-key key: both directions, whole and byte by byte.
-fn check_stream3_case<'k, K>(name: &str, key: &'k K, case: &MmtCase)
+fn check_stream3_case<'k, S, K>(name: &str, key: &'k K, case: &MmtCase)
 where
     K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
+    S: SuppliedInit<KEY_LEN, BLOCK_LEN, 0, K>,
     K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,
 {
     let iv = iv(case);
 
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = S::create_encryptor(key, &iv);
     let mut buf = case.plaintext.clone();
     enc.do_encrypt_inplace(&mut buf).unwrap();
     assert_eq!(buf, case.ciphertext, "{name}: encrypt");
@@ -264,7 +267,7 @@ where
     assert_eq!(buf, case.plaintext, "{name}: decrypt");
 
     // The same message fed one byte at a time must give the same ciphertext.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = S::create_encryptor(key, &iv);
     let mut buf = case.plaintext.clone();
     for byte in buf.iter_mut() {
         enc.do_encrypt_inplace(core::slice::from_mut(byte)).unwrap();
@@ -297,7 +300,7 @@ where
 fn tcfb64mmt3() {
     let Some(cases) = load("TCFB64MMT3.rsp") else { return };
     for case in &cases {
-        check_stream3_case(&label("TCFB64MMT3", case), &key3::<CFB>(case), case);
+        check_stream3_case::<AsIV, _>(&label("TCFB64MMT3", case), &key3::<CFB>(case), case);
     }
 }
 
@@ -305,7 +308,7 @@ fn tcfb64mmt3() {
 fn tcfb8mmt3() {
     let Some(cases) = load("TCFB8MMT3.rsp") else { return };
     for case in &cases {
-        check_stream3_case(&label("TCFB8MMT3", case), &key3::<CFB8>(case), case);
+        check_stream3_case::<AsIV, _>(&label("TCFB8MMT3", case), &key3::<CFB8>(case), case);
     }
 }
 
@@ -329,7 +332,7 @@ fn tcfb8mmt2_decrypts() {
 fn tofbmmt3() {
     let Some(cases) = load("TOFBMMT3.rsp") else { return };
     for case in &cases {
-        check_stream3_case(&label("TOFBMMT3", case), &key3::<OFB>(case), case);
+        check_stream3_case::<AsNonce, _>(&label("TOFBMMT3", case), &key3::<OFB>(case), case);
     }
 }
 

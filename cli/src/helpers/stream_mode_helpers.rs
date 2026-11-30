@@ -30,7 +30,10 @@
 
 use crate::helpers::block_mode_helpers::{CHUNK_LEN, CipherDirection, InputLimit, start_encryptor};
 use crate::helpers::{flush_stdout, write_bytes_or_hex, write_stdout};
-use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
+use bouncycastle::core::hazmat::SymmetricIVEncryptionKey;
+use bouncycastle::core::symmetric_key::{
+    SymmetricDecryptionKey, SymmetricEncryptionKey, SymmetricNonceEncryptionKey,
+};
 use bouncycastle::core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use std::io;
 use std::io::Read;
@@ -42,7 +45,7 @@ use std::process::exit;
 /// encrypted, so nothing past it is ever written.
 ///
 /// `INIT_DATA_LEN` is the mode's: one block for CFB, CFB8 and OFB, 12 bytes for CTR.
-pub(crate) fn encrypt_stream<'k, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize>(
+pub(crate) fn encrypt_stream<'k, S, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize>(
     key: &'k K,
     iv: Option<[u8; INIT_DATA_LEN]>,
     output_hex: bool,
@@ -50,9 +53,10 @@ pub(crate) fn encrypt_stream<'k, K, const KEY_LEN: usize, const INIT_DATA_LEN: u
 ) where
     K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
+    S: SuppliedInit<KEY_LEN, INIT_DATA_LEN, K>,
 {
     let (mut enc, generated_iv) =
-        start_encryptor(iv, |rng| key.create_encryptor(rng), |iv| key.create_encryptor_nonce(iv));
+        start_encryptor(iv, |rng| key.create_encryptor(rng), |iv| S::create_encryptor(key, iv));
 
     // A generated IV goes out ahead of the ciphertext, so `decrypt` can pick it up. A supplied
     // one is the caller's to carry.
@@ -149,10 +153,47 @@ fn finish(output_hex: bool) {
     flush_stdout();
 }
 
+/// Which form a stream mode's key takes `--iv` / `--nonce` through: [`AsNonce`] where the value
+/// need only be unique (CTR, OFB, ChaCha20), [`AsIV`] where it must be unpredictable (CFB,
+/// CFB8), which is then the obligation of whoever supplies the flag.
+pub(crate) trait SuppliedInit<const KEY_LEN: usize, const INIT_DATA_LEN: usize, K>
+where
+    K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
+{
+    /// The key's `create_encryptor_nonce` or `create_encryptor_iv`.
+    fn create_encryptor<'k>(key: &'k K, init_data: &[u8; INIT_DATA_LEN]) -> K::Encryptor<'k>;
+}
+
+/// See [`SuppliedInit`].
+pub(crate) struct AsNonce;
+
+/// See [`SuppliedInit`].
+pub(crate) struct AsIV;
+
+impl<const KEY_LEN: usize, const INIT_DATA_LEN: usize, K> SuppliedInit<KEY_LEN, INIT_DATA_LEN, K>
+    for AsNonce
+where
+    K: SymmetricNonceEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
+{
+    fn create_encryptor<'k>(key: &'k K, init_data: &[u8; INIT_DATA_LEN]) -> K::Encryptor<'k> {
+        key.create_encryptor_nonce(init_data)
+    }
+}
+
+impl<const KEY_LEN: usize, const INIT_DATA_LEN: usize, K> SuppliedInit<KEY_LEN, INIT_DATA_LEN, K>
+    for AsIV
+where
+    K: SymmetricIVEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
+{
+    fn create_encryptor<'k>(key: &'k K, init_data: &[u8; INIT_DATA_LEN]) -> K::Encryptor<'k> {
+        key.create_encryptor_iv(init_data)
+    }
+}
+
 /// Runs one direction of a stream mode under its key. The `run` dispatchers in `cfb_cmd`,
 /// `cfb8_cmd`, `ofb_cmd` and `ctr_cmd` differ only in which key type they load, so the match lives
 /// here.
-pub(crate) fn run_stream_mode<'k, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize>(
+pub(crate) fn run_stream_mode<'k, S, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize>(
     action: &CipherDirection,
     key: &'k K,
     iv: Option<[u8; INIT_DATA_LEN]>,
@@ -162,12 +203,13 @@ pub(crate) fn run_stream_mode<'k, K, const KEY_LEN: usize, const INIT_DATA_LEN: 
         + SymmetricDecryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<INIT_DATA_LEN>,
+    S: SuppliedInit<KEY_LEN, INIT_DATA_LEN, K>,
 {
-    run_stream_mode_bounded::<K, KEY_LEN, INIT_DATA_LEN>(action, key, iv, output_hex, None)
+    run_stream_mode_bounded::<S, K, KEY_LEN, INIT_DATA_LEN>(action, key, iv, output_hex, None)
 }
 
 /// [`run_stream_mode`] with an [`InputLimit`] on the encrypting direction.
-pub(crate) fn run_stream_mode_bounded<'k, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize>(
+pub(crate) fn run_stream_mode_bounded<'k, S, K, const KEY_LEN: usize, const INIT_DATA_LEN: usize>(
     action: &CipherDirection,
     key: &'k K,
     iv: Option<[u8; INIT_DATA_LEN]>,
@@ -178,10 +220,11 @@ pub(crate) fn run_stream_mode_bounded<'k, K, const KEY_LEN: usize, const INIT_DA
         + SymmetricDecryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<INIT_DATA_LEN>,
+    S: SuppliedInit<KEY_LEN, INIT_DATA_LEN, K>,
 {
     match action {
         CipherDirection::Encrypt => {
-            encrypt_stream::<K, KEY_LEN, INIT_DATA_LEN>(key, iv, output_hex, limit)
+            encrypt_stream::<S, K, KEY_LEN, INIT_DATA_LEN>(key, iv, output_hex, limit)
         }
         CipherDirection::Decrypt => {
             decrypt_stream::<K, KEY_LEN, INIT_DATA_LEN>(key, iv, output_hex)

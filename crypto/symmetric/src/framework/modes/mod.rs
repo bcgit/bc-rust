@@ -53,9 +53,10 @@
 //! place under a tweak naming its position, and its ciphertext is no longer than the plaintext.
 //! It is unauthenticated and has no streaming API; see the [`xts`] security notes.
 //!
-//! CBC, CFB, CFB8, OFB and CTR all generate their own init data, or take the caller's through the
-//! key's `_nonce` forms: an IV for the first four, a nonce for CTR, which is shorter than a block
-//! because the rest of the counter block is the counter. ECB has
+//! CBC, CFB, CFB8, OFB and CTR all generate their own init data, or take the caller's: a nonce
+//! through the key's `_nonce` forms for OFB and CTR, an IV that must be unpredictable through
+//! the `hazmat` `_iv` forms for CBC, CFB and CFB8. CTR's nonce is shorter than a
+//! block because the rest of the counter block is the counter. ECB has
 //! none at all (`INIT_DATA_LEN = 0`) and is the raw permutation applied block by block, which is
 //! why it lives under [`hazmat`] -- see [`hazmat::ecb::ECBWorker`] and
 //! [Choosing between the modes](#choosing-between-the-modes).

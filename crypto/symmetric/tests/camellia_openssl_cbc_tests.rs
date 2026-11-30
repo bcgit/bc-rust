@@ -11,13 +11,14 @@
 //! 128/192/256-bit keys are those of NIST SP 800-38A Appendix F, so a CBC vector here is also a
 //! cross-check of the single-block cipher under fresh keys.
 //!
-//! The vector's IV is supplied to the key's `create_encryptor_nonce` and `create_decryptor`.
+//! The vector's IV is supplied to the key's `hazmat` `create_encryptor_iv` and `create_decryptor`.
 
 #[path = "camellia_common/mod.rs"]
 mod common;
 
+use bouncycastle_core::hazmat::BlockIVEncryptionKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{BlockDecryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor};
 use bouncycastle_symmetric::camellia::{BLOCK_LEN, Camellia128Key, Camellia192Key, Camellia256Key};
 use bouncycastle_symmetric::modes::{Blocks, CBC};
@@ -78,19 +79,19 @@ fn check_chain<const KEY_LEN: usize, K, const N: usize>(
     pt: &[u8; N],
     ct: &[u8; N],
 ) where
-    K: BlockEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
+    K: BlockIVEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
         + BlockDecryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>,
 {
     let iv: [u8; 16] = bytes(IV);
 
     // Encrypt, all blocks in one call, under the vector's IV.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = *pt;
     enc.do_encrypt_blocks_inplace(data.as_chunks_mut::<BLOCK_LEN>().0).unwrap();
     assert_eq!(data, *ct, "{name}: encrypt, all blocks in one call");
 
     // Encrypt one block at a time.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = *pt;
     for block in data.as_chunks_mut::<BLOCK_LEN>().0.iter_mut() {
         enc.do_encrypt_blocks_inplace(core::slice::from_mut(block)).unwrap();
@@ -122,7 +123,7 @@ fn camellia_128_cbc_chain() {
     // The fourth entry stands alone: one block under its own IV.
     let iv: [u8; 16] = bytes(IV_128_4);
     let mut data: [u8; 16] = bytes(PT[3]);
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     enc.do_encrypt_blocks_inplace(core::slice::from_mut(&mut data)).unwrap();
     assert_eq!(data, bytes::<16>(CT_128_4), "CAMELLIA-128-CBC entry 4");
     key.decrypt_inplace(&iv, &mut data).unwrap();

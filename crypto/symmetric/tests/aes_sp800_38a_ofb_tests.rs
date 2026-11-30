@@ -16,9 +16,8 @@ use bouncycastle_core::hazmat::ElectronicCodeBook;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
-};
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -114,7 +113,7 @@ fn check<K, const KEY_LEN: usize>(
 ) where
     K: 'static,
     K: FromKeyMaterial<KEY_LEN>
-        + SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
+        + SymmetricNonceEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     for<'k> K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     for<'k> K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,

@@ -50,7 +50,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// See `bouncycastle_symmetric::modes::cfb8` for the construction. The aliases are stream ciphers
 /// with a one-byte segment, and come from a key, [`TDES3Key<CFB8>`](crate::tdes::TDES3Key), through the
 /// [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] pair; the IV is one block (8 bytes),
-/// drawn from the caller's RNG by encryption and returned, or supplied to the key's `_nonce` forms
+/// drawn from the caller's RNG by encryption and returned, or supplied to the key's `hazmat` `_iv` forms
 /// by a caller who then must make it unpredictable (SP 800-38A Appendix C).
 ///
 /// CFB8 is a **different, non-interoperable mode** from CFB64, not a variant of it: their

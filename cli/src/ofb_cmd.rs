@@ -21,7 +21,7 @@
 //! decrypt data you have not authenticated separately.
 
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
-use crate::helpers::stream_mode_helpers::run_stream_mode;
+use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::ModeNames;
@@ -43,7 +43,7 @@ pub(crate) fn ofb_cmd<P, const KEY_LEN: usize>(
 ) where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
-    run_stream_mode::<_, KEY_LEN, BLOCK_LEN>(
+    run_stream_mode::<AsNonce, _, KEY_LEN, BLOCK_LEN>(
         action,
         &load_key_object::<BlockCipherKey<P, OFB>, KEY_LEN>(key, key_file, alg),
         load_iv::<BLOCK_LEN>(iv, iv_file),

@@ -147,14 +147,28 @@ subsequent calls can be made to this object (as opposed to the usual pattern of 
 very little) object state to track and return errors about.
 
 Any struct that holds sensitive data must keep it in a `bouncycastle_utils::secret::Secret<T>` field (or in a
-`KeyMaterial`, which is built on it, or in a `SecretVec` where the length is known only at run time), so that it is zeroized on drop and redacted from `Debug` and `Display`.
+`KeyMaterial`, which is built on it, or in a `SecretVec` where the length is known only at run time), so that it is
+zeroized on drop and redacted from `Debug` and `Display`.
 
 A primitive whose safe use depends on the caller composing it correctly -- a raw block permutation, a raw keystream
 -- lives under a `hazmat` module in its crate or sub-module, never at the crate root or next to the safe API;
+so does a single operation of an otherwise safe type whose requirement the type cannot check, as a trait the caller
+imports to reach it (a CBC or CFB key takes a caller's IV only through `core::hazmat::SymmetricIVEncryptionKey`,
+because the IV must be unpredictable and the library cannot tell);
 `bouncycastle_core::hazmat` defines the term and the supported uses. A crate or sub-module with such items declares
 `pub mod hazmat;`
 in its `lib.rs` and neither the crate nor the sub-module ever `pub use`s anything out of it, since a re-export would
 bypass the notice.
+
+What a one-shot returns that is secret, it returns in a container that wipes itself: a `KeyMaterial<N>` where the
+library can say what the bytes are (a derived key, a shared secret), a `Secret<[u8; N]>` or, for a length known only
+at run time, a `SecretVec` where it cannot (an unwrapped or transported key). Not a `Vec<u8>` or a bare array, and a
+derivation takes the keying material it derives from as `KeyMaterialTrait`, not as `&[u8]`. Plaintext is not a
+secret in this sense.
+
+A by-value return that is only partly output is a type that shows only the output, not a buffer and a count
+(`FinalBytes`). A function takes whole what the library hands out whole: `ecdsa::der::encode` takes the raw signature
+`r || s`, not two halves the caller has split.
 
 Any function that writes into a caller-provided output buffer must report how many bytes it wrote, as a `usize` in
 its `Ok` value (on its own, or alongside anything else the function needs to return, such as a generated IV). This
@@ -189,8 +203,10 @@ The signing methods take the message, then the context, then the RNG, then an ou
 the RNG first: `encrypt(rng, ..)`, `encaps(rng, params)`.)
 
 A primitive's public items are reached at its module, and the files under it are private layout:
-`bouncycastle_ec::ecdsa::ECDSAPrivateKey`, `bouncycastle_modexp::rsa::RSAPrivateKey`, not `ecdsa::keys::..` or
-`rsa::keys::..`. A sub-module stays public only where it is a namespace of its own (`ecdsa::der`, `sm2::encryption`,
+`bouncycastle_ec::ecdsa::ECDSAPrivateKey`, `bouncycastle_modexp::rsa::RSAPrivateKey`,
+`bouncycastle_digest::sha3::KMAC128Key`, not `ecdsa::keys::..`, `rsa::keys::..` or `sha3::kmac::..`; and a primitive
+is one level below its crate (`bouncycastle_ec::ed25519`, not `ec::ed::ed25519`), whatever directory it shares code
+from. A sub-module stays public only where it is a namespace of its own (`ecdsa::der`, `sm2::encryption`,
 the `rsa::rsa_2048` size modules, every `hazmat`).
 
 A key pair comes from its private key type: `K::generate(rng)` and `K::generate_out(rng, &mut sk)`
@@ -261,10 +277,13 @@ The following suffixes can be applied
 * `_rng`: indicates that this version of the function sources its random numbers from a provided `&mut dyn RNG` instead
   of from the default library RNG. `_rng(.., &mut dyn RNG)`. Keyed primitives do not have it: their constructors and
   one-shots take the RNG, full stop.
-* `_nonce`: on a key whose encryptor takes init data (an AEAD, CBC, CFB, CTR or stream cipher key), the twin that
-  takes the nonce or IV from the caller instead of drawing it from the RNG, and so does not return one. The caller
-  then carries the obligation the drawing form discharges: unpredictability for a CBC or CFB IV, uniqueness for a
-  nonce.
+* `_nonce`: on a key whose init data need only be unique (an AEAD, CTR, OFB or stream cipher key), the twin that
+  takes the nonce from the caller instead of drawing it from the RNG, and so does not return one. The caller then
+  carries the obligation the drawing form discharges, that no nonce repeats under the key.
+* `_iv`: the same twin on a key whose IV must be unpredictable (CBC, CFB, CFB8). A counter or a timestamp is unique
+  and not unpredictable, so these forms are not on the key's role: they are on `core::hazmat::SymmetricIVEncryptionKey`
+  and `BlockIVEncryptionKey`, and a caller with an IV of its own imports the trait to reach them. Which a mode's key
+  has is the mode's marker, `NonceInitMode` or `UnpredictableIVMode`.
 * `_out / _inplace`: indicates that the function works in the provided buffer. `_out` indicates that the function takes
   an output buffer, which may be oversized, and returns the number of bytes written to it:
   `_out(.., out: &mut [u8] -> Result<usize, SymmetricCipherError>`. `_inplace` indicates that the input and output are
@@ -318,6 +337,10 @@ function signature to `in: &[u8; LEN]` so that it is simply impossible for the c
 length (this also has a small performance benefit since you don't need to do that if-check). In other contexts it might
 be possible to use rust typing system to track state change of an object instead of carrying a member variable that
 tracks it.
+
+The other side of that: a public function over slices whose lengths the caller chooses does not panic on them. A
+buffer too short for the output, or an input the algorithm is not defined on, is an error (`ecdsa::der::encode`), and
+a contract of "the caller must size this or it panics" is not acceptable on a public item.
 
 Use `./dev_scripts/quality_stats.sh` to see the fallibility metrics for the crate you're working on and try to get those
 numbers down.

@@ -8,7 +8,8 @@
 //! aliases exactly, in all four modes:
 //!
 //! * The CFB128, CFB8 and OFB vectors share the IV `0f1e2d3c..f0` that the CBC vectors use, and are
-//!   supplied to the key's `create_encryptor_nonce` and `create_decryptor`.
+//!   supplied to the key's `create_encryptor_iv` (`create_encryptor_nonce` for OFB) and
+//!   `create_decryptor`.
 //! * The CTR vectors start from an **all-zero counter block** and their `NextIV` is `..0a` after
 //!   the 160-byte, ten-block message, so the counter runs 0, 1, ... 9. That is exactly what the
 //!   nonce/counter split of `CTRWorker` produces from a twelve-byte zero nonce (see the
@@ -23,10 +24,12 @@ mod common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
+use bouncycastle_core_test_framework::symmetric_ciphers::{AsIV, AsNonce, SuppliedInit};
 use bouncycastle_symmetric::aria::{ARIA128Key, ARIA192Key, ARIA256Key, BLOCK_LEN, CTR_NONCE_LEN};
 use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, OFB};
 use common::bytes;
@@ -212,7 +215,7 @@ fn material<const N: usize>(hex_str: &str) -> KeyMaterial<N> {
 ///
 /// `init` is the IV for the CFB modes and OFB and the nonce for CTR; the only difference between
 /// the four modes here is its length, which is why one function covers all twelve vectors.
-fn check<'k, const KEY_LEN: usize, const INIT_DATA_LEN: usize, K>(
+fn check<'k, const KEY_LEN: usize, const INIT_DATA_LEN: usize, K, S>(
     name: &str,
     key: &'k K,
     init: [u8; INIT_DATA_LEN],
@@ -220,19 +223,20 @@ fn check<'k, const KEY_LEN: usize, const INIT_DATA_LEN: usize, K>(
 ) where
     K: SymmetricEncryptionKey<KEY_LEN, INIT_DATA_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, INIT_DATA_LEN, 0>,
+    S: SuppliedInit<KEY_LEN, INIT_DATA_LEN, 0, K>,
     K::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<INIT_DATA_LEN>,
 {
     let pt = bytes::<LEN>(PLAINTEXT);
     let ct = bytes::<LEN>(expected);
 
-    let mut enc = key.create_encryptor_nonce(&init);
+    let mut enc = S::create_encryptor(key, &init);
     let mut data = pt;
     enc.do_encrypt_inplace(&mut data).expect("encryption");
     assert_eq!(data, ct, "{name} encrypt, one call");
 
     // Block by block: the answer must not depend on where the call boundaries fall.
-    let mut enc = key.create_encryptor_nonce(&init);
+    let mut enc = S::create_encryptor(key, &init);
     let mut data = pt;
     for block in data.chunks_mut(BLOCK_LEN) {
         enc.do_encrypt_inplace(block).expect("encryption");
@@ -257,7 +261,7 @@ fn check<'k, const KEY_LEN: usize, const INIT_DATA_LEN: usize, K>(
 
 #[test]
 fn aria_128_cfb_vectors() {
-    check::<16, BLOCK_LEN, _>(
+    check::<16, BLOCK_LEN, _, AsIV>(
         "ARIA-128-CFB",
         &ARIA128Key::<CFB>::from_key_material(&material::<16>(KEY_128)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -267,7 +271,7 @@ fn aria_128_cfb_vectors() {
 
 #[test]
 fn aria_192_cfb_vectors() {
-    check::<24, BLOCK_LEN, _>(
+    check::<24, BLOCK_LEN, _, AsIV>(
         "ARIA-192-CFB",
         &ARIA192Key::<CFB>::from_key_material(&material::<24>(KEY_192)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -277,7 +281,7 @@ fn aria_192_cfb_vectors() {
 
 #[test]
 fn aria_256_cfb_vectors() {
-    check::<32, BLOCK_LEN, _>(
+    check::<32, BLOCK_LEN, _, AsIV>(
         "ARIA-256-CFB",
         &ARIA256Key::<CFB>::from_key_material(&material::<32>(KEY_256)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -289,7 +293,7 @@ fn aria_256_cfb_vectors() {
 
 #[test]
 fn aria_128_ofb_vectors() {
-    check::<16, BLOCK_LEN, _>(
+    check::<16, BLOCK_LEN, _, AsNonce>(
         "ARIA-128-OFB",
         &ARIA128Key::<OFB>::from_key_material(&material::<16>(KEY_128)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -299,7 +303,7 @@ fn aria_128_ofb_vectors() {
 
 #[test]
 fn aria_192_ofb_vectors() {
-    check::<24, BLOCK_LEN, _>(
+    check::<24, BLOCK_LEN, _, AsNonce>(
         "ARIA-192-OFB",
         &ARIA192Key::<OFB>::from_key_material(&material::<24>(KEY_192)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -309,7 +313,7 @@ fn aria_192_ofb_vectors() {
 
 #[test]
 fn aria_256_ofb_vectors() {
-    check::<32, BLOCK_LEN, _>(
+    check::<32, BLOCK_LEN, _, AsNonce>(
         "ARIA-256-OFB",
         &ARIA256Key::<OFB>::from_key_material(&material::<32>(KEY_256)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -321,7 +325,7 @@ fn aria_256_ofb_vectors() {
 
 #[test]
 fn aria_128_cfb8_vectors() {
-    check::<16, BLOCK_LEN, _>(
+    check::<16, BLOCK_LEN, _, AsIV>(
         "ARIA-128-CFB8",
         &ARIA128Key::<CFB8>::from_key_material(&material::<16>(KEY_128)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -331,7 +335,7 @@ fn aria_128_cfb8_vectors() {
 
 #[test]
 fn aria_192_cfb8_vectors() {
-    check::<24, BLOCK_LEN, _>(
+    check::<24, BLOCK_LEN, _, AsIV>(
         "ARIA-192-CFB8",
         &ARIA192Key::<CFB8>::from_key_material(&material::<24>(KEY_192)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -341,7 +345,7 @@ fn aria_192_cfb8_vectors() {
 
 #[test]
 fn aria_256_cfb8_vectors() {
-    check::<32, BLOCK_LEN, _>(
+    check::<32, BLOCK_LEN, _, AsIV>(
         "ARIA-256-CFB8",
         &ARIA256Key::<CFB8>::from_key_material(&material::<32>(KEY_256)).unwrap(),
         bytes::<BLOCK_LEN>(IV),
@@ -357,7 +361,7 @@ const CTR_NONCE: [u8; CTR_NONCE_LEN] = [0u8; CTR_NONCE_LEN];
 
 #[test]
 fn aria_128_ctr_vectors() {
-    check::<16, CTR_NONCE_LEN, _>(
+    check::<16, CTR_NONCE_LEN, _, AsNonce>(
         "ARIA-128-CTR",
         &ARIA128Key::<CTR>::from_key_material(&material::<16>(KEY_128)).unwrap(),
         CTR_NONCE,
@@ -367,7 +371,7 @@ fn aria_128_ctr_vectors() {
 
 #[test]
 fn aria_192_ctr_vectors() {
-    check::<24, CTR_NONCE_LEN, _>(
+    check::<24, CTR_NONCE_LEN, _, AsNonce>(
         "ARIA-192-CTR",
         &ARIA192Key::<CTR>::from_key_material(&material::<24>(KEY_192)).unwrap(),
         CTR_NONCE,
@@ -377,7 +381,7 @@ fn aria_192_ctr_vectors() {
 
 #[test]
 fn aria_256_ctr_vectors() {
-    check::<32, CTR_NONCE_LEN, _>(
+    check::<32, CTR_NONCE_LEN, _, AsNonce>(
         "ARIA-256-CTR",
         &ARIA256Key::<CTR>::from_key_material(&material::<32>(KEY_256)).unwrap(),
         CTR_NONCE,

@@ -6,15 +6,16 @@
 //! The ECB vectors are 10 independent blocks, so they exercise the four-block, pair
 //! and single-block paths against published answers (two fours and a pair). The CBC vectors go
 //! through `ARIA128Key<CBC<Blocks>>` and its siblings, the block-aligned keys the padded
-//! `ARIA_CBC_*` aliases wrap, with the vector's IV supplied to `create_encryptor_nonce` and
+//! `ARIA_CBC_*` aliases wrap, with the vector's IV supplied to the `hazmat` `create_encryptor_iv` and
 //! `create_decryptor`.
 
 #[path = "aria_common/mod.rs"]
 mod common;
 
+use bouncycastle_core::hazmat::BlockIVEncryptionKey;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{BlockDecryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor};
 use bouncycastle_symmetric::aria::hazmat::{
     ARIA128Internal, ARIA192Internal, ARIA256Internal, ARIAInternal,
@@ -96,19 +97,19 @@ where
 /// `CBC<Blocks>` key.
 fn check_cbc<const KEY_LEN: usize, K>(name: &str, key: &K, ct_hex: &str)
 where
-    K: BlockEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
+    K: BlockIVEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
         + BlockDecryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>,
 {
     let iv: [u8; 16] = bytes(IV);
     let pt: [u8; 160] = bytes(PLAINTEXT);
     let ct: [u8; 160] = bytes(ct_hex);
 
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt;
     enc.do_encrypt_blocks_inplace(data.as_chunks_mut::<BLOCK_LEN>().0).unwrap();
     assert_eq!(data, ct, "{name}: encrypt, all blocks in one call");
 
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt;
     for block in data.as_chunks_mut::<BLOCK_LEN>().0.iter_mut() {
         enc.do_encrypt_blocks_inplace(core::slice::from_mut(block)).unwrap();

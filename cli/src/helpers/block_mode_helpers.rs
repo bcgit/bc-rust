@@ -28,7 +28,8 @@
 //! Every mode with an IV or nonce (CBC, CFB, CFB8, OFB, CTR, GCM) also takes `--iv` / `--iv-file`,
 //! or `--nonce` / `--nonce-file`, which spell the same flag, loaded by [`load_iv`], for a format
 //! that carries the IV itself and for reproducing published vectors. With it, `encrypt` runs the
-//! key's `create_encryptor_nonce` through [`start_encryptor`] and writes **only the ciphertext**,
+//! key's `create_encryptor_nonce`, or for CBC and CFB the `hazmat` `create_encryptor_iv`, through
+//! [`start_encryptor`] and writes **only the ciphertext**,
 //! and `decrypt` takes it from the flag and reads **only ciphertext** from stdin. Unpredictability
 //! for CBC and CFB, and uniqueness for OFB, CTR and GCM, is then the caller's responsibility. CCM keeps
 //! its own variable-length nonce, which was never generated, under the same two spellings.

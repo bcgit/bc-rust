@@ -33,6 +33,7 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
+use bouncycastle_core_test_framework::symmetric_ciphers::AsNonce;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::{CTR, CTRWorker, ModeNames};
@@ -134,7 +135,8 @@ const CHUNKINGS: [usize; 12] = [1, 3, 5, 7, 15, 16, 17, 31, 32, 33, 64, 100];
 
 #[test]
 fn ctr_conforms_to_the_stream_cipher_framework() {
-    TestFrameworkStreamCipher::new().test_key::<TOY_LEN, NONCE_LEN, _>(&ctr_key(), &mut os_rng());
+    TestFrameworkStreamCipher::new()
+        .test_key::<TOY_LEN, NONCE_LEN, _, AsNonce>(&ctr_key(), &mut os_rng());
 }
 
 // ---- the spec equations -------------------------------------------------------------------

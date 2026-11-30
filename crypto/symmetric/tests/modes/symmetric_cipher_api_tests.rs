@@ -27,6 +27,7 @@ use bouncycastle_core::traits::{
     SymmetricCipherEncryptor,
 };
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkSymmetricCipher;
+use bouncycastle_core_test_framework::symmetric_ciphers::{AsIV, AsNonce};
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, CTRWorker, OFB};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
@@ -52,10 +53,10 @@ fn key_for<M: Mode<Toy>>() -> BlockCipherKey<Toy, M> {
 #[test]
 fn the_stream_modes_conform_to_the_symmetric_cipher_suite() {
     let framework = TestFrameworkSymmetricCipher::new();
-    framework.test_key::<TOY_LEN, TOY_LEN, 0, _>(&key_for::<CFB>(), &mut os_rng());
-    framework.test_key::<TOY_LEN, TOY_LEN, 0, _>(&key_for::<CFB8>(), &mut os_rng());
-    framework.test_key::<TOY_LEN, TOY_LEN, 0, _>(&key_for::<OFB>(), &mut os_rng());
-    framework.test_key::<TOY_LEN, 12, 0, _>(&key_for::<CTR<12>>(), &mut os_rng());
+    framework.test_key::<TOY_LEN, TOY_LEN, 0, _, AsIV>(&key_for::<CFB>(), &mut os_rng());
+    framework.test_key::<TOY_LEN, TOY_LEN, 0, _, AsIV>(&key_for::<CFB8>(), &mut os_rng());
+    framework.test_key::<TOY_LEN, TOY_LEN, 0, _, AsNonce>(&key_for::<OFB>(), &mut os_rng());
+    framework.test_key::<TOY_LEN, 12, 0, _, AsNonce>(&key_for::<CTR<12>>(), &mut os_rng());
 }
 
 /// The separate-output API must produce exactly what the in-place API produces, for the same key

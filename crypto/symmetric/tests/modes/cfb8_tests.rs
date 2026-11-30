@@ -22,6 +22,7 @@ use bouncycastle_core::symmetric_key::{
 };
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
+use bouncycastle_core_test_framework::symmetric_ciphers::AsIV;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::{CFB, CFB8, CFB8Worker, ModeNames};
@@ -113,7 +114,8 @@ const CHUNKINGS: [usize; 11] = [1, 2, 3, 7, 8, 9, 15, 16, 17, 32, 100];
 
 #[test]
 fn cfb8_conforms_to_the_stream_cipher_framework() {
-    TestFrameworkStreamCipher::new().test_key::<TOY_LEN, TOY_LEN, _>(&cfb8_key(), &mut os_rng());
+    TestFrameworkStreamCipher::new()
+        .test_key::<TOY_LEN, TOY_LEN, _, AsIV>(&cfb8_key(), &mut os_rng());
 }
 
 // ---- the spec equations -------------------------------------------------------------------

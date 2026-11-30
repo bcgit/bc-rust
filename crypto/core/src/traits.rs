@@ -373,8 +373,8 @@ pub trait BlockCipherDecryptor<const INIT_DATA_LEN: usize, const BLOCK_LEN: usiz
 /// `INIT_DATA_LEN` constant.
 ///
 /// The key that makes the encryptor draws the init data from the caller's RNG and returns it
-/// along with the ciphertext, or takes it from the caller through its `_nonce` forms; see
-/// [`BlockEncryptionKey`](crate::symmetric_key::BlockEncryptionKey).
+/// along with the ciphertext; see [`BlockEncryptionKey`](crate::symmetric_key::BlockEncryptionKey),
+/// and [`BlockIVEncryptionKey`](crate::hazmat::BlockIVEncryptionKey) for an IV the caller supplies.
 ///
 /// # Everything is in place
 ///
@@ -1549,8 +1549,9 @@ pub trait StreamCipherDecryptor<const INIT_DATA_LEN: usize>:
 /// # Init data (a nonce or IV)
 ///
 /// The key that makes the encryptor draws the init data from the caller's RNG and returns it for
-/// transmission alongside the ciphertext, or takes it from the caller through its `_nonce` forms;
-/// see [`SymmetricEncryptionKey`](crate::symmetric_key::SymmetricEncryptionKey).
+/// transmission alongside the ciphertext; see
+/// [`SymmetricEncryptionKey`](crate::symmetric_key::SymmetricEncryptionKey), which says where the
+/// forms that take it from the caller are.
 ///
 /// # Everything is in place
 ///
@@ -1835,9 +1836,9 @@ pub trait SymmetricCipherDecryptor<const INIT_DATA_LEN: usize, const FINAL_LEN: 
 /// length is answered exactly, before the fact, by [`update_out_len`](Self::do_encrypt_out_len) and
 /// [`encrypt_out_len`](Self::encrypt_out_len), so a caller can size buffers without guessing.
 ///
-/// Init data (an IV or nonce) is drawn by the key's `create_encryptor` and returned, or supplied
-/// to its `create_encryptor_nonce`; see
-/// [`SymmetricEncryptionKey`](crate::symmetric_key::SymmetricEncryptionKey). Everything is
+/// Init data (an IV or nonce) is drawn by the key's `create_encryptor` and returned; see
+/// [`SymmetricEncryptionKey`](crate::symmetric_key::SymmetricEncryptionKey), which says where the
+/// forms that take it from the caller are. Everything is
 /// `no_std`-friendly except the allocating [`do_encrypt`](Self::do_encrypt), which sits behind the
 /// `alloc` feature.
 ///

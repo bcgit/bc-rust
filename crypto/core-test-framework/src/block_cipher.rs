@@ -4,8 +4,8 @@
 use crate::DUMMY_SEED;
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
-use bouncycastle_core::hazmat::{ECBDecryptionKey, ECBEncryptionKey};
-use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey};
+use bouncycastle_core::hazmat::{BlockIVEncryptionKey, ECBDecryptionKey, ECBEncryptionKey};
+use bouncycastle_core::symmetric_key::BlockDecryptionKey;
 use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor, RNG};
 
 /// Instance of the test framework.
@@ -19,14 +19,14 @@ impl TestFrameworkBlockCipher {
         Self {}
     }
 
-    /// The block-cipher contract over a [`BlockEncryptionKey`] / [`BlockDecryptionKey`] pair, with
+    /// The block-cipher contract over a [`BlockIVEncryptionKey`] / [`BlockDecryptionKey`] pair, with
     /// `rng` supplying every init data draw. The key-policy checks are
     /// `TestFrameworkFromKeyMaterial`'s.
     pub fn test_key<
         const KEY_LEN: usize,
         const INIT_DATA_LEN: usize,
         const BLOCK_LEN: usize,
-        K: BlockEncryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN>
+        K: BlockIVEncryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN>
             + BlockDecryptionKey<KEY_LEN, INIT_DATA_LEN, BLOCK_LEN>,
     >(
         &self,
@@ -69,12 +69,12 @@ impl TestFrameworkBlockCipher {
 
         // the supplied-init-data twins give the same ciphertext for the same init data
         let mut buf = *one_block;
-        assert_eq!(key.encrypt_inplace_nonce(&iv, &mut buf).unwrap(), BLOCK_LEN);
-        assert_eq!(buf, expected, "encrypt_inplace_nonce");
+        assert_eq!(key.encrypt_inplace_iv(&iv, &mut buf).unwrap(), BLOCK_LEN);
+        assert_eq!(buf, expected, "encrypt_inplace_iv");
         let mut buf = *one_block;
-        let mut supplied = key.create_encryptor_nonce(&iv);
+        let mut supplied = key.create_encryptor_iv(&iv);
         supplied.do_encrypt_blocks_inplace(core::slice::from_mut(&mut buf)).unwrap();
-        assert_eq!(buf, expected, "create_encryptor_nonce");
+        assert_eq!(buf, expected, "create_encryptor_iv");
 
         // The one-shots take a runtime length, so they must refuse data that is not a whole number
         // of blocks, before touching it.

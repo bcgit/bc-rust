@@ -14,8 +14,8 @@
 use crate::helpers::block_mode_helpers::{
     CipherDirection, decrypt_stream, encrypt_stream, load_iv, load_key_object, start_encryptor,
 };
-use bouncycastle::core::hazmat::ElectronicCodeBook;
-use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
+use bouncycastle::core::hazmat::{ElectronicCodeBook, SymmetricIVEncryptionKey};
+use bouncycastle::core::symmetric_key::SymmetricDecryptionKey;
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::CBC;
 use bouncycastle::symmetric::modes::ModeNames;
@@ -52,7 +52,7 @@ fn run<K, const KEY_LEN: usize>(
     iv: Option<[u8; BLOCK_LEN]>,
     output_hex: bool,
 ) where
-    K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
+    K: SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>,
 {
     match action {
@@ -60,7 +60,7 @@ fn run<K, const KEY_LEN: usize>(
             let (enc, generated_iv) = start_encryptor(
                 iv,
                 |rng| key.create_encryptor(rng),
-                |iv| key.create_encryptor_nonce(iv),
+                |iv| key.create_encryptor_iv(iv),
             );
             encrypt_stream::<_, BLOCK_LEN, BLOCK_LEN>(enc, generated_iv.as_ref(), output_hex, None)
         }

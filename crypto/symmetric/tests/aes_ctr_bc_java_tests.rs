@@ -39,7 +39,8 @@
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricEncryptionKey};
+use bouncycastle_core::symmetric_key::FromKeyMaterial;
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
 use bouncycastle_core::traits::StreamCipherEncryptor;
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::modes::CTR;

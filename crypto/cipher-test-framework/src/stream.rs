@@ -5,6 +5,8 @@
 use crate::Permutation;
 use crate::material::{filler, material, rng};
 use bouncycastle_core::hazmat::Mode;
+use bouncycastle_core::hazmat::SymmetricIVEncryptionKey as _;
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
@@ -116,12 +118,12 @@ pub fn cfb128_and_cfb8_are_not_interchangeable<P: Permutation<KEY_LEN>, const KE
 
     let cfb_key = key::<P, CFB, KEY_LEN>();
     let mut as_cfb = plaintext.clone();
-    let mut enc = cfb_key.create_encryptor_nonce(&iv);
+    let mut enc = cfb_key.create_encryptor_iv(&iv);
     enc.do_encrypt_inplace(&mut as_cfb).expect("CFB128");
 
     let cfb8_key = key::<P, CFB8, KEY_LEN>();
     let mut as_cfb8 = plaintext.clone();
-    let mut enc8 = cfb8_key.create_encryptor_nonce(&iv);
+    let mut enc8 = cfb8_key.create_encryptor_iv(&iv);
     enc8.do_encrypt_inplace(&mut as_cfb8).expect("CFB8");
 
     assert_eq!(as_cfb[0], as_cfb8[0], "both take MSB_8 of the same first output block");
@@ -163,7 +165,7 @@ pub fn ofb_is_not_cfb<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
 
     let cfb_key = key::<P, CFB, KEY_LEN>();
     let mut as_cfb = plaintext.clone();
-    cfb_key.create_encryptor_nonce(&iv).do_encrypt_inplace(&mut as_cfb).expect("CFB");
+    cfb_key.create_encryptor_iv(&iv).do_encrypt_inplace(&mut as_cfb).expect("CFB");
 
     assert_eq!(as_ofb[..BLOCK_LEN], as_cfb[..BLOCK_LEN], "both compute P1 XOR CIPH_K(IV)");
     assert_ne!(as_ofb[BLOCK_LEN..], as_cfb[BLOCK_LEN..], "and diverge from the second block");

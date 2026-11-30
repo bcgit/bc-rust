@@ -8,7 +8,7 @@
 //!   beside the one `SM4-OFB` entry of OpenSSL's `evpciph_sm4.txt` (OpenSSL 3.6.2), whose key and
 //!   IV are both `0123..10`.
 //! * **A.2.4, SM4-CFB.** Straight known-answer tests through `SM4Key<CFB>`, with the vector's IV
-//!   supplied to the key's `create_encryptor_nonce` and `create_decryptor`.
+//!   supplied to the key's `hazmat` `create_encryptor_iv` and `create_decryptor`.
 //! * **A.2.5, SM4-CTR.** The draft's counter sequence makes the whole 16-byte IV the first counter
 //!   block and increments it as a unit; `CTRWorker` splits the block into a 12-byte nonce and a 4-byte
 //!   counter that starts at zero (see the `SM4_CTR` docs, and Sec 8.7, which leaves the sequence to
@@ -26,12 +26,12 @@
 //! All vector values are transcribed from the downloaded text of the draft.
 
 use bouncycastle_core::errors::SymmetricCipherError;
+use bouncycastle_core::hazmat::SymmetricIVEncryptionKey as _;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
-};
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::modes::{CFB, CFB8, CTR, OFB};
 use bouncycastle_symmetric::sm4::hazmat::SM4Internal;
@@ -123,14 +123,14 @@ fn check_cfb(section: &str, key_hex: &str, expected: &str) {
     let ct = bytes(expected);
 
     // Encrypt in one call, under the vector's IV.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt.clone();
     let written = enc.do_encrypt_inplace(&mut data).expect("encryption");
     assert_eq!(written, pt.len(), "{section}: a stream cipher writes exactly what it was given");
     assert_eq!(data, ct, "{section} encrypt, one call");
 
     // Encrypt one block at a time: same answer.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt.clone();
     for chunk in data.chunks_mut(BLOCK_LEN) {
         enc.do_encrypt_inplace(chunk).expect("encryption");
@@ -335,7 +335,7 @@ fn the_cfb8_key_agrees_with_the_equations() {
         reference_cfb8(&material, iv, &mut expected, true);
 
         let mut data = plaintext.clone();
-        let mut enc = key.create_encryptor_nonce(&iv);
+        let mut enc = key.create_encryptor_iv(&iv);
         enc.do_encrypt_inplace(&mut data).expect("encryption");
         assert_eq!(data, expected, "len {len}: SM4Key<CFB8> encrypt should match the equations");
 

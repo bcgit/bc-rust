@@ -278,12 +278,22 @@ pub trait SymmetricEncryptMode<
 
     /// Begins an encryption from `state` under init data the caller supplies. Infallible, as
     /// [`SymmetricDecryptMode::decrypt_init`] is; the obligation on the value is the caller's,
-    /// see [`crate::symmetric_key::SymmetricEncryptionKey`].
+    /// and [`NonceInitMode`] or [`UnpredictableIVMode`] says which it is.
     fn encrypt_init_nonce<'k>(
         state: &'k Self::KeyState,
         init_data: &[u8; INIT_DATA_LEN],
     ) -> Self::Encryptor<'k>;
 }
+
+/// Marks an unauthenticated mode whose supplied init data need only be unique under a key (CTR,
+/// OFB), or which takes none: a key of such a mode has the `_nonce` forms of
+/// [`crate::symmetric_key::SymmetricNonceEncryptionKey`]. A mode carries this or
+/// [`UnpredictableIVMode`], never both; one with neither has no supplied-init form.
+pub trait NonceInitMode {}
+
+/// Marks an unauthenticated mode whose IV must be unpredictable (CBC, CFB, CFB8): a key of such a
+/// mode takes a caller's IV only through [`crate::hazmat::SymmetricIVEncryptionKey`].
+pub trait UnpredictableIVMode {}
 
 /// The decryption side of an unauthenticated mode over `P` that takes data of any length.
 pub trait SymmetricDecryptMode<

@@ -167,6 +167,12 @@ use bouncycastle_core::traits::{
 /// keyed permutation alone.
 pub struct CTR<const NONCE_LEN: usize = 12, const BLOCK_LEN: usize = 16>;
 
+/// A CTR nonce need only be unique (SP 800-38A Appendix B).
+impl<const NONCE_LEN: usize, const BLOCK_LEN: usize> bouncycastle_core::hazmat::NonceInitMode
+    for CTR<NONCE_LEN, BLOCK_LEN>
+{
+}
+
 impl<P: Clone + ModeNames, const NONCE_LEN: usize, const BLOCK_LEN: usize> Mode<P>
     for CTR<NONCE_LEN, BLOCK_LEN>
 {

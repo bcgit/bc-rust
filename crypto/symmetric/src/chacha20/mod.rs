@@ -105,6 +105,7 @@ use crate::stream::hazmat::stream_cipher_over;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
@@ -180,7 +181,9 @@ impl SymmetricEncryptionKey<KEY_LEN, NONCE_LEN, 0> for ChaCha20Key {
         let nonce = rng.next_array::<NONCE_LEN>()?;
         Ok((nonce, stream_cipher_over(ChaCha20KeyStream::start_at(&self.state, &nonce, 0))))
     }
+}
 
+impl SymmetricNonceEncryptionKey<KEY_LEN, NONCE_LEN, 0> for ChaCha20Key {
     /// Under a nonce the caller supplies, for the protocols RFC 8439 Sec 2.4 has in mind ("In some
     /// protocols, this is known as the Initialization Vector"); it "MUST not be repeated for the
     /// same key", which is then the caller's to ensure.

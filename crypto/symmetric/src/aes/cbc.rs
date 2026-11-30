@@ -27,7 +27,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// The workers come from a key: [`AES128Key<CBC<PKCS7>>`](crate::aes::AES128Key) (or `CBC<NoPadding>`)
 /// hands them out through the [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] pair, and
 /// `AES128Key<CBC<Blocks>>` hands out [`CBCWorker`] itself through the block pair. The IV is drawn from
-/// the caller's RNG by encryption and returned, or supplied to the key's `_nonce` forms
+/// the caller's RNG by encryption and returned, or supplied to the key's `hazmat` `_iv` forms
 /// by a caller who then must make it unpredictable (SP 800-38A Appendix C).
 ///
 /// # Usage Examples
@@ -38,6 +38,7 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// use bouncycastle_symmetric::aes::AES256Key;
 /// use bouncycastle_symmetric::modes::CBC;
 /// use bouncycastle_symmetric::padding::PKCS7;
+/// use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 /// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
 /// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey};
 /// use bouncycastle_rng::HashDRBG_SHA512;
@@ -57,9 +58,10 @@ use bouncycastle_core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncrypti
 /// let recovered = key.decrypt(&iv, &ciphertext).expect("decryption");
 /// assert_eq!(recovered, plaintext);
 ///
-/// // `encrypt_nonce` takes the IV from the caller instead, who must then make it unpredictable
-/// // (SP 800-38A Appendix C). Under the IV drawn above it gives the same ciphertext.
-/// assert_eq!(key.encrypt_nonce(&iv, &plaintext).expect("encryption"), ciphertext);
+/// // The `hazmat` trait's `encrypt_iv` takes the IV from the caller instead, who must then make
+/// // it unpredictable (SP 800-38A Appendix C). Under the IV drawn above it gives the same
+/// // ciphertext.
+/// assert_eq!(key.encrypt_iv(&iv, &plaintext).expect("encryption"), ciphertext);
 /// ```
 ///
 /// ## Streaming API

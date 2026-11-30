@@ -40,7 +40,7 @@
 
 use crate::helpers::block_mode_helpers::TDEA_LIMIT;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
-use crate::helpers::stream_mode_helpers::run_stream_mode_bounded;
+use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode_bounded};
 use bouncycastle::symmetric::modes::CTR;
 use bouncycastle::symmetric::tdes::{BLOCK_LEN, CTR_NONCE_LEN, KEY_LEN, TDES3Key};
 
@@ -55,7 +55,7 @@ pub(crate) fn tdes_ctr_cmd(
     let key =
         load_key_object::<TDES3Key<CTR<CTR_NONCE_LEN, BLOCK_LEN>>, KEY_LEN>(key, key_file, "TDES");
     let nonce = load_iv::<CTR_NONCE_LEN>(iv, iv_file);
-    run_stream_mode_bounded::<_, KEY_LEN, CTR_NONCE_LEN>(
+    run_stream_mode_bounded::<AsNonce, _, KEY_LEN, CTR_NONCE_LEN>(
         action,
         &key,
         nonce,

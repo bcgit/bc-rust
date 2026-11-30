@@ -22,7 +22,7 @@
 
 use crate::helpers::block_mode_helpers::TDEA_LIMIT;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
-use crate::helpers::stream_mode_helpers::run_stream_mode_bounded;
+use crate::helpers::stream_mode_helpers::{AsIV, run_stream_mode_bounded};
 use bouncycastle::symmetric::modes::CFB;
 use bouncycastle::symmetric::tdes::{BLOCK_LEN, KEY_LEN, TDES3Key};
 
@@ -35,7 +35,7 @@ pub(crate) fn tdes_cfb_cmd(
     output_hex: bool,
 ) {
     let key = load_key_object::<TDES3Key<CFB>, KEY_LEN>(key, key_file, "TDES");
-    run_stream_mode_bounded::<_, KEY_LEN, BLOCK_LEN>(
+    run_stream_mode_bounded::<AsIV, _, KEY_LEN, BLOCK_LEN>(
         action,
         &key,
         load_iv(iv, iv_file),

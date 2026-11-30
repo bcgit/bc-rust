@@ -37,9 +37,9 @@
 //! uniqueness under the key is the caller's to keep.
 
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
-use crate::helpers::stream_mode_helpers::run_stream_mode;
+use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
-use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
+use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricNonceEncryptionKey};
 use bouncycastle::core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::aes::CTR_NONCE_LEN;
@@ -84,10 +84,10 @@ fn run<'k, K, const KEY_LEN: usize>(
     iv: Option<[u8; CTR_NONCE_LEN]>,
     output_hex: bool,
 ) where
-    K: SymmetricEncryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>
+    K: SymmetricNonceEncryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<CTR_NONCE_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<CTR_NONCE_LEN>,
 {
-    run_stream_mode::<K, KEY_LEN, CTR_NONCE_LEN>(action, key, iv, output_hex)
+    run_stream_mode::<AsNonce, K, KEY_LEN, CTR_NONCE_LEN>(action, key, iv, output_hex)
 }

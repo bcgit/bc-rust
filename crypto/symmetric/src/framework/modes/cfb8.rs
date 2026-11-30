@@ -70,6 +70,9 @@ use crate::modes::cfb;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CFB8;
 
+/// A CFB IV must be unpredictable (SP 800-38A Appendix C), at any segment size.
+impl bouncycastle_core::hazmat::UnpredictableIVMode for CFB8 {}
+
 impl<P: Clone + ModeNames> Mode<P> for CFB8 {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;

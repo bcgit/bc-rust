@@ -6,14 +6,15 @@ use crate::Permutation;
 use crate::material::{mac_material, material, material_flipped, rng};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
+use bouncycastle_core::hazmat::{BlockIVEncryptionKey as _, SymmetricIVEncryptionKey as _};
 use bouncycastle_core::hazmat::{ECBEncryptionKey, Mode};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey};
 use bouncycastle_core::symmetric_key::{
-    AEADDecryptionKey, AEADEncryptionKey, BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial,
-    MACGenerationKey, MACVerificationKey, NonceMACGenerationKey, NonceMACVerificationKey,
-    SymmetricDecryptionKey, SymmetricEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, BlockDecryptionKey, FromKeyMaterial, MACGenerationKey,
+    MACVerificationKey, NonceMACGenerationKey, NonceMACVerificationKey, SymmetricDecryptionKey,
+    SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{BlockCipherEncryptor, MACGenerator};
 use bouncycastle_core_test_framework::FailingRNG;
@@ -25,7 +26,8 @@ use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMat
 use bouncycastle_core_test_framework::key_wrap::TestFrameworkKeyWrap;
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
 use bouncycastle_core_test_framework::symmetric_ciphers::{
-    TestFrameworkSeekableStreamCipher, TestFrameworkStreamCipher, TestFrameworkSymmetricCipher,
+    AsIV, AsNonce, TestFrameworkSeekableStreamCipher, TestFrameworkStreamCipher,
+    TestFrameworkSymmetricCipher,
 };
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
@@ -90,22 +92,30 @@ pub fn block_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
 /// told to enforce, over the `NoPadding` ones.
 pub fn padded_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     let framework = TestFrameworkSymmetricCipher::new();
-    framework.test_key::<KEY_LEN, 16, 16, _>(&make_key::<P, CBC<PKCS7>, KEY_LEN>(), &mut rng());
-    framework.test_key::<KEY_LEN, 0, 16, _>(&make_key::<P, ECB<PKCS7>, KEY_LEN>(), &mut rng());
+    framework
+        .test_key::<KEY_LEN, 16, 16, _, AsIV>(&make_key::<P, CBC<PKCS7>, KEY_LEN>(), &mut rng());
+    framework
+        .test_key::<KEY_LEN, 0, 16, _, AsNonce>(&make_key::<P, ECB<PKCS7>, KEY_LEN>(), &mut rng());
     let mut framework = TestFrameworkSymmetricCipher::new();
     framework.required_alignment = 16;
-    framework.test_key::<KEY_LEN, 16, 16, _>(&make_key::<P, CBC<NoPadding>, KEY_LEN>(), &mut rng());
-    framework.test_key::<KEY_LEN, 0, 16, _>(&make_key::<P, ECB<NoPadding>, KEY_LEN>(), &mut rng());
+    framework.test_key::<KEY_LEN, 16, 16, _, AsIV>(
+        &make_key::<P, CBC<NoPadding>, KEY_LEN>(),
+        &mut rng(),
+    );
+    framework.test_key::<KEY_LEN, 0, 16, _, AsNonce>(
+        &make_key::<P, ECB<NoPadding>, KEY_LEN>(),
+        &mut rng(),
+    );
 }
 
 /// The stream-cipher suite over CFB, CFB8, OFB and CTR, and the seek suite over CTR's workers,
 /// whose 4-byte counter ends the keystream at `2^32` blocks of 16 bytes.
 pub fn stream_modes<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     let framework = TestFrameworkStreamCipher::new();
-    framework.test_key::<KEY_LEN, 16, _>(&make_key::<P, CFB, KEY_LEN>(), &mut rng());
-    framework.test_key::<KEY_LEN, 16, _>(&make_key::<P, CFB8, KEY_LEN>(), &mut rng());
-    framework.test_key::<KEY_LEN, 12, _>(&make_key::<P, CTR, KEY_LEN>(), &mut rng());
-    framework.test_key::<KEY_LEN, 16, _>(&make_key::<P, OFB, KEY_LEN>(), &mut rng());
+    framework.test_key::<KEY_LEN, 16, _, AsIV>(&make_key::<P, CFB, KEY_LEN>(), &mut rng());
+    framework.test_key::<KEY_LEN, 16, _, AsIV>(&make_key::<P, CFB8, KEY_LEN>(), &mut rng());
+    framework.test_key::<KEY_LEN, 12, _, AsNonce>(&make_key::<P, CTR, KEY_LEN>(), &mut rng());
+    framework.test_key::<KEY_LEN, 16, _, AsNonce>(&make_key::<P, OFB, KEY_LEN>(), &mut rng());
     TestFrameworkSeekableStreamCipher::new()
         .test_key::<KEY_LEN, 12, _>(&make_key::<P, CTR, KEY_LEN>(), 16 << 32);
 }
@@ -266,13 +276,11 @@ pub fn cbc_blocks_agrees_with_no_padding<P: Permutation<KEY_LEN>, const KEY_LEN:
     let msg: [u8; 48] = core::array::from_fn(|i| (i * 7 + 3) as u8);
 
     let mut in_place = msg;
-    let n =
-        make_key::<P, CBC<Blocks>, KEY_LEN>().encrypt_inplace_nonce(&iv, &mut in_place).unwrap();
+    let n = make_key::<P, CBC<Blocks>, KEY_LEN>().encrypt_inplace_iv(&iv, &mut in_place).unwrap();
     assert_eq!(n, 48);
 
     let mut out = [0u8; 48];
-    let m =
-        make_key::<P, CBC<NoPadding>, KEY_LEN>().encrypt_nonce_out(&iv, &msg, &mut out).unwrap();
+    let m = make_key::<P, CBC<NoPadding>, KEY_LEN>().encrypt_iv_out(&iv, &msg, &mut out).unwrap();
     assert_eq!(m, 48);
     assert_eq!(out, in_place);
 

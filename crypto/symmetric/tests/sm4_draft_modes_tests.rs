@@ -7,16 +7,17 @@
 //! see the module docs on why you must not use it to encrypt anything.)
 //!
 //! The CBC vectors go through `SM4Key<CBC<Blocks>>`, the block-aligned key the padded `SM4_CBC`
-//! alias wraps, with the vector's IV supplied to the key's `create_encryptor_nonce` and
+//! alias wraps, with the vector's IV supplied to the key's `hazmat` `create_encryptor_iv` and
 //! `create_decryptor`.
 //!
 //! The draft notes these vectors "can be verified using" Botan and OpenSSL. All values are
 //! transcribed from the downloaded text of the draft.
 
+use bouncycastle_core::hazmat::BlockIVEncryptionKey as _;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{BlockDecryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor};
 use bouncycastle_symmetric::modes::{Blocks, CBC};
 use bouncycastle_symmetric::sm4::hazmat::SM4Internal;
@@ -104,13 +105,13 @@ fn check_cbc(section: &str, key: &str, expected: &str) {
     let ct: [u8; 32] = bytes(expected);
 
     // Encrypt, both blocks in one call, under the vector's IV.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt;
     enc.do_encrypt_blocks_inplace(data.as_chunks_mut::<BLOCK_LEN>().0).unwrap();
     assert_eq!(data, ct, "{section} encrypt, two blocks in one call");
 
     // Encrypt one block at a time.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt;
     for block in data.as_chunks_mut::<BLOCK_LEN>().0.iter_mut() {
         enc.do_encrypt_blocks_inplace(core::slice::from_mut(block)).unwrap();

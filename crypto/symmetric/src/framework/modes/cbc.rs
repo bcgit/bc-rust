@@ -124,6 +124,22 @@ use core::marker::PhantomData;
 /// [`PKCS7`]: crate::padding::PKCS7
 pub struct CBC<X>(core::marker::PhantomData<X>);
 
+/// A CBC IV must be unpredictable (SP 800-38A Appendix C), with or without a padding layer, so
+/// a CBC key has no `_nonce` forms: an IV of the caller's goes through the `hazmat` `_iv` ones.
+///
+/// ```compile_fail
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricNonceEncryptionKey};
+/// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
+/// use bouncycastle_symmetric::aes::AES256Key;
+/// use bouncycastle_symmetric::modes::CBC;
+/// use bouncycastle_symmetric::padding::PKCS7;
+///
+/// let material = KeyMaterial256::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey).unwrap();
+/// let key = AES256Key::<CBC<PKCS7>>::from_key_material(&material).unwrap();
+/// let _ = key.create_encryptor_nonce(&[0u8; 16]); // no such method on a CBC key
+/// ```
+impl<X> bouncycastle_core::hazmat::UnpredictableIVMode for CBC<X> {}
+
 impl<P: Clone + ModeNames, X> Mode<P> for CBC<X> {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;

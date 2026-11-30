@@ -29,9 +29,9 @@
 //! of randomising the next one. Do not decrypt data you have not authenticated separately.
 
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
-use crate::helpers::stream_mode_helpers::run_stream_mode;
-use bouncycastle::core::hazmat::ElectronicCodeBook;
-use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
+use crate::helpers::stream_mode_helpers::{AsIV, run_stream_mode};
+use bouncycastle::core::hazmat::{ElectronicCodeBook, SymmetricIVEncryptionKey};
+use bouncycastle::core::symmetric_key::SymmetricDecryptionKey;
 use bouncycastle::core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::CFB;
@@ -68,10 +68,10 @@ fn run<'k, K, const KEY_LEN: usize>(
     iv: Option<[u8; BLOCK_LEN]>,
     output_hex: bool,
 ) where
-    K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
+    K: SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,
 {
-    run_stream_mode::<K, KEY_LEN, BLOCK_LEN>(action, key, iv, output_hex)
+    run_stream_mode::<AsIV, K, KEY_LEN, BLOCK_LEN>(action, key, iv, output_hex)
 }

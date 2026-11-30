@@ -39,10 +39,10 @@ mod common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::ElectronicCodeBook;
+use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
-};
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::camellia::hazmat::{
     Camellia128Internal, Camellia192Internal, Camellia256Internal,
@@ -101,7 +101,7 @@ const CFB_CT_256: &str = concat!(
 /// one call and then block by block, and decrypted back both ways.
 fn check_cfb<'k, const KEY_LEN: usize, K>(name: &str, key: &'k K, expected: &str)
 where
-    K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
+    K: SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,
@@ -110,12 +110,12 @@ where
     let pt = bytes::<64>(CFB_PT);
     let ct = bytes::<64>(expected);
 
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt;
     enc.do_encrypt_inplace(&mut data).expect("encryption");
     assert_eq!(data, ct, "{name} encrypt, one call");
 
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = pt;
     for block in data.chunks_mut(BLOCK_LEN) {
         enc.do_encrypt_inplace(block).expect("encryption");
@@ -305,7 +305,7 @@ fn rfc5528_ctr_vectors_pin_the_reference() {
 fn check_ctr_key<'k, P, const KEY_LEN: usize, K>(name: &str, key_hex: &str, key: &'k K)
 where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN>,
-    K: SymmetricEncryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>
+    K: SymmetricNonceEncryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<CTR_NONCE_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<CTR_NONCE_LEN>,
@@ -478,7 +478,7 @@ fn check_ofb_vectors<'k, P, const KEY_LEN: usize, K>(
     vectors: &[OfbVector; 4],
 ) where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN>,
-    K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
+    K: SymmetricNonceEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,
@@ -532,7 +532,7 @@ fn ofb_openssl_vectors() {
 fn check_ofb_key<'k, P, const KEY_LEN: usize, K>(name: &str, key_hex: &str, key: &'k K)
 where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN>,
-    K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
+    K: SymmetricNonceEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,
@@ -615,7 +615,7 @@ fn reference_cfb8<P, const KEY_LEN: usize>(
 fn check_cfb8<'k, P, const KEY_LEN: usize, K>(name: &str, key_hex: &str, key: &'k K)
 where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN>,
-    K: SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
+    K: SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
     K::Decryptor<'k>: StreamCipherDecryptor<BLOCK_LEN>,
@@ -632,7 +632,7 @@ where
         reference_cfb8::<P, KEY_LEN>(&material, iv, &mut expected, true);
 
         let mut data = plaintext.clone();
-        let mut enc = key.create_encryptor_nonce(&iv);
+        let mut enc = key.create_encryptor_iv(&iv);
         enc.do_encrypt_inplace(&mut data).expect("encryption");
         assert_eq!(data, expected, "{name}, len {len}: encrypt should match the equations");
 

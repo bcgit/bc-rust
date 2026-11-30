@@ -17,7 +17,8 @@
 //!   know the lengths up front, [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`] for a
 //!   whole message in its own buffer, which every AEAD key implements,
 //!   [`SymmetricEncryptionKey`] / [`SymmetricDecryptionKey`] for the
-//!   unauthenticated modes that take data of any length (padded CBC, CFB, CFB8, OFB, CTR),
+//!   unauthenticated modes that take data of any length (padded CBC, CFB, CFB8, OFB, CTR), with
+//!   [`SymmetricNonceEncryptionKey`] for the ones that take a nonce from the caller,
 //!   [`BlockEncryptionKey`] / [`BlockDecryptionKey`] for the whole-block modes, the ECB pair in
 //!   [`crate::hazmat`], [`MACGenerationKey`] / [`MACVerificationKey`], their nonce-bound forms
 //!   [`NonceMACGenerationKey`] / [`NonceMACVerificationKey`] for a MAC whose tag is bound to a
@@ -856,22 +857,13 @@ pub trait AEADInPlaceDecryptionKey<
 /// [`SymmetricCipherEncryptor`]; this trait adds where it comes from, and the one-shots are
 /// provided over [`create_encryptor`](Self::create_encryptor) and the worker's streaming methods.
 ///
-/// # The init data is drawn by default
+/// # The init data is drawn
 ///
-/// Every form without `_nonce` in its name draws the init data (an IV for CBC, CFB, CFB8 and OFB, a
-/// nonce for CTR and a stream cipher) from the RNG it is given and returns it. The `_nonce` forms
-/// take it from the caller, for a protocol whose nonce is a counter or whose format carries the
-/// IV; the caller then takes on the obligation the drawing forms discharge. For CBC and CFB that
-/// is unpredictability: SP 800-38A Appendix C, "For the CBC and CFB modes, the IVs must be
-/// unpredictable", which the drawing forms meet by its second method, "a random data block using
-/// a FIPS-approved random number generator", and a caller may meet by its first, the forward
-/// cipher function under the same key applied to a nonce unique to the message. For OFB it is
-/// uniqueness: "For the OFB mode, the IV need not be unpredictable, but it must be a nonce that is
-/// unique to each execution of the encryption operation" (Appendix C). For CTR it is
-/// uniqueness: Appendix B requires "a unique counter block for each plaintext block that is ever
-/// encrypted under a given key, across all messages", which a per-message nonce in the leading
-/// bits of the counter block provides (Appendix B.2). For ChaCha20 the nonce "MUST not be
-/// repeated for the same key" (RFC 8439 Section 2.4).
+/// Every method here draws the init data (an IV for CBC, CFB, CFB8 and OFB, a nonce for CTR and
+/// a stream cipher) from the RNG it is given and returns it. A protocol that supplies its own
+/// takes on an obligation that differs by mode, so the forms that take it are on two other
+/// traits: [`SymmetricNonceEncryptionKey`] where the value need only be unique, and
+/// [`crate::hazmat::SymmetricIVEncryptionKey`] where it must be unpredictable.
 pub trait SymmetricEncryptionKey<
     const KEY_LEN: usize,
     const INIT_DATA_LEN: usize,
@@ -893,12 +885,6 @@ pub trait SymmetricEncryptionKey<
         &'k self,
         rng: &mut dyn RNG,
     ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError>;
-
-    /// Begins an encryption under init data the caller supplies. Infallible, as
-    /// [`SymmetricDecryptionKey::create_decryptor`] is; the obligation on the value is the
-    /// caller's, see above.
-    fn create_encryptor_nonce<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN])
-    -> Self::Encryptor<'k>;
 
     /// One-shot: encrypts `plaintext` into `ciphertext`, which needs `encrypt_out_len` bytes of
     /// the encryptor type, and returns the generated init data and the number of bytes written.
@@ -960,20 +946,45 @@ pub trait SymmetricEncryptionKey<
         let written = StreamCipherEncryptor::do_encrypt_inplace(&mut enc, data)?;
         Ok((init_data, written))
     }
+}
 
-    /// As [`encrypt_out`](Self::encrypt_out) under init data the caller supplies, which is not
-    /// returned.
+/// The forms of [`SymmetricEncryptionKey`] that take the nonce from the caller, for a mode whose
+/// init data need only be unique: CTR, OFB and a stream cipher. A protocol whose nonce is a
+/// counter, or whose format carries it, uses these; the nonce is not returned.
+///
+/// The caller takes on the obligation the drawing forms discharge, that no nonce repeats under
+/// a key. For OFB, "the IV need not be unpredictable, but it must be a nonce that is unique to
+/// each execution of the encryption operation" (SP 800-38A Appendix C). For CTR, Appendix B
+/// requires "a unique counter block for each plaintext block that is ever encrypted under a
+/// given key, across all messages", which a per-message nonce in the leading bits of the counter
+/// block provides (Appendix B.2). For ChaCha20 the nonce "MUST not be repeated for the same key"
+/// (RFC 8439 Section 2.4).
+///
+/// A CBC or CFB key does not have these: its IV must be unpredictable, and the forms that take
+/// one are [`crate::hazmat::SymmetricIVEncryptionKey`]'s.
+pub trait SymmetricNonceEncryptionKey<
+    const KEY_LEN: usize,
+    const NONCE_LEN: usize,
+    const FINAL_LEN: usize,
+>: SymmetricEncryptionKey<KEY_LEN, NONCE_LEN, FINAL_LEN>
+{
+    /// Begins an encryption under a nonce the caller supplies. Infallible, as
+    /// [`SymmetricDecryptionKey::create_decryptor`] is.
+    fn create_encryptor_nonce<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Encryptor<'k>;
+
+    /// As [`SymmetricEncryptionKey::encrypt_out`] under a nonce the caller supplies. The entire
+    /// output buffer is zeroized before the ciphertext is written.
     ///
     /// # Errors
     /// [`SymmetricCipherError::OutputBufferTooSmall`] if `ciphertext` is too short, or any error
     /// of the encryptor's streaming methods.
     fn encrypt_nonce_out(
         &self,
-        init_data: &[u8; INIT_DATA_LEN],
+        nonce: &[u8; NONCE_LEN],
         plaintext: &[u8],
         ciphertext: &mut [u8],
     ) -> Result<usize, SymmetricCipherError> {
-        let enc = self.create_encryptor_nonce(init_data);
+        let enc = self.create_encryptor_nonce(nonce);
         crate::provided::symmetric_encrypt_out(enc, plaintext, ciphertext)
     }
 
@@ -984,35 +995,34 @@ pub trait SymmetricEncryptionKey<
     #[cfg(feature = "alloc")]
     fn encrypt_nonce(
         &self,
-        init_data: &[u8; INIT_DATA_LEN],
+        nonce: &[u8; NONCE_LEN],
         plaintext: &[u8],
     ) -> Result<Vec<u8>, SymmetricCipherError> {
         let mut ciphertext = vec![
             0u8;
             <Self::Encryptor<'_> as SymmetricCipherEncryptor<
-                INIT_DATA_LEN,
+                NONCE_LEN,
                 FINAL_LEN,
             >>::encrypt_out_len(plaintext.len())
         ];
-        let written = self.encrypt_nonce_out(init_data, plaintext, &mut ciphertext)?;
+        let written = self.encrypt_nonce_out(nonce, plaintext, &mut ciphertext)?;
         ciphertext.truncate(written);
         Ok(ciphertext)
     }
 
-    /// As [`encrypt_inplace`](Self::encrypt_inplace) under init data the caller supplies, which
-    /// is not returned.
+    /// As [`SymmetricEncryptionKey::encrypt_inplace`] under a nonce the caller supplies.
     ///
     /// # Errors
     /// [`StreamCipherEncryptor::do_encrypt_inplace`]'s.
     fn encrypt_inplace_nonce<'k>(
         &'k self,
-        init_data: &[u8; INIT_DATA_LEN],
+        nonce: &[u8; NONCE_LEN],
         data: &mut [u8],
     ) -> Result<usize, SymmetricCipherError>
     where
-        Self::Encryptor<'k>: StreamCipherEncryptor<INIT_DATA_LEN>,
+        Self::Encryptor<'k>: StreamCipherEncryptor<NONCE_LEN>,
     {
-        let mut enc = self.create_encryptor_nonce(init_data);
+        let mut enc = self.create_encryptor_nonce(nonce);
         StreamCipherEncryptor::do_encrypt_inplace(&mut enc, data)
     }
 }
@@ -1098,8 +1108,9 @@ pub trait SymmetricDecryptionKey<
 /// A key that can begin a whole-block encryption: the encryption half of a key for CBC without
 /// a padding layer. The encryptor is a [`BlockCipherEncryptor`], whose buffers are
 /// block-aligned arrays checked at compile time; data of arbitrary length goes through a padded
-/// mode and [`SymmetricEncryptionKey`] instead. The init data is drawn by default and taken from
-/// the caller by the `_nonce` forms, with the obligation [`SymmetricEncryptionKey`] describes.
+/// mode and [`SymmetricEncryptionKey`] instead. The IV is drawn; the forms that take one from
+/// the caller, who must then see that it is unpredictable, are
+/// [`crate::hazmat::BlockIVEncryptionKey`]'s.
 pub trait BlockEncryptionKey<
     const KEY_LEN: usize,
     const INIT_DATA_LEN: usize,
@@ -1122,11 +1133,6 @@ pub trait BlockEncryptionKey<
         rng: &mut dyn RNG,
     ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError>;
 
-    /// Begins an encryption under init data the caller supplies. Infallible, as
-    /// [`BlockDecryptionKey::create_decryptor`] is.
-    fn create_encryptor_nonce<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN])
-    -> Self::Encryptor<'k>;
-
     /// One-shot: encrypts `data`, which must be a whole number of blocks, in place under init
     /// data drawn from `rng`, and returns the init data and the number of bytes written.
     ///
@@ -1145,23 +1151,6 @@ pub trait BlockEncryptionKey<
         let (init_data, mut enc) = self.create_encryptor(rng)?;
         let written = enc.do_encrypt_blocks_inplace(blocks)?;
         Ok((init_data, written))
-    }
-
-    /// As [`encrypt_inplace`](Self::encrypt_inplace) under init data the caller supplies, which
-    /// is not returned.
-    ///
-    /// # Errors
-    /// [`SymmetricCipherError::DataNotBlockAligned`] if `data.len()` is not a multiple of
-    /// `BLOCK_LEN`; otherwise the encryptor's own refusals.
-    fn encrypt_inplace_nonce(
-        &self,
-        init_data: &[u8; INIT_DATA_LEN],
-        data: &mut [u8],
-    ) -> Result<usize, SymmetricCipherError> {
-        let (blocks, []) = data.as_chunks_mut::<BLOCK_LEN>() else {
-            return Err(SymmetricCipherError::DataNotBlockAligned);
-        };
-        self.create_encryptor_nonce(init_data).do_encrypt_blocks_inplace(blocks)
     }
 }
 

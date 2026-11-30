@@ -11,12 +11,13 @@
 //! # Driving the IV
 //!
 //! Encryption takes the vector's IV through the key's
-//! [`BlockEncryptionKey::create_encryptor_nonce`]; decryption takes it as init data.
+//! [`BlockIVEncryptionKey::create_encryptor_iv`]; decryption takes it as init data.
 
+use bouncycastle_core::hazmat::BlockIVEncryptionKey;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{BlockDecryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{BlockCipherDecryptor, BlockCipherEncryptor};
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -91,7 +92,7 @@ fn key_material<const N: usize>(hex_str: &str) -> KeyMaterial<N> {
 /// care how the calls are grouped.
 fn check_encrypt<K, const KEY_LEN: usize>(section: &str, key_hex: &str, expected: &[&str; 4])
 where
-    K: FromKeyMaterial<KEY_LEN> + BlockEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>,
+    K: FromKeyMaterial<KEY_LEN> + BlockIVEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>,
 {
     let key = K::from_key_material(&key_material::<KEY_LEN>(key_hex)).expect("a valid key");
     let iv = block(IV);
@@ -99,13 +100,13 @@ where
     let ct = blocks(expected);
 
     // All four blocks in one call.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     let mut data = flat(&PLAINTEXTS);
     enc.do_encrypt_blocks_inplace(data.as_chunks_mut().0).unwrap();
     assert_eq!(data, flat(expected), "{section}: four blocks in one call");
 
     // One block at a time.
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
     for (i, (p, c)) in pt.iter().zip(ct.iter()).enumerate() {
         let mut got = *p;
         enc.do_encrypt_blocks_inplace(got.as_chunks_mut().0).unwrap();
@@ -203,7 +204,7 @@ fn cbc_differs_from_ecb_by_the_iv() {
 
     // CBC's C1 = CIPH_K(P1 XOR IV) is the F.2.1 answer, and differs.
     let key_object = AES128Key::<CBC<Blocks>>::from_key_material(&key).unwrap();
-    let mut enc = key_object.create_encryptor_nonce(&iv);
+    let mut enc = key_object.create_encryptor_iv(&iv);
     let mut cbc = block(PLAINTEXTS[0]);
     enc.do_encrypt_blocks_inplace(cbc.as_chunks_mut().0).unwrap();
     assert_eq!(cbc, block(CIPHERTEXTS_128[0]), "F.2.1 block #1");

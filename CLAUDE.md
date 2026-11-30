@@ -286,7 +286,8 @@ What that taught, as mechanics for the next trait that sheds a constructor:
 - **Mode types carry the role.** A key is `BlockCipherKey<P, M>` (aliased `AES128Key<M>` and the like); which role pairs it implements is
   decided by `M`'s mode-trait impls in `core::hazmat::mode` (`SymmetricEncryptMode`,
   `BlockEncryptMode`, `ECBEncryptMode`, `AEADEncryptMode`, `AEADDeclaredEncryptMode`,
-  `AEADInPlaceEncryptMode`, `MACMode`).
+  `AEADInPlaceEncryptMode`, `MACMode`), and which supplied-init forms it has by the mode's marker
+  there, `NonceInitMode` or `UnpredictableIVMode`.
   Padding and frame parameters live in the mode type (`CBC<PKCS7>`, `CBC<Blocks>`,
   `ECB<Blocks>`, `CTR<12>`, `CCM_Packet<12, 16, 64, 1024>`), not on a worker alias.
 - **The key length stops at the key.** `BlockPermutation<BLOCK_LEN>` carries the block methods
@@ -300,7 +301,8 @@ What that taught, as mechanics for the next trait that sheds a constructor:
 - **Test the key, not the worker pair.** The framework runners are `test_key` over a role pair
   and the construction suites in `core_test_framework::from_key_material`; a test of "a key of the
   wrong type is rejected" belongs to the construction suite, once, not to each mode's tests.
-  Known-answer suites pin their IV through `create_encryptor_nonce`.
+  Known-answer suites pin a nonce through `create_encryptor_nonce` and a CBC or CFB IV through
+  the `hazmat` `create_encryptor_iv`.
 - **Workers borrow the key.** The role and mode traits hand out workers through a generic
   associated type with a lifetime, `type Encryptor<'k>`, and the `bouncycastle_symmetric::modes` workers hold
   `&'k` to the mode's key state, so `create_encryptor` copies no schedule and a worker cannot
@@ -506,6 +508,52 @@ them:
 - **`local/samples/` is a crate outside the workspace** that depends on the umbrella by path; it
   is rebuilt (`cargo build --examples` there) after any public API change, since nothing in the
   workspace compiles it.
+
+## Lessons from the second API consistency pass (November 2026)
+
+A second review of the sample programs changed what several calls return and where some live.
+QUALITY_AND_STYLE.md has the rules (secret returns, `FinalBytes`, `derive_key_out`, the `_nonce`
+and `_iv` suffixes, module depth, no panics on caller-chosen lengths); the mechanics behind them:
+
+- **A role method that is safe for some modes and not others is split by a marker on the mode.**
+  `create_encryptor_nonce` and its one-shots came off `SymmetricEncryptionKey` and
+  `BlockEncryptionKey`: nonce modes have them on `SymmetricNonceEncryptionKey` (prelude), CBC,
+  CFB and CFB8 on `core::hazmat::SymmetricIVEncryptionKey` / `BlockIVEncryptionKey` as `_iv`.
+  The generic key impls (`BlockCipherKey`, `TDESKey`) pick by `M: NonceInitMode` or
+  `M: UnpredictableIVMode`; two blanket impls of one trait would overlap, two traits do not. A
+  new unauthenticated mode owes one marker, and with neither has no supplied-init form.
+- **Generic code over both kinds names the kind.** The suites in
+  `core_test_framework::symmetric_ciphers` take `AsNonce` or `AsIV` as a type argument
+  (`test_key::<.., _, AsIV>`), and the CLI's stream helper has its own pair; the block suite
+  bounds on `BlockIVEncryptionKey`, the seek suite on the nonce trait. A test helper shared by
+  CFB and OFB takes the adapter too.
+- **Moving a method can make a `compile_fail` doctest vacuous.** The two-key TDEA doctests called
+  `create_encryptor_nonce`, which after the split no longer existed on a CBC key, so they failed
+  to compile for the wrong reason and kept passing. After any rename or move, find the
+  `compile_fail` blocks that name the item, and prove each still tests its gate by lifting the
+  gate (`DECRYPT_ONLY = false`) and seeing the doctest fail.
+- **`cargo check --all-targets` does not compile doctests.** Stale doc examples only showed in
+  `cargo test`; run `cargo test --doc -p <crate>` on each touched crate before trusting a clean
+  check.
+- **A script run over `local/samples` is not undone by `git checkout -- .`:** the directory is
+  git-ignored. After restoring the tree to rerun a migration script, review the samples by hand.
+- **A rewrite of `x[..n]` to `x` is wrong when a later binding reuses the name.** The finals
+  migration turned `&last[..n]` into `&last` for an array filled by a `_final_out` call further
+  down; it compiled and appended trailing zeros. End a scripted rewrite at the next rebinding of
+  either name.
+- **`cargo fix` fixes what it finds, not what was asked:** it removed an unrelated `mut` in
+  another crate's tests, and it left some unused names inside grouped imports, which need
+  editing by hand. Diff after it and revert what is out of scope.
+- **Do not edit sources while a background `cargo test --workspace` is still compiling:** the run
+  then covers a mixture. Build side checks in a second `CARGO_TARGET_DIR`.
+- **A public function inherited "the caller sizes it or it panics" hides arithmetic nobody
+  walked.** Making `ecdsa::der::encode` fallible exposed that it counted every INTEGER header as
+  two bytes, wrong from 128 bytes of content; the independent review found it, not the tests.
+  When a panic becomes an error, walk the bounds at each encoding threshold and pin them.
+- **Docs moved from a private module keep their old point of view.** "The types here" in
+  TupleHash's docs meant three types in its file and every SHA-3 type in `sha3`'s; doc comments
+  moved onto a trait-impl method still named the removed function's parameters. Reread moved
+  text in its new place.
 
 ## KDF descriptions must stay readable by hardware (November 2026)
 

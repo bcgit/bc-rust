@@ -133,8 +133,8 @@
 //! or potentially how much a file was modified between versions.
 //!
 //! This reinforces the general advice to always generate cryptographically random IVs unique for
-//! each encryption operation. A key's `create_encryptor` draws one; its `create_encryptor_nonce`
-//! hands the obligation to the caller, whose IV must be unpredictable (SP 800-38A Appendix C).
+//! each encryption operation. A key's `create_encryptor` draws one; the `hazmat`
+//! `create_encryptor_iv` hands the obligation to the caller, whose IV must be unpredictable (SP 800-38A Appendix C).
 
 use crate::modes::ModeNames;
 use crate::modes::iv::random_iv;
@@ -161,6 +161,20 @@ use crate::modes::cfb8;
 /// path with [`CFBWorker`] as its worker. Its key state is the keyed permutation alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CFB;
+
+/// A CFB IV must be unpredictable (SP 800-38A Appendix C), so a CFB key has no `_nonce` forms.
+///
+/// ```compile_fail
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricNonceEncryptionKey};
+/// use bouncycastle_core::key_material::{KeyMaterial256, KeyType};
+/// use bouncycastle_symmetric::aes::AES256Key;
+/// use bouncycastle_symmetric::modes::CFB;
+///
+/// let material = KeyMaterial256::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey).unwrap();
+/// let key = AES256Key::<CFB>::from_key_material(&material).unwrap();
+/// let _ = key.create_encryptor_nonce(&[0u8; 16]); // no such method on a CFB key
+/// ```
+impl bouncycastle_core::hazmat::UnpredictableIVMode for CFB {}
 
 impl<P: Clone + ModeNames> Mode<P> for CFB {
     type KeyState = P;

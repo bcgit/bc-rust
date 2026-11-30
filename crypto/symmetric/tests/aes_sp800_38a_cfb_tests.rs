@@ -28,14 +28,13 @@
 //! # Driving the IV
 //!
 //! Encryption takes the vector's IV through the key's
-//! [`SymmetricEncryptionKey::create_encryptor_nonce`]; decryption takes it as init data.
+//! [`SymmetricIVEncryptionKey::create_encryptor_iv`]; decryption takes it as init data.
 
 use bouncycastle_core::hazmat::ElectronicCodeBook;
+use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
-};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -135,7 +134,7 @@ const ODD_CHUNKS: [usize; 3] = [5, 23, 63];
 fn check_encrypt<K, const KEY_LEN: usize>(section: &str, key_hex: &str, expected: &[&str; 4])
 where
     K: 'static,
-    K: FromKeyMaterial<KEY_LEN> + SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>,
+    K: FromKeyMaterial<KEY_LEN> + SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     for<'k> K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
 {
     let key = K::from_key_material(&key_material::<KEY_LEN>(key_hex)).expect("a valid key");
@@ -143,7 +142,7 @@ where
     let pt = blocks(&PLAINTEXTS);
     let ct = blocks(expected);
 
-    let init = || key.create_encryptor_nonce(&iv);
+    let init = || key.create_encryptor_iv(&iv);
 
     // All four segments in one call.
     let mut enc = init();
@@ -340,7 +339,7 @@ fn cfb128_agrees_with_ofb_on_the_first_block_only() {
 
     let key = AES128Key::<CFB>::from_key_material(&key_material::<16>(KEY_128)).unwrap();
     let iv = block(IV);
-    let mut enc = key.create_encryptor_nonce(&iv);
+    let mut enc = key.create_encryptor_iv(&iv);
 
     let mut c1 = block(PLAINTEXTS[0]);
     enc.do_encrypt_inplace(&mut c1).unwrap();

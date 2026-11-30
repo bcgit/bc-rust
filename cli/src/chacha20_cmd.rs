@@ -14,7 +14,7 @@
 //! with it.
 
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
-use crate::helpers::stream_mode_helpers::run_stream_mode;
+use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode};
 use bouncycastle::symmetric::chacha20::{ChaCha20Key, KEY_LEN, NONCE_LEN};
 
 pub(crate) fn chacha20_cmd(
@@ -25,7 +25,7 @@ pub(crate) fn chacha20_cmd(
     iv_file: &Option<String>,
     output_hex: bool,
 ) {
-    run_stream_mode::<_, KEY_LEN, NONCE_LEN>(
+    run_stream_mode::<AsNonce, _, KEY_LEN, NONCE_LEN>(
         action,
         &load_key_object::<ChaCha20Key, KEY_LEN>(key, key_file, "ChaCha20"),
         load_iv::<NONCE_LEN>(iv, iv_file),

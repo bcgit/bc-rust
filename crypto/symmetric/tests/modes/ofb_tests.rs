@@ -12,11 +12,13 @@ mod common;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
+use bouncycastle_core_test_framework::symmetric_ciphers::AsNonce;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::{CFB, CFBWorker, ModeNames, OFB, OFBWorker};
@@ -117,7 +119,8 @@ fn message(len: usize) -> Vec<u8> {
 
 #[test]
 fn ofb_conforms_to_the_stream_cipher_framework() {
-    TestFrameworkStreamCipher::new().test_key::<TOY_LEN, TOY_LEN, _>(&ofb_key(), &mut os_rng());
+    TestFrameworkStreamCipher::new()
+        .test_key::<TOY_LEN, TOY_LEN, _, AsNonce>(&ofb_key(), &mut os_rng());
 }
 
 /// The key's construction suite: the type, binding and strength policy of `from_key_material`.

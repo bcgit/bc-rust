@@ -22,9 +22,10 @@ use bouncycastle_utils::secret::Secret;
 /// in SP 800-131A", and SP 800-131A Rev 2 Table 1 has it as "Disallowed" for encryption and
 /// "Legacy use" for decryption. This type therefore sets
 /// [`BlockPermutation::DECRYPT_ONLY`], and every mode in `bouncycastle_symmetric::modes` refuses to
-/// make an encrypting worker over it **at compile time**: a two-key key's `create_encryptor`
-/// and `create_encryptor_nonce` do not compile. (The error is reported after monomorphization, by `cargo build`
-/// or `cargo test`, with its span in the mode's code; `cargo check` does not reach it.)
+/// make an encrypting worker over it **at compile time**: a two-key key's `create_encryptor`,
+/// `create_encryptor_nonce` and `create_encryptor_iv` do not compile. (The error is reported
+/// after monomorphization, by `cargo build` or `cargo test`, with its span in the mode's code;
+/// `cargo check` does not reach it.)
 ///
 /// ```compile_fail
 /// use bouncycastle_symmetric::tdes::TDES2Key;
@@ -49,8 +50,9 @@ use bouncycastle_utils::secret::Secret;
 /// use bouncycastle_symmetric::tdes::TDES2Key;
 /// use bouncycastle_symmetric::modes::CBC;
 /// use bouncycastle_symmetric::padding::PKCS7;
+/// use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricEncryptionKey};
+/// use bouncycastle_core::symmetric_key::FromKeyMaterial;
 ///
 /// let bytes: [u8; 16] = core::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(1));
 /// let material = KeyMaterial::<16>::from_bytes_as_type(&bytes, KeyType::SymmetricCipherKey)
@@ -58,7 +60,7 @@ use bouncycastle_utils::secret::Secret;
 /// let key = TDES2Key::<CBC<PKCS7>>::from_key_material(&material).unwrap();
 ///
 /// // Nor with a supplied IV: this does not compile.
-/// let _ = key.create_encryptor_nonce(&[0u8; 8]);
+/// let _ = key.create_encryptor_iv(&[0u8; 8]);
 /// ```
 ///
 /// The stream modes check the same constant through their keystream, so the refusal holds for
@@ -84,7 +86,7 @@ use bouncycastle_utils::secret::Secret;
 /// use bouncycastle_symmetric::tdes::TDES2Key;
 /// use bouncycastle_symmetric::modes::OFB;
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricEncryptionKey};
+/// use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricNonceEncryptionKey};
 ///
 /// let bytes: [u8; 16] = core::array::from_fn(|i| (i as u8).wrapping_mul(7).wrapping_add(1));
 /// let material = KeyMaterial::<16>::from_bytes_as_type(&bytes, KeyType::SymmetricCipherKey)

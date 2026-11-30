@@ -10,7 +10,8 @@ use bouncycastle_core::traits::{RNG, RNGExt};
 /// using a FIPS-approved random number generator".
 ///
 /// The first method -- applying the forward cipher function to a nonce under the same key -- is
-/// the caller's to run, and hand to the keys' `_nonce` constructors, which take the IV as given.
+/// the caller's to run, and hand to the keys' `hazmat` `_iv` constructors, which take the IV as
+/// given.
 ///
 /// Appendix C also notes the IV "need not be secret", so this is not wrapped in a `Secret`: it is
 /// returned to the caller to transmit alongside the ciphertext. Its *integrity* is a different

@@ -10,8 +10,12 @@ use bouncycastle_core::hazmat::{
     KeyUnwrapMode, KeyWrapMode, MACMode, Mode, NonceMACMode, SymmetricDecryptMode,
     SymmetricEncryptMode, do_hazardous_operations,
 };
+use bouncycastle_core::hazmat::{
+    BlockIVEncryptionKey, NonceInitMode, SymmetricIVEncryptionKey, UnpredictableIVMode,
+};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
     AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, BlockDecryptionKey, BlockEncryptionKey,
@@ -324,13 +328,6 @@ where
     ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
         M::encrypt_init(&self.state, rng)
     }
-
-    fn create_encryptor_nonce<'k>(
-        &'k self,
-        init_data: &[u8; INIT_DATA_LEN],
-    ) -> Self::Encryptor<'k> {
-        M::encrypt_init_nonce(&self.state, init_data)
-    }
 }
 
 impl<P, M, const KEY_LEN: usize, const INIT_DATA_LEN: usize, const FINAL_LEN: usize>
@@ -345,6 +342,26 @@ where
 
     fn create_decryptor<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN]) -> Self::Decryptor<'k> {
         M::decrypt_init(&self.state, init_data)
+    }
+}
+
+impl<P, M, const KEY_LEN: usize, const NONCE_LEN: usize, const FINAL_LEN: usize>
+    SymmetricNonceEncryptionKey<KEY_LEN, NONCE_LEN, FINAL_LEN> for BlockCipherKey<P, M>
+where
+    M: SymmetricEncryptMode<P, KEY_LEN, NONCE_LEN, FINAL_LEN> + NonceInitMode,
+{
+    fn create_encryptor_nonce<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Encryptor<'k> {
+        M::encrypt_init_nonce(&self.state, nonce)
+    }
+}
+
+impl<P, M, const KEY_LEN: usize, const IV_LEN: usize, const FINAL_LEN: usize>
+    SymmetricIVEncryptionKey<KEY_LEN, IV_LEN, FINAL_LEN> for BlockCipherKey<P, M>
+where
+    M: SymmetricEncryptMode<P, KEY_LEN, IV_LEN, FINAL_LEN> + UnpredictableIVMode,
+{
+    fn create_encryptor_iv<'k>(&'k self, iv: &[u8; IV_LEN]) -> Self::Encryptor<'k> {
+        M::encrypt_init_nonce(&self.state, iv)
     }
 }
 
@@ -364,13 +381,6 @@ where
     ) -> Result<([u8; INIT_DATA_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
         M::encrypt_init(&self.state, rng)
     }
-
-    fn create_encryptor_nonce<'k>(
-        &'k self,
-        init_data: &[u8; INIT_DATA_LEN],
-    ) -> Self::Encryptor<'k> {
-        M::encrypt_init_nonce(&self.state, init_data)
-    }
 }
 
 impl<P, M, const KEY_LEN: usize, const INIT_DATA_LEN: usize, const BLOCK_LEN: usize>
@@ -385,6 +395,16 @@ where
 
     fn create_decryptor<'k>(&'k self, init_data: &[u8; INIT_DATA_LEN]) -> Self::Decryptor<'k> {
         M::decrypt_init(&self.state, init_data)
+    }
+}
+
+impl<P, M, const KEY_LEN: usize, const IV_LEN: usize, const BLOCK_LEN: usize>
+    BlockIVEncryptionKey<KEY_LEN, IV_LEN, BLOCK_LEN> for BlockCipherKey<P, M>
+where
+    M: BlockEncryptMode<P, KEY_LEN, IV_LEN, BLOCK_LEN> + UnpredictableIVMode,
+{
+    fn create_encryptor_iv<'k>(&'k self, iv: &[u8; IV_LEN]) -> Self::Encryptor<'k> {
+        M::encrypt_init_nonce(&self.state, iv)
     }
 }
 

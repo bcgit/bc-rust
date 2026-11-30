@@ -25,6 +25,7 @@ use bouncycastle_core::traits::{
     BlockCipherEncryptor, StreamCipherDecryptor, StreamCipherEncryptor,
 };
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
+use bouncycastle_core_test_framework::symmetric_ciphers::AsIV;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkStreamCipher;
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::{Blocks, CBC, CBCWorker, CFB, CFBWorker, ModeNames};
@@ -129,7 +130,8 @@ const CHUNKINGS: [usize; 12] = [1, 3, 5, 7, 15, 16, 17, 31, 32, 33, 64, 100];
 
 #[test]
 fn cfb_conforms_to_the_stream_cipher_framework() {
-    TestFrameworkStreamCipher::new().test_key::<TOY_LEN, TOY_LEN, _>(&cfb_key(), &mut os_rng());
+    TestFrameworkStreamCipher::new()
+        .test_key::<TOY_LEN, TOY_LEN, _, AsIV>(&cfb_key(), &mut os_rng());
 }
 
 // ---- the spec equations -------------------------------------------------------------------

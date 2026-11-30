@@ -4,13 +4,14 @@ use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    FromKeyMaterial, SymmetricDecryptionKey, SymmetricNonceEncryptionKey,
 };
 use bouncycastle_core::traits::{
     Algorithm, SeekableStreamCipher, StreamCipherDecryptor, StreamCipherEncryptor,
 };
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::key_stream::TestFrameworkKeyStream;
+use bouncycastle_core_test_framework::symmetric_ciphers::AsNonce;
 use bouncycastle_core_test_framework::symmetric_ciphers::{
     TestFrameworkSeekableStreamCipher, TestFrameworkStreamCipher, TestFrameworkSymmetricCipher,
 };
@@ -36,8 +37,8 @@ fn at<'k>(key: &'k ChaCha20Key, nonce: &[u8; 12], counter: u32) -> ChaCha20<'k, 
 fn core_stream_and_symmetric_contracts() {
     let key = key();
     let mut rng = HashDRBG_SHA512::new_from_os();
-    TestFrameworkStreamCipher::new().test_key::<32, 12, ChaCha20Key>(&key, &mut rng);
-    TestFrameworkSymmetricCipher::new().test_key::<32, 12, 0, ChaCha20Key>(&key, &mut rng);
+    TestFrameworkStreamCipher::new().test_key::<32, 12, ChaCha20Key, AsNonce>(&key, &mut rng);
+    TestFrameworkSymmetricCipher::new().test_key::<32, 12, 0, ChaCha20Key, AsNonce>(&key, &mut rng);
     TestFrameworkKeyStream::new().test::<12, 64, _>(|nonce| keystream_at(&key, nonce, 0));
     // RFC 8439 Sec 2.4: 2^32 counter values of one 64-byte block each.
     TestFrameworkSeekableStreamCipher::new().test_key::<32, 12, ChaCha20Key>(&key, 64 << 32);

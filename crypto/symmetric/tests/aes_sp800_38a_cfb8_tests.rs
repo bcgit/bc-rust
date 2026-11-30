@@ -26,14 +26,13 @@
 //! # Driving the IV
 //!
 //! Encryption takes the vector's IV through the key's
-//! [`SymmetricEncryptionKey::create_encryptor_nonce`]; decryption takes it as init data.
+//! [`SymmetricIVEncryptionKey::create_encryptor_iv`]; decryption takes it as init data.
 
+use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
-};
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{StreamCipherDecryptor, StreamCipherEncryptor};
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
@@ -134,7 +133,7 @@ const CHUNKINGS: [usize; 7] = [1, 3, 4, 8, 9, 17, 18];
 fn check_encrypt<K, const KEY_LEN: usize>(section: &str, key_hex: &str, expected_hex: &str)
 where
     K: 'static,
-    K: FromKeyMaterial<KEY_LEN> + SymmetricEncryptionKey<KEY_LEN, BLOCK_LEN, 0>,
+    K: FromKeyMaterial<KEY_LEN> + SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, 0>,
     for<'k> K::Encryptor<'k>: StreamCipherEncryptor<BLOCK_LEN>,
 {
     let key = K::from_key_material(&key_material::<KEY_LEN>(key_hex)).expect("a valid key");
@@ -144,7 +143,7 @@ where
     assert_eq!(plaintext.len(), 18, "{section}: the CFB8 subsections use 18 one-byte segments");
 
     for chunk in [plaintext.len()].into_iter().chain(CHUNKINGS) {
-        let mut enc = key.create_encryptor_nonce(&iv);
+        let mut enc = key.create_encryptor_iv(&iv);
 
         let mut data = plaintext.clone();
         for piece in data.chunks_mut(chunk) {

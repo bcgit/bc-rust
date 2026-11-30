@@ -8,9 +8,8 @@
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
-};
+use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey as _;
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, SymmetricDecryptionKey};
 use bouncycastle_core::traits::{
     SeekableStreamCipher, StreamCipherDecryptor, StreamCipherEncryptor,
 };

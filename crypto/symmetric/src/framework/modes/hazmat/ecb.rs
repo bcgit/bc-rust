@@ -97,6 +97,9 @@ use core::marker::PhantomData;
 /// **Not a confidentiality mode for data**, whichever form; see [`ECBWorker`].
 pub struct ECB<X>(core::marker::PhantomData<X>);
 
+/// ECB takes no init data, so its supplied form carries no obligation.
+impl<X> bouncycastle_core::hazmat::NonceInitMode for ECB<X> {}
+
 impl<P: Clone + ModeNames, X> Mode<P> for ECB<X> {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;

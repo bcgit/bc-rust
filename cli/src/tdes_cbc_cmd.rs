@@ -19,6 +19,7 @@ use crate::helpers::block_mode_helpers::{
     CipherDirection, TDEA_LIMIT_PADDED, decrypt_stream, encrypt_stream_bounded, load_iv,
     load_key_object, start_encryptor,
 };
+use bouncycastle::core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle::core::symmetric_key::{SymmetricDecryptionKey, SymmetricEncryptionKey};
 use bouncycastle::symmetric::modes::CBC;
 use bouncycastle::symmetric::padding::PKCS7;
@@ -39,7 +40,7 @@ pub(crate) fn tdes_cbc_cmd(
             let (enc, generated_iv) = start_encryptor(
                 iv,
                 |rng| key.create_encryptor(rng),
-                |iv| key.create_encryptor_nonce(iv),
+                |iv| key.create_encryptor_iv(iv),
             );
             encrypt_stream_bounded::<_, BLOCK_LEN, BLOCK_LEN>(
                 enc,

@@ -20,6 +20,7 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_core_test_framework::block_cipher::TestFrameworkBlockCipher;
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
+use bouncycastle_core_test_framework::symmetric_ciphers::AsIV;
 use bouncycastle_core_test_framework::symmetric_ciphers::TestFrameworkSymmetricCipher;
 use bouncycastle_symmetric::BlockCipherKey;
 use bouncycastle_symmetric::modes::{Blocks, CBC, ModeNames};
@@ -66,7 +67,7 @@ fn toy_cipher_passes_core_test_framework() {
 /// also what exercises the role traits' provided one-shots over a mode with a final block.
 #[test]
 fn padded_adapters_pass_the_symmetric_cipher_framework() {
-    TestFrameworkSymmetricCipher::new().test_key::<B, B, B, _>(&key(), &mut os_rng());
+    TestFrameworkSymmetricCipher::new().test_key::<B, B, B, _, AsIV>(&key(), &mut os_rng());
 }
 
 /// The construction suite for both keys: the type, binding and strength policy of
@@ -304,7 +305,7 @@ fn output_buffer_too_small_reports_required_length() {
 fn no_padding_adapters_pass_the_symmetric_cipher_framework() {
     let mut framework = TestFrameworkSymmetricCipher::new();
     framework.required_alignment = B;
-    framework.test_key::<B, B, B, _>(&key_np(), &mut os_rng());
+    framework.test_key::<B, B, B, _, AsIV>(&key_np(), &mut os_rng());
 }
 
 /// An aligned message passes through with its length unchanged -- no final block is added -- and the
