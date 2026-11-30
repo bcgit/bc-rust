@@ -88,7 +88,7 @@
 //! # Features
 //!
 //! * `std`, on by default, adds the constructors that seed from the operating system
-//!   (`new_from_os`, `new` and `Default`) and with them the dependency on `getrandom`. It
+//!   (`new_from_os` and `Default`) and with them the dependency on `getrandom`. It
 //!   implies `alloc`.
 //! * `alloc` adds `SP800_90A_DRBG::generate`, which returns a `Vec`.
 //!
@@ -146,9 +146,9 @@ pub const MIN_NONCE_LEN: usize = 8;
 /// The DRBG mechanism functions of SP 800-90A Rev. 1 Section 7.4: instantiate, generate and
 /// reseed are the methods below; uninstantiate is Rust's `Drop` on the sensitive working state;
 /// the health test is not implemented yet. `prediction_resistance` is not supported: only
-/// `false` is accepted. A constructor that seeds from the OS (`new`, `new_from_os`, `Default`,
-/// all behind the `std` feature) panics if the OS entropy source fails, since it cannot return
-/// an error.
+/// `false` is accepted. A constructor that seeds from the OS (`new_from_os`, `Default`, both
+/// behind the `std` feature) panics if the OS entropy source fails, since it cannot return an
+/// error.
 ///
 /// Reseeding is the caller's: after `reseed_interval` (2^48) requests every generating method,
 /// the [`bouncycastle_core::traits::RNG`] ones included, returns [`RNGError::ReseedRequired`] until [`Self::reseed`] or

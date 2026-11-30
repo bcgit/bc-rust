@@ -28,7 +28,7 @@ mod tests {
         rng.generate_out(&[], &mut out).unwrap();
         assert_ne!(out, [0u8; 32]);
 
-        let mut rng = HashDRBG_SHA256::new();
+        let mut rng = HashDRBG_SHA256::new_from_os();
         let mut out = [0u8; 32];
         rng.generate_out(&[], &mut out).unwrap();
         assert_ne!(out, [0u8; 32]);
@@ -44,7 +44,7 @@ mod tests {
         rng.generate_out(&[], &mut out).unwrap();
         assert_ne!(out, [0u8; 32]);
 
-        let mut rng = HashDRBG_SHA512::new();
+        let mut rng = HashDRBG_SHA512::new_from_os();
         let mut out = [0u8; 32];
         rng.generate_out(&[], &mut out).unwrap();
         assert_ne!(out, [0u8; 32]);
@@ -258,7 +258,7 @@ mod tests {
         }
 
         // Error case: seed too short
-        let mut rng = HashDRBG_SHA256::new();
+        let mut rng = HashDRBG_SHA256::new_from_os();
         let seed = KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..8], KeyType::Seed).unwrap();
         match rng.reseed(&seed, &[0u8; 32]) {
             Err(RNGError::KeyMaterialError(_)) => { /* good */ }

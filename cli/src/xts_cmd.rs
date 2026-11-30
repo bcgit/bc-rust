@@ -66,10 +66,13 @@ pub(crate) fn xts_cmd<P, const KEY_LEN: usize>(
             eprintln!("\nError: the tweak cannot go past 2^128 - 1.");
             exit(-1)
         };
-        let tweak = sequence_number.to_le_bytes();
         let processed = match action {
-            CipherDirection::Encrypt => key.encrypt_inplace(&tweak, &mut data_unit),
-            CipherDirection::Decrypt => key.decrypt_inplace(&tweak, &mut data_unit),
+            CipherDirection::Encrypt => {
+                key.encrypt_data_unit_inplace(sequence_number, &mut data_unit)
+            }
+            CipherDirection::Decrypt => {
+                key.decrypt_data_unit_inplace(sequence_number, &mut data_unit)
+            }
         };
         if let Err(e) = processed {
             flush_stdout();

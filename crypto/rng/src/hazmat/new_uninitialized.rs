@@ -10,9 +10,10 @@ use crate::SP800_90A_DRBG;
 /// # 🚨 Security Considerations 🚨
 /// The value is unusable until [`SP800_90A_DRBG::instantiate`] has been called, and everything
 /// built on its output is only as strong as the seed material that call is given. Nothing here
-/// checks that material. `HashDRBG80090A::new` seeds from the OS and is the constructor to use
-/// where the `std` feature provides it; this exists for the SP 800-90A known-answer tests and for
-/// environments that must supply their own entropy, and is the only constructor without `std`.
+/// checks that material. `HashDRBG80090A::new_from_os` seeds from the OS and is the constructor
+/// to use where the `std` feature provides it; this exists for the SP 800-90A known-answer tests
+/// and for environments that must supply their own entropy, and is the only constructor without
+/// `std`.
 ///
 /// A trait rather than an inherent constructor so that it is only reachable with this module's
 /// path in scope; see [`bouncycastle_core::hazmat`].

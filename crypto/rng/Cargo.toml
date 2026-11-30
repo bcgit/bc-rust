@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-# `std` adds the constructors that seed from the operating system (`new`, `new_from_os`,
+# `std` adds the constructors that seed from the operating system (`new_from_os`,
 # `Default`), and `getrandom` with them; without it a DRBG is seeded by the caller alone. `alloc`
 # adds `SP800_90A_DRBG::generate`, which returns a `Vec`; without it the crate links no allocator.
 # Neither forwards to `bouncycastle-core` or `bouncycastle-digest`, which use nothing gated

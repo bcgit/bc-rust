@@ -20,15 +20,15 @@ use crate::errors::SuspendableError;
 #[repr(u8)]
 #[non_exhaustive]
 pub enum SecurityStrength {
-    ///
+    /// No strength is claimed: zeroized or untyped material, or an algorithm below 112 bits.
     None = 0,
-    ///
+    /// 112 bits of security.
     _112bit = 1,
-    ///
+    /// 128 bits of security.
     _128bit = 2,
-    ///
+    /// 192 bits of security.
     _192bit = 3,
-    ///
+    /// 256 bits of security.
     _256bit = 4,
 }
 

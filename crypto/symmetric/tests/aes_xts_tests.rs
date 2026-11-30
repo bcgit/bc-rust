@@ -272,6 +272,34 @@ fn consecutive_sequence_numbers_encrypt_equal_sectors_differently() {
     assert_eq!(s1, sector);
 }
 
+/// The numbered forms are the byte forms under the number's little-endian encoding, and not
+/// under its big-endian one.
+#[test]
+fn a_data_unit_number_is_its_little_endian_tweak() {
+    let key = xts_key::<AES256Internal, 64>(&key_bytes());
+    let sector = [0x11u8; 512];
+    let number = 0x0102_0304_0506_0708_090A_0B0C_0D0E_0F10u128;
+
+    let mut numbered = sector;
+    assert_eq!(key.encrypt_data_unit_inplace(number, &mut numbered), Ok(512));
+    let mut little = sector;
+    key.encrypt_inplace(&number.to_le_bytes(), &mut little).unwrap();
+    assert_eq!(numbered, little);
+    let mut big = sector;
+    key.encrypt_inplace(&number.to_be_bytes(), &mut big).unwrap();
+    assert_ne!(numbered, big);
+
+    // Each form decrypts the other's output.
+    assert_eq!(key.decrypt_data_unit_inplace(number, &mut little), Ok(512));
+    assert_eq!(little, sector);
+    key.decrypt_inplace(&number.to_le_bytes(), &mut numbered).unwrap();
+    assert_eq!(numbered, sector);
+
+    // The numbered forms refuse what the byte forms refuse.
+    assert!(key.encrypt_data_unit_inplace(number, &mut [0u8; 15]).is_err());
+    assert!(key.decrypt_data_unit_inplace(number, &mut [0u8; 15]).is_err());
+}
+
 /// Equal plaintext blocks at different positions in one data unit encrypt differently: each
 /// position has its own mask.
 #[test]

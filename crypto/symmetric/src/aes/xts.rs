@@ -38,11 +38,11 @@ use crate::modes::XTSKey;
 ///     0xea, 0xfd, 0xbd, 0x33, 0x05, 0x11, 0xba, 0xa1, 0xc9, 0x12, 0xea, 0x24, 0xb7, 0xb1,
 ///     0x30, 0x35, 0x07, 0xab, 0x3a, 0xab, 0xe6, 0x62, 0x1c,
 /// ];
-/// // The tweak value, here the sequence number, in little-endian bytes (IEEE 1619-2007 Sec 5.1).
-/// let tweak = 202u128.to_le_bytes();
+/// // The tweak is the data unit's sequence number.
+/// let sequence_number = 202;
 ///
 /// let mut data_unit = plaintext;
-/// assert_eq!(key.encrypt_inplace(&tweak, &mut data_unit), Ok(23));
+/// assert_eq!(key.encrypt_data_unit_inplace(sequence_number, &mut data_unit), Ok(23));
 /// assert_eq!(
 ///     data_unit,
 ///     [
@@ -50,6 +50,8 @@ use crate::modes::XTSKey;
 ///         0x1e, 0x15, 0x17, 0x8b, 0x8c, 0xc3, 0x42, 0x6e, 0x31,
 ///     ]
 /// );
+/// // The byte form takes the same number as the 16 bytes of its little-endian encoding.
+/// let tweak = 202u128.to_le_bytes();
 /// key.decrypt_inplace(&tweak, &mut data_unit).expect("a 23-byte data unit");
 /// assert_eq!(data_unit, plaintext);
 /// ```
@@ -67,7 +69,7 @@ use crate::modes::XTSKey;
 ///
 /// let mut disk = vec![0u8; 8 * 4096];
 /// for (n, sector) in (100u128..).zip(disk.chunks_exact_mut(4096)) {
-///     key.encrypt_inplace(&n.to_le_bytes(), sector).expect("a 4096-byte sector");
+///     key.encrypt_data_unit_inplace(n, sector).expect("a 4096-byte sector");
 /// }
 /// // Equal plaintext sectors, under different sequence numbers, encrypt differently.
 /// assert_ne!(disk[..4096], disk[4096..2 * 4096]);

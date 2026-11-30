@@ -25,9 +25,11 @@
 //!
 //! The tweak value `i` is the data unit's position, a non-negative integer; the data units under
 //! a key take consecutive values from any first one, typically the logical block address of the
-//! first sector (IEEE 1619-2007 Sec 5.1, Sec 6). The methods take `i` as the 16 bytes that are
-//! encrypted under `Key_2`, which Sec 5.1 makes its little-endian encoding: `i.to_le_bytes()` for
-//! a `u128` `i`, so sector 255's tweak is `FF 00 .. 00`.
+//! first sector (IEEE 1619-2007 Sec 5.1, Sec 6). [`XTSKey::encrypt_data_unit_inplace`] and
+//! [`XTSKey::decrypt_data_unit_inplace`] take `i` as a number, the data unit's sequence number.
+//! What is encrypted under `Key_2` is its little-endian encoding (Sec 5.1), so sector 255's
+//! tweak is `FF 00 .. 00`, and [`XTSKey::encrypt_inplace`] and [`XTSKey::decrypt_inplace`] take
+//! those 16 bytes, for a caller that holds the tweak as bytes.
 //!
 //! # Usage Examples
 //!
@@ -50,10 +52,9 @@
 //!
 //! // A 512-byte sector, under its sequence number.
 //! let mut sector = [0x5Au8; 512];
-//! let tweak = 7u128.to_le_bytes();
-//! assert_eq!(key.encrypt_inplace(&tweak, &mut sector), Ok(512));
+//! assert_eq!(key.encrypt_data_unit_inplace(7, &mut sector), Ok(512));
 //! assert_ne!(sector, [0x5Au8; 512]);
-//! assert_eq!(key.decrypt_inplace(&tweak, &mut sector), Ok(512));
+//! assert_eq!(key.decrypt_data_unit_inplace(7, &mut sector), Ok(512));
 //! assert_eq!(sector, [0x5Au8; 512]);
 //! ```
 //!
@@ -286,6 +287,35 @@ impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
         check_data_unit_len(data_unit.len())?;
         decrypt(&self.key1, &self.key2, tweak, data_unit);
         Ok(data_unit.len())
+    }
+
+    /// [`encrypt_inplace`](Self::encrypt_inplace) for the data unit with sequence number
+    /// `sequence_number`: the tweak is the number's little-endian encoding (see the module docs
+    /// on the tweak), so the caller does not choose a byte order.
+    ///
+    /// # Errors
+    ///
+    /// As for [`encrypt_inplace`](Self::encrypt_inplace).
+    pub fn encrypt_data_unit_inplace(
+        &self,
+        sequence_number: u128,
+        data_unit: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        self.encrypt_inplace(&sequence_number.to_le_bytes(), data_unit)
+    }
+
+    /// [`decrypt_inplace`](Self::decrypt_inplace) for the data unit with sequence number
+    /// `sequence_number`, the number it was encrypted under.
+    ///
+    /// # Errors
+    ///
+    /// As for [`decrypt_inplace`](Self::decrypt_inplace).
+    pub fn decrypt_data_unit_inplace(
+        &self,
+        sequence_number: u128,
+        data_unit: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        self.decrypt_inplace(&sequence_number.to_le_bytes(), data_unit)
     }
 }
 
