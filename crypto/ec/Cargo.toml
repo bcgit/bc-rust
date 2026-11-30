@@ -6,10 +6,9 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-# Forwards alone: the crate has nothing of its own behind either. `alloc` turns on the `alloc`
-# feature, and `std` the `std` feature, of the crates it depends on, so that the allocating
-# one-shots and `_boxed` finals of the core traits are there by default; without them the crate
-# and what it depends on link no allocator.
+# `alloc` adds the allocating forms of SM2 encryption and decryption, and with `std` forwards to
+# the crates it depends on, so that the allocating one-shots and `_boxed` finals of the core
+# traits are there by default; without them the crate and what it depends on link no allocator.
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
@@ -151,3 +150,7 @@ harness = false
 [[bench]]
 name = "ed_ed448_benches"
 harness = false
+
+[[test]]
+name = "sm2_sm2_encryption_by_value_tests"
+required-features = ["alloc"]

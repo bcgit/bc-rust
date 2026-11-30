@@ -269,6 +269,10 @@ impl DHKEMCurve for P521 {
 /// rejection sampling over `ikm` gives. `ikm` must be a seed or a full-entropy key, at the
 /// curve's strength or more.
 ///
+/// A function of the DHKEM and not a constructor of the key: [`ECCDHPrivateKey`] is also the
+/// key of plain ECC CDH, which this derivation is no part of, and `ikm` has no one length for
+/// `KeyPairFromSeed` to name.
+///
 /// # Errors
 /// [`KEMError::KeyGenError`] if `ikm` does not meet those requirements, or if 256 candidates are
 /// all refused, a likelihood the RFC calls "negligibly small".

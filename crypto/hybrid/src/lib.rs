@@ -21,12 +21,15 @@
 //!
 //! `alloc`, and `std`, which is on by default and implies it, turn on the features of those names
 //! in `bouncycastle-core`, `bouncycastle-digest`, `bouncycastle-symmetric` and `bouncycastle-ec`:
-//! the allocating one-shots and `_boxed` finals of the core traits. The crate has nothing of its
-//! own behind either, and without them needs no allocator.
+//! the allocating one-shots and `_boxed` finals of the core traits. Of its own, `alloc` adds the
+//! `Vec`-returning forms of HPKE's seal and open; without it the crate needs no allocator.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![forbid(missing_docs)]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
 pub mod hpke;
 pub mod prelude;

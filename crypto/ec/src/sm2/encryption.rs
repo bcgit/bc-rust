@@ -30,10 +30,14 @@ use crate::hazmat::sm2_sec1;
 use crate::sm2::encryption_core::{self, KEY_WIPED_STACK_WORDS};
 use crate::sm2::extra_bits::{N_MINUS_1_LIMBS, reduce_wide_bits_mod_n_minus_2};
 use crate::sm2::keys::{EXTRA_BITS_DRBG_OUTPUT_LEN, PK_LEN, SK_LEN};
+#[cfg(feature = "alloc")]
+use alloc::{vec, vec::Vec};
 use bouncycastle_core::errors::{
     KeyDecodingError, KeyMaterialError, PublicKeyEncryptionError, RNGError,
 };
 use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
+#[cfg(feature = "alloc")]
+use bouncycastle_core::key_material::SecretVec;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{HashOneShot, PrivateKey, PublicKey, RNG};
 use bouncycastle_digest::sm3::SM3;
@@ -125,6 +129,21 @@ impl SM2EncryptionPublicKey {
         self.encrypt_ordered_out(Order::C1C3C2, rng, plaintext, out)
     }
 
+    /// As [`encrypt_out`](Self::encrypt_out), returning the ciphertext.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// Those of [`encrypt_detached_inplace`](Self::encrypt_detached_inplace).
+    #[cfg(feature = "alloc")]
+    pub fn encrypt(
+        &self,
+        rng: &mut dyn RNG,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, PublicKeyEncryptionError> {
+        self.encrypt_ordered(Order::C1C3C2, rng, plaintext)
+    }
+
     /// As [`encrypt_out_len`](Self::encrypt_out_len), for
     /// [`encrypt_c1c2c3_out`](Self::encrypt_c1c2c3_out); the two orders are the same length.
     pub fn encrypt_c1c2c3_out_len(&self, plaintext_len: usize) -> usize {
@@ -139,6 +158,33 @@ impl SM2EncryptionPublicKey {
         out: &mut [u8],
     ) -> Result<usize, PublicKeyEncryptionError> {
         self.encrypt_ordered_out(Order::C1C2C3, rng, plaintext, out)
+    }
+
+    /// As [`encrypt`](Self::encrypt), with the parts in the order `C1 || C2 || C3`.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn encrypt_c1c2c3(
+        &self,
+        rng: &mut dyn RNG,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, PublicKeyEncryptionError> {
+        self.encrypt_ordered(Order::C1C2C3, rng, plaintext)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn encrypt_ordered(
+        &self,
+        order: Order,
+        rng: &mut dyn RNG,
+        plaintext: &[u8],
+    ) -> Result<Vec<u8>, PublicKeyEncryptionError> {
+        // Before the allocation, which a length out of range could not be given.
+        encryption_core::check_length(plaintext.len())?;
+        let mut out = vec![0u8; self.encrypt_out_len(plaintext.len())];
+        let written = self.encrypt_ordered_out(order, rng, plaintext, &mut out)?;
+        out.truncate(written);
+        Ok(out)
     }
 
     fn encrypt_ordered_out(
@@ -293,6 +339,20 @@ impl SM2EncryptionPrivateKey {
         self.decrypt_ordered_out(Order::C1C3C2, ciphertext, out)
     }
 
+    /// As [`decrypt_out`](Self::decrypt_out), returning the message in a [`SecretVec`], which is
+    /// zeroized on drop: what SM2 encryption carries is as often a key as a message.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// [`PublicKeyEncryptionError::InvalidInputLength`] if `ciphertext` is not longer than
+    /// [`OVERHEAD_LEN`], and those of
+    /// [`decrypt_detached_inplace`](Self::decrypt_detached_inplace).
+    #[cfg(feature = "alloc")]
+    pub fn decrypt(&self, ciphertext: &[u8]) -> Result<SecretVec, PublicKeyEncryptionError> {
+        self.decrypt_ordered(Order::C1C3C2, ciphertext)
+    }
+
     /// As [`decrypt_out_len`](Self::decrypt_out_len), for
     /// [`decrypt_c1c2c3_out`](Self::decrypt_c1c2c3_out); the two orders are the same length.
     pub fn decrypt_c1c2c3_out_len(&self, ciphertext_len: usize) -> usize {
@@ -306,6 +366,26 @@ impl SM2EncryptionPrivateKey {
         out: &mut [u8],
     ) -> Result<usize, PublicKeyEncryptionError> {
         self.decrypt_ordered_out(Order::C1C2C3, ciphertext, out)
+    }
+
+    /// As [`decrypt`](Self::decrypt), for a ciphertext in the order `C1 || C2 || C3`.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    pub fn decrypt_c1c2c3(&self, ciphertext: &[u8]) -> Result<SecretVec, PublicKeyEncryptionError> {
+        self.decrypt_ordered(Order::C1C2C3, ciphertext)
+    }
+
+    #[cfg(feature = "alloc")]
+    fn decrypt_ordered(
+        &self,
+        order: Order,
+        ciphertext: &[u8],
+    ) -> Result<SecretVec, PublicKeyEncryptionError> {
+        let mut out = SecretVec::new(self.decrypt_out_len(ciphertext.len()));
+        let written = self.decrypt_ordered_out(order, ciphertext, &mut out)?;
+        out.truncate(written);
+        Ok(out)
     }
 
     fn decrypt_ordered_out(

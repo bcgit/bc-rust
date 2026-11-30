@@ -219,12 +219,15 @@
 //!
 //! `alloc`, and `std`, which is on by default and implies it, turn on the features of those names
 //! in `bouncycastle-core` and `bouncycastle-digest`: the allocating one-shots and `_boxed` finals
-//! of the core traits. The crate has nothing of its own behind either, and without them needs no
-//! allocator.
+//! of the core traits. Of its own, `alloc` adds the allocating forms of SM2 encryption and
+//! decryption; without it the crate needs no allocator.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![forbid(missing_docs)]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
 
 pub mod barrett;
 pub mod curve;

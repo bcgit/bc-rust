@@ -587,6 +587,16 @@ fn main() {
             scan.clean(&operation, values);
         }
         scan.same(&operation, &draws[0].2, &draws[1].2);
+        // The allocating form: searched, and not compared between runs, the allocator's frames
+        // and the address it returns not being this harness's to hold still.
+        let operation = format!("encrypt, {len} bytes");
+        for (wide, made, _, values) in &draws {
+            scan.keep();
+            *rng = FixedSeedRNG::new([*wide, *wide].concat().try_into().unwrap());
+            let ciphertext = scan.run(|| pk.encrypt(&mut *rng, &msg)).unwrap();
+            assert_eq!(ciphertext[..C1_LEN], made.c1);
+            scan.clean(&operation, values);
+        }
 
         // Decryption: one C1 under two private keys, each with the C2 and C3 that its shared
         // point gives the message.
@@ -634,6 +644,17 @@ fn main() {
                 scan.clean(&operation, values);
             }
             scan.same(&operation, &[], &[]);
+        }
+        // The allocating form, searched as `encrypt` is.
+        let operation = format!("decrypt, {len} bytes");
+        for (d, _, _, c2, c3_of_key, values) in &keys {
+            scan.keep();
+            *sk = SM2EncryptionPrivateKey::from_bytes(d).unwrap();
+            out[C1_LEN..].copy_from_slice(&[&c3_of_key[..], &c2[..]].concat());
+            out[..C1_LEN].copy_from_slice(&c1[..]);
+            let message = scan.run(|| sk.decrypt(&out)).unwrap();
+            assert_eq!(message[..], msg[..]);
+            scan.clean(&operation, values);
         }
 
         // Decryption refused: C3 changed, where what was computed is the message all the same.

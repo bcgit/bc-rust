@@ -12,6 +12,8 @@
 //! (Sections 5.1.3 and 5.1.4), which also take the sender's key pair, are [`HPKEAuthSender`]
 //! and [`HPKEAuthRecipient`], on keys whose KEM has `AuthEncap` and `AuthDecap`.
 
+#[cfg(feature = "alloc")]
+use alloc::{vec, vec::Vec};
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -648,6 +650,20 @@ impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Sender, H, A> {
         self.seq += 1;
         Ok(written)
     }
+
+    /// As [`seal_out`](Self::seal_out), returning the ciphertext.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// As [`seal_out`](Self::seal_out), less the short buffer.
+    #[cfg(feature = "alloc")]
+    pub fn seal(&mut self, aad: &[u8], pt: &[u8]) -> Result<Vec<u8>, HPKEError> {
+        let mut ct = vec![0u8; Self::seal_out_len(pt.len())];
+        let written = self.seal_out(aad, pt, &mut ct)?;
+        ct.truncate(written);
+        Ok(ct)
+    }
 }
 
 impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Recipient, H, A> {
@@ -671,6 +687,20 @@ impl<H: HPKE_KDF, A: HPKECipher> HPKEContext<Recipient, H, A> {
         // self.IncrementSeq()
         self.seq += 1;
         Ok(written)
+    }
+
+    /// As [`open_out`](Self::open_out), returning the plaintext, which is the caller's to wipe.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// As [`open_out`](Self::open_out), less the short buffer.
+    #[cfg(feature = "alloc")]
+    pub fn open(&mut self, aad: &[u8], ct: &[u8]) -> Result<Vec<u8>, HPKEError> {
+        let mut pt = vec![0u8; Self::open_out_len(ct.len())];
+        let written = self.open_out(aad, ct, &mut pt)?;
+        pt.truncate(written);
+        Ok(pt)
     }
 }
 
@@ -708,6 +738,24 @@ pub trait HPKESender<const N_ENC: usize, const N_SECRET: usize> {
         let (enc, mut context) = self.setup_sender(rng, params)?;
         let written = context.seal_out(aad, pt, ct)?;
         Ok((enc, written))
+    }
+
+    /// As [`seal_out`](Self::seal_out), returning `enc` and the ciphertext.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// As [`Self::setup_sender`] and [`HPKEContext::seal`].
+    #[cfg(feature = "alloc")]
+    fn seal<H: HPKE_KDF, A: HPKECipher>(
+        &self,
+        rng: &mut dyn RNG,
+        params: HPKEParams<'_, H, A>,
+        aad: &[u8],
+        pt: &[u8],
+    ) -> Result<([u8; N_ENC], Vec<u8>), HPKEError> {
+        let (enc, mut context) = self.setup_sender(rng, params)?;
+        Ok((enc, context.seal(aad, pt)?))
     }
 
     /// `SendExport<MODE>(pkR, info, exporter_context, L, ...)` (RFC 9180 Section 6.2): a setup
@@ -789,6 +837,23 @@ pub trait HPKERecipient<const N_ENC: usize, const N_SECRET: usize> {
         self.setup_recipient(enc, params)?.open_out(aad, ct, pt)
     }
 
+    /// As [`open_out`](Self::open_out), returning the plaintext, which is the caller's to wipe.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// As [`Self::setup_recipient`] and [`HPKEContext::open`].
+    #[cfg(feature = "alloc")]
+    fn open<H: HPKE_KDF, A: HPKECipher>(
+        &self,
+        enc: &[u8; N_ENC],
+        params: HPKEParams<'_, H, A>,
+        aad: &[u8],
+        ct: &[u8],
+    ) -> Result<Vec<u8>, HPKEError> {
+        self.setup_recipient(enc, params)?.open(aad, ct)
+    }
+
     /// `ReceiveExport<MODE>(enc, skR, info, exporter_context, L, ...)` (RFC 9180 Section 6.2): a
     /// setup and one [`HPKEContext::export_out`]. Returns `L`.
     ///
@@ -864,6 +929,25 @@ pub trait HPKEAuthSender<const N_ENC: usize, const N_SECRET: usize>:
         let (enc, mut context) = self.setup_auth_sender(rng, sk_s, params)?;
         let written = context.seal_out(aad, pt, ct)?;
         Ok((enc, written))
+    }
+
+    /// As [`auth_seal_out`](Self::auth_seal_out), returning `enc` and the ciphertext.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// As [`Self::setup_auth_sender`] and [`HPKEContext::seal`].
+    #[cfg(feature = "alloc")]
+    fn auth_seal<H: HPKE_KDF, A: HPKECipher>(
+        &self,
+        rng: &mut dyn RNG,
+        sk_s: &Self::SenderPrivateKey,
+        params: HPKEParams<'_, H, A>,
+        aad: &[u8],
+        pt: &[u8],
+    ) -> Result<([u8; N_ENC], Vec<u8>), HPKEError> {
+        let (enc, mut context) = self.setup_auth_sender(rng, sk_s, params)?;
+        Ok((enc, context.seal(aad, pt)?))
     }
 
     /// `SendExportAuth` or `SendExportAuthPSK` (RFC 9180 Section 6.2): a setup and one
@@ -948,6 +1032,25 @@ pub trait HPKEAuthRecipient<const N_ENC: usize, const N_SECRET: usize>:
     ) -> Result<usize, HPKEError> {
         pt.fill(0);
         self.setup_auth_recipient(enc, pk_s, params)?.open_out(aad, ct, pt)
+    }
+
+    /// As [`auth_open_out`](Self::auth_open_out), returning the plaintext, which is the caller's
+    /// to wipe.
+    ///
+    /// Only available with the `alloc` feature.
+    ///
+    /// # Errors
+    /// As [`Self::setup_auth_recipient`] and [`HPKEContext::open`].
+    #[cfg(feature = "alloc")]
+    fn auth_open<H: HPKE_KDF, A: HPKECipher>(
+        &self,
+        enc: &[u8; N_ENC],
+        pk_s: &Self::SenderPublicKey,
+        params: HPKEParams<'_, H, A>,
+        aad: &[u8],
+        ct: &[u8],
+    ) -> Result<Vec<u8>, HPKEError> {
+        self.setup_auth_recipient(enc, pk_s, params)?.open(aad, ct)
     }
 
     /// `ReceiveExportAuth` or `ReceiveExportAuthPSK` (RFC 9180 Section 6.2): a setup and one
