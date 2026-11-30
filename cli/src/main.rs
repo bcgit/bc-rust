@@ -202,7 +202,8 @@ enum Subcommands {
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -231,11 +232,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -265,11 +267,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -855,11 +858,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -889,11 +893,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -924,11 +929,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -1292,11 +1298,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -1326,11 +1333,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
@@ -1361,11 +1369,12 @@ enum Subcommands {
         key_file: Option<String>,
 
         /// The 16-byte IV in hex. Supplied instead of generated: `encrypt` then writes none
-        /// and `decrypt` reads none. See the IV paragraph above.
+        /// and `decrypt` reads none. See `aes128-cbc-cs1` for the IV convention.
         #[arg(long, visible_alias = "nonce")]
         iv: Option<String>,
 
-        /// A file containing the 16-byte IV, (raw bytes; hex with --hex-input). If both iv and iv_file options are provided, the file will be used.
+        /// A file containing the 16-byte IV (raw bytes; hex with --hex-input).
+        /// If both iv and iv_file options are provided, the file will be used.
         #[arg(long, visible_alias = "nonce-file")]
         iv_file: Option<String>,
 
