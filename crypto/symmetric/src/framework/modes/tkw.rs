@@ -26,7 +26,7 @@
 //! API checks them at compile time and the others return
 //! [`SymmetricCipherError::InvalidInputLength`] outside them.
 
-use super::ModeNames;
+use super::KWNames;
 use super::kw::{w, w_inv};
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
@@ -83,7 +83,7 @@ pub struct TKW;
 
 impl<P> Mode<P> for TKW
 where
-    P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames + Clone,
+    P: BlockPermutation<TKW_BLOCK_LEN> + KWNames + Clone,
 {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
@@ -96,7 +96,7 @@ where
 
 impl<P, const KEK_LEN: usize> KeyWrapMode<P, KEK_LEN> for TKW
 where
-    P: ElectronicCodeBook<KEK_LEN, TKW_BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEK_LEN, TKW_BLOCK_LEN> + KWNames + Clone,
 {
     type Wrapper<'k>
         = TKWWorker<'k, P, Encrypting>
@@ -116,7 +116,7 @@ where
 
 impl<P, const KEK_LEN: usize> KeyUnwrapMode<P, KEK_LEN> for TKW
 where
-    P: ElectronicCodeBook<KEK_LEN, TKW_BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEK_LEN, TKW_BLOCK_LEN> + KWNames + Clone,
 {
     type Unwrapper<'k>
         = TKWWorker<'k, P, Decrypting>
@@ -131,11 +131,11 @@ where
 /// TKW over any 64-bit permutation that impls [`BlockPermutation`]: the one-shot worker a
 /// [`TKW`]-bound key hands out, borrowing the keyed permutation for `'k` and carrying its
 /// direction in `Dir`, as [`KWWorker`](super::kw::KWWorker) does. It reports the permutation's
-/// [`ModeNames::KW_ALG_NAME`], since a permutation has one block length and so one key-wrap
+/// [`KWNames::KW_ALG_NAME`], since a permutation has one block length and so one key-wrap
 /// algorithm. See the module docs.
 pub struct TKWWorker<'k, P, Dir>
 where
-    P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<TKW_BLOCK_LEN> + KWNames,
 {
     perm: &'k P,
     _dir: PhantomData<Dir>,
@@ -143,7 +143,7 @@ where
 
 impl<'k, P, Dir> TKWWorker<'k, P, Dir>
 where
-    P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<TKW_BLOCK_LEN> + KWNames,
 {
     /// Over an already-keyed permutation, which the worker borrows: what [`TKW`]'s mode impls
     /// build for a key's roles.
@@ -154,9 +154,9 @@ where
 
 impl<'k, P, Dir> Algorithm for TKWWorker<'k, P, Dir>
 where
-    P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<TKW_BLOCK_LEN> + KWNames,
 {
-    /// The permutation's name for its key wrap, [`ModeNames::KW_ALG_NAME`].
+    /// The permutation's name for its key wrap, [`KWNames::KW_ALG_NAME`].
     const ALG_NAME: &'static str = P::KW_ALG_NAME;
     /// TKW does not change the strength of the underlying cipher.
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
@@ -164,7 +164,7 @@ where
 
 impl<'k, P> KeyWrapper for TKWWorker<'k, P, Encrypting>
 where
-    P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<TKW_BLOCK_LEN> + KWNames,
 {
     /// TKW-AE with the lengths fixed at compile time. `KEY_LEN` must be a valid TKW plaintext
     /// length and `CT_LEN` one semiblock more; anything else fails to compile.
@@ -225,7 +225,7 @@ where
 
 impl<'k, P> KeyUnwrapper for TKWWorker<'k, P, Decrypting>
 where
-    P: BlockPermutation<TKW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<TKW_BLOCK_LEN> + KWNames,
 {
     /// TKW-AD with the lengths fixed at compile time; the same pairs as
     /// [`wrap_key_out`](KeyWrapper::wrap_key_out) are accepted.

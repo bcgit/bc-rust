@@ -19,8 +19,9 @@
 //! the fixed-length (`wrap_key` / `unwrap_key`) API as well.
 //!
 //! `kwCipher` is `"cipher"` throughout: the forward cipher is the designated cipher function
-//! (SP 800-38F Sec 5.1). The "inverse" variant, where decryption wraps, is not implemented and
-//! would be skipped and counted if a group asked for it.
+//! (SP 800-38F Sec 5.1). These sets have no `"inverse"` groups; this suite would skip and count
+//! one. The inverse-cipher keys, `AES*Key<KW_INV>` and `AES*Key<KWP_INV>`, are run against NIST
+//! CAVP's `*_inv` vectors in `aes_kw_inv_cavp_tests.rs`.
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::Mode;

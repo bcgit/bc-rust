@@ -43,11 +43,13 @@ use bouncycastle_core::traits::{Algorithm, RNG};
 /// `CBC_CS2`, `CBC_CS3`, and `CTS`, which is `CBC_CS3`), the block pair for `CBC<Blocks>`, the
 /// `hazmat` ECB pair for `ECB<Blocks>`, the AEAD pairs for `GCM`, `CCM` and `CCM_Packet` (each
 /// its streaming pair and the in-place pair) and the in-place pair alone for `GCM_SIV`, the MAC
-/// pair for `CMAC`, the key-wrap pair for `KW`
-/// and `KWP`, and for `GMAC`, whose tag is nonce-bound, the inherent
+/// pair for `CMAC`, the key-wrap pair for `KW`, `KWP`, `KW_INV` and `KWP_INV`, and for `GMAC`,
+/// whose tag is nonce-bound, the inherent
 /// [`create_generator`](Self::create_generator) / [`create_verifier`](Self::create_verifier)
-/// pair. A permutation that implements a mode's traits carries that mode's roles; there is no
-/// per-cipher opt-in, except that `GCM_SIV` exists over AES-128 and AES-256 alone.
+/// pair. A permutation that implements a mode's traits carries that mode's roles: the key
+/// wraps, their inverse-cipher forms and ciphertext stealing each ask for the permutation's
+/// names for them (`KWNames`, `KWInvNames`, `CBCCSNames`), and `GCM_SIV` exists over AES-128
+/// and AES-256 alone.
 ///
 /// The only state is the mode's per-key state, which holds the expanded schedule in a `Secret`
 /// and so is zeroized on drop; the key has no `Debug` and no way to read the material back. A

@@ -23,7 +23,7 @@ use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_symmetric::modes::{CBCCSNames, ModeNames};
+use bouncycastle_symmetric::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 
 /// Block and key length of the toy ciphers, chosen to match AES so the tests exercise the same
 /// shapes the real thing will.
@@ -70,9 +70,17 @@ impl ModeNames for Toy {
     const ECB_ALG_NAME: &'static str = "Toy_ECB";
     const GCM_ALG_NAME: &'static str = "Toy_GCM";
     const GMAC_ALG_NAME: &'static str = "Toy_GMAC";
+    const OFB_ALG_NAME: &'static str = "Toy_OFB";
+}
+
+impl KWNames for Toy {
     const KW_ALG_NAME: &'static str = "Toy_KW";
     const KWP_ALG_NAME: &'static str = "Toy_KWP";
-    const OFB_ALG_NAME: &'static str = "Toy_OFB";
+}
+
+impl KWInvNames for Toy {
+    const KW_INV_ALG_NAME: &'static str = "Toy_KW_INV";
+    const KWP_INV_ALG_NAME: &'static str = "Toy_KWP_INV";
 }
 
 impl CBCCSNames for Toy {
@@ -157,9 +165,17 @@ impl ModeNames for SwappedPairToy {
     const ECB_ALG_NAME: &'static str = "SwappedPairToy_ECB";
     const GCM_ALG_NAME: &'static str = "SwappedPairToy_GCM";
     const GMAC_ALG_NAME: &'static str = "SwappedPairToy_GMAC";
+    const OFB_ALG_NAME: &'static str = "SwappedPairToy_OFB";
+}
+
+impl KWNames for SwappedPairToy {
     const KW_ALG_NAME: &'static str = "SwappedPairToy_KW";
     const KWP_ALG_NAME: &'static str = "SwappedPairToy_KWP";
-    const OFB_ALG_NAME: &'static str = "SwappedPairToy_OFB";
+}
+
+impl KWInvNames for SwappedPairToy {
+    const KW_INV_ALG_NAME: &'static str = "SwappedPairToy_KW_INV";
+    const KWP_INV_ALG_NAME: &'static str = "SwappedPairToy_KWP_INV";
 }
 
 impl CBCCSNames for SwappedPairToy {
@@ -244,9 +260,17 @@ impl ModeNames for ForwardOnlyToy {
     const ECB_ALG_NAME: &'static str = "ForwardOnlyToy_ECB";
     const GCM_ALG_NAME: &'static str = "ForwardOnlyToy_GCM";
     const GMAC_ALG_NAME: &'static str = "ForwardOnlyToy_GMAC";
+    const OFB_ALG_NAME: &'static str = "ForwardOnlyToy_OFB";
+}
+
+impl KWNames for ForwardOnlyToy {
     const KW_ALG_NAME: &'static str = "ForwardOnlyToy_KW";
     const KWP_ALG_NAME: &'static str = "ForwardOnlyToy_KWP";
-    const OFB_ALG_NAME: &'static str = "ForwardOnlyToy_OFB";
+}
+
+impl KWInvNames for ForwardOnlyToy {
+    const KW_INV_ALG_NAME: &'static str = "ForwardOnlyToy_KW_INV";
+    const KWP_INV_ALG_NAME: &'static str = "ForwardOnlyToy_KWP_INV";
 }
 
 impl KeyExpansion<TOY_LEN> for ForwardOnlyToy {
@@ -307,9 +331,17 @@ impl ModeNames for SwappedFourToy {
     const ECB_ALG_NAME: &'static str = "SwappedFourToy_ECB";
     const GCM_ALG_NAME: &'static str = "SwappedFourToy_GCM";
     const GMAC_ALG_NAME: &'static str = "SwappedFourToy_GMAC";
+    const OFB_ALG_NAME: &'static str = "SwappedFourToy_OFB";
+}
+
+impl KWNames for SwappedFourToy {
     const KW_ALG_NAME: &'static str = "SwappedFourToy_KW";
     const KWP_ALG_NAME: &'static str = "SwappedFourToy_KWP";
-    const OFB_ALG_NAME: &'static str = "SwappedFourToy_OFB";
+}
+
+impl KWInvNames for SwappedFourToy {
+    const KW_INV_ALG_NAME: &'static str = "SwappedFourToy_KW_INV";
+    const KWP_INV_ALG_NAME: &'static str = "SwappedFourToy_KWP_INV";
 }
 
 impl CBCCSNames for SwappedFourToy {

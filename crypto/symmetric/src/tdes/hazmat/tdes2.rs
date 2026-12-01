@@ -1,6 +1,6 @@
 //! Two-key TDEA (SP 800-67r2 Sec 3.1, "2TDEA"), for decryption of legacy data only.
 
-use crate::modes::ModeNames;
+use crate::modes::{KWNames, ModeNames};
 use crate::tdes::BLOCK_LEN;
 use crate::tdes::KEY_LEN_2KEY;
 use crate::tdes::des::Subkeys;
@@ -244,10 +244,13 @@ impl ModeNames for TDES2Internal {
     const ECB_ALG_NAME: &'static str = "TDES2_ECB";
     const GCM_ALG_NAME: &'static str = "";
     const GMAC_ALG_NAME: &'static str = "";
+    const OFB_ALG_NAME: &'static str = "TDES2_OFB";
+}
+
+impl KWNames for TDES2Internal {
     /// TKW-AD only: the engine decrypts only, so no wrapper is made over it.
     const KW_ALG_NAME: &'static str = "TDES2_TKW";
     const KWP_ALG_NAME: &'static str = "";
-    const OFB_ALG_NAME: &'static str = "TDES2_OFB";
 }
 
 impl core::fmt::Debug for TDES2Internal {

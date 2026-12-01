@@ -34,7 +34,7 @@ use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
 use bouncycastle_symmetric::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use bouncycastle_symmetric::modes::{
     Blocks, CBC, CBC_CS_FINAL_LEN, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames, CCM_Packet, CFB, CFB8,
-    CMAC, CTR, GCM, GCM_SIV, GMAC, KW, KWP, OFB,
+    CMAC, CTR, GCM, GCM_SIV, GMAC, KW, KW_INV, KWP, KWP_INV, OFB,
 };
 use bouncycastle_symmetric::padding::{NoPadding, PKCS7};
 
@@ -72,10 +72,13 @@ pub fn construction<P: Permutation<KEY_LEN> + CBCCSNames, const KEY_LEN: usize>(
     suite::<P, Packet, KEY_LEN>(P::CCM_ALG_NAME);
     suite::<P, KW, KEY_LEN>(P::KW_ALG_NAME);
     suite::<P, KWP, KEY_LEN>(P::KWP_ALG_NAME);
+    suite::<P, KW_INV, KEY_LEN>(P::KW_INV_ALG_NAME);
+    suite::<P, KWP_INV, KEY_LEN>(P::KWP_INV_ALG_NAME);
 }
 
 /// The key-wrap suite: round trips, the length helpers, the error cases and tamper rejection, at
-/// an aligned and an unaligned length and KWP's single-block case.
+/// an aligned and an unaligned length and KWP's single-block case, for the forward-cipher and the
+/// inverse-cipher forms alike.
 pub fn key_wrap<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     let tf = TestFrameworkKeyWrap::new();
     tf.test::<KEY_LEN, 16, 24, BlockCipherKey<P, KW>>();
@@ -83,6 +86,11 @@ pub fn key_wrap<P: Permutation<KEY_LEN>, const KEY_LEN: usize>() {
     tf.test::<KEY_LEN, 7, 16, BlockCipherKey<P, KWP>>();
     tf.test::<KEY_LEN, 20, 32, BlockCipherKey<P, KWP>>();
     tf.test::<KEY_LEN, 32, 40, BlockCipherKey<P, KWP>>();
+    tf.test::<KEY_LEN, 16, 24, BlockCipherKey<P, KW_INV>>();
+    tf.test::<KEY_LEN, 32, 40, BlockCipherKey<P, KW_INV>>();
+    tf.test::<KEY_LEN, 7, 16, BlockCipherKey<P, KWP_INV>>();
+    tf.test::<KEY_LEN, 20, 32, BlockCipherKey<P, KWP_INV>>();
+    tf.test::<KEY_LEN, 32, 40, BlockCipherKey<P, KWP_INV>>();
 }
 
 /// The block-cipher suite over `CBC<Blocks>` and the ECB suite over `ECB<Blocks>`.

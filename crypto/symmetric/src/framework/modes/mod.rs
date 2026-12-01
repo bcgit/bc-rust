@@ -25,6 +25,7 @@
 //! | OFB | [`ofb`] | SP 800-38A Sec 6.4 | Output Feedback. Keystream from the IV alone, serial in both directions |
 //! | KW | [`kw`] | SP 800-38F Sec 6.2 | Key Wrap (RFC 3394). **Authenticated**, deterministic, no IV; whole 8-byte semiblocks only |
 //! | KWP | [`kwp`] | SP 800-38F Sec 6.3 | Key Wrap with Padding (RFC 5649). As KW, for data of any length |
+//! | KW_INV, KWP_INV | [`kw`], [`kwp`] | SP 800-38F Sec 5.1 | KW and KWP with the inverse cipher as the designated cipher function. Only where a protocol or a validation asks for it |
 //! | TKW | [`tkw`] | SP 800-38F Sec 7 | TDEA Key Wrap: KW at 64-bit blocks and 32-bit semiblocks. **Legacy only** |
 //! | XTS | [`xts`] | SP 800-38E (IEEE Std 1619-2007) | XEX with ciphertext stealing, for storage: one data unit at a time under a tweak, no expansion |
 //!
@@ -70,7 +71,7 @@
 //! Each mode is also a **mode type** -- [`CBC`], [`CBC_CS1`], [`CBC_CS2`], [`CBC_CS3`] (and its
 //! other name [`CTS`]), [`CCM`], [`CCM_Packet`], [`CFB`], [`CFB8`],
 //! [`CTR`], [`GCM`], [`GCM_SIV`], [`OFB`], [`hazmat::ecb::ECB`], the MACs [`CMAC`] and [`GMAC`], and the key
-//! wraps [`KW`], [`KWP`] and [`TKW`] -- the `M` a mode-bound key such as
+//! wraps [`KW`], [`KWP`], [`KW_INV`], [`KWP_INV`] and [`TKW`] -- the `M` a mode-bound key such as
 //! `bouncycastle_symmetric::aes::AES128Key<M>` is parameterised by. The mode type implements the hazmat mode
 //! traits of [`bouncycastle_core::hazmat`], which is how a key hands out the mode's encryptors and
 //! decryptors through the role traits of `bouncycastle_core::symmetric_key`; a key is bound to one
@@ -242,9 +243,9 @@ pub use gcm_siv::{GCM_SIV, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 #[doc(no_inline)]
 pub use gmac::{GMAC, GMACWorker};
 #[doc(no_inline)]
-pub use kw::{KW, KW_BLOCK_LEN, KWWorker, SEMIBLOCK_LEN};
+pub use kw::{KW, KW_BLOCK_LEN, KW_INV, KWInvNames, KWNames, KWWorker, SEMIBLOCK_LEN};
 #[doc(no_inline)]
-pub use kwp::{KWP, KWPWorker};
+pub use kwp::{KWP, KWP_INV, KWPWorker};
 #[doc(no_inline)]
 pub use ofb::{OFB, OFBWorker};
 #[doc(no_inline)]
@@ -288,11 +289,6 @@ pub trait ModeNames {
     const GCM_ALG_NAME: &'static str;
     /// Reported by [`GMACWorker`].
     const GMAC_ALG_NAME: &'static str;
-    /// Reported by [`KWWorker`] over a 128-bit block and by [`TKWWorker`] over a 64-bit one: a permutation
-    /// has one block length, so one key-wrap algorithm.
-    const KW_ALG_NAME: &'static str;
-    /// Reported by [`KWPWorker`].
-    const KWP_ALG_NAME: &'static str;
     /// Reported by [`OFBWorker`], through its keystream.
     const OFB_ALG_NAME: &'static str;
 }

@@ -1,8 +1,9 @@
 //! Type aliases for AES Key Wrap, KW (NIST SP 800-38F Sec 6.2; RFC 3394), and AES Key Wrap with
-//! Padding, KWP (Sec 6.3; RFC 5649). The docs are on [`AES_KW_128`], which the module root
-//! re-exports.
+//! Padding, KWP (Sec 6.3; RFC 5649), and their inverse-cipher forms (Sec 5.1). The docs are on
+//! [`AES_KW_128`] and [`AES_KW_INV_128`], which the module root re-exports.
 
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
+use crate::modes::hazmat::inverse_cipher::InverseCipher;
 use crate::modes::{KWPWorker, KWWorker};
 
 /// AES-128 Key Wrap (SP 800-38F KW; RFC 3394 with a 128-bit KEK): the worker an
@@ -132,3 +133,35 @@ pub type AES_KWP_192<'k, Dir> = KWPWorker<'k, AES192Internal, Dir>;
 /// [`AES_KWP_128`].
 #[allow(non_camel_case_types)]
 pub type AES_KWP_256<'k, Dir> = KWPWorker<'k, AES256Internal, Dir>;
+
+/// AES-128 Key Wrap with the inverse cipher, AES decryption, as the designated cipher function
+/// (SP 800-38F Sec 5.1): the worker an `AES128Key<KW_INV>` hands out. Its ciphertexts are not
+/// [`AES_KW_128`]'s, and neither unwraps the other's.
+///
+/// Take it only where a protocol or a validation asks for the inverse cipher (CAVP's `*_inv`
+/// vectors, ACVP's `kwCipher: "inverse"`); see
+/// [`modes::kw`](crate::modes::kw#the-inverse-cipher-variant) for an example. `AES128Key<KWP_INV>`
+/// hands out [`AES_KWP_INV_128`]. Key and worker sizes are [`AES_KW_128`]'s.
+#[allow(non_camel_case_types)]
+pub type AES_KW_INV_128<'k, Dir> = KWWorker<'k, InverseCipher<AES128Internal>, Dir>;
+
+/// AES-192 Key Wrap with the inverse cipher. See [`AES_KW_INV_128`].
+#[allow(non_camel_case_types)]
+pub type AES_KW_INV_192<'k, Dir> = KWWorker<'k, InverseCipher<AES192Internal>, Dir>;
+
+/// AES-256 Key Wrap with the inverse cipher. See [`AES_KW_INV_128`].
+#[allow(non_camel_case_types)]
+pub type AES_KW_INV_256<'k, Dir> = KWWorker<'k, InverseCipher<AES256Internal>, Dir>;
+
+/// AES-128 Key Wrap with Padding with the inverse cipher: the worker an `AES128Key<KWP_INV>`
+/// hands out. See [`AES_KW_INV_128`].
+#[allow(non_camel_case_types)]
+pub type AES_KWP_INV_128<'k, Dir> = KWPWorker<'k, InverseCipher<AES128Internal>, Dir>;
+
+/// AES-192 Key Wrap with Padding with the inverse cipher. See [`AES_KW_INV_128`].
+#[allow(non_camel_case_types)]
+pub type AES_KWP_INV_192<'k, Dir> = KWPWorker<'k, InverseCipher<AES192Internal>, Dir>;
+
+/// AES-256 Key Wrap with Padding with the inverse cipher. See [`AES_KW_INV_128`].
+#[allow(non_camel_case_types)]
+pub type AES_KWP_INV_256<'k, Dir> = KWPWorker<'k, InverseCipher<AES256Internal>, Dir>;

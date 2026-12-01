@@ -99,6 +99,41 @@
 //! difference from the literal steps is that no semiblocks are copied between them. The step
 //! counter `t` and the values of `A` and every `R` at every step are identical.
 //!
+//! # The inverse-cipher variant
+//!
+//! SP 800-38F Sec 5.1 makes the direction of the block cipher part of the choice of cipher and
+//! KEK: "either the forward transformation or the inverse transformation is specified as the
+//! designated cipher function, denoted CIPH_K". [`KW`] designates the forward cipher, as RFC 3394
+//! does; [`KW_INV`] designates the inverse cipher, so that wrapping runs the permutation's
+//! decryption and unwrapping its encryption. Everything else is the same algorithm. The two give
+//! different ciphertexts and neither unwraps the other's, so take `KW_INV` only where a protocol
+//! or a validation asks for it (CAVP's `*_inv` vectors, ACVP's `kwCipher: "inverse"`).
+//!
+//! ```
+//! use bouncycastle_symmetric::aes::AES128Key;
+//! use bouncycastle_symmetric::modes::{KW, KW_INV};
+//! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+//! use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey};
+//! use bouncycastle_core::hex;
+//!
+//! // COUNT = 0 of CAVP's KW_AE_128_inv.txt.
+//! let kek_bytes: [u8; 16] = hex::decode_array("e88ba734ea243480a6129366753b58eb").unwrap();
+//! let material = KeyMaterial::<16>::from_bytes_as_type(&kek_bytes, KeyType::SymmetricCipherKey)
+//!     .expect("a 16-byte symmetric cipher key");
+//! let kek = AES128Key::<KW_INV>::from_key_material(&material).expect("a valid AES-128 KEK");
+//!
+//! let key_data = hex::decode("d140ac16a44c1c2b3f47037ea8898a3e").unwrap();
+//! let to_wrap = KeyMaterial::<64>::from_bytes_as_type(&key_data, KeyType::SymmetricCipherKey)
+//!     .expect("the key to wrap");
+//! let wrapped: [u8; 24] = kek.wrap_key(&to_wrap).expect("wrapping");
+//! assert_eq!(hex::encode(wrapped), "600861ee14320006f0ae55c46d5e1ebf3303751df7f038df");
+//! assert_eq!(kek.unwrap_key::<16, 24>(&wrapped).expect("unwrapping")[..], key_data[..]);
+//!
+//! // A forward-cipher key over the same bytes rejects it.
+//! let forward = AES128Key::<KW>::from_key_material(&material).expect("a valid AES-128 KEK");
+//! assert!(forward.unwrap_key::<16, 24>(&wrapped).is_err());
+//! ```
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! ## KW is for keys, and for data that behaves like one
@@ -107,6 +142,12 @@
 //! repeats -- but means that wrapping the same data twice under the same KEK is visible as two
 //! equal ciphertexts. Use an AEAD for data that may repeat, and use KW where the format calls for
 //! it (CMS, JOSE, PKCS#11 and the like).
+//!
+//! ## Both parties must agree on the designated cipher function
+//!
+//! Which direction is the designated cipher function is not recorded in the ciphertext. A
+//! wrapping made under [`KW_INV`] fails the integrity check under [`KW`] and the other way round,
+//! which is safe but looks exactly like a forgery or a wrong KEK.
 //!
 //! ## The KEK should be at least as strong as what it protects
 //!
@@ -125,7 +166,7 @@
 //! [`KeyWrappingKey`]: bouncycastle_core::symmetric_key::KeyWrappingKey
 //! [`KeyUnwrappingKey`]: bouncycastle_core::symmetric_key::KeyUnwrappingKey
 
-use super::ModeNames;
+use super::hazmat::inverse_cipher::InverseCipher;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
@@ -137,6 +178,30 @@ use bouncycastle_core::traits::{Algorithm, KeyUnwrapper, KeyWrapper};
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
 use core::marker::PhantomData;
+
+/// The names of the key wraps over a permutation, which a key bound to one of them, and its
+/// workers, report as their [`ALG_NAME`](Algorithm::ALG_NAME). A permutation has the key-wrap
+/// modes only if it implements this trait.
+pub trait KWNames {
+    /// Reported by [`KWWorker`] over a 128-bit block and by
+    /// [`TKWWorker`](super::tkw::TKWWorker) over a 64-bit one: a permutation has one block
+    /// length, so one key-wrap algorithm.
+    const KW_ALG_NAME: &'static str;
+    /// Reported by [`KWPWorker`](super::kwp::KWPWorker). Empty for a permutation with no KWP, as
+    /// one with a 64-bit block.
+    const KWP_ALG_NAME: &'static str;
+}
+
+/// The names of the inverse-cipher key wraps over a permutation, which a [`KW_INV`] or
+/// [`KWP_INV`](super::kwp::KWP_INV) key, and its workers, report as their
+/// [`ALG_NAME`](Algorithm::ALG_NAME). A permutation has those modes only if it is a 128-bit
+/// [`BlockPermutation`] and implements this trait.
+pub trait KWInvNames {
+    /// The name under [`KW_INV`].
+    const KW_INV_ALG_NAME: &'static str;
+    /// The name under [`KWP_INV`](super::kwp::KWP_INV).
+    const KWP_INV_ALG_NAME: &'static str;
+}
 
 /// The block length, in bytes, of the permutation under KW and KWP. SP 800-38F Sec 5.1: "For KW
 /// and KWP, the underlying block cipher shall be approved, and the block size shall be 128 bits."
@@ -270,7 +335,7 @@ pub struct KW;
 
 impl<P> Mode<P> for KW
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames + Clone,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames + Clone,
 {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
@@ -283,7 +348,7 @@ where
 
 impl<P, const KEK_LEN: usize> KeyWrapMode<P, KEK_LEN> for KW
 where
-    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWNames + Clone,
 {
     type Wrapper<'k>
         = KWWorker<'k, P, Encrypting>
@@ -303,10 +368,65 @@ where
 
 impl<P, const KEK_LEN: usize> KeyUnwrapMode<P, KEK_LEN> for KW
 where
-    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWNames + Clone,
 {
     type Unwrapper<'k>
         = KWWorker<'k, P, Decrypting>
+    where
+        P: 'k;
+
+    fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
+        KWWorker::from_perm(state)
+    }
+}
+
+/// KW with the inverse cipher as the designated cipher function (SP 800-38F Sec 5.1), as a key
+/// type names it: `AES128Key<KW_INV>`. Its key state is the keyed permutation with its directions
+/// swapped, [`InverseCipher`], and its workers are [`KWWorker`] over that. See
+/// [The inverse-cipher variant](self#the-inverse-cipher-variant).
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KW_INV;
+
+impl<P> Mode<P> for KW_INV
+where
+    P: BlockPermutation<KW_BLOCK_LEN> + KWInvNames + Clone,
+{
+    type KeyState = InverseCipher<P>;
+    const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
+    const ALG_NAME: &'static str = P::KW_INV_ALG_NAME;
+
+    fn key_state(perm: P) -> Self::KeyState {
+        InverseCipher::new(perm)
+    }
+}
+
+impl<P, const KEK_LEN: usize> KeyWrapMode<P, KEK_LEN> for KW_INV
+where
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWInvNames + Clone,
+{
+    type Wrapper<'k>
+        = KWWorker<'k, InverseCipher<P>, Encrypting>
+    where
+        P: 'k;
+
+    fn wrap_init<'k>(state: &'k Self::KeyState) -> Self::Wrapper<'k> {
+        const {
+            assert!(
+                !P::DECRYPT_ONLY,
+                "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no wrapper may be made over it"
+            )
+        };
+        KWWorker::from_perm(state)
+    }
+}
+
+impl<P, const KEK_LEN: usize> KeyUnwrapMode<P, KEK_LEN> for KW_INV
+where
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWInvNames + Clone,
+{
+    type Unwrapper<'k>
+        = KWWorker<'k, InverseCipher<P>, Decrypting>
     where
         P: 'k;
 
@@ -323,7 +443,7 @@ where
 /// [`KeyUnwrapper`]. See the module docs for usage and the security notes.
 pub struct KWWorker<'k, P, Dir>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     perm: &'k P,
     _dir: PhantomData<Dir>,
@@ -331,7 +451,7 @@ where
 
 impl<'k, P, Dir> KWWorker<'k, P, Dir>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     /// Over an already-keyed permutation, which the worker borrows: what [`KW`]'s mode impls
     /// build for a key's roles.
@@ -342,9 +462,9 @@ where
 
 impl<'k, P, Dir> Algorithm for KWWorker<'k, P, Dir>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
-    /// The permutation's name for this mode, [`ModeNames::KW_ALG_NAME`].
+    /// The permutation's name for this mode, [`KWNames::KW_ALG_NAME`].
     const ALG_NAME: &'static str = P::KW_ALG_NAME;
     /// KW does not change the strength of the underlying cipher.
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
@@ -352,7 +472,7 @@ where
 
 impl<'k, P> KeyWrapper for KWWorker<'k, P, Encrypting>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     /// KW-AE with the lengths fixed at compile time. `KEY_LEN` must be a valid KW plaintext
     /// length and `CT_LEN` one semiblock more; anything else fails to compile.
@@ -413,7 +533,7 @@ where
 
 impl<'k, P> KeyUnwrapper for KWWorker<'k, P, Decrypting>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     /// KW-AD with the lengths fixed at compile time; the same pairs as
     /// [`wrap_key_out`](KeyWrapper::wrap_key_out) are accepted.

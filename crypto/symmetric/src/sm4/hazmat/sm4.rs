@@ -1,7 +1,7 @@
 //! The encryption and decryption algorithm (GB/T 32907-2016, as described in
 //! draft-ribose-cfrg-sm4-10 Sec 6 and Sec 7), and the public engine type.
 
-use crate::modes::{CBCCSNames, ModeNames};
+use crate::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 use crate::sm4::sbox::tau;
 use crate::sm4::schedule::{RoundKeys, expand};
 use crate::sm4::{BLOCK_LEN, KEY_LEN, LANES};
@@ -261,9 +261,17 @@ impl ModeNames for SM4Internal {
     const ECB_ALG_NAME: &'static str = "SM4_ECB";
     const GCM_ALG_NAME: &'static str = "SM4_GCM";
     const GMAC_ALG_NAME: &'static str = "SM4_GMAC";
+    const OFB_ALG_NAME: &'static str = "SM4_OFB";
+}
+
+impl KWNames for SM4Internal {
     const KW_ALG_NAME: &'static str = "SM4_KW";
     const KWP_ALG_NAME: &'static str = "SM4_KWP";
-    const OFB_ALG_NAME: &'static str = "SM4_OFB";
+}
+
+impl KWInvNames for SM4Internal {
+    const KW_INV_ALG_NAME: &'static str = "SM4_KW_INV";
+    const KWP_INV_ALG_NAME: &'static str = "SM4_KWP_INV";
 }
 
 impl CBCCSNames for SM4Internal {

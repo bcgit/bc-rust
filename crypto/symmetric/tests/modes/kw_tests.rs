@@ -15,7 +15,7 @@ use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWra
 use bouncycastle_core::traits::{KeyUnwrapper, KeyWrapper};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_symmetric::BlockCipherKey;
-use bouncycastle_symmetric::modes::{KW, KWP, KWPWorker, KWWorker, ModeNames};
+use bouncycastle_symmetric::modes::{KW, KWNames, KWP, KWPWorker, KWWorker};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 use common::{TOY_LEN, Toy, toy_key};
 

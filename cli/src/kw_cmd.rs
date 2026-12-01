@@ -52,8 +52,7 @@ use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::core::symmetric_key::{KeyUnwrappingKey, KeyWrappingKey};
 use bouncycastle::symmetric::BlockCipherKey;
-use bouncycastle::symmetric::modes::ModeNames;
-use bouncycastle::symmetric::modes::{KW, KWP};
+use bouncycastle::symmetric::modes::{KW, KWNames, KWP};
 use std::process::exit;
 
 /// KW under a `KEY_LEN`-byte key-encryption key for the permutation `P`; `alg` names the cipher
@@ -65,7 +64,7 @@ pub(crate) fn kw_cmd<P, const KEY_LEN: usize>(
     output_hex: bool,
     alg: &str,
 ) where
-    P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEY_LEN, 16> + KWNames + Clone,
 {
     let alg = format!("{alg}-KW");
     run::<_, KEY_LEN>(
@@ -85,7 +84,7 @@ pub(crate) fn kwp_cmd<P, const KEY_LEN: usize>(
     output_hex: bool,
     alg: &str,
 ) where
-    P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEY_LEN, 16> + KWNames + Clone,
 {
     let alg = format!("{alg}-KWP");
     run::<_, KEY_LEN>(

@@ -1,4 +1,4 @@
-//! Each mode reports the [`ModeNames`] or [`CBCCSNames`] constant for *its* mode, and the wrappers
+//! Each mode reports the [`ModeNames`], [`KWNames`] or [`CBCCSNames`] constant for *its* mode, and the wrappers
 //! forward it.
 //!
 //! The toy gives every mode a different name, so a mode that read another mode's constant -- CFB's
@@ -14,8 +14,8 @@ use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{
     Blocks, CBC, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames, CBCCSWorker, CBCWorker, CCM, CCM_Packet,
     CCMPacketDecryptor, CCMPacketEncryptor, CFB, CFB8, CFB8Worker, CFBWorker, CMACWorker, CS1, CS2,
-    CS3, CTR, CTRWorker, CTS, GCMWorker, GMACWorker, KWPWorker, KWWorker, ModeNames, OFB,
-    OFBWorker,
+    CS3, CTR, CTRWorker, CTS, GCMWorker, GMACWorker, KWInvNames, KWNames, KWPWorker, KWWorker,
+    ModeNames, OFB, OFBWorker,
 };
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
@@ -46,6 +46,8 @@ fn the_toy_names_every_mode_differently() {
         Toy::GMAC_ALG_NAME,
         Toy::KW_ALG_NAME,
         Toy::KWP_ALG_NAME,
+        Toy::KW_INV_ALG_NAME,
+        Toy::KWP_INV_ALG_NAME,
         Toy::OFB_ALG_NAME,
     ];
     for (i, a) in names.iter().enumerate() {

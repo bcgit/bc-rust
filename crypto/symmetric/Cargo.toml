@@ -142,6 +142,10 @@ name = "modes_gmac_tests"
 path = "tests/modes/gmac_tests.rs"
 
 [[test]]
+name = "modes_inverse_cipher_tests"
+path = "tests/modes/inverse_cipher_tests.rs"
+
+[[test]]
 name = "modes_kw_tests"
 path = "tests/modes/kw_tests.rs"
 

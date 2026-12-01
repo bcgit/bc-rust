@@ -21,7 +21,7 @@ use bouncycastle_symmetric::aes::{
     AES_KW_128, AES_KW_192, AES_KW_256, AES_KWP_128, AES_KWP_192, AES_KWP_256, AES128Key,
     AES192Key, AES256Key,
 };
-use bouncycastle_symmetric::modes::{KW, KWP, ModeNames};
+use bouncycastle_symmetric::modes::{KW, KWNames, KWP};
 use bouncycastle_symmetric::{Decrypting, Encrypting};
 
 fn bytes<const N: usize>(hex_str: &str) -> [u8; N] {

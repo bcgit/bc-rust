@@ -25,16 +25,17 @@ pub mod stream;
 pub mod wycheproof;
 
 use bouncycastle_core::hazmat::ElectronicCodeBook;
-use bouncycastle_symmetric::modes::ModeNames;
+use bouncycastle_symmetric::modes::{KWInvNames, KWNames, ModeNames};
 
 /// What every suite here asks of the permutation: a 128-bit block, the key length the suite is
-/// instantiated at, and the mode names.
+/// instantiated at, and its names under every mode, the key wraps and their inverse-cipher forms
+/// included.
 pub trait Permutation<const KEY_LEN: usize>:
-    ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone
+    ElectronicCodeBook<KEY_LEN, 16> + ModeNames + KWNames + KWInvNames + Clone
 {
 }
 
 impl<P, const KEY_LEN: usize> Permutation<KEY_LEN> for P where
-    P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone
+    P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + KWNames + KWInvNames + Clone
 {
 }

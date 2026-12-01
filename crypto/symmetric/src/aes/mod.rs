@@ -27,7 +27,8 @@
 //! * [`AES_GCM_128`]
 //! * [`AES_GCM_SIV_128_Key`], a key rather than a worker: the mode takes whole messages only
 //! * [`AES_GMAC_128`], a nonce-based MAC rather than a cipher
-//! * [`AES_KW_128`] and [`AES_KWP_128`], key wraps rather than ciphers
+//! * [`AES_KW_128`] and [`AES_KWP_128`], key wraps rather than ciphers, and their inverse-cipher
+//!   forms [`AES_KW_INV_128`] and [`AES_KWP_INV_128`]
 //! * [`AES_OFB_128`]
 //! * [`XTS_AES_128_Key`], for storage: one data unit at a time, in place, under a tweak
 //!
@@ -299,6 +300,9 @@ pub use gcm::{AES_GCM_128, AES_GCM_192, AES_GCM_256};
 pub use gcm_siv::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key};
 pub use gmac::{AES_GMAC_128, AES_GMAC_192, AES_GMAC_256};
 pub use key::{AES128Key, AES192Key, AES256Key};
-pub use kw::{AES_KW_128, AES_KW_192, AES_KW_256, AES_KWP_128, AES_KWP_192, AES_KWP_256};
+pub use kw::{
+    AES_KW_128, AES_KW_192, AES_KW_256, AES_KW_INV_128, AES_KW_INV_192, AES_KW_INV_256,
+    AES_KWP_128, AES_KWP_192, AES_KWP_256, AES_KWP_INV_128, AES_KWP_INV_192, AES_KWP_INV_256,
+};
 pub use ofb::{AES_OFB_128, AES_OFB_192, AES_OFB_256};
 pub use xts::{XTS_AES_128_Key, XTS_AES_256_Key};

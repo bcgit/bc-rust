@@ -19,7 +19,7 @@ use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
-use bouncycastle_symmetric::modes::{CBCCSNames, ModeNames};
+use bouncycastle_symmetric::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 
 /// Key and block length of [`ToyBlockCipher`]: the same as AES-128, so the toy exercises the same
 /// shapes a real cipher would.
@@ -47,9 +47,17 @@ impl ModeNames for ToyBlockCipher {
     const ECB_ALG_NAME: &'static str = "ToyBlockCipher_ECB";
     const GCM_ALG_NAME: &'static str = "ToyBlockCipher_GCM";
     const GMAC_ALG_NAME: &'static str = "ToyBlockCipher_GMAC";
+    const OFB_ALG_NAME: &'static str = "ToyBlockCipher_OFB";
+}
+
+impl KWNames for ToyBlockCipher {
     const KW_ALG_NAME: &'static str = "ToyBlockCipher_KW";
     const KWP_ALG_NAME: &'static str = "ToyBlockCipher_KWP";
-    const OFB_ALG_NAME: &'static str = "ToyBlockCipher_OFB";
+}
+
+impl KWInvNames for ToyBlockCipher {
+    const KW_INV_ALG_NAME: &'static str = "ToyBlockCipher_KW_INV";
+    const KWP_INV_ALG_NAME: &'static str = "ToyBlockCipher_KWP_INV";
 }
 
 impl CBCCSNames for ToyBlockCipher {

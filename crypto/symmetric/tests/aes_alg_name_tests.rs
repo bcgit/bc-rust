@@ -16,8 +16,9 @@ use bouncycastle_symmetric::aes::{
     AES_CBC_128, AES_CBC_192, AES_CBC_256, AES_CCM_128, AES_CCM_192, AES_CCM_256, AES_CFB_128,
     AES_CFB_192, AES_CFB_256, AES_CFB8_128, AES_CFB8_192, AES_CFB8_256, AES_CMAC_128, AES_CMAC_192,
     AES_CMAC_256, AES_CTR_128, AES_CTR_192, AES_CTR_256, AES_GCM_128, AES_GCM_192, AES_GCM_256,
-    AES_GMAC_128, AES_GMAC_192, AES_GMAC_256, AES_KW_128, AES_KW_192, AES_KW_256, AES_KWP_128,
-    AES_KWP_192, AES_KWP_256, AES_OFB_128, AES_OFB_192, AES_OFB_256, AES128Key,
+    AES_GMAC_128, AES_GMAC_192, AES_GMAC_256, AES_KW_128, AES_KW_192, AES_KW_256, AES_KW_INV_128,
+    AES_KW_INV_192, AES_KW_INV_256, AES_KWP_128, AES_KWP_192, AES_KWP_256, AES_KWP_INV_128,
+    AES_KWP_INV_192, AES_KWP_INV_256, AES_OFB_128, AES_OFB_192, AES_OFB_256, AES128Key,
 };
 use bouncycastle_symmetric::aes::{
     AES_CBC_CS1_128, AES_CBC_CS1_192, AES_CBC_CS1_256, AES_CBC_CS2_128, AES_CBC_CS2_192,
@@ -179,6 +180,24 @@ fn kw_kwp() {
     check::<AES_KWP_128<'_, Encrypting>, AES_KWP_128<'_, Decrypting>>("AES_KWP_128", _128bit);
     check::<AES_KWP_192<'_, Encrypting>, AES_KWP_192<'_, Decrypting>>("AES_KWP_192", _192bit);
     check::<AES_KWP_256<'_, Encrypting>, AES_KWP_256<'_, Decrypting>>("AES_KWP_256", _256bit);
+    check::<AES_KW_INV_128<'_, Encrypting>, AES_KW_INV_128<'_, Decrypting>>(
+        "AES_KW_INV_128", _128bit,
+    );
+    check::<AES_KW_INV_192<'_, Encrypting>, AES_KW_INV_192<'_, Decrypting>>(
+        "AES_KW_INV_192", _192bit,
+    );
+    check::<AES_KW_INV_256<'_, Encrypting>, AES_KW_INV_256<'_, Decrypting>>(
+        "AES_KW_INV_256", _256bit,
+    );
+    check::<AES_KWP_INV_128<'_, Encrypting>, AES_KWP_INV_128<'_, Decrypting>>(
+        "AES_KWP_INV_128", _128bit,
+    );
+    check::<AES_KWP_INV_192<'_, Encrypting>, AES_KWP_INV_192<'_, Decrypting>>(
+        "AES_KWP_INV_192", _192bit,
+    );
+    check::<AES_KWP_INV_256<'_, Encrypting>, AES_KWP_INV_256<'_, Decrypting>>(
+        "AES_KWP_INV_256", _256bit,
+    );
 }
 
 fn key_for<M: Mode<AES128Internal>>() -> AES128Key<M> {

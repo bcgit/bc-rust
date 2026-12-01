@@ -65,7 +65,9 @@
 //! depend on the length field, but that field is public once unwrapping succeeds and never more
 //! than 7 bytes; there is no padding oracle to protect because the failure is the same either way.)
 
-use super::ModeNames;
+use super::KWNames;
+use super::hazmat::inverse_cipher::InverseCipher;
+use super::kw::KWInvNames;
 use super::kw::{KW_BLOCK_LEN, SEMIBLOCK_LEN, w, w_inv};
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
@@ -117,7 +119,7 @@ pub struct KWP;
 
 impl<P> Mode<P> for KWP
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames + Clone,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames + Clone,
 {
     type KeyState = P;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
@@ -130,7 +132,7 @@ where
 
 impl<P, const KEK_LEN: usize> KeyWrapMode<P, KEK_LEN> for KWP
 where
-    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWNames + Clone,
 {
     type Wrapper<'k>
         = KWPWorker<'k, P, Encrypting>
@@ -150,10 +152,66 @@ where
 
 impl<P, const KEK_LEN: usize> KeyUnwrapMode<P, KEK_LEN> for KWP
 where
-    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + ModeNames + Clone,
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWNames + Clone,
 {
     type Unwrapper<'k>
         = KWPWorker<'k, P, Decrypting>
+    where
+        P: 'k;
+
+    fn unwrap_init<'k>(state: &'k Self::KeyState) -> Self::Unwrapper<'k> {
+        KWPWorker::from_perm(state)
+    }
+}
+
+/// KWP with the inverse cipher as the designated cipher function (SP 800-38F Sec 5.1), as a key
+/// type names it: `AES128Key<KWP_INV>`. As [`KW_INV`](super::kw::KW_INV): its key state is
+/// [`InverseCipher`] over the keyed permutation, and its workers are [`KWPWorker`] over that,
+/// so the single-block case of Algorithm 5 step 5 runs the inverse cipher as well. See
+/// [the KW docs](super::kw#the-inverse-cipher-variant) for when to use it.
+#[allow(non_camel_case_types)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KWP_INV;
+
+impl<P> Mode<P> for KWP_INV
+where
+    P: BlockPermutation<KW_BLOCK_LEN> + KWInvNames + Clone,
+{
+    type KeyState = InverseCipher<P>;
+    const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
+    const ALG_NAME: &'static str = P::KWP_INV_ALG_NAME;
+
+    fn key_state(perm: P) -> Self::KeyState {
+        InverseCipher::new(perm)
+    }
+}
+
+impl<P, const KEK_LEN: usize> KeyWrapMode<P, KEK_LEN> for KWP_INV
+where
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWInvNames + Clone,
+{
+    type Wrapper<'k>
+        = KWPWorker<'k, InverseCipher<P>, Encrypting>
+    where
+        P: 'k;
+
+    fn wrap_init<'k>(state: &'k Self::KeyState) -> Self::Wrapper<'k> {
+        const {
+            assert!(
+                !P::DECRYPT_ONLY,
+                "this permutation decrypts only (BlockPermutation::DECRYPT_ONLY): no wrapper may be made over it"
+            )
+        };
+        KWPWorker::from_perm(state)
+    }
+}
+
+impl<P, const KEK_LEN: usize> KeyUnwrapMode<P, KEK_LEN> for KWP_INV
+where
+    P: ElectronicCodeBook<KEK_LEN, KW_BLOCK_LEN> + KWInvNames + Clone,
+{
+    type Unwrapper<'k>
+        = KWPWorker<'k, InverseCipher<P>, Decrypting>
     where
         P: 'k;
 
@@ -167,7 +225,7 @@ where
 /// direction in `Dir`, as [`KWWorker`](super::kw::KWWorker) does. See the module docs.
 pub struct KWPWorker<'k, P, Dir>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     perm: &'k P,
     _dir: PhantomData<Dir>,
@@ -175,7 +233,7 @@ where
 
 impl<'k, P, Dir> KWPWorker<'k, P, Dir>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     /// Over an already-keyed permutation, which the worker borrows: what [`KWP`]'s mode impls
     /// build for a key's roles.
@@ -186,9 +244,9 @@ where
 
 impl<'k, P, Dir> Algorithm for KWPWorker<'k, P, Dir>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
-    /// The permutation's name for this mode, [`ModeNames::KWP_ALG_NAME`].
+    /// The permutation's name for this mode, [`KWNames::KWP_ALG_NAME`].
     const ALG_NAME: &'static str = P::KWP_ALG_NAME;
     /// KWP does not change the strength of the underlying cipher.
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
@@ -196,7 +254,7 @@ where
 
 impl<'k, P> KeyWrapper for KWPWorker<'k, P, Encrypting>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     /// KWP-AE with the lengths fixed at compile time. `KEY_LEN` may be anything from 1 to
     /// 2^32 - 1 and `CT_LEN` must be `KEY_LEN` rounded up to a multiple of 8, plus 8; anything
@@ -269,7 +327,7 @@ where
 
 impl<'k, P> KeyUnwrapper for KWPWorker<'k, P, Decrypting>
 where
-    P: BlockPermutation<KW_BLOCK_LEN> + ModeNames,
+    P: BlockPermutation<KW_BLOCK_LEN> + KWNames,
 {
     /// KWP-AD with the lengths fixed at compile time; the same pairs as
     /// [`wrap_key_out`](KeyWrapper::wrap_key_out) are accepted.

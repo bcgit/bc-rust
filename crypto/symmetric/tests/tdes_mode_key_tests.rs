@@ -22,7 +22,9 @@ use bouncycastle_core_test_framework::symmetric_ciphers::{
 };
 use bouncycastle_rng::HashDRBG_SHA512;
 use bouncycastle_symmetric::modes::hazmat::ecb::ECB;
-use bouncycastle_symmetric::modes::{Blocks, CBC, CFB, CFB8, CMAC, CTR, ModeNames, OFB, TKW};
+use bouncycastle_symmetric::modes::{
+    Blocks, CBC, CFB, CFB8, CMAC, CTR, KWNames, ModeNames, OFB, TKW,
+};
 use bouncycastle_symmetric::padding::{NoPadding, PKCS7};
 use bouncycastle_symmetric::tdes::hazmat::{TDES2Internal, TDESInternal};
 use bouncycastle_symmetric::tdes::{

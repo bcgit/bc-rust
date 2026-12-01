@@ -5,7 +5,7 @@ use crate::camellia::schedule::{
     Camellia128Params, Camellia192Params, Camellia256Params, CamelliaParams, expand, k, ke, kw,
 };
 use crate::camellia::{BLOCK_LEN, LANES};
-use crate::modes::{CBCCSNames, ModeNames};
+use crate::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -317,9 +317,17 @@ impl ModeNames for Camellia128Internal {
     const ECB_ALG_NAME: &'static str = "Camellia_ECB_128";
     const GCM_ALG_NAME: &'static str = "Camellia_GCM_128";
     const GMAC_ALG_NAME: &'static str = "Camellia_GMAC_128";
+    const OFB_ALG_NAME: &'static str = "Camellia_OFB_128";
+}
+
+impl KWNames for Camellia128Internal {
     const KW_ALG_NAME: &'static str = "Camellia_KW_128";
     const KWP_ALG_NAME: &'static str = "Camellia_KWP_128";
-    const OFB_ALG_NAME: &'static str = "Camellia_OFB_128";
+}
+
+impl KWInvNames for Camellia128Internal {
+    const KW_INV_ALG_NAME: &'static str = "Camellia_KW_INV_128";
+    const KWP_INV_ALG_NAME: &'static str = "Camellia_KWP_INV_128";
 }
 
 impl CBCCSNames for Camellia128Internal {
@@ -338,9 +346,17 @@ impl ModeNames for Camellia192Internal {
     const ECB_ALG_NAME: &'static str = "Camellia_ECB_192";
     const GCM_ALG_NAME: &'static str = "Camellia_GCM_192";
     const GMAC_ALG_NAME: &'static str = "Camellia_GMAC_192";
+    const OFB_ALG_NAME: &'static str = "Camellia_OFB_192";
+}
+
+impl KWNames for Camellia192Internal {
     const KW_ALG_NAME: &'static str = "Camellia_KW_192";
     const KWP_ALG_NAME: &'static str = "Camellia_KWP_192";
-    const OFB_ALG_NAME: &'static str = "Camellia_OFB_192";
+}
+
+impl KWInvNames for Camellia192Internal {
+    const KW_INV_ALG_NAME: &'static str = "Camellia_KW_INV_192";
+    const KWP_INV_ALG_NAME: &'static str = "Camellia_KWP_INV_192";
 }
 
 impl CBCCSNames for Camellia192Internal {
@@ -359,9 +375,17 @@ impl ModeNames for Camellia256Internal {
     const ECB_ALG_NAME: &'static str = "Camellia_ECB_256";
     const GCM_ALG_NAME: &'static str = "Camellia_GCM_256";
     const GMAC_ALG_NAME: &'static str = "Camellia_GMAC_256";
+    const OFB_ALG_NAME: &'static str = "Camellia_OFB_256";
+}
+
+impl KWNames for Camellia256Internal {
     const KW_ALG_NAME: &'static str = "Camellia_KW_256";
     const KWP_ALG_NAME: &'static str = "Camellia_KWP_256";
-    const OFB_ALG_NAME: &'static str = "Camellia_OFB_256";
+}
+
+impl KWInvNames for Camellia256Internal {
+    const KW_INV_ALG_NAME: &'static str = "Camellia_KW_INV_256";
+    const KWP_INV_ALG_NAME: &'static str = "Camellia_KWP_INV_256";
 }
 
 impl CBCCSNames for Camellia256Internal {

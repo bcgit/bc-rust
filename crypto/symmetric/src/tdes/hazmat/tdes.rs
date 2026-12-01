@@ -2,7 +2,7 @@
 //! Sec 3.1 and Sec 3.3.2, and the three-key engine type. The two-key engine is in
 //! [`super::tdes2`] and shares the checks defined here.
 
-use crate::modes::ModeNames;
+use crate::modes::{KWNames, ModeNames};
 use crate::tdes::des::{Subkeys, inverse_ip, ip, rounds};
 use crate::tdes::schedule::{PARITY_MASK, expand, is_weak};
 use crate::tdes::{BLOCK_LEN, KEY_LEN};
@@ -240,10 +240,13 @@ impl ModeNames for TDESInternal {
     const ECB_ALG_NAME: &'static str = "TDES_ECB";
     const GCM_ALG_NAME: &'static str = "";
     const GMAC_ALG_NAME: &'static str = "";
+    const OFB_ALG_NAME: &'static str = "TDES_OFB";
+}
+
+impl KWNames for TDESInternal {
     /// TKW, the TDEA key wrap of SP 800-38F Sec 7, is the key wrap of a 64-bit block.
     const KW_ALG_NAME: &'static str = "TDES_TKW";
     const KWP_ALG_NAME: &'static str = "";
-    const OFB_ALG_NAME: &'static str = "TDES_OFB";
 }
 
 impl core::fmt::Debug for TDESInternal {

@@ -75,7 +75,7 @@ use crate::aes::sbox::{inv_sbox, sbox};
 use crate::aes::schedule::{expand, round_key};
 use crate::aes::{AES128Params, AES192Params, AES256Params, AESParams};
 use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
-use crate::modes::{CBCCSNames, ModeNames};
+use crate::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -360,9 +360,17 @@ impl ModeNames for AES128Internal {
     const ECB_ALG_NAME: &'static str = "AES_ECB_128";
     const GCM_ALG_NAME: &'static str = "AES_GCM_128";
     const GMAC_ALG_NAME: &'static str = "AES_GMAC_128";
+    const OFB_ALG_NAME: &'static str = "AES_OFB_128";
+}
+
+impl KWNames for AES128Internal {
     const KW_ALG_NAME: &'static str = "AES_KW_128";
     const KWP_ALG_NAME: &'static str = "AES_KWP_128";
-    const OFB_ALG_NAME: &'static str = "AES_OFB_128";
+}
+
+impl KWInvNames for AES128Internal {
+    const KW_INV_ALG_NAME: &'static str = "AES_KW_INV_128";
+    const KWP_INV_ALG_NAME: &'static str = "AES_KWP_INV_128";
 }
 
 impl CBCCSNames for AES128Internal {
@@ -381,9 +389,17 @@ impl ModeNames for AES192Internal {
     const ECB_ALG_NAME: &'static str = "AES_ECB_192";
     const GCM_ALG_NAME: &'static str = "AES_GCM_192";
     const GMAC_ALG_NAME: &'static str = "AES_GMAC_192";
+    const OFB_ALG_NAME: &'static str = "AES_OFB_192";
+}
+
+impl KWNames for AES192Internal {
     const KW_ALG_NAME: &'static str = "AES_KW_192";
     const KWP_ALG_NAME: &'static str = "AES_KWP_192";
-    const OFB_ALG_NAME: &'static str = "AES_OFB_192";
+}
+
+impl KWInvNames for AES192Internal {
+    const KW_INV_ALG_NAME: &'static str = "AES_KW_INV_192";
+    const KWP_INV_ALG_NAME: &'static str = "AES_KWP_INV_192";
 }
 
 impl CBCCSNames for AES192Internal {
@@ -402,9 +418,17 @@ impl ModeNames for AES256Internal {
     const ECB_ALG_NAME: &'static str = "AES_ECB_256";
     const GCM_ALG_NAME: &'static str = "AES_GCM_256";
     const GMAC_ALG_NAME: &'static str = "AES_GMAC_256";
+    const OFB_ALG_NAME: &'static str = "AES_OFB_256";
+}
+
+impl KWNames for AES256Internal {
     const KW_ALG_NAME: &'static str = "AES_KW_256";
     const KWP_ALG_NAME: &'static str = "AES_KWP_256";
-    const OFB_ALG_NAME: &'static str = "AES_OFB_256";
+}
+
+impl KWInvNames for AES256Internal {
+    const KW_INV_ALG_NAME: &'static str = "AES_KW_INV_256";
+    const KWP_INV_ALG_NAME: &'static str = "AES_KWP_INV_256";
 }
 
 impl CBCCSNames for AES256Internal {
