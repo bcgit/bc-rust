@@ -505,7 +505,9 @@ them:
   in a `//!` block needs the key type and `KeyPairGenerator` imported in that block; `cargo test
   --doc --no-fail-fast` per crate finds what a `cargo check` cannot.
 - **The stand-alone crates under `dev_scripts/` are not workspace members** either: check each
-  with `cargo check --manifest-path dev_scripts/<harness>/Cargo.toml` after a public API change.
+  with `cargo check --manifest-path dev_scripts/<harness>/Cargo.toml` after a public API change. The
+  RSA constant-time harness needs a `--cfg` that its `.cargo/config.toml` sets, and cargo reads
+  that file by working directory: check it with `(cd dev_scripts/rsa_ct_harness && cargo check)`.
 - **`local/samples/` is a crate outside the workspace** that depends on the umbrella by path; it
   is rebuilt (`cargo build --examples` there) after any public API change, since nothing in the
   workspace compiles it.

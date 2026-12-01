@@ -1,0 +1,6 @@
+# The cfg that adds `bouncycastle_modexp::rsa::ct_harness`, which this harness is written
+# against, so that `cargo check` and `cargo build` run from this directory compile it.
+# `../check_rsa_ct.sh` sets the same flag through RUSTFLAGS. Cargo reads this file by working
+# directory, not by `--manifest-path`: from elsewhere, set RUSTFLAGS as the script does.
+[build]
+rustflags = ["--cfg", "bouncycastle_rsa_ct_harness"]
