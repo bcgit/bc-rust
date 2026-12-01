@@ -166,6 +166,7 @@ pub fn cbc_cs_agrees_with_cbc<P: Permutation<KEY_LEN> + CBCCSNames, const KEY_LE
         assert_eq!(&cs2.encrypt_iv(&iv, &msg).unwrap(), cs2_expected, "CBC-CS2, {len} bytes");
         assert_eq!(cs3.encrypt_iv(&iv, &msg).unwrap(), swapped, "CBC-CS3, {len} bytes");
         assert_eq!(cs1.decrypt(&iv, &in_order).unwrap(), msg, "CBC-CS1 decrypts, {len} bytes");
+        assert_eq!(cs2.decrypt(&iv, cs2_expected).unwrap(), msg, "CBC-CS2 decrypts, {len} bytes");
         assert_eq!(cs3.decrypt(&iv, &swapped).unwrap(), msg, "CBC-CS3 decrypts, {len} bytes");
     }
 }
