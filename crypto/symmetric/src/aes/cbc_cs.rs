@@ -179,6 +179,11 @@ pub type AES_CBC_CS3_256<'k, Dir> = CBCCSWorker<'k, AES256Internal, Dir, CS3>;
 
 /// AES-128 under CTS, ciphertext stealing as RFC 2040 Sec 8 defines it, which is CBC-CS3: the same
 /// type as [`AES_CBC_CS3_128`].
+///
+/// A message of exactly one block is its CBC encryption under the IV, as under every variant here.
+/// RFC 3962 Sec 5 encrypts such a block with the bare cipher instead ("simply encrypted with AES
+/// (also known as ECB mode)"), which is the same only under an all-zero IV, and pads a shorter
+/// input, which is refused here.
 #[allow(non_camel_case_types)]
 pub type AES_CTS_128<'k, Dir> = AES_CBC_CS3_128<'k, Dir>;
 

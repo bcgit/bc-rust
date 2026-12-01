@@ -232,3 +232,109 @@ fn the_engines_are_exactly_their_round_keys() {
     assert_eq!(size_of::<ARIA192Internal>(), 240);
     assert_eq!(size_of::<ARIA256Internal>(), 272);
 }
+
+/// Each ciphertext-stealing alias reports its variant's name, `CTS` reports CBC-CS3's, being that
+/// type, and the keys hand out exactly the aliased workers.
+#[test]
+fn cbc_cs() {
+    use SecurityStrength::*;
+    use bouncycastle_symmetric::aria::{
+        ARIA_CBC_CS1_128, ARIA_CBC_CS1_192, ARIA_CBC_CS1_256, ARIA_CBC_CS2_128, ARIA_CBC_CS2_192,
+        ARIA_CBC_CS2_256, ARIA_CBC_CS3_128, ARIA_CBC_CS3_192, ARIA_CBC_CS3_256, ARIA_CTS_128,
+        ARIA_CTS_192, ARIA_CTS_256, ARIA128Key, ARIA192Key, ARIA256Key,
+    };
+    use bouncycastle_symmetric::modes::{CBC_CS1, CBC_CS2, CBC_CS3, CTS};
+
+    check::<ARIA_CBC_CS1_128<'_, Encrypting>, ARIA_CBC_CS1_128<'_, Decrypting>>(
+        "ARIA_CBC_CS1_128", _128bit,
+    );
+    check::<ARIA_CBC_CS1_192<'_, Encrypting>, ARIA_CBC_CS1_192<'_, Decrypting>>(
+        "ARIA_CBC_CS1_192", _192bit,
+    );
+    check::<ARIA_CBC_CS1_256<'_, Encrypting>, ARIA_CBC_CS1_256<'_, Decrypting>>(
+        "ARIA_CBC_CS1_256", _256bit,
+    );
+    check::<ARIA_CBC_CS2_128<'_, Encrypting>, ARIA_CBC_CS2_128<'_, Decrypting>>(
+        "ARIA_CBC_CS2_128", _128bit,
+    );
+    check::<ARIA_CBC_CS2_192<'_, Encrypting>, ARIA_CBC_CS2_192<'_, Decrypting>>(
+        "ARIA_CBC_CS2_192", _192bit,
+    );
+    check::<ARIA_CBC_CS2_256<'_, Encrypting>, ARIA_CBC_CS2_256<'_, Decrypting>>(
+        "ARIA_CBC_CS2_256", _256bit,
+    );
+    check::<ARIA_CBC_CS3_128<'_, Encrypting>, ARIA_CBC_CS3_128<'_, Decrypting>>(
+        "ARIA_CBC_CS3_128", _128bit,
+    );
+    check::<ARIA_CBC_CS3_192<'_, Encrypting>, ARIA_CBC_CS3_192<'_, Decrypting>>(
+        "ARIA_CBC_CS3_192", _192bit,
+    );
+    check::<ARIA_CBC_CS3_256<'_, Encrypting>, ARIA_CBC_CS3_256<'_, Decrypting>>(
+        "ARIA_CBC_CS3_256", _256bit,
+    );
+    check::<ARIA_CTS_128<'_, Encrypting>, ARIA_CTS_128<'_, Decrypting>>(
+        "ARIA_CBC_CS3_128", _128bit,
+    );
+    check::<ARIA_CTS_192<'_, Encrypting>, ARIA_CTS_192<'_, Decrypting>>(
+        "ARIA_CBC_CS3_192", _192bit,
+    );
+    check::<ARIA_CTS_256<'_, Encrypting>, ARIA_CTS_256<'_, Decrypting>>(
+        "ARIA_CBC_CS3_256", _256bit,
+    );
+
+    let mut rng = HashDRBG_SHA512::new_from_os();
+    let material =
+        KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey).unwrap();
+    let key = ARIA128Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS1_128<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS1_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA128Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS2_128<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS2_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA128Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CTS_128<'_, Encrypting> = enc;
+    let _: ARIA_CTS_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA128Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS3_128<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS3_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let material =
+        KeyMaterial::<24>::from_bytes_as_type(&[0x42; 24], KeyType::SymmetricCipherKey).unwrap();
+    let key = ARIA192Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS1_192<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS1_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA192Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS2_192<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS2_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA192Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CTS_192<'_, Encrypting> = enc;
+    let _: ARIA_CTS_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA192Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS3_192<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS3_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let material =
+        KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey).unwrap();
+    let key = ARIA256Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS1_256<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS1_256<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA256Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS2_256<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS2_256<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA256Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CTS_256<'_, Encrypting> = enc;
+    let _: ARIA_CTS_256<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = ARIA256Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: ARIA_CBC_CS3_256<'_, Encrypting> = enc;
+    let _: ARIA_CBC_CS3_256<'_, Decrypting> = key.create_decryptor(&iv);
+}

@@ -299,6 +299,10 @@ pub type CBC_CS3 = CBC_CS<CS3>;
 /// Ciphertext stealing as RFC 2040 Sec 8 defines it, in which the last block "could in fact be a
 /// complete block" and is swapped all the same: CBC-CS3, of which this is another name, not
 /// another mode.
+///
+/// It is not RFC 3962's at every length: a message of exactly one block is its CBC encryption
+/// under the IV here, where RFC 3962 Sec 5 encrypts it with the bare cipher, and a shorter one is
+/// refused, where the RFC pads it. See the module docs on lengths.
 pub type CTS = CBC_CS3;
 
 /// The variant of [`CBC_CS1`].

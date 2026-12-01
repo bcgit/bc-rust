@@ -176,3 +176,36 @@ fn the_const_parameters_are_sm4s() {
 fn the_engine_is_exactly_the_round_keys() {
     assert_eq!(size_of::<SM4Internal>(), 128);
 }
+
+/// Each ciphertext-stealing alias reports its variant's name, `CTS` reports CBC-CS3's, being that
+/// type, and the keys hand out exactly the aliased workers.
+#[test]
+fn cbc_cs() {
+    use bouncycastle_symmetric::modes::{CBC_CS1, CBC_CS2, CBC_CS3, CTS};
+    use bouncycastle_symmetric::sm4::{SM4_CBC_CS1, SM4_CBC_CS2, SM4_CBC_CS3, SM4_CTS, SM4Key};
+
+    check::<SM4_CBC_CS1<'_, Encrypting>, SM4_CBC_CS1<'_, Decrypting>>("SM4_CBC_CS1");
+    check::<SM4_CBC_CS2<'_, Encrypting>, SM4_CBC_CS2<'_, Decrypting>>("SM4_CBC_CS2");
+    check::<SM4_CBC_CS3<'_, Encrypting>, SM4_CBC_CS3<'_, Decrypting>>("SM4_CBC_CS3");
+    check::<SM4_CTS<'_, Encrypting>, SM4_CTS<'_, Decrypting>>("SM4_CBC_CS3");
+
+    let mut rng = HashDRBG_SHA512::new_from_os();
+    let material =
+        KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey).unwrap();
+    let key = SM4Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: SM4_CBC_CS1<'_, Encrypting> = enc;
+    let _: SM4_CBC_CS1<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = SM4Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: SM4_CBC_CS2<'_, Encrypting> = enc;
+    let _: SM4_CBC_CS2<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = SM4Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: SM4_CTS<'_, Encrypting> = enc;
+    let _: SM4_CTS<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = SM4Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: SM4_CBC_CS3<'_, Encrypting> = enc;
+    let _: SM4_CBC_CS3<'_, Decrypting> = key.create_decryptor(&iv);
+}

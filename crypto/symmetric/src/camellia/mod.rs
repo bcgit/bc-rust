@@ -29,6 +29,9 @@
 //! [`Camellia_OFB_128`], [`Camellia_CTR_128`], [`Camellia_GCM_128`], [`Camellia_CCM_128`],
 //! [`Camellia_CMAC_128`], [`Camellia_GMAC_128`], [`Camellia_KW_128`] and their `_192` / `_256`
 //! siblings name the workers the keys hand out.
+//! `CBC_CS1`, `CBC_CS2` and `CBC_CS3` (and `CTS`, which is `CBC_CS3`) are CBC with ciphertext
+//! stealing (Addendum to NIST SP 800-38A), whose workers [`Camellia_CBC_CS1_128`] and its
+//! siblings name.
 //!
 //! CBC is a block cipher, so it is defined only on whole blocks and the key's mode carries a
 //! padding scheme to bridge the difference; the CFB modes, OFB and CTR are stream ciphers and take
@@ -308,6 +311,7 @@
 
 mod bitslice;
 mod cbc;
+mod cbc_cs;
 mod ccm;
 mod cfb;
 mod cfb8;
@@ -331,6 +335,11 @@ pub const BLOCK_LEN: usize = 16;
 pub const LANES: usize = 4;
 
 pub use cbc::{Camellia_CBC_128, Camellia_CBC_192, Camellia_CBC_256};
+pub use cbc_cs::{
+    Camellia_CBC_CS1_128, Camellia_CBC_CS1_192, Camellia_CBC_CS1_256, Camellia_CBC_CS2_128,
+    Camellia_CBC_CS2_192, Camellia_CBC_CS2_256, Camellia_CBC_CS3_128, Camellia_CBC_CS3_192,
+    Camellia_CBC_CS3_256, Camellia_CTS_128, Camellia_CTS_192, Camellia_CTS_256,
+};
 pub use ccm::{Camellia_CCM_128, Camellia_CCM_192, Camellia_CCM_256};
 pub use cfb::{Camellia_CFB_128, Camellia_CFB_192, Camellia_CFB_256};
 pub use cfb8::{Camellia_CFB8_128, Camellia_CFB8_192, Camellia_CFB8_256};

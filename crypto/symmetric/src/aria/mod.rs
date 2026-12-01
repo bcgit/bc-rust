@@ -28,6 +28,9 @@
 //! [`ARIA_CFB8_128`], [`ARIA_OFB_128`], [`ARIA_CTR_128`], [`ARIA_GCM_128`], [`ARIA_CCM_128`],
 //! [`ARIA_CMAC_128`], [`ARIA_GMAC_128`], [`ARIA_KW_128`], [`ARIA_KWP_128`] and their `_192` /
 //! `_256` siblings name the workers the keys hand out.
+//! `CBC_CS1`, `CBC_CS2` and `CBC_CS3` (and `CTS`, which is `CBC_CS3`) are CBC with ciphertext
+//! stealing (Addendum to NIST SP 800-38A), whose workers [`ARIA_CBC_CS1_128`] and its
+//! siblings name.
 //!
 //! CBC is a block cipher, so it is defined only on whole blocks and the key's mode carries a
 //! padding scheme to bridge the difference; the CFB modes, OFB and CTR are stream ciphers and take
@@ -318,6 +321,7 @@
 
 mod bitslice;
 mod cbc;
+mod cbc_cs;
 mod ccm;
 mod cfb;
 mod cfb8;
@@ -341,6 +345,11 @@ pub const BLOCK_LEN: usize = 16;
 pub const LANES: usize = 4;
 
 pub use cbc::{ARIA_CBC_128, ARIA_CBC_192, ARIA_CBC_256};
+pub use cbc_cs::{
+    ARIA_CBC_CS1_128, ARIA_CBC_CS1_192, ARIA_CBC_CS1_256, ARIA_CBC_CS2_128, ARIA_CBC_CS2_192,
+    ARIA_CBC_CS2_256, ARIA_CBC_CS3_128, ARIA_CBC_CS3_192, ARIA_CBC_CS3_256, ARIA_CTS_128,
+    ARIA_CTS_192, ARIA_CTS_256,
+};
 pub use ccm::{ARIA_CCM_128, ARIA_CCM_192, ARIA_CCM_256};
 pub use cfb::{ARIA_CFB_128, ARIA_CFB_192, ARIA_CFB_256};
 pub use cfb8::{ARIA_CFB8_128, ARIA_CFB8_192, ARIA_CFB8_256};

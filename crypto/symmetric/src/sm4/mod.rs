@@ -28,6 +28,8 @@
 //! 0006's `sms4_wrap` and `sms4_wrap_pad`). The aliases [`SM4_CBC`], [`SM4_CFB`], [`SM4_CFB8`],
 //! [`SM4_OFB`], [`SM4_CTR`], [`SM4_GCM`], [`SM4_CCM`], [`SM4_KW`] and [`SM4_KWP`] name the workers
 //! the key hands out.
+//! `CBC_CS1`, `CBC_CS2` and `CBC_CS3` (and `CTS`, which is `CBC_CS3`) are CBC with ciphertext
+//! stealing (Addendum to NIST SP 800-38A), whose workers [`SM4_CBC_CS1`] and its siblings name.
 //!
 //! CBC is a block cipher, so it is defined only on whole blocks and the key's mode carries a
 //! padding scheme to bridge the difference; the CFB modes, OFB and CTR are stream ciphers and take
@@ -287,6 +289,7 @@
 
 mod bitslice;
 mod cbc;
+mod cbc_cs;
 mod ccm;
 mod cfb;
 mod cfb8;
@@ -310,6 +313,7 @@ pub const KEY_LEN: usize = 16;
 pub const LANES: usize = 4;
 
 pub use cbc::SM4_CBC;
+pub use cbc_cs::{SM4_CBC_CS1, SM4_CBC_CS2, SM4_CBC_CS3, SM4_CTS};
 pub use ccm::SM4_CCM;
 pub use cfb::SM4_CFB;
 pub use cfb8::SM4_CFB8;

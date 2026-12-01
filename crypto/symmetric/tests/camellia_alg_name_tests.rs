@@ -250,3 +250,110 @@ fn the_engines_are_exactly_their_subkeys() {
     assert_eq!(size_of::<Camellia192Internal>(), 272);
     assert_eq!(size_of::<Camellia256Internal>(), 272);
 }
+
+/// Each ciphertext-stealing alias reports its variant's name, `CTS` reports CBC-CS3's, being that
+/// type, and the keys hand out exactly the aliased workers.
+#[test]
+fn cbc_cs() {
+    use SecurityStrength::*;
+    use bouncycastle_symmetric::camellia::{
+        Camellia_CBC_CS1_128, Camellia_CBC_CS1_192, Camellia_CBC_CS1_256, Camellia_CBC_CS2_128,
+        Camellia_CBC_CS2_192, Camellia_CBC_CS2_256, Camellia_CBC_CS3_128, Camellia_CBC_CS3_192,
+        Camellia_CBC_CS3_256, Camellia_CTS_128, Camellia_CTS_192, Camellia_CTS_256, Camellia128Key,
+        Camellia192Key, Camellia256Key,
+    };
+    use bouncycastle_symmetric::modes::{CBC_CS1, CBC_CS2, CBC_CS3, CTS};
+
+    check::<Camellia_CBC_CS1_128<'_, Encrypting>, Camellia_CBC_CS1_128<'_, Decrypting>>(
+        "Camellia_CBC_CS1_128", _128bit,
+    );
+    check::<Camellia_CBC_CS1_192<'_, Encrypting>, Camellia_CBC_CS1_192<'_, Decrypting>>(
+        "Camellia_CBC_CS1_192", _192bit,
+    );
+    check::<Camellia_CBC_CS1_256<'_, Encrypting>, Camellia_CBC_CS1_256<'_, Decrypting>>(
+        "Camellia_CBC_CS1_256", _256bit,
+    );
+    check::<Camellia_CBC_CS2_128<'_, Encrypting>, Camellia_CBC_CS2_128<'_, Decrypting>>(
+        "Camellia_CBC_CS2_128", _128bit,
+    );
+    check::<Camellia_CBC_CS2_192<'_, Encrypting>, Camellia_CBC_CS2_192<'_, Decrypting>>(
+        "Camellia_CBC_CS2_192", _192bit,
+    );
+    check::<Camellia_CBC_CS2_256<'_, Encrypting>, Camellia_CBC_CS2_256<'_, Decrypting>>(
+        "Camellia_CBC_CS2_256", _256bit,
+    );
+    check::<Camellia_CBC_CS3_128<'_, Encrypting>, Camellia_CBC_CS3_128<'_, Decrypting>>(
+        "Camellia_CBC_CS3_128", _128bit,
+    );
+    check::<Camellia_CBC_CS3_192<'_, Encrypting>, Camellia_CBC_CS3_192<'_, Decrypting>>(
+        "Camellia_CBC_CS3_192", _192bit,
+    );
+    check::<Camellia_CBC_CS3_256<'_, Encrypting>, Camellia_CBC_CS3_256<'_, Decrypting>>(
+        "Camellia_CBC_CS3_256", _256bit,
+    );
+    check::<Camellia_CTS_128<'_, Encrypting>, Camellia_CTS_128<'_, Decrypting>>(
+        "Camellia_CBC_CS3_128", _128bit,
+    );
+    check::<Camellia_CTS_192<'_, Encrypting>, Camellia_CTS_192<'_, Decrypting>>(
+        "Camellia_CBC_CS3_192", _192bit,
+    );
+    check::<Camellia_CTS_256<'_, Encrypting>, Camellia_CTS_256<'_, Decrypting>>(
+        "Camellia_CBC_CS3_256", _256bit,
+    );
+
+    let mut rng = HashDRBG_SHA512::new_from_os();
+    let material =
+        KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey).unwrap();
+    let key = Camellia128Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS1_128<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS1_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia128Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS2_128<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS2_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia128Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CTS_128<'_, Encrypting> = enc;
+    let _: Camellia_CTS_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia128Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS3_128<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS3_128<'_, Decrypting> = key.create_decryptor(&iv);
+    let material =
+        KeyMaterial::<24>::from_bytes_as_type(&[0x42; 24], KeyType::SymmetricCipherKey).unwrap();
+    let key = Camellia192Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS1_192<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS1_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia192Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS2_192<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS2_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia192Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CTS_192<'_, Encrypting> = enc;
+    let _: Camellia_CTS_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia192Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS3_192<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS3_192<'_, Decrypting> = key.create_decryptor(&iv);
+    let material =
+        KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey).unwrap();
+    let key = Camellia256Key::<CBC_CS1>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS1_256<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS1_256<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia256Key::<CBC_CS2>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS2_256<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS2_256<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia256Key::<CBC_CS3>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CTS_256<'_, Encrypting> = enc;
+    let _: Camellia_CTS_256<'_, Decrypting> = key.create_decryptor(&iv);
+    let key = Camellia256Key::<CTS>::from_key_material(&material).unwrap();
+    let (iv, enc) = key.create_encryptor(&mut rng).unwrap();
+    let _: Camellia_CBC_CS3_256<'_, Encrypting> = enc;
+    let _: Camellia_CBC_CS3_256<'_, Decrypting> = key.create_decryptor(&iv);
+}
