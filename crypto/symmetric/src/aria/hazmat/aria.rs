@@ -3,7 +3,7 @@
 use crate::aria::round::{RoundKey, diffuse, rounds};
 use crate::aria::schedule::{ARIA128Params, ARIA192Params, ARIA256Params, ARIAParams, ek, expand};
 use crate::aria::{BLOCK_LEN, LANES};
-use crate::modes::ModeNames;
+use crate::modes::{CBCCSNames, ModeNames};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -318,6 +318,12 @@ impl ModeNames for ARIA128Internal {
     const OFB_ALG_NAME: &'static str = "ARIA_OFB_128";
 }
 
+impl CBCCSNames for ARIA128Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "ARIA_CBC_CS1_128";
+    const CBC_CS2_ALG_NAME: &'static str = "ARIA_CBC_CS2_128";
+    const CBC_CS3_ALG_NAME: &'static str = "ARIA_CBC_CS3_128";
+}
+
 impl ModeNames for ARIA192Internal {
     const CBC_ALG_NAME: &'static str = "ARIA_CBC_192";
     const CCM_ALG_NAME: &'static str = "ARIA_CCM_192";
@@ -333,6 +339,12 @@ impl ModeNames for ARIA192Internal {
     const OFB_ALG_NAME: &'static str = "ARIA_OFB_192";
 }
 
+impl CBCCSNames for ARIA192Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "ARIA_CBC_CS1_192";
+    const CBC_CS2_ALG_NAME: &'static str = "ARIA_CBC_CS2_192";
+    const CBC_CS3_ALG_NAME: &'static str = "ARIA_CBC_CS3_192";
+}
+
 impl ModeNames for ARIA256Internal {
     const CBC_ALG_NAME: &'static str = "ARIA_CBC_256";
     const CCM_ALG_NAME: &'static str = "ARIA_CCM_256";
@@ -346,6 +358,12 @@ impl ModeNames for ARIA256Internal {
     const KW_ALG_NAME: &'static str = "ARIA_KW_256";
     const KWP_ALG_NAME: &'static str = "ARIA_KWP_256";
     const OFB_ALG_NAME: &'static str = "ARIA_OFB_256";
+}
+
+impl CBCCSNames for ARIA256Internal {
+    const CBC_CS1_ALG_NAME: &'static str = "ARIA_CBC_CS1_256";
+    const CBC_CS2_ALG_NAME: &'static str = "ARIA_CBC_CS2_256";
+    const CBC_CS3_ALG_NAME: &'static str = "ARIA_CBC_CS3_256";
 }
 
 impl<P: ARIAParams> core::fmt::Debug for ARIAInternal<P> {

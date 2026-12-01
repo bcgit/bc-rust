@@ -20,9 +20,9 @@ use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::aes::hazmat::AES128Internal;
 use bouncycastle_symmetric::modes::hazmat::ecb::ECBWorker;
 use bouncycastle_symmetric::modes::{
-    CBC, CBCWorker, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor, CCMPacketEncryptor, CFB8Worker,
-    CFBWorker, CMACWorker, CTRWorker, GCMWorker, GMACWorker, KWPWorker, KWWorker, OFBWorker,
-    TKWWorker,
+    CBC, CBCCSWorker, CBCWorker, CCMDecryptor, CCMEncryptor, CCMPacketDecryptor,
+    CCMPacketEncryptor, CFB8Worker, CFBWorker, CMACWorker, CS1, CS2, CS3, CTRWorker, GCMWorker,
+    GMACWorker, KWPWorker, KWWorker, OFBWorker, TKWWorker,
 };
 use bouncycastle_symmetric::padding::{
     PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
@@ -87,6 +87,12 @@ fn cipher_workers_are_not_clone() {
         CBCWorker<'static, P, Decrypting, 16>,
         PaddedBlockCipherEncryptor<CBCWorker<'static, P, Encrypting, 16>, PKCS7, 16, 16>,
         PaddedBlockCipherDecryptor<CBCWorker<'static, P, Decrypting, 16>, PKCS7, 16, 16>,
+        CBCCSWorker<'static, P, Encrypting, CS1>,
+        CBCCSWorker<'static, P, Decrypting, CS1>,
+        CBCCSWorker<'static, P, Encrypting, CS2>,
+        CBCCSWorker<'static, P, Decrypting, CS2>,
+        CBCCSWorker<'static, P, Encrypting, CS3>,
+        CBCCSWorker<'static, P, Decrypting, CS3>,
         CFBWorker<'static, P, Encrypting, 16>,
         CFBWorker<'static, P, Decrypting, 16>,
         CFB8Worker<'static, P, Encrypting, 16>,

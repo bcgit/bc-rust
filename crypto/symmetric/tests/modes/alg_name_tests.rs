@@ -1,4 +1,5 @@
-//! Each mode reports the [`ModeNames`] constant for *its* mode, and the wrappers forward it.
+//! Each mode reports the [`ModeNames`] or [`CBCCSNames`] constant for *its* mode, and the wrappers
+//! forward it.
 //!
 //! The toy gives every mode a different name, so a mode that read another mode's constant -- CFB's
 //! for CFB8, say -- or fell back to the permutation's own `ALG_NAME` fails here, independently of
@@ -11,9 +12,10 @@ use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_symmetric::modes::hazmat::ecb::{ECB, ECBWorker};
 use bouncycastle_symmetric::modes::{
-    Blocks, CBC, CBCWorker, CCM, CCM_Packet, CCMPacketDecryptor, CCMPacketEncryptor, CFB, CFB8,
-    CFB8Worker, CFBWorker, CMACWorker, CTR, CTRWorker, GCMWorker, GMACWorker, KWPWorker, KWWorker,
-    ModeNames, OFB, OFBWorker,
+    Blocks, CBC, CBC_CS1, CBC_CS2, CBC_CS3, CBCCSNames, CBCCSWorker, CBCWorker, CCM, CCM_Packet,
+    CCMPacketDecryptor, CCMPacketEncryptor, CFB, CFB8, CFB8Worker, CFBWorker, CMACWorker, CS1, CS2,
+    CS3, CTR, CTRWorker, CTS, GCMWorker, GMACWorker, KWPWorker, KWWorker, ModeNames, OFB,
+    OFBWorker,
 };
 use bouncycastle_symmetric::padding::{
     NoPadding, PKCS7, PaddedBlockCipherDecryptor, PaddedBlockCipherEncryptor,
@@ -31,6 +33,9 @@ fn the_toy_names_every_mode_differently() {
     let names = [
         Toy::ALG_NAME,
         Toy::CBC_ALG_NAME,
+        Toy::CBC_CS1_ALG_NAME,
+        Toy::CBC_CS2_ALG_NAME,
+        Toy::CBC_CS3_ALG_NAME,
         Toy::CCM_ALG_NAME,
         Toy::CFB_ALG_NAME,
         Toy::CFB8_ALG_NAME,
@@ -54,6 +59,12 @@ fn the_toy_names_every_mode_differently() {
 fn each_mode_reports_its_own_name() {
     check::<CBCWorker<'_, Toy, Encrypting, 16>>(Toy::CBC_ALG_NAME);
     check::<CBCWorker<'_, Toy, Decrypting, 16>>(Toy::CBC_ALG_NAME);
+    check::<CBCCSWorker<'_, Toy, Encrypting, CS1>>(Toy::CBC_CS1_ALG_NAME);
+    check::<CBCCSWorker<'_, Toy, Decrypting, CS1>>(Toy::CBC_CS1_ALG_NAME);
+    check::<CBCCSWorker<'_, Toy, Encrypting, CS2>>(Toy::CBC_CS2_ALG_NAME);
+    check::<CBCCSWorker<'_, Toy, Decrypting, CS2>>(Toy::CBC_CS2_ALG_NAME);
+    check::<CBCCSWorker<'_, Toy, Encrypting, CS3>>(Toy::CBC_CS3_ALG_NAME);
+    check::<CBCCSWorker<'_, Toy, Decrypting, CS3>>(Toy::CBC_CS3_ALG_NAME);
     check::<ECBWorker<'_, Toy, Encrypting, 16>>(Toy::ECB_ALG_NAME);
     check::<ECBWorker<'_, Toy, Decrypting, 16>>(Toy::ECB_ALG_NAME);
     check::<CFBWorker<'_, Toy, Encrypting, 16>>(Toy::CFB_ALG_NAME);
@@ -102,6 +113,9 @@ fn each_mode_type_asks_for_a_cipher_key() {
         assert_eq!(M::KEY_TYPE, KeyType::SymmetricCipherKey, "{name}");
     }
     check::<CBC<Blocks>>(Toy::CBC_ALG_NAME);
+    check::<CBC_CS1>(Toy::CBC_CS1_ALG_NAME);
+    check::<CBC_CS2>(Toy::CBC_CS2_ALG_NAME);
+    check::<CBC_CS3>(Toy::CBC_CS3_ALG_NAME);
     check::<CBC<PKCS7>>(Toy::CBC_ALG_NAME);
     check::<CBC<NoPadding>>(Toy::CBC_ALG_NAME);
     check::<ECB<Blocks>>(Toy::ECB_ALG_NAME);
@@ -113,4 +127,14 @@ fn each_mode_type_asks_for_a_cipher_key() {
     check::<OFB>(Toy::OFB_ALG_NAME);
     check::<CCM>(Toy::CCM_ALG_NAME);
     check::<CCM_Packet<12, 16, 16, 32>>(Toy::CCM_ALG_NAME);
+}
+
+/// Each ciphertext-stealing mode type carries its variant's name, and `CTS`, which is `CBC_CS3`,
+/// CBC-CS3's.
+#[test]
+fn each_cbc_cs_mode_type_reports_its_variant() {
+    assert_eq!(<CBC_CS1 as Mode<Toy>>::ALG_NAME, Toy::CBC_CS1_ALG_NAME);
+    assert_eq!(<CBC_CS2 as Mode<Toy>>::ALG_NAME, Toy::CBC_CS2_ALG_NAME);
+    assert_eq!(<CBC_CS3 as Mode<Toy>>::ALG_NAME, Toy::CBC_CS3_ALG_NAME);
+    assert_eq!(<CTS as Mode<Toy>>::ALG_NAME, Toy::CBC_CS3_ALG_NAME);
 }

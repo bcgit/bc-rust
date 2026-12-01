@@ -119,6 +119,7 @@ Every change in this release, in the order it landed.
 * AES-XTS -- XTS-AES-128 and XTS-AES-256 (NIST SP 800-38E; IEEE Std 1619-2007) for storage, as `XTS_AES_128` /
   `XTS_AES_256` over `bouncycastle_cipher::modes::XTSKey`, taking one data unit of 16 bytes to 2^20 blocks per call;
   the `aes128-xts` / `aes256-xts` CLI commands.
+* CBC-CS -- CBC-CS1/CS2/CS3 (SP 800-38A Addendum) over 128-bit block ciphers, `CTS` being CS3; the CLI is AES-only.
 * ECDSA -- FIPS 186-5 signatures over P-256, P-384, P-521, secp256k1, brainpoolP256r1, brainpoolP384r1 and
   brainpoolP512r1, with the RFC 6979 deterministic variant, through the `SigningKey` / `DeterministicSigningKey` /
   `VerifyingKey` core roles; the `ecdsa-*` CLI commands.
