@@ -508,7 +508,7 @@ them:
   with `cargo check --manifest-path dev_scripts/<harness>/Cargo.toml` after a public API change. The
   RSA constant-time harness needs a `--cfg` that its `.cargo/config.toml` sets, and cargo reads
   that file by working directory: check it with `(cd dev_scripts/rsa_ct_harness && cargo check)`.
-- **`local/samples/` is a crate outside the workspace** that depends on the umbrella by path; it
+- **`local/bc-rust-examples/` is a crate outside the workspace** that depends on the umbrella by path; it
   is rebuilt (`cargo build --examples` there) after any public API change, since nothing in the
   workspace compiles it.
 
@@ -538,7 +538,7 @@ and `_iv` suffixes, module depth, no panics on caller-chosen lengths); the mecha
 - **`cargo check --all-targets` does not compile doctests.** Stale doc examples only showed in
   `cargo test`; run `cargo test --doc -p <crate>` on each touched crate before trusting a clean
   check.
-- **A script run over `local/samples` is not undone by `git checkout -- .`:** the directory is
+- **A script run over `local/bc-rust-examples` is not undone by `git checkout -- .`:** the directory is
   git-ignored. After restoring the tree to rerun a migration script, review the samples by hand.
 - **A rewrite of `x[..n]` to `x` is wrong when a later binding reuses the name.** The finals
   migration turned `&last[..n]` into `&last` for an array filled by a `_final_out` call further
