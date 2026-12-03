@@ -6,7 +6,7 @@ mod mlkem_key_tests {
     use bouncycastle_core::traits::KeyPairFromSeed;
     use bouncycastle_core::traits::KeyPairGenerator;
     use bouncycastle_core::traits::{PrivateKey, PublicKey};
-    use bouncycastle_pqc::mlkem_lowmemory::mlkem::MLKEM512_FULL_SK_LEN;
+    use bouncycastle_pqc::mlkem_lowmemory::MLKEM512_FULL_SK_LEN;
 
     use bouncycastle_pqc::mlkem_lowmemory::{
         MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM768_PK_LEN, MLKEM768_SK_LEN, MLKEM1024_PK_LEN,

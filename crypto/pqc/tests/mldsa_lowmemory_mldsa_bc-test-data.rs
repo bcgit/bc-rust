@@ -21,14 +21,14 @@ use bouncycastle_core::traits::{Hash, HashOneShot, PrivateKey, PublicKey, XOF, X
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_digest::sha3::SHAKE256;
-use bouncycastle_pqc::mldsa_lowmemory::mldsa::{
-    MLDSA44_FULL_SK_LEN, MLDSA65_FULL_SK_LEN, MLDSA87_FULL_SK_LEN,
-};
 use bouncycastle_pqc::mldsa_lowmemory::{
     MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65,
     MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA87,
     MLDSA87_PK_LEN, MLDSA87_SK_LEN, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSAPrivateKeyTrait,
     MLDSAPublicKeyTrait, MLDSATrait, MuBuilder,
+};
+use bouncycastle_pqc::mldsa_lowmemory::{
+    MLDSA44_FULL_SK_LEN, MLDSA65_FULL_SK_LEN, MLDSA87_FULL_SK_LEN,
 };
 
 const TEST_DATA_DIR: &str = "pqc/crypto/mldsa";

@@ -9,7 +9,7 @@
 //!
 //! This page gives examples of simple usage for generating keys and performing encapsulation and decapsulation operations.
 //!
-//! More examples on advanced usage can be found on the [`mlkem`] page.
+//! The advanced features follow the simple examples.
 //!
 //! # Primer on KEM algorithms
 //!
@@ -159,6 +159,135 @@
 //! assert_eq!(key, key1);
 //! ```
 //!
+//! ## Pre-expanding the public key for repeated use
+//!
+//! Within the usual ML-KEM public key representation, the public matrix A is stored as a seed rho, which
+//! means that both the ML-KEM.encaps() and ML-KEM.decaps() operations need to expand it into a full matrix
+//! before performing the matrix multiplication.
+//! We offer a version of the public and private key structs that pre-expand the public matrix for repeated use.
+//!
+//! When done as part of the keygen, expansion of the public matrix accounts for roughly 25% of the keygen time,
+//! however it accounts for roughly 35% / 60% / 80% of an encaps and 30% / 45% / 65% of a decaps
+//! for MLKEM512 / MLKEM768 / MLKEM1024.
+//!
+//! Most often, ML-KEM is used in an ephemeral mode where a key pair is generated, used for a single encaps
+//! and decaps and then discarded. In this mode, there is no performance difference to whether the
+//! public matrix A is expanded as part of keygen or as part of encaps / decaps, but it does make both
+//! the public and private key take up more space in memory, so the default ML-KEM public and private key
+//! objects defer expansion until it is needed.
+//!
+//! However, in non-ephemeral uses where many encaps or decaps operations are performed against the same
+//! key pair in quick succession, there can be substantial performance improvements to pre-computing
+//! this and holding on to a larger key object.
+//! This is accomplished via constructing a [`MLKEMPublicKeyExpanded`] or [`MLKEMPrivateKeyExpanded`] object
+//! of the appropriate parameter set from the original key. Both implement the same traits as their
+//! non-expanded counterparts, including the
+//! [`EncapsulatingKey`](bouncycastle_core::kem_key::EncapsulatingKey) and
+//! [`DecapsulatingKey`](bouncycastle_core::kem_key::DecapsulatingKey) roles, and
+//! therefore behave the same in every regard but speed and size.
+//!
+//! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768PublicKeyExpanded, MLKEM768PrivateKeyExpanded};
+//! use bouncycastle_core::kem_key::{EncapsulatingKey, DecapsulatingKey};
+//! use bouncycastle_core::errors::KEMError;
+//!
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
+//!
+//! // Pre-expand the public key uses more memory, but has performance
+//! // improvements if doing multiple encapsulations for the same key
+//! let pk_expanded = MLKEM768PublicKeyExpanded::from(&pk);
+//! let (ct, ss) = pk_expanded.encaps(&mut rng, ()).unwrap();
+//!
+//! // Pre-expand the private key, which uses more memory, but has performance
+//! // improvements if doing multiple decapsulations with the same key
+//! let sk_expanded = MLKEM768PrivateKeyExpanded::from(&sk);
+//! let ss1 = match sk_expanded.decaps(&ct, ()) {
+//!     Err(KEMError) => panic!("Error decapsulating"),
+//!     Ok(ss) => ss,
+//! };
+//!
+//! assert_eq!(ss, ss1);
+//! ```
+//!
+//! ## decaps_from_seed
+//!
+//! This mode is intended for users who want the simplicity of storing only the seed form of the private key.
+//! This is merely a convenience function that calls [`MLKEMTrait::keygen_from_seed`] before performing a decapsulation.
+//!
+//! Example usage:
+//!
+//! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_core::kem_key::EncapsulatingKey;
+//! use bouncycastle_core::errors::KEMError;
+//! use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
+//! use bouncycastle_core::hex as hex;
+//!
+//! let seed = KeyMaterial512::from_bytes_as_type(
+//!     &hex::decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+//!                   202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f").unwrap(),
+//!     KeyType::Seed,
+//! ).unwrap();
+//!
+//! // for this demo, it is necessary to run keygen only to get the public key
+//! let (pk, _sk) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
+//!
+//! // Create the shared secret and ciphertext using the public key
+//! let (ct, ss) = pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap();
+//!
+//! // Recover the shared secret using the private key seed
+//! let ss1 = match MLKEM768::decaps_from_seed(&seed, &ct) {
+//!     Err(KEMError) => panic!("Error decapsulating"),
+//!     Ok(ss) => ss,
+//! };
+//!
+//! assert_eq!(ss, ss1);
+//! ```
+//!
+//! This is only offered for the seed form of the private key; a decapsulation straight from the
+//! FIPS 203 encoding of `dk` would be `sk_decode()` followed by `decaps()`, which is what loading the
+//! key and decapsulating already does.
+//!
+//! ### Deterministic encapsulation
+//!
+//! [`EncapsWithRandomness`](crate::mlkem::hazmat::EncapsWithRandomness) takes the encapsulation
+//! randomness from the caller; its docs say when that is acceptable and why it is under `hazmat`.
+//!
+//! ```rust
+//! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_pqc::mlkem::hazmat::EncapsWithRandomness;
+//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_core::kem_key::DecapsulatingKey;
+//! use bouncycastle_core::errors::KEMError;
+//! use bouncycastle_core::key_material::KeyMaterialTrait;
+//!
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//! // note: totally insecure and for demonstration purposes only.
+//! //       The message `m` needs to be sourced from a cryptographically-secure RNG.
+//! let m: [u8; 32] = [0; 32];
+//!
+//! // Create the shared secret and ciphertext using the public key and the random message `m`
+//! let (ct, ss) = pk.encaps_with_randomness(m);
+//!
+//! // Recover the shared secret using the private key
+//! let ss1 = match sk.decaps(&ct, ()) {
+//!     Err(KEMError) => panic!("Error decapsulating"),
+//!     Ok(ss) => ss,
+//! };
+//!
+//! assert_eq!(ss, ss1.ref_to_bytes());
+//! ```
+//!
 //! # Memory Usage
 //!
 //! The following table lists the size of the on-disk bytes encoding and the in-memory struct size of the
@@ -251,7 +380,9 @@ use bouncycastle_core::key_material::KeyMaterialTrait;
 mod aux_functions;
 pub mod hazmat;
 mod matrix;
-pub mod mlkem;
+// The family layout names the primitive's main file after it.
+#[allow(clippy::module_inception)]
+mod mlkem;
 mod mlkem_kdf;
 mod mlkem_keys;
 mod params;

@@ -9,7 +9,7 @@
 //!
 //! This page gives examples of simple usage for generating keys and signatures, and verifying signatures.
 //!
-//! More examples on advanced usage can be found on the [`mldsa`] and [`hash_mldsa`] pages.
+//! The advanced features follow the simple examples, and HashML-DSA is on the [`hash_mldsa`] page.
 //!
 //! ## Generating Keys
 //!
@@ -53,9 +53,6 @@
 //! MLDSA65::keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut pk, &mut sk).unwrap();
 //! ```
 //!
-//! A key stored as its seed is expanded with [`MLDSATrait::keygen_from_seed`] each time it is
-//! needed, so a caller that signs more than once should keep the expanded private key.
-//!
 //! ## Generating and Verifying Signatures
 //!
 //! ```rust
@@ -81,8 +78,354 @@
 //! }
 //! ```
 //!
-//! And that's the basic usage! There are lots more bells-and-whistles in the form of exposed algorithm
-//! parameters, streaming APIs and other goodies that you can find by poking around this documentation.
+//! ## Streaming APIs
+//!
+//! Sometimes the message that needs to be signed or verified is too big to fit in device memory all at once.
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_core::errors::SignatureError;
+//! use bouncycastle_core::signature_key::{OneShotVerifyingKey, SigningKey, VerifyingKey};
+//! use bouncycastle_core::traits::{SignatureSigner, SignatureVerifier};
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
+//!
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! // For this example, assume that this message was so long that it is impractical to
+//! // stream the whole text over a network, and therefore it needs to be pre-hashed.
+//! let msg_chunk1 = b"The quick brown fox ";
+//! let msg_chunk2 = b"jumped over the lazy dog";
+//!
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let mut signer = sk.create_signer(b"", &mut rng).unwrap();
+//! signer.do_update(msg_chunk1);
+//! signer.do_update(msg_chunk2);
+//! let sig = signer.do_final().unwrap();
+//! // This is the signature value that can be saved to a file or whatever is needed.
+//!
+//! // This is compatible with a verifier that takes the whole message as one chunk:
+//! let msg = b"The quick brown fox jumped over the lazy dog";
+//! match pk.verify(msg, b"", &sig) {
+//!     Ok(()) => println!("Signature is valid!"),
+//!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
+//!     Err(e) => panic!("Something else went wrong: {:?}", e),
+//! }
+//!
+//! // There is also a streaming API for the verifier.
+//!
+//! let mut verifier = pk.create_verifier(b"").unwrap();
+//! verifier.do_update(msg_chunk1);
+//! verifier.do_update(msg_chunk2);
+//!
+//! match verifier.do_verify_final(&sig.as_slice()) {
+//!     Ok(()) => println!("Signature is valid!"),
+//!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
+//!     Err(e) => panic!("Something else went wrong: {:?}", e),
+//! }
+//! ```
+//!
+//! The streaming signer takes the signing context `ctx`, explained below, as its first argument.
+//!
+//! ## External Mu mode
+//!
+//! Here, `mu` refers to the message digest which is computed internally to the ML-DSA algorithm:
+//!
+//! > 𝜇 ← H(BytesToBits(𝑡𝑟)||𝑀′, 64)
+//! >   ▷ message representative that may optionally be computed in a different cryptographic module
+//!
+//! The External Mu mode of ML-DSA fulfills a similar function to [`hash_mldsa`] in that it allows large
+//! messages to be pre-digested outside of the cryptographic module that holds the private key,
+//! but it does it in a way that is compatible with the ML-DSA verification function.
+//! In other works, whereas [`hash_mldsa`] represents a different signature algorithm, the external mu
+//! mode of ML-DSA is simply internal implementation detail of how the signature was computed and
+//! produces signatures that are indistinguishable from "direct" ML-DSA mode.
+//!
+//! The one potential complication with external mu mode -- that [`hash_mldsa`] does not have --
+//! is that it requires the user to know the public key that they are about to sign the message with.
+//! Or, more specifically, the hash of the public key `tr`.
+//! `tr` is a public value (derivable from the public key), so there is no harm in, for example,
+//! sending it down to a client device so that it can pre-hash a large message and only send the
+//! 64-byte `mu` value up to the server to be signed.
+//! But in some contexts, the message has to be pre-hashed for performance reasons but
+//! the public key that will be used for signing cannot be known in advance.
+//! For those use cases, the only choice is to use [`hash_mldsa`].
+//!
+//! This library exposes [`MuBuilder`] which can be used to pre-hash a large to-be-signed message
+//! along with the public key hash `tr`:
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_core::errors::SignatureError;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
+//! use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//!
+//! let (pk, _) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! // For this example, assume that this message was so long that it is impractical to
+//! // stream the whole text over a network, and therefore it needs to be pre-hashed.
+//! let msg = b"The quick brown fox jumped over the lazy dog";
+//!
+//! let mu: [u8; 64] = pk.compute_mu(msg, b"").unwrap();
+//! // or, with only the public key hash in hand:
+//! let mut mb = MuBuilder::from_tr(&pk.compute_tr(), b"").unwrap();
+//! mb.do_update(msg);
+//! let mu: [u8; 64] = mb.do_final();
+//! ```
+//!
+//! Note: a `ctx` value (explained below) is bound into `mu` here, as the second argument.
+//!
+//! If the message really is so huge that it can't be hold it all in memory at once,
+//! then it might be preferable to use a streaming API for computing mu:
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_core::errors::SignatureError;
+//! use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait, MLDSAPublicKeyTrait, MuBuilder};
+//!
+//! let (pk, _) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! // For this example, assume that this message was so long that it is impractical to
+//! // stream the whole text over a network, and therefore it needs to be pre-hashed.
+//! let msg_chunk1 = b"The quick brown fox ";
+//! let msg_chunk2 = b"jumped over the lazy dog";
+//!
+//! let mut mb = pk.create_mu_builder(b"").unwrap();
+//! mb.do_update(msg_chunk1);
+//! mb.do_update(msg_chunk2);
+//! let mu = mb.do_final();
+//! ```
+//!
+//! Given a mu value, the user can compute a signature that verifies as normal (no mu's required!):
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_core::errors::SignatureError;
+//! use bouncycastle_core::signature_key::OneShotVerifyingKey;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MuBuilder};
+//!
+//! let msg = b"The quick brown fox jumped over the lazy dog";
+//!
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! // Assume this was computed somewhere else, then
+//! // the party that computed it would have had to know pk
+//! let mu: [u8; 64] = pk.compute_mu(msg, b"").unwrap();
+//!
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let sig = sk.sign_mu(&mu, &mut rng).unwrap();
+//! // This is the signature value that can be saved to a file or whatever it is needed.
+//!
+//! match pk.verify(msg, b"", &sig) {
+//!     Ok(()) => println!("Signature is valid!"),
+//!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
+//!     Err(e) => panic!("Something else went wrong: {:?}", e),
+//! }
+//!
+//! ```
+//!
+//! ## Ctx and Rnd params
+//! Various functions in this module let the user set the signing context value (`ctx`) and the signing nonce (`rnd`).
+//! Let's talk about them both:
+//!
+//! ### ctx
+//! The `ctx` value allows the signer to bind the signature value to an extra piece of information
+//! (up to 255 bytes long) that must also be known to the verifier in order to successfully verify the signature.
+//! This optional parameter allows cryptographic protocol designers to get additional binding properties
+//! from the ML-DSA signature.
+//! The `ctx` value should be something that is known to both the signer and verifier,
+//! does not necessarily need to be a secret, but should not go over the wire as part of the not-yet-verified message.
+//! Examples of uses of the `ctx` could include binding the application data type (ex: `FooEmailData`) in order
+//! to disambiguate other data types that share an encoding (ex: `FooTextDocumentData`) and might otherwise be possible for an
+//! attacker to trick a verifier into accepting one in place of the other.
+//! In a network protocol, `ctx` could be used to bind a transaction ID or protocol nonce in order to strongly
+//! protect against replay attacks.
+//! Generally, it is safe to ignore any property about a `ctx` object that is not well understood.
+//!
+//! Example of signing and verifying with a `ctx` value:
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_core::errors::SignatureError;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
+//! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//!
+//! let msg = b"The quick brown fox";
+//! let ctx = b"FooTextDocumentFormat";
+//!
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let sig = sk.sign(msg, ctx, &mut rng).unwrap();
+//! // This is the signature value that can be saved to a file or whatever it is needed.
+//!
+//! match pk.verify(msg, ctx, &sig) {
+//!     Ok(()) => println!("Signature is valid!"),
+//!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
+//!     Err(e) => panic!("Something else went wrong: {:?}", e),
+//! }
+//! ```
+//!
+//! ### rnd
+//!
+//! The 32-byte signing randomizer of FIPS 204 Algorithm 2, step 5. This implementation signs the
+//! hedged variant: `rnd` is drawn from the RNG the caller passes to `create_signer`, `sign`,
+//! `sign_mu` and a HashML-DSA key's forms, so signing one message twice gives two different
+//! signatures.
+//! FIPS 204 also permits the deterministic variant, `rnd` all zeros; it is as secure against
+//! forgery, but it loses some privacy: identical signatures reveal that the same message was
+//! signed twice by the same key. The deterministic variant is
+//! [`DeterministicSigningKey`](bouncycastle_core::signature_key::DeterministicSigningKey) on the
+//! key (`create_signer_deterministic`, `sign_deterministic`), [`MLDSAPrivateKeyTrait::sign_mu_deterministic`]
+//! at the mu level, and the same roles on a HashML-DSA key. No method takes `rnd`
+//! itself; a known-answer test with some other `rnd` passes an RNG that returns it
+//! (`bouncycastle_core::hazmat::FixedSeedRNG`).
+//!
+//! ## Pre-expanding the public key for repeated use
+//!
+//! An ML-DSA key holds the public matrix A as its seed rho, so signing and verifying each expand
+//! it first. A key used once gains nothing from holding the matrix, and it makes the key larger
+//! in memory, so the standard key objects do not. For many operations under one key,
+//! [`MLDSAPublicKeyExpanded`] and [`MLDSAPrivateKeyExpanded`] are made from a key, hold the
+//! expanded matrix, and implement the same key role traits ([`SigningKey`], [`VerifyingKey`] and
+//! the pre-hash forms), so they are used the same way.
+//!
+//! Verification is where it pays: 38% / 45% / 63% faster for ML-DSA 44 / 65 / 87. Signing is
+//! dominated by the rejection sampling loop and gains only a few percent.
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
+//! use bouncycastle_pqc::mldsa::{MLDSA65PublicKeyExpanded, MLDSA65PrivateKeyExpanded};
+//! use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_core::errors::SignatureError;
+//!
+//! let msg = b"The quick brown fox";
+//!
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! // The expanded private key signs only slightly faster.
+//! let sk_expanded = MLDSA65PrivateKeyExpanded::from(&sk);
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let sig = sk_expanded.sign(msg, b"", &mut rng).unwrap();
+//!
+//! // The expanded public key is where repeated verification gains.
+//! let pk_expanded = MLDSA65PublicKeyExpanded::from(&pk);
+//! match pk_expanded.verify(msg, b"", &sig) {
+//!     Ok(()) => println!("Signature is valid!"),
+//!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
+//!     Err(e) => panic!("Something else went wrong: {:?}", e),
+//! }
+//! ```
+//!
+//! ## Signing from a seed
+//!
+//! A key stored as its 32-byte seed is expanded with [`MLDSATrait::keygen_from_seed`] and then
+//! signs as any other; nothing is cached between calls, so a caller that signs more than once
+//! should expand the key once and keep it. Signing from the seed costs a key generation on top
+//! of the signature, about 40% more than signing with an expanded key on the benches.
+//!
+//! Example usage:
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA44PrivateKey;
+//! use bouncycastle_core::traits::KeyPairFromSeed;
+//! use bouncycastle_core::errors::SignatureError;
+//! use bouncycastle_core::signature_key::OneShotVerifyingKey;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_core::key_material::{KeyMaterial256, KeyType, KeyMaterialTrait};
+//! use bouncycastle_core::hex as hex;
+//! use bouncycastle_pqc::mldsa::{MLDSA44, MLDSA44_SIG_LEN, MLDSATrait, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MuBuilder};
+//!
+//! let msg = b"The quick brown fox jumped over the lazy dog";
+//!
+//! let seed = KeyMaterial256::from_bytes_as_type(
+//!     &hex::decode("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f").unwrap(),
+//!     KeyType::Seed,
+//! ).unwrap();
+//!
+//! // The public key is computed so that the signature can be verified by anyone.
+//! // It also computes the hash `tr` of the public key to later be used to bind the public key at the time of signing.
+//! // There is no short-cut to efficiently computing the public key or `tr` from the seed;
+//! // The full keygen need to be run in order to get the full private key, at least momentarily, then
+//! // it can be discarded and only keep `tr` and `seed`.
+//! let (pk, _) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
+//! let tr: [u8; 64] = pk.compute_tr();
+//!
+//! // Assume this was computed somewhere else, then
+//! // the party that computed it would have had to know pk
+//! let mut mb = MuBuilder::from_tr(&tr, b"").unwrap();
+//! mb.do_update(msg);
+//! let mu: [u8; 64] = mb.do_final();
+//!
+//! let mut sig = [0u8; MLDSA44_SIG_LEN];
+//! let (_, sk) = MLDSA44PrivateKey::from_seed(&seed).unwrap();
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let bytes_written = sk.sign_mu_out(&mu, &mut rng, &mut sig).unwrap();
+//!
+//! // it can be verified normally
+//! match pk.verify(msg, b"", &sig) {
+//!     Ok(()) => println!("Signature is valid!"),
+//!     Err(SignatureError::SignatureVerificationFailed) => println!("Signature is invalid!"),
+//!     Err(e) => panic!("Something else went wrong: {:?}", e),
+//! }
+//! ```
+//!
+//! ## Suspending and resuming a message in progress
+//!
+//! When signing or verifying a large message, it can be advantageous to be able to suspend the operation
+//! to a cache and resume it later; for example if waiting for the message to stream over a slow network
+//! connection.
+//!
+//! This can bo accomplished for both the ML-DSA signer and verifier through the [`MuBuilder`] object.
+//!
+//! Suspending an in-progress sign operation:
+//!
+//! ```rust
+//! use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_pqc::mldsa::{MLDSA65, MuBuilder, MLDSATrait, MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait};
+//! use bouncycastle_core::traits::Suspendable;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//!
+//! let msg_part1 = b"The quick brown fox";
+//! let msg_part2 = b" jumped over the lazy dog";
+//!
+//! let (pk, sk) = MLDSA65PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
+//!
+//! let mut mb = pk.create_mu_builder(b"").unwrap();
+//! mb.do_update(msg_part1);
+//!
+//! // here, we'll suspend while "waiting" for the second part of the message
+//! let serialized_state = mb.suspend();
+//!
+//! // ...
+//! // do other things in the meantime
+//! // ...
+//!
+//! let mut mb_resumed = MuBuilder::from_suspended(serialized_state).unwrap();
+//! mb_resumed.do_update(msg_part2);
+//! let mu: [u8; 64] = mb_resumed.do_final();
+//!
+//! // Now we'll do the actual sign_mu operation
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let sig = sk.sign_mu(&mu, &mut rng).unwrap();
+//! ```
+//!
+//! A verification is suspended the same way: the `mu` from the resumed builder goes to
+//! [`MLDSAPublicKeyTrait::verify_mu`].
 //!
 //! # Memory Usage
 //!
@@ -199,7 +542,9 @@ mod aux_functions;
 pub mod hash_mldsa;
 pub mod hazmat;
 mod matrix;
-pub mod mldsa;
+// The family layout names the primitive's main file after it.
+#[allow(clippy::module_inception)]
+mod mldsa;
 mod mldsa_keys;
 mod params;
 
@@ -234,6 +579,7 @@ pub use mldsa::{MLDSA65_PK_LEN, MLDSA65_SIG_LEN, MLDSA65_SK_LEN};
 pub use mldsa::{MLDSA87_PK_LEN, MLDSA87_SIG_LEN, MLDSA87_SK_LEN};
 
 pub use mldsa::SUSPENDED_MU_BUILDER_STATE_LEN;
+pub use mldsa::{MLDSASigner, MLDSAVerifier};
 
 pub use hash_mldsa::HASH_ML_DSA_44_with_SHA256_NAME;
 

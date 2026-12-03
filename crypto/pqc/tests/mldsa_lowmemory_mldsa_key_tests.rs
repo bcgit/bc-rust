@@ -12,7 +12,7 @@ mod mldsa_key_tests {
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::traits::{PrivateKey, PublicKey};
     use bouncycastle_core_test_framework::signature::TestFrameworkSignatureKeys;
-    use bouncycastle_pqc::mldsa_lowmemory::mldsa::{MLDSA_SEED_LEN, MLDSA44_FULL_SK_LEN};
+    use bouncycastle_pqc::mldsa_lowmemory::{MLDSA_SEED_LEN, MLDSA44_FULL_SK_LEN};
     use bouncycastle_pqc::mldsa_lowmemory::{
         MLDSA44, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65, MLDSA65PublicKey,
         MLDSA65SeedPrivateKey, MLDSA87, MLDSA87PublicKey, MLDSA87SeedPrivateKey,

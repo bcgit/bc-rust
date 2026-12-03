@@ -1,27 +1,4 @@
 //! The ML-KEM algorithm over the seed-held private key.
-//!
-//! Beyond the core KEM traits this module adds `decaps_from_seed`, the `hazmat` module, and
-//! [`MLKEMSeedPrivateKeyExpanded`]: a seed key derives 𝐭̂ inside every decapsulation (a key
-//! generation's worth of work), the expanded key holds it, at 384𝑘 more bytes in memory and the
-//! same 64-byte encoding on disk, and implements the same [`DecapsulatingKey`] role. The
-//! pre-expanded 𝐀̂ of the [`pqc::mlkem`](crate::mlkem) module has no counterpart here: holding 𝐀̂ is what
-//! this module exists to avoid.
-//!
-//! ```rust
-//! use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
-//! use bouncycastle_core::traits::KeyPairGenerator;
-//! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEM768SeedPrivateKeyExpanded, MLKEMTrait};
-//!
-//! let mut rng = HashDRBG_SHA512::new_from_os();
-//! let (pk, sk) = MLKEM768SeedPrivateKey::generate(&mut rng).unwrap();
-//! let sk_expanded = MLKEM768SeedPrivateKeyExpanded::from(&sk);
-//!
-//! let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
-//! let ss1 = sk_expanded.decaps(&ct, ()).unwrap();
-//! assert_eq!(ss, ss1);
-//! ```
 
 use crate::mlkem_common::aux_functions::sample_poly_CBD_out;
 use crate::mlkem_common::polynomial::Polynomial;

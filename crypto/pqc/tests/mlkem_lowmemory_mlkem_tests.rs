@@ -11,15 +11,15 @@ mod mlkem_tests {
     use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, XOF, XOFSqueezer};
     use bouncycastle_digest::sha3::SHAKE256;
     use bouncycastle_pqc::mlkem_lowmemory::hazmat::EncapsWithRandomness;
-    use bouncycastle_pqc::mlkem_lowmemory::mlkem::{
-        MLKEM512_FULL_SK_LEN, MLKEM768_FULL_SK_LEN, MLKEM1024_FULL_SK_LEN,
-    };
     use bouncycastle_pqc::mlkem_lowmemory::{
         MLKEM_RND_LEN, MLKEM_SEED_LEN, MLKEM512, MLKEM768, MLKEM1024,
     };
     use bouncycastle_pqc::mlkem_lowmemory::{
         MLKEM_SS_LEN, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN,
         MLKEM1024_CT_LEN, MLKEM1024_PK_LEN,
+    };
+    use bouncycastle_pqc::mlkem_lowmemory::{
+        MLKEM512_FULL_SK_LEN, MLKEM768_FULL_SK_LEN, MLKEM1024_FULL_SK_LEN,
     };
     use bouncycastle_pqc::mlkem_lowmemory::{
         MLKEM512PublicKey, MLKEM512SeedPrivateKey, MLKEM768PublicKey, MLKEM768SeedPrivateKey,

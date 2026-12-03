@@ -34,7 +34,7 @@ use bouncycastle::core::key_material::{KeyMaterial, KeyMaterial512, KeyMaterialT
 use bouncycastle::core::traits::PublicKey;
 use bouncycastle::digest::hkdf::HKDFDescription;
 use bouncycastle::digest::sha2::{SHA256, SHA512};
-use bouncycastle::pqc::mlkem::mlkem::MLKEMTrait;
+use bouncycastle::pqc::mlkem::MLKEMTrait;
 use bouncycastle::pqc::mlkem::{
     KDFParams, KeyLen, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN,
     MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEMPrivateKeyTrait,

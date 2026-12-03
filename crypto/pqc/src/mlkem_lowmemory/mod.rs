@@ -137,7 +137,7 @@
 //! This page gives examples of simple usage for generating keys and performing encapsulation and decapsulation operations.
 //!
 //! What this module adds beyond the core traits, including the expanded private key for repeated
-//! decapsulations, is on the [`mlkem`] page.
+//! decapsulations, follows the simple examples.
 //!
 //! # Primer on KEM algorithms
 //!
@@ -274,6 +274,31 @@
 //! assert_eq!(key, key1);
 //! ```
 //!
+//! ## Pre-expanding the seed key for repeated use
+//!
+//! Beyond the core KEM traits this module adds `decaps_from_seed`, the `hazmat` module, and
+//! [`MLKEMSeedPrivateKeyExpanded`]: a seed key derives 𝐭̂ inside every decapsulation (a key
+//! generation's worth of work), the expanded key holds it, at 384𝑘 more bytes in memory and the
+//! same 64-byte encoding on disk, and implements the same [`DecapsulatingKey`](bouncycastle_core::kem_key::DecapsulatingKey) role. The
+//! pre-expanded 𝐀̂ of the [`pqc::mlkem`](crate::mlkem) module has no counterpart here: holding 𝐀̂ is what
+//! this module exists to avoid.
+//!
+//! ```rust
+//! use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
+//! use bouncycastle_core::traits::KeyPairGenerator;
+//! use bouncycastle_rng::HashDRBG_SHA512;
+//! use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
+//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEM768SeedPrivateKeyExpanded, MLKEMTrait};
+//!
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let (pk, sk) = MLKEM768SeedPrivateKey::generate(&mut rng).unwrap();
+//! let sk_expanded = MLKEM768SeedPrivateKeyExpanded::from(&sk);
+//!
+//! let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
+//! let ss1 = sk_expanded.decaps(&ct, ()).unwrap();
+//! assert_eq!(ss, ss1);
+//! ```
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! This module intends to expose only APIs that are secure to use.
@@ -317,7 +342,9 @@ use bouncycastle_core::key_material::KeyMaterialTrait;
 
 pub mod hazmat;
 mod low_memory_helpers;
-pub mod mlkem;
+// The family layout names the primitive's main file after it.
+#[allow(clippy::module_inception)]
+mod mlkem;
 mod mlkem_kdf;
 mod mlkem_keys;
 mod params;
@@ -360,6 +387,7 @@ pub use mlkem::ML_KEM_1024_NAME;
 pub use mlkem::{MLKEM_RND_LEN, MLKEM_SEED_LEN, MLKEM_SS_LEN};
 
 pub use mlkem::{MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN};
+pub use mlkem::{MLKEM512_FULL_SK_LEN, MLKEM768_FULL_SK_LEN, MLKEM1024_FULL_SK_LEN};
 pub use mlkem::{MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768_SK_LEN};
 pub use mlkem::{MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN};
 
