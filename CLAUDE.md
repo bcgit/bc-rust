@@ -132,7 +132,7 @@ A family crate holds its primitives as modules, each with the layout it had as a
 `x963kdf`), `bouncycastle-ec` (`crypto/ec`: `dhkem`, `eccdh`, `ecdsa`, `ed25519`, `ed448`, `sm2`, `x25519`, `x448`, beside the
 curve arithmetic at the crate root; the two EdDSA modules are under the private `src/ed/` and re-exported), `bouncycastle-symmetric`
 (`crypto/symmetric`: `aes`, `aria`, `ascon`, `camellia`, `chacha20`, `chacha20_poly1305_aead`,
-`kbkdf`, `poly1305`, `sm4`, `tdes`, under the block cipher modes, padding, stream helpers and
+`kbkdf`, `poly1305`, `sm4`, `tdes`, `tss1`, under the block cipher modes, padding, stream helpers and
 `BlockCipherKey` at its root, which live in the private module `src/framework/` and are
 re-exported from `lib.rs`, so their paths are `bouncycastle_symmetric::modes` and the like; their
 tests are `tests/modes/`, `tests/padding/` and the unprefixed files) and `bouncycastle-pqc`
@@ -166,7 +166,8 @@ umbrella, has no `std` and no allocator. Each of `core`, `digest`, `symmetric`, 
 and the umbrella has `default = ["std"]`, `std` implying `alloc`, and both forwarding to the crates below, except that
 `rng`'s forward to nothing (see the third point). `alloc` gates everything that needs a heap (the `Vec`-, `String`- and
 `SecretVec`-returning one-shots and the `_boxed` finals in `core`, scrypt's `derive_key_out` and the `Vec` one-shots in `digest` and
-`symmetric`, SM2's `encrypt` / `decrypt` in `ec`, HPKE's `seal` / `open` in `hybrid`,
+`symmetric`, TSS1's `split` / `recombine` in `symmetric`, SM2's `encrypt` / `decrypt` in `ec`,
+HPKE's `seal` / `open` in `hybrid`,
 `SP800_90A_DRBG::generate` in `rng`). Nothing is gated on `std` alone except `bouncycastle-rng`'s
 constructors that seed from the operating system (`new_from_os`, `Default`) and its optional `getrandom`
 dependency, so without `std` a DRBG is seeded by the caller (`hazmat::NewUninitialized`, then `instantiate`) and there
@@ -663,7 +664,8 @@ Twelve workflows under `.github/workflows/`, all triggered by pull requests:
 - `rust-docs.yml`: `cargo doc --all` on stable.
 - `aes-ct-asm.yml`: `dev_scripts/check_aes_ct_asm.sh` on **nightly** with `rust-src`: builds
   `dev_scripts/aes_ct_harness` for thumbv6m and riscv32i and greps the assembly of the AES round-key
-  widening for a multiply, call or branch (see the comment on `PlaneWord::splat` in `crypto/symmetric/src/aes/bitslice.rs`).
+  widening for a multiply, call or branch (see the comment on `PlaneWord::splat` in `crypto/symmetric/src/aes/bitslice.rs`),
+  and of TSS1's GF(2^8) multiply and inverse likewise (see the comment on `mul` in `crypto/symmetric/src/tss1/field.rs`).
 - `no-std.yml`: the bare-metal build check on **nightly** with `rust-src`: `cargo check -Zbuild-std=core
   --target thumbv6m-none-eabi --no-default-features` on the nine library crates and the umbrella, which
   fails on a use of `std` or of an allocator, since `-Zbuild-std=core` builds no `alloc`, and on a path to

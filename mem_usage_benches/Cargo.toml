@@ -135,3 +135,7 @@ path = "src/bench_poly1305_mem_usage.rs"
 [[bin]]
 name = "bench_chacha20_poly1305_mem_usage"
 path = "src/bench_chacha20_poly1305_mem_usage.rs"
+
+[[bin]]
+name = "bench_tss1_mem_usage"
+path = "src/bench_tss1_mem_usage.rs"

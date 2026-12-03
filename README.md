@@ -84,6 +84,7 @@ This alpha release includes the following cryptographic primitives:
   wrap, plus ChaCha20-Poly1305 and Ascon
 * Signatures (Ed25519, Ed448, ML-DSA, ECDSA, SM2, RSA)
 * Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them)
+* Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)
 
 But more than anything, the alpha release focuses on the design of the public trait and error type system contained in
 the `bouncycastle-core` crate.

@@ -1,14 +1,15 @@
 [package]
 name = "bouncycastle-symmetric"
-description = "Symmetric algorithms: the block cipher modes and padding, the AES, ARIA, Camellia, SM4 and Triple DES block ciphers, Ascon (NIST SP 800-232), ChaCha20, Poly1305, ChaCha20-Poly1305 and the SP 800-108 KDFs"
+description = "Symmetric algorithms: the block cipher modes and padding, the AES, ARIA, Camellia, SM4 and Triple DES block ciphers, Ascon (NIST SP 800-232), ChaCha20, Poly1305, ChaCha20-Poly1305, the SP 800-108 KDFs and TSS1 threshold secret sharing (OASIS SAM TSS v1.0)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
 [features]
-# `alloc` gates the one-shots that return a `Vec` (Ascon-CXOF128's) and turns on
-# `bouncycastle-core`'s and `bouncycastle-digest`'s; without it the crate and what it depends on
-# link no allocator. `std` implies `alloc` and gates nothing of its own: it is a forward.
+# `alloc` gates the one-shots that return a `Vec` (Ascon-CXOF128's) or a `SecretVec` (TSS1's
+# `split` and `recombine`) and turns on `bouncycastle-core`'s and `bouncycastle-digest`'s; without
+# it the crate and what it depends on link no allocator. `std` implies `alloc` and gates nothing
+# of its own: it is a forward.
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
@@ -80,9 +81,18 @@ harness = false
 name = "aes_aes_xts_benches"
 harness = false
 
+[[bench]]
+name = "tss1_benches"
+harness = false
+
 # Ascon-CXOF128's `Vec`-returning one-shot.
 [[test]]
 name = "ascon_cxof128_tests"
+required-features = ["alloc"]
+
+# TSS1's `split` and `recombine`, which return `SecretVec`s.
+[[test]]
+name = "tss1_alloc_tests"
 required-features = ["alloc"]
 
 [[test]]

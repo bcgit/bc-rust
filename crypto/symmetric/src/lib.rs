@@ -12,6 +12,7 @@
 //! | [`kbkdf`]                  | The SP 800-108 key-based KDFs                                    |
 //! | [`sm4`]                    | The SM4 block cipher (GB/T 32907-2016) and its modes             |
 //! | [`tdes`]                   | Triple DES (SP 800-67r2) and its modes, for legacy data          |
+//! | [`tss1`]                   | Shamir's threshold secret sharing (OASIS SAM TSS v1.0)           |
 //!
 //! The block cipher modules are built from the generic pieces at the crate root:
 //!
@@ -36,12 +37,12 @@
 //!
 //! # Features
 //!
-//! `alloc` gates the one-shots that return a `Vec` (in [`ascon`]) and turns on
-//! `bouncycastle-core`'s and `bouncycastle-digest`'s `alloc`; without it the crate needs no
-//! allocator. `std`, on by default, implies `alloc` and gates nothing of its own.
+//! `alloc` gates the one-shots that return a `Vec` (in [`ascon`]) or a `SecretVec` (in [`tss1`])
+//! and turns on `bouncycastle-core`'s and `bouncycastle-digest`'s `alloc`; without it the crate
+//! needs no allocator. `std`, on by default, implies `alloc` and gates nothing of its own.
 
 #![no_std]
-// Docs link to the `Vec` one-shots, which a build without `alloc` does not have.
+// Docs link to the `Vec` and `SecretVec` one-shots, which a build without `alloc` does not have.
 #![cfg_attr(not(feature = "alloc"), allow(rustdoc::broken_intra_doc_links))]
 #![forbid(unsafe_code)]
 #![forbid(missing_docs)]
@@ -74,3 +75,4 @@ pub mod poly1305;
 pub mod prelude;
 pub mod sm4;
 pub mod tdes;
+pub mod tss1;

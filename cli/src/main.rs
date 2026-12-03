@@ -54,6 +54,7 @@ mod tdes_ctr_cmd;
 mod tdes_ecb_cmd;
 mod tdes_ofb_cmd;
 mod tdes_tkw_cmd;
+mod tss1_cmd;
 mod x25519_cmd;
 mod x448_cmd;
 mod xts_cmd;
@@ -78,6 +79,7 @@ use crate::sha2_cmd::SHA2Variant;
 use crate::sha3_cmd::{SHA3Variant, Strength};
 use crate::sm2_cmd::SM2Action;
 use crate::sm2_encryption_cmd::SM2EncryptionAction;
+use crate::tss1_cmd::TSS1Action;
 use bouncycastle::digest::concatkdf::{
     ConcatKDF_SHA3_256, ConcatKDF_SHA3_384, ConcatKDF_SHA3_512, ConcatKDF_SHA256, ConcatKDF_SHA384,
     ConcatKDF_SHA512,
@@ -91,6 +93,7 @@ use bouncycastle::symmetric::camellia::hazmat::{
 };
 use bouncycastle::symmetric::modes::{CS1, CS2, CS3};
 use bouncycastle::symmetric::sm4::hazmat::SM4Internal;
+use bouncycastle::symmetric::tss1::{Poly011B, Poly011D};
 use clap::{Parser, Subcommand};
 use helpers::block_mode_helpers::{CipherDirection, DecryptOnlyAction};
 
@@ -8105,6 +8108,53 @@ enum Subcommands {
         x: bool,
     },
 
+    /// Shamir's threshold secret sharing as OASIS SAM Threshold Sharing Schemes v1.0 specifies it
+    /// (TSS1), over GF(2^8) modulo x^8 + x^4 + x^3 + x + 1 (its polynomial 011B, AES's).
+    ///
+    /// `split` reads a secret of up to 65,534 bytes from stdin and writes one share to each FILE,
+    /// with the IDs 1, 2, ... in the order the files are named: any THRESHOLD of the shares
+    /// recombine to the secret, and fewer reveal nothing of it but its length. The files must not
+    /// exist yet; on Unix they are created readable by their owner only. `recombine` reads the
+    /// first THRESHOLD of the FILEs, in any order, and writes the secret to stdout.
+    ///
+    /// A share is its ID byte followed by one byte per byte of the secret, raw, or hex with -x;
+    /// share files and a secret in hex are read with --hex-input. A share carries no integrity:
+    /// an altered share, or the wrong threshold or polynomial, recombines to the wrong bytes with
+    /// no error.
+    TSS1_011B {
+        action: TSS1Action,
+
+        #[arg(short, long)]
+        /// How many of the shares recombine to the secret, from 1 to 255.
+        threshold: u8,
+
+        #[arg(required = true)]
+        /// The share files: written by split, read by recombine.
+        files: Vec<String>,
+
+        #[arg(short)]
+        /// Write the shares (split) or the secret (recombine) in hex.
+        x: bool,
+    },
+
+    /// TSS1 over GF(2^8) modulo x^8 + x^4 + x^3 + x^2 + 1 (polynomial 011D, the RSA BSAFE
+    /// SDKs'). See tss1-011b.
+    TSS1_011D {
+        action: TSS1Action,
+
+        #[arg(short, long)]
+        /// How many of the shares recombine to the secret, from 1 to 255.
+        threshold: u8,
+
+        #[arg(required = true)]
+        /// The share files: written by split, read by recombine.
+        files: Vec<String>,
+
+        #[arg(short)]
+        /// Write the shares (split) or the secret (recombine) in hex.
+        x: bool,
+    },
+
     /// The Ed25519 signature algorithm (RFC 8032 Section 5.1). Signatures are deterministic, and
     /// there is no context. The whole message is read from stdin and held before it is signed or
     /// verified: Ed25519 hashes it twice, so it cannot be streamed. See ed25519ph for a message
@@ -10004,6 +10054,12 @@ fn run() {
         }
         Some(Subcommands::TDES2_ECB { action, key, key_file, x }) => {
             tdes2_ecb_cmd::tdes2_ecb_cmd(action, key, key_file, *x);
+        }
+        Some(Subcommands::TSS1_011B { action, threshold, files, x }) => {
+            tss1_cmd::tss1_cmd::<Poly011B>(action, *threshold, files, *x);
+        }
+        Some(Subcommands::TSS1_011D { action, threshold, files, x }) => {
+            tss1_cmd::tss1_cmd::<Poly011D>(action, *threshold, files, *x);
         }
         Some(Subcommands::TUPLEHASH128 {
             length,

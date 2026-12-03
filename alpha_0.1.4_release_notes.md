@@ -120,6 +120,8 @@ Every change in this release, in the order it landed.
   `XTS_AES_256` over `bouncycastle_cipher::modes::XTSKey`, taking one data unit of 16 bytes to 2^20 blocks per call;
   the `aes128-xts` / `aes256-xts` CLI commands.
 * CBC-CS -- CBC-CS1/CS2/CS3 (SP 800-38A Addendum) over 128-bit block ciphers, `CTS` being CS3; the CLI is AES-only.
+* Secret sharing -- `bouncycastle_symmetric::tss1`, Shamir's scheme as OASIS SAM TSS v1.0 specifies it (TSS1),
+  over either of its polynomials; the `tss1-011b` / `tss1-011d` CLI commands.
 * ECDSA -- FIPS 186-5 signatures over P-256, P-384, P-521, secp256k1, brainpoolP256r1, brainpoolP384r1 and
   brainpoolP512r1, with the RFC 6979 deterministic variant, through the `SigningKey` / `DeterministicSigningKey` /
   `VerifyingKey` core roles; the `ecdsa-*` CLI commands.

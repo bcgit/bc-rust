@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Checks that the AES round-key widening (`PlaneWord::splat` in crypto/symmetric/src/aes/bitslice.rs) and
-# the TDES round function (`spread` in crypto/symmetric/src/tdes/des.rs) compile to no multiply, call or
-# branch on the targets whose multiply is not fixed-latency.
+# Checks that the AES round-key widening (`PlaneWord::splat` in crypto/symmetric/src/aes/bitslice.rs),
+# the TDES round function (`spread` in crypto/symmetric/src/tdes/des.rs) and TSS1's GF(2^8) multiply and
+# inverse (crypto/symmetric/src/tss1/field.rs) compile to no multiply, call or branch on the targets
+# whose multiply is not fixed-latency.
 # Builds dev_scripts/aes_ct_harness with the nightly toolchain and `-Zbuild-std=core` (the
 # targets have no shipped `core`), emits the assembly and greps the checked bodies: the barriered
 # `splat` pair and the TDES round function must be clean, every checked body must be found (an
@@ -98,6 +99,56 @@ for t in $TARGETS; do
         status=1
     else
         echo "ok   $t control: the unbarriered bodies show the multiply ($control line(s))"
+    fi
+
+    # TSS1's multiply and inverse choose only through `Condition::select`, so a multiply, call or
+    # branch in either is a fault. LLVM may leave `mul` out of line (`inv` calls it fourteen
+    # times), so each function of field.rs that has a symbol is checked beside the wrappers; a
+    # call from one of them to another is not counted, a call to one with no body here fails, and
+    # a tail call to any other symbol counts as a call.
+    own=4tss15field # field.rs's path in the symbols, in either mangling
+    case "$t" in
+        thumb*|arm*) jump='\bb(\.[nw])?\s+[_A-Za-z]' ;;
+        *) jump='\bj\s+[_A-Za-z]' ;;
+    esac
+    for f in tss1_mul_011b tss1_mul_011d tss1_inv_011b tss1_inv_011d \
+        $(grep -oE "^[_A-Za-z][[:alnum:]_.]*$own[[:alnum:]_.]*:" "$asm" | tr -d :); do
+        n=$(body "$asm" "$f" | wc -l)
+        hits=$(body "$asm" "$f" | grep -vE "$own" | grep -cE "$bad|$jump" || true)
+        if [ "$n" -eq 0 ]; then
+            echo "FAIL $t $f: not found in the assembly (renamed or inlined?), nothing was checked"
+            status=1
+        elif [ "$hits" -ne 0 ]; then
+            echo "FAIL $t $f: $hits multiply, call or branch line(s) in $n instructions"
+            body "$asm" "$f" | grep -vE "$own" | grep -E "$bad|$jump"
+            status=1
+        else
+            echo "ok   $t $f: no multiply, call or branch in $n instructions"
+        fi
+        for callee in $(body "$asm" "$f" | grep -oE "[_A-Za-z][[:alnum:]_.]*$own[[:alnum:]_.]*" | sort -u); do
+            if [ "$(body "$asm" "$callee" | wc -l)" -eq 0 ]; then
+                echo "FAIL $t $f: calls $callee, whose body is not in the assembly"
+                status=1
+            fi
+        done
+    done
+    # The control: the multiply with plain masks must branch on Cortex-M0, or the grep proves
+    # nothing; RV32I compiles the plain masks without a branch, so there it is only looked for.
+    n=$(body "$asm" tss1_mul_plain | wc -l)
+    hits=$(body "$asm" tss1_mul_plain | grep -cE "$bad" || true)
+    if [ "$n" -eq 0 ]; then
+        echo "FAIL $t tss1_mul_plain: control not found in the assembly"
+        status=1
+    else
+        case "$t" in
+            thumb*|arm*)
+                if [ "$hits" -eq 0 ]; then
+                    echo "FAIL $t tss1_mul_plain: the unbarriered body shows no branch, so the grep proves nothing"
+                    status=1
+                else
+                    echo "ok   $t tss1_mul_plain: control shows the branch ($hits line(s))"
+                fi ;;
+        esac
     fi
 done
 exit $status
