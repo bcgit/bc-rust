@@ -77,3 +77,29 @@ jobs:
         run: |
           cargo test -p bouncycastle-digest --no-default-features --no-run
           cargo test -p bouncycastle-digest --no-default-features --lib --test scrypt_scrypt_caller_memory_tests
+
+  # No other job builds on the minimum Rust the manifest promises, so code that needs a later
+  # release (an inferred const argument, say) would otherwise pass. The version is read from
+  # `rust-version` in the root Cargo.toml, not written here a second time.
+  msrv:
+    name: Check on the minimum Rust
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install the minimum Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          test -n "$msrv"
+          rustup toolchain install "$msrv" --profile minimal
+          rustup override set "$msrv"
+
+      - name: Check workspace
+        run: cargo check --workspace --all-targets --all-features

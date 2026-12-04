@@ -48,10 +48,10 @@ Revisit this section at the first non-alpha release.
 - 2024 edition (set workspace-wide in the root `Cargo.toml`).
 - Minimum Rust is 1.88: `rust-version` in the root `Cargo.toml`, inherited by `bouncycastle-utils` (the crate that
   needs it, for `slice::as_chunks`) and so enforced for every crate that depends on it.
-  No CI job builds on 1.88, so check it by hand after adding code that leans on a recent
-  feature: `rustup run 1.88.0 cargo check --workspace --all-targets --all-features`. An inferred
-  const argument (`f::<T, _>()`) is the one that has slipped through: it needs 1.89, so name the
-  length. On 1.88 that check also warns that SLH-DSA's `check_params` is unused, which it is not
+  The `msrv` job in `rust-build.yml` checks it, reading the version from that line; locally,
+  `rustup run 1.88.0 cargo check --workspace --all-targets --all-features`. An inferred const
+  argument (`f::<T, _>()`) is the one that slipped through before the job existed: it needs
+  1.89, so name the length. On 1.88 that check also warns that SLH-DSA's `check_params` is unused, which it is not
   (its callers are `const _` items); later compilers do not.
 
 ## Common commands
@@ -691,7 +691,8 @@ Thirteen workflows under `.github/workflows/`, all triggered by pull requests:
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests (the vector suites need bc-test-data, which that job does not check out); then
   `cargo test -p bouncycastle-symmetric` without `fips` (the workspace runs have it on), and `bouncycastle-core` with
-  `fips` and `bouncycastle-fips` without std.
+  `fips` and `bouncycastle-fips` without std. A second job, `msrv`, runs `cargo check --workspace --all-targets
+  --all-features` on the `rust-version` of the root `Cargo.toml`.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out beside the repository. Wycheproof is pinned to a commit (`ref:` in the workflow), so
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
