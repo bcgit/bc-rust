@@ -17,7 +17,7 @@
 //! its own command function and its own `--idfile` flag.
 
 use crate::helpers::{
-    finish_stdout, flush_stdout, println_stdout, read_input_file, read_secret_file,
+    finish_stdout, flush_stdout, println_stdout, read_required_file, read_required_secret,
     read_secret_file_or_stdin, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
@@ -96,7 +96,7 @@ pub(crate) fn ecdsa_cmd<
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         ECDSAAction::CheckConsistency => {
-            let pk_bytes = require_file(pkfile, "pkfile");
+            let pk_bytes = read_required_file(pkfile, "pkfile");
             let pk = parse_pk::<PK, PK_LEN>(&pk_bytes, alg_name);
 
             // As above: the key is dropped before either branch can exit.
@@ -118,7 +118,7 @@ pub(crate) fn ecdsa_cmd<
             // The key is dropped before the signature is written; see `PkFromSk`.
             let sig = {
                 let sk = parse_sk::<SK, SK_LEN>(
-                    require_secret(skfile, "skfile").ref_to_bytes(),
+                    read_required_secret(skfile, "skfile").ref_to_bytes(),
                     alg_name,
                 );
 
@@ -140,9 +140,9 @@ pub(crate) fn ecdsa_cmd<
             flush_stdout();
         }
         ECDSAAction::Verify => {
-            let pk_bytes = require_file(pkfile, "pkfile");
+            let pk_bytes = read_required_file(pkfile, "pkfile");
             let pk = parse_pk::<PK, PK_LEN>(&pk_bytes, alg_name);
-            let sig = require_file(sigfile, "sigfile");
+            let sig = read_required_file(sigfile, "sigfile");
 
             // stream the message from stdin
             let mut verifier = pk.create_verifier(()).unwrap();
@@ -154,28 +154,6 @@ pub(crate) fn ecdsa_cmd<
                 eprintln!("Signature is invalid.");
                 exit(-1);
             }
-        }
-    }
-}
-
-/// `--pkfile` and `--sigfile`, which cannot fall back to stdin (that carries the message).
-fn require_file(file: &Option<String>, flag_name: &str) -> Vec<u8> {
-    match file {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
-}
-
-/// `--skfile` where signing cannot take the key from stdin.
-fn require_secret(file: &Option<String>, flag_name: &str) -> crate::helpers::SecretBytes {
-    match file {
-        Some(f) => read_secret_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
         }
     }
 }

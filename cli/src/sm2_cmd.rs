@@ -7,8 +7,9 @@
 use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::{
-    finish_stdout, flush_stdout, println_stdout, read_input_file, read_secret_file,
-    read_secret_file_or_stdin, stream_stdin, write_bytes_or_hex, write_private_key,
+    finish_stdout, flush_stdout, println_stdout, read_input_file, read_required_file,
+    read_required_secret, read_secret_file_or_stdin, stream_stdin, write_bytes_or_hex,
+    write_private_key,
 };
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::signature_key::{SigningKey, VerifyingKey};
@@ -62,7 +63,7 @@ pub(crate) fn sm2_cmd(
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         SM2Action::CheckConsistency => {
-            let pk_bytes = require_file(pkfile, "pkfile");
+            let pk_bytes = read_required_file(pkfile, "pkfile");
             let pk = parse_pk(&pk_bytes);
 
             // As above: the key is dropped before either branch can exit.
@@ -81,7 +82,7 @@ pub(crate) fn sm2_cmd(
             let id = require_id(idfile);
             // The key is dropped before the signature is written; see `PkFromSk`.
             let sig = {
-                let sk = parse_sk(require_secret(skfile, "skfile").ref_to_bytes());
+                let sk = parse_sk(read_required_secret(skfile, "skfile").ref_to_bytes());
 
                 // stream the message from stdin
                 let mut signer = sk
@@ -96,9 +97,9 @@ pub(crate) fn sm2_cmd(
             flush_stdout();
         }
         SM2Action::Verify => {
-            let pk_bytes = require_file(pkfile, "pkfile");
+            let pk_bytes = read_required_file(pkfile, "pkfile");
             let pk = parse_pk(&pk_bytes);
-            let sig = require_file(sigfile, "sigfile");
+            let sig = read_required_file(sigfile, "sigfile");
             let id = require_id(idfile);
 
             // stream the message from stdin
@@ -115,16 +116,6 @@ pub(crate) fn sm2_cmd(
     }
 }
 
-fn require_file(file: &Option<String>, flag_name: &str) -> Vec<u8> {
-    match file {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
-}
-
 fn require_id(idfile: &Option<String>) -> Vec<u8> {
     match idfile {
         Some(f) => read_input_file(f),
@@ -134,17 +125,6 @@ fn require_id(idfile: &Option<String>) -> Vec<u8> {
                  identity IDA (GB/T 32918.2-2016 S5.5); the library has no default identity to \
                  fall back to."
             );
-            exit(-1);
-        }
-    }
-}
-
-/// `--skfile` where signing cannot take the key from stdin.
-fn require_secret(file: &Option<String>, flag_name: &str) -> crate::helpers::SecretBytes {
-    match file {
-        Some(f) => read_secret_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
             exit(-1);
         }
     }

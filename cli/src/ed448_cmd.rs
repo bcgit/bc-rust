@@ -9,9 +9,9 @@
 use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::{
-    CHUNK_LEN, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_input_file,
-    read_secret_file, read_secret_file_or_stdin, read_stdin_all, stream_stdin, write_bytes_or_hex,
-    write_private_key,
+    CHUNK_LEN, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_ctx,
+    read_required_file, read_required_secret, read_secret_file_or_stdin, read_stdin_all,
+    stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -88,7 +88,7 @@ pub(crate) fn ed448_cmd(
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         Ed448Action::CheckConsistency => {
-            let pk = parse_pk(&require_file(pkfile, "pkfile"));
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
             // `exit` runs no destructors, so the private key is dropped, and so wiped, before
             // either branch exits.
             let matches = {
@@ -115,7 +115,7 @@ pub(crate) fn ed448_cmd(
             // As above: the key is dropped before the result is looked at.
             let sig = {
                 let mut sk = Ed448PrivateKey::zeroized();
-                load_sk(|| require_secret(skfile, "skfile"), &mut sk);
+                load_sk(|| read_required_secret(skfile, "skfile"), &mut sk);
                 sign(&input, &sk)
             };
             let sig = sig.unwrap_or_else(|e| {
@@ -130,8 +130,8 @@ pub(crate) fn ed448_cmd(
             flush_stdout();
         }
         Ed448Action::Verify => {
-            let pk = parse_pk(&require_file(pkfile, "pkfile"));
-            let sig = require_file(sigfile, "sigfile");
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
+            let sig = read_required_file(sigfile, "sigfile");
             let ctx = read_ctx(ctxfile);
             // A context that is too long is the caller's mistake, not a bad signature.
             if ctx.len() > CONTEXT_MAX_LEN {
@@ -201,33 +201,6 @@ fn verify(
             let mut verifier = pk.as_prehash().create_verifier(ctx)?;
             stream_stdin(|chunk| verifier.do_update(chunk));
             verifier.do_verify_final(sig)
-        }
-    }
-}
-
-/// `--ctxfile`'s bytes, or the empty context (RFC 8032's default) without one.
-fn read_ctx(ctxfile: &Option<String>) -> Vec<u8> {
-    ctxfile.as_ref().map(|f| read_input_file(f)).unwrap_or_default()
-}
-
-/// `--pkfile` and `--sigfile`, which cannot fall back to stdin where that carries the message.
-fn require_file(file: &Option<String>, flag_name: &str) -> Vec<u8> {
-    match file {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
-}
-
-/// `--skfile` where signing cannot take the key from stdin.
-fn require_secret(file: &Option<String>, flag_name: &str) -> SecretBytes {
-    match file {
-        Some(f) => read_secret_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
         }
     }
 }

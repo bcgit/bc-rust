@@ -15,7 +15,7 @@
 use crate::helpers::{
     CHUNK_LEN, PreHashAlg, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_ctx,
     read_required_file, read_required_secret, read_secret_file_or_stdin, read_stdin_all,
-    refuse_unused_flag, stream_stdin, write_bytes_or_hex, write_private_key,
+    refuse_unused_flag, required_file, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -216,10 +216,7 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
             // The helpers that read a file or all of stdin end the process themselves on a
             // failure, so what they read is read first, while there is no key to leave unwiped.
             // A missing --skfile is reported before stdin is read to its end for nothing.
-            if files.sk.is_none() {
-                eprintln!("Error: no skfile provided.");
-                exit(-1);
-            }
+            required_file(files.sk, "skfile");
             let ctx = read_ctx(files.ctx);
             let msg = if prehash.is_none() { read_stdin_all() } else { Vec::new() };
             // Up to 49,856 bytes, so on the heap, and written in place by the `_out` signers.

@@ -16,9 +16,9 @@
 use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::{
-    SecretBytes, finish_stdout, read_input_file, read_secret_file, read_secret_file_or_stdin,
-    read_secret_stdin_all, read_stdin_all, try_write_stdout, wipe, write_bytes_or_hex,
-    write_private_key, write_secret_bytes_or_hex, write_stdout,
+    SecretBytes, finish_stdout, read_required_file, read_secret_file, read_secret_file_or_stdin,
+    read_secret_stdin_all, read_stdin_all, required_file, try_write_stdout, wipe,
+    write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex, write_stdout,
 };
 use bouncycastle::core::errors::PublicKeyEncryptionError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -69,7 +69,7 @@ pub(crate) fn sm2_encryption_cmd(
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         SM2EncryptionAction::Encrypt => {
-            let pk = parse_pk(&read_input_file(required(pkfile, "pkfile")));
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
             // See the module docs on why this is not a streaming command.
             let mut buf = read_secret_stdin_all();
             match pk.encrypt_detached_inplace(&mut HashDRBG_SHA512::new_from_os(), &mut buf) {
@@ -103,7 +103,7 @@ pub(crate) fn sm2_encryption_cmd(
             }
         }
         SM2EncryptionAction::Decrypt => {
-            let skfile = required(skfile, "skfile");
+            let skfile = required_file(skfile, "skfile");
             // See the module docs on why this is not a streaming command. The ciphertext is
             // read before the key is loaded, so that a failed read exits with no key held.
             let mut input = read_stdin_all();
@@ -142,16 +142,6 @@ pub(crate) fn sm2_encryption_cmd(
 fn decryption_failed() -> ! {
     eprintln!("Error: SM2 decryption failed.");
     exit(-1)
-}
-
-fn required<'a>(file: &'a Option<String>, flag_name: &str) -> &'a str {
-    match file {
-        Some(f) => f,
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
 }
 
 /// The private key in `bytes`, which are dropped, and so wiped, before a failure exits.

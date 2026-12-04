@@ -10,10 +10,10 @@
 use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::{
-    WriteError, decode_hex_arg, finish_stdout, read_input_file, read_input_file_or_stdin,
-    read_secret_file, read_secret_stdin, try_write_bytes_or_hex, try_write_bytes_or_hex_to_file,
-    try_write_stdout, write_bytes_or_hex, write_bytes_or_hex_to_file, write_private_key,
-    write_secret_bytes_or_hex,
+    WriteError, decode_hex_arg, finish_stdout, read_input_file_or_stdin, read_required_file,
+    read_required_secret, read_secret_stdin, required_file, try_write_bytes_or_hex,
+    try_write_bytes_or_hex_to_file, try_write_stdout, write_bytes_or_hex,
+    write_bytes_or_hex_to_file, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterialTrait, Secret};
@@ -79,17 +79,6 @@ pub(crate) struct OaepArgs<'a> {
     pub(crate) output_hex: bool,
 }
 
-/// A file a flag must name.
-fn required<'a>(file: &'a Option<String>, flag_name: &str) -> &'a str {
-    match file {
-        Some(f) => f,
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
-}
-
 /// One size, label hash and MGF1 hash, per the action.
 fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
@@ -118,7 +107,7 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     // The key file's bytes go out of scope, and so are wiped, before a failure exits.
     let load_sk = || {
         let parsed = {
-            let bytes = read_secret_file(required(args.skfile, "skfile"));
+            let bytes = read_required_secret(args.skfile, "skfile");
             RSAKEMPrivateKey::<K>::from_bytes(bytes.ref_to_bytes())
         };
         parsed.unwrap_or_else(|e| {
@@ -142,7 +131,7 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
 
     match args.action {
         RSAOAEPAction::Keygen => {
-            let pkfile = required(args.pkfile, "pkfile");
+            let pkfile = required_file(args.pkfile, "pkfile");
             let (pk, sk) = RSAKEMPrivateKey::<K>::generate(&mut HashDRBG_SHA512::new_from_os())
                 .unwrap_or_else(|e| {
                     eprintln!("Error: {alg_name} key generation failed: {e:?}");
@@ -193,7 +182,7 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
         }
         RSAOAEPAction::Transport => {
             // stdin carries the key, so the public key must come from its file.
-            let pk = load_pk(read_input_file(required(args.pkfile, "pkfile")));
+            let pk = load_pk(read_required_file(args.pkfile, "pkfile"));
             let ct = {
                 let key = read_secret_stdin();
                 pk.transport(&mut HashDRBG_SHA512::new_from_os(), params, &key)

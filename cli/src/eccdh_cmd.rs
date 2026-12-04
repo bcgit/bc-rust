@@ -7,8 +7,8 @@
 
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
-    finish_stdout, println_stdout, read_input_file, read_secret_file_or_stdin, write_bytes_or_hex,
-    write_private_key, write_secret_bytes_or_hex,
+    finish_stdout, println_stdout, read_required_file, read_secret_file_or_stdin,
+    write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::agreement_key::AgreementKey;
 use bouncycastle::core::errors::KeyAgreementError;
@@ -84,7 +84,7 @@ pub(crate) fn eccdh_cmd<
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         ECCDHAction::CheckConsistency => {
-            let pk = parse_pk::<PK, PK_LEN>(&require_file(pkfile, "pkfile"), alg_name);
+            let pk = parse_pk::<PK, PK_LEN>(&read_required_file(pkfile, "pkfile"), alg_name);
             // SP 800-56A Rev. 3 Section 5.6.2.1.4 method (b): recompute dG and compare.
             let matches = {
                 let sk = parse_sk::<SK, SK_LEN>(
@@ -101,7 +101,7 @@ pub(crate) fn eccdh_cmd<
             }
         }
         ECCDHAction::Agree => {
-            let peer_pk = parse_pk::<PK, PK_LEN>(&require_file(pkfile, "pkfile"), alg_name);
+            let peer_pk = parse_pk::<PK, PK_LEN>(&read_required_file(pkfile, "pkfile"), alg_name);
             let z = {
                 let sk = parse_sk::<SK, SK_LEN>(
                     read_secret_file_or_stdin(skfile).ref_to_bytes(),
@@ -148,17 +148,6 @@ fn dhkem_cmd<C, const SK_LEN: usize, const N_ENC: usize, const N_SECRET: usize>(
             skfile, ctfile, output_hex, alg_name,
         ),
         _ => unreachable!("the callers pass encaps and decaps only"),
-    }
-}
-
-/// `--pkfile`, which cannot fall back to stdin (that carries the private key).
-fn require_file(file: &Option<String>, flag_name: &str) -> Vec<u8> {
-    match file {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
     }
 }
 

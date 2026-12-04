@@ -2,8 +2,9 @@
 //! commands (`x25519`, `eccdh-p256` and its siblings), written once over the key roles.
 
 use crate::helpers::{
-    WriteError, finish_stdout, read_input_file_or_stdin, read_secret_file, try_write_bytes_or_hex,
-    try_write_bytes_or_hex_to_file, try_write_stdout, write_secret_bytes_or_hex,
+    WriteError, finish_stdout, read_input_file_or_stdin, read_secret_file, required_file,
+    try_write_bytes_or_hex, try_write_bytes_or_hex_to_file, try_write_stdout,
+    write_secret_bytes_or_hex,
 };
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -55,10 +56,7 @@ pub(crate) fn decaps_cmd<SK, const SK_LEN: usize, const CT_LEN: usize, const SS_
 ) where
     SK: PrivateKey<SK_LEN> + DecapsulatingKey<(), CT_LEN, SS_LEN>,
 {
-    let Some(skfile) = skfile else {
-        eprintln!("Error: no skfile provided.");
-        exit(-1);
-    };
+    let skfile = required_file(skfile, "skfile");
     // The ciphertext is checked before the private key is read.
     let ct = read_input_file_or_stdin(ctfile);
     let Ok(ct) = <[u8; CT_LEN]>::try_from(ct.as_slice()) else {

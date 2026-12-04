@@ -6,7 +6,7 @@ use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
-    SecretBytes, finish_stdout, println_stdout, read_input_file, read_secret_file_or_stdin,
+    SecretBytes, finish_stdout, println_stdout, read_required_file, read_secret_file_or_stdin,
     write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::agreement_key::AgreementKey;
@@ -63,7 +63,7 @@ pub(crate) fn x25519_cmd(
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         X25519Action::CheckConsistency => {
-            let pk = parse_pk(&read_pkfile(pkfile));
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
             // The private key is dropped, and so wiped, before either branch exits.
             let matches = keypair_consistency_check(&pk, &load_sk(skfile)).is_ok();
             if matches {
@@ -74,7 +74,7 @@ pub(crate) fn x25519_cmd(
             }
         }
         X25519Action::Agree => {
-            let pk = parse_pk(&read_pkfile(pkfile));
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
             // `exit` runs no destructors, so the key is dropped before the result is looked at.
             let z = {
                 let sk = load_sk(skfile);
@@ -95,16 +95,6 @@ pub(crate) fn x25519_cmd(
             decaps_cmd::<X25519PrivateKey, SK_LEN, PK_LEN, 32>(
                 skfile, ctfile, output_hex, "X25519",
             );
-        }
-    }
-}
-
-fn read_pkfile(pkfile: &Option<String>) -> Vec<u8> {
-    match pkfile {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no pkfile provided.");
-            exit(-1);
         }
     }
 }

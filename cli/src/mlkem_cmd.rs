@@ -11,9 +11,9 @@
 
 use crate::helpers::{
     SecretBytes, WriteError, decode_hex_arg, finish_stdout, load_secret, parse_seed,
-    read_input_file, read_input_file_or_stdin, read_secret_file_or_stdin, seed_error,
-    try_write_bytes_or_hex, try_write_bytes_or_hex_to_file, try_write_stdout, write_bytes_or_hex,
-    write_private_key, write_secret_bytes_or_hex,
+    read_input_file, read_input_file_or_stdin, read_required_file, read_secret_file_or_stdin,
+    seed_error, try_write_bytes_or_hex, try_write_bytes_or_hex_to_file, try_write_stdout,
+    write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::errors::KEMError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
@@ -365,17 +365,6 @@ pub(crate) fn read_ciphertext<const CT_LEN: usize>(
 fn keygen_error(e: KEMError) -> ! {
     eprintln!("Error: key generation failed: {e:?}");
     exit(-1);
-}
-
-/// `--pkfile` and the like where the command cannot fall back to stdin.
-fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
-    match file {
-        Some(file) => read_input_file(file),
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
-    }
 }
 
 /// A private key from its bytes: a full key, or a seed.

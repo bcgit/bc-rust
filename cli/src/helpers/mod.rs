@@ -95,15 +95,21 @@ pub(crate) fn read_input_stdin() -> Vec<u8> {
     })
 }
 
-/// `--pkfile` and the like where the command cannot fall back to stdin.
-pub(crate) fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
+/// The file `--<flag>` names, where the action cannot do without one; ends the process if it
+/// was not given.
+pub(crate) fn required_file<'a>(file: &'a Option<String>, flag: &str) -> &'a str {
     match file {
-        Some(file) => read_input_file(file),
+        Some(file) => file,
         None => {
             eprintln!("Error: no {flag} provided.");
             exit(-1);
         }
     }
+}
+
+/// `--pkfile` and the like where the command cannot fall back to stdin.
+pub(crate) fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
+    read_input_file(required_file(file, flag))
 }
 
 /// `--ctxfile`'s bytes, or the empty context, a signature scheme's default, without one.
@@ -235,13 +241,7 @@ pub(crate) fn read_secret_file(filename: &str) -> SecretBytes {
 
 /// `--skfile` where the command cannot take the key from stdin, which carries the message.
 pub(crate) fn read_required_secret(file: &Option<String>, flag: &str) -> SecretBytes {
-    match file {
-        Some(file) => read_secret_file(file),
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
-    }
+    read_secret_file(required_file(file, flag))
 }
 
 /// A secret from stdin, as [`read_secret_file`] for a file.

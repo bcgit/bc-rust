@@ -6,8 +6,8 @@ use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
-    finish_stdout, println_stdout, read_input_file, read_secret_file_or_stdin, write_bytes_or_hex,
-    write_private_key, write_secret_bytes_or_hex,
+    finish_stdout, println_stdout, read_required_file, read_secret_file_or_stdin,
+    write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::agreement_key::AgreementKey;
 use bouncycastle::core::kdf_params::RawSharedSecret;
@@ -69,7 +69,7 @@ pub(crate) fn x448_cmd(
             write_bytes_or_hex(&pk.encode(), output_hex);
         }
         X448Action::CheckConsistency => {
-            let pk = parse_pk(&read_pkfile(pkfile));
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
             // The private key is dropped, and so wiped, before either branch exits.
             let matches = {
                 let mut sk = X448PrivateKey::zeroized();
@@ -84,7 +84,7 @@ pub(crate) fn x448_cmd(
             }
         }
         X448Action::Agree => {
-            let pk = parse_pk(&read_pkfile(pkfile));
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
             // `exit` runs no destructors, so the key is dropped before the result is looked at.
             let z = {
                 let mut sk = X448PrivateKey::zeroized();
@@ -108,16 +108,6 @@ pub(crate) fn x448_cmd(
             decaps_cmd::<X448PrivateKey, SK_LEN, PK_LEN, DHKEM_SS_LEN>(
                 skfile, ctfile, output_hex, "X448",
             );
-        }
-    }
-}
-
-fn read_pkfile(pkfile: &Option<String>) -> Vec<u8> {
-    match pkfile {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no pkfile provided.");
-            exit(-1);
         }
     }
 }

@@ -40,8 +40,9 @@ use bouncycastle::modexp::rsa::RSASSA_PKCS1_v1_5;
 use bouncycastle::modexp::rsa::RSASSA_PSS;
 
 use crate::helpers::{
-    WriteError, finish_stdout, flush_stdout, println_stdout, read_input_file, read_secret_file,
-    stream_stdin, try_write_bytes_or_hex_to_file, write_bytes_or_hex, write_private_key,
+    WriteError, finish_stdout, flush_stdout, println_stdout, read_required_file,
+    read_required_secret, stream_stdin, try_write_bytes_or_hex_to_file, write_bytes_or_hex,
+    write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -93,29 +94,6 @@ pub(crate) enum RSAHash {
     Shake256,
 }
 
-/// `--pkfile` and `--sigfile`, which cannot fall back to stdin (that carries the message): raw
-/// bytes, or hex under `--hex-input`.
-fn require_file(file: &Option<String>, flag_name: &str) -> Vec<u8> {
-    match file {
-        Some(f) => read_input_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
-}
-
-/// `--skfile`, into a zeroized buffer.
-fn require_secret(file: &Option<String>, flag_name: &str) -> crate::helpers::SecretBytes {
-    match file {
-        Some(f) => read_secret_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
-}
-
 fn unsupported(scheme: &RSAScheme, hash: &RSAHash, alg_name: &str) -> ! {
     eprintln!("Error: {scheme:?}/{hash:?} is not supported for {alg_name}.");
     exit(-1);
@@ -131,7 +109,7 @@ fn load_sk<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(
     // `exit` runs no destructors: the key file's bytes go out of scope, and so are wiped,
     // before a failure exits.
     let parsed = {
-        let bytes = require_secret(skfile, "skfile");
+        let bytes = read_required_secret(skfile, "skfile");
         SK::from_bytes(bytes.ref_to_bytes())
     };
     match parsed {
@@ -173,8 +151,8 @@ fn do_verify<A: RSASignatureAlgorithm, const PK_LEN: usize, const SIG_LEN: usize
 ) where
     RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
 {
-    let pk = parse_pk::<RSAPublicKey<A>, PK_LEN>(&require_file(pkfile, "pkfile"), alg_name);
-    let sig = require_file(sigfile, "sigfile");
+    let pk = parse_pk::<RSAPublicKey<A>, PK_LEN>(&read_required_file(pkfile, "pkfile"), alg_name);
+    let sig = read_required_file(sigfile, "sigfile");
 
     // `create_verifier` refuses nothing, so this unwrap cannot fire.
     let mut verifier = VerifyingKey::<A, SIG_LEN>::create_verifier(&pk, ()).unwrap();

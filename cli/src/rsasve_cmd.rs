@@ -21,8 +21,9 @@
 use bouncycastle::core::traits::KeyPairGenerator;
 
 use crate::helpers::{
-    WriteError, finish_stdout, read_input_file_or_stdin, read_secret_file, try_write_bytes_or_hex,
-    try_write_bytes_or_hex_to_file, try_write_stdout, write_private_key, write_secret_bytes_or_hex,
+    WriteError, finish_stdout, read_input_file_or_stdin, read_required_secret,
+    try_write_bytes_or_hex, try_write_bytes_or_hex_to_file, try_write_stdout, write_private_key,
+    write_secret_bytes_or_hex,
 };
 use bouncycastle::core::errors::KEMError;
 use bouncycastle::core::kdf_params::RawSharedSecret;
@@ -46,17 +47,6 @@ pub(crate) enum RSASVEAction {
     /// Decapsulate the ciphertext in `--ctfile` (or read from stdin) with the private key in
     /// `--skfile`, and write the shared secret to stdout.
     Decaps,
-}
-
-/// `--skfile`, into a zeroized buffer: raw bytes, or hex under `--hex-input`.
-fn require_secret(file: &Option<String>, flag_name: &str) -> crate::helpers::SecretBytes {
-    match file {
-        Some(f) => read_secret_file(f),
-        None => {
-            eprintln!("Error: no {flag_name} provided.");
-            exit(-1);
-        }
-    }
 }
 
 /// One modulus size's RSASVE, per `action`.
@@ -130,7 +120,7 @@ fn rsasve_cmd<
             // before either result is looked at.
             let ss = {
                 let parsed = {
-                    let bytes = require_secret(skfile, "skfile");
+                    let bytes = read_required_secret(skfile, "skfile");
                     SK::from_bytes(bytes.ref_to_bytes())
                 };
                 parsed.map(|sk| sk.decaps(&ct, RawSharedSecret))
