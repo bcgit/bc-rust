@@ -1,0 +1,14 @@
+[package]
+name = "bouncycastle-fips"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["std"]
+std = ["alloc", "bouncycastle-core/std", "bouncycastle-symmetric/std"]
+alloc = ["bouncycastle-core/alloc", "bouncycastle-symmetric/alloc"]
+
+[dependencies]
+bouncycastle-core = { workspace = true, features = ["fips"] }
+bouncycastle-symmetric = { workspace = true, features = ["fips"] }

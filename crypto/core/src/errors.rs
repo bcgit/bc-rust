@@ -277,6 +277,11 @@ pub enum SymmetricCipherError {
     RNGError(RNGError),
     ///
     StateError(&'static str),
+    /// The algorithm's FIPS 140-3 self-test has not passed, so it may not be used; the status says
+    /// where it stands. The AES and Triple-DES gates run a self-test that has not run, so they
+    /// report only `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors from a [`crate::traits::BlockCipherPadding`] scheme.
@@ -758,6 +763,8 @@ impl fmt::Display for SymmetricCipherError {
             Self::PaddingError(_) => f.write_str("padding error"),
             Self::RNGError(_) => f.write_str("RNG error"),
             Self::StateError(m) => write!(f, "invalid state: {m}"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -776,6 +783,8 @@ impl Error for SymmetricCipherError {
             | Self::DataNotBlockAligned
             | Self::InvalidInputLength(_)
             | Self::StateError(_) => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }

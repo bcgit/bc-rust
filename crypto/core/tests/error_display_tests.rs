@@ -210,7 +210,8 @@ fn signature_error() {
 fn symmetric_cipher_error() {
     let small = leaf(SymmetricCipherError::OutputBufferTooSmall(97));
     assert!(!small.contains("97"), "{small:?} prints the length");
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(SymmetricCipherError::GenericError("p-generic"), "p-generic"),
         leaf(SymmetricCipherError::AEADTagCheckFailed),
         leaf(SymmetricCipherError::DecryptionFailed),
@@ -225,7 +226,16 @@ fn symmetric_cipher_error() {
         ),
         wrapping(SymmetricCipherError::RNGError(rng()), rng()),
         carrying(SymmetricCipherError::StateError("p-state"), "p-state"),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(SymmetricCipherError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(SymmetricCipherError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]

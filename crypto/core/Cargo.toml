@@ -12,6 +12,10 @@ edition.workspace = true
 default = ["std"]
 std = ["alloc"]
 alloc = []
+# `fips` adds the FIPS 140-3 self-test types and the module error state (the `fips` module and
+# `SymmetricCipherError::SelfTestNotPassed`) and nothing else. Off by default; `bouncycastle-fips`
+# turns it on.
+fips = []
 
 [dependencies]
 bouncycastle-utils.workspace = true
@@ -46,6 +50,24 @@ required-features = ["alloc"]
 [[test]]
 name = "secret_vec_tests"
 required-features = ["alloc"]
+
+# The FIPS 140-3 self-test types. The error state is process-global and permanent, so each
+# scenario that enters it is a test binary of its own.
+[[test]]
+name = "fips_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "fips_error_state_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "fips_mismatch_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "fips_overtaken_run_tests"
+required-features = ["fips"]
 
 [[bench]]
 name = "base64_benches"

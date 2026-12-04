@@ -99,6 +99,11 @@ where
             }
         }
     }
+
+    /// The permutation's check: the keystream is its output.
+    fn assert_operational(&self) {
+        self.perm.assert_operational();
+    }
 }
 
 #[cfg(test)]

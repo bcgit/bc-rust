@@ -772,6 +772,11 @@ where
             blocks,
         );
     }
+
+    /// The permutation's check: the keystream is its output.
+    fn assert_operational(&self) {
+        self.perm.assert_operational();
+    }
 }
 
 /// What [`CCMPacketEncryptor`] and [`CCMPacketDecryptor`] share: the `CCMWorker` state, which the trait

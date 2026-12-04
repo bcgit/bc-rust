@@ -13,6 +13,13 @@ rust-version.workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
+# `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of AES (`aes::self_test`) and three-key
+# Triple-DES (`tdes::self_test`), and gates every AES key and every three-key TDEA key on its
+# algorithm's self-test having passed; the first such key runs the self-test if it has not run.
+# Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate passes
+# with it on (`cargo test --all-features`); the `aes_fips_*` and `tdes_fips_*` tests, one binary
+# per process-global scenario, test the self-tests and the gates.
+fips = ["bouncycastle-core/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -170,3 +177,33 @@ path = "tests/modes/symmetric_cipher_api_tests.rs"
 [[test]]
 name = "modes_xts_tests"
 path = "tests/modes/xts_tests.rs"
+
+[[test]]
+name = "modes_stopped_permutation_tests"
+path = "tests/modes/stopped_permutation_tests.rs"
+
+# The FIPS 140-3 AES and Triple-DES self-tests and key gates. Each scenario is its own binary,
+# since the self-test status and the module error state are process-global.
+[[test]]
+name = "aes_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "aes_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "aes_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "tdes_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "tdes_fips_error_state_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "tdes_fips_failed_first_run_tests"
+required-features = ["fips"]

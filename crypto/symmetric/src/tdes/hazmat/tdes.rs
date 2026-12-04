@@ -169,7 +169,30 @@ impl KeyExpansion<KEY_LEN> for TDESInternal {
     ///   [`TDES2Internal`](super::TDES2Internal), taking the 16-byte `Key1 || Key2`.
     /// * [`KeyMaterialError::WeakKey`] if any component is one of the 64 weak, semi-weak or
     ///   possibly weak DEA keys of Sec 3.3.2.
+    ///
+    /// # FIPS 140-3
+    /// With the `fips` cargo feature, the Triple-DES self-test
+    /// (`bouncycastle_symmetric::tdes::self_test`) runs here first if it has not run yet, and
+    /// `SymmetricCipherError::SelfTestNotPassed` is returned if it fails, and for good once the
+    /// module is in the error state. Every three-key TDEA key of every mode -- the
+    /// `TDES3Key` aliases, `BlockCipherKey<TDESInternal, _>` and this engine on its own -- is
+    /// built through here. The two-key [`TDES2Internal`](super::TDES2Internal) is not gated.
     fn new(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        // FIPS 140-3 IG 10.3.A: no three-key TDEA key before the Triple-DES self-test has passed;
+        // the gate runs it on first use. The self-test's own key is not built here
+        // (`self_test::KatTDES`), so that run does not come back through the gate.
+        #[cfg(feature = "fips")]
+        crate::tdes::self_test::require_passed()?;
+        Self::expand_bundle(key)
+    }
+}
+
+impl TDESInternal {
+    /// [`KeyExpansion::new`] without the FIPS gate: the checks and the expansion. Only the
+    /// self-test's key calls it directly.
+    pub(in crate::tdes) fn expand_bundle(
+        key: &KeyMaterial<KEY_LEN>,
+    ) -> Result<Self, SymmetricCipherError> {
         validate_wrapper(key, KEY_LEN, Self::MAX_SECURITY_STRENGTH)?;
         // `validate_wrapper` has established the length; this is a type change, not a check.
         let bytes: &[u8; KEY_LEN] =
@@ -190,16 +213,45 @@ impl KeyExpansion<KEY_LEN> for TDESInternal {
         }
         Ok(Self { schedule })
     }
+
+    /// The forward cipher operation without the FIPS error-state check, for the self-test's key.
+    #[cfg(feature = "fips")]
+    pub(in crate::tdes) fn encrypt_block_ungated(&self, block: &mut Block) {
+        let [k1, k2, k3] = &*self.schedule;
+        forward(block, k1, k2, k3);
+    }
+
+    /// The inverse cipher operation without the FIPS error-state check, for the self-test's key.
+    #[cfg(feature = "fips")]
+    pub(in crate::tdes) fn decrypt_block_ungated(&self, block: &mut Block) {
+        let [k1, k2, k3] = &*self.schedule;
+        inverse(block, k1, k2, k3);
+    }
+}
+
+/// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that a
+/// three-key TDEA key or worker made before a self-test failure stops with it (data output is
+/// inhibited in the error state). Every block a [`TDESInternal`] transforms goes through one of
+/// the `BlockPermutation` methods below, each of which calls this first, and the modes call
+/// `BlockPermutation::assert_operational`, which is this too, before output that needs no new
+/// block (keystream buffered by a CTR, OFB or CFB call). The self-test's own key uses
+/// `self_test::KatTDES`, which does not call it.
+#[inline(always)]
+fn assert_operational() {
+    #[cfg(feature = "fips")]
+    bouncycastle_core::fips::assert_operational(bouncycastle_core::fips::SelfTestedAlgorithm::TDES);
 }
 
 impl BlockPermutation<BLOCK_LEN> for TDESInternal {
     /// The TDEA forward cipher operation, `O = F_Key3(I_Key2(F_Key1(d)))` (Sec 3.1), in place.
     fn encrypt_block(&self, block: &mut Block) {
+        assert_operational();
         let [k1, k2, k3] = &*self.schedule;
         forward(block, k1, k2, k3);
     }
     /// The TDEA inverse cipher operation, `O = I_Key1(F_Key2(I_Key3(d)))` (Sec 3.1), in place.
     fn decrypt_block(&self, block: &mut Block) {
+        assert_operational();
         let [k1, k2, k3] = &*self.schedule;
         inverse(block, k1, k2, k3);
     }
@@ -224,6 +276,9 @@ impl BlockPermutation<BLOCK_LEN> for TDESInternal {
         for block in blocks.iter_mut() {
             self.decrypt_block(block)
         }
+    }
+    fn assert_operational(&self) {
+        assert_operational();
     }
 }
 

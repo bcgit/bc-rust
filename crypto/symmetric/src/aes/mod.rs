@@ -167,6 +167,27 @@
 //!   drop.
 //! * Constant-time execution says nothing about power or electromagnetic side channels.
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, AES carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
+//! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
+//! two NIST vectors it embeds (CAVP `gcmEncryptExtIV128.rsp` Count 0, and SP 800-38A Appendix
+//! F.2.2).
+//!
+//! * No AES key of any kind -- every mode, every key length, XTS, GCM-SIV and the raw permutation
+//!   under [`hazmat`] -- can be created until the self-test has passed. If it has not run, the
+//!   first key constructor called runs it (others called meanwhile wait for that run) and makes
+//!   the key only if it passes; otherwise the constructors return
+//!   `SymmetricCipherError::SelfTestNotPassed` with the status.
+//! * A failure of any self-test, AES's or another algorithm's, puts the module in the error state
+//!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: no key can be created,
+//!   and a key or worker that already exists panics on its next block operation, or before it
+//!   releases buffered keystream or a GCM or GMAC tag (`BlockPermutation::assert_operational`).
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of AES, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # Provenance
 //!
 //! * Normative reference: **NIST FIPS 197** (Advanced Encryption Standard), including Update 1.
@@ -207,6 +228,8 @@ mod ofb;
 mod round;
 mod sbox;
 mod schedule;
+#[cfg(feature = "fips")]
+mod self_test;
 mod xts;
 
 use bouncycastle_utils::secret::{NoPadding, ZeroizablePrimitive};
@@ -306,3 +329,6 @@ pub use kw::{
 };
 pub use ofb::{AES_OFB_128, AES_OFB_192, AES_OFB_256};
 pub use xts::{XTS_AES_128_Key, XTS_AES_256_Key};
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};

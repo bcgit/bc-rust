@@ -7,9 +7,13 @@
 //!   as `Box<dyn ..>`.
 //! * `std`, on by default, implies `alloc` and gates nothing of its own: the crate uses nothing
 //!   from `std`.
+//! * `fips`, off by default, adds the `fips` module -- the FIPS 140-3 self-test status types,
+//!   the cell an algorithm crate runs its known-answer test through, and the process-wide module
+//!   error state every self-tested algorithm's gate reads -- and
+//!   `SymmetricCipherError::SelfTestNotPassed`. `bouncycastle-fips` turns it on.
 //!
-//! With neither (`default-features = false`) the crate links no allocator and keeps everything
-//! that writes into a caller's buffer.
+//! With neither `std` nor `alloc` (`default-features = false`) the crate links no allocator and
+//! keeps everything that writes into a caller's buffer.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -24,6 +28,8 @@ pub mod agreement_key;
 pub mod base64;
 pub mod direction;
 pub mod errors;
+#[cfg(feature = "fips")]
+pub mod fips;
 pub mod hazmat;
 // Its docs link to the allocating one-shots, which a build without `alloc` does not have.
 #[cfg_attr(not(feature = "alloc"), allow(rustdoc::broken_intra_doc_links))]

@@ -146,6 +146,28 @@
 //! assert_eq!(plaintext, [0x06, 0x11, 0xa4, 0x74, 0xfb, 0x09, 0x09, 0x78]);
 //! ```
 //!
+//! # FIPS 140-3 self-test
+//!
+//! With the `fips` cargo feature (off by default, for `bouncycastle-fips` to turn on), three-key
+//! TDEA has a power-on cryptographic algorithm self-test (CAST), `self_test()`: TDEA-CBC
+//! encryption and decryption of two blocks against known answers from the NIST CAVP
+//! `TCBCMMT3.rsp` vectors, and TDEA-CMAC generation and verification against the NIST ACVP
+//! `CMAC-TDES` vectors (keying option 1), all compiled in. No three-key key -- [`TDES3Key`] under
+//! every mode, `BlockCipherKey<TDESInternal, _>` (CMAC, TKW) and [`TDESInternal`]'s own
+//! `KeyExpansion::new` -- is made until it has passed. If it has not run, the first such
+//! constructor called runs it (others called meanwhile wait for that run) and makes the key only
+//! if it passes; otherwise the constructors return `SymmetricCipherError::SelfTestNotPassed`.
+//! `self_test_status()` says where it stands. If it,
+//! or any other algorithm's self-test, fails, the module enters the error state
+//! (`bouncycastle_core::fips::error_state`) for the rest of the process: new keys are refused and
+//! a three-key key or worker that already exists panics on its next block, or before it releases
+//! keystream buffered by an earlier CTR, OFB or CFB call.
+//!
+//! **Two-key TDEA is outside the self-test and the gate.** [`TDES2Key`] and [`TDES2Internal`] are
+//! built and used as without the feature, before the self-test, and in the error state. SP
+//! 800-131A Rev 2 allows two-key TDEA for legacy decryption only, which is all this library offers
+//! of it, and it is not offered as a FIPS service, so this CAST does not cover it.
+//!
 //! # Design
 //!
 //! ## Why not a lookup table
@@ -323,6 +345,8 @@ mod key;
 mod ofb;
 mod sbox;
 mod schedule;
+#[cfg(feature = "fips")]
+mod self_test;
 mod tkw;
 
 /// The DEA block length in bytes: 64 bits (SP 800-67r2 Sec 2).
@@ -342,6 +366,8 @@ pub use cfb8::{TDES_CFB8, TDES2_CFB8};
 pub use ctr::{CTR_NONCE_LEN, TDES_CTR, TDES2_CTR};
 pub use key::{TDES2Key, TDES3Key, TDESEngine, TDESKey};
 pub use ofb::{TDES_OFB, TDES2_OFB};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 pub use tkw::{TDES_TKW, TDES2_TKW};
 
 // Imports needed for docs

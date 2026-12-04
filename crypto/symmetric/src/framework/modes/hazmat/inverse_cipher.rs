@@ -80,6 +80,11 @@ where
     fn decrypt_4blocks(&self, blocks: &mut [[u8; BLOCK_LEN]; 4]) {
         self.perm.encrypt_4blocks(blocks);
     }
+
+    /// `P`'s check, unchanged.
+    fn assert_operational(&self) {
+        self.perm.assert_operational();
+    }
 }
 
 /// The key-wrap names are `P`'s inverse-cipher ones: what a `KW_INV` or `KWP_INV` worker reports.

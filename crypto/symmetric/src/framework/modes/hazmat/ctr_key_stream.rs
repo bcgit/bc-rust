@@ -169,6 +169,11 @@ where
             blocks,
         );
     }
+
+    /// The permutation's check: the keystream is its output.
+    fn assert_operational(&self) {
+        self.perm.assert_operational();
+    }
 }
 
 impl<'k, P, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> SeekableKeyStream

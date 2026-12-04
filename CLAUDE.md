@@ -103,6 +103,12 @@ The workspace has four top-level kinds of member:
 3. `cli/` — the `bc-rust` binary built on top of `bouncycastle`, exposing every primitive as a streaming stdin→stdout subcommand using `clap`.
 4. `mem_usage_benches/` — stand-alone binary crates that measure peak stack usage of algorithms (cannot be done via criterion).
 
+`crypto/fips` (`bouncycastle-fips`, the FIPS 140-3 self-tests) turns on the algorithm crates' `fips` features, and as a
+workspace member it does so for every `--workspace` / `--all` build and test, which therefore run with the self-test
+gates on. That is fine: each gate runs its algorithm's self-test on first use, so the `fips` features are additive and
+every test passes with them on. The crates without `fips`, as most users build them, are tested only by a
+`-p <crate>` run, which leaves the features off.
+
 ### The `core` / `core-test-framework` spine
 
 - `crypto/core` defines the abstract traits (`Hash`, `KDF`, `MACGenerator` / `MACVerifier`, `KEM`, `Signature`, `RNG`, `Algorithm`, `HashAlgParams`, …), error enums (`HashError`, `KDFError`, `KEMError`, `MACError`, `RNGError`, `SignatureError`), and the `KeyMaterial` / `KeyType` wrapper that all sensitive byte buffers are required to use (see `Secret` super-trait requirement in QUALITY_AND_STYLE.md).
@@ -655,7 +661,9 @@ Twelve workflows under `.github/workflows/`, all triggered by pull requests:
   (host target, so it catches a use of `std`, or of `alloc` outside the feature, but not a
   bare-metal link), `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
-  caller-memory tests (the vector suites need bc-test-data, which that job does not check out).
+  caller-memory tests (the vector suites need bc-test-data, which that job does not check out); then
+  `cargo test -p bouncycastle-symmetric` without `fips` (the workspace runs have it on), and `bouncycastle-core` with
+  `fips` and `bouncycastle-fips` without std.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out beside the repository. Wycheproof is pinned to a commit (`ref:` in the workflow), so
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
