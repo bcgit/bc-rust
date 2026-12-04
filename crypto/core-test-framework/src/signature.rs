@@ -708,8 +708,14 @@ impl TestFrameworkSignature {
 /// Instance of the test framework.
 pub struct TestFrameworkSignatureKeys {}
 
+impl Default for TestFrameworkSignatureKeys {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkSignatureKeys {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

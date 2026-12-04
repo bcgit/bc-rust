@@ -3,6 +3,9 @@ name = "bouncycastle-core"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # `alloc` gates everything that needs a heap: the one-shots that return a `Vec`, a `String` or a
 # `SecretVec`, and the `_boxed` finals of the worker traits, which take

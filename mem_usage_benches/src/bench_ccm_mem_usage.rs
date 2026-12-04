@@ -148,7 +148,7 @@ fn bench_in_place_encrypt() {
     let mut data = message();
     let data = core::hint::black_box(&mut data);
     let (_, tag) = Aes128CcmMode::encrypt_detached_inplace_nonce(&perm, &nonce, &[], data).unwrap();
-    print!("{:x?}", &tag);
+    print!("{:x?}", tag);
 }
 
 /// The same message through the frame key's **streaming** encryptor: `create_encryptor` builds
@@ -172,7 +172,7 @@ fn bench_streaming_encrypt() {
     }
     let mut last = [0u8; TAG_LEN];
     let (_, tag) = enc.do_encrypt_final_detached_out(&mut last).unwrap();
-    print!("{:x?}", &tag);
+    print!("{:x?}", tag);
 }
 
 /// The decrypting side of the same comparison, with the tag inline: the decryptor releases each
@@ -223,7 +223,7 @@ fn bench_oneshot_encrypt_out_detached() {
     let plaintext = core::hint::black_box(&plaintext);
     let mut ciphertext = [0u8; MESSAGE_LEN];
     let (_, _, tag) = k.encrypt_detached_out(&mut rng, &[], plaintext, &mut ciphertext).unwrap();
-    print!("{:x?}", &tag);
+    print!("{:x?}", tag);
 }
 
 fn main() {

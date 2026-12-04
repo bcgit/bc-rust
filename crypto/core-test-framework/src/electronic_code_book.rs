@@ -19,7 +19,7 @@ impl Default for TestFrameworkElectronicCodeBook {
 }
 
 impl TestFrameworkElectronicCodeBook {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }
@@ -182,7 +182,7 @@ impl TestFrameworkElectronicCodeBook {
             }
 
             // Tag the key at an arbitrary strength for the purpose of this test.
-            do_hazardous_operations(&mut key, |key| key.set_security_strength(ss.clone())).unwrap();
+            do_hazardous_operations(&mut key, |key| key.set_security_strength(*ss)).unwrap();
 
             match P::new(&key) {
                 Ok(_) => assert!(

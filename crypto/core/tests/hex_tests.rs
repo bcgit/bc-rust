@@ -8,13 +8,13 @@ use bouncycastle_core::hex::HexError;
 fn encode_test() {
     /* test encode_out */
     let mut out = [0u8; 2];
-    let bytes_written = hex::encode_out(&[0x01], &mut out).unwrap();
+    let bytes_written = hex::encode_out([0x01], &mut out).unwrap();
     assert_eq!(bytes_written, 2);
     assert_eq!(String::from_utf8(Vec::<u8>::from(out)).unwrap(), "01");
 
     // error case: undersized output buffer
     let mut out = [0u8; 2];
-    match hex::encode_out(&[0x00, 0x01, 0x02, 0x03], &mut out) {
+    match hex::encode_out([0x00, 0x01, 0x02, 0x03], &mut out) {
         Ok(_) => {
             panic!("Expected a HexError::InsufficientOutputBufferSize");
         }
@@ -25,9 +25,9 @@ fn encode_test() {
     }
 
     /* test encode */
-    assert_eq!(hex::encode(&[0x00, 0x01, 0x02, 0x03]), "00010203");
-    assert_eq!(hex::encode(&[0x0F, 0x0E, 0x0D, 0x0C]), "0f0e0d0c");
-    assert_eq!(hex::encode(&[0xF0, 0xE0, 0xD0, 0xC0]), "f0e0d0c0");
+    assert_eq!(hex::encode([0x00, 0x01, 0x02, 0x03]), "00010203");
+    assert_eq!(hex::encode([0x0F, 0x0E, 0x0D, 0x0C]), "0f0e0d0c");
+    assert_eq!(hex::encode([0xF0, 0xE0, 0xD0, 0xC0]), "f0e0d0c0");
 
     /* test other bytes-like input formats */
     assert_eq!(hex::encode(b"\x00\x01\x02\x03"), "00010203");

@@ -16,7 +16,7 @@ pub struct TestFrameworkKeyTransport {
 }
 
 impl TestFrameworkKeyTransport {
-    ///
+    /// The suite for an algorithm that is or is not randomized.
     pub fn new(alg_is_randomized: bool) -> Self {
         Self { alg_is_randomized }
     }

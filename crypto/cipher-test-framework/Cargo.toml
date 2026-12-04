@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 # The suites use the `Vec` one-shots.
 bouncycastle-core = { workspace = true, features = ["std"] }

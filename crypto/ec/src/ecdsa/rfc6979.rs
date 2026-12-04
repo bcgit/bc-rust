@@ -13,7 +13,6 @@ use crate::curve::{Curve, ScalarFieldElement, SecretScalar};
 use crate::ecdsa::ecdsa::{MAX_HASH_LEN, check_hash_fits, hash_to_limbs};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
-use bouncycastle_core::traits::HashAlgParams;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_utils::secret::Secret;
 
@@ -42,8 +41,8 @@ fn hmac_k<H: HMACParams>(key: &[u8], data: &[&[u8]], out: &mut [u8]) {
 /// (the value is below `2^qlen < 2n`, so one conditional subtraction, which the scalar field's
 /// load performs), then `int2octets` to `rlen` bytes. `h1` is the public message hash, so there is
 /// no constant-time obligation here; the branch-free form is the house style.
-fn bits2octets<C: Curve, H: HashAlgParams>(h1: &[u8]) -> C::ScalarBytes {
-    let reduced = C::ScalarField::from_limbs(hash_to_limbs::<C, H>(h1)).to_limbs();
+fn bits2octets<C: Curve>(h1: &[u8]) -> C::ScalarBytes {
+    let reduced = C::ScalarField::from_limbs(hash_to_limbs::<C>(h1)).to_limbs();
     C::be_bytes_from_limbs(&reduced)
 }
 
@@ -111,7 +110,7 @@ pub(in crate::ecdsa) fn generate_k<C: Curve, H: HMACParams>(d: &C::Scalar, h1: &
 
     let mut int2octets_d = Secret::<C::ScalarBytes>::new();
     *int2octets_d = d.to_be_bytes(); // Section 2.3.3, d already in [1, n-1]
-    let bits2octets_h1 = bits2octets::<C, H>(h1);
+    let bits2octets_h1 = bits2octets::<C>(h1);
 
     // step c: K = 0x00 0x00 ... (hlen bytes), as the Secret is born
     let mut key = Secret::<[u8; MAX_HASH_LEN]>::new();

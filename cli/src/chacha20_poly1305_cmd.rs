@@ -16,6 +16,7 @@ use bouncycastle::symmetric::chacha20_poly1305_aead::{
     ChaCha20Poly1305Key, KEY_LEN, NONCE_LEN, TAG_LEN,
 };
 
+#[allow(clippy::too_many_arguments)] // one flag per input, each inline or from a file
 pub(crate) fn chacha20_poly1305_cmd(
     action: &CipherDirection,
     key: &Option<String>,

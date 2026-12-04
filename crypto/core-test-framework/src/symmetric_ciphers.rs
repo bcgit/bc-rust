@@ -161,8 +161,14 @@ pub struct TestFrameworkSymmetricCipher {
     pub min_message_len: usize,
 }
 
+impl Default for TestFrameworkSymmetricCipher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkSymmetricCipher {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self { required_alignment: 1, fixed_message_len: None, min_message_len: 0 }
     }
@@ -648,8 +654,14 @@ pub struct TestFrameworkStreamCipher {
     // Put any config options here
 }
 
+impl Default for TestFrameworkStreamCipher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkStreamCipher {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }
@@ -804,7 +816,7 @@ impl Default for TestFrameworkSeekableStreamCipher {
 }
 
 impl TestFrameworkSeekableStreamCipher {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

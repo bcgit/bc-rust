@@ -19,9 +19,9 @@ fn bench_base64_encode(c: &mut Criterion) {
         b.iter(|| {
             let mut encoder = Base64Encoder::new();
             for _ in 0..16 {
-                output.push_str(&*encoder.do_update(black_box(&data)));
+                output.push_str(&encoder.do_update(black_box(&data)));
             }
-            output.push_str(&*encoder.do_final(&[0u8; 0]));
+            output.push_str(&encoder.do_final([0u8; 0]));
             black_box(&output);
         })
     });
@@ -37,7 +37,7 @@ fn bench_base64_decode(c: &mut Criterion) {
 
     // Generate some base65-encoded data.
     let mut encoder = Base64Encoder::new();
-    let input: String = encoder.do_update(&data); // will be 1024 * 4 / 3 + 2 = 1368 bytes long.
+    let input: String = encoder.do_update(data); // will be 1024 * 4 / 3 + 2 = 1368 bytes long.
 
     let mut output = vec![0u8; INPUT_SIZE];
 
@@ -48,12 +48,12 @@ fn bench_base64_decode(c: &mut Criterion) {
             let mut decoder = Base64Decoder::new(false);
             for _ in 0..16 {
                 output.extend_from_slice(
-                    &*decoder.do_update(black_box(&input)).expect("TODO: panic message"),
+                    &decoder.do_update(black_box(&input)).expect("TODO: panic message"),
                 );
             }
             output.extend_from_slice(
                 decoder
-                    .do_final(&str::from_utf8(&[0u8; 0]).expect("TODO: panic message"))
+                    .do_final(str::from_utf8(&[0u8; 0]).expect("TODO: panic message"))
                     .expect("TODO: panic message")
                     .as_slice(),
             );

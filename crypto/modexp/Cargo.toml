@@ -17,10 +17,8 @@ bouncycastle-core.workspace = true
 bouncycastle-digest.workspace = true
 bouncycastle-utils.workspace = true
 
-# `bouncycastle_rsa_ct_harness` is set by dev_scripts/check_rsa_ct.sh alone; see `ct_harness`
-# in src/rsa/mod.rs.
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bouncycastle_rsa_ct_harness)'] }
+[lints]
+workspace = true
 
 [dev-dependencies]
 # The tests, benches and doc examples use the `Vec` one-shots.

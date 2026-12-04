@@ -222,7 +222,7 @@ where
             // it is the byte that came in, before the XOR below turns it into plaintext.
             self.shift_in(*c);
         }
-        batch(&self.perm, &mut blocks);
+        batch(self.perm, &mut blocks);
         for (byte, o) in bytes.iter_mut().zip(blocks.iter()) {
             *byte ^= o[0];
         }

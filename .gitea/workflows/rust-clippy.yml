@@ -1,0 +1,38 @@
+name: Rust Clippy
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-clippy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+# Clippy gains lints with every release, so the toolchain is pinned: a new stable does not fail
+# an unrelated pull request. Move the pin on purpose, here and in the other platform's copy, and
+# deal with what the newer clippy reports in the same change.
+env:
+  CLIPPY_TOOLCHAIN: "1.100.0"
+
+jobs:
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain with clippy
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install "$CLIPPY_TOOLCHAIN" --profile minimal --component clippy
+          rustup override set "$CLIPPY_TOOLCHAIN"
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings

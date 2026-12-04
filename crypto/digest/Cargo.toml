@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # `alloc` gates scrypt's `derive_key_out`, which allocates the working memory, and
 # BLAKE3's and SHA-3's `Vec`-returning one-shots, and turns on `bouncycastle-core`'s; without it

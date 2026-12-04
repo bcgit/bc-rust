@@ -35,7 +35,7 @@ trait NotClone<A> {
     fn witness() {}
 }
 impl<T: ?Sized> NotClone<()> for T {}
-impl<T: ?Sized + Clone> NotClone<u8> for T {}
+impl<T: Clone> NotClone<u8> for T {}
 
 type P = AES128Internal;
 

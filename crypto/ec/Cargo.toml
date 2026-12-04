@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # `alloc` adds the allocating forms of SM2 encryption and decryption, and with `std` forwards to
 # the crates it depends on, so that the allocating one-shots and `_boxed` finals of the core

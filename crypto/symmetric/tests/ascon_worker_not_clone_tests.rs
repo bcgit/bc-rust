@@ -10,7 +10,7 @@ trait NotClone<A> {
     fn witness() {}
 }
 impl<T: ?Sized> NotClone<()> for T {}
-impl<T: ?Sized + Clone> NotClone<u8> for T {}
+impl<T: Clone> NotClone<u8> for T {}
 
 #[test]
 fn the_workers_are_not_clone() {

@@ -285,6 +285,51 @@ fn select_limbs(cond: Condition<u64>, a: &[u64; 6], b: &[u64; 6]) -> [u64; 6] {
     out
 }
 
+impl JacobianPoint for P384JacobianPoint {
+    type Fe = P384FieldElement;
+    const INFINITY: Self = P384JacobianPoint::INFINITY;
+
+    fn from_affine(x: P384FieldElement, y: P384FieldElement) -> Self {
+        P384JacobianPoint::from_affine(x, y)
+    }
+
+    fn x(&self) -> &P384FieldElement {
+        &self.x
+    }
+
+    fn y(&self) -> &P384FieldElement {
+        &self.y
+    }
+
+    fn z(&self) -> &P384FieldElement {
+        &self.z
+    }
+
+    fn is_infinity(&self) -> Condition<u64> {
+        P384JacobianPoint::is_infinity(self)
+    }
+
+    fn to_affine(&self) -> Option<(P384FieldElement, P384FieldElement)> {
+        P384JacobianPoint::to_affine(self)
+    }
+
+    fn negate(&self) -> Self {
+        P384JacobianPoint::negate(self)
+    }
+
+    fn zeroize(&mut self) {
+        P384JacobianPoint::zeroize(self)
+    }
+
+    fn double(&self) -> Self {
+        P384JacobianPoint::double(self)
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        P384JacobianPoint::add(self, other)
+    }
+}
+
 // `add_vartime` is `pub(crate)` -- deliberately unreachable from outside the crate, since calling
 // it on a secret point would undo the constant-time discipline [`P384JacobianPoint::add`] exists
 // for -- so no integration test can reach it. Its whole contract is that it computes the same group
@@ -387,50 +432,5 @@ mod tests {
                 );
             }
         }
-    }
-}
-
-impl JacobianPoint for P384JacobianPoint {
-    type Fe = P384FieldElement;
-    const INFINITY: Self = P384JacobianPoint::INFINITY;
-
-    fn from_affine(x: P384FieldElement, y: P384FieldElement) -> Self {
-        P384JacobianPoint::from_affine(x, y)
-    }
-
-    fn x(&self) -> &P384FieldElement {
-        &self.x
-    }
-
-    fn y(&self) -> &P384FieldElement {
-        &self.y
-    }
-
-    fn z(&self) -> &P384FieldElement {
-        &self.z
-    }
-
-    fn is_infinity(&self) -> Condition<u64> {
-        P384JacobianPoint::is_infinity(self)
-    }
-
-    fn to_affine(&self) -> Option<(P384FieldElement, P384FieldElement)> {
-        P384JacobianPoint::to_affine(self)
-    }
-
-    fn negate(&self) -> Self {
-        P384JacobianPoint::negate(self)
-    }
-
-    fn zeroize(&mut self) {
-        P384JacobianPoint::zeroize(self)
-    }
-
-    fn double(&self) -> Self {
-        P384JacobianPoint::double(self)
-    }
-
-    fn add(&self, other: &Self) -> Self {
-        P384JacobianPoint::add(self, other)
     }
 }

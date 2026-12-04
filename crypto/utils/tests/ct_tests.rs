@@ -1,7 +1,12 @@
+// The per-width test modules are kept textually parallel, as the `impl Condition<W>` blocks they
+// test are, so a cast that is a no-op at one width stays, and a flag is compared with the value
+// it should have.
+#![allow(clippy::unnecessary_cast, clippy::bool_assert_comparison)]
+
 use bouncycastle_utils::ct::Condition;
 
-/// These do not validate the constant-time-ness; these are simply basic correctness tests
-/// (and example usages)
+// These do not validate the constant-time-ness; these are simply basic correctness tests
+// (and example usages)
 
 #[cfg(test)]
 mod generic_impl_tests {
@@ -1027,7 +1032,7 @@ mod ct_bytes_tests {
         // answer for one flag value by accident) and between them cover 0x00 and 0xFF bytes.
         let a: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(0x11));
         let b: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(0x37).wrapping_add(0xC9));
-        assert!(a.iter().any(|&x| x == 0x00) && a.iter().any(|&x| x == 0xFF));
+        assert!(a.contains(&0x00) && a.contains(&0xFF));
         let mut out = [0xEEu8; 32];
         conditional_copy_bytes(&a, &b, &mut out, Condition::<u32>::TRUE);
         assert_eq!(out, a);

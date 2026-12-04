@@ -973,10 +973,12 @@ fn a_short_inline_ciphertext_is_rejected_the_same_way_for_a_non_empty_frame() {
 
     for len in 0..DATA_LEN + 16 {
         let short = &sealed[..len];
-        let one_shot_says = |r: Result<usize, SymmetricCipherError>| match (len < 16, r) {
-            (true, Err(SymmetricCipherError::DecryptionFailed)) => true,
-            (false, Err(SymmetricCipherError::AEADTagCheckFailed)) => true,
-            _ => false,
+        let one_shot_says = |r: Result<usize, SymmetricCipherError>| {
+            matches!(
+                (len < 16, r),
+                (true, Err(SymmetricCipherError::DecryptionFailed))
+                    | (false, Err(SymmetricCipherError::AEADTagCheckFailed))
+            )
         };
         let mut pt = vec![0u8; Dec::decrypt_out_len(len)];
         assert!(

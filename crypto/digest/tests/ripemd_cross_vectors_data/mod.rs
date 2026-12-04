@@ -6,7 +6,7 @@
 //! (`rmd128.c`, `rmd160.c`) run on the same messages, so those columns carry both references.
 
 /// `(algorithm name, message length, digest hex)`.
-pub const VECTORS: [(&str, usize, &str); 1048] = [
+pub static VECTORS: [(&str, usize, &str); 1048] = [
     ("RIPEMD128", 0, "cdf26213a150dc3ecb610f18f6b38b46"),
     ("RIPEMD128", 1, "4dbfa248c60399e5cdfe6a56348a9fde"),
     ("RIPEMD128", 2, "e7163a42b41325c247f60c3b56d0d098"),

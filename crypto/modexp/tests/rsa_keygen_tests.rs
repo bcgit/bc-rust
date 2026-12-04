@@ -221,7 +221,7 @@ fn assert_fips_186_5_criteria<const HALF: usize, const HALF2: usize, const HALF2
     mr_rounds: usize,
 ) {
     let [p, q, d_p, d_q, q_inv] = crt_components::<HALF>(sk_bytes);
-    let e = u64::from(PUBLIC_EXPONENT);
+    let e = PUBLIC_EXPONENT;
     let mut rng = DefaultRNG::default();
     for (name, prime) in [("p", &p), ("q", &q)] {
         // A.1.3 step 4.2.1 (two most significant bits set) and 4.3 (odd).

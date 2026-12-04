@@ -204,7 +204,7 @@ where
             // gives the same lower bound from the other side: "No value of Tlen smaller than 32
             // shall be valid".
             assert!(
-                TAG_LEN >= 4 && TAG_LEN <= 16 && TAG_LEN % 2 == 0,
+                TAG_LEN >= 4 && TAG_LEN <= 16 && TAG_LEN.is_multiple_of(2),
                 "CCM tag length must be one of 4, 6, 8, 10, 12, 14, 16 bytes (SP 800-38C A.1)"
             );
         };

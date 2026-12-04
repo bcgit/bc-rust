@@ -64,9 +64,9 @@ const MU_LOW_LIMBS_N_MINUS_2: [u64; 4] =
 
 /// FIPS 186-5 Appendix A.4.1 steps 3-5 for `n` = the curve order: reduces the big-endian bit string
 /// `bytes` modulo `n-1` and adds `1`, landing in `[1, n-1]` -- the range of the per-message
-/// secret `k` (GB/T 32918.2-2016 §6.1 step A3). `bytes` may be up to `63` bytes -- `2^504 < (n-1)
-/// * 2^256`, Barrett's precondition -- which covers the 40-byte DRBG output this module draws with
-/// room to spare; a longer input is a programming error and panics.
+/// secret `k` (GB/T 32918.2-2016 §6.1 step A3). `bytes` may be up to `63` bytes --
+/// `2^504 < (n-1) * 2^256`, Barrett's precondition -- which covers the 40-byte DRBG output this
+/// module draws with room to spare; a longer input is a programming error and panics.
 pub fn reduce_wide_bits_mod_n_minus_1(bytes: &[u8]) -> SM2Scalar {
     reduce_wide_bits(bytes, &N_MINUS_1_LIMBS, &MU_LOW_LIMBS_N_MINUS_1)
 }

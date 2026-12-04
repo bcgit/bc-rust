@@ -474,27 +474,6 @@ impl P256PublicScalar {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    // `P256Scalar::limbs` is `pub(crate)`, deliberately not reachable from an integration test
-    // (nothing outside the crate should get a bare copy of a secret scalar) -- exercised here
-    // instead, per QUALITY_AND_STYLE's carve-out for code unreachable through the public API.
-    use super::*;
-
-    #[test]
-    fn secret_scalar_reduces_and_round_trips() {
-        let limbs: [u64; 4] = [1, 2, 3, 4];
-        let scalar = P256Scalar::from_limbs(limbs);
-        assert_eq!(*scalar.limbs(), limbs);
-    }
-
-    #[test]
-    fn secret_scalar_reduces_out_of_range_input() {
-        let scalar = P256Scalar::from_limbs(N_LIMBS);
-        assert_eq!(*scalar.limbs(), [0, 0, 0, 0]);
-    }
-}
-
 impl SecretScalar for P256Scalar {
     type Limbs = [u64; 4];
     type Bytes = [u8; 32];
@@ -590,5 +569,26 @@ impl PublicScalar for P256PublicScalar {
 
     fn invert_vartime(&self) -> P256ScalarField {
         P256PublicScalar::invert_vartime(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // `P256Scalar::limbs` is `pub(crate)`, deliberately not reachable from an integration test
+    // (nothing outside the crate should get a bare copy of a secret scalar) -- exercised here
+    // instead, per QUALITY_AND_STYLE's carve-out for code unreachable through the public API.
+    use super::*;
+
+    #[test]
+    fn secret_scalar_reduces_and_round_trips() {
+        let limbs: [u64; 4] = [1, 2, 3, 4];
+        let scalar = P256Scalar::from_limbs(limbs);
+        assert_eq!(*scalar.limbs(), limbs);
+    }
+
+    #[test]
+    fn secret_scalar_reduces_out_of_range_input() {
+        let scalar = P256Scalar::from_limbs(N_LIMBS);
+        assert_eq!(*scalar.limbs(), [0, 0, 0, 0]);
     }
 }

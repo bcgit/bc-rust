@@ -15,7 +15,7 @@ impl Default for TestFrameworkKeyStream {
 }
 
 impl TestFrameworkKeyStream {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

@@ -7,6 +7,24 @@ edition = "2024"
 rust-version = "1.88"
 version = "0.1.4"
 
+# Every member takes these through `[lints] workspace = true`.
+[workspace.lints.rust]
+# `bouncycastle_rsa_ct_harness` is set by dev_scripts/check_rsa_ct.sh alone; see `ct_harness`
+# in crypto/modexp/src/rsa/mod.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bouncycastle_rsa_ct_harness)'] }
+
+[workspace.lints.clippy]
+# Arithmetic code indexes the way its specification does, so that the two can be read side by side.
+needless_range_loop = "allow"
+# Function-pointer parameters in the CLI, tuple types in the vector tests and a few generic
+# signatures of the role traits; an alias for each, used once, would hide what it names.
+type_complexity = "allow"
+# A primitive's main file is named for its module (`ecdsa/ecdsa.rs`, `mldsa/mldsa.rs`).
+module_inception = "allow"
+# Open: one of the loops this would rewrite is in AES-GCM-SIV, in a function the stack check's
+# wipe is sized against, so it is to be done with that check re-measured.
+chunks_exact_to_as_chunks = "allow"
+
 [workspace.dependencies]
 
 # *** Internal Dependencies ***
@@ -46,6 +64,9 @@ codegen-units = 16
 name = "bouncycastle"
 version.workspace = true
 edition.workspace = true
+
+[lints]
+workspace = true
 
 # `alloc` turns on the `alloc` feature of every library crate, and with it the one-shots that
 # return a `Vec` and the `_boxed` finals of the worker traits. `std`, on by default, implies it

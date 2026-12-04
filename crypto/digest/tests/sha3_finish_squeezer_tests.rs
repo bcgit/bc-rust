@@ -452,7 +452,7 @@ fn a_finished_cshake_is_not_suspended() {
     let mut cshake = CSHAKE128::new(b"name", b"custom");
     cshake.do_update(b"abc");
     let state = cshake.clone().suspend();
-    let mut resumed = CSHAKE128::from_suspended(state).unwrap();
+    let resumed = CSHAKE128::from_suspended(state).unwrap();
     assert_eq!(resumed.into_squeezer().do_output(32), cshake.into_squeezer().do_output(32));
 }
 
@@ -585,7 +585,7 @@ fn a_finished_tuplehashxof_or_parallelhashxof_takes_nothing() {
         if read_first {
             assert_eq!(finished.finish_squeezer(&finish_token()).do_output(16).len(), 16);
         } else {
-            drop(finished.finish_squeezer(&finish_token()));
+            let _ = finished.finish_squeezer(&finish_token());
         }
         for n in [0usize, 1, 32, 200] {
             let mut x = finished.clone();

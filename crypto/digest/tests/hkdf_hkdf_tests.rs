@@ -468,37 +468,37 @@ mod hkdf_tests {
         assert_eq!(hkdf.get_entropy(), 0);
         hkdf.do_extract_init(&KeyMaterial0::new()).unwrap();
         assert_eq!(hkdf.get_entropy(), 0);
-        assert_eq!(hkdf.is_fully_seeded(), false);
+        assert!(!hkdf.is_fully_seeded());
 
         // test do_extract_init with a full entropy salt
         let mut hkdf = HKDF_SHA256::new();
         assert_eq!(hkdf.get_entropy(), 0);
         hkdf.do_extract_init(&salt14).unwrap();
         assert_eq!(hkdf.get_entropy(), 14);
-        assert_eq!(hkdf.is_fully_seeded(), false);
+        assert!(!hkdf.is_fully_seeded());
 
         // with enough entropy in the salt.
         let mut hkdf = HKDF_SHA256::new();
         assert_eq!(hkdf.get_entropy(), 0);
         hkdf.do_extract_init(&salt64).unwrap();
         assert_eq!(hkdf.get_entropy(), 64);
-        assert_eq!(hkdf.is_fully_seeded(), true);
+        assert!(hkdf.is_fully_seeded());
 
         // building up to full entropy
         let mut hkdf = HKDF_SHA256::new();
         assert_eq!(hkdf.get_entropy(), 0);
         hkdf.do_extract_init(&salt14).unwrap();
         assert_eq!(hkdf.get_entropy(), 14);
-        assert_eq!(hkdf.is_fully_seeded(), false);
+        assert!(!hkdf.is_fully_seeded());
         hkdf.do_extract_update_key(&full_entropy_key14).unwrap();
         assert_eq!(hkdf.get_entropy(), 28);
-        assert_eq!(hkdf.is_fully_seeded(), true);
+        assert!(hkdf.is_fully_seeded());
         hkdf.do_extract_update_key(&full_entropy_key14).unwrap();
         assert_eq!(hkdf.get_entropy(), 42);
-        assert_eq!(hkdf.is_fully_seeded(), true);
+        assert!(hkdf.is_fully_seeded());
         hkdf.do_extract_update_bytes(low_entropy_key16.ref_to_bytes()).unwrap();
         assert_eq!(hkdf.get_entropy(), 42);
-        assert_eq!(hkdf.is_fully_seeded(), true);
+        assert!(hkdf.is_fully_seeded());
     }
 
     #[test]

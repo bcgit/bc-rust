@@ -23,7 +23,7 @@ impl Default for TestFrameworkMAC {
 }
 
 impl TestFrameworkMAC {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

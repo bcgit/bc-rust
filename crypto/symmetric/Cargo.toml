@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # `alloc` gates the one-shots that return a `Vec` (Ascon-CXOF128's) or a `SecretVec` (TSS1's
 # `split` and `recombine`) and turns on `bouncycastle-core`'s and `bouncycastle-digest`'s; without

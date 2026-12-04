@@ -278,7 +278,8 @@ fn rfc_8032_section_7_4_ed448() {
         let (msg, ctx, sig) = (bytes(msg), bytes(ctx), bytes(sig));
         with_context += usize::from(!ctx.is_empty());
 
-        for ctx in [ctx.as_slice()] {
+        {
+            let ctx = ctx.as_slice();
             let signed = sk.sign_deterministic(&msg, ctx).unwrap();
             assert_eq!(signed.as_slice(), sig, "{name}: signature");
             pk.verify(&msg, ctx, &sig).unwrap();

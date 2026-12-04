@@ -110,7 +110,7 @@ impl Xorshift64 {
 /// furthest off and the most conditional subtractions are needed.
 #[test]
 fn agrees_with_the_bit_serial_reference_over_many_pseudorandom_inputs() {
-    let mut rng = Xorshift64(0xBA77E770_0000_0008);
+    let mut rng = Xorshift64(0xBA77_E770_0000_0008);
     for i in 0..3000 {
         let len = match i % 4 {
             0 => 72,

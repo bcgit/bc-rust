@@ -513,7 +513,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
             // truncation is always allowed (not hazardous)
 
             self.security_strength =
-                min(&self.security_strength, &SecurityStrength::from_bits(key_len * 8)).clone();
+                *min(&self.security_strength, &SecurityStrength::from_bits(key_len * 8));
 
             if key_len == 0 {
                 self.key_type = KeyType::Zeroized;
@@ -532,7 +532,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
     }
 
     fn key_type(&self) -> KeyType {
-        self.key_type.clone()
+        self.key_type
     }
 
     fn set_key_type(&mut self, key_type: KeyType) -> Result<(), KeyMaterialError> {
@@ -560,7 +560,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
     }
 
     fn security_strength(&self) -> SecurityStrength {
-        self.security_strength.clone()
+        self.security_strength
     }
 
     fn set_security_strength(
@@ -636,7 +636,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
         if self.key_len() != other.key_len() {
             return false;
         }
-        ct::ct_eq_bytes(&self.ref_to_bytes(), &other.ref_to_bytes())
+        ct::ct_eq_bytes(self.ref_to_bytes(), other.ref_to_bytes())
     }
 
     fn truncate(self, into: &mut dyn KeyMaterialTrait) {

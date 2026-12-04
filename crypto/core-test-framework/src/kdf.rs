@@ -40,8 +40,14 @@ pub struct TestFrameworkKDF {
     // Put any config options here
 }
 
+impl Default for TestFrameworkKDF {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkKDF {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

@@ -144,7 +144,8 @@ fn rfc_8032_section_7_3_ed25519ph() {
         let (msg, sig) = (bytes(msg), bytes(sig));
 
         // The vector has no context.
-        for ctx in [&b""[..]] {
+        {
+            let ctx = &b""[..];
             let signed = sk.as_prehash().sign_deterministic(&msg, ctx).unwrap();
             assert_eq!(signed.as_slice(), sig, "{name}: signature");
             pk.as_prehash().verify(&msg, ctx, &sig).unwrap();

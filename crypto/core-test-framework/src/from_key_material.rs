@@ -23,7 +23,7 @@ impl Default for TestFrameworkFromKeyMaterial {
 }
 
 impl TestFrameworkFromKeyMaterial {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }
@@ -76,7 +76,7 @@ impl TestFrameworkFromKeyMaterial {
             if ss > SecurityStrength::from_bytes(KEY_LEN) {
                 continue;
             }
-            do_hazardous_operations(&mut key, |key| key.set_security_strength(ss.clone())).unwrap();
+            do_hazardous_operations(&mut key, |key| key.set_security_strength(ss)).unwrap();
             match K::from_key_material(&key) {
                 Ok(_) => assert!(
                     ss >= max_strength,
@@ -122,7 +122,7 @@ impl Default for TestFrameworkFromAnyKeyMaterial {
 }
 
 impl TestFrameworkFromAnyKeyMaterial {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

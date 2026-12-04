@@ -73,6 +73,7 @@ Quality / mutation testing:
 ```
 ./dev_scripts/quality_stats.sh ./crypto    # lines-of-code, docstring & fallibility metrics; CI publishes this
 cargo mutants -p bouncycastle-digest       # config in .cargo/mutants.toml (output: custom_mutants_output/)
+rustup run 1.100.0 cargo clippy --workspace --all-targets --all-features -- -D warnings   # as CI runs it
 ```
 
 `-p` is as non-optional here as `--workspace` is for build and test, and for the same reason: a bare
@@ -80,6 +81,28 @@ cargo mutants -p bouncycastle-digest       # config in .cargo/mutants.toml (outp
 mutants, so it prints "No mutants found under the active filters" and exits **0**. See
 [the mutation-testing mechanics](#notes-on-testing) for scoping a run to one file, for crates whose
 tests live elsewhere, and for the test-data symlink.
+
+Clippy is kept at zero warnings, and CI denies them. Things to know about it here:
+
+- **The toolchain is pinned** (`CLIPPY_TOOLCHAIN` in the two `rust-clippy.yml` workflows), because
+  each release adds lints. Run the pinned one before a commit: an older clippy misses lints the
+  pin has, and warns that it does not know a lint the table names. Moving the pin is a change
+  of its own, with whatever the newer clippy reports dealt with in it.
+- **The exceptions are the `[workspace.lints.clippy]` table in the root `Cargo.toml`**, each with
+  its reason, and every member inherits it through `[lints] workspace = true`. A new crate needs
+  that line, and cannot then have a `[lints]` table of its own: a crate-specific setting, such as
+  modexp's `check-cfg` entry, goes in the workspace table. An exception for one function or file
+  is an `#[allow(clippy::..)]` there, with the reason beside it.
+- **`cargo clippy --fix` is a starting point.** It fails on a target where a fix does not compile
+  and leaves that target alone, and it rewrites around comments (a `match` arm collapsed into a
+  guard kept its comment between the pattern and the `if`): read the diff. Removing a type
+  parameter it calls unused makes the callers' parameters unused in turn.
+- **An empty `///` is not documentation.** It satisfies `missing_docs` and fails
+  `clippy::empty_docs`; write the sentence.
+- **A doc line that starts with `-`, `*` or `>` after a wrap is a list item or a quote**, which
+  is what `doc_lazy_continuation` is reporting when the text was never a list: rewrap so that the
+  operator is not first on its line. A link such a fault had broken becomes a link again, so run
+  `cargo doc --workspace --no-deps` afterwards.
 
 Stack-memory benches are separate binaries under `mem_usage_benches/src/`, each declared as a
 `[[bin]]` in that crate's `Cargo.toml`:
@@ -653,7 +676,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
 
 ## CI
 
-Twelve workflows under `.github/workflows/`, all triggered by pull requests:
+Thirteen workflows under `.github/workflows/`, all triggered by pull requests:
 
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
@@ -670,6 +693,8 @@ Twelve workflows under `.github/workflows/`, all triggered by pull requests:
   flags and result classes it knows needs the clone it was written against. Keep the local
   `../wycheproof` at the same commit, and move the pin on purpose.
 - `rust-style.yml`: `cargo fmt --all --check` on **nightly** rustfmt, so format before every commit.
+- `rust-clippy.yml`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` on a
+  pinned stable toolchain; see [Common commands](#common-commands).
 - `rust-docs.yml`: `cargo doc --all` on stable.
 - `aes-ct-asm.yml`: `dev_scripts/check_aes_ct_asm.sh` on **nightly** with `rust-src`: builds
   `dev_scripts/aes_ct_harness` for thumbv6m and riscv32i and greps the assembly of the AES round-key
@@ -750,7 +775,7 @@ copies of a key otherwise reached the stack through a library frame's register s
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
 `cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
 
-The gitea origin has its own copies of the eleven pull-request checks under `.gitea/workflows/`
+The gitea origin has its own copies of the twelve pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml` and `symmetric-stack.yml` run on

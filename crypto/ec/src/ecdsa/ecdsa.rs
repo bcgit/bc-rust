@@ -54,7 +54,7 @@ pub(in crate::ecdsa) const fn check_hash_fits<C: Curve, H: HashAlgParams>() {
 /// `len(n) >= hashlen`, else its leftmost `len(n)` bits (whole bytes here, see
 /// [`check_hash_fits`]), zero-extended on the left to the scalar width and converted as Appendix
 /// B.2.1 says (big-endian). Also RFC 6979 Section 2.3.2's `bits2int(h1)`, which is the same rule.
-pub(in crate::ecdsa) fn hash_to_limbs<C: Curve, H: HashAlgParams>(h: &[u8]) -> C::Limbs {
+pub(in crate::ecdsa) fn hash_to_limbs<C: Curve>(h: &[u8]) -> C::Limbs {
     let take = if 8 * h.len() <= C::ORDER_BITS { h.len() } else { C::ORDER_BITS / 8 };
     let mut bytes = C::ScalarBytes::ZEROED;
     let width = bytes.as_ref().len();
@@ -284,8 +284,8 @@ fn random_k<C: Curve>(rng: &mut dyn RNG) -> Result<C::Scalar, SignatureError> {
 }
 
 /// `e` from the message hash, [`hash_to_limbs`] reduced mod `n` by the scalar field's load.
-fn e_from_hash<C: Curve, H: HashAlgParams>(h: &[u8]) -> C::ScalarField {
-    C::ScalarField::from_limbs(hash_to_limbs::<C, H>(h))
+fn e_from_hash<C: Curve>(h: &[u8]) -> C::ScalarField {
+    C::ScalarField::from_limbs(hash_to_limbs::<C>(h))
 }
 
 /// FIPS 186-5 Section 6.4.1 step 11's `r = 0` or `s = 0` check, named so it has something to
@@ -336,7 +336,7 @@ fn verify_final<C: Curve, H: ECDSAHash>(
     let r = C::ScalarField::from_limbs(r_limbs);
 
     let h = finish_hash(hash, token);
-    let e = e_from_hash::<C, H>(&h[..H::OUTPUT_LEN]); // steps 2-3
+    let e = e_from_hash::<C>(&h[..H::OUTPUT_LEN]); // steps 2-3
 
     // `s` is part of the signature, so its inverse is taken in variable time on the public
     // scalar type; the constant-time `invert` is for the signer's `k`.
@@ -494,7 +494,7 @@ where
     ) -> Result<usize, SignatureError> {
         output.fill(0);
         let h = finish_hash(&mut self.hash, token);
-        let e = e_from_hash::<C, H>(&h[..H::OUTPUT_LEN]);
+        let e = e_from_hash::<C>(&h[..H::OUTPUT_LEN]);
         let sig =
             in_wiped_frame_scaled::<C::Limbs, SIGN_STACK_PER_LIMB, SIGN_STACK_FIXED, _>(|| {
                 sign_with_k::<C, H>(self.sk, &e, &self.k)
@@ -538,7 +538,7 @@ where
         let sig =
             in_wiped_frame_scaled::<C::Limbs, SIGN_STACK_PER_LIMB, SIGN_STACK_FIXED, _>(|| {
                 let k = rfc6979::generate_k::<C, H>(self.sk.scalar(), h); // step 3, Appendix A.3.3
-                sign_with_k::<C, H>(self.sk, &e_from_hash::<C, H>(h), &k)
+                sign_with_k::<C, H>(self.sk, &e_from_hash::<C>(h), &k)
             });
         // FIPS 186-5 Section 6.4.1 step 11: with a deterministic `k`, `r = 0` or `s = 0` outputs
         // failure.

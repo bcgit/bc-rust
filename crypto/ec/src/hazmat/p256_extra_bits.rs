@@ -15,11 +15,11 @@
 //! rather than in the signature module that first needed it.
 //!
 //! `X` here is 352 bits (44 bytes -- FIPS 186-5 Table A.2's "Recommended" output length for a
-//! DRBG feeding a P-256 private key or per-message secret, `l = N + t` with `N = 256` and `t = 96
-//! >= 64`), 96 bits wider than the 4-limb (256-bit) width every other value in this workspace's
-//! P-256 arithmetic is sized for. `bouncycastle_ec::hazmat::p256_scalar` reduces mod `n`, not
-//! `n-1`, and has no width wider than 4 limbs, so step 2's reduction is implemented here directly,
-//! from scratch, rather than reused.
+//! DRBG feeding a P-256 private key or per-message secret, `l = N + t` with `N = 256` and
+//! `t = 96 >= 64`), 96 bits wider than the 4-limb (256-bit) width every other value in this
+//! workspace's P-256 arithmetic is sized for. `bouncycastle_ec::hazmat::p256_scalar` reduces mod
+//! `n`, not `n-1`, and has no width wider than 4 limbs, so step 2's reduction is implemented here
+//! directly, from scratch, rather than reused.
 //!
 //! # Constant time
 //!

@@ -498,47 +498,6 @@ impl P521PublicScalar {
     }
 }
 
-// `redc`'s carry propagation into the limbs above the `m * n` window (the `for idx in (i + 10)..19`
-// tail above) runs unconditionally, but a non-zero carry actually reaching those limbs is rare --
-// verified, when that tail was still a `while carry != 0` loop, by instrumenting it with an
-// unconditional `panic!` and confirming it fired during real signature verification (the
-// wycheproof P-521 suite in `crate::ecdsa`) -- and this crate's own tests never happened to
-// produce one: not `algebraic_identities_over_many_pseudorandom_values`
-// (hundreds of thousands of `redc` calls via `invert`'s ~585 multiplications per iteration, over
-// 1000 iterations, all with uniformly random `< n` operands), nor any of this module's other
-// tests. `redc` is private, so this can't be pinned through the public API either; the
-// QUALITY_AND_STYLE.md "private function, known-answer, can't be reached cleanly from outside the
-// crate" exception applies. `T_LIMBS` is the exact 18-limb product that triggered the panic in the
-// wycheproof run (captured by printing it, not hand-derived); `EXPECTED` was computed independently
-// in Python two ways -- `(t * pow(R, -1, n)) % n` directly, and a line-by-line simulation of this
-// same SOS algorithm -- which agreed with each other before either was compared to this crate's
-// own output.
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const T_LIMBS: [u64; 18] = [
-        0x316b3dda1d070851, 0x69303a5b0ee10995, 0x3238669d5bd66d1a, 0x9828b88f2d9faf39,
-        0xd229922b690684d0, 0x10ee65adb877b80b, 0x7fd5e3973e0f3364, 0xde220c48e8776f64,
-        0x3a7e5d51b462c5ca, 0x4e0e624d9721269a, 0xa770b74d39cfd04c, 0x19b6118eac6cf99f,
-        0xa30d0f077e5f161d, 0xfffffffffffffff4, 0xffffffffffffffff, 0xffffffffffffffff,
-        0x000000000003ffff, 0x0000000000000000,
-    ];
-    // Coincidentally equal to R_LIMBS (this input happened to arise from a step of Fermat
-    // inversion computing a value's final `a * a^(n-2) = a^(n-1) == 1`, i.e. `1`'s own Montgomery
-    // form) -- written out literally rather than as `R_LIMBS` so this stays a KAT against an
-    // independently computed value, not a reference to another constant in this file.
-    const EXPECTED: [u64; 9] = [
-        0xfb80000000000000, 0x28a2482470b763cd, 0x17e2251b23bb31dc, 0xca4019ff5b847b2d,
-        0x02d73cbc3e206834, 0, 0, 0, 0,
-    ];
-
-    #[test]
-    fn redc_handles_the_rare_carry_propagation_case() {
-        assert_eq!(redc(&T_LIMBS), EXPECTED);
-    }
-}
-
 impl SecretScalar for P521Scalar {
     type Limbs = [u64; 9];
     type Bytes = [u8; 66];
@@ -634,5 +593,46 @@ impl PublicScalar for P521PublicScalar {
 
     fn invert_vartime(&self) -> P521ScalarField {
         P521PublicScalar::invert_vartime(self)
+    }
+}
+
+// `redc`'s carry propagation into the limbs above the `m * n` window (the `for idx in (i + 10)..19`
+// tail above) runs unconditionally, but a non-zero carry actually reaching those limbs is rare --
+// verified, when that tail was still a `while carry != 0` loop, by instrumenting it with an
+// unconditional `panic!` and confirming it fired during real signature verification (the
+// wycheproof P-521 suite in `crate::ecdsa`) -- and this crate's own tests never happened to
+// produce one: not `algebraic_identities_over_many_pseudorandom_values`
+// (hundreds of thousands of `redc` calls via `invert`'s ~585 multiplications per iteration, over
+// 1000 iterations, all with uniformly random `< n` operands), nor any of this module's other
+// tests. `redc` is private, so this can't be pinned through the public API either; the
+// QUALITY_AND_STYLE.md "private function, known-answer, can't be reached cleanly from outside the
+// crate" exception applies. `T_LIMBS` is the exact 18-limb product that triggered the panic in the
+// wycheproof run (captured by printing it, not hand-derived); `EXPECTED` was computed independently
+// in Python two ways -- `(t * pow(R, -1, n)) % n` directly, and a line-by-line simulation of this
+// same SOS algorithm -- which agreed with each other before either was compared to this crate's
+// own output.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const T_LIMBS: [u64; 18] = [
+        0x316b3dda1d070851, 0x69303a5b0ee10995, 0x3238669d5bd66d1a, 0x9828b88f2d9faf39,
+        0xd229922b690684d0, 0x10ee65adb877b80b, 0x7fd5e3973e0f3364, 0xde220c48e8776f64,
+        0x3a7e5d51b462c5ca, 0x4e0e624d9721269a, 0xa770b74d39cfd04c, 0x19b6118eac6cf99f,
+        0xa30d0f077e5f161d, 0xfffffffffffffff4, 0xffffffffffffffff, 0xffffffffffffffff,
+        0x000000000003ffff, 0x0000000000000000,
+    ];
+    // Coincidentally equal to R_LIMBS (this input happened to arise from a step of Fermat
+    // inversion computing a value's final `a * a^(n-2) = a^(n-1) == 1`, i.e. `1`'s own Montgomery
+    // form) -- written out literally rather than as `R_LIMBS` so this stays a KAT against an
+    // independently computed value, not a reference to another constant in this file.
+    const EXPECTED: [u64; 9] = [
+        0xfb80000000000000, 0x28a2482470b763cd, 0x17e2251b23bb31dc, 0xca4019ff5b847b2d,
+        0x02d73cbc3e206834, 0, 0, 0, 0,
+    ];
+
+    #[test]
+    fn redc_handles_the_rare_carry_propagation_case() {
+        assert_eq!(redc(&T_LIMBS), EXPECTED);
     }
 }

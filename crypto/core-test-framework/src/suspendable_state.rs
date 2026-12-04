@@ -9,8 +9,14 @@ pub struct TestFrameworkSuspendableState {
     // Put any config options here
 }
 
+impl Default for TestFrameworkSuspendableState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkSuspendableState {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }
@@ -42,7 +48,7 @@ impl TestFrameworkSuspendableState {
         // All implementations MUST reject a serialized state from lib ver 0.0.0
         // This doesn't really serve any purpose except testing that all impl's have properly
         // used the helper functions.
-        let mut ver0_serialized_state = serialized_state.clone();
+        let mut ver0_serialized_state = serialized_state;
         ver0_serialized_state[..3].copy_from_slice(&[0, 0, 0]);
         match S::from_suspended(ver0_serialized_state) {
             Err(SuspendableError::IncompatibleVersion) => { /* good */ }
@@ -54,7 +60,7 @@ impl TestFrameworkSuspendableState {
         // All implementations MUST reject a serialized state from a future MAJOR or MINOR version.
         let mut future_ver = LIB_VERSION;
         future_ver.major += 1;
-        let mut futurever_serialized_state = serialized_state.clone();
+        let mut futurever_serialized_state = serialized_state;
         futurever_serialized_state[..3]
             .copy_from_slice(&[future_ver.major, future_ver.minor, future_ver.patch]);
         match S::from_suspended(futurever_serialized_state) {
@@ -66,7 +72,7 @@ impl TestFrameworkSuspendableState {
 
         let mut future_ver = LIB_VERSION;
         future_ver.minor += 1;
-        let mut futurever_serialized_state = serialized_state.clone();
+        let mut futurever_serialized_state = serialized_state;
         futurever_serialized_state[..3]
             .copy_from_slice(&[future_ver.major, future_ver.minor, future_ver.patch]);
         match S::from_suspended(futurever_serialized_state) {
@@ -79,7 +85,7 @@ impl TestFrameworkSuspendableState {
         // but should accept anything on the same patch stream.
         let mut future_ver = LIB_VERSION;
         future_ver.patch += 1;
-        let mut futurever_serialized_state = serialized_state.clone();
+        let mut futurever_serialized_state = serialized_state;
         futurever_serialized_state[..3]
             .copy_from_slice(&[future_ver.major, future_ver.minor, future_ver.patch]);
         let _deserialized_state = S::from_suspended(futurever_serialized_state).unwrap();
@@ -87,7 +93,7 @@ impl TestFrameworkSuspendableState {
         // ... even up to patch 255
         let mut future_ver = LIB_VERSION;
         future_ver.patch = 255;
-        let mut futurever_serialized_state = serialized_state.clone();
+        let mut futurever_serialized_state = serialized_state;
         futurever_serialized_state[..3]
             .copy_from_slice(&[future_ver.major, future_ver.minor, future_ver.patch]);
         let _deserialized_state = S::from_suspended(futurever_serialized_state).unwrap();

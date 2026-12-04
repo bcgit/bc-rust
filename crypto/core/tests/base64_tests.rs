@@ -48,10 +48,7 @@ mod ctbase64_test {
         // test some whitespace
         // failure case
         let decoder = Base64Decoder::new(/*skip_whitespace=*/ false);
-        match decoder.do_final("  AAE CA wQF \nBgcI") {
-            Ok(_) => panic!("expected decode to fail"),
-            Err(_) => {}
-        }
+        assert!(decoder.do_final("  AAE CA wQF \nBgcI").is_err(), "expected decode to fail");
 
         // success case
         let decoder = Base64Decoder::new(/*skip_whitespace=*/ true);
@@ -65,10 +62,7 @@ mod ctbase64_test {
         );
 
         // test invalid base64
-        match base64::decode("AAECAwQF&?nBgcI") {
-            Ok(_) => panic!("expected decode to fail"),
-            Err(_) => {}
-        }
+        assert!(base64::decode("AAECAwQF&?nBgcI").is_err(), "expected decode to fail");
 
         // test missing padding
         assert_eq!(base64::decode("AAECAwQFBg").unwrap(), b"\x00\x01\x02\x03\x04\x05\x06");

@@ -110,7 +110,7 @@ fn write_integer(v: &[u8], out: &mut [u8], pos: usize) -> usize {
 /// length octet this module writes can describe, or if `out` is too short for the encoding.
 pub fn encode(sig: &[u8], out: &mut [u8]) -> Result<usize, SignatureError> {
     out.fill(0);
-    if sig.is_empty() || sig.len() % 2 != 0 {
+    if sig.is_empty() || !sig.len().is_multiple_of(2) {
         return Err(SignatureError::LengthError("a raw signature is r || s, two scalar widths"));
     }
     let (r, s) = sig.split_at(sig.len() / 2);
@@ -196,7 +196,7 @@ fn parse_integer(bytes: &[u8], pos: usize, out: &mut [u8]) -> Option<usize> {
 ///   or if `bytes` has trailing data beyond the `SEQUENCE`; the causes are not distinguished.
 pub fn decode(bytes: &[u8], sig_out: &mut [u8]) -> Result<usize, SignatureError> {
     sig_out.fill(0);
-    if sig_out.is_empty() || sig_out.len() % 2 != 0 {
+    if sig_out.is_empty() || !sig_out.len().is_multiple_of(2) {
         return Err(SignatureError::LengthError("a raw signature is r || s, two scalar widths"));
     }
     let (r_out, s_out) = sig_out.split_at_mut(sig_out.len() / 2);

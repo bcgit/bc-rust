@@ -12,82 +12,93 @@
 use core::error::Error;
 use core::fmt;
 
-///
+/// Errors of the hash and XOF traits ([`crate::traits::Hash`], [`crate::traits::XOF`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HashError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
-    ///
+    /// A length given at run time is not one the function accepts, such as an output buffer of
+    /// the wrong size or a bit count outside its range.
     InvalidLength(&'static str),
-    ///
+    /// The call is not allowed in the instance's present state, such as absorbing after output
+    /// has begun.
     InvalidState(&'static str),
-    ///
+    /// An argument is outside what the function is defined on.
     InvalidInput(&'static str),
-    ///
+    /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
 }
 
-///
+/// Errors of [`KeyMaterial`](crate::key_material::KeyMaterial) and of the checks algorithms make
+/// on it.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KeyMaterialError {
-    ///
+    /// The key material is zeroized or was never filled. Also returned, as a warning, by a call
+    /// that was given all-zero bytes; that call's docs say what state the object is left in.
     ActingOnZeroizedKey,
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
-    ///
+    /// The operation goes around the key material's tracking of its bytes, length, type or
+    /// strength, and was not made inside
+    /// [`do_hazardous_operations`](crate::hazmat::do_hazardous_operations).
     HazardousOperationNotPermitted,
-    ///
+    /// The bytes offered are longer than the key material can hold.
     InputDataLongerThanKeyCapacity,
-    ///
+    /// The key material's type is not one the operation accepts.
     InvalidKeyType(&'static str),
-    ///
+    /// The key material's length is not one the operation accepts.
     InvalidLength,
-    ///
+    /// The key material's security strength is below what the operation requires, or the
+    /// strength asked for is more than the material can have. The DRBG also reports a seed or
+    /// nonce of the wrong size this way.
     SecurityStrength(&'static str),
     /// The key is one the algorithm's specification says to avoid: a weak or semi-weak key, or a
     /// key bundle whose components are not distinct (e.g. a TDEA bundle that collapses to single DES).
     WeakKey(&'static str),
 }
 
-///
+/// Errors of the KDF trait ([`crate::traits::KDF`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KDFError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
-    ///
+    /// The hash underneath the KDF failed.
     HashError(HashError),
-    ///
+    /// A length or cost parameter given at run time is not one the KDF accepts, such as more
+    /// output than it can derive.
     InvalidLength(&'static str),
-    ///
+    /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
-    ///
+    /// The MAC underneath the KDF failed.
     MACError(MACError),
 }
 
-///
+/// Errors of the KEM roles ([`crate::kem_key`]) and workers.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum KEMError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
-    ///
+    /// The public and private key of a pair do not belong together.
     ConsistencyCheckFailed(&'static str),
-    ///
+    /// A value could not be encoded.
     EncodingError(&'static str),
-    ///
+    /// The ciphertext did not decapsulate, for a KEM that rejects explicitly.
     DecapsulationFailed,
-    ///
+    /// An encoded key was not of the expected length or form, or failed the validation its
+    /// decoding carries.
     DecodingError(&'static str),
     /// The public key given to encapsulation is unusable, for example a point of small order.
     InvalidPublicKey(&'static str),
-    ///
+    /// Key generation failed, the seed or input keying material given to it is unusable, or a
+    /// key rebuilt from its seed does not match the encoding it came with.
     KeyGenError(&'static str),
-    ///
+    /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
-    ///
+    /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
     /// The KDF an algorithm derives its output through refused the derivation.
     KDFError(KDFError),
@@ -154,20 +165,21 @@ pub enum KeyAgreementError {
     KDFError(KDFError),
 }
 
-///
+/// Errors of the MAC key roles and workers ([`crate::traits::MACGenerator`],
+/// [`crate::traits::MACVerifier`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MACError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
-    ///
+    /// The hash underneath the MAC failed.
     HashError(HashError),
     /// A run-time-length buffer or tag that is not the construction's length: an output buffer
     /// shorter than the tag, or a tag offered for verification at another length.
     InvalidLength(&'static str),
-    ///
+    /// The call is not allowed in the instance's present state.
     InvalidState(&'static str),
-    ///
+    /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
     /// The RNG a nonce was to be drawn from failed or is too weak.
     RNGError(RNGError),
@@ -175,11 +187,11 @@ pub enum MACError {
     VerificationFailed,
 }
 
-///
+/// Errors of the RNG trait ([`crate::traits::RNG`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RNGError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
 
     /// Attempting to extract output before the RNG has been seeded.
@@ -198,7 +210,7 @@ pub enum RNGError {
     /// than the algorithm requires.
     SecurityStrengthInsufficientForAlgorithm,
 
-    ///
+    /// The seed, nonce or output key material was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
 }
 
@@ -206,11 +218,11 @@ pub enum RNGError {
 /// to the version-header helpers that raise it, and re-exported here with the other error types.
 pub use bouncycastle_utils::suspendable_state::SuspendableError;
 
-///
+/// Errors of the signature roles ([`crate::signature_key`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SignatureError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
     /// The public and private key of a pair do not belong together.
     ConsistencyCheckFailed,
@@ -226,31 +238,37 @@ pub enum SignatureError {
     /// fault in the computation, or a private key whose parts do not belong together, and
     /// nothing was written.
     ComputationFault,
-    ///
+    /// A value could not be encoded under these parameters.
     EncodingError(&'static str),
-    ///
+    /// An encoded key or signature was not of the expected form, or a value in it is out of
+    /// range or fails the validation its decoding carries. A signature of the wrong length is
+    /// a [`LengthError`](Self::LengthError).
     DecodingError(&'static str),
-    ///
+    /// Key generation failed, the seed given to it is unusable, or a key rebuilt from its seed
+    /// does not match the encoding it came with.
     KeyGenError(&'static str),
-    ///
+    /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
-    ///
+    /// A length given at run time is not one the algorithm accepts: a signature or pre-hash
+    /// of the wrong length, a context that is too long, an output buffer that is too short.
     LengthError(&'static str),
-    ///
+    /// The signature is not a signature of the message under the key.
     SignatureVerificationFailed,
-    ///
+    /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
 }
 
-///
+/// Errors of the symmetric cipher roles and workers ([`crate::symmetric_key`]).
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SymmetricCipherError {
-    ///
+    /// A failure the other variants do not describe, with a message.
     GenericError(&'static str),
-    ///
+    /// The tag is not the tag of the ciphertext and associated data under the key. No
+    /// plaintext is to be used.
     AEADTagCheckFailed,
-    ///
+    /// The ciphertext did not decrypt, for a reason other than an AEAD tag: it is too short to
+    /// be one, or its integrity check failed.
     DecryptionFailed,
     /// The caller's output buffer is too small for what this call would write. The usize is the
     /// minimum length the buffer needs for the same call to succeed on a retry; the call consumed
@@ -269,13 +287,14 @@ pub enum SymmetricCipherError {
     /// example a key-wrap plaintext or ciphertext that is too short. Only returned by APIs that
     /// take variable-length input; lengths fixed at compile time are validated at compile time.
     InvalidInputLength(&'static str),
-    ///
+    /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
-    ///
+    /// The padding could not be applied or removed.
     PaddingError(PaddingError),
-    ///
+    /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
-    ///
+    /// The call is not allowed in the worker's present state, such as associated data after
+    /// the message has begun.
     StateError(&'static str),
     /// The algorithm's FIPS 140-3 self-test has not passed, so it may not be used; the status says
     /// where it stands. The AES and Triple-DES gates run a self-test that has not run, so they

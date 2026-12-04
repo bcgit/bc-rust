@@ -13,8 +13,14 @@ pub struct TestFrameworkBlockCipher {
     // Put any config options here
 }
 
+impl Default for TestFrameworkBlockCipher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkBlockCipher {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

@@ -49,6 +49,7 @@ fn unpad_reports_the_whole_block_as_data() {
 
 /// The flag the adapters key off: PKCS7 always appends a block to aligned data, NoPadding never.
 #[test]
+#[allow(clippy::assertions_on_constants)] // the constants are what is under test
 fn always_pads_flags() {
     assert!(<PKCS7 as BlockCipherPadding<16>>::ALWAYS_PADS);
     assert!(!<NoPadding as BlockCipherPadding<16>>::ALWAYS_PADS);

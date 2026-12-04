@@ -3,6 +3,9 @@ name = "bouncycastle-rng"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # `std` adds the constructors that seed from the operating system (`new_from_os`,
 # `Default`), and `getrandom` with them; without it a DRBG is seeded by the caller alone. `alloc`

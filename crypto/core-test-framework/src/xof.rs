@@ -16,7 +16,7 @@ pub struct TestFrameworkXOF {
 }
 
 impl TestFrameworkXOF {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self { enable_partial_byte_tests: true, do_final_binds_output_length: false }
     }

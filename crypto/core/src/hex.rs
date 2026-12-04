@@ -104,8 +104,8 @@ pub fn encode_out<T: AsRef<[u8]>>(input: T, out: &mut [u8]) -> Result<usize, Hex
         let c_09: i64 = '0' as i64 + (c as i64);
         let c_az: i64 = 'a' as i64 + (c as i64 - 10);
 
-        let mut ret: i64 = c_09 as i64;
-        ret = in_af.select(c_az as i64, ret);
+        let mut ret: i64 = c_09;
+        ret = in_af.select(c_az, ret);
         ret as u8
     }
 }
@@ -196,14 +196,12 @@ fn decode_into(inref: &[u8], out: &mut [u8]) -> Result<usize, HexError> {
                 i += 1;
                 continue;
             }
-            b'\\' => {
-                // A backslash is only ever skippable as the `\x` prefix of an escaped byte. One
-                // that ends the input, or is followed by anything else, falls through to the
-                // digit lookup below and is reported as an invalid character at its own index.
-                if i + 1 < inref.len() && inref[i + 1] == b'x' {
-                    i += 2;
-                    continue;
-                }
+            // A backslash is only ever skippable as the `\x` prefix of an escaped byte. One
+            // that ends the input, or is followed by anything else, falls through to the
+            // digit lookup below and is reported as an invalid character at its own index.
+            b'\\' if i + 1 < inref.len() && inref[i + 1] == b'x' => {
+                i += 2;
+                continue;
             }
             _ => {}
         }

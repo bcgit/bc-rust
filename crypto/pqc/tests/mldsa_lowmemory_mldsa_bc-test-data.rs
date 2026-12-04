@@ -268,7 +268,7 @@ impl SigGenTestCase {
                     MLDSA44SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
 
                 // The vector is for the internal interface, so mu is built without the ctx framing.
-                let mut mb = BustedMuBuilder::do_init(&sk.tr()).unwrap();
+                let mut mb = BustedMuBuilder::do_init(sk.tr()).unwrap();
                 mb.do_update(&hex::decode(&self.message).unwrap());
                 let mu = mb.do_final();
 
@@ -293,7 +293,7 @@ impl SigGenTestCase {
                     MLDSA65SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
 
                 // The vector is for the internal interface, so mu is built without the ctx framing.
-                let mut mb = BustedMuBuilder::do_init(&sk.tr()).unwrap();
+                let mut mb = BustedMuBuilder::do_init(sk.tr()).unwrap();
                 mb.do_update(&hex::decode(&self.message).unwrap());
                 let mu = mb.do_final();
 
@@ -310,7 +310,7 @@ impl SigGenTestCase {
                     MLDSA87SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
 
                 // The vector is for the internal interface, so mu is built without the ctx framing.
-                let mut mb = BustedMuBuilder::do_init(&sk.tr()).unwrap();
+                let mut mb = BustedMuBuilder::do_init(sk.tr()).unwrap();
                 mb.do_update(&hex::decode(&self.message).unwrap());
                 let mu = mb.do_final();
 
@@ -696,7 +696,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                         });
                 } else {
                     // The vector is for the internal interface, so mu is built without the ctx framing.
-                    let mu = self.mu(&sk.tr());
+                    let mu = self.mu(sk.tr());
 
                     let sig = sk.sign_mu_deterministic(&mu).unwrap();
                     assert_eq!(
@@ -768,7 +768,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                         });
                 } else {
                     // The vector is for the internal interface, so mu is built without the ctx framing.
-                    let mu = self.mu(&sk.tr());
+                    let mu = self.mu(sk.tr());
 
                     let sig = sk.sign_mu_deterministic(&mu).unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());
@@ -829,7 +829,7 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
                         .unwrap();
                 } else {
                     // The vector is for the internal interface, so mu is built without the ctx framing.
-                    let mu = self.mu(&sk.tr());
+                    let mu = self.mu(sk.tr());
 
                     let sig = sk.sign_mu_deterministic(&mu).unwrap();
                     assert_eq!(sig, &*hex::decode(&self.sm).unwrap());

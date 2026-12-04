@@ -135,7 +135,7 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
                     seed.set_security_strength(SecurityStrength::_128bit).unwrap();
                 }
                 SupportedHash::SHA512 => {
-                    getrandom::fill(&mut seed.ref_to_bytes_mut().unwrap()).unwrap();
+                    getrandom::fill(seed.ref_to_bytes_mut().unwrap()).unwrap();
                     seed.set_key_len(64).unwrap();
                     seed.set_security_strength(SecurityStrength::_256bit).unwrap();
                 }
@@ -145,7 +145,7 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
         .unwrap();
 
         let mut rng = Self::new_uninitialized();
-        let ss = seed.security_strength().clone();
+        let ss = seed.security_strength();
         rng.instantiate(false, seed, &KeyMaterial512::new(), "new_from_os".as_bytes(), ss).unwrap();
         rng
     }
@@ -220,7 +220,7 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         }
 
         if seed.key_type() != KeyType::Seed {
-            return Err(KeyMaterialError::InvalidKeyType("RNG seed must be KeyType::Seed"))?;
+            Err(KeyMaterialError::InvalidKeyType("RNG seed must be KeyType::Seed"))?;
         }
 
         // Section 9.1, Instantiate Process step 4: "Set security_strength to the lowest security
@@ -233,12 +233,12 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         };
 
         if (seed.key_len() as u32) < security_strength.as_int() / 8 {
-            return Err(KeyMaterialError::SecurityStrength(
+            Err(KeyMaterialError::SecurityStrength(
                 "Provided seed must have a length that matches or exceeds the DRBG security strength.",
             ))?;
         }
         if (seed.key_len() as u64) > H::MAX_SEED_LEN {
-            return Err(KeyMaterialError::SecurityStrength(
+            Err(KeyMaterialError::SecurityStrength(
                 "Provided seed exceeds the maximum seed length.",
             ))?;
         }
@@ -247,19 +247,19 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         // "increased by at least ½ security_strength".
         if nonce.key_len() == 0 {
             if (seed.key_len() as u32) * 16 < security_strength.as_int() * 3 {
-                return Err(KeyMaterialError::SecurityStrength(
+                Err(KeyMaterialError::SecurityStrength(
                     "Without a nonce, the seed must be at least 3/2 of the DRBG security strength.",
                 ))?;
             }
         } else if nonce.key_len() < MIN_NONCE_LEN {
-            return Err(KeyMaterialError::SecurityStrength(
+            Err(KeyMaterialError::SecurityStrength(
                 "A nonce must be at least MIN_NONCE_LEN (8) bytes.",
             ))?;
         }
         // On purpose not checking the SecurityStrength field of the seed,
         // because we assume it's pure entropy and hasn't been touched by any actual algorithms yet.
         if security_strength > H::MAX_SECURITY_STRENGTH {
-            return Err(KeyMaterialError::SecurityStrength(
+            Err(KeyMaterialError::SecurityStrength(
                 "Requested security strength exceeds the maximum strength that this DRBG instance can provide.",
             ))?;
         }
@@ -295,7 +295,7 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
 
         // 5. reseed_counter = 1.
         *self.state.reseed_counter = 1;
-        self.admin_info.strength = min(&security_strength, &H::MAX_SECURITY_STRENGTH).clone();
+        self.admin_info.strength = *min(&security_strength, &H::MAX_SECURITY_STRENGTH);
         self.admin_info.prediction_resistance = prediction_resistance;
         self.admin_info.instantiated = true;
 
@@ -327,18 +327,18 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         }
 
         if seed.key_type() != KeyType::Seed {
-            return Err(KeyMaterialError::InvalidKeyType("RNG seed must be KeyType::Seed"))?;
+            Err(KeyMaterialError::InvalidKeyType("RNG seed must be KeyType::Seed"))?;
         }
 
         // On purpose not checking the SecurityStrength field of the seed, because we assume it's pure entropy and hasn't been touched by any actual algorithms yet.
 
         if (seed.key_len() as u32) < self.admin_info.strength.as_int() / 8 {
-            return Err(KeyMaterialError::SecurityStrength(
+            Err(KeyMaterialError::SecurityStrength(
                 "Provided seed must have a length that matches or exceeds the DRBG security strength.",
             ))?;
         }
         if (seed.key_len() as u64) > H::MAX_SEED_LEN {
-            return Err(KeyMaterialError::SecurityStrength(
+            Err(KeyMaterialError::SecurityStrength(
                 "Provided seed exceeds the maximum seed length.",
             ))?;
         }
@@ -411,7 +411,7 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         //   2.1 w = Hash (0x02 || V || additional_input).
         //   2.2 V = (V + w) mod 2^seedlen.
         let v = &mut (*self.state.v)[..H::SEED_LEN];
-        if additional_input.len() > 0 {
+        if !additional_input.is_empty() {
             match H::HASH {
                 SupportedHash::SHA256 => {
                     let mut h = SHA256::new();
@@ -437,7 +437,7 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
         }
 
         // 3. (returned_bits) = Hashgen (requested_number_of_bits, V).
-        if out.len() > 0 {
+        if !out.is_empty() {
             // If zero bytes of output is requested, we can skip the hashgen step because this step
             // is purely producing output and has no side-effect on the state.
             // But we do want to continue below to roll the state and increment the request counter.
@@ -495,17 +495,13 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
             Ok(())
         })?;
 
-        let bytes_written = match ret {
-            Err(e) => return Err(e),
-            Ok(bytes_written) => bytes_written,
-        };
+        let bytes_written = ret?;
 
         do_hazardous_operations(out, |out| {
             out.set_key_len(bytes_written)?;
             out.set_key_type(KeyType::CryptographicRandom)?;
             let new_security_strength =
-                min(&self.admin_info.strength, &SecurityStrength::from_bits(bytes_written * 8))
-                    .clone();
+                *min(&self.admin_info.strength, &SecurityStrength::from_bits(bytes_written * 8));
             out.set_security_strength(new_security_strength)?;
             Ok(())
         })?;
@@ -545,7 +541,7 @@ impl<H: HashDRBG80090AParams> RNG for HashDRBG80090A<H> {
     }
 
     fn security_strength(&self) -> SecurityStrength {
-        self.admin_info.strength.clone()
+        self.admin_info.strength
     }
 }
 
@@ -721,7 +717,7 @@ fn hashgen<H: HashOneShot + HashAlgParams>(v: &[u8], out: &mut [u8]) {
         H::hash_out(data, &mut temp);
 
         // Copy only what we need from the last block.
-        out[bytes_written..].copy_from_slice(&temp[..remainder as usize]);
+        out[bytes_written..].copy_from_slice(&temp[..remainder]);
     }
 }
 

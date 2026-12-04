@@ -164,14 +164,14 @@ pub trait AEADCipherDecryptor<const NONCE_LEN: usize, const TAG_LEN: usize, cons
 /// # Two tag layouts
 ///
 /// * **SymmetricCipher: `ciphertext || tag`**: The inherited [`SymmetricCipherEncryptor`] methods
-///     allow a caller to use an AEAD cipher, with the added security of the authentication, without
-///     concerning themselves with the details of the AEAD interface.
-///     Specifically, there is no way to provide associated data, and
-///     [`SymmetricCipherEncryptor::do_encrypt_final`] appends the tag to the ciphertext, so the
-///     output is `ciphertext || tag`.
+///   allow a caller to use an AEAD cipher, with the added security of the authentication, without
+///   concerning themselves with the details of the AEAD interface.
+///   Specifically, there is no way to provide associated data, and
+///   [`SymmetricCipherEncryptor::do_encrypt_final`] appends the tag to the ciphertext, so the
+///   output is `ciphertext || tag`.
 ///
 /// * **AEADCipher: `(ciphertext, tag)`**: The methods ending in `_detached` hand the tag back separately,
-///     for callers whose protocol carries it in a separate field.
+///   for callers whose protocol carries it in a separate field.
 ///
 /// # Associated data
 ///

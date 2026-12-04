@@ -314,6 +314,51 @@ fn select_limbs(cond: Condition<u64>, a: &[u64; 8], b: &[u64; 8]) -> [u64; 8] {
     out
 }
 
+impl JacobianPoint for Bp512r1JacobianPoint {
+    type Fe = Bp512r1FieldElement;
+    const INFINITY: Self = Bp512r1JacobianPoint::INFINITY;
+
+    fn from_affine(x: Bp512r1FieldElement, y: Bp512r1FieldElement) -> Self {
+        Bp512r1JacobianPoint::from_affine(x, y)
+    }
+
+    fn x(&self) -> &Bp512r1FieldElement {
+        &self.x
+    }
+
+    fn y(&self) -> &Bp512r1FieldElement {
+        &self.y
+    }
+
+    fn z(&self) -> &Bp512r1FieldElement {
+        &self.z
+    }
+
+    fn is_infinity(&self) -> Condition<u64> {
+        Bp512r1JacobianPoint::is_infinity(self)
+    }
+
+    fn to_affine(&self) -> Option<(Bp512r1FieldElement, Bp512r1FieldElement)> {
+        Bp512r1JacobianPoint::to_affine(self)
+    }
+
+    fn negate(&self) -> Self {
+        Bp512r1JacobianPoint::negate(self)
+    }
+
+    fn zeroize(&mut self) {
+        Bp512r1JacobianPoint::zeroize(self)
+    }
+
+    fn double(&self) -> Self {
+        Bp512r1JacobianPoint::double(self)
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        Bp512r1JacobianPoint::add(self, other)
+    }
+}
+
 // `add_vartime` is `pub(crate)` -- deliberately unreachable from outside the crate, since calling
 // it on a secret point would undo the constant-time discipline [`Bp512r1JacobianPoint::add`] exists
 // for -- so no integration test can reach it. Its whole contract is that it computes the same group
@@ -425,50 +470,5 @@ mod tests {
                 );
             }
         }
-    }
-}
-
-impl JacobianPoint for Bp512r1JacobianPoint {
-    type Fe = Bp512r1FieldElement;
-    const INFINITY: Self = Bp512r1JacobianPoint::INFINITY;
-
-    fn from_affine(x: Bp512r1FieldElement, y: Bp512r1FieldElement) -> Self {
-        Bp512r1JacobianPoint::from_affine(x, y)
-    }
-
-    fn x(&self) -> &Bp512r1FieldElement {
-        &self.x
-    }
-
-    fn y(&self) -> &Bp512r1FieldElement {
-        &self.y
-    }
-
-    fn z(&self) -> &Bp512r1FieldElement {
-        &self.z
-    }
-
-    fn is_infinity(&self) -> Condition<u64> {
-        Bp512r1JacobianPoint::is_infinity(self)
-    }
-
-    fn to_affine(&self) -> Option<(Bp512r1FieldElement, Bp512r1FieldElement)> {
-        Bp512r1JacobianPoint::to_affine(self)
-    }
-
-    fn negate(&self) -> Self {
-        Bp512r1JacobianPoint::negate(self)
-    }
-
-    fn zeroize(&mut self) {
-        Bp512r1JacobianPoint::zeroize(self)
-    }
-
-    fn double(&self) -> Self {
-        Bp512r1JacobianPoint::double(self)
-    }
-
-    fn add(&self, other: &Self) -> Self {
-        Bp512r1JacobianPoint::add(self, other)
     }
 }

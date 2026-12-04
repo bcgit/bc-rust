@@ -11,10 +11,9 @@
 //! Same shape as [`crate::hazmat::p256`]'s (see that module's docs): `p` is a generalized Mersenne
 //! number, so a 768-bit product reduces to a fixed sum and difference of 384-bit terms assembled
 //! from the product's own 32-bit words, with no multiplication at all. SP 800-186 (Feb 2023)
-//! Appendix G.1.3, "Curve P-384", gives the expression -- `B = (T + 2S1 + S2 + S3 + S4 + S5 + S6 -
-//! D1 - D2
-//! - D3) mod p` -- and [`reduce`] transcribes it directly, so a reviewer with G.1.3 open can match
-//! its ten terms to the document row by row.
+//! Appendix G.1.3, "Curve P-384", gives the expression --
+//! `B = (T + 2S1 + S2 + S3 + S4 + S5 + S6 - D1 - D2 - D3) mod p` -- and `reduce` transcribes it
+//! directly, so a reviewer with G.1.3 open can match its ten terms to the document row by row.
 //!
 //! G.1's preamble states the precondition ("given an integer A less than m^2") and the shape of
 //! the leftover work ("the integer sum or difference can be evaluated and the result reduced

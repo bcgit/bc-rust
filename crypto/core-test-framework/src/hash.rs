@@ -38,8 +38,14 @@ pub struct TestFrameworkHash {
     pub enable_partial_byte_tests: bool,
 }
 
+impl Default for TestFrameworkHash {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkHash {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self { enable_partial_byte_tests: true }
     }
@@ -258,7 +264,7 @@ impl TestFrameworkHash {
                 message_digest.do_update(input);
                 assert!(
                     matches!(
-                        message_digest.do_final_partial_bits_out(0xFF, num_bits, &mut *output),
+                        message_digest.do_final_partial_bits_out(0xFF, num_bits, &mut output),
                         Err(HashError::InvalidLength(_))
                     ),
                     "num_bits = {num_bits} must be rejected with InvalidLength (_out variant)"
@@ -277,7 +283,7 @@ impl TestFrameworkHash {
                     let mut message_digest = H::default();
                     message_digest.do_update(input);
                     let bytes_written = message_digest
-                        .do_final_partial_bits_out(partial_byte, num_bits, &mut *output)
+                        .do_final_partial_bits_out(partial_byte, num_bits, &mut output)
                         .expect("Failed to finalize partial input");
                     assert_eq!(bytes_written, H::OUTPUT_LEN);
                     assert_eq!(

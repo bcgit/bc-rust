@@ -3,6 +3,9 @@ name = "bouncycastle-hybrid"
 version.workspace = true
 edition.workspace = true
 
+[lints]
+workspace = true
+
 [features]
 # `alloc` adds the `Vec`-returning forms of HPKE's seal and open, and with `std` forwards to
 # the crates it depends on, so that the allocating one-shots and `_boxed` finals of the core

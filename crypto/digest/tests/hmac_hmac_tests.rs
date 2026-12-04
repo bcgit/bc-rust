@@ -781,11 +781,11 @@ mod hmac_tests {
         let hmac = hmac_key.create_generator();
 
         // test fmt
-        let fmt_str = format!("{}", &hmac);
+        let fmt_str = format!("{}", hmac);
         assert_eq!(fmt_str, "HMAC-SHA256 instance");
 
         // test debug
-        assert_eq!(format!("{:?}", &hmac), "HMAC-SHA256 instance");
+        assert_eq!(format!("{:?}", hmac), "HMAC-SHA256 instance");
     }
 
     /// Exercises the `keygen_from_rng()` function of each HMAC type alias:

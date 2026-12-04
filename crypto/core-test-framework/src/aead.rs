@@ -40,8 +40,14 @@ pub struct TestFrameworkAEADCipher {
     pub fixed_message_len: Option<usize>,
 }
 
+impl Default for TestFrameworkAEADCipher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkAEADCipher {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self { fixed_message_len: None }
     }
@@ -1136,7 +1142,7 @@ impl Default for TestFrameworkAEADTaggedLayout {
 const AAD: &[u8] = b"aad";
 
 impl TestFrameworkAEADTaggedLayout {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }

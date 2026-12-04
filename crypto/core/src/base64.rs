@@ -214,6 +214,12 @@ pub struct Base64Encoder {
     vals_in_buf: usize,
 }
 
+impl Default for Base64Encoder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Base64Encoder {
     /// Create a new instance.
     pub fn new() -> Self {
@@ -235,9 +241,9 @@ impl Base64Encoder {
         let c_plus: i64 = '+' as i64;
         let c_slash: i64 = '/' as i64;
 
-        let mut ret: i64 = c_AZ as i64;
-        ret = in_az.select(c_az as i64, ret);
-        ret = in_09.select(c_09 as i64, ret);
+        let mut ret: i64 = c_AZ;
+        ret = in_az.select(c_az, ret);
+        ret = in_09.select(c_09, ret);
         ret = eq_plus.select(c_plus, ret);
         ret = eq_slash.select(c_slash, ret);
         ret as u8

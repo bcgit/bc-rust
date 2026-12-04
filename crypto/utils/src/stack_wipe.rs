@@ -55,7 +55,7 @@ impl<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize> ZeroizableP
 #[inline(never)]
 fn wipe_frame<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize>() {
     // No padding between the two arrays.
-    const { assert!(size_of::<T>() % 8 == 0) };
+    const { assert!(size_of::<T>().is_multiple_of(8)) };
     let _frame = Secret::<Frame<T, COUNT, FIXED>>::new();
 }
 

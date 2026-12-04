@@ -25,7 +25,8 @@ pub struct TestFrameworkKEM {
 }
 
 impl TestFrameworkKEM {
-    ///
+    /// The suite for a KEM that is or is not deterministic, and that rejects a bad ciphertext
+    /// implicitly or explicitly.
     pub fn new(alg_is_deterministic: bool, is_implicitly_rejecting: bool) -> Self {
         Self { alg_is_deterministic, is_implicitly_rejecting }
     }
@@ -214,8 +215,14 @@ impl TestFrameworkKEM {
 /// Instance of the test framework.
 pub struct TestFrameworkKEMKeys {}
 
+impl Default for TestFrameworkKEMKeys {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TestFrameworkKEMKeys {
-    ///
+    /// The suite with its default settings.
     pub fn new() -> Self {
         Self {}
     }
