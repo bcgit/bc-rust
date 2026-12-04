@@ -1,6 +1,7 @@
 //! What HMAC (bouncycastle_digest::hmac), HKDF (bouncycastle_digest::hkdf), PBKDF2
-//! (bouncycastle_digest::pbkdf2), BLAKE3 in its three modes (bouncycastle_digest::blake3) and
-//! AES-GCM-SIV (bouncycastle_symmetric::modes::gcm_siv) leave on the dead stack, for
+//! (bouncycastle_digest::pbkdf2), BLAKE3 in its three modes (bouncycastle_digest::blake3),
+//! AES-GCM-SIV (bouncycastle_symmetric::modes::gcm_siv) and TSS1 (bouncycastle_symmetric::tss1)
+//! leave on the dead stack, for
 //! `../check_symmetric_stack.sh`. For each operation the stack below the call is painted, the
 //! operation run with its results going to the heap or to a live frame above, the dead stack
 //! copied out, and the copy searched for the 8-byte words of every secret the operation handled:
@@ -9,7 +10,8 @@
 //! run, with the IKM, the PRK, each `T(i)` and `U_j` and the output; for BLAKE3 every chaining
 //! value of the tree, and the derived key; for GCM-SIV the per-nonce keys of RFC 8452 Section 4
 //! and the AES blocks they are cut from, each POLYVAL accumulator, POLYVAL's key in the form its
-//! multiplier holds it, and the key stream. The values are computed here, by hand from the
+//! multiplier holds it, and the key stream; for TSS1 the secret, the coefficients and the shares
+//! recombined. The values are computed here, by hand from the
 //! underlying hash or permutation (RFC 2104, RFC 5869, RFC 8018, RFC 8452 and the BLAKE3 tree,
 //! written out below), and checked against the operation's own output before they are searched
 //! for.
@@ -38,12 +40,13 @@
 //! One line per operation, `ok`, `FAIL` or `left`; the exit status is 1 if anything failed.
 use bouncycastle_core::hazmat::{BlockPermutation, FixedSeedRNG, KeyExpansion, finish_token};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromAnyKeyMaterial, FromKeyMaterial,
     MACGenerationKey, MACVerificationKey,
 };
 use bouncycastle_core::traits::{
-    Hash, HashAlgParams, HashOneShot, KDF, MACGenerator, MACVerifier, Suspendable, XOFOneShot,
+    Hash, HashAlgParams, HashOneShot, KDF, MACGenerator, MACVerifier, RNG, Suspendable, XOFOneShot,
     XOFSqueezer,
 };
 use bouncycastle_digest::blake3::{BLAKE3, BLAKE3DeriveKey, BLAKE3KeyedHashKey, BLAKE3Squeezer};
@@ -54,12 +57,16 @@ use bouncycastle_digest::ripemd::RIPEMD160;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_digest::sm3::SM3;
+use bouncycastle_rng::HashDRBG_SHA512;
+use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::prelude::*;
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES256Internal};
 use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
 use bouncycastle_symmetric::modes::GCM_SIV;
+use bouncycastle_symmetric::tss1::{Poly011B, Poly011D, TSS1, TSS1Polynomial};
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 
 #[path = "../../stack_public_run.rs"]
 mod public;
@@ -456,6 +463,9 @@ fn main() {
     assert!(dot_matches_rfc_8452(), "not RFC 8452's dot, POLYVAL or GHASH key");
     gcm_siv::<AES128Key<GCM_SIV>, AES128Internal, 16>(&mut scan, "AES-128");
     gcm_siv::<AES256Key<GCM_SIV>, AES256Internal, 32>(&mut scan, "AES-256");
+
+    tss1::<Poly011B>(&mut scan, "TSS1-011B");
+    tss1::<Poly011D>(&mut scan, "TSS1-011D");
 
     std::process::exit(if scan.failures == 0 { 0 } else { 1 });
 }
@@ -1324,5 +1334,82 @@ where
         assert_eq!(buf[..], [0u8; 100][..], "not zeroized");
         scan.clean(&op(what), &values);
         scan.pair(i, &op(what), &[&wrong[..], &ct].concat());
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * TSS1 (OASIS SAM TSS v1.0): the secret, the coefficients and the shares
+ * ------------------------------------------------------------------------------------------- */
+
+/// A HashDRBG_SHA512 seeded from `label`: the same generator for the same label.
+fn drbg(label: &str) -> HashDRBG_SHA512 {
+    let seed = |what: &str, len: usize| bytes_of(&format!("{label} {what}"), len);
+    let entropy =
+        KeyMaterial::<32>::from_bytes_as_type(&seed("entropy", 32), KeyType::Seed).unwrap();
+    let nonce = KeyMaterial::<16>::from_bytes_as_type(&seed("nonce", 16), KeyType::Seed).unwrap();
+    let mut drbg = HashDRBG_SHA512::new_uninitialized();
+    drbg.instantiate(false, entropy, &nonce, b"", SecurityStrength::_256bit).unwrap();
+    drbg
+}
+
+/// A 3-of-5 split of a 32-byte secret into the caller's buffers, and its recombination from three
+/// of the shares, into the caller's buffer and into a new one. A split's secrets are the secret
+/// and the 64 bytes of coefficients it draws, and what it hands out is the shares; a
+/// recombination's are the three shares and the secret. The coefficients come from a
+/// `FixedSeedRNG`, which hands back its seed, and from a HashDRBG_SHA512 seeded the same for both
+/// runs, whose own stack is then the same in both, with the coefficients read from a second one
+/// seeded like it. The allocating `split` is `split_out` into buffers it allocates, and is not
+/// run: the allocator's frames hold its own bookkeeping, which differs from run to run.
+fn tss1<P: TSS1Polynomial>(scan: &mut Scan, name: &str) {
+    let op = |what: &str| format!("{name} {what}");
+    let m = NonZeroU8::new(3).unwrap();
+    let mut secret = Box::new([0u8; 32]);
+    let mut shares = Box::new([[0u8; 33]; 5]);
+    let mut out = Box::new([0u8; 32]);
+    let mut fixed = Box::new(FixedSeedRNG::new([0u8; 64]));
+    let mut hash_drbg = Box::new(drbg(name));
+    let mut drawn = [0u8; 64];
+    drbg(name).next_bytes_out(&mut drawn).unwrap();
+
+    for i in 0..2 {
+        secret.copy_from_slice(&bytes_of(&format!("{name} secret {i}"), 32));
+        let coefficients: [u8; 64] =
+            bytes_of(&format!("{name} coefficients {i}"), 64).try_into().unwrap();
+
+        for (rng_name, coefficients) in [("FixedSeedRNG", &coefficients), ("HashDRBG", &drawn)] {
+            *fixed = FixedSeedRNG::new(*coefficients);
+            *hash_drbg = drbg(name);
+            let rng: &mut dyn RNG =
+                if rng_name == "FixedSeedRNG" { &mut *fixed } else { &mut *hash_drbg };
+            let values = vec![named("secret", &secret[..]), named("coefficients", coefficients)];
+
+            let [a, b, c, d, e] = &mut *shares;
+            let mut buffers = [&mut a[..], &mut b[..], &mut c[..], &mut d[..], &mut e[..]];
+            let what = op(&format!("split_out, {rng_name}"));
+            assert_eq!(
+                scan.run(|| TSS1::<P>::split_out(&secret[..], m, rng, &mut buffers)),
+                Ok(33)
+            );
+            let public = shares.concat();
+            scan.clean(&what, &values);
+            scan.pair(i, &what, &public);
+        }
+
+        // The shares are the last split's: 5, 2 and 3 of them.
+        let used = [&shares[4][..], &shares[1][..], &shares[2][..]];
+        let mut values = vec![named("secret", &secret[..])];
+        for share in used {
+            values.push(named(&format!("share {}", share[0]), &share[1..]));
+        }
+        assert_eq!(scan.run(|| TSS1::<P>::recombine_out(&used, m, &mut out[..])), Ok(32));
+        assert_eq!(out, secret, "not the secret");
+        scan.clean(&op("recombine_out"), &values);
+        scan.pair(i, &op("recombine_out"), &[]);
+
+        // The allocating form interpolates under a wipe of its own.
+        let recombined = scan.run(|| TSS1::<P>::recombine(&used, m)).unwrap();
+        assert_eq!(&recombined[..], &secret[..], "not the secret");
+        scan.clean(&op("recombine"), &values);
+        scan.pair(i, &op("recombine"), &[]);
     }
 }

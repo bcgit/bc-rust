@@ -73,15 +73,17 @@
 //! and a recombination the Lagrange coefficients of up to 255 shares, so neither's stack grows
 //! with the secret, the threshold or the number of shares. Measured as the deepest frame chain
 //! below each call in the release build for x86-64 Linux (return addresses included, the caller's
-//! buffers not), over `mem_usage_benches/src/bench_tss1_mem_usage.rs`, on rustc 1.100 nightly,
+//! buffers not), over `mem_usage_benches/src/bench_tss1_mem_usage.rs`, on rustc 1.97 nightly,
 //! the same for either polynomial:
 //!
 //! | Call | Stack |
 //! |---|---|
-//! | `split_out` | 1 896 B |
-//! | `recombine_out` | 496 B |
+//! | `split_out` | 2 184 B |
+//! | `recombine_out` | 1 128 B |
 //!
-//! A split's figure includes the RNG's draws, here HashDRBG_SHA512's, 1 392 B of it.
+//! A split's figure includes the RNG's draws, here HashDRBG_SHA512's, 1 392 B of it. A
+//! recombination's is the stack wipe that ends it, which overwrites 1 KiB; the interpolation
+//! itself uses 568 B.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -99,8 +101,9 @@
 //!   specification allows it.
 //! * **Shares are secrets.** Any `m` of them are the secret; store and send each accordingly. A
 //!   share's ID and its length, one more than the secret's, are not hidden.
-//! * **Only the containers returned here are wiped.** Bytes copied out of a share or the secret
-//!   are the caller's to zeroize.
+//! * **What is wiped is the stack a split or a recombination used and the containers they
+//!   return.** Bytes copied out of a share or the secret are the caller's to zeroize, and what an
+//!   RNG leaves on the stack it drew on is the RNG's.
 
 mod field;
 mod scheme;

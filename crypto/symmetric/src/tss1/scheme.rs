@@ -9,6 +9,7 @@ use bouncycastle_core::key_material::SecretVec;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{RNG, RNGExt};
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroU8;
@@ -22,6 +23,16 @@ pub const MAX_SHARES: usize = 255;
 /// The random coefficients are drawn at most this many bytes at a time: for as many bytes of the
 /// secret as fit, at `threshold - 1` bytes each, which is at most 254.
 const RANDOM_BLOCK_LEN: usize = 256;
+
+/// How much stack is overwritten after shares are dealt and after a secret is interpolated, in
+/// 64-bit words. [`deal`] and [`interpolate`] run in frames of their own, which with the field
+/// arithmetic below them hold bytes of the secret, of the coefficients and of the shares: 584
+/// and 464 bytes of stack in the x86-64 release build (rustc 1.97 nightly), so the wipe has about
+/// as much again in hand for a compiler or a target that lays the frames out less tightly. An
+/// RNG's frames lie below `deal`'s and can run deeper (a HashDRBG_SHA512 draw uses 1392 bytes);
+/// what an RNG leaves on its stack is the RNG's to wipe. Checked by
+/// `dev_scripts/check_symmetric_stack.sh`; an unoptimised build's frames are not covered.
+const WIPED_STACK_WORDS: usize = 128;
 
 mod sealed {
     pub trait Sealed {}
@@ -166,7 +177,9 @@ impl<P: TSS1Polynomial> TSS1<P> {
             return Err(TSS1Error::OutputBufferTooSmall(share_len));
         }
         check_rng(rng, secret.len(), threshold)?;
-        if let Err(e) = deal::<P>(secret, threshold, rng, shares) {
+        let dealt =
+            in_wiped_frame::<WIPED_STACK_WORDS, _>(|| deal::<P>(secret, threshold, rng, shares));
+        if let Err(e) = dealt {
             // A draw failed part way: what was written is shares of a partial split.
             for share in shares.iter_mut() {
                 for byte in share.iter_mut() {
@@ -237,7 +250,7 @@ impl<P: TSS1Polynomial> TSS1<P> {
         let Some(secret) = out.get_mut(..secret_len) else {
             return Err(TSS1Error::OutputBufferTooSmall(secret_len));
         };
-        interpolate::<P>(used, secret);
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| interpolate::<P>(used, secret));
         Ok(secret_len)
     }
 
@@ -251,7 +264,7 @@ impl<P: TSS1Polynomial> TSS1<P> {
     pub fn recombine(shares: &[&[u8]], threshold: NonZeroU8) -> Result<SecretVec, TSS1Error> {
         let (used, secret_len) = check_recombine(shares, threshold)?;
         let mut secret = SecretVec::new(secret_len);
-        interpolate::<P>(used, &mut secret);
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| interpolate::<P>(used, &mut secret));
         Ok(secret)
     }
 }

@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Checks that HMAC (over SHA-256, SHA-512, SHA3-256, SM3 and RIPEMD-160), HKDF (over SHA-256,
-# SHA-512 and SHA3-256), BLAKE3 in its three modes and AES-GCM-SIV leave nothing of what they
+# SHA-512 and SHA3-256), BLAKE3 in its three modes, AES-GCM-SIV and TSS1 leave nothing of what they
 # handled on the stack they used, over dev_scripts/symmetric_stack_harness: for each operation it
 # paints the stack, runs the operation, copies the dead stack out and searches the copy for the
 # words of every secret the operation handled (the key and the message; HMAC's padded key
 # blocks, its two pad states and the inner hash's states; HKDF's IKM, PRK, PRK-keyed pads, each
 # T(i) and the OKM; BLAKE3's chaining values and derived key; GCM-SIV's per-nonce keys, POLYVAL
-# accumulators and key stream). The operations are HMAC's key construction, one-shots and
+# accumulators and key stream; TSS1's secret, coefficients and shares). The operations are HMAC's key construction, one-shots and
 # streaming workers with their in-place finals; HKDF's extract, expand, the two together and its
 # KDF derivation; BLAKE3's hash, XOF, streaming in 64-byte steps and in one, squeezer and its
-# suspend and resume, keyed hash and derive_key, over one chunk and over several; and GCM-SIV's
-# encryption and decryption in place, a decryption that fails its tag included. Reported, and not
+# suspend and resume, keyed hash and derive_key, over one chunk and over several; GCM-SIV's
+# encryption and decryption in place, a decryption that fails its tag included; and TSS1's split
+# and recombination over both polynomials. Reported, and not
 # failing the check: an HMAC worker finished by value, PBKDF2, and an AES key's construction.
 #
 # Each operation is also run twice at the same addresses over different secrets, and the two

@@ -707,8 +707,10 @@ Twelve workflows under `.github/workflows/`, all triggered by pull requests:
 - `symmetric-stack.yml`: `dev_scripts/check_symmetric_stack.sh`, the same shape and matrix over
   `dev_scripts/symmetric_stack_harness`, which runs HMAC's key construction, one-shots and streaming
   workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160), HKDF's extract, expand and `KDF` derivation,
-  BLAKE3's three modes with its squeezer, and AES-GCM-SIV's encryption and decryption, searching for
-  the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state and message, and
+  BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, and TSS1's split
+  and recombination, searching for
+  the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
+  secret, coefficients and shares, and
   comparing two runs over different secrets (an HMAC worker's by-value final, PBKDF2 and an AES
   key's construction are reported, not failed). Re-measure `KEY_WIPED_STACK_WORDS`,
   `LOAD_WIPED_STACK_WORDS` and `FINISH_WIPED_STACK_WORDS` in `crypto/digest/src/hmac/mod.rs`,
@@ -716,6 +718,7 @@ Twelve workflows under `.github/workflows/`, all triggered by pull requests:
   `WIPED_STACK_WORDS`, `BLOCK_WIPED_STACK_WORDS` and `KEY_WIPED_STACK_WORDS` in
   `crypto/digest/src/blake3/blake3.rs`, the hashes' `COMPRESS_WIPED_STACK_WORDS` and Keccak's
   `WIPED_STACK_WORDS`, and `WIPED_STACK_WORDS` in `crypto/symmetric/src/framework/modes/gcm_siv.rs`
+  and `crypto/symmetric/src/tss1/scheme.rs`
   (`STACK_DETAIL=1` prints how far below the call each finding lies).
 - `publish_doc_benches_to_ghpages.yaml`: builds rustdoc and runs `quality_stats.sh`; on `main` it also
   publishes docs and code stats to GitHub Pages (`https://bcgit.github.io/bc-rust/`). Its bench step is
