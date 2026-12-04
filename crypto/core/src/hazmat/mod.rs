@@ -11,6 +11,7 @@
 //! grep -rnE --include='*.rs' 'use .*::hazmat::'
 //! ```
 
+mod any_strength;
 mod ecb_key;
 mod electronic_code_book;
 mod finish_token;
@@ -23,6 +24,7 @@ mod mode;
 mod pre_hash_strength;
 mod without_collision_resistance;
 
+pub use any_strength::AnyStrength;
 pub use ecb_key::{ECBDecryptionKey, ECBEncryptionKey};
 pub use electronic_code_book::{BlockPermutation, ElectronicCodeBook, KeyExpansion};
 pub use finish_token::finish_token;

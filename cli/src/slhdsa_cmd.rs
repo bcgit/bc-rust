@@ -13,9 +13,9 @@
 #![allow(non_upper_case_globals)]
 
 use crate::helpers::{
-    CHUNK_LEN, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_input_file,
-    read_secret_file, read_secret_file_or_stdin, read_stdin_all, stream_stdin, write_bytes_or_hex,
-    write_private_key,
+    CHUNK_LEN, PreHashAlg, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_ctx,
+    read_required_file, read_required_secret, read_secret_file_or_stdin, read_stdin_all,
+    refuse_unused_flag, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -37,7 +37,7 @@ use core::marker::PhantomData;
 use std::io::Read;
 use std::process::exit;
 
-#[derive(ValueEnum, Clone, Debug)]
+#[derive(ValueEnum, Clone, Debug, PartialEq)]
 pub(crate) enum SLHDSAAction {
     /// Generate and output a new private key.
     Keygen,
@@ -53,17 +53,6 @@ pub(crate) enum SLHDSAAction {
     /// Verify a message read from stdin against the public key in --pkfile and the signature in
     /// --sigfile.
     Verify,
-}
-
-/// The pre-hash of HashSLH-DSA (FIPS 205 Algorithms 23 and 25). Section 10.2 requires it to give
-/// at least the parameter set's strength, and Section 10.2.2 limits SHA-256 and SHAKE128 to the
-/// 128-bit (category 1) sets.
-#[derive(ValueEnum, Clone, Copy, Debug)]
-pub(crate) enum SLHDSAPreHash {
-    Sha256,
-    Sha512,
-    Shake128,
-    Shake256,
 }
 
 /// The files a command names.
@@ -161,19 +150,31 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
     _set: &ParameterSet<P, PK_LEN, SK_LEN, SIG_LEN>,
     action: &SLHDSAAction,
     files: &Files,
-    prehash: Option<SLHDSAPreHash>,
+    prehash: Option<PreHashAlg>,
     allow_weak_hash: bool,
     deterministic: bool,
     output_hex: bool,
 ) where
     P: PublicKeyLen<PK_LEN> + PrivateKeyLen<SK_LEN> + SignatureLen<SIG_LEN>,
 {
-    // A context is an input to signing and verification alone; accepting one elsewhere would
-    // suggest it had been used.
-    if files.ctx.is_some() && !matches!(action, SLHDSAAction::Sign | SLHDSAAction::Verify) {
-        eprintln!("Error: --ctxfile applies to sign and verify only.");
-        exit(-1);
-    }
+    use SLHDSAAction::*;
+    let on = |actions: &[SLHDSAAction]| actions.iter().any(|a| a == action);
+    refuse_unused_flag("ctxfile", files.ctx.is_some(), on(&[Sign, Verify]), "sign and verify");
+    refuse_unused_flag(
+        "skfile",
+        files.sk.is_some(),
+        on(&[PkFromSk, CheckConsistency, Sign]),
+        "pk-from-sk, check-consistency and sign",
+    );
+    refuse_unused_flag(
+        "pkfile",
+        files.pk.is_some(),
+        on(&[CheckConsistency, Verify]),
+        "check-consistency and verify",
+    );
+    refuse_unused_flag("sigfile", files.sig.is_some(), on(&[Verify]), "verify");
+    refuse_unused_flag("deterministic", deterministic, on(&[Sign]), "sign");
+    refuse_unused_flag("allow-weak-hash", allow_weak_hash, on(&[Sign, Verify]), "sign and verify");
     // `exit` runs no destructors, so the key-handling arms drop their secrets before a
     // write's result, or a check's, can end the process.
     match action {
@@ -239,34 +240,34 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
                         let det = deterministic;
                         let out = &mut *sig;
                         match (hash, allow_weak_hash) {
-                            (SLHDSAPreHash::Sha256, false) => {
+                            (PreHashAlg::Sha256, false) => {
                                 sign_ph::<P, SHA256, SIG_LEN>(&sk, &mut rng, ctx, det, out)
                             }
-                            (SLHDSAPreHash::Sha256, true) => {
+                            (PreHashAlg::Sha256, true) => {
                                 sign_ph::<P, AnyStrength<SHA256>, SIG_LEN>(
                                     &sk, &mut rng, ctx, det, out,
                                 )
                             }
-                            (SLHDSAPreHash::Sha512, false) => {
+                            (PreHashAlg::Sha512, false) => {
                                 sign_ph::<P, SHA512, SIG_LEN>(&sk, &mut rng, ctx, det, out)
                             }
-                            (SLHDSAPreHash::Sha512, true) => {
+                            (PreHashAlg::Sha512, true) => {
                                 sign_ph::<P, AnyStrength<SHA512>, SIG_LEN>(
                                     &sk, &mut rng, ctx, det, out,
                                 )
                             }
-                            (SLHDSAPreHash::Shake128, false) => {
+                            (PreHashAlg::Shake128, false) => {
                                 sign_ph::<P, SHAKE128, SIG_LEN>(&sk, &mut rng, ctx, det, out)
                             }
-                            (SLHDSAPreHash::Shake128, true) => {
+                            (PreHashAlg::Shake128, true) => {
                                 sign_ph::<P, AnyStrength<SHAKE128>, SIG_LEN>(
                                     &sk, &mut rng, ctx, det, out,
                                 )
                             }
-                            (SLHDSAPreHash::Shake256, false) => {
+                            (PreHashAlg::Shake256, false) => {
                                 sign_ph::<P, SHAKE256, SIG_LEN>(&sk, &mut rng, ctx, det, out)
                             }
-                            (SLHDSAPreHash::Shake256, true) => {
+                            (PreHashAlg::Shake256, true) => {
                                 sign_ph::<P, AnyStrength<SHAKE256>, SIG_LEN>(
                                     &sk, &mut rng, ctx, det, out,
                                 )
@@ -293,28 +294,24 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
             let verified = match prehash {
                 None => pk.verify(&read_stdin_all(), ctx, &sig),
                 Some(hash) => match (hash, allow_weak_hash) {
-                    (SLHDSAPreHash::Sha256, false) => {
-                        verify_ph::<P, SHA256, SIG_LEN>(&pk, ctx, &sig)
-                    }
-                    (SLHDSAPreHash::Sha256, true) => {
+                    (PreHashAlg::Sha256, false) => verify_ph::<P, SHA256, SIG_LEN>(&pk, ctx, &sig),
+                    (PreHashAlg::Sha256, true) => {
                         verify_ph::<P, AnyStrength<SHA256>, SIG_LEN>(&pk, ctx, &sig)
                     }
-                    (SLHDSAPreHash::Sha512, false) => {
-                        verify_ph::<P, SHA512, SIG_LEN>(&pk, ctx, &sig)
-                    }
-                    (SLHDSAPreHash::Sha512, true) => {
+                    (PreHashAlg::Sha512, false) => verify_ph::<P, SHA512, SIG_LEN>(&pk, ctx, &sig),
+                    (PreHashAlg::Sha512, true) => {
                         verify_ph::<P, AnyStrength<SHA512>, SIG_LEN>(&pk, ctx, &sig)
                     }
-                    (SLHDSAPreHash::Shake128, false) => {
+                    (PreHashAlg::Shake128, false) => {
                         verify_ph::<P, SHAKE128, SIG_LEN>(&pk, ctx, &sig)
                     }
-                    (SLHDSAPreHash::Shake128, true) => {
+                    (PreHashAlg::Shake128, true) => {
                         verify_ph::<P, AnyStrength<SHAKE128>, SIG_LEN>(&pk, ctx, &sig)
                     }
-                    (SLHDSAPreHash::Shake256, false) => {
+                    (PreHashAlg::Shake256, false) => {
                         verify_ph::<P, SHAKE256, SIG_LEN>(&pk, ctx, &sig)
                     }
-                    (SLHDSAPreHash::Shake256, true) => {
+                    (PreHashAlg::Shake256, true) => {
                         verify_ph::<P, AnyStrength<SHAKE256>, SIG_LEN>(&pk, ctx, &sig)
                     }
                 },
@@ -402,33 +399,6 @@ where
     let mut verifier = pk.as_prehash::<H>().create_verifier(ctx)?;
     stream_stdin(|chunk| verifier.do_update(chunk));
     verifier.do_verify_final(sig)
-}
-
-/// `--ctxfile`'s bytes, or the empty context (FIPS 205's default) without one.
-fn read_ctx(ctxfile: &Option<String>) -> Vec<u8> {
-    ctxfile.as_ref().map(|f| read_input_file(f)).unwrap_or_default()
-}
-
-/// `--pkfile` and `--sigfile`, which cannot fall back to stdin (that carries the message).
-fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
-    match file {
-        Some(file) => read_input_file(file),
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
-    }
-}
-
-/// `--skfile` where signing cannot take the key from stdin, which carries the message.
-fn read_required_secret(file: &Option<String>, flag: &str) -> SecretBytes {
-    match file {
-        Some(file) => read_secret_file(file),
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
-    }
 }
 
 /// A private key from its encoding, SK.seed ∥ SK.prf ∥ PK.seed ∥ PK.root (FIPS 205 Figure 15),

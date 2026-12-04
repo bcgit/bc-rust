@@ -65,12 +65,13 @@ use crate::eccdh_cmd::ECCDHAction;
 use crate::ecdsa_cmd::ECDSAAction;
 use crate::ed448_cmd::{Ed448Action, Ed448Variant};
 use crate::ed25519_cmd::{Ed25519Action, Ed25519Variant};
+use crate::helpers::PreHashAlg;
 use crate::hkdf_cmd::HKDFVariant;
 use crate::kbkdf_cmd::{
     CounterPositionArg, IterationCounterPositionArg, KbkdfKmac, KbkdfPrf, KdfInputs,
 };
 use crate::mac_cmd::HMACVariant;
-use crate::mldsa_cmd::{MLDSAAction, PreHashAlg};
+use crate::mldsa_cmd::MLDSAAction;
 use crate::ripemd_cmd::RIPEMDVariant;
 use crate::rng_cmd::DrbgHash;
 use crate::rsa_cmd::{RSAAction, RSAHash, RSAScheme};
@@ -78,7 +79,7 @@ use crate::rsa_oaep_cmd::{OaepArgs, RSAOAEPAction, RSAOAEPHash};
 use crate::rsasve_cmd::RSASVEAction;
 use crate::sha2_cmd::SHA2Variant;
 use crate::sha3_cmd::{SHA3Variant, Strength};
-use crate::slhdsa_cmd::{SLHDSAAction, SLHDSAPreHash};
+use crate::slhdsa_cmd::SLHDSAAction;
 use crate::sm2_cmd::SM2Action;
 use crate::sm2_encryption_cmd::SM2EncryptionAction;
 use crate::tss1_cmd::TSS1Action;
@@ -2597,11 +2598,11 @@ enum Subcommands {
     HashSLHDSA_SHA2_128s {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha256)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Sha256)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2642,11 +2643,11 @@ enum Subcommands {
     HashSLHDSA_SHA2_128f {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha256)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Sha256)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2687,11 +2688,11 @@ enum Subcommands {
     HashSLHDSA_SHA2_192s {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2732,11 +2733,11 @@ enum Subcommands {
     HashSLHDSA_SHA2_192f {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2777,11 +2778,11 @@ enum Subcommands {
     HashSLHDSA_SHA2_256s {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2822,11 +2823,11 @@ enum Subcommands {
     HashSLHDSA_SHA2_256f {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Sha512)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2867,11 +2868,11 @@ enum Subcommands {
     HashSLHDSA_SHAKE_128s {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake128)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Shake128)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2912,11 +2913,11 @@ enum Subcommands {
     HashSLHDSA_SHAKE_128f {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake128)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Shake128)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -2957,11 +2958,11 @@ enum Subcommands {
     HashSLHDSA_SHAKE_192s {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Shake256)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -3002,11 +3003,11 @@ enum Subcommands {
     HashSLHDSA_SHAKE_192f {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Shake256)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -3047,11 +3048,11 @@ enum Subcommands {
     HashSLHDSA_SHAKE_256s {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Shake256)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This
@@ -3092,11 +3093,11 @@ enum Subcommands {
     HashSLHDSA_SHAKE_256f {
         action: SLHDSAAction,
 
-        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        #[arg(long, value_enum, default_value_t = PreHashAlg::Shake256)]
         /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
         /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
         /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
-        hash: SLHDSAPreHash,
+        hash: PreHashAlg,
 
         #[arg(long)]
         /// Accept a --hash weaker than the parameter set, when signing or verifying. This

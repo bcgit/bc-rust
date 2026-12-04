@@ -49,6 +49,13 @@ impl TryFrom<u8> for SecurityStrength {
 }
 
 impl SecurityStrength {
+    /// The weaker of two security strengths: what an algorithm built from two parts claims, a
+    /// pre-hash signature of its parameter set and its hash, say.
+    pub const fn weaker_of(a: Self, b: Self) -> Self {
+        // The discriminants are assigned in increasing order of strength.
+        if (a as u8) <= (b as u8) { a } else { b }
+    }
+
     /// Rounds down to the closest supported security strength.
     /// For example, 120-bits is rounded down to 112-bit.
     pub const fn from_bits(bits: usize) -> Self {

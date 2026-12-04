@@ -1,13 +1,14 @@
-//! `hazmat::AnyStrength<H>` is the hash `H` in everything it reports and computes; what it
-//! changes, HashML-DSA's strength check, is tested in the two ML-DSA modules.
+//! `core::hazmat::AnyStrength<H>` is the hash `H` in everything it reports and computes, over
+//! this crate's hashes; what it changes, a pre-hash signature's strength check, is tested with
+//! HashML-DSA and HashSLH-DSA in `bouncycastle-pqc`.
 
+use bouncycastle_core::hazmat::AnyStrength;
 use bouncycastle_core::signature_key::PreHash;
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmInfo, AlgorithmOID, Hash, HashAlgParams, HashOneShot,
 };
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256};
-use bouncycastle_pqc::mldsa_common::hazmat::AnyStrength;
 
 /// Everything the wrapper reports and computes is `H`'s, the strength included; the rule is the
 /// one difference.

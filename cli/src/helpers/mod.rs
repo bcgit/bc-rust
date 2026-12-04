@@ -95,6 +95,43 @@ pub(crate) fn read_input_stdin() -> Vec<u8> {
     })
 }
 
+/// `--pkfile` and the like where the command cannot fall back to stdin.
+pub(crate) fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
+    match file {
+        Some(file) => read_input_file(file),
+        None => {
+            eprintln!("Error: no {flag} provided.");
+            exit(-1);
+        }
+    }
+}
+
+/// `--ctxfile`'s bytes, or the empty context, a signature scheme's default, without one.
+pub(crate) fn read_ctx(ctxfile: &Option<String>) -> Vec<u8> {
+    ctxfile.as_ref().map(|f| read_input_file(f)).unwrap_or_default()
+}
+
+/// Ends the process if `flag` was given to an action that does not read it, `applies` saying
+/// whether this one does and `actions` naming those that do: accepting it would suggest it had
+/// been used.
+pub(crate) fn refuse_unused_flag(flag: &str, given: bool, applies: bool, actions: &str) {
+    if given && !applies {
+        eprintln!("Error: --{flag} applies to {actions} only.");
+        exit(-1);
+    }
+}
+
+/// The pre-hash of HashML-DSA (FIPS 204 Section 5.4) and HashSLH-DSA (FIPS 205 Section 10.2):
+/// the hash must carry at least the parameter set's strength, so SHA-256 and SHAKE128 (at its
+/// 32-byte digest) fit the 128-bit sets only.
+#[derive(clap::ValueEnum, Clone, Copy, Debug)]
+pub(crate) enum PreHashAlg {
+    Sha256,
+    Sha512,
+    Shake128,
+    Shake256,
+}
+
 /// The value from the file when one is named, else from stdin.
 pub(crate) fn read_input_file_or_stdin(filename: &Option<String>) -> Vec<u8> {
     match filename {
@@ -194,6 +231,17 @@ pub(crate) fn read_secret_file(filename: &str) -> SecretBytes {
         return raw;
     }
     decode_secret_hex(raw.ref_to_bytes(), &what)
+}
+
+/// `--skfile` where the command cannot take the key from stdin, which carries the message.
+pub(crate) fn read_required_secret(file: &Option<String>, flag: &str) -> SecretBytes {
+    match file {
+        Some(file) => read_secret_file(file),
+        None => {
+            eprintln!("Error: no {flag} provided.");
+            exit(-1);
+        }
+    }
 }
 
 /// A secret from stdin, as [`read_secret_file`] for a file.

@@ -3,6 +3,18 @@ mod tests {
     use bouncycastle_core::security_strength::SecurityStrength;
 
     #[test]
+    fn test_weaker_of_picks_the_lower_strength() {
+        use SecurityStrength::{_128bit, _192bit, _256bit, None};
+        assert_eq!(SecurityStrength::weaker_of(_128bit, _256bit), _128bit);
+        assert_eq!(SecurityStrength::weaker_of(_256bit, _128bit), _128bit);
+        assert_eq!(SecurityStrength::weaker_of(_192bit, _192bit), _192bit);
+        assert_eq!(SecurityStrength::weaker_of(None, _192bit), None);
+        // In a const context, where a pairing's strength is an associated const.
+        const WEAKER: SecurityStrength = SecurityStrength::weaker_of(_256bit, _192bit);
+        assert_eq!(WEAKER, _192bit);
+    }
+
+    #[test]
     fn test_security_strength() {
         let ss = SecurityStrength::from_bits(0);
         assert_eq!(ss, SecurityStrength::None);

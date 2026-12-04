@@ -4,8 +4,7 @@
 //! This is not an API for callers, and every item in it is `#[doc(hidden)]`. The two ML-DSA modules
 //! differ in how they hold a private key and in how they schedule FIPS 204's algorithms, but they
 //! agree on the ring arithmetic, the samplers, the bit packing, the rounding and the parameter
-//! tables; this module holds that one copy. Use one of those two modules: what a caller names from
-//! here, such as `hazmat::AnyStrength`, each of them re-exports.
+//! tables; this module holds that one copy. Use one of those two modules.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -19,8 +18,6 @@
 
 #[doc(hidden)]
 pub mod aux_functions;
-#[doc(hidden)]
-pub mod hazmat;
 #[doc(hidden)]
 pub mod mu_builder;
 #[doc(hidden)]

@@ -80,7 +80,6 @@ use bouncycastle_core::signature_key::{
 };
 
 use crate::mldsa_common::mu_builder::compute_mu_ph;
-use crate::mldsa_common::params::weaker_of;
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, CollisionResistantHash, FinishToken, RNG, SignatureSigner,
     SignatureVerifier,
@@ -127,7 +126,7 @@ impl<P: MLDSAParams, H: PreHash> HashMLDSA<P, H> {
 impl<P: MLDSAParams, H: PreHash> Algorithm for HashMLDSA<P, H> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength =
-        weaker_of(P::MAX_SECURITY_STRENGTH, H::MAX_SECURITY_STRENGTH);
+        SecurityStrength::weaker_of(P::MAX_SECURITY_STRENGTH, H::MAX_SECURITY_STRENGTH);
 }
 
 impl<P: MLDSAParams, H: PreHash> SignatureAlgorithm for HashMLDSA<P, H> {

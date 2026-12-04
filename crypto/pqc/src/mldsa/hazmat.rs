@@ -7,4 +7,4 @@
 //! `CollisionResistantHash` sign.
 
 #[doc(inline)]
-pub use crate::mldsa_common::hazmat::AnyStrength;
+pub use bouncycastle_core::hazmat::AnyStrength;

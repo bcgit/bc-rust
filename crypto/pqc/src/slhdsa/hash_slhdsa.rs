@@ -23,7 +23,6 @@
 
 #![allow(non_camel_case_types)]
 
-use crate::mldsa_common::params::weaker_of;
 use crate::slhdsa::params::{
     SLHDSA_SHA2_128fParams, SLHDSA_SHA2_128sParams, SLHDSA_SHA2_192fParams, SLHDSA_SHA2_192sParams,
     SLHDSA_SHA2_256fParams, SLHDSA_SHA2_256sParams,
@@ -78,7 +77,7 @@ impl<P: SLHDSAParams, H: PreHash> HashSLHDSA<P, H> {
 impl<P: SLHDSAParams, H: PreHash> Algorithm for HashSLHDSA<P, H> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength =
-        weaker_of(P::MAX_SECURITY_STRENGTH, H::MAX_SECURITY_STRENGTH);
+        SecurityStrength::weaker_of(P::MAX_SECURITY_STRENGTH, H::MAX_SECURITY_STRENGTH);
 }
 
 /// The context string of FIPS 205, Algorithms 23 and 25, at most 255 bytes.

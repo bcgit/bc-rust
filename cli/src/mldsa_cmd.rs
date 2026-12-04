@@ -8,9 +8,9 @@
 //! hex with `--hex-input`.
 
 use crate::helpers::{
-    finish_stdout, flush_stdout, parse_seed, read_input_file, read_input_file_or_stdin,
-    read_secret_file, read_secret_file_or_stdin, seed_error, stream_stdin, write_bytes_or_hex,
-    write_private_key,
+    PreHashAlg, finish_stdout, flush_stdout, parse_seed, read_ctx, read_input_file_or_stdin,
+    read_required_file, read_required_secret, read_secret_file_or_stdin, refuse_unused_flag,
+    seed_error, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait};
@@ -35,7 +35,7 @@ use clap::ValueEnum;
 use core::marker::PhantomData;
 use std::process::exit;
 
-#[derive(ValueEnum, Clone, Debug)]
+#[derive(ValueEnum, Clone, Debug, PartialEq)]
 pub(crate) enum MLDSAAction {
     /// Generate and output a new private key
     Keygen,
@@ -62,17 +62,6 @@ pub(crate) enum MLDSAAction {
     /// Verify the signature in --sigfile against a message representative (64 bytes, from
     /// --mufile or stdin) under the public key in --pkfile.
     VerifyMu,
-}
-
-/// The pre-hash of HashML-DSA (FIPS 204 Section 5.4): the hash must carry at least the
-/// parameter set's strength, so SHA-256 and SHAKE128 (RFC 8702's 32-byte digest) fit ML-DSA-44
-/// only.
-#[derive(ValueEnum, Clone, Copy, Debug)]
-pub(crate) enum PreHashAlg {
-    Sha256,
-    Sha512,
-    Shake128,
-    Shake256,
 }
 
 /// The files a command names.
@@ -183,6 +172,40 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
 ) where
     P: PublicKeyLen<PK_LEN> + PrivateKeyLen<SK_LEN> + SignatureLen<SIG_LEN>,
 {
+    use MLDSAAction::*;
+    let on = |actions: &[MLDSAAction]| actions.iter().any(|a| a == action);
+    refuse_unused_flag(
+        "ctxfile",
+        files.ctx.is_some(),
+        on(&[Sign, Verify, ComputeMu]),
+        "sign, verify and compute-mu",
+    );
+    refuse_unused_flag(
+        "skfile",
+        files.sk.is_some(),
+        on(&[KeygenFromSeed, PkFromSk, CheckConsistency, Sign, SignMu]),
+        "keygen-from-seed, pk-from-sk, check-consistency, sign and sign-mu",
+    );
+    refuse_unused_flag(
+        "pkfile",
+        files.pk.is_some(),
+        on(&[CheckConsistency, Verify, ComputeMu, VerifyMu]),
+        "check-consistency, verify, compute-mu and verify-mu",
+    );
+    refuse_unused_flag(
+        "sigfile",
+        files.sig.is_some(),
+        on(&[Verify, VerifyMu]),
+        "verify and verify-mu",
+    );
+    refuse_unused_flag(
+        "mufile",
+        files.mu.is_some(),
+        on(&[SignMu, VerifyMu]),
+        "sign-mu and verify-mu",
+    );
+    refuse_unused_flag("deterministic", deterministic, on(&[Sign, SignMu]), "sign and sign-mu");
+    refuse_unused_flag("allow-weak-hash", allow_weak_hash, on(&[Sign, Verify]), "sign and verify");
     // `exit` runs no destructors, so the key-handling arms drop their secrets before a
     // write's result, or a check's, can end the process.
     match action {
@@ -454,33 +477,6 @@ fn verify_stream(mut verifier: impl SignatureVerifier, sig: &[u8]) {
     } else {
         eprintln!("Error: the signature is invalid.");
         exit(-1);
-    }
-}
-
-/// `--ctxfile`'s bytes, or the empty context (FIPS 204's default) without one.
-fn read_ctx(ctxfile: &Option<String>) -> Vec<u8> {
-    ctxfile.as_ref().map(|f| read_input_file(f)).unwrap_or_default()
-}
-
-/// `--pkfile` and the like where the command cannot fall back to stdin.
-fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
-    match file {
-        Some(file) => read_input_file(file),
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
-    }
-}
-
-/// `--skfile` where signing cannot take the key from stdin, which carries the message.
-fn read_required_secret(file: &Option<String>, flag: &str) -> crate::helpers::SecretBytes {
-    match file {
-        Some(file) => read_secret_file(file),
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
     }
 }
 

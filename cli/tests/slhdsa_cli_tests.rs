@@ -126,3 +126,24 @@ fn another_hash_does_not_verify() {
     let err = run_err(&args("shake256"), &msg);
     assert!(err.contains("the signature is invalid"), "{err}");
 }
+
+/// A flag given to an action that does not read it is an error, not silently accepted, and is
+/// refused before anything is read: none of the files named here exists.
+#[test]
+fn a_flag_an_action_does_not_read_is_refused() {
+    for (args, flag) in [
+        (&["slhdsa-sha2-128f", "keygen", "--ctxfile", "none"][..], "--ctxfile"),
+        (&["slhdsa-sha2-128f", "keygen", "--skfile", "none"], "--skfile"),
+        (&["slhdsa-sha2-128f", "verify", "--skfile", "none"], "--skfile"),
+        (&["slhdsa-sha2-128f", "pk-from-sk", "--pkfile", "none"], "--pkfile"),
+        (&["slhdsa-sha2-128f", "sign", "--pkfile", "none"], "--pkfile"),
+        (&["slhdsa-sha2-128f", "sign", "--sigfile", "none"], "--sigfile"),
+        (&["slhdsa-sha2-128f", "verify", "--deterministic"], "--deterministic"),
+        (&["slhdsa-sha2-128f", "keygen", "--deterministic"], "--deterministic"),
+        (&["hash-slhdsa-sha2-128f", "keygen", "--allow-weak-hash"], "--allow-weak-hash"),
+        (&["hash-slhdsa-sha2-128f", "pk-from-sk", "--allow-weak-hash"], "--allow-weak-hash"),
+    ] {
+        let err = run_err(args, b"");
+        assert!(err.contains(&format!("Error: {flag} applies to ")), "{args:?}: {err}");
+    }
+}

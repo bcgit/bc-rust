@@ -31,7 +31,7 @@ use bouncycastle_core::errors::KeyMaterialError;
 use bouncycastle_core::errors::SignatureError;
 
 #[doc(inline)]
-pub use crate::mldsa_common::hazmat::AnyStrength;
+pub use bouncycastle_core::hazmat::AnyStrength;
 
 /// FIPS 205, Algorithms 18 and 19 on the private key.
 pub trait InternalSigningKey<P: SLHDSAParams>: Sized {

@@ -241,15 +241,6 @@ pub const GAMMA2_Q_MINUS_1_OVER_88: i32 = MLDSA44Params::gamma2;
 /// See [`GAMMA2_Q_MINUS_1_OVER_88`].
 pub const GAMMA2_Q_MINUS_1_OVER_32: i32 = MLDSA65Params::gamma2;
 
-/// The weaker of two security strengths.
-///
-/// [`SecurityStrength`]'s discriminants are assigned in increasing order of strength, so comparing
-/// them as integers orders them. A `const fn` because the strength of a HashML-DSA pairing is a
-/// defaulted associated const.
-pub const fn weaker_of(a: SecurityStrength, b: SecurityStrength) -> SecurityStrength {
-    if (a as u8) <= (b as u8) { a } else { b }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,21 +370,5 @@ mod tests {
         }
         assert_ne!(GAMMA1_2_POW_17, GAMMA1_2_POW_19);
         assert_ne!(GAMMA2_Q_MINUS_1_OVER_88, GAMMA2_Q_MINUS_1_OVER_32);
-    }
-
-    #[test]
-    fn test_weaker_of_picks_the_lower_strength() {
-        assert_eq!(
-            weaker_of(SecurityStrength::_128bit, SecurityStrength::_256bit),
-            SecurityStrength::_128bit
-        );
-        assert_eq!(
-            weaker_of(SecurityStrength::_256bit, SecurityStrength::_128bit),
-            SecurityStrength::_128bit
-        );
-        assert_eq!(
-            weaker_of(SecurityStrength::_192bit, SecurityStrength::_192bit),
-            SecurityStrength::_192bit
-        );
     }
 }
