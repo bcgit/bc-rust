@@ -82,14 +82,14 @@ This alpha release includes the following cryptographic primitives:
 * The NIST HashDRBG random number generator
 * Block ciphers (AES, ARIA, Camellia, SM4, Triple-DES) under the usual modes, including GCM, GCM-SIV, CCM, XTS and key
   wrap, plus ChaCha20-Poly1305 and Ascon
-* Signatures (Ed25519, Ed448, ML-DSA, ECDSA, SM2, RSA)
+* Signatures (Ed25519, Ed448, ML-DSA, SLH-DSA, ECDSA, SM2, RSA)
 * Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them)
 * Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)
 
 But more than anything, the alpha release focuses on the design of the public trait and error type system contained in
 the `bouncycastle-core` crate.
 
-Next up will be to round out the set of cryptographic primitives, SLH-DSA being the main one still missing.
+Next up will be to round out the set of cryptographic primitives.
 
 (an earlier draft of this roadmap left out RSA, ECDSA and ECDH on purpose; there has been a change of heart, and they
 are implemented on the same terms as everything else: fixed-width constant-time arithmetic, no runtime-described

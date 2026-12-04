@@ -38,6 +38,7 @@ mod scrypt_cmd;
 mod sha1_cmd;
 mod sha2_cmd;
 mod sha3_cmd;
+mod slhdsa_cmd;
 mod sm2_cmd;
 mod sm2_encryption_cmd;
 mod sm3_cmd;
@@ -77,6 +78,7 @@ use crate::rsa_oaep_cmd::{OaepArgs, RSAOAEPAction, RSAOAEPHash};
 use crate::rsasve_cmd::RSASVEAction;
 use crate::sha2_cmd::SHA2Variant;
 use crate::sha3_cmd::{SHA3Variant, Strength};
+use crate::slhdsa_cmd::{SLHDSAAction, SLHDSAPreHash};
 use crate::sm2_cmd::SM2Action;
 use crate::sm2_encryption_cmd::SM2EncryptionAction;
 use crate::tss1_cmd::TSS1Action;
@@ -2590,6 +2592,546 @@ enum Subcommands {
         x: bool,
     },
 
+    /// The HashSLH-DSA-SHA2-128s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHA-256 by default). It streams the message.
+    HashSLHDSA_SHA2_128s {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha256)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHA2-128f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHA-256 by default). It streams the message.
+    HashSLHDSA_SHA2_128f {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha256)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHA2-192s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHA-512 by default). It streams the message.
+    HashSLHDSA_SHA2_192s {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHA2-192f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHA-512 by default). It streams the message.
+    HashSLHDSA_SHA2_192f {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHA2-256s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHA-512 by default). It streams the message.
+    HashSLHDSA_SHA2_256s {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHA2-256f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHA-512 by default). It streams the message.
+    HashSLHDSA_SHA2_256f {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Sha512)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHAKE-128s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHAKE128 by default). It streams the message.
+    HashSLHDSA_SHAKE_128s {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake128)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHAKE-128f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHAKE128 by default). It streams the message.
+    HashSLHDSA_SHAKE_128f {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake128)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHAKE-192s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHAKE256 by default). It streams the message.
+    HashSLHDSA_SHAKE_192s {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHAKE-192f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHAKE256 by default). It streams the message.
+    HashSLHDSA_SHAKE_192f {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHAKE-256s signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHAKE256 by default). It streams the message.
+    HashSLHDSA_SHAKE_256s {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The HashSLH-DSA-SHAKE-256f signature algorithm (FIPS 205 Algorithms 23 and 25), with the hash given
+    /// by --hash (SHAKE256 by default). It streams the message.
+    HashSLHDSA_SHAKE_256f {
+        action: SLHDSAAction,
+
+        #[arg(long, value_enum, default_value_t = SLHDSAPreHash::Shake256)]
+        /// The pre-hash. FIPS 205 Section 10.2 requires it to be at least as strong as the
+        /// parameter set, and Section 10.2.2 limits sha256 and shake128 to the 128-bit
+        /// (category 1) sets, so a weaker one is refused unless --allow-weak-hash.
+        hash: SLHDSAPreHash,
+
+        #[arg(long)]
+        /// Accept a --hash weaker than the parameter set, when signing or verifying. This
+        /// lowers the signature's strength to the hash's; it is for interoperability and
+        /// validation testing.
+        allow_weak_hash: bool,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 23 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
     /// Decode hex data from stdin to binary.
     /// Supports streaming for low memory footprint and continuous processing from stdin to stdout.
     HexDecode,
@@ -4013,6 +4555,402 @@ enum Subcommands {
         #[arg(long)]
         /// Sign with the deterministic variant (FIPS 204 Section 3.4: rnd all zero) rather than
         /// the hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHA2-128s signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHA2_128s {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHA2-128f signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHA2_128f {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHA2-192s signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHA2_192s {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHA2-192f signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHA2_192f {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHA2-256s signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHA2_256s {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHA2-256f signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHA2_256f {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHAKE-128s signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHAKE_128s {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHAKE-128f signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHAKE_128f {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHAKE-192s signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHAKE_192s {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHAKE-192f signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHAKE_192f {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHAKE-256s signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHAKE_256s {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
+        deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The SLH-DSA-SHAKE-256f signature algorithm (FIPS 205). It reads the whole message before it
+    /// signs or verifies.
+    SLHDSA_SHAKE_256f {
+        action: SLHDSAAction,
+
+        #[arg(long)]
+        /// The file containing the context string (raw bytes; hex with --hex-input) for signing or
+        /// verifying; at most 255 bytes, empty without it.
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
+
+        #[arg(long)]
+        /// Sign with the deterministic variant (FIPS 205 Algorithm 22 with lines 4-7 skipped, so
+        /// that Algorithm 19, line 2 uses PK.seed in place of the random addrnd) rather than the
+        /// hedged default.
         deterministic: bool,
 
         #[arg(short)]
@@ -8755,6 +9693,270 @@ fn run() {
                 *x,
             );
         }
+        Some(Subcommands::HashSLHDSA_SHA2_128s {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_128s_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHA2_128f {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_128f_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHA2_192s {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_192s_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHA2_192f {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_192f_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHA2_256s {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_256s_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHA2_256f {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_256f_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHAKE_128s {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_128s_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHAKE_128f {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_128f_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHAKE_192s {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_192s_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHAKE_192f {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_192f_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHAKE_256s {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_256s_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::HashSLHDSA_SHAKE_256f {
+            action,
+            hash,
+            allow_weak_hash,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_256f_SET,
+                action,
+                &files,
+                Some(*hash),
+                *allow_weak_hash,
+                *deterministic,
+                *x,
+            );
+        }
         Some(Subcommands::HexDecode) => {
             encoders_cmd::hex_decode_cmd();
         }
@@ -9274,6 +10476,246 @@ fn run() {
                 mldsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile, mu: mufile };
             mldsa_cmd::mldsa_cmd(
                 &mldsa_cmd::MLDSA87_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHA2_128s {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_128s_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHA2_128f {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_128f_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHA2_192s {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_192s_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHA2_192f {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_192f_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHA2_256s {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_256s_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHA2_256f {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHA2_256f_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHAKE_128s {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_128s_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHAKE_128f {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_128f_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHAKE_192s {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_192s_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHAKE_192f {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_192f_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHAKE_256s {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_256s_SET,
+                action,
+                &files,
+                None,
+                false,
+                *deterministic,
+                *x,
+            );
+        }
+        Some(Subcommands::SLHDSA_SHAKE_256f {
+            action,
+            ctxfile,
+            skfile,
+            pkfile,
+            sigfile,
+            deterministic,
+            x,
+        }) => {
+            let files = slhdsa_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            slhdsa_cmd::slhdsa_cmd(
+                &slhdsa_cmd::SLHDSA_SHAKE_256f_SET,
                 action,
                 &files,
                 None,

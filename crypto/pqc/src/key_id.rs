@@ -1,4 +1,4 @@
-//! What an ML-KEM or ML-DSA private key's `Debug` shows as its identifier.
+//! What an ML-KEM, ML-DSA or SLH-DSA private key's `Debug` shows as its identifier.
 
 use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use bouncycastle_core::traits::XOFOneShot;
@@ -7,7 +7,7 @@ use core::fmt;
 
 /// A private key's `Debug`: `key_type`, then in brackets the first 20 bytes of SHAKE128 over
 /// `pk_hash`, the hash of the public key that the key holds (ML-KEM's `H(ek)`, FIPS 203
-/// Algorithm 16; ML-DSA's `tr`, FIPS 204 Algorithm 6), in
+/// Algorithm 16; ML-DSA's `tr`, FIPS 204 Algorithm 6; SLH-DSA's PK.root, the hypertree's root), in
 /// hex, or `no key` where that hash is all zero, which is a key never filled.
 pub(crate) fn fmt_private_key(
     f: &mut fmt::Formatter<'_>,

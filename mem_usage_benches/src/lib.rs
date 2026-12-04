@@ -30,6 +30,7 @@ mod bench_scrypt_mem_usage;
 mod bench_sha1_mem_usage;
 mod bench_sha2_mem_usage;
 mod bench_sha3_mem_usage;
+mod bench_slhdsa_mem_usage;
 mod bench_sm2_mem_usage;
 mod bench_sm3_mem_usage;
 mod bench_sm4_mem_usage;

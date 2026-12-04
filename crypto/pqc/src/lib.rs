@@ -1,10 +1,11 @@
 //! The post-quantum algorithms: ML-DSA signatures as per FIPS 204 and ML-KEM key encapsulation as
-//! per FIPS 203, each in a standard and a low-memory form.
+//! per FIPS 203, each in a standard and a low-memory form, and SLH-DSA signatures as per FIPS 205.
 //!
 //! | Algorithm | Standard   | Low-memory          |
 //! |-----------|------------|---------------------|
 //! | ML-DSA    | [`mldsa`]  | [`mldsa_lowmemory`] |
 //! | ML-KEM    | [`mlkem`]  | [`mlkem_lowmemory`] |
+//! | SLH-DSA   | [`slhdsa`] |                     |
 //!
 //! Use the standard module unless peak stack is the constraint. The low-memory module of an
 //! algorithm keeps the standard one's algorithm and trait names and interoperates with it, holds
@@ -16,7 +17,7 @@
 //!
 //! # Usage Examples
 //!
-//! Each of the four modules above has its own.
+//! Each of the five modules above has its own.
 //!
 //! # Memory Usage
 //!
@@ -46,3 +47,4 @@ pub mod mlkem;
 pub mod mlkem_common;
 pub mod mlkem_lowmemory;
 pub mod prelude;
+pub mod slhdsa;

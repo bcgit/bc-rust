@@ -156,11 +156,12 @@ Every private key type implements `Debug`, which `core::traits::PrivateKey` requ
 parameters, and in brackets a 20-byte identifier of the public key in hex,
 `X25519PrivateKey(6445d18f686b1de100ac5b7cf51ef121a0b1c2d3)`, or `(no key)` for a key made to be filled and not yet
 filled. Where the algorithm has a hash of its own the identifier is the first 20 bytes of it: SHA-512 over the public
-key for Ed25519, SHAKE256 over it for Ed448, SM3 over it for SM2, and for ML-KEM and ML-DSA SHAKE128 over the
-public-key hash the key holds. Otherwise it is an XOR fold to 20 bytes, of the public key's encoding, or for RSA of the
-modulus. It is for telling keys apart in a log, never for authenticating one. A private key type that implements
-`Display` forwards it to `Debug`. A private key type never derives `Debug`, and the frameworks' key suites fail one
-whose `Debug` is not of that form, or shows eight consecutive bytes of the private encoding or the fold of it.
+key for Ed25519, SHAKE256 over it for Ed448, SM3 over it for SM2, for ML-KEM and ML-DSA SHAKE128 over the public-key
+hash the key holds, and for SLH-DSA SHAKE128 over PK.root. Otherwise it is an XOR fold to 20 bytes, of the public key's
+encoding, or for RSA of the modulus. It is for telling keys apart in a log, never for authenticating one. A private key
+type that implements `Display` forwards it to `Debug`. A private key type never derives `Debug`, and the frameworks' key
+suites fail one whose `Debug` is not of that form, or shows eight consecutive bytes of the private encoding or the fold
+of it.
 
 A primitive whose safe use depends on the caller composing it correctly -- a raw block permutation, a raw keystream
 -- lives under a `hazmat` module in its crate or sub-module, never at the crate root or next to the safe API;
@@ -233,7 +234,7 @@ the `rsa::rsa_2048` size modules, every `hazmat`).
 A key pair comes from its private key type: `K::generate(rng)` and `K::generate_out(rng, &mut sk)`
 (`core::traits::KeyPairGenerator`), and `K::from_seed(&seed)` where the specification defines the expansion
 (`KeyPairFromSeed`: ML-KEM, ML-DSA, X25519, X448). Outside `hazmat` there is no free `keygen` function and no generator of keys on a curve or
-size marker. The ML-KEM and ML-DSA algorithm markers keep `keygen*`, for the forms that also fill a public key the
+size marker. The ML-KEM, ML-DSA and SLH-DSA algorithm markers keep `keygen*`, for the forms that also fill a public key the
 caller holds, and `RSASize::keygen` gives the components a key is made of.
 
 A one-shot is a static function where the type has no parameters (`SHA256::hash(m)` through `HashOneShot`,

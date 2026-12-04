@@ -1,12 +1,14 @@
-//! What `Debug` shows of the ML-KEM and ML-DSA private keys: the key's type with its parameter
-//! set and an identifier of its public key, here 20 bytes of SHAKE128 over the hash of the public
-//! key that the key holds (`H(ek)`, `tr`), and `no key` for a key never filled. The standard and
+//! What `Debug` shows of the ML-KEM, ML-DSA and SLH-DSA private keys: the key's type with its
+//! parameter set and an identifier of its public key, here 20 bytes of SHAKE128 over the hash of
+//! the public key that the key holds (`H(ek)`, `tr`, PK.root), and `no key` for a key never
+//! filled. The standard and
 //! low-memory forms of one key show the same identifier. The framework's key suites hold every
-//! key type to showing nothing of the private key. `Display` on these keys is the same text.
+//! key type to showing nothing of the private key. `Display` on each of them is the same text.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{KeyPairFromSeed, XOFOneShot};
 use bouncycastle_digest::sha3::SHAKE128;
+use bouncycastle_pqc::slhdsa::{self, SLHDSATrait};
 use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory};
 use bouncycastle_rng::HashDRBG_SHA512;
 
@@ -116,4 +118,22 @@ fn display_is_the_same_as_debug() {
 
     let unfilled = mlkem::MLKEM768PrivateKey::zeroized();
     assert_eq!(format!("{unfilled}"), "MLKEMPrivateKey<ML-KEM-768>(no key)");
+}
+
+#[test]
+fn slhdsa_keys_show_the_hashed_pk_root() {
+    use bouncycastle_core::traits::PublicKey;
+    let mut rng = HashDRBG_SHA512::new_from_os();
+
+    // PK.root is the second half of the public key's encoding, PK.seed ∥ PK.root.
+    let (pk, sk) = slhdsa::SLHDSA_SHA2_128f::keygen(&mut rng).unwrap();
+    let expected = id(&pk.encode()[16..]);
+    assert_eq!(format!("{sk:?}"), format!("SLHDSAPrivateKey<SLH-DSA-SHA2-128f>({expected})"));
+    let (pk, sk) = slhdsa::SLHDSA_SHAKE_256f::keygen(&mut rng).unwrap();
+    let expected = id(&pk.encode()[32..]);
+    assert_eq!(format!("{sk:?}"), format!("SLHDSAPrivateKey<SLH-DSA-SHAKE-256f>({expected})"));
+    assert_eq!(format!("{sk}"), format!("{sk:?}"));
+
+    let unfilled = slhdsa::SLHDSA_SHA2_128sPrivateKey::zeroized();
+    assert_eq!(format!("{unfilled:?}"), "SLHDSAPrivateKey<SLH-DSA-SHA2-128s>(no key)");
 }

@@ -1,0 +1,462 @@
+//! The purpose of this binary is to perform a single run of the primitive under test so that
+//! its peak memory usage can be measured with:
+//!
+//! ```text
+//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_slhdsa_mem_usage > /dev/null
+//!
+//! ms_print massif.out.*
+//! ```
+//!
+//! Make sure you build in release mode!
+//!
+//! The keys are the first vector of each parameter set in bc-test-data's ACVP
+//! `pqc/crypto/slhdsa/SLH-DSA-keyGen.txt`, hard-coded so that no key generation runs in a bench
+//! that does not measure it. The sign benches write the signature, which is deterministic, raw to
+//! stdout; the verify benches read it back from stdin into a buffer on the stack, as a verifier
+//! holding the signature would, because the twelve signatures (up to 49,856 bytes each) are too
+//! large to hard-code. So a verify bench is measured with the output of its sign bench:
+//!
+//! ```text
+//! # main() runs bench_sign::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
+//! target/release/bench_slhdsa_mem_usage > sig.bin
+//! # main() runs bench_verify::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
+//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_slhdsa_mem_usage < sig.bin
+//! ```
+//!
+//! The same goes for `bench_hash_sign` and `bench_hash_verify`. The name of each bench goes to
+//! stderr.
+//!
+//! Main is at the bottom, controls which bench is actually run.
+
+#![allow(dead_code)]
+#![allow(unused_imports)]
+#![allow(non_upper_case_globals)]
+
+use bouncycastle::core::hazmat::FixedSeedRNG;
+use bouncycastle::core::signature_key::{
+    DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey, PreHash,
+    VerifyingKey,
+};
+use bouncycastle::core::traits::{
+    CollisionResistantHash, PrivateKey, PublicKey, SignatureSigner, SignatureVerifier,
+};
+use bouncycastle::digest::sha2::{SHA256, SHA512};
+use bouncycastle::digest::sha3::{SHAKE128, SHAKE256};
+use bouncycastle::pqc::slhdsa::{
+    PrivateKeyLen, PublicKeyLen, SLHDSA, SLHDSA_SHA2_128fParams, SLHDSA_SHA2_128sParams,
+    SLHDSA_SHA2_192fParams, SLHDSA_SHA2_192sParams, SLHDSA_SHA2_256fParams, SLHDSA_SHA2_256sParams,
+    SLHDSA_SHAKE_128fParams, SLHDSA_SHAKE_128sParams, SLHDSA_SHAKE_192fParams,
+    SLHDSA_SHAKE_192sParams, SLHDSA_SHAKE_256fParams, SLHDSA_SHAKE_256sParams, SLHDSAParams,
+    SLHDSAPrivateKey, SLHDSAPublicKey, SLHDSATrait, SignatureLen,
+};
+use std::hint::black_box;
+use std::io::{Read, Write};
+
+const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
+
+/// Runs the operation under test in its own stack frame, with the key already loaded by the
+/// caller.
+///
+/// `#[inline(never)]` matters here too: the bench functions inline the whole operation, so
+/// without this boundary the operation's frame would be allocated on entry to the bench and the
+/// key-load helper's frame would stack on top of it, reporting their sum instead of their max.
+/// The closure returns nothing, so no result is copied back across the boundary.
+#[inline(never)]
+fn measure(f: impl FnOnce()) {
+    f()
+}
+
+/// This exists so I can use /usr/bin/time to measure the base memory footprint of the harness.
+fn bench_do_nothing() {
+    eprintln!("DoNothing");
+
+    print!("{}", 1 + 1);
+}
+
+/// This prints the in-memory size of the public and private key structs.
+fn print_struct_sizes() {
+    fn sizes<P: SLHDSAParams>() {
+        println!(
+            "{}: SLHDSAPublicKey {}, SLHDSAPrivateKey {}",
+            P::ALG_NAME,
+            size_of::<SLHDSAPublicKey<P>>(),
+            size_of::<SLHDSAPrivateKey<P>>()
+        );
+    }
+    sizes::<SLHDSA_SHA2_128sParams>();
+    sizes::<SLHDSA_SHA2_128fParams>();
+    sizes::<SLHDSA_SHA2_192sParams>();
+    sizes::<SLHDSA_SHA2_192fParams>();
+    sizes::<SLHDSA_SHA2_256sParams>();
+    sizes::<SLHDSA_SHA2_256fParams>();
+    sizes::<SLHDSA_SHAKE_128sParams>();
+    sizes::<SLHDSA_SHAKE_128fParams>();
+    sizes::<SLHDSA_SHAKE_192sParams>();
+    sizes::<SLHDSA_SHAKE_192fParams>();
+    sizes::<SLHDSA_SHAKE_256sParams>();
+    sizes::<SLHDSA_SHAKE_256fParams>();
+}
+
+/// Decodes a private key. `#[inline(never)]` so its decode temporaries are popped before the
+/// operation runs, and the bench's peak is max(key load, operation) rather than their sum.
+#[inline(never)]
+fn load_sk<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize>(
+    sk: &[u8; SK_LEN],
+) -> SLHDSAPrivateKey<P> {
+    SLHDSAPrivateKey::from_bytes(sk).unwrap()
+}
+
+/// Decodes the public key, the last 2𝑛 bytes of the private key's encoding (PK.seed ∥ PK.root).
+#[inline(never)]
+fn load_pk<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize>(sk: &[u8]) -> SLHDSAPublicKey<P> {
+    SLHDSAPublicKey::from_bytes(&sk[2 * P::n..]).unwrap()
+}
+
+/// Reads the signature the matching sign bench wrote, into the bench's stack buffer. Not inlined,
+/// so that the reader's frames are popped before verification starts.
+#[inline(never)]
+fn read_sig(sig: &mut [u8]) {
+    std::io::stdin()
+        .read_exact(sig)
+        .expect("pipe in the signature written by the matching sign bench");
+}
+
+/// Key generation, the three seeds drawn from the vector's SK.seed ∥ SK.prf ∥ PK.seed. The RNG
+/// only copies them out, so the figure is the key generation's own. The public key is checked
+/// against the vector's.
+fn bench_keygen<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize>(sk: &[u8]) {
+    eprintln!("{}/KeyGen", P::ALG_NAME);
+
+    measure(|| {
+        let (pk, _sk) = SLHDSA::<P>::keygen(&mut FixedSeedRNG::new(&sk[..3 * P::n])).unwrap();
+        assert!(pk.encode()[..] == sk[2 * P::n..]);
+        print!("{:x?}", pk.encode());
+    });
+}
+
+/// Key generation into keys the caller holds.
+fn bench_keygen_out<
+    P: PublicKeyLen<PK_LEN> + PrivateKeyLen<SK_LEN>,
+    const PK_LEN: usize,
+    const SK_LEN: usize,
+>(
+    sk_bytes: &[u8; SK_LEN],
+) {
+    eprintln!("{}/KeyGenOut", P::ALG_NAME);
+
+    let mut pk = SLHDSAPublicKey::<P>::zeroized();
+    let mut sk = SLHDSAPrivateKey::<P>::zeroized();
+    measure(|| {
+        SLHDSA::<P>::keygen_out(&mut FixedSeedRNG::new(&sk_bytes[..3 * P::n]), &mut pk, &mut sk)
+            .unwrap();
+        assert!(pk.encode()[..] == sk_bytes[2 * P::n..]);
+        print!("{:x?}", pk.encode());
+    });
+}
+
+/// Deterministic signing, the signature returned by value.
+fn bench_sign<
+    P: SignatureLen<SIG_LEN> + PrivateKeyLen<SK_LEN>,
+    const SIG_LEN: usize,
+    const SK_LEN: usize,
+>(
+    sk_bytes: &[u8; SK_LEN],
+) {
+    eprintln!("{}/Sign", P::ALG_NAME);
+
+    let sk = load_sk::<P, SK_LEN>(sk_bytes);
+    measure(|| {
+        let sig = sk.sign_deterministic(MSG, &[]).unwrap();
+        std::io::stdout().write_all(&sig).unwrap();
+    });
+}
+
+/// Deterministic signing into a buffer the caller holds.
+fn bench_sign_out<
+    P: SignatureLen<SIG_LEN> + PrivateKeyLen<SK_LEN>,
+    const SIG_LEN: usize,
+    const SK_LEN: usize,
+>(
+    sk_bytes: &[u8; SK_LEN],
+) {
+    eprintln!("{}/SignOut", P::ALG_NAME);
+
+    let sk = load_sk::<P, SK_LEN>(sk_bytes);
+    let mut sig = [0u8; SIG_LEN];
+    measure(|| {
+        sk.sign_deterministic_out(MSG, &[], &mut sig).unwrap();
+        std::io::stdout().write_all(&sig).unwrap();
+    });
+}
+
+/// Verification of the signature piped in from [`bench_sign`] or [`bench_sign_out`].
+fn bench_verify<
+    P: SignatureLen<SIG_LEN> + PublicKeyLen<PK_LEN>,
+    const SIG_LEN: usize,
+    const PK_LEN: usize,
+>(
+    sk_bytes: &[u8],
+) {
+    eprintln!("{}/Verify", P::ALG_NAME);
+
+    let pk = load_pk::<P, PK_LEN>(sk_bytes);
+    let mut sig = [0u8; SIG_LEN];
+    read_sig(&mut sig);
+    measure(|| {
+        pk.verify(MSG, &[], &sig).unwrap();
+        print!("ok");
+    });
+}
+
+/// HashSLH-DSA signing through the deterministic streaming signer, which the one-shot runs too.
+fn bench_hash_sign<
+    P: SignatureLen<SIG_LEN> + PrivateKeyLen<SK_LEN>,
+    H: PreHash + CollisionResistantHash,
+    const SIG_LEN: usize,
+    const SK_LEN: usize,
+>(
+    sk_bytes: &[u8; SK_LEN],
+) {
+    eprintln!("Hash{}/Sign", P::ALG_NAME);
+
+    let sk = load_sk::<P, SK_LEN>(sk_bytes);
+    let mut sig = [0u8; SIG_LEN];
+    measure(|| {
+        let mut signer = sk.as_prehash::<H>().create_signer_deterministic(&[]).unwrap();
+        signer.do_update(MSG);
+        signer.do_final_out(&mut sig).unwrap();
+        std::io::stdout().write_all(&sig).unwrap();
+    });
+}
+
+/// HashSLH-DSA verification through the streaming verifier, of the signature piped in from
+/// [`bench_hash_sign`].
+fn bench_hash_verify<
+    P: SignatureLen<SIG_LEN> + PublicKeyLen<PK_LEN>,
+    H: PreHash,
+    const SIG_LEN: usize,
+    const PK_LEN: usize,
+>(
+    sk_bytes: &[u8],
+) {
+    eprintln!("Hash{}/Verify", P::ALG_NAME);
+
+    let pk = load_pk::<P, PK_LEN>(sk_bytes);
+    let mut sig = [0u8; SIG_LEN];
+    read_sig(&mut sig);
+    measure(|| {
+        let mut verifier = pk.as_prehash::<H>().create_verifier(&[]).unwrap();
+        verifier.do_update(MSG);
+        verifier.do_verify_final(&sig).unwrap();
+        print!("ok");
+    });
+}
+
+/// SLH-DSA-SHA2-128s, tcId 1.
+const SHA2_128s_SK: [u8; 64] = [
+    0x6B, 0x6F, 0x32, 0xDF, 0xA4, 0xB3, 0xFE, 0x85, 0x6F, 0x77, 0xE2, 0xC1, 0x12, 0x49, 0x65, 0x3B,
+    0x4F, 0x21, 0xEC, 0x14, 0x1C, 0xC1, 0xED, 0x47, 0x67, 0x1C, 0x17, 0x67, 0x85, 0x79, 0x84, 0x26,
+    0xF2, 0xB4, 0x49, 0xB2, 0xCE, 0xD9, 0x05, 0xF7, 0x5C, 0xBE, 0x72, 0xB9, 0xC8, 0x67, 0x79, 0x69,
+    0x7B, 0x8A, 0x69, 0x49, 0x84, 0xCD, 0xEF, 0xE1, 0x5F, 0x5B, 0xAA, 0x05, 0xF7, 0x20, 0xCB, 0xA0,
+];
+
+/// SLH-DSA-SHA2-128f, tcId 1.
+const SHA2_128f_SK: [u8; 64] = [
+    0xDA, 0x36, 0xDB, 0x99, 0x34, 0x71, 0xA4, 0x88, 0xCE, 0x8F, 0x77, 0x00, 0xF2, 0x1F, 0xFA, 0xC5,
+    0x61, 0xB4, 0x48, 0x34, 0x27, 0x55, 0xE9, 0x03, 0xAC, 0x30, 0x2E, 0x71, 0x44, 0xFF, 0xEF, 0xCB,
+    0x55, 0xD3, 0xAB, 0x2D, 0x17, 0x91, 0x62, 0xF8, 0xBE, 0xF2, 0x5A, 0x09, 0x89, 0x74, 0x08, 0x6F,
+    0xFF, 0x4E, 0xDF, 0x2F, 0x49, 0xC6, 0x69, 0x17, 0x42, 0x4D, 0x24, 0x75, 0x2D, 0xB1, 0x2E, 0x23,
+];
+
+/// SLH-DSA-SHA2-192s, tcId 1.
+const SHA2_192s_SK: [u8; 96] = [
+    0x31, 0x8F, 0xC7, 0x4F, 0x2D, 0xDC, 0x03, 0x5E, 0x01, 0x38, 0xEC, 0x94, 0xAE, 0xE7, 0x93, 0x75,
+    0x5D, 0xCD, 0xB4, 0xB2, 0xD5, 0xDA, 0x75, 0xB4, 0xDA, 0x94, 0xCC, 0x4A, 0x7D, 0x8A, 0x1A, 0xC8,
+    0x96, 0x37, 0x72, 0x26, 0x51, 0xAC, 0x4F, 0xF2, 0xB5, 0x40, 0xE4, 0xA6, 0x42, 0x41, 0x6B, 0xAB,
+    0xEC, 0xDB, 0xE6, 0x40, 0x44, 0xBC, 0x32, 0x53, 0x91, 0xB7, 0x8A, 0x73, 0x46, 0x29, 0xA8, 0xE6,
+    0xED, 0xA3, 0xBA, 0x66, 0x71, 0x87, 0xB4, 0x1F, 0x64, 0xB7, 0x82, 0x7E, 0x49, 0xDF, 0x6D, 0x57,
+    0x0B, 0xBA, 0x91, 0xCE, 0xF8, 0x3A, 0x5C, 0x87, 0xF4, 0x79, 0x18, 0xB4, 0x85, 0xFC, 0x9C, 0x51,
+];
+
+/// SLH-DSA-SHA2-192f, tcId 1.
+const SHA2_192f_SK: [u8; 96] = [
+    0x6F, 0xC8, 0x0C, 0x91, 0xCC, 0x9D, 0x52, 0x47, 0x68, 0xD1, 0x6B, 0x05, 0xC8, 0x89, 0x5C, 0xE4,
+    0xA8, 0x46, 0x20, 0xD8, 0xA9, 0x48, 0x2B, 0x6B, 0x1D, 0x0C, 0xE9, 0x23, 0x9F, 0xC7, 0xE4, 0x9C,
+    0x64, 0x94, 0xAD, 0x62, 0xB1, 0xDD, 0x91, 0x72, 0x93, 0x37, 0x0A, 0xF2, 0x81, 0x7A, 0xFF, 0x72,
+    0x9A, 0x05, 0x20, 0x8E, 0x74, 0x55, 0xF6, 0x24, 0xDA, 0xB5, 0xC4, 0xA6, 0xD9, 0x37, 0xD9, 0x63,
+    0x5E, 0xD0, 0xAA, 0x9D, 0x8B, 0xF0, 0x9C, 0x57, 0x7F, 0xD2, 0xF8, 0xA5, 0xFA, 0xB0, 0xA4, 0xE7,
+    0x64, 0xB9, 0xDE, 0xFD, 0x25, 0x6D, 0x7F, 0x8A, 0x0E, 0x3F, 0x4F, 0x23, 0x59, 0x5E, 0xFA, 0x91,
+];
+
+/// SLH-DSA-SHA2-256s, tcId 1.
+const SHA2_256s_SK: [u8; 128] = [
+    0x2D, 0xF4, 0x5D, 0x4D, 0xEA, 0x10, 0x97, 0x91, 0xC8, 0x97, 0xF8, 0xBC, 0x08, 0xDC, 0x55, 0x9C,
+    0x2D, 0x7C, 0x79, 0x94, 0x28, 0x95, 0xEC, 0x82, 0x0D, 0xF1, 0x91, 0x1B, 0x62, 0xF0, 0xD2, 0xDF,
+    0x24, 0xBF, 0x06, 0x80, 0x83, 0xD1, 0x28, 0x3A, 0xE7, 0x3E, 0x1B, 0x32, 0x21, 0xFF, 0x16, 0x69,
+    0x1A, 0x8F, 0x83, 0x26, 0x12, 0x87, 0x44, 0xFB, 0xB7, 0xA8, 0xEC, 0x13, 0x32, 0xA6, 0x95, 0xC8,
+    0xF5, 0x36, 0x25, 0x1B, 0xEA, 0xF7, 0xBF, 0x56, 0xAD, 0xFB, 0xD3, 0x5E, 0x36, 0x81, 0xF5, 0x07,
+    0x0D, 0xA1, 0x85, 0x70, 0x78, 0x0C, 0x25, 0xAC, 0xB0, 0x1A, 0x4A, 0xD2, 0xFF, 0x60, 0x67, 0xF7,
+    0xFA, 0xE1, 0xE5, 0xBC, 0xB4, 0x16, 0xF1, 0x52, 0x59, 0x97, 0x1F, 0x83, 0x3F, 0x9F, 0xB8, 0x78,
+    0x27, 0x44, 0xC8, 0xC4, 0x32, 0x15, 0xD6, 0x79, 0x23, 0x80, 0x27, 0x42, 0x10, 0x64, 0xC6, 0x5A,
+];
+
+/// SLH-DSA-SHA2-256f, tcId 1.
+const SHA2_256f_SK: [u8; 128] = [
+    0x3E, 0xC0, 0xB4, 0x5E, 0x8E, 0x51, 0x71, 0x3D, 0x26, 0xB0, 0xFF, 0x43, 0xC0, 0x84, 0xAF, 0xF1,
+    0xE5, 0x00, 0xD7, 0x67, 0x26, 0xDF, 0x96, 0x38, 0xCF, 0xE2, 0x84, 0x61, 0x46, 0x2F, 0x9A, 0x94,
+    0x84, 0x70, 0x53, 0x33, 0xF0, 0x09, 0x09, 0xE9, 0x94, 0x41, 0x0A, 0x71, 0xCD, 0x57, 0xF7, 0x2A,
+    0x22, 0x7F, 0xA2, 0xAF, 0x66, 0x30, 0x98, 0x93, 0x46, 0xA3, 0xFE, 0x44, 0xD9, 0xD7, 0xF8, 0x00,
+    0x3F, 0x12, 0xB3, 0xF5, 0x3B, 0xEF, 0x42, 0xB7, 0xF6, 0xCC, 0xF2, 0x5C, 0x66, 0x64, 0x2F, 0xF1,
+    0x9A, 0x77, 0x49, 0xCF, 0xAB, 0x2D, 0x3D, 0x0B, 0xF3, 0xA0, 0x27, 0xFF, 0x6E, 0x25, 0xA1, 0xD6,
+    0xF3, 0xEB, 0x35, 0xEE, 0xDC, 0xB7, 0x06, 0x9F, 0x98, 0xD0, 0x76, 0xC9, 0x1E, 0xA1, 0x57, 0x23,
+    0xC9, 0x29, 0x7E, 0x45, 0x28, 0xC6, 0xB0, 0x7A, 0x6E, 0x34, 0x9C, 0x7C, 0xDF, 0x9C, 0x0E, 0xB1,
+];
+
+/// SLH-DSA-SHAKE-128s, tcId 1.
+const SHAKE_128s_SK: [u8; 64] = [
+    0x57, 0x4D, 0x2A, 0x48, 0x0D, 0x01, 0xA8, 0x5E, 0xFE, 0xD9, 0x84, 0x75, 0x4C, 0x56, 0x7C, 0xAE,
+    0x5C, 0xCD, 0xD6, 0x8E, 0xFB, 0xB0, 0xCD, 0x52, 0x14, 0x6F, 0x7A, 0xB2, 0xD1, 0xD9, 0xF4, 0x87,
+    0x4A, 0x05, 0xD6, 0x19, 0xCD, 0xEF, 0x45, 0x50, 0x24, 0x49, 0x9A, 0x29, 0x23, 0xDD, 0x89, 0x5F,
+    0x81, 0xED, 0xE2, 0x9F, 0xB0, 0xA9, 0xB9, 0x10, 0xE3, 0x17, 0x35, 0x6F, 0x5C, 0xFF, 0x73, 0x6F,
+];
+
+/// SLH-DSA-SHAKE-128f, tcId 1.
+const SHAKE_128f_SK: [u8; 64] = [
+    0x76, 0xCE, 0xFA, 0x46, 0x09, 0x0E, 0x5F, 0xE3, 0xDD, 0x6B, 0xE7, 0xAA, 0xF3, 0x90, 0x70, 0xD4,
+    0x1C, 0xFA, 0x83, 0x04, 0xB7, 0x90, 0xA7, 0x0F, 0x0B, 0x5A, 0x36, 0xE2, 0x6A, 0x9F, 0xD2, 0x99,
+    0xDC, 0xE5, 0x13, 0x1E, 0xF8, 0x5B, 0x53, 0x1A, 0x0F, 0xB8, 0x32, 0x73, 0x89, 0x3E, 0x2D, 0xAA,
+    0xFA, 0x26, 0x99, 0xF5, 0x6E, 0xA5, 0xB4, 0x4E, 0x49, 0x5F, 0x81, 0xDF, 0xC8, 0x25, 0x17, 0x6F,
+];
+
+/// SLH-DSA-SHAKE-192s, tcId 1.
+const SHAKE_192s_SK: [u8; 96] = [
+    0xA8, 0xB7, 0xCC, 0xFA, 0xF0, 0x1D, 0x50, 0xB2, 0xDB, 0x2D, 0x31, 0xA2, 0xD1, 0xBF, 0x9C, 0xE7,
+    0x3F, 0x3B, 0xFC, 0x62, 0x2E, 0x2A, 0x9A, 0x97, 0x05, 0x44, 0x1B, 0x17, 0x3C, 0x3B, 0x5C, 0x4A,
+    0xF0, 0xE7, 0xAB, 0x5A, 0x47, 0x3B, 0xA6, 0x1F, 0x23, 0x05, 0x76, 0x71, 0xCB, 0x81, 0xB9, 0x65,
+    0x06, 0x80, 0xE5, 0xF5, 0xFB, 0xB2, 0x9B, 0x97, 0x70, 0xCE, 0x70, 0x7A, 0xA8, 0xC8, 0x81, 0xE2,
+    0xCA, 0x9C, 0x69, 0xF8, 0x95, 0xFF, 0x5C, 0x15, 0x20, 0xA3, 0xC9, 0xCA, 0xFC, 0x57, 0x85, 0xD6,
+    0x61, 0x49, 0xF7, 0xD8, 0x98, 0xA0, 0x2A, 0x62, 0x8D, 0x05, 0x4B, 0x86, 0x0F, 0xC1, 0x47, 0x25,
+];
+
+/// SLH-DSA-SHAKE-192f, tcId 1.
+const SHAKE_192f_SK: [u8; 96] = [
+    0xF1, 0xDE, 0x08, 0x9D, 0x46, 0xD3, 0x97, 0xA2, 0x18, 0x9D, 0xA3, 0x0B, 0x82, 0xE5, 0x75, 0x3E,
+    0x30, 0x82, 0x0B, 0x38, 0xF0, 0xE0, 0x68, 0xD0, 0xB4, 0xEF, 0x27, 0x9B, 0x46, 0x76, 0xAE, 0xF5,
+    0x06, 0xD7, 0x5A, 0xEC, 0xBE, 0xE3, 0x08, 0x20, 0x1E, 0xB0, 0xBF, 0xBA, 0xEF, 0x1E, 0xD3, 0x76,
+    0x47, 0x2C, 0xDF, 0xC0, 0x03, 0x61, 0xC6, 0xC4, 0x7E, 0x76, 0x93, 0xEC, 0x64, 0x7A, 0xEE, 0x8A,
+    0xC7, 0xA0, 0x7F, 0x50, 0x8A, 0x9F, 0xCD, 0x43, 0x06, 0x82, 0x96, 0x41, 0x37, 0x79, 0x45, 0xCE,
+    0x3C, 0xF8, 0xAF, 0xB5, 0x10, 0xFE, 0x25, 0xE8, 0x97, 0x09, 0x2C, 0x52, 0x73, 0x2A, 0x75, 0xA6,
+];
+
+/// SLH-DSA-SHAKE-256s, tcId 1.
+const SHAKE_256s_SK: [u8; 128] = [
+    0x7A, 0xE9, 0x70, 0xA1, 0x98, 0x5D, 0x7B, 0x22, 0x8B, 0xC7, 0x37, 0x09, 0xCF, 0xF1, 0x74, 0xB9,
+    0x1D, 0x57, 0x6B, 0x52, 0x8F, 0x79, 0x14, 0x05, 0xB2, 0xC5, 0xC1, 0xC1, 0x3C, 0xA6, 0x1E, 0xD3,
+    0x94, 0x10, 0x2C, 0x63, 0x46, 0x19, 0x1B, 0x56, 0x9C, 0xC8, 0xEB, 0x7C, 0x3A, 0x87, 0xBE, 0xF8,
+    0xFB, 0xB8, 0x16, 0x02, 0xC7, 0x68, 0x83, 0x5A, 0x73, 0xE9, 0x80, 0xB4, 0xF4, 0x06, 0x58, 0x4F,
+    0x2E, 0x10, 0xA3, 0x67, 0x99, 0x9D, 0x6A, 0x90, 0x63, 0xFE, 0xAF, 0xE9, 0xE2, 0x9F, 0x61, 0xC2,
+    0x0C, 0x89, 0x00, 0xCE, 0x86, 0x74, 0x7D, 0x8A, 0x39, 0x69, 0x62, 0x64, 0xFA, 0x40, 0xFE, 0x2A,
+    0x1D, 0x28, 0x0A, 0x34, 0xD6, 0x7C, 0x3D, 0xB0, 0xBE, 0x55, 0xB6, 0x46, 0x19, 0x0A, 0xF8, 0x39,
+    0x67, 0x54, 0x71, 0x38, 0xC6, 0x80, 0xF8, 0x13, 0x12, 0x29, 0xF8, 0xB6, 0x13, 0x7C, 0xAB, 0xC4,
+];
+
+/// SLH-DSA-SHAKE-256f, tcId 1.
+const SHAKE_256f_SK: [u8; 128] = [
+    0x41, 0x2C, 0x1A, 0x1D, 0xB4, 0xC1, 0x3B, 0xA2, 0x0B, 0xB1, 0x03, 0x50, 0xE8, 0x48, 0x6A, 0x08,
+    0x5A, 0x3D, 0x4E, 0xC7, 0x6C, 0xE1, 0x22, 0xF9, 0x2E, 0xA0, 0x62, 0x4C, 0xE5, 0x3C, 0x89, 0x91,
+    0xDE, 0x11, 0xEC, 0xA0, 0x10, 0x42, 0x31, 0xD8, 0x8E, 0x45, 0xC4, 0x16, 0xB8, 0xBB, 0x66, 0x86,
+    0x09, 0x54, 0x3C, 0x4F, 0x30, 0x6C, 0x2B, 0x46, 0x7B, 0x90, 0x2C, 0xB7, 0x71, 0x20, 0x04, 0xB0,
+    0x59, 0xDA, 0x7F, 0xE9, 0x86, 0x98, 0x92, 0xBF, 0xEC, 0x2A, 0x73, 0x5F, 0xB6, 0x2D, 0xB7, 0xE7,
+    0x65, 0xBC, 0x80, 0x96, 0x24, 0xA2, 0xCC, 0xD9, 0xDB, 0xA3, 0xCC, 0x2E, 0xC2, 0xBB, 0x9F, 0xF6,
+    0xB9, 0x87, 0xCE, 0x34, 0x6A, 0x3B, 0x1C, 0x78, 0x46, 0xCB, 0x79, 0x51, 0x1A, 0x4A, 0x3A, 0x61,
+    0x69, 0x1D, 0x1E, 0x51, 0xDC, 0x79, 0x4D, 0xBC, 0x4A, 0xFD, 0x93, 0x6B, 0xDF, 0x91, 0xBC, 0x8D,
+];
+
+fn main() {
+    print_struct_sizes()
+    // bench_do_nothing()
+    // bench_keygen::<SLHDSA_SHA2_128sParams, _>(&SHA2_128s_SK)
+    // bench_keygen::<SLHDSA_SHA2_128fParams, _>(&SHA2_128f_SK)
+    // bench_keygen::<SLHDSA_SHA2_192sParams, _>(&SHA2_192s_SK)
+    // bench_keygen::<SLHDSA_SHA2_192fParams, _>(&SHA2_192f_SK)
+    // bench_keygen::<SLHDSA_SHA2_256sParams, _>(&SHA2_256s_SK)
+    // bench_keygen::<SLHDSA_SHA2_256fParams, _>(&SHA2_256f_SK)
+    // bench_keygen::<SLHDSA_SHAKE_128sParams, _>(&SHAKE_128s_SK)
+    // bench_keygen::<SLHDSA_SHAKE_128fParams, _>(&SHAKE_128f_SK)
+    // bench_keygen::<SLHDSA_SHAKE_192sParams, _>(&SHAKE_192s_SK)
+    // bench_keygen::<SLHDSA_SHAKE_192fParams, _>(&SHAKE_192f_SK)
+    // bench_keygen::<SLHDSA_SHAKE_256sParams, _>(&SHAKE_256s_SK)
+    // bench_keygen::<SLHDSA_SHAKE_256fParams, _>(&SHAKE_256f_SK)
+    // bench_keygen_out::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
+    // bench_keygen_out::<SLHDSA_SHA2_128fParams, _, _>(&SHA2_128f_SK)
+    // bench_keygen_out::<SLHDSA_SHA2_192sParams, _, _>(&SHA2_192s_SK)
+    // bench_keygen_out::<SLHDSA_SHA2_192fParams, _, _>(&SHA2_192f_SK)
+    // bench_keygen_out::<SLHDSA_SHA2_256sParams, _, _>(&SHA2_256s_SK)
+    // bench_keygen_out::<SLHDSA_SHA2_256fParams, _, _>(&SHA2_256f_SK)
+    // bench_keygen_out::<SLHDSA_SHAKE_128sParams, _, _>(&SHAKE_128s_SK)
+    // bench_keygen_out::<SLHDSA_SHAKE_128fParams, _, _>(&SHAKE_128f_SK)
+    // bench_keygen_out::<SLHDSA_SHAKE_192sParams, _, _>(&SHAKE_192s_SK)
+    // bench_keygen_out::<SLHDSA_SHAKE_192fParams, _, _>(&SHAKE_192f_SK)
+    // bench_keygen_out::<SLHDSA_SHAKE_256sParams, _, _>(&SHAKE_256s_SK)
+    // bench_keygen_out::<SLHDSA_SHAKE_256fParams, _, _>(&SHAKE_256f_SK)
+    // bench_sign::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
+    // bench_sign::<SLHDSA_SHA2_128fParams, _, _>(&SHA2_128f_SK)
+    // bench_sign::<SLHDSA_SHA2_192sParams, _, _>(&SHA2_192s_SK)
+    // bench_sign::<SLHDSA_SHA2_192fParams, _, _>(&SHA2_192f_SK)
+    // bench_sign::<SLHDSA_SHA2_256sParams, _, _>(&SHA2_256s_SK)
+    // bench_sign::<SLHDSA_SHA2_256fParams, _, _>(&SHA2_256f_SK)
+    // bench_sign::<SLHDSA_SHAKE_128sParams, _, _>(&SHAKE_128s_SK)
+    // bench_sign::<SLHDSA_SHAKE_128fParams, _, _>(&SHAKE_128f_SK)
+    // bench_sign::<SLHDSA_SHAKE_192sParams, _, _>(&SHAKE_192s_SK)
+    // bench_sign::<SLHDSA_SHAKE_192fParams, _, _>(&SHAKE_192f_SK)
+    // bench_sign::<SLHDSA_SHAKE_256sParams, _, _>(&SHAKE_256s_SK)
+    // bench_sign::<SLHDSA_SHAKE_256fParams, _, _>(&SHAKE_256f_SK)
+    // bench_sign_out::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
+    // bench_sign_out::<SLHDSA_SHA2_128fParams, _, _>(&SHA2_128f_SK)
+    // bench_sign_out::<SLHDSA_SHA2_192sParams, _, _>(&SHA2_192s_SK)
+    // bench_sign_out::<SLHDSA_SHA2_192fParams, _, _>(&SHA2_192f_SK)
+    // bench_sign_out::<SLHDSA_SHA2_256sParams, _, _>(&SHA2_256s_SK)
+    // bench_sign_out::<SLHDSA_SHA2_256fParams, _, _>(&SHA2_256f_SK)
+    // bench_sign_out::<SLHDSA_SHAKE_128sParams, _, _>(&SHAKE_128s_SK)
+    // bench_sign_out::<SLHDSA_SHAKE_128fParams, _, _>(&SHAKE_128f_SK)
+    // bench_sign_out::<SLHDSA_SHAKE_192sParams, _, _>(&SHAKE_192s_SK)
+    // bench_sign_out::<SLHDSA_SHAKE_192fParams, _, _>(&SHAKE_192f_SK)
+    // bench_sign_out::<SLHDSA_SHAKE_256sParams, _, _>(&SHAKE_256s_SK)
+    // bench_sign_out::<SLHDSA_SHAKE_256fParams, _, _>(&SHAKE_256f_SK)
+    // bench_verify::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
+    // bench_verify::<SLHDSA_SHA2_128fParams, _, _>(&SHA2_128f_SK)
+    // bench_verify::<SLHDSA_SHA2_192sParams, _, _>(&SHA2_192s_SK)
+    // bench_verify::<SLHDSA_SHA2_192fParams, _, _>(&SHA2_192f_SK)
+    // bench_verify::<SLHDSA_SHA2_256sParams, _, _>(&SHA2_256s_SK)
+    // bench_verify::<SLHDSA_SHA2_256fParams, _, _>(&SHA2_256f_SK)
+    // bench_verify::<SLHDSA_SHAKE_128sParams, _, _>(&SHAKE_128s_SK)
+    // bench_verify::<SLHDSA_SHAKE_128fParams, _, _>(&SHAKE_128f_SK)
+    // bench_verify::<SLHDSA_SHAKE_192sParams, _, _>(&SHAKE_192s_SK)
+    // bench_verify::<SLHDSA_SHAKE_192fParams, _, _>(&SHAKE_192f_SK)
+    // bench_verify::<SLHDSA_SHAKE_256sParams, _, _>(&SHAKE_256s_SK)
+    // bench_verify::<SLHDSA_SHAKE_256fParams, _, _>(&SHAKE_256f_SK)
+    // bench_hash_sign::<SLHDSA_SHA2_128sParams, SHA256, _, _>(&SHA2_128s_SK)
+    // bench_hash_sign::<SLHDSA_SHA2_128fParams, SHA256, _, _>(&SHA2_128f_SK)
+    // bench_hash_sign::<SLHDSA_SHA2_192sParams, SHA512, _, _>(&SHA2_192s_SK)
+    // bench_hash_sign::<SLHDSA_SHA2_192fParams, SHA512, _, _>(&SHA2_192f_SK)
+    // bench_hash_sign::<SLHDSA_SHA2_256sParams, SHA512, _, _>(&SHA2_256s_SK)
+    // bench_hash_sign::<SLHDSA_SHA2_256fParams, SHA512, _, _>(&SHA2_256f_SK)
+    // bench_hash_sign::<SLHDSA_SHAKE_128sParams, SHAKE128, _, _>(&SHAKE_128s_SK)
+    // bench_hash_sign::<SLHDSA_SHAKE_128fParams, SHAKE128, _, _>(&SHAKE_128f_SK)
+    // bench_hash_sign::<SLHDSA_SHAKE_192sParams, SHAKE256, _, _>(&SHAKE_192s_SK)
+    // bench_hash_sign::<SLHDSA_SHAKE_192fParams, SHAKE256, _, _>(&SHAKE_192f_SK)
+    // bench_hash_sign::<SLHDSA_SHAKE_256sParams, SHAKE256, _, _>(&SHAKE_256s_SK)
+    // bench_hash_sign::<SLHDSA_SHAKE_256fParams, SHAKE256, _, _>(&SHAKE_256f_SK)
+    // bench_hash_verify::<SLHDSA_SHA2_128sParams, SHA256, _, _>(&SHA2_128s_SK)
+    // bench_hash_verify::<SLHDSA_SHA2_128fParams, SHA256, _, _>(&SHA2_128f_SK)
+    // bench_hash_verify::<SLHDSA_SHA2_192sParams, SHA512, _, _>(&SHA2_192s_SK)
+    // bench_hash_verify::<SLHDSA_SHA2_192fParams, SHA512, _, _>(&SHA2_192f_SK)
+    // bench_hash_verify::<SLHDSA_SHA2_256sParams, SHA512, _, _>(&SHA2_256s_SK)
+    // bench_hash_verify::<SLHDSA_SHA2_256fParams, SHA512, _, _>(&SHA2_256f_SK)
+    // bench_hash_verify::<SLHDSA_SHAKE_128sParams, SHAKE128, _, _>(&SHAKE_128s_SK)
+    // bench_hash_verify::<SLHDSA_SHAKE_128fParams, SHAKE128, _, _>(&SHAKE_128f_SK)
+    // bench_hash_verify::<SLHDSA_SHAKE_192sParams, SHAKE256, _, _>(&SHAKE_192s_SK)
+    // bench_hash_verify::<SLHDSA_SHAKE_192fParams, SHAKE256, _, _>(&SHAKE_192f_SK)
+    // bench_hash_verify::<SLHDSA_SHAKE_256sParams, SHAKE256, _, _>(&SHAKE_256s_SK)
+    // bench_hash_verify::<SLHDSA_SHAKE_256fParams, SHAKE256, _, _>(&SHAKE_256f_SK)
+}

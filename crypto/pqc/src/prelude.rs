@@ -1,6 +1,7 @@
 //! The traits a caller needs in scope to call this crate's methods, for a glob import:
-//! `use bouncycastle_pqc::prelude::*;`. It is [`bouncycastle_core::prelude`] and the ML-DSA and
-//! ML-KEM key generation and key traits, of both forms, all imported as `_`.
+//! `use bouncycastle_pqc::prelude::*;`. It is [`bouncycastle_core::prelude`], the ML-DSA and
+//! ML-KEM key generation and key traits, of both forms, and SLH-DSA's key generation trait, all
+//! imported as `_`.
 
 pub use bouncycastle_core::prelude::*;
 
@@ -12,3 +13,4 @@ pub use crate::mlkem::{MLKEMPrivateKeyTrait as _, MLKEMPublicKeyTrait as _, MLKE
 pub use crate::mlkem_lowmemory::{
     MLKEMPrivateKeyTrait as _, MLKEMPublicKeyTrait as _, MLKEMTrait as _,
 };
+pub use crate::slhdsa::SLHDSATrait as _;
