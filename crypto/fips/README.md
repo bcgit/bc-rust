@@ -1,23 +1,18 @@
 # bouncycastle-fips: design note
 
-For reviewers who have not seen the prototype. The requirements, with the FIPS 140-3 IG quotes,
-and the vector sources are in the crate docs (`src/lib.rs`); this page says why the code is laid
-out as it is. **This is not a validated module.** It is the start of a FIPS 140-3 Security Level 1
+The requirements, with the FIPS 140-3 IG quotes, and the vector sources are in the crate docs
+(`src/lib.rs`); this page says why the code is laid out as it is. **This is not a validated module.** It is the start of a FIPS 140-3 Security Level 1
 module: the cryptographic algorithm self-tests (CASTs) of AES and three-key Triple-DES, which run
 on first use or at power-on, and the gates that hold those algorithms back until the self-tests
 have passed.
 
-## Where it comes from
+## Design decisions
 
-A prototype on the 0.1.3 per-algorithm crates (AES and SHA-2 only) was built in two layouts and
-compared on 2026-11-10. The decisions taken then, which this code follows (decision 4 was revised
-on 2026-12-03, in review):
-
-1. **Layout B: each algorithm crate owns its self-test.** The KAT, its vectors and a private
-   status `static` live beside the algorithm (`bouncycastle_symmetric::aes::self_test`,
-   `::tdes::self_test`), so nothing outside that crate can record a pass. The rejected layout (all
-   KATs here, statuses in a table in `bouncycastle-core`) let whichever crate wrote to the table
-   first record `Passed` for an algorithm that was never tested.
+1. **Each algorithm crate owns its self-test.** The KAT, its vectors and a private status
+   `static` live beside the algorithm (`bouncycastle_symmetric::aes::self_test`,
+   `::tdes::self_test`), so nothing outside that crate can record a pass. With the KATs here and
+   the statuses in a table in `bouncycastle-core`, whichever crate wrote to the table first could
+   record `Passed` for an algorithm that was never tested.
 2. **The KAT bypasses the gate through a crate-private path** (`KatAES128`, `KatTDES`): the same
    key API, mode code and rounds an application uses, over a private permutation without the
    gate. The KAT needs no internals made public.
@@ -29,11 +24,10 @@ on 2026-12-03, in review):
    then admits or refuses on the result, so decision 3 still holds. An application that wants
    every self-test run up front, and a failure seen before anything else happens, calls
    `power_on_self_tests()` first thing in `main`. No pre-`main` constructor (it would need
-   `unsafe` or an external crate). *Revised 2026-12-03:* the first version had no lazy run, so
-   the `fips` feature was not additive. Any build with it on refused every key until something
-   ran the self-tests, which broke the ordinary tests under `--all-features` and in
-   `cargo mutants`. The KAT keys (`KatAES128`, `KatTDES`) do not pass through the gate, so the
-   run a gate starts cannot re-enter it.
+   `unsafe` or an external crate). The lazy run is what keeps the `fips` feature additive: a
+   build with it on, such as `--all-features` or a `cargo mutants` run, needs nothing to have
+   run the self-tests first. The KAT keys (`KatAES128`, `KatTDES`) do not pass through the gate,
+   so the run a gate starts cannot re-enter it.
 5. **A failure stops everything, keys that already exist included, for the life of the process.**
 6. **A `fips` cargo feature**, not a build-wide `--cfg`, for now; revisit with the module
    boundary.

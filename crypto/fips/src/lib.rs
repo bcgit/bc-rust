@@ -10,7 +10,8 @@
 //! a run of its own test can record a pass, and its gate admits a service only once that status
 //! is [`SelfTestStatus::Passed`]. A gate that finds the self-test not yet run runs it there and
 //! then, so each CAST runs before the first use of its algorithm whether or not the application
-//! asked for it. This crate turns those features on and runs the self-tests in order. A failure of any of them puts the whole module in the error state
+//! asked for it. This crate turns those features on and runs the self-tests in order. A failure
+//! of any of them puts the whole module in the error state
 //! (`bouncycastle_core::fips::error_state`), which every gate reads: every algorithm stops, keys
 //! that already exist included, until the program restarts.
 //!
