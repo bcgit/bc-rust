@@ -296,7 +296,7 @@ impl HashSuite for Sha2Cat1 {
 
     /// PRF_msg(SK.prf, 𝑜𝑝𝑡_𝑟𝑎𝑛𝑑, 𝑀) = Trunc𝑛(HMAC-SHA-256(SK.prf, 𝑜𝑝𝑡_𝑟𝑎𝑛𝑑 ∥ 𝑀))
     fn PRF_msg(SK_prf: &[u8], opt_rand: &[u8], M: &[&[u8]], out: &mut [u8]) {
-        sha2_prf_msg::<SHA256, _>(SK_prf, opt_rand, M, out);
+        sha2_prf_msg::<SHA256, 32>(SK_prf, opt_rand, M, out);
     }
 
     /// H_msg(𝑅, PK.seed, PK.root, 𝑀) =
@@ -361,7 +361,7 @@ impl HashSuite for Sha2Cat3_5 {
 
     /// PRF_msg(SK.prf, 𝑜𝑝𝑡_𝑟𝑎𝑛𝑑, 𝑀) = Trunc𝑛(HMAC-SHA-512(SK.prf, 𝑜𝑝𝑡_𝑟𝑎𝑛𝑑 ∥ 𝑀))
     fn PRF_msg(SK_prf: &[u8], opt_rand: &[u8], M: &[&[u8]], out: &mut [u8]) {
-        sha2_prf_msg::<SHA512, _>(SK_prf, opt_rand, M, out);
+        sha2_prf_msg::<SHA512, 64>(SK_prf, opt_rand, M, out);
     }
 
     /// H_msg(𝑅, PK.seed, PK.root, 𝑀) =

@@ -113,18 +113,18 @@ fn bench_slhdsa_sign(c: &mut Criterion) {
     let mut group = c.benchmark_group("Sign");
     group.throughput(Throughput::Elements(1));
 
-    sign::<SLHDSA_SHA2_128sParams, _>(&mut group);
-    sign::<SLHDSA_SHA2_128fParams, _>(&mut group);
-    sign::<SLHDSA_SHA2_192sParams, _>(&mut group);
-    sign::<SLHDSA_SHA2_192fParams, _>(&mut group);
-    sign::<SLHDSA_SHA2_256sParams, _>(&mut group);
-    sign::<SLHDSA_SHA2_256fParams, _>(&mut group);
-    sign::<SLHDSA_SHAKE_128sParams, _>(&mut group);
-    sign::<SLHDSA_SHAKE_128fParams, _>(&mut group);
-    sign::<SLHDSA_SHAKE_192sParams, _>(&mut group);
-    sign::<SLHDSA_SHAKE_192fParams, _>(&mut group);
-    sign::<SLHDSA_SHAKE_256sParams, _>(&mut group);
-    sign::<SLHDSA_SHAKE_256fParams, _>(&mut group);
+    sign::<SLHDSA_SHA2_128sParams, { SLHDSA_SHA2_128sParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHA2_128fParams, { SLHDSA_SHA2_128fParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHA2_192sParams, { SLHDSA_SHA2_192sParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHA2_192fParams, { SLHDSA_SHA2_192fParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHA2_256sParams, { SLHDSA_SHA2_256sParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHA2_256fParams, { SLHDSA_SHA2_256fParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHAKE_128sParams, { SLHDSA_SHAKE_128sParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHAKE_128fParams, { SLHDSA_SHAKE_128fParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHAKE_192sParams, { SLHDSA_SHAKE_192sParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHAKE_192fParams, { SLHDSA_SHAKE_192fParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHAKE_256sParams, { SLHDSA_SHAKE_256sParams::SIG_LEN }>(&mut group);
+    sign::<SLHDSA_SHAKE_256fParams, { SLHDSA_SHAKE_256fParams::SIG_LEN }>(&mut group);
 
     group.finish();
 }
@@ -133,18 +133,18 @@ fn bench_slhdsa_verify(c: &mut Criterion) {
     let mut group = c.benchmark_group("Verify");
     group.throughput(Throughput::Elements(VERIFY_SIGS as u64));
 
-    verify::<SLHDSA_SHA2_128sParams, _>(&mut group);
-    verify::<SLHDSA_SHA2_128fParams, _>(&mut group);
-    verify::<SLHDSA_SHA2_192sParams, _>(&mut group);
-    verify::<SLHDSA_SHA2_192fParams, _>(&mut group);
-    verify::<SLHDSA_SHA2_256sParams, _>(&mut group);
-    verify::<SLHDSA_SHA2_256fParams, _>(&mut group);
-    verify::<SLHDSA_SHAKE_128sParams, _>(&mut group);
-    verify::<SLHDSA_SHAKE_128fParams, _>(&mut group);
-    verify::<SLHDSA_SHAKE_192sParams, _>(&mut group);
-    verify::<SLHDSA_SHAKE_192fParams, _>(&mut group);
-    verify::<SLHDSA_SHAKE_256sParams, _>(&mut group);
-    verify::<SLHDSA_SHAKE_256fParams, _>(&mut group);
+    verify::<SLHDSA_SHA2_128sParams, { SLHDSA_SHA2_128sParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHA2_128fParams, { SLHDSA_SHA2_128fParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHA2_192sParams, { SLHDSA_SHA2_192sParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHA2_192fParams, { SLHDSA_SHA2_192fParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHA2_256sParams, { SLHDSA_SHA2_256sParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHA2_256fParams, { SLHDSA_SHA2_256fParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHAKE_128sParams, { SLHDSA_SHAKE_128sParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHAKE_128fParams, { SLHDSA_SHAKE_128fParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHAKE_192sParams, { SLHDSA_SHAKE_192sParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHAKE_192fParams, { SLHDSA_SHAKE_192fParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHAKE_256sParams, { SLHDSA_SHAKE_256sParams::SIG_LEN }>(&mut group);
+    verify::<SLHDSA_SHAKE_256fParams, { SLHDSA_SHAKE_256fParams::SIG_LEN }>(&mut group);
 
     group.finish();
 }

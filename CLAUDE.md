@@ -48,6 +48,11 @@ Revisit this section at the first non-alpha release.
 - 2024 edition (set workspace-wide in the root `Cargo.toml`).
 - Minimum Rust is 1.88: `rust-version` in the root `Cargo.toml`, inherited by `bouncycastle-utils` (the crate that
   needs it, for `slice::as_chunks`) and so enforced for every crate that depends on it.
+  No CI job builds on 1.88, so check it by hand after adding code that leans on a recent
+  feature: `rustup run 1.88.0 cargo check --workspace --all-targets --all-features`. An inferred
+  const argument (`f::<T, _>()`) is the one that has slipped through: it needs 1.89, so name the
+  length. On 1.88 that check also warns that SLH-DSA's `check_params` is unused, which it is not
+  (its callers are `const _` items); later compilers do not.
 
 ## Common commands
 
