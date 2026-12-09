@@ -1,0 +1,11 @@
+error: expected `application` or `private` (context-specific is the default)
+ --> tests/ui/class_universal.rs:5:34
+  |
+5 |     #[asn1(implicit = 2, class = universal)]
+  |                                  ^^^^^^^^^
+
+error: `class` needs `explicit = N` or `implicit = N`
+  --> tests/ui/class_universal.rs:11:20
+   |
+11 |     #[asn1(class = application)]
+   |                    ^^^^^^^^^^^

@@ -1,0 +1,15 @@
+error[E0080]: evaluation panicked: constraint is too complex: more than MAX_INTERVALS disjoint intervals
+ --> tests/ui/constraint_too_complex.rs:3:10
+  |
+3 | #[derive(Asn1)]
+  |          ^^^^ evaluation of `<Field as bouncycastle_asn1::DecodeValue<'__asn1>>::decode_value::SET` failed here
+  |
+  = note: this error originates in the derive macro `Asn1` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+error[E0080]: evaluation panicked: constraint is too complex: more than MAX_INTERVALS disjoint intervals
+ --> tests/ui/constraint_too_complex.rs:3:10
+  |
+3 | #[derive(Asn1)]
+  |          ^^^^ evaluation of `<Field as bouncycastle_asn1::EncodeValue>::value_len::SET` failed here
+  |
+  = note: this error originates in the derive macro `Asn1` (in Nightly builds, run with -Z macro-backtrace for more info)

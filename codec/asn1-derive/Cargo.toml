@@ -1,0 +1,16 @@
+[package]
+name = "bouncycastle-asn1-derive"
+version.workspace = true
+edition.workspace = true
+description = "Derive and oid! macros for bouncycastle-asn1"
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+syn = { version = "2", features = ["full", "extra-traits", "visit-mut"] }
+quote = "1"
+proc-macro2 = "1"

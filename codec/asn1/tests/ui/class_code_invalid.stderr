@@ -1,0 +1,45 @@
+error[E0080]: evaluation panicked: universal tags belong to FixedTag impls, not tagging wrappers
+ --> src/types.rs
+  |
+  | explicit_impls!(ExplicitTagged [const CLASS: u8, const N: u32] [CLASS, N] Tag { class: Class::tagging(CLASS), number: N });
+  |                                                                                        ^^^^^^^^^^^^^^^^^^^^^ evaluation of `<bouncycastle_asn1::ExplicitTagged<0, 2, u8> as bouncycastle_asn1::FixedTag>::TAG` failed inside this call
+  |
+note: inside `Class::tagging`
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/identifier.rs
+  |
+  |                 panic!("universal tags belong to FixedTag impls, not tagging wrappers")
+  |                 ----------------------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> tests/ui/class_code_invalid.rs:4:24
+  |
+4 | const UNIVERSAL: Tag = <ExplicitTagged<0, 2, u8> as FixedTag>::TAG;
+  |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0080]: evaluation panicked: a tag class code is 1 (application), 2 (context) or 3 (private)
+ --> src/types.rs
+  |
+  | implicit_impls!(ImplicitTagged [const CLASS: u8, const N: u32] [CLASS, N] Tag { class: Class::tagging(CLASS), number: N });
+  |                                                                                        ^^^^^^^^^^^^^^^^^^^^^ evaluation of `<bouncycastle_asn1::ImplicitTagged<4, 2, u8> as bouncycastle_asn1::FixedTag>::TAG` failed inside this call
+  |
+note: inside `Class::tagging`
+ --> $RUST/core/src/panic.rs
+  |
+  |         $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/identifier.rs
+  |
+  |             None => panic!("a tag class code is 1 (application), 2 (context) or 3 (private)"),
+  |                     ------------------------------------------------------------------------- in this macro invocation
+
+note: erroneous constant encountered
+ --> tests/ui/class_code_invalid.rs:5:27
+  |
+5 | const OUT_OF_RANGE: Tag = <ImplicitTagged<4, 2, u8> as FixedTag>::TAG;
+  |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

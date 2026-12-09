@@ -1,0 +1,17 @@
+error: `tolerate` applies to SEQUENCE and SET structs, not to a CHOICE
+ --> tests/ui/tolerate_misuse.rs:4:8
+  |
+4 | #[asn1(tolerate(encoded_default))]
+  |        ^^^^^^^^
+
+error: expected `encoded_default` or `unsorted_set_of`
+  --> tests/ui/tolerate_misuse.rs:10:17
+   |
+10 | #[asn1(tolerate(none))]
+   |                 ^^^^
+
+error: `tolerate(none)` can't be combined with other tolerances
+  --> tests/ui/tolerate_misuse.rs:17:27
+   |
+17 |     #[asn1(default = 0u8, tolerate(none, encoded_default))]
+   |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

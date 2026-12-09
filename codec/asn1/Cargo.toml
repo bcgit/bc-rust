@@ -1,0 +1,28 @@
+[package]
+name = "bouncycastle-asn1"
+version.workspace = true
+edition.workspace = true
+description = "no_std, no-alloc ASN.1 BER/DER library built on a sans-io tokenizer"
+
+[lints]
+workspace = true
+
+[features]
+default = ["derive"]
+alloc = []
+heapless = ["dep:heapless"]
+derive = ["dep:bouncycastle-asn1-derive"]
+
+[dependencies]
+heapless = { version = "0.9", optional = true, default-features = false }
+bouncycastle-asn1-derive = { workspace = true, optional = true }
+
+[dev-dependencies]
+bouncycastle-asn1-derive.workspace = true
+proptest = "1"
+trybuild = "1"
+criterion.workspace = true
+
+[[bench]]
+name = "asn1_benches"
+harness = false
