@@ -59,7 +59,6 @@ bouncycastle-rng = { workspace = true, features = ["std"] }
 bouncycastle-symmetric = { workspace = true, features = ["std"] }
 bouncycastle-pkix-derive.workspace = true
 proptest = "1"
-trybuild = "1"
 criterion.workspace = true
 
 [[bench]]

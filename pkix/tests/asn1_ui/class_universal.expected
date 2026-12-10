@@ -1,0 +1,2 @@
+error at 5: expected `application` or `private` (context-specific is the default)
+error at 11: `class` needs `explicit = N` or `implicit = N`

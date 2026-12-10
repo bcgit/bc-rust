@@ -1,0 +1,3 @@
+error at 4: `tolerate` applies to SEQUENCE and SET structs, not to a CHOICE
+error at 10: expected `encoded_default` or `unsorted_set_of`
+error at 17: `tolerate(none)` can't be combined with other tolerances

@@ -1,5 +1,0 @@
-error: an extensible CHOICE needs an `Unknown(Any<'a>)` variant
- --> tests/ui/extensible_choice_without_unknown.rs:7:6
-  |
-7 | enum Choice<'a> {
-  |      ^^^^^^

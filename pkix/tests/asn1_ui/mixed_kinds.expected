@@ -1,0 +1,1 @@
+error at 6: invalid constraint: constraints of different kinds (value, SIZE, FROM) can't be combined in one expression; repeat the `constraint` attribute to intersect them
