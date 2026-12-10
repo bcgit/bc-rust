@@ -1,0 +1,62 @@
+//! The DER contents of every identifier constant against the arcs RFC 5754, RFC 3565 and
+//! NIST's AES module give, encoded here from first principles (X.690 Section 8.19).
+
+use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::operator::oid;
+
+fn encode(arcs: &[u32]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut values = vec![40 * arcs[0] + arcs[1]];
+    values.extend_from_slice(&arcs[2..]);
+    for value in values {
+        let mut octets = vec![(value & 0x7F) as u8];
+        let mut rest = value >> 7;
+        while rest != 0 {
+            octets.push((rest & 0x7F) as u8 | 0x80);
+            rest >>= 7;
+        }
+        octets.reverse();
+        out.extend_from_slice(&octets);
+    }
+    out
+}
+
+#[test]
+fn constants_match_the_rfc_arcs() {
+    let expected: [(Oid<'static>, &[u32]); 31] = [
+        (oid::ID_SHA1, &[1, 3, 14, 3, 2, 26]),
+        (oid::ID_SHA224, &[2, 16, 840, 1, 101, 3, 4, 2, 4]),
+        (oid::ID_SHA256, &[2, 16, 840, 1, 101, 3, 4, 2, 1]),
+        (oid::ID_SHA384, &[2, 16, 840, 1, 101, 3, 4, 2, 2]),
+        (oid::ID_SHA512, &[2, 16, 840, 1, 101, 3, 4, 2, 3]),
+        (oid::ID_AES128_CBC, &[2, 16, 840, 1, 101, 3, 4, 1, 2]),
+        (oid::ID_AES192_CBC, &[2, 16, 840, 1, 101, 3, 4, 1, 22]),
+        (oid::ID_AES256_CBC, &[2, 16, 840, 1, 101, 3, 4, 1, 42]),
+        (oid::ID_AES128_CFB, &[2, 16, 840, 1, 101, 3, 4, 1, 4]),
+        (oid::ID_AES192_CFB, &[2, 16, 840, 1, 101, 3, 4, 1, 24]),
+        (oid::ID_AES256_CFB, &[2, 16, 840, 1, 101, 3, 4, 1, 44]),
+        (oid::ID_AES128_WRAP, &[2, 16, 840, 1, 101, 3, 4, 1, 5]),
+        (oid::ID_AES192_WRAP, &[2, 16, 840, 1, 101, 3, 4, 1, 25]),
+        (oid::ID_AES256_WRAP, &[2, 16, 840, 1, 101, 3, 4, 1, 45]),
+        (oid::ID_ALG_HKDF_WITH_SHA256, &[1, 2, 840, 113549, 1, 9, 16, 3, 28]),
+        (oid::ID_ALG_HKDF_WITH_SHA384, &[1, 2, 840, 113549, 1, 9, 16, 3, 29]),
+        (oid::ID_ALG_HKDF_WITH_SHA512, &[1, 2, 840, 113549, 1, 9, 16, 3, 30]),
+        (oid::ID_AES128_GCM, &[2, 16, 840, 1, 101, 3, 4, 1, 6]),
+        (oid::ID_AES192_GCM, &[2, 16, 840, 1, 101, 3, 4, 1, 26]),
+        (oid::ID_AES256_GCM, &[2, 16, 840, 1, 101, 3, 4, 1, 46]),
+        (oid::DH_SINGLE_PASS_STD_DH_SHA224KDF_SCHEME, &[1, 3, 132, 1, 11, 0]),
+        (oid::DH_SINGLE_PASS_STD_DH_SHA256KDF_SCHEME, &[1, 3, 132, 1, 11, 1]),
+        (oid::DH_SINGLE_PASS_STD_DH_SHA384KDF_SCHEME, &[1, 3, 132, 1, 11, 2]),
+        (oid::DH_SINGLE_PASS_STD_DH_SHA512KDF_SCHEME, &[1, 3, 132, 1, 11, 3]),
+        (oid::DH_SINGLE_PASS_COFACTOR_DH_SHA224KDF_SCHEME, &[1, 3, 132, 1, 14, 0]),
+        (oid::DH_SINGLE_PASS_COFACTOR_DH_SHA256KDF_SCHEME, &[1, 3, 132, 1, 14, 1]),
+        (oid::DH_SINGLE_PASS_COFACTOR_DH_SHA384KDF_SCHEME, &[1, 3, 132, 1, 14, 2]),
+        (oid::DH_SINGLE_PASS_COFACTOR_DH_SHA512KDF_SCHEME, &[1, 3, 132, 1, 14, 3]),
+        (oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA256_SCHEME, &[1, 2, 840, 113549, 1, 9, 16, 3, 19]),
+        (oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA384_SCHEME, &[1, 2, 840, 113549, 1, 9, 16, 3, 20]),
+        (oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA512_SCHEME, &[1, 2, 840, 113549, 1, 9, 16, 3, 21]),
+    ];
+    for (oid, arcs) in expected {
+        assert_eq!(oid.as_bytes(), encode(arcs), "{oid}");
+    }
+}

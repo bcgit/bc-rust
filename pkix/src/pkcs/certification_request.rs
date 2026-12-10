@@ -1,0 +1,322 @@
+//! `CertificationRequest`, PKCS #10 as RFC 2986 Section 4 gives it, with its builder.
+
+use crate::PkixError;
+use crate::asn1::{
+    Asn1, BitString, Config, Error, ErrorKind, Oid, SetOf, SetOfIter, SliceReader, WithRaw,
+    encode_to_slice, oid,
+};
+use crate::operator::{
+    ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, zeroized_on_error,
+};
+use crate::x509::{AlgorithmIdentifier, Attribute, Extensions, Name, SubjectPublicKeyInfo};
+
+/// `pkcs-9-at-extensionRequest ::= { pkcs-9 14 }`, with `pkcs-9 ::= { iso(1) member-body(2)
+/// us(840) rsadsi(113549) pkcs(1) 9 }` (RFC 2985 Section 5.4.2).
+pub const ID_EXTENSION_REQUEST: Oid<'static> = oid!("1.2.840.113549.1.9.14");
+
+/// `CertificationRequest ::= SEQUENCE { certificationRequestInfo CertificationRequestInfo,
+/// signatureAlgorithm AlgorithmIdentifier, signature BIT STRING }` (RFC 2986 Section 4.2).
+///
+/// Decoded with [`from_der`](Self::from_der) and checked with
+/// [`verify_signature`](Self::verify_signature); made with [`CertificationRequestBuilder`].
+#[derive(Asn1, Clone, Debug)]
+pub struct CertificationRequest<'a> {
+    /// The signed part, with the exact bytes the signature covers when decoded.
+    pub certification_request_info: WithRaw<'a, CertificationRequestInfo<'a>>,
+    /// The algorithm the subject signed with.
+    pub signature_algorithm: AlgorithmIdentifier<'a>,
+    /// The signature over the DER of `certificationRequestInfo`.
+    pub signature: BitString<'a>,
+}
+
+/// `CertificationRequestInfo ::= SEQUENCE { version INTEGER { v1(0) }, subject Name,
+/// subjectPKInfo SubjectPublicKeyInfo, attributes [0] Attributes }` (RFC 2986 Section 4.1;
+/// the module's tags are IMPLICIT). The version "shall be 0", and another is refused on
+/// decode and encode.
+#[derive(Asn1, Clone, Debug)]
+#[asn1(validate = version_is_v1)]
+pub struct CertificationRequestInfo<'a> {
+    /// `v1(0)`.
+    pub version: u8,
+    /// The name to be certified.
+    pub subject: Name<'a>,
+    /// The public key to be certified.
+    pub subject_pk_info: SubjectPublicKeyInfo<'a>,
+    /// Other information about the subject; the set is always present and may be empty.
+    #[asn1(implicit = 0)]
+    pub attributes: SetOf<'a, Attribute<'a>>,
+}
+
+fn version_is_v1(info: &CertificationRequestInfo<'_>) -> bool {
+    info.version == 0
+}
+
+impl<'a> CertificationRequestInfo<'a> {
+    /// The request information for `subject` and its key, with no attributes.
+    pub fn new(subject: Name<'a>, subject_pk_info: SubjectPublicKeyInfo<'a>) -> Self {
+        CertificationRequestInfo {
+            version: 0,
+            subject,
+            subject_pk_info,
+            attributes: SetOf::from_slice(&[]),
+        }
+    }
+
+    /// The attributes, in their encoded order.
+    pub fn attributes(&self) -> SetOfIter<'a, Attribute<'a>> {
+        self.attributes.iter()
+    }
+
+    /// The extensions the subject asks for: the value of the `extensionRequest` attribute
+    /// (RFC 2985 Section 5.4.2), if there is one.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if an attribute does not decode, the attribute is there twice or
+    /// does not have its one value ([`ErrorKind::ConstraintViolated`]; it is "SINGLE VALUE
+    /// TRUE"), or the value is not an `Extensions`.
+    pub fn extension_request(&self) -> Result<Option<Extensions<'a>>, PkixError> {
+        let mut found = None;
+        for attribute in self.attributes.iter() {
+            let attribute = attribute?;
+            if attribute.r#type != ID_EXTENSION_REQUEST {
+                continue;
+            }
+            let mut values = attribute.values();
+            let (Some(value), None, None) = (values.next(), values.next(), found.take()) else {
+                return Err(Error::new(ErrorKind::ConstraintViolated, 0).into());
+            };
+            found = Some(value?.decode_as::<Extensions<'a>>(&Config::DER)?);
+        }
+        Ok(found)
+    }
+}
+
+/// An `extensionRequest` attribute for `extensions`, encoded into `scratch` and borrowed
+/// from it, to go into a request's attributes.
+///
+/// # Errors
+/// [`PkixError::Asn1`] if `scratch` is too small ([`ErrorKind::InsufficientSize`]) or the
+/// extensions cannot be encoded.
+pub fn extension_request_attribute<'s>(
+    extensions: &Extensions<'_>,
+    scratch: &'s mut [u8],
+) -> Result<Attribute<'s>, PkixError> {
+    let written = {
+        let values = [extensions.clone()];
+        let attribute =
+            AttributeOut { r#type: ID_EXTENSION_REQUEST, values: SetOf::from_slice(&values) };
+        encode_to_slice(&attribute, &mut *scratch)?.len()
+    };
+    let encoded: &'s [u8] = &*scratch;
+    let mut reader = SliceReader::new(encoded.get(..written).unwrap_or(&[]), &Config::DER);
+    let attribute = reader.read::<Attribute<'s>>()?;
+    reader.finish()?;
+    Ok(attribute)
+}
+
+/// An `Attribute` over typed values, encode-only.
+#[derive(Asn1)]
+struct AttributeOut<'a> {
+    r#type: Oid<'a>,
+    values: SetOf<'a, Extensions<'a>>,
+}
+
+impl<'a> CertificationRequest<'a> {
+    /// Decodes a DER certification request, the whole of `der`.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a version that is not
+    /// `v1`, and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+        Self::from_der_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_der_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+        let mut reader = SliceReader::new(der, config);
+        let request = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(request)
+    }
+
+    /// The signed part.
+    pub fn info(&self) -> &CertificationRequestInfo<'a> {
+        &self.certification_request_info.value
+    }
+
+    /// The bytes the signature covers, as decoded.
+    pub fn info_raw(&self) -> &'a [u8] {
+        self.certification_request_info.raw
+    }
+
+    /// Checks the signature with a verifier from `provider`, which for the proof of
+    /// possession a request is (RFC 2986 Section 3, Note 2) holds the request's own
+    /// `subjectPKInfo` key: `signatureAlgorithm` must be one the provider serves, the
+    /// signature whole octets, and the verifier must accept it over the
+    /// `certificationRequestInfo` bytes as decoded. Nothing else about the request is
+    /// checked.
+    ///
+    /// # Errors
+    /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
+    /// [`PkixError::NoSignedBytes`] on a value built rather than decoded, and
+    /// [`PkixError::Signature`] when the value is not the algorithm's form or does not
+    /// verify.
+    pub fn verify_signature<P: ContentVerifierProvider>(
+        &self,
+        provider: &P,
+    ) -> Result<(), PkixError> {
+        if self.signature.unused_bits() != 0 {
+            return Err(PkixError::UnusedBitsInSignature);
+        }
+        let signed = self.info_raw();
+        if signed.is_empty() {
+            return Err(PkixError::NoSignedBytes);
+        }
+        let mut verifier = provider.verifier(&self.signature_algorithm)?;
+        verifier.do_update(signed);
+        verifier.do_verify_final(self.signature.data())
+    }
+}
+
+/// A certification request to be signed: the subject's name and public key, and the
+/// attributes it adds. [`sign_out`](Self::sign_out) signs with the subject's private key
+/// and takes `signatureAlgorithm` from the signer.
+///
+/// ```
+/// use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_ec::P256;
+/// use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+/// use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
+/// use bouncycastle_pkix::pkcs::{CertificationRequest, CertificationRequestBuilder};
+/// use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+/// use bouncycastle_pkix::x509::NameBuilder;
+/// use bouncycastle_rng::DefaultRNG;
+///
+/// let mut rng = DefaultRNG::default();
+/// let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
+/// let mut spki_scratch = [0u8; 128];
+/// let mut name_scratch = [0u8; 64];
+/// let subject = NameBuilder::new(&mut name_scratch).with_common_name("example.org").finish()?;
+///
+/// let der = CertificationRequestBuilder::new(subject, pk.to_spki(&mut spki_scratch)?)
+///     .sign(KeySigner::new(&sk, &mut rng)?)?;
+///
+/// let request = CertificationRequest::from_der(&der)?;
+/// request.verify_signature(&KeyVerifierProvider::new(&pk))?;
+/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// ```
+#[derive(Clone, Debug)]
+pub struct CertificationRequestBuilder<'a> {
+    info: CertificationRequestInfo<'a>,
+}
+
+impl<'a> CertificationRequestBuilder<'a> {
+    /// A request for `subject` and its key, with no attributes.
+    pub fn new(subject: Name<'a>, subject_pk_info: SubjectPublicKeyInfo<'a>) -> Self {
+        CertificationRequestBuilder {
+            info: CertificationRequestInfo::new(subject, subject_pk_info),
+        }
+    }
+
+    /// With `attributes`, which a caller holding a slice of them makes with
+    /// [`SetOf::from_slice`] after [`sort_der_set_of`](crate::asn1::sort_der_set_of); one
+    /// attribute is in order as it is. [`with_extension_request`](Self::with_extension_request)
+    /// sets the usual one.
+    pub fn with_attributes(mut self, attributes: SetOf<'a, Attribute<'a>>) -> Self {
+        self.info.attributes = attributes;
+        self
+    }
+
+    /// With an `extensionRequest` for `extensions` as the request's attributes, encoded into
+    /// `scratch`: the extensions' encoding and about twenty octets more.
+    ///
+    /// ```
+    /// # use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
+    /// # use bouncycastle_digest::sha2::SHA256;
+    /// # use bouncycastle_ec::P256;
+    /// # use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+    /// # use bouncycastle_pkix::operator::KeySigner;
+    /// # use bouncycastle_pkix::pkcs::{CertificationRequest, CertificationRequestBuilder};
+    /// # use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+    /// # use bouncycastle_pkix::x509::{ExtensionsBuilder, KeyUsage, NameBuilder};
+    /// # let mut rng = bouncycastle_rng::DefaultRNG::default();
+    /// # let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
+    /// # let mut spki_scratch = [0u8; 128];
+    /// # let mut name_scratch = [0u8; 64];
+    /// # let subject = NameBuilder::new(&mut name_scratch).with_common_name("example.org").finish()?;
+    /// let mut extensions_scratch = [0u8; 64];
+    /// let extensions = ExtensionsBuilder::new(&mut extensions_scratch)
+    ///     .with_key_usage(true, KeyUsage::digitalSignature)
+    ///     .finish()?;
+    ///
+    /// let mut request_scratch = [0u8; 64];
+    /// let der = CertificationRequestBuilder::new(subject, pk.to_spki(&mut spki_scratch)?)
+    ///     .with_extension_request(&extensions, &mut request_scratch)?
+    ///     .sign(KeySigner::new(&sk, &mut rng)?)?;
+    ///
+    /// let request = CertificationRequest::from_der(&der)?;
+    /// assert_eq!(request.info().extension_request()?, Some(extensions));
+    /// # Ok::<(), bouncycastle_pkix::PkixError>(())
+    /// ```
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if `scratch` is too small ([`ErrorKind::InsufficientSize`]).
+    pub fn with_extension_request(
+        mut self,
+        extensions: &Extensions<'_>,
+        scratch: &'a mut [u8],
+    ) -> Result<Self, PkixError> {
+        let written = {
+            let values = [extensions.clone()];
+            let attributes =
+                [AttributeOut { r#type: ID_EXTENSION_REQUEST, values: SetOf::from_slice(&values) }];
+            encode_to_slice(&SetOf::from_slice(&attributes), &mut *scratch)?.len()
+        };
+        let encoded: &'a [u8] = &*scratch;
+        let mut reader = SliceReader::new(encoded.get(..written).unwrap_or(&[]), &Config::DER);
+        self.info.attributes = reader.read()?;
+        reader.finish()?;
+        Ok(self)
+    }
+
+    /// Signs the request information with `signer`, over the subject's private key, and
+    /// writes the DER `CertificationRequest` into the front of `out`, zeroized first and
+    /// left so on every error, returning its length. `out` must hold the request plus
+    /// [`max_signature_value_len`](ContentSigner::max_signature_value_len) octets of working
+    /// space.
+    ///
+    /// # Errors
+    /// [`PkixError::Signature`] from the signer, and [`PkixError::Asn1`] if `out` is too
+    /// small ([`ErrorKind::InsufficientSize`]) or a value cannot be encoded: attributes that
+    /// are not in DER order ([`ErrorKind::SetOfNotSorted`]) among them.
+    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PkixError> {
+        zeroized_on_error(out, |out| {
+            let signature_algorithm = signer.algorithm_identifier();
+            // The signed bytes are the request information's DER, encoded at the front for
+            // the signer and again inside the request (DER is canonical, so identically).
+            let (front, value) = sign_encoded(&self.info, signer, out)?;
+            let request = CertificationRequest {
+                certification_request_info: WithRaw { value: self.info.clone(), raw: &[] },
+                signature_algorithm,
+                signature: BitString::new(0, value)?,
+            };
+            Ok(encode_to_slice(&request, front)?.len())
+        })
+    }
+
+    /// Signs with `signer` and returns the DER `CertificationRequest`:
+    /// [`sign_out`](Self::sign_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`sign_out`](Self::sign_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PkixError> {
+        use crate::asn1::Encode;
+        let capacity = crate::operator::signed_capacity(self.info.encoded_len()?, &signer, 0)?;
+        crate::operator::written(capacity, |out| self.sign_out(signer, out))
+    }
+}

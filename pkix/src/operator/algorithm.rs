@@ -1,0 +1,62 @@
+//! A signature algorithm as a certificate or CMS structure names it.
+
+use bouncycastle_core::signature_key::SignatureAlgorithm;
+use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
+
+use crate::PkixError;
+use crate::asn1::Oid;
+use crate::x509::AlgorithmIdentifier;
+
+/// A signature algorithm as a certificate names it: its `AlgorithmIdentifier`, the form its
+/// signature takes in the `signatureValue` BIT STRING, converted to and from the
+/// `SIG_LEN`-byte signature the key produces, and the digest a CMS signer pairs with it.
+///
+/// Implemented in [`crate::operator::algorithms`] for the workspace's algorithms; a caller binds
+/// another algorithm by implementing it.
+pub trait PkixSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
+    /// The digest a CMS signer computes over the content by default: for ECDSA the
+    /// signature's own hash, for ML-DSA SHA-512, which RFC 9882 Section 3.3 says "MUST be
+    /// supported" and names for the case without signed attributes.
+    type Digest: HashOneShot + HashAlgParams + AlgorithmOID;
+
+    /// The algorithm's identifier.
+    const ALGORITHM: Oid<'static>;
+
+    /// The most octets a signature value takes: the working space a generator reserves for
+    /// it.
+    const MAX_SIGNATURE_VALUE_LEN: usize;
+
+    /// Writes the signature value's octets for `signature` into the front of `out` and returns
+    /// their length.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] with
+    /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if `out`
+    /// is shorter than [`MAX_SIGNATURE_VALUE_LEN`](Self::MAX_SIGNATURE_VALUE_LEN).
+    fn signature_value_out(signature: &[u8; SIG_LEN], out: &mut [u8]) -> Result<usize, PkixError>;
+
+    /// Reads a signature value back into the key's form, into `out`, and returns `SIG_LEN`.
+    ///
+    /// # Errors
+    /// [`PkixError::Signature`] with
+    /// [`SignatureError::DecodingError`](bouncycastle_core::errors::SignatureError::DecodingError)
+    /// if `value` is not a signature of this algorithm.
+    fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError>;
+
+    /// The context a certificate or CMS signature is made with: none (ECDSA takes no context;
+    /// ML-DSA's is empty, RFC 9881 Section 3).
+    fn no_context<'c>() -> Self::Context<'c>;
+
+    /// The `AlgorithmIdentifier` a signer writes: as provided, the OID with no parameters,
+    /// which is what RFC 5758 Section 3.2 and RFC 9881 Section 2 require of ECDSA and ML-DSA.
+    fn algorithm_identifier() -> AlgorithmIdentifier<'static> {
+        AlgorithmIdentifier::new(Self::ALGORITHM)
+    }
+
+    /// Whether `algorithm` names this algorithm to a verifier: as provided, only
+    /// [`algorithm_identifier`](Self::algorithm_identifier) does. An algorithm whose
+    /// specification has a verifier accept more than one form overrides it.
+    fn is_identified_by(algorithm: &AlgorithmIdentifier<'_>) -> bool {
+        *algorithm == Self::algorithm_identifier()
+    }
+}

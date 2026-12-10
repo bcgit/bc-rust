@@ -328,3 +328,80 @@ fn the_key_one_shots_release_nothing_on_forgery() {
     ));
     assert_eq!(out, [0u8; 32], "decrypt_detached_out must zeroize on a failed tag check");
 }
+
+/// Opens a message with the aad given after the ciphertext, which arrives in `piece`s.
+fn open_late<const TAG_LEN: usize>(
+    nonce: &[u8; 12],
+    aad: &[u8],
+    ct: &[u8],
+    tag: &[u8; TAG_LEN],
+    piece: usize,
+) -> Result<Vec<u8>, SymmetricCipherError> {
+    let key = gcm_key::<TAG_LEN>();
+    let mut dec = key.create_decryptor(nonce);
+    let mut plain = Vec::new();
+    for part in ct.chunks(piece) {
+        let mut out = vec![0u8; dec.do_decrypt_out_len(part.len())];
+        let n = dec.do_decrypt_out(part, &mut out)?;
+        plain.extend_from_slice(&out[..n]);
+    }
+    let mut last = [0xEEu8; TAG_LEN];
+    let n = dec.do_decrypt_final_detached_late_aad_out(aad, tag, &mut last).inspect_err(|_| {
+        assert_eq!(last, [0u8; TAG_LEN], "a refusal leaves the held-back tail zeroized");
+    })?;
+    plain.extend_from_slice(&last[..n]);
+    Ok(plain)
+}
+
+/// The aad given after the ciphertext opens what the aad given before it sealed, at lengths of
+/// both on each side of the block boundaries, and nothing else does.
+#[test]
+fn aad_after_the_ciphertext_opens_the_same_messages() {
+    let bytes: [u8; 400] = core::array::from_fn(|i| (i * 11 + i / 7) as u8);
+    for aad_len in [0usize, 1, 15, 16, 17, 32, 33, 71] {
+        for msg_len in [0usize, 1, 11, 15, 16, 17, 31, 32, 33, 64, 300] {
+            let (aad, message) = (&bytes[..aad_len], &bytes[400 - msg_len..]);
+            let (nonce, ct, tag) = toy_encrypt::<16>(aad, message, [0x3Cu8; 12]);
+            for piece in [1usize, 7, 16, 400] {
+                let opened = open_late(&nonce, aad, &ct, &tag, piece);
+                assert_eq!(opened.as_deref(), Ok(message), "aad {aad_len}, message {msg_len}");
+            }
+
+            let refused = Err(SymmetricCipherError::AEADTagCheckFailed);
+            let mut other_aad = aad.to_vec();
+            other_aad.push(0);
+            assert_eq!(open_late(&nonce, &other_aad, &ct, &tag, 16), refused);
+            if aad_len > 0 {
+                other_aad.truncate(aad_len);
+                other_aad[0] ^= 1;
+                assert_eq!(open_late(&nonce, &other_aad, &ct, &tag, 16), refused);
+                assert_eq!(open_late(&nonce, &[], &ct, &tag, 16), refused);
+            }
+            if msg_len > 0 {
+                let mut other_ct = ct.clone();
+                other_ct[msg_len - 1] ^= 1;
+                assert_eq!(open_late(&nonce, aad, &other_ct, &tag, 16), refused);
+            }
+            let mut other_tag = tag;
+            other_tag[15] ^= 1;
+            assert_eq!(open_late(&nonce, aad, &ct, &other_tag, 16), refused);
+        }
+    }
+    // A shorter tag is the same tag truncated.
+    let (nonce, ct, tag) = toy_encrypt::<12>(b"header", b"twelve octets of tag", [0x3Du8; 12]);
+    assert_eq!(open_late(&nonce, b"header", &ct, &tag, 5).unwrap(), b"twelve octets of tag");
+}
+
+/// The aad is given before the ciphertext or after it, not both.
+#[test]
+fn aad_before_and_after_the_ciphertext_is_a_state_error() {
+    let (nonce, ct, tag) = toy_encrypt::<16>(b"front and back", b"a message", [0x3Eu8; 12]);
+    let key = gcm_key::<16>();
+    let mut dec = key.create_decryptor(&nonce);
+    dec.do_update_aad(b"front").unwrap();
+    dec.do_decrypt_out(&ct, &mut [0u8; 9]).unwrap();
+    let mut last = [0xEEu8; 16];
+    let result = dec.do_decrypt_final_detached_late_aad_out(b" and back", &tag, &mut last);
+    assert!(matches!(result, Err(SymmetricCipherError::StateError(_))), "{result:?}");
+    assert_eq!(last, [0u8; 16]);
+}

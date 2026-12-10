@@ -1,0 +1,92 @@
+//! The object identifiers of the algorithms the operators name that belong to no one format:
+//! the SHA-2 digests (RFC 5754 Section 2) and AES content encryption and key wrap (RFC 3565,
+//! NIST's AES module). Each is checked arc by arc in `tests/operator_oid_tests.rs`.
+
+use crate::asn1::{Oid, oid};
+
+/// `id-sha1 ::= { iso(1) identified-organization(3) oiw(14) secsig(3) algorithms(2) 26 }`
+/// (RFC 4055 Section 2.1).
+pub const ID_SHA1: Oid<'static> = oid!("1.3.14.3.2.26");
+
+/// `id-sha224 ::= { joint-iso-itu-t(2) country(16) us(840) organization(1) gov(101) csor(3)
+/// nistalgorithm(4) hashalgs(2) 4 }` (RFC 5754 Section 2.1).
+pub const ID_SHA224: Oid<'static> = oid!("2.16.840.1.101.3.4.2.4");
+
+/// `id-sha256 ::= { .. hashalgs(2) 1 }` (RFC 5754 Section 2.2).
+pub const ID_SHA256: Oid<'static> = oid!("2.16.840.1.101.3.4.2.1");
+
+/// `id-sha384 ::= { .. hashalgs(2) 2 }` (RFC 5754 Section 2.3).
+pub const ID_SHA384: Oid<'static> = oid!("2.16.840.1.101.3.4.2.2");
+
+/// `id-sha512 ::= { .. hashalgs(2) 3 }` (RFC 5754 Section 2.4).
+pub const ID_SHA512: Oid<'static> = oid!("2.16.840.1.101.3.4.2.3");
+
+/// `id-aes128-CBC ::= { aes 2 }`, with `aes ::= { joint-iso-itu-t(2) country(16) us(840)
+/// organization(1) gov(101) csor(3) nistAlgorithm(4) 1 }` (RFC 3565 Section 4.1).
+pub const ID_AES128_CBC: Oid<'static> = oid!("2.16.840.1.101.3.4.1.2");
+/// `id-aes192-CBC ::= { aes 22 }` (RFC 3565 Section 4.1).
+pub const ID_AES192_CBC: Oid<'static> = oid!("2.16.840.1.101.3.4.1.22");
+/// `id-aes256-CBC ::= { aes 42 }` (RFC 3565 Section 4.1).
+pub const ID_AES256_CBC: Oid<'static> = oid!("2.16.840.1.101.3.4.1.42");
+
+/// `id-aes128-CFB ::= { aes 4 }` (NIST's AES module, `aes1.asn`), the segment size being the
+/// `numberOfBits` of its `CFBParameters`.
+pub const ID_AES128_CFB: Oid<'static> = oid!("2.16.840.1.101.3.4.1.4");
+/// `id-aes192-CFB ::= { aes 24 }` (NIST's AES module).
+pub const ID_AES192_CFB: Oid<'static> = oid!("2.16.840.1.101.3.4.1.24");
+/// `id-aes256-CFB ::= { aes 44 }` (NIST's AES module).
+pub const ID_AES256_CFB: Oid<'static> = oid!("2.16.840.1.101.3.4.1.44");
+
+/// `id-aes128-wrap ::= { aes 5 }` (RFC 3565 Section 2.3.2).
+pub const ID_AES128_WRAP: Oid<'static> = oid!("2.16.840.1.101.3.4.1.5");
+/// `id-aes192-wrap ::= { aes 25 }` (RFC 3565 Section 2.3.2).
+pub const ID_AES192_WRAP: Oid<'static> = oid!("2.16.840.1.101.3.4.1.25");
+/// `id-aes256-wrap ::= { aes 45 }` (RFC 3565 Section 2.3.2).
+pub const ID_AES256_WRAP: Oid<'static> = oid!("2.16.840.1.101.3.4.1.45");
+
+/// `id-alg-hkdf-with-sha256 ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
+/// pkcs-9(9) smime(16) alg(3) 28 }` (RFC 8619 Section 2); parameters absent, as for the two
+/// below.
+pub const ID_ALG_HKDF_WITH_SHA256: Oid<'static> = oid!("1.2.840.113549.1.9.16.3.28");
+/// `id-alg-hkdf-with-sha384 ::= { .. alg(3) 29 }` (RFC 8619 Section 2).
+pub const ID_ALG_HKDF_WITH_SHA384: Oid<'static> = oid!("1.2.840.113549.1.9.16.3.29");
+/// `id-alg-hkdf-with-sha512 ::= { .. alg(3) 30 }` (RFC 8619 Section 2).
+pub const ID_ALG_HKDF_WITH_SHA512: Oid<'static> = oid!("1.2.840.113549.1.9.16.3.30");
+
+/// `id-aes128-GCM ::= { aes 6 }` (RFC 5084 Section 3.2), with `GCMParameters`, as for the
+/// two below.
+pub const ID_AES128_GCM: Oid<'static> = oid!("2.16.840.1.101.3.4.1.6");
+/// `id-aes192-GCM ::= { aes 26 }` (RFC 5084 Section 3.2).
+pub const ID_AES192_GCM: Oid<'static> = oid!("2.16.840.1.101.3.4.1.26");
+/// `id-aes256-GCM ::= { aes 46 }` (RFC 5084 Section 3.2).
+pub const ID_AES256_GCM: Oid<'static> = oid!("2.16.840.1.101.3.4.1.46");
+
+/// `dhSinglePass-stdDH-sha224kdf-scheme ::= { secg-scheme 11 0 }` (RFC 5753 Section 7.1.4):
+/// ephemeral-static ECDH with the X9.63 KDF over the hash named, the key wrap as the
+/// parameters, as for the seven below.
+pub const DH_SINGLE_PASS_STD_DH_SHA224KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.11.0");
+/// `dhSinglePass-stdDH-sha256kdf-scheme ::= { secg-scheme 11 1 }`.
+pub const DH_SINGLE_PASS_STD_DH_SHA256KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.11.1");
+/// `dhSinglePass-stdDH-sha384kdf-scheme ::= { secg-scheme 11 2 }`.
+pub const DH_SINGLE_PASS_STD_DH_SHA384KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.11.2");
+/// `dhSinglePass-stdDH-sha512kdf-scheme ::= { secg-scheme 11 3 }`.
+pub const DH_SINGLE_PASS_STD_DH_SHA512KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.11.3");
+/// `dhSinglePass-cofactorDH-sha224kdf-scheme ::= { secg-scheme 14 0 }`.
+pub const DH_SINGLE_PASS_COFACTOR_DH_SHA224KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.14.0");
+/// `dhSinglePass-cofactorDH-sha256kdf-scheme ::= { secg-scheme 14 1 }`.
+pub const DH_SINGLE_PASS_COFACTOR_DH_SHA256KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.14.1");
+/// `dhSinglePass-cofactorDH-sha384kdf-scheme ::= { secg-scheme 14 2 }`.
+pub const DH_SINGLE_PASS_COFACTOR_DH_SHA384KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.14.2");
+/// `dhSinglePass-cofactorDH-sha512kdf-scheme ::= { secg-scheme 14 3 }`.
+pub const DH_SINGLE_PASS_COFACTOR_DH_SHA512KDF_SCHEME: Oid<'static> = oid!("1.3.132.1.14.3");
+
+/// `dhSinglePass-stdDH-hkdf-sha256-scheme ::= { smime-alg 19 }` (RFC 8418 Section 7): ECDH
+/// with HKDF over the hash named, the key wrap as the parameters, as for the two below.
+pub const DH_SINGLE_PASS_STD_DH_HKDF_SHA256_SCHEME: Oid<'static> =
+    oid!("1.2.840.113549.1.9.16.3.19");
+/// `dhSinglePass-stdDH-hkdf-sha384-scheme ::= { smime-alg 20 }`.
+pub const DH_SINGLE_PASS_STD_DH_HKDF_SHA384_SCHEME: Oid<'static> =
+    oid!("1.2.840.113549.1.9.16.3.20");
+/// `dhSinglePass-stdDH-hkdf-sha512-scheme ::= { smime-alg 21 }`.
+pub const DH_SINGLE_PASS_STD_DH_HKDF_SHA512_SCHEME: Oid<'static> =
+    oid!("1.2.840.113549.1.9.16.3.21");

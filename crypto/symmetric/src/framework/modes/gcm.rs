@@ -141,6 +141,10 @@
 //! assert_eq!(pt, message);
 //! ```
 //!
+//! A decryptor that learns the aad only after the ciphertext, as a reader of CMS
+//! authenticated-enveloped-data does, gives all of it to
+//! [`GCMWorker::do_decrypt_final_detached_late_aad_out`] in place of `do_update_aad`.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! ## Nonce uniqueness
@@ -188,7 +192,7 @@ use crate::{Decrypting, Direction, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{
     AEADDecryptMode, AEADEncryptMode, AEADInPlaceDecryptMode, AEADInPlaceEncryptMode,
-    BlockPermutation, ElectronicCodeBook, KeyStream, Mode,
+    BlockPermutation, ElectronicCodeBook, KeyStream, Mode, finish_token,
 };
 use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -718,6 +722,60 @@ where
     }
 }
 
+impl<'k, P, const TAG_LEN: usize> GCMWorker<'k, P, Decrypting, TAG_LEN>
+where
+    P: BlockPermutation<16> + ModeNames,
+{
+    /// [`do_decrypt_final_detached_out`](AEADCipherDecryptor::do_decrypt_final_detached_out)
+    /// for a message whose additional authenticated data is known only after its ciphertext,
+    /// as CMS authenticated-enveloped-data's is (RFC 5083 Section 2.1 puts `authAttrs` after
+    /// the content): `aad` is all of it, and none may have been given to
+    /// [`do_update_aad`](AEADCipherDecryptor::do_update_aad). The tag is the one Algorithm 5
+    /// computes over `aad` and the ciphertext; see `Ghash::prepend` for how.
+    ///
+    /// # Errors
+    /// [`SymmetricCipherError::StateError`] if this worker was given additional authenticated
+    /// data before, or `aad` is longer than Sec 5.2.1.1 allows, and
+    /// [`SymmetricCipherError::AEADTagCheckFailed`] if the tag does not verify. `plaintext`
+    /// is left zeroized.
+    pub fn do_decrypt_final_detached_late_aad_out(
+        mut self,
+        aad: &[u8],
+        tag: &[u8; TAG_LEN],
+        plaintext: &mut [u8; TAG_LEN],
+    ) -> Result<usize, SymmetricCipherError> {
+        plaintext.fill(0);
+        if self.aad_len != 0 {
+            return Err(SymmetricCipherError::StateError(
+                "GCM: additional authenticated data given both before and after the ciphertext",
+            ));
+        }
+        if aad.len() as u64 > MAX_AAD_LEN {
+            return Err(SymmetricCipherError::StateError(
+                "GCM: additional authenticated data longer than SP 800-38D Sec 5.2.1.1's \
+                 2^64 - 1 bits",
+            ));
+        }
+        let n = self.tail_len;
+        self.accepts_data(n)?;
+        plaintext[..n].copy_from_slice(&self.tail[..n]);
+        self.decrypt_inplace(&mut plaintext[..n])?;
+
+        // The hash so far is over `C || 0^u` alone (Algorithm 5 step 6 with an empty `A`):
+        // `A || 0^v` goes in front of its ceil(len(C) / 128) blocks.
+        self.begin_data_if_needed();
+        self.ghash.pad_to_block();
+        self.ghash.prepend(aad, self.data_len.div_ceil(16));
+        self.aad_len = aad.len() as u64;
+
+        if let Err(e) = self.finish(&finish_token(), tag) {
+            plaintext.fill(0);
+            return Err(e);
+        }
+        Ok(n)
+    }
+}
+
 impl<'k, P, const TAG_LEN: usize> SymmetricCipherDecryptor<GCM_NONCE_LEN, TAG_LEN>
     for GCMWorker<'k, P, Decrypting, TAG_LEN>
 where
@@ -1089,6 +1147,41 @@ pub(super) mod ghash {
             self.pending_len = 0;
         }
 
+        /// Accounts for `front`, zero-padded to whole blocks, as having been absorbed before the
+        /// `blocks` blocks this hash has taken from its start, with nothing pending.
+        ///
+        /// Sec 6.4: GHASH "calculates X1.H^m (+) X2.H^(m-1) (+) ... (+) Xm.H", so the hash of
+        /// `F || X` is the hash of `F` times `H^blocks`, plus the hash of `X`: each block of `F`
+        /// sits `blocks` places further from the end. The power is by square and multiply over
+        /// `blocks`, which is a length and not secret; the products are constant time.
+        pub(in crate::framework::modes) fn prepend(&mut self, front: &[u8], blocks: u64) {
+            debug_assert_eq!(self.pending_len, 0, "caller must pad_to_block before prepend");
+            let mut hashed = Ghash {
+                h: self.h.clone(),
+                y: Secret::new(),
+                pending: Secret::new(),
+                pending_len: 0,
+            };
+            hashed.update(front);
+            hashed.pad_to_block();
+
+            // `1 || 0^127` is the field's one (Sec 6.3's bit order).
+            let mut power: Secret<Block> = Secret::new();
+            power[0] = 1 << 63;
+            let mut square = self.h.clone();
+            let mut remaining = blocks;
+            while remaining != 0 {
+                if remaining & 1 == 1 {
+                    *power = mul(&power, &square);
+                }
+                *square = mul(&square, &square);
+                remaining >>= 1;
+            }
+            *hashed.y = mul(&hashed.y, &power);
+            self.y[0] ^= hashed.y[0];
+            self.y[1] ^= hashed.y[1];
+        }
+
         /// Appends `[aad_bits]_64 || [data_bits]_64` (Algorithm 4 step 5's final block) and writes
         /// `Y_m`, i.e. `S`, to `out` -- a `Secret`, since `S` is the tag with its mask removed.
         ///
@@ -1250,6 +1343,40 @@ pub(super) mod ghash {
             }
             // Silence the unused full-message `y` computed above; it documents the general recurrence.
             let _ = y;
+        }
+
+        /// A front accounted for afterwards gives the hash of the two in order, at every pair of
+        /// lengths around the block boundaries and for a rear of many blocks.
+        #[test]
+        fn prepend_is_absorbing_the_front_first() {
+            let h_bytes: [u8; 16] = core::array::from_fn(|i| 0xa5 ^ (i as u8 * 17));
+            let bytes: [u8; 700] = core::array::from_fn(|i| (i * 7 + i / 13) as u8);
+            let rears = [0usize, 1, 15, 16, 17, 32, 33, 100, 16 * 37, 699];
+            for front_len in [0usize, 1, 15, 16, 17, 31, 32, 48, 65] {
+                for rear_len in rears {
+                    let (front, rear) = (&bytes[..front_len], &bytes[700 - rear_len..]);
+                    let mut in_order = Ghash::new(&h_bytes);
+                    in_order.update(front);
+                    in_order.pad_to_block();
+                    in_order.update(rear);
+                    in_order.pad_to_block();
+                    let mut expected: Secret<[u8; 16]> = Secret::new();
+                    in_order.finish(
+                        &finish_token(),
+                        8 * front_len as u64,
+                        8 * rear_len as u64,
+                        &mut expected,
+                    );
+
+                    let mut late = Ghash::new(&h_bytes);
+                    late.update(rear);
+                    late.pad_to_block();
+                    late.prepend(front, rear_len.div_ceil(16) as u64);
+                    let mut s: Secret<[u8; 16]> = Secret::new();
+                    late.finish(&finish_token(), 8 * front_len as u64, 8 * rear_len as u64, &mut s);
+                    assert_eq!(*s, *expected, "front {front_len}, rear {rear_len}");
+                }
+            }
         }
 
         /// Chunking independence: absorbing a 100-byte message in one call must equal absorbing it in

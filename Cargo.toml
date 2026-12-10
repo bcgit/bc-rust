@@ -1,5 +1,5 @@
 [workspace]
-members = ["cli", "codec/*", "codec/asn1/no-alloc-check", "crypto/*", "mem_usage_benches"]
+members = ["cli", "pkix", "pkix/derive", "pkix/no-alloc-check", "crypto/*", "mem_usage_benches"]
 
 [workspace.package]
 edition = "2024"
@@ -29,8 +29,8 @@ chunks_exact_to_as_chunks = "allow"
 
 # *** Internal Dependencies ***
 bouncycastle = { path = "./", default-features = false }
-bouncycastle-asn1 = { path = "./codec/asn1" }
-bouncycastle-asn1-derive = { path = "./codec/asn1-derive" }
+bouncycastle-pkix = { path = "./pkix", default-features = false }
+bouncycastle-pkix-derive = { path = "./pkix/derive" }
 bouncycastle-symmetric = { path = "./crypto/symmetric", default-features = false }
 bouncycastle-digest = { path = "./crypto/digest", default-features = false }
 bouncycastle-core = { path = "crypto/core", default-features = false }

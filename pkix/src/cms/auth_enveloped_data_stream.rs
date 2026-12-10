@@ -1,0 +1,432 @@
+//! Authenticated-enveloped-data written and read a piece at a time.
+//!
+//! The authenticated attributes follow the content in the message and precede it in the
+//! cipher's input (RFC 5083 Section 2.2), so the decrypting worker is given them at the
+//! end, with the tag.
+
+use crate::asn1::{
+    Asn1, Config, OctetString, Oid, SetOf, SetOfIter, Tag, WithRaw, decode_from_slice,
+};
+use crate::operator::{
+    AeadDecryptStream, AeadEncryptStream, InputAeadDecryptorProvider, MAX_STREAM_FINAL_LEN,
+    OutputAeadEncryptor, zeroized_on_error,
+};
+use crate::scratch::Scratch;
+use crate::x509::AlgorithmIdentifier;
+
+use crate::cms::auth_enveloped_data::AuthEnvelopedDataBuilder;
+use crate::cms::create::{Attribute, AttributeSet};
+use crate::cms::enveloped_data::RecipientIdentifier;
+use crate::cms::enveloped_data::{OriginatorInfo, RecipientInfo};
+use crate::cms::error::CmsError;
+use crate::cms::oid::{ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_DATA};
+use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
+use crate::cms::signed_data::SignedAttributes;
+use crate::cms::stream::{
+    Opening, Out, Piece, SEGMENT_OVERHEAD, Scanner, Seen, Segments, StreamEvent, StreamStep,
+    malformed,
+};
+
+/// The longest tag written or read here.
+const MAX_MAC_LEN: usize = 32;
+
+impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
+    /// Writes the start of a BER `ContentInfo`, everything before the encrypted content,
+    /// into the front of `out`, and returns its length with the writer for the content.
+    /// `encryptor` is the one the recipients were added with and `stream` the one worker
+    /// of its [`stream_key`](OutputAeadEncryptor::stream_key), which is given the
+    /// authenticated attributes here.
+    ///
+    /// # Errors
+    /// As [`finish_out`](Self::finish_out); `out` is left zeroized.
+    pub fn start_stream_out<E: OutputAeadEncryptor, S: AeadEncryptStream>(
+        self,
+        encryptor: &E,
+        stream: &mut S,
+        out: &mut [u8],
+    ) -> Result<(usize, AuthEnvelopedDataStreamWriter), CmsError> {
+        let attributes = self.content_type_attribute;
+        let originator = self.originator;
+        let len = zeroized_on_error(out, |out| {
+            self.recipients.finish(0, |recipients, _| {
+                let mut out = Out::new(out);
+                // ContentInfo, its contentType, [0] EXPLICIT, AuthEnvelopedData.
+                out.bytes(&[0x30, 0x80])?;
+                out.value(&ID_CT_AUTH_ENVELOPED_DATA)?;
+                out.bytes(&[0xa0, 0x80, 0x30, 0x80])?;
+                // "It MUST be set to 0."
+                out.value(&0u8)?;
+                out.originator(&originator)?;
+                out.value(&recipients)?;
+                // EncryptedContentInfo, as far as encryptedContent [0] IMPLICIT, a
+                // constructed OCTET STRING.
+                out.bytes(&[0x30, 0x80])?;
+                out.value(&ID_DATA)?;
+                out.value(&encryptor.algorithm_identifier())?;
+                out.bytes(&[0xa0, 0x80])?;
+                if attributes {
+                    // The AAD is the attributes under their SET tag (Section 2.2).
+                    let mut aad = [0u8; 32];
+                    let attributes = [Attribute::ContentType(ID_DATA)];
+                    let aad = crate::asn1::encode_to_slice(&AttributeSet(&attributes), &mut aad)?;
+                    stream.update_aad(aad)?;
+                }
+                Ok(out.len())
+            })
+        })?;
+        Ok((len, AuthEnvelopedDataStreamWriter { attributes }))
+    }
+}
+
+/// Writes the content and the end of an authenticated-enveloped-data message begun by
+/// [`AuthEnvelopedDataBuilder::start_stream_out`].
+pub struct AuthEnvelopedDataStreamWriter {
+    attributes: bool,
+}
+
+impl AuthEnvelopedDataStreamWriter {
+    /// The most [`finish_out`](Self::finish_out) writes.
+    pub const FINISH_LEN: usize = SEGMENT_OVERHEAD + MAX_STREAM_FINAL_LEN + 32 + MAX_MAC_LEN + 12;
+
+    /// Encrypts `content` with `stream` and writes what that produces, as one segment,
+    /// into the front of `out`, which must hold [`SEGMENT_OVERHEAD`] more than
+    /// [`AeadEncryptStream::update_out_len`] of it. Returns the length written.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] with `InsufficientSize`, and the cipher's own.
+    pub fn update_out<S: AeadEncryptStream>(
+        &mut self,
+        stream: &mut S,
+        content: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, CmsError> {
+        let mut out = Out::new(out);
+        out.segment(|body| stream.update_out(content, body))?;
+        Ok(out.len())
+    }
+
+    /// Writes the end of the ciphertext, the authenticated attributes, the tag and the
+    /// end of the message into the front of `out`, at most
+    /// [`FINISH_LEN`](Self::FINISH_LEN) octets, and returns the length.
+    ///
+    /// # Errors
+    /// As [`update_out`](Self::update_out).
+    pub fn finish_out<S: AeadEncryptStream>(
+        self,
+        stream: S,
+        out: &mut [u8],
+    ) -> Result<usize, CmsError> {
+        let mut mac = [0u8; MAX_MAC_LEN];
+        let mut mac_len = 0;
+        let mut out = Out::new(out);
+        out.segment(|body| {
+            let (len, tag_len) = stream.finish_out(body, &mut mac)?;
+            mac_len = tag_len;
+            Ok::<_, CmsError>(len)
+        })?;
+        // encryptedContent, EncryptedContentInfo.
+        out.ends(2)?;
+        if self.attributes {
+            // authAttrs [1] IMPLICIT: the SET under the context tag.
+            let attributes = [Attribute::ContentType(ID_DATA)];
+            let mut encoded = [0u8; 32];
+            let encoded = crate::asn1::encode_to_slice(&AttributeSet(&attributes), &mut encoded)?;
+            out.bytes(&[0xa1])?;
+            out.bytes(encoded.get(1..).unwrap_or(&[]))?;
+        }
+        out.value(&OctetString::new(mac.get(..mac_len).unwrap_or(&[])))?;
+        // AuthEnvelopedData, [0], ContentInfo.
+        out.ends(3)?;
+        Ok(out.len())
+    }
+}
+
+/// What an authenticated-enveloped-data message has before its content:
+/// `AuthEnvelopedData`'s version, originator and recipients, and `EncryptedContentInfo`'s
+/// type and algorithm (RFC 5083 Section 2.1).
+#[derive(Asn1, Clone, Debug)]
+pub struct AuthEnvelopedDataHeader<'a> {
+    /// The syntax version: "It MUST be set to 0." It is not interpreted.
+    pub version: u8,
+    /// The originator's certificates and CRLs.
+    #[asn1(implicit = 0)]
+    pub originator_info: Option<OriginatorInfo<'a>>,
+    /// The per-recipient information.
+    pub recipient_infos: SetOf<'a, RecipientInfo<'a>>,
+    /// The type of the content that was encrypted.
+    pub content_type: Oid<'a>,
+    /// The content-authenticated-encryption algorithm, with its parameters.
+    pub content_encryption_algorithm: AlgorithmIdentifier<'a>,
+}
+
+impl<'a> AuthEnvelopedDataHeader<'a> {
+    /// The recipients.
+    pub fn recipients(&self) -> SetOfIter<'a, RecipientInfo<'a>> {
+        self.recipient_infos.iter()
+    }
+
+    /// The entry for the recipient whose certificate `rid` names, whatever its kind.
+    ///
+    /// # Errors
+    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// malformed.
+    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CmsError> {
+        recipient_for(self.recipients(), rid)
+    }
+
+    /// The entry for the key-encryption key `key_identifier` names.
+    ///
+    /// # Errors
+    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// malformed.
+    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CmsError> {
+        recipient_for_kek(self.recipients(), key_identifier)
+    }
+
+    /// The content cipher under the key `unwrapper` recovers from `recipient`: its worker
+    /// decrypts the content as the reader hands it out.
+    ///
+    /// # Errors
+    /// As [`AuthEnvelopedData::decrypt_out`](crate::cms::AuthEnvelopedData::decrypt_out), before the decryption.
+    pub fn stream_key<U, P, Kind>(
+        &self,
+        recipient: &Recipient<'_>,
+        unwrapper: &U,
+        provider: &P,
+    ) -> Result<P::StreamKey, CmsError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+        P: InputAeadDecryptorProvider,
+    {
+        let algorithm = &self.content_encryption_algorithm;
+        unwrapper.content_key(recipient, |key| Ok(provider.stream_key(algorithm, key)?))
+    }
+}
+
+/// What follows the content: `authAttrs [1] IMPLICIT AuthAttributes OPTIONAL, mac
+/// MessageAuthenticationCode`, as the reader captured it.
+#[derive(Asn1)]
+struct Trailer<'a> {
+    /// Captured under the SET tag, which is how they are authenticated.
+    auth_attrs: Option<WithRaw<'a, SignedAttributes<'a>>>,
+    mac: OctetString<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum State {
+    /// The fields of `AuthEnvelopedData`, before `EncryptedContentInfo`.
+    Fields,
+    /// The fields of `EncryptedContentInfo`, before the content.
+    Info,
+    Content(Segments),
+    /// What is left of `EncryptedContentInfo` after the content.
+    AfterContent,
+    /// The attributes and the tag.
+    Tail,
+    /// What follows `AuthEnvelopedData`.
+    Closing,
+}
+
+/// Reads an authenticated-enveloped-data message a piece at a time, BER or DER:
+/// [`step`](Self::step) is given the input as it arrives and reports the header, then
+/// the encrypted content in pieces, then the end, after which
+/// [`finish_out`](Self::finish_out) checks the tag. `scratch` holds the header and the
+/// attributes as encoded.
+///
+/// The unauthenticated attributes are passed over.
+pub struct AuthEnvelopedDataStreamReader<'s> {
+    scanner: Scanner<'s>,
+    opening: Opening,
+    state: State,
+    header: (usize, usize),
+    trailer: (usize, usize),
+}
+
+impl<'s> AuthEnvelopedDataStreamReader<'s> {
+    /// A reader at the start of a message.
+    pub fn new(scratch: &'s mut [u8]) -> Self {
+        Self::over(Scratch::Fixed(scratch))
+    }
+
+    /// As [`new`](Self::new), with a scratch that is lengthened to what the message has
+    /// around its content: an empty `Vec` will do. Nothing bounds that, so a message of
+    /// unknown origin is better read over a slice.
+    #[cfg(feature = "alloc")]
+    pub fn new_growing(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
+        Self::over(Scratch::Growing(scratch))
+    }
+
+    fn over(scratch: Scratch<'s>) -> Self {
+        AuthEnvelopedDataStreamReader {
+            scanner: Scanner::new(scratch),
+            opening: Opening::ContentInfo,
+            state: State::Fields,
+            header: (0, 0),
+            trailer: (0, 0),
+        }
+    }
+
+    /// Reads on from `input`, as
+    /// [`EnvelopedDataStreamReader::step`](crate::cms::EnvelopedDataStreamReader::step)
+    /// does.
+    ///
+    /// # Errors
+    /// [`CmsError::NotAuthEnvelopedData`] for another content type, [`CmsError::Asn1`]
+    /// for a message that is not an authenticated-enveloped-data one, is cut short, or
+    /// has a header and attributes longer than the scratch (`InsufficientSize`).
+    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+        let (opening, state) = (&mut self.opening, &mut self.state);
+        let (header, trailer) = (&mut self.header, &mut self.trailer);
+        self.scanner.step(input, eof, |scanner, seen, raw| {
+            if *opening != Opening::Open {
+                let wrong = CmsError::NotAuthEnvelopedData;
+                opening.advance(scanner, &seen, raw, &ID_CT_AUTH_ENVELOPED_DATA, wrong)?;
+                return Ok(None);
+            }
+            match (*state, seen) {
+                (State::Fields, Seen::Start(tag, true, 3)) if tag == Tag::SEQUENCE => {
+                    *state = State::Info;
+                }
+                (State::Fields, Seen::Start(_, _, 3)) => scanner.capture(raw, 3)?,
+                (State::Info, Seen::Start(tag, _, 4)) if tag == Tag::context(0) => {
+                    *header = scanner.seal()?;
+                    *state = State::Content(Segments::at(4));
+                    return Ok(Some(StreamEvent::Header));
+                }
+                (State::Info, Seen::Start(_, _, 4)) => scanner.capture(raw, 4)?,
+                (State::Fields | State::Info | State::Tail, Seen::Captured) => {}
+                // No encryptedContent: it is "supplied by other means".
+                (State::Info, Seen::Finish(3)) => {
+                    *header = scanner.seal()?;
+                    *state = State::Tail;
+                    return Ok(Some(StreamEvent::Header));
+                }
+                (State::Content(segments), seen) => match segments.take(scanner, seen)? {
+                    Piece::Framing => {}
+                    Piece::Content(bytes) => return Ok(Some(StreamEvent::Content(bytes))),
+                    Piece::End => *state = State::AfterContent,
+                },
+                (State::AfterContent, Seen::Finish(3)) => *state = State::Tail,
+                // unauthAttrs [2].
+                (State::Tail, Seen::Start(tag, _, 3)) if tag == Tag::context(2) => {
+                    scanner.skip()?;
+                }
+                // authAttrs [1], kept as the SET the tag is computed over.
+                (State::Tail, Seen::Start(tag, true, 3)) if tag == Tag::context(1) => {
+                    scanner.capture_as(raw, 3, 0x31)?;
+                }
+                (State::Tail, Seen::Start(_, _, 3)) => scanner.capture(raw, 3)?,
+                (State::Tail, Seen::Finish(3)) => {}
+                (State::Tail, Seen::Finish(2)) => {
+                    *trailer = scanner.seal()?;
+                    *state = State::Closing;
+                }
+                (State::Closing, Seen::Finish(1)) => {}
+                (State::Closing, Seen::Finish(0)) => scanner.finish(),
+                _ => return Err(malformed(scanner.position())),
+            }
+            Ok(None)
+        })
+    }
+
+    /// The header, once [`step`](Self::step) has reported it.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] if what precedes the content is not an
+    /// authenticated-enveloped-data message's.
+    pub fn header(&self) -> Result<AuthEnvelopedDataHeader<'_>, CmsError> {
+        Ok(decode_from_slice(self.scanner.sealed(self.header), &Config::BER)?)
+    }
+
+    /// The content cipher for the recipient `rid` names, once [`step`](Self::step) has
+    /// reported the header: [`AuthEnvelopedDataHeader::recipient_for`] and then
+    /// [`stream_key`](AuthEnvelopedDataHeader::stream_key).
+    ///
+    /// # Errors
+    /// Those of the two, and of [`header`](Self::header).
+    pub fn stream_key_for<U, P, Kind>(
+        &self,
+        rid: &RecipientIdentifier<'_>,
+        unwrapper: &U,
+        provider: &P,
+    ) -> Result<P::StreamKey, CmsError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+        P: InputAeadDecryptorProvider,
+    {
+        let header = self.header()?;
+        header.stream_key(&header.recipient_for(rid)?, unwrapper, provider)
+    }
+
+    /// As [`stream_key_for`](Self::stream_key_for), for the recipient who holds the
+    /// key-encryption key `key_identifier` names.
+    ///
+    /// # Errors
+    /// As [`stream_key_for`](Self::stream_key_for).
+    pub fn stream_key_for_kek<U, P, Kind>(
+        &self,
+        key_identifier: &[u8],
+        unwrapper: &U,
+        provider: &P,
+    ) -> Result<P::StreamKey, CmsError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+        P: InputAeadDecryptorProvider,
+    {
+        let header = self.header()?;
+        header.stream_key(&header.recipient_for_kek(key_identifier)?, unwrapper, provider)
+    }
+
+    fn trailer(&self) -> Result<Trailer<'_>, CmsError> {
+        Ok(decode_from_slice(self.scanner.sealed(self.trailer), &Config::BER)?)
+    }
+
+    /// The authenticated attributes, once [`step`](Self::step) has reported the end.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] if what follows the content is not attributes and a tag.
+    pub fn auth_attrs(&self) -> Result<Option<SignedAttributes<'_>>, CmsError> {
+        Ok(self.trailer()?.auth_attrs.map(|attributes| attributes.value))
+    }
+
+    /// Checks the tag, once [`step`](Self::step) has reported the end: `stream` is the
+    /// worker the content was decrypted with. Writes the end of the plaintext into the
+    /// front of `out` and returns its length. Only then is what the worker released the
+    /// message's.
+    ///
+    /// # Errors
+    /// [`CmsError::ContentTypeMismatch`] and [`CmsError::NoAuthenticatedAttributes`] as
+    /// the whole-buffer API, [`CmsError::Asn1`] if the attributes are not DER, and
+    /// [`CmsError::X509`] if the tag does not verify. `out` is left zeroized.
+    pub fn finish_out<S: AeadDecryptStream>(
+        &self,
+        stream: S,
+        out: &mut [u8],
+    ) -> Result<usize, CmsError> {
+        out.fill(0);
+        let trailer = self.trailer()?;
+        let content_type = self.header()?.content_type;
+        let aad = match &trailer.auth_attrs {
+            Some(WithRaw { value: attributes, raw }) => {
+                let stated = attributes.get(&ID_CONTENT_TYPE)?.is_some();
+                if stated && attributes.content_type()? != content_type {
+                    return Err(CmsError::ContentTypeMismatch);
+                }
+                // The additional authenticated data is the DER encoding (Section 2.2),
+                // which what was captured is when its length is in the shortest form.
+                let (header, header_len) = attributes.header_for_signature();
+                let header = header.get(..header_len).unwrap_or(&[]);
+                if !raw.starts_with(header) || raw.len() != header_len + attributes.contents().len()
+                {
+                    return Err(malformed(0));
+                }
+                *raw
+            }
+            // "The authAttrs MUST be present if the content type carried in
+            // EncryptedContentInfo is not id-data."
+            None if content_type != ID_DATA => return Err(CmsError::NoAuthenticatedAttributes),
+            None => &[],
+        };
+        Ok(stream.finish_out(aad, trailer.mac.as_bytes(), out)?)
+    }
+}

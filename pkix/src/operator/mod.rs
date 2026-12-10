@@ -1,0 +1,47 @@
+//! The operators a certificate or CMS structure is signed and verified with: a
+//! [`ContentSigner`] takes the bytes to sign and hands back the encoded signature value with
+//! the identifiers that go beside it, and a [`ContentVerifierProvider`] hands out a
+//! [`ContentVerifier`] for the algorithm a structure names. [`KeySigner`],
+//! [`DeterministicKeySigner`] and [`KeyVerifierProvider`] are the ones over `core`'s keys; a
+//! key held elsewhere (a token, a service) implements the traits itself.
+
+#[cfg(feature = "aes")]
+pub mod aes;
+mod algorithm;
+pub mod algorithms;
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+mod any_key;
+#[cfg(feature = "ecdh")]
+pub mod ecdh;
+mod encryption;
+#[cfg(feature = "kem")]
+pub mod kem;
+#[cfg(feature = "ecdh")]
+pub mod key_agree;
+pub mod oid;
+#[cfg(feature = "rsa")]
+pub mod rsa_oaep;
+mod signer;
+mod verifier;
+#[cfg(feature = "ecdh")]
+pub mod xdh;
+
+pub use algorithm::PkixSignatureAlgorithm;
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+pub use any_key::{AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
+pub use encryption::{
+    AeadDecryptStream, AeadDecryptStreamKey, AeadEncryptStream, AeadEncryptStreamKey,
+    DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAeadDecryptor,
+    InputAeadDecryptorProvider, InputDecryptor, InputDecryptorProvider, KemEncryptedKey,
+    KemKeyUnwrapper, KemKeyWrapper, KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper,
+    KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAeadEncryptor, OutputEncryptor,
+};
+pub use signer::{
+    ContentSigner, DeterministicKeySigner, KeySigner, WithDigest, sign_encoded, zeroized_on_error,
+};
+#[cfg(feature = "alloc")]
+pub(crate) use signer::{signed_capacity, written};
+pub use verifier::{
+    ContentVerifier, ContentVerifierProvider, KeyVerifier, KeyVerifierProvider, MAX_DIGEST_LEN,
+    digest_as,
+};

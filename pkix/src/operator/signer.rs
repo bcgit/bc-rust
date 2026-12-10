@@ -1,0 +1,334 @@
+//! What a certificate or CMS generator signs with: a [`ContentSigner`] takes the bytes to
+//! sign and hands back the encoded signature value, with the algorithm and digest identifiers
+//! the structure names. [`KeySigner`] is one over any of `core`'s signing keys, and
+//! [`DeterministicKeySigner`] over its deterministic ones; a key held elsewhere (a token, a
+//! service) implements the trait itself.
+
+use core::marker::PhantomData;
+
+use crate::asn1::{Encode, Error, ErrorKind, Oid, encode_to_slice};
+use bouncycastle_core::signature_key::{DeterministicSigningKey, SigningKey};
+use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, RNG, SignatureSigner};
+
+use crate::PkixError;
+use crate::operator::{ContentVerifierProvider, MAX_DIGEST_LEN, PkixSignatureAlgorithm, digest_as};
+use crate::x509::AlgorithmIdentifier;
+
+/// A signer for one signature: the bytes to sign are streamed in, the signature value is
+/// written out in the form the structure carries (RFC 5758's DER `Ecdsa-Sig-Value`, RFC
+/// 9881's raw ML-DSA signature), and the identifiers that go beside it are reported.
+///
+/// `Digest` is the digest algorithm a CMS signer pairs with the signature algorithm (RFC
+/// 5652 Section 5.3's message-digest attribute); a certificate signer does not use it.
+pub trait ContentSigner {
+    /// The digest a CMS signer computes over the content.
+    type Digest: HashOneShot + HashAlgParams + AlgorithmOID;
+
+    /// The signature algorithm's identifier, as `signatureAlgorithm`.
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static>;
+
+    /// The most octets [`do_final_out`](Self::do_final_out) writes: the working space a
+    /// generator reserves for the value.
+    fn max_signature_value_len(&self) -> usize;
+
+    /// Takes the next bytes to sign.
+    fn do_update(&mut self, data: &[u8]);
+
+    /// Writes the signature value's octets into the front of `out` and returns their length.
+    ///
+    /// # Errors
+    /// [`PkixError::Signature`] from the key, and [`PkixError::Asn1`] with
+    /// [`ErrorKind::InsufficientSize`] if `out` is shorter than
+    /// [`max_signature_value_len`](Self::max_signature_value_len).
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError>;
+
+    /// The digest algorithm's identifier with absent parameters (RFC 5754 Section 2), as a
+    /// CMS `digestAlgorithm`.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if the digest's OID is not a valid object identifier.
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        let oid = Oid::new(Self::Digest::OID_DER.get(2..).unwrap_or(&[]))
+            .map_err(|e| Error::new(ErrorKind::InvalidValue(e), 0))?;
+        Ok(AlgorithmIdentifier::new(oid))
+    }
+}
+
+/// A [`ContentSigner`] over a `core` signing key under `A`: the key's signer worker, with
+/// the signature converted into `A`'s value form at the end and `A`'s digest reported.
+///
+/// ```
+/// use bouncycastle_ec::P256;
+/// use bouncycastle_core::traits::KeyPairGenerator;
+/// use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+/// use bouncycastle_rng::DefaultRNG;
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_pkix::operator::{ContentSigner, KeySigner};
+/// use bouncycastle_pkix::x509::{oid};
+///
+/// let mut rng = DefaultRNG::default();
+/// let (_, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
+/// let mut signer = KeySigner::new(&sk, &mut rng).unwrap();
+/// assert_eq!(signer.algorithm_identifier().algorithm, oid::ECDSA_WITH_SHA256);
+/// signer.do_update(b"to be signed");
+/// let mut value = [0u8; 80];
+/// let len = signer.do_final_out(&mut value).unwrap();
+/// assert_eq!(value[0], 0x30); // a DER Ecdsa-Sig-Value
+/// # let _ = len;
+/// ```
+pub struct KeySigner<'k, A, K, const SIG_LEN: usize>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: SigningKey<A, SIG_LEN> + 'k,
+{
+    signer: K::Signer<'k>,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, A, K, const SIG_LEN: usize> KeySigner<'k, A, K, SIG_LEN>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: SigningKey<A, SIG_LEN> + 'k,
+{
+    /// A signer over `sk`, drawing from `rng` whatever the algorithm needs, with the empty
+    /// context (RFC 9881 Section 3; ECDSA has none).
+    ///
+    /// # Errors
+    /// [`PkixError::Signature`] if the key refuses to make a signer.
+    pub fn new(sk: &'k K, rng: &mut dyn RNG) -> Result<Self, PkixError> {
+        Ok(KeySigner { signer: sk.create_signer(A::no_context(), rng)?, _algorithm: PhantomData })
+    }
+}
+
+impl<'k, A, K, const SIG_LEN: usize> ContentSigner for KeySigner<'k, A, K, SIG_LEN>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: SigningKey<A, SIG_LEN> + 'k,
+{
+    type Digest = A::Digest;
+
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        A::algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        A::MAX_SIGNATURE_VALUE_LEN
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.signer.do_update(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+        let mut signature = [0u8; SIG_LEN];
+        self.signer.do_final_out(&mut signature)?;
+        A::signature_value_out(&signature, out)
+    }
+}
+
+/// A [`ContentSigner`] over a `core` deterministic signing key under `A`, for an algorithm
+/// that draws nothing (RSASSA-PKCS1-v1_5) or a key used in its deterministic form: as
+/// [`KeySigner`], without the RNG.
+///
+/// ```
+/// use bouncycastle_ec::P256;
+/// use bouncycastle_core::traits::KeyPairGenerator;
+/// use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+/// use bouncycastle_rng::DefaultRNG;
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_pkix::operator::{ContentSigner, DeterministicKeySigner};
+///
+/// let (_, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
+/// let sign = || {
+///     let mut signer = DeterministicKeySigner::new(&sk).unwrap();
+///     signer.do_update(b"to be signed");
+///     let mut value = [0u8; 80];
+///     let len = signer.do_final_out(&mut value).unwrap();
+///     (value, len)
+/// };
+/// assert_eq!(sign(), sign());
+/// ```
+pub struct DeterministicKeySigner<'k, A, K, const SIG_LEN: usize>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: DeterministicSigningKey<A, SIG_LEN> + 'k,
+{
+    signer: K::Signer<'k>,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, A, K, const SIG_LEN: usize> DeterministicKeySigner<'k, A, K, SIG_LEN>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: DeterministicSigningKey<A, SIG_LEN> + 'k,
+{
+    /// A signer over `sk`, with the empty context.
+    ///
+    /// # Errors
+    /// [`PkixError::Signature`] if the key refuses to make a signer.
+    pub fn new(sk: &'k K) -> Result<Self, PkixError> {
+        Ok(DeterministicKeySigner {
+            signer: sk.create_signer_deterministic(A::no_context())?,
+            _algorithm: PhantomData,
+        })
+    }
+}
+
+impl<'k, A, K, const SIG_LEN: usize> ContentSigner for DeterministicKeySigner<'k, A, K, SIG_LEN>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: DeterministicSigningKey<A, SIG_LEN> + 'k,
+{
+    type Digest = A::Digest;
+
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        A::algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        A::MAX_SIGNATURE_VALUE_LEN
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.signer.do_update(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+        let mut signature = [0u8; SIG_LEN];
+        self.signer.do_final_out(&mut signature)?;
+        A::signature_value_out(&signature, out)
+    }
+}
+
+/// A [`ContentSigner`] or a [`ContentVerifierProvider`] with its digest replaced by `H`: for
+/// a CMS signer whose content digest is not the algorithm's default (RFC 9882 Section 3.3's
+/// table for ML-DSA).
+pub struct WithDigest<H, S>(S, PhantomData<H>);
+
+impl<H, S> WithDigest<H, S>
+where
+    H: HashOneShot + HashAlgParams + AlgorithmOID,
+{
+    /// `inner` with `H` as its digest.
+    pub fn new(inner: S) -> Self {
+        WithDigest(inner, PhantomData)
+    }
+}
+
+impl<H, P: ContentVerifierProvider> ContentVerifierProvider for WithDigest<H, P>
+where
+    H: HashOneShot + HashAlgParams + AlgorithmOID,
+{
+    type Verifier<'p>
+        = P::Verifier<'p>
+    where
+        Self: 'p;
+
+    fn verifier<'p>(
+        &'p self,
+        algorithm: &AlgorithmIdentifier<'_>,
+    ) -> Result<Self::Verifier<'p>, PkixError> {
+        self.0.verifier(algorithm)
+    }
+
+    fn content_digest_out(
+        &self,
+        digest_algorithm: &AlgorithmIdentifier<'_>,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        digest_as::<H>(digest_algorithm, content, out)
+    }
+}
+
+impl<H, S: ContentSigner> ContentSigner for WithDigest<H, S>
+where
+    H: HashOneShot + HashAlgParams + AlgorithmOID,
+{
+    type Digest = H;
+
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        self.0.algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        self.0.max_signature_value_len()
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.0.do_update(data);
+    }
+
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+        self.0.do_final_out(out)
+    }
+}
+
+/// Signs the DER of `to_sign` in one buffer: the encoding is written at the front of `out`
+/// and streamed into `signer`, the signature value is written at the end of `out`, and the
+/// two are returned, the front for the caller to encode the signed structure over (the
+/// signed bytes are no longer needed) and the value to put in it. `out` must hold the
+/// encoding plus [`max_signature_value_len`](ContentSigner::max_signature_value_len) octets.
+///
+/// # Errors
+/// [`PkixError::Asn1`] if `out` is too small or `to_sign` cannot be encoded, and those of
+/// [`ContentSigner::do_final_out`].
+pub fn sign_encoded<'o, S: ContentSigner>(
+    to_sign: &impl Encode,
+    mut signer: S,
+    out: &'o mut [u8],
+) -> Result<(&'o mut [u8], &'o [u8]), PkixError> {
+    // The value is staged at the end and the encoding written at the front; the two cannot
+    // overlap, which is what the working-space requirement is for.
+    let staging = out.len().saturating_sub(signer.max_signature_value_len());
+    let (front, tail) = out.split_at_mut(staging);
+    let len = encode_to_slice(to_sign, front)?.len();
+    signer.do_update(front.get(..len).unwrap_or(&[]));
+    let value_len = signer.do_final_out(tail)?;
+    Ok((front, tail.get(..value_len).unwrap_or(&[])))
+}
+
+/// A buffer length that holds `to_sign` signed by `signer`, and what else the structure
+/// around them takes, if that is no more than `rest`: the encoding and the signature
+/// value's working space as [`sign_encoded`] wants them, then the signed structure.
+#[cfg(feature = "alloc")]
+pub(crate) fn signed_capacity<S: ContentSigner>(
+    to_sign_len: usize,
+    signer: &S,
+    rest: usize,
+) -> Result<usize, PkixError> {
+    let algorithm = signer.algorithm_identifier().encoded_len()?;
+    let value = signer.max_signature_value_len();
+    // Headers of the structure, of the BIT STRING and its unused-bits octet: 32 covers them.
+    Ok(to_sign_len + algorithm + 2 * value + rest + 32)
+}
+
+/// What `write` writes into a buffer of `capacity` octets, as a `Vec` of its length.
+#[cfg(feature = "alloc")]
+pub(crate) fn written<E>(
+    capacity: usize,
+    write: impl FnOnce(&mut [u8]) -> Result<usize, E>,
+) -> Result<alloc::vec::Vec<u8>, E> {
+    let mut out = alloc::vec![0u8; capacity];
+    let len = write(&mut out)?;
+    out.truncate(len);
+    Ok(out)
+}
+
+/// Runs `write` over `out` zeroized first, and zeroizes it again if `write` fails: a
+/// generator's contract that a refused signing leaves nothing (a staged signature value,
+/// a partial structure) in the caller's buffer.
+///
+/// # Errors
+/// Whatever `write` returns.
+pub fn zeroized_on_error<E>(
+    out: &mut [u8],
+    write: impl FnOnce(&mut [u8]) -> Result<usize, E>,
+) -> Result<usize, E> {
+    out.fill(0);
+    let result = write(out);
+    if result.is_err() {
+        out.fill(0);
+    }
+    result
+}

@@ -1,0 +1,158 @@
+//! The Cryptographic Message Syntax (RFC 5652): a parser for the signed-data content type on
+//! [`crate::asn1`] and [`crate::x509`], with verification of a signer through
+//! `core`'s signature roles.
+//!
+//! A [`ContentInfo`] is decoded from DER, its content read as [`SignedData`], and each
+//! [`SignerInfo`] verified through a [`ContentVerifierProvider`] over a key
+//! the caller trusts, found for instance through [`SignedData::find_certificate`] and a path
+//! validation this module does not do. Nothing allocates: every type borrows the message it
+//! was read from, and the sets of signers, certificates and attributes are read lazily, as
+//! they are asked for. [`SignedDataBuilder`]
+//! creates a message with any number of signers, each a [`ContentSigner`]
+//! (a key through `KeySigner`, which fixes the algorithm and its default digest, or the
+//! caller's own over a key held elsewhere), into buffers the caller owns; [`sign_data_out`] is
+//! the one-signer shortcut.
+//!
+//! Enveloped-data (Section 6) is read as [`EnvelopedData`] and opened with
+//! [`EnvelopedData::decrypt_out`], and written by [`EnvelopedDataBuilder`], through the
+//! encryption operators of [`crate::operator`]: key-encryption-key and key transport
+//! recipients are typed, the other alternatives kept as encoded. Enveloped-data
+//! authenticates nothing; see `decrypt_out`.
+//!
+//! # Usage Examples
+//!
+//! Reading a signed-data message and verifying its one signer with an ML-DSA-65 key the
+//! application holds (a real relying party takes the key from a certificate it trusts):
+//!
+//! ```no_run
+//! use bouncycastle_pkix::cms::{ContentInfo, oid};
+//! use bouncycastle_pqc::mldsa::MLDSA65PublicKey;
+//! use bouncycastle_digest::sha2::SHA512;
+//! use bouncycastle_pkix::operator::KeyVerifierProvider;
+//!
+//! # fn trusted_key() -> MLDSA65PublicKey { unimplemented!() }
+//! # let message: &[u8] = &[];
+//! let info = ContentInfo::from_der(message)?;
+//! let signed = info.signed_data()?;
+//! let content = signed.content().expect("the content is encapsulated");
+//! let signer = signed.signers().next().expect("one signer")?;
+//! let pk: MLDSA65PublicKey = trusted_key();
+//! signer.verify::<SHA512, _>(
+//!     &signed.encap_content_info.e_content_type,
+//!     content,
+//!     &KeyVerifierProvider::new(&pk),
+//! )?;
+//! # Ok::<(), bouncycastle_pkix::cms::CmsError>(())
+//! ```
+//!
+//! # Memory Usage
+//!
+//! Nothing allocates. Sizes on a 64-bit target:
+//!
+//! | Type | Bytes |
+//! | --- | --- |
+//! | `SignerInfo` | 472 |
+//! | `SignedData` | 360 |
+//! | `SignedAttributes`, `Attribute` | 96 |
+//! | `ContentInfo` | 88 |
+//!
+//! Verification streams the signed attributes through the provider's verifier and
+//! recomputes the content digest into a 64-byte buffer; its peak stack is the verifier's and
+//! the hash's.
+//!
+//! # Large messages
+//!
+//! The functions above take a whole message in one buffer, DER. For content that does not
+//! fit one, each content type has a writer and a reader that work a piece at a time, with
+//! no buffer of their own beyond a scratch for the header: [`SignedDataStreamBuilder`] and
+//! [`SignedDataStreamReader`], `EnvelopedDataBuilder::start_stream_out` and
+//! [`EnvelopedDataStreamReader`], `AuthEnvelopedDataBuilder::start_stream_out` and
+//! [`AuthEnvelopedDataStreamReader`]. The writers produce BER (indefinite lengths, the
+//! content as a constructed OCTET STRING), which the whole-buffer functions do not read;
+//! the readers take BER or DER. The reader does no I/O: the caller hands
+//! `step` what has arrived and acts on the [`StreamEvent`] it returns.
+//!
+//! What a stream reader releases before the end is unverified. Signed content has been
+//! checked only when a signer's `verify_digest` returns, and authenticated-enveloped
+//! plaintext only when `finish_out` does: hold what was read until then, or be able to
+//! discard it.
+//!
+//! # 🚨 Security Considerations 🚨
+//!
+//! A signature that verifies proves that the holder of the key signed the attributes, or the
+//! content; it says nothing about who holds the key. Choosing the key is the application's:
+//! RFC 5652 Section 5.6 says the key "MAY be based on certification path validation", which
+//! this module does not do, and [`SignedData::find_certificate`] only finds the certificate
+//! the signer points at, which the message itself supplied.
+//!
+//! The message-digest attribute is recomputed from the content and compared, never trusted
+//! (Section 5.6); the digest algorithm is the one the caller names, checked against the
+//! signer's `digestAlgorithm`, so a signer cannot choose a weaker one.
+//!
+//! Only the content type, message digest and the verification itself are checked. A signing
+//! time, a countersignature and the other attributes are the application's to read, as is
+//! whether the digest and signature algorithms are strong enough for it (RFC 9882 Section
+//! 3.3's table for ML-DSA).
+//!
+//! The `SignedData` version and the other content types are not interpreted: digested,
+//! encrypted and authenticated data are not decoded by this module, and a `ContentInfo` of
+//! another type is reported as such.
+//!
+//! [`ContentVerifierProvider`]: crate::operator::ContentVerifierProvider
+//! [`ContentSigner`]: crate::operator::ContentSigner
+
+mod auth_enveloped_data;
+mod auth_enveloped_data_stream;
+#[cfg(feature = "digest")]
+mod content_digest;
+mod create;
+mod enveloped_data;
+mod enveloped_data_stream;
+mod error;
+pub mod oid;
+mod pkcs1;
+mod recipient;
+mod signed_data;
+mod signed_data_stream;
+mod stream;
+#[cfg(feature = "std")]
+mod stream_input;
+#[cfg(feature = "std")]
+mod stream_output;
+mod verify;
+
+pub use auth_enveloped_data::{AuthEnvelopedData, AuthEnvelopedDataBuilder};
+pub use auth_enveloped_data_stream::{
+    AuthEnvelopedDataHeader, AuthEnvelopedDataStreamReader, AuthEnvelopedDataStreamWriter,
+};
+#[cfg(feature = "alloc")]
+pub use create::sign_data;
+pub(crate) use create::{EncodedAttribute, sign_into};
+pub use create::{SignedDataBuilder, sign_data_out};
+pub use enveloped_data::{
+    EncryptedContentInfo, EnvelopedData, EnvelopedDataBuilder, KEKIdentifier, KEKRecipientInfo,
+    KEMRecipientInfo, KeyAgreeRecipientIdentifier, KeyAgreeRecipientInfo, KeyTransRecipientInfo,
+    OriginatorIdentifierOrKey, OriginatorInfo, OriginatorPublicKey, OtherRecipientInfo,
+    RecipientEncryptedKey, RecipientIdentifier, RecipientInfo, RecipientKeyIdentifier,
+};
+pub use enveloped_data_stream::{
+    EnvelopedDataHeader, EnvelopedDataStreamReader, EnvelopedDataStreamWriter,
+};
+pub use error::CmsError;
+pub use pkcs1::RsaEncryptionSigner;
+pub use recipient::{
+    ByKemKeyUnwrapper, ByKeyAgreeKeyUnwrapper, ByKeyUnwrapper, Recipient, RecipientKeyUnwrapper,
+};
+pub use signed_data::{
+    Attribute, CertificateChoices, ContentInfo, EncapsulatedContentInfo, IssuerAndSerialNumber,
+    RevocationInfoChoice, SignedAttributes, SignedData, SignerIdentifier, SignerInfo,
+};
+pub use signed_data_stream::{
+    SignedDataHeader, SignedDataStreamBuilder, SignedDataStreamReader, SignedDataStreamWriter,
+    SignedDataTrailer,
+};
+pub use stream::{SEGMENT_OVERHEAD, StreamEvent, StreamStep};
+#[cfg(feature = "std")]
+pub use stream_input::{DecryptingStreamReader, StreamInput, StreamReader};
+#[cfg(feature = "std")]
+pub use stream_output::{EncryptingWriter, StreamOutput, StreamWriter};

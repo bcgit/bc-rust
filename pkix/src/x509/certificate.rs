@@ -1,0 +1,438 @@
+//! The certificate and its fields, RFC 5280 Section 4.1.
+
+use crate::asn1::{
+    Any, Asn1, BitString, Config, ContentCodec, Encode, Error, FixedTag, GeneralizedTime, Int,
+    Null, Oid, Rules, SliceReader, Tag, UtcTime, ValueError, WithRaw, encode_to_slice,
+};
+
+use crate::PkixError;
+use crate::x509::algorithms::SubjectPublicKey;
+use crate::x509::extensions::Extensions;
+use crate::x509::name::Name;
+
+/// `Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm, signatureValue }` (RFC 5280
+/// Section 4.1).
+///
+/// Decoded with [`from_der`](Self::from_der); built from its parts with [`new`](Self::new)
+/// and written with [`encode_out`](Self::encode_out).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct Certificate<'a> {
+    /// The signed part, with the exact bytes the signature covers when decoded; empty bytes on
+    /// a value built here, where the encoder re-encodes the value (DER is canonical, so the
+    /// two are the same octets).
+    pub tbs_certificate: WithRaw<'a, TBSCertificate<'a>>,
+    /// The algorithm the CA signed with. "MUST contain the same algorithm identifier as the
+    /// signature field in the sequence tbsCertificate" (Section 4.1.1.2).
+    pub signature_algorithm: AlgorithmIdentifier<'a>,
+    /// The signature "computed upon the ASN.1 DER encoded tbsCertificate" (Section 4.1.1.3), as
+    /// whole octets.
+    pub signature_value: BitString<'a>,
+}
+
+impl<'a> Certificate<'a> {
+    /// A certificate from its parts, for a signature made elsewhere: `signature_value` is the
+    /// signature over the DER of `tbs` ([`TBSCertificate::encode_out`]) and
+    /// `signature_algorithm` is `tbs.signature`.
+    pub fn new(
+        tbs: TBSCertificate<'a>,
+        signature_algorithm: AlgorithmIdentifier<'a>,
+        signature_value: BitString<'a>,
+    ) -> Self {
+        Certificate {
+            tbs_certificate: WithRaw { value: tbs, raw: &[] },
+            signature_algorithm,
+            signature_value,
+        }
+    }
+
+    /// Decodes a DER certificate, the whole of `der`.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a profile constraint
+    /// broken (see [`TBSCertificate`], [`Extensions`], [`BasicConstraints`]) and trailing
+    /// bytes after the certificate.
+    ///
+    /// [`BasicConstraints`]: crate::x509::extensions::BasicConstraints
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+        Self::from_der_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration, for a
+    /// certificate with a deviation the configuration's tolerances name: an encoded DEFAULT
+    /// (`version v1`, `critical FALSE`) or an unsorted relative distinguished name.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_der_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+        let mut reader = SliceReader::new(der, config);
+        let certificate = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(certificate)
+    }
+
+    /// The signed part.
+    pub fn tbs(&self) -> &TBSCertificate<'a> {
+        &self.tbs_certificate.value
+    }
+
+    /// The extensions, which a version 1 or 2 certificate does not have.
+    pub fn extensions(&self) -> Option<&Extensions<'a>> {
+        self.tbs().extensions.as_ref()
+    }
+
+    /// The subject's public key as a `K`, as [`SubjectPublicKeyInfo::public_key`] reads it:
+    /// `let key: MLDSA65PublicKey = certificate.public_key()?`. Nothing about the
+    /// certificate is checked: whether to trust the key is the caller's decision.
+    ///
+    /// # Errors
+    /// As [`SubjectPublicKey::from_spki`].
+    pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PkixError> {
+        self.tbs().subject_public_key_info.public_key()
+    }
+
+    /// The bytes the signature covers, as decoded; empty on a value built with
+    /// [`new`](Self::new), whose DER is [`TBSCertificate::encode_out`]'s.
+    pub fn tbs_raw(&self) -> &'a [u8] {
+        self.tbs_certificate.raw
+    }
+
+    /// The length of the DER encoding, for sizing [`encode_out`](Self::encode_out)'s buffer.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+        encoded_len(self)
+    }
+
+    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
+    /// length.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
+    /// nothing written, or a value cannot be encoded.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+        encode_out(self, out)
+    }
+}
+
+/// `TBSCertificate` (RFC 5280 Section 4.1), the part the CA signs.
+///
+/// Decoding and encoding both hold the version to the fields present (Sections 4.1.2.1, 4.1.2.8
+/// and 4.1.2.9): extensions need `v3`, a unique identifier needs `v2` or `v3`; a value breaking
+/// that is [`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+#[asn1(validate = version_covers_fields)]
+#[allow(clippy::upper_case_acronyms)]
+pub struct TBSCertificate<'a> {
+    /// `[0] EXPLICIT Version DEFAULT v1`.
+    #[asn1(explicit = 0, default = Version::V1, tolerate(encoded_default))]
+    pub version: Version,
+    /// `CertificateSerialNumber ::= INTEGER`, as encoded: a conforming CA issues a positive
+    /// integer of at most 20 octets, and a user "SHOULD be prepared to gracefully handle"
+    /// others (Section 4.1.2.2); [`serial_number_is_conforming`](Self::serial_number_is_conforming)
+    /// says which this is.
+    pub serial_number: Int<'a>,
+    /// The signature algorithm, the same as the certificate's `signatureAlgorithm` (Section
+    /// 4.1.2.3).
+    pub signature: AlgorithmIdentifier<'a>,
+    /// The issuer's distinguished name, non-empty (Section 4.1.2.4).
+    pub issuer: Name<'a>,
+    /// The validity period, inclusive at both ends (Section 4.1.2.5).
+    pub validity: Validity,
+    /// The subject's distinguished name; empty only when the subject is named by a
+    /// subjectAltName extension (Section 4.1.2.6).
+    pub subject: Name<'a>,
+    /// The subject's public key and its algorithm (Section 4.1.2.7).
+    pub subject_public_key_info: SubjectPublicKeyInfo<'a>,
+    /// `[1] IMPLICIT UniqueIdentifier OPTIONAL`; a conforming CA does not generate one
+    /// (Section 4.1.2.8).
+    #[asn1(implicit = 1)]
+    pub issuer_unique_id: Option<BitString<'a>>,
+    /// `[2] IMPLICIT UniqueIdentifier OPTIONAL`.
+    #[asn1(implicit = 2)]
+    pub subject_unique_id: Option<BitString<'a>>,
+    /// `[3] EXPLICIT Extensions OPTIONAL`, present only in a `v3` certificate (Section
+    /// 4.1.2.9).
+    #[asn1(explicit = 3)]
+    pub extensions: Option<Extensions<'a>>,
+}
+
+/// Section 4.1.2.1: "When extensions are used .. version MUST be 3"; Section 4.1.2.8: the
+/// unique identifiers "MUST only appear if the version is 2 or 3".
+fn version_covers_fields(tbs: &TBSCertificate<'_>) -> bool {
+    let extensions_need_v3 = tbs.extensions.is_none() || tbs.version == Version::V3;
+    let unique_ids_need_v2 = (tbs.issuer_unique_id.is_none() && tbs.subject_unique_id.is_none())
+        || tbs.version != Version::V1;
+    extensions_need_v3 && unique_ids_need_v2
+}
+
+impl<'a> TBSCertificate<'a> {
+    /// A certificate of the basic fields: `v1`, with no unique identifiers and no extensions
+    /// (Section 4.1.2.1: "If only basic fields are present, the version SHOULD be 1").
+    /// [`with_extensions`](Self::with_extensions) adds the extensions.
+    pub fn new(
+        serial_number: Int<'a>,
+        signature: AlgorithmIdentifier<'a>,
+        issuer: Name<'a>,
+        validity: Validity,
+        subject: Name<'a>,
+        subject_public_key_info: SubjectPublicKeyInfo<'a>,
+    ) -> Self {
+        TBSCertificate {
+            version: Version::V1,
+            serial_number,
+            signature,
+            issuer,
+            validity,
+            subject,
+            subject_public_key_info,
+            issuer_unique_id: None,
+            subject_unique_id: None,
+            extensions: None,
+        }
+    }
+
+    /// Sets the extensions, and the version to `v3` (Section 4.1.2.1: "When extensions are
+    /// used, as expected in this profile, version MUST be 3").
+    pub fn with_extensions(mut self, extensions: Extensions<'a>) -> Self {
+        self.version = Version::V3;
+        self.extensions = Some(extensions);
+        self
+    }
+
+    /// Whether the serial number is one a conforming CA issues: positive and at most 20 octets
+    /// (Section 4.1.2.2).
+    pub fn serial_number_is_conforming(&self) -> bool {
+        match self.serial_number.unsigned_bytes() {
+            // A non-negative INTEGER's magnitude is at most 20 octets, and not zero.
+            Ok(magnitude) => magnitude.len() <= 20 && magnitude.iter().any(|&b| b != 0),
+            Err(_) => false,
+        }
+    }
+
+    /// The length of the DER encoding, for sizing [`encode_out`](Self::encode_out)'s buffer.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+        encoded_len(self)
+    }
+
+    /// Writes the DER encoding, the bytes a signature covers, into the front of `out`,
+    /// zeroized first, and returns its length.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
+    /// nothing written, or a value cannot be encoded.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+        encode_out(self, out)
+    }
+}
+
+pub(in crate::x509) fn encoded_len<T: Encode>(value: &T) -> Result<usize, PkixError> {
+    Ok(value.encoded_len()?)
+}
+
+pub(in crate::x509) fn encode_out<T: Encode>(
+    value: &T,
+    out: &mut [u8],
+) -> Result<usize, PkixError> {
+    out.fill(0);
+    Ok(encode_to_slice(value, out)?.len())
+}
+
+/// `Version ::= INTEGER { v1(0), v2(1), v3(2) }` (RFC 5280 Section 4.1.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    /// `v1(0)`: the basic fields only.
+    V1 = 0,
+    /// `v2(1)`: a unique identifier and no extensions.
+    V2 = 1,
+    /// `v3(2)`: extensions, "as expected in this profile".
+    V3 = 2,
+}
+
+impl FixedTag for Version {
+    const TAG: Tag = Tag::INTEGER;
+    const CONSTRUCTED: bool = false;
+}
+
+impl<'a> ContentCodec<'a> for Version {
+    fn decode_content(content: &'a [u8], rules: Rules) -> Result<Self, ValueError> {
+        match u8::decode_content(content, rules)? {
+            0 => Ok(Version::V1),
+            1 => Ok(Version::V2),
+            2 => Ok(Version::V3),
+            _ => Err(ValueError::IntegerOutOfRange),
+        }
+    }
+
+    fn content_len(&self) -> usize {
+        1
+    }
+
+    fn encode_content(&self, out: &mut [u8]) -> Result<usize, Error> {
+        (*self as u8).encode_content(out)
+    }
+}
+
+/// `Validity ::= SEQUENCE { notBefore Time, notAfter Time }` (RFC 5280 Section 4.1.2.5).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct Validity {
+    /// When the period begins.
+    pub not_before: Time,
+    /// When it ends, inclusive; [`Time::no_well_defined_expiration`] for a certificate with
+    /// none.
+    pub not_after: Time,
+}
+
+impl Validity {
+    /// The period from `not_before` to `not_after`, inclusive.
+    pub const fn new(not_before: Time, not_after: Time) -> Self {
+        Validity { not_before, not_after }
+    }
+}
+
+/// `Time ::= CHOICE { utcTime UTCTime, generalTime GeneralizedTime }` (RFC 5280 Section
+/// 4.1.2.5), both in UTC to the second.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub enum Time {
+    /// `YYMMDDHHMMSSZ`, for dates through 2049 (Section 4.1.2.5.1).
+    UtcTime(UtcTime),
+    /// `YYYYMMDDHHMMSSZ`, for dates in 2050 or later (Section 4.1.2.5.2).
+    GeneralTime(GeneralizedTime),
+}
+
+impl Time {
+    /// A time in UTC, in the form the profile requires for its year: UTCTime through 2049,
+    /// GeneralizedTime from 2050 (Section 4.1.2.5), and GeneralizedTime before 1950, which
+    /// UTCTime's two-digit year cannot express.
+    ///
+    /// # Errors
+    /// [`PkixError::InvalidForCreation`] if the fields are not a calendar date and time.
+    pub fn new(
+        year: u16,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+    ) -> Result<Time, PkixError> {
+        // The ASN.1 time types are built from their text so that the calendar checks (month
+        // length, leap years, ranges) are theirs, done once.
+        let mut text = [0u8; 15];
+        let mut at = 0;
+        let mut digits = |value: u32, count: u32| {
+            for i in (0..count).rev() {
+                if let Some(slot) = text.get_mut(at) {
+                    *slot = b'0' + (value / 10u32.pow(i) % 10) as u8;
+                }
+                at += 1;
+            }
+        };
+        let utc = (1950..=2049).contains(&year);
+        if utc {
+            digits(u32::from(year % 100), 2);
+        } else {
+            digits(u32::from(year), 4);
+        }
+        for field in [month, day, hour, minute, second] {
+            digits(u32::from(field), 2);
+        }
+        if let Some(slot) = text.get_mut(at) {
+            *slot = b'Z';
+        }
+        at += 1;
+        let content = text.get(..at).unwrap_or(&[]);
+        let invalid = |_| PkixError::InvalidForCreation("not a calendar date and time");
+        if utc {
+            UtcTime::decode_content(content, Rules::Der).map(Time::UtcTime).map_err(invalid)
+        } else {
+            GeneralizedTime::decode_content(content, Rules::Der)
+                .map(Time::GeneralTime)
+                .map_err(invalid)
+        }
+    }
+
+    /// `99991231235959Z`, the `notAfter` of a certificate with no well-defined expiration
+    /// date (Section 4.1.2.5).
+    pub fn no_well_defined_expiration() -> Time {
+        match GeneralizedTime::decode_content(b"99991231235959Z", Rules::Der) {
+            Ok(time) => Time::GeneralTime(time),
+            // The literal is a valid GeneralizedTime; the branch only satisfies the type.
+            Err(_) => unreachable!("99991231235959Z is a valid GeneralizedTime"),
+        }
+    }
+
+    /// The year.
+    pub fn year(&self) -> u16 {
+        match self {
+            Time::UtcTime(t) => t.year(),
+            Time::GeneralTime(t) => t.year(),
+        }
+    }
+
+    /// The calendar fields `(year, month, day, hour, minute, second)`.
+    pub fn fields(&self) -> (u16, u8, u8, u8, u8, u8) {
+        match self {
+            Time::UtcTime(t) => (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()),
+            Time::GeneralTime(t) => {
+                (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second())
+            }
+        }
+    }
+}
+
+/// `AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY DEFINED BY
+/// algorithm OPTIONAL }` (RFC 5280 Section 4.1.1.2).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct AlgorithmIdentifier<'a> {
+    /// The algorithm.
+    pub algorithm: Oid<'a>,
+    /// Its parameters, in the form the algorithm's specification gives them.
+    pub parameters: Option<AlgorithmParameters<'a>>,
+}
+
+impl<'a> AlgorithmIdentifier<'a> {
+    /// An identifier with no parameters, the form the signature algorithms here take.
+    pub const fn new(algorithm: Oid<'a>) -> Self {
+        AlgorithmIdentifier { algorithm, parameters: None }
+    }
+}
+
+/// The `parameters` of an [`AlgorithmIdentifier`]: the forms this module can build, and any
+/// other as its raw encoding.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+#[asn1(extensible)]
+pub enum AlgorithmParameters<'a> {
+    /// `NULL`, as RSA's identifiers carry.
+    Null(Null),
+    /// An OBJECT IDENTIFIER, as an EC key's `namedCurve` is.
+    Oid(Oid<'a>),
+    /// Anything else, as decoded.
+    Unknown(Any<'a>),
+}
+
+/// `SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT
+/// STRING }` (RFC 5280 Section 4.1.2.7).
+///
+/// The key's encoding inside the BIT STRING is the key algorithm's specification's; decoding
+/// it is the key type's business.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct SubjectPublicKeyInfo<'a> {
+    /// The key's algorithm and parameters.
+    pub algorithm: AlgorithmIdentifier<'a>,
+    /// The key.
+    pub subject_public_key: BitString<'a>,
+}
+
+impl SubjectPublicKeyInfo<'_> {
+    /// The key as a `K`, the algorithm identifier and its parameters checked against the
+    /// key type: `let key: MLDSA65PublicKey = spki.public_key()?`.
+    ///
+    /// # Errors
+    /// As [`SubjectPublicKey::from_spki`].
+    pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PkixError> {
+        K::from_spki(self)
+    }
+}

@@ -1,0 +1,67 @@
+[package]
+name = "bouncycastle-pkix"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std, no-alloc ASN.1 BER/DER, X.509 certificates and CMS signed-data"
+
+[lints]
+workspace = true
+
+[features]
+default = ["std", "aes", "ecdh", "ecdsa", "mldsa", "mlkem", "rsa"]
+# The content encryptors and key wrappers over AES: CBC, CFB and CFB8 for CMS enveloped-data
+# and the AES key wrap for its recipients.
+aes = ["dep:bouncycastle-symmetric"]
+alloc = []
+# The hashes: the signed-data stream reader and writer digest the content themselves. Every
+# signature and KEM feature turns it on.
+digest = ["dep:bouncycastle-digest"]
+# The stream readers' input from a `std::io::Read` (`cms::StreamInput`).
+std = ["alloc"]
+heapless = ["dep:heapless"]
+# The key agreement recipient's key wrappers: ephemeral-static ECDH over the seven curves
+# with the X9.63 KDF (RFC 5753), X25519 and X448 with the X9.63 KDF or HKDF (RFC 8418), and
+# the AES key wrap.
+ecdh = ["aes", "ecdsa"]
+# The PkixSignatureAlgorithm bindings for ECDSA over the seven curves with SHA-2.
+ecdsa = ["dep:bouncycastle-ec", "digest"]
+# The PkixSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
+mldsa = ["dep:bouncycastle-pqc", "digest"]
+# The KEM recipient's key wrapper (RFC 9629) over any KEM key: HKDF and the AES key wrap.
+kem = ["aes", "digest"]
+# ML-KEM-512, -768 and -1024 as that wrapper's KEM (RFC 9936), and their public keys'
+# SubjectPublicKeyInfo (RFC 9935).
+mlkem = ["kem", "dep:bouncycastle-pqc"]
+# The PkixSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, and the
+# RSA public key's SubjectPublicKeyInfo.
+rsa = ["dep:bouncycastle-modexp", "digest", "dep:bouncycastle-utils"]
+
+[dependencies]
+bouncycastle-pkix-derive.workspace = true
+bouncycastle-core.workspace = true
+bouncycastle-digest = { workspace = true, optional = true }
+bouncycastle-ec = { workspace = true, optional = true }
+bouncycastle-modexp = { workspace = true, optional = true }
+bouncycastle-pqc = { workspace = true, optional = true }
+bouncycastle-symmetric = { workspace = true, optional = true }
+bouncycastle-utils = { workspace = true, optional = true }
+heapless = { version = "0.9", optional = true, default-features = false }
+
+[dev-dependencies]
+bouncycastle-core = { workspace = true, features = ["std"] }
+bouncycastle-core-test-framework.workspace = true
+bouncycastle-digest = { workspace = true, features = ["std"] }
+bouncycastle-ec = { workspace = true, features = ["std"] }
+bouncycastle-modexp = { workspace = true, features = ["std"] }
+bouncycastle-pqc = { workspace = true, features = ["std"] }
+bouncycastle-rng = { workspace = true, features = ["std"] }
+bouncycastle-symmetric = { workspace = true, features = ["std"] }
+bouncycastle-pkix-derive.workspace = true
+proptest = "1"
+trybuild = "1"
+criterion.workspace = true
+
+[[bench]]
+name = "asn1_benches"
+harness = false

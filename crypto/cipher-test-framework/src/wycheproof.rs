@@ -435,6 +435,25 @@ fn gcm_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
         }
         Err(e) => panic!("tcId {tc_id}: unexpected GCM error: {e:?}"),
     }
+
+    // The same verdict, and the same plaintext, with the AAD given after the ciphertext.
+    let mut dec = key.create_decryptor(&iv);
+    let mut plaintext = vec![0u8; expected_ct.len()];
+    let written = dec.do_decrypt_out(expected_ct, &mut plaintext).expect("a ciphertext");
+    let mut last = [0xEEu8; 16];
+    match dec.do_decrypt_final_detached_late_aad_out(aad, &tag, &mut last) {
+        Ok(n) => {
+            assert!(valid, "tcId {tc_id}: an invalid vector verified with its AAD given late");
+            plaintext.truncate(written);
+            plaintext.extend_from_slice(&last[..n]);
+            assert_eq!(plaintext, msg, "tcId {tc_id}: plaintext mismatch with the AAD given late");
+        }
+        Err(SymmetricCipherError::AEADTagCheckFailed) => {
+            assert!(!valid, "tcId {tc_id}: a valid vector failed with its AAD given late");
+            assert_eq!(last, [0u8; 16], "tcId {tc_id}: the final buffer must be left zeroized");
+        }
+        Err(e) => panic!("tcId {tc_id}: unexpected GCM error with the AAD given late: {e:?}"),
+    }
 }
 
 /// A `*_gcm_test.json` set through `BlockCipherKey<P, GCM>` at one key length. `GCM` fixes the

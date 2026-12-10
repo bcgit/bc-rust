@@ -1,0 +1,307 @@
+//! Building certificates from values and reading them back.
+
+#[path = "x509_common/mod.rs"]
+mod common;
+
+use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::asn1::{BitString, Int, PrintableString, Utf8String};
+use bouncycastle_pkix::x509::{
+    AlgorithmIdentifier, AttributeTypeAndValue, AttributeValue, BasicConstraints, Certificate,
+    Extensions, KeyUsage, Name, SubjectPublicKeyInfo, TBSCertificate, Time, Validity, Version, oid,
+    sort_attributes,
+};
+
+fn attribute<'a>(id: bouncycastle_pkix::asn1::Oid<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
+    AttributeTypeAndValue { r#type: id, value: AttributeValue::Utf8String(Utf8String::new(text)) }
+}
+
+#[test]
+fn a_v3_certificate_round_trips_with_every_field() {
+    let c = [AttributeTypeAndValue {
+        r#type: oid::ID_AT_COUNTRY_NAME,
+        value: AttributeValue::PrintableString(PrintableString::new("AU").unwrap()),
+    }];
+    let o = [attribute(oid::ID_AT_ORGANIZATION_NAME, "Example Pty Ltd")];
+    let cn = [attribute(oid::ID_AT_COMMON_NAME, "Example Root CA")];
+    let mut issuer_scratch = [0u8; 128];
+    let issuer = Name::from_rdns(&[&c, &o, &cn], &mut issuer_scratch).unwrap();
+    assert_eq!(issuer.len(), 3);
+    let leaf_cn = [attribute(oid::ID_AT_COMMON_NAME, "example.com")];
+    let mut subject_scratch = [0u8; 64];
+    let subject = Name::from_rdns(&[&leaf_cn], &mut subject_scratch).unwrap();
+
+    let mut bc_scratch = [0u8; 16];
+    let mut ku_bits = [0u8; 2];
+    let mut ku_scratch = [0u8; 16];
+    let extensions = [
+        BasicConstraints::end_entity().to_extension(false, &mut bc_scratch).unwrap(),
+        KeyUsage::from_bits(KeyUsage::digitalSignature, &mut ku_bits)
+            .unwrap()
+            .to_extension(true, &mut ku_scratch)
+            .unwrap(),
+    ];
+    let mut ext_scratch = [0u8; 64];
+    let extensions = Extensions::from_slice(&extensions, &mut ext_scratch).unwrap();
+    assert_eq!(extensions.len(), 2);
+
+    let algorithm = AlgorithmIdentifier::new(oid::ID_AT_PSEUDONYM);
+    let key = [0x04u8; 65];
+    let tbs = TBSCertificate {
+        version: Version::V3,
+        serial_number: Int::new(&[0x7F, 0xFF]).unwrap(),
+        signature: algorithm.clone(),
+        issuer: issuer.clone(),
+        validity: Validity {
+            not_before: Time::new(2026, 11, 15, 1, 2, 3).unwrap(),
+            not_after: Time::new(2051, 11, 15, 1, 2, 3).unwrap(),
+        },
+        subject: subject.clone(),
+        subject_public_key_info: SubjectPublicKeyInfo {
+            algorithm: AlgorithmIdentifier::new(oid::ID_AT_TITLE),
+            subject_public_key: BitString::new(0, &key).unwrap(),
+        },
+        issuer_unique_id: Some(BitString::new(4, &[0xA0]).unwrap()),
+        subject_unique_id: Some(BitString::new(0, &[0x01, 0x02]).unwrap()),
+        extensions: Some(extensions),
+    };
+    assert!(tbs.serial_number_is_conforming());
+    let mut tbs_der = [0u8; 512];
+    let tbs_len = tbs.encode_out(&mut tbs_der).unwrap();
+    assert_eq!(tbs_len, tbs.encoded_len().unwrap());
+
+    let signature = [0x5Au8; 48];
+    let cert = Certificate::new(tbs.clone(), algorithm, BitString::new(0, &signature).unwrap());
+    assert!(cert.tbs_raw().is_empty());
+    let mut der = [0u8; 1024];
+    let len = cert.encode_out(&mut der).unwrap();
+    assert_eq!(len, cert.encoded_len().unwrap());
+
+    let decoded = Certificate::from_der(&der[..len]).unwrap();
+    assert_eq!(decoded.tbs_raw(), &tbs_der[..tbs_len]);
+    assert_eq!(*decoded.tbs(), tbs);
+    assert_eq!(decoded.signature_value.data(), &signature);
+    assert_eq!(decoded.tbs().issuer, issuer);
+    assert_eq!(decoded.tbs().subject, subject);
+    assert_ne!(decoded.tbs().issuer, decoded.tbs().subject);
+    assert!(matches!(decoded.tbs().validity.not_before, Time::UtcTime(_)));
+    assert!(matches!(decoded.tbs().validity.not_after, Time::GeneralTime(_)));
+    let names: Vec<String> = decoded
+        .tbs()
+        .issuer
+        .iter()
+        .map(|rdn| rdn.unwrap().iter().next().unwrap().unwrap().value.as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["AU", "Example Pty Ltd", "Example Root CA"]);
+
+    // Re-encoding the decoded value gives the input back.
+    let mut again = [0u8; 1024];
+    let again_len = decoded.encode_out(&mut again).unwrap();
+    assert_eq!(&again[..again_len], &der[..len]);
+    // A short buffer fails without writing past it.
+    let mut short = [0u8; 100];
+    assert!(matches!(decoded.encode_out(&mut short), Err(PkixError::Asn1(_))));
+}
+
+#[test]
+fn the_constructor_gives_v1_and_extensions_make_it_v3() {
+    let cn = [attribute(oid::ID_AT_COMMON_NAME, "Example Root CA")];
+    let mut name_scratch = [0u8; 64];
+    let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
+    let algorithm = AlgorithmIdentifier::new(oid::ID_AT_PSEUDONYM);
+    let validity = Validity {
+        not_before: Time::new(2026, 11, 15, 1, 2, 3).unwrap(),
+        not_after: Time::new(2036, 11, 15, 1, 2, 3).unwrap(),
+    };
+    let spki = SubjectPublicKeyInfo {
+        algorithm: AlgorithmIdentifier::new(oid::ID_AT_TITLE),
+        subject_public_key: BitString::new(0, &[0x04; 65]).unwrap(),
+    };
+    let serial = Int::new(&[0x01]).unwrap();
+
+    let basic = TBSCertificate::new(
+        serial.clone(),
+        algorithm.clone(),
+        name.clone(),
+        validity.clone(),
+        name.clone(),
+        spki.clone(),
+    );
+    assert_eq!(
+        basic,
+        TBSCertificate {
+            version: Version::V1,
+            serial_number: serial.clone(),
+            signature: algorithm.clone(),
+            issuer: name.clone(),
+            validity: validity.clone(),
+            subject: name.clone(),
+            subject_public_key_info: spki.clone(),
+            issuer_unique_id: None,
+            subject_unique_id: None,
+            extensions: None,
+        }
+    );
+    // The version, being the default, and the three optional fields are not encoded: the
+    // content starts with the serial number.
+    let mut der = [0u8; 256];
+    let len = basic.encode_out(&mut der).unwrap();
+    assert_eq!(&der[..2], &[0x30, 0x81]);
+    assert_eq!(&der[3..6], &[0x02, 0x01, 0x01]);
+
+    let mut bc_scratch = [0u8; 16];
+    let extensions = [BasicConstraints::ca().to_extension(true, &mut bc_scratch).unwrap()];
+    let mut ext_scratch = [0u8; 32];
+    let extensions = Extensions::from_slice(&extensions, &mut ext_scratch).unwrap();
+    let v3 = basic.clone().with_extensions(extensions.clone());
+    assert_eq!(v3, TBSCertificate { version: Version::V3, extensions: Some(extensions), ..basic });
+    let mut v3_der = [0u8; 256];
+    let v3_len = v3.encode_out(&mut v3_der).unwrap();
+    assert!(v3_len > len);
+
+    let signature = BitString::new(0, &[0x5A; 48]).unwrap();
+    let cert = Certificate::new(v3.clone(), algorithm, signature);
+    let mut cert_der = [0u8; 512];
+    let cert_len = cert.encode_out(&mut cert_der).unwrap();
+    assert_eq!(*Certificate::from_der(&cert_der[..cert_len]).unwrap().tbs(), v3);
+}
+
+#[test]
+fn a_multi_attribute_rdn_is_sorted_then_accepted() {
+    let mut attributes = [
+        attribute(oid::ID_AT_ORGANIZATION_NAME, "Organisation"),
+        attribute(oid::ID_AT_COMMON_NAME, "N"),
+    ];
+    let mut name_scratch = [0u8; 64];
+    // Out of DER order (the longer encoding first): refused.
+    let unsorted = Name::from_rdns(&[&attributes], &mut name_scratch);
+    assert!(matches!(unsorted, Err(PkixError::Asn1(_))));
+    let mut sort_scratch = [0u8; 64];
+    sort_attributes(&mut attributes, &mut sort_scratch).unwrap();
+    let name = Name::from_rdns(&[&attributes], &mut name_scratch).unwrap();
+    let rdn = name.iter().next().unwrap().unwrap();
+    assert_eq!(rdn.len(), 2);
+    let texts: Vec<&str> = rdn.iter().map(|a| a.unwrap().value.as_str().unwrap()).collect();
+    // DER SET OF order is by encoding, so the shorter attribute comes first.
+    assert_eq!(texts, ["N", "Organisation"]);
+    // Scratch too small for the sort.
+    let mut tiny = [0u8; 4];
+    assert!(sort_attributes(&mut attributes, &mut tiny).is_err());
+}
+
+#[test]
+fn an_empty_name_encodes_and_decodes() {
+    let mut scratch = [0u8; 8];
+    let name = Name::from_rdns(&[], &mut scratch).unwrap();
+    assert!(name.is_empty());
+    assert_eq!(name.len(), 0);
+    assert_eq!(&scratch[..2], &[0x30, 0x00]);
+}
+
+#[test]
+fn key_usage_masks_round_trip_in_shortest_der() {
+    // The constants are the bits as encoded, which are Bouncy Castle Java's values: named
+    // bit i is 0x80 >> i of the first octet, and named bit 8 the top of the second.
+    let named = [
+        KeyUsage::digitalSignature,
+        KeyUsage::nonRepudiation,
+        KeyUsage::keyEncipherment,
+        KeyUsage::dataEncipherment,
+        KeyUsage::keyAgreement,
+        KeyUsage::keyCertSign,
+        KeyUsage::cRLSign,
+        KeyUsage::encipherOnly,
+        KeyUsage::decipherOnly,
+    ];
+    assert_eq!(named, [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01, 0x8000]);
+    assert_eq!(named.iter().fold(0, |all, bit| all | bit), KeyUsage::ALL);
+
+    for selection in 0..(1u16 << named.len()) {
+        let mask = (0..named.len())
+            .filter(|i| selection & (1 << i) != 0)
+            .fold(0, |mask, i| mask | named[i]);
+        let mut bits = [0u8; 2];
+        let ku = KeyUsage::from_bits(mask, &mut bits).unwrap();
+        assert_eq!(ku.bits(), mask, "{mask:#x}");
+        for bit in named {
+            assert_eq!(ku.has(bit), mask & bit != 0);
+        }
+        assert!(ku.has(mask));
+        assert_eq!(ku.has(KeyUsage::ALL), mask == KeyUsage::ALL);
+        let mut scratch = [0u8; 16];
+        let extension = ku.to_extension(true, &mut scratch).unwrap();
+        assert_eq!(extension.extn_id, oid::ID_CE_KEY_USAGE);
+        assert!(extension.critical);
+        let back: KeyUsage<'_> = extension.value().unwrap();
+        assert_eq!(back, ku);
+        // DER: no trailing zero bits, so the content is the octets as the mask has them, up
+        // to the last asserted bit.
+        let [first, second] = mask.to_le_bytes();
+        let (expected, unused): (&[u8], u32) = match (first, second) {
+            (0, 0) => (&[], 0),
+            (_, 0) => (&[first], first.trailing_zeros()),
+            _ => (&[first, second], 7),
+        };
+        let encoded = back.0.as_bit_string();
+        assert_eq!((encoded.data(), u32::from(encoded.unused_bits())), (expected, unused));
+    }
+    // digitalSignature alone is the BIT STRING 03 02 07 80, as OpenSSL writes it.
+    let mut bits = [0u8; 2];
+    let ku = KeyUsage::from_bits(KeyUsage::digitalSignature, &mut bits).unwrap();
+    let mut scratch = [0u8; 16];
+    let extension = ku.to_extension(true, &mut scratch).unwrap();
+    assert_eq!(extension.extn_value.as_bytes(), &[0x03, 0x02, 0x07, 0x80]);
+
+    // A bit that is no named bit is refused.
+    for stray in [0x0100u16, 0x4000, 0x7F00] {
+        let mut bits = [0u8; 2];
+        assert!(matches!(
+            KeyUsage::from_bits(stray | KeyUsage::keyCertSign, &mut bits),
+            Err(PkixError::InvalidForCreation(_))
+        ));
+    }
+}
+
+#[test]
+fn basic_constraints_round_trip() {
+    for (bc, ca, path_len) in [
+        (BasicConstraints::end_entity(), false, None),
+        (BasicConstraints::ca(), true, None),
+        (BasicConstraints::ca_with_path_len(0), true, Some(0)),
+        (BasicConstraints::ca_with_path_len(300), true, Some(300)),
+    ] {
+        assert_eq!((bc.is_ca(), bc.path_len_constraint()), (ca, path_len));
+        let mut scratch = [0u8; 16];
+        let extension = bc.to_extension(true, &mut scratch).unwrap();
+        assert_eq!(extension.extn_id, oid::ID_CE_BASIC_CONSTRAINTS);
+        let back: BasicConstraints = extension.value().unwrap();
+        assert_eq!(back, bc);
+    }
+    // `cA FALSE` is the DEFAULT and is not encoded: the value is an empty SEQUENCE.
+    let mut scratch = [0u8; 16];
+    let ext = BasicConstraints::end_entity().to_extension(false, &mut scratch).unwrap();
+    assert_eq!(ext.extn_value.as_bytes(), &[0x30, 0x00]);
+}
+
+#[test]
+fn times_take_the_form_the_year_requires() {
+    assert!(matches!(Time::new(1950, 1, 1, 0, 0, 0).unwrap(), Time::UtcTime(_)));
+    assert!(matches!(Time::new(2049, 12, 31, 23, 59, 59).unwrap(), Time::UtcTime(_)));
+    assert!(matches!(Time::new(2050, 1, 1, 0, 0, 0).unwrap(), Time::GeneralTime(_)));
+    assert!(matches!(Time::new(1949, 12, 31, 0, 0, 0).unwrap(), Time::GeneralTime(_)));
+    assert_eq!(Time::new(2000, 2, 29, 1, 2, 3).unwrap().fields(), (2000, 2, 29, 1, 2, 3));
+    assert_eq!(Time::new(2026, 6, 7, 8, 9, 10).unwrap().year(), 2026);
+    for bad in [
+        (2026, 2, 30, 0, 0, 0),
+        (2026, 13, 1, 0, 0, 0),
+        (2026, 1, 1, 24, 0, 0),
+        (2026, 1, 0, 0, 0, 0),
+    ] {
+        assert!(matches!(
+            Time::new(bad.0, bad.1, bad.2, bad.3, bad.4, bad.5),
+            Err(PkixError::InvalidForCreation(_))
+        ));
+    }
+    let forever = Time::no_well_defined_expiration();
+    assert_eq!(forever.fields(), (9999, 12, 31, 23, 59, 59));
+    assert!(matches!(forever, Time::GeneralTime(_)));
+}

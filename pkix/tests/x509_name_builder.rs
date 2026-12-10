@@ -1,0 +1,253 @@
+//! `NameBuilder`: the names it writes are the ones `Name::from_rdns` writes and OpenSSL 3.0
+//! wrote, and a step that cannot be encoded is reported by `finish`.
+
+use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::asn1::{ErrorKind, Ia5String, PrintableString, Utf8String, encode_to_slice};
+use bouncycastle_pkix::x509::{AttributeTypeAndValue, AttributeValue, Name, NameBuilder, oid};
+
+fn utf8<'a>(r#type: bouncycastle_pkix::asn1::Oid<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
+    AttributeTypeAndValue { r#type, value: AttributeValue::Utf8String(Utf8String::new(text)) }
+}
+
+fn der(name: &Name<'_>) -> Vec<u8> {
+    let mut out = [0u8; 512];
+    encode_to_slice(name, &mut out).unwrap().to_vec()
+}
+
+fn kind(result: Result<Name<'_>, PkixError>) -> ErrorKind {
+    match result {
+        Err(PkixError::Asn1(e)) => e.kind().clone(),
+        other => panic!("an ASN.1 error: {other:?}"),
+    }
+}
+
+/// `openssl req -subj "/C=AU/O=Example Org/OU=Research/CN=Example CA" -utf8`'s subject:
+/// the country a PrintableString, the others UTF8Strings.
+const FOUR: [u8; 77] = [
+    0x30, 0x4B, 0x31, 0x0B, 0x30, 0x09, 0x06, 0x03, 0x55, 0x04, 0x06, 0x13, 0x02, 0x41, 0x55, 0x31,
+    0x14, 0x30, 0x12, 0x06, 0x03, 0x55, 0x04, 0x0A, 0x0C, 0x0B, 0x45, 0x78, 0x61, 0x6D, 0x70, 0x6C,
+    0x65, 0x20, 0x4F, 0x72, 0x67, 0x31, 0x11, 0x30, 0x0F, 0x06, 0x03, 0x55, 0x04, 0x0B, 0x0C, 0x08,
+    0x52, 0x65, 0x73, 0x65, 0x61, 0x72, 0x63, 0x68, 0x31, 0x13, 0x30, 0x11, 0x06, 0x03, 0x55, 0x04,
+    0x03, 0x0C, 0x0A, 0x45, 0x78, 0x61, 0x6D, 0x70, 0x6C, 0x65, 0x20, 0x43, 0x41,
+];
+
+fn four(scratch: &mut [u8]) -> Result<Name<'_>, PkixError> {
+    NameBuilder::new(scratch)
+        .with_country("AU")
+        .with_organization("Example Org")
+        .with_organizational_unit("Research")
+        .with_common_name("Example CA")
+        .finish()
+}
+
+#[test]
+fn four_components_are_the_name_openssl_wrote() {
+    let mut scratch = [0u8; 128];
+    let name = four(&mut scratch).unwrap();
+    assert_eq!(name.len(), 4);
+    assert_eq!(der(&name), FOUR);
+
+    let c = [AttributeTypeAndValue {
+        r#type: oid::ID_AT_COUNTRY_NAME,
+        value: AttributeValue::PrintableString(PrintableString::new("AU").unwrap()),
+    }];
+    let o = [utf8(oid::ID_AT_ORGANIZATION_NAME, "Example Org")];
+    let ou = [utf8(oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, "Research")];
+    let cn = [utf8(oid::ID_AT_COMMON_NAME, "Example CA")];
+    let mut other = [0u8; 128];
+    assert_eq!(name, Name::from_rdns(&[&c, &o, &ou, &cn], &mut other).unwrap());
+}
+
+/// The buffer holds the name exactly, and no less.
+#[test]
+fn the_buffer_is_the_names_length() {
+    let mut exact = [0u8; 77];
+    assert_eq!(der(&four(&mut exact).unwrap()), FOUR);
+    // One short: the RDNs fit and the header does not.
+    let mut short = [0u8; 76];
+    assert_eq!(kind(four(&mut short)), ErrorKind::InsufficientSize { required: 77 });
+    // Too short for the last RDN.
+    let mut short = [0u8; 70];
+    assert!(matches!(kind(four(&mut short)), ErrorKind::InsufficientSize { .. }));
+    let mut none = [0u8; 0];
+    assert!(matches!(kind(four(&mut none)), ErrorKind::InsufficientSize { .. }));
+}
+
+/// A name of 128 octets or more has a longer header.
+#[test]
+fn a_long_name_has_a_long_header() {
+    let long = "x".repeat(150);
+    let mut scratch = [0u8; 256];
+    let name = NameBuilder::new(&mut scratch).with_common_name(&long).finish().unwrap();
+    let cn = [utf8(oid::ID_AT_COMMON_NAME, &long)];
+    let mut other = [0u8; 256];
+    let expected = Name::from_rdns(&[&cn], &mut other).unwrap();
+    assert_eq!(name, expected);
+    let encoded = der(&name);
+    assert_eq!(encoded, der(&expected));
+    assert_eq!(encoded[..3], [0x30, 0x81, 0xA4]);
+    // Exactly its length again.
+    let mut exact = vec![0u8; encoded.len()];
+    assert!(NameBuilder::new(&mut exact).with_common_name(&long).finish().is_ok());
+    exact.pop();
+    assert!(NameBuilder::new(&mut exact).with_common_name(&long).finish().is_err());
+}
+
+#[test]
+fn every_named_step_writes_its_attribute() {
+    let mut scratch = [0u8; 256];
+    let name = NameBuilder::new(&mut scratch)
+        .with_domain_component("org")
+        .with_domain_component("example")
+        .with_country("AU")
+        .with_state_or_province("Victoria")
+        .with_locality("Melbourne")
+        .with_organization("Example Org")
+        .with_organizational_unit("Research")
+        .with_common_name("Example CA")
+        .with_serial_number("12345")
+        .with_email_address("ca@example.org")
+        .with_atv(oid::ID_AT_TITLE, Utf8String::new("Dr"))
+        .with_atv(oid::ID_AT_PSEUDONYM, AttributeValue::Utf8String(Utf8String::new("X")))
+        .with_rdn(AttributeTypeAndValue::new(oid::ID_AT_SURNAME, Utf8String::new("Y")))
+        .finish()
+        .unwrap();
+    let printable = |text| AttributeValue::PrintableString(PrintableString::new(text).unwrap());
+    let ia5 = |text| AttributeValue::Ia5String(Ia5String::new(text).unwrap());
+    let utf8 = |text| AttributeValue::Utf8String(Utf8String::new(text));
+    let expected = [
+        (oid::ID_DOMAIN_COMPONENT, ia5("org")),
+        (oid::ID_DOMAIN_COMPONENT, ia5("example")),
+        (oid::ID_AT_COUNTRY_NAME, printable("AU")),
+        (oid::ID_AT_STATE_OR_PROVINCE_NAME, utf8("Victoria")),
+        (oid::ID_AT_LOCALITY_NAME, utf8("Melbourne")),
+        (oid::ID_AT_ORGANIZATION_NAME, utf8("Example Org")),
+        (oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, utf8("Research")),
+        (oid::ID_AT_COMMON_NAME, utf8("Example CA")),
+        (oid::ID_AT_SERIAL_NUMBER, printable("12345")),
+        (oid::ID_EMAIL_ADDRESS, ia5("ca@example.org")),
+        (oid::ID_AT_TITLE, utf8("Dr")),
+        (oid::ID_AT_PSEUDONYM, utf8("X")),
+        (oid::ID_AT_SURNAME, utf8("Y")),
+    ];
+    let rdns: Vec<_> = name.iter().map(|rdn| rdn.unwrap()).collect();
+    assert_eq!(rdns.len(), expected.len());
+    for (rdn, (r#type, value)) in rdns.iter().zip(expected) {
+        let attributes: Vec<_> = rdn.iter().map(|attribute| attribute.unwrap()).collect();
+        assert_eq!(attributes, [AttributeTypeAndValue { r#type, value }]);
+    }
+}
+
+#[test]
+fn a_multi_valued_rdn_is_one_set() {
+    // DER order: the shorter encoding first.
+    let attributes =
+        [utf8(oid::ID_AT_COMMON_NAME, "A"), utf8(oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, "BB")];
+    let mut scratch = [0u8; 64];
+    let name =
+        NameBuilder::new(&mut scratch).with_country("AU").with_rdns(&attributes).finish().unwrap();
+    assert_eq!(name.len(), 2);
+    let rdns: Vec<_> = name.iter().map(|rdn| rdn.unwrap()).collect();
+    assert_eq!(rdns[1].len(), 2);
+
+    let reversed = [attributes[1].clone(), attributes[0].clone()];
+    let mut scratch = [0u8; 64];
+    let unsorted = NameBuilder::new(&mut scratch).with_rdns(&reversed).finish();
+    assert_eq!(kind(unsorted), ErrorKind::SetOfNotSorted);
+    let mut scratch = [0u8; 64];
+    let empty = NameBuilder::new(&mut scratch).with_rdns(&[]).with_country("AU").finish();
+    assert!(matches!(empty, Err(PkixError::InvalidForCreation(_))));
+}
+
+#[test]
+fn no_steps_are_the_empty_name() {
+    let mut scratch = [0u8; 2];
+    let name = NameBuilder::new(&mut scratch).finish().unwrap();
+    assert!(name.is_empty());
+    assert_eq!(der(&name), [0x30, 0x00]);
+}
+
+/// The first failure is the one reported, whatever follows it.
+#[test]
+fn the_first_failure_is_reported() {
+    let mut scratch = [0u8; 128];
+    let three = NameBuilder::new(&mut scratch).with_country("AUS").with_common_name("x").finish();
+    assert_eq!(three, Err(PkixError::InvalidForCreation("countryName is two characters")));
+    let mut scratch = [0u8; 128];
+    let one = NameBuilder::new(&mut scratch).with_country("A").finish();
+    assert!(matches!(one, Err(PkixError::InvalidForCreation(_))));
+
+    // The length is the attribute's, by whichever step it comes.
+    let mut scratch = [0u8; 128];
+    let three = PrintableString::new("AUS").unwrap();
+    let by_rdn =
+        NameBuilder::new(&mut scratch).with_atv(oid::ID_AT_COUNTRY_NAME, three.clone()).finish();
+    assert_eq!(by_rdn, Err(PkixError::InvalidForCreation("countryName is two characters")));
+    let mut scratch = [0u8; 128];
+    let by_rdn = NameBuilder::new(&mut scratch)
+        .with_rdn(AttributeTypeAndValue::new(oid::ID_AT_COUNTRY_NAME, Utf8String::new("A")))
+        .finish();
+    assert!(matches!(by_rdn, Err(PkixError::InvalidForCreation(_))));
+    let mut scratch = [0u8; 128];
+    let country =
+        AttributeTypeAndValue { r#type: oid::ID_AT_COUNTRY_NAME, value: three.clone().into() };
+    let attributes = [utf8(oid::ID_AT_COMMON_NAME, "A"), country];
+    let by_rdns = NameBuilder::new(&mut scratch).with_rdns(&attributes).finish();
+    assert!(matches!(by_rdns, Err(PkixError::InvalidForCreation(_))));
+    // Two characters pass, and another attribute's length is its own.
+    let mut scratch = [0u8; 128];
+    let name = NameBuilder::new(&mut scratch)
+        .with_atv(oid::ID_AT_COUNTRY_NAME, PrintableString::new("AU").unwrap())
+        .with_atv(oid::ID_AT_ORGANIZATION_NAME, three)
+        .finish();
+    assert!(name.is_ok());
+
+    // Two characters, one of them not a PrintableString's.
+    let mut scratch = [0u8; 128];
+    let at = NameBuilder::new(&mut scratch).with_country("A@").finish();
+    assert!(matches!(kind(at), ErrorKind::InvalidValue(_)));
+    let mut scratch = [0u8; 128];
+    let serial = NameBuilder::new(&mut scratch).with_serial_number("a_b").finish();
+    assert!(matches!(kind(serial), ErrorKind::InvalidValue(_)));
+    let mut scratch = [0u8; 128];
+    let dc = NameBuilder::new(&mut scratch).with_domain_component("ex\u{e9}mple").finish();
+    assert!(matches!(kind(dc), ErrorKind::InvalidValue(_)));
+    let mut scratch = [0u8; 128];
+    let mail = NameBuilder::new(&mut scratch).with_email_address("\u{e9}@example.org").finish();
+    assert!(matches!(kind(mail), ErrorKind::InvalidValue(_)));
+
+    // A bad string, then a bad country: the string's error stays.
+    let mut scratch = [0u8; 128];
+    let first = NameBuilder::new(&mut scratch).with_serial_number("a_b").with_country("AUS");
+    assert!(matches!(kind(first.finish()), ErrorKind::InvalidValue(_)));
+    // A buffer too small, then a bad country: the buffer's error stays.
+    let mut scratch = [0u8; 4];
+    let first = NameBuilder::new(&mut scratch).with_common_name("Example CA").with_country("AUS");
+    assert!(matches!(kind(first.finish()), ErrorKind::InsufficientSize { .. }));
+    // A bad country, then steps that would fit: nothing more is written, and it fails.
+    let mut scratch = [0u8; 128];
+    let first = NameBuilder::new(&mut scratch).with_country("AUS").with_serial_number("a_b");
+    assert!(matches!(first.finish(), Err(PkixError::InvalidForCreation(_))));
+}
+
+/// Each string type an attribute value has an alternative for converts to that alternative.
+#[test]
+fn string_types_convert_to_their_alternative() {
+    use bouncycastle_pkix::asn1::{BmpString, TeletexString, UniversalString};
+    let printable = PrintableString::new("a").unwrap();
+    let ia5 = Ia5String::new("a").unwrap();
+    let bmp = BmpString::new(&[0, b'a']).unwrap();
+    let universal = UniversalString::new(&[0, 0, 0, b'a']).unwrap();
+    assert_eq!(
+        AttributeValue::from(Utf8String::new("a")),
+        AttributeValue::Utf8String(Utf8String::new("a"))
+    );
+    assert_eq!(AttributeValue::from(printable.clone()), AttributeValue::PrintableString(printable));
+    assert_eq!(AttributeValue::from(ia5.clone()), AttributeValue::Ia5String(ia5));
+    assert_eq!(AttributeValue::from(bmp.clone()), AttributeValue::BmpString(bmp));
+    assert_eq!(AttributeValue::from(universal.clone()), AttributeValue::UniversalString(universal));
+    assert_eq!(
+        AttributeValue::from(TeletexString::new(b"a")),
+        AttributeValue::TeletexString(TeletexString::new(b"a"))
+    );
+}

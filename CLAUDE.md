@@ -633,6 +633,69 @@ only inside the engine it builds, and a parameter with no readable form is a des
 an implementation detail. `crypto/ec/tests/eccdh_token_key_tests.rs` is the check: a key holding no
 material agrees through the same parameters as the software key by reading them.
 
+## Lessons from the CMS recipient work (December 2026)
+
+AuthEnvelopedData, key agreement recipients (ECDH, X25519, X448) and a trait for device-held
+keys went into `pkix`. Mechanics to reuse for the next recipient type or content type:
+
+- **The sender names its algorithms in the type; the recipient reads them from the message.**
+  `EcdhKeyWrapper<C, H, KEK_LEN>` fixes scheme and key wrap at compile time; the unwrapper
+  takes them from the recipient information and narrows them with an optional policy
+  (`with_policy`). Unsupported is `PkixError::AlgorithmMismatch`, refused by policy is
+  `NotAcceptedByPolicy`.
+- **A recipient's private key is a trait with the derivation as readable data.**
+  `operator::key_agree::KeyAgreePrivateKey::derive_kek_out` is handed a `KeyAgreeKdf` whose hash,
+  salt and info are plain fields, for the reason given under "KDF descriptions must stay
+  readable by hardware". `core`'s `AgreementKey<KDFParams<..>>` has the same shape with the
+  hash and length in the type; a message chooses them at run time, hence the enum.
+  `tests/cms_key_agree_token_key.rs` is the check. One unwrapper serves every key algorithm,
+  deciding what it accepts from `algorithm()`: add a key type, not an unwrapper.
+- **An impl-level const is allowed when an associated-type equality constrains it:**
+  `impl<C, const Z_LEN: usize> .. where C: Curve<FeBytes = [u8; Z_LEN]>`.
+- **A public value used as an HKDF salt is typed `KeyType::CryptographicRandom`.** HKDF
+  refuses an `Unknown` salt; a ukm from the message credits no entropy either way.
+- **A refusal before decryption still zeroizes the caller's output buffer.**
+- **RFC 5083's "MUST NOT release plaintext before the tag verifies" is about the consumer of
+  the data,** not about decrypting in chunks: a streaming opener may decrypt as it goes and
+  report the tag from its final step.
+- **What the interop tools can and cannot check.** OpenSSL 3.0 rejects AuthEnvelopedData with
+  authAttrs (ours follows RFC 5083), has no X25519 or X448 key agreement in CMS, and defaults
+  ECDH to the `sha1kdf` schemes we refuse. bc-java runs only the HKDF schemes over X25519 and
+  X448; `tests/bc_java/CmsXdhInterop.java` is run as a single source file (`java -cp .. File.java`)
+  and the reverse direction is opt-in through `BC_JAVA_CLASSPATH`. X9.63 over those curves is
+  checked against the Python `cryptography` package's derivation only.
+- **Library-only clippy per feature has no `--all-targets`:** `cargo clippy -p
+  bouncycastle-pkix --no-default-features --features <f>`; the tests and examples need more
+  features than one.
+- **Do not undo a temporary edit with `git checkout -- <file>`** in a tree with uncommitted
+  work in that file; remove the lines.
+
+## Lessons from the CMS streaming work (December 2026)
+
+`pkix::cms` gained piece-at-a-time writers and readers for signed, enveloped and
+authenticated-enveloped data (`cms/stream.rs` and the three `*_stream.rs` files).
+
+- **The readers are sans-io state machines over `asn1::stream::Tokenizer`.** `step(input, eof)`
+  returns how much it consumed and an event; the header and trailer TLVs are captured raw
+  into caller scratch, wrapped in a SEQUENCE and decoded with a derive struct under
+  `Config::BER`. A new content type is a `State` enum and a match over `(state, Seen)` by
+  depth; `Scanner`, `Opening` and `Segments` are shared.
+- **A worker that borrows its key cannot be handed out with it.** The streaming operator
+  traits return an owned stream key (`stream_key`), and the caller makes the worker from
+  it: two steps at the call site, read to `Header`, then key and worker, then the content.
+- **GCM wants its AAD first; AuthEnvelopedData puts authAttrs last.** The reader gives the
+  attributes to the worker at the end: `GCMWorker::do_decrypt_final_detached_late_aad_out`
+  folds them into GHASH as `hash(A) * H^(blocks of C)` (`Ghash::prepend`). The reader
+  captures `authAttrs` with its `[1]` put back to the SET tag, so the scratch holds the AAD
+  as one slice, and refuses a length not in DER form. bc-java is the cross-check for
+  messages with attributes (`CmsAuthEnvelopedStreamInterop.java`).
+- **Signed content is digested by the caller.** The writer and reader pass content through;
+  `SignerInfo::verify_digest` and `signer_out` take the digest, so a signer without signed
+  attributes, which signs the content itself, has no streaming form.
+- **OpenSSL is the BER cross-check:** `openssl cms -stream` writes indefinite lengths and
+  `-noindef` DER, and it reads ours. It does not read authenticated attributes it did not
+  write.
+
 ## Working from specifications
 
 QUALITY_AND_STYLE.md is where the requirement for spec-corresponding comments and justified deviations lives. This

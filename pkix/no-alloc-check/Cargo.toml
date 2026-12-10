@@ -1,0 +1,13 @@
+[package]
+name = "bouncycastle-pkix-no-alloc-check"
+version.workspace = true
+edition.workspace = true
+description = "Build check: encoding with bouncycastle-pkix, derived code included, needs no alloc"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+bouncycastle-pkix = { workspace = true, default-features = false, features = ["heapless"] }
+heapless = { version = "0.9", default-features = false }

@@ -1,0 +1,481 @@
+//! The signed-data content type, RFC 5652 Sections 3, 5 and 10.2.
+
+use crate::asn1::codec::{Header, Identifier};
+use crate::asn1::{
+    Any, Asn1, Config, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag, Int, OctetString, Oid,
+    SetOf, SetOfIter, SliceReader, Tag, Tolerance, Tolerances, Writer,
+};
+use crate::x509::{
+    AlgorithmIdentifier, Certificate, CertificateList, Name, TBSCertificate, Time, oid as x509_oid,
+};
+
+use crate::cms::error::CmsError;
+use crate::cms::oid::{ID_CONTENT_TYPE, ID_MESSAGE_DIGEST, ID_SIGNED_DATA, ID_SIGNING_TIME};
+
+/// `ContentInfo ::= SEQUENCE { contentType ContentType, content [0] EXPLICIT ANY DEFINED BY
+/// contentType }` (RFC 5652 Section 3), the outermost type of every CMS message.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct ContentInfo<'a> {
+    /// The content type; [`ID_SIGNED_DATA`] for signed-data.
+    pub content_type: Oid<'a>,
+    /// The content, as encoded.
+    #[asn1(explicit = 0)]
+    pub content: Any<'a>,
+}
+
+/// DER, but for the order of a message's certificates and CRLs: a sender may keep an order that
+/// means something to it, such as a chain's, and several profiles require that it does.
+pub(in crate::cms) const ORDER_KEPT: Config =
+    Config::DER.with_tolerances(Tolerances::NONE.with(Tolerance::UnsortedSetOf));
+
+impl<'a> ContentInfo<'a> {
+    /// Decodes a DER `ContentInfo`, the whole of `der`.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CmsError> {
+        Self::from_der_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_der_with(der: &'a [u8], config: &Config) -> Result<Self, CmsError> {
+        let mut reader = SliceReader::new(der, config);
+        let info = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(info)
+    }
+
+    /// The content as signed-data.
+    ///
+    /// # Errors
+    /// [`CmsError::NotSignedData`] if `contentType` is not `id-signedData`, [`CmsError::Asn1`]
+    /// if the content is not a DER `SignedData`.
+    pub fn signed_data(&self) -> Result<SignedData<'a>, CmsError> {
+        if self.content_type != ID_SIGNED_DATA {
+            return Err(CmsError::NotSignedData);
+        }
+        // The content is the SignedData TLV itself.
+        let mut reader =
+            SliceReader::with_base(self.content.raw(), self.content.header().offset(), &ORDER_KEPT);
+        let signed_data = reader.read::<SignedData<'a>>()?;
+        reader.finish()?;
+        Ok(signed_data)
+    }
+}
+
+/// `SignedData` (RFC 5652 Section 5.1).
+///
+/// The version is kept as encoded: Section 5.1 fixes it from the fields, but "all
+/// implementations MUST gracefully handle unimplemented versions", so the parser does not
+/// refuse one.
+#[derive(Asn1, Clone, Debug)]
+pub struct SignedData<'a> {
+    /// `CMSVersion ::= INTEGER { v0(0), v1(1), v2(2), v3(3), v4(4), v5(5) }` (Section 10.2.5).
+    #[asn1(constraint = "0..5")]
+    pub version: u8,
+    /// `DigestAlgorithmIdentifiers ::= SET OF DigestAlgorithmIdentifier`, the digest
+    /// algorithms the signers use, possibly empty.
+    pub digest_algorithms: SetOf<'a, AlgorithmIdentifier<'a>>,
+    /// The signed content, or its type alone for an external signature (Section 5.2).
+    pub encap_content_info: EncapsulatedContentInfo<'a>,
+    /// `[0] IMPLICIT CertificateSet OPTIONAL` (Section 10.2.3), in the order the message has
+    /// them, which need not be DER's.
+    #[asn1(implicit = 0, tolerate(unsorted_set_of))]
+    pub certificates: Option<SetOf<'a, CertificateChoices<'a>>>,
+    /// `[1] IMPLICIT RevocationInfoChoices OPTIONAL` (Section 10.2.1), each as encoded.
+    #[asn1(implicit = 1, tolerate(unsorted_set_of))]
+    pub crls: Option<SetOf<'a, RevocationInfoChoice<'a>>>,
+    /// `SignerInfos ::= SET OF SignerInfo`, possibly empty.
+    pub signer_infos: SetOf<'a, SignerInfo<'a>>,
+}
+
+impl<'a> SignedData<'a> {
+    /// The content octets, when the content is encapsulated; `None` for an external
+    /// signature (Section 5.2).
+    pub fn content(&self) -> Option<&'a [u8]> {
+        self.encap_content_info.e_content.as_ref().map(OctetString::as_bytes)
+    }
+
+    /// The signers, in order.
+    pub fn signers(&self) -> SetOfIter<'a, SignerInfo<'a>> {
+        self.signer_infos.iter()
+    }
+
+    /// The X.509 certificates of the `certificates` field, in order, skipping the other
+    /// certificate forms.
+    pub fn certificates(&self) -> impl Iterator<Item = Result<Certificate<'a>, CmsError>> + '_ {
+        self.certificates.iter().flat_map(|set| set.iter()).filter_map(|choice| match choice {
+            Ok(CertificateChoices::Certificate(cert)) => Some(Ok(cert)),
+            Ok(CertificateChoices::Unknown(_)) => None,
+            Err(e) => Some(Err(e.into())),
+        })
+    }
+
+    /// The CRLs of the `crls` field, in order, skipping the other revocation formats.
+    pub fn crls(&self) -> impl Iterator<Item = Result<CertificateList<'a>, CmsError>> + '_ {
+        self.crls.iter().flat_map(|set| set.iter()).filter_map(|choice| match choice {
+            Ok(RevocationInfoChoice::Crl(crl)) => Some(Ok(crl)),
+            Ok(RevocationInfoChoice::Unknown(_)) => None,
+            Err(e) => Some(Err(e.into())),
+        })
+    }
+
+    /// The certificate `sid` names among [`certificates`](Self::certificates): by issuer name
+    /// and serial number, or by the value of its subjectKeyIdentifier extension (Section 5.3).
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] if a certificate or its extensions do not decode.
+    pub fn find_certificate(
+        &self,
+        sid: &SignerIdentifier<'_>,
+    ) -> Result<Option<Certificate<'a>>, CmsError> {
+        find_certificate(&self.certificates, sid)
+    }
+}
+
+/// The X.509 certificate `sid` names among `certificates`.
+pub(in crate::cms) fn find_certificate<'a>(
+    certificates: &Option<SetOf<'a, CertificateChoices<'a>>>,
+    sid: &SignerIdentifier<'_>,
+) -> Result<Option<Certificate<'a>>, CmsError> {
+    for choice in certificates.iter().flat_map(|set| set.iter()) {
+        let CertificateChoices::Certificate(certificate) = choice? else { continue };
+        let tbs = certificate.tbs();
+        let found = match sid {
+            SignerIdentifier::IssuerAndSerialNumber(ias) => {
+                tbs.issuer == ias.issuer && tbs.serial_number == ias.serial_number
+            }
+            SignerIdentifier::SubjectKeyIdentifier(ski) => {
+                subject_key_identifier(tbs)?.is_some_and(|value| value == *ski)
+            }
+        };
+        if found {
+            return Ok(Some(certificate));
+        }
+    }
+    Ok(None)
+}
+
+/// `EncapsulatedContentInfo ::= SEQUENCE { eContentType ContentType, eContent [0] EXPLICIT
+/// OCTET STRING OPTIONAL }` (RFC 5652 Section 5.2).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct EncapsulatedContentInfo<'a> {
+    /// The content's type; `id-data` for arbitrary octets.
+    pub e_content_type: Oid<'a>,
+    /// The content, absent for an external signature.
+    #[asn1(explicit = 0)]
+    pub e_content: Option<OctetString<'a>>,
+}
+
+/// `CertificateChoices` (RFC 5652 Section 10.2.2): an X.509 certificate, or one of the
+/// tagged alternatives (the obsolete extended certificate `[0]` and version 1 attribute
+/// certificate `[1]`, the version 2 attribute certificate `[2]`, another format `[3]`) as
+/// encoded.
+#[derive(Asn1, Clone, Debug)]
+#[asn1(extensible)]
+// A certificate is 672 bytes of readers and slices against 72 for the raw alternative; with
+// no heap there is nothing to box, and the set is read one element at a time.
+#[allow(clippy::large_enum_variant)]
+pub enum CertificateChoices<'a> {
+    /// `certificate Certificate`.
+    Certificate(Certificate<'a>),
+    /// Any other alternative, with its tag.
+    Unknown(Any<'a>),
+}
+
+/// `RevocationInfoChoice ::= CHOICE { crl CertificateList, other [1] IMPLICIT
+/// OtherRevocationInfoFormat }` (RFC 5652 Section 10.2.1): a CRL, or another format as
+/// encoded.
+#[derive(Asn1, Clone, Debug)]
+#[asn1(extensible)]
+#[allow(clippy::large_enum_variant)]
+pub enum RevocationInfoChoice<'a> {
+    /// `crl CertificateList`.
+    Crl(CertificateList<'a>),
+    /// Any other alternative, with its tag.
+    Unknown(Any<'a>),
+}
+
+/// `SignerInfo` (RFC 5652 Section 5.3).
+///
+/// Section 5.3 ties the version to the signer identifier's form: `1` with
+/// `issuerAndSerialNumber`, `3` with `subjectKeyIdentifier`; another pairing is
+/// [`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated).
+#[derive(Asn1, Clone, Debug)]
+#[asn1(validate = version_matches_sid)]
+pub struct SignerInfo<'a> {
+    /// `CMSVersion`.
+    #[asn1(constraint = "0..5")]
+    pub version: u8,
+    /// Which certificate holds the signer's key.
+    pub sid: SignerIdentifier<'a>,
+    /// The digest algorithm of the message-digest attribute, or of nothing when there are no
+    /// signed attributes and the signature algorithm hashes for itself.
+    pub digest_algorithm: AlgorithmIdentifier<'a>,
+    /// `[0] IMPLICIT SignedAttributes OPTIONAL`, "MUST be present if the content type of the
+    /// EncapsulatedContentInfo value being signed is not id-data".
+    #[asn1(implicit = 0)]
+    pub signed_attrs: Option<SignedAttributes<'a>>,
+    /// The signature algorithm.
+    pub signature_algorithm: AlgorithmIdentifier<'a>,
+    /// `SignatureValue ::= OCTET STRING`, in the signature algorithm's form.
+    pub signature: OctetString<'a>,
+    /// `[1] IMPLICIT UnsignedAttributes OPTIONAL`.
+    #[asn1(implicit = 1)]
+    pub unsigned_attrs: Option<SetOf<'a, Attribute<'a>>>,
+}
+
+fn version_matches_sid(signer: &SignerInfo<'_>) -> bool {
+    match signer.sid {
+        SignerIdentifier::IssuerAndSerialNumber(_) => signer.version == 1,
+        SignerIdentifier::SubjectKeyIdentifier(_) => signer.version == 3,
+    }
+}
+
+/// `SignerIdentifier ::= CHOICE { issuerAndSerialNumber IssuerAndSerialNumber,
+/// subjectKeyIdentifier [0] SubjectKeyIdentifier }` (RFC 5652 Section 5.3).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub enum SignerIdentifier<'a> {
+    /// The certificate by its issuer's name and its serial number.
+    IssuerAndSerialNumber(IssuerAndSerialNumber<'a>),
+    /// The certificate by the value of its subjectKeyIdentifier extension.
+    #[asn1(implicit = 0)]
+    SubjectKeyIdentifier(OctetString<'a>),
+}
+
+impl<'a> SignerIdentifier<'a> {
+    /// The identifier that names `certificate` by its issuer and serial number, the form
+    /// every certificate has; [`SignedData::find_certificate`] finds the certificate by it.
+    pub fn from_certificate(certificate: &Certificate<'a>) -> Self {
+        let tbs = certificate.tbs();
+        SignerIdentifier::IssuerAndSerialNumber(IssuerAndSerialNumber {
+            issuer: tbs.issuer.clone(),
+            serial_number: tbs.serial_number.clone(),
+        })
+    }
+
+    /// The identifier that names `certificate` by the value of its subjectKeyIdentifier
+    /// extension (RFC 5280 Section 4.2.1.2), or `None` if it has no such extension.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] if the certificate's extensions, or that one's value, do not decode.
+    pub fn from_certificate_key_identifier(
+        certificate: &Certificate<'a>,
+    ) -> Result<Option<Self>, CmsError> {
+        Ok(subject_key_identifier(certificate.tbs())?.map(SignerIdentifier::SubjectKeyIdentifier))
+    }
+}
+
+/// The value of `tbs`'s subjectKeyIdentifier extension, if it has one.
+fn subject_key_identifier<'a>(
+    tbs: &TBSCertificate<'a>,
+) -> Result<Option<OctetString<'a>>, CmsError> {
+    let Some(extensions) = &tbs.extensions else { return Ok(None) };
+    match extensions.get(&x509_oid::ID_CE_SUBJECT_KEY_IDENTIFIER)? {
+        Some(extension) => Ok(Some(extension.value()?)),
+        None => Ok(None),
+    }
+}
+
+/// `IssuerAndSerialNumber ::= SEQUENCE { issuer Name, serialNumber CertificateSerialNumber }`
+/// (RFC 5652 Section 10.2.4).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct IssuerAndSerialNumber<'a> {
+    /// The issuer's distinguished name.
+    pub issuer: Name<'a>,
+    /// The certificate's serial number.
+    pub serial_number: Int<'a>,
+}
+
+/// `Attribute ::= SEQUENCE { attrType OBJECT IDENTIFIER, attrValues SET OF AttributeValue }`
+/// (RFC 5652 Section 5.3).
+#[derive(Asn1, Clone, Debug)]
+pub struct Attribute<'a> {
+    /// The attribute's type.
+    pub attr_type: Oid<'a>,
+    /// Its values, each as encoded.
+    pub attr_values: SetOf<'a, Any<'a>>,
+}
+
+impl<'a> Attribute<'a> {
+    /// The one value of an attribute that must have exactly one, as the content-type and
+    /// message-digest attributes must (Sections 11.1 and 11.2).
+    ///
+    /// # Errors
+    /// [`CmsError::AttributeValueCount`] for none or several, [`CmsError::Asn1`] if the value
+    /// does not decode.
+    pub fn single_value(&self) -> Result<Any<'a>, CmsError> {
+        if self.attr_values.len() != 1 {
+            return Err(CmsError::AttributeValueCount);
+        }
+        match self.attr_values.iter().next() {
+            Some(value) => Ok(value?),
+            None => Err(CmsError::AttributeValueCount),
+        }
+    }
+}
+
+/// `SignedAttributes ::= SET SIZE (1..MAX) OF Attribute` (RFC 5652 Section 5.3), "MUST be DER
+/// encoded", with its exact content octets kept for the signature: Section 5.4 signs "the
+/// complete DER encoding of the SignedAttrs value" under the universal `SET` tag, not the
+/// `[0]` tag the message carries.
+#[derive(Clone, Debug)]
+pub struct SignedAttributes<'a> {
+    set: SetOf<'a, Attribute<'a>>,
+    contents: &'a [u8],
+}
+
+impl<'a> SignedAttributes<'a> {
+    /// The attributes, in their encoded (DER) order.
+    pub fn iter(&self) -> SetOfIter<'a, Attribute<'a>> {
+        self.set.iter()
+    }
+
+    /// The number of attributes, at least one.
+    pub fn len(&self) -> usize {
+        self.set.len()
+    }
+
+    /// Never true for a decoded value; here for the collection shape.
+    pub fn is_empty(&self) -> bool {
+        self.set.is_empty()
+    }
+
+    /// The content octets, as encoded.
+    pub fn contents(&self) -> &'a [u8] {
+        self.contents
+    }
+
+    /// The attribute of type `id`, if present.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] if an attribute before it does not decode.
+    pub fn get(&self, id: &Oid<'_>) -> Result<Option<Attribute<'a>>, CmsError> {
+        for attribute in self.iter() {
+            let attribute = attribute?;
+            if attribute.attr_type == *id {
+                return Ok(Some(attribute));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The content-type attribute's value (Section 11.1).
+    ///
+    /// # Errors
+    /// [`CmsError::MissingAttribute`] if absent, [`CmsError::AttributeValueCount`] if it has
+    /// other than one value, [`CmsError::Asn1`] if the value is not an OBJECT IDENTIFIER.
+    pub fn content_type(&self) -> Result<Oid<'a>, CmsError> {
+        let attribute =
+            self.get(&ID_CONTENT_TYPE)?.ok_or(CmsError::MissingAttribute("content-type"))?;
+        decode_value(&attribute.single_value()?)
+    }
+
+    /// The signing-time attribute's value (Section 11.3), if the signer gave one: the time
+    /// at which the signer "(purportedly) performed the signing process".
+    ///
+    /// # Errors
+    /// [`CmsError::AttributeValueCount`] if it has other than one value, [`CmsError::Asn1`]
+    /// if the value is not a `Time`.
+    pub fn signing_time(&self) -> Result<Option<Time>, CmsError> {
+        match self.get(&ID_SIGNING_TIME)? {
+            Some(attribute) => Ok(Some(decode_value(&attribute.single_value()?)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The message-digest attribute's value (Section 11.2).
+    ///
+    /// # Errors
+    /// [`CmsError::MissingAttribute`] if absent, [`CmsError::AttributeValueCount`] if it has
+    /// other than one value, [`CmsError::Asn1`] if the value is not an OCTET STRING.
+    pub fn message_digest(&self) -> Result<OctetString<'a>, CmsError> {
+        let attribute =
+            self.get(&ID_MESSAGE_DIGEST)?.ok_or(CmsError::MissingAttribute("message-digest"))?;
+        decode_value(&attribute.single_value()?)
+    }
+
+    /// The `SET` header that, followed by [`contents`](Self::contents), is the DER encoding
+    /// the signature covers (Section 5.4); at most 6 octets.
+    pub fn header_for_signature(&self) -> ([u8; 6], usize) {
+        let mut header = [0u8; 6];
+        let mut writer = Writer::new(&mut header);
+        let len = u64::try_from(self.contents.len()).unwrap_or(u64::MAX);
+        // A 6-byte buffer holds a tag and a length up to 2^32 - 1; a longer contents slice
+        // cannot be decoded by the `asn1` module, so the header always fits.
+        let _ = writer.write_header(Identifier { tag: Tag::SET, constructed: true }, len);
+        let written = writer.position();
+        (header, written)
+    }
+
+    /// Writes the DER encoding the signature covers, the attributes under the `SET` tag, into
+    /// the front of `out`, zeroized first, and returns its length.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] with
+    /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if `out`
+    /// is too small, with nothing written.
+    pub fn der_for_signature(&self, out: &mut [u8]) -> Result<usize, CmsError> {
+        out.fill(0);
+        let (header, header_len) = self.header_for_signature();
+        let required = header_len + self.contents.len();
+        let dst = out
+            .get_mut(..required)
+            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let (head, body) = dst.split_at_mut(header_len);
+        head.copy_from_slice(header.get(..header_len).unwrap_or(&[]));
+        body.copy_from_slice(self.contents);
+        Ok(required)
+    }
+}
+
+fn decode_value<'a, T: crate::asn1::Decode<'a>>(value: &Any<'a>) -> Result<T, CmsError> {
+    let mut reader = SliceReader::with_base(value.raw(), value.header().offset(), &Config::DER);
+    let decoded = reader.read::<T>()?;
+    reader.finish()?;
+    Ok(decoded)
+}
+
+impl PartialEq for SignedAttributes<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.contents == other.contents
+    }
+}
+
+impl Eq for SignedAttributes<'_> {}
+
+impl FixedTag for SignedAttributes<'_> {
+    const TAG: Tag = Tag::SET;
+    const CONSTRUCTED: bool = true;
+}
+
+impl<'a> DecodeValue<'a> for SignedAttributes<'a> {
+    fn decode_value(header: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+        if !header.constructed() {
+            return Err(Error::new(ErrorKind::WrongUniversalForm, header.offset()));
+        }
+        let offset = contents.offset();
+        let config = contents.config().clone();
+        let raw = contents.read_contents()?;
+        let mut inner = SliceReader::with_base(raw, offset, &config);
+        let set = SetOf::<Attribute<'a>>::decode_value(header, &mut inner)?;
+        inner.finish()?;
+        if set.is_empty() {
+            return Err(Error::new(ErrorKind::ConstraintViolated, header.offset()));
+        }
+        Ok(SignedAttributes { set, contents: raw })
+    }
+}
+
+impl EncodeValue for SignedAttributes<'_> {
+    fn value_len(&self) -> Result<usize, Error> {
+        Ok(self.contents.len())
+    }
+
+    fn encode_value(&self, w: &mut Writer<'_>) -> Result<(), Error> {
+        w.write_bytes(self.contents)
+    }
+}
