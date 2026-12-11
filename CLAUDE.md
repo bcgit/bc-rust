@@ -15,9 +15,10 @@ previous session's reading of them.
   invites an AI to review a PR against it, so treat it as exactly that checklist.
 - **[CONTRIBUTING.md](CONTRIBUTING.md) — read before writing a commit message, opening a PR, or advising on how a
   change gets merged.** The authority on coding philosophy, PR hygiene and self-review, the quality bar a submission
-  must clear to be accepted, how merges actually happen in this project, and the AI policy. That policy places
-  requirements on the commit messages and PR descriptions of AI-assisted work, which covers anything written here:
-  never compose a commit message or PR description for this repo without checking it first. It links onward to
+  must clear to be accepted, how merges actually happen in this project, and the AI policy. That policy covers
+  anything written here: a commit message carries no `Assisted-by` trailer and no other AI attribution line, and the
+  description of a pull request an AI agent was used for carries `Assisted-by: {agent}:{model}`. Never compose a
+  commit message or PR description for this repo without checking it first. It links onward to
   [SECURITY.md](SECURITY.md) for anything security-sensitive and [ISSUES_STYLE_GUIDE.md](ISSUES_STYLE_GUIDE.md) for
   issue and sub-issue structure.
 - **[INTRODUCTION.md](INTRODUCTION.md) — read for design intent**, when a change touches public API shape or you need

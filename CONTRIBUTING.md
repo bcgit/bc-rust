@@ -161,8 +161,7 @@ The two core requirements:
 
 If a non-trivial portion of your submission has been created using an AI tool, you must:
 
-1. declare it in your commit message or pull request description using an `Assisted-by` trailer of the form of the form
-   `Assisted-by: {agent}:{model}`, and
+1. declare it in the description of your pull request with a line of the form `Assisted-by: {agent}:{model}`, and
 2. by making the submission, you are hereby asserting that the submitted content is not covered by a 3rd party
    copyright.
 
@@ -181,14 +180,17 @@ generated meaningful code, logic, or documentation — not merely assisted with 
 single line, reformatting, or spell-checking. If in doubt, declare it as a non-trivial contribution.
 
 How to declare it:
-The commit message or body of the pull request must include a line of the form `Assisted-by: {agent}:{model}`; for
-example:
+The description of the pull request must include a line of the form `Assisted-by: {agent}:{model}` for each AI agent
+used; for example:
 
 ```
 Assisted-by: Claude:claude-sonnet-4-6
 Assisted-by: ChatGPT:gpt-4o
 Assisted-by: GitHub Copilot:gpt-4.1
 ```
+
+The declaration belongs to the pull request, not to its commits: commit messages do not carry an `Assisted-by`
+trailer, or any other AI attribution line such as `Co-Authored-By`.
 
 If any part of Your Contribution was created with the assistance of generative artificial intelligence tools (including
 large language model-based tools), You represent that: (a) You have disclosed such use to the Legion of the Bouncy
