@@ -2,8 +2,8 @@
 
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
 use bouncycastle_core::errors::{
-    KDFError, KEMError, KeyAgreementError, KeyDecodingError, KeyTransportError, SignatureError,
-    SymmetricCipherError,
+    KDFError, KEMError, KeyAgreementError, KeyDecodingError, KeyTransportError, MACError,
+    SignatureError, SymmetricCipherError,
 };
 
 /// What can go wrong decoding, encoding, signing or verifying a certificate, or in an
@@ -47,6 +47,8 @@ pub enum PkixError {
     /// A content cipher or key wrap refused its input: a key of the wrong length, a wrapped
     /// key that does not unwrap, padding that is not there.
     Cipher(SymmetricCipherError),
+    /// A MAC did not verify, or its key was refused.
+    Mac(MACError),
 }
 
 impl core::fmt::Display for PkixError {
@@ -65,6 +67,7 @@ impl core::fmt::Display for PkixError {
             PkixError::KeyAgreement(e) => write!(f, "key agreement: {e}"),
             PkixError::KeyTransport(e) => write!(f, "key transport: {e}"),
             PkixError::Cipher(e) => write!(f, "cipher: {e}"),
+            PkixError::Mac(e) => write!(f, "MAC: {e}"),
         }
     }
 }
@@ -79,6 +82,7 @@ impl core::error::Error for PkixError {
             PkixError::KeyAgreement(e) => Some(e),
             PkixError::KeyTransport(e) => Some(e),
             PkixError::Cipher(e) => Some(e),
+            PkixError::Mac(e) => Some(e),
             _ => None,
         }
     }
@@ -137,5 +141,11 @@ impl From<KeyAgreementError> for PkixError {
 impl From<KDFError> for PkixError {
     fn from(e: KDFError) -> Self {
         PkixError::Kdf(e)
+    }
+}
+
+impl From<MACError> for PkixError {
+    fn from(e: MACError) -> Self {
+        PkixError::Mac(e)
     }
 }

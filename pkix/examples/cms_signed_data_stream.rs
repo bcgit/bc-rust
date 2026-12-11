@@ -76,7 +76,7 @@ fn verify(message: impl Read, mut content: impl Write) -> Result<(), Box<dyn Err
     // The reader does no I/O: the input reads the message for it, a piece at a time.
     // The scratch holds what is around the content: the certificates are most of it.
     let mut scratch = Vec::new();
-    let mut reader = SignedDataStreamReader::new_growing(&mut scratch);
+    let mut reader = SignedDataStreamReader::new_vec_backed(&mut scratch);
     let mut input = StreamInput::new(message, PIECE);
 
     // Up to the content: the header names the digest algorithms, and the reader digests
@@ -115,13 +115,14 @@ fn run(dir: &Path) -> Result<(), Box<dyn Error>> {
     let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
     let mut spki_scratch = Vec::new();
     let mut name_scratch = Vec::new();
-    let name =
-        NameBuilder::new_growing(&mut name_scratch).with_common_name("Example Signer").finish()?;
+    let name = NameBuilder::new_vec_backed(&mut name_scratch)
+        .with_common_name("Example Signer")
+        .finish()?;
     let der = CertificateBuilder::self_signed(
         Int::new(&[0x30, 0x01])?,
         name,
         Validity::new(Time::new(2026, 12, 1, 0, 0, 0)?, Time::new(2027, 12, 1, 0, 0, 0)?),
-        pk.to_spki_growing(&mut spki_scratch)?,
+        pk.to_spki_vec_backed(&mut spki_scratch)?,
     )
     .sign(KeySigner::new(&sk, &mut rng)?)?;
     let certificate = Certificate::from_der(&der)?;

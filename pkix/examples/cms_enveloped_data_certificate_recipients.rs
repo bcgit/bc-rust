@@ -43,9 +43,9 @@ fn issue(
     let (mut ca_scratch, mut subject_scratch) = (Vec::new(), Vec::new());
     let der = CertificateBuilder::new(
         Int::new(&[0x20, serial])?,
-        NameBuilder::new_growing(&mut ca_scratch).with_common_name("Example CA").finish()?,
+        NameBuilder::new_vec_backed(&mut ca_scratch).with_common_name("Example CA").finish()?,
         Validity::new(Time::new(2026, 12, 1, 0, 0, 0)?, Time::new(2027, 12, 1, 0, 0, 0)?),
-        NameBuilder::new_growing(&mut subject_scratch).with_common_name(common_name).finish()?,
+        NameBuilder::new_vec_backed(&mut subject_scratch).with_common_name(common_name).finish()?,
         spki,
     )
     .sign(KeySigner::new(ca_sk, &mut DefaultRNG::default())?)?;
@@ -65,9 +65,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut rsa_spki = Vec::new();
     let mut kem_spki = Vec::new();
     let rsa_der =
-        issue(1, "Example RSA Recipient", rsa_pk.to_spki_growing(&mut rsa_spki)?, &ca_sk)?;
+        issue(1, "Example RSA Recipient", rsa_pk.to_spki_vec_backed(&mut rsa_spki)?, &ca_sk)?;
     let kem_der =
-        issue(2, "Example ML-KEM Recipient", kem_pk.to_spki_growing(&mut kem_spki)?, &ca_sk)?;
+        issue(2, "Example ML-KEM Recipient", kem_pk.to_spki_vec_backed(&mut kem_spki)?, &ca_sk)?;
     let rsa_certificate = Certificate::from_der(&rsa_der)?;
     let kem_certificate = Certificate::from_der(&kem_der)?;
 
@@ -82,7 +82,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng)?;
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_growing(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
     // A wrapper draws from the RNG it is made with, and holds it while it lives.
     let rsa_wrapper = RsaOaepKeyWrapper::<_, SHA256>::new(&rsa_pk, &mut rng);
     builder.add_key_trans_recipient(&rsa_rid, &rsa_wrapper, &encryptor)?;

@@ -23,14 +23,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut name_scratch = Vec::new();
     let name =
-        NameBuilder::new_growing(&mut name_scratch).with_common_name("Example CA").finish()?;
+        NameBuilder::new_vec_backed(&mut name_scratch).with_common_name("Example CA").finish()?;
 
     // The certificate, as DER.
     let der = CertificateBuilder::self_signed(
         Int::new(&[0x01])?,
         name,
         Validity::new(Time::new(2026, 1, 1, 0, 0, 0)?, Time::new(2036, 1, 1, 0, 0, 0)?),
-        pk.to_spki_growing(&mut spki_scratch)?,
+        pk.to_spki_vec_backed(&mut spki_scratch)?,
     )
     .sign(KeySigner::new(&sk, &mut rng)?)?;
 

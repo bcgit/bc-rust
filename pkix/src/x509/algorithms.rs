@@ -44,7 +44,7 @@ pub trait SubjectPublicKey: Sized {
     /// # Errors
     /// As [`to_spki`](Self::to_spki), less the scratch's.
     #[cfg(feature = "alloc")]
-    fn to_spki_growing<'s>(
+    fn to_spki_vec_backed<'s>(
         &self,
         scratch: &'s mut alloc::vec::Vec<u8>,
     ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {

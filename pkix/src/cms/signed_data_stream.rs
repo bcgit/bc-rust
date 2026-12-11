@@ -420,7 +420,7 @@ impl<'s> SignedDataStreamReader<'s> {
     /// around its content: an empty `Vec` will do. Nothing bounds that, so a message of
     /// unknown origin is better read over a slice.
     #[cfg(feature = "alloc")]
-    pub fn new_growing(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
+    pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
         Self::over(Scratch::Growing(scratch))
     }
 

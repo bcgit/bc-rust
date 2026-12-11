@@ -57,7 +57,7 @@ impl<'a, 'b> SignedDataBuilder<'a, 'b> {
     /// As [`new`](Self::new), into a `Vec` that is lengthened as the signers need: an
     /// empty one will do. What it held is overwritten.
     #[cfg(feature = "alloc")]
-    pub fn new_growing(content: &'a [u8], scratch: &'b mut alloc::vec::Vec<u8>) -> Self {
+    pub fn new_vec_backed(content: &'a [u8], scratch: &'b mut alloc::vec::Vec<u8>) -> Self {
         Self::over(content, Scratch::Growing(scratch))
     }
 }

@@ -44,14 +44,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The distinguished name, one attribute per relative distinguished name, as a CA would
     // usually write it: O and CN. The name is encoded into a buffer the caller owns.
     let mut ca_name_scratch = Vec::new();
-    let ca_name = NameBuilder::new_growing(&mut ca_name_scratch)
+    let ca_name = NameBuilder::new_vec_backed(&mut ca_name_scratch)
         .with_organization("Example Pty Ltd")
         .with_common_name("Example ML-DSA-65 Root CA")
         .finish()?;
 
     // The two extensions a CA certificate carries.
     let mut ca_extensions_scratch = Vec::new();
-    let ca_extensions = ExtensionsBuilder::new_growing(&mut ca_extensions_scratch)
+    let ca_extensions = ExtensionsBuilder::new_vec_backed(&mut ca_extensions_scratch)
         .with_basic_constraints(true, BasicConstraints::ca())
         .with_key_usage(true, KeyUsage::keyCertSign | KeyUsage::cRLSign)
         .finish()?;
@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Int::new(&[0x4A, 0x6F])?,
         ca_name.clone(),
         Validity::new(Time::new(2026, 11, 15, 0, 0, 0)?, Time::new(2036, 11, 15, 0, 0, 0)?),
-        ca_pk.to_spki_growing(&mut ca_spki_scratch)?,
+        ca_pk.to_spki_vec_backed(&mut ca_spki_scratch)?,
     )
     .with_extensions(ca_extensions)
     .sign(KeySigner::new(&ca_sk, &mut rng)?)?;
@@ -75,12 +75,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (ee_pk, _ee_sk) = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::generate(&mut rng)?;
     let mut ee_spki_scratch = Vec::new();
     let mut ee_name_scratch = Vec::new();
-    let ee_name = NameBuilder::new_growing(&mut ee_name_scratch)
+    let ee_name = NameBuilder::new_vec_backed(&mut ee_name_scratch)
         .with_organization("Example Pty Ltd")
         .with_common_name("Example RSA Signer")
         .finish()?;
     let mut ee_extensions_scratch = Vec::new();
-    let ee_extensions = ExtensionsBuilder::new_growing(&mut ee_extensions_scratch)
+    let ee_extensions = ExtensionsBuilder::new_vec_backed(&mut ee_extensions_scratch)
         .with_basic_constraints(true, BasicConstraints::end_entity())
         .with_key_usage(true, KeyUsage::digitalSignature)
         .finish()?;
@@ -89,7 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ca_name,
         Validity::new(Time::new(2026, 12, 10, 0, 0, 0)?, Time::new(2027, 12, 10, 0, 0, 0)?),
         ee_name,
-        ee_pk.to_spki_growing(&mut ee_spki_scratch)?,
+        ee_pk.to_spki_vec_backed(&mut ee_spki_scratch)?,
     )
     .with_extensions(ee_extensions)
     .sign(KeySigner::new(&ca_sk, &mut rng)?)?;

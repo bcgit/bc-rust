@@ -40,7 +40,7 @@ fn encrypt(
     let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng)?;
     let mut scratch = Vec::new();
     let mut builder =
-        AuthEnvelopedDataBuilder::new_growing(&mut scratch).with_content_type_attribute();
+        AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
     builder.add_kek_recipient(key_id, key_wrap, &encryptor)?;
 
     // The cipher worker borrows its key, so the key is held here beside the writer.
@@ -77,7 +77,7 @@ fn decrypt(
     // The scratch grows to hold the recipients and the attributes, not the content; a
     // slice in its place bounds them, for a message from elsewhere.
     let mut scratch = Vec::new();
-    let mut reader = AuthEnvelopedDataStreamReader::new_growing(&mut scratch);
+    let mut reader = AuthEnvelopedDataStreamReader::new_vec_backed(&mut scratch);
     let mut input = StreamInput::new(message, PIECE);
 
     // Up to the content: the header names the recipients and the content cipher.

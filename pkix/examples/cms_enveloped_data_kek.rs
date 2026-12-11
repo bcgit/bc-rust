@@ -39,7 +39,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // One recipient: the content key wrapped under the key-encryption key, named `kek-1`.
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_growing(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
     builder.add_kek_recipient(KEK_ID, &wrap, &encryptor)?;
     let message = builder.finish(CONTENT, encryptor)?;
     std::fs::write(path, &message)?;

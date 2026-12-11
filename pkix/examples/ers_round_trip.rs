@@ -101,17 +101,18 @@ impl Tsa {
         let (pk, key) = TsaKey::generate(&mut rng)?;
         let mut spki_scratch = Vec::new();
         let mut name_scratch = Vec::new();
-        let name =
-            NameBuilder::new_growing(&mut name_scratch).with_common_name("Example TSA").finish()?;
+        let name = NameBuilder::new_vec_backed(&mut name_scratch)
+            .with_common_name("Example TSA")
+            .finish()?;
         let mut extensions_scratch = Vec::new();
-        let extensions = ExtensionsBuilder::new_growing(&mut extensions_scratch)
+        let extensions = ExtensionsBuilder::new_vec_backed(&mut extensions_scratch)
             .with_extended_key_usage(true, &[x509_oid::ID_KP_TIME_STAMPING])
             .finish()?;
         let certificate = CertificateBuilder::self_signed(
             Int::new(&[0x01])?,
             name,
             Validity::new(Time::new(2026, 1, 1, 0, 0, 0)?, Time::new(2036, 1, 1, 0, 0, 0)?),
-            pk.to_spki_growing(&mut spki_scratch)?,
+            pk.to_spki_vec_backed(&mut spki_scratch)?,
         )
         .with_extensions(extensions)
         .sign(KeySigner::new(&key, &mut rng)?)?;

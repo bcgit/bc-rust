@@ -1,0 +1,417 @@
+//! The Lightweight CMP Profile (RFC 9483) over [`crate::cmp`]: the header fields of a PKI
+//! management operation, the generic validation of a received message, and the contents of
+//! the enrolment exchange. Nothing here does I/O: a [`Transaction`] holds the identifier
+//! and nonces of one operation, and the caller moves the messages. Revocation, the support
+//! messages, central key generation and an RA's forwarding have their body types in
+//! [`crate::cmp`] and no checks of their own here; of delayed delivery there is the nonce
+//! the final response answers ([`Transaction::renew_nonce_for_poll`]).
+//!
+//! A received message is checked in two steps, both the caller's to make: its protection,
+//! with [`PKIMessage::verify_signature`] or [`PKIMessage::verify_mac`], and then the
+//! profile's rules, with [`Transaction::accept`]. What the profile leaves to local policy
+//! is not checked here: path validation and authorization of the protection certificate,
+//! that `sender` names it, and `messageTime`.
+
+use bouncycastle_core::traits::RNG;
+
+use crate::asn1::{Any, Int, OctetString};
+use crate::cmp::body::{CertOrEncCert, CertStatus, ErrorMsgContent, PKIBody};
+use crate::cmp::error::CmpError;
+use crate::cmp::header::{InfoTypeAndValue, PKIHeader, Pvno};
+use crate::cmp::message::PKIMessage;
+use crate::cmp::oid::ID_IT_IMPLICIT_CONFIRM;
+use crate::cmp::status::{PKIFailureInfo, PKIStatus, PKIStatusInfo};
+use crate::crmf::{CertReqMsg, EncryptedKey};
+use crate::x509::{Certificate, GeneralName};
+
+/// The length of a transaction identifier and of a nonce made here: "128 bits of random
+/// data" (RFC 9483 Section 3.1).
+pub const NONCE_LEN: usize = 16;
+
+/// The longest transaction identifier or nonce accepted from the other side.
+pub const MAX_PEER_VALUE_LEN: usize = 64;
+
+/// An identifier or nonce the other side chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PeerValue {
+    bytes: [u8; MAX_PEER_VALUE_LEN],
+    len: usize,
+}
+
+impl PeerValue {
+    fn new(value: &[u8]) -> Option<Self> {
+        let mut bytes = [0u8; MAX_PEER_VALUE_LEN];
+        bytes.get_mut(..value.len())?.copy_from_slice(value);
+        Some(PeerValue { bytes, len: value.len() })
+    }
+
+    fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..self.len).unwrap_or_default()
+    }
+}
+
+const fn refused(fail_info: u32, what: &'static str) -> CmpError {
+    CmpError::Validation { fail_info, what }
+}
+
+/// The header checks of RFC 9483 Section 3.5 that every received message gets, and the
+/// sender's nonce if they pass.
+fn check_header(message: &PKIMessage<'_>) -> Result<PeerValue, CmpError> {
+    let header = message.header();
+    // "The pvno MUST be cmp2000(2) or cmp2021(3). (failInfo bit: unsupportedVersion)"
+    if header.pvno < Pvno::cmp2000 {
+        return Err(refused(PKIFailureInfo::unsupportedVersion, "the pvno is cmp1999"));
+    }
+    // "The transactionID MUST be present. (failInfo bit: badDataFormat)"
+    if header.transaction_id.is_none() {
+        return Err(refused(PKIFailureInfo::badDataFormat, "no transactionID"));
+    }
+    // "The senderNonce MUST be present and MUST contain at least 128 bits of data.
+    // (failInfo bit: badSenderNonce)"
+    let nonce = header.sender_nonce.as_ref().map(OctetString::as_bytes).unwrap_or_default();
+    if nonce.len() < NONCE_LEN {
+        return Err(refused(PKIFailureInfo::badSenderNonce, "no senderNonce of 128 bits"));
+    }
+    let nonce = PeerValue::new(nonce)
+        .ok_or(refused(PKIFailureInfo::badSenderNonce, "the senderNonce is too long"))?;
+    // "Messages without protection MUST be rejected except for error messages as described
+    // in Section 3.6.4."
+    if !message.is_protected() && !matches!(message.body(), PKIBody::error(_)) {
+        return Err(refused(PKIFailureInfo::badMessageCheck, "no protection"));
+    }
+    Ok(nonce)
+}
+
+/// The identifier and nonces of one PKI management operation (RFC 9483 Section 3.1), on
+/// either side of it.
+///
+/// The side that starts the operation makes one with [`start`](Self::start); the side that
+/// answers makes one from the first request with [`accept_request`](Self::accept_request).
+/// Each then takes the header of its next message from [`header`](Self::header) and gives
+/// each message it receives, once its protection has verified, to
+/// [`accept`](Self::accept).
+#[derive(Clone, Debug)]
+pub struct Transaction {
+    transaction_id: PeerValue,
+    sender_nonce: [u8; NONCE_LEN],
+    /// The `senderNonce` of the message last accepted, which the next header returns.
+    peer_nonce: Option<PeerValue>,
+    /// The `senderNonce` of a request whose response was delayed, which the final response
+    /// returns (RFC 9483 Section 4.4).
+    delayed_nonce: Option<[u8; NONCE_LEN]>,
+}
+
+impl Transaction {
+    fn fresh(rng: &mut dyn RNG) -> Result<[u8; NONCE_LEN], CmpError> {
+        let mut value = [0u8; NONCE_LEN];
+        rng.next_bytes_out(&mut value).map_err(CmpError::Rng)?;
+        Ok(value)
+    }
+
+    /// A new operation: a transaction identifier and a first nonce, each 128 bits from
+    /// `rng`.
+    ///
+    /// # Errors
+    /// [`CmpError::Rng`] if `rng` fails.
+    pub fn start(rng: &mut dyn RNG) -> Result<Self, CmpError> {
+        let mut bytes = [0u8; MAX_PEER_VALUE_LEN];
+        let (id, _) = bytes.split_at_mut(NONCE_LEN);
+        id.copy_from_slice(&Self::fresh(rng)?);
+        let transaction_id = PeerValue { bytes, len: NONCE_LEN };
+        Ok(Transaction {
+            transaction_id,
+            sender_nonce: Self::fresh(rng)?,
+            peer_nonce: None,
+            delayed_nonce: None,
+        })
+    }
+
+    /// The operation that `request` starts, for the side that answers it: checks the
+    /// request as [`accept`](Self::accept) does, less the `recipNonce`, which a first
+    /// message has none to match, and draws this side's first nonce from `rng`. Whether
+    /// the transaction identifier is already in use is the caller's to know.
+    ///
+    /// # Errors
+    /// [`CmpError::Validation`] for a rule of RFC 9483 Section 3.5 the request breaks, or
+    /// a transaction identifier longer than [`MAX_PEER_VALUE_LEN`], and [`CmpError::Rng`]
+    /// if `rng` fails.
+    pub fn accept_request(request: &PKIMessage<'_>, rng: &mut dyn RNG) -> Result<Self, CmpError> {
+        let peer_nonce = check_header(request)?;
+        let id = request.header().transaction_id.as_ref().map(OctetString::as_bytes);
+        let transaction_id = PeerValue::new(id.unwrap_or_default())
+            .ok_or(refused(PKIFailureInfo::badDataFormat, "the transactionID is too long"))?;
+        Ok(Transaction {
+            transaction_id,
+            sender_nonce: Self::fresh(rng)?,
+            peer_nonce: Some(peer_nonce),
+            delayed_nonce: None,
+        })
+    }
+
+    /// The transaction identifier.
+    pub fn transaction_id(&self) -> &[u8] {
+        self.transaction_id.as_bytes()
+    }
+
+    /// The header of this side's next message: `transactionID`, this side's `senderNonce`,
+    /// and as `recipNonce` the `senderNonce` of the message last accepted, absent in the
+    /// first message of the operation. `sender` is the subject of the protection
+    /// certificate, or for MAC-based protection a name that identifies the shared secret,
+    /// which also goes in `senderKID`; `recipient` is the name of the intended recipient,
+    /// or an empty directory name.
+    pub fn header<'a>(
+        &'a self,
+        pvno: Pvno,
+        sender: GeneralName<'a>,
+        recipient: GeneralName<'a>,
+    ) -> PKIHeader<'a> {
+        let header = PKIHeader::new(pvno, sender, recipient)
+            .with_transaction_id(self.transaction_id.as_bytes())
+            .with_sender_nonce(&self.sender_nonce);
+        match &self.peer_nonce {
+            Some(nonce) => header.with_recip_nonce(nonce.as_bytes()),
+            None => header,
+        }
+    }
+
+    /// Checks a message received in this operation against RFC 9483 Section 3.5, after its
+    /// protection has verified: the version, that the transaction identifier is this
+    /// operation's, the sender's nonce, that `recipNonce` is the `senderNonce` of this
+    /// side's last message or of the request kept by
+    /// [`renew_nonce_for_poll`](Self::renew_nonce_for_poll), and that the message is
+    /// protected unless it is an error message. Its `senderNonce` is kept for the next
+    /// header. A message that is refused changes nothing.
+    ///
+    /// # Errors
+    /// [`CmpError::Validation`] with the failure bit the profile names.
+    pub fn accept(&mut self, message: &PKIMessage<'_>) -> Result<(), CmpError> {
+        let peer_nonce = check_header(message)?;
+        let header = message.header();
+        let id = header.transaction_id.as_ref().map(OctetString::as_bytes);
+        if id != Some(self.transaction_id.as_bytes()) {
+            return Err(refused(PKIFailureInfo::badRequest, "another transactionID"));
+        }
+        // "The recipNonce MUST be present and MUST equal the senderNonce of the previous
+        // message ... (failInfo bit: badRecipientNonce)"
+        // "... or equal the senderNonce of the most recent request message for which the
+        // response was delayed, in case of delayed delivery as specified in Section 4.4."
+        let recip_nonce = header.recip_nonce.as_ref().map(OctetString::as_bytes);
+        let delayed = self.delayed_nonce.as_ref().map(|nonce| &nonce[..]);
+        if recip_nonce == Some(&self.sender_nonce[..]) {
+        } else if recip_nonce.is_some() && recip_nonce == delayed {
+            self.delayed_nonce = None;
+        } else {
+            return Err(refused(PKIFailureInfo::badRecipientNonce, "the recipNonce is another"));
+        }
+        self.peer_nonce = Some(peer_nonce);
+        Ok(())
+    }
+
+    /// Draws a fresh `senderNonce` for this side's next message, after the answer to the
+    /// last one has been accepted.
+    ///
+    /// # Errors
+    /// [`CmpError::Rng`] if `rng` fails.
+    pub fn renew_nonce(&mut self, rng: &mut dyn RNG) -> Result<(), CmpError> {
+        self.sender_nonce = Self::fresh(rng)?;
+        Ok(())
+    }
+
+    /// As [`renew_nonce`](Self::renew_nonce) for a `pollReq`, after a response said
+    /// `waiting`: the `senderNonce` of the delayed request is kept, "because this value
+    /// will be needed for checking the recipNonce of the final response to be received
+    /// after polling" (RFC 9483 Section 4.4), and through further polls until that
+    /// response is accepted.
+    ///
+    /// # Errors
+    /// [`CmpError::Rng`] if `rng` fails.
+    pub fn renew_nonce_for_poll(&mut self, rng: &mut dyn RNG) -> Result<(), CmpError> {
+        let fresh = Self::fresh(rng)?;
+        self.delayed_nonce.get_or_insert(self.sender_nonce);
+        self.sender_nonce = fresh;
+        Ok(())
+    }
+}
+
+/// The DER of `NULL`.
+const NULL: [u8; 2] = [0x05, 0x00];
+
+/// The `implicitConfirm` general information (RFC 9483 Section 3.1), whose value "MUST be
+/// NULL": in a request it asks that the `certConf` message be left out, in a response it
+/// grants that.
+pub fn implicit_confirm() -> InfoTypeAndValue<'static> {
+    // The two octets are a NULL, so the value is always there.
+    InfoTypeAndValue { info_type: ID_IT_IMPLICIT_CONFIRM, info_value: Any::from_der(&NULL).ok() }
+}
+
+/// Whether `message` carries `implicitConfirm` in its general information.
+///
+/// # Errors
+/// [`CmpError::Validation`] with `badDataFormat` if it is there with a value that is not
+/// NULL, and [`CmpError::Asn1`] if the general information does not decode.
+pub fn has_implicit_confirm(message: &PKIMessage<'_>) -> Result<bool, CmpError> {
+    match message.header().general_info(&ID_IT_IMPLICIT_CONFIRM)? {
+        None => Ok(false),
+        Some(Some(value)) if value.raw() == NULL => Ok(true),
+        Some(_) => Err(refused(PKIFailureInfo::badDataFormat, "implicitConfirm is not NULL")),
+    }
+}
+
+/// The one request of an `ir`, `cr` or `kur` message (RFC 9483 Sections 4.1.1 to 4.1.3):
+/// the body "MUST contain a sequence of one CertReqMsg" whose `certReqId` "MUST be 0", and
+/// the template's subject is required. Its proof of possession is the caller's to check,
+/// with [`CertReqMsg::verify_pop_signature`].
+///
+/// # Errors
+/// [`CmpError::Validation`] with `badRequest` for another body, `badDataFormat` for a
+/// count other than one, and `badCertTemplate` for the identifier or a missing subject;
+/// [`CmpError::Asn1`] if the request does not decode.
+pub fn single_request<'a>(message: &PKIMessage<'a>) -> Result<CertReqMsg<'a>, CmpError> {
+    let (PKIBody::ir(requests) | PKIBody::cr(requests) | PKIBody::kur(requests)) = message.body()
+    else {
+        return Err(refused(PKIFailureInfo::badRequest, "not a certificate request"));
+    };
+    let mut requests = requests.iter();
+    let (Some(request), None) = (requests.next(), requests.next()) else {
+        return Err(refused(PKIFailureInfo::badDataFormat, "not one CertReqMsg"));
+    };
+    let request = request?;
+    if request.cert_request().cert_req_id.as_bytes() != [0] {
+        return Err(refused(PKIFailureInfo::badCertTemplate, "the certReqId is not 0"));
+    }
+    if request.cert_template().subject.is_none() {
+        return Err(refused(PKIFailureInfo::badCertTemplate, "no subject in the template"));
+    }
+    Ok(request)
+}
+
+/// The request an enrolment starts with, which decides the response it may have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(non_camel_case_types)]
+pub enum EnrolmentRequest {
+    /// An initialization request, answered by `ip` (RFC 9483 Section 4.1.1).
+    ir,
+    /// A certification request, answered by `cp` (Section 4.1.2).
+    cr,
+    /// A key update request, answered by `kup` (Section 4.1.3).
+    kur,
+    /// A PKCS #10 request, answered by `cp` with "The certReqId in the cp message MUST be
+    /// -1" (Section 4.1.4).
+    p10cr,
+}
+
+/// What a positive `ip`, `cp` or `kup` message carries.
+#[derive(Clone, Debug)]
+pub struct IssuedCertificate<'a> {
+    /// "The newly enrolled X.509 certificate."
+    pub certificate: Certificate<'a>,
+    /// "The encrypted private key in an EnvelopedData structure ... in case the private key
+    /// was generated centrally."
+    pub private_key: Option<EncryptedKey<'a>>,
+    /// The response's `certReqId`, which the confirmation repeats.
+    pub cert_req_id: Int<'a>,
+    /// Whether the certificate was granted as asked, or `grantedWithMods`: "the requester
+    /// is responsible for ascertaining the differences".
+    pub with_mods: bool,
+    /// Whether the response carries `implicitConfirm`. It grants what the request asked
+    /// for: in answer to a request without it, a `certConf` is still owed.
+    pub implicit_confirm: bool,
+}
+
+/// The certificate of the response to `request` (RFC 9483 Sections 4.1.1 to 4.1.4), after
+/// the message has been verified and accepted: the body is the one that answers the
+/// request, with one `CertResponse`, whose `certReqId` is 0, or -1 for a `p10cr`, and
+/// whose status is `accepted` or `grantedWithMods` with no `failInfo` and the certificate
+/// present.
+///
+/// The certificate is the CA's answer, not yet checked: that it holds the key and the
+/// names asked for, and chains to a trust anchor, is the caller's to establish before
+/// confirming it.
+///
+/// # Errors
+/// [`CmpError::Rejected`] for an error message or a `rejection`, [`CmpError::Waiting`]
+/// for a `waiting` status, [`CmpError::Validation`] for anything else the profile does not
+/// allow, and [`CmpError::Asn1`] if the response does not decode.
+pub fn issued_certificate<'a>(
+    message: &PKIMessage<'a>,
+    request: EnrolmentRequest,
+) -> Result<IssuedCertificate<'a>, CmpError> {
+    let reply = match (message.body(), request) {
+        (PKIBody::ip(reply), EnrolmentRequest::ir)
+        | (PKIBody::cp(reply), EnrolmentRequest::cr | EnrolmentRequest::p10cr)
+        | (PKIBody::kup(reply), EnrolmentRequest::kur) => reply,
+        (PKIBody::error(error), _) if error.pki_status_info.status == PKIStatus::waiting => {
+            return Err(CmpError::Waiting);
+        }
+        (PKIBody::error(_), _) => return Err(CmpError::Rejected),
+        _ => return Err(refused(PKIFailureInfo::badRequest, "not the response to the request")),
+    };
+    let mut responses = reply.response.iter();
+    let (Some(response), None) = (responses.next(), responses.next()) else {
+        return Err(refused(PKIFailureInfo::badDataFormat, "not one CertResponse"));
+    };
+    let response = response?;
+    let expected: &[u8] = if request == EnrolmentRequest::p10cr { &[0xFF] } else { &[0] };
+    if response.cert_req_id.as_bytes() != expected {
+        return Err(refused(PKIFailureInfo::badDataFormat, "the certReqId is another"));
+    }
+    let with_mods = match response.status.status {
+        PKIStatus::accepted => false,
+        PKIStatus::grantedWithMods => true,
+        PKIStatus::rejection => return Err(CmpError::Rejected),
+        PKIStatus::waiting => return Err(CmpError::Waiting),
+        _ => return Err(refused(PKIFailureInfo::badDataFormat, "a status the profile lacks")),
+    };
+    // "MUST be absent if status is "accepted" or "grantedWithMods""
+    if response.status.fail_info.is_some() {
+        return Err(refused(PKIFailureInfo::badDataFormat, "failInfo with a positive status"));
+    }
+    let Some(pair) = response.certified_key_pair else {
+        return Err(refused(PKIFailureInfo::badDataFormat, "no certifiedKeyPair"));
+    };
+    let CertOrEncCert::Certificate(certificate) = pair.cert_or_enc_cert else {
+        return Err(refused(PKIFailureInfo::badDataFormat, "the certificate is encrypted"));
+    };
+    Ok(IssuedCertificate {
+        certificate,
+        private_key: pair.private_key,
+        cert_req_id: response.cert_req_id,
+        with_mods,
+        implicit_confirm: has_implicit_confirm(message)?,
+    })
+}
+
+/// The `CertStatus` of a `certConf` that accepts the issued certificate (RFC 9483 Section
+/// 4.1.1), with the status `accepted`. `cert_req_id` is the response's, "to match this
+/// confirmation with the corresponding req/rep" (RFC 9810 Appendix F, `CertStatus`), and
+/// `cert_hash` the hash of the certificate's DER under "the hash algorithm defined by the
+/// algorithm identifier of the certificate signature", which the caller computes.
+pub fn cert_status<'a>(cert_hash: &'a [u8], cert_req_id: Int<'a>) -> CertStatus<'a> {
+    CertStatus {
+        cert_hash: OctetString::new(cert_hash),
+        cert_req_id,
+        status_info: Some(PKIStatusInfo::accepted()),
+        hash_alg: None,
+    }
+}
+
+/// The body of an error message for `error`, a failure on this side (RFC 9483 Section
+/// 3.6.4): the status `rejection` with the failure bit a [`CmpError::Validation`] carries,
+/// `badDataFormat` for a message that did not decode, `badAlg` for an algorithm the
+/// operator does not serve, `badMessageCheck` for protection that did not verify, and
+/// `systemFailure` for anything else. The bits are encoded into `scratch`.
+///
+/// # Errors
+/// [`CmpError::InvalidForCreation`] for a [`CmpError::Validation`] whose `fail_info` has a
+/// bit the syntax does not name.
+pub fn error_body<'a>(error: &CmpError, scratch: &'a mut [u8; 8]) -> Result<PKIBody<'a>, CmpError> {
+    let bits = match error {
+        CmpError::Validation { fail_info, .. } => *fail_info,
+        CmpError::Asn1(_) => PKIFailureInfo::badDataFormat,
+        CmpError::Operator(crate::PkixError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
+        CmpError::Operator(_) | CmpError::NotProtected => PKIFailureInfo::badMessageCheck,
+        _ => PKIFailureInfo::systemFailure,
+    };
+    let fail_info = PKIFailureInfo::from_bits(bits, scratch)?;
+    Ok(PKIBody::error(ErrorMsgContent::new(PKIStatusInfo::rejection(fail_info))))
+}

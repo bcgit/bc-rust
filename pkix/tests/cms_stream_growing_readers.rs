@@ -56,7 +56,7 @@ fn enveloped_data() {
     let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng).unwrap();
     let wrapper = KemAesKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_growing(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
     builder.add_kek_recipient(KEK_ID, &key_wrap(), &encryptor).unwrap();
     builder.add_kem_recipient(&kem_rid(), &wrapper, &encryptor).unwrap();
     let key = encryptor.stream_key().unwrap();
@@ -75,7 +75,7 @@ fn enveloped_data() {
 
     for mut scratch in scratches() {
         for by_kem in [false, true] {
-            let mut reader = EnvelopedDataStreamReader::new_growing(&mut scratch);
+            let mut reader = EnvelopedDataStreamReader::new_vec_backed(&mut scratch);
             let mut input = StreamInput::new(&message[..], 4096);
             input.read_header(&mut reader).unwrap();
             let none = reader.stream_key_for_kek(b"another", &key_wrap(), &provider);
@@ -106,7 +106,7 @@ fn authenticated_enveloped_data() {
     let wrapper = KemAesKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
     let mut scratch = Vec::new();
     let mut builder =
-        AuthEnvelopedDataBuilder::new_growing(&mut scratch).with_content_type_attribute();
+        AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
     builder.add_kek_recipient(KEK_ID, &key_wrap(), &encryptor).unwrap();
     builder.add_kem_recipient(&kem_rid(), &wrapper, &encryptor).unwrap();
     let key = encryptor.stream_key().unwrap();
@@ -119,7 +119,7 @@ fn authenticated_enveloped_data() {
     let provider = AesInputDecryptorProvider::new();
     for mut scratch in scratches() {
         for by_kem in [false, true] {
-            let mut reader = AuthEnvelopedDataStreamReader::new_growing(&mut scratch);
+            let mut reader = AuthEnvelopedDataStreamReader::new_vec_backed(&mut scratch);
             let mut input = StreamInput::new(&message[..], 4096);
             input.read_header(&mut reader).unwrap();
             let named = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(KEK_ID));
@@ -149,7 +149,7 @@ fn signed_data() {
     let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
     let (mut spki, mut name) = (Vec::new(), Vec::new());
     // A subject long enough that the certificate is more than a short slice holds.
-    let name = NameBuilder::new_growing(&mut name)
+    let name = NameBuilder::new_vec_backed(&mut name)
         .with_organization(&"Example ".repeat(7))
         .with_common_name(&"Signer ".repeat(9))
         .finish()
@@ -161,7 +161,7 @@ fn signed_data() {
             Time::new(2026, 1, 1, 0, 0, 0).unwrap(),
             Time::new(2036, 1, 1, 0, 0, 0).unwrap(),
         ),
-        pk.to_spki_growing(&mut spki).unwrap(),
+        pk.to_spki_vec_backed(&mut spki).unwrap(),
     )
     .sign(KeySigner::new(&sk, &mut rng).unwrap())
     .unwrap();
@@ -191,7 +191,7 @@ fn signed_data() {
     assert!(refused.unwrap_err().get_ref().is_some_and(|e| e.is::<CmsError>()));
 
     for mut scratch in scratches() {
-        let mut reader = SignedDataStreamReader::new_growing(&mut scratch);
+        let mut reader = SignedDataStreamReader::new_vec_backed(&mut scratch);
         let mut input = StreamInput::new(&message[..], 4096);
         input.read_header(&mut reader).unwrap();
         let mut read = Vec::new();

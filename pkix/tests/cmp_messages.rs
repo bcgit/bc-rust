@@ -1,0 +1,510 @@
+//! PKI messages made and read here: protection by signature and by MAC, the bodies, and
+//! what is refused.
+#![cfg(all(feature = "ecdsa", feature = "mac", feature = "alloc"))]
+
+#[path = "tsp_common/mod.rs"]
+mod common;
+
+use core::num::NonZeroU32;
+
+use bouncycastle_core::errors::{MACError, SignatureError};
+use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::traits::KeyPairGenerator;
+use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_ec::P256;
+use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
+use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::asn1::{
+    GeneralizedTime, Int, Null, OctetString, SequenceOf, Utf8String, encode_to_slice,
+};
+use bouncycastle_pkix::cmp::{
+    CertOrEncCert, CertRepMessage, CertResponse, CertStatus, CertifiedKeyPair, CmpError,
+    ErrorMsgContent, InfoTypeAndValue, PKIBody, PKIFailureInfo, PKIFreeText, PKIHeader, PKIMessage,
+    PKIMessageBuilder, PKIMessages, PKIStatus, PKIStatusInfo, PollRep, PollReq, ProtectedPart,
+    Pvno, RevDetails, oid,
+};
+use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
+use bouncycastle_pkix::operator::mac::{
+    PBMAC1Calculator, PasswordBasedMacCalculator, PasswordMacVerifierProvider,
+};
+use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
+use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+use bouncycastle_pkix::x509::{Certificate, GeneralName, NameBuilder};
+use bouncycastle_rng::DefaultRNG;
+use common::{TSA_EC_CERTIFICATE, pem_der};
+
+type Sk = ECDSAPrivateKey<P256, SHA256>;
+type Pk = ECDSAPublicKey<P256, SHA256>;
+
+fn key_pair() -> (Pk, Sk) {
+    Sk::generate(&mut DefaultRNG::default()).unwrap()
+}
+
+fn general_name<'s>(scratch: &'s mut [u8], common_name: &str) -> GeneralName<'s> {
+    GeneralName::DirectoryName(
+        NameBuilder::new(scratch).with_common_name(common_name).finish().unwrap(),
+    )
+}
+
+fn secret(bytes: &[u8]) -> KeyMaterial<64> {
+    KeyMaterial::from_bytes_as_type(bytes, KeyType::MACKey).unwrap()
+}
+
+/// A signed certificate request message for a fresh key.
+fn cert_req_msg() -> Vec<u8> {
+    let (pk, sk) = key_pair();
+    let (mut spki, mut subject) = ([0u8; 128], [0u8; 64]);
+    let subject = NameBuilder::new(&mut subject).with_common_name("example.org").finish().unwrap();
+    let template =
+        CertTemplate::new().with_subject(subject).with_public_key(pk.to_spki(&mut spki).unwrap());
+    CertReqMsgBuilder::new(Int::new(&[0]).unwrap(), template)
+        .sign(DeterministicKeySigner::new(&sk).unwrap())
+        .unwrap()
+}
+
+const TRANSACTION: [u8; 16] = [0x11; 16];
+const NONCE: [u8; 16] = [0x22; 16];
+
+fn header<'a>(sender: GeneralName<'a>, recipient: GeneralName<'a>) -> PKIHeader<'a> {
+    PKIHeader::new(Pvno::cmp2000, sender, recipient)
+        .with_message_time(GeneralizedTime::new(2026, 12, 11, 10, 0, 0, 0).unwrap())
+        .with_transaction_id(&TRANSACTION)
+        .with_sender_nonce(&NONCE)
+}
+
+const SIGNATURE_FAILED: CmpError =
+    CmpError::Operator(PkixError::Signature(SignatureError::SignatureVerificationFailed));
+
+#[test]
+fn an_initialization_request_is_signed_and_verified() {
+    let (pk, sk) = key_pair();
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let request = cert_req_msg();
+    let requests = [CertReqMsg::from_der(&request).unwrap()];
+    let body = PKIBody::ir(CertReqMessages::from_slice(&requests));
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let builder = PKIMessageBuilder::new(header, body);
+    let der = builder.sign(DeterministicKeySigner::new(&sk).unwrap()).unwrap();
+
+    let message = PKIMessage::from_der(&der).unwrap();
+    assert!(message.is_protected());
+    assert_eq!(message.header().pvno, Pvno::cmp2000);
+    assert_eq!(message.header().transaction_id, Some(OctetString::new(&TRANSACTION)));
+    assert_eq!(message.header().sender_nonce, Some(OctetString::new(&NONCE)));
+    assert!(message.header().recip_nonce.is_none());
+    assert!(message.header().protection_alg.is_some());
+    assert!(message.extra_certs.is_none());
+    assert_eq!(message.body().kind(), 0);
+    let PKIBody::ir(read) = message.body() else { panic!("{:?}", message.body()) };
+    let read: Vec<_> = read.iter().map(Result::unwrap).collect();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].cert_req.raw, requests[0].cert_req.raw);
+    message.verify_signature(&KeyVerifierProvider::new(&pk)).unwrap();
+
+    // The signature is over the DER of the ProtectedPart.
+    let part = ProtectedPart { header: message.header().clone(), body: message.body().clone() };
+    let mut encoded = vec![0u8; der.len()];
+    let encoded = encode_to_slice(&part, &mut encoded).unwrap();
+    assert_eq!(&encoded[encoded.len() - message.body.raw.len()..], message.body.raw);
+
+    // Another key, a changed header, a changed body.
+    let (other, _) = key_pair();
+    assert_eq!(message.verify_signature(&KeyVerifierProvider::new(&other)), Err(SIGNATURE_FAILED));
+    for target in [&TRANSACTION[..], b"example.org"] {
+        let mut changed = der.clone();
+        let at = changed.windows(target.len()).position(|w| w == target).unwrap();
+        changed[at] ^= 1;
+        let message = PKIMessage::from_der(&changed).unwrap();
+        assert_eq!(message.verify_signature(&KeyVerifierProvider::new(&pk)), Err(SIGNATURE_FAILED));
+    }
+    // A MAC verifier does not serve a signature algorithm.
+    let password = secret(b"secret");
+    assert_eq!(
+        message.verify_mac(&PasswordMacVerifierProvider::new(&password)),
+        Err(CmpError::Operator(PkixError::AlgorithmMismatch))
+    );
+
+    // `sign_out` writes the same message, and leaves a buffer that is too small zeroized.
+    let mut out = vec![0xFFu8; der.len() + 200];
+    let len = builder.sign_out(DeterministicKeySigner::new(&sk).unwrap(), &mut out).unwrap();
+    assert_eq!(&out[..len], &der[..]);
+    let mut small = [0xFFu8; 64];
+    let refused = builder.sign_out(DeterministicKeySigner::new(&sk).unwrap(), &mut small);
+    assert!(matches!(refused, Err(CmpError::Asn1(_))));
+    assert_eq!(small, [0u8; 64]);
+}
+
+#[test]
+fn a_message_is_protected_by_a_mac() {
+    let password = secret(b"shared out of band");
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"))
+            .with_sender_kid(b"reference number");
+    let builder = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null));
+
+    let mut scratch = [0u8; 128];
+    let pbm =
+        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+    let with_pbm = builder.protect_mac(pbm).unwrap();
+    let mut scratch = [0u8; 128];
+    let iterations = NonZeroU32::new(1000).unwrap();
+    let pbmac1 =
+        PBMAC1Calculator::<SHA256>::new(&password, &[7; 16], iterations, &mut scratch).unwrap();
+    let mut out = [0xFFu8; 512];
+    let len = builder.protect_mac_out(pbmac1, &mut out).unwrap();
+    assert!(out[len..].iter().all(|b| *b == 0));
+    let with_pbmac1 = out[..len].to_vec();
+
+    let failed = Err(CmpError::Operator(PkixError::Mac(MACError::VerificationFailed)));
+    for der in [&with_pbm, &with_pbmac1] {
+        let message = PKIMessage::from_der(der).unwrap();
+        assert_eq!(message.header().sender_kid, Some(OctetString::new(b"reference number")));
+        assert!(matches!(message.body(), PKIBody::pkiconf(Null)));
+        message.verify_mac(&PasswordMacVerifierProvider::new(&password)).unwrap();
+        let other = secret(b"another secret");
+        assert_eq!(message.verify_mac(&PasswordMacVerifierProvider::new(&other)), failed);
+        // A signature verifier does not serve a MAC algorithm.
+        let (pk, _) = key_pair();
+        assert_eq!(
+            message.verify_signature(&KeyVerifierProvider::new(&pk)),
+            Err(CmpError::Operator(PkixError::AlgorithmMismatch))
+        );
+        // A changed header.
+        let mut changed = der.to_vec();
+        let at = changed.windows(16).position(|w| w == TRANSACTION).unwrap();
+        changed[at] ^= 1;
+        let message = PKIMessage::from_der(&changed).unwrap();
+        assert_eq!(message.verify_mac(&PasswordMacVerifierProvider::new(&password)), failed);
+    }
+
+    // A buffer too small is left zeroized.
+    let mut scratch = [0u8; 128];
+    let pbm =
+        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+    let mut small = [0xFFu8; 64];
+    assert!(matches!(builder.protect_mac_out(pbm, &mut small), Err(CmpError::Asn1(_))));
+    assert_eq!(small, [0u8; 64]);
+}
+
+#[test]
+fn a_message_without_protection_is_not_verified() {
+    let (pk, sk) = key_pair();
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let builder = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null));
+    let mut out = [0u8; 512];
+    let len = builder.encode_out(&mut out).unwrap();
+    let message = PKIMessage::from_der(&out[..len]).unwrap();
+    assert!(!message.is_protected());
+    assert!(message.header().protection_alg.is_none());
+    let provider = KeyVerifierProvider::new(&pk);
+    assert_eq!(message.verify_signature(&provider), Err(CmpError::NotProtected));
+    let password = secret(b"secret");
+    assert_eq!(
+        message.verify_mac(&PasswordMacVerifierProvider::new(&password)),
+        Err(CmpError::NotProtected)
+    );
+    // `[19]` explicit around NULL ends an unprotected pkiconf.
+    assert_eq!(&out[len - 4..len], [0xB3, 0x02, 0x05, 0x00]);
+
+    // Protection without an algorithm, an algorithm without protection, and a message
+    // built and not decoded.
+    let der = builder.sign(DeterministicKeySigner::new(&sk).unwrap()).unwrap();
+    let signed = PKIMessage::from_der(&der).unwrap();
+    let mut no_alg = signed.clone();
+    no_alg.header.value.protection_alg = None;
+    assert_eq!(no_alg.verify_signature(&provider), Err(CmpError::NotProtected));
+    let mut no_protection = signed.clone();
+    no_protection.protection = None;
+    assert_eq!(no_protection.verify_signature(&provider), Err(CmpError::NotProtected));
+    let mut built = signed.clone();
+    built.body.raw = &[];
+    assert_eq!(
+        built.verify_signature(&provider),
+        Err(CmpError::Operator(PkixError::NoSignedBytes))
+    );
+    signed.verify_signature(&provider).unwrap();
+}
+
+#[test]
+fn a_response_carries_the_certificate_and_extra_certificates() {
+    let (pk, sk) = key_pair();
+    let certificate = pem_der(TSA_EC_CERTIFICATE);
+    let issued = Certificate::from_der(&certificate).unwrap();
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let responses = [CertResponse {
+        cert_req_id: Int::new(&[0]).unwrap(),
+        status: PKIStatusInfo::accepted(),
+        certified_key_pair: Some(CertifiedKeyPair {
+            cert_or_enc_cert: CertOrEncCert::Certificate(issued.clone()),
+            private_key: None,
+            publication_info: None,
+        }),
+        rsp_info: None,
+    }];
+    let certificates = [issued.clone()];
+    let body = PKIBody::ip(CertRepMessage {
+        ca_pubs: Some(SequenceOf::from_slice(&certificates)),
+        response: SequenceOf::from_slice(&responses),
+    });
+    let header =
+        header(general_name(&mut sender, "the CA"), general_name(&mut recipient, "requester"))
+            .with_recip_nonce(&NONCE);
+    let der = PKIMessageBuilder::new(header, body)
+        .with_extra_certs(&certificates)
+        .sign(DeterministicKeySigner::new(&sk).unwrap())
+        .unwrap();
+
+    let message = PKIMessage::from_der(&der).unwrap();
+    message.verify_signature(&KeyVerifierProvider::new(&pk)).unwrap();
+    assert_eq!(message.header().recip_nonce, Some(OctetString::new(&NONCE)));
+    let extra: Vec<_> = message.extra_certs.as_ref().unwrap().iter().map(Result::unwrap).collect();
+    assert_eq!(extra.len(), 1);
+    assert_eq!(extra[0].tbs_raw(), issued.tbs_raw());
+    let PKIBody::ip(reply) = message.body() else { panic!("{:?}", message.body()) };
+    assert_eq!(reply.ca_pubs.as_ref().unwrap().iter().count(), 1);
+    let response = reply.response.iter().next().unwrap().unwrap();
+    assert_eq!(response.status.status, PKIStatus::accepted);
+    assert!(response.status.status.is_granted());
+    let Some(CertifiedKeyPair { cert_or_enc_cert: CertOrEncCert::Certificate(read), .. }) =
+        response.certified_key_pair
+    else {
+        panic!("no certificate")
+    };
+    assert_eq!(read.tbs_raw(), issued.tbs_raw());
+}
+
+/// A body through an unprotected message and back.
+fn round_trip(body: PKIBody<'_>, check: impl FnOnce(&PKIBody<'_>)) {
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "one side"), general_name(&mut recipient, "the other"));
+    let kind = body.kind();
+    let mut out = [0u8; 2048];
+    let len = PKIMessageBuilder::new(header, body).encode_out(&mut out).unwrap();
+    let message = PKIMessage::from_der(&out[..len]).unwrap();
+    assert_eq!(message.body().kind(), kind);
+    // The body's tag is context-specific, constructed, and its kind.
+    assert_eq!(message.body.raw[0], 0xA0 | kind);
+    check(message.body());
+}
+
+#[test]
+fn the_other_bodies_round_trip() {
+    let mut bits = [0u8; 8];
+    let fail_info = PKIFailureInfo::from_bits(
+        PKIFailureInfo::badPOP | PKIFailureInfo::duplicateCertReq,
+        &mut bits,
+    )
+    .unwrap();
+    let text = [Utf8String::new("the proof did not verify")];
+    let status = PKIStatusInfo::rejection(fail_info.clone())
+        .with_status_string(PKIFreeText::from_slice(&text));
+    round_trip(PKIBody::error(ErrorMsgContent::new(status.clone())), |body| {
+        let PKIBody::error(error) = body else { panic!("{body:?}") };
+        assert_eq!(error.pki_status_info.status, PKIStatus::rejection);
+        let info = error.pki_status_info.fail_info.as_ref().unwrap();
+        assert!(info.has(PKIFailureInfo::badPOP));
+        assert!(info.has(PKIFailureInfo::duplicateCertReq));
+        assert!(!info.has(PKIFailureInfo::badAlg));
+        assert_eq!(info.bits(), PKIFailureInfo::badPOP | PKIFailureInfo::duplicateCertReq);
+        let text = error.pki_status_info.status_string.as_ref().unwrap();
+        assert_eq!(text.iter().next().unwrap().unwrap().as_str(), "the proof did not verify");
+    });
+
+    let confirmations = [CertStatus {
+        cert_hash: OctetString::new(&[0xAB; 32]),
+        cert_req_id: Int::new(&[0]).unwrap(),
+        status_info: None,
+        hash_alg: None,
+    }];
+    round_trip(PKIBody::certConf(SequenceOf::from_slice(&confirmations)), |body| {
+        let PKIBody::certConf(read) = body else { panic!("{body:?}") };
+        let read = read.iter().next().unwrap().unwrap();
+        assert_eq!(read.cert_hash.as_bytes(), [0xAB; 32]);
+        assert!(read.status_info.is_none() && read.hash_alg.is_none());
+    });
+
+    let minus_one = Int::new(&[0xFF]).unwrap();
+    let asked = [PollReq { cert_req_id: minus_one.clone() }];
+    round_trip(PKIBody::pollReq(SequenceOf::from_slice(&asked)), |body| {
+        let PKIBody::pollReq(read) = body else { panic!("{body:?}") };
+        assert_eq!(read.iter().next().unwrap().unwrap(), asked[0]);
+    });
+    let wait =
+        [PollRep { cert_req_id: minus_one, check_after: Int::new(&[60]).unwrap(), reason: None }];
+    round_trip(PKIBody::pollRep(SequenceOf::from_slice(&wait)), |body| {
+        let PKIBody::pollRep(read) = body else { panic!("{body:?}") };
+        assert_eq!(read.iter().next().unwrap().unwrap().check_after, Int::new(&[60]).unwrap());
+    });
+
+    let asked = [InfoTypeAndValue::new(oid::ID_IT_CA_CERTS)];
+    round_trip(PKIBody::genm(SequenceOf::from_slice(&asked)), |body| {
+        let PKIBody::genm(read) = body else { panic!("{body:?}") };
+        let read = read.iter().next().unwrap().unwrap();
+        assert_eq!(read, asked[0]);
+        assert!(read.value_as::<Null>().unwrap().is_none());
+    });
+    let mut scratch = [0u8; 8];
+    let answer =
+        [InfoTypeAndValue::with_value(oid::ID_IT_IMPLICIT_CONFIRM, &Null, &mut scratch).unwrap()];
+    round_trip(PKIBody::genp(SequenceOf::from_slice(&answer)), |body| {
+        let PKIBody::genp(read) = body else { panic!("{body:?}") };
+        let read = read.iter().next().unwrap().unwrap();
+        assert_eq!(read.value_as::<Null>().unwrap(), Some(Null));
+        assert!(matches!(read.value_as::<Int<'_>>(), Err(CmpError::Asn1(_))));
+    });
+
+    let mut issuer = [0u8; 64];
+    let issuer = NameBuilder::new(&mut issuer).with_common_name("the CA").finish().unwrap();
+    let revoke = [RevDetails {
+        cert_details: CertTemplate::new()
+            .with_issuer(issuer.clone())
+            .with_serial_number(Int::new(&[0x12, 0x34]).unwrap()),
+        crl_entry_details: None,
+    }];
+    round_trip(PKIBody::rr(SequenceOf::from_slice(&revoke)), |body| {
+        let PKIBody::rr(read) = body else { panic!("{body:?}") };
+        let read = read.iter().next().unwrap().unwrap();
+        assert_eq!(read.cert_details.issuer, Some(issuer.clone()));
+        assert_eq!(read.cert_details.serial_number, Some(Int::new(&[0x12, 0x34]).unwrap()));
+    });
+}
+
+#[test]
+fn nested_messages_keep_their_own_protection() {
+    let (pk, sk) = key_pair();
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let inner_header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let inner = PKIMessageBuilder::new(inner_header, PKIBody::pkiconf(Null))
+        .sign(DeterministicKeySigner::new(&sk).unwrap())
+        .unwrap();
+    let messages = [PKIMessage::from_der(&inner).unwrap()];
+
+    let (ra_pk, ra_sk) = key_pair();
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let outer_header =
+        header(general_name(&mut sender, "the RA"), general_name(&mut recipient, "the CA"));
+    let outer =
+        PKIMessageBuilder::new(outer_header, PKIBody::nested(PKIMessages::from_slice(&messages)))
+            .sign(DeterministicKeySigner::new(&ra_sk).unwrap())
+            .unwrap();
+
+    let message = PKIMessage::from_der(&outer).unwrap();
+    message.verify_signature(&KeyVerifierProvider::new(&ra_pk)).unwrap();
+    let PKIBody::nested(nested) = message.body() else { panic!("{:?}", message.body()) };
+    let nested = nested.iter().next().unwrap().unwrap();
+    nested.verify_signature(&KeyVerifierProvider::new(&pk)).unwrap();
+    assert_eq!(nested.verify_signature(&KeyVerifierProvider::new(&ra_pk)), Err(SIGNATURE_FAILED));
+}
+
+#[test]
+fn values_the_syntax_does_not_have_are_refused() {
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header = PKIHeader::new(
+        Pvno::cmp2021,
+        general_name(&mut sender, "a"),
+        general_name(&mut recipient, "b"),
+    );
+    let mut out = [0u8; 256];
+    let len = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null)).encode_out(&mut out).unwrap();
+    let der = &mut out[..len];
+    assert_eq!(PKIMessage::from_der(der).unwrap().header().pvno, Pvno::cmp2021);
+    // The pvno is the header's first field: 30 len 30 len 02 01 03.
+    assert_eq!(&der[4..7], [0x02, 0x01, 0x03]);
+    der[6] = 4;
+    assert!(matches!(PKIMessage::from_der(der), Err(CmpError::Asn1(_))));
+    der[6] = 0;
+    assert!(matches!(PKIMessage::from_der(der), Err(CmpError::Asn1(_))));
+    der[6] = 1;
+    assert_eq!(PKIMessage::from_der(der).unwrap().header().pvno, Pvno::cmp1999);
+    // A body tag past pollRep.
+    der[len - 4] = 0xBB;
+    assert!(matches!(PKIMessage::from_der(der), Err(CmpError::Asn1(_))));
+
+    // A failure bit the syntax does not name cannot be made.
+    let mut bits = [0u8; 8];
+    assert!(matches!(
+        PKIFailureInfo::from_bits(1 << 27, &mut bits),
+        Err(CmpError::InvalidForCreation(_))
+    ));
+    assert!(PKIFailureInfo::from_bits(PKIFailureInfo::ALL, &mut bits).is_ok());
+    assert!(!PKIStatus::rejection.is_granted() && PKIStatus::grantedWithMods.is_granted());
+}
+
+#[test]
+fn general_information_is_found_by_its_identifier() {
+    let (mut sender, mut recipient, mut scratch) = ([0u8; 64], [0u8; 64], [0u8; 8]);
+    let info = [
+        InfoTypeAndValue::with_value(oid::ID_IT_IMPLICIT_CONFIRM, &Null, &mut scratch).unwrap(),
+        InfoTypeAndValue::new(oid::ID_IT_CERT_PROFILE),
+    ];
+    let header = PKIHeader::new(
+        Pvno::cmp2000,
+        general_name(&mut sender, "a"),
+        general_name(&mut recipient, "b"),
+    )
+    .with_general_info(&info);
+    let mut out = [0u8; 256];
+    let len = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null)).encode_out(&mut out).unwrap();
+    let message = PKIMessage::from_der(&out[..len]).unwrap();
+    let found = message.header().general_info(&oid::ID_IT_IMPLICIT_CONFIRM).unwrap();
+    assert!(matches!(found, Some(Some(_))));
+    assert_eq!(message.header().general_info(&oid::ID_IT_CERT_PROFILE).unwrap(), Some(None));
+    assert_eq!(message.header().general_info(&oid::ID_IT_CA_CERTS).unwrap(), None);
+}
+
+/// A changed body under a MAC, a message cut short, and a failure bit's encoding.
+#[test]
+fn a_changed_body_and_a_truncated_message_are_refused() {
+    use bouncycastle_pkix::cmp::{InfoTypeAndValue, oid};
+    let password = secret(b"shared out of band");
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let ask = [InfoTypeAndValue::new(oid::ID_IT_CA_CERTS)];
+    let mut scratch = [0u8; 128];
+    let iterations = NonZeroU32::new(1000).unwrap();
+    let mac =
+        PBMAC1Calculator::<SHA256>::new(&password, &[7; 16], iterations, &mut scratch).unwrap();
+    let der = PKIMessageBuilder::new(header, PKIBody::genm(SequenceOf::from_slice(&ask)))
+        .protect_mac(mac)
+        .unwrap();
+    let provider = PasswordMacVerifierProvider::new(&password);
+    PKIMessage::from_der(&der).unwrap().verify_mac(&provider).unwrap();
+
+    // id-it-caCerts { id-it 17 } becomes id-it-suppLangTags { id-it 16 }: still a message.
+    let id_it_17 = [0x06, 0x08, 0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x04, 0x11];
+    let at = der.windows(id_it_17.len()).position(|w| w == id_it_17).unwrap();
+    let mut changed = der.clone();
+    changed[at + 9] = 0x10;
+    let message = PKIMessage::from_der(&changed).unwrap();
+    assert_eq!(
+        message.verify_mac(&provider),
+        Err(CmpError::Operator(PkixError::Mac(MACError::VerificationFailed)))
+    );
+
+    for len in [0, 1, 4, at, der.len() - 1] {
+        assert!(matches!(PKIMessage::from_der(&der[..len]), Err(CmpError::Asn1(_))), "{len}");
+    }
+    let mut longer = der.clone();
+    longer.push(0);
+    assert!(matches!(PKIMessage::from_der(&longer), Err(CmpError::Asn1(_))));
+
+    // badPOP is bit 9 and duplicateCertReq bit 26 (RFC 9810 Appendix F), as named bits.
+    let encoded = |bits| {
+        let mut scratch = [0u8; 8];
+        let info = PKIFailureInfo::from_bits(bits, &mut scratch).unwrap();
+        let mut out = [0u8; 16];
+        encode_to_slice(&info, &mut out).unwrap().to_vec()
+    };
+    assert_eq!(encoded(PKIFailureInfo::badPOP), [0x03, 0x03, 0x06, 0x00, 0x40]);
+    assert_eq!(
+        encoded(PKIFailureInfo::duplicateCertReq),
+        [0x03, 0x05, 0x05, 0x00, 0x00, 0x00, 0x20]
+    );
+}

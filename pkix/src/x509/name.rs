@@ -112,7 +112,7 @@ impl<'s> NameBuilder<'s> {
     /// As [`new`](Self::new), into a `Vec` that is lengthened as the components need: an empty one
     /// will do. What it held is overwritten.
     #[cfg(feature = "alloc")]
-    pub fn new_growing(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
+    pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
         NameBuilder { scratch: Scratch::Growing(scratch), len: 0, error: None }
     }
 

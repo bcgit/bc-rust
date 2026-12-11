@@ -59,7 +59,7 @@ fn round_trip<K: SubjectPublicKey + PartialEq + core::fmt::Debug>(key: &K) -> Ve
     let mut sized = vec![0u8; K::SPKI_SCRATCH_LEN];
     assert_eq!(K::from_spki(&key.to_spki(&mut sized).unwrap()).unwrap(), *key);
     for mut grown in [Vec::new(), vec![0xFF; 3], vec![0xFF; 5000]] {
-        let spki = key.to_spki_growing(&mut grown).unwrap();
+        let spki = key.to_spki_vec_backed(&mut grown).unwrap();
         let mut again = [0u8; 4096];
         assert_eq!(encode_to_slice(&spki, &mut again).unwrap(), der);
     }

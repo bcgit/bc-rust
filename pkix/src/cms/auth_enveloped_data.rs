@@ -225,7 +225,7 @@ impl<'s> AuthEnvelopedDataBuilder<'s> {
     /// As [`new`](Self::new), into a `Vec` that is lengthened as the recipients and the
     /// encrypted content need: an empty one will do. What it held is overwritten.
     #[cfg(feature = "alloc")]
-    pub fn new_growing(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
+    pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
         AuthEnvelopedDataBuilder {
             recipients: Recipients::new(Scratch::Growing(scratch)),
             content_type_attribute: false,

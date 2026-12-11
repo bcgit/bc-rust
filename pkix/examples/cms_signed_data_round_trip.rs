@@ -43,11 +43,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (pk, sk) = MLDSA65PrivateKey::generate(&mut rng)?;
     let mut spki_scratch = Vec::new();
     let mut name_scratch = Vec::new();
-    let name = NameBuilder::new_growing(&mut name_scratch)
+    let name = NameBuilder::new_vec_backed(&mut name_scratch)
         .with_common_name("Example CMS Signer")
         .finish()?;
     let mut extensions_scratch = Vec::new();
-    let extensions = ExtensionsBuilder::new_growing(&mut extensions_scratch)
+    let extensions = ExtensionsBuilder::new_vec_backed(&mut extensions_scratch)
         .with_basic_constraints(true, BasicConstraints::end_entity())
         .with_key_usage(true, KeyUsage::digitalSignature)
         .finish()?;
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Int::new(&[0x10, 0x01])?,
         name,
         Validity::new(Time::new(2026, 11, 15, 0, 0, 0)?, Time::new(2027, 11, 15, 0, 0, 0)?),
-        pk.to_spki_growing(&mut spki_scratch)?,
+        pk.to_spki_vec_backed(&mut spki_scratch)?,
     )
     .with_extensions(extensions)
     .sign(KeySigner::new(&sk, &mut rng)?)?;
@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let certificates = [certificate];
     let mut scratch = Vec::new();
     let mut builder =
-        SignedDataBuilder::new_growing(CONTENT, &mut scratch).with_certificates(&certificates);
+        SignedDataBuilder::new_vec_backed(CONTENT, &mut scratch).with_certificates(&certificates);
     builder.add_signer(&ml_sid, KeySigner::new(&sk, &mut rng)?)?;
     builder.add_signer(&ec_sid, KeySigner::new(&ec_sk, &mut rng)?)?;
     let message = builder.finish()?;

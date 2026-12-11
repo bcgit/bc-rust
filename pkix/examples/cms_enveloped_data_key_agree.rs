@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng)?;
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_growing(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
     builder.add_key_agree_recipient(&p256_rid, &p256_wrapper, &encryptor)?;
     builder.add_key_agree_recipient(&x25519_rid, &x25519_wrapper, &encryptor)?;
     let message = builder.finish(CONTENT, encryptor)?;

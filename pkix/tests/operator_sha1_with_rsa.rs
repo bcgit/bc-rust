@@ -257,7 +257,7 @@ fn the_policy_is_for_rsa_encryption_keys() {
 
     let (ec, _) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
     let mut scratch = Vec::new();
-    let spki = ec.to_spki_growing(&mut scratch).unwrap();
+    let spki = ec.to_spki_vec_backed(&mut scratch).unwrap();
     let provider = AnyKeyVerifierProvider::from_spki(&spki).unwrap().with_policy(allow).unwrap();
     assert!(matches!(provider.verifier(&sha1_with_rsa), Err(PkixError::AlgorithmMismatch)));
     assert_eq!(

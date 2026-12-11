@@ -18,6 +18,8 @@ mod encryption;
 pub mod kem;
 #[cfg(feature = "ecdh")]
 pub mod key_agree;
+#[cfg(feature = "mac")]
+pub mod mac;
 pub mod oid;
 #[cfg(feature = "rsa")]
 pub mod rsa_oaep;

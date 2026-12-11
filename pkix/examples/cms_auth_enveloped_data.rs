@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng)?;
     let mut scratch = Vec::new();
     let mut builder =
-        AuthEnvelopedDataBuilder::new_growing(&mut scratch).with_content_type_attribute();
+        AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
     builder.add_kek_recipient(b"kek-2026", &key_wrap, &encryptor)?;
     let message = builder.finish(content, encryptor)?;
     println!("authenticated-enveloped-data: {} octets", message.len());

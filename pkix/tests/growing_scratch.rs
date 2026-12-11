@@ -1,4 +1,4 @@
-//! The builders' `new_growing`, which lengthens a `Vec` of the caller's as it needs,
+//! The builders' `new_vec_backed`, which lengthens a `Vec` of the caller's as it needs,
 //! against `new` over a slice long enough.
 
 #![cfg(all(feature = "alloc", feature = "aes", feature = "ecdsa"))]
@@ -57,18 +57,18 @@ fn names_and_extensions() {
     let mut fixed = [0u8; 512];
     let expected = encoded(&name(NameBuilder::new(&mut fixed)).finish().unwrap());
     for mut scratch in [Vec::new(), vec![0xFF; 3], vec![0xFF; 4096]] {
-        let built = name(NameBuilder::new_growing(&mut scratch)).finish().unwrap();
+        let built = name(NameBuilder::new_vec_backed(&mut scratch)).finish().unwrap();
         assert_eq!(encoded(&built), expected);
     }
     let mut scratch = Vec::new();
-    assert!(NameBuilder::new_growing(&mut scratch).with_country("AUS").finish().is_err());
+    assert!(NameBuilder::new_vec_backed(&mut scratch).with_country("AUS").finish().is_err());
     // A slice that is too short is still refused.
     assert!(name(NameBuilder::new(&mut [0u8; 64])).finish().is_err());
 
     let mut fixed = [0u8; 512];
     let expected = encoded(&extensions(ExtensionsBuilder::new(&mut fixed)).finish().unwrap());
     for mut scratch in [Vec::new(), vec![0xFF; 3], vec![0xFF; 4096]] {
-        let built = extensions(ExtensionsBuilder::new_growing(&mut scratch)).finish().unwrap();
+        let built = extensions(ExtensionsBuilder::new_vec_backed(&mut scratch)).finish().unwrap();
         assert_eq!(encoded(&built), expected);
     }
     assert!(extensions(ExtensionsBuilder::new(&mut [0u8; 64])).finish().is_err());
@@ -93,7 +93,7 @@ fn signed_data() {
     add(&mut builder);
     let expected = builder.finish().unwrap();
     for mut scratch in [Vec::new(), vec![0xFF; 3]] {
-        let mut builder = SignedDataBuilder::new_growing(&content, &mut scratch);
+        let mut builder = SignedDataBuilder::new_vec_backed(&content, &mut scratch);
         add(&mut builder);
         assert_eq!(builder.finish().unwrap(), expected);
     }
@@ -122,7 +122,7 @@ fn enveloped_and_authenticated_enveloped_data() {
         let expected_len = builder.finish(&content, encryptor).unwrap().len();
         let mut scratch = Vec::new();
         let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
-        let mut builder = EnvelopedDataBuilder::new_growing(&mut scratch);
+        let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
         for id in &ids {
             builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
         }
@@ -144,7 +144,7 @@ fn enveloped_and_authenticated_enveloped_data() {
         let mut scratch = vec![0xFF; 3];
         let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
         let mut builder =
-            AuthEnvelopedDataBuilder::new_growing(&mut scratch).with_content_type_attribute();
+            AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
         for id in &ids {
             builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
         }
