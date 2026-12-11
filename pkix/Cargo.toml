@@ -35,12 +35,12 @@ mac = ["digest", "dep:bouncycastle-utils"]
 # with RFC 9579's PBMAC1).
 pbe = ["aes", "mac"]
 # The PkixSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
-mldsa = ["dep:bouncycastle-pqc", "digest"]
+mldsa = ["dep:bouncycastle-pqc", "dep:bouncycastle-utils", "digest"]
 # The KEM recipient's key wrapper (RFC 9629) over any KEM key: HKDF and the AES key wrap.
 kem = ["aes", "digest"]
 # ML-KEM-512, -768 and -1024 as that wrapper's KEM (RFC 9936), and their public keys'
 # SubjectPublicKeyInfo (RFC 9935).
-mlkem = ["kem", "dep:bouncycastle-pqc"]
+mlkem = ["kem", "dep:bouncycastle-pqc", "dep:bouncycastle-utils"]
 # The PkixSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, the
 # RSA public key's SubjectPublicKeyInfo.
 rsa = ["dep:bouncycastle-modexp", "digest", "dep:bouncycastle-utils"]

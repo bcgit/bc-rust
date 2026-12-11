@@ -10,6 +10,7 @@ use crate::asn1::{
 };
 use crate::cms::Attribute;
 use crate::operator::{PasswordDecryptor, PasswordEncryptor, zeroized_on_error};
+use crate::pkcs::algorithms::Pkcs8PrivateKey;
 use crate::x509::AlgorithmIdentifier;
 
 /// `OneAsymmetricKey ::= SEQUENCE { version Version, privateKeyAlgorithm
@@ -75,6 +76,14 @@ impl<'a> PrivateKeyInfo<'a> {
         self.public_key = Some(public_key);
         self.version = 1;
         self
+    }
+
+    /// The private key, as a key type that is read from one.
+    ///
+    /// # Errors
+    /// As [`Pkcs8PrivateKey::from_private_key_info`].
+    pub fn key<K: Pkcs8PrivateKey>(&self) -> Result<K, PkixError> {
+        K::from_private_key_info(self)
     }
 
     /// Decodes a DER `PrivateKeyInfo`, the whole of `der`.

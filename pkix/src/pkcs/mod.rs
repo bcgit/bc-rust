@@ -4,10 +4,12 @@
 //! PKCS #10's [`CertificationRequest`] (RFC 2986), made with
 //! [`CertificationRequestBuilder`].
 //!
-//! The private key inside a `PrivateKeyInfo` is the algorithm's own encoding and is not
-//! interpreted here: an RSA key is an `RSAPrivateKey` (RFC 8017), an EC key an
-//! `ECPrivateKey` (RFC 5915).
+//! The private key inside a `PrivateKeyInfo` is the algorithm's own encoding: an RSA key is
+//! an `RSAPrivateKey` (RFC 8017), an EC key an `ECPrivateKey` (RFC 5915). [`algorithms`]
+//! reads and writes it for the key types that implement
+//! [`Pkcs8PrivateKey`](algorithms::Pkcs8PrivateKey), the ML-DSA and ML-KEM keys.
 
+pub mod algorithms;
 mod certification_request;
 mod private_key_info;
 
