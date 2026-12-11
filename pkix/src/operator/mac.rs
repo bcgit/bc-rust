@@ -124,6 +124,14 @@ pub trait MacVerifierProvider {
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
     ) -> Result<Self::Verifier<'p>, PkixError>;
+
+    /// Whether a value read in an encoding that is not DER, whose MAC is over its DER
+    /// encoding and does not verify over that, is then checked over the encoding as it was
+    /// read. `false` unless the provider says otherwise:
+    /// [`AcceptAsRead`](crate::operator::AcceptAsRead) is the one that does.
+    fn accepts_authenticated_as_read(&self) -> bool {
+        false
+    }
 }
 
 /// `PBMParameter ::= SEQUENCE { salt OCTET STRING, owf AlgorithmIdentifier, iterationCount
@@ -614,7 +622,7 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMacVerifierProvider<'k, K> {
     }
 
     fn password_based_mac(&self, parameters: &Any<'_>) -> Result<AnyHmac, PkixError> {
-        let parameters = parameters.decode_as::<PBMParameter<'_>>(&Config::DER)?;
+        let parameters = parameters.decode_as::<PBMParameter<'_>>(&Config::BER)?;
         let iterations = self.check_iterations(parameters.iteration_count)?;
         let salt = parameters.salt.as_bytes();
         let mac = Sha2::hmac(&parameters.mac)?;
@@ -628,7 +636,7 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMacVerifierProvider<'k, K> {
     }
 
     fn pbmac1(&self, parameters: &Any<'_>) -> Result<AnyHmac, PkixError> {
-        let parameters = parameters.decode_as::<PBMAC1_params<'_>>(&Config::DER)?;
+        let parameters = parameters.decode_as::<PBMAC1_params<'_>>(&Config::BER)?;
         let kdf = &parameters.key_derivation_func;
         if kdf.algorithm != ID_PBKDF2 {
             return Err(PkixError::AlgorithmMismatch);

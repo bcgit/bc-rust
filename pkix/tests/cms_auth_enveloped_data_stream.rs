@@ -99,6 +99,11 @@ fn drive(
 
 /// Reads `message`, `feed` octets arriving at a time, in one pass.
 fn read(message: &[u8], feed: usize) -> Result<Vec<u8>, CmsError> {
+    read_into(message, feed, MAX_STREAM_FINAL_LEN)
+}
+
+/// [`read`] with `last_len` octets for the end of the content.
+fn read_into(message: &[u8], feed: usize, last_len: usize) -> Result<Vec<u8>, CmsError> {
     let mut scratch = [0u8; 512];
     let mut reader = AuthEnvelopedDataStreamReader::new(&mut scratch);
     let at = drive(&mut reader, message, feed, 0, true, |_| Ok(()))?;
@@ -122,8 +127,9 @@ fn read(message: &[u8], feed: usize) -> Result<Vec<u8>, CmsError> {
         Ok(())
     })?;
     assert_eq!(at, message.len());
-    let mut last = [0u8; MAX_STREAM_FINAL_LEN];
+    let mut last = vec![0xAAu8; last_len];
     let len = reader.finish_out(stream, &mut last)?;
+    assert!(last[len..].iter().all(|b| *b == 0));
     plain.extend_from_slice(&last[..len]);
     Ok(plain)
 }
@@ -146,27 +152,36 @@ fn messages_round_trip_with_and_without_attributes() {
     assert_eq!(read(&write::<24>(&content, 1024, true), 1024).unwrap(), content);
 }
 
-/// The attributes are authenticated as their DER encoding, so one with its length in
-/// another form is refused, not authenticated as something the sender did not write.
+/// The attributes are authenticated as their DER encoding, so a message that has them in
+/// another is authenticated over their DER form, which is written after the end of the
+/// content when the message is read a piece at a time.
 #[test]
-fn attributes_that_are_not_der_are_refused() {
+fn attributes_that_are_not_der_are_authenticated_in_their_der_form() {
     let content = content(300);
     let message = write::<16>(&content, 64, true);
     // authAttrs [1], 26 octets of them: its length in the long form.
     let at = message.windows(2).rposition(|w| w == [0xa1, 0x1a]).unwrap();
-    let mut changed = message.clone();
-    changed.splice(at + 1..at + 2, [0x81, 0x1a]);
-    assert!(matches!(read(&changed, 64), Err(CmsError::Asn1(_))));
-    assert_eq!(read(&message, 64).unwrap(), content);
-    // Read whole, the message is written again for its content's segments, and the
-    // attributes are not: they are refused as they are.
-    assert!(matches!(whole(&changed), Err(CmsError::Asn1(_))));
-    // The one attribute's length in the long form, and the [1]'s a octet more.
+    let mut long = message.clone();
+    long.splice(at + 1..at + 2, [0x81, 0x1a]);
+    // The one attribute's length in the long form, and the [1]'s an octet more.
     assert_eq!(message[at + 2..at + 4], [0x30, 0x18]);
-    let mut changed = message.clone();
-    changed.splice(at + 1..at + 4, [0x1b, 0x30, 0x81, 0x18]);
-    assert!(matches!(read(&changed, 64), Err(CmsError::Asn1(_))));
-    assert!(matches!(whole(&changed), Err(CmsError::Asn1(_))));
+    let mut inner = message.clone();
+    inner.splice(at + 1..at + 4, [0x1b, 0x30, 0x81, 0x18]);
+    for changed in [long, inner] {
+        let short = read(&changed, 64).unwrap_err();
+        assert!(
+            matches!(short, CmsError::Asn1(e) if matches!(e.kind(), ErrorKind::InsufficientSize { .. }))
+        );
+        assert_eq!(read_into(&changed, 64, MAX_STREAM_FINAL_LEN + 40).unwrap(), content);
+        assert_eq!(whole(&changed).unwrap(), content);
+        // And with the content type they state changed, neither way.
+        let mut other = changed.clone();
+        let stated = other.len() - 22;
+        other[stated] ^= 1;
+        assert!(read_into(&other, 64, MAX_STREAM_FINAL_LEN + 40).is_err());
+        assert!(whole(&other).is_err());
+    }
+    assert_eq!(read(&message, 64).unwrap(), content);
     assert_eq!(whole(&message).unwrap(), content);
 }
 

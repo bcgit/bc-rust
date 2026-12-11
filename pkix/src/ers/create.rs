@@ -2,14 +2,14 @@
 
 use alloc::vec::Vec;
 
-use crate::asn1::{Encode, OctetString, Oid, SequenceOf, WithRaw, encode_to_slice};
+use crate::asn1::{DerFormWork, Encode, OctetString, Oid, SequenceOf, WithRaw, encode_to_slice};
 use crate::cms::ContentInfo;
 use crate::operator::oid::ID_SHA1;
 use crate::tsp::TimeStampToken;
 use crate::x509::AlgorithmIdentifier;
 
 use crate::ers::error::ErsError;
-use crate::ers::hashtree::{DataObject, HashValue, data_object_hash, hash, start};
+use crate::ers::hashtree::{DataObject, HashValue, data_object_hash, hash, hash_der_form, start};
 use crate::ers::record::{ArchiveTimeStamp, ArchiveTimeStampChain, EvidenceRecord};
 
 /// A hash for a new hash tree: one the module computes, and not SHA-1, which is computed
@@ -248,7 +248,7 @@ impl ArchiveTimeStampBuilder {
         time_stamp_token: &[u8],
     ) -> Result<Vec<u8>, ErsError> {
         let initial = self.archive_time_stamp(index, time_stamp_token)?;
-        let chain = [ArchiveTimeStamp::from_der(&initial)?];
+        let chain = [ArchiveTimeStamp::from_ber(&initial, &mut [])?];
         let chains = [WithRaw { value: SequenceOf::from_slice(&chain), raw: &[][..] }];
         let algorithms = [AlgorithmIdentifier::new(self.algorithm.clone())];
         encoded(&EvidenceRecord {
@@ -271,7 +271,7 @@ impl<'a> EvidenceRecord<'a> {
         new_chain: bool,
         algorithm: &Oid<'_>,
     ) -> Result<Vec<u8>, ErsError> {
-        let added = ArchiveTimeStamp::from_der(added)?;
+        let added = ArchiveTimeStamp::from_ber(added, &mut [])?;
         let mut chains: Vec<WithRaw<'_, ArchiveTimeStampChain<'_>>> = Vec::new();
         for chain in self.archive_time_stamp_chains() {
             chains.push(chain?);
@@ -302,7 +302,7 @@ impl<'a> EvidenceRecord<'a> {
         })
     }
 
-    /// What a time-stamp renewal has time-stamped: the hash of the most recent
+    /// What a time-stamp renewal has time-stamped: the hash of the DER form of the most recent
     /// archive time-stamp's `timeStamp`, under that archive time-stamp's
     /// [`hashtree_digest_algorithm`](ArchiveTimeStamp::hashtree_digest_algorithm), which
     /// is the `hashAlgorithm` of the request.
@@ -311,16 +311,18 @@ impl<'a> EvidenceRecord<'a> {
     /// [`ErsError::NoArchiveTimeStamp`], [`ErsError::UnsupportedDigestAlgorithm`], and
     /// [`ErsError::Tsp`] if the last time-stamp is not an RFC 3161 token.
     pub fn time_stamp_renewal_hash(&self) -> Result<Vec<u8>, ErsError> {
-        Ok(self.time_stamp_renewal()?.1.as_bytes().to_vec())
+        Ok(self.time_stamp_renewal(&self.der_form_work()?)?.1.as_bytes().to_vec())
     }
 
-    fn time_stamp_renewal(&self) -> Result<(Oid<'a>, HashValue), ErsError> {
+    fn time_stamp_renewal(&self, work: &DerFormWork) -> Result<(Oid<'a>, HashValue), ErsError> {
         let last = self.last_archive_time_stamp()?;
         let algorithm = last.hashtree_digest_algorithm()?.algorithm;
         // "In the case of Timestamp Renewal, the content of the timeStamp field of the
         // old Archive Timestamp has to be hashed and timestamped by a new Archive
         // Timestamp" (Section 5.2), under the chain's algorithm.
-        let h = hash(&algorithm, &[last.time_stamp.raw])?;
+        // Its DER form, as the chains of a hash-tree renewal are hashed: the same
+        // whatever encoding the record was read in.
+        let h = hash_der_form(&algorithm, last.time_stamp.raw, work)?;
         Ok((algorithm, h))
     }
 
@@ -338,12 +340,13 @@ impl<'a> EvidenceRecord<'a> {
     /// renewed record must pass ([`ErsError::TimeStampOrder`] for a token earlier than the
     /// last time-stamp).
     pub fn renew_time_stamp(&self, time_stamp_token: &[u8]) -> Result<Vec<u8>, ErsError> {
-        let (algorithm, h) = self.time_stamp_renewal()?;
+        let work = self.der_form_work()?;
+        let (algorithm, h) = self.time_stamp_renewal(&work)?;
         let time_stamp = time_stamp(time_stamp_token, &algorithm, &h)?;
         let added = archive_time_stamp(&algorithm, &[], time_stamp)?;
         let renewed = self.with_archive_time_stamp(&added, false, &algorithm)?;
         let no_objects: [&[u8]; 0] = [];
-        EvidenceRecord::from_der(&renewed)?.verify_data_objects(&no_objects)?;
+        EvidenceRecord::from_ber(&renewed, &mut [])?.verify_within(&no_objects, false, &work)?;
         Ok(renewed)
     }
 
@@ -360,7 +363,8 @@ impl<'a> EvidenceRecord<'a> {
         digest_algorithm: &Oid<'_>,
         objects: &[D],
     ) -> Result<Vec<u8>, ErsError> {
-        Ok(self.hash_tree_renewal(digest_algorithm, objects)?.1.as_bytes().to_vec())
+        let work = self.der_form_work()?;
+        Ok(self.hash_tree_renewal(digest_algorithm, objects, &work)?.1.as_bytes().to_vec())
     }
 
     /// The new first list and its node.
@@ -368,16 +372,18 @@ impl<'a> EvidenceRecord<'a> {
         &self,
         algorithm: &Oid<'_>,
         objects: &[D],
+        work: &DerFormWork,
     ) -> Result<(Vec<HashValue>, HashValue), ErsError> {
         if objects.is_empty() {
             return Err(ErsError::InvalidForCreation("a hash-tree renewal over no data objects"));
         }
         tree_hash(algorithm)?;
-        self.verify_data_objects(objects)?;
+        self.verify_within(objects, false, work)?;
         // Section 5.2, steps 2 to 5: h(i) = H(d(i)), ha(i) = H(atsc(i)) over every chain
         // so far, h(i)' = H(h(i) + ha(i)), and "The first hash value list in the reduced
         // hash tree should only contain h(i)'", or a group's.
-        let ha = self.previous_chains_hash(algorithm, self.archive_time_stamp_sequence.len())?;
+        let count = self.archive_time_stamp_sequence.len();
+        let ha = self.previous_chains_hash(algorithm, count, work)?;
         let mut list = Vec::with_capacity(objects.len());
         for object in objects {
             list.push(data_object_hash(algorithm, object, Some(&ha))?);
@@ -406,12 +412,13 @@ impl<'a> EvidenceRecord<'a> {
         objects: &[D],
         time_stamp_token: &[u8],
     ) -> Result<Vec<u8>, ErsError> {
-        let (list, node) = self.hash_tree_renewal(digest_algorithm, objects)?;
+        let work = self.der_form_work()?;
+        let (list, node) = self.hash_tree_renewal(digest_algorithm, objects, &work)?;
         let time_stamp = time_stamp(time_stamp_token, digest_algorithm, &node)?;
         let lists = if list.len() > 1 { alloc::vec![list] } else { Vec::new() };
         let added = archive_time_stamp(digest_algorithm, &lists, time_stamp)?;
         let renewed = self.with_archive_time_stamp(&added, true, digest_algorithm)?;
-        EvidenceRecord::from_der(&renewed)?.verify_data_objects(objects)?;
+        EvidenceRecord::from_ber(&renewed, &mut [])?.verify_within(objects, false, &work)?;
         Ok(renewed)
     }
 }

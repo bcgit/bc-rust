@@ -9,7 +9,8 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::PkixError;
 use bouncycastle_pkix::asn1::{
-    Config, PrintableString, SetOf, SliceReader, Utf8String, encode_to_slice, oid,
+    Config, PrintableString, SetOf, SliceReader, Tolerance, Tolerances, Utf8String,
+    encode_to_slice, oid,
 };
 use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pem::{self, label};
@@ -264,4 +265,77 @@ fn a_repeated_or_many_valued_extension_request_is_refused() {
     // A scratch too small for the attribute is refused.
     let mut tiny = [0u8; 16];
     assert!(extension_request_attribute(&extensions, &mut tiny).is_err());
+}
+
+/// One TLV at the front of `der`, its contents, and what follows it.
+fn tlv(der: &[u8]) -> (&[u8], &[u8], &[u8]) {
+    let (header, len) = match der[1] {
+        n if n < 0x80 => (2, usize::from(n)),
+        0x81 => (3, usize::from(der[2])),
+        0x82 => (4, usize::from(der[2]) << 8 | usize::from(der[3])),
+        other => panic!("length octet {other:02x}"),
+    };
+    (&der[..header + len], &der[header..header + len], &der[header + len..])
+}
+
+/// A request whose attributes are not in order is verified with them in order, which is
+/// what was signed: they are a SET OF under an IMPLICIT tag.
+#[test]
+fn attributes_out_of_order_verify_in_order() {
+    let mut rng = DefaultRNG::default();
+    let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
+    let point = pk.encode();
+    let cn =
+        attribute(x509_oid::ID_AT_COMMON_NAME, AttributeValue::Utf8String(Utf8String::new("two")));
+    let mut name_scratch = [0u8; 64];
+    let subject = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
+    let alt_name = [Extension::new(oid!("2.5.29.17"), false, &SUBJECT_ALT_NAME)];
+    let key_usage = [Extension::new(oid!("2.5.29.15"), true, &[0x03, 0x02, 0x07, 0x80])];
+    let (mut a, mut b) = ([0u8; 128], [0u8; 128]);
+    let alt_name = Extensions::from_slice(&alt_name, &mut a).unwrap();
+    let key_usage = Extensions::from_slice(&key_usage, &mut b).unwrap();
+    let (mut first, mut second) = ([0u8; 128], [0u8; 128]);
+    let attributes = [
+        extension_request_attribute(&key_usage, &mut first).unwrap(),
+        extension_request_attribute(&alt_name, &mut second).unwrap(),
+    ];
+    let mut out = [0u8; 512];
+    let len = CertificationRequestBuilder::new(
+        subject,
+        ec_subject_public_key_info::<P256>(&point).unwrap(),
+    )
+    .with_attributes(SetOf::from_slice(&attributes))
+    .sign_out(KeySigner::new(&sk, &mut rng).unwrap(), &mut out)
+    .unwrap();
+    let der = &out[..len];
+    let provider = KeyVerifierProvider::new(&pk);
+    CertificationRequest::from_der(der).unwrap().verify_signature(&provider).unwrap();
+
+    // The two attributes, the last member of the request information, the other way round.
+    let (_, request, _) = tlv(der);
+    let (_, info, _) = tlv(request);
+    let mut members = info;
+    for _ in 0..3 {
+        members = tlv(members).2;
+    }
+    let (_, both, after) = tlv(members);
+    assert!(after.is_empty());
+    let (one, _, rest) = tlv(both);
+    let (two, _, none) = tlv(rest);
+    assert!(none.is_empty());
+    assert_ne!(one.len(), two.len());
+    let at = der.windows(both.len()).position(|w| w == both).unwrap();
+    let mut swapped = der.to_vec();
+    swapped[at..at + both.len()].copy_from_slice(&[two, one].concat());
+
+    assert!(CertificationRequest::from_der(&swapped).is_err());
+    let unsorted = Config::BER.with_tolerances(Tolerances::NONE.with(Tolerance::UnsortedSetOf));
+    let read = CertificationRequest::from_ber_with(&swapped, &unsorted).unwrap();
+    assert_eq!(read.info().attributes().count(), 2);
+    read.verify_signature(&provider).unwrap();
+    // A changed octet of an attribute is still seen.
+    let mut changed = swapped.clone();
+    changed[at + both.len() - 1] ^= 0x80;
+    let read = CertificationRequest::from_ber_with(&changed, &unsorted).unwrap();
+    assert!(matches!(read.verify_signature(&provider), Err(PkixError::Signature(_))));
 }

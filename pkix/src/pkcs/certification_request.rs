@@ -2,11 +2,11 @@
 
 use crate::PkixError;
 use crate::asn1::{
-    Asn1, BitString, Config, Error, ErrorKind, Oid, SetOf, SetOfIter, SliceReader, WithRaw,
+    Asn1, BitString, Config, Error, ErrorKind, Oid, SetOf, SetOfIter, SliceReader, Tag, WithRaw,
     encode_to_slice, oid,
 };
 use crate::operator::{
-    ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, zeroized_on_error,
+    ContentSigner, ContentVerifierProvider, sign_encoded, verify_signed, zeroized_on_error,
 };
 use crate::x509::{AlgorithmIdentifier, Attribute, Extensions, Name, SubjectPublicKeyInfo};
 
@@ -43,7 +43,7 @@ pub struct CertificationRequestInfo<'a> {
     /// The public key to be certified.
     pub subject_pk_info: SubjectPublicKeyInfo<'a>,
     /// Other information about the subject; the set is always present and may be empty.
-    #[asn1(implicit = 0)]
+    #[asn1(implicit = 0, tolerate(unsorted_set_of))]
     pub attributes: SetOf<'a, Attribute<'a>>,
 }
 
@@ -62,7 +62,8 @@ impl<'a> CertificationRequestInfo<'a> {
         }
     }
 
-    /// The attributes, in their encoded order.
+    /// The attributes, in the order the request has them: that of DER unless it was read
+    /// under a configuration that tolerates another.
     pub fn attributes(&self) -> SetOfIter<'a, Attribute<'a>> {
         self.attributes.iter()
     }
@@ -156,8 +157,10 @@ impl<'a> CertificationRequest<'a> {
     /// possession a request is (RFC 2986 Section 3, Note 2) holds the request's own
     /// `subjectPKInfo` key: `signatureAlgorithm` must be one the provider serves, the
     /// signature whole octets, and the verifier must accept it over the
-    /// `certificationRequestInfo` bytes as decoded. Nothing else about the request is
-    /// checked.
+    /// `certificationRequestInfo`: over its DER form when it was read in another encoding,
+    /// the attributes put in order, and failing that, for a provider that
+    /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), over the bytes as
+    /// decoded. Nothing else about the request is checked.
     ///
     /// # Errors
     /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
@@ -175,9 +178,16 @@ impl<'a> CertificationRequest<'a> {
         if signed.is_empty() {
             return Err(PkixError::NoSignedBytes);
         }
-        let mut verifier = provider.verifier(&self.signature_algorithm)?;
-        verifier.do_update(signed);
-        verifier.do_verify_final(self.signature.data())
+        // `attributes [0] IMPLICIT SET OF Attribute` is the one SET of the request info
+        // that is not under its own tag.
+        let attributes = |depth: usize, tag: Tag| depth == 1 && tag == Tag::context(0);
+        verify_signed(
+            provider,
+            &self.signature_algorithm,
+            signed,
+            &attributes,
+            self.signature.data(),
+        )
     }
 }
 

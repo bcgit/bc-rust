@@ -3,6 +3,8 @@
 //! which runs a source file) is on the path (`tests/bc_java/ErsInterop.java`).
 #![cfg(feature = "ecdsa")]
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
 #[path = "tsp_common/mod.rs"]
 mod common;
 
@@ -84,18 +86,18 @@ fn records_made_here_validate_with_bc_java() {
         assert!(!output.status.success());
     }
 
-    let record = EvidenceRecord::from_der(&first).unwrap();
+    let record = EvidenceRecord::from_ber(&first, &mut []).unwrap();
     let h = record.time_stamp_renewal_hash().unwrap();
     let second = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 1)).unwrap();
     accepted(&second, &[b"two"]);
 
     // A third archive time-stamp is over the second alone (RFC 4998 Section 5.2).
-    let record = EvidenceRecord::from_der(&second).unwrap();
+    let record = EvidenceRecord::from_ber(&second, &mut []).unwrap();
     let h = record.time_stamp_renewal_hash().unwrap();
     let third = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 2)).unwrap();
     accepted(&third, &[b"two"]);
 
-    let record = EvidenceRecord::from_der(&third).unwrap();
+    let record = EvidenceRecord::from_ber(&third, &mut []).unwrap();
     let object = [&b"two"[..]];
     let h = record.hash_tree_renewal_hash(&ID_SHA512, &object).unwrap();
     let fourth =
@@ -117,7 +119,7 @@ fn records_made_by_bc_java_verify_here() {
     assert_eq!(records.len(), 3);
     let shapes: [&[usize]; 3] = [&[1], &[2], &[2, 1]];
     for (der, shape) in records.iter().zip(shapes) {
-        let record = EvidenceRecord::from_der(der).unwrap();
+        let record = EvidenceRecord::from_ber(der, &mut []).unwrap();
         let chains: Vec<usize> =
             record.archive_time_stamp_chains().map(|chain| chain.unwrap().value.len()).collect();
         assert_eq!(chains, shape);
@@ -132,5 +134,36 @@ fn records_made_by_bc_java_verify_here() {
                 token.verify_by_certificate(&tsa.certificate).unwrap();
             }
         }
+    }
+}
+
+/// A record made here and put into BER, every length indefinite or in the long form, is
+/// evidence to bc-java as it is here: both hash the DER encoding of a time-stamp and of
+/// the chains, so the renewals made over the DER record still cover the one in BER.
+#[test]
+fn a_record_in_ber_validates_with_bc_java_and_here() {
+    let tsa = fixture_tsa();
+    let mut builder = ArchiveTimeStampBuilder::new(ID_SHA256).unwrap();
+    builder.add_data_object(&b"one"[..]).unwrap();
+    let index = builder.add_data_object(&b"two"[..]).unwrap();
+    let token = time_stamp(&tsa, ID_SHA256, &builder.root_hash().unwrap(), 0);
+    let first = builder.evidence_record(index, &token).unwrap();
+    let record = EvidenceRecord::from_ber(&first, &mut []).unwrap();
+    let h = record.time_stamp_renewal_hash().unwrap();
+    let second = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 1)).unwrap();
+    let record = EvidenceRecord::from_ber(&second, &mut []).unwrap();
+    let object = [&b"two"[..]];
+    let h = record.hash_tree_renewal_hash(&ID_SHA512, &object).unwrap();
+    let third =
+        record.renew_hash_tree(&ID_SHA512, &object, &time_stamp(&tsa, ID_SHA512, &h, 2)).unwrap();
+
+    for der in [&second, &third] {
+        let ber = ber_common::ber_of(der);
+        assert_ne!(&ber, der);
+        EvidenceRecord::from_ber(&ber, &mut []).unwrap().verify_data_objects(&object).unwrap();
+        let args = ["verify", &to_hex(&tsa.certificate), &to_hex(&ber), &to_hex(b"two")];
+        let Some(output) = bc_java(&args) else { return };
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "valid");
     }
 }

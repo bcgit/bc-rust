@@ -61,7 +61,7 @@ fn main() -> Fallible<()> {
     // --- Before the TSA's certificate or signature algorithm fails ---------------------
 
     // Time-stamp renewal: a new time-stamp over the last one.
-    let record = EvidenceRecord::from_der(&record_der)?;
+    let record = EvidenceRecord::from_ber(&record_der, &mut [])?;
     let token = tsa.time_stamp(ID_SHA256, &record.time_stamp_renewal_hash()?)?;
     let record_der = record.renew_time_stamp(&token)?;
 
@@ -69,7 +69,7 @@ fn main() -> Fallible<()> {
 
     // Hash-tree renewal: the document is hashed again, under SHA-512, with everything
     // the record holds so far.
-    let record = EvidenceRecord::from_der(&record_der)?;
+    let record = EvidenceRecord::from_ber(&record_der, &mut [])?;
     let documents = [DOCUMENT];
     let renewal_hash = record.hash_tree_renewal_hash(&ID_SHA512, &documents)?;
     let token = tsa.time_stamp(ID_SHA512, &renewal_hash)?;
@@ -81,7 +81,7 @@ fn main() -> Fallible<()> {
 
     // The hash trees and the order of the time-stamps against the document, then each
     // time-stamp's signature.
-    let record = EvidenceRecord::from_der(&record_der)?;
+    let record = EvidenceRecord::from_ber(&record_der, &mut [])?;
     record.verify_data_objects(&documents)?;
     for chain in record.archive_time_stamp_chains() {
         for archive_time_stamp in chain?.value.iter() {

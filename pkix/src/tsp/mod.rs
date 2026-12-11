@@ -51,7 +51,7 @@
 //!
 //! | Type | Bytes |
 //! | --- | --- |
-//! | `TimeStampToken` | 1184 |
+//! | `TimeStampToken` | 1200 |
 //! | `TSTInfo` | 352 |
 //! | `TimeStampResp` | 216 |
 //! | `TimeStampReq` | 224 |

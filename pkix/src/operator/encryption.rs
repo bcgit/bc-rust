@@ -351,6 +351,14 @@ pub trait InputAeadDecryptorProvider {
         key: &'k [u8],
     ) -> Result<Self::Decryptor<'k>, PkixError>;
 
+    /// Whether a message whose tag does not verify over the DER form of authenticated
+    /// attributes that were read in another encoding is also tried over the attributes as
+    /// they were read. Not unless the provider says so;
+    /// [`AcceptAsRead`](crate::operator::AcceptAsRead) makes any provider say so.
+    fn accepts_aad_as_read(&self) -> bool {
+        false
+    }
+
     /// The cipher [`get`](Self::get) would decrypt with, for content decrypted a piece at
     /// a time.
     type StreamKey: AeadDecryptStreamKey;

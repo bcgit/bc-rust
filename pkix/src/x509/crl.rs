@@ -2,9 +2,12 @@
 //! verification and [`CRLBuilder`].
 
 use crate::PkixError;
-use crate::asn1::{Asn1, BitString, Config, Int, SequenceOf, SequenceOfIter, SliceReader, WithRaw};
+use crate::asn1::{
+    Asn1, BitString, Config, Int, NO_IMPLICIT_SETS, SequenceOf, SequenceOfIter, SliceReader,
+    WithRaw,
+};
 use crate::operator::{
-    ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, zeroized_on_error,
+    ContentSigner, ContentVerifierProvider, sign_encoded, verify_signed, zeroized_on_error,
 };
 use crate::x509::certificate::{AlgorithmIdentifier, Time, Version};
 use crate::x509::certificate::{encode_out, encoded_len};
@@ -171,6 +174,42 @@ impl<'a> CertificateList<'a> {
         Self::from_ber_with(der, &Config::DER)
     }
 
+    /// Decodes a CRL in BER, the whole of `ber`: any length form, an encoded DEFAULT
+    /// and the members of a SET in any order, as [`from_ber_with`](Self::from_ber_with)
+    /// reads under [`Config::BER`] with every tolerance, and beyond that a string in
+    /// segments. One with such a string is written again into `scratch` with its strings
+    /// whole and read there, for which [`definite_len`](crate::asn1::definite_len) of its
+    /// length serves; without one `scratch` may be empty. `scratch` is zeroized first.
+    ///
+    /// [`verify_signature`](Self::verify_signature) is over the DER form of what was
+    /// signed, whichever way it was read. A provider that accepts the encoding as it was
+    /// read is given that of `ber` unless the signed part has a string in segments, when
+    /// it is the encoding in `scratch`.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] for anything the BER rules refuse, a constraint of the types
+    /// broken, trailing bytes, and a `scratch` that is too short.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PkixError> {
+        Self::from_ber_with(
+            crate::x509::certificate::unsegmented(ber, scratch)?,
+            &crate::x509::certificate::BER,
+        )
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PkixError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+
     /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration.
     ///
     /// # Errors
@@ -214,8 +253,9 @@ impl<'a> CertificateList<'a> {
     /// Checks the signature with a verifier from `provider`, which holds the CRL issuer's
     /// key: `signatureAlgorithm` and `tbsCertList.signature` must be the same identifier
     /// (Section 5.1.1.2) and one the provider serves, the signature value whole octets, and
-    /// the verifier must accept it over the TBSCertList bytes as decoded. Nothing else is
-    /// checked: not the dates, the issuer's name, or the extensions.
+    /// the verifier must accept it over the TBSCertList, as
+    /// [`Certificate::verify_signature`](crate::x509::Certificate::verify_signature) has
+    /// it for one read in another encoding than DER. Nothing else is checked: not the dates, the issuer's name, or the extensions.
     ///
     /// # Errors
     /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
@@ -236,9 +276,8 @@ impl<'a> CertificateList<'a> {
         if signed.is_empty() {
             return Err(PkixError::NoSignedBytes);
         }
-        let mut verifier = provider.verifier(&self.signature_algorithm)?;
-        verifier.do_update(signed);
-        verifier.do_verify_final(self.signature_value.data())
+        let value = self.signature_value.data();
+        verify_signed(provider, &self.signature_algorithm, signed, NO_IMPLICIT_SETS, value)
     }
 }
 

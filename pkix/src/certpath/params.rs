@@ -267,7 +267,9 @@ impl<'s, 'a> PKIXParameters<'s, 'a> {
     }
 
     /// Narrows the signature algorithms, curves and RSA key sizes accepted of the
-    /// certificates and CRLs.
+    /// certificates and CRLs, or widens what a signature may be over: a certificate or CRL
+    /// that is not DER is verified over its DER form, and over its encoding as it was read
+    /// only under [`VerifierPolicy::accept_signed_as_read`].
     pub const fn with_verifier_policy(mut self, policy: VerifierPolicy<'s>) -> Self {
         self.verifier_policy = policy;
         self

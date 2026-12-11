@@ -21,7 +21,7 @@
 //! use bouncycastle_pkix::ers::EvidenceRecord;
 //!
 //! # let (record, data, tsa_certificate) = ([0u8; 0], [0u8; 0], [0u8; 0]);
-//! let record = EvidenceRecord::from_der(&record)?;
+//! let record = EvidenceRecord::from_ber(&record, &mut [])?;
 //! record.verify_data_objects(&[&data[..]])?;
 //! let last = record.last_archive_time_stamp()?;
 //! last.time_stamp_token()?.verify_by_certificate(&tsa_certificate)?;

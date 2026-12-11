@@ -1,7 +1,7 @@
 //! BER re-encoded with definite lengths and primitive strings, which is the form the types
 //! that borrow their contents can read.
 
-use crate::asn1::codec::{Header, Identifier, Length};
+use crate::asn1::codec::{Identifier, Length};
 use crate::asn1::filters::StringReassembler;
 use crate::asn1::header::is_string_type;
 use crate::asn1::tokenizer::{Event, EventSource, StepKind, Tokenizer};
@@ -23,13 +23,13 @@ pub type ImplicitStrings<'f> = &'f dyn Fn(&[Identifier]) -> bool;
 /// No value is a string under an IMPLICIT tag.
 pub const NO_IMPLICIT_STRINGS: ImplicitStrings<'static> = &|_| false;
 
-/// Says whether a value must be DER as it stands, as what a signature is over must: one
-/// that is not is refused, where another would be written again. It is given what
-/// [`ImplicitStrings`] is.
-pub type DerValues<'f> = &'f dyn Fn(&[Identifier]) -> bool;
+/// Says whether a value is copied as it was read, header and all, where another would be
+/// written again: what a signature may be over is, so that it can still be checked over
+/// those octets. It is given what [`ImplicitStrings`] is.
+pub type ValuesAsRead<'f> = &'f dyn Fn(&[Identifier]) -> bool;
 
-/// No value must be DER.
-pub const NO_DER_VALUES: DerValues<'static> = &|_| false;
+/// No value is copied as it was read.
+pub const NO_VALUES_AS_READ: ValuesAsRead<'static> = &|_| false;
 
 /// A length of `out` that serves [`definite_out`] for any input of `ber_len` octets: half
 /// as much again, which a constructed BIT STRING of no segments grows by when it is given
@@ -40,18 +40,6 @@ pub const fn definite_len(ber_len: usize) -> usize {
         .saturating_add(ber_len / 2)
         .saturating_add(ber_len / 256)
         .saturating_add(HEADER_ROOM * DEPTH + DEPTH)
-}
-
-/// Whether `header`'s length is in the one form DER has.
-pub(crate) fn der_header(header: &Header<'_>) -> Result<(), Error> {
-    let Length::Definite(len) = header.length() else {
-        return Err(Error::new(ErrorKind::IndefiniteNotAllowed, header.offset()));
-    };
-    let minimal = header.id().encoded_len() + Length::Definite(len).encoded_len();
-    if header.raw().len() != minimal {
-        return Err(Error::new(ErrorKind::NonMinimalLength, header.offset()));
-    }
-    Ok(())
 }
 
 fn too_deep(at: u64) -> Error {
@@ -109,13 +97,13 @@ struct Open {
 /// copied as they are, so the result is DER only as far as the input's values were.
 ///
 /// A string is one of a universal string type or one `implicit` names; a constructed string
-/// under any other tag keeps its form. A value `der` names is copied only if it is DER
-/// already. `out` is zeroized first, and nothing of the value is left past the length
+/// under any other tag keeps its form. A value `as_read` names is copied as it is, with
+/// whatever lengths and strings it has. `out` is zeroized first, and nothing of the value is left past the length
 /// returned.
 ///
 /// # Errors
 /// What the BER rules refuse of the value's headers and of a constructed string's segments,
-/// what the DER rules refuse in a value `der` names, [`ErrorKind::TrailingData`] for octets after the value, [`ErrorKind::DepthExceeded`]
+/// [`ErrorKind::TrailingData`] for octets after the value, [`ErrorKind::DepthExceeded`]
 /// past 32 levels, and [`ErrorKind::InsufficientSize`] if `out` is too short, which one of
 /// [`definite_len`] octets never is.
 pub fn definite_out(
@@ -123,10 +111,10 @@ pub fn definite_out(
     out: &mut [u8],
     config: &Config,
     implicit: ImplicitStrings<'_>,
-    der: DerValues<'_>,
+    as_read: ValuesAsRead<'_>,
 ) -> Result<usize, Error> {
     out.fill(0);
-    let result = reencode(ber, out, config, implicit, der);
+    let result = reencode(ber, out, config, implicit, as_read);
     match result {
         Ok(len) => out.get_mut(len..).unwrap_or_default().fill(0),
         Err(_) => out.fill(0),
@@ -141,7 +129,7 @@ pub(crate) fn reencode(
     out: &mut [u8],
     config: &Config,
     implicit: ImplicitStrings<'_>,
-    der: DerValues<'_>,
+    as_read: ValuesAsRead<'_>,
 ) -> Result<usize, Error> {
     let config = config.clone().with_rules(Rules::Ber);
     let mut source = StringReassembler::new(Tokenizer::<DEPTH>::new(config));
@@ -150,6 +138,8 @@ pub(crate) fn reencode(
     let mut path = [none.id; DEPTH];
     // The depth of an open string under an IMPLICIT tag, whose children are its segments.
     let mut segments_of: Option<usize> = None;
+    // The depth of an open value that is copied as it was read, when it ends.
+    let mut copied: Option<usize> = None;
     let (mut used, mut pos) = (0usize, 0usize);
     loop {
         let step = source.step(tail(ber, used), true)?;
@@ -163,6 +153,20 @@ pub(crate) fn reencode(
             }
         };
         match event {
+            Event::Header { .. } | Event::Content(_) if copied.is_some() => {}
+            Event::End { depth, start, end, .. } if copied.is_some() => {
+                if copied != Some(depth) {
+                    continue;
+                }
+                copied = None;
+                let from = usize::try_from(start).unwrap_or(usize::MAX);
+                let to = usize::try_from(end).unwrap_or(usize::MAX);
+                let value = ber.get(from..to).unwrap_or_default();
+                let stop = pos.saturating_add(value.len());
+                let dst = out.get_mut(pos..stop).ok_or_else(|| insufficient(stop, start))?;
+                dst.copy_from_slice(value);
+                pos = stop;
+            }
             Event::Header { header, depth } => {
                 let mut id = header.id();
                 if let Some(string) = segments_of {
@@ -177,9 +181,9 @@ pub(crate) fn reencode(
                     continue;
                 }
                 *path.get_mut(depth).ok_or_else(|| too_deep(header.offset()))? = id;
-                if der(path.get(..=depth).unwrap_or(&[])) {
-                    der_header(&header)?;
-                    source.tighten_rules(Rules::Der)?;
+                if as_read(path.get(..=depth).unwrap_or(&[])) {
+                    copied = Some(depth);
+                    continue;
                 }
                 if id.constructed
                     && id.tag.class != Class::Universal

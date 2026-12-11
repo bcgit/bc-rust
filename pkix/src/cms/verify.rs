@@ -79,7 +79,10 @@ impl SignerInfo<'_> {
     /// `e_content_type`, the message-digest attribute must equal `H(content)` recomputed
     /// here, `digestAlgorithm` must be `H`'s identifier with absent or NULL parameters, and
     /// the signature is checked over the DER encoding of the attributes under the `SET` tag
-    /// (Section 5.4). Without signed attributes, the signature is checked over `content`.
+    /// (Section 5.4): their DER form if the message has them in another encoding, and
+    /// failing that, for a provider that
+    /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), the encoding they
+    /// have. Without signed attributes, the signature is checked over `content`.
     /// `signatureAlgorithm` must be one the provider serves, which reads the value in that
     /// algorithm's form (RFC 3279's DER for ECDSA, raw for ML-DSA).
     /// `rsaEncryption` there, which names RSASSA-PKCS1-v1_5 "regardless of the message digest
@@ -192,13 +195,24 @@ impl SignerInfo<'_> {
         if attributes.message_digest()?.as_bytes() != digest.get(..digest_len).unwrap_or(&[]) {
             return Err(CmsError::MessageDigestMismatch);
         }
-        // Section 5.4: the signature covers the attributes under the SET tag; the verifier
-        // streams the header and the contents, so no buffer is needed.
-        let (header, header_len) = attributes.header_for_signature();
-        verifier.do_update(header.get(..header_len).unwrap_or(&[]));
-        verifier.do_update(attributes.contents());
-        verifier.do_verify_final(self.signature.as_bytes())?;
-        Ok(())
+        // Section 5.4: the signature covers the DER encoding of the attributes under the
+        // SET tag, which the verifier is streamed, so no buffer is needed.
+        let value = self.signature.as_bytes();
+        let over_der = attributes
+            .write_der_for_signature(&mut |piece| verifier.do_update(piece))
+            .and_then(|()| Ok(verifier.do_verify_final(value)?));
+        if over_der.is_ok() || attributes.is_der_form() || !provider.accepts_signed_as_read() {
+            return over_der;
+        }
+        // A signer that wrote another encoding and signed that.
+        let mut verifier = provider.verifier(algorithm).map_err(|e| match e {
+            PkixError::AlgorithmMismatch => CmsError::SignatureAlgorithmMismatch,
+            e => e.into(),
+        })?;
+        for piece in attributes.as_read_for_signature() {
+            verifier.do_update(piece);
+        }
+        Ok(verifier.do_verify_final(value)?)
     }
 }
 

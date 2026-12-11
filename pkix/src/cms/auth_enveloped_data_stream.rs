@@ -396,7 +396,9 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     ///
     /// # Errors
     /// [`CmsError::ContentTypeMismatch`] and [`CmsError::NoAuthenticatedAttributes`] as
-    /// the whole-buffer API, [`CmsError::Asn1`] if the attributes are not DER, and
+    /// the whole-buffer API, [`CmsError::Asn1`] with `InsufficientSize` if the attributes
+    /// are not DER and `out` has no room for their DER form after
+    /// [`MAX_STREAM_FINAL_LEN`] octets, and
     /// [`CmsError::X509`] if the tag does not verify. `out` is left zeroized.
     pub fn finish_out<S: AeadDecryptStream>(
         &self,
@@ -413,12 +415,30 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
                     return Err(CmsError::ContentTypeMismatch);
                 }
                 // The additional authenticated data is the DER encoding (Section 2.2),
-                // which what was captured is when its length is in the shortest form.
+                // which what was captured is when its length is in the shortest form and
+                // the attributes are DER.
                 let (header, header_len) = attributes.header_for_signature();
                 let header = header.get(..header_len).unwrap_or(&[]);
-                if !raw.starts_with(header) || raw.len() != header_len + attributes.contents().len()
-                {
-                    return Err(malformed(0));
+                let captured_is_der = attributes.is_der_form()
+                    && raw.starts_with(header)
+                    && raw.len() == header_len + attributes.contents().len();
+                if !captured_is_der {
+                    // Otherwise the DER form is written after the plaintext's place.
+                    let mut der_len = 0usize;
+                    attributes.write_der_for_signature(&mut |piece| der_len += piece.len())?;
+                    let required = MAX_STREAM_FINAL_LEN + der_len;
+                    let (last, room) =
+                        out.split_at_mut_checked(MAX_STREAM_FINAL_LEN).ok_or_else(|| {
+                            crate::asn1::Error::new(
+                                crate::asn1::ErrorKind::InsufficientSize { required },
+                                0,
+                            )
+                        })?;
+                    let aad_len = attributes.der_for_signature(room)?;
+                    let aad = room.get(..aad_len).unwrap_or(&[]);
+                    let result = stream.finish_out(aad, trailer.mac.as_bytes(), last);
+                    room.fill(0);
+                    return Ok(result?);
                 }
                 *raw
             }

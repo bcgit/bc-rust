@@ -47,6 +47,7 @@ pub use signer::{
 #[cfg(feature = "alloc")]
 pub(crate) use signer::{signed_capacity, written};
 pub use verifier::{
-    ContentVerifier, ContentVerifierProvider, KeyVerifier, KeyVerifierProvider, MAX_DIGEST_LEN,
-    digest_as,
+    AcceptAsRead, ContentVerifier, ContentVerifierProvider, KeyVerifier, KeyVerifierProvider,
+    MAX_DIGEST_LEN, digest_as,
 };
+pub(crate) use verifier::{verify_pieces, verify_signed};

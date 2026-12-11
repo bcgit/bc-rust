@@ -1,12 +1,13 @@
 //! Verification, RFC 4998 Sections 4.3 and 5.3.
 
 use crate::asn1::codec::Length;
-use crate::asn1::{GeneralizedTime, Oid};
+use crate::asn1::{DerFormWork, GeneralizedTime, Oid};
 use crate::tsp::TimeStampToken;
 
 use crate::ers::error::ErsError;
 use crate::ers::hashtree::{
-    DataObject, HashValue, contains, data_object_hash, finish, hash, node_hash, start,
+    DataObject, HashValue, contains, data_object_hash, der_form_len, finish, hash_der_form,
+    node_hash, start, update_der_form,
 };
 use crate::ers::record::{ArchiveTimeStamp, EvidenceRecord};
 
@@ -112,14 +113,15 @@ impl EvidenceRecord<'_> {
         &self,
         algorithm: &Oid<'_>,
         count: usize,
+        work: &DerFormWork,
     ) -> Result<HashValue, ErsError> {
-        let mut contents_len = 0usize;
+        let mut contents_len = 0u64;
         for chain in self.archive_time_stamp_chains().take(count) {
-            contents_len += chain?.raw.len();
+            contents_len = contents_len.saturating_add(der_form_len(chain?.raw, work)?);
         }
-        // The SEQUENCE's identifier and length octets, then the chains as they are
-        // encoded in the record, which is DER.
-        let length = Length::Definite(contents_len as u64);
+        // The SEQUENCE's identifier and length octets, then the DER form of the chains,
+        // which is the chains as they are in a record that is DER.
+        let length = Length::Definite(contents_len);
         let mut header = [0u8; 10];
         let header_len = 1 + length.encoded_len();
         if let Some((tag, rest)) = header.split_first_mut() {
@@ -129,9 +131,20 @@ impl EvidenceRecord<'_> {
         let mut digest = start(algorithm)?;
         digest.do_update(header.get(..header_len).unwrap_or(&[]));
         for chain in self.archive_time_stamp_chains().take(count) {
-            digest.do_update(chain?.raw);
+            update_der_form(&mut digest, chain?.raw, work)?;
         }
         Ok(finish(&digest))
+    }
+
+    /// The work the DER forms of the record's chains and time-stamps may take in one
+    /// call, which hashes the chains before each chain again and, in a renewal, verifies
+    /// the record before and after: what the DER form of the whole would be allowed.
+    pub(in crate::ers) fn der_form_work(&self) -> Result<DerFormWork, ErsError> {
+        let mut len = 0usize;
+        for chain in self.archive_time_stamp_chains() {
+            len = len.saturating_add(chain?.raw.len());
+        }
+        Ok(DerFormWork::for_len(len))
     }
 
     /// Verifies that the record is evidence for each of `objects`: that its hash trees and
@@ -179,6 +192,16 @@ impl EvidenceRecord<'_> {
     }
 
     fn verify<D: DataObject>(&self, objects: &[D], group: bool) -> Result<(), ErsError> {
+        self.verify_within(objects, group, &self.der_form_work()?)
+    }
+
+    /// The verification, out of `work`.
+    pub(in crate::ers) fn verify_within<D: DataObject>(
+        &self,
+        objects: &[D],
+        group: bool,
+        work: &DerFormWork,
+    ) -> Result<(), ErsError> {
         if self.version != 1 {
             return Err(ErsError::UnsupportedVersion);
         }
@@ -221,7 +244,9 @@ impl EvidenceRecord<'_> {
                     None => {
                         let ha = match chain_index {
                             0 => None,
-                            count => Some(self.previous_chains_hash(&stamp.algorithm, count)?),
+                            count => {
+                                Some(self.previous_chains_hash(&stamp.algorithm, count, work)?)
+                            }
                         };
                         for object in objects {
                             let h = data_object_hash(&stamp.algorithm, object, ha.as_ref())?;
@@ -245,7 +270,7 @@ impl EvidenceRecord<'_> {
                     // ArchiveTimeStamp MUST contain the hash value of the timestamp of
                     // the Archive Timestamp before."
                     Some(time_stamp) => {
-                        let h = hash(&stamp.algorithm, &[time_stamp])?;
+                        let h = hash_der_form(&stamp.algorithm, time_stamp, work)?;
                         if !stamp.covers(&h)? {
                             return Err(ErsError::TimeStampNotCovered);
                         }

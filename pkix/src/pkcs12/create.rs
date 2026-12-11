@@ -9,8 +9,8 @@ use bouncycastle_utils::secret::Secret;
 use crate::PkixError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, Encode, Error as Asn1Error, ErrorKind, ImplicitStrings, NO_DER_VALUES,
-    NO_IMPLICIT_STRINGS, OctetString, Oid, SliceReader, Tag, Writer, definite_len, encode_to_slice,
+    Any, Asn1, Encode, Error as Asn1Error, ErrorKind, ImplicitStrings, NO_IMPLICIT_STRINGS,
+    NO_VALUES_AS_READ, OctetString, Oid, SliceReader, Tag, Writer, definite_len, encode_to_slice,
     header_len, reencode,
 };
 use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
@@ -621,7 +621,7 @@ impl<'s> PfxBuilder<'s> {
                     } else {
                         NO_IMPLICIT_STRINGS
                     };
-                    Ok(reencode(info.raw(), out, &READ, strings, NO_DER_VALUES)?)
+                    Ok(reencode(info.raw(), out, &READ, strings, NO_VALUES_AS_READ)?)
                 }),
                 Err(e) => {
                     self.error = Some(e.into());

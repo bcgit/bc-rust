@@ -1,8 +1,9 @@
 //! The syntax, RFC 4998 Sections 3.1, 4.1, 5.1 and 6.1.
 
+use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, Config, Encode, OctetString, Oid, SequenceOf, SequenceOfIter, SetOf, SliceReader,
-    WithRaw, encode_to_slice,
+    Any, Asn1, Config, Encode, NO_IMPLICIT_STRINGS, OctetString, Oid, SequenceOf, SequenceOfIter,
+    SetOf, SliceReader, Tag, WithRaw, definite_out, encode_to_slice, has_constructed_strings,
 };
 use crate::cms::ContentInfo;
 use crate::tsp::TimeStampToken;
@@ -25,7 +26,7 @@ pub type ArchiveTimeStampSequence<'a> = SequenceOf<'a, WithRaw<'a, ArchiveTimeSt
 /// `EvidenceRecord` (RFC 4998 Section 3.1): the proof that data objects existed at a time,
 /// kept good by renewal.
 ///
-/// One is read with [`from_der`](Self::from_der) and checked against the data with
+/// One is read with [`from_ber`](Self::from_ber) and checked against the data with
 /// [`verify_data_objects`](Self::verify_data_objects) or
 /// [`verify_data_group`](Self::verify_data_group).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
@@ -77,15 +78,36 @@ pub struct ArchiveTimeStamp<'a> {
     pub time_stamp: WithRaw<'a, ContentInfo<'a>>,
 }
 
-/// Decodes the whole of `der` as one `T` under strict DER.
-fn decode_whole<'a, T: crate::asn1::Decode<'a>>(der: &'a [u8]) -> Result<T, ErsError> {
-    let mut reader = SliceReader::new(der, &Config::DER);
-    let value = reader.read::<T>()?;
-    reader.finish()?;
-    Ok(value)
+/// Decodes the whole of `ber` as one `T`, in which a time-stamp token is `depth` values
+/// down: a token is a CMS message, which is BER. `scratch` is used as
+/// [`ContentInfo::from_ber`] uses its own, for a value with a string in segments, and is
+/// zeroized first; a token's signed attributes stay as they were read.
+fn decode_whole<'a, T: crate::asn1::Decode<'a>>(
+    ber: &'a [u8],
+    scratch: &'a mut [u8],
+    depth: usize,
+) -> Result<T, ErsError> {
+    fn read<'a, T: crate::asn1::Decode<'a>>(ber: &'a [u8]) -> Result<T, ErsError> {
+        let mut reader = SliceReader::new(ber, &Config::BER);
+        let value = reader.read::<T>()?;
+        reader.finish()?;
+        Ok(value)
+    }
+    scratch.fill(0);
+    if !has_constructed_strings(ber, &Config::BER, NO_IMPLICIT_STRINGS)? {
+        return read(ber);
+    }
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let signed = |path: &[Identifier]| {
+        path.split_at_checked(depth).is_some_and(|(above, token)| {
+            above.iter().all(|id| *id == sequence) && crate::cms::signed_attributes(token)
+        })
+    };
+    let len = definite_out(ber, scratch, &Config::BER, NO_IMPLICIT_STRINGS, &signed)?;
+    read(scratch.get(..len).unwrap_or_default())
 }
 
-/// Writes the DER of `value` into the front of `out`, zeroized first, and returns its
+/// Writes the encoding of `value` into the front of `out`, zeroized first, and returns its
 /// length.
 fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, ErsError> {
     out.fill(0);
@@ -93,16 +115,22 @@ fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, ErsError>
 }
 
 impl<'a> EvidenceRecord<'a> {
-    /// Decodes a DER `EvidenceRecord`, the whole of `der`.
+    /// Decodes an `EvidenceRecord`, the whole of `ber`: the time-stamp tokens in it are
+    /// CMS messages, which are BER. `scratch` is used as [`ContentInfo::from_ber`] uses
+    /// its own, for a record with a string in segments, and is zeroized first:
+    /// [`definite_len`](crate::asn1::definite_len) of the record's length serves. A record
+    /// with no such string needs none, and `&mut []` serves.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, ErsError> {
-        decode_whole(der)
+    /// [`ErsError::Asn1`] for anything the BER rules refuse and trailing bytes.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ErsError> {
+        // The record, the sequence of chains, a chain and an archive time-stamp.
+        decode_whole(ber, scratch, 4)
     }
 
-    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
-    /// length.
+    /// Writes the encoding into the front of `out`, zeroized first, and returns its
+    /// length. It is DER but for what is held as it was encoded, the time-stamps among
+    /// it, which is written as it was read.
     ///
     /// # Errors
     /// [`ErsError::Asn1`] with
@@ -112,7 +140,7 @@ impl<'a> EvidenceRecord<'a> {
         encode_whole(self, out)
     }
 
-    /// The DER encoding.
+    /// The encoding, as [`encode_out`](Self::encode_out) writes it.
     ///
     /// # Errors
     /// [`ErsError::Asn1`] if a field does not encode.
@@ -141,16 +169,18 @@ impl<'a> EvidenceRecord<'a> {
 }
 
 impl<'a> ArchiveTimeStamp<'a> {
-    /// Decodes a DER `ArchiveTimeStamp`, the whole of `der`.
+    /// Decodes an `ArchiveTimeStamp`, the whole of `ber`, as
+    /// [`EvidenceRecord::from_ber`] reads a record.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, ErsError> {
-        decode_whole(der)
+    /// [`ErsError::Asn1`] for anything the BER rules refuse and trailing bytes.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ErsError> {
+        decode_whole(ber, scratch, 1)
     }
 
-    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
-    /// length.
+    /// Writes the encoding into the front of `out`, zeroized first, and returns its
+    /// length. It is DER but for what is held as it was encoded, the time-stamps among
+    /// it, which is written as it was read.
     ///
     /// # Errors
     /// [`ErsError::Asn1`] with
@@ -160,7 +190,7 @@ impl<'a> ArchiveTimeStamp<'a> {
         encode_whole(self, out)
     }
 
-    /// The DER encoding.
+    /// The encoding, as [`encode_out`](Self::encode_out) writes it.
     ///
     /// # Errors
     /// [`ErsError::Asn1`] if a field does not encode.

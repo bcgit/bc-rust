@@ -1,10 +1,12 @@
 //! Proof of possession, RFC 4211 Section 4.
 
+use crate::PkixError;
 use crate::asn1::{
-    Asn1, BitString, ContentCodec, Error, FixedTag, Implicit, Null, Rules, Tag, ValueError, WithRaw,
+    Asn1, BitString, Config, ContentCodec, Error, FixedTag, Implicit, NO_IMPLICIT_SETS, Null,
+    Rules, Tag, ValueError, WithRaw, is_der_form, write_der_form,
 };
 use crate::cms::EnvelopedData;
-use crate::operator::{ContentVerifier, ContentVerifierProvider};
+use crate::operator::{ContentVerifier, ContentVerifierProvider, verify_pieces, verify_signed};
 use crate::x509::{AlgorithmIdentifier, GeneralName, SubjectPublicKeyInfo};
 
 use crate::crmf::error::CrmfError;
@@ -141,11 +143,33 @@ impl<'a> ContentCodec<'a> for SubsequentMessage {
     }
 }
 
-/// Feeds `verifier` the DER of a value read under an implicit tag: `raw` with its first
-/// octet, the tag, put back to SEQUENCE's.
-fn update_as_sequence(verifier: &mut impl ContentVerifier, raw: &[u8]) {
-    verifier.do_update(&[0x30]);
-    verifier.do_update(raw.get(1..).unwrap_or_default());
+/// Checks `value` over the DER of a value read under an implicit tag: `raw` with its
+/// first octet, the tag, put back to SEQUENCE's, in its DER form, and failing that, if
+/// `as_read`, as it was read. A string or a SET under an IMPLICIT tag inside it, as a
+/// template's unique identifiers are, is not put into the DER form.
+fn verify_as_sequence<V: ContentVerifier>(
+    verifier: &dyn Fn() -> Result<V, PkixError>,
+    as_read: bool,
+    raw: &[u8],
+    value: &[u8],
+) -> Result<(), PkixError> {
+    let write_der = |sink: &mut dyn FnMut(&[u8])| {
+        let mut first = true;
+        write_der_form(raw, &Config::BER, &mut |piece| {
+            if core::mem::take(&mut first) {
+                sink(&[0x30]);
+                sink(piece.get(1..).unwrap_or_default());
+            } else {
+                sink(piece);
+            }
+        })
+    };
+    let write_as_read = |sink: &mut dyn FnMut(&[u8])| {
+        sink(&[0x30]);
+        sink(raw.get(1..).unwrap_or_default());
+    };
+    let der = is_der_form(raw, &Config::BER);
+    verify_pieces(verifier, as_read, der, &write_der, &write_as_read, value)
 }
 
 impl<'a> CertReqMsg<'a> {
@@ -192,21 +216,28 @@ impl<'a> CertReqMsg<'a> {
         provider: &P,
     ) -> Result<(), CrmfError> {
         if pop.signature.unused_bits() != 0 {
-            return Err(crate::PkixError::UnusedBitsInSignature.into());
+            return Err(PkixError::UnusedBitsInSignature.into());
         }
-        let mut verifier = provider.verifier(&pop.algorithm_identifier)?;
+        let (algorithm, value) = (&pop.algorithm_identifier, pop.signature.data());
         match input {
-            Some(input) if !input.raw.is_empty() => update_as_sequence(&mut verifier, input.raw),
-            None if !self.cert_req.raw.is_empty() => verifier.do_update(self.cert_req.raw),
-            _ => return Err(crate::PkixError::NoSignedBytes.into()),
+            Some(input) if !input.raw.is_empty() => {
+                let as_read = provider.accepts_signed_as_read();
+                Ok(verify_as_sequence(&|| provider.verifier(algorithm), as_read, input.raw, value)?)
+            }
+            None if !self.cert_req.raw.is_empty() => {
+                Ok(verify_signed(provider, algorithm, self.cert_req.raw, NO_IMPLICIT_SETS, value)?)
+            }
+            _ => Err(PkixError::NoSignedBytes.into()),
         }
-        Ok(verifier.do_verify_final(pop.signature.data())?)
     }
 
     /// Checks the signature proof of possession with a verifier from `provider`, which holds
-    /// the public key to be certified: over the `certReq` bytes as decoded where the
-    /// template has both the subject and the public key, and over `poposkInput` where it
-    /// has no subject, whose public key must be the template's. A
+    /// the public key to be certified: over `certReq` where the template has both the
+    /// subject and the public key, and over `poposkInput` where it has no subject, whose
+    /// public key must be the template's. Either is "the DER-encoded value": the DER form
+    /// of what was read, and for a provider that
+    /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), failing that, the
+    /// bytes as decoded. A
     /// `poposkInput` authenticated by a `publicKeyMAC` is refused here:
     /// [`verify_pop_signature_with_mac`](Self::verify_pop_signature_with_mac) takes it.
     ///
@@ -260,16 +291,25 @@ impl<'a> CertReqMsg<'a> {
         };
         {
             if mac.value.unused_bits() != 0 {
-                return Err(crate::PkixError::UnusedBitsInSignature.into());
+                return Err(PkixError::UnusedBitsInSignature.into());
             }
-            let mut verifier = mac_provider.verifier(&mac.alg_id)?;
-            // The public key is the input's last field: its DER is the tail of the
-            // input's, at the length the key encodes to.
-            let len = crate::asn1::Encode::encoded_len(&input.value.0.public_key)?;
-            let start = input.raw.len().checked_sub(len);
-            let encoded = start.and_then(|start| input.raw.get(start..));
-            verifier.do_update(encoded.ok_or(crate::PkixError::NoSignedBytes)?);
-            verifier.do_verify_final(mac.value.data())?;
+            // The public key is the input's last field.
+            let whole: crate::asn1::Any<'_> =
+                crate::asn1::decode_from_slice(input.raw, &Config::BER)?;
+            let mut fields = whole.contents_reader(&Config::BER);
+            let mut key = None;
+            while !fields.is_empty() {
+                key = Some(fields.read::<crate::asn1::Any<'_>>()?);
+            }
+            let key = key.ok_or(PkixError::NoSignedBytes)?.raw();
+            verify_pieces(
+                &|| mac_provider.verifier(&mac.alg_id),
+                mac_provider.accepts_authenticated_as_read(),
+                is_der_form(key, &Config::BER),
+                &|sink| write_der_form(key, &Config::BER, sink),
+                &|sink| sink(key),
+                mac.value.data(),
+            )?;
         }
         self.verify_signature_over(pop, Some(input), provider)
     }

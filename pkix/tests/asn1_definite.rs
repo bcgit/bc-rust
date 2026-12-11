@@ -2,14 +2,14 @@
 
 use bouncycastle_pkix::asn1::codec::Identifier;
 use bouncycastle_pkix::asn1::{
-    Any, BitString, Config, ErrorKind, NO_DER_VALUES, NO_IMPLICIT_STRINGS, OctetString, Tag,
+    Any, BitString, Config, ErrorKind, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OctetString, Tag,
     decode_from_slice, definite_len, definite_out, has_constructed_strings,
 };
 
 fn definite(ber: &[u8]) -> Vec<u8> {
     let mut out = vec![0xA5u8; definite_len(ber.len())];
     let len =
-        definite_out(ber, &mut out, &Config::BER, NO_IMPLICIT_STRINGS, NO_DER_VALUES).unwrap();
+        definite_out(ber, &mut out, &Config::BER, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ).unwrap();
     assert!(out[len..].iter().all(|b| *b == 0), "nothing is left past the value");
     out.truncate(len);
     out
@@ -54,7 +54,7 @@ fn a_bit_string_keeps_its_unused_bits() {
     let mut out = [0u8; 64];
     let bad = [0x23, 0x08, 0x03, 0x02, 0x03, 0xF8, 0x03, 0x02, 0x00, 0xA5];
     assert!(
-        definite_out(&bad, &mut out, &Config::BER, NO_IMPLICIT_STRINGS, NO_DER_VALUES).is_err()
+        definite_out(&bad, &mut out, &Config::BER, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ).is_err()
     );
 }
 
@@ -70,12 +70,12 @@ fn a_string_under_an_implicit_tag_is_named_by_the_caller() {
     // Unnamed it stays a value with two members; named it is one string.
     assert_eq!(definite(&ber), [0x30, 0x09, 0xA0, 0x07, 0x04, 0x02, b'a', b'b', 0x04, 0x01, b'c']);
     let mut out = vec![0u8; definite_len(ber.len())];
-    let len = definite_out(&ber, &mut out, &Config::BER, &named, NO_DER_VALUES).unwrap();
+    let len = definite_out(&ber, &mut out, &Config::BER, &named, NO_VALUES_AS_READ).unwrap();
     assert_eq!(out[..len], [0x30, 0x05, 0x80, 0x03, b'a', b'b', b'c']);
 
     // A member that is not an OCTET STRING is refused in a string that was named.
     let ber = [0x30, 0x06, 0xA0, 0x04, 0x04, 0x00, 0x05, 0x00];
-    let e = definite_out(&ber, &mut out, &Config::BER, &named, NO_DER_VALUES).unwrap_err();
+    let e = definite_out(&ber, &mut out, &Config::BER, &named, NO_VALUES_AS_READ).unwrap_err();
     assert!(matches!(e.kind(), ErrorKind::UnexpectedTag { .. }), "{e:?}");
     assert!(out.iter().all(|b| *b == 0), "nothing is left after an error");
 }
@@ -84,7 +84,7 @@ fn a_string_under_an_implicit_tag_is_named_by_the_caller() {
 fn what_is_refused() {
     let mut out = [0xA5u8; 64];
     let run = |ber: &[u8], out: &mut [u8]| {
-        definite_out(ber, out, &Config::BER, NO_IMPLICIT_STRINGS, NO_DER_VALUES)
+        definite_out(ber, out, &Config::BER, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ)
             .map_err(|e| e.kind().clone())
     };
     assert_eq!(run(&[0x05, 0x00, 0x00], &mut out), Err(ErrorKind::TrailingData));
@@ -150,37 +150,39 @@ fn the_stated_length_covers_what_grows_most() {
     assert_eq!(der[4..7], [0x03, 0x01, 0x00]);
 }
 
-/// A value the caller holds to DER is copied when it is DER and refused when it is not,
+/// A value the caller names is copied as it was read, whatever lengths and strings it has,
 /// where the same thing outside it is written again.
 #[test]
-fn a_value_held_to_der_is_not_written_again() {
+fn a_value_kept_as_read_is_not_written_again() {
     let one = Identifier { tag: Tag::context(1), constructed: true };
-    let held = |path: &[Identifier]| path.len() == 2 && path[1] == one;
-    let run = |inner: &[u8], out: &mut [u8]| {
-        // SEQUENCE (indefinite) { OCTET STRING in segments, [1] with `inner` after its tag }
-        let mut ber = vec![0x30, 0x80, 0x24, 0x03, 0x04, 0x01, 0x78, 0xA1];
-        ber.extend_from_slice(inner);
-        ber.extend([0, 0]);
-        definite_out(&ber, out, &Config::BER, NO_IMPLICIT_STRINGS, &held)
-            .map(|len| out[..len].to_vec())
-            .map_err(|e| e.kind().clone())
-    };
-    let mut out = [0u8; 600];
-    // DER: SEQUENCE { OCTET STRING "ab" }.
-    let der = [0x06, 0x30, 0x04, 0x04, 0x02, b'a', b'b'];
-    let written = run(&der, &mut out).unwrap();
-    assert_eq!(written[..5], [0x30, 0x0B, 0x04, 0x01, 0x78]);
-    assert_eq!(written[5..13], [0xA1, 0x06, 0x30, 0x04, 0x04, 0x02, b'a', b'b']);
-    // The header's own length in the long form, a member's, an indefinite member and a
-    // string in segments.
-    let cases: [(&[u8], ErrorKind); 4] = [
-        (&[0x81, 0x06, 0x30, 0x04, 0x04, 0x02, b'a', b'b'], ErrorKind::NonMinimalLength),
-        (&[0x07, 0x30, 0x81, 0x04, 0x04, 0x02, b'a', b'b'], ErrorKind::NonMinimalLength),
-        (&[0x08, 0x30, 0x80, 0x04, 0x02, b'a', b'b', 0, 0], ErrorKind::IndefiniteNotAllowed),
-        (&[0x06, 0x24, 0x04, 0x04, 0x02, b'a', b'b'], ErrorKind::ConstructedNotAllowed),
+    let kept = |path: &[Identifier]| path.len() == 2 && path[1] == one;
+    // DER, the header's own length in the long form, a member's, an indefinite member with
+    // a string in segments, and the value itself under an indefinite length.
+    let cases: [&[u8]; 5] = [
+        &[0xA1, 0x06, 0x30, 0x04, 0x04, 0x02, b'a', b'b'],
+        &[0xA1, 0x81, 0x06, 0x30, 0x04, 0x04, 0x02, b'a', b'b'],
+        &[0xA1, 0x07, 0x30, 0x81, 0x04, 0x04, 0x02, b'a', b'b'],
+        &[0xA1, 0x0C, 0x30, 0x80, 0x24, 0x80, 0x04, 0x02, b'a', b'b', 0, 0, 0, 0],
+        &[0xA1, 0x80, 0x30, 0x04, 0x04, 0x02, b'a', b'b', 0, 0],
     ];
-    for (inner, expected) in cases {
-        assert_eq!(run(inner, &mut out), Err(expected), "{inner:02x?}");
-        assert!(out.iter().all(|b| *b == 0));
+    for kept_value in cases {
+        // SEQUENCE (indefinite) { OCTET STRING in segments, the [1], NULL }
+        let ber =
+            [&[0x30, 0x80, 0x24, 0x03, 0x04, 0x01, 0x78][..], kept_value, &[5, 0, 0, 0]].concat();
+        let mut out = [0xAAu8; 600];
+        let len = definite_out(&ber, &mut out, &Config::BER, NO_IMPLICIT_STRINGS, &kept).unwrap();
+        let expected = [
+            &[0x30, u8::try_from(kept_value.len() + 5).unwrap(), 0x04, 0x01, 0x78][..],
+            kept_value,
+            &[5, 0],
+        ]
+        .concat();
+        assert_eq!(out[..len], expected[..], "{kept_value:02x?}");
+        assert!(out[len..].iter().all(|b| *b == 0));
+        // With no room for it, nothing is left.
+        let short = len - 3;
+        let e = definite_out(&ber, &mut out[..short], &Config::BER, NO_IMPLICIT_STRINGS, &kept);
+        assert!(matches!(e.unwrap_err().kind(), ErrorKind::InsufficientSize { .. }));
+        assert!(out[..short].iter().all(|b| *b == 0));
     }
 }

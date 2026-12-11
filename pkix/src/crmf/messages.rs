@@ -51,6 +51,18 @@ impl<'a> CertReqMessages<'a> {
         decode_whole(der)
     }
 
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration. A proof of
+    /// possession in a request read in another encoding is checked over its DER form.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CrmfError> {
+        let mut reader = SliceReader::new(ber, config);
+        let value = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(value)
+    }
+
     /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
     /// length.
     ///
@@ -87,6 +99,18 @@ impl<'a> CertReqMsg<'a> {
     /// [`CrmfError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
     pub fn from_der(der: &'a [u8]) -> Result<Self, CrmfError> {
         decode_whole(der)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration. A proof of
+    /// possession in a request read in another encoding is checked over its DER form.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CrmfError> {
+        let mut reader = SliceReader::new(ber, config);
+        let value = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(value)
     }
 
     /// The request.

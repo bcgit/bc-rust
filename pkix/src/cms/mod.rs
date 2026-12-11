@@ -54,9 +54,10 @@
 //!
 //! | Type | Bytes |
 //! | --- | --- |
-//! | `SignerInfo` | 472 |
+//! | `SignerInfo` | 488 |
 //! | `SignedData` | 360 |
-//! | `SignedAttributes`, `Attribute` | 96 |
+//! | `SignedAttributes` | 112 |
+//! | `Attribute` | 96 |
 //! | `ContentInfo` | 88 |
 //!
 //! Verification streams the signed attributes through the provider's verifier and

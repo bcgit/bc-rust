@@ -99,8 +99,15 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     // Unsorted: the longer encoding first.
     let unsorted = [message_digest.clone(), content_type.clone()].concat();
     let der = message(&signer(1, &by_ias, Some(&unsorted)));
+    // They are taken in the order they have, and it is their DER form, in order, that a
+    // signature is over.
     let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
-    assert_eq!(*signed.signers().next().unwrap().unwrap_err().kind(), ErrorKind::SetOfNotSorted);
+    let s = signed.signers().next().unwrap().unwrap();
+    let attributes = s.signed_attrs.as_ref().unwrap();
+    assert!(!attributes.is_der_form());
+    let mut in_order = vec![0u8; unsorted.len() + 2];
+    attributes.der_for_signature(&mut in_order).unwrap();
+    assert_eq!(in_order, set(&[&content_type, &message_digest]));
     // Sorted and complete.
     let sorted = [content_type.clone(), message_digest.clone()].concat();
     let der = message(&signer(1, &by_ias, Some(&sorted)));

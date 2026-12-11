@@ -110,7 +110,9 @@ impl<'a> AuthEnvelopedData<'a> {
     /// key is recovered with `unwrapper`, which is of the entry's kind, a decryptor for
     /// the algorithm is taken from `provider`, and the content is written into the front
     /// of `out`, which must be at least as long as the encrypted content, once the tag over
-    /// it and the authenticated attributes has verified. Returns the content's length;
+    /// it and the authenticated attributes has verified. Attributes that are not DER are
+    /// authenticated in their DER form, which is written after the content's place: `out`
+    /// is then that much longer. Returns the content's length;
     /// `out` is zeroized on an error, so nothing unverified is released.
     ///
     /// # Errors
@@ -152,7 +154,8 @@ impl<'a> AuthEnvelopedData<'a> {
         U: RecipientKeyUnwrapper<Kind>,
         P: InputAeadDecryptorProvider,
     {
-        let mut out = alloc::vec![0u8; self.checked_ciphertext()?.len()];
+        let room = self.auth_attrs.as_ref().map_or(0, aad_room);
+        let mut out = alloc::vec![0u8; self.checked_ciphertext()?.len().saturating_add(room)];
         let len = self.decrypt_out(recipient, unwrapper, provider, &mut out)?;
         // What a block cipher wrote past the content, its padding, goes with the rest.
         out.get_mut(len..).unwrap_or_default().fill(0);
@@ -197,10 +200,42 @@ impl<'a> AuthEnvelopedData<'a> {
         };
         // RFC 5083 Section 2.2: the AAD is the attributes' DER encoding under "a universal
         // SET OF tag", not the `[1]` the message carries.
-        let (header, header_len) = attributes.header_for_signature();
-        let aad = [header.get(..header_len).unwrap_or(&[]), attributes.contents()];
-        Ok(decryptor.decrypt_out(&aad, ciphertext, mac, out)?)
+        if attributes.is_der_form() {
+            let (header, header_len) = attributes.header_for_signature();
+            let aad = [header.get(..header_len).unwrap_or(&[]), attributes.contents()];
+            return Ok(decryptor.decrypt_out(&aad, ciphertext, mac, out)?);
+        }
+        // Read in another encoding, their DER form is written after the content's place.
+        let required = ciphertext.len().saturating_add(aad_room(attributes));
+        let (content, room) = out
+            .split_at_mut_checked(ciphertext.len())
+            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let aad_len = attributes.der_for_signature(room)?;
+        let over_der =
+            decryptor.decrypt_out(&[room.get(..aad_len).unwrap_or(&[])], ciphertext, mac, content);
+        room.fill(0);
+        match over_der {
+            Err(_) if provider.accepts_aad_as_read() => {
+                // A sender that wrote another encoding and authenticated that.
+                let decryptor = provider.get(algorithm, key)?;
+                let aad = attributes.as_read_for_signature();
+                Ok(decryptor.decrypt_out(&aad, ciphertext, mac, content)?)
+            }
+            result => Ok(result?),
+        }
     }
+}
+
+/// The room the DER form of `attributes` takes past the content, when they were read in
+/// another encoding.
+fn aad_room(attributes: &SignedAttributes<'_>) -> usize {
+    if attributes.is_der_form() {
+        return 0;
+    }
+    let mut len = 0usize;
+    // One that cannot be written is refused when it is.
+    let _ = attributes.write_der_for_signature(&mut |piece| len = len.saturating_add(piece.len()));
+    len
 }
 
 /// Builds an authenticated-enveloped-data message over `id-data` content: the recipients

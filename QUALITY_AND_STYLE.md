@@ -369,6 +369,12 @@ The other side of that: a public function over slices whose lengths the caller c
 buffer too short for the output, or an input the algorithm is not defined on, is an error (`ecdsa::der::encode`), and
 a contract of "the caller must size this or it panics" is not acceptable on a public item.
 
+Work done on input from outside is bounded by that input's length. Putting the members of an ASN.1 `SET` in order is
+the case to watch: without a buffer to sort in it is quadratic in the number of members, and a `SET` inside a `SET`
+multiplies it, so a few kilobytes can ask for hours. Code that sorts, compares or re-encodes what it was handed, or
+walks it more than once for each level of nesting, carries a limit that is a multiple of the input's length, returns
+an error when the limit is reached, and has a test with an input built to reach it (`asn1::write_der_form`).
+
 Use `./dev_scripts/quality_stats.sh` to see the fallibility metrics for the crate you're working on and try to get those
 numbers down.
 

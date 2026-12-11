@@ -1,11 +1,11 @@
 //! Signing and verifying certificates: a [`ContentSigner`] or a [`ContentVerifierProvider`]
 //! does the cryptography, this module the encoding around it.
 
-use crate::asn1::{BitString, Int};
+use crate::asn1::{BitString, Int, NO_IMPLICIT_SETS};
 
 use crate::PkixError;
 use crate::operator::{ContentSigner, sign_encoded, zeroized_on_error};
-use crate::operator::{ContentVerifier, ContentVerifierProvider};
+use crate::operator::{ContentVerifierProvider, verify_signed};
 use crate::x509::certificate::{Certificate, SubjectPublicKeyInfo, TBSCertificate, Validity};
 use crate::x509::extensions::Extensions;
 use crate::x509::name::Name;
@@ -15,8 +15,11 @@ impl<'a> Certificate<'a> {
     /// trusts: the certificate's `signatureAlgorithm` and `tbsCertificate.signature` must be
     /// the same identifier (RFC 5280 Section 4.1.1.2) and one the provider serves, the
     /// signature value must be whole octets, and the verifier must accept it over the
-    /// TBSCertificate bytes as decoded (Section 4.1.1.3). Nothing else about the certificate
-    /// is checked.
+    /// TBSCertificate (Section 4.1.1.3): over its DER form when it was read in another
+    /// encoding, as [`write_der_form`](crate::asn1::write_der_form) has that, and failing
+    /// that, for a provider that
+    /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), over the bytes as
+    /// decoded. Nothing else about the certificate is checked.
     ///
     /// # Errors
     /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
@@ -37,9 +40,8 @@ impl<'a> Certificate<'a> {
         if signed.is_empty() {
             return Err(PkixError::NoSignedBytes);
         }
-        let mut verifier = provider.verifier(&self.signature_algorithm)?;
-        verifier.do_update(signed);
-        verifier.do_verify_final(self.signature_value.data())
+        let value = self.signature_value.data();
+        verify_signed(provider, &self.signature_algorithm, signed, NO_IMPLICIT_SETS, value)
     }
 }
 

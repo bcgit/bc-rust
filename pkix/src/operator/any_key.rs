@@ -62,12 +62,19 @@ pub struct VerifierPolicy<'a> {
     curves: Option<&'a [Oid<'a>]>,
     min_rsa_bits: usize,
     sha1_with_rsa: bool,
+    signed_as_read: bool,
 }
 
 impl<'a> VerifierPolicy<'a> {
     /// The policy that accepts everything the provider serves, less RSA over SHA-1.
     pub const fn new() -> Self {
-        VerifierPolicy { signatures: None, curves: None, min_rsa_bits: 0, sha1_with_rsa: false }
+        VerifierPolicy {
+            signatures: None,
+            curves: None,
+            min_rsa_bits: 0,
+            sha1_with_rsa: false,
+            signed_as_read: false,
+        }
     }
 
     /// Accepts only the signature algorithms whose identifiers are listed, by the
@@ -101,6 +108,17 @@ impl VerifierPolicy<'_> {
     /// the identifier as well. No other signature takes a SHA-1 digest under it.
     pub const fn allow_sha1_with_rsa(mut self) -> Self {
         self.sha1_with_rsa = true;
+        self
+    }
+
+    /// Also accepts a signature over a value's encoding as it was read, when that is not
+    /// DER and the signature does not verify over its DER form
+    /// ([`ContentVerifierProvider::accepts_signed_as_read`]): for certificates, CRLs and
+    /// CMS signers whose maker signed what it wrote in another encoding. As
+    /// [`AcceptAsRead`](crate::operator::AcceptAsRead) is for any provider, and the way to
+    /// ask it of a certification path's validation.
+    pub const fn accept_signed_as_read(mut self) -> Self {
+        self.signed_as_read = true;
         self
     }
 }
@@ -781,6 +799,10 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         = AnyKeyVerifier<'p>
     where
         Self: 'p;
+
+    fn accepts_signed_as_read(&self) -> bool {
+        self.policy.signed_as_read
+    }
 
     /// The key's verifier for `algorithm`, when the policy lists it and the key's type
     /// verifies it.

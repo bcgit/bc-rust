@@ -52,7 +52,7 @@ fn the_test_tool_records_verify() {
         };
         let (Some(der), Some(data)) = (read(&at(record)), read(&at(data))) else { return };
         let record_name = record;
-        let record = EvidenceRecord::from_der(&der).unwrap();
+        let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
         assert_eq!(record.version, 1, "{record_name}");
         assert_eq!(shape(&record), chains, "{record_name}");
         #[cfg(feature = "alloc")]
@@ -118,7 +118,7 @@ fn the_test_tool_records_verify() {
 #[test]
 fn the_test_tool_records_name_their_algorithms() {
     let Some(der) = read(&format!("{TOOL}/2Chains3ATS/BIN_ER.ers")) else { return };
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let named: Vec<_> =
         record.digest_algorithms.iter().map(|algorithm| algorithm.unwrap().algorithm).collect();
     assert_eq!(named, [ID_SHA256, ID_SHA512]);
@@ -149,7 +149,7 @@ fn the_bsi_records_are_told_apart() {
     ];
     for (name, chains, expected) in cases {
         let Some(der) = read(&format!("{BSI}/{name}")) else { return };
-        let record = EvidenceRecord::from_der(&der).unwrap();
+        let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
         assert_eq!(shape(&record), chains, "{name}");
         assert_eq!(record.verify_data_objects::<&[u8]>(&[]), expected, "{name}");
     }
@@ -157,7 +157,7 @@ fn the_bsi_records_are_told_apart() {
     let (Some(der), Some(data)) = (read(&format!("{BSI}/ER_OK_SEQ.ers")), read("BIN.bin")) else {
         return;
     };
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let last = record.last_archive_time_stamp().unwrap();
     assert_eq!(last.hashtree_digest_algorithm().unwrap().algorithm, ID_SHA384);
     assert_eq!(record.verify_data_objects(&[&data[..]]), Err(ErsError::DataObjectNotCovered));
@@ -168,17 +168,20 @@ fn the_bsi_records_are_told_apart() {
 #[test]
 fn a_damaged_record_is_refused() {
     let Some(der) = read("BIN_ER.ers") else { return };
-    assert!(matches!(EvidenceRecord::from_der(&der[..der.len() - 1]), Err(ErsError::Asn1(_))));
+    assert!(matches!(
+        EvidenceRecord::from_ber(&der[..der.len() - 1], &mut []),
+        Err(ErsError::Asn1(_))
+    ));
     let mut longer = der.clone();
     longer.push(0);
-    assert!(matches!(EvidenceRecord::from_der(&longer), Err(ErsError::Asn1(_))));
+    assert!(matches!(EvidenceRecord::from_ber(&longer, &mut []), Err(ErsError::Asn1(_))));
 
     // id-signedData's last arc, 2, made 1: id-data.
     let signed_data = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
     let at = der.windows(signed_data.len()).position(|w| w == signed_data).unwrap();
     let mut spoiled = der.clone();
     spoiled[at + signed_data.len() - 1] = 0x01;
-    let record = EvidenceRecord::from_der(&spoiled).unwrap();
+    let record = EvidenceRecord::from_ber(&spoiled, &mut []).unwrap();
     assert!(matches!(record.verify_data_objects::<&[u8]>(&[]), Err(ErsError::Tsp(_))));
     let last = record.last_archive_time_stamp().unwrap();
     assert!(matches!(last.time_stamp_token(), Err(ErsError::Tsp(TspError::Cms(_)))));
@@ -202,7 +205,7 @@ fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
 #[test]
 fn a_long_list_needs_alloc() {
     let Some(der) = read(&format!("{TOOL}/1Chain1ATS/BIN_ER.ers")) else { return };
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let stamped = record.last_archive_time_stamp().unwrap();
     let algorithm = stamped.hashtree_digest_algorithm().unwrap().algorithm;
     let len = [(ID_SHA256, 32), (ID_SHA384, 48), (ID_SHA512, 64)]
@@ -219,7 +222,7 @@ fn a_long_list_needs_alloc() {
     };
     let verify = |count: usize| {
         let der = with_list_of(count);
-        EvidenceRecord::from_der(&der).unwrap().verify_data_objects::<&[u8]>(&[])
+        EvidenceRecord::from_ber(&der, &mut []).unwrap().verify_data_objects::<&[u8]>(&[])
     };
     assert_eq!(verify(MAX_HASH_LIST_LEN), Err(ErsError::RootHashMismatch));
     let longer = match cfg!(feature = "alloc") {

@@ -2,6 +2,8 @@
 //! evidence record for each, both renewals, and what verification refuses.
 #![cfg(feature = "ecdsa")]
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
 #[path = "tsp_common/mod.rs"]
 mod common;
 
@@ -41,7 +43,7 @@ fn each_object_of_a_tree_has_its_record() {
         let token = time_stamp(&tsa, ID_SHA256, &root, 0);
         for (index, object) in OBJECTS.iter().take(count).enumerate() {
             let der = builder.evidence_record(index, &token).unwrap();
-            let record = EvidenceRecord::from_der(&der).unwrap();
+            let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
             assert_eq!(record.encode().unwrap(), der);
             let mut out = vec![0xFFu8; der.len() + 3];
             assert_eq!(record.encode_out(&mut out).unwrap(), der.len());
@@ -104,7 +106,7 @@ fn a_group_is_verified_as_a_group() {
         assert_eq!(index, others);
         let token = time_stamp(&tsa, ID_SHA512, &builder.root_hash().unwrap(), 0);
         let der = builder.evidence_record(index, &token).unwrap();
-        let record = EvidenceRecord::from_der(&der).unwrap();
+        let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
 
         record.verify_data_group(&group).unwrap();
         record.verify_data_group(&[group[2], group[0], group[1]]).unwrap();
@@ -148,7 +150,7 @@ fn a_data_object_is_read_in_pieces() {
     );
     let token = time_stamp(&tsa, ID_SHA256, &builder.root_hash().unwrap(), 0);
     let der = builder.evidence_record(0, &token).unwrap();
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     record.verify_data_objects(&[&b"a longer object"[..]]).unwrap();
     record.verify_data_objects(&[Pieces(b"a longer object", false)]).unwrap();
     assert_eq!(
@@ -156,9 +158,12 @@ fn a_data_object_is_read_in_pieces() {
         Err(ErsError::DataObjectUnreadable)
     );
     let der = builder.evidence_record(1, &token).unwrap();
-    EvidenceRecord::from_der(&der).unwrap().verify_data_objects(&[b"two".to_vec()]).unwrap();
+    EvidenceRecord::from_ber(&der, &mut [])
+        .unwrap()
+        .verify_data_objects(&[b"two".to_vec()])
+        .unwrap();
     let der = builder.evidence_record(2, &token).unwrap();
-    EvidenceRecord::from_der(&der).unwrap().verify_data_objects(&[*b"three"]).unwrap();
+    EvidenceRecord::from_ber(&der, &mut []).unwrap().verify_data_objects(&[*b"three"]).unwrap();
 }
 
 /// What the builder refuses.
@@ -206,13 +211,13 @@ fn shape(record: &EvidenceRecord<'_>) -> Vec<usize> {
 fn time_stamp_renewal_extends_the_chain() {
     let tsa = tsa();
     let first = initial(&tsa);
-    let record = EvidenceRecord::from_der(&first).unwrap();
+    let record = EvidenceRecord::from_ber(&first, &mut []).unwrap();
     let h = record.time_stamp_renewal_hash().unwrap();
     let before = record.last_archive_time_stamp().unwrap();
     assert_eq!(h, SHA256::hash(before.time_stamp.raw));
 
     let second = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 1)).unwrap();
-    let record = EvidenceRecord::from_der(&second).unwrap();
+    let record = EvidenceRecord::from_ber(&second, &mut []).unwrap();
     assert_eq!(shape(&record), [2]);
     record.verify_data_objects(&[OBJECTS[1]]).unwrap();
     let last = record.last_archive_time_stamp().unwrap();
@@ -221,7 +226,7 @@ fn time_stamp_renewal_extends_the_chain() {
 
     let h = record.time_stamp_renewal_hash().unwrap();
     let third = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 2)).unwrap();
-    let record = EvidenceRecord::from_der(&third).unwrap();
+    let record = EvidenceRecord::from_ber(&third, &mut []).unwrap();
     assert_eq!(shape(&record), [3]);
     assert_eq!(record.digest_algorithms.len(), 1);
     record.verify_data_objects(&[OBJECTS[1]]).unwrap();
@@ -229,7 +234,7 @@ fn time_stamp_renewal_extends_the_chain() {
 
     // A token over the time-stamp before the last, or under another hash, is refused.
     let stale = time_stamp(&tsa, ID_SHA256, &h, 3);
-    let renewed = EvidenceRecord::from_der(&third).unwrap();
+    let renewed = EvidenceRecord::from_ber(&third, &mut []).unwrap();
     let h = renewed.time_stamp_renewal_hash().unwrap();
     assert_ne!(stale, time_stamp(&tsa, ID_SHA256, &h, 3));
     assert_eq!(renewed.renew_time_stamp(&stale), Err(ErsError::RootHashMismatch));
@@ -244,10 +249,10 @@ fn time_stamp_renewal_extends_the_chain() {
 fn hash_tree_renewal_begins_a_chain() {
     let tsa = tsa();
     let first = initial(&tsa);
-    let record = EvidenceRecord::from_der(&first).unwrap();
+    let record = EvidenceRecord::from_ber(&first, &mut []).unwrap();
     let h = record.time_stamp_renewal_hash().unwrap();
     let second = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 1)).unwrap();
-    let record = EvidenceRecord::from_der(&second).unwrap();
+    let record = EvidenceRecord::from_ber(&second, &mut []).unwrap();
 
     let object = [OBJECTS[1]];
     let h = record.hash_tree_renewal_hash(&ID_SHA512, &object).unwrap();
@@ -261,7 +266,7 @@ fn hash_tree_renewal_begins_a_chain() {
 
     let third =
         record.renew_hash_tree(&ID_SHA512, &object, &time_stamp(&tsa, ID_SHA512, &h, 2)).unwrap();
-    let record = EvidenceRecord::from_der(&third).unwrap();
+    let record = EvidenceRecord::from_ber(&third, &mut []).unwrap();
     assert_eq!(shape(&record), [2, 1]);
     let named: Vec<_> =
         record.digest_algorithms.iter().map(|algorithm| algorithm.unwrap().algorithm).collect();
@@ -274,7 +279,7 @@ fn hash_tree_renewal_begins_a_chain() {
     let last = record.last_archive_time_stamp().unwrap();
     assert_eq!(h, SHA512::hash(last.time_stamp.raw));
     let fourth = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA512, &h, 3)).unwrap();
-    let record = EvidenceRecord::from_der(&fourth).unwrap();
+    let record = EvidenceRecord::from_ber(&fourth, &mut []).unwrap();
     assert_eq!(shape(&record), [2, 2]);
     assert_eq!(record.digest_algorithms.len(), 2);
     record.verify_data_objects(&object).unwrap();
@@ -312,12 +317,12 @@ fn hash_tree_renewal_of_a_group() {
     let index = builder.add_data_group(&group).unwrap();
     let token = time_stamp(&tsa, ID_SHA256, &builder.root_hash().unwrap(), 0);
     let first = builder.evidence_record(index, &token).unwrap();
-    let record = EvidenceRecord::from_der(&first).unwrap();
+    let record = EvidenceRecord::from_ber(&first, &mut []).unwrap();
 
     let h = record.hash_tree_renewal_hash(&ID_SHA512, &group).unwrap();
     let second =
         record.renew_hash_tree(&ID_SHA512, &group, &time_stamp(&tsa, ID_SHA512, &h, 1)).unwrap();
-    let record = EvidenceRecord::from_der(&second).unwrap();
+    let record = EvidenceRecord::from_ber(&second, &mut []).unwrap();
     assert_eq!(shape(&record), [1, 1]);
     record.verify_data_group(&group).unwrap();
     record.verify_data_objects(&group[1..2]).unwrap();
@@ -372,7 +377,7 @@ fn a_hand_made_tree_of_uneven_lists_verifies() {
 
     let lists: [&[&[u8]]; 3] = [&[&h2, &h1], &[&h3], &[&h5, &h4]];
     let der = record_of(1, &[&ats(Some(&ID_SHA256), Some(&lists), &token)]);
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     record.verify_data_objects(&[&b"d2"[..]]).unwrap();
     record.verify_data_group(&[&b"d1"[..], &b"d2"[..]]).unwrap();
     assert_eq!(record.verify_data_objects(&[&b"d3"[..]]), Err(ErsError::DataObjectNotCovered));
@@ -382,7 +387,7 @@ fn a_hand_made_tree_of_uneven_lists_verifies() {
     let lists: [&[&[u8]]; 3] = [&[&h2], &[&h1], &[&h3]];
     let token_123 = time_stamp(&tsa, ID_SHA256, &h123, 0);
     let der = record_of(1, &[&ats(None, Some(&lists), &token_123)]);
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     record.verify_data_objects(&[&b"d2"[..]]).unwrap();
     assert_eq!(record.verify_data_group(&[&b"d2"[..]]), Err(ErsError::NotTheDataGroup));
 
@@ -391,14 +396,14 @@ fn a_hand_made_tree_of_uneven_lists_verifies() {
     let token_twice = time_stamp(&tsa, ID_SHA256, &twice, 0);
     let lists: [&[&[u8]]; 1] = [&[&h1, &h1]];
     let der = record_of(1, &[&ats(None, Some(&lists), &token_twice)]);
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     record.verify_data_objects(&[&b"d1"[..]]).unwrap();
     // As a group, each object is matched to a value of its own.
     record.verify_data_group(&[&b"d1"[..], &b"d1"[..]]).unwrap();
     assert_eq!(record.verify_data_group(&[&b"d1"[..]]), Err(ErsError::NotTheDataGroup));
     let der =
         record_of(1, &[&ats(None, Some(&[&[&h2, &h1]]), &time_stamp(&tsa, ID_SHA256, &h12, 0))]);
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     record.verify_data_group(&[&b"d2"[..], &b"d1"[..]]).unwrap();
     assert_eq!(record.verify_data_group(&[&b"d1"[..], &b"d1"[..]]), Err(ErsError::NotTheDataGroup));
     // No objects are not a group, with a tree or without.
@@ -406,7 +411,7 @@ fn a_hand_made_tree_of_uneven_lists_verifies() {
     record.verify_data_objects(&none).unwrap();
     assert_eq!(record.verify_data_group(&none), Err(ErsError::NotTheDataGroup));
     let der = record_of(1, &[&ats(None, None, &time_stamp(&tsa, ID_SHA256, &h1, 0))]);
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     record.verify_data_group(&[&b"d1"[..]]).unwrap();
     assert_eq!(record.verify_data_group(&none), Err(ErsError::NotTheDataGroup));
 
@@ -415,7 +420,7 @@ fn a_hand_made_tree_of_uneven_lists_verifies() {
         let node = SHA256::hash(&[&h1[..], odd].concat());
         let token = time_stamp(&tsa, ID_SHA256, &node, 0);
         let der = record_of(1, &[&ats(None, Some(&[&[&h1, odd]]), &token)]);
-        let record = EvidenceRecord::from_der(&der).unwrap();
+        let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
         assert_eq!(record.verify_data_objects(&[&b"d1"[..]]), Err(ErsError::HashValueLength));
         assert_eq!(record.verify_data_objects(&none), Err(ErsError::HashValueLength));
     }
@@ -430,7 +435,7 @@ fn a_renewal_gives_a_record_that_verifies() {
     builder.add_data_object(OBJECTS[0]).unwrap();
     let token = time_stamp(&tsa, ID_SHA256, &builder.root_hash().unwrap(), 30);
     let der = builder.evidence_record(0, &token).unwrap();
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
 
     let h = record.time_stamp_renewal_hash().unwrap();
     assert_eq!(
@@ -449,7 +454,7 @@ fn a_renewal_gives_a_record_that_verifies() {
     record.renew_hash_tree(&ID_SHA512, &objects, &time_stamp(&tsa, ID_SHA512, &h, 31)).unwrap();
 
     let version_2 = record_of(2, &[&ats(None, None, &token)]);
-    let record = EvidenceRecord::from_der(&version_2).unwrap();
+    let record = EvidenceRecord::from_ber(&version_2, &mut []).unwrap();
     let h = record.time_stamp_renewal_hash().unwrap();
     assert_eq!(
         record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 31)),
@@ -457,7 +462,7 @@ fn a_renewal_gives_a_record_that_verifies() {
     );
 
     assert!(matches!(ArchiveTimeStampBuilder::new(ID_SHA1), Err(ErsError::InvalidForCreation(_))));
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     assert!(matches!(
         record.hash_tree_renewal_hash(&ID_SHA1, &objects),
         Err(ErsError::InvalidForCreation(_))
@@ -477,7 +482,8 @@ fn verification_refuses_each_fault() {
     let lists: [&[&[u8]]; 1] = [&[&h1, &h2]];
     let good = ats(Some(&ID_SHA256), Some(&lists), &token);
     let d1 = [&b"d1"[..]];
-    let verify = |der: &[u8]| EvidenceRecord::from_der(der).unwrap().verify_data_objects(&d1);
+    let verify =
+        |der: &[u8]| EvidenceRecord::from_ber(der, &mut []).unwrap().verify_data_objects(&d1);
     assert_eq!(verify(&record_of(1, &[&good])), Ok(()));
 
     assert_eq!(verify(&record_of(2, &[&good])), Err(ErsError::UnsupportedVersion));
@@ -486,12 +492,12 @@ fn verification_refuses_each_fault() {
     let algorithms = seq(&[&seq(&[&tlv(0x06, ID_SHA256.as_bytes())])]);
     let empty = seq(&[&tlv(0x02, &[1]), &algorithms, &seq(&[])]);
     assert_eq!(verify(&empty), Err(ErsError::NoArchiveTimeStamp));
-    let record = EvidenceRecord::from_der(&empty).unwrap();
+    let record = EvidenceRecord::from_ber(&empty, &mut []).unwrap();
     assert_eq!(record.last_archive_time_stamp().unwrap_err(), ErsError::NoArchiveTimeStamp);
     assert_eq!(record.time_stamp_renewal_hash(), Err(ErsError::NoArchiveTimeStamp));
     assert_eq!(verify(&record_of(1, &[])), Err(ErsError::NoArchiveTimeStamp));
     let no_stamps = record_of(1, &[]);
-    let record = EvidenceRecord::from_der(&no_stamps).unwrap();
+    let record = EvidenceRecord::from_ber(&no_stamps, &mut []).unwrap();
     assert_eq!(record.last_archive_time_stamp().unwrap_err(), ErsError::NoArchiveTimeStamp);
 
     // The hash tree's algorithm is not the time-stamp's.
@@ -515,7 +521,7 @@ fn verification_refuses_each_fault() {
     let too_long = ats(None, Some(&one_long), &token);
     let nothing: [&[u8]; 0] = [];
     let record_der = record_of(1, &[&too_long]);
-    let record = EvidenceRecord::from_der(&record_der).unwrap();
+    let record = EvidenceRecord::from_ber(&record_der, &mut []).unwrap();
     assert_eq!(record.verify_data_objects(&nothing), Err(ErsError::HashValueLength));
 
     // The lists do not lead to what the time-stamp is over.
@@ -542,7 +548,7 @@ fn verification_refuses_each_fault() {
     assert_eq!(verify(&record_of(1, &[&good, &sha512])), Err(ErsError::DigestAlgorithmMismatch));
     // The first of a pair is not evidence for the object, though the pair is consistent.
     assert_eq!(
-        EvidenceRecord::from_der(&record_of(1, &[&good, &renewal(6)]))
+        EvidenceRecord::from_ber(&record_of(1, &[&good, &renewal(6)]), &mut [])
             .unwrap()
             .verify_data_objects(&[&b"d3"[..]]),
         Err(ErsError::DataObjectNotCovered)
@@ -550,12 +556,12 @@ fn verification_refuses_each_fault() {
 
     // An archive time-stamp alone decodes and encodes; its attributes and the record's
     // optional fields are kept.
-    let read = ArchiveTimeStamp::from_der(&good).unwrap();
+    let read = ArchiveTimeStamp::from_ber(&good, &mut []).unwrap();
     assert_eq!(read.encode().unwrap(), good);
     let mut out = [0xFFu8; 2048];
     assert_eq!(read.encode_out(&mut out).unwrap(), good.len());
     assert!(out[good.len()..].iter().all(|&b| b == 0));
-    assert!(matches!(ArchiveTimeStamp::from_der(&good[1..]), Err(ErsError::Asn1(_))));
+    assert!(matches!(ArchiveTimeStamp::from_ber(&good[1..], &mut []), Err(ErsError::Asn1(_))));
 }
 
 /// `cryptoInfos` and `encryptionInfo` are read, kept by a renewal and written back.
@@ -577,7 +583,7 @@ fn the_optional_fields_survive_a_renewal() {
         &encryption_info,
         &seq(&[&seq(&[&archive_time_stamp])]),
     ]);
-    let record = EvidenceRecord::from_der(&der).unwrap();
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     assert_eq!(record.encode().unwrap(), der);
     assert_eq!(record.crypto_infos.as_ref().unwrap().len(), 1);
     let info = record.encryption_info.as_ref().unwrap();
@@ -587,11 +593,136 @@ fn the_optional_fields_survive_a_renewal() {
 
     let h = record.time_stamp_renewal_hash().unwrap();
     let renewed = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 1)).unwrap();
-    let renewed = EvidenceRecord::from_der(&renewed).unwrap();
+    let renewed = EvidenceRecord::from_ber(&renewed, &mut []).unwrap();
     assert_eq!(renewed.crypto_infos, record.crypto_infos);
     assert_eq!(renewed.encryption_info, record.encryption_info);
     let first = renewed.archive_time_stamp_chains().next().unwrap().unwrap();
     let first = first.value.iter().next().unwrap().unwrap();
     assert_eq!(first.encode().unwrap(), archive_time_stamp);
     renewed.verify_data_group(&[&b"d1"[..]]).unwrap();
+}
+
+/// What is hashed of a record is the DER encoding of its time-stamps and chains, so a
+/// record in another encoding is evidence as its DER is, and is renewed as it is.
+#[test]
+fn a_record_in_ber_is_verified_and_renewed_over_its_der_form() {
+    let tsa = tsa();
+    let first = initial(&tsa);
+    let record = EvidenceRecord::from_ber(&first, &mut []).unwrap();
+    let h = record.time_stamp_renewal_hash().unwrap();
+    let second = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA256, &h, 1)).unwrap();
+    let record = EvidenceRecord::from_ber(&second, &mut []).unwrap();
+    let object = [OBJECTS[1]];
+    let h = record.hash_tree_renewal_hash(&ID_SHA512, &object).unwrap();
+    let third =
+        record.renew_hash_tree(&ID_SHA512, &object, &time_stamp(&tsa, ID_SHA512, &h, 2)).unwrap();
+    let record = EvidenceRecord::from_ber(&third, &mut []).unwrap();
+    let h = record.time_stamp_renewal_hash().unwrap();
+    let der = record.renew_time_stamp(&time_stamp(&tsa, ID_SHA512, &h, 3)).unwrap();
+    let in_der = EvidenceRecord::from_ber(&der, &mut []).unwrap();
+    assert_eq!(shape(&in_der), [2, 2]);
+
+    let ber = ber_common::ber_of(&der);
+    let in_ber = EvidenceRecord::from_ber(&ber, &mut []).unwrap();
+    assert_ne!(
+        in_ber.last_archive_time_stamp().unwrap().time_stamp.raw,
+        in_der.last_archive_time_stamp().unwrap().time_stamp.raw
+    );
+    in_ber.verify_data_objects(&object).unwrap();
+    assert_eq!(in_ber.verify_data_objects(&[OBJECTS[0]]), Err(ErsError::DataObjectNotCovered));
+    assert_eq!(
+        in_ber.time_stamp_renewal_hash().unwrap(),
+        in_der.time_stamp_renewal_hash().unwrap()
+    );
+    assert_eq!(
+        in_ber.hash_tree_renewal_hash(&ID_SHA256, &object).unwrap(),
+        in_der.hash_tree_renewal_hash(&ID_SHA256, &object).unwrap()
+    );
+
+    // Written again it is evidence still: its time-stamps are written as they were read.
+    let again = in_ber.encode().unwrap();
+    EvidenceRecord::from_ber(&again, &mut []).unwrap().verify_data_objects(&object).unwrap();
+
+    // Each renewal of it gives a record that is evidence still.
+    let h = in_ber.time_stamp_renewal_hash().unwrap();
+    let renewed = in_ber.renew_time_stamp(&time_stamp(&tsa, ID_SHA512, &h, 4)).unwrap();
+    let renewed = EvidenceRecord::from_ber(&renewed, &mut []).unwrap();
+    assert_eq!(shape(&renewed), [2, 3]);
+    renewed.verify_data_objects(&object).unwrap();
+    let h = in_ber.hash_tree_renewal_hash(&ID_SHA256, &object).unwrap();
+    let token = time_stamp(&tsa, ID_SHA256, &h, 4);
+    let renewed = in_ber.renew_hash_tree(&ID_SHA256, &object, &token).unwrap();
+    let renewed = EvidenceRecord::from_ber(&renewed, &mut []).unwrap();
+    assert_eq!(shape(&renewed), [2, 2, 1]);
+    renewed.verify_data_objects(&object).unwrap();
+
+    // A changed octet of a time-stamp that a later one covers is seen.
+    let mut changed = ber.clone();
+    let token = in_ber.archive_time_stamp_chains().next().unwrap().unwrap();
+    let first_token = token.value.iter().next().unwrap().unwrap().time_stamp.raw;
+    let at = ber.windows(first_token.len()).position(|w| w == first_token).unwrap();
+    changed[at + first_token.len() / 2] ^= 1;
+    match EvidenceRecord::from_ber(&changed, &mut []) {
+        Ok(record) => assert!(record.verify_data_objects(&object).is_err()),
+        Err(error) => assert!(matches!(error, ErsError::Asn1(_) | ErsError::Tsp(_))),
+    }
+}
+
+/// The first time-stamp of `record` with `count` more digest algorithms, the SET of them
+/// out of order: a token that is not in the DER form, and takes work to put into it.
+fn with_unsorted_digest_algorithms(record: &[u8], count: u16) -> Vec<u8> {
+    // The record's chains, the first chain, its first archive time-stamp, its timeStamp, the
+    // content of the ContentInfo, the SignedData, and its digestAlgorithms.
+    let path = [usize::MAX, 0, 0, usize::MAX, 1, 0, 1];
+    ber_common::replace_member(record, &path, &|set| {
+        let mut members = Vec::new();
+        for i in (0..count).rev() {
+            let [high, low] = [u8::try_from(i >> 7).unwrap(), u8::try_from(i & 0x7F).unwrap()];
+            members.extend([0x30, 0x06, 0x06, 0x04, 0x55, 0x04, high, low]);
+        }
+        members.extend_from_slice(&set[2..]);
+        let len = u16::try_from(members.len()).unwrap().to_be_bytes();
+        [&[0x31, 0x82, len[0], len[1]][..], &members].concat()
+    })
+}
+
+/// A hash-tree renewal hashes every chain before it, in the DER form, so a record's
+/// verification writes the DER form of its first chain once for each chain after it. The
+/// work of that is the record's, not each chain's: a record with a token that is costly to
+/// put into the DER form is renewed and verified while it is within it, and refused after.
+#[test]
+fn the_work_of_the_der_form_is_bounded_over_a_whole_record() {
+    let tsa = tsa();
+    let object = [OBJECTS[1]];
+    // A few algorithms out of order cost little, chain after chain.
+    let mut record = with_unsorted_digest_algorithms(&initial(&tsa), 4);
+    for minute in 1..6 {
+        let read = EvidenceRecord::from_ber(&record, &mut []).unwrap();
+        read.verify_data_objects(&object).unwrap();
+        let h = read.hash_tree_renewal_hash(&ID_SHA256, &object).unwrap();
+        let token = time_stamp(&tsa, ID_SHA256, &h, minute);
+        record = read.renew_hash_tree(&ID_SHA256, &object, &token).unwrap();
+    }
+    let read = EvidenceRecord::from_ber(&record, &mut []).unwrap();
+    assert_eq!(shape(&read), [1, 1, 1, 1, 1, 1]);
+    read.verify_data_objects(&object).unwrap();
+
+    // Many cost more each time than a record of their length is allowed in all.
+    let mut record = with_unsorted_digest_algorithms(&initial(&tsa), 40);
+    let mut chains = 1;
+    let refused = loop {
+        let read = EvidenceRecord::from_ber(&record, &mut []).unwrap();
+        let renewed = read.hash_tree_renewal_hash(&ID_SHA256, &object).and_then(|h| {
+            let token = time_stamp(&tsa, ID_SHA256, &h, chains);
+            read.renew_hash_tree(&ID_SHA256, &object, &token)
+        });
+        match renewed {
+            Ok(renewed) => (record, chains) = (renewed, chains + 1),
+            Err(error) => break error,
+        }
+        assert!(chains < 40);
+    };
+    let ErsError::Asn1(error) = refused else { panic!("{refused:?}") };
+    assert_eq!(error.kind(), &bouncycastle_pkix::asn1::ErrorKind::CapacityExceeded);
+    assert!(chains > 1);
 }

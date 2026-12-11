@@ -3,13 +3,15 @@
 use crate::PkixError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Asn1, BitString, Config, Decode, SequenceOf, SliceReader, Tag, WithRaw, Writer, encode_to_slice,
+    Asn1, BitString, Config, Decode, DerFormWork, Error, SequenceOf, SliceReader, Tag, WithRaw,
+    Writer, der_form_len_within, encode_to_slice, is_der_form, write_der_form,
 };
 use crate::cmp::body::PKIBody;
 use crate::cmp::error::CmpError;
 use crate::cmp::header::PKIHeader;
 use crate::operator::{
-    ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, zeroized_on_error,
+    ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, verify_pieces,
+    zeroized_on_error,
 };
 use crate::x509::Certificate;
 
@@ -66,6 +68,19 @@ impl<'a> PKIMessage<'a> {
         decode_whole(der)
     }
 
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration. The
+    /// protection of a message read in another encoding is checked over its DER form, in
+    /// which a string or a SET under an IMPLICIT tag is as it was read.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CmpError> {
+        let mut reader = SliceReader::new(ber, config);
+        let value = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(value)
+    }
+
     /// The header.
     pub fn header(&self) -> &PKIHeader<'a> {
         &self.header.value
@@ -81,22 +96,45 @@ impl<'a> PKIMessage<'a> {
         self.protection.is_some()
     }
 
-    /// Feeds `verifier` the DER of the `ProtectedPart`: a SEQUENCE header, then the header's
-    /// and the body's bytes as they were decoded.
-    fn update_protected_part(&self, verifier: &mut impl ContentVerifier) -> Result<(), CmpError> {
+    /// Checks `value` over the `ProtectedPart`, "the DER encoding of" a SEQUENCE of the
+    /// header and the body (Section 5.1.3): a SEQUENCE header and the DER forms of the
+    /// two, and failing that, if `as_read`, one over the two as they were read.
+    fn verify_protected_part<V: ContentVerifier>(
+        &self,
+        verifier: &dyn Fn() -> Result<V, PkixError>,
+        as_read: bool,
+        value: &[u8],
+    ) -> Result<(), CmpError> {
         let (header, body) = (self.header.raw, self.body.raw);
         if header.is_empty() || body.is_empty() {
             return Err(PkixError::NoSignedBytes.into());
         }
-        let len = header.len().saturating_add(body.len());
-        let mut sequence = [0u8; 16];
-        let mut writer = Writer::new(&mut sequence);
-        writer.write_header(SEQUENCE, u64::try_from(len).unwrap_or(u64::MAX))?;
-        let written = writer.position();
-        verifier.do_update(sequence.get(..written).unwrap_or_default());
-        verifier.do_update(header);
-        verifier.do_update(body);
-        Ok(())
+        let sequence = |len: usize| -> Result<([u8; 16], usize), Error> {
+            let mut sequence = [0u8; 16];
+            let mut writer = Writer::new(&mut sequence);
+            writer.write_header(SEQUENCE, u64::try_from(len).unwrap_or(u64::MAX))?;
+            let written = writer.position();
+            Ok((sequence, written))
+        };
+        let (start, start_len) = sequence(header.len().saturating_add(body.len()))?;
+        let write_der = |sink: &mut dyn FnMut(&[u8])| {
+            let work = DerFormWork::for_len(header.len().saturating_add(body.len()));
+            let mut len = 0u64;
+            for part in [header, body] {
+                len = len.saturating_add(der_form_len_within(part, &Config::BER, &work)?);
+            }
+            let (start, start_len) = sequence(usize::try_from(len).unwrap_or(usize::MAX))?;
+            sink(start.get(..start_len).unwrap_or_default());
+            write_der_form(header, &Config::BER, sink)?;
+            write_der_form(body, &Config::BER, sink)
+        };
+        let der = is_der_form(header, &Config::BER) && is_der_form(body, &Config::BER);
+        let write_as_read = |sink: &mut dyn FnMut(&[u8])| {
+            sink(start.get(..start_len).unwrap_or_default());
+            sink(header);
+            sink(body);
+        };
+        Ok(verify_pieces(verifier, as_read, der, &write_der, &write_as_read, value)?)
     }
 
     /// The protection's octets, and the algorithm they are to be checked under.
@@ -112,8 +150,10 @@ impl<'a> PKIMessage<'a> {
     }
 
     /// Checks signature-based protection (RFC 9810 Section 5.1.3.3) with a verifier from
-    /// `provider`, which holds the sender's public key, over the header and body as they
-    /// were decoded.
+    /// `provider`, which holds the sender's public key, over the DER form of the header
+    /// and body, and for a provider that
+    /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), failing that, over
+    /// the two as they were decoded.
     ///
     /// Which key the sender's is, from `sender`, `senderKID` and a certificate the verifier
     /// trusts, is the caller's to settle: a certificate in `extraCerts` is a hint, and
@@ -128,14 +168,13 @@ impl<'a> PKIMessage<'a> {
         provider: &P,
     ) -> Result<(), CmpError> {
         let (algorithm, value) = self.protection()?;
-        let mut verifier = provider.verifier(algorithm)?;
-        self.update_protected_part(&mut verifier)?;
-        Ok(verifier.do_verify_final(value)?)
+        let as_read = provider.accepts_signed_as_read();
+        self.verify_protected_part(&|| provider.verifier(algorithm), as_read, value)
     }
 
     /// Checks MAC-based protection (RFC 9810 Section 5.1.3.1) with a verifier from
     /// `provider`, which holds the secret shared with the sender, over the header and body
-    /// as they were decoded.
+    /// as [`verify_signature`](Self::verify_signature) has them.
     ///
     /// # Errors
     /// As [`verify_signature`](Self::verify_signature), for the MAC.
@@ -145,9 +184,8 @@ impl<'a> PKIMessage<'a> {
         provider: &M,
     ) -> Result<(), CmpError> {
         let (algorithm, value) = self.protection()?;
-        let mut verifier = provider.verifier(algorithm)?;
-        self.update_protected_part(&mut verifier)?;
-        Ok(verifier.do_verify_final(value)?)
+        let as_read = provider.accepts_authenticated_as_read();
+        self.verify_protected_part(&|| provider.verifier(algorithm), as_read, value)
     }
 }
 

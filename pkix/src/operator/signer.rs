@@ -231,6 +231,10 @@ where
         self.0.verifier(algorithm)
     }
 
+    fn accepts_signed_as_read(&self) -> bool {
+        self.0.accepts_signed_as_read()
+    }
+
     fn content_digest_out(
         &self,
         digest_algorithm: &AlgorithmIdentifier<'_>,

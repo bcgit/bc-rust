@@ -1,7 +1,10 @@
 //! Hash values and the nodes of a hash tree, RFC 4998 Section 4.
 
 use crate::any_digest::AnyDigest;
-use crate::asn1::{Error as Asn1Error, OctetString, Oid};
+use crate::asn1::{
+    Config, DerFormWork, Error as Asn1Error, OctetString, Oid, der_form_len_within, is_der_form,
+    write_der_form_within,
+};
 use crate::operator::MAX_DIGEST_LEN;
 
 use crate::ers::error::ErsError;
@@ -82,6 +85,41 @@ pub(in crate::ers) fn finish(digest: &AnyDigest) -> HashValue {
 pub(in crate::ers) fn hash(algorithm: &Oid<'_>, pieces: &[&[u8]]) -> Result<HashValue, ErsError> {
     let mut digest = start(algorithm)?;
     pieces.iter().for_each(|piece| digest.do_update(piece));
+    Ok(finish(&digest))
+}
+
+/// Gives `digest` the DER form of `encoding`, one value as it was read: what is hashed of
+/// a part of a record is its DER encoding, whatever encoding the record came in.
+///
+/// A digest this fails for has been given a part of the form, and is not to be used.
+pub(in crate::ers) fn update_der_form(
+    digest: &mut AnyDigest,
+    encoding: &[u8],
+    work: &DerFormWork,
+) -> Result<(), ErsError> {
+    if is_der_form(encoding, &Config::BER) {
+        digest.do_update(encoding);
+        return Ok(());
+    }
+    Ok(write_der_form_within(encoding, &Config::BER, work, &mut |piece| digest.do_update(piece))?)
+}
+
+/// The length of what [`update_der_form`] gives a digest.
+pub(in crate::ers) fn der_form_len(encoding: &[u8], work: &DerFormWork) -> Result<u64, ErsError> {
+    if is_der_form(encoding, &Config::BER) {
+        return Ok(encoding.len() as u64);
+    }
+    Ok(der_form_len_within(encoding, &Config::BER, work)?)
+}
+
+/// The hash of the DER form of `encoding`.
+pub(in crate::ers) fn hash_der_form(
+    algorithm: &Oid<'_>,
+    encoding: &[u8],
+    work: &DerFormWork,
+) -> Result<HashValue, ErsError> {
+    let mut digest = start(algorithm)?;
+    update_der_form(&mut digest, encoding, work)?;
     Ok(finish(&digest))
 }
 

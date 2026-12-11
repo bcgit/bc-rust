@@ -6,6 +6,38 @@ use crate::asn1::{
 };
 
 use crate::PkixError;
+use crate::asn1::codec::Identifier;
+use crate::asn1::{
+    NO_IMPLICIT_STRINGS, Tolerance, Tolerances, definite_out, has_constructed_strings,
+};
+
+/// BER, with what DER alone forbids of a value's members as well: [`Certificate::from_ber`]
+/// and [`CertificateList::from_ber`](crate::x509::CertificateList::from_ber) read under it.
+pub(in crate::x509) const BER: Config = Config::BER.with_tolerances(
+    Tolerances::NONE.with(Tolerance::UnsortedSetOf).with(Tolerance::EncodedDefault),
+);
+
+/// `ber` as the types here read it, which borrow their strings: itself if it has no string
+/// in segments, and if it has one, its re-encoding in `scratch`, which is zeroized first.
+/// The signed part, the first member, is copied there as it was read unless it has such a
+/// string itself, so that a signature over its encoding can still be checked.
+pub(in crate::x509) fn unsegmented<'a>(
+    ber: &'a [u8],
+    scratch: &'a mut [u8],
+) -> Result<&'a [u8], Error> {
+    scratch.fill(0);
+    if !has_constructed_strings(ber, &BER, NO_IMPLICIT_STRINGS)? {
+        return Ok(ber);
+    }
+    let whole: Any<'_> = crate::asn1::decode_from_slice(ber, &BER)?;
+    let signed: Any<'_> = whole.contents_reader(&BER).read()?;
+    let kept = !has_constructed_strings(signed.raw(), &BER, NO_IMPLICIT_STRINGS)?;
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let first = core::cell::Cell::new(kept);
+    let signed_part = |path: &[Identifier]| path == [sequence, sequence] && first.replace(false);
+    let len = definite_out(ber, scratch, &BER, NO_IMPLICIT_STRINGS, &signed_part)?;
+    Ok(scratch.get(..len).unwrap_or_default())
+}
 use crate::x509::algorithms::SubjectPublicKey;
 use crate::x509::extensions::Extensions;
 use crate::x509::name::Name;
@@ -55,6 +87,39 @@ impl<'a> Certificate<'a> {
     /// [`BasicConstraints`]: crate::x509::extensions::BasicConstraints
     pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
         Self::from_ber_with(der, &Config::DER)
+    }
+
+    /// Decodes a certificate in BER, the whole of `ber`: any length form, an encoded DEFAULT
+    /// and the members of a SET in any order, as [`from_ber_with`](Self::from_ber_with)
+    /// reads under [`Config::BER`] with every tolerance, and beyond that a string in
+    /// segments. One with such a string is written again into `scratch` with its strings
+    /// whole and read there, for which [`definite_len`](crate::asn1::definite_len) of its
+    /// length serves; without one `scratch` may be empty. `scratch` is zeroized first.
+    ///
+    /// [`verify_signature`](Self::verify_signature) is over the DER form of what was
+    /// signed, whichever way it was read. A provider that accepts the encoding as it was
+    /// read is given that of `ber` unless the signed part has a string in segments, when
+    /// it is the encoding in `scratch`.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] for anything the BER rules refuse, a constraint of the types
+    /// broken, trailing bytes, and a `scratch` that is too short.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PkixError> {
+        Self::from_ber_with(crate::x509::certificate::unsegmented(ber, scratch)?, &BER)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PkixError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
     }
 
     /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration, for a

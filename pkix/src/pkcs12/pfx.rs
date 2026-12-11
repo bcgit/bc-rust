@@ -10,8 +10,8 @@ use bouncycastle_utils::secret::Secret;
 use crate::PkixError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, BmpString, Config, ImplicitStrings, NO_DER_VALUES, NO_IMPLICIT_STRINGS, OctetString,
-    Oid, SequenceOf, SetOf, SliceReader, Tag, Tolerance, Tolerances, definite_len,
+    Any, Asn1, BmpString, Config, ImplicitStrings, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ,
+    OctetString, Oid, SequenceOf, SetOf, SliceReader, Tag, Tolerance, Tolerances, definite_len,
     has_constructed_strings, reencode, wrap_out,
 };
 use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
@@ -62,7 +62,7 @@ fn definite<'a>(
     if !has_constructed_strings(ber, &READ, implicit)? {
         return Ok((ber, scratch));
     }
-    let len = reencode(ber, scratch, &READ, implicit, NO_DER_VALUES)?;
+    let len = reencode(ber, scratch, &READ, implicit, NO_VALUES_AS_READ)?;
     let (written, rest) = scratch.split_at_mut(len);
     Ok((written, rest))
 }
@@ -116,18 +116,24 @@ fn definite_safes<'a>(octets: &'a [u8], scratch: &'a mut [u8]) -> Result<&'a [u8
                                 out,
                                 &READ,
                                 NO_IMPLICIT_STRINGS,
-                                NO_DER_VALUES,
+                                NO_VALUES_AS_READ,
                             )
                         })
                     } else if entry.content_type == ID_ENCRYPTED_DATA {
-                        reencode(entry.content.raw(), out, &READ, &encrypted_content, NO_DER_VALUES)
+                        reencode(
+                            entry.content.raw(),
+                            out,
+                            &READ,
+                            &encrypted_content,
+                            NO_VALUES_AS_READ,
+                        )
                     } else {
                         reencode(
                             entry.content.raw(),
                             out,
                             &READ,
                             NO_IMPLICIT_STRINGS,
-                            NO_DER_VALUES,
+                            NO_VALUES_AS_READ,
                         )
                     }
                 })?;

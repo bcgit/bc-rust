@@ -2,6 +2,9 @@
 //! possession, the controls, and what is refused.
 #![cfg(all(feature = "ecdsa", feature = "mac", feature = "alloc"))]
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
+
 use core::num::NonZeroU32;
 
 use bouncycastle_core::errors::SignatureError;
@@ -11,7 +14,7 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{BitString, Int, Null, OctetString, SequenceOf, Utf8String};
+use bouncycastle_pkix::asn1::{BitString, Config, Int, Null, OctetString, SequenceOf, Utf8String};
 use bouncycastle_pkix::crmf::{
     AuthInfo, CertId, CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate, Controls,
     ControlsBuilder, CrmfError, OptionalValidity, PKIArchiveOptions, PKIPublicationInfo,
@@ -507,4 +510,53 @@ fn the_template_carries_what_is_asked_for() {
         CertReqMessages::from_slice(&[]).encode_out(&mut messages),
         Err(CrmfError::Asn1(_))
     ));
+}
+
+/// Each proof is over "the DER-encoded value" (RFC 4211 Section 4.1), whatever encoding
+/// the request arrives in: `certReq`, `poposkInput`, and the public key under its MAC.
+#[test]
+fn a_request_in_ber_is_verified_over_its_der_form() {
+    let (pk, sk) = key_pair();
+    let password = secret(b"shared out of band");
+    let provider = KeyVerifierProvider::new(&pk);
+    let (mut spki, mut subject, mut sender) = ([0u8; 128], [0u8; 64], [0u8; 64]);
+    let key = pk.to_spki(&mut spki).unwrap();
+
+    let full = CertTemplate::new().with_subject(name(&mut subject, "example.org"));
+    let full = CertReqMsgBuilder::new(id(1), full.with_public_key(key.clone()))
+        .sign(DeterministicKeySigner::new(&sk).unwrap())
+        .unwrap();
+    let builder = CertReqMsgBuilder::new(id(2), CertTemplate::new().with_public_key(key));
+    let mut out = [0u8; 1024];
+    let named = GeneralName::DirectoryName(name(&mut sender, "known requester"));
+    let signer = DeterministicKeySigner::new(&sk).unwrap();
+    let len = builder.sign_as_sender_out(named, signer, &mut out).unwrap();
+    let as_sender = out[..len].to_vec();
+    let mut scratch = [0u8; 128];
+    let pbm =
+        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+    let signer = DeterministicKeySigner::new(&sk).unwrap();
+    let len = builder.sign_with_public_key_mac_out(pbm, signer, &mut out).unwrap();
+    let with_mac = out[..len].to_vec();
+
+    let verify = |request: &CertReqMsg<'_>, mac: bool| match mac {
+        true => request
+            .verify_pop_signature_with_mac(&provider, &PasswordMacVerifierProvider::new(&password)),
+        false => request.verify_pop_signature(&provider),
+    };
+    for (der, mac) in [(&full, false), (&as_sender, false), (&with_mac, true)] {
+        let ber = ber_common::ber_of(der);
+        assert!(CertReqMsg::from_der(&ber).is_err());
+        let request = CertReqMsg::from_ber_with(&ber, &Config::BER).unwrap();
+        verify(&request, mac).unwrap();
+
+        // The key's algorithm is in what each proof covers: id-ecPublicKey's last arc.
+        let mut changed = ber.clone();
+        let at = changed.windows(7).position(|w| w == [0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]);
+        changed[at.unwrap() + 6] = 0x02;
+        match CertReqMsg::from_ber_with(&changed, &Config::BER) {
+            Ok(request) => assert!(verify(&request, mac).is_err()),
+            Err(error) => assert!(matches!(error, CrmfError::Asn1(_))),
+        }
+    }
 }

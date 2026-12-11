@@ -17,9 +17,9 @@ fn decoded_type_sizes() {
     ] {
         println!("{name}: {size}");
     }
-    assert_eq!(size_of::<SignerInfo<'_>>(), 472);
+    assert_eq!(size_of::<SignerInfo<'_>>(), 488);
     assert_eq!(size_of::<SignedData<'_>>(), 360);
-    assert_eq!(size_of::<SignedAttributes<'_>>(), 96);
+    assert_eq!(size_of::<SignedAttributes<'_>>(), 112);
     assert_eq!(size_of::<Attribute<'_>>(), 96);
     assert_eq!(size_of::<ContentInfo<'_>>(), 88);
 }

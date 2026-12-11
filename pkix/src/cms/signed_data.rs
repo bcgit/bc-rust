@@ -3,10 +3,10 @@
 use crate::asn1::codec::{Header, Identifier};
 use crate::asn1::stream::{EventSource, StepKind, Tokenizer};
 use crate::asn1::{
-    Any, Asn1, Config, DecodeValue, DerValues, EncodeValue, Error, ErrorKind, FixedTag,
-    ImplicitStrings, Int, NO_DER_VALUES, NO_IMPLICIT_STRINGS, OctetString, Oid, Rules, SetOf,
-    SetOfIter, SliceReader, Tag, Tolerance, Tolerances, ValueCount, Writer, definite_out,
-    has_constructed_strings,
+    Any, Asn1, Config, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag, ImplicitStrings, Int,
+    NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OctetString, Oid, Rules, SetOf, SetOfIter, SliceReader,
+    Tag, Tolerance, Tolerances, ValueCount, ValuesAsRead, Writer, definite_out,
+    has_constructed_strings, is_der_form_of_set, write_der_form_of_set,
 };
 use crate::x509::{
     AlgorithmIdentifier, Certificate, CertificateList, Name, TBSCertificate, Time, oid as x509_oid,
@@ -44,8 +44,8 @@ fn encrypted_content(path: &[Identifier]) -> bool {
     path == [sequence, zero, sequence, sequence, zero]
 }
 
-/// In a signed-data, a signer's `signedAttrs [0]`: "SignedAttributes MUST be DER encoded,
-/// even if the rest of the structure is BER encoded" (RFC 5652 Section 5.3).
+/// In a signed-data, a signer's `signedAttrs [0]`, which is kept as it was read: the
+/// signature is over it.
 pub(crate) fn signed_attributes(path: &[Identifier]) -> bool {
     let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
     let set = Identifier { tag: Tag::SET, constructed: true };
@@ -53,9 +53,8 @@ pub(crate) fn signed_attributes(path: &[Identifier]) -> bool {
     path == [sequence, zero, sequence, set, sequence, zero]
 }
 
-/// In an authenticated-enveloped-data, `authAttrs [1]`: "AuthAttributes MUST be DER
-/// encoded, even if the rest of the AuthEnvelopedData structure is BER encoded" (RFC 5083
-/// Section 2.1).
+/// In an authenticated-enveloped-data, `authAttrs [1]`, which is kept as it was read: it
+/// is what the tag authenticates.
 fn auth_attributes(path: &[Identifier]) -> bool {
     let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
     let zero = Identifier { tag: Tag::context(0), constructed: true };
@@ -95,12 +94,12 @@ impl<'a> ContentInfo<'a> {
         if !has_constructed_strings(ber, &Config::BER, implicit)? {
             return Ok(info);
         }
-        let der: DerValues<'_> = if *id == ID_SIGNED_DATA {
+        let der: ValuesAsRead<'_> = if *id == ID_SIGNED_DATA {
             &signed_attributes
         } else if *id == ID_CT_AUTH_ENVELOPED_DATA {
             &auth_attributes
         } else {
-            NO_DER_VALUES
+            NO_VALUES_AS_READ
         };
         let len = definite_out(ber, scratch, &Config::BER, implicit, der)?;
         read(scratch.get(..len).unwrap_or_default())
@@ -391,17 +390,25 @@ impl<'a> Attribute<'a> {
 }
 
 /// `SignedAttributes ::= SET SIZE (1..MAX) OF Attribute` (RFC 5652 Section 5.3), "MUST be DER
-/// encoded", with its exact content octets kept for the signature: Section 5.4 signs "the
-/// complete DER encoding of the SignedAttrs value" under the universal `SET` tag, not the
-/// `[0]` tag the message carries.
+/// encoded", with its octets kept as they were read for the signature: Section 5.4 signs
+/// "the complete DER encoding of the SignedAttrs value" under the universal `SET` tag, not
+/// the `[0]` tag the message carries.
+///
+/// A message read under BER may have them in another encoding, as some signers write them.
+/// What is verified is then their DER form ([`write_der_for_signature`]), which is what a
+/// signer that kept to Section 5.4 signed whatever it put in the message.
+///
+/// [`write_der_for_signature`]: Self::write_der_for_signature
 #[derive(Clone, Debug)]
 pub struct SignedAttributes<'a> {
     set: SetOf<'a, Attribute<'a>>,
+    /// The octets of the header as it was read, under whatever tag.
+    header: &'a [u8],
     contents: &'a [u8],
 }
 
 impl<'a> SignedAttributes<'a> {
-    /// The attributes, in their encoded (DER) order.
+    /// The attributes, in the order the message has them.
     pub fn iter(&self) -> SetOfIter<'a, Attribute<'a>> {
         self.set.iter()
     }
@@ -443,7 +450,7 @@ impl<'a> SignedAttributes<'a> {
     pub fn content_type(&self) -> Result<Oid<'a>, CmsError> {
         let attribute =
             self.get(&ID_CONTENT_TYPE)?.ok_or(CmsError::MissingAttribute("content-type"))?;
-        decode_value(&attribute.single_value()?)
+        decode_value(&attribute.single_value()?, self.is_der_form())
     }
 
     /// The signing-time attribute's value (Section 11.3), if the signer gave one: the time
@@ -454,7 +461,9 @@ impl<'a> SignedAttributes<'a> {
     /// if the value is not a `Time`.
     pub fn signing_time(&self) -> Result<Option<Time>, CmsError> {
         match self.get(&ID_SIGNING_TIME)? {
-            Some(attribute) => Ok(Some(decode_value(&attribute.single_value()?)?)),
+            Some(attribute) => {
+                Ok(Some(decode_value(&attribute.single_value()?, self.is_der_form())?))
+            }
             None => Ok(None),
         }
     }
@@ -467,11 +476,45 @@ impl<'a> SignedAttributes<'a> {
     pub fn message_digest(&self) -> Result<OctetString<'a>, CmsError> {
         let attribute =
             self.get(&ID_MESSAGE_DIGEST)?.ok_or(CmsError::MissingAttribute("message-digest"))?;
-        decode_value(&attribute.single_value()?)
+        decode_value(&attribute.single_value()?, self.is_der_form())
+    }
+
+    /// Whether the attributes are in DER as they were read, the order of the set included.
+    pub fn is_der_form(&self) -> bool {
+        is_der_form_of_set(self.contents, &Config::BER)
+    }
+
+    /// Hands `sink` the DER encoding the signature covers, the attributes under the `SET`
+    /// tag (Section 5.4), a piece at a time: what was read if that is DER, and otherwise its
+    /// DER form as [`write_der_form`](crate::asn1::write_der_form) has it, the attributes
+    /// put in order.
+    ///
+    /// # Errors
+    /// [`CmsError::Asn1`] as [`write_der_form`](crate::asn1::write_der_form), for
+    /// attributes that are not DER.
+    pub fn write_der_for_signature(&self, sink: &mut dyn FnMut(&[u8])) -> Result<(), CmsError> {
+        if self.is_der_form() {
+            let (header, header_len) = self.header_for_signature();
+            sink(header.get(..header_len).unwrap_or(&[]));
+            sink(self.contents);
+            return Ok(());
+        }
+        Ok(write_der_form_of_set(self.contents, &Config::BER, sink)?)
+    }
+
+    /// The attributes under the `SET` tag with the length and the contents they were read
+    /// with, in pieces: what a signer that did not write DER, and signed what it wrote,
+    /// has signed.
+    pub(crate) fn as_read_for_signature(&self) -> [&'a [u8]; 4] {
+        let length = self.header.get(1..).unwrap_or(&[]);
+        // An indefinite length is the one octet, and the contents then end in two zeros.
+        let end: &[u8] = if length == [0x80] { &[0, 0] } else { &[] };
+        [&[0x31], length, self.contents, end]
     }
 
     /// The `SET` header that, followed by [`contents`](Self::contents), is the DER encoding
-    /// the signature covers (Section 5.4); at most 6 octets.
+    /// the signature covers (Section 5.4) when the attributes are in DER
+    /// ([`is_der_form`](Self::is_der_form)); at most 6 octets.
     pub fn header_for_signature(&self) -> ([u8; 6], usize) {
         let mut header = [0u8; 6];
         let mut writer = Writer::new(&mut header);
@@ -492,20 +535,26 @@ impl<'a> SignedAttributes<'a> {
     /// is too small, with nothing written.
     pub fn der_for_signature(&self, out: &mut [u8]) -> Result<usize, CmsError> {
         out.fill(0);
-        let (header, header_len) = self.header_for_signature();
-        let required = header_len + self.contents.len();
-        let dst = out
-            .get_mut(..required)
-            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
-        let (head, body) = dst.split_at_mut(header_len);
-        head.copy_from_slice(header.get(..header_len).unwrap_or(&[]));
-        body.copy_from_slice(self.contents);
+        let mut required = 0usize;
+        self.write_der_for_signature(&mut |piece| {
+            let end = required.saturating_add(piece.len());
+            if let Some(dst) = out.get_mut(required..end) {
+                dst.copy_from_slice(piece);
+            }
+            required = end;
+        })?;
+        if required > out.len() {
+            out.fill(0);
+            return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
+        }
         Ok(required)
     }
 }
 
-fn decode_value<'a, T: crate::asn1::Decode<'a>>(value: &Any<'a>) -> Result<T, CmsError> {
-    let mut reader = SliceReader::with_base(value.raw(), value.header().offset(), &Config::DER);
+/// `value` as a `T`, under DER when the attributes it is of are in it.
+fn decode_value<'a, T: crate::asn1::Decode<'a>>(value: &Any<'a>, der: bool) -> Result<T, CmsError> {
+    let config = if der { &Config::DER } else { &Config::BER };
+    let mut reader = SliceReader::with_base(value.raw(), value.header().offset(), config);
     let decoded = reader.read::<T>()?;
     reader.finish()?;
     Ok(decoded)
@@ -531,10 +580,16 @@ impl<'a> DecodeValue<'a> for SignedAttributes<'a> {
         }
         let offset = contents.offset();
         // "SignedAttributes MUST be DER encoded, even if the rest of the structure is BER
-        // encoded" (Section 5.3), and the same of AuthAttributes (RFC 5083 Section 2.1): the
-        // header, and every value to any depth, since all of it is what is signed.
-        crate::asn1::der_header(header)?;
-        let config = contents.config().clone().with_rules(Rules::Der);
+        // encoded" (Section 5.3), and the same of AuthAttributes (RFC 5083 Section 2.1).
+        // Under BER what a signer wrote otherwise is read, in the order it has, and it is
+        // the DER form that is verified.
+        let config = match contents.config().rules() {
+            Rules::Der => contents.config().clone(),
+            Rules::Ber => {
+                let tolerances = contents.config().tolerances().clone();
+                contents.config().clone().with_tolerances(tolerances.with(Tolerance::UnsortedSetOf))
+            }
+        };
         let raw = contents.read_contents()?;
         let mut values = Tokenizer::<32>::new(config.clone().with_value_count(ValueCount::Many));
         let mut used = 0;
@@ -551,7 +606,7 @@ impl<'a> DecodeValue<'a> for SignedAttributes<'a> {
         if set.is_empty() {
             return Err(Error::new(ErrorKind::ConstraintViolated, header.offset()));
         }
-        Ok(SignedAttributes { set, contents: raw })
+        Ok(SignedAttributes { set, header: header.raw(), contents: raw })
     }
 }
 

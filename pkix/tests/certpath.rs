@@ -8,7 +8,7 @@ use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator,
     PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector,
 };
-use bouncycastle_pkix::operator::{KeySigner, VerifierPolicy};
+use bouncycastle_pkix::operator::{ContentSigner, KeySigner, VerifierPolicy};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
     BasicConstraints, CRLBuilder, CRLReason, Certificate, CertificateBuilder, CertificateList,
@@ -771,4 +771,46 @@ fn name_constraints_are_not_stepped_around() {
     assert!(!validate(&with_address, dns("host.test"), mail("other.test"), false));
     assert!(validate(&with_address, mail("b@good.test"), mail("evil.test"), true));
     assert!(validate(&with_address, dns("host.test"), dns("evil.test"), true));
+}
+
+/// A certificate that is not DER is validated over its DER form, and one whose issuer
+/// signed the encoding it wrote only under a policy that accepts that.
+#[test]
+fn a_certificate_that_is_not_der() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let intermediate = Certificate::from_der(&chain.ca_der).unwrap();
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let crls: Vec<_> =
+        chain.crl_ders.iter().map(|der| CertificateList::from_der(der).unwrap()).collect();
+    let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+    let validator = CertPathValidator::new();
+
+    // The end entity's TBSCertificate under an indefinite length, in a certificate under
+    // one: the DER has both lengths in four octets.
+    let der = &chain.ee_der;
+    assert_eq!((der[1], der[5]), (0x82, 0x82));
+    let tbs_len = 4 + (usize::from(der[6]) << 8 | usize::from(der[7]));
+    let (tbs, rest) = der[4..].split_at(tbs_len);
+    let tbs = [&[0x30, 0x80][..], &tbs[4..], &[0, 0]].concat();
+    let over_der = [&[0x30, 0x80][..], &tbs, rest, &[0, 0]].concat();
+    assert!(Certificate::from_der(&over_der).is_err());
+    let path = [Certificate::from_ber(&over_der, &mut []).unwrap(), intermediate.clone()];
+    validator.validate(&CertPath::new(&path), &params).unwrap();
+
+    // The same signed as it is encoded: the algorithm identifier is 13 octets.
+    let (algorithm, _) = rest.split_at(13);
+    let mut signer = KeySigner::new(&chain.ca.sk, &mut DefaultRNG::default()).unwrap();
+    signer.do_update(&tbs);
+    let mut value = vec![0u8; signer.max_signature_value_len()];
+    let len = signer.do_final_out(&mut value).unwrap();
+    let bits = u16::try_from(len + 1).unwrap().to_be_bytes();
+    let value = [&[0x03, 0x82, bits[0], bits[1], 0x00][..], &value[..len]].concat();
+    let as_encoded = [&[0x30, 0x80][..], &tbs, algorithm, &value, &[0, 0]].concat();
+    let path = [Certificate::from_ber(&as_encoded, &mut []).unwrap(), intermediate];
+    let (_, index) = refusal(validator.validate(&CertPath::new(&path), &params));
+    assert_eq!(index, 0);
+    let accepting =
+        params.clone().with_verifier_policy(VerifierPolicy::new().accept_signed_as_read());
+    validator.validate(&CertPath::new(&path), &accepting).unwrap();
 }

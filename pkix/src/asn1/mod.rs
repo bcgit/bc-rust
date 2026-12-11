@@ -65,7 +65,14 @@
 //! [`Config::with_max_tag_number`], the tokenizer's `DEPTH`) bounds what hostile input can
 //! make the parser do; raise them only for a known schema. Nothing panics, nothing allocates
 //! unless you decode into a `Vec` with the `alloc` feature, and decoding never sorts or
-//! re-encodes, so what you verify is exactly the input.
+//! re-encodes, so what was read is exactly the input.
+//!
+//! Two things do re-encode, each under a name that says so. [`definite_out`] writes BER
+//! with strings in segments again for the types that borrow their strings. And a signature
+//! that is "computed upon the ASN.1 DER encoded" value is verified over
+//! [`write_der_form`] of a value that was read in another encoding, with the members of
+//! its SETs put in order; the work that takes is bounded by a multiple of the value's
+//! length, past which the value is refused.
 //!
 //! # Memory Usage
 //!
@@ -100,6 +107,7 @@ mod collections;
 mod config;
 mod constraint;
 mod definite;
+mod der_form;
 mod error;
 mod filters;
 mod header;
@@ -135,13 +143,19 @@ pub use constraint::{
     AlphabetConstrainable, IntervalSet, MAX_INTERVALS, RangeConstrainable, SizeConstrainable,
     check_alphabet, check_range, check_size,
 };
-pub(crate) use definite::der_header;
 pub use definite::{
-    DerValues, ImplicitStrings, NO_DER_VALUES, NO_IMPLICIT_STRINGS, definite_len, definite_out,
-    has_constructed_strings,
+    ImplicitStrings, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, ValuesAsRead, definite_len,
+    definite_out, has_constructed_strings,
 };
 #[cfg(feature = "pbe")]
 pub(crate) use definite::{reencode, wrap_out};
+#[cfg(feature = "digest")]
+pub(crate) use der_form::write_der_form_within;
+pub(crate) use der_form::{
+    ImplicitSets, NO_IMPLICIT_SETS, Work as DerFormWork, der_form_len_within, is_der_form_of_set,
+    is_der_form_with, write_der_form_of_set, write_der_form_with,
+};
+pub use der_form::{is_der_form, write_der_form};
 pub use error::{Error, ErrorKind, ValueError};
 pub use identifier::{Class, Tag};
 pub use primitives::{

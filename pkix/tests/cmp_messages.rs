@@ -2,6 +2,8 @@
 //! what is refused.
 #![cfg(all(feature = "ecdsa", feature = "mac", feature = "alloc"))]
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
 #[path = "tsp_common/mod.rs"]
 mod common;
 
@@ -15,7 +17,7 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::PkixError;
 use bouncycastle_pkix::asn1::{
-    GeneralizedTime, Int, Null, OctetString, SequenceOf, Utf8String, encode_to_slice,
+    Config, GeneralizedTime, Int, Null, OctetString, SequenceOf, Utf8String, encode_to_slice,
 };
 use bouncycastle_pkix::cmp::{
     CertOrEncCert, CertRepMessage, CertResponse, CertStatus, CertifiedKeyPair, CmpError,
@@ -507,4 +509,98 @@ fn a_changed_body_and_a_truncated_message_are_refused() {
         encoded(PKIFailureInfo::duplicateCertReq),
         [0x03, 0x05, 0x05, 0x00, 0x00, 0x00, 0x20]
     );
+}
+
+/// The protection is over the DER encoding of the header and body (RFC 9810 Section
+/// 5.1.3), whatever encoding the message arrives in.
+#[test]
+fn a_message_in_ber_is_verified_over_its_der_form() {
+    let (pk, sk) = key_pair();
+    let password = secret(b"shared out of band");
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let request = cert_req_msg();
+    let requests = [CertReqMsg::from_der(&request).unwrap()];
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let signed =
+        PKIMessageBuilder::new(header.clone(), PKIBody::ir(CertReqMessages::from_slice(&requests)))
+            .sign(DeterministicKeySigner::new(&sk).unwrap())
+            .unwrap();
+    let mut scratch = [0u8; 128];
+    let pbm =
+        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+    let with_mac = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null)).protect_mac(pbm).unwrap();
+
+    let verify = |message: &PKIMessage<'_>, mac: bool| match mac {
+        true => message.verify_mac(&PasswordMacVerifierProvider::new(&password)),
+        false => message.verify_signature(&KeyVerifierProvider::new(&pk)),
+    };
+    for (der, mac) in [(&signed, false), (&with_mac, true)] {
+        let ber = ber_common::ber_of(der);
+        assert!(PKIMessage::from_der(&ber).is_err());
+        let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
+        assert_ne!(message.header.raw, PKIMessage::from_der(der).unwrap().header.raw);
+        verify(&message, mac).unwrap();
+
+        let mut changed = ber.clone();
+        let at = changed.windows(16).position(|w| w == TRANSACTION).unwrap();
+        changed[at] ^= 1;
+        let message = PKIMessage::from_ber_with(&changed, &Config::BER).unwrap();
+        assert!(matches!(verify(&message, mac), Err(CmpError::Operator(_))));
+    }
+}
+
+/// A MAC over the header and body as they were read, in an encoding that is not DER, is
+/// refused unless the provider says it accepts that.
+#[test]
+fn a_mac_over_a_message_as_read_is_accepted_only_when_asked_for() {
+    use bouncycastle_pkix::operator::AcceptAsRead;
+    use bouncycastle_pkix::operator::mac::MacCalculator;
+    let password = secret(b"shared out of band");
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
+    let calculator = |scratch| {
+        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, scratch).unwrap()
+    };
+    let mut scratch = [0u8; 128];
+    let der = PKIMessageBuilder::new(header, PKIBody::pkiconf(Null))
+        .protect_mac(calculator(&mut scratch))
+        .unwrap();
+    let mut ber = ber_common::ber_of(&der);
+    let over_der = {
+        let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
+        message.protection.as_ref().unwrap().data().to_vec()
+    };
+
+    // The same MAC over a SEQUENCE of the header and body as they are in `ber`.
+    let over_read = {
+        let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
+        let (header, body) = (message.header.raw, message.body.raw);
+        // Between 128 and 255 octets, so the length is `81` and one octet.
+        let len = u8::try_from(header.len() + body.len()).unwrap();
+        assert!(len >= 0x80);
+        let mut scratch = [0u8; 128];
+        let mut mac = calculator(&mut scratch);
+        mac.do_update(&[0x30, 0x81, len]);
+        mac.do_update(header);
+        mac.do_update(body);
+        let mut value = [0u8; 32];
+        mac.do_final_out(&mut value).unwrap();
+        value
+    };
+    assert_ne!(over_der, over_read);
+    let at = ber.windows(32).position(|w| w == over_der).unwrap();
+    ber[at..at + 32].copy_from_slice(&over_read);
+
+    let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
+    let provider = PasswordMacVerifierProvider::new(&password);
+    assert!(matches!(message.verify_mac(&provider), Err(CmpError::Operator(_))));
+    message.verify_mac(&AcceptAsRead::new(PasswordMacVerifierProvider::new(&password))).unwrap();
+
+    // Asked for or not, another MAC is refused.
+    ber[at] ^= 1;
+    let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
+    let accepting = AcceptAsRead::new(PasswordMacVerifierProvider::new(&password));
+    assert!(matches!(message.verify_mac(&accepting), Err(CmpError::Operator(_))));
 }
