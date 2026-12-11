@@ -1,0 +1,774 @@
+//! Path validation and building over chains made here with ML-DSA-44: what the PKITS
+//! vectors, which are RSA throughout, do not reach.
+#![cfg(all(feature = "mldsa", feature = "std"))]
+
+use bouncycastle_core::traits::KeyPairGenerator;
+use bouncycastle_pkix::asn1::{Ia5String, Int, OctetString, Oid, SequenceOf};
+use bouncycastle_pkix::certpath::{
+    CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator,
+    PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector,
+};
+use bouncycastle_pkix::operator::{KeySigner, VerifierPolicy};
+use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
+use bouncycastle_pkix::x509::{
+    BasicConstraints, CRLBuilder, CRLReason, Certificate, CertificateBuilder, CertificateList,
+    Extension, ExtensionsBuilder, GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees,
+    KeyUsage, NameBuilder, NameConstraints, RevokedCertificate, Time, Validity, oid,
+};
+use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA44PublicKey};
+use bouncycastle_rng::DefaultRNG;
+
+/// A name's key pair.
+struct Entity {
+    name: &'static str,
+    /// An `emailAddress` for the subject of its certificates.
+    email: Option<&'static str>,
+    pk: MLDSA44PublicKey,
+    sk: MLDSA44PrivateKey,
+}
+
+impl Entity {
+    fn new(name: &'static str) -> Self {
+        let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+        Entity { name, email: None, pk, sk }
+    }
+
+    /// A certificate this entity issues to `subject`, valid for 2026 to 2036 unless
+    /// `validity` says otherwise, with the extensions `extend` adds.
+    fn issue(
+        &self,
+        subject: &Entity,
+        serial: u8,
+        extend: impl FnOnce(ExtensionsBuilder<'_>) -> ExtensionsBuilder<'_>,
+    ) -> Vec<u8> {
+        self.issue_for(subject, serial, (2026, 2036), extend)
+    }
+
+    fn issue_for(
+        &self,
+        subject: &Entity,
+        serial: u8,
+        years: (u16, u16),
+        extend: impl FnOnce(ExtensionsBuilder<'_>) -> ExtensionsBuilder<'_>,
+    ) -> Vec<u8> {
+        let mut rng = DefaultRNG::default();
+        let (mut issuer_scratch, mut subject_scratch) = (Vec::new(), Vec::new());
+        let (mut spki_scratch, mut extensions_scratch) = (Vec::new(), Vec::new());
+        let issuer =
+            NameBuilder::new_vec_backed(&mut issuer_scratch).with_common_name(self.name).finish();
+        let name = NameBuilder::new_vec_backed(&mut subject_scratch).with_common_name(subject.name);
+        let name = match subject.email {
+            Some(address) => name.with_email_address(address),
+            None => name,
+        }
+        .finish();
+        // An empty list is not an extensions field: the certificate then has none.
+        let extensions =
+            extend(ExtensionsBuilder::new_vec_backed(&mut extensions_scratch)).finish().ok();
+        let serial = [serial];
+        let mut builder = CertificateBuilder::new(
+            Int::new(&serial).unwrap(),
+            issuer.unwrap(),
+            Validity::new(year(years.0), year(years.1)),
+            name.unwrap(),
+            subject.pk.to_spki_vec_backed(&mut spki_scratch).unwrap(),
+        );
+        if let Some(extensions) = extensions {
+            builder = builder.with_extensions(extensions);
+        }
+        builder.sign(KeySigner::new(&self.sk, &mut rng).unwrap()).unwrap()
+    }
+
+    /// A CRL of this entity's, current from 2026 to 2036, listing `revoked`.
+    fn crl(&self, revoked: &[u8]) -> Vec<u8> {
+        self.crl_dated(revoked, 2026, Some(2036), 2026)
+    }
+
+    /// A CRL of this entity's from `this_update` to `next_update`, listing `revoked` as
+    /// revoked in `revocation`.
+    fn crl_dated(
+        &self,
+        revoked: &[u8],
+        this_update: u16,
+        next_update: Option<u16>,
+        revocation: u16,
+    ) -> Vec<u8> {
+        let mut rng = DefaultRNG::default();
+        let mut scratch = Vec::new();
+        let issuer = NameBuilder::new_vec_backed(&mut scratch).with_common_name(self.name).finish();
+        let serials: Vec<[u8; 1]> = revoked.iter().map(|serial| [*serial]).collect();
+        let entries: Vec<_> = serials
+            .iter()
+            .map(|serial| RevokedCertificate::new(Int::new(serial).unwrap(), year(revocation)))
+            .collect();
+        let builder = CRLBuilder::new(issuer.unwrap(), year(this_update));
+        let builder = match next_update {
+            Some(next_update) => builder.with_next_update(year(next_update)),
+            None => builder,
+        };
+        builder
+            .with_revoked_certificates(SequenceOf::from_slice(&entries))
+            .sign(KeySigner::new(&self.sk, &mut rng).unwrap())
+            .unwrap()
+    }
+}
+
+fn year(year: u16) -> Time {
+    Time::new(year, 1, 1, 0, 0, 0).unwrap()
+}
+
+fn ca(extensions: ExtensionsBuilder<'_>) -> ExtensionsBuilder<'_> {
+    extensions
+        .with_basic_constraints(true, BasicConstraints::ca())
+        .with_key_usage(true, KeyUsage::keyCertSign | KeyUsage::cRLSign)
+}
+
+/// Gives a closure the signature `issue` takes.
+fn extend<F: for<'e> FnOnce(ExtensionsBuilder<'e>) -> ExtensionsBuilder<'e>>(f: F) -> F {
+    f
+}
+
+fn none(extensions: ExtensionsBuilder<'_>) -> ExtensionsBuilder<'_> {
+    extensions
+}
+
+/// A root, a CA under it and an end entity under that, with a CRL from each issuer.
+struct Chain {
+    root: Entity,
+    ca: Entity,
+    ee: Entity,
+    root_der: Vec<u8>,
+    ca_der: Vec<u8>,
+    ee_der: Vec<u8>,
+    crl_ders: [Vec<u8>; 2],
+}
+
+impl Chain {
+    fn new() -> Self {
+        let (root, intermediate, ee) = (Entity::new("Root"), Entity::new("CA"), Entity::new("EE"));
+        let root_der = root.issue(&root, 1, ca);
+        let ca_der = root.issue(&intermediate, 2, ca);
+        let ee_der = intermediate.issue(&ee, 3, none);
+        let crl_ders = [root.crl(&[]), intermediate.crl(&[])];
+        Chain { root, ca: intermediate, ee, root_der, ca_der, ee_der, crl_ders }
+    }
+}
+
+/// The reason and the index of a refusal.
+fn refusal<T: core::fmt::Debug>(result: Result<T, CertPathError>) -> (CertPathReason, usize) {
+    let e = result.unwrap_err();
+    let index = e.index().unwrap_or(usize::MAX);
+    assert_eq!(e.to_string().starts_with("certificate "), index != usize::MAX, "{e}");
+    // The reasons these tests meet carry nothing but, for one, a `Copy` value.
+    let reason = match e.reason() {
+        CertPathReason::Revoked(reason) => CertPathReason::Revoked(*reason),
+        other => REASONS.into_iter().find(|r| r == other).unwrap_or_else(|| panic!("{other:?}")),
+    };
+    (reason, index)
+}
+
+const REASONS: [CertPathReason; 13] = [
+    CertPathReason::NoPath,
+    CertPathReason::DuplicateCertificate,
+    CertPathReason::TargetConstraints,
+    CertPathReason::NoTrustAnchor,
+    CertPathReason::InvalidSignature,
+    CertPathReason::AlgorithmConstrained,
+    CertPathReason::NotYetValid,
+    CertPathReason::Expired,
+    CertPathReason::UndeterminedRevocationStatus,
+    CertPathReason::NameChaining,
+    CertPathReason::InvalidName,
+    CertPathReason::NotCaCert,
+    CertPathReason::PathTooLong,
+];
+
+#[test]
+fn a_chain_validates_and_is_built() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let certificates = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let crls: Vec<_> =
+        chain.crl_ders.iter().map(|der| CertificateList::from_der(der).unwrap()).collect();
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+    assert!(params.is_revocation_enabled());
+    assert_eq!(params.date(), &year(2027));
+    assert_eq!(params.trust_anchors().len(), 1);
+
+    let cert_path = CertPath::new(&certificates);
+    assert!(!cert_path.is_validated() && !cert_path.is_empty());
+    assert_eq!(cert_path.certificates().count(), 2);
+    let result = CertPathValidator::new().validate(&cert_path, &params).unwrap();
+    assert!(result.cert_path().is_validated());
+    assert!(!cert_path.is_validated(), "the path given is not changed");
+    assert_eq!(result.cert_path().target(), Some(&certificates[0]));
+    assert_eq!(result.cert_path().get(1), Some(&certificates[1]));
+    assert_eq!(result.cert_path().get(2), None);
+    assert_eq!(result.trust_anchor().ca_name(), &root.tbs().subject);
+    assert_eq!(result.trust_anchor().ca_public_key(), &root.tbs().subject_public_key_info);
+    assert!(result.trust_anchor().name_constraints().is_none());
+    let key: MLDSA44PublicKey = result.public_key().public_key().unwrap();
+    assert_eq!(key, chain.ee.pk);
+    // No certificate has policies, and none was required.
+    assert!(result.policy_tree().is_none());
+    assert!(!result.cert_path().clone().is_empty());
+
+    // The same path owned, and under an anchor given as a name and a key.
+    let anchors =
+        [TrustAnchor::new(root.tbs().subject.clone(), root.tbs().subject_public_key_info.clone())];
+    assert!(anchors[0].trusted_cert().is_none());
+    let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+    let owned = CertPath::from_vec(certificates.to_vec());
+    assert!(!owned.is_validated());
+    assert!(CertPathValidator::new().validate(&owned, &params).unwrap().cert_path().is_validated());
+
+    // Built from the certificates in any order, the root among them.
+    let pool = [certificates[1].clone(), root.clone(), certificates[0].clone()];
+    let selector = X509CertSelector::new().with_subject(certificates[0].tbs().subject.clone());
+    let builder_params = PKIXBuilderParameters::new(params.with_certificates(&pool), selector);
+    assert!(builder_params.parameters().is_revocation_enabled());
+    let mut storage = [const { None }; 4];
+    let built = CertPathBuilder::new().build(&builder_params, &mut storage).unwrap();
+    assert!(built.cert_path().is_validated());
+    assert_eq!(built.cert_path().certificates().collect::<Vec<_>>(), [&pool[2], &pool[0]]);
+    let on_heap = CertPathBuilder::new().build_vec_backed(&builder_params).unwrap();
+    assert_eq!(on_heap.cert_path().len(), 2);
+    assert!(on_heap.cert_path().is_validated());
+}
+
+#[test]
+fn refusals() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let (ee, intermediate) = (
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    );
+    let crls: Vec<_> =
+        chain.crl_ders.iter().map(|der| CertificateList::from_der(der).unwrap()).collect();
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+    let validator = CertPathValidator::new();
+    let path = [ee.clone(), intermediate.clone()];
+
+    let e = validator.validate(&CertPath::new(&[]), &params).unwrap_err();
+    assert_eq!((e.reason(), e.index()), (&CertPathReason::EmptyPath, None));
+    assert_eq!(e.to_string(), "the path is empty");
+
+    let twice = [ee.clone(), intermediate.clone(), intermediate.clone()];
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&twice), &params)),
+        (CertPathReason::DuplicateCertificate, 2)
+    );
+
+    // The end entity's issuer is not the root.
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&path[..1]), &params)),
+        (CertPathReason::NoTrustAnchor, 0)
+    );
+    let none = PKIXParameters::new(&[], year(2027));
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&path), &none)),
+        (CertPathReason::NoTrustAnchor, 1)
+    );
+
+    // Dates: the certificates are valid from 2026 to 2036, to the second.
+    for (date, expected) in [
+        (Time::new(2025, 12, 31, 23, 59, 59).unwrap(), Some(CertPathReason::NotYetValid)),
+        (year(2026), None),
+        (year(2036), None),
+        (Time::new(2036, 1, 1, 0, 0, 1).unwrap(), Some(CertPathReason::Expired)),
+    ] {
+        let params = PKIXParameters::new(&anchors, date).with_revocation_enabled(false);
+        let cert_path = CertPath::new(&path);
+        let result = validator.validate(&cert_path, &params);
+        match expected {
+            Some(expected) => assert_eq!(refusal(result), (expected, 1)),
+            None => assert!(result.is_ok()),
+        }
+    }
+
+    // Revocation is on unless turned off, and wants a CRL for every certificate.
+    let without = PKIXParameters::new(&anchors, year(2027));
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&path), &without)),
+        (CertPathReason::UndeterminedRevocationStatus, 1)
+    );
+    let only_root = without.clone().with_crls(&crls[..1]);
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&path), &only_root)),
+        (CertPathReason::UndeterminedRevocationStatus, 0)
+    );
+    assert!(
+        validator.validate(&CertPath::new(&path), &without.with_revocation_enabled(false)).is_ok()
+    );
+
+    // A CRL past its next update, one from another key under the issuer's name, and one
+    // that lists the certificate.
+    let stale = PKIXParameters::new(&anchors, year(2036)).with_crls(&crls);
+    assert!(validator.validate(&CertPath::new(&path), &stale).is_ok());
+    let impostor = Entity::new("CA").crl(&[]);
+    let revoking = chain.ca.crl(&[9, 3]);
+    for (der, expected) in [
+        (&impostor, CertPathReason::UndeterminedRevocationStatus),
+        (&revoking, CertPathReason::Revoked(CRLReason::Unspecified)),
+    ] {
+        let crls = [crls[0].clone(), CertificateList::from_der(der).unwrap()];
+        let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+        assert_eq!(refusal(validator.validate(&CertPath::new(&path), &params)), (expected, 0));
+    }
+
+    // The signature: an algorithm the policy does not list, and a bit changed.
+    let ecdsa_only = [oid::ECDSA_WITH_SHA256];
+    let narrow = params.clone().with_verifier_policy(VerifierPolicy::new().signatures(&ecdsa_only));
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&path), &narrow)),
+        (CertPathReason::AlgorithmConstrained, 1)
+    );
+    let mut bad = chain.ee_der.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    let bad = [Certificate::from_der(&bad).unwrap(), intermediate.clone()];
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&bad), &params)),
+        (CertPathReason::InvalidSignature, 0)
+    );
+
+    // The same key under another name signs the end entity's certificate, and is not its
+    // issuer.
+    let renamed = Entity {
+        name: "Another CA",
+        email: None,
+        pk: chain.ca.pk.clone(),
+        sk: chain.ca.sk.clone(),
+    };
+    let renamed_der = chain.root.issue(&renamed, 4, ca);
+    let wrong = [ee.clone(), Certificate::from_der(&renamed_der).unwrap()];
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&wrong), &params)),
+        (CertPathReason::NameChaining, 0)
+    );
+
+    // Target constraints.
+    for (selector, matches) in [
+        (X509CertSelector::new(), true),
+        (X509CertSelector::new().with_certificate(&ee), true),
+        (X509CertSelector::new().with_certificate(&intermediate), false),
+        (X509CertSelector::new().with_subject(ee.tbs().subject.clone()), true),
+        (X509CertSelector::new().with_subject(ee.tbs().issuer.clone()), false),
+        (X509CertSelector::new().with_issuer(ee.tbs().issuer.clone()), true),
+        (X509CertSelector::new().with_issuer(ee.tbs().subject.clone()), false),
+        (X509CertSelector::new().with_serial_number(Int::new(&[3]).unwrap()), true),
+        (X509CertSelector::new().with_serial_number(Int::new(&[2]).unwrap()), false),
+        // The end entity's certificate has no extensions: any key usage, no key identifier.
+        (X509CertSelector::new().with_key_usage(KeyUsage::digitalSignature), true),
+        (X509CertSelector::new().with_subject_key_identifier(&[1]), false),
+    ] {
+        assert_eq!(selector.matches(&ee), matches, "{selector:?}");
+        assert!(selector.certificate().is_none_or(|c| c == &ee || c == &intermediate));
+        let params = params.clone().with_target_constraints(selector);
+        let cert_path = CertPath::new(&path);
+        let result = validator.validate(&cert_path, &params);
+        if matches {
+            assert!(result.is_ok());
+        } else {
+            assert_eq!(refusal(result), (CertPathReason::TargetConstraints, 0));
+        }
+    }
+    let ca_usage = X509CertSelector::new().with_key_usage(KeyUsage::keyCertSign);
+    assert!(ca_usage.matches(&intermediate));
+    assert!(
+        !X509CertSelector::new().with_key_usage(KeyUsage::digitalSignature).matches(&intermediate)
+    );
+}
+
+#[test]
+fn what_an_issuer_must_be() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+    let validator = CertPathValidator::new();
+
+    // An intermediate with these extensions, an end entity under it, and what is expected.
+    type Extend = fn(ExtensionsBuilder<'_>) -> ExtensionsBuilder<'_>;
+    let cases: [(Extend, Option<CertPathReason>); 5] = [
+        (ca, None),
+        (none, Some(CertPathReason::NotCaCert)),
+        (
+            |e| e.with_basic_constraints(true, BasicConstraints::end_entity()),
+            Some(CertPathReason::NotCaCert),
+        ),
+        (|e| e.with_basic_constraints(true, BasicConstraints::ca()), None),
+        (
+            |e| {
+                e.with_basic_constraints(true, BasicConstraints::ca())
+                    .with_key_usage(true, KeyUsage::digitalSignature | KeyUsage::cRLSign)
+            },
+            None,
+        ),
+    ];
+    for (i, (extend, expected)) in cases.into_iter().enumerate() {
+        let intermediate = Entity::new("CA");
+        let ders = [intermediate.issue(&ee, 3, none), root.issue(&intermediate, 2, extend)];
+        let path = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+        let cert_path = CertPath::new(&path);
+        let result = validator.validate(&cert_path, &params);
+        match (i, expected) {
+            (4, _) => {
+                let e = result.unwrap_err();
+                assert_eq!((e.reason(), e.index()), (&CertPathReason::InvalidKeyUsage, Some(1)));
+            }
+            (_, Some(expected)) => assert_eq!(refusal(result), (expected, 1)),
+            (_, None) => assert!(result.is_ok(), "{i}"),
+        }
+    }
+
+    // A path length constraint of zero allows an end entity and not another CA.
+    let (first, second) = (Entity::new("CA 1"), Entity::new("CA 2"));
+    let zero: Extend = |e| e.with_basic_constraints(true, BasicConstraints::ca_with_path_len(0));
+    let ders =
+        [second.issue(&ee, 4, none), first.issue(&second, 3, ca), root.issue(&first, 2, zero)];
+    let path = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    assert_eq!(
+        refusal(validator.validate(&CertPath::new(&path), &params)),
+        (CertPathReason::PathTooLong, 1)
+    );
+    assert!(validator.validate(&CertPath::new(&path[1..]), &params).is_ok());
+
+    // A critical extension nobody processes, until the caller says it does.
+    let private = Oid::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap();
+    let odd = extend(|e| {
+        e.with_extension(&Extension::new(
+            Oid::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap(),
+            true,
+            &[0x05, 0x00],
+        ))
+    });
+    let der = root.issue(&ee, 5, odd);
+    let path = [Certificate::from_der(&der).unwrap()];
+    let e = validator.validate(&CertPath::new(&path), &params).unwrap_err();
+    assert_eq!((e.reason(), e.index()), (&CertPathReason::UnrecognizedCriticalExtension, Some(0)));
+    let recognized = [private];
+    let params = params.with_recognized_critical_extensions(&recognized);
+    assert!(validator.validate(&CertPath::new(&path), &params).is_ok());
+}
+
+/// The name forms PKITS has no vectors for, and each form's rules: constraints given with
+/// the trust anchor, on an end entity whose subject alternative name is one name.
+#[test]
+fn name_constraint_forms() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let dns = |s: &'static str| GeneralName::DnsName(Ia5String::new(s).unwrap());
+    let mail = |s: &'static str| GeneralName::Rfc822Name(Ia5String::new(s).unwrap());
+    let uri = |s: &'static str| GeneralName::UniformResourceIdentifier(Ia5String::new(s).unwrap());
+    let ip = |b: &'static [u8]| GeneralName::IpAddress(OctetString::new(b));
+
+    // (the subtree's base, a name, whether the name is within it); `None` for a name the
+    // constraint cannot be applied to.
+    let cases = [
+        (dns("example.com"), dns("example.com"), Some(true)),
+        (dns("example.com"), dns("WWW.Example.COM"), Some(true)),
+        (dns("example.com"), dns("badexample.com"), Some(false)),
+        (dns("example.com"), dns("example.org"), Some(false)),
+        (dns(".example.com"), dns("www.example.com"), Some(true)),
+        (dns(".example.com"), dns("example.com"), Some(false)),
+        (dns(""), dns("anything.test"), Some(true)),
+        (mail("root@example.com"), mail("root@EXAMPLE.com"), Some(true)),
+        (mail("root@example.com"), mail("Root@example.com"), Some(false)),
+        (mail("example.com"), mail("a@example.com"), Some(true)),
+        (mail("example.com"), mail("a@mail.example.com"), Some(false)),
+        (mail(".example.com"), mail("a@mail.example.com"), Some(true)),
+        (mail(".example.com"), mail("a@example.com"), Some(false)),
+        (mail("example.com"), mail("not an address"), None),
+        (uri("host.example.com"), uri("https://host.example.com/a?b#c"), Some(true)),
+        (uri("host.example.com"), uri("https://user@HOST.example.com:8443/"), Some(true)),
+        (uri("host.example.com"), uri("https://other.example.com/"), Some(false)),
+        (uri(".example.com"), uri("ldap://my.host.example.com"), Some(true)),
+        (uri(".example.com"), uri("https://example.com/"), Some(false)),
+        (uri(".example.com"), uri("https://192.0.2.1/"), None),
+        (uri(".example.com"), uri("https://[2001:db8::1]/"), None),
+        (uri(".example.com"), uri("urn:example:a"), None),
+        (ip(&[192, 0, 2, 0, 255, 255, 255, 0]), ip(&[192, 0, 2, 77]), Some(true)),
+        (ip(&[192, 0, 2, 0, 255, 255, 255, 0]), ip(&[192, 0, 3, 77]), Some(false)),
+        (
+            ip(&[192, 0, 2, 0, 255, 255, 255, 0]),
+            ip(&[0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+            Some(false),
+        ),
+        (ip(&[192, 0, 2, 0, 255, 255, 255]), ip(&[192, 0, 2, 77]), None),
+        (ip(&[192, 0, 2, 0, 255, 255, 255, 0]), ip(&[192, 0, 2]), None),
+        // A form with no rules here cannot be constrained.
+        (GeneralName::RegisteredId(oid::ID_CE), GeneralName::RegisteredId(oid::ID_CE), None),
+    ];
+    for (i, (base, name, within)) in cases.into_iter().enumerate() {
+        let names = [name];
+        let alt =
+            extend(move |e| e.with_subject_alt_name(false, &GeneralNames::from_slice(&names)));
+        let der = root.issue(&ee, 2, alt);
+        let path = [Certificate::from_der(&der).unwrap()];
+        let subtrees = [GeneralSubtree::new(base)];
+        let subtrees = GeneralSubtrees::from_slice(&subtrees);
+        // Of another form: says nothing of the name.
+        let other = [GeneralSubtree::new(GeneralName::RegisteredId(oid::ID_CE_KEY_USAGE))];
+        let other = GeneralSubtrees::from_slice(&other);
+        let is_other = i == 27;
+        for (constraints, valid) in [
+            (
+                NameConstraints {
+                    permitted_subtrees: Some(subtrees.clone()),
+                    excluded_subtrees: None,
+                },
+                within,
+            ),
+            (
+                NameConstraints { permitted_subtrees: None, excluded_subtrees: Some(subtrees) },
+                within.map(|within| !within),
+            ),
+            (
+                NameConstraints {
+                    permitted_subtrees: Some(other.clone()),
+                    excluded_subtrees: Some(other),
+                },
+                if is_other { None } else { Some(true) },
+            ),
+        ] {
+            let excludes = constraints.excluded_subtrees.is_some();
+            let anchors =
+                [TrustAnchor::from_certificate(&root_cert).with_name_constraints(constraints)];
+            assert!(anchors[0].name_constraints().is_some());
+            let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+            let cert_path = CertPath::new(&path);
+            let result = CertPathValidator::new().validate(&cert_path, &params);
+            if valid == Some(true) {
+                assert!(result.is_ok(), "case {i}, excluded {excludes}: {result:?}");
+            } else {
+                assert_eq!(refusal(result), (CertPathReason::InvalidName, 0), "case {i}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_the_builder_will_not_build() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let (ee, intermediate) = (
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    );
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let pool = [intermediate.clone(), ee.clone()];
+    let params = PKIXParameters::new(&anchors, year(2027))
+        .with_certificates(&pool)
+        .with_revocation_enabled(false);
+    let builder = CertPathBuilder::new();
+    let target = || X509CertSelector::new().with_certificate(&ee);
+    let build = |params: &PKIXBuilderParameters<'_, '_>, room: usize| {
+        let mut storage = [const { None }; 4];
+        let e = builder.build(params, &mut storage[..room]).map(|r| r.cert_path().len());
+        e.map_err(|e| (e.to_string(), e.index()))
+    };
+    let no_path = Err(("no path to a trust anchor".to_string(), None));
+
+    assert_eq!(build(&PKIXBuilderParameters::new(params.clone(), target()), 4), Ok(2));
+    assert_eq!(build(&PKIXBuilderParameters::new(params.clone(), target()), 2), Ok(2));
+    // No room for the intermediate, and none allowed.
+    assert_eq!(build(&PKIXBuilderParameters::new(params.clone(), target()), 1), no_path);
+    assert_eq!(build(&PKIXBuilderParameters::new(params.clone(), target()), 0), no_path);
+    let direct = PKIXBuilderParameters::new(params.clone(), target()).with_max_path_length(Some(0));
+    assert_eq!(build(&direct, 4), no_path);
+    let one = PKIXBuilderParameters::new(params.clone(), target()).with_max_path_length(Some(1));
+    assert_eq!(build(&one, 4), Ok(2));
+    let unbounded = PKIXBuilderParameters::new(params.clone(), target()).with_max_path_length(None);
+    assert_eq!(build(&unbounded, 4), Ok(2));
+
+    // No certificate to be the target, and no issuer for it.
+    let nobody = X509CertSelector::new().with_serial_number(Int::new(&[99]).unwrap());
+    assert_eq!(
+        build(&PKIXBuilderParameters::new(params.clone(), nobody), 4),
+        Err(("no target certificate".to_string(), None))
+    );
+    let alone = params.clone().with_certificates(&pool[1..]);
+    assert_eq!(build(&PKIXBuilderParameters::new(alone, target()), 4), no_path);
+
+    // A path that is found and refused reports the validator's reason.
+    let late = PKIXParameters::new(&anchors, year(2040))
+        .with_certificates(&pool)
+        .with_revocation_enabled(false);
+    assert_eq!(
+        build(&PKIXBuilderParameters::new(late, target()), 4),
+        Err(("certificate 1: expired".to_string(), Some(1)))
+    );
+
+    // Two certificates for the CA's name, the first to be tried under a key that did not
+    // sign: the builder goes on to the second.
+    let other = Entity::new("CA");
+    let other_der = chain.root.issue(&other, 7, ca);
+    let pool = [Certificate::from_der(&other_der).unwrap(), intermediate, ee.clone()];
+    let params = params.with_certificates(&pool);
+    let mut storage = [const { None }; 4];
+    let built = builder.build(&PKIXBuilderParameters::new(params, target()), &mut storage).unwrap();
+    assert_eq!(built.cert_path().get(1), Some(&pool[1]));
+}
+
+/// What a CRL's dates and its order among the others do.
+#[test]
+fn crl_dates_and_order() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let validate = |ca_crls: &[Vec<u8>]| {
+        let mut crls = vec![CertificateList::from_der(&chain.crl_ders[0]).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+        let cert_path = CertPath::new(&path);
+        CertPathValidator::new().validate(&cert_path, &params).map(|_| ())
+    };
+    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
+    let revoked = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
+    let clean = chain.ca.crl(&[]);
+    assert!(validate(std::slice::from_ref(&clean)).is_ok());
+
+    // Without a next update, and issued after the date: not used.
+    assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2026, None, 2026)])), undetermined);
+    assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2028, Some(2036), 2026)])), undetermined);
+    // An entry dated after the date does not revoke yet; one dated at it does.
+    assert!(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2028)]).is_ok());
+    assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2027)])), revoked);
+    // A CRL that lists the certificate is found on either side of one that does not.
+    let listing = chain.ca.crl(&[3]);
+    assert_eq!(refusal(validate(&[clean.clone(), listing.clone()])), revoked);
+    assert_eq!(refusal(validate(&[listing, clean])), revoked);
+}
+
+/// A CA rolls its key over with a self-issued certificate, and revokes that certificate.
+/// A CRL signed with the revoked certificate's key does not clear it.
+#[test]
+fn a_certificate_does_not_sign_the_crl_that_clears_it() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let (old, new) = (Entity::new("CA"), Entity::new("CA"));
+    let root_der = root.issue(&root, 1, ca);
+    let ders = [new.issue(&ee, 4, none), old.issue(&new, 3, ca), root.issue(&old, 2, ca)];
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let path = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let root_crl = root.crl(&[]);
+    let validate = |ca_crls: &[&Vec<u8>]| {
+        let mut crls = vec![CertificateList::from_der(&root_crl).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+        let cert_path = CertPath::new(&path);
+        CertPathValidator::new().validate(&cert_path, &params).map(|_| ())
+    };
+    let (legitimate, forged) = (old.crl(&[3]), new.crl(&[]));
+    let revoked = (CertPathReason::Revoked(CRLReason::Unspecified), 1);
+    assert_eq!(refusal(validate(&[&forged, &legitimate])), revoked);
+    assert_eq!(refusal(validate(&[&legitimate, &forged])), revoked);
+    assert_eq!(refusal(validate(&[&forged])), (CertPathReason::UndeterminedRevocationStatus, 1));
+    // Not revoked, the old key's CRL serves the new certificate and the new key's the
+    // end entity's: a key above a certificate in its path signs for it.
+    assert!(validate(&[&old.crl(&[])]).is_ok());
+    assert!(validate(&[&new.crl(&[]), &old.crl(&[9])]).is_ok());
+}
+
+/// Certificates that lead nowhere do not keep the builder: twelve self-issued certificates
+/// of the target's issuer, which make more paths than can be walked, and no trust anchor
+/// of that name.
+#[test]
+fn the_search_is_bounded() {
+    let (root, x, ee) = (Entity::new("Root"), Entity::new("X"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let ee_der = x.issue(&ee, 100, none);
+    let ders: Vec<_> = (1..=12).map(|serial| x.issue(&x, serial, ca)).collect();
+    let mut pool: Vec<_> = ders.iter().map(|der| Certificate::from_der(der).unwrap()).collect();
+    pool.push(Certificate::from_der(&ee_der).unwrap());
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let params = PKIXParameters::new(&anchors, year(2027))
+        .with_certificates(&pool)
+        .with_revocation_enabled(false);
+    let selector = X509CertSelector::new().with_certificate(&pool[12]);
+    let params = PKIXBuilderParameters::new(params, selector).with_max_path_length(None);
+    let mut storage = [const { None }; 16];
+    let built = CertPathBuilder::new().build(&params, &mut storage).map(|_| ());
+    assert_eq!(refusal(built), (CertPathReason::NoPath, usize::MAX));
+    let built = CertPathBuilder::new().build_vec_backed(&params).map(|_| ());
+    assert_eq!(refusal(built), (CertPathReason::NoPath, usize::MAX));
+}
+
+/// Names that a comparison of their text would pass wrongly: other spellings of a host,
+/// the wildcard label, and a mail address in the subject beside other alternative names.
+#[test]
+fn name_constraints_are_not_stepped_around() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let dns = |s: &'static str| GeneralName::DnsName(Ia5String::new(s).unwrap());
+    let mail = |s: &'static str| GeneralName::Rfc822Name(Ia5String::new(s).unwrap());
+    let uri = |s: &'static str| GeneralName::UniformResourceIdentifier(Ia5String::new(s).unwrap());
+    let validate = |subject: &Entity, name: GeneralName<'_>, base: GeneralName<'_>, excluded| {
+        let names = [name];
+        let alt =
+            extend(move |e| e.with_subject_alt_name(false, &GeneralNames::from_slice(&names)));
+        let der = root.issue(subject, 2, alt);
+        let path = [Certificate::from_der(&der).unwrap()];
+        let subtrees = [GeneralSubtree::new(base)];
+        let subtrees = Some(GeneralSubtrees::from_slice(&subtrees));
+        let constraints = if excluded {
+            NameConstraints { permitted_subtrees: None, excluded_subtrees: subtrees }
+        } else {
+            NameConstraints { permitted_subtrees: subtrees, excluded_subtrees: None }
+        };
+        let anchors =
+            [TrustAnchor::from_certificate(&root_cert).with_name_constraints(constraints)];
+        let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+        let cert_path = CertPath::new(&path);
+        CertPathValidator::new().validate(&cert_path, &params).is_ok()
+    };
+
+    // (the name, the subtree's base, accepted with it excluded, accepted with it permitted)
+    let cases = [
+        // A trailing period, an empty label and a character no host has: refused.
+        (dns("www.example.com."), dns("example.com"), false, false),
+        (dns("example.com."), dns("example.com"), false, false),
+        (dns("www..example.com"), dns("example.com"), false, false),
+        (dns("www.example.com"), dns("example.com."), false, false),
+        (mail("a@example.com."), mail("example.com"), false, false),
+        (uri("https://www.example.com./"), uri(".example.com"), false, false),
+        (uri("https://www.example.com\\@other.test/"), uri("www.example.com"), false, false),
+        (uri("https://www.exa mple.com/"), uri("www.example.com"), false, false),
+        // The wildcard: every name it stands for is in the subtree, some are, none is.
+        (dns("*.example.com"), dns("example.com"), false, true),
+        (dns("*.example.com"), dns("www.example.com"), false, false),
+        (dns("*.example.com"), dns("a.www.example.com"), false, false),
+        (dns("*.example.com"), dns("example.org"), true, false),
+        (dns("*.example.com"), dns("ample.com"), true, false),
+        (dns("*.www.example.com"), dns(".example.com"), false, true),
+        (dns("*"), dns("example.com"), false, false),
+        (dns("w*.example.com"), dns("example.com"), false, false),
+    ];
+    for (i, (name, base, with_excluded, with_permitted)) in cases.into_iter().enumerate() {
+        assert_eq!(validate(&ee, name.clone(), base.clone(), true), with_excluded, "{i} excluded");
+        assert_eq!(validate(&ee, name, base, false), with_permitted, "{i} permitted");
+    }
+
+    // An address in the subject is held to a mail constraint when the alternative names
+    // have no address, and not when they have one.
+    let with_address = Entity { email: Some("a@evil.test"), ..Entity::new("EE") };
+    assert!(!validate(&with_address, dns("host.test"), mail("evil.test"), true));
+    assert!(validate(&with_address, dns("host.test"), mail("other.test"), true));
+    assert!(!validate(&with_address, dns("host.test"), mail("other.test"), false));
+    assert!(validate(&with_address, mail("b@good.test"), mail("evil.test"), true));
+    assert!(validate(&with_address, dns("host.test"), dns("evil.test"), true));
+}

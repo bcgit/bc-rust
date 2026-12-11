@@ -1,0 +1,160 @@
+//! The validator against NIST's Public Key Interoperability Test Suite (PKITS), Certification
+//! Path Validation, version 1.0.1: the certificates and CRLs of `PKITS_data.zip`, from
+//! bc-test-data/PKITS/2011, and in `certpath_pkits_cases.in` each test of Section 4 with its
+//! certification path, its settings and whether "The path should validate successfully",
+//! taken from the text of `PKITS.pdf`.
+#![cfg(all(feature = "rsa", feature = "std"))]
+
+use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::certpath::{
+    CertPath, CertPathBuilder, CertPathError, CertPathValidator, PKIXBuilderParameters,
+    PKIXParameters, TrustAnchor, X509CertSelector,
+};
+use bouncycastle_pkix::x509::{Certificate, CertificateList, Time};
+
+struct Case {
+    id: &'static str,
+    name: &'static str,
+    /// The certificates after the trust anchor's, in the specification's order: the
+    /// target last.
+    path: &'static [&'static str],
+    crls: &'static [&'static str],
+    explicit_policy: bool,
+    policy_mapping_inhibit: bool,
+    any_policy_inhibit: bool,
+    /// The `n` of each NIST-test-policy-`n` in the initial-policy-set; empty for any-policy.
+    policies: &'static [u8],
+    valid: bool,
+}
+
+const CASES: &[Case] = &include!("certpath_pkits_cases.in");
+
+/// The tests whose paths are valid and are refused here, for a feature this module says it
+/// does not have.
+const NOT_SERVED: &[(&str, &str)] = &[
+    ("4.1.4", "DSA signatures"),
+    ("4.1.5", "DSA signatures, with parameters inherited from the issuer's key"),
+];
+
+const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bc-test-data/PKITS/2011");
+
+fn read(kind: &str, name: &str) -> Vec<u8> {
+    let extension = if kind == "certs" { "crt" } else { "crl" };
+    let path = format!("{DATA}/{kind}/{name}.{extension}");
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn policy(n: u8) -> Oid<'static> {
+    // 2.16.840.1.101.3.2.1.48.n
+    const POLICIES: [[u8; 9]; 6] = {
+        let mut all = [[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x02, 0x01, 0x30]; 6];
+        let _ = &mut all;
+        all
+    };
+    static ENCODED: [[u8; 10]; 6] = {
+        let mut all = [[0u8; 10]; 6];
+        let mut i = 0;
+        while i < 6 {
+            let mut j = 0;
+            while j < 9 {
+                all[i][j] = POLICIES[i][j];
+                j += 1;
+            }
+            all[i][9] = i as u8 + 1;
+            i += 1;
+        }
+        all
+    };
+    Oid::new(&ENCODED[usize::from(n) - 1]).unwrap()
+}
+
+struct Outcomes {
+    /// The validator's, over the certificates in the order the specification lists them.
+    validated: Result<(), CertPathError>,
+    /// The builder's, for the last certificate listed out of the others.
+    built: Result<usize, CertPathError>,
+}
+
+/// Runs one case through the validator and the builder.
+fn run(case: &Case) -> Option<Outcomes> {
+    let root_der = read("certs", "TrustAnchorRootCertificate");
+    let root = Certificate::from_der(&root_der).unwrap();
+    let ders: Vec<Vec<u8>> = case.path.iter().rev().map(|name| read("certs", name)).collect();
+    let crl_ders: Vec<Vec<u8>> = case.crls.iter().map(|name| read("crls", name)).collect();
+    // A certificate that does not decode is not one a path can be valid with, and a CRL
+    // that does not is one that cannot be used.
+    let decoded: Result<Vec<_>, _> = ders.iter().map(|der| Certificate::from_der(der)).collect();
+    let certificates = decoded.ok()?;
+    let crls: Vec<_> =
+        crl_ders.iter().filter_map(|der| CertificateList::from_der(der).ok()).collect();
+    let policies: Vec<_> = case.policies.iter().map(|n| policy(*n)).collect();
+
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let params = PKIXParameters::new(&anchors, date())
+        .with_certificates(&certificates[1..])
+        .with_crls(&crls)
+        .with_initial_policies(&policies)
+        .with_explicit_policy_required(case.explicit_policy)
+        .with_policy_mapping_inhibited(case.policy_mapping_inhibit)
+        .with_any_policy_inhibited(case.any_policy_inhibit);
+
+    let cert_path = CertPath::new(&certificates);
+    assert!(!cert_path.is_validated());
+    let validated = CertPathValidator::new().validate(&cert_path, &params).map(|result| {
+        assert!(result.cert_path().is_validated());
+        assert_eq!(result.cert_path().len(), certificates.len());
+        assert_eq!(result.public_key(), &certificates[0].tbs().subject_public_key_info);
+        assert_eq!(result.trust_anchor().trusted_cert(), Some(&root));
+    });
+
+    let selector = X509CertSelector::new().with_certificate(&certificates[0]);
+    let builder_params = PKIXBuilderParameters::new(params, selector);
+    let mut storage = [const { None }; 8];
+    let built = CertPathBuilder::new().build(&builder_params, &mut storage).map(|result| {
+        assert!(result.cert_path().is_validated());
+        assert_eq!(result.cert_path().target(), Some(&certificates[0]));
+        // The validator accepts the path the builder found, the CRL signers' paths it
+        // has to build for itself included.
+        let again: Vec<_> = result.cert_path().certificates().cloned().collect();
+        let again = CertPath::new(&again);
+        let validated = CertPathValidator::new().validate(&again, builder_params.parameters());
+        assert!(validated.is_ok(), "{}: {:?}", case.id, validated.err());
+        result.cert_path().len()
+    });
+    let on_heap = CertPathBuilder::new().build_vec_backed(&builder_params);
+    assert_eq!(on_heap.map(|result| result.cert_path().len()), built, "{}", case.id);
+    Some(Outcomes { validated, built })
+}
+
+fn date() -> Time {
+    Time::new(2020, 6, 1, 12, 0, 0).unwrap()
+}
+
+#[test]
+fn every_case_has_the_expected_result() {
+    if !std::path::Path::new(DATA).is_dir() {
+        eprintln!("warning: bc-test-data not found at {DATA}; skipping");
+        return;
+    }
+    let mut wrong = Vec::new();
+    for case in CASES {
+        let not_served = NOT_SERVED.iter().any(|(id, _)| *id == case.id);
+        let expected = case.valid && !not_served;
+        let Some(outcomes) = run(case) else {
+            if expected {
+                wrong.push(format!("{} {}: does not decode", case.id, case.name));
+            }
+            continue;
+        };
+        if outcomes.built.is_ok() != expected {
+            wrong.push(format!("{} {}: built {:?}", case.id, case.name, outcomes.built));
+        }
+        // The validator is given every certificate listed, which is more than the path
+        // where the list has the certificate of a CRL's signer in it.
+        let whole = outcomes.built.as_ref().is_ok_and(|len| *len == case.path.len());
+        if outcomes.validated.is_ok() != (expected && whole) {
+            wrong.push(format!("{} {}: validated {:?}", case.id, case.name, outcomes.validated));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), CASES.len(), wrong.join("\n"));
+}

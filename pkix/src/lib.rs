@@ -1,5 +1,7 @@
 //! ASN.1 and the public-key infrastructure formats built on it: [`asn1`], a BER and DER library
-//! that needs no allocator; [`x509`], X.509 v3 certificates (RFC 5280); [`cms`], the
+//! that needs no allocator; [`x509`], X.509 v3 certificates (RFC 5280); `certpath`, the
+//! validation and building of certification paths (RFC 5280 Section 6), with any of the
+//! signature features; [`cms`], the
 //! Cryptographic Message Syntax's signed-data (RFC 5652); [`pkcs`], PKCS #8's private key
 //! wrapper (RFC 5958); `pkcs12`, PKCS #12 key stores (RFC 7292), with the `pbe` feature;
 //! [`tsp`], the Time-Stamp Protocol (RFC 3161); [`crmf`], the Certificate Request Message
@@ -28,6 +30,8 @@ mod error;
 mod scratch;
 
 pub mod asn1;
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+pub mod certpath;
 pub mod cmp;
 pub mod cms;
 pub mod crmf;
