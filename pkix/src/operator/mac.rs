@@ -331,7 +331,7 @@ fn password_based_key<H: MacHash>(
 
 /// RFC 8018 Section 7.1.1 step 3: `DK = KDF (P, S, c, dkLen)` with PBKDF2 under HMAC over
 /// `H`.
-fn pbkdf2_key<H: MacHash>(
+pub(crate) fn pbkdf2_key<H: MacHash>(
     password: &(impl KeyMaterialTrait + ?Sized),
     salt: &[u8],
     iterations: NonZeroU32,
@@ -344,12 +344,12 @@ fn pbkdf2_key<H: MacHash>(
 
 /// `algorithm` with NULL parameters, the form RFC 4231 Section 3.1 has for HMAC ("the
 /// 'parameter' component SHOULD be present but have type NULL").
-const fn with_null(algorithm: Oid<'static>) -> AlgorithmIdentifier<'static> {
+pub(crate) const fn with_null(algorithm: Oid<'static>) -> AlgorithmIdentifier<'static> {
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Null(Null)) }
 }
 
 /// Encodes `parameters` into `scratch` and returns `algorithm` with them, borrowed from it.
-fn identifier_in<'s>(
+pub(crate) fn identifier_in<'s>(
     algorithm: Oid<'static>,
     parameters: &impl crate::asn1::Encode,
     scratch: &'s mut [u8],
@@ -516,7 +516,7 @@ impl<'s, H: MacHash> MacCalculator<'s> for PBMAC1Calculator<'s, H> {
 
 /// The hash an identifier names, with absent or NULL parameters.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Sha2 {
+pub(crate) enum Sha2 {
     SHA224,
     SHA256,
     SHA384,
@@ -542,7 +542,7 @@ impl Sha2 {
         Self::named_by(algorithm, [&ID_SHA224, &ID_SHA256, &ID_SHA384, &ID_SHA512])
     }
 
-    fn hmac(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PkixError> {
+    pub(crate) fn hmac(algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PkixError> {
         Self::named_by(
             algorithm,
             [
@@ -579,12 +579,25 @@ impl Sha2 {
 pub struct PasswordMacVerifierProvider<'k, K: KeyMaterialTrait + ?Sized> {
     password: &'k K,
     max_iterations: u32,
+    key_length_required: bool,
 }
 
 impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMacVerifierProvider<'k, K> {
     /// A provider over `password`, accepting up to [`DEFAULT_MAX_ITERATIONS`].
     pub const fn new(password: &'k K) -> Self {
-        PasswordMacVerifierProvider { password, max_iterations: DEFAULT_MAX_ITERATIONS }
+        PasswordMacVerifierProvider {
+            password,
+            max_iterations: DEFAULT_MAX_ITERATIONS,
+            key_length_required: false,
+        }
+    }
+
+    /// Refuses PBMAC1 whose PBKDF2 parameters leave out `keyLength`, as a PKCS #12 file's
+    /// MAC must be refused (RFC 9579 Section 5: "Implementations MUST NOT accept PBKDF2 KDF
+    /// with PBKDF2-params that omit the keyLength field").
+    pub const fn with_key_length_required(mut self) -> Self {
+        self.key_length_required = true;
+        self
     }
 
     /// Accepts up to `max_iterations`: the work a message may ask of this verifier.
@@ -630,6 +643,9 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMacVerifierProvider<'k, K> {
         let iterations = NonZeroU32::new(iterations).ok_or(PkixError::NotAcceptedByPolicy)?;
         // "The key length ... for the underlying message authentication scheme depend[s] on
         // the scheme": absent, it is the MAC's output length, and no longer than a key here.
+        if self.key_length_required && kdf.parameters.key_length.is_none() {
+            return Err(PkixError::NotAcceptedByPolicy);
+        }
         let len = kdf.parameters.key_length.map_or(mac.output_len(), |len| len as usize);
         if !(MIN_PBMAC1_KEY_LEN..=MAX_MAC_LEN).contains(&len) {
             return Err(PkixError::NotAcceptedByPolicy);

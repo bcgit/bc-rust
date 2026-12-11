@@ -1,13 +1,14 @@
-//! ASN.1 and the public-key infrastructure formats built on it: [`asn1`], a BER and DER
-//! library that needs no allocator; [`x509`], X.509 v3 certificates (RFC 5280); [`cms`], the
+//! ASN.1 and the public-key infrastructure formats built on it: [`asn1`], a BER and DER library
+//! that needs no allocator; [`x509`], X.509 v3 certificates (RFC 5280); [`cms`], the
 //! Cryptographic Message Syntax's signed-data (RFC 5652); [`pkcs`], PKCS #8's private key
-//! wrapper (RFC 5958); [`tsp`], the Time-Stamp Protocol (RFC 3161); [`crmf`], the
-//! Certificate Request Message Format (RFC 4211); [`cmp`], the Certificate Management
-//! Protocol (RFC 9810) and its lightweight profile (RFC 9483); `ers`, the Evidence Record
-//! Syntax (RFC 4998), with the `digest` feature; [`pem`], their textual encoding (RFC
-//! 7468); and [`operator`], the signers, verifiers and ciphers they are made and checked
-//! with. Each module's documentation has its own usage, with the workspace's signature
-//! algorithms bound to their identifiers behind the `ecdsa`, `mldsa` and `rsa` features.
+//! wrapper (RFC 5958); `pkcs12`, PKCS #12 key stores (RFC 7292), with the `pbe` feature;
+//! [`tsp`], the Time-Stamp Protocol (RFC 3161); [`crmf`], the Certificate Request Message
+//! Format (RFC 4211); [`cmp`], the Certificate Management Protocol (RFC 9810) and its
+//! lightweight profile (RFC 9483); `ers`, the Evidence Record Syntax (RFC 4998), with the
+//! `digest` feature; [`pem`], their textual encoding (RFC 7468); and [`operator`], the signers,
+//! verifiers and ciphers they are made and checked with. Each module's documentation has its
+//! own usage, with the workspace's signature algorithms bound to their identifiers behind the
+//! `ecdsa`, `mldsa` and `rsa` features.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -35,6 +36,8 @@ pub mod ers;
 pub mod operator;
 pub mod pem;
 pub mod pkcs;
+#[cfg(feature = "pbe")]
+pub mod pkcs12;
 pub mod tsp;
 pub mod x509;
 

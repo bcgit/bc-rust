@@ -1,10 +1,15 @@
-//! `PrivateKeyInfo`, PKCS #8 as RFC 5958 Section 2 gives it.
+//! `PrivateKeyInfo` and `EncryptedPrivateKeyInfo`, PKCS #8 as RFC 5958 Sections 2 and 3 give
+//! them.
 
 use core::fmt;
 
 use crate::PkixError;
-use crate::asn1::{Asn1, BitString, Config, OctetString, SetOf, SliceReader, encode_to_slice};
+use crate::asn1::codec::Identifier;
+use crate::asn1::{
+    Asn1, BitString, Config, Encode, OctetString, SetOf, SliceReader, Tag, Writer, encode_to_slice,
+};
 use crate::cms::Attribute;
+use crate::operator::{PasswordDecryptor, PasswordEncryptor, zeroized_on_error};
 use crate::x509::AlgorithmIdentifier;
 
 /// `OneAsymmetricKey ::= SEQUENCE { version Version, privateKeyAlgorithm
@@ -98,7 +103,6 @@ impl<'a> PrivateKeyInfo<'a> {
     /// # Errors
     /// [`PkixError::Asn1`] if a value cannot be encoded.
     pub fn encoded_len(&self) -> Result<usize, PkixError> {
-        use crate::asn1::Encode;
         Ok(Encode::encoded_len(self)?)
     }
 
@@ -120,6 +124,58 @@ impl<'a> PrivateKeyInfo<'a> {
     }
 }
 
+impl PrivateKeyInfo<'_> {
+    /// Encrypts the DER encoding with `encryptor` and writes the DER
+    /// [`EncryptedPrivateKeyInfo`] into the front of `out`, zeroized first and left so on
+    /// every error, returning its length. `out` is also the working space the plaintext
+    /// encoding is laid out in before it is encrypted, so it must be longer than the
+    /// result by [`encoded_len`](Self::encoded_len); that part is zeroized again before
+    /// returning.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if `out` is too small or a value cannot be encoded, and the
+    /// encryptor's errors.
+    pub fn encrypt_out<'s>(
+        &self,
+        encryptor: impl PasswordEncryptor<'s>,
+        out: &mut [u8],
+    ) -> Result<usize, PkixError> {
+        zeroized_on_error(out, |out| {
+            let plain_len = Encode::encoded_len(self)?;
+            let algorithm = encryptor.algorithm_identifier();
+            let encrypted_len = encryptor.encrypted_len(plain_len);
+            let octets = Identifier { tag: Tag::OCTET_STRING, constructed: false };
+            let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+            let (header_len, total) = {
+                let mut writer = Writer::new(&mut *out);
+                let octets_len = crate::asn1::header_len(Tag::OCTET_STRING, false, encrypted_len)
+                    .saturating_add(encrypted_len);
+                let content = Encode::encoded_len(&algorithm)?.saturating_add(octets_len);
+                writer.write_header(sequence, content as u64)?;
+                writer.write(&algorithm)?;
+                writer.write_header(octets, encrypted_len as u64)?;
+                (writer.position(), writer.position().saturating_add(encrypted_len))
+            };
+            let required = total.saturating_add(plain_len);
+            let too_small = || {
+                crate::asn1::Error::new(crate::asn1::ErrorKind::InsufficientSize { required }, 0)
+            };
+            let (front, work) = out.split_at_mut_checked(total).ok_or_else(too_small)?;
+            let plain = work.get_mut(..plain_len).ok_or_else(too_small)?;
+            encode_to_slice(self, &mut *plain)?;
+            let target = front.get_mut(header_len..).unwrap_or_default();
+            let result = encryptor.encrypt_out(plain, target);
+            plain.fill(0);
+            if result? != encrypted_len {
+                return Err(PkixError::InvalidForCreation(
+                    "an encryptor that did not write the length it gave",
+                ));
+            }
+            Ok(total)
+        })
+    }
+}
+
 impl fmt::Debug for PrivateKeyInfo<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PrivateKeyInfo")
@@ -129,5 +185,47 @@ impl fmt::Debug for PrivateKeyInfo<'_> {
             .field("has_attributes", &self.attributes.is_some())
             .field("has_public_key", &self.public_key.is_some())
             .finish()
+    }
+}
+
+/// `EncryptedPrivateKeyInfo ::= SEQUENCE { encryptionAlgorithm
+/// EncryptionAlgorithmIdentifier, encryptedData EncryptedData }`, with `EncryptedData ::=
+/// OCTET STRING`, the encryption of a [`PrivateKeyInfo`] (RFC 5958 Section 3). One is made
+/// with [`PrivateKeyInfo::encrypt_out`].
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct EncryptedPrivateKeyInfo<'a> {
+    /// It "identifies the algorithm under which the private-key information is encrypted".
+    pub encryption_algorithm: AlgorithmIdentifier<'a>,
+    /// "The result of encrypting the private-key information (i.e., the PrivateKeyInfo)".
+    pub encrypted_data: OctetString<'a>,
+}
+
+impl<'a> EncryptedPrivateKeyInfo<'a> {
+    /// Decodes a DER `EncryptedPrivateKeyInfo`, the whole of `der`.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+        let mut reader = SliceReader::new(der, &Config::DER);
+        let key = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(key)
+    }
+
+    /// Decrypts with `decryptor` into the front of `out`, which must be at least as long
+    /// as the encrypted data, and returns the length of what [`PrivateKeyInfo::from_der`]
+    /// then reads there; `out` is zeroized first and left so on every error. What is
+    /// written is the private key: clearing `out` after use is the caller's.
+    ///
+    /// # Errors
+    /// Those of [`PasswordDecryptor::decrypt_out`]. A wrong password that happens to
+    /// leave valid padding is not an error here, and shows as a `PrivateKeyInfo` that does
+    /// not decode.
+    pub fn decrypt_out(
+        &self,
+        decryptor: &impl PasswordDecryptor,
+        out: &mut [u8],
+    ) -> Result<usize, PkixError> {
+        decryptor.decrypt_out(&self.encryption_algorithm, self.encrypted_data.as_bytes(), out)
     }
 }

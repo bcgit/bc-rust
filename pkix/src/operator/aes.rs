@@ -165,6 +165,26 @@ where
             <<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc as FromKeyMaterial<KEY_LEN>>::KEY_TYPE;
         let key =
             KeyMaterial::<KEY_LEN>::from_rng_as_type(rng, KEY_LEN, key_type).map_err(key_error)?;
+        Self::with_key(mode, key, rng)
+    }
+
+    /// An encryptor in `mode` under `key`, a key derived for the one message, with a fresh
+    /// IV from `rng`.
+    #[cfg(feature = "pbe")]
+    pub(crate) fn from_key_bytes(
+        mode: AesMode,
+        key: &[u8],
+        rng: &mut dyn RNG,
+    ) -> Result<Self, PkixError> {
+        let key = key_material::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc, KEY_LEN>(key)?;
+        Self::with_key(mode, key, rng)
+    }
+
+    fn with_key(
+        mode: AesMode,
+        key: KeyMaterial<KEY_LEN>,
+        rng: &mut dyn RNG,
+    ) -> Result<Self, PkixError> {
         let mut iv = [0u8; BLOCK_LEN];
         rng.next_bytes_out(&mut iv)
             .map_err(|_| PkixError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;

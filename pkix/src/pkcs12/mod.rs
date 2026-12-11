@@ -1,0 +1,163 @@
+//! PKCS #12 (RFC 7292), the personal information exchange syntax: a file of private keys,
+//! certificates and CRLs, encrypted and authenticated under a password, with the PBMAC1
+//! integrity protection of RFC 9579.
+//!
+//! What is served is password integrity mode with password privacy:
+//!
+//! | | Written | Read |
+//! | --- | --- | --- |
+//! | Encryption | PBES2: PBKDF2 under HMAC with SHA-2, AES-256 in CBC ([`PBES2Encryptor`]) | the same at any AES key length, and `pbeWithSHAAnd3-KeyTripleDES-CBC` |
+//! | MAC | PBMAC1 ([`Pkcs12Pbmac1`]), or HMAC with SHA-224, SHA-256, SHA-384 or SHA-512 keyed as RFC 7292 Appendix B has it ([`Pkcs12Mac`]) | the same, and the second with SHA-1 |
+//!
+//! RC2, RC4 and two-key triple-DES are not served, nor the public-key modes
+//! (`authSafe` as signed-data, a `SafeContents` in enveloped-data). A file is read as DER:
+//! one written in BER with indefinite lengths, as Bouncy Castle Java writes by default, is
+//! refused until it is re-encoded.
+//!
+//! # Usage Examples
+//!
+//! A file is built from the inside out: [`SafeContentsBuilder`] makes each `SafeContents`
+//! from its bags, and [`PfxBuilder`] puts them, encrypted or not, under a MAC. Here the
+//! key is encrypted in its own bag and the certificate's `SafeContents` is encrypted
+//! whole, which is the layout most writers use:
+//!
+//! ```
+//! use core::num::NonZeroU32;
+//! use bouncycastle_digest::sha2::SHA256;
+//! use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
+//! use bouncycastle_pkix::pkcs::PrivateKeyInfo;
+//! use bouncycastle_pkix::pkcs12::{
+//!     BagAttributes, BagValue, PFX, PfxBuilder, Pkcs12Password, Pkcs12Pbmac1, SafeContents,
+//!     SafeContentsBuilder, SafeContentsInfo,
+//! };
+//! use bouncycastle_pkix::x509::AlgorithmIdentifier;
+//! use bouncycastle_pkix::x509::oid::ID_ML_DSA_65;
+//! use bouncycastle_rng::DefaultRNG;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut rng = DefaultRNG::default();
+//! let password = Pkcs12Password::new("correct horse battery staple")?;
+//! let iterations = NonZeroU32::new(10_000).unwrap();
+//! // An ML-DSA-65 key as its seed (RFC 9881 Section 6), and a stand-in for the DER of
+//! // its certificate. Salts come from an RNG, one for each derivation.
+//! let private_key = [&[0x80, 0x20][..], &[0x55; 32][..]].concat();
+//! let key = PrivateKeyInfo::new(AlgorithmIdentifier::new(ID_ML_DSA_65), &private_key);
+//! let certificate_der = [0x30, 0x03, 0x02, 0x01, 0x00];
+//! let (key_salt, cert_salt, mac_salt) = ([1u8; 16], [2u8; 16], [3u8; 16]);
+//! let attributes = BagAttributes::none().with_friendly_name("signer").with_local_key_id(&[1]);
+//!
+//! let (mut key_params, mut keys) = ([0u8; 128], [0u8; 512]);
+//! let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+//!     password.as_utf8(), &key_salt, iterations, &mut rng, &mut key_params)?;
+//! let keys = SafeContentsBuilder::new(&mut keys)
+//!     .with_shrouded_key(&key, encryptor, &attributes)
+//!     .finish()?;
+//!
+//! let (mut cert_params, mut certs) = ([0u8; 128], [0u8; 512]);
+//! let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+//!     password.as_utf8(), &cert_salt, iterations, &mut rng, &mut cert_params)?;
+//! let certs = SafeContentsBuilder::new(&mut certs)
+//!     .with_certificate(&certificate_der, &attributes)
+//!     .finish()?;
+//!
+//! let (mut mac_params, mut scratch, mut file) = ([0u8; 128], [0u8; 1024], [0u8; 1024]);
+//! let mac = Pkcs12Pbmac1::<SHA256>::new(&password, &mac_salt, iterations, &mut mac_params)?;
+//! let len = PfxBuilder::new(&mut scratch)
+//!     .with_encrypted_safe_contents(certs, encryptor)
+//!     .with_safe_contents(keys)
+//!     .build_out(mac, &mut file)?;
+//!
+//! // Reading: the MAC before anything else, then each SafeContents and its bags.
+//! let pfx = PFX::from_der(&file[..len])?;
+//! pfx.verify_mac(&password)?;
+//! let decryptor = password.decryptor();
+//! let mut found = None;
+//! for info in pfx.authenticated_safe()?.iter() {
+//!     let mut opened = [0u8; 512];
+//!     let safe = match info? {
+//!         SafeContentsInfo::Plain(safe) => safe,
+//!         SafeContentsInfo::Encrypted(encrypted) => {
+//!             let len = SafeContents::decrypt_out(&encrypted, &decryptor, &mut opened)?;
+//!             SafeContents::from_der(&opened[..len])?
+//!         }
+//!         SafeContentsInfo::Other(_) => continue,
+//!     };
+//!     for bag in safe.iter() {
+//!         let bag = bag?;
+//!         if let BagValue::ShroudedKey(encrypted) = bag.value()? {
+//!             let mut out = [0u8; 256];
+//!             let len = encrypted.decrypt_out(&decryptor, &mut out)?;
+//!             let key = PrivateKeyInfo::from_der(&out[..len])?;
+//!             found = Some(key.private_key.as_bytes().to_vec());
+//!         }
+//!     }
+//! }
+//! assert_eq!(found.as_deref(), Some(&private_key[..]));
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! `examples/pkcs12_mldsa.rs` is the same with a generated key and its certificate. With
+//! the `alloc` feature the builders take a `Vec` for their scratch (`new_vec_backed`) and
+//! [`PfxBuilder::build`] returns one.
+//!
+//! # Memory Usage
+//!
+//! Nothing allocates unless a `Vec`-backed builder or [`PfxBuilder::build`] is used. Sizes
+//! on a 64-bit target:
+//!
+//! | Type | Bytes |
+//! | --- | --- |
+//! | `Pkcs12Password` | 416 |
+//! | `PFX` | 224 |
+//! | `SafeBag` | 168 |
+//! | `SafeContentsBuilder`, `PfxBuilder` | 64 |
+//!
+//! A file is decoded in place and borrows from its encoding; what is decrypted goes into
+//! the caller's buffer, which need be no longer than the ciphertext. A builder's scratch
+//! holds what it has been given, and for a shrouded key the key's encoding again while it
+//! is encrypted. The derivation of Appendix B uses about a kilobyte of stack.
+//!
+//! # 🚨 Security Considerations 🚨
+//!
+//! * **Verify the MAC first.** [`PFX::from_der`] verifies nothing, and the encryption is
+//!   CBC, which gives no integrity: what a file's bags decrypt to is only as trustworthy as
+//!   [`PFX::verify_mac`] has shown the file to be. A file with no MAC, or one in a mode
+//!   not served, is refused there.
+//! * **The password is all there is.** Anyone holding the file can test guesses offline at
+//!   the cost its iteration counts set, so a file is as strong as its password. Write
+//!   salts from an RNG and as many iterations as its readers will bear; the calculators
+//!   and the PBES2 encryptor refuse fewer than
+//!   [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS).
+//! * **A file chooses the work its reader does.** The counts are the file's own: the
+//!   reader refuses one above
+//!   [`DEFAULT_MAX_ITERATIONS`](crate::operator::mac::DEFAULT_MAX_ITERATIONS) unless told
+//!   another limit ([`PFX::verify_mac_with_max_iterations`],
+//!   [`Pkcs12Decryptor::with_max_iterations`]).
+//! * **What is read for older files is weaker than what is written.** HMAC with SHA-1
+//!   and triple-DES are accepted from a file and never written. Certificates and
+//!   attributes outside an encrypted `SafeContents`, and every bag's type and attributes
+//!   in a plain one, are readable by anyone.
+//! * **Decrypted keys are the caller's to clear.** A key comes out into the caller's
+//!   buffer, and [`SafeContentsBuilder::with_key`] leaves one in its scratch;
+//!   [`Pkcs12Password`] clears its own copies when dropped.
+//!
+//! [`PBES2Encryptor`]: crate::operator::pbe::PBES2Encryptor
+
+mod create;
+mod error;
+mod kdf;
+pub mod oid;
+mod password;
+mod pfx;
+
+pub use create::{
+    BagAttributes, PfxBuilder, PfxMacCalculator, Pkcs12Mac, Pkcs12Pbmac1, SafeContentsBuilder,
+};
+pub use error::Pkcs12Error;
+pub use kdf::{MAX_SALT_LEN, pkcs_12PbeParams};
+pub use password::{MAX_PASSWORD_LEN, Pkcs12Password};
+pub use pfx::{
+    AuthenticatedSafe, BagValue, CRLBag, CertBag, DigestInfo, MacData, PFX, Pkcs12Decryptor,
+    SafeBag, SafeContents, SafeContentsInfo, SecretBag,
+};

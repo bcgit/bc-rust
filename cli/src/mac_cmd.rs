@@ -17,6 +17,7 @@ use bouncycastle::core::symmetric_key::{
 use bouncycastle::core::traits::{Hash, MACGenerator, MACVerifier, XOFSqueezer};
 use bouncycastle::digest::hmac::{HMACKey, HMACParams};
 use bouncycastle::digest::ripemd::RIPEMD160;
+use bouncycastle::digest::sha1::SHA1;
 use bouncycastle::digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle::digest::sha3::{
     KMAC_MAX_OUTPUT_LEN, KMAC_MIN_OUTPUT_LEN, KMACXOF128, KMACXOF256, KMACXOFInternal,
@@ -45,6 +46,7 @@ pub(crate) enum HMACVariant {
     SHA3_512,
     SM3,
     RIPEMD160,
+    SHA1,
 }
 
 fn mac_key_error(e: MACError) -> ! {
@@ -85,6 +87,7 @@ pub(crate) fn mac_cmd(
         HMACVariant::SHA3_512 => hmac::<64, SHA3_512>(&key, verify_val, output_hex),
         HMACVariant::SM3 => hmac::<32, SM3>(&key, verify_val, output_hex),
         HMACVariant::RIPEMD160 => hmac::<20, RIPEMD160>(&key, verify_val, output_hex),
+        HMACVariant::SHA1 => hmac::<20, SHA1>(&key, verify_val, output_hex),
     }
 }
 

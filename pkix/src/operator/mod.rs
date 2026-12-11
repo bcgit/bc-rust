@@ -21,6 +21,8 @@ pub mod key_agree;
 #[cfg(feature = "mac")]
 pub mod mac;
 pub mod oid;
+#[cfg(feature = "pbe")]
+pub mod pbe;
 #[cfg(feature = "rsa")]
 pub mod rsa_oaep;
 mod signer;
@@ -37,6 +39,7 @@ pub use encryption::{
     InputAeadDecryptorProvider, InputDecryptor, InputDecryptorProvider, KemEncryptedKey,
     KemKeyUnwrapper, KemKeyWrapper, KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper,
     KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAeadEncryptor, OutputEncryptor,
+    PasswordDecryptor, PasswordEncryptor,
 };
 pub use signer::{
     ContentSigner, DeterministicKeySigner, KeySigner, WithDigest, sign_encoded, zeroized_on_error,

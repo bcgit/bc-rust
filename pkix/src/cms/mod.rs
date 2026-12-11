@@ -19,6 +19,9 @@
 //! recipients are typed, the other alternatives kept as encoded. Enveloped-data
 //! authenticates nothing; see `decrypt_out`.
 //!
+//! Encrypted-data (Section 8), content under a key the two sides already share, is
+//! [`EncryptedData`], read and written with the password operators.
+//!
 //! # Usage Examples
 //!
 //! Reading a signed-data message and verifying its one signer with an ML-DSA-65 key the
@@ -106,6 +109,7 @@ mod auth_enveloped_data_stream;
 #[cfg(feature = "digest")]
 mod content_digest;
 mod create;
+mod encrypted_data;
 mod enveloped_data;
 mod enveloped_data_stream;
 mod error;
@@ -129,6 +133,7 @@ pub use auth_enveloped_data_stream::{
 pub use create::sign_data;
 pub(crate) use create::{EncodedAttribute, sign_into};
 pub use create::{SignedDataBuilder, sign_data_out};
+pub use encrypted_data::EncryptedData;
 pub use enveloped_data::{
     EncryptedContentInfo, EnvelopedData, EnvelopedDataBuilder, KEKIdentifier, KEKRecipientInfo,
     KEMRecipientInfo, KeyAgreeRecipientIdentifier, KeyAgreeRecipientInfo, KeyTransRecipientInfo,

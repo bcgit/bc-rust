@@ -9,7 +9,7 @@ description = "no_std, no-alloc ASN.1 BER/DER, X.509 certificates and CMS signed
 workspace = true
 
 [features]
-default = ["std", "aes", "ecdh", "ecdsa", "mac", "mldsa", "mlkem", "rsa"]
+default = ["std", "aes", "ecdh", "ecdsa", "mac", "mldsa", "mlkem", "pbe", "rsa"]
 # The content encryptors and key wrappers over AES: CBC, CFB and CFB8 for CMS enveloped-data
 # and the AES key wrap for its recipients.
 aes = ["dep:bouncycastle-symmetric"]
@@ -30,6 +30,10 @@ ecdsa = ["dep:bouncycastle-ec", "digest"]
 # (RFC 8018) with HMAC over SHA-2: CRMF's proof-of-possession MAC and CMP's shared-secret
 # message protection.
 mac = ["digest", "dep:bouncycastle-utils"]
+# Encryption under a password: PBES2 (RFC 8018) with PBKDF2 under HMAC over SHA-2 and AES in
+# CBC, for an encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292,
+# with RFC 9579's PBMAC1).
+pbe = ["aes", "mac"]
 # The PkixSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
 mldsa = ["dep:bouncycastle-pqc", "digest"]
 # The KEM recipient's key wrapper (RFC 9629) over any KEM key: HKDF and the AES key wrap.

@@ -23,6 +23,10 @@ pub const ID_CONTENT_TYPE: Oid<'static> = oid!("1.2.840.113549.1.9.3");
 /// the message-digest attribute (RFC 5652 Section 11.2).
 pub const ID_MESSAGE_DIGEST: Oid<'static> = oid!("1.2.840.113549.1.9.4");
 
+/// `id-encryptedData ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs7(7) 6 }`
+/// (RFC 5652 Section 8).
+pub const ID_ENCRYPTED_DATA: Oid<'static> = oid!("1.2.840.113549.1.7.6");
+
 /// `id-signingTime ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs9(9) 5 }`,
 /// the signing-time attribute, a `Time` (RFC 5652 Section 11.3).
 pub const ID_SIGNING_TIME: Oid<'static> = oid!("1.2.840.113549.1.9.5");

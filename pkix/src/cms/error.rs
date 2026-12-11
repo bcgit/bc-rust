@@ -19,6 +19,8 @@ pub enum CmsError {
     NotSignedData,
     /// The `ContentInfo` is not enveloped-data (RFC 5652 Section 6.1).
     NotEnvelopedData,
+    /// The content type is not `id-encryptedData`.
+    NotEncryptedData,
     /// The `ContentInfo` is not authenticated-enveloped-data (RFC 5083 Section 2.1).
     NotAuthEnvelopedData,
     /// An authenticated-enveloped-data whose content is not `id-data` has no authenticated
@@ -73,6 +75,7 @@ impl core::fmt::Display for CmsError {
             CmsError::Signature(e) => return write!(f, "signature: {e}"),
             CmsError::NotSignedData => "not signed-data",
             CmsError::NotEnvelopedData => "not enveloped-data",
+            CmsError::NotEncryptedData => "not encrypted-data",
             CmsError::NotAuthEnvelopedData => "not authenticated-enveloped-data",
             CmsError::NoAuthenticatedAttributes => "no authenticated attributes",
             CmsError::UnsupportedRecipient => "unsupported recipient",

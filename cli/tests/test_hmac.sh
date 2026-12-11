@@ -50,6 +50,10 @@ test_hmac_ripemd160_round_trip() {
     hmac_round_trip hmac-ripemd160 20
 }
 
+test_hmac_sha1_round_trip() {
+    hmac_round_trip hmac-sha1 20
+}
+
 # When both `--key` and `--key-file` are given, the file is used, as the help text says.
 test_hmac_sha256_key_file_wins_over_key() {
     local from_file with_both from_hex other

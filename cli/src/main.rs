@@ -4323,6 +4323,32 @@ enum Subcommands {
         x: bool,
     },
 
+    /// Perform HMAC-SHA1 (RFC 2104) of the content provided on stdin. Legacy construction;
+    /// see the `sha1` command.
+    /// Supports streaming update for low memory footprint.
+    /// Note: in production uses, secrets should not be passed on the command-line because they get
+    /// logged in shell history. Use the file-based input instead.
+    HMAC_SHA1 {
+        /// The MAC key in hex.
+        /// The `key_file` option is preferred to avoid leaving key material in command history.
+        #[arg(long)]
+        key: Option<String>,
+
+        /// A file containing the MAC key (raw bytes; hex with --hex-input).
+        /// If both key and key_file options are provided, the file will be used.
+        #[arg(short, long)]
+        key_file: Option<String>,
+
+        /// A MAC value to be verified.
+        /// Exits 0 if the value matches and 255 with an error message if not; nothing is written.
+        #[arg(short, long)]
+        verify: Option<String>,
+
+        #[arg(short)]
+        /// Output the hashes in hex format.
+        x: bool,
+    },
+
     /// Compute or verify a KMAC128 (NIST SP 800-185 Sec 4) over the content provided on stdin.
     /// The tag length and customization string are bound into the computation, so the verifier
     /// must use the same values.
@@ -10394,6 +10420,9 @@ fn run() {
         }
         Some(Subcommands::HMAC_RIPEMD160 { key, key_file, verify, x }) => {
             mac_cmd::mac_cmd(HMACVariant::RIPEMD160, key, key_file, verify, *x)
+        }
+        Some(Subcommands::HMAC_SHA1 { key, key_file, verify, x }) => {
+            mac_cmd::mac_cmd(HMACVariant::SHA1, key, key_file, verify, *x)
         }
         Some(Subcommands::KMAC128 {
             length,

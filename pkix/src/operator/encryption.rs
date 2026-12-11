@@ -508,3 +508,42 @@ pub trait KeyAgreeKeyUnwrapper {
         out: &mut [u8],
     ) -> Result<usize, PkixError>;
 }
+
+/// An encryptor of one value under a password.
+///
+/// `'s` is the lifetime of the identifier's parameters, which the encryptor borrows from
+/// where they were encoded.
+pub trait PasswordEncryptor<'s> {
+    /// The encryption algorithm's identifier, with the parameters a decryptor needs.
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'s>;
+
+    /// The length of the encryption of `plaintext_len` octets, padding included.
+    fn encrypted_len(&self, plaintext_len: usize) -> usize;
+
+    /// Encrypts `plaintext` into the front of `out`, zeroized first and left so on every
+    /// error, and returns the length written.
+    ///
+    /// # Errors
+    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`encrypted_len`](Self::encrypted_len) or the cipher refuses.
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+}
+
+/// A decryptor under a password, for the algorithm a structure names.
+pub trait PasswordDecryptor {
+    /// Decrypts `ciphertext` under `algorithm` into the front of `out`, which must be at
+    /// least as long as `ciphertext`; `out` is zeroized first and left so on every error.
+    /// Returns the length of the plaintext.
+    ///
+    /// # Errors
+    /// [`PkixError::AlgorithmMismatch`] if this decryptor does not serve `algorithm` or its
+    /// parameters, [`PkixError::NotAcceptedByPolicy`] if it refuses them, and
+    /// [`PkixError::Cipher`] if the ciphertext is not one of the algorithm under this
+    /// password: a wrong password is most often reported so.
+    fn decrypt_out(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        ciphertext: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PkixError>;
+}

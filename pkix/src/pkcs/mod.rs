@@ -1,5 +1,6 @@
 //! The PKCS structures: PKCS #8's [`PrivateKeyInfo`], the wrapper a private key of any
-//! algorithm is stored and exchanged in (RFC 5958, which renames it `OneAsymmetricKey`), and
+//! algorithm is stored and exchanged in (RFC 5958, which renames it `OneAsymmetricKey`), its
+//! encryption under a password, [`EncryptedPrivateKeyInfo`], and
 //! PKCS #10's [`CertificationRequest`] (RFC 2986), made with
 //! [`CertificationRequestBuilder`].
 //!
@@ -14,4 +15,4 @@ pub use certification_request::{
     CertificationRequest, CertificationRequestBuilder, CertificationRequestInfo,
     ID_EXTENSION_REQUEST, extension_request_attribute,
 };
-pub use private_key_info::PrivateKeyInfo;
+pub use private_key_info::{EncryptedPrivateKeyInfo, PrivateKeyInfo};

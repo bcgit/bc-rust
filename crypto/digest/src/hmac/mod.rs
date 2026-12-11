@@ -15,6 +15,7 @@
 //! | SHA-3       | [`HMAC_SHA3_224`], [`HMAC_SHA3_256`], [`HMAC_SHA3_384`], [`HMAC_SHA3_512`]                     |
 //! | SM3         | [`HMAC_SM3`]                                                                                   |
 //! | RIPEMD      | [`HMAC_RIPEMD160`]                                                                             |
+//! | SHA-1       | [`HMAC_SHA1`]                                                                                  |
 //!
 //! Users are free to implement [`Hash`] and [`HMACParams`] for a hash function not included with
 //! the library, and will then be able to instantiate [`HMAC`] for it as well.
@@ -170,8 +171,9 @@
 //!   Merkle-Damgard hashes, so a plain `SHA3(k || m)` is not broken the way `SHA256(k || m)` is.
 //!   HMAC-SHA3 remains the right choice for interoperability and for FIPS 198-1 conformance, and
 //!   KMAC (NIST SP 800-185) is the SHA-3-native alternative.
-//! * [`HMAC_RIPEMD160`] is a legacy construction: it reports [`SecurityStrength::None`], as the
-//!   hash does (see [`crate::ripemd`]). [`FromAnyKeyMaterial::from_key_material`] still refuses
+//! * [`HMAC_RIPEMD160`] and [`HMAC_SHA1`] are legacy constructions, here for formats that
+//!   name them: each reports [`SecurityStrength::None`], as the hash does (see
+//!   [`crate::ripemd`], [`crate::sha1`]). [`FromAnyKeyMaterial::from_key_material`] still refuses
 //!   a key that carries no security strength, such as RFC 2286's 4-byte key; a protocol that
 //!   needs one uses [`FromAnyKeyMaterial::from_key_material_allow_weak`].
 //!
@@ -197,6 +199,7 @@ use core::fmt::{Debug, Display, Formatter};
 use core::marker::PhantomData;
 
 use crate::ripemd::RIPEMD160;
+use crate::sha1::SHA1;
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use crate::sm3::SM3;
@@ -456,6 +459,26 @@ impl HMACParams for RIPEMD160 {
     const HMAC_OID: &'static [u32] = &[1, 3, 6, 1, 5, 5, 8, 1, 4];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2b, 0x06, 0x01, 0x05, 0x05, 0x08, 0x01, 0x04];
+}
+
+// SHA-1
+
+/// Algorithm name string for HMAC over SHA-1.
+pub const HMAC_SHA1_NAME: &str = "HMAC-SHA1";
+
+/// Public type for HMAC using SHA-1.
+#[allow(non_camel_case_types)]
+pub type HMAC_SHA1<'k, Dir> = HMAC<'k, SHA1, Dir>;
+impl HMACParams for SHA1 {
+    type MACKey = KeyMaterial<{ <SHA1 as HashAlgParams>::OUTPUT_LEN }>;
+    const HMAC_ALG_NAME: &'static str = HMAC_SHA1_NAME;
+    // Half the hash's output length in bits (160 / 2 = 80), which below 112 bits is `None`.
+    const HMAC_MAX_SECURITY_STRENGTH: SecurityStrength =
+        SecurityStrength::from_bits(<SHA1 as HashAlgParams>::OUTPUT_LEN * 8 / 2);
+    /// Defined in RFC 8018 Appendix B.1.1: id-hmacWithSHA1 { digestAlgorithm 7 }
+    const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 7];
+    const HMAC_OID_DER: &'static [u8] =
+        &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x07];
 }
 
 /// The largest block length, in bytes, of any hash HMAC is instantiated with (SHA3-224's 144).
