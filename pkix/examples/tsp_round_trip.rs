@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The response against the request, then the token against the TSA's certificate and
     // the key in it.
-    let response = TimeStampResp::from_der(&response_der)?;
+    let response = TimeStampResp::from_ber(&response_der, &mut [])?;
     let token = response.validate(&request)?;
     token.verify_by_certificate(&tsa_certificate)?;
     token.tst_info().check_imprint(&ID_SHA256, &digest)?;

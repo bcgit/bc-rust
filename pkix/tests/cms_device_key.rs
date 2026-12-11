@@ -79,7 +79,7 @@ fn a_key_that_only_exposes_sign_makes_a_verifiable_signer() {
     let len = builder.finish_out(&mut out).unwrap();
     assert_eq!(device.calls.get(), 1);
 
-    let signed = ContentInfo::from_der(&out[..len]).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     signer.verify::<SHA256, _>(&oid::ID_DATA, content, &KeyVerifierProvider::new(&pk)).unwrap();
     // The public key is the only thing shared with the verifier.

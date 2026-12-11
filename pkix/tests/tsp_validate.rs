@@ -46,7 +46,7 @@ fn answer() -> TSTInfo<'static> {
 /// What `validate` makes of a granted response carrying a token over `info`.
 fn validated(tsa: &Tsa, request: &TimeStampReq<'_>, info: &TSTInfo<'_>) -> Result<(), TspError> {
     let response = granted(&token::<SHA256>(tsa, info, false));
-    TimeStampResp::from_der(&response).unwrap().validate(request).map(|_| ())
+    TimeStampResp::from_ber(&response, &mut []).unwrap().validate(request).map(|_| ())
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn the_answer_as_requested_is_accepted_under_either_granted_status() {
     with_mods.status = PKIStatus::grantedWithMods;
     let mut out = vec![0u8; token.len() + 16];
     let len = time_stamp_resp_out(&with_mods, Some(&token), &mut out).unwrap();
-    let response = TimeStampResp::from_der(&out[..len]).unwrap();
+    let response = TimeStampResp::from_ber(&out[..len], &mut []).unwrap();
     assert_eq!(response.status.status, PKIStatus::grantedWithMods);
     let validated = response.validate(&request()).unwrap();
     assert_eq!(*validated.tst_info(), answer());
@@ -80,11 +80,11 @@ fn a_status_that_is_not_granted_is_refused_with_the_status() {
         info.status = status;
         let mut out = [0u8; 32];
         let len = time_stamp_resp_out(&info, None, &mut out).unwrap();
-        let response = TimeStampResp::from_der(&out[..len]).unwrap();
+        let response = TimeStampResp::from_ber(&out[..len], &mut []).unwrap();
         assert_eq!(response.validate(&request()).err(), Some(TspError::NotGranted(status)));
     }
     let response = common::hex(common::RESPONSE_4);
-    let response = TimeStampResp::from_der(&response).unwrap();
+    let response = TimeStampResp::from_ber(&response, &mut []).unwrap();
     assert_eq!(
         response.validate(&request()).err(),
         Some(TspError::NotGranted(PKIStatus::rejection))
@@ -98,12 +98,12 @@ fn a_token_is_present_exactly_when_the_status_is_granted() {
     // The encoder refuses both, so the responses are put together here.
     for status in [0u8, 1] {
         let response = seq(&[&seq(&[&tlv(0x02, &[status])])]);
-        let response = TimeStampResp::from_der(&response).unwrap();
+        let response = TimeStampResp::from_ber(&response, &mut []).unwrap();
         assert_eq!(response.validate(&request()).err(), Some(TspError::MissingToken));
     }
     for status in 2..=5u8 {
         let response = seq(&[&seq(&[&tlv(0x02, &[status])]), &token]);
-        let response = TimeStampResp::from_der(&response).unwrap();
+        let response = TimeStampResp::from_ber(&response, &mut []).unwrap();
         assert_eq!(response.validate(&request()).err(), Some(TspError::UnexpectedToken));
     }
 }
@@ -165,7 +165,7 @@ fn a_token_that_is_not_one_is_refused() {
     let attributes = || Some(vec![signing_certificate_v2(&tsa.certificate)]);
     let refusal = |parts: &Handmade<'_>| {
         let response = handmade_response(&tsa, parts);
-        TimeStampResp::from_der(&response).unwrap().validate(&request()).err()
+        TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request()).err()
     };
 
     // The handmade token is accepted as it should be made.
@@ -200,11 +200,11 @@ fn a_token_that_is_not_one_is_refused() {
     let not_signed = seq(&[&common::oid(&cms_oid::ID_DATA), &tlv(0xA0, &tlv(0x04, b"x"))]);
     let response = granted(&not_signed);
     assert_eq!(
-        TimeStampResp::from_der(&response).unwrap().validate(&request()).err(),
+        TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request()).err(),
         Some(TspError::Cms(CmsError::NotSignedData))
     );
     assert_eq!(
-        TimeStampToken::from_der(&not_signed).err(),
+        TimeStampToken::from_ber(&not_signed, &mut []).err(),
         Some(TspError::Cms(CmsError::NotSignedData))
     );
 }
@@ -227,7 +227,7 @@ fn validation_does_not_stand_in_for_verification() {
     let last = token.len() - 1;
     token[last] ^= 1;
     let response = granted(&token);
-    let token = TimeStampResp::from_der(&response).unwrap().validate(&request()).unwrap();
+    let token = TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request()).unwrap();
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert!(matches!(token.verify(&tsa.certificate, &provider), Err(TspError::Signature(_))));
 }

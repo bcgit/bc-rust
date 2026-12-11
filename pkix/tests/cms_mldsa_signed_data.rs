@@ -26,7 +26,7 @@ where
     PK: VerifyingKey<A, SIG_LEN> + PublicKey<PK_LEN>,
 {
     let Some((der, cert_der)) = common::mldsa_vector(n) else { return };
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_SIGNED_DATA);
     let signed = info.signed_data().unwrap();
     assert_eq!(signed.version, 1);
@@ -101,7 +101,7 @@ where
     // A flipped bit of the signature, which sits at the end of the message.
     let mut bad = der.clone();
     *bad.last_mut().unwrap() ^= 0x01;
-    let bad_signer = ContentInfo::from_der(&bad).unwrap().signed_data().unwrap();
+    let bad_signer = ContentInfo::from_ber(&bad, &mut []).unwrap().signed_data().unwrap();
     let bad_signer = bad_signer.signers().next().unwrap().unwrap();
     assert!(matches!(
         bad_signer.verify::<SHA512, _>(e_content_type, content, &KeyVerifierProvider::new(&pk)),
@@ -112,7 +112,7 @@ where
     let at =
         der.windows(attributes.contents().len()).position(|w| w == attributes.contents()).unwrap();
     bad[at + 2] ^= 0x01;
-    let info = ContentInfo::from_der(&bad).unwrap();
+    let info = ContentInfo::from_ber(&bad, &mut []).unwrap();
     let bad_signed = info.signed_data().unwrap();
     let bad_signer = bad_signed.signers().next().unwrap().unwrap();
     assert!(
@@ -141,7 +141,7 @@ fn ml_dsa_87() {
 #[test]
 fn the_signature_algorithm_must_match_the_key() {
     let Some((der, cert_der)) = common::mldsa_vector(65) else { return };
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     let certificate = Certificate::from_der(&cert_der).unwrap();
     let spki = &certificate.tbs().subject_public_key_info;
@@ -168,7 +168,7 @@ fn the_signature_algorithm_must_match_the_key() {
 #[test]
 fn the_signers_certificate_is_found_in_the_certificate_set() {
     let Some((der, cert_der)) = common::mldsa_vector(65) else { return };
-    let original = ContentInfo::from_der(&der).unwrap();
+    let original = ContentInfo::from_ber(&der, &mut []).unwrap();
     let signed = original.signed_data().unwrap();
     // Rebuild the SignedData with `[0] IMPLICIT CertificateSet` holding the certificate.
     let mut body = Vec::new();
@@ -191,7 +191,7 @@ fn the_signers_certificate_is_found_in_the_certificate_set() {
         &tlv(0xA0, &seq(&[&body])),
     ]);
 
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     let certificates: Vec<_> = signed.certificates().map(|c| c.unwrap()).collect();
     assert_eq!(certificates.len(), 1);

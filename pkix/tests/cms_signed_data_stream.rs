@@ -12,7 +12,7 @@ use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512_256};
 use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{P256, P384};
-use bouncycastle_pkix::asn1::{Int, OctetString, Oid, Utf8String, oid};
+use bouncycastle_pkix::asn1::{ErrorKind, Int, OctetString, Oid, Utf8String, oid};
 use bouncycastle_pkix::cms::{
     CmsError, ContentInfo, SEGMENT_OVERHEAD, SignedDataStreamBuilder, SignedDataStreamReader,
     SignedDataStreamWriter, SignerIdentifier, StreamEvent, oid as cms_oid,
@@ -430,8 +430,13 @@ fn openssl_reads_and_writes_the_same_streams() {
         let mut args = sign.to_vec();
         args.extend_from_slice(flags);
         let message = openssl(&args, &content);
-        // The whole-buffer API reads DER alone.
-        assert_eq!(ContentInfo::from_der(&message).is_ok(), !flags.contains(&"-stream"));
+        // A stream has its content in segments, which the whole-buffer reader needs its
+        // scratch for.
+        assert_eq!(ContentInfo::from_ber(&message, &mut []).is_ok(), !flags.contains(&"-stream"));
+        let mut scratch = Vec::new();
+        let info = ContentInfo::from_ber_vec_backed(&message, &mut scratch).unwrap();
+        let signed = info.signed_data().unwrap();
+        assert_eq!(signed.content(), (!external).then_some(&content[..]), "{flags:?}");
         let read = read(&message, 1000, &content).unwrap();
         assert_eq!(read, if external { Vec::new() } else { content.clone() }, "{flags:?}");
     }
@@ -585,4 +590,45 @@ fn detached_content_is_digested_when_given() {
     let trailer = reader.trailer().unwrap();
     let info = trailer.signers().next().unwrap().unwrap();
     assert_eq!(reader.verify_signer(&info, &provider), Err(CmsError::MessageDigestMismatch));
+}
+
+/// What the stream writer writes, BER with the content in segments, is read whole through
+/// the scratch, and its signer verifies there.
+#[test]
+fn a_stream_is_read_whole() {
+    let mut rng = DefaultRNG::default();
+    let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
+    let der = certificate(&pk, &sk);
+    let certificate = Certificate::from_der(&der).unwrap();
+    for (len, piece) in [(0, 16), (1, 1), (1000, 7), (70_001, 4096)] {
+        let content = content(len);
+        let message = write(&content, piece, false, &certificate, &sk);
+        let Err(CmsError::Asn1(e)) = ContentInfo::from_ber(&message, &mut []) else {
+            panic!("read with no scratch")
+        };
+        assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{e:?}");
+
+        let mut scratch = vec![0u8; bouncycastle_pkix::asn1::definite_len(message.len())];
+        let info = ContentInfo::from_ber(&message, &mut scratch).unwrap();
+        let signed = info.signed_data().unwrap();
+        assert_eq!(signed.content(), Some(&content[..]), "{len}");
+        let signer = signed.signers().next().unwrap().unwrap();
+        signed.verify_signer(&signer, &KeyVerifierProvider::new(&pk)).unwrap();
+
+        // A changed octet of the content is seen by the signature.
+        if piece < 16 || len < 16 {
+            continue;
+        }
+        let at = message.windows(16).position(|w| w == &content[..16]).unwrap();
+        let mut changed = message.clone();
+        changed[at] ^= 1;
+        let mut scratch = Vec::new();
+        let info = ContentInfo::from_ber_vec_backed(&changed, &mut scratch).unwrap();
+        let signed = info.signed_data().unwrap();
+        let signer = signed.signers().next().unwrap().unwrap();
+        assert_eq!(
+            signed.verify_signer(&signer, &KeyVerifierProvider::new(&pk)),
+            Err(CmsError::MessageDigestMismatch)
+        );
+    }
 }

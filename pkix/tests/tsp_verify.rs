@@ -55,7 +55,7 @@ fn verified(tsa: &Tsa, attributes: Option<Vec<Vec<u8>>>) -> Result<(), TspError>
             signers: 1,
         },
     );
-    let token = TimeStampToken::from_der(&token).unwrap();
+    let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
     token.verify(&tsa.certificate, &KeyVerifierProvider::new(&tsa.pk))
 }
 
@@ -146,7 +146,7 @@ fn the_extended_key_usage_must_be_critical_and_time_stamping_alone() {
 fn the_certificate_given_must_be_one() {
     let tsa = tsa();
     let token = token::<SHA256>(&tsa, &info(), false);
-    let token = TimeStampToken::from_der(&token).unwrap();
+    let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert!(matches!(token.verify(&[], &provider), Err(TspError::Asn1(_))));
     assert!(matches!(token.verify(&tsa.certificate[..100], &provider), Err(TspError::Asn1(_))));
@@ -160,7 +160,7 @@ fn another_key_or_another_certificate_is_refused() {
     let a = tsa();
     let b = tsa();
     let token = token::<SHA256>(&a, &info(), true);
-    let token = TimeStampToken::from_der(&token).unwrap();
+    let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
     token.verify(&a.certificate, &KeyVerifierProvider::new(&a.pk)).unwrap();
     // B's key does not verify A's signature.
     assert!(matches!(
@@ -183,13 +183,13 @@ fn a_changed_tst_info_or_signature_is_refused() {
     let tsa = tsa();
     let provider = KeyVerifierProvider::new(&tsa.pk);
     let token = token::<SHA256>(&tsa, &info(), false);
-    TimeStampToken::from_der(&token).unwrap().verify(&tsa.certificate, &provider).unwrap();
+    TimeStampToken::from_ber(&token, &mut []).unwrap().verify(&tsa.certificate, &provider).unwrap();
 
     // The serial number inside the TSTInfo: INTEGER 0x2A becomes 0x2B.
     let serial = token.windows(3).position(|w| w == [0x02, 0x01, 0x2A]).unwrap();
     let mut changed = token.clone();
     changed[serial + 2] = 0x2B;
-    let read = TimeStampToken::from_der(&changed).unwrap();
+    let read = TimeStampToken::from_ber(&changed, &mut []).unwrap();
     assert_eq!(read.tst_info().serial_number, Int::new(&[0x2B]).unwrap());
     assert_eq!(
         read.verify(&tsa.certificate, &provider),
@@ -201,7 +201,7 @@ fn a_changed_tst_info_or_signature_is_refused() {
     let at = token.windows(32).position(|w| w == hash).unwrap();
     let mut changed = token.clone();
     changed[at] ^= 1;
-    let read = TimeStampToken::from_der(&changed).unwrap();
+    let read = TimeStampToken::from_ber(&changed, &mut []).unwrap();
     assert!(matches!(read.verify(&tsa.certificate, &provider), Err(TspError::Signature(_))));
 }
 
@@ -268,7 +268,7 @@ fn both_attributes_are_each_evaluated() {
             signers: 1,
         },
     );
-    let token = TimeStampToken::from_der(&token).unwrap();
+    let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert_eq!(
         token.verify_as::<SHA256, _>(&tsa.certificate, &provider),

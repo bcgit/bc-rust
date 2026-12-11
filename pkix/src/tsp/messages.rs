@@ -1,9 +1,11 @@
 //! The request and response, RFC 3161 Sections 2.4.1 and 2.4.2.
 
+use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Asn1, Config, ContentCodec, Decode, Encode, Error, FixedTag, GeneralizedTime, Int, NamedBits,
-    OctetString, Oid, Rules, SequenceOf, SequenceOfIter, SliceReader, Tag, Utf8String, ValueError,
-    WithRaw, encode_to_slice,
+    Asn1, Config, ContentCodec, Decode, Encode, Error, FixedTag, GeneralizedTime, Int,
+    NO_IMPLICIT_STRINGS, NamedBits, OctetString, Oid, Rules, SequenceOf, SequenceOfIter,
+    SliceReader, Tag, Utf8String, ValueError, WithRaw, definite_out, encode_to_slice,
+    has_constructed_strings,
 };
 use crate::cms::ContentInfo;
 use crate::x509::{AlgorithmIdentifier, Extensions, GeneralName};
@@ -340,7 +342,7 @@ impl<'a> PKIStatusInfo<'a> {
 /// `TimeStampResp ::= SEQUENCE { status PKIStatusInfo, timeStampToken TimeStampToken
 /// OPTIONAL }` (RFC 3161 Section 2.4.2).
 ///
-/// A requester reads one with [`from_der`](Self::from_der) and checks it against the request
+/// A requester reads one with [`from_ber`](Self::from_ber) and checks it against the request
 /// with [`validate`](Self::validate); a TSA writes one with
 /// [`time_stamp_resp_out`](crate::tsp::time_stamp_resp_out).
 #[derive(Asn1, Clone, Debug)]
@@ -352,13 +354,32 @@ pub struct TimeStampResp<'a> {
 }
 
 impl<'a> TimeStampResp<'a> {
-    /// Decodes a DER `TimeStampResp`, the whole of `der`.
+    /// Decodes a `TimeStampResp`, the whole of `ber`: the token in it is a CMS message,
+    /// which is BER. `scratch` is used as [`ContentInfo::from_ber`] uses its own, for a
+    /// response with a string in segments, and is zeroized first; the token's encoding is
+    /// then the one written there, with the lengths of what is not signed in another form
+    /// than the TSA's.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] for anything the strict DER rules refuse, a status or failure bit
-    /// RFC 3161 does not define, and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, TspError> {
-        decode_whole(der)
+    /// [`TspError::Asn1`] for anything the BER rules refuse, a status or failure bit RFC
+    /// 3161 does not define, and trailing bytes.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, TspError> {
+        fn read<'a>(ber: &'a [u8]) -> Result<TimeStampResp<'a>, TspError> {
+            let mut reader = SliceReader::new(ber, &Config::BER);
+            let value = reader.read::<TimeStampResp<'a>>()?;
+            reader.finish()?;
+            Ok(value)
+        }
+        scratch.fill(0);
+        if !has_constructed_strings(ber, &Config::BER, NO_IMPLICIT_STRINGS)? {
+            return read(ber);
+        }
+        // The token is the second member; its signer's signed attributes stay as they are.
+        let signed = |path: &[Identifier]| {
+            path.split_first().is_some_and(|(_, token)| crate::cms::signed_attributes(token))
+        };
+        let len = definite_out(ber, scratch, &Config::BER, NO_IMPLICIT_STRINGS, &signed)?;
+        read(scratch.get(..len).unwrap_or_default())
     }
 
     /// Checks this response against the `request` it answers, as RFC 3161 Section 2.4.2 has

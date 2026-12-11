@@ -8,9 +8,11 @@ use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
 
 use crate::PkixError;
+use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, BmpString, Config, OctetString, Oid, SequenceOf, SetOf, SliceReader, Tolerance,
-    Tolerances,
+    Any, Asn1, BmpString, Config, ImplicitStrings, NO_DER_VALUES, NO_IMPLICIT_STRINGS, OctetString,
+    Oid, SequenceOf, SetOf, SliceReader, Tag, Tolerance, Tolerances, definite_len,
+    has_constructed_strings, reencode, wrap_out,
 };
 use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
 use crate::cms::{Attribute, ContentInfo, EncryptedData};
@@ -22,6 +24,7 @@ use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::pbe::{ID_PBES2, PBES2Decryptor};
 use crate::operator::{ContentVerifier, PasswordDecryptor, zeroized_on_error};
 use crate::pkcs::{EncryptedPrivateKeyInfo, PrivateKeyInfo};
+use crate::x509::name_match::names_match;
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, Certificate, CertificateList};
 
 use crate::pkcs12::kdf::{self, pkcs_12PbeParams};
@@ -32,25 +35,114 @@ use crate::pkcs12::oid::{
 };
 use crate::pkcs12::{Pkcs12Error, Pkcs12Password};
 
-/// DER, but for the order of a bag's attributes, which writers do not all sort, and for
-/// `iterations` encoded at its default.
-pub(in crate::pkcs12) const READ: Config = Config::DER.with_tolerances(
+/// BER: "ASN.1 and BER-encoding ensure platform independence" (RFC 7292 Section 4). With
+/// it, a bag's attributes in any order and `iterations` encoded at its default.
+pub(in crate::pkcs12) const READ: Config = Config::BER.with_tolerances(
     Tolerances::NONE.with(Tolerance::UnsortedSetOf).with(Tolerance::EncodedDefault),
 );
 
 fn read_all<'a, T: crate::asn1::Decode<'a>>(
-    der: &'a [u8],
+    ber: &'a [u8],
     config: &Config,
 ) -> Result<T, Pkcs12Error> {
-    let mut reader = SliceReader::new(der, config);
+    let mut reader = SliceReader::new(ber, config);
     let value = reader.read::<T>()?;
     reader.finish()?;
     Ok(value)
 }
 
+/// `ber` as the types here read it, which borrow their strings: itself if it has no string
+/// in the constructed form, and if it has one, its re-encoding at the front of `scratch`.
+/// With it, what of `scratch` is left.
+fn definite<'a>(
+    ber: &'a [u8],
+    scratch: &'a mut [u8],
+    implicit: ImplicitStrings<'_>,
+) -> Result<(&'a [u8], &'a mut [u8]), Pkcs12Error> {
+    if !has_constructed_strings(ber, &READ, implicit)? {
+        return Ok((ber, scratch));
+    }
+    let len = reencode(ber, scratch, &READ, implicit, NO_DER_VALUES)?;
+    let (written, rest) = scratch.split_at_mut(len);
+    Ok((written, rest))
+}
+
+/// In an `EncryptedData`, the `encryptedContent [0] IMPLICIT OCTET STRING` of its
+/// `EncryptedContentInfo`, which a BER writer puts in segments.
+pub(in crate::pkcs12) fn encrypted_content(path: &[Identifier]) -> bool {
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let content = Identifier { tag: Tag::context(0), constructed: true };
+    path == [sequence, sequence, content]
+}
+
+/// The `AuthenticatedSafe` in `octets` with the strings of each `SafeContents` and of each
+/// `EncryptedData` in one piece: `octets` if they are so already, and if not, written
+/// again into `scratch`.
+fn definite_safes<'a>(octets: &'a [u8], scratch: &'a mut [u8]) -> Result<&'a [u8], Pkcs12Error> {
+    let (safes, scratch) = definite(octets, scratch, NO_IMPLICIT_STRINGS)?;
+    let entries: SequenceOf<'a, ContentInfo<'a>> = read_all(safes, &READ)?;
+    let mut again = false;
+    for entry in entries.iter() {
+        let entry = entry?;
+        again |= if entry.content_type == ID_DATA {
+            let contents = entry.content.decode_as::<OctetString<'a>>(&READ)?;
+            has_constructed_strings(contents.as_bytes(), &READ, NO_IMPLICIT_STRINGS)?
+        } else if entry.content_type == ID_ENCRYPTED_DATA {
+            has_constructed_strings(entry.content.raw(), &READ, &encrypted_content)?
+        } else {
+            false
+        };
+    }
+    if !again {
+        return Ok(safes);
+    }
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let explicit = Identifier { tag: Tag::context(0), constructed: true };
+    let string = Identifier { tag: Tag::OCTET_STRING, constructed: false };
+    let len = wrap_out(sequence, scratch, |out| {
+        let mut pos = 0usize;
+        for entry in entries.iter() {
+            let entry = entry?;
+            let room = out.get_mut(pos..).unwrap_or_default();
+            pos += wrap_out(sequence, room, |out| {
+                let id = crate::asn1::encode_to_slice(&entry.content_type, out)?.len();
+                let room = out.get_mut(id..).unwrap_or_default();
+                let content = wrap_out(explicit, room, |out| {
+                    if entry.content_type == ID_DATA {
+                        let contents = entry.content.decode_as::<OctetString<'a>>(&READ)?;
+                        wrap_out(string, out, |out| {
+                            reencode(
+                                contents.as_bytes(),
+                                out,
+                                &READ,
+                                NO_IMPLICIT_STRINGS,
+                                NO_DER_VALUES,
+                            )
+                        })
+                    } else if entry.content_type == ID_ENCRYPTED_DATA {
+                        reencode(entry.content.raw(), out, &READ, &encrypted_content, NO_DER_VALUES)
+                    } else {
+                        reencode(
+                            entry.content.raw(),
+                            out,
+                            &READ,
+                            NO_IMPLICIT_STRINGS,
+                            NO_DER_VALUES,
+                        )
+                    }
+                })?;
+                Ok::<_, Pkcs12Error>(id + content)
+            })?;
+        }
+        Ok::<_, Pkcs12Error>(pos)
+    })?;
+    let (written, _) = scratch.split_at_mut(len);
+    Ok(written)
+}
+
 /// `PFX ::= SEQUENCE { version INTEGER {v3(3)}(v3,...), authSafe ContentInfo, macData
 /// MacData OPTIONAL }` (RFC 7292 Section 4), "the outer integrity wrapper".
-#[derive(Asn1, Clone)]
+#[derive(Clone)]
 pub struct PFX<'a> {
     /// "The version shall be v3 for this version of this document."
     pub version: u8,
@@ -59,6 +151,17 @@ pub struct PFX<'a> {
     pub auth_safe: ContentInfo<'a>,
     /// "Present only in password integrity".
     pub mac_data: Option<MacData<'a>>,
+    /// In password integrity mode, the `AuthenticatedSafe` as
+    /// [`authenticated_safe`](Self::authenticated_safe) reads it.
+    safes: Option<&'a [u8]>,
+}
+
+/// The fields of a [`PFX`] as they are encoded.
+#[derive(Asn1)]
+struct PfxFields<'a> {
+    version: u8,
+    auth_safe: ContentInfo<'a>,
+    mac_data: Option<MacData<'a>>,
 }
 
 /// `MacData ::= SEQUENCE { mac DigestInfo, macSalt OCTET STRING, iterations INTEGER DEFAULT
@@ -88,19 +191,273 @@ pub struct DigestInfo<'a> {
 }
 
 impl<'a> PFX<'a> {
-    /// Decodes a DER `PFX`, the whole of `der`. Nothing is verified:
+    /// Decodes a `PFX`, the whole of `ber`. Nothing is verified:
     /// [`verify_mac`](Self::verify_mac) comes before any use of what the file holds.
     ///
+    /// A file whose strings are each in one piece, as DER has them, is read where it is,
+    /// and `scratch` may be empty. One with a string in segments, as BER allows and some
+    /// writers' default is, is written again into `scratch` with its strings whole, and
+    /// read there: [`ber_scratch_len`](Self::ber_scratch_len) is a length that serves.
+    /// `scratch` is zeroized first and left so on every error. Each `SafeContents` that
+    /// is not encrypted is read here too, so one that does not decode is refused before
+    /// the MAC can be verified.
+    ///
     /// # Errors
-    /// [`Pkcs12Error::Asn1`] for anything the DER rules refuse and trailing bytes: a file
-    /// written in BER with constructed strings, as some writers' default is, is refused.
-    /// [`Pkcs12Error::UnsupportedVersion`] for a version other than 3.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, Pkcs12Error> {
-        let pfx: Self = read_all(der, &READ)?;
-        if pfx.version != 3 {
-            return Err(Pkcs12Error::UnsupportedVersion);
+    /// [`Pkcs12Error::Asn1`] for anything the BER rules refuse and trailing bytes, with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) for a
+    /// `scratch` that is too short, and [`Pkcs12Error::UnsupportedVersion`] for a version
+    /// other than 3.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, Pkcs12Error> {
+        fn read<'a>(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<PFX<'a>, Pkcs12Error> {
+            let (file, scratch) = definite(ber, scratch, NO_IMPLICIT_STRINGS)?;
+            let PfxFields { version, auth_safe, mac_data } = read_all(file, &READ)?;
+            if version != 3 {
+                return Err(Pkcs12Error::UnsupportedVersion);
+            }
+            let safes = if auth_safe.content_type == ID_DATA {
+                let octets = auth_safe.content.decode_as::<OctetString<'a>>(&READ)?;
+                Some(definite_safes(octets.as_bytes(), scratch)?)
+            } else {
+                None
+            };
+            Ok(PFX { version, auth_safe, mac_data, safes })
         }
-        Ok(pfx)
+        scratch.fill(0);
+        // Once to learn whether it reads, when `scratch` can still be cleared, and once
+        // for the value that borrows it.
+        if let Err(e) = read(ber, &mut *scratch) {
+            scratch.fill(0);
+            return Err(e);
+        }
+        read(ber, scratch)
+    }
+
+    /// A length of `scratch` that serves [`from_ber`](Self::from_ber) for any file of
+    /// `ber_len` octets: three times [`definite_len`] of it.
+    pub const fn ber_scratch_len(ber_len: usize) -> usize {
+        definite_len(ber_len).saturating_mul(3).saturating_add(128)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length the file needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, Pkcs12Error> {
+        scratch.clear();
+        scratch.resize(Self::ber_scratch_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+
+    /// The private key of the entry a user knows as `friendly_name`, from a key bag or a
+    /// shrouded one, which `decryptor` opens: the first such entry in the file's order,
+    /// in a `SafeContents` that is plain or one `decryptor` opens; a `SafeContents` nested
+    /// in a bag is not searched. What the key bag holds is written to `out` and read
+    /// there; three times the file's length serves. `out` is zeroized first and left so
+    /// on every error, on success holds the key alone, and clearing it after use is the
+    /// caller's.
+    ///
+    /// # Errors
+    /// [`Pkcs12Error::KeyNotFound`] if no key has the name, those of
+    /// [`authenticated_safe`](Self::authenticated_safe), [`SafeContents::decrypt_out`]
+    /// and [`EncryptedPrivateKeyInfo::decrypt_out`], and [`Pkcs12Error::Asn1`] for a key
+    /// that does not decode, which is how a wrong password may show.
+    pub fn private_key_info_out<'o>(
+        &self,
+        friendly_name: &str,
+        decryptor: &impl PasswordDecryptor,
+        out: &'o mut [u8],
+    ) -> Result<PrivateKeyInfo<'o>, Pkcs12Error> {
+        out.fill(0);
+        let (start, len) = match self.find_key(friendly_name, decryptor, out) {
+            Ok(found) => found,
+            Err(e) => {
+                out.fill(0);
+                return Err(e);
+            }
+        };
+        // What precedes the key is the `SafeContents` it was found in.
+        let (opened, key) = out.split_at_mut(start);
+        opened.fill(0);
+        let (key, rest) = key.split_at_mut(len.min(key.len()));
+        rest.fill(0);
+        Ok(PrivateKeyInfo::from_ber_with(key, &READ)?)
+    }
+
+    /// Where in `out` the key named `name` was written, and its length.
+    fn find_key(
+        &self,
+        name: &str,
+        decryptor: &impl PasswordDecryptor,
+        out: &mut [u8],
+    ) -> Result<(usize, usize), Pkcs12Error> {
+        for info in self.authenticated_safe()?.iter() {
+            match info? {
+                SafeContentsInfo::Plain(safe) => {
+                    if let Some(len) = safe.key_out(name, decryptor, out)? {
+                        return Ok((0, len));
+                    }
+                }
+                SafeContentsInfo::Encrypted(encrypted) => {
+                    let start = SafeContents::decrypt_out(&encrypted, decryptor, out)?;
+                    let (opened, rest) = out.split_at_mut(start.min(out.len()));
+                    // One with a string in segments is written again after itself.
+                    let again = if has_constructed_strings(opened, &READ, NO_IMPLICIT_STRINGS)? {
+                        definite_len(start).min(rest.len())
+                    } else {
+                        0
+                    };
+                    let (scratch, rest) = rest.split_at_mut(again);
+                    let safe = SafeContents::from_ber(opened, scratch)?;
+                    if let Some(len) = safe.key_out(name, decryptor, rest)? {
+                        return Ok((start + again, len));
+                    }
+                }
+                SafeContentsInfo::Other(_) => {}
+            }
+        }
+        Err(Pkcs12Error::KeyNotFound)
+    }
+
+    /// The certificate with the friendly name `friendly_name` and those that issued it, as
+    /// far as the file has them: the first certificate bag of that name, or failing one,
+    /// the first with the `localKeyId` of a key bag of that name, then its issuer, and so
+    /// on to a certificate that is self-issued or whose issuer the file does not have, or
+    /// to [`MAX_CHAIN_LEN`](Self::MAX_CHAIN_LEN) certificates. A key's `localKeyId` is
+    /// followed if it is of 64 octets or fewer.
+    ///
+    /// The issuer of a certificate is another in the file whose subject is its issuer
+    /// name (RFC 5280 Section 7.1): the first whose subject key identifier is the key
+    /// identifier of its authority key identifier, and failing one, the first in which
+    /// the two do not differ, either being absent. An extension that does not decode
+    /// counts as absent.
+    ///
+    /// No signature is checked and nothing is validated: this is the file's account of
+    /// the chain, which [`certpath`](crate::certpath) judges. The certificates are sought
+    /// where keys are, so every encrypted `SafeContents` is opened, and one `decryptor`
+    /// cannot open fails the search. They are written to `out`, one DER after another,
+    /// which is read there; four times the file's length serves. `out` is zeroized first
+    /// and left so on every error, and on success holds the chain alone.
+    ///
+    /// # Errors
+    /// [`Pkcs12Error::CertificateNotFound`] if no certificate is found by the name, those
+    /// of [`authenticated_safe`](Self::authenticated_safe),
+    /// [`SafeContents::decrypt_out`] and [`SafeContents::from_ber`], the last being how
+    /// a wrong password usually shows, and [`Pkcs12Error::Asn1`] for a certificate bag
+    /// or a named certificate that does not decode and, with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize), for an
+    /// `out` that is too short.
+    pub fn certificate_chain_out<'o>(
+        &self,
+        friendly_name: &str,
+        decryptor: &impl PasswordDecryptor,
+        out: &'o mut [u8],
+    ) -> Result<CertificateChain<'o>, Pkcs12Error> {
+        out.fill(0);
+        match self.chain(friendly_name, decryptor, out) {
+            Ok((len, count)) => {
+                let (der, rest) = out.split_at_mut(len.min(out.len()));
+                rest.fill(0);
+                Ok(CertificateChain { der, count })
+            }
+            Err(e) => {
+                out.fill(0);
+                Err(e)
+            }
+        }
+    }
+
+    /// The most certificates [`certificate_chain_out`](Self::certificate_chain_out) gives.
+    pub const MAX_CHAIN_LEN: usize = 32;
+
+    /// Writes the chain to the front of `out`; its length, and how many certificates.
+    fn chain(
+        &self,
+        name: &str,
+        decryptor: &impl PasswordDecryptor,
+        out: &mut [u8],
+    ) -> Result<(usize, usize), Pkcs12Error> {
+        let mut found = self.certificates(&Leaf::Name(name), decryptor, out)?;
+        if let (None, Some((id, id_len))) = (found.leaf, found.key_id) {
+            let id = id.get(..id_len).unwrap_or_default();
+            found = self.certificates(&Leaf::KeyId(id), decryptor, out)?;
+        }
+        let (start, len) = found.leaf.ok_or(Pkcs12Error::CertificateNotFound)?;
+        // Every certificate of the file is at the front of `out`; the chain is put
+        // together after them, and then moved down.
+        let (pool, chain) = out.split_at_mut(found.pool_len.min(out.len()));
+        let pool = &*pool;
+        let (mut chain_len, mut count) = (0usize, 0usize);
+        let mut current = pool.get(start..start.saturating_add(len)).unwrap_or_default();
+        // Each step reads every certificate of the file, so the steps are bounded.
+        while count < Self::MAX_CHAIN_LEN {
+            let end = chain_len.saturating_add(current.len());
+            let required = found.pool_len.saturating_add(end);
+            chain
+                .get_mut(chain_len..end)
+                .ok_or_else(|| insufficient(required))?
+                .copy_from_slice(current);
+            chain_len = end;
+            count += 1;
+            let certificate = Certificate::from_ber_with(current, &READ)?;
+            let so_far = chain.get(..chain_len).unwrap_or_default();
+            match issuer_of(&certificate, pool, so_far) {
+                Some(issuer) => current = issuer,
+                None => break,
+            }
+        }
+        let from = found.pool_len;
+        out.copy_within(from..from.saturating_add(chain_len), 0);
+        Ok((chain_len, count))
+    }
+
+    /// Writes the DER of every X.509 certificate in the file to the front of `out`, one
+    /// after another, and says where the one `leaf` asks for is.
+    fn certificates(
+        &self,
+        leaf: &Leaf<'_>,
+        decryptor: &impl PasswordDecryptor,
+        out: &mut [u8],
+    ) -> Result<Gathered, Pkcs12Error> {
+        out.fill(0);
+        let mut found = Gathered { pool_len: 0, leaf: None, key_id: None };
+        for info in self.authenticated_safe()?.iter() {
+            match info? {
+                SafeContentsInfo::Plain(safe) => safe.gather(leaf, out, &mut found)?,
+                SafeContentsInfo::Encrypted(encrypted) => {
+                    // Opened past where its own certificates can reach: they are no
+                    // longer than it is.
+                    let content = &encrypted.encrypted_content_info.encrypted_content;
+                    let encrypted_len = content.as_ref().map_or(0, |c| c.as_bytes().len());
+                    let at = found.pool_len.saturating_add(encrypted_len);
+                    let required = at.saturating_add(encrypted_len);
+                    let (pool, opened) = out
+                        .split_at_mut_checked(at)
+                        .filter(|(_, opened)| opened.len() >= encrypted_len)
+                        .ok_or_else(|| insufficient(required))?;
+                    let result = (|| {
+                        let len = SafeContents::decrypt_out(&encrypted, decryptor, opened)?;
+                        let (opened, rest) = opened.split_at_mut(len.min(opened.len()));
+                        let again = if has_constructed_strings(opened, &READ, NO_IMPLICIT_STRINGS)?
+                        {
+                            definite_len(len).min(rest.len())
+                        } else {
+                            0
+                        };
+                        let (scratch, _) = rest.split_at_mut(again);
+                        SafeContents::from_ber(opened, scratch)?.gather(leaf, pool, &mut found)
+                    })();
+                    // It may have held keys.
+                    opened.fill(0);
+                    result?;
+                }
+                SafeContentsInfo::Other(_) => {}
+            }
+        }
+        Ok(found)
     }
 
     /// The octets the MAC is over, "the contents of the Data" (Section 5.1 step 5B): the
@@ -109,7 +466,7 @@ impl<'a> PFX<'a> {
         if self.auth_safe.content_type != ID_DATA {
             return Err(Pkcs12Error::NotPasswordIntegrity);
         }
-        Ok(self.auth_safe.content.decode_as::<OctetString<'a>>(&Config::DER)?.as_bytes())
+        Ok(self.auth_safe.content.decode_as::<OctetString<'a>>(&READ)?.as_bytes())
     }
 
     /// Verifies the file's MAC under `password`, accepting up to
@@ -181,13 +538,142 @@ impl<'a> PFX<'a> {
         }
     }
 
+    /// In password integrity mode, the encoding of the `AuthenticatedSafe`, its strings
+    /// each in one piece.
+    pub(in crate::pkcs12) fn safes(&self) -> Option<&'a [u8]> {
+        self.safes
+    }
+
     /// The `AuthenticatedSafe` the file holds.
     ///
     /// # Errors
     /// [`Pkcs12Error::NotPasswordIntegrity`] if the content is not data, and
     /// [`Pkcs12Error::Asn1`] if it does not decode.
     pub fn authenticated_safe(&self) -> Result<AuthenticatedSafe<'a>, Pkcs12Error> {
-        Ok(AuthenticatedSafe(read_all(self.auth_safe_octets()?, &READ)?))
+        let safes = self.safes.ok_or(Pkcs12Error::NotPasswordIntegrity)?;
+        Ok(AuthenticatedSafe(read_all(safes, &READ)?))
+    }
+}
+
+/// The longest `localKeyId` a key is matched to its certificate by.
+const MAX_KEY_ID_LEN: usize = 64;
+
+/// Which certificate a chain starts at.
+enum Leaf<'n> {
+    /// The one with this friendly name.
+    Name(&'n str),
+    /// The one with this `localKeyId`.
+    KeyId(&'n [u8]),
+}
+
+/// What a pass over the file's certificates found.
+struct Gathered {
+    /// The length of the certificates written so far.
+    pool_len: usize,
+    /// Where the certificate asked for is among them, and its length.
+    leaf: Option<(usize, usize)>,
+    /// The `localKeyId` of a key with the name asked for.
+    key_id: Option<([u8; MAX_KEY_ID_LEN], usize)>,
+}
+
+fn insufficient(required: usize) -> Pkcs12Error {
+    crate::asn1::Error::new(crate::asn1::ErrorKind::InsufficientSize { required }, 0).into()
+}
+
+/// The first value of `der`, as encoded, and what follows it.
+fn first_value(der: &[u8]) -> Option<(&[u8], &[u8])> {
+    let value = SliceReader::new(der, &READ).read::<Any<'_>>().ok()?;
+    der.split_at_checked(value.raw().len())
+}
+
+/// The certificate among those of `pool`, one DER after another, that issued
+/// `certificate` and is not in `chain` already: one its authority key identifier names
+/// before one found by name alone.
+fn issuer_of<'p>(certificate: &Certificate<'_>, pool: &'p [u8], chain: &[u8]) -> Option<&'p [u8]> {
+    let tbs = certificate.tbs();
+    // A self-issued certificate ends a chain.
+    if names_match(&tbs.issuer, &tbs.subject) {
+        return None;
+    }
+    let authority = tbs
+        .extensions
+        .as_ref()
+        .and_then(|extensions| extensions.authority_key_identifier().ok().flatten())
+        .and_then(|authority| authority.key_identifier);
+    let find = |by_key: bool| {
+        let mut rest = pool;
+        while let Some((der, after)) = first_value(rest).filter(|(der, _)| !der.is_empty()) {
+            rest = after;
+            let Ok(candidate) = Certificate::from_ber_with(der, &READ) else { continue };
+            if !names_match(&candidate.tbs().subject, &tbs.issuer) {
+                continue;
+            }
+            let subject_key = candidate
+                .tbs()
+                .extensions
+                .as_ref()
+                .and_then(|extensions| extensions.subject_key_identifier().ok().flatten());
+            let fits = match (&authority, &subject_key) {
+                (Some(authority), Some(subject_key)) => {
+                    authority.as_bytes() == subject_key.as_bytes()
+                }
+                _ => !by_key,
+            };
+            if !fits {
+                continue;
+            }
+            let mut seen = chain;
+            let mut in_chain = false;
+            while let Some((member, after)) = first_value(seen).filter(|(m, _)| !m.is_empty()) {
+                in_chain |= member == der;
+                seen = after;
+            }
+            if !in_chain {
+                return Some(der);
+            }
+        }
+        None
+    };
+    authority.as_ref().and_then(|_| find(true)).or_else(|| find(false))
+}
+
+/// The certificates [`PFX::certificate_chain_out`] found: the one asked for, then its
+/// issuer, and so on.
+#[derive(Clone, Copy, Debug)]
+pub struct CertificateChain<'o> {
+    der: &'o [u8],
+    count: usize,
+}
+
+impl<'o> CertificateChain<'o> {
+    /// How many certificates there are: at least one.
+    pub const fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Never: a chain has the certificate asked for.
+    pub const fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The certificates as encoded, one after another.
+    pub const fn as_bytes(&self) -> &'o [u8] {
+        self.der
+    }
+
+    /// The encoding of each certificate, the one asked for first.
+    pub fn iter_der(&self) -> impl Iterator<Item = &'o [u8]> + 'o {
+        let mut rest = self.der;
+        core::iter::from_fn(move || {
+            let (der, after) = first_value(rest).filter(|(der, _)| !der.is_empty())?;
+            rest = after;
+            Some(der)
+        })
+    }
+
+    /// The certificates, the one asked for first.
+    pub fn iter(&self) -> impl Iterator<Item = Result<Certificate<'o>, Pkcs12Error>> + 'o {
+        self.iter_der().map(|der| Ok(Certificate::from_ber_with(der, &READ)?))
     }
 }
 
@@ -214,8 +700,8 @@ impl<'a> AuthenticatedSafe<'a> {
         self.0.iter().map(|info| {
             let info = info?;
             if info.content_type == ID_DATA {
-                let octets = info.content.decode_as::<OctetString<'a>>(&Config::DER)?;
-                Ok(SafeContentsInfo::Plain(SafeContents::from_der(octets.as_bytes())?))
+                let octets = info.content.decode_as::<OctetString<'a>>(&READ)?;
+                Ok(SafeContentsInfo::Plain(SafeContents(read_all(octets.as_bytes(), &READ)?)))
             } else if info.content_type == ID_ENCRYPTED_DATA {
                 Ok(SafeContentsInfo::Encrypted(info.content.decode_as(&READ)?))
             } else {
@@ -230,18 +716,112 @@ impl<'a> AuthenticatedSafe<'a> {
 pub struct SafeContents<'a>(SequenceOf<'a, SafeBag<'a>>);
 
 impl<'a> SafeContents<'a> {
-    /// Decodes a DER `SafeContents`, the whole of `der`.
+    /// Decodes a `SafeContents`, the whole of `ber`, which is what
+    /// [`decrypt_out`](Self::decrypt_out) leaves. `scratch` is used as
+    /// [`PFX::from_ber`] uses its own, for one with a string in segments, and
+    /// [`definite_len`] of `ber`'s length serves; it then holds what `ber` held, and is
+    /// left zeroized on every error.
     ///
     /// # Errors
     /// [`Pkcs12Error::Asn1`] if it does not decode; what a wrong password leaves of an
     /// encrypted one, when the padding happened to be valid, is reported so.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, Pkcs12Error> {
-        Ok(SafeContents(read_all(der, &READ)?))
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, Pkcs12Error> {
+        fn read<'a>(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<SafeContents<'a>, Pkcs12Error> {
+            let (contents, _) = definite(ber, scratch, NO_IMPLICIT_STRINGS)?;
+            Ok(SafeContents(read_all(contents, &READ)?))
+        }
+        scratch.fill(0);
+        if let Err(e) = read(ber, &mut *scratch) {
+            scratch.fill(0);
+            return Err(e);
+        }
+        read(ber, scratch)
+    }
+
+    /// Writes the `PrivateKeyInfo` of the first key bag named `name` to the front of
+    /// `out`, and returns its length.
+    fn key_out(
+        &self,
+        name: &str,
+        decryptor: &impl PasswordDecryptor,
+        out: &mut [u8],
+    ) -> Result<Option<usize>, Pkcs12Error> {
+        for bag in self.iter() {
+            let bag = bag?;
+            if !bag.is_named(name) {
+                continue;
+            }
+            let len = match bag.value()? {
+                BagValue::ShroudedKey(key) => key.decrypt_out(decryptor, out)?,
+                BagValue::Key(_) => {
+                    out.fill(0);
+                    let key = bag.bag_value.raw();
+                    let short = crate::asn1::ErrorKind::InsufficientSize { required: key.len() };
+                    out.get_mut(..key.len())
+                        .ok_or(crate::asn1::Error::new(short, 0))?
+                        .copy_from_slice(key);
+                    key.len()
+                }
+                _ => continue,
+            };
+            PrivateKeyInfo::from_ber_with(out.get(..len).unwrap_or_default(), &READ)?;
+            return Ok(Some(len));
+        }
+        Ok(None)
+    }
+
+    /// Adds the DER of each X.509 certificate here to `pool` at `found.pool_len`, and
+    /// notes the one `leaf` asks for and the `localKeyId` of a key it names.
+    fn gather(
+        &self,
+        leaf: &Leaf<'_>,
+        pool: &mut [u8],
+        found: &mut Gathered,
+    ) -> Result<(), Pkcs12Error> {
+        for bag in self.iter() {
+            let bag = bag?;
+            if bag.bag_id == ID_KEY_BAG || bag.bag_id == ID_PKCS8_SHROUDED_KEY_BAG {
+                if let (Leaf::Name(name), None) = (leaf, found.key_id)
+                    && bag.is_named(name)
+                    && let Ok(Some(id)) = bag.local_key_id()
+                {
+                    let mut kept = [0u8; MAX_KEY_ID_LEN];
+                    if let Some(dst) = kept.get_mut(..id.len()) {
+                        dst.copy_from_slice(id);
+                        found.key_id = Some((kept, id.len()));
+                    }
+                }
+                continue;
+            }
+            if bag.bag_id != ID_CERT_BAG {
+                continue;
+            }
+            // A certificate of another type, or one that is not one value, is no part
+            // of a chain.
+            let Ok(der) = bag.bag_value.decode_as::<CertBag<'_>>(&READ)?.x509_certificate_der()
+            else {
+                continue;
+            };
+            if first_value(der).is_none_or(|(value, rest)| value.is_empty() || !rest.is_empty()) {
+                continue;
+            }
+            let (start, end) = (found.pool_len, found.pool_len.saturating_add(der.len()));
+            pool.get_mut(start..end).ok_or_else(|| insufficient(end))?.copy_from_slice(der);
+            found.pool_len = end;
+            let asked_for = match leaf {
+                Leaf::Name(name) => bag.is_named(name),
+                Leaf::KeyId(id) => matches!(bag.local_key_id(), Ok(Some(found)) if found == *id),
+            };
+            if asked_for && found.leaf.is_none() {
+                found.leaf = Some((start, der.len()));
+            }
+        }
+        Ok(())
     }
 
     /// Decrypts an encrypted `SafeContents` with `decryptor` into the front of `out`,
     /// which must be at least as long as the encrypted content, and returns the length of
-    /// what [`from_der`](Self::from_der) then reads there; `out` is zeroized first and left
+    /// what [`from_ber`](Self::from_ber) then reads there; `out` is zeroized first and left
     /// so on every error.
     ///
     /// # Errors
@@ -326,6 +906,18 @@ impl<'a> SafeBag<'a> {
         })
     }
 
+    /// Whether the bag's `friendlyName` is `name`, as its UTF-16 code units, which is how
+    /// a writer that goes beyond the Basic Multilingual Plane puts it; one that is no
+    /// BMPString matches nothing.
+    fn is_named(&self, name: &str) -> bool {
+        let Ok(Some(found)) = self.attribute(&ID_FRIENDLY_NAME) else { return false };
+        let units = found.contents().chunks(2).map(|unit| match unit {
+            [high, low] => Some(u16::from_be_bytes([*high, *low])),
+            _ => None,
+        });
+        found.header().tag() == Tag::BMP_STRING && units.eq(name.encode_utf16().map(Some))
+    }
+
     /// The one value of the attribute `id`, if the bag has it.
     fn attribute(&self, id: &Oid<'_>) -> Result<Option<Any<'a>>, Pkcs12Error> {
         let Some(attributes) = &self.bag_attributes else { return Ok(None) };
@@ -351,7 +943,7 @@ impl<'a> SafeBag<'a> {
     /// not a BMPString.
     pub fn friendly_name(&self) -> Result<Option<BmpString<'a>>, Pkcs12Error> {
         Ok(match self.attribute(&ID_FRIENDLY_NAME)? {
-            Some(value) => Some(value.decode_as(&Config::DER)?),
+            Some(value) => Some(value.decode_as(&READ)?),
             None => None,
         })
     }
@@ -364,7 +956,7 @@ impl<'a> SafeBag<'a> {
     /// [`Pkcs12Error::Asn1`] if that is not an OCTET STRING.
     pub fn local_key_id(&self) -> Result<Option<&'a [u8]>, Pkcs12Error> {
         Ok(match self.attribute(&ID_LOCAL_KEY_ID)? {
-            Some(value) => Some(value.decode_as::<OctetString<'a>>(&Config::DER)?.as_bytes()),
+            Some(value) => Some(value.decode_as::<OctetString<'a>>(&READ)?.as_bytes()),
             None => None,
         })
     }
@@ -392,7 +984,7 @@ impl<'a> CertBag<'a> {
         if self.cert_id != ID_X509_CERTIFICATE {
             return Err(Pkcs12Error::TypeMismatch);
         }
-        Ok(self.cert_value.decode_as::<OctetString<'a>>(&Config::DER)?.as_bytes())
+        Ok(self.cert_value.decode_as::<OctetString<'a>>(&READ)?.as_bytes())
     }
 
     /// The `x509Certificate`, decoded.
@@ -426,7 +1018,7 @@ impl<'a> CRLBag<'a> {
         if self.crl_id != ID_X509_CRL {
             return Err(Pkcs12Error::TypeMismatch);
         }
-        Ok(self.crl_value.decode_as::<OctetString<'a>>(&Config::DER)?.as_bytes())
+        Ok(self.crl_value.decode_as::<OctetString<'a>>(&READ)?.as_bytes())
     }
 
     /// The `x509CRL`, decoded.
@@ -556,7 +1148,7 @@ impl Pkcs12Decryptor<'_> {
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
             return Err(PkixError::AlgorithmMismatch);
         };
-        let parameters = parameters.decode_as::<pkcs_12PbeParams<'_>>(&Config::DER)?;
+        let parameters = parameters.decode_as::<pkcs_12PbeParams<'_>>(&READ)?;
         if parameters.iterations > self.max_iterations {
             return Err(PkixError::NotAcceptedByPolicy);
         }

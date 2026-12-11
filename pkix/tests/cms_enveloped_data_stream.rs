@@ -275,8 +275,39 @@ fn openssl_reads_and_writes_the_same_streams() {
         let mut args = vec!["cms", "-encrypt", "-binary", "-outform", "DER", flag, stream];
         args.extend_from_slice(&secret);
         let message = openssl(&args, &content).unwrap();
-        // The whole-buffer API reads DER alone.
-        assert_eq!(ContentInfo::from_der(&message).is_ok(), stream == "-noindef");
+        // A stream has its content in segments, which the whole-buffer reader needs its
+        // scratch for.
+        assert_eq!(ContentInfo::from_ber(&message, &mut []).is_ok(), stream == "-noindef");
+        let mut scratch = Vec::new();
+        ContentInfo::from_ber_vec_backed(&message, &mut scratch).unwrap().enveloped_data().unwrap();
         assert_eq!(read(&message, 1000).unwrap(), content, "{flag} {stream}");
+    }
+}
+
+/// `message` read whole, through a scratch, and opened as its first recipient.
+fn whole(message: &[u8]) -> Result<Vec<u8>, CmsError> {
+    let mut scratch = Vec::new();
+    let info = ContentInfo::from_ber_vec_backed(message, &mut scratch)?;
+    let enveloped = info.enveloped_data()?;
+    let recipient = enveloped.recipients().next().unwrap()?;
+    let mut out = vec![0u8; message.len()];
+    let provider = AesInputDecryptorProvider::new();
+    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)?;
+    out.truncate(len);
+    Ok(out)
+}
+
+/// What the stream writer writes, BER with the encrypted content in segments under its
+/// IMPLICIT tag, is read whole through the scratch.
+#[test]
+fn a_stream_is_read_whole() {
+    for (len, piece) in [(0, 16), (1, 1), (1000, 7), (70_001, 4096)] {
+        let content = content(len);
+        let message = write::<16>(AesMode::Cbc, &content, piece);
+        let Err(CmsError::Asn1(e)) = ContentInfo::from_ber(&message, &mut []) else {
+            panic!("read with no scratch")
+        };
+        assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{e:?}");
+        assert_eq!(whole(&message).unwrap(), content, "{len}");
     }
 }

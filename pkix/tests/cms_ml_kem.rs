@@ -276,7 +276,7 @@ fn envelope<W: KemKeyWrapper>(rid: &SignerIdentifier<'_>, wrapper: &W) -> Vec<u8
 }
 
 fn open<U: KemKeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CmsError> {
-    let info = ContentInfo::from_der(message)?;
+    let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
@@ -309,7 +309,7 @@ fn enveloped_data_round_trips_at_each_parameter_set() {
     assert_eq!(open(&message, &unwrapper).unwrap(), CONTENT);
 
     // RFC 5652 Section 6.1: version 3 when "any RecipientInfo structures include ori".
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     assert_eq!(enveloped.version, 3);
     let recipient = enveloped.recipients().next().unwrap().unwrap();
@@ -323,7 +323,7 @@ fn enveloped_data_round_trips_at_each_parameter_set() {
 
     // Two messages to one key carry different ciphertexts.
     let again = envelope(&rid, &wrapper);
-    let info = ContentInfo::from_der(&again).unwrap();
+    let info = ContentInfo::from_ber(&again, &mut []).unwrap();
     let recipient = info.enveloped_data().unwrap().recipients().next().unwrap().unwrap();
     assert_ne!(recipient.kem().unwrap().unwrap().kemct, kem.kemct);
 
@@ -397,7 +397,7 @@ fn a_certificate_recipient_beside_a_kek_recipient() {
     let mut message = vec![0u8; 4096];
     let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
 
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     assert_eq!(enveloped.version, 3);
     let provider = AesInputDecryptorProvider::new();
@@ -477,7 +477,7 @@ fn the_unwrapper_follows_the_message() {
     let mismatch = Err(CmsError::X509(PkixError::AlgorithmMismatch));
     assert_eq!(open(&sha256_128, &KemAesKeyUnwrapper::new(&other)), mismatch);
 
-    let info = ContentInfo::from_der(&sha256_128).unwrap();
+    let info = ContentInfo::from_ber(&sha256_128, &mut []).unwrap();
     let recipient = info.enveloped_data().unwrap().recipients().next().unwrap().unwrap();
     let kem = recipient.kem().unwrap().unwrap();
     let encrypted = KemEncryptedKey {
@@ -514,7 +514,7 @@ fn rfc9936_appendix_c_message_opens() {
     let (_, sk) = MLKEM512PrivateKey::from_seed(&seed).unwrap();
 
     let message = der(RFC9936_MESSAGE, label::CMS);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     assert_eq!(info.enveloped_data().err(), Some(CmsError::NotEnvelopedData));
     let enveloped = info.auth_enveloped_data().unwrap();
     assert_eq!(enveloped.version, 0);

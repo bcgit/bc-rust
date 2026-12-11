@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("enveloped-data: {} octets", message.len());
 
     // Each recipient: its entry among the message's, then the content.
-    let info = ContentInfo::from_der(&message)?;
+    let info = ContentInfo::from_ber(&message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let provider = AesInputDecryptorProvider::new();
 

@@ -106,7 +106,7 @@ fn bc_java_responses_validate_and_verify() {
     let request = TimeStampReq::from_der(&query).unwrap();
     for (i, fixture) in [BC_JAVA_SHA1, BC_JAVA_SHA256, BC_JAVA_SHA512].into_iter().enumerate() {
         let reply = hex(fixture);
-        let response = TimeStampResp::from_der(&reply).unwrap();
+        let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
         assert_eq!(response.status.status, PKIStatus::granted, "{i}");
         // bc-java sends a status string.
         let text: Vec<_> =
@@ -133,7 +133,7 @@ fn bc_java_responses_validate_and_verify() {
 
     // Which attribute, and how the identifier's algorithm is written.
     let reply = hex(BC_JAVA_SHA1);
-    let token = TimeStampResp::from_der(&reply).unwrap().validate(&request).unwrap();
+    let token = TimeStampResp::from_ber(&reply, &mut []).unwrap().validate(&request).unwrap();
     assert!(token.signing_certificate_v2().unwrap().is_none());
     let signing = token.signing_certificate().unwrap().unwrap();
     let id = signing.certs.iter().next().unwrap().unwrap();
@@ -145,7 +145,7 @@ fn bc_java_responses_validate_and_verify() {
         (BC_JAVA_SHA512, ID_SHA512, SHA512::hash(&tsa.certificate).to_vec()),
     ] {
         let reply = hex(fixture);
-        let token = TimeStampResp::from_der(&reply).unwrap().validate(&request).unwrap();
+        let token = TimeStampResp::from_ber(&reply, &mut []).unwrap().validate(&request).unwrap();
         assert!(token.signing_certificate().unwrap().is_none());
         let signing = token.signing_certificate_v2().unwrap().unwrap();
         let id = signing.certs.iter().next().unwrap().unwrap();

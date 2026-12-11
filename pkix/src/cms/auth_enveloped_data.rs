@@ -33,7 +33,7 @@ impl<'a> ContentInfo<'a> {
     ///
     /// # Errors
     /// [`CmsError::NotAuthEnvelopedData`] if `contentType` is not
-    /// `id-ct-authEnvelopedData`, [`CmsError::Asn1`] if the content is not a DER
+    /// `id-ct-authEnvelopedData`, [`CmsError::Asn1`] if the content is not an
     /// `AuthEnvelopedData`.
     pub fn auth_enveloped_data(&self) -> Result<AuthEnvelopedData<'a>, CmsError> {
         if self.content_type != ID_CT_AUTH_ENVELOPED_DATA {

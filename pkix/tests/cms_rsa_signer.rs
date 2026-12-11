@@ -36,7 +36,7 @@ where
     let mut message = vec![0u8; 2048];
     let len = builder.finish_out(&mut message).unwrap();
 
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     let content_type = &signed.encap_content_info.e_content_type;
     let signer = signed.signers().next().unwrap().unwrap();
@@ -73,7 +73,7 @@ fn rsa_signers_round_trip() {
     builder.add_signer(&sid, DeterministicKeySigner::new(&sk).unwrap()).unwrap();
     let mut message = vec![0u8; 2048];
     let len = builder.finish_out(&mut message).unwrap();
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     assert!(
@@ -119,7 +119,7 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
     let provider = KeyVerifierProvider::new(&pk);
 
     let rewritten = as_rsa_encryption(&message[..len], 0x01);
-    let info = ContentInfo::from_der(&rewritten).unwrap();
+    let info = ContentInfo::from_ber(&rewritten, &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     let content_type = &signed.encap_content_info.e_content_type;
     let signer = signed.signers().next().unwrap().unwrap();
@@ -143,7 +143,7 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
         [(0x02, CmsError::SignatureAlgorithmMismatch), (0x09, CmsError::DigestAlgorithmMismatch)]
     {
         let rewritten = as_rsa_encryption(&message[..len], arc);
-        let info = ContentInfo::from_der(&rewritten).unwrap();
+        let info = ContentInfo::from_ber(&rewritten, &mut []).unwrap();
         let signed = info.signed_data().unwrap();
         let signer = signed.signers().next().unwrap().unwrap();
         let result = signer.verify::<SHA256, _>(content_type, CONTENT, &provider);
@@ -158,7 +158,7 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
         })
         .unwrap();
     rewritten[at + 11] = 0x04;
-    let info = ContentInfo::from_der(&rewritten).unwrap();
+    let info = ContentInfo::from_ber(&rewritten, &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     assert!(matches!(

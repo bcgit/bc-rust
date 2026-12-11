@@ -94,7 +94,8 @@ impl Fixtures {
     }
 
     fn values(&self) -> ([Certificate<'_>; 2], CertificateList<'_>) {
-        let with_crl = ContentInfo::from_der(&self.with_crl).unwrap().signed_data().unwrap();
+        let with_crl =
+            ContentInfo::from_ber(&self.with_crl, &mut []).unwrap().signed_data().unwrap();
         let ca = with_crl.certificates().next().unwrap().unwrap();
         let made = Certificate::from_der(&self.made).unwrap();
         ([ca, made], with_crl.crls().next().unwrap().unwrap())
@@ -213,7 +214,7 @@ fn the_originator_is_written_in_the_order_given() {
         let provider = AesInputDecryptorProvider::new();
 
         let message = enveloped(certificates, crls, false);
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let data = info.enveloped_data().unwrap();
         // "IF (originatorInfo is absent) AND ... (all RecipientInfo structures are
         // version 0) THEN version is 0 ELSE version is 2": a KEK recipient is version 4.
@@ -232,7 +233,7 @@ fn the_originator_is_written_in_the_order_given() {
         });
 
         let message = auth_enveloped(certificates, crls, false, true);
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let data = info.auth_enveloped_data().unwrap();
         // RFC 5083 Section 2.1: "It MUST be set to 0."
         assert_eq!(data.version, 0);

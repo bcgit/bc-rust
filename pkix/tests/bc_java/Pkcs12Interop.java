@@ -3,9 +3,9 @@
 //   java -cp bcprov.jar:bcutil.jar:bcpkix.jar Pkcs12Interop.java read <pfx hex> <password>
 //       loads the key store and, for each key entry, verifies the certificate with its own
 //       key and a signature the private key makes; prints "KEY <alias> <algorithm>".
-//   java -cp ... Pkcs12Interop.java write <type> <password>
+//   java -cp ... Pkcs12Interop.java write <type> <password> [ber]
 //       makes an ML-DSA-65 key and certificate, stores them in a key store of the BC type
-//       named, in DER, and prints the store, the key's PKCS #8 encoding and the certificate,
+//       named, in DER or as the provider writes by default, and prints the store, the key's PKCS #8 encoding and the certificate,
 //       each as a line of hex.
 
 import java.io.ByteArrayInputStream;
@@ -43,7 +43,7 @@ public class Pkcs12Interop
         }
         else
         {
-            write(args[1], args[2].toCharArray());
+            write(args[1], args[2].toCharArray(), args.length < 4);
         }
     }
 
@@ -76,7 +76,7 @@ public class Pkcs12Interop
         }
     }
 
-    private static void write(String type, char[] password)
+    private static void write(String type, char[] password, boolean der)
         throws Exception
     {
         KeyPairGenerator generator = KeyPairGenerator.getInstance("ML-DSA-65", "BC");
@@ -92,8 +92,8 @@ public class Pkcs12Interop
         store.load(null, null);
         store.setKeyEntry("bc key", pair.getPrivate(), null, new Certificate[]{cert});
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        // DER: the provider's default is BER with indefinite lengths.
-        store.store(new PKCS12StoreParameter(out, password, true));
+        // The provider's default is BER with indefinite lengths.
+        store.store(new PKCS12StoreParameter(out, password, der));
         System.out.println(Hex.toHexString(out.toByteArray()));
         System.out.println(Hex.toHexString(pair.getPrivate().getEncoded()));
         System.out.println(Hex.toHexString(cert.getEncoded()));

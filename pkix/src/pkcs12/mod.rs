@@ -10,9 +10,8 @@
 //! | MAC | PBMAC1 ([`Pkcs12Pbmac1`]), or HMAC with SHA-224, SHA-256, SHA-384 or SHA-512 keyed as RFC 7292 Appendix B has it ([`Pkcs12Mac`]) | the same, and the second with SHA-1 |
 //!
 //! RC2, RC4 and two-key triple-DES are not served, nor the public-key modes
-//! (`authSafe` as signed-data, a `SafeContents` in enveloped-data). A file is read as DER:
-//! one written in BER with indefinite lengths, as Bouncy Castle Java writes by default, is
-//! refused until it is re-encoded.
+//! (`authSafe` as signed-data, a `SafeContents` in enveloped-data). A file is read as BER,
+//! which is what RFC 7292 Section 4 has it be, and written as DER.
 //!
 //! # Usage Examples
 //!
@@ -68,7 +67,7 @@
 //!     .build_out(mac, &mut file)?;
 //!
 //! // Reading: the MAC before anything else, then each SafeContents and its bags.
-//! let pfx = PFX::from_der(&file[..len])?;
+//! let pfx = PFX::from_ber(&file[..len], &mut [])?;
 //! pfx.verify_mac(&password)?;
 //! let decryptor = password.decryptor();
 //! let mut found = None;
@@ -78,7 +77,7 @@
 //!         SafeContentsInfo::Plain(safe) => safe,
 //!         SafeContentsInfo::Encrypted(encrypted) => {
 //!             let len = SafeContents::decrypt_out(&encrypted, &decryptor, &mut opened)?;
-//!             SafeContents::from_der(&opened[..len])?
+//!             SafeContents::from_ber(&opened[..len], &mut [])?
 //!         }
 //!         SafeContentsInfo::Other(_) => continue,
 //!     };
@@ -109,18 +108,20 @@
 //! | Type | Bytes |
 //! | --- | --- |
 //! | `Pkcs12Password` | 416 |
-//! | `PFX` | 224 |
+//! | `PFX` | 240 |
 //! | `SafeBag` | 168 |
 //! | `SafeContentsBuilder`, `PfxBuilder` | 64 |
 //!
-//! A file is decoded in place and borrows from its encoding; what is decrypted goes into
+//! A file is decoded in place and borrows from its encoding, unless it has a string in
+//! segments, when it is first written again into the scratch [`PFX::from_ber`] is given,
+//! of [`PFX::ber_scratch_len`] octets, about five times its length; what is decrypted goes into
 //! the caller's buffer, which need be no longer than the ciphertext. A builder's scratch
 //! holds what it has been given, and for a shrouded key the key's encoding again while it
 //! is encrypted. The derivation of Appendix B uses about a kilobyte of stack.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! * **Verify the MAC first.** [`PFX::from_der`] verifies nothing, and the encryption is
+//! * **Verify the MAC first.** [`PFX::from_ber`] verifies nothing, and the encryption is
 //!   CBC, which gives no integrity: what a file's bags decrypt to is only as trustworthy as
 //!   [`PFX::verify_mac`] has shown the file to be. A file with no MAC, or one in a mode
 //!   not served, is refused there.
@@ -158,6 +159,6 @@ pub use error::Pkcs12Error;
 pub use kdf::{MAX_SALT_LEN, pkcs_12PbeParams};
 pub use password::{MAX_PASSWORD_LEN, Pkcs12Password};
 pub use pfx::{
-    AuthenticatedSafe, BagValue, CRLBag, CertBag, DigestInfo, MacData, PFX, Pkcs12Decryptor,
-    SafeBag, SafeContents, SafeContentsInfo, SecretBag,
+    AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DigestInfo, MacData, PFX,
+    Pkcs12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,
 };

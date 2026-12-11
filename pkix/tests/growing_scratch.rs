@@ -128,7 +128,7 @@ fn enveloped_and_authenticated_enveloped_data() {
         }
         let message = builder.finish(&content, encryptor).unwrap();
         assert_eq!(message.len(), expected_len);
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         for id in &ids {
             let recipient = enveloped.recipient_for_kek(id).unwrap();
@@ -150,7 +150,7 @@ fn enveloped_and_authenticated_enveloped_data() {
         }
         let message = builder.finish(&content, encryptor).unwrap();
         assert_eq!(message.len(), expected_len);
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.auth_enveloped_data().unwrap();
         for id in &ids {
             let recipient = enveloped.recipient_for_kek(id).unwrap();

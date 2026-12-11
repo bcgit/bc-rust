@@ -316,6 +316,11 @@ The following suffixes can be applied
   `_out` function to succeed. This may be an over-estimate in order to guarantee success, for example if the size of the
   required output buffer depends on the contents, and a subsequent call to the paired `_out` function does not actually
   fill all of the requested space.
+* `_der / _ber / _dl`: on a function that reads or writes an ASN.1 encoding (`from_der`, `to_der`, `from_ber`), the
+  name says which encoding rules it holds to. `_der` is strict DER and nothing else: a reader that tolerates any
+  deviation (an unsorted `SET OF`, an encoded `DEFAULT`) or takes the caller's configuration is not `_der`. `_dl` is
+  for where definite lengths are enforced and the rest of DER is not, even if some types may then be constructed.
+  `_ber` is everything looser.
 
 Where multiple suffixes are present on a single function, they should go in this order:
 

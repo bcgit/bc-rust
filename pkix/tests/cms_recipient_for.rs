@@ -79,7 +79,7 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     let provider = AesInputDecryptorProvider::new();
     let mut out = [0u8; 256];
 
-    let info = ContentInfo::from_der(&enveloped_der).unwrap();
+    let info = ContentInfo::from_ber(&enveloped_der, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let by_rsa = enveloped.recipient_for(&rid(b"rsa")).unwrap();
     let by_kem = enveloped.recipient_for(&rid(b"kem")).unwrap();
@@ -128,7 +128,7 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     let n = enveloped.decrypt_out(&chosen, &ecdh, &provider, &mut out).unwrap();
     assert_eq!(&out[..n], CONTENT);
 
-    let info = ContentInfo::from_der(&auth_der).unwrap();
+    let info = ContentInfo::from_ber(&auth_der, &mut []).unwrap();
     let auth = info.auth_enveloped_data().unwrap();
     let by_rsa = auth.recipient_for(&rid(b"rsa")).unwrap();
     let by_kem = auth.recipient_for(&rid(b"kem")).unwrap();

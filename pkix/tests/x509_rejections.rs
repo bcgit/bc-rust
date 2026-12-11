@@ -77,10 +77,10 @@ fn an_encoded_default_version_needs_the_tolerance() {
     let der = certificate_der(&tbs);
     assert_eq!(kind(Certificate::from_der(&der)), ErrorKind::DefaultValueEncoded);
     let tolerant = Config::DER.with_tolerances(Tolerances::NONE.with(Tolerance::EncodedDefault));
-    let cert = Certificate::from_der_with(&der, &tolerant).unwrap();
+    let cert = Certificate::from_ber_with(&der, &tolerant).unwrap();
     assert_eq!(cert.tbs().version, Version::V1);
     // BER decoding accepts it outright.
-    assert!(Certificate::from_der_with(&der, &Config::BER).is_ok());
+    assert!(Certificate::from_ber_with(&der, &Config::BER).is_ok());
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn an_encoded_critical_false_needs_the_tolerance() {
         matches!(strict, Err(PkixError::Asn1(ref e)) if *e.kind() == ErrorKind::DefaultValueEncoded)
     );
     let tolerant = Config::DER.with_tolerances(Tolerances::NONE.with(Tolerance::EncodedDefault));
-    let cert = Certificate::from_der_with(&der, &tolerant).unwrap();
+    let cert = Certificate::from_ber_with(&der, &tolerant).unwrap();
     let ext = cert.tbs().extensions.as_ref().unwrap().get(&oid::ID_CE_BASIC_CONSTRAINTS).unwrap();
     assert!(!ext.unwrap().critical);
 }
@@ -111,7 +111,7 @@ fn indefinite_length_is_refused_under_der_and_accepted_under_ber() {
     der.extend_from_slice(&tlv(0x03, &[0x00, 0xBB]));
     der.extend_from_slice(&[0x00, 0x00]);
     assert_eq!(kind(Certificate::from_der(&der)), ErrorKind::IndefiniteNotAllowed);
-    assert!(Certificate::from_der_with(&der, &Config::BER).is_ok());
+    assert!(Certificate::from_ber_with(&der, &Config::BER).is_ok());
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn a_malformed_typed_extension_surfaces_when_read() {
     assert!(matches!(extensions.key_usage(), Err(PkixError::Asn1(_))));
     // A trailing-zero-bit keyUsage is BER, and the extension value is always read as DER.
     assert!(matches!(
-        Certificate::from_der_with(&der, &Config::BER)
+        Certificate::from_ber_with(&der, &Config::BER)
             .unwrap()
             .tbs()
             .extensions

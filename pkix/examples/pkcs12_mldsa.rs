@@ -107,7 +107,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Reading it: the MAC first, then the contents.
-    let pfx = PFX::from_der(&pfx_der)?;
+    let pfx = PFX::from_ber(&pfx_der, &mut [])?;
     pfx.verify_mac(&password)?;
     let decryptor = password.decryptor();
     let mut work = vec![0u8; pfx_der.len()];
@@ -118,7 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             SafeContentsInfo::Plain(safe) => safe,
             SafeContentsInfo::Encrypted(encrypted) => {
                 let len = SafeContents::decrypt_out(&encrypted, &decryptor, &mut opened)?;
-                SafeContents::from_der(&opened[..len])?
+                SafeContents::from_ber(&opened[..len], &mut [])?
             }
             SafeContentsInfo::Other(_) => continue,
         };

@@ -137,7 +137,7 @@
 //! basicConstraints is malformed decodes, and the error surfaces from
 //! [`Extensions::basic_constraints`].
 //!
-//! Decoding is strict DER by default. [`Certificate::from_der_with`] takes the `asn1` module's
+//! Decoding is strict DER by default. [`Certificate::from_ber_with`] takes the `asn1` module's
 //! tolerances for known deviations; the application decides which it accepts, and the
 //! deviation is then recorded on the reader, not hidden.
 //!
@@ -161,6 +161,8 @@ mod info_access;
 mod key_identifier;
 mod name;
 mod name_constraints;
+#[cfg(any(feature = "pbe", feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+pub(crate) mod name_match;
 pub mod oid;
 mod policies;
 pub mod signature;

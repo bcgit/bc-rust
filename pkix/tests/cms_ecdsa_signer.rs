@@ -98,7 +98,7 @@ fn a_signer_with_signed_attributes_verifies() {
     let contents = signed_attributes_contents(&digest);
     let der = message(&signer_info(&sk, Some(&contents), &[]), Some(CONTENT));
 
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     assert_eq!(signed.content(), Some(CONTENT));
     let signer = signed.signers().next().unwrap().unwrap();
@@ -124,7 +124,7 @@ fn a_signer_with_signed_attributes_verifies() {
     );
     // The same signer verifies the content given externally too.
     let detached = message(&signer_info(&sk, Some(&contents), &[]), None);
-    let signed = ContentInfo::from_der(&detached).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&detached, &mut []).unwrap().signed_data().unwrap();
     assert_eq!(signed.content(), None);
     let signer = signed.signers().next().unwrap().unwrap();
     signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)).unwrap();
@@ -137,12 +137,12 @@ fn null_digest_parameters_are_accepted() {
     SHA256::hash_out(CONTENT, &mut digest);
     let contents = signed_attributes_contents(&digest);
     let der = message(&signer_info(&sk, Some(&contents), &[0x05, 0x00]), Some(CONTENT));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)).unwrap();
     // Other parameters are not.
     let der = message(&signer_info(&sk, Some(&contents), &[0x04, 0x00]), Some(CONTENT));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     assert_eq!(
         signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)),
@@ -154,7 +154,7 @@ fn null_digest_parameters_are_accepted() {
 fn a_signer_without_signed_attributes_signs_the_content() {
     let (pk, sk) = keys();
     let der = message(&signer_info(&sk, None, &[]), Some(CONTENT));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     assert!(signer.signed_attrs.is_none());
     signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)).unwrap();

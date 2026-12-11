@@ -48,7 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // --- Opening ------------------------------------------------------------------------
 
     let bytes = std::fs::read(path)?;
-    let info = ContentInfo::from_der(&bytes)?;
+    let info = ContentInfo::from_ber(&bytes, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let algorithm = enveloped.content_encryption_algorithm();
     println!("content encryption:  {}", algorithm.algorithm);

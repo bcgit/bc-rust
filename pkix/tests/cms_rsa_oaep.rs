@@ -213,7 +213,7 @@ fn private_key() -> RSAKEMPrivateKey<RSA2048> {
 
 /// Opens `message` as its first recipient with `unwrapper`.
 fn open<U: KeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CmsError> {
-    let info = ContentInfo::from_der(message)?;
+    let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
@@ -237,7 +237,7 @@ fn openssl_messages_open() {
     // The recipient is named by the certificate's issuer and serial number, version 0.
     let certificate = der(CERTIFICATE, label::CERTIFICATE);
     let certificate = Certificate::from_der(&certificate).unwrap();
-    let info = ContentInfo::from_der(&sha256).unwrap();
+    let info = ContentInfo::from_ber(&sha256, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let RecipientInfo::KeyTrans(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key-transport recipient");
@@ -268,7 +268,7 @@ fn identifiers_the_unwrapper_refuses_and_takes() {
     let sk = private_key();
     let unwrapper = RsaOaepKeyUnwrapper::new(&sk);
     let message = der(OPENSSL_SHA1, label::CMS);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let RecipientInfo::KeyTrans(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key-transport recipient");
@@ -354,7 +354,7 @@ fn messages_built_here_open_here_and_with_openssl() {
 
     // A ciphertext that is not one for this key is the one error.
     let mut damaged = sha256.clone();
-    let info = ContentInfo::from_der(&sha256).unwrap();
+    let info = ContentInfo::from_ber(&sha256, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let RecipientInfo::KeyTrans(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key-transport recipient");
@@ -438,7 +438,7 @@ fn the_identifier_omits_defaults() {
 }
 
 fn open_auth(message: &[u8], sk: &RSAKEMPrivateKey<RSA2048>) -> Result<Vec<u8>, CmsError> {
-    let info = ContentInfo::from_der(message)?;
+    let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];

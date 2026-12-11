@@ -75,7 +75,7 @@ fn encrypted_data_in_a_content_info() {
     let len = EncryptedData::encrypt_content_info_out(&ID_DATA, CONTENT, enc, &mut out).unwrap();
     assert_eq!(len, expected);
 
-    let info = ContentInfo::from_der(&out[..len]).unwrap();
+    let info = ContentInfo::from_ber(&out[..len], &mut []).unwrap();
     assert_eq!(info.content_type, ID_ENCRYPTED_DATA);
     assert!(matches!(info.signed_data(), Err(CmsError::NotSignedData)));
     let data = info.encrypted_data().unwrap();
@@ -89,7 +89,7 @@ fn encrypted_data_in_a_content_info() {
     let bare_len =
         EncryptedData::encrypt_out(&ID_DATA, CONTENT, encryptor(&pw, &mut scratch), &mut bare)
             .unwrap();
-    assert!(ContentInfo::from_der(&bare[..bare_len]).is_err());
+    assert!(ContentInfo::from_ber(&bare[..bare_len], &mut []).is_err());
 
     // A buffer one octet short, for either form, is left clear.
     for in_content_info in [false, true] {

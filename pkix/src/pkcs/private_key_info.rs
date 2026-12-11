@@ -92,7 +92,7 @@ impl<'a> PrivateKeyInfo<'a> {
     /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a version that does not
     /// cover the fields present, and trailing bytes.
     pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
-        Self::from_der_with(der, &Config::DER)
+        Self::from_ber_with(der, &Config::DER)
     }
 
     /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration: RFC 5958
@@ -100,7 +100,7 @@ impl<'a> PrivateKeyInfo<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` allows.
-    pub fn from_der_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
         let mut reader = SliceReader::new(der, config);
         let key = reader.read::<Self>()?;
         reader.finish()?;

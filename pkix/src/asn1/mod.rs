@@ -99,6 +99,7 @@
 mod collections;
 mod config;
 mod constraint;
+mod definite;
 mod error;
 mod filters;
 mod header;
@@ -134,6 +135,13 @@ pub use constraint::{
     AlphabetConstrainable, IntervalSet, MAX_INTERVALS, RangeConstrainable, SizeConstrainable,
     check_alphabet, check_range, check_size,
 };
+pub(crate) use definite::der_header;
+pub use definite::{
+    DerValues, ImplicitStrings, NO_DER_VALUES, NO_IMPLICIT_STRINGS, definite_len, definite_out,
+    has_constructed_strings,
+};
+#[cfg(feature = "pbe")]
+pub(crate) use definite::{reencode, wrap_out};
 pub use error::{Error, ErrorKind, ValueError};
 pub use identifier::{Class, Tag};
 pub use primitives::{

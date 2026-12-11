@@ -135,7 +135,7 @@ fn open<U: KeyAgreeKeyUnwrapper>(
     rid: &SignerIdentifier<'_>,
     unwrapper: &U,
 ) -> Result<Vec<u8>, CmsError> {
-    let info = ContentInfo::from_der(message)?;
+    let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap()? else {
         panic!("a key agreement recipient");
@@ -172,7 +172,7 @@ fn openssl_messages_open() {
     assert_eq!(open(&message, &rid, &unwrapper).unwrap(), CONTENT);
     // What OpenSSL wrote: version 3, an originator key without parameters, no ukm, the
     // standard scheme with the key wrap as its parameters, the certificate by its issuer.
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     assert_eq!(enveloped.version, 2);
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
@@ -234,7 +234,7 @@ fn openssl_messages_open() {
 
     // Authenticated-enveloped-data, SHA-512 and AES-256-GCM.
     let message = der(OPENSSL_GCM, label::CMS);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.auth_enveloped_data().unwrap();
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key agreement recipient");
@@ -281,7 +281,7 @@ fn messages_built_here_open_here_and_with_openssl() {
         message.truncate(len);
         assert_eq!(open(&message, rid, &KeyAgreeRecipientKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
 
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         // "any RecipientInfo structures are a version other than 0": 2.
         assert_eq!(enveloped.version, 2);
@@ -479,7 +479,7 @@ fn recipient_informations_that_are_refused() {
         Err(CmsError::Asn1(_))
     ));
 
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let RecipientInfo::KeyAgree(mut recipient) = enveloped.recipients().next().unwrap().unwrap()
     else {

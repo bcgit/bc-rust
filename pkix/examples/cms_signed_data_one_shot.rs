@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // --- Parsing ------------------------------------------------------------------------
 
     let bytes = std::fs::read(path)?;
-    let info = ContentInfo::from_der(&bytes)?;
+    let info = ContentInfo::from_ber(&bytes, &mut [])?;
     let signed = info.signed_data()?;
     let content = signed.content().ok_or("the content is not in the message")?;
     println!("content:             {:?}", String::from_utf8_lossy(content));

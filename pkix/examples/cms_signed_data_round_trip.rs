@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // --- Parsing ------------------------------------------------------------------------
 
     let bytes = std::fs::read(path)?;
-    let info = ContentInfo::from_der(&bytes)?;
+    let info = ContentInfo::from_ber(&bytes, &mut [])?;
     println!("content type:        {}", info.content_type);
     let signed = info.signed_data()?;
     println!("version:             {}", signed.version);

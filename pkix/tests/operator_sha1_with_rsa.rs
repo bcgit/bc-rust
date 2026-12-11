@@ -198,7 +198,7 @@ fn cms<S: ContentSigner>(signer: S, provider: &AnyKeyVerifierProvider<'_>) -> Re
     builder.add_signer(&sid, signer).unwrap();
     let mut message = vec![0u8; 2048];
     let len = builder.finish_out(&mut message).unwrap();
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let signed = info.signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     signed.verify_signer(&signer, provider)

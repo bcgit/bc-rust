@@ -13,7 +13,7 @@ use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, BagValue, PFX, PfxBuilder, Pkcs12Mac, Pkcs12Password, Pkcs12Pbmac1,
+    BagAttributes, BagValue, PFX, PfxBuilder, Pkcs12Error, Pkcs12Mac, Pkcs12Password, Pkcs12Pbmac1,
     SafeContents, SafeContentsBuilder, SafeContentsInfo,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -143,7 +143,7 @@ fn key_stores_bc_java_made_open_here() {
             (lines.next().unwrap(), lines.next().unwrap(), lines.next().unwrap());
 
         let password = Pkcs12Password::new(PASSWORD).unwrap();
-        let pfx = PFX::from_der(&der).unwrap();
+        let pfx = PFX::from_ber(&der, &mut []).unwrap();
         pfx.verify_mac(&password).unwrap_or_else(|e| panic!("{store_type}: {e:?}"));
         assert!(pfx.verify_mac(&Pkcs12Password::new("other").unwrap()).is_err());
         let decryptor = password.decryptor();
@@ -155,7 +155,7 @@ fn key_stores_bc_java_made_open_here() {
                 SafeContentsInfo::Encrypted(encrypted) => {
                     let len =
                         SafeContents::decrypt_out(&encrypted, &decryptor, &mut opened).unwrap();
-                    SafeContents::from_der(&opened[..len]).unwrap()
+                    SafeContents::from_ber(&opened[..len], &mut []).unwrap()
                 }
                 SafeContentsInfo::Other(info) => panic!("unexpected content {info:?}"),
             };
@@ -183,6 +183,57 @@ fn key_stores_bc_java_made_open_here() {
             }
         }
         assert_eq!(keys, [key], "{store_type}");
+        assert_eq!(certificates, [certificate], "{store_type}");
+    }
+}
+
+/// Key stores as bc-java writes them by default, in BER with indefinite lengths and
+/// strings in segments, open here, and the key is found by its name.
+#[test]
+fn ber_key_stores_bc_java_made_open_here() {
+    for store_type in ["PKCS12-3DES-3DES", "PKCS12-AES256-AES128", "PKCS12-PBMAC1"] {
+        let Some(output) = bc_java(&["write", store_type, PASSWORD, "ber"]) else { return };
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let mut lines = stdout.lines().map(from_hex);
+        let (ber, key, certificate) =
+            (lines.next().unwrap(), lines.next().unwrap(), lines.next().unwrap());
+        assert!(ber.windows(2).any(|w| w == [0x30, 0x80]), "{store_type}: not BER");
+
+        let password = Pkcs12Password::new(PASSWORD).unwrap();
+        let mut scratch = Vec::new();
+        let pfx = PFX::from_ber_vec_backed(&ber, &mut scratch).unwrap();
+        pfx.verify_mac(&password).unwrap_or_else(|e| panic!("{store_type}: {e:?}"));
+        assert!(pfx.verify_mac(&Pkcs12Password::new("other").unwrap()).is_err());
+        let decryptor = password.decryptor();
+
+        let mut out = vec![0u8; 2 * ber.len()];
+        let found = pfx.private_key_info_out("bc key", &decryptor, &mut out).unwrap();
+        let expected = PrivateKeyInfo::from_der(&key).unwrap();
+        assert_eq!(found.private_key.as_bytes(), expected.private_key.as_bytes(), "{store_type}");
+        assert_eq!(found.private_key_algorithm, expected.private_key_algorithm);
+        let missing = pfx.private_key_info_out("other", &decryptor, &mut out);
+        assert!(matches!(missing, Err(Pkcs12Error::KeyNotFound)));
+        assert!(out.iter().all(|b| *b == 0), "nothing is left after an error");
+
+        let mut certificates = Vec::new();
+        for info in pfx.authenticated_safe().unwrap().iter() {
+            let (mut opened, mut again) = (vec![0u8; ber.len()], vec![0u8; 2 * ber.len()]);
+            let safe = match info.unwrap() {
+                SafeContentsInfo::Plain(safe) => safe,
+                SafeContentsInfo::Encrypted(encrypted) => {
+                    let len =
+                        SafeContents::decrypt_out(&encrypted, &decryptor, &mut opened).unwrap();
+                    SafeContents::from_ber(&opened[..len], &mut again).unwrap()
+                }
+                SafeContentsInfo::Other(info) => panic!("unexpected content {info:?}"),
+            };
+            for bag in safe.iter() {
+                if let BagValue::Cert(cert) = bag.unwrap().value().unwrap() {
+                    certificates.push(cert.x509_certificate_der().unwrap().to_vec());
+                }
+            }
+        }
         assert_eq!(certificates, [certificate], "{store_type}");
     }
 }

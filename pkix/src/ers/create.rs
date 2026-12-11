@@ -45,7 +45,10 @@ fn time_stamp<'t>(
     algorithm: &Oid<'_>,
     root: &HashValue,
 ) -> Result<WithRaw<'t, ContentInfo<'t>>, ErsError> {
-    let value = ContentInfo::from_der(time_stamp_token).map_err(crate::tsp::TspError::from)?;
+    // The token is kept as it is given, and an evidence record is DER.
+    let value: ContentInfo<'t> =
+        crate::asn1::decode_from_slice(time_stamp_token, &crate::asn1::Config::DER)
+            .map_err(crate::tsp::TspError::from)?;
     let token = TimeStampToken::from_content_info(&value)?;
     let imprint = &token.tst_info().message_imprint;
     if imprint.hash_algorithm.algorithm != *algorithm {

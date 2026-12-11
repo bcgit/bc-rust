@@ -36,7 +36,7 @@ impl<'a> ContentInfo<'a> {
     ///
     /// # Errors
     /// [`CmsError::NotEnvelopedData`] if `contentType` is not `id-envelopedData`,
-    /// [`CmsError::Asn1`] if the content is not a DER `EnvelopedData`.
+    /// [`CmsError::Asn1`] if the content is not an `EnvelopedData`.
     pub fn enveloped_data(&self) -> Result<EnvelopedData<'a>, CmsError> {
         if self.content_type != ID_ENVELOPED_DATA {
             return Err(CmsError::NotEnvelopedData);

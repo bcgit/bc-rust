@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
-use bouncycastle_pkix::asn1::OctetString;
+use bouncycastle_pkix::asn1::{ErrorKind, OctetString};
 use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, AuthEnvelopedDataStreamWriter,
     CmsError, ContentInfo, RecipientIdentifier, SEGMENT_OVERHEAD, StreamEvent, oid,
@@ -158,6 +158,16 @@ fn attributes_that_are_not_der_are_refused() {
     changed.splice(at + 1..at + 2, [0x81, 0x1a]);
     assert!(matches!(read(&changed, 64), Err(CmsError::Asn1(_))));
     assert_eq!(read(&message, 64).unwrap(), content);
+    // Read whole, the message is written again for its content's segments, and the
+    // attributes are not: they are refused as they are.
+    assert!(matches!(whole(&changed), Err(CmsError::Asn1(_))));
+    // The one attribute's length in the long form, and the [1]'s a octet more.
+    assert_eq!(message[at + 2..at + 4], [0x30, 0x18]);
+    let mut changed = message.clone();
+    changed.splice(at + 1..at + 4, [0x1b, 0x30, 0x81, 0x18]);
+    assert!(matches!(read(&changed, 64), Err(CmsError::Asn1(_))));
+    assert!(matches!(whole(&changed), Err(CmsError::Asn1(_))));
+    assert_eq!(whole(&message).unwrap(), content);
 }
 
 #[test]
@@ -233,7 +243,10 @@ fn openssl_reads_and_writes_the_same_streams() {
         let mut args = vec!["cms", "-encrypt", "-binary", "-outform", "DER", flag, stream];
         args.extend_from_slice(&secret);
         let message = openssl(&args, &content).unwrap();
-        assert_eq!(ContentInfo::from_der(&message).is_ok(), stream == "-noindef");
+        // A stream has its content in segments, which the whole-buffer reader needs its
+        // scratch for.
+        assert_eq!(ContentInfo::from_ber(&message, &mut []).is_ok(), stream == "-noindef");
+        assert_eq!(whole(&message).unwrap(), content, "{flag} {stream}");
         assert_eq!(read(&message, 1000).unwrap(), content, "{flag} {stream}");
     }
 }
@@ -274,7 +287,9 @@ const BC_JAVA_MESSAGES: [&str; 2] = [
 fn bc_java_messages_with_attributes_are_read() {
     for (i, message) in BC_JAVA_MESSAGES.iter().enumerate() {
         let message = unhex(message);
-        assert_eq!(ContentInfo::from_der(&message).is_ok(), i == 0);
+        // The second has its content in segments.
+        assert_eq!(ContentInfo::from_ber(&message, &mut []).is_ok(), i == 0);
+        assert_eq!(whole(&message).unwrap(), content(200), "{i}");
         for feed in [1, 50, 4096] {
             assert_eq!(read(&message, feed).unwrap(), content(200), "{i} {feed}");
         }
@@ -313,5 +328,33 @@ fn messages_written_here_are_read_by_bc_java() {
             .unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         assert_eq!(unhex(String::from_utf8_lossy(&output.stdout).trim()), content);
+    }
+}
+
+/// `message` read whole, through a scratch, and opened as its first recipient.
+fn whole(message: &[u8]) -> Result<Vec<u8>, CmsError> {
+    let mut scratch = Vec::new();
+    let info = ContentInfo::from_ber_vec_backed(message, &mut scratch)?;
+    let enveloped = info.auth_enveloped_data()?;
+    let recipient = enveloped.recipients().next().unwrap()?;
+    let mut out = vec![0u8; message.len()];
+    let provider = AesInputDecryptorProvider::new();
+    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)?;
+    out.truncate(len);
+    Ok(out)
+}
+
+/// What the stream writer writes, BER with the encrypted content in segments under its
+/// IMPLICIT tag, is read whole through the scratch.
+#[test]
+fn a_stream_is_read_whole() {
+    for (len, piece) in [(0, 16), (1, 1), (1000, 7), (70_001, 4096)] {
+        let content = content(len);
+        let message = write::<16>(&content, piece, len % 2 == 1);
+        let Err(CmsError::Asn1(e)) = ContentInfo::from_ber(&message, &mut []) else {
+            panic!("read with no scratch")
+        };
+        assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{e:?}");
+        assert_eq!(whole(&message).unwrap(), content, "{len}");
     }
 }

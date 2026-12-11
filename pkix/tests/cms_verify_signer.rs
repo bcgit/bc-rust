@@ -71,7 +71,7 @@ fn der(text: &str, expected: &str) -> Vec<u8> {
 #[test]
 fn encapsulated_content_is_verified_from_the_message() {
     let message = der(ATTACHED, label::CMS);
-    let signed = ContentInfo::from_der(&message).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&message, &mut []).unwrap().signed_data().unwrap();
     assert_eq!(signed.content(), Some(CONTENT));
     let signer = signed.signers().next().unwrap().unwrap();
     let certificate = signed.find_certificate(&signer.sid).unwrap().unwrap();
@@ -96,7 +96,7 @@ fn encapsulated_content_is_verified_from_the_message() {
 #[test]
 fn external_content_is_verified_from_the_caller() {
     let message = der(DETACHED, label::CMS);
-    let signed = ContentInfo::from_der(&message).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&message, &mut []).unwrap().signed_data().unwrap();
     assert_eq!(signed.content(), None);
     let signer = signed.signers().next().unwrap().unwrap();
     let certificate = signed.find_certificate(&signer.sid).unwrap().unwrap();

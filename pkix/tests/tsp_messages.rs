@@ -293,7 +293,7 @@ fn rejection(status: u8, fail_info: &[u8]) -> Vec<u8> {
 #[test]
 fn the_openssl_rejection_is_read_and_rebuilt() {
     let reply = hex(common::RESPONSE_4);
-    let response = TimeStampResp::from_der(&reply).unwrap();
+    let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
     assert_eq!(response.status.status, PKIStatus::rejection);
     assert!(!response.status.status.is_granted());
     assert!(response.time_stamp_token.is_none());
@@ -319,31 +319,32 @@ fn the_openssl_rejection_is_read_and_rebuilt() {
 fn a_status_or_failure_the_rfc_does_not_define_is_refused() {
     for status in 0..=5u8 {
         let encoded = rejection(status, &[7, 0x80]);
-        let response = TimeStampResp::from_der(&encoded).unwrap();
+        let response = TimeStampResp::from_ber(&encoded, &mut []).unwrap();
         assert_eq!(response.status.status as u8, status);
         assert_eq!(response.status.status.is_granted(), status < 2);
     }
-    let kind = asn1_kind(TimeStampResp::from_der(&rejection(6, &[7, 0x80])).unwrap_err());
+    let kind = asn1_kind(TimeStampResp::from_ber(&rejection(6, &[7, 0x80]), &mut []).unwrap_err());
     assert_eq!(kind, ErrorKind::InvalidValue(ValueError::IntegerOutOfRange));
 
     // badAlg (0) and badRequest (2) are defined; bit 1 is not, nor is bit 26.
     let encoded = rejection(2, &[5, 0xA0]);
-    let read = TimeStampResp::from_der(&encoded).unwrap();
+    let read = TimeStampResp::from_ber(&encoded, &mut []).unwrap();
     assert_eq!(
         read.status.fail_info.unwrap().bits(),
         PKIFailureInfo::badAlg | PKIFailureInfo::badRequest
     );
     for undefined in [&[6u8, 0x40][..], &[5, 0, 0, 0, 0x20], &[7, 0, 0, 0, 0, 0x80]] {
-        let kind = asn1_kind(TimeStampResp::from_der(&rejection(2, undefined)).unwrap_err());
+        let kind =
+            asn1_kind(TimeStampResp::from_ber(&rejection(2, undefined), &mut []).unwrap_err());
         assert_eq!(kind, ErrorKind::ConstraintViolated, "{undefined:02X?}");
     }
     // systemFailure (25) is the last.
     let encoded = rejection(2, &[6, 0, 0, 0, 0x40]);
-    let read = TimeStampResp::from_der(&encoded).unwrap();
+    let read = TimeStampResp::from_ber(&encoded, &mut []).unwrap();
     assert_eq!(read.status.fail_info.unwrap().bits(), PKIFailureInfo::systemFailure);
     // An empty PKIFreeText is not SIZE (1..MAX).
     let empty_text = seq(&[&seq(&[&tlv(0x02, &[2]), &tlv(0x30, &[])])]);
-    assert!(matches!(TimeStampResp::from_der(&empty_text), Err(TspError::Asn1(_))));
+    assert!(matches!(TimeStampResp::from_ber(&empty_text, &mut []), Err(TspError::Asn1(_))));
 }
 
 #[test]

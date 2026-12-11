@@ -9,11 +9,12 @@ use bouncycastle_utils::secret::Secret;
 use crate::PkixError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, Encode, Error as Asn1Error, ErrorKind, OctetString, Oid, Tag, Writer,
-    encode_to_slice, header_len,
+    Any, Asn1, Encode, Error as Asn1Error, ErrorKind, ImplicitStrings, NO_DER_VALUES,
+    NO_IMPLICIT_STRINGS, OctetString, Oid, SliceReader, Tag, Writer, definite_len, encode_to_slice,
+    header_len, reencode,
 };
-use crate::cms::oid::ID_DATA;
-use crate::cms::{CmsError, EncryptedData};
+use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
+use crate::cms::{CmsError, ContentInfo, EncryptedData};
 use crate::operator::PasswordEncryptor;
 use crate::operator::mac::{
     MAX_MAC_LEN, MIN_ITERATIONS, MacCalculator, MacHash, PBMAC1Calculator, with_null,
@@ -28,7 +29,7 @@ use crate::pkcs12::oid::{
     ID_PKCS8_SHROUDED_KEY_BAG, ID_SAFE_CONTENTS_BAG, ID_SECRET_BAG, ID_X509_CERTIFICATE,
     ID_X509_CRL,
 };
-use crate::pkcs12::pfx::{DigestInfo, MacData, SecretBag};
+use crate::pkcs12::pfx::{DigestInfo, MacData, PFX, READ, SecretBag, encrypted_content};
 use crate::pkcs12::{Pkcs12Error, Pkcs12Password};
 
 const SEQUENCE: Identifier = Identifier { tag: Tag::SEQUENCE, constructed: true };
@@ -577,6 +578,58 @@ impl<'s> PfxBuilder<'s> {
         let info = DataInfo { content_type: ID_DATA, content: OctetString::new(safe_contents_der) };
         let room = Encode::encoded_len(&info).unwrap_or(0);
         self.content(room, |out| Ok(encode_to_slice(&info, out)?.len()))
+    }
+
+    /// With every `SafeContents` of `pfx`, a file in password integrity mode, in its
+    /// order and as it is there: one that is encrypted stays so, under the password it
+    /// had, and none is opened. The lengths about each are written again in the definite
+    /// form; a `SafeContents` that is not encrypted is copied as it is.
+    /// What vouched for `pfx` is not carried over: the file built has the MAC its build
+    /// gives it, so [`PFX::verify_mac`] comes before this for a file that is not trusted.
+    ///
+    /// The build reports [`Pkcs12Error::NotPasswordIntegrity`] for a file in the other
+    /// mode.
+    pub fn with_pfx(mut self, pfx: &PFX<'_>) -> Self {
+        fn entries<'a>(safes: &'a [u8]) -> Result<SliceReader<'a>, Pkcs12Error> {
+            let mut reader = SliceReader::new(safes, &READ);
+            let all: Any<'a> = reader.read()?;
+            reader.finish()?;
+            Ok(all.contents_reader(&READ))
+        }
+        // In a `ContentInfo` of type encrypted-data, the content under its `[0]`.
+        let implicit = |path: &[Identifier]| {
+            path.get(..2)
+                == Some(&[SEQUENCE, Identifier { tag: Tag::context(0), constructed: true }])
+                && path.get(2..).is_some_and(encrypted_content)
+        };
+        let mut reader =
+            match pfx.safes().ok_or(Pkcs12Error::NotPasswordIntegrity).and_then(entries) {
+                Ok(reader) => reader,
+                Err(e) => {
+                    self.error.get_or_insert(e);
+                    return self;
+                }
+            };
+        while self.error.is_none() && !reader.is_empty() {
+            self = match reader.read::<Any<'_>>() {
+                Ok(info) => self.content(definite_len(info.raw().len()), |out| {
+                    // Only encrypted-data has its content under an IMPLICIT tag.
+                    let of_type: ContentInfo<'_> = info.decode_as(&READ)?;
+                    let strings: ImplicitStrings<'_> = if of_type.content_type == ID_ENCRYPTED_DATA
+                    {
+                        &implicit
+                    } else {
+                        NO_IMPLICIT_STRINGS
+                    };
+                    Ok(reencode(info.raw(), out, &READ, strings, NO_DER_VALUES)?)
+                }),
+                Err(e) => {
+                    self.error = Some(e.into());
+                    self
+                }
+            };
+        }
+        self
     }
 
     /// With `safe_contents_der` encrypted with `encryptor`: "CI_i of type EncryptedData"

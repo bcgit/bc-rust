@@ -179,7 +179,7 @@ fn openssl_certificates_verify_under_the_issuers_key() {
 fn openssl_signed_data_verifies_with_and_without_its_content() {
     for (text, detached) in [(ATTACHED, false), (DETACHED, true)] {
         let message = der(text, label::CMS);
-        let signed = ContentInfo::from_der(&message).unwrap().signed_data().unwrap();
+        let signed = ContentInfo::from_ber(&message, &mut []).unwrap().signed_data().unwrap();
         let signer = signed.signers().next().unwrap().unwrap();
         let found = signed.find_certificate(&signer.sid).unwrap().unwrap();
         let provider = AnyKeyVerifierProvider::from_certificate(&found).unwrap();
@@ -205,7 +205,7 @@ fn signed_data<S: ContentSigner>(certificate: &Certificate<'_>, signer: S) -> Ve
 }
 
 fn verify_first_signer(message: &[u8]) -> Result<(), CmsError> {
-    let signed = ContentInfo::from_der(message)?.signed_data()?;
+    let signed = ContentInfo::from_ber(message, &mut [])?.signed_data()?;
     let signer = signed.signers().next().unwrap()?;
     let found = signed.find_certificate(&signer.sid)?.unwrap();
     signed.verify_signer(&signer, &AnyKeyVerifierProvider::from_certificate(&found)?)
@@ -239,7 +239,7 @@ fn ml_dsa_keys_verify_with_the_digests_their_parameter_set_allows() {
     let with_sha256 = signed_data(&cert, sha256);
     assert_eq!(verify_first_signer(&with_sha256), Err(CmsError::DigestAlgorithmMismatch));
     // The typed provider expects the algorithm's one digest, and takes another on request.
-    let signed = ContentInfo::from_der(&with_sha384).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&with_sha384, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     let key: MLDSA65PublicKey = cert.public_key().unwrap();
     assert_eq!(
@@ -376,7 +376,7 @@ fn a_policy_narrows_what_is_accepted() {
 
     // The same through signed-data.
     let message = der(ATTACHED, label::CMS);
-    let signed = ContentInfo::from_der(&message).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&message, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     signed.verify_signer(&signer, &listed).unwrap();
     assert_eq!(

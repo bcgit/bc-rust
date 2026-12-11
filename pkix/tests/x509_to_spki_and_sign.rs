@@ -187,7 +187,7 @@ fn sign_returns_what_sign_out_writes() {
         let response = builder().sign_response(signer()).unwrap();
         let len = builder().sign_response_out(signer(), &mut out).unwrap();
         assert_eq!(response, out[..len]);
-        TimeStampResp::from_der(&response).unwrap().validate(&request).unwrap();
+        TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request).unwrap();
     }
 
     // A refusal is the builder's own, with nothing returned.

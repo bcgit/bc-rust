@@ -53,12 +53,12 @@ fn kind(result: Result<ContentInfo<'_>, CmsError>) -> ErrorKind {
 #[test]
 fn another_content_type_is_not_signed_data() {
     let der = seq(&[&oid_tlv(oid::ID_DATA.as_bytes()), &tlv(0xA0, &tlv(0x04, b"x"))]);
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_DATA);
     assert_eq!(info.signed_data().err(), Some(CmsError::NotSignedData));
     let mut trailing = der.clone();
     trailing.push(0);
-    assert_eq!(kind(ContentInfo::from_der(&trailing)), ErrorKind::TrailingData);
+    assert_eq!(kind(ContentInfo::from_ber(&trailing, &mut [])), ErrorKind::TrailingData);
 }
 
 #[test]
@@ -66,18 +66,18 @@ fn the_signer_version_must_match_its_identifier() {
     let by_ias = issuer_and_serial();
     let by_ski = tlv(0x80, &[0xAB, 0xCD]);
     let good = message(&signer(1, &by_ias, None));
-    let signed = ContentInfo::from_der(&good).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&good, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     assert!(matches!(s.sid, SignerIdentifier::IssuerAndSerialNumber(_)));
     let good = message(&signer(3, &by_ski, None));
-    let signed = ContentInfo::from_der(&good).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&good, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     assert!(
         matches!(&s.sid, SignerIdentifier::SubjectKeyIdentifier(ski) if ski.as_bytes() == [0xAB, 0xCD])
     );
     // The sets are lazy: the mismatch surfaces when the signer is read.
     for bad in [message(&signer(3, &by_ias, None)), message(&signer(1, &by_ski, None))] {
-        let signed = ContentInfo::from_der(&bad).unwrap().signed_data().unwrap();
+        let signed = ContentInfo::from_ber(&bad, &mut []).unwrap().signed_data().unwrap();
         let err = signed.signers().next().unwrap().unwrap_err();
         assert_eq!(*err.kind(), ErrorKind::ConstraintViolated);
     }
@@ -91,7 +91,7 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     let message_digest = attribute(oid::ID_MESSAGE_DIGEST.as_bytes(), &[&tlv(0x04, &[0u8; 32])]);
     // Empty.
     let der = message(&signer(1, &by_ias, Some(&[])));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     assert_eq!(
         *signed.signers().next().unwrap().unwrap_err().kind(),
         ErrorKind::ConstraintViolated
@@ -99,12 +99,12 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     // Unsorted: the longer encoding first.
     let unsorted = [message_digest.clone(), content_type.clone()].concat();
     let der = message(&signer(1, &by_ias, Some(&unsorted)));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     assert_eq!(*signed.signers().next().unwrap().unwrap_err().kind(), ErrorKind::SetOfNotSorted);
     // Sorted and complete.
     let sorted = [content_type.clone(), message_digest.clone()].concat();
     let der = message(&signer(1, &by_ias, Some(&sorted)));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     let attributes = s.signed_attrs.as_ref().unwrap();
     assert_eq!(attributes.content_type().unwrap(), oid::ID_DATA);
@@ -123,12 +123,12 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     );
     let only_two = [two, message_digest].concat();
     let der = message(&signer(1, &by_ias, Some(&only_two)));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     let attributes = s.signed_attrs.as_ref().unwrap();
     assert_eq!(attributes.content_type().err(), Some(CmsError::AttributeValueCount));
     let der = message(&signer(1, &by_ias, Some(&content_type)));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     let attributes = s.signed_attrs.as_ref().unwrap();
     assert_eq!(
@@ -140,7 +140,7 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
         [attribute(oid::ID_CONTENT_TYPE.as_bytes(), &[&tlv(0x04, b"x")]), message_digest_copy()]
             .concat();
     let der = message(&signer(1, &by_ias, Some(&wrong)));
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     assert!(matches!(s.signed_attrs.as_ref().unwrap().content_type(), Err(CmsError::Asn1(_))));
     let _: Option<&SignedAttributes<'_>> = s.signed_attrs.as_ref();
@@ -159,7 +159,7 @@ fn a_version_above_5_is_refused() {
         &tlv(0x31, &[]),
     ]);
     let der = seq(&[&oid_tlv(oid::ID_SIGNED_DATA.as_bytes()), &tlv(0xA0, &signed_data)]);
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     assert!(matches!(info.signed_data(), Err(CmsError::Asn1(_))));
     // Version 3, no signers, no content: the degenerate case decodes.
     let signed_data = seq(&[
@@ -169,7 +169,7 @@ fn a_version_above_5_is_refused() {
         &tlv(0x31, &[]),
     ]);
     let der = seq(&[&oid_tlv(oid::ID_SIGNED_DATA.as_bytes()), &tlv(0xA0, &signed_data)]);
-    let signed = ContentInfo::from_der(&der).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     assert_eq!(signed.version, 3);
     assert_eq!(signed.content(), None);
     assert_eq!(signed.signers().count(), 0);

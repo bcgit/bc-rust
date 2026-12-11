@@ -29,7 +29,7 @@ impl<'a> ContentInfo<'a> {
     ///
     /// # Errors
     /// [`CmsError::NotEncryptedData`] if `contentType` is not `id-encryptedData`,
-    /// [`CmsError::Asn1`] if the content is not a DER `EncryptedData`.
+    /// [`CmsError::Asn1`] if the content is not an `EncryptedData`.
     pub fn encrypted_data(&self) -> Result<EncryptedData<'a>, CmsError> {
         if self.content_type != ID_ENCRYPTED_DATA {
             return Err(CmsError::NotEncryptedData);

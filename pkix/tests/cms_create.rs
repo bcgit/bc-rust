@@ -94,7 +94,7 @@ fn an_ml_dsa_65_signer_with_its_certificate_round_trips() {
     let len = sign_data_out(CONTENT, &sid, Some(&certificate), signer, &mut out).unwrap();
     let der = &out[..len];
 
-    let info = ContentInfo::from_der(der).unwrap();
+    let info = ContentInfo::from_ber(der, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_SIGNED_DATA);
     let signed = info.signed_data().unwrap();
     assert_eq!(signed.version, 1);
@@ -143,7 +143,7 @@ fn an_ml_dsa_65_signer_with_its_certificate_round_trips() {
         KeySigner::new(&sk, &mut rng).unwrap(),
     );
     let len = sign_data_out(CONTENT, &sid, None, signer, &mut out).unwrap();
-    let signed = ContentInfo::from_der(&out[..len]).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     assert_eq!(
         signer.digest_algorithm.algorithm.as_bytes(),
@@ -179,7 +179,7 @@ fn an_ecdsa_signer_by_subject_key_identifier_without_certificate() {
     let mut out = vec![0u8; 1024];
     let signer = KeySigner::new(&sk, &mut rng).unwrap();
     let len = sign_data_out(CONTENT, &sid, None, signer, &mut out).unwrap();
-    let signed = ContentInfo::from_der(&out[..len]).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     // Section 5.1: version 3 when a SignerInfo is version 3.
     assert_eq!(signed.version, 3);
     assert!(signed.certificates.is_none());
@@ -220,7 +220,7 @@ fn two_signers_of_different_algorithms() {
     let mut out = vec![0u8; 32768];
     let len = builder.finish_out(&mut out).unwrap();
 
-    let signed = ContentInfo::from_der(&out[..len]).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     assert_eq!(signed.version, 3);
     assert_eq!(signed.content(), Some(CONTENT));
     // SHA-256's identifier sorts before SHA-512's (..2.1 against ..2.3).
@@ -265,7 +265,7 @@ fn two_signers_of_different_algorithms() {
         Err(CmsError::Asn1(_))
     ));
     let len = builder.finish_out(&mut out).unwrap();
-    let signed = ContentInfo::from_der(&out[..len]).unwrap().signed_data().unwrap();
+    let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     assert_eq!(signed.digest_algorithms.len(), 1);
     assert_eq!(signed.signers().count(), 2);
     let keys = [(&ski[..], &ec_pk), (&[1u8; 20][..], &pk2)];
@@ -286,7 +286,7 @@ fn two_signers_of_different_algorithms() {
             SignedDataBuilder::<2>::new_bounded(CONTENT, &mut scratch).with_certificates(&pair);
         let mut out = vec![0u8; 16384];
         let len = builder.finish_out(&mut out).unwrap();
-        let info = ContentInfo::from_der(&out[..len]).unwrap();
+        let info = ContentInfo::from_ber(&out[..len], &mut []).unwrap();
         let signed = info.signed_data().unwrap();
         let read: Vec<_> = signed.certificates.as_ref().unwrap().iter().collect();
         assert_eq!(read.len(), 2);

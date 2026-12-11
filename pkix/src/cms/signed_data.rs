@@ -1,16 +1,22 @@
 //! The signed-data content type, RFC 5652 Sections 3, 5 and 10.2.
 
 use crate::asn1::codec::{Header, Identifier};
+use crate::asn1::stream::{EventSource, StepKind, Tokenizer};
 use crate::asn1::{
-    Any, Asn1, Config, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag, Int, OctetString, Oid,
-    SetOf, SetOfIter, SliceReader, Tag, Tolerance, Tolerances, Writer,
+    Any, Asn1, Config, DecodeValue, DerValues, EncodeValue, Error, ErrorKind, FixedTag,
+    ImplicitStrings, Int, NO_DER_VALUES, NO_IMPLICIT_STRINGS, OctetString, Oid, Rules, SetOf,
+    SetOfIter, SliceReader, Tag, Tolerance, Tolerances, ValueCount, Writer, definite_out,
+    has_constructed_strings,
 };
 use crate::x509::{
     AlgorithmIdentifier, Certificate, CertificateList, Name, TBSCertificate, Time, oid as x509_oid,
 };
 
 use crate::cms::error::CmsError;
-use crate::cms::oid::{ID_CONTENT_TYPE, ID_MESSAGE_DIGEST, ID_SIGNED_DATA, ID_SIGNING_TIME};
+use crate::cms::oid::{
+    ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_ENCRYPTED_DATA, ID_ENVELOPED_DATA,
+    ID_MESSAGE_DIGEST, ID_SIGNED_DATA, ID_SIGNING_TIME,
+};
 
 /// `ContentInfo ::= SEQUENCE { contentType ContentType, content [0] EXPLICIT ANY DEFINED BY
 /// contentType }` (RFC 5652 Section 3), the outermost type of every CMS message.
@@ -23,36 +29,102 @@ pub struct ContentInfo<'a> {
     pub content: Any<'a>,
 }
 
-/// DER, but for the order of a message's certificates and CRLs: a sender may keep an order that
+/// BER, "the CMS values are generated using ASN.1, using BER-encoding" (RFC 5652 Section 1),
+/// with a message's certificates and CRLs in any order: a sender may keep an order that
 /// means something to it, such as a chain's, and several profiles require that it does.
 pub(in crate::cms) const ORDER_KEPT: Config =
-    Config::DER.with_tolerances(Tolerances::NONE.with(Tolerance::UnsortedSetOf));
+    Config::BER.with_tolerances(Tolerances::NONE.with(Tolerance::UnsortedSetOf));
+
+/// In an enveloped-data, an encrypted-data or an authenticated-enveloped-data, the
+/// `encryptedContent [0] IMPLICIT OCTET STRING` of its `EncryptedContentInfo`, which a BER
+/// writer puts in segments.
+fn encrypted_content(path: &[Identifier]) -> bool {
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let zero = Identifier { tag: Tag::context(0), constructed: true };
+    path == [sequence, zero, sequence, sequence, zero]
+}
+
+/// In a signed-data, a signer's `signedAttrs [0]`: "SignedAttributes MUST be DER encoded,
+/// even if the rest of the structure is BER encoded" (RFC 5652 Section 5.3).
+pub(crate) fn signed_attributes(path: &[Identifier]) -> bool {
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let set = Identifier { tag: Tag::SET, constructed: true };
+    let zero = Identifier { tag: Tag::context(0), constructed: true };
+    path == [sequence, zero, sequence, set, sequence, zero]
+}
+
+/// In an authenticated-enveloped-data, `authAttrs [1]`: "AuthAttributes MUST be DER
+/// encoded, even if the rest of the AuthEnvelopedData structure is BER encoded" (RFC 5083
+/// Section 2.1).
+fn auth_attributes(path: &[Identifier]) -> bool {
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let zero = Identifier { tag: Tag::context(0), constructed: true };
+    let one = Identifier { tag: Tag::context(1), constructed: true };
+    path == [sequence, zero, sequence, one]
+}
 
 impl<'a> ContentInfo<'a> {
-    /// Decodes a DER `ContentInfo`, the whole of `der`.
+    /// Decodes a `ContentInfo`, the whole of `ber`.
+    ///
+    /// A message whose strings are each in one piece, as DER has them, is read where it
+    /// is, and `scratch` may be empty. One with a string in segments, as BER allows for
+    /// content of any length, is written again into `scratch` with its strings whole and
+    /// read there: [`definite_len`](crate::asn1::definite_len) of the message's length
+    /// serves. `scratch` is zeroized first. A signer's signed attributes and the
+    /// authenticated attributes are not written again: they are DER or the message is
+    /// refused.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, CmsError> {
-        Self::from_der_with(der, &Config::DER)
+    /// [`CmsError::Asn1`] for anything the BER rules refuse and trailing bytes, with
+    /// [`ErrorKind::InsufficientSize`] for a `scratch` that is too short.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, CmsError> {
+        fn read<'a>(ber: &'a [u8]) -> Result<ContentInfo<'a>, CmsError> {
+            let mut reader = SliceReader::new(ber, &Config::BER);
+            let info = reader.read::<ContentInfo<'a>>()?;
+            reader.finish()?;
+            Ok(info)
+        }
+        scratch.fill(0);
+        let info = read(ber)?;
+        let id = &info.content_type;
+        let encrypted = *id == ID_ENVELOPED_DATA
+            || *id == ID_ENCRYPTED_DATA
+            || *id == ID_CT_AUTH_ENVELOPED_DATA;
+        let implicit: ImplicitStrings<'_> =
+            if encrypted { &encrypted_content } else { NO_IMPLICIT_STRINGS };
+        if !has_constructed_strings(ber, &Config::BER, implicit)? {
+            return Ok(info);
+        }
+        let der: DerValues<'_> = if *id == ID_SIGNED_DATA {
+            &signed_attributes
+        } else if *id == ID_CT_AUTH_ENVELOPED_DATA {
+            &auth_attributes
+        } else {
+            NO_DER_VALUES
+        };
+        let len = definite_out(ber, scratch, &Config::BER, implicit, der)?;
+        read(scratch.get(..len).unwrap_or_default())
     }
 
-    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration.
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length the message needs.
     ///
     /// # Errors
-    /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_der_with(der: &'a [u8], config: &Config) -> Result<Self, CmsError> {
-        let mut reader = SliceReader::new(der, config);
-        let info = reader.read::<Self>()?;
-        reader.finish()?;
-        Ok(info)
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, CmsError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
     }
 
     /// The content as signed-data.
     ///
     /// # Errors
     /// [`CmsError::NotSignedData`] if `contentType` is not `id-signedData`, [`CmsError::Asn1`]
-    /// if the content is not a DER `SignedData`.
+    /// if the content is not a `SignedData`.
     pub fn signed_data(&self) -> Result<SignedData<'a>, CmsError> {
         if self.content_type != ID_SIGNED_DATA {
             return Err(CmsError::NotSignedData);
@@ -458,8 +530,21 @@ impl<'a> DecodeValue<'a> for SignedAttributes<'a> {
             return Err(Error::new(ErrorKind::WrongUniversalForm, header.offset()));
         }
         let offset = contents.offset();
-        let config = contents.config().clone();
+        // "SignedAttributes MUST be DER encoded, even if the rest of the structure is BER
+        // encoded" (Section 5.3), and the same of AuthAttributes (RFC 5083 Section 2.1): the
+        // header, and every value to any depth, since all of it is what is signed.
+        crate::asn1::der_header(header)?;
+        let config = contents.config().clone().with_rules(Rules::Der);
         let raw = contents.read_contents()?;
+        let mut values = Tokenizer::<32>::new(config.clone().with_value_count(ValueCount::Many));
+        let mut used = 0;
+        loop {
+            let step = values.step(raw.get(used..).unwrap_or(&[]), true)?;
+            used += step.consumed;
+            if matches!(step.kind, StepKind::Done) {
+                break;
+            }
+        }
         let mut inner = SliceReader::with_base(raw, offset, &config);
         let set = SetOf::<Attribute<'a>>::decode_value(header, &mut inner)?;
         inner.finish()?;

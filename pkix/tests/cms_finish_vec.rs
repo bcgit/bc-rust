@@ -73,7 +73,7 @@ fn signed_data() {
                 let mut out = vec![0u8; content.len() + 4096];
                 let len = build(&mut b).finish_out(&mut out).unwrap();
                 assert_eq!(message, out[..len], "{} {signers}", content.len());
-                let info = ContentInfo::from_der(&message).unwrap();
+                let info = ContentInfo::from_ber(&message, &mut []).unwrap();
                 let signed = info.signed_data().unwrap();
                 for signer in signed.signers() {
                     signed.verify_signer(&signer.unwrap(), &KeyVerifierProvider::new(&pk)).unwrap();
@@ -101,7 +101,7 @@ fn enveloped_and_authenticated_enveloped_data() {
         let mut builder = EnvelopedDataBuilder::new(&mut b);
         builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
         assert_eq!(message.len(), builder.finish_out(&content, encryptor, &mut out).unwrap());
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         let recipient = enveloped.recipients().next().unwrap().unwrap();
         let provider = AesInputDecryptorProvider::new();
@@ -120,7 +120,7 @@ fn enveloped_and_authenticated_enveloped_data() {
         let mut builder = AuthEnvelopedDataBuilder::new(&mut b).with_content_type_attribute();
         builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
         assert_eq!(message.len(), builder.finish_out(&content, encryptor, &mut out).unwrap());
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.auth_enveloped_data().unwrap();
         let recipient = enveloped.recipients().next().unwrap().unwrap();
         let opened = enveloped

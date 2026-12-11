@@ -104,7 +104,7 @@ fn message(wrapper: &impl KeyAgreeKeyWrapper) -> Vec<u8> {
 
 fn open<K: KeyAgreePrivateKey>(message: &[u8], token: &TokenKey<K>) -> Vec<u8> {
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
-    let info = ContentInfo::from_der(message).unwrap();
+    let info = ContentInfo::from_ber(message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key agreement recipient");

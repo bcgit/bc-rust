@@ -28,6 +28,11 @@ pub enum Pkcs12Error {
     TypeMismatch,
     /// An attribute that must have one value has none or several.
     AttributeValueCount,
+    /// No key in the file has the friendly name asked for.
+    KeyNotFound,
+    /// No certificate in the file has the friendly name asked for, nor the local key
+    /// identifier of a key that has it.
+    CertificateNotFound,
 }
 
 impl From<Asn1Error> for Pkcs12Error {
@@ -68,6 +73,10 @@ impl core::fmt::Display for Pkcs12Error {
             Pkcs12Error::TypeMismatch => f.write_str("not of the type asked for"),
             Pkcs12Error::AttributeValueCount => {
                 f.write_str("an attribute does not have exactly one value")
+            }
+            Pkcs12Error::KeyNotFound => f.write_str("no key has the name asked for"),
+            Pkcs12Error::CertificateNotFound => {
+                f.write_str("no certificate has the name asked for")
             }
         }
     }

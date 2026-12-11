@@ -31,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("authenticated-enveloped-data: {} octets", message.len());
 
     // The recipient: nothing is written out unless the tag verifies.
-    let info = ContentInfo::from_der(&message)?;
+    let info = ContentInfo::from_ber(&message, &mut [])?;
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipient_for_kek(b"kek-2026")?;
     let opened = enveloped.decrypt(&recipient, &key_wrap, &AesInputDecryptorProvider::new())?;

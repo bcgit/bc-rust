@@ -2,7 +2,7 @@
 //! [`crate::asn1`] and [`crate::x509`], with verification of a signer through
 //! `core`'s signature roles.
 //!
-//! A [`ContentInfo`] is decoded from DER, its content read as [`SignedData`], and each
+//! A [`ContentInfo`] is decoded from BER, its content read as [`SignedData`], and each
 //! [`SignerInfo`] verified through a [`ContentVerifierProvider`] over a key
 //! the caller trusts, found for instance through [`SignedData::find_certificate`] and a path
 //! validation this module does not do. Nothing allocates: every type borrows the message it
@@ -35,7 +35,7 @@
 //!
 //! # fn trusted_key() -> MLDSA65PublicKey { unimplemented!() }
 //! # let message: &[u8] = &[];
-//! let info = ContentInfo::from_der(message)?;
+//! let info = ContentInfo::from_ber(message, &mut [])?;
 //! let signed = info.signed_data()?;
 //! let content = signed.content().expect("the content is encapsulated");
 //! let signer = signed.signers().next().expect("one signer")?;
@@ -65,14 +65,14 @@
 //!
 //! # Large messages
 //!
-//! The functions above take a whole message in one buffer, DER. For content that does not
+//! The functions above take a whole message in one buffer. For content that does not
 //! fit one, each content type has a writer and a reader that work a piece at a time, with
 //! no buffer of their own beyond a scratch for the header: [`SignedDataStreamBuilder`] and
 //! [`SignedDataStreamReader`], `EnvelopedDataBuilder::start_stream_out` and
 //! [`EnvelopedDataStreamReader`], `AuthEnvelopedDataBuilder::start_stream_out` and
 //! [`AuthEnvelopedDataStreamReader`]. The writers produce BER (indefinite lengths, the
-//! content as a constructed OCTET STRING), which the whole-buffer functions do not read;
-//! the readers take BER or DER. The reader does no I/O: the caller hands
+//! content as a constructed OCTET STRING), which [`ContentInfo::from_ber`] reads through
+//! its scratch; the readers take BER or DER. The reader does no I/O: the caller hands
 //! `step` what has arrived and acts on the [`StreamEvent`] it returns.
 //!
 //! What a stream reader releases before the end is unverified. Signed content has been
@@ -148,6 +148,7 @@ pub use pkcs1::RsaEncryptionSigner;
 pub use recipient::{
     ByKemKeyUnwrapper, ByKeyAgreeKeyUnwrapper, ByKeyUnwrapper, Recipient, RecipientKeyUnwrapper,
 };
+pub(crate) use signed_data::signed_attributes;
 pub use signed_data::{
     Attribute, CertificateChoices, ContentInfo, EncapsulatedContentInfo, IssuerAndSerialNumber,
     RevocationInfoChoice, SignedAttributes, SignedData, SignerIdentifier, SignerInfo,

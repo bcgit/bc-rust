@@ -16,7 +16,7 @@ fn hex(text: &str) -> Vec<u8> {
 #[test]
 fn the_crls_of_a_signed_data_are_certificate_lists() {
     let der = hex(PKCS7_WITH_CRL);
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     let signed_data = info.signed_data().unwrap();
     assert_eq!(signed_data.signers().count(), 0);
     assert_eq!(signed_data.certificates().count(), 1);
@@ -31,14 +31,14 @@ fn the_crls_of_a_signed_data_are_certificate_lists() {
 
     // A message with no `crls` field has none.
     let der = hex(SIGNED_WITH_SIGNING_TIME);
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     assert_eq!(info.signed_data().unwrap().crls().count(), 0);
 }
 
 #[test]
 fn the_signing_time_is_read() {
     let der = hex(SIGNED_WITH_SIGNING_TIME);
-    let info = ContentInfo::from_der(&der).unwrap();
+    let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     let signed_data = info.signed_data().unwrap();
     let signer = signed_data.signers().next().unwrap().unwrap();
     let attributes = signer.signed_attrs.as_ref().unwrap();

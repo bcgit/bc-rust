@@ -79,7 +79,7 @@ fn open(
     wrap: &AesKeyWrap<16>,
     provider: &AesInputDecryptorProvider,
 ) -> Result<Vec<u8>, CmsError> {
-    let info = ContentInfo::from_der(message)?;
+    let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0xFFu8; message.len()];
@@ -104,7 +104,7 @@ fn openssl_messages_open() {
     assert_eq!(open(&cfb8, &wrap, &read_as_8).unwrap(), CONTENT);
     assert_ne!(open(&cfb8, &wrap, &read_as_128).unwrap(), CONTENT);
 
-    let info = ContentInfo::from_der(&cfb8).unwrap();
+    let info = ContentInfo::from_ber(&cfb8, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_ENVELOPED_DATA);
     assert!(matches!(info.signed_data(), Err(CmsError::NotSignedData)));
     let enveloped = info.enveloped_data().unwrap();
@@ -141,7 +141,7 @@ where
     let len = builder.finish_out(content, encryptor, &mut message).unwrap();
     let message = &message[..len];
 
-    let info = ContentInfo::from_der(message).unwrap();
+    let info = ContentInfo::from_ber(message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     assert_eq!(enveloped.version, 2);
     let algorithm = &enveloped.encrypted_content_info.content_encryption_algorithm;
@@ -205,7 +205,7 @@ fn a_bare_iv_is_written_on_request() {
         builder.add_kek_recipient(b"kek-1", &wrap, &encryptor).unwrap();
         let mut message = vec![0u8; 512];
         let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
-        let info = ContentInfo::from_der(&message[..len]).unwrap();
+        let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         let algorithm = &enveloped.encrypted_content_info.content_encryption_algorithm;
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
@@ -231,7 +231,7 @@ fn two_recipients_are_in_der_order_and_each_opens() {
     let mut message = vec![0u8; 1024];
     let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
 
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let recipients: Vec<_> = enveloped.recipients().map(|r| r.unwrap()).collect();
     let identifiers: Vec<&[u8]> = recipients
@@ -269,7 +269,7 @@ fn a_key_trans_recipient_takes_its_version_from_the_identifier() {
     builder.add_key_trans_recipient(&rid, &wrap, &encryptor).unwrap();
     let mut message = vec![0u8; 512];
     let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     // "If the RecipientIdentifier is subjectKeyIdentifier, then the version MUST be 2", and
     // the envelope's is then 2 as well.
@@ -331,7 +331,7 @@ fn originator_info_keeps_its_order() {
     let mut built = vec![0u8; 512];
     let len = builder.finish_out(b"in order", encryptor, &mut built).unwrap();
     let (message, elements) = common::with_unsorted_originator_info(&built[..len]);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let originator = enveloped.originator_info.as_ref().unwrap();
     let certs = originator.certs.as_ref().unwrap();

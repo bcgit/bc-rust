@@ -30,14 +30,15 @@ pub struct TimeStampToken<'a> {
 }
 
 impl<'a> TimeStampToken<'a> {
-    /// Decodes a DER time-stamp token, the whole of `der`, as
-    /// [`from_content_info`](Self::from_content_info) reads it.
+    /// Decodes a time-stamp token, the whole of `ber`, as [`ContentInfo::from_ber`] and
+    /// then [`from_content_info`](Self::from_content_info) read it: a token is a CMS
+    /// message, which is BER, and `scratch` is used as the first uses its own.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] for anything the strict DER rules refuse and trailing bytes, and
-    /// those of [`from_content_info`](Self::from_content_info).
-    pub fn from_der(der: &'a [u8]) -> Result<Self, TspError> {
-        Self::from_content_info(&ContentInfo::from_der(der)?)
+    /// [`TspError::Asn1`] for anything the BER rules refuse and trailing bytes, and those
+    /// of [`from_content_info`](Self::from_content_info).
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, TspError> {
+        Self::from_content_info(&ContentInfo::from_ber(ber, scratch)?)
     }
 
     /// Reads `info` as a time-stamp token: a signed-data with encapsulated content of type

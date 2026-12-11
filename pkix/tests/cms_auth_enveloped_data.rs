@@ -53,7 +53,7 @@ where
 fn open(message: &[u8]) -> (Result<usize, CmsError>, Vec<u8>) {
     let mut out = vec![0xAA; message.len()];
     let result = (|| {
-        let info = ContentInfo::from_der(message)?;
+        let info = ContentInfo::from_ber(message, &mut [])?;
         let enveloped = info.auth_enveloped_data()?;
         let recipient = enveloped.recipients().next().unwrap()?;
         let provider = AesInputDecryptorProvider::new();
@@ -79,7 +79,7 @@ fn messages_round_trip_at_each_key_length() {
     assert_eq!(opened(&build::<32>(&long, true)), long);
 
     let message = build::<32>(CONTENT, false);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     assert_eq!(info.content_type, cms_oid::ID_CT_AUTH_ENVELOPED_DATA);
     assert_eq!(info.enveloped_data().err(), Some(CmsError::NotEnvelopedData));
     let enveloped = info.auth_enveloped_data().unwrap();
@@ -94,7 +94,7 @@ fn messages_round_trip_at_each_key_length() {
     assert_eq!(content.encrypted_content.as_ref().unwrap().as_bytes().len(), CONTENT.len());
 
     let message = build::<16>(CONTENT, true);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.auth_enveloped_data().unwrap();
     let attributes = enveloped.auth_attrs.as_ref().unwrap();
     assert_eq!(attributes.len(), 1);
@@ -108,7 +108,7 @@ fn messages_round_trip_at_each_key_length() {
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
     let mut plain = [0u8; 256];
     let len = builder.finish_out(CONTENT, encryptor, &mut plain).unwrap();
-    let info = ContentInfo::from_der(&plain[..len]).unwrap();
+    let info = ContentInfo::from_ber(&plain[..len], &mut []).unwrap();
     assert_eq!(info.auth_enveloped_data().err(), Some(CmsError::NotAuthEnvelopedData));
 }
 
@@ -118,7 +118,7 @@ fn messages_round_trip_at_each_key_length() {
 fn an_altered_message_is_refused_and_nothing_is_released() {
     for with_attributes in [false, true] {
         let message = build::<32>(CONTENT, with_attributes);
-        let info = ContentInfo::from_der(&message).unwrap();
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.auth_enveloped_data().unwrap();
         let content = enveloped.auth_encrypted_content_info.encrypted_content.as_ref().unwrap();
         let position = |part: &[u8]| message.windows(part.len()).position(|w| w == part).unwrap();
@@ -149,7 +149,7 @@ fn an_altered_message_is_refused_and_nothing_is_released() {
     // A content-type attribute that is not the content's type is refused as that, the
     // last octet of the attributes being the type's last arc.
     let message = build::<16>(CONTENT, true);
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.auth_enveloped_data().unwrap();
     let attributes = enveloped.auth_attrs.as_ref().unwrap().contents();
     let at = message.windows(attributes.len()).position(|w| w == attributes).unwrap();
@@ -294,7 +294,7 @@ fn the_builder_refuses_what_it_cannot_write() {
 fn originator_info_keeps_its_order() {
     let (message, elements) =
         common::with_unsorted_originator_info(&build::<16>(b"in order", false));
-    let info = ContentInfo::from_der(&message).unwrap();
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.auth_enveloped_data().unwrap();
     let originator = enveloped.originator_info.as_ref().unwrap();
     let certs = originator.certs.as_ref().unwrap();

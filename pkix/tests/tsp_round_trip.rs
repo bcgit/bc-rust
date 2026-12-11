@@ -109,7 +109,7 @@ where
 
     // The requester.
     let request = TimeStampReq::from_der(&sent).unwrap();
-    let response = TimeStampResp::from_der(&answer).unwrap();
+    let response = TimeStampResp::from_ber(&answer, &mut []).unwrap();
     let validated = response.validate(&request).unwrap();
     assert_eq!(*validated.tst_info(), info);
     validated.tst_info().check_imprint(&ID_SHA256, &digest).unwrap();
@@ -123,7 +123,7 @@ where
     // The token, kept, reads the same without the response around it.
     let raw = response.time_stamp_token.as_ref().unwrap().raw.to_vec();
     assert!(answer.ends_with(&raw));
-    let kept = TimeStampToken::from_der(&raw).unwrap();
+    let kept = TimeStampToken::from_ber(&raw, &mut []).unwrap();
     assert_eq!(kept.tst_info(), validated.tst_info());
     kept.verify(&tsa.certificate, &provider).unwrap();
     raw
@@ -149,7 +149,7 @@ fn attribute_types(token: &TimeStampToken<'_>) -> Vec<Oid<'static>> {
 fn a_sha256_identifier_is_signing_certificate_v2_with_the_default_algorithm() {
     let tsa = tsa();
     let raw = exchange::<SHA256>(&tsa, true);
-    let token = TimeStampToken::from_der(&raw).unwrap();
+    let token = TimeStampToken::from_ber(&raw, &mut []).unwrap();
 
     // RFC 5652 Section 5.1: version 3 for content other than id-data; one signer, named by
     // issuer and serial number; the certificate carried, as certReq asked.
@@ -205,7 +205,7 @@ fn sha384_and_sha512_identifiers_name_their_algorithm() {
     let tsa = tsa();
     let provider = KeyVerifierProvider::new(&tsa.pk);
     let raw = exchange::<SHA384>(&tsa, false);
-    let token = TimeStampToken::from_der(&raw).unwrap();
+    let token = TimeStampToken::from_ber(&raw, &mut []).unwrap();
     // certReq was not set: "the certificates field .. MUST not be present".
     assert!(token.signed_data().certificates.is_none());
     let signing = token.signing_certificate_v2().unwrap().unwrap();
@@ -218,7 +218,7 @@ fn sha384_and_sha512_identifiers_name_their_algorithm() {
     );
 
     let raw = exchange::<SHA512>(&tsa, true);
-    let token = TimeStampToken::from_der(&raw).unwrap();
+    let token = TimeStampToken::from_ber(&raw, &mut []).unwrap();
     let signing = token.signing_certificate_v2().unwrap().unwrap();
     let id = signing.certs.iter().next().unwrap().unwrap();
     assert_eq!(id.hash_algorithm, AlgorithmIdentifier::new(ID_SHA512));
@@ -233,7 +233,7 @@ fn sha384_and_sha512_identifiers_name_their_algorithm() {
 fn a_sha1_identifier_is_the_signing_certificate_attribute() {
     let tsa = tsa();
     let raw = exchange::<SHA1>(&tsa, false);
-    let token = TimeStampToken::from_der(&raw).unwrap();
+    let token = TimeStampToken::from_ber(&raw, &mut []).unwrap();
     assert!(token.signing_certificate_v2().unwrap().is_none());
     let signing = token.signing_certificate().unwrap().unwrap();
     let ids: Vec<_> = signing.certs.iter().map(|id| id.unwrap()).collect();
@@ -297,7 +297,7 @@ fn an_ml_dsa_65_tsa_round_trips() {
     assert!(out[len..].iter().all(|&b| b == 0));
     let answer = granted(&out[..len]);
 
-    let response = TimeStampResp::from_der(&answer).unwrap();
+    let response = TimeStampResp::from_ber(&answer, &mut []).unwrap();
     let token = response.validate(&request).unwrap();
     assert_eq!(token.signer_info().signature_algorithm, MLDSA65::algorithm_identifier());
     let signing = token.signing_certificate_v2().unwrap().unwrap();
@@ -349,7 +349,7 @@ fn the_builder_answers_a_request() {
         let len = builder.sign_response_out(signer, &mut out).unwrap();
         assert!(out[len..].iter().all(|&b| b == 0));
 
-        let response = TimeStampResp::from_der(&out[..len]).unwrap();
+        let response = TimeStampResp::from_ber(&out[..len], &mut []).unwrap();
         let token = response.validate(&received).unwrap();
         assert_eq!(*token.tst_info(), expected);
         token.verify(&tsa.certificate, &KeyVerifierProvider::new(&tsa.pk)).unwrap();
@@ -398,7 +398,7 @@ fn the_builder_sets_extensions() {
         .with_extensions(extensions.clone())
         .sign_out(signer, &mut out)
         .unwrap();
-    let token = TimeStampToken::from_der(&out[..len]).unwrap();
+    let token = TimeStampToken::from_ber(&out[..len], &mut []).unwrap();
     assert_eq!(token.tst_info().extensions, Some(extensions));
 }
 
@@ -448,6 +448,6 @@ fn signing_refuses_what_is_not_a_token_and_leaves_the_buffer_zeroed() {
     out.fill(0xFF);
     let len = sign(&info, &tsa.certificate, &mut out).unwrap();
     assert!(out[len..].iter().all(|&b| b == 0));
-    let token = TimeStampToken::from_der(&out[..len]).unwrap();
+    let token = TimeStampToken::from_ber(&out[..len], &mut []).unwrap();
     assert_eq!(*token.tst_info(), info);
 }

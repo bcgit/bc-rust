@@ -39,7 +39,7 @@ fn openssl_tsa() -> Tsa {
 fn an_openssl_token_with_the_sha1_signing_certificate_attribute_verifies() {
     let (query, reply) = (hex(common::QUERY_1), hex(common::RESPONSE_1));
     let request = TimeStampReq::from_der(&query).unwrap();
-    let response = TimeStampResp::from_der(&reply).unwrap();
+    let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
     assert_eq!(response.status.status, PKIStatus::granted);
     let token = response.validate(&request).unwrap();
 
@@ -99,7 +99,7 @@ fn an_openssl_token_with_the_sha1_signing_certificate_attribute_verifies() {
 fn an_openssl_token_with_signing_certificate_v2_verifies() {
     let (query, reply) = (hex(common::QUERY_2), hex(common::RESPONSE_2));
     let request = TimeStampReq::from_der(&query).unwrap();
-    let response = TimeStampResp::from_der(&reply).unwrap();
+    let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
     let token = response.validate(&request).unwrap();
     let info = token.tst_info();
     info.check_imprint(&ID_SHA384, &SHA384::hash(DATA)).unwrap();
@@ -123,7 +123,7 @@ fn an_openssl_token_with_signing_certificate_v2_verifies() {
 
     // The token on its own, out of the response.
     let raw = response.time_stamp_token.as_ref().unwrap().raw;
-    let kept = TimeStampToken::from_der(raw).unwrap();
+    let kept = TimeStampToken::from_ber(raw, &mut []).unwrap();
     assert_eq!(kept.tst_info(), info);
     kept.verify(&tsa.certificate, &provider).unwrap();
 }
@@ -132,7 +132,7 @@ fn an_openssl_token_with_signing_certificate_v2_verifies() {
 fn an_openssl_rsa_token_with_a_sha512_chain_of_identifiers_verifies() {
     let (query, reply) = (hex(common::QUERY_3), hex(common::RESPONSE_3));
     let request = TimeStampReq::from_der(&query).unwrap();
-    let response = TimeStampResp::from_der(&reply).unwrap();
+    let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
     let token = response.validate(&request).unwrap();
     let info = token.tst_info();
     info.check_imprint(&ID_SHA512, &SHA512::hash(DATA)).unwrap();
@@ -171,7 +171,7 @@ fn an_openssl_rsa_token_with_a_sha512_chain_of_identifiers_verifies() {
 #[test]
 fn an_openssl_response_is_held_to_its_own_query() {
     let reply = hex(common::RESPONSE_1);
-    let response = TimeStampResp::from_der(&reply).unwrap();
+    let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
     // Another digest.
     let other = hex(common::QUERY_3);
     assert_eq!(
@@ -364,7 +364,7 @@ fn openssl_answers_a_request_made_here() {
             ["-reply", "-config", "tsa.cnf", "-queryfile", "request.tsq", "-out", "reply.tsr"];
         openssl.ts(&arguments).unwrap();
         let reply = std::fs::read(openssl.path("reply.tsr")).unwrap();
-        let response = TimeStampResp::from_der(&reply).unwrap();
+        let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
         let token = response.validate(&request).unwrap();
         token.tst_info().check_imprint(&ID_SHA512, &digest).unwrap();
         token.verify(&tsa.certificate, &provider).unwrap();
@@ -381,6 +381,6 @@ fn openssl_answers_a_request_made_here() {
         ["-reply", "-config", "tsa.cnf", "-queryfile", "refused.tsq", "-out", "refused.tsr"];
     let _ = openssl.ts(&arguments);
     let reply = std::fs::read(openssl.path("refused.tsr")).unwrap();
-    let response = TimeStampResp::from_der(&reply).unwrap();
+    let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
     assert_eq!(response.validate(&refused).err(), Some(TspError::NotGranted(PKIStatus::rejection)));
 }

@@ -5,7 +5,7 @@
 //! it against the request with [`TimeStampResp::validate`] and verifies the
 //! [`TimeStampToken`] that gives against the TSA's certificate with
 //! [`TimeStampToken::verify`]. A token kept for later is read with
-//! [`TimeStampToken::from_der`] and matched to the data with [`TSTInfo::check_imprint`]. A
+//! [`TimeStampToken::from_ber`] and matched to the data with [`TSTInfo::check_imprint`]. A
 //! TSA reads the request and answers it with a [`TimeStampTokenBuilder`], which takes a
 //! time and a serial number of the TSA's own and signs the token or the whole response;
 //! a refusal is [`time_stamp_resp_out`]. Nothing allocates and nothing reads a clock; the transports of
@@ -34,7 +34,7 @@
 //! let len = request.encode_out(&mut encoded)?;
 //! let answer = send(&encoded[..len]);
 //!
-//! let response = TimeStampResp::from_der(&answer)?;
+//! let response = TimeStampResp::from_ber(&answer, &mut [])?;
 //! let token = response.validate(&request)?;
 //! let pk: ECDSAPublicKey<P256, SHA256> = Certificate::from_der(&tsa_certificate)?.public_key()?;
 //! token.verify(&tsa_certificate, &KeyVerifierProvider::new(&pk))?;

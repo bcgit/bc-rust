@@ -241,7 +241,7 @@ where
         let mut message = [0u8; 512];
         let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
 
-        let info = ContentInfo::from_der(&message[..len]).unwrap();
+        let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap()
         else {
@@ -303,7 +303,7 @@ fn certificates_give_the_keys() {
     builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
     let mut message = [0u8; 512];
     let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
-    let info = ContentInfo::from_der(&message[..len]).unwrap();
+    let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.auth_enveloped_data().unwrap();
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key agreement recipient");
@@ -505,7 +505,7 @@ const BC_JAVA_MESSAGES: &[(&str, &str, &str)] = &[
 
 fn open_as<A: Xdh>(message: &[u8], sk: &A::PrivateKey) -> Vec<u8> {
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
-    let info = ContentInfo::from_der(message).unwrap();
+    let info = ContentInfo::from_ber(message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a key agreement recipient");
