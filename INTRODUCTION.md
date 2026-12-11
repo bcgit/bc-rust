@@ -1,4 +1,4 @@
-The Legion of the Bouncy Castle is pleased to (finally) be releasing an alpha version of a brand new, from-scratch,
+The Legion of the Bouncy Castle is pleased to be releasing a beta version of a brand new, from-scratch,
 Bouncy Castle cryptography library written natively in Rust.
 
 # Why a new BC in Rust?
@@ -33,20 +33,20 @@ exposed parameters. If your application requires you to use the fully-parametriz
 these public APIs of BC-Rust's HKDF implementation:
 
 ```rust
-impl<H: HMACParams> HKDF<H> {
-    fn do_extract_init(&mut self, salt: &impl KeyMaterialTrait) -> Result<usize, MACError>;
+impl<H: HKDFParams> HKDF<H> {
+    fn do_extract_init(&mut self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<usize, MACError>;
 
-    fn do_extract_update_key(&mut self, ikm: &impl KeyMaterialTrait) -> Result<usize, MACError>;
+    fn do_extract_update_key(&mut self, ikm: &(impl KeyMaterialTrait + ?Sized)) -> Result<usize, MACError>;
 
     fn do_extract_update_bytes(&mut self, ikm_chunk: &[u8]) -> Result<usize, MACError>;
 
     fn do_extract_final(self) -> Result<KeyMaterial<MAX_HMAC_OUTPUT_LEN>, MACError>;
 
     fn expand_out(
-        prk: &impl KeyMaterialTrait,
+        prk: &(impl KeyMaterialTrait + ?Sized),
         info: &[u8],
         L: usize,
-        okm: &mut impl KeyMaterialTrait,
+        okm: &mut (impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, KDFError>;
 }
 ```
@@ -56,7 +56,7 @@ is enough to make a novice cryptographer's head spin! Plenty of rope to hang you
 much simplified KDF trait that lets you do the whole operation in one straightforward line of code:
 
 ```rust
-let new_key = HKDF_SHA256::new().derive_key(&seed_key, b"additional_input", 32)?;
+let new_key = HKDF_SHA256::new().derive_key::<32>(&seed_key, b"additional_input")?;
 ```
 
 ## Library features and functionality
@@ -159,8 +159,7 @@ pub enum SecurityStrength { None, _112bit, _128bit, _192bit, _256bit, }
 
 While the `KeyMaterial` is fundamentally just a buffer of bytes, it tracks many of the things that cause problems if you
 fail to think about them, and it provides a number of utility functions such as a Drop that guarantees that the memory
-is zeroized when the object goes out of scope, a `.concatenate()` that correctly preserves the key type and security
-strength of the two keys being concatenated, a `.truncate()` that automatically downgrade the security strength
+is zeroized when the object goes out of scope, a `.truncate()` that automatically downgrades the security strength
 accordingly, various guards against instantiating a full-entropy key from an all-zero buffer, and so forth.
 
 The `KeyMaterial` object is used consistently across the library and any functions that manipulate a key material object
@@ -210,23 +209,21 @@ linker drops the modules you never call. Over time we plan to further granulariz
 excellent features system. Speaking of features, most rust applications are perfectly fine to compile against the rust
 standard runtime library (libstd); after all it brings great convenience features such as dynamically-sized arrays
 (Vec), stack overflow protection, and so forth. But when you get down to devices so small that they don't offer dynamic
-memory allocation (heap memory), then libstd doesn't work -- so no Vec for you! BC-Rust is designed towards a no_std
-build: the algorithm crates and `bouncycastle-core` declare `#![no_std]`, and an `alloc` feature, on by default, gates
-the allocating convenience APIs. For example, most of the public APIs in BC-Rust are twinned into a more
+memory allocation (heap memory), then libstd doesn't work -- so no Vec for you! BC-Rust builds without it: every
+library crate declares `#![no_std]`, and an `alloc` feature, which the default `std` feature turns on, gates the
+allocating convenience APIs. For example, most of the public APIs in BC-Rust are twinned into a more
 ergonomic version that will return the result in a newly-allocated Vec of bytes, and also a version that takes a mutable
 slice of memory into which to write the result, as exemplified by the one-shot hash trait:
 
 ```rust
 pub trait HashOneShot: Hash + Default {
     //...
-    /// A static one-shot API that hashes the provided data.
-    /// `data` can be of any length, including zero bytes.
-    fn hash(data: &[u8]) -> Vec<u8>;
-
-    /// A static one-shot API that hashes the provided data into the provided output slice.
-    /// `data` can be of any length, including zero bytes.
-    /// The return value is the number of bytes written.
+    /// Hashes `data` into `output`, which is zeroized first, and returns the number of bytes written.
     fn hash_out(data: &[u8], output: &mut [u8]) -> usize;
+
+    /// Hashes `data` and returns the digest.
+    #[cfg(feature = "alloc")]
+    fn hash(data: &[u8]) -> Vec<u8>;
     //...
 }
 ```
@@ -237,10 +234,10 @@ command-line interface to (a simplified subset of) the library's cryptographic p
 
 # Roadmap
 
-This alpha release includes the following cryptographic primitives:
+This beta release includes the following cryptographic primitives:
 
 * Hex (constant-time)
-* Base64 (both performant and constant-time variants)
+* Base64 (constant-time)
 * Hashes: SHA-2, SHA-3 and its derived functions (SHAKE, cSHAKE, KMAC, TupleHash, ParallelHash), BLAKE2, BLAKE3,
   RIPEMD, SM3, and SHA-1 for existing protocols
 * MACs and KDFs: HMAC, HKDF, CMAC, GMAC, Poly1305, PBKDF2, scrypt, the SP 800-56C and X9.63 KDFs, and the SP 800-108
@@ -250,11 +247,18 @@ This alpha release includes the following cryptographic primitives:
   wrap, plus ChaCha20-Poly1305 and Ascon
 * Signatures (Ed25519, Ed448, ML-DSA, SLH-DSA, ECDSA, SM2, RSA)
 * Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them)
+* Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)
 
-But more than anything, the alpha release focuses on the design of the public trait and error type system contained in
-the `bouncycastle-core` crate.
+and, in `bouncycastle-pkix`, the first of the formats built on them:
 
-Next up will be to round out the set of cryptographic primitives.
+* ASN.1 (BER and DER), with no allocator needed
+* X.509 certificates and CRLs, PKCS #8 and PKCS #10, and PEM
+* CMS signed, enveloped and authenticated-enveloped data
+* The Time-Stamp Protocol (RFC 3161) and the Evidence Record Syntax (RFC 4998)
+
+The alpha releases focused on the design of the public trait and error type system contained in the
+`bouncycastle-core` crate. With the beta that design runs through every primitive, with construction on the key
+objects, and the work turns to the protocols and formats built on it.
 
 (an earlier draft of this roadmap left out RSA, ECDSA and ECDH on purpose; there has been a change of heart, and they
 are implemented on the same terms as everything else: fixed-width constant-time arithmetic, no runtime-described
@@ -262,15 +266,16 @@ parameters.)
 
 After that, we'll tackle in some kind of order (depending on public interest and funding):
 
-* PKIX (DER, X.509, CMS, CMP)
+* The rest of PKIX (CMP and CRMF)
 * TLS 1.3
+* C foreign function interface to link to openssl as a provider (rustle)
 * JWT & CWT
-* FIPS certification framework and test harnesses
-* Refining the library's build system (no_std, feature granularity, build and release packaging, etc)
+* FIPS certification framework and test harnesses (the self-tests have begun, in `bouncycastle-fips`)
+* Refining the library's build system (feature granularity, build and release packaging, etc)
 
 # Community feedback is most welcome!
 
-As this is an alpha release, we're eagerly looking for feedback from the community. We would especially like feedback on
+As this is a beta release, we're eagerly looking for feedback from the community. We would especially like feedback on
 the following areas:
 
 * Public API ergonomics and granularity of exposed functionality.
