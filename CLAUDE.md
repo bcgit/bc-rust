@@ -745,7 +745,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
 
 ## CI
 
-Thirteen workflows under `.github/workflows/`, all triggered by pull requests:
+Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
 
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
@@ -770,6 +770,13 @@ Thirteen workflows under `.github/workflows/`, all triggered by pull requests:
   `dev_scripts/aes_ct_harness` for thumbv6m and riscv32i and greps the assembly of the AES round-key
   widening for a multiply, call or branch (see the comment on `PlaneWord::splat` in `crypto/symmetric/src/aes/bitslice.rs`),
   and of TSS1's GF(2^8) multiply and inverse likewise (see the comment on `mul` in `crypto/symmetric/src/tss1/field.rs`).
+- `ct-asm.yml`: `dev_scripts/check_ct_asm.sh` on **nightly** with `rust-src`: builds
+  `dev_scripts/ct_harness` (an out-of-line probe per straight-line `ct::Condition` constructor,
+  operator and consumer, and per `nat` function) for thumbv6m and riscv32i at `-O3`, `-Os` and
+  `-Oz`, and fails on a conditional branch in a probe or anything it calls; the `plain_`
+  controls must show one. The helpers that loop (`is_in_list`, the byte-slice and array
+  helpers) are not probed, and a `nat` function built for size is allowed its loop's branches
+  by count. A new straight-line `Condition` method or `nat` function owes a probe there.
 - `no-std.yml`: the bare-metal build check on **nightly** with `rust-src`: `cargo check -Zbuild-std=core
   --target thumbv6m-none-eabi --no-default-features` on the nine library crates and the umbrella, which
   fails on a use of `std` or of an allocator, since `-Zbuild-std=core` builds no `alloc`, and on a path to
@@ -845,7 +852,7 @@ copies of a key otherwise reached the stack through a library frame's register s
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
 `cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
 
-The gitea origin has its own copies of the twelve pull-request checks under `.gitea/workflows/`
+The gitea origin has its own copies of the thirteen pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml` and `symmetric-stack.yml` run on

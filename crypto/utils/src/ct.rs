@@ -3,6 +3,16 @@
 //! * Basic arithmetic operations such as less-than(x, y), is_zero(x), etc.
 //! * Conditional operations such as select and swap whose output depends on whether the condition is true or false.
 //! * Implementing boolean operators for Condition\<T\>: &, &=, |, |=, ^, ^=.
+//!
+//! What "constant-time" is checked against: `dev_scripts/check_ct_asm.sh`, run by CI, builds
+//! [`Condition`]'s constructors, operators and consumers, each on its own, for Cortex-M0
+//! (thumbv6m) and RISC-V 32I at three optimisation levels and fails on a conditional branch
+//! in any of them. It does not check the helpers that loop (`is_in_list`, the byte-slice and
+//! array helpers), which are built from the checked ones with a barrier in each iteration, nor
+//! what a caller's surrounding code compiles to. Other targets get the same source and no
+//! check: where the compiler recognises a mask as a comparison, a CPU with no conditional
+//! move may be given a branch for it, and one with no hardware multiplier a multiply whose
+//! time depends on its operands.
 
 use core::ops::*;
 
@@ -93,6 +103,21 @@ where
     }
 }
 
+/// 1 if `value` is not zero and 0 if it is, for the `is_zero`, `is_not_zero` and `is_equal`
+/// of every width; a 64-bit value comes with its halves ORed together, so that no target
+/// is handed a comparison wider than its registers.
+///
+/// For any nonzero `x`, `x | x.wrapping_neg()` has the top bit set (either `x` or its
+/// two's complement is >= 2^31); for zero both sides are zero. The bit goes through the
+/// barrier before a mask is made of it: with the bit known to be 0 or 1, the compiler reads
+/// the mask back as `x != 0`, and a target with no conditional move (Cortex-M0 is the one
+/// measured) then branches on it, as it does on masks combined with `&`, `|` and `!`. One
+/// barrier is what the checked targets need; `acc_is_zero` has a second, for AVR.
+#[inline(always)]
+fn not_zero_bit(value: u32) -> u32 {
+    value_barrier((value | value.wrapping_neg()) >> (u32::BITS - 1))
+}
+
 // Each signed width is written out by hand rather than macro-generated: `cargo mutants`
 // cannot see into macro bodies, and these mask identities are the ones most worth
 // mutating. The signed widths must be edited together: `Condition<i64>` and `Condition<i32>`
@@ -110,19 +135,24 @@ impl Condition<i64> {
     pub const fn from_bool_const<const VALUE: bool>() -> Self {
         Self(-(VALUE as i64))
     }
-    /// Constant-time mask generation from a runtime boolean.
-    pub const fn from_bool(value: bool) -> Self {
-        Self(-(value as i64))
+    /// Mask from a runtime boolean, which goes through the optimisation barrier. That
+    /// keeps the mask a mask; it does not undo a branch the compiler made to compute the
+    /// `bool`, so a secret comparison is better made with a constructor of this type.
+    #[inline]
+    pub fn from_bool(value: bool) -> Self {
+        Self((value_barrier(value as u64) as i64).wrapping_neg())
     }
     /// Mask from the least-significant bit: TRUE iff bit 0 of `value` is set.
     /// This is the parity test: `from_lsb(x)` is TRUE iff `x` is odd. It is
     /// the `bit = 0` special case of [`Self::is_bit_set`].
-    pub const fn from_lsb(value: i64) -> Self {
-        Self(-(value & 1))
+    #[inline]
+    pub fn from_lsb(value: i64) -> Self {
+        Self(value_barrier(value & 1).wrapping_neg())
     }
     /// TRUE iff bit `bit` of `value` is set; FALSE for `bit >= i64::BITS`. The bit index must be
     /// public data (the shift amount is timing-visible on some targets).
-    pub const fn is_bit_set(value: i64, bit: u32) -> Self {
+    #[inline]
+    pub fn is_bit_set(value: i64, bit: u32) -> Self {
         // Branches on the public index only: a plain `>>` panics in debug and masks the shift
         // amount in release for an out-of-range index.
         match value.checked_shr(bit) {
@@ -133,25 +163,26 @@ impl Condition<i64> {
     /// TRUE iff `value < 0`, i.e. the sign (top) bit is set. The unsigned
     /// counterpart of this mask is `from_msb`, where the top bit carries a
     /// borrow/carry instead of a sign.
-    pub const fn is_negative(value: i64) -> Self {
-        // Arithmetic shift replicates the sign bit across the whole word.
-        Self(value >> (i64::BITS - 1))
+    #[inline]
+    pub fn is_negative(value: i64) -> Self {
+        // The sign as a bit the optimiser knows nothing of, then 0 - 1 is all 1s.
+        Self((value_barrier((value as u64) >> (i64::BITS - 1)) as i64).wrapping_neg())
     }
-    /// TRUE iff `value != 0`.
-    ///
-    /// For any nonzero `x`, `x | x.wrapping_neg()` is negative (either `x` or its
-    /// two's complement has the top bit set); for zero both sides are zero.
-    /// `wrapping_neg` is required: plain negation overflows at `MIN`.
-    pub const fn is_not_zero(value: i64) -> Self {
-        Self::is_negative(value | value.wrapping_neg())
+    /// TRUE iff `value != 0`. Not `const`: the mask is made through the optimisation barrier.
+    #[inline]
+    pub fn is_not_zero(value: i64) -> Self {
+        // 0 - 1 is all 1s, 0 - 0 all 0s.
+        Self((not_zero_bit((value as u32) | ((value >> 32) as u32)) as i64).wrapping_neg())
     }
     /// TRUE iff `value == 0`.
-    pub const fn is_zero(value: i64) -> Self {
-        // Complementing the inner value maps TRUE <-> FALSE (all 1s <-> all 0s).
-        Self(!Self::is_not_zero(value).0)
+    #[inline]
+    pub fn is_zero(value: i64) -> Self {
+        // 0 - 1 is all 1s, 1 - 1 all 0s.
+        Self((not_zero_bit((value as u32) | ((value >> 32) as u32)) as i64).wrapping_sub(1))
     }
     /// TRUE iff `x == y`.
-    pub const fn is_equal(x: i64, y: i64) -> Self {
+    #[inline]
+    pub fn is_equal(x: i64, y: i64) -> Self {
         Self::is_zero(x ^ y)
     }
     /// TRUE iff `x < y`, for the full signed range.
@@ -161,25 +192,38 @@ impl Condition<i64> {
     /// answer. This is the standard overflow-free signed-comparison identity: when
     /// the signs of `x` and `y` differ the answer is the sign of `x`; when they
     /// agree the difference cannot overflow, so the answer is the sign of `x - y`.
-    pub const fn is_lt(x: i64, y: i64) -> Self {
-        Self(((x & !y) | (!(x ^ y) & x.wrapping_sub(y))) >> (i64::BITS - 1))
+    #[inline]
+    pub fn is_lt(x: i64, y: i64) -> Self {
+        Self::is_negative(Self::lt_word(x, y))
+    }
+    /// The word whose sign bit is set iff `x < y`: [`is_lt`](Self::is_lt)'s identity before
+    /// [`is_negative`](Self::is_negative) takes the sign through the barrier.
+    #[inline(always)]
+    const fn lt_word(x: i64, y: i64) -> i64 {
+        (x & !y) | (!(x ^ y) & x.wrapping_sub(y))
     }
     /// TRUE iff `x <= y`.
-    pub const fn is_lte(x: i64, y: i64) -> Self {
+    #[inline]
+    pub fn is_lte(x: i64, y: i64) -> Self {
         // Complementing the inner value maps TRUE <-> FALSE (all 1s <-> all 0s).
         Self(!Self::is_gt(x, y).0)
     }
     /// TRUE iff `x > y`.
-    pub const fn is_gt(x: i64, y: i64) -> Self {
+    #[inline]
+    pub fn is_gt(x: i64, y: i64) -> Self {
         Self::is_lt(y, x)
     }
     /// TRUE iff `x >= y`.
-    pub const fn is_gte(x: i64, y: i64) -> Self {
+    #[inline]
+    pub fn is_gte(x: i64, y: i64) -> Self {
         Self(!Self::is_lt(x, y).0)
     }
     /// TRUE iff `min <= value <= max`.
-    pub const fn is_within_range(value: i64, min: i64, max: i64) -> Self {
-        Self(Self::is_gte(value, min).0 & Self::is_lte(value, max).0)
+    #[inline]
+    pub fn is_within_range(value: i64, min: i64, max: i64) -> Self {
+        // Outside the range iff `value < min` or `max < value`: the two words are ORed
+        // before the sign is taken, so that the range costs one pass through the barrier.
+        Self(!Self::is_negative(Self::lt_word(value, min) | Self::lt_word(max, value)).0)
     }
     /// TRUE iff `value` occurs in `list`. The list contents and length are public.
     pub fn is_in_list(value: i64, list: &[i64]) -> Self {
@@ -241,19 +285,24 @@ impl Condition<i32> {
     pub const fn from_bool_const<const VALUE: bool>() -> Self {
         Self(-(VALUE as i32))
     }
-    /// Constant-time mask generation from a runtime boolean.
-    pub const fn from_bool(value: bool) -> Self {
-        Self(-(value as i32))
+    /// Mask from a runtime boolean, which goes through the optimisation barrier. That
+    /// keeps the mask a mask; it does not undo a branch the compiler made to compute the
+    /// `bool`, so a secret comparison is better made with a constructor of this type.
+    #[inline]
+    pub fn from_bool(value: bool) -> Self {
+        Self((value_barrier(value as u32) as i32).wrapping_neg())
     }
     /// Mask from the least-significant bit: TRUE iff bit 0 of `value` is set.
     /// This is the parity test: `from_lsb(x)` is TRUE iff `x` is odd. It is
     /// the `bit = 0` special case of [`Self::is_bit_set`].
-    pub const fn from_lsb(value: i32) -> Self {
-        Self(-(value & 1))
+    #[inline]
+    pub fn from_lsb(value: i32) -> Self {
+        Self(value_barrier(value & 1).wrapping_neg())
     }
     /// TRUE iff bit `bit` of `value` is set; FALSE for `bit >= i32::BITS`. The bit index must be
     /// public data (the shift amount is timing-visible on some targets).
-    pub const fn is_bit_set(value: i32, bit: u32) -> Self {
+    #[inline]
+    pub fn is_bit_set(value: i32, bit: u32) -> Self {
         // Branches on the public index only: a plain `>>` panics in debug and masks the shift
         // amount in release for an out-of-range index.
         match value.checked_shr(bit) {
@@ -264,25 +313,26 @@ impl Condition<i32> {
     /// TRUE iff `value < 0`, i.e. the sign (top) bit is set. The unsigned
     /// counterpart of this mask is `from_msb`, where the top bit carries a
     /// borrow/carry instead of a sign.
-    pub const fn is_negative(value: i32) -> Self {
-        // Arithmetic shift replicates the sign bit across the whole word.
-        Self(value >> (i32::BITS - 1))
+    #[inline]
+    pub fn is_negative(value: i32) -> Self {
+        // The sign as a bit the optimiser knows nothing of, then 0 - 1 is all 1s.
+        Self((value_barrier((value as u32) >> (i32::BITS - 1)) as i32).wrapping_neg())
     }
-    /// TRUE iff `value != 0`.
-    ///
-    /// For any nonzero `x`, `x | x.wrapping_neg()` is negative (either `x` or its
-    /// two's complement has the top bit set); for zero both sides are zero.
-    /// `wrapping_neg` is required: plain negation overflows at `MIN`.
-    pub const fn is_not_zero(value: i32) -> Self {
-        Self::is_negative(value | value.wrapping_neg())
+    /// TRUE iff `value != 0`. Not `const`: the mask is made through the optimisation barrier.
+    #[inline]
+    pub fn is_not_zero(value: i32) -> Self {
+        // 0 - 1 is all 1s, 0 - 0 all 0s.
+        Self((not_zero_bit(value as u32) as i32).wrapping_neg())
     }
     /// TRUE iff `value == 0`.
-    pub const fn is_zero(value: i32) -> Self {
-        // Complementing the inner value maps TRUE <-> FALSE (all 1s <-> all 0s).
-        Self(!Self::is_not_zero(value).0)
+    #[inline]
+    pub fn is_zero(value: i32) -> Self {
+        // 0 - 1 is all 1s, 1 - 1 all 0s.
+        Self((not_zero_bit(value as u32) as i32).wrapping_sub(1))
     }
     /// TRUE iff `x == y`.
-    pub const fn is_equal(x: i32, y: i32) -> Self {
+    #[inline]
+    pub fn is_equal(x: i32, y: i32) -> Self {
         Self::is_zero(x ^ y)
     }
     /// TRUE iff `x < y`, for the full signed range.
@@ -292,25 +342,38 @@ impl Condition<i32> {
     /// answer. This is the standard overflow-free signed-comparison identity: when
     /// the signs of `x` and `y` differ the answer is the sign of `x`; when they
     /// agree the difference cannot overflow, so the answer is the sign of `x - y`.
-    pub const fn is_lt(x: i32, y: i32) -> Self {
-        Self(((x & !y) | (!(x ^ y) & x.wrapping_sub(y))) >> (i32::BITS - 1))
+    #[inline]
+    pub fn is_lt(x: i32, y: i32) -> Self {
+        Self::is_negative(Self::lt_word(x, y))
+    }
+    /// The word whose sign bit is set iff `x < y`: [`is_lt`](Self::is_lt)'s identity before
+    /// [`is_negative`](Self::is_negative) takes the sign through the barrier.
+    #[inline(always)]
+    const fn lt_word(x: i32, y: i32) -> i32 {
+        (x & !y) | (!(x ^ y) & x.wrapping_sub(y))
     }
     /// TRUE iff `x <= y`.
-    pub const fn is_lte(x: i32, y: i32) -> Self {
+    #[inline]
+    pub fn is_lte(x: i32, y: i32) -> Self {
         // Complementing the inner value maps TRUE <-> FALSE (all 1s <-> all 0s).
         Self(!Self::is_gt(x, y).0)
     }
     /// TRUE iff `x > y`.
-    pub const fn is_gt(x: i32, y: i32) -> Self {
+    #[inline]
+    pub fn is_gt(x: i32, y: i32) -> Self {
         Self::is_lt(y, x)
     }
     /// TRUE iff `x >= y`.
-    pub const fn is_gte(x: i32, y: i32) -> Self {
+    #[inline]
+    pub fn is_gte(x: i32, y: i32) -> Self {
         Self(!Self::is_lt(x, y).0)
     }
     /// TRUE iff `min <= value <= max`.
-    pub const fn is_within_range(value: i32, min: i32, max: i32) -> Self {
-        Self(Self::is_gte(value, min).0 & Self::is_lte(value, max).0)
+    #[inline]
+    pub fn is_within_range(value: i32, min: i32, max: i32) -> Self {
+        // Outside the range iff `value < min` or `max < value`: the two words are ORed
+        // before the sign is taken, so that the range costs one pass through the barrier.
+        Self(!Self::is_negative(Self::lt_word(value, min) | Self::lt_word(max, value)).0)
     }
     /// TRUE iff `value` occurs in `list`. The list contents and length are public.
     pub fn is_in_list(value: i32, list: &[i32]) -> Self {
@@ -385,15 +448,19 @@ impl Condition<u64> {
     pub const fn from_bool_const<const VALUE: bool>() -> Self {
         Self(0u64.wrapping_sub(VALUE as u64))
     }
-    /// Constant-time mask generation from a runtime boolean.
-    pub const fn from_bool(value: bool) -> Self {
-        Self(0u64.wrapping_sub(value as u64))
+    /// Mask from a runtime boolean, which goes through the optimisation barrier. That
+    /// keeps the mask a mask; it does not undo a branch the compiler made to compute the
+    /// `bool`, so a secret comparison is better made with a constructor of this type.
+    #[inline]
+    pub fn from_bool(value: bool) -> Self {
+        Self(0u64.wrapping_sub(value_barrier(value as u64)))
     }
     /// Mask from the least-significant bit: TRUE iff bit 0 of `value` is set.
     /// This is the parity test: `from_lsb(x)` is TRUE iff `x` is odd. It is
     /// the `bit = 0` special case of [`Self::is_bit_set`].
-    pub const fn from_lsb(value: u64) -> Self {
-        Self(0u64.wrapping_sub(value & 1))
+    #[inline]
+    pub fn from_lsb(value: u64) -> Self {
+        Self(0u64.wrapping_sub(value_barrier(value & 1)))
     }
     /// Mask from the most-significant bit: TRUE iff the top bit of `value` is set.
     /// The signed counterpart of this mask is `is_negative`, where the top bit
@@ -402,12 +469,14 @@ impl Condition<u64> {
     /// This is the borrow/carry adaptor: the borrow word coming out of a wrapping
     /// wide subtraction chain carries its meaning entirely in the top bit, so
     /// `from_msb(borrow)` is the `lt` mask of that comparison with no further work.
-    pub const fn from_msb(value: u64) -> Self {
-        Self(0u64.wrapping_sub(value >> (u64::BITS - 1)))
+    #[inline]
+    pub fn from_msb(value: u64) -> Self {
+        Self(0u64.wrapping_sub(value_barrier(value >> (u64::BITS - 1))))
     }
     /// TRUE iff bit `bit` of `value` is set; FALSE for `bit >= u64::BITS`. The bit index must be
     /// public data (the shift amount is timing-visible on some targets).
-    pub const fn is_bit_set(value: u64, bit: u32) -> Self {
+    #[inline]
+    pub fn is_bit_set(value: u64, bit: u32) -> Self {
         // Branches on the public index only: a plain `>>` panics in debug and masks the shift
         // amount in release for an out-of-range index.
         match value.checked_shr(bit) {
@@ -415,20 +484,21 @@ impl Condition<u64> {
             None => Self::FALSE,
         }
     }
-    /// TRUE iff `value != 0`.
-    ///
-    /// For any nonzero `x`, `x | x.wrapping_neg()` has the top bit set (either `x`
-    /// or its two's complement is >= 2^(BITS-1)); for zero both sides are zero.
-    pub const fn is_not_zero(value: u64) -> Self {
-        Self::from_msb(value | value.wrapping_neg())
+    /// TRUE iff `value != 0`. Not `const`: the mask is made through the optimisation barrier.
+    #[inline]
+    pub fn is_not_zero(value: u64) -> Self {
+        // 0 - 1 is all 1s, 0 - 0 all 0s.
+        Self(0u64.wrapping_sub(not_zero_bit((value as u32) | ((value >> 32) as u32)) as u64))
     }
     /// TRUE iff `value == 0`.
-    pub const fn is_zero(value: u64) -> Self {
-        // Complementing the inner value maps TRUE <-> FALSE (all 1s <-> all 0s).
-        Self(!Self::is_not_zero(value).0)
+    #[inline]
+    pub fn is_zero(value: u64) -> Self {
+        // 0 - 1 is all 1s, 1 - 1 all 0s.
+        Self((not_zero_bit((value as u32) | ((value >> 32) as u32)) as u64).wrapping_sub(1))
     }
     /// TRUE iff `x == y`.
-    pub const fn is_equal(x: u64, y: u64) -> Self {
+    #[inline]
+    pub fn is_equal(x: u64, y: u64) -> Self {
         Self::is_zero(x ^ y)
     }
     /// Conditional selection: return `true_value` if the condition is true, otherwise
@@ -475,15 +545,19 @@ impl Condition<u32> {
     pub const fn from_bool_const<const VALUE: bool>() -> Self {
         Self(0u32.wrapping_sub(VALUE as u32))
     }
-    /// Constant-time mask generation from a runtime boolean.
-    pub const fn from_bool(value: bool) -> Self {
-        Self(0u32.wrapping_sub(value as u32))
+    /// Mask from a runtime boolean, which goes through the optimisation barrier. That
+    /// keeps the mask a mask; it does not undo a branch the compiler made to compute the
+    /// `bool`, so a secret comparison is better made with a constructor of this type.
+    #[inline]
+    pub fn from_bool(value: bool) -> Self {
+        Self(0u32.wrapping_sub(value_barrier(value as u32)))
     }
     /// Mask from the least-significant bit: TRUE iff bit 0 of `value` is set.
     /// This is the parity test: `from_lsb(x)` is TRUE iff `x` is odd. It is
     /// the `bit = 0` special case of [`Self::is_bit_set`].
-    pub const fn from_lsb(value: u32) -> Self {
-        Self(0u32.wrapping_sub(value & 1))
+    #[inline]
+    pub fn from_lsb(value: u32) -> Self {
+        Self(0u32.wrapping_sub(value_barrier(value & 1)))
     }
     /// Mask from the most-significant bit: TRUE iff the top bit of `value` is set.
     /// The signed counterpart of this mask is `is_negative`, where the top bit
@@ -492,12 +566,14 @@ impl Condition<u32> {
     /// This is the borrow/carry adaptor: the borrow word coming out of a wrapping
     /// wide subtraction chain carries its meaning entirely in the top bit, so
     /// `from_msb(borrow)` is the `lt` mask of that comparison with no further work.
-    pub const fn from_msb(value: u32) -> Self {
-        Self(0u32.wrapping_sub(value >> (u32::BITS - 1)))
+    #[inline]
+    pub fn from_msb(value: u32) -> Self {
+        Self(0u32.wrapping_sub(value_barrier(value >> (u32::BITS - 1))))
     }
     /// TRUE iff bit `bit` of `value` is set; FALSE for `bit >= u32::BITS`. The bit index must be
     /// public data (the shift amount is timing-visible on some targets).
-    pub const fn is_bit_set(value: u32, bit: u32) -> Self {
+    #[inline]
+    pub fn is_bit_set(value: u32, bit: u32) -> Self {
         // Branches on the public index only: a plain `>>` panics in debug and masks the shift
         // amount in release for an out-of-range index.
         match value.checked_shr(bit) {
@@ -505,20 +581,21 @@ impl Condition<u32> {
             None => Self::FALSE,
         }
     }
-    /// TRUE iff `value != 0`.
-    ///
-    /// For any nonzero `x`, `x | x.wrapping_neg()` has the top bit set (either `x`
-    /// or its two's complement is >= 2^(BITS-1)); for zero both sides are zero.
-    pub const fn is_not_zero(value: u32) -> Self {
-        Self::from_msb(value | value.wrapping_neg())
+    /// TRUE iff `value != 0`. Not `const`: the mask is made through the optimisation barrier.
+    #[inline]
+    pub fn is_not_zero(value: u32) -> Self {
+        // 0 - 1 is all 1s, 0 - 0 all 0s.
+        Self(0u32.wrapping_sub(not_zero_bit(value)))
     }
     /// TRUE iff `value == 0`.
-    pub const fn is_zero(value: u32) -> Self {
-        // Complementing the inner value maps TRUE <-> FALSE (all 1s <-> all 0s).
-        Self(!Self::is_not_zero(value).0)
+    #[inline]
+    pub fn is_zero(value: u32) -> Self {
+        // 0 - 1 is all 1s, 1 - 1 all 0s.
+        Self(not_zero_bit(value).wrapping_sub(1))
     }
     /// TRUE iff `x == y`.
-    pub const fn is_equal(x: u32, y: u32) -> Self {
+    #[inline]
+    pub fn is_equal(x: u32, y: u32) -> Self {
         Self::is_zero(x ^ y)
     }
     /// Conditional selection: return `true_value` if the condition is true, otherwise
@@ -647,8 +724,8 @@ fn acc_is_zero(acc: AccWord) -> Condition<u32> {
     // The `is_not_zero` identity (the top bit of `x | -x` is set iff `x != 0`) taken apart with a
     // barrier after each step. Written in one piece the compiler recognises it as `x != 0`, which
     // avr lowers as a compare and branch, and spreading the top bit across a 32-bit word instead
-    // (as `Condition::is_zero` does) becomes a branch on msp430. Opaque at each step, it stays
-    // or/neg, shift, subtract on every target inspected.
+    // becomes a branch on msp430. Opaque at each step, it stays or/neg, shift, subtract on every
+    // target inspected. `not_zero_bit` is the same construction over a `u32`.
     let top = value_barrier(acc | acc.wrapping_neg());
     let not_zero = value_barrier(top >> (AccWord::BITS - 1));
     // `not_zero` is 0 or 1; subtracting 1 gives all-ones for a zero accumulator, zero otherwise.

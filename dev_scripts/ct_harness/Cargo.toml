@@ -1,0 +1,13 @@
+# The constant-time helpers of `bouncycastle-utils`, out of line, for `../check_ct_asm.sh` to
+# build for the 32-bit targets and grep. Its own workspace, so the root `cargo build
+# --workspace` never builds it for the host.
+[package]
+name = "ct_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-utils = { path = "../../crypto/utils", default-features = false }
+
+[workspace]
