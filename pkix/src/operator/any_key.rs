@@ -1,5 +1,7 @@
 //! A verifier provider whose key type is read from a `SubjectPublicKeyInfo` at run time.
 
+#[cfg(feature = "rsa")]
+use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 #[cfg(feature = "ecdsa")]
 use bouncycastle_ec::curve::Curve;
@@ -18,9 +20,16 @@ use bouncycastle_pqc::mldsa::{
     MLDSA87, MLDSA87_SIG_LEN, MLDSA87PublicKey,
 };
 
+#[cfg(feature = "rsa")]
+use bouncycastle_core::errors::SignatureError;
+#[cfg(feature = "rsa")]
+use bouncycastle_core::signature_key::VerifyingKey;
+#[cfg(feature = "rsa")]
+use bouncycastle_core::traits::SignatureVerifier;
+
 use crate::PkixError;
 use crate::asn1::Oid;
-use crate::operator::oid::{ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
+use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::{
     ContentVerifier, ContentVerifierProvider, KeyVerifier, KeyVerifierProvider, MAX_DIGEST_LEN,
     digest_as,
@@ -29,10 +38,13 @@ use crate::operator::{
 use crate::x509::AlgorithmParameters;
 #[cfg(feature = "ecdsa")]
 use crate::x509::algorithms::NamedCurve;
+#[cfg(feature = "rsa")]
+use crate::x509::algorithms::rsa_public_components_from_spki;
 use crate::x509::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo, oid};
 
-/// What an [`AnyKeyVerifierProvider`] accepts of what it could verify: as made, everything;
-/// each method narrows it.
+/// What an [`AnyKeyVerifierProvider`] accepts of what it could verify: as made, everything
+/// but RSA signatures over SHA-1; [`allow_sha1_with_rsa`](Self::allow_sha1_with_rsa) adds
+/// those and each other method narrows it.
 ///
 /// ```
 /// use bouncycastle_pkix::operator::VerifierPolicy;
@@ -49,12 +61,13 @@ pub struct VerifierPolicy<'a> {
     signatures: Option<&'a [Oid<'a>]>,
     curves: Option<&'a [Oid<'a>]>,
     min_rsa_bits: usize,
+    sha1_with_rsa: bool,
 }
 
 impl<'a> VerifierPolicy<'a> {
-    /// The policy that accepts everything the provider serves.
+    /// The policy that accepts everything the provider serves, less RSA over SHA-1.
     pub const fn new() -> Self {
-        VerifierPolicy { signatures: None, curves: None, min_rsa_bits: 0 }
+        VerifierPolicy { signatures: None, curves: None, min_rsa_bits: 0, sha1_with_rsa: false }
     }
 
     /// Accepts only the signature algorithms whose identifiers are listed, by the
@@ -75,6 +88,19 @@ impl<'a> VerifierPolicy<'a> {
     /// Accepts an RSA key only if its modulus is at least `bits` long.
     pub const fn min_rsa_bits(mut self, bits: usize) -> Self {
         self.min_rsa_bits = bits;
+        self
+    }
+}
+
+impl VerifierPolicy<'_> {
+    /// Also accepts `sha-1WithRSAEncryption`, and with it SHA-1 as the digest of a CMS
+    /// signer whose signature is that algorithm: for a signature made when SHA-1 was in
+    /// use, whose age something else vouches for (an old time-stamp under a later one, as
+    /// in an evidence record). SHA-1 is not collision resistant, so this is not for
+    /// signatures of unknown date. [`signatures`](Self::signatures), if given, has to list
+    /// the identifier as well. No other signature takes a SHA-1 digest under it.
+    pub const fn allow_sha1_with_rsa(mut self) -> Self {
+        self.sha1_with_rsa = true;
         self
     }
 }
@@ -196,10 +222,12 @@ type Pss<K, H> = RSASSA_PSS<K, H, Conventional>;
 #[cfg(feature = "rsa")]
 /// An RSA key of size `K` under each scheme served, a verifier borrowing its key as the
 /// key of one: RSASSA-PKCS1-v1_5 and RSASSA-PSS with MGF1 over the message hash and a salt
-/// of its length, each over SHA-224, SHA-256, SHA-384 and SHA-512. A slot is empty when the
-/// key's identifier does not allow the scheme (an `id-RSASSA-PSS` key, and its parameters).
+/// of its length, each over SHA-224, SHA-256, SHA-384 and SHA-512, and RSASSA-PKCS1-v1_5
+/// over SHA-1, which the policy has to allow. A slot is empty when the key's identifier
+/// does not allow the scheme (an `id-RSASSA-PSS` key, and its parameters).
 struct RsaKeys<K: RSASize>
 where
+    Pkcs1<K, SHA1>: RSASignatureAlgorithm<Size = K>,
     Pkcs1<K, SHA224>: RSASignatureAlgorithm<Size = K>,
     Pkcs1<K, SHA256>: RSASignatureAlgorithm<Size = K>,
     Pkcs1<K, SHA384>: RSASignatureAlgorithm<Size = K>,
@@ -209,6 +237,7 @@ where
     Pss<K, SHA384>: RSASignatureAlgorithm<Size = K>,
     Pss<K, SHA512>: RSASignatureAlgorithm<Size = K>,
 {
+    pkcs1_sha1: Option<RSAPublicKey<Pkcs1<K, SHA1>>>,
     pkcs1_sha224: Option<RSAPublicKey<Pkcs1<K, SHA224>>>,
     pkcs1_sha256: Option<RSAPublicKey<Pkcs1<K, SHA256>>>,
     pkcs1_sha384: Option<RSAPublicKey<Pkcs1<K, SHA384>>>,
@@ -222,7 +251,46 @@ where
 #[cfg(feature = "rsa")]
 type RsaKeyVerifier<'k, A, const SIG_LEN: usize> = KeyVerifier<'k, A, RSAPublicKey<A>, SIG_LEN>;
 #[cfg(feature = "rsa")]
-type RsaVerifier<'k, K, const SIG_LEN: usize> = Either<
+/// The verifier of `sha-1WithRSAEncryption` (RFC 3279 Section 2.2.1), which exists only
+/// here, behind [`VerifierPolicy::allow_sha1_with_rsa`]: the algorithm has no
+/// [`PkixSignatureAlgorithm`](crate::operator::PkixSignatureAlgorithm), so no typed
+/// provider serves it and nothing signs with it.
+struct Sha1Verifier<'k, K: RSASize, const SIG_LEN: usize>
+where
+    Pkcs1<K, SHA1>: RSASignatureAlgorithm<Size = K>,
+    RSAPublicKey<Pkcs1<K, SHA1>>: VerifyingKey<Pkcs1<K, SHA1>, SIG_LEN>,
+{
+    verifier: <RSAPublicKey<Pkcs1<K, SHA1>> as VerifyingKey<Pkcs1<K, SHA1>, SIG_LEN>>::Verifier<'k>,
+}
+
+#[cfg(feature = "rsa")]
+impl<K: RSASize, const SIG_LEN: usize> ContentVerifier for Sha1Verifier<'_, K, SIG_LEN>
+where
+    Pkcs1<K, SHA1>: RSASignatureAlgorithm<Size = K>,
+    RSAPublicKey<Pkcs1<K, SHA1>>: VerifyingKey<Pkcs1<K, SHA1>, SIG_LEN>,
+{
+    fn do_update(&mut self, data: &[u8]) {
+        self.verifier.do_update(data);
+    }
+
+    /// The value is the signature as RFC 8017 Section 8.2.1 gives it, the length of the
+    /// modulus.
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PkixError> {
+        let signature: &[u8; SIG_LEN] = value.try_into().map_err(|_| {
+            PkixError::Signature(SignatureError::DecodingError(
+                "the signature value is not the algorithm's length",
+            ))
+        })?;
+        self.verifier.do_verify_final(signature)?;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "rsa")]
+type RsaVerifier<'k, K, const SIG_LEN: usize> =
+    Either<Sha1Verifier<'k, K, SIG_LEN>, RsaSha2Verifier<'k, K, SIG_LEN>>;
+#[cfg(feature = "rsa")]
+type RsaSha2Verifier<'k, K, const SIG_LEN: usize> = Either<
     Four<
         RsaKeyVerifier<'k, Pkcs1<K, SHA224>, SIG_LEN>,
         RsaKeyVerifier<'k, Pkcs1<K, SHA256>, SIG_LEN>,
@@ -240,6 +308,7 @@ type RsaVerifier<'k, K, const SIG_LEN: usize> = Either<
 #[cfg(feature = "rsa")]
 impl<K: RSASize> RsaKeys<K>
 where
+    Pkcs1<K, SHA1>: RSASignatureAlgorithm<Size = K>,
     Pkcs1<K, SHA224>: RSASignatureAlgorithm<Size = K>,
     Pkcs1<K, SHA256>: RSASignatureAlgorithm<Size = K>,
     Pkcs1<K, SHA384>: RSASignatureAlgorithm<Size = K>,
@@ -253,6 +322,9 @@ where
     /// size `K`: a PSS key reads from either identifier, so its refusals are the key's.
     fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
         let keys = RsaKeys {
+            pkcs1_sha1: rsa_public_components_from_spki::<K>(spki)
+                .ok()
+                .map(|components| components.into_key()),
             pkcs1_sha224: spki.public_key().ok(),
             pkcs1_sha256: spki.public_key().ok(),
             pkcs1_sha384: spki.public_key().ok(),
@@ -276,10 +348,37 @@ where
             .unwrap_or(PkixError::AlgorithmMismatch))
     }
 
+    /// The verifier for `algorithm`; over SHA-1 only with `sha1` set, and otherwise
+    /// [`PkixError::NotAcceptedByPolicy`].
     fn verifier<const SIG_LEN: usize>(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
+        sha1: bool,
     ) -> Result<RsaVerifier<'_, K, SIG_LEN>, PkixError>
+    where
+        K: RSASize<Modulus = [u8; SIG_LEN]>,
+        RSAPublicKey<Pkcs1<K, SHA1>>: VerifyingKey<Pkcs1<K, SHA1>, SIG_LEN>,
+    {
+        // RFC 3279 Section 2.2.1 has the parameters NULL; they are accepted absent as the
+        // SHA-2 identifiers' are.
+        let named = algorithm.algorithm == oid::SHA1_WITH_RSA_ENCRYPTION
+            && matches!(
+                algorithm.parameters,
+                None | Some(crate::x509::AlgorithmParameters::Null(_))
+            );
+        match &self.pkcs1_sha1 {
+            Some(_) if named && !sha1 => Err(PkixError::NotAcceptedByPolicy),
+            Some(key) if named => {
+                Ok(Either::Left(Sha1Verifier { verifier: key.create_verifier(())? }))
+            }
+            _ => self.sha2_verifier(algorithm).map(Either::Right),
+        }
+    }
+
+    fn sha2_verifier<const SIG_LEN: usize>(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+    ) -> Result<RsaSha2Verifier<'_, K, SIG_LEN>, PkixError>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
     {
@@ -471,9 +570,11 @@ impl ContentVerifier for AnyKeyVerifier<'_> {
 /// - RSA keys of 2048, 3072 and 4096 bits, verifying `sha*WithRSAEncryption` and RSASSA-PSS
 ///   with MGF1 over the message hash and a salt of the hash's length, over the same four
 ///   hashes; an `id-RSASSA-PSS` key verifies only what its parameters allow.
+///   With [`VerifierPolicy::allow_sha1_with_rsa`], `sha-1WithRSAEncryption` as well.
 ///
 /// # Content digests
-/// A CMS signer may name SHA-224, SHA-256, SHA-384 or SHA-512 with an EC or RSA key. With
+/// A CMS signer may name SHA-224, SHA-256, SHA-384 or SHA-512 with an EC or RSA key, and
+/// SHA-1 where its signature is `sha-1WithRSAEncryption` under a policy that allows it. With
 /// an ML-DSA key it may name the SHA-2 digests of RFC 9882 Section 3.3's Table 1: SHA-256,
 /// SHA-384 and SHA-512 for ML-DSA-44, the last two for ML-DSA-65, SHA-512 for ML-DSA-87
 /// ("Verifiers MAY reject a signature if the signer's choice of digest algorithm does not
@@ -652,20 +753,25 @@ impl AnyKeyVerifierProvider<'_> {
 
     /// The content digests a signer may name with this key.
     fn content_digests(&self) -> &'static [Oid<'static>] {
-        static SHA2: [Oid<'static>; 4] = [ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512];
+        static SHA1_AND_SHA2: [Oid<'static>; 5] =
+            [ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512];
+        let (_, sha2) = SHA1_AND_SHA2.split_at(1);
+        if self.rsa_bits().is_some() && self.policy.sha1_with_rsa {
+            return &SHA1_AND_SHA2;
+        }
         if self.curve().is_some() || self.rsa_bits().is_some() {
-            return &SHA2;
+            return sha2;
         }
         // RFC 9882 Section 3.3's Table 1, less the SHA-3 digests.
         match self.keys {
             #[cfg(feature = "mldsa")]
-            Keys::MlDsa44(_) => &SHA2[1..],
+            Keys::MlDsa44(_) => sha2.get(1..).unwrap_or(sha2),
             #[cfg(feature = "mldsa")]
-            Keys::MlDsa65(_) => &SHA2[2..],
+            Keys::MlDsa65(_) => sha2.get(2..).unwrap_or(sha2),
             #[cfg(feature = "mldsa")]
-            Keys::MlDsa87(_) => &SHA2[3..],
+            Keys::MlDsa87(_) => sha2.get(3..).unwrap_or(sha2),
             #[allow(unreachable_patterns)]
-            _ => &SHA2,
+            _ => sha2,
         }
     }
 }
@@ -687,6 +793,8 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         }
         #[cfg(feature = "mldsa")]
         let missing = PkixError::AlgorithmMismatch;
+        #[cfg(feature = "rsa")]
+        let sha1 = self.policy.sha1_with_rsa;
         Ok(AnyKeyVerifier(match &self.keys {
             #[cfg(feature = "ecdsa")]
             Keys::P256(keys) => Verifier::P256(keys.verifier(algorithm)?),
@@ -709,11 +817,11 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
             #[cfg(feature = "mldsa")]
             Keys::MlDsa87(key) => Verifier::MlDsa87(serve(key, algorithm)?.ok_or(missing)?),
             #[cfg(feature = "rsa")]
-            Keys::Rsa2048(keys) => Verifier::Rsa2048(keys.verifier(algorithm)?),
+            Keys::Rsa2048(keys) => Verifier::Rsa2048(keys.verifier(algorithm, sha1)?),
             #[cfg(feature = "rsa")]
-            Keys::Rsa3072(keys) => Verifier::Rsa3072(keys.verifier(algorithm)?),
+            Keys::Rsa3072(keys) => Verifier::Rsa3072(keys.verifier(algorithm, sha1)?),
             #[cfg(feature = "rsa")]
-            Keys::Rsa4096(keys) => Verifier::Rsa4096(keys.verifier(algorithm)?),
+            Keys::Rsa4096(keys) => Verifier::Rsa4096(keys.verifier(algorithm, sha1)?),
         }))
     }
 
@@ -728,6 +836,10 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         let named = &digest_algorithm.algorithm;
         if !self.content_digests().contains(named) {
             return Err(PkixError::AlgorithmMismatch);
+        }
+        #[cfg(feature = "rsa")]
+        if *named == ID_SHA1 {
+            return digest_as::<SHA1>(digest_algorithm, content, out);
         }
         if *named == ID_SHA224 {
             digest_as::<SHA224>(digest_algorithm, content, out)

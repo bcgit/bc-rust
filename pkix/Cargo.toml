@@ -14,8 +14,8 @@ default = ["std", "aes", "ecdh", "ecdsa", "mldsa", "mlkem", "rsa"]
 # and the AES key wrap for its recipients.
 aes = ["dep:bouncycastle-symmetric"]
 alloc = []
-# The hashes: the signed-data stream reader and writer digest the content themselves. Every
-# signature and KEM feature turns it on.
+# The hashes: the signed-data stream reader and writer digest the content themselves, and the
+# evidence records of `ers` are hash trees. Every signature and KEM feature turns it on.
 digest = ["dep:bouncycastle-digest"]
 # The stream readers' input from a `std::io::Read` (`cms::StreamInput`).
 std = ["alloc"]
@@ -33,7 +33,7 @@ kem = ["aes", "digest"]
 # ML-KEM-512, -768 and -1024 as that wrapper's KEM (RFC 9936), and their public keys'
 # SubjectPublicKeyInfo (RFC 9935).
 mlkem = ["kem", "dep:bouncycastle-pqc"]
-# The PkixSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, and the
+# The PkixSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, the
 # RSA public key's SubjectPublicKeyInfo.
 rsa = ["dep:bouncycastle-modexp", "digest", "dep:bouncycastle-utils"]
 

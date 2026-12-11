@@ -1,0 +1,191 @@
+//! The syntax, RFC 4998 Sections 3.1, 4.1, 5.1 and 6.1.
+
+use crate::asn1::{
+    Any, Asn1, Config, Encode, OctetString, Oid, SequenceOf, SequenceOfIter, SetOf, SliceReader,
+    WithRaw, encode_to_slice,
+};
+use crate::cms::ContentInfo;
+use crate::tsp::TimeStampToken;
+use crate::x509::AlgorithmIdentifier;
+
+use crate::ers::error::ErsError;
+
+/// `PartialHashtree ::= SEQUENCE OF OCTET STRING` (RFC 4998 Section 4.1): the hash values
+/// under one node of a hash tree.
+pub type PartialHashtree<'a> = SequenceOf<'a, OctetString<'a>>;
+
+/// `ArchiveTimeStampChain ::= SEQUENCE OF ArchiveTimeStamp` (RFC 4998 Section 5.1): an
+/// archive time-stamp and those that renewed its time-stamp, in order of time.
+pub type ArchiveTimeStampChain<'a> = SequenceOf<'a, ArchiveTimeStamp<'a>>;
+
+/// `ArchiveTimeStampSequence ::= SEQUENCE OF ArchiveTimeStampChain` (RFC 4998 Section 5.1):
+/// the chains, a new one for each renewal of the hash tree, each with its encoding.
+pub type ArchiveTimeStampSequence<'a> = SequenceOf<'a, WithRaw<'a, ArchiveTimeStampChain<'a>>>;
+
+/// `EvidenceRecord` (RFC 4998 Section 3.1): the proof that data objects existed at a time,
+/// kept good by renewal.
+///
+/// One is read with [`from_der`](Self::from_der) and checked against the data with
+/// [`verify_data_objects`](Self::verify_data_objects) or
+/// [`verify_data_group`](Self::verify_data_group).
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceRecord<'a> {
+    /// `INTEGER { v1(1) }`.
+    pub version: u8,
+    /// "a sequence of all the hash algorithms used to hash the data object over the
+    /// archival period".
+    pub digest_algorithms: SequenceOf<'a, AlgorithmIdentifier<'a>>,
+    /// `[0] CryptoInfos OPTIONAL`, attributes "useful in the validation of the
+    /// archiveTimeStampSequence", each as encoded. No time-stamp protects them.
+    #[asn1(implicit = 0)]
+    pub crypto_infos: Option<SequenceOf<'a, Any<'a>>>,
+    /// `[1] EncryptionInfo OPTIONAL`.
+    #[asn1(implicit = 1)]
+    pub encryption_info: Option<EncryptionInfo<'a>>,
+    /// The archive time-stamp chains.
+    pub archive_time_stamp_sequence: ArchiveTimeStampSequence<'a>,
+}
+
+/// `EncryptionInfo ::= SEQUENCE { encryptionInfoType OBJECT IDENTIFIER, encryptionInfoValue
+/// ANY DEFINED BY encryptionInfoType }` (RFC 4998 Section 6.1): what is needed to encrypt
+/// the data objects again into the octets that were archived.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct EncryptionInfo<'a> {
+    /// The kind of information.
+    pub encryption_info_type: Oid<'a>,
+    /// The information, as encoded.
+    pub encryption_info_value: Any<'a>,
+}
+
+/// `ArchiveTimeStamp` (RFC 4998 Section 4.1): a time-stamp and the lists of hash values
+/// that lead from a data object to what the time-stamp is over.
+#[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+pub struct ArchiveTimeStamp<'a> {
+    /// `[0] AlgorithmIdentifier OPTIONAL`, the hash tree's digest algorithm. "If the
+    /// optional field digestAlgorithm is not present, the digest algorithm of the
+    /// timestamp MUST be used."
+    #[asn1(implicit = 0)]
+    pub digest_algorithm: Option<AlgorithmIdentifier<'a>>,
+    /// `[1] Attributes OPTIONAL`, each as encoded.
+    #[asn1(implicit = 1)]
+    pub attributes: Option<SetOf<'a, Any<'a>>>,
+    /// `[2] SEQUENCE OF PartialHashtree OPTIONAL`. "If the optional field reducedHashtree
+    /// is not present, the ArchiveTimestamp simply contains an ordinary timestamp."
+    #[asn1(implicit = 2)]
+    pub reduced_hashtree: Option<SequenceOf<'a, PartialHashtree<'a>>>,
+    /// The time-stamp, with its encoding, which a renewal hashes.
+    pub time_stamp: WithRaw<'a, ContentInfo<'a>>,
+}
+
+/// Decodes the whole of `der` as one `T` under strict DER.
+fn decode_whole<'a, T: crate::asn1::Decode<'a>>(der: &'a [u8]) -> Result<T, ErsError> {
+    let mut reader = SliceReader::new(der, &Config::DER);
+    let value = reader.read::<T>()?;
+    reader.finish()?;
+    Ok(value)
+}
+
+/// Writes the DER of `value` into the front of `out`, zeroized first, and returns its
+/// length.
+fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, ErsError> {
+    out.fill(0);
+    Ok(encode_to_slice(value, out)?.len())
+}
+
+impl<'a> EvidenceRecord<'a> {
+    /// Decodes a DER `EvidenceRecord`, the whole of `der`.
+    ///
+    /// # Errors
+    /// [`ErsError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, ErsError> {
+        decode_whole(der)
+    }
+
+    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
+    /// length.
+    ///
+    /// # Errors
+    /// [`ErsError::Asn1`] with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `out` is
+    /// too small.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, ErsError> {
+        encode_whole(self, out)
+    }
+
+    /// The DER encoding.
+    ///
+    /// # Errors
+    /// [`ErsError::Asn1`] if a field does not encode.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, ErsError> {
+        crate::operator::written(self.encoded_len()?, |out| self.encode_out(out))
+    }
+
+    /// The chains, in order.
+    pub fn archive_time_stamp_chains(
+        &self,
+    ) -> SequenceOfIter<'a, WithRaw<'a, ArchiveTimeStampChain<'a>>> {
+        self.archive_time_stamp_sequence.iter()
+    }
+
+    /// The most recent archive time-stamp, the last of the last chain: the one whose
+    /// time-stamp and algorithms have to be good when the record is relied on.
+    ///
+    /// # Errors
+    /// [`ErsError::NoArchiveTimeStamp`] if there is none, and [`ErsError::Asn1`].
+    pub fn last_archive_time_stamp(&self) -> Result<ArchiveTimeStamp<'a>, ErsError> {
+        let chain =
+            self.archive_time_stamp_chains().last().ok_or(ErsError::NoArchiveTimeStamp)??;
+        Ok(chain.value.iter().last().ok_or(ErsError::NoArchiveTimeStamp)??)
+    }
+}
+
+impl<'a> ArchiveTimeStamp<'a> {
+    /// Decodes a DER `ArchiveTimeStamp`, the whole of `der`.
+    ///
+    /// # Errors
+    /// [`ErsError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, ErsError> {
+        decode_whole(der)
+    }
+
+    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
+    /// length.
+    ///
+    /// # Errors
+    /// [`ErsError::Asn1`] with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `out` is
+    /// too small.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, ErsError> {
+        encode_whole(self, out)
+    }
+
+    /// The DER encoding.
+    ///
+    /// # Errors
+    /// [`ErsError::Asn1`] if a field does not encode.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, ErsError> {
+        crate::operator::written(self.encoded_len()?, |out| self.encode_out(out))
+    }
+
+    /// The time-stamp as an RFC 3161 token, for its time and for verifying its signature
+    /// against the TSA's certificate.
+    ///
+    /// # Errors
+    /// [`ErsError::Tsp`] if `timeStamp` is not a time-stamp token.
+    pub fn time_stamp_token(&self) -> Result<TimeStampToken<'a>, ErsError> {
+        Ok(TimeStampToken::from_content_info(&self.time_stamp.value)?)
+    }
+
+    /// The hash tree's digest algorithm: `digestAlgorithm`, or without it the time-stamp's.
+    ///
+    /// # Errors
+    /// As [`time_stamp_token`](Self::time_stamp_token), where the field is absent.
+    pub fn hashtree_digest_algorithm(&self) -> Result<AlgorithmIdentifier<'a>, ErsError> {
+        match &self.digest_algorithm {
+            Some(algorithm) => Ok(algorithm.clone()),
+            None => Ok(self.time_stamp_token()?.tst_info().message_imprint.hash_algorithm.clone()),
+        }
+    }
+}

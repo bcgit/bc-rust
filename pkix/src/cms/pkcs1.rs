@@ -9,7 +9,7 @@ use crate::operator::ContentSigner;
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid as x509_oid};
 
 use crate::cms::error::CmsError;
-use crate::operator::oid::{ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
+use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 
 /// Each of RFC 5754's digests with its `sha*WithRSAEncryption` (Section 3.2).
 const WITH_DIGEST: [(Oid<'static>, Oid<'static>); 4] = [
@@ -23,7 +23,8 @@ const WITH_DIGEST: [(Oid<'static>, Oid<'static>); 4] = [
 /// signature together with the digest; `None` for any other algorithm.
 ///
 /// RFC 3370 Section 3.2: the "parameters field MUST be NULL". The digest is one of RFC
-/// 5754's four, with absent or NULL parameters (Section 2).
+/// 5754's four, with absent or NULL parameters (Section 2), or SHA-1, with the same
+/// (RFC 3370 Section 2.1).
 pub(in crate::cms) fn with_digest(
     signature_algorithm: &AlgorithmIdentifier<'_>,
     digest_algorithm: &AlgorithmIdentifier<'_>,
@@ -37,10 +38,14 @@ pub(in crate::cms) fn with_digest(
     if !matches!(digest_algorithm.parameters, None | Some(AlgorithmParameters::Null(_))) {
         return Err(CmsError::DigestAlgorithmMismatch);
     }
-    let (_, algorithm) = WITH_DIGEST
-        .iter()
-        .find(|(digest, _)| *digest == digest_algorithm.algorithm)
-        .ok_or(CmsError::DigestAlgorithmMismatch)?;
+    // With SHA-1 the signature is `sha1WithRSAEncryption` (RFC 3370 Section 3.2). No signer
+    // here is under it, and a provider verifies it only under a policy that allows it.
+    let algorithm =
+        match WITH_DIGEST.iter().find(|(digest, _)| *digest == digest_algorithm.algorithm) {
+            Some((_, algorithm)) => algorithm,
+            None if digest_algorithm.algorithm == ID_SHA1 => &x509_oid::SHA1_WITH_RSA_ENCRYPTION,
+            None => return Err(CmsError::DigestAlgorithmMismatch),
+        };
     Ok(Some(AlgorithmIdentifier {
         algorithm: algorithm.clone(),
         parameters: Some(AlgorithmParameters::Null(Null)),

@@ -2,8 +2,9 @@
 
 use crate::PkixError;
 use crate::asn1::Oid;
+use crate::operator::oid::ID_SHA1;
 use crate::operator::{ContentVerifier, ContentVerifierProvider, MAX_DIGEST_LEN, digest_as};
-use crate::x509::AlgorithmIdentifier;
+use crate::x509::{AlgorithmIdentifier, oid as x509_oid};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
 use crate::cms::error::CmsError;
@@ -33,6 +34,7 @@ impl SignedData<'_> {
             content,
             provider,
             |algorithm, out| {
+                signer.check_sha1_digest()?;
                 provider.content_digest_out(algorithm, content, out).map_err(digest_refused)
             },
         )
@@ -61,6 +63,7 @@ impl SignedData<'_> {
             content,
             provider,
             |algorithm, out| {
+                signer.check_sha1_digest()?;
                 provider.content_digest_out(algorithm, content, out).map_err(digest_refused)
             },
         )
@@ -134,6 +137,23 @@ impl SignerInfo<'_> {
             slot.copy_from_slice(digest);
             Ok(digest.len())
         })
+    }
+
+    /// A provider that accepts SHA-1 as a content digest does so for
+    /// `sha-1WithRSAEncryption`, which a signer names as that or as `rsaEncryption`: a
+    /// signature over a stronger hash does not take a SHA-1 digest of the content.
+    ///
+    /// # Errors
+    /// [`CmsError::DigestAlgorithmMismatch`].
+    pub(in crate::cms) fn check_sha1_digest(&self) -> Result<(), CmsError> {
+        let signature = &self.signature_algorithm.algorithm;
+        if self.digest_algorithm.algorithm == ID_SHA1
+            && *signature != x509_oid::SHA1_WITH_RSA_ENCRYPTION
+            && *signature != x509_oid::RSA_ENCRYPTION
+        {
+            return Err(CmsError::DigestAlgorithmMismatch);
+        }
+        Ok(())
     }
 
     pub(in crate::cms) fn verify_with<P: ContentVerifierProvider>(

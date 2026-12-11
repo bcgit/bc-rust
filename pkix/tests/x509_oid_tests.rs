@@ -24,7 +24,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(Oid<'static>, &[u32]); 88] = [
+    let expected: [(Oid<'static>, &[u32]); 89] = [
         (oid::ID_CE, &[2, 5, 29]),
         (oid::ID_CE_SUBJECT_KEY_IDENTIFIER, &[2, 5, 29, 14]),
         (oid::ID_CE_KEY_USAGE, &[2, 5, 29, 15]),
@@ -86,6 +86,8 @@ fn constants_match_the_rfc_arcs() {
         (oid::SHA256_WITH_RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 11]),
         (oid::SHA384_WITH_RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 12]),
         (oid::SHA512_WITH_RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 13]),
+        // RFC 3279 Section 2.2.1
+        (oid::SHA1_WITH_RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 5]),
         // RFC 4055 Sections 2.2 and 3.1
         (oid::ID_MGF1, &[1, 2, 840, 113549, 1, 1, 8]),
         (oid::ID_RSASSA_PSS, &[1, 2, 840, 113549, 1, 1, 10]),

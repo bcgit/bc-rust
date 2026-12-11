@@ -90,6 +90,9 @@ pub const ID_ML_DSA_87: Oid<'static> = oid!("2.16.840.1.101.3.4.3.19");
 /// rsadsi(113549) pkcs(1) 1 }`: the RSA public key, whose "parameters field MUST contain NULL"
 /// (RFC 4055 Section 1.2).
 pub const RSA_ENCRYPTION: Oid<'static> = oid!("1.2.840.113549.1.1.1");
+/// `sha-1WithRSAEncryption ::= { pkcs-1 5 }` (RFC 3279 Section 2.2.1); parameters NULL. For
+/// verifying what was signed when SHA-1 was in use: nothing here signs with it.
+pub const SHA1_WITH_RSA_ENCRYPTION: Oid<'static> = oid!("1.2.840.113549.1.1.5");
 /// `sha224WithRSAEncryption ::= { pkcs-1 14 }` (RFC 4055 Section 5); parameters NULL.
 pub const SHA224_WITH_RSA_ENCRYPTION: Oid<'static> = oid!("1.2.840.113549.1.1.14");
 /// `sha256WithRSAEncryption ::= { pkcs-1 11 }` (RFC 4055 Section 5).

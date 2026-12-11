@@ -540,6 +540,7 @@ impl<'s> SignedDataStreamReader<'s> {
         signer.verify_with(&header.e_content_type, &[], provider, |algorithm, out| {
             // The provider is asked for a digest, of nothing, so that it refuses an
             // algorithm it does not accept for its key, parameters included.
+            signer.check_sha1_digest()?;
             provider.content_digest_out(algorithm, &[], out).map_err(digest_refused)?;
             out.fill(0);
             out.get_mut(..len).unwrap_or_default().copy_from_slice(kept.get(..len).unwrap_or(&[]));
