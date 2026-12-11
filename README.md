@@ -6,7 +6,7 @@
 [![Rust Docs](https://github.com/bcgit/bc-rust/actions/workflows/rust-docs.yml/badge.svg)](https://github.com/bcgit/bc-rust/actions/workflows/rust-docs.yml)
 
 > [!WARNING]
-> This package is currently in ALPHA, meaning that it is not complete or production-ready and will be evolving rapidly
+> This package is currently in BETA, meaning that it is not complete or production-ready and will be evolving rapidly
 over the coming months.
 > The set of cryptographic algorithms is still growing, and we are releasing it in order to get feedback from the
 community on the API and build structure.
@@ -30,7 +30,7 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) and [our sponsorship page](https://www.bo
 
 # Docs and Benches
 
-During ALPHA, we're just publishing docs and benchmark results unofficially on github.
+During BETA, we're just publishing docs and benchmark results unofficially on github.
 
 Rust crate docs are available here: https://bcgit.github.io/bc-rust/bouncycastle/
 
@@ -71,7 +71,7 @@ formally-verified assembly more suited to your needs.
 
 # Roadmap
 
-This alpha release includes the following cryptographic primitives:
+This beta release includes the following cryptographic primitives:
 
 * Hex (constant-time)
 * Base64 (constant-time)
@@ -86,10 +86,16 @@ This alpha release includes the following cryptographic primitives:
 * Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them)
 * Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)
 
-But more than anything, the alpha release focuses on the design of the public trait and error type system contained in
-the `bouncycastle-core` crate.
+and, in `bouncycastle-pkix`, the first of the formats built on them:
 
-Next up will be to round out the set of cryptographic primitives.
+* ASN.1 (BER and DER), with no allocator needed
+* X.509 certificates and CRLs, PKCS #8 and PKCS #10, and PEM
+* CMS signed, enveloped and authenticated-enveloped data
+* The Time-Stamp Protocol (RFC 3161) and the Evidence Record Syntax (RFC 4998)
+
+The alpha releases focused on the design of the public trait and error type system contained in the
+`bouncycastle-core` crate. With the beta that design runs through every primitive, with construction on the key
+objects, and the work turns to the protocols and formats built on it.
 
 (an earlier draft of this roadmap left out RSA, ECDSA and ECDH on purpose; there has been a change of heart, and they
 are implemented on the same terms as everything else: fixed-width constant-time arithmetic, no runtime-described
@@ -97,16 +103,16 @@ parameters.)
 
 After that, we'll tackle in some kind of order (depending on public interest and funding):
 
-* PKIX (DER, X.509, CMS, CMP)
+* The rest of PKIX (CMP and CRMF)
 * TLS 1.3
 * C foreign function interface to link to openssl as a provider (rustle)
 * JWT & CWT
-* FIPS certification framework and test harnesses
-* Refining the library's build system (no_std, feature granularity, build and release packaging, etc)
+* FIPS certification framework and test harnesses (the self-tests have begun, in `bouncycastle-fips`)
+* Refining the library's build system (feature granularity, build and release packaging, etc)
 
 ## Community feedback is most welcome!
 
-As this is an alpha release, we're eagerly looking for feedback from the community. We would especially like feedback on
+As this is a beta release, we're eagerly looking for feedback from the community. We would especially like feedback on
 the following areas:
 
 * Public API ergonomics and granularity of exposed functionality.

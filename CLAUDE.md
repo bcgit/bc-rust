@@ -26,10 +26,10 @@ previous session's reading of them.
 Where this file and one of those documents disagree, the document wins — and say so, so the stale line here gets
 fixed.
 
-## Project status: ALPHA
+## Project status: BETA
 
-The library is pre-1.0 alpha (workspace version `0.1.x`, release branches named `release/<ver>alpha`) and has no
-users to protect yet. Until the first stable release:
+The library is pre-1.0 beta (workspace version `0.1.x`; the releases up to 0.1.4 were alphas, on branches named
+`release/<ver>alpha`) and has no users to protect yet. Until the first stable release:
 
 - **Breaking changes are fine.** Public API shape, trait signatures, crate layout and encodings may change in any
   PR without deprecation cycles, compatibility shims, or migration notes. Prefer the right design over continuity.
@@ -37,7 +37,7 @@ users to protect yet. Until the first stable release:
   description of the defect and its impact. No security advisory, CVE, embargo, or coordinated release is needed.
   SECURITY.md's reporting address still applies to reports from outside the project.
 
-Revisit this section at the first non-alpha release.
+Revisit this section at the first stable release.
 
 ## Toolchain
 
