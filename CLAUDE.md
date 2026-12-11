@@ -515,7 +515,7 @@ them:
   path. A call nested in another rewritten call's arguments is skipped by a single pass.
 - **`cargo check --workspace --all-targets --keep-going`** reports every crate's errors in one
   run; without `--keep-going` the first failing test crate hides the rest.
-- **A tree-wide `sed` over `*.md` rewrites the release notes.** `alpha_*_release_notes.md` is a
+- **A tree-wide `sed` over `*.md` rewrites the release notes.** `*_release_notes.md` is a
   record of what a release shipped: leave it out of renames.
 - **A file module made private takes its `//!` docs out of rustdoc.** Flattening `ecdsa`, `eccdh`,
   `sm2` and `rsa` (items re-exported at the primitive's module, files `pub(crate) mod`) left

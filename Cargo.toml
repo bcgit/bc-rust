@@ -5,7 +5,7 @@ members = ["cli", "pkix", "pkix/derive", "pkix/no-alloc-check", "crypto/*", "mem
 edition = "2024"
 # `bouncycastle-utils` uses `slice::as_chunks`, stable since 1.88; the 2024 edition alone needs 1.85.
 rust-version = "1.88"
-version = "0.1.4"
+version = "0.1.5"
 
 # Every member takes these through `[lints] workspace = true`.
 [workspace.lints.rust]

@@ -1,4 +1,4 @@
-# 0.1.4 Features / Changelog
+# 0.1.5 Features / Changelog
 
 ## Major features
 
