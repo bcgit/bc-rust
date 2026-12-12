@@ -8,7 +8,7 @@ use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey};
 use bouncycastle_pkix::PkixError;
 use bouncycastle_pkix::asn1::{BitString, ErrorKind, Null};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
-use bouncycastle_pkix::pkcs::algorithms::Pkcs8PrivateKey;
+use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
 use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA65PrivateKey, MLDSA87PrivateKey};
 use bouncycastle_pqc::mlkem::{MLKEM512PrivateKey, MLKEM768PrivateKey, MLKEM1024PrivateKey};
@@ -40,7 +40,7 @@ fn info_of(kem: bool, private_key: &[u8]) -> PrivateKeyInfo<'_> {
 /// it was read from.
 fn the_examples_of<K, const SK_LEN: usize>(set: &str)
 where
-    K: Pkcs8PrivateKey + PrivateKey<SK_LEN> + PartialEq + core::fmt::Debug,
+    K: ExportablePrivateKey + PrivateKey<SK_LEN> + PartialEq + core::fmt::Debug,
 {
     let [seed_der, expanded_der, both_der] =
         ["seed", "expanded", "both"].map(|form| data(&format!("{set}-{form}")));

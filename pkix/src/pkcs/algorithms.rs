@@ -1,30 +1,28 @@
 //! The `PrivateKeyInfo` forms of the workspace's private keys: ML-DSA keys (feature `mldsa`,
 //! RFC 9881 Section 6), ML-KEM keys (feature `mlkem`, RFC 9935 Section 6), EC keys for ECDSA
 //! and ECDH (feature `ecdsa`, RFC 5915), X25519 and X448 keys (feature `ecdh`) and Ed25519
-//! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7).
+//! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7), and, to read, RSA keys (feature
+//! `rsa`, RFC 8017 Appendix A.1.2).
 
 use crate::PkixError;
 use crate::pkcs::PrivateKeyInfo;
 
-/// A private key type that can be read out of a `PrivateKeyInfo` and written as one: the
-/// counterpart of [`SubjectPublicKey`](crate::x509::algorithms::SubjectPublicKey).
-/// [`PrivateKeyInfo::key`] is the reading call.
+/// A private key type that can be read out of a `PrivateKeyInfo`: the counterpart of
+/// [`SubjectPublicKey`](crate::x509::algorithms::SubjectPublicKey).
+/// [`PrivateKeyInfo::key`] is the reading call, and [`ExportablePrivateKey`] the writing
+/// half, for the key types that have one.
 ///
 /// Implemented for the ML-DSA keys (feature `mldsa`), the ML-KEM keys (feature `mlkem`),
 /// `ECDSAPrivateKey<C, H>` and `ECCDHPrivateKey<C>` on a
 /// [`NamedCurve`](crate::x509::algorithms::NamedCurve) (feature `ecdsa`), the X25519 and X448
-/// keys (feature `ecdh`) and the Ed25519 and Ed448 keys (feature `eddsa`). An EC key is written with its curve and its public key,
-/// and one read with a public key must be that key's. The first two are read from any of the three forms their RFCs give, `seed`, `expandedKey` and
-/// `both`, and written as the seed where the key holds one, "the seed format is
-/// RECOMMENDED", and as the expanded key where it does not.
+/// keys (feature `ecdh`), the Ed25519 and Ed448 keys (feature `eddsa`) and `RSAPrivateKey<A>`
+/// (feature `rsa`). The first two are read from any of the three forms their RFCs give,
+/// `seed`, `expandedKey` and `both`.
 pub trait Pkcs8PrivateKey: Sized {
-    /// A length of `scratch` that serves [`to_private_key_info`](Self::to_private_key_info)
-    /// for every key of the type.
-    const PRIVATE_KEY_INFO_SCRATCH_LEN: usize;
-
     /// The key in `info`.
     ///
-    /// A `both` form is put to the seed consistency check: "If the check is done and the
+    /// What follows is the ML-DSA and ML-KEM keys'; an RSA key is read as
+    /// `rsa_private_components_from_info` reads it. A `both` form is put to the seed consistency check: "If the check is done and the
     /// seed and the expandedKey are not consistent, the recipient MUST reject the private
     /// key as malformed". A public key in `info` must be the key's. An `expandedKey` alone
     /// is checked as far as the key type's own decoding checks it, so one whose parts are
@@ -37,6 +35,19 @@ pub trait Pkcs8PrivateKey: Sized {
     /// its octets are not a valid key, the seed and the expanded key are not one key, or
     /// the public key is another's.
     fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError>;
+}
+
+/// A private key type that can also be written as a `PrivateKeyInfo`: one that holds its
+/// key material and what the form needs of it. A key held in a device is not one, and an RSA
+/// key, which keeps no private exponent, is read and not written.
+///
+/// An EC key is written with its curve and its public key. An ML-DSA or ML-KEM key is
+/// written as the seed where the key holds one, "the seed format is RECOMMENDED", and as
+/// the expanded key where it does not.
+pub trait ExportablePrivateKey: Pkcs8PrivateKey {
+    /// A length of `scratch` that serves [`to_private_key_info`](Self::to_private_key_info)
+    /// for every key of the type.
+    const PRIVATE_KEY_INFO_SCRATCH_LEN: usize;
 
     /// The key as a `v1` `PrivateKeyInfo`, its encoding written into `scratch` and borrowed
     /// from it.
@@ -244,18 +255,20 @@ mod mldsa {
 
     use crate::PkixError;
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::Pkcs8PrivateKey;
     use crate::pkcs::algorithms::seeded::{expanded_len, key_from_info, key_to_info};
+    use crate::pkcs::algorithms::{ExportablePrivateKey, Pkcs8PrivateKey};
     use crate::x509::oid;
 
     impl Pkcs8PrivateKey for MLDSA44PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA44_SK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             key_from_info::<_, 32, MLDSA44_SK_LEN, MLDSA44_PK_LEN>(info, oid::ID_ML_DSA_44, |key| {
                 key.tr() != &[0; 64]
             })
         }
+    }
+
+    impl ExportablePrivateKey for MLDSA44PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA44_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -273,13 +286,15 @@ mod mldsa {
     }
 
     impl Pkcs8PrivateKey for MLDSA65PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA65_SK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             key_from_info::<_, 32, MLDSA65_SK_LEN, MLDSA65_PK_LEN>(info, oid::ID_ML_DSA_65, |key| {
                 key.tr() != &[0; 64]
             })
         }
+    }
+
+    impl ExportablePrivateKey for MLDSA65PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA65_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -297,13 +312,15 @@ mod mldsa {
     }
 
     impl Pkcs8PrivateKey for MLDSA87PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA87_SK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             key_from_info::<_, 32, MLDSA87_SK_LEN, MLDSA87_PK_LEN>(info, oid::ID_ML_DSA_87, |key| {
                 key.tr() != &[0; 64]
             })
         }
+    }
+
+    impl ExportablePrivateKey for MLDSA87PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA87_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -332,13 +349,11 @@ mod mlkem {
 
     use crate::PkixError;
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::Pkcs8PrivateKey;
     use crate::pkcs::algorithms::seeded::{expanded_len, key_from_info, key_to_info};
+    use crate::pkcs::algorithms::{ExportablePrivateKey, Pkcs8PrivateKey};
     use crate::x509::oid;
 
     impl Pkcs8PrivateKey for MLKEM512PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM512_SK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             key_from_info::<_, 64, MLKEM512_SK_LEN, MLKEM512_PK_LEN>(
                 info,
@@ -346,6 +361,10 @@ mod mlkem {
                 |key| key.pk().is_ok(),
             )
         }
+    }
+
+    impl ExportablePrivateKey for MLKEM512PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM512_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -364,8 +383,6 @@ mod mlkem {
     }
 
     impl Pkcs8PrivateKey for MLKEM768PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM768_SK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             key_from_info::<_, 64, MLKEM768_SK_LEN, MLKEM768_PK_LEN>(
                 info,
@@ -373,6 +390,10 @@ mod mlkem {
                 |key| key.pk().is_ok(),
             )
         }
+    }
+
+    impl ExportablePrivateKey for MLKEM768PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM768_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -391,8 +412,6 @@ mod mlkem {
     }
 
     impl Pkcs8PrivateKey for MLKEM1024PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM1024_SK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             key_from_info::<_, 64, MLKEM1024_SK_LEN, MLKEM1024_PK_LEN>(
                 info,
@@ -400,6 +419,10 @@ mod mlkem {
                 |key| key.pk().is_ok(),
             )
         }
+    }
+
+    impl ExportablePrivateKey for MLKEM1024PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM1024_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -430,7 +453,7 @@ mod ec {
     use crate::asn1::{Asn1, BitString, Config, Error, ErrorKind, OctetString, Oid};
     use crate::asn1::{decode_from_slice, encode_to_slice};
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::Pkcs8PrivateKey;
+    use crate::pkcs::algorithms::{ExportablePrivateKey, Pkcs8PrivateKey};
     use crate::x509::algorithms::NamedCurve;
     use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
 
@@ -543,8 +566,6 @@ mod ec {
         C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
         H: ECDSAHash,
     {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             let (scalar, public) = scalar_of::<C>(info, PkixError::from)?;
             let key = Self::from_bytes(scalar)?;
@@ -556,6 +577,14 @@ mod ec {
             }
             Ok(key)
         }
+    }
+
+    impl<C, H, const SK_LEN: usize, const PK_LEN: usize> ExportablePrivateKey for ECDSAPrivateKey<C, H>
+    where
+        C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+        H: ECDSAHash,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -573,8 +602,6 @@ mod ec {
     where
         C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
     {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             let (scalar, public) = scalar_of::<C>(info, key_agreement)?;
             let key = Self::from_bytes(scalar).map_err(key_agreement)?;
@@ -587,6 +614,13 @@ mod ec {
             }
             Ok(key)
         }
+    }
+
+    impl<C, const SK_LEN: usize, const PK_LEN: usize> ExportablePrivateKey for ECCDHPrivateKey<C>
+    where
+        C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -626,7 +660,7 @@ mod rfc8410 {
     use crate::PkixError;
     use crate::asn1::{Config, Error, ErrorKind, OctetString, Oid, decode_from_slice};
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::Pkcs8PrivateKey;
+    use crate::pkcs::algorithms::{ExportablePrivateKey, Pkcs8PrivateKey};
     use crate::x509::{AlgorithmIdentifier, oid};
 
     /// A key agreement key's refusal.
@@ -687,12 +721,8 @@ mod rfc8410 {
 
     const UNFILLED: PkixError = PkixError::InvalidForCreation("the key was never filled");
 
-    /// The key is written clamped, as [`PrivateKey::encode_out`] gives it: the same key as
-    /// the octets it was read from.
     #[cfg(feature = "ecdh")]
     impl Pkcs8PrivateKey for X25519PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             let (octets, public) = octets_of(info, oid::ID_X25519, malformed)?;
             let key = Self::from_bytes(octets).map_err(|e| PkixError::KeyAgreement(e.into()))?;
@@ -705,6 +735,13 @@ mod rfc8410 {
             }
             Ok(key)
         }
+    }
+
+    /// The key is written clamped, as [`PrivateKey::encode_out`] gives it: the same key as
+    /// the octets it was read from.
+    #[cfg(feature = "ecdh")]
+    impl ExportablePrivateKey for X25519PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
 
         fn to_private_key_info<'s>(
             &self,
@@ -718,11 +755,8 @@ mod rfc8410 {
         }
     }
 
-    /// As the X25519 key's.
     #[cfg(feature = "ecdh")]
     impl Pkcs8PrivateKey for X448PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 58;
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             let (octets, public) = octets_of(info, oid::ID_X448, malformed)?;
             let key = Self::from_bytes(octets).map_err(|e| PkixError::KeyAgreement(e.into()))?;
@@ -735,6 +769,12 @@ mod rfc8410 {
             }
             Ok(key)
         }
+    }
+
+    /// As the X25519 key's.
+    #[cfg(feature = "ecdh")]
+    impl ExportablePrivateKey for X448PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 58;
 
         fn to_private_key_info<'s>(
             &self,
@@ -751,8 +791,6 @@ mod rfc8410 {
     /// The 32-octet seed in a `CurvePrivateKey` (RFC 8410 Section 7).
     #[cfg(feature = "eddsa")]
     impl Pkcs8PrivateKey for Ed25519PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             let (octets, public) = octets_of(info, oid::ID_ED25519, malformed_signing)?;
             let key = Self::from_bytes(octets).map_err(|e| PkixError::Signature(e.into()))?;
@@ -765,6 +803,11 @@ mod rfc8410 {
             }
             Ok(key)
         }
+    }
+
+    #[cfg(feature = "eddsa")]
+    impl ExportablePrivateKey for Ed25519PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
 
         fn to_private_key_info<'s>(
             &self,
@@ -781,8 +824,6 @@ mod rfc8410 {
     /// The 57-octet seed in a `CurvePrivateKey` (RFC 8410 Section 7).
     #[cfg(feature = "eddsa")]
     impl Pkcs8PrivateKey for Ed448PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 59;
-
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
             let (octets, public) = octets_of(info, oid::ID_ED448, malformed_signing)?;
             let key = Self::from_bytes(octets).map_err(|e| PkixError::Signature(e.into()))?;
@@ -795,6 +836,11 @@ mod rfc8410 {
             }
             Ok(key)
         }
+    }
+
+    #[cfg(feature = "eddsa")]
+    impl ExportablePrivateKey for Ed448PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 59;
 
         fn to_private_key_info<'s>(
             &self,
@@ -805,6 +851,119 @@ mod rfc8410 {
                 self.encode_out(key);
                 Ok(())
             })
+        }
+    }
+}
+
+#[cfg(feature = "rsa")]
+pub use rsa::rsa_private_components_from_info;
+
+#[cfg(feature = "rsa")]
+mod rsa {
+    use bouncycastle_core::errors::SignatureError;
+    use bouncycastle_modexp::rsa::{
+        RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSASignatureAlgorithm,
+        RSASigningSize,
+    };
+
+    use crate::PkixError;
+    use crate::asn1::{Any, Asn1, Config, Int, decode_from_slice};
+    use crate::pkcs::PrivateKeyInfo;
+    use crate::pkcs::algorithms::Pkcs8PrivateKey;
+    use crate::x509::{AlgorithmParameters, oid};
+
+    /// `RSAPrivateKey` (RFC 8017 Appendix A.1.2). No `Debug`: it is the key.
+    #[derive(Asn1)]
+    struct RsaPrivateKey<'a> {
+        version: u8,
+        modulus: Int<'a>,
+        public_exponent: Int<'a>,
+        private_exponent: Int<'a>,
+        prime1: Int<'a>,
+        prime2: Int<'a>,
+        exponent1: Int<'a>,
+        exponent2: Int<'a>,
+        coefficient: Int<'a>,
+        other_prime_infos: Option<Any<'a>>,
+    }
+
+    /// `RSAPublicKey` (RFC 8017 Appendix A.1.1), as a `PrivateKeyInfo`'s public key has it.
+    #[derive(Asn1)]
+    struct RsaPublicKey<'a> {
+        modulus: Int<'a>,
+        public_exponent: Int<'a>,
+    }
+
+    fn malformed(what: &'static str) -> PkixError {
+        PkixError::Signature(SignatureError::DecodingError(what))
+    }
+
+    /// The private key of `info`, an `rsaEncryption` key with NULL parameters whose modulus
+    /// is `K`'s size, built from its primes, CRT exponents and coefficient (RFC 8017
+    /// Appendix A.1.2) and validated as
+    /// [`RSAPrivateComponents::from_crt_components`] validates them. The modulus must be
+    /// the primes' product, and a public key in `info` must be the key's. The
+    /// `privateExponent` is not read: the key works by the CRT values and keeps no `d`.
+    /// An `id-RSASSA-PSS` key (RFC 4055) is refused.
+    ///
+    /// # Errors
+    /// [`PkixError::AlgorithmMismatch`] if the algorithm is not `rsaEncryption` with NULL
+    /// parameters, [`PkixError::Asn1`] if the private key is not an `RSAPrivateKey`, and
+    /// [`PkixError::Signature`] if it is a multi-prime key, its values are not a key of
+    /// `K`'s size, or its modulus or public key is another key's.
+    pub fn rsa_private_components_from_info<K: RSASigningSize>(
+        info: &PrivateKeyInfo<'_>,
+    ) -> Result<RSAPrivateComponents<K>, PkixError> {
+        let algorithm = &info.private_key_algorithm;
+        let rsa_encryption = algorithm.algorithm == oid::RSA_ENCRYPTION
+            && matches!(algorithm.parameters, Some(AlgorithmParameters::Null(_)));
+        if !rsa_encryption {
+            return Err(PkixError::AlgorithmMismatch);
+        }
+        let key: RsaPrivateKey<'_> = decode_from_slice(info.private_key.as_bytes(), &Config::BER)?;
+        // "It SHALL be 0 for this version of the document, unless multi-prime is used".
+        if key.version != 0 || key.other_prime_infos.is_some() {
+            return Err(malformed("a multi-prime RSA key is not supported"));
+        }
+        let components = RSAPrivateComponents::<K>::from_be_crt(
+            key.prime1.unsigned_bytes()?,
+            key.prime2.unsigned_bytes()?,
+            key.exponent1.unsigned_bytes()?,
+            key.exponent2.unsigned_bytes()?,
+            key.coefficient.unsigned_bytes()?,
+            key.public_exponent.unsigned_bytes()?,
+        )?;
+        let is_the_keys = |modulus: &Int<'_>, exponent: &Int<'_>| {
+            let public = RSAPublicComponents::<K>::from_be(
+                modulus.unsigned_bytes()?,
+                exponent.unsigned_bytes()?,
+            )?;
+            if public.n() != components.n() || public.e() != components.e() {
+                return Err(malformed("the public key is not the private key's"));
+            }
+            Ok::<(), PkixError>(())
+        };
+        is_the_keys(&key.modulus, &key.public_exponent)?;
+        if let Some(bits) = &info.public_key {
+            if bits.unused_bits() != 0 {
+                return Err(malformed("the public key has unused bits"));
+            }
+            let public: RsaPublicKey<'_> = decode_from_slice(bits.data(), &Config::DER)?;
+            is_the_keys(&public.modulus, &public.public_exponent)?;
+        }
+        Ok(components)
+    }
+
+    /// Read from an `rsaEncryption` key as [`rsa_private_components_from_info`] reads it,
+    /// under whichever scheme `A` is: the key's algorithm identifier does not say. Not
+    /// written: the key keeps no private exponent to write.
+    impl<A> Pkcs8PrivateKey for RSAPrivateKey<A>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASigningSize,
+    {
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            Ok(Self::from_components(rsa_private_components_from_info(info)?))
         }
     }
 }

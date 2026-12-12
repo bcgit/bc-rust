@@ -28,7 +28,7 @@ use bouncycastle_pkix::operator::{
     digest_identifier,
 };
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
-use bouncycastle_pkix::pkcs::algorithms::Pkcs8PrivateKey;
+use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
     AlgorithmIdentifier, AlgorithmParameters, Certificate, CertificateBuilder, NameBuilder,
@@ -105,7 +105,7 @@ fn the_examples_of_rfc_8410() {
 /// certificate says of it, and not once a bit of the signature or of what is signed changes.
 fn a_key_openssl_made<K>(name: &str)
 where
-    K: Pkcs8PrivateKey + PartialEq + core::fmt::Debug,
+    K: ExportablePrivateKey + PartialEq + core::fmt::Debug,
     K: KeyPairGenerator<Error = SignatureError>,
     <K as KeyPairGenerator>::PublicKey:
         SubjectPublicKey + EdDsaPublicKey + PartialEq + core::fmt::Debug,

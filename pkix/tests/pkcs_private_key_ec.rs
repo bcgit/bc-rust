@@ -16,7 +16,7 @@ use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_pkix::PkixError;
 use bouncycastle_pkix::asn1::{BitString, Config, ErrorKind, decode_from_slice};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
-use bouncycastle_pkix::pkcs::algorithms::Pkcs8PrivateKey;
+use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
 use bouncycastle_pkix::x509::SubjectPublicKeyInfo;
 use bouncycastle_pkix::x509::algorithms::{NamedCurve, SubjectPublicKey};
 use bouncycastle_rng::DefaultRNG;
@@ -27,7 +27,7 @@ fn data(name: &str) -> Vec<u8> {
 }
 
 /// What `key` writes, encoded.
-fn written<K: Pkcs8PrivateKey>(key: &K) -> Vec<u8> {
+fn written<K: ExportablePrivateKey>(key: &K) -> Vec<u8> {
     let mut scratch = vec![0xA5u8; K::PRIVATE_KEY_INFO_SCRATCH_LEN];
     let info = key.to_private_key_info(&mut scratch).unwrap();
     let mut der = vec![0u8; info.encoded_len().unwrap()];
@@ -155,7 +155,7 @@ fn what_is_refused() {
     // asked for is the scratch the type names.
     let key: ECCDHPrivateKey<P256> = PrivateKeyInfo::from_der(&p256).unwrap().key().unwrap();
     const P256_SCRATCH: usize =
-        <ECCDHPrivateKey<P256> as Pkcs8PrivateKey>::PRIVATE_KEY_INFO_SCRATCH_LEN;
+        <ECCDHPrivateKey<P256> as ExportablePrivateKey>::PRIVATE_KEY_INFO_SCRATCH_LEN;
     assert_eq!(P256_SCRATCH, 2 * (32 + 65) + 30);
     for short in [90, 200] {
         scratch.fill(0xA5);

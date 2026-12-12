@@ -6,8 +6,9 @@
 //!
 //! The private key inside a `PrivateKeyInfo` is the algorithm's own encoding: an RSA key is
 //! an `RSAPrivateKey` (RFC 8017), an EC key an `ECPrivateKey` (RFC 5915). [`algorithms`]
-//! reads and writes it for the key types that implement
-//! [`Pkcs8PrivateKey`](algorithms::Pkcs8PrivateKey), the ML-DSA and ML-KEM keys.
+//! reads it for the key types that implement
+//! [`Pkcs8PrivateKey`](algorithms::Pkcs8PrivateKey) and writes it for those that implement
+//! [`ExportablePrivateKey`](algorithms::ExportablePrivateKey).
 
 pub mod algorithms;
 mod certification_request;
