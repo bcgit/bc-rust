@@ -102,15 +102,15 @@
 //!
 //! | Entry point                          | Stack  |
 //! |--------------------------------------|--------|
-//! | `generate`                           | 4360 B |
-//! | `generate_out`                       | 3624 B |
-//! | `Ed25519PrivateKey::from_bytes`      | 3896 B |
-//! | `Ed25519PrivateKey::from_bytes_out`  | 3480 B |
+//! | `generate`                           | 4616 B |
+//! | `generate_out`                       | 3880 B |
+//! | `Ed25519PrivateKey::from_bytes`      | 4152 B |
+//! | `Ed25519PrivateKey::from_bytes_out`  | 3736 B |
 //! | `Ed25519PublicKey::from_bytes`       | 4376 B |
-//! | `Ed25519PrivateKey::pub_key`         | 1944 B |
-//! | Ed25519 sign                         | 4232 B |
+//! | `Ed25519PrivateKey::pub_key`         | 2200 B |
+//! | Ed25519 sign                         | 4488 B |
 //! | Ed25519 verify                       | 5896 B |
-//! | Ed25519ph sign                       | 5320 B |
+//! | Ed25519ph sign                       | 5576 B |
 //! | Ed25519ph verify                     | 7080 B |
 //!
 //! Key generation, decoding a private key and signing peak in the 3 KiB stack wipe that follows the

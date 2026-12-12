@@ -64,9 +64,9 @@
 //!
 //! | PRF | Counter | Feedback | Double-Pipeline |
 //! |---|---|---|---|
-//! | HMAC-SHA256 | 3808 | 3808 | 3808 |
-//! | HMAC-SHA512 | 4912 | 4896 | 4896 |
-//! | HMAC-SHA3-256 | 7440 | | |
+//! | HMAC-SHA256 | 4064 | 4064 | 4064 |
+//! | HMAC-SHA512 | 5168 | 5152 | 5152 |
+//! | HMAC-SHA3-256 | 7696 | | |
 //! | CMAC-AES256 | 1800 | | |
 //!
 //! [`KDF_KMAC128`] and [`KDF_KMAC256`]: 3504, of which [`MAX_KMAC_KDK_LEN`] bytes are the MAC

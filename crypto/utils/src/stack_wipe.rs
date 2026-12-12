@@ -5,6 +5,12 @@
 //!
 //! How much to overwrite is each caller's, by measurement, beside its constants. The sizes are
 //! for an optimised build: an unoptimised build's frames are larger and are not covered.
+//!
+//! A measurement is of one compiler, one target and one build, so every wipe overwrites
+//! [`MARGIN_WORDS`] more than it is asked for: the least size that passes a stack check still
+//! has that much room. The sizes callers state, and the thresholds beside them, are without
+//! the margin. It is a margin and no guarantee: the wipes are best effort, and the stack
+//! checks (`dev_scripts/check_*_stack.sh`) are what says they still reach.
 
 use crate::secret::{Secret, ZeroizablePrimitive, zeroize_in_place};
 use core::marker::PhantomData;
@@ -35,6 +41,14 @@ pub fn wipe_stack_below_scaled<T: ZeroizablePrimitive, const COUNT: usize, const
     core::hint::black_box(());
 }
 
+/// What every wipe overwrites past the size it is asked for, in 64-bit words: 256 bytes, four
+/// times the 64 bytes by which one operation's stack use differed between two builds of the
+/// same source with the same compiler (DHKEM P-521 encapsulation, arm64, rustc 1.88).
+///
+/// Mutants note: a smaller value is missed by `cargo test` and by the stack checks, whose
+/// sizes pass without a margin.
+pub const MARGIN_WORDS: usize = 32;
+
 /// The array [`wipe_frame`] overwrites, as one local, so that no slot of that frame lies between
 /// its parts.
 #[derive(Clone, Copy)]
@@ -42,19 +56,21 @@ pub fn wipe_stack_below_scaled<T: ZeroizablePrimitive, const COUNT: usize, const
 struct Frame<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize> {
     scaled: [T; COUNT],
     fixed: [u64; FIXED],
+    margin: [u64; MARGIN_WORDS],
 }
 
 impl<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize> ZeroizablePrimitive
     for Frame<T, COUNT, FIXED>
 {
-    const ZEROED: Self = Frame { scaled: [T::ZEROED; COUNT], fixed: [0; FIXED] };
+    const ZEROED: Self =
+        Frame { scaled: [T::ZEROED; COUNT], fixed: [0; FIXED], margin: [0; MARGIN_WORDS] };
 }
 
 /// Takes a frame of [`Frame`] and overwrites it. Never inlined: the frame is the point.
 /// Mutants note: a body of `()` is missed by `cargo test`, as [`wipe_stack_below`]'s is.
 #[inline(never)]
 fn wipe_frame<T: ZeroizablePrimitive, const COUNT: usize, const FIXED: usize>() {
-    // No padding between the two arrays.
+    // No padding between the arrays.
     const { assert!(size_of::<T>().is_multiple_of(8)) };
     let _frame = Secret::<Frame<T, COUNT, FIXED>>::new();
 }

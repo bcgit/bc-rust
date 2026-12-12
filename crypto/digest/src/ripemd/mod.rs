@@ -70,17 +70,17 @@
 //! from the call into each entry point in the release build (x86-64 Linux, rustc 1.97.0-nightly,
 //! return addresses included; see `mem_usage_benches/src/bench_ripemd_mem_usage.rs`), in bytes.
 //! The deepest frame below the hashing entry points is the 64-word stack wipe that follows each
-//! compression, 544 bytes with its return address:
+//! compression, 800 bytes with its return address:
 //!
 //! | Entry point                                   | RIPEMD-128 | RIPEMD-160  | RIPEMD-256 | RIPEMD-320 |
 //! |-----------------------------------------------|------------|-------------|------------|------------|
-//! | `do_update`                                   | 600        | 600         | 600        | 600        |
-//! | `do_final_out`                                | 640        | 640         | 640        | 688        |
-//! | `do_final_partial_bits_out`                   | 688        | 688         | 688        | 736        |
-//! | `hash_out` (one-shot)                         | 832        | 768         | 864        | 832        |
+//! | `do_update`                                   | 856        | 856         | 856        | 856        |
+//! | `do_final_out`                                | 896        | 896         | 896        | 944        |
+//! | `do_final_partial_bits_out`                   | 944        | 944         | 944        | 992        |
+//! | `hash_out` (one-shot)                         | 1088       | 1024        | 1120       | 1088       |
 //! | `suspend` / `from_suspended`                  | 8 / 144    | 8 / 8       | 8 / 192    | 8 / 8      |
-//! | `HMACKey::from_key_material` / `mac_out`      |            | 2832 / 1216 |            |            |
-//! | `HKDF_RIPEMD160::extract_and_expand_out`      |            | 4432        |            |            |
+//! | `HMACKey::from_key_material` / `mac_out`      |            | 3088 / 1472 |            |            |
+//! | `HKDF_RIPEMD160::extract_and_expand_out`      |            | 4688        |            |            |
 //!
 //! # 🚨 Security Considerations 🚨
 //!

@@ -318,14 +318,14 @@
 //!
 //! | Operation | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 //! |-----------|------------|------------|-------------|
-//! | KeyGen    | 21,560 | 29,512 | 39,032 |
-//! | KeyGen, `keygen_out` | 11,480 | 15,976 | 21,480 |
-//! | Encaps    | 11,816 | 16,776 | 22,872 |
-//! | Decaps    | 12,824 | 18,264 | 25,032 |
-//! | Encaps, expanded key | 17,144 | 26,184 | 37,064 |
-//! | Decaps, expanded key | 16,920 | 26,136 | 37,064 |
-//! | Encaps, HKDF | 16,120 | 21,192 | 28,744 |
-//! | Decaps, HKDF | 13,248 | 18,584 | 25,192 |
+//! | KeyGen    | 21,816 | 29,768 | 39,288 |
+//! | KeyGen, `keygen_out` | 11,736 | 16,232 | 21,736 |
+//! | Encaps    | 12,072 | 17,032 | 23,128 |
+//! | Decaps    | 13,080 | 18,520 | 25,288 |
+//! | Encaps, expanded key | 17,400 | 26,440 | 37,320 |
+//! | Decaps, expanded key | 17,176 | 26,392 | 37,320 |
+//! | Encaps, HKDF | 16,376 | 21,448 | 29,000 |
+//! | Decaps, HKDF | 13,504 | 18,840 | 25,448 |
 //!
 //! [`MLKEMTrait::keygen_out`] writes into a private key the caller holds, so no copy of it is left
 //! behind by a move.

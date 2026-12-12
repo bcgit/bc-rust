@@ -294,11 +294,11 @@
 //!
 //! | Operation                  | RSA-2048 | RSA-8192 |
 //! |----------------------------|----------|----------|
-//! | PKCS#1 v1.5 sign (SHA-256) | 14344    | 48504    |
+//! | PKCS#1 v1.5 sign (SHA-256) | 14600    | 48760    |
 //! | RSASVE encaps              | 8280     | 25688    |
-//! | RSASVE decaps              | 16168    | 56056    |
+//! | RSASVE decaps              | 16424    | 56312    |
 //! | OAEP encaps (SHA-256)      | 7960     | 24856    |
-//! | OAEP decaps (SHA-256)      | 16296    | 55576    |
+//! | OAEP decaps (SHA-256)      | 16552    | 55832    |
 //!
 //! All values are in bytes. "On disk" is the `PublicKey`/`PrivateKey` raw layout
 //! ([`keys::RSAPublicComponents`]'s and [`keys::RSAPrivateComponents`]'s `# Encoding`: `n || e`,

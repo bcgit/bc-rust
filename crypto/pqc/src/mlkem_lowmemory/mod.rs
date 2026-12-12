@@ -94,24 +94,24 @@
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 9.6 (21.6)             | 39.8 (40.3)       |
-//! | MLKEM768_lowmemory/KeyGen  | 11.5 (29.5)            | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 13.4 (39.0)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `keygen_out`  | 7.7 (11.5) |                   |
-//! | MLKEM768_lowmemory/KeyGen, `keygen_out`  | 7.7 (16.0) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `keygen_out` | 8.4 (21.5) |                   |
-//! | MLKEM512_lowmemory/Encaps  | 9.3 (11.8)             | 35.8 (48.8)       |
-//! | MLKEM768_lowmemory/Encaps  | 10.6 (16.8)            | 21.1 (28.8)       |
-//! | MLKEM1024_lowmemory/Encaps | 12.4 (22.9)            | 14.4 (19.7)       |
-//! | MLKEM512_lowmemory/Decaps  | 11.1 (12.8)            | 19.2 (37.4)       |
-//! | MLKEM768_lowmemory/Decaps  | 12.5 (18.3)            | 10.8 (28.6)       |
-//! | MLKEM1024_lowmemory/Decaps | 14.3 (25.0)            | 7.1 (20.4)        |
-//! | MLKEM512_lowmemory/KdfEncaps  | 11.3 (16.1)         |                   |
-//! | MLKEM768_lowmemory/KdfEncaps  | 11.4 (21.2)         |                   |
-//! | MLKEM1024_lowmemory/KdfEncaps | 12.7 (28.7)         |                   |
-//! | MLKEM512_lowmemory/KdfDecaps  | 11.1 (13.2)         |                   |
-//! | MLKEM768_lowmemory/KdfDecaps  | 12.4 (18.6)         |                   |
-//! | MLKEM1024_lowmemory/KdfDecaps | 13.6 (25.2)         |                   |
+//! | MLKEM512_lowmemory/KeyGen  | 9.9 (21.8)             | 39.8 (40.3)       |
+//! | MLKEM768_lowmemory/KeyGen  | 11.8 (29.8)            | 24.5 (31.2)       |
+//! | MLKEM1024_lowmemory/KeyGen | 13.7 (39.3)            | 13.9 (15.7)       |
+//! | MLKEM512_lowmemory/KeyGen, `keygen_out`  | 8.0 (11.7) |                   |
+//! | MLKEM768_lowmemory/KeyGen, `keygen_out`  | 8.0 (16.2) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `keygen_out` | 8.7 (21.7) |                   |
+//! | MLKEM512_lowmemory/Encaps  | 9.6 (12.1)             | 35.8 (48.8)       |
+//! | MLKEM768_lowmemory/Encaps  | 10.9 (17.0)            | 21.1 (28.8)       |
+//! | MLKEM1024_lowmemory/Encaps | 12.7 (23.1)            | 14.4 (19.7)       |
+//! | MLKEM512_lowmemory/Decaps  | 11.4 (13.1)            | 19.2 (37.4)       |
+//! | MLKEM768_lowmemory/Decaps  | 12.8 (18.5)            | 10.8 (28.6)       |
+//! | MLKEM1024_lowmemory/Decaps | 14.6 (25.3)            | 7.1 (20.4)        |
+//! | MLKEM512_lowmemory/KdfEncaps  | 11.6 (16.4)         |                   |
+//! | MLKEM768_lowmemory/KdfEncaps  | 11.7 (21.4)         |                   |
+//! | MLKEM1024_lowmemory/KdfEncaps | 13.0 (29.0)         |                   |
+//! | MLKEM512_lowmemory/KdfDecaps  | 11.4 (13.5)         |                   |
+//! | MLKEM768_lowmemory/KdfDecaps  | 12.7 (18.8)         |                   |
+//! | MLKEM1024_lowmemory/KdfDecaps | 13.9 (25.4)         |                   |
 //!
 //! The Kdf rows derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.

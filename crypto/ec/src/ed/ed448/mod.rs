@@ -107,15 +107,15 @@
 //!
 //! | Entry point                        | Stack   |
 //! |------------------------------------|---------|
-//! | `generate`                         | 6472 B  |
-//! | `generate_out`                     | 5144 B  |
-//! | `Ed448PrivateKey::from_bytes`      | 5512 B  |
-//! | `Ed448PrivateKey::from_bytes_out`  | 4808 B  |
+//! | `generate`                         | 6728 B  |
+//! | `generate_out`                     | 5400 B  |
+//! | `Ed448PrivateKey::from_bytes`      | 5768 B  |
+//! | `Ed448PrivateKey::from_bytes_out`  | 5064 B  |
 //! | `Ed448PublicKey::from_bytes`       | 7232 B  |
-//! | `Ed448PrivateKey::pub_key`         | 3136 B  |
-//! | Ed448 sign                         | 5560 B  |
+//! | `Ed448PrivateKey::pub_key`         | 3392 B  |
+//! | Ed448 sign                         | 5816 B  |
 //! | Ed448 verify                       | 10320 B |
-//! | Ed448ph sign                       | 7304 B  |
+//! | Ed448ph sign                       | 7560 B  |
 //! | Ed448ph verify                     | 12352 B |
 //!
 //! Key generation, decoding a private key and signing peak in the 4 KiB stack wipe that follows the

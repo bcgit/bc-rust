@@ -81,13 +81,13 @@
 //!
 //! | Operation                                              | Stack   |
 //! |--------------------------------------------------------|---------|
-//! | [`BLAKE3`] hash, one-shot or streaming                 | 4920 B  |
-//! | [`BLAKE3`] XOF, 512 bytes of output                    | 5784 B  |
+//! | [`BLAKE3`] hash, one-shot or streaming                 | 5176 B  |
+//! | [`BLAKE3`] XOF, 512 bytes of output                    | 6040 B  |
 //! | [`BLAKE3`] `suspend`, `from_suspended`, finish         | 11432 B |
-//! | [`BLAKE3Squeezer`] `suspend`, `from_suspended`, output | 5688 B  |
+//! | [`BLAKE3Squeezer`] `suspend`, `from_suspended`, output | 5944 B  |
 //! | [`BLAKE3KeyedHashKey`] from key material               | 456 B   |
-//! | [`BLAKE3KeyedHashKey`] `mac_out`                       | 3064 B  |
-//! | [`BLAKE3KeyedHash`] `into_squeezer`, 512 bytes         | 5816 B  |
+//! | [`BLAKE3KeyedHashKey`] `mac_out`                       | 3320 B  |
+//! | [`BLAKE3KeyedHash`] `into_squeezer`, 512 bytes         | 6072 B  |
 //! | [`BLAKE3DeriveKey`] `new`, `hash_out`                  | 6280 B  |
 //!
 //! # 🚨 Security Considerations 🚨

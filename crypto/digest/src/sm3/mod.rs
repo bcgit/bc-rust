@@ -68,13 +68,13 @@
 //!
 //! | Entry point                                     | Stack         |
 //! |-------------------------------------------------|---------------|
-//! | `SM3::do_update`                                | 592 B         |
-//! | `SM3::do_final_out`                             | 624 B         |
-//! | `SM3::do_final_partial_bits_out`                | 672 B         |
-//! | `SM3::hash_out` (one-shot)                      | 752 B         |
+//! | `SM3::do_update`                                | 848 B         |
+//! | `SM3::do_final_out`                             | 880 B         |
+//! | `SM3::do_final_partial_bits_out`                | 928 B         |
+//! | `SM3::hash_out` (one-shot)                      | 1008 B        |
 //! | `SM3::suspend` / `SM3::from_suspended`          | 8 / 40 B      |
-//! | `HMACKey::<SM3>::from_key_material` / `mac_out` | 2864 / 992 B  |
-//! | `HKDF_SM3::extract_and_expand_out`              | 4432 B        |
+//! | `HMACKey::<SM3>::from_key_material` / `mac_out` | 3120 / 1248 B |
+//! | `HKDF_SM3::extract_and_expand_out`              | 4688 B        |
 //!
 //! # 🚨 Security Considerations 🚨
 //!

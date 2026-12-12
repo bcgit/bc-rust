@@ -455,12 +455,12 @@
 //!
 //! | Operation             | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
 //! |-----------------------|-----------|-----------|-----------|
-//! | KeyGen                | 71,432    | 106,960   | 158,040   |
-//! | KeyGen, `keygen_out`  | 41,864    | 65,624    | 102,016   |
+//! | KeyGen                | 71,688    | 107,216   | 158,296   |
+//! | KeyGen, `keygen_out`  | 42,120    | 65,880    | 102,272   |
 //! | Sign                  | 67,848    | 106,760   | 158,616   |
 //! | Verify                | 58,584    | 88,792    | 133,160   |
 //! | Sign, expanded key    | 70,232    | 110,040   | 163,208   |
-//! | Verify, expanded key  | 59,896    | 89,960    | 139,952   |
+//! | Verify, expanded key  | 59,896    | 89,960    | 140,208   |
 //!
 //! Values are in bytes and include the harness's own frames; the expanded-key rows include building the
 //! expanded key from the key it borrows. [`MLDSATrait::keygen_out`] writes into keys the caller holds,

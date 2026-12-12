@@ -80,18 +80,18 @@
 //!
 //! | Algorithm                 | Peak stack memory usage (kB) | Throughput (ops/s)  |
 //! |---------------------------|-----------------------------|---------------------|
-//! | MLDSA44_lowmemory/KeyGen  | 15.4 (71.4)                 | 11,200     (12,800) |
-//! | MLDSA65_lowmemory/KeyGen  | 19.3 (107.0)                | 5,900      (7,800)  |
-//! | MLDSA87_lowmemory/KeyGen  | 22.5 (158.0)                | 3,600      (4,700)  |
-//! | MLDSA44_lowmemory/KeyGen, `keygen_out` | 13.8 (41.9)    |                     |
-//! | MLDSA65_lowmemory/KeyGen, `keygen_out` | 16.4 (65.6)    |                     |
-//! | MLDSA87_lowmemory/KeyGen, `keygen_out` | 18.3 (102.0)   |                     |
-//! | MLDSA44_lowmemory/Sign    | 20.0 (67.8)                 | 1,100      (4,500)  |
-//! | MLDSA65_lowmemory/Sign    | 23.3 (106.8)                | 650        (3,200)  |
-//! | MLDSA87_lowmemory/Sign    | 27.3 (158.6)                | 370        (2,000)  |
-//! | MLDSA44_lowmemory/Verify  | 16.6 (58.6)                 | 11,300     (15,400) |
-//! | MLDSA65_lowmemory/Verify  | 18.2 (88.8)                 | 6,900      (8,500)  |
-//! | MLDSA87_lowmemory/Verify  | 20.1 (133.2)                | 3,400      (5,200)  |
+//! | MLDSA44_lowmemory/KeyGen  | 15.7 (71.7)                 | 11,200     (12,800) |
+//! | MLDSA65_lowmemory/KeyGen  | 19.6 (107.2)                | 5,900      (7,800)  |
+//! | MLDSA87_lowmemory/KeyGen  | 22.8 (158.3)                | 3,600      (4,700)  |
+//! | MLDSA44_lowmemory/KeyGen, `keygen_out` | 14.1 (42.1)    |                     |
+//! | MLDSA65_lowmemory/KeyGen, `keygen_out` | 16.7 (65.9)    |                     |
+//! | MLDSA87_lowmemory/KeyGen, `keygen_out` | 18.6 (102.3)   |                     |
+//! | MLDSA44_lowmemory/Sign    | 20.3 (67.8)                 | 1,100      (4,500)  |
+//! | MLDSA65_lowmemory/Sign    | 23.6 (106.8)                | 650        (3,200)  |
+//! | MLDSA87_lowmemory/Sign    | 27.6 (158.6)                | 370        (2,000)  |
+//! | MLDSA44_lowmemory/Verify  | 16.9 (58.6)                 | 11,300     (15,400) |
+//! | MLDSA65_lowmemory/Verify  | 18.5 (88.8)                 | 6,900      (8,500)  |
+//! | MLDSA87_lowmemory/Verify  | 20.4 (133.2)                | 3,400      (5,200)  |
 //!
 //! Values in parentheses are the comparison values from the un-optimized implementation in the [`pqc::mldsa`](crate::mldsa) module.
 //! The memory figures were measured on 2026-11-21 (the KeyGen and Sign rows on 2026-11-24) with `mem_usage_benches/src/bench_mldsa_mem_usage.rs`

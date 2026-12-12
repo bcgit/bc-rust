@@ -78,8 +78,8 @@
 //!
 //! | Call | Stack |
 //! |---|---|
-//! | `split_out` | 2 184 B |
-//! | `recombine_out` | 1 128 B |
+//! | `split_out` | 2 440 B |
+//! | `recombine_out` | 1 384 B |
 //!
 //! A split's figure includes the RNG's draws, here HashDRBG_SHA512's, 1 392 B of it. A
 //! recombination's is the stack wipe that ends it, which overwrites 1 KiB; the interpolation

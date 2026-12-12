@@ -120,16 +120,16 @@
 //!
 //! | Entry point                       | Stack  |
 //! |-----------------------------------|--------|
-//! | `from_seed`                       | 3352 B |
-//! | `generate_out`                    | 2728 B |
-//! | `X448PrivateKey::from_bytes`      | 3064 B |
-//! | `X448PrivateKey::from_bytes_out`  | 2728 B |
-//! | `agree` on the private key        | 2856 B |
-//! | `encaps` on the public key        | 7176 B |
-//! | `decaps` on the private key       | 6568 B |
+//! | `from_seed`                       | 3608 B |
+//! | `generate_out`                    | 2984 B |
+//! | `X448PrivateKey::from_bytes`      | 3320 B |
+//! | `X448PrivateKey::from_bytes_out`  | 2984 B |
+//! | `agree` on the private key        | 3112 B |
+//! | `encaps` on the public key        | 7432 B |
+//! | `decaps` on the private key       | 6824 B |
 //!
 //! The first five each run one Montgomery ladder plus the field inversion, which use 1800 B
-//! below the entry point's own frame; the peak is the 2584 B frame that then overwrites that
+//! below the entry point's own frame; the peak is the 2840 B frame that then overwrites that
 //! stack (see "What is wiped" below). The `generate_out` figure leaves out the RNG. The KEM
 //! figures peak in the 2 KiB stack wipe that follows the construction of HKDF-SHA512's HMAC
 //! key, and the `encaps` figure includes the DRBG that draws the ephemeral key.

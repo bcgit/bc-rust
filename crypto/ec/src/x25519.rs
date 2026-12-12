@@ -135,8 +135,8 @@
 //! | `X25519PrivateKey::from_bytes`      | 1464 B |
 //! | `X25519PrivateKey::from_bytes_out`  | 1256 B |
 //! | `agree` on the private key          | 1400 B |
-//! | `encaps` on the public key          | 6072 B |
-//! | `decaps` on the private key         | 5480 B |
+//! | `encaps` on the public key          | 6328 B |
+//! | `decaps` on the private key         | 5736 B |
 //!
 //! Key generation, decoding a private key, and key agreement each run one Montgomery ladder plus
 //! the field inversion: the chain is the in-place scalar multiplication, the field inversion and

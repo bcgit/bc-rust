@@ -79,13 +79,13 @@
 //!
 //! | Operation              | Stack |
 //! |------------------------|-------|
-//! | `setup_sender`         | 7,800 |
-//! | `setup_recipient`      | 6,872 |
-//! | `setup_auth_sender`    | 7,128 |
-//! | `setup_auth_recipient` | 6,808 |
+//! | `setup_sender`         | 8,056 |
+//! | `setup_recipient`      | 7,128 |
+//! | `setup_auth_sender`    | 7,384 |
+//! | `setup_auth_recipient` | 7,064 |
 //! | `seal_out`             | 960   |
 //! | `open_out`             | 1,008 |
-//! | `export_out`           | 4,512 |
+//! | `export_out`           | 4,768 |
 //!
 //! # 🚨 Security Considerations 🚨
 //!

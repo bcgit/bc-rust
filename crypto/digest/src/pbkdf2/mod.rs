@@ -38,9 +38,9 @@
 //!
 //! | PRF | Stack |
 //! |---|---|
-//! | HMAC-SHA256 | 3992 |
-//! | HMAC-SHA512 | 5096 |
-//! | HMAC-SHA3-256 | 7592 |
+//! | HMAC-SHA256 | 4248 |
+//! | HMAC-SHA512 | 5352 |
+//! | HMAC-SHA3-256 | 7848 |
 //!
 //! [`Secret`]: bouncycastle_utils::secret::Secret
 //!
