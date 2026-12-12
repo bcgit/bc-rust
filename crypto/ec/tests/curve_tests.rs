@@ -1,4 +1,4 @@
-//! [`Curve`] on the seven markers: one generic suite, run per curve, checking that the trait's
+//! [`Curve`] on the eight markers: one generic suite, run per curve, checking that the trait's
 //! routing agrees with the hazmat modules it names (the order, the generator, key generation,
 //! the SEC 1 codec), that the element traits satisfy the field identities, that the three scalar
 //! multiplications agree, and that the length table matches the array types at run time as well
@@ -16,9 +16,9 @@ use bouncycastle_ec::hazmat::{
     bp256r1_domain, bp256r1_keygen, bp256r1_scalar, bp384r1_domain, bp384r1_keygen, bp384r1_scalar,
     bp512r1_domain, bp512r1_keygen, bp512r1_scalar, p256_domain, p256_keygen, p256_scalar,
     p256k1_domain, p256k1_keygen, p256k1_scalar, p384_domain, p384_keygen, p384_scalar,
-    p521_domain, p521_keygen, p521_scalar,
+    p521_domain, p521_keygen, p521_scalar, sm2_domain, sm2_keygen, sm2_scalar,
 };
-use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 
 /// A curve's hazmat keygen at some draw length, for the comparison with the trait's.
@@ -279,5 +279,14 @@ fn bp512r1() {
         bp512r1_scalar::N_LIMBS,
         (bp512r1_domain::G_X_LIMBS, bp512r1_domain::G_Y_LIMBS),
         bp512r1_keygen::keygen::<64>,
+    );
+}
+
+#[test]
+fn curve_sm2() {
+    check::<CurveSM2, 4, 32, 40>(
+        sm2_scalar::N_LIMBS,
+        (sm2_domain::G_X_LIMBS, sm2_domain::G_Y_LIMBS),
+        sm2_keygen::keygen::<32>,
     );
 }

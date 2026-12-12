@@ -3,8 +3,8 @@
 # CDH's private keys and agreement (bouncycastle_ec::eccdh), DHKEM over the NIST curves and
 # X448 with its labeled HKDF steps (bouncycastle_ec::dhkem), and Ed25519, Ed448, X25519 and X448
 # (bouncycastle_ec) leave nothing of what they handled on the stack they used, the first two
-# over each of the seven curves, over dev_scripts/ecdsa_stack_harness: for each operation it
-# paints the stack, runs the operation, copies the dead stack out and searches
+# over each of the seven curves (ECC CDH over the SM2 curve as well), over
+# dev_scripts/ecdsa_stack_harness: for each operation it paints the stack, runs the operation, copies the dead stack out and searches
 # the copy for the words of every secret the operation handled (the private keys, the RNG's
 # output, k, the Diffie-Hellman products, the DHKEM's PRK and shared secret and what a KDF
 # derived, as bytes and as limbs). The operations are the decoding, encoding, copying,

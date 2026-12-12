@@ -13,6 +13,7 @@ mod p256;
 mod p256k1;
 mod p384;
 mod p521;
+mod sm2;
 
 pub use bp256r1::Bp256r1;
 pub use bp384r1::Bp384r1;
@@ -21,3 +22,4 @@ pub use p256::P256;
 pub use p256k1::Secp256K1;
 pub use p384::P384;
 pub use p521::P521;
+pub use sm2::CurveSM2;

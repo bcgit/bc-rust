@@ -447,7 +447,7 @@ mod ec {
     use bouncycastle_core::traits::{PrivateKey, PublicKey};
     use bouncycastle_ec::curve::Curve;
     use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
-    use bouncycastle_ec::ecdsa::{ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
+    use bouncycastle_ec::ecdsa::{ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
 
     use crate::PkixError;
     use crate::asn1::{Asn1, BitString, Config, Error, ErrorKind, OctetString, Oid};
@@ -563,7 +563,9 @@ mod ec {
 
     impl<C, H, const SK_LEN: usize, const PK_LEN: usize> Pkcs8PrivateKey for ECDSAPrivateKey<C, H>
     where
-        C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+        C: NamedCurve
+            + ECDSACurve
+            + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
         H: ECDSAHash,
     {
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
@@ -581,7 +583,9 @@ mod ec {
 
     impl<C, H, const SK_LEN: usize, const PK_LEN: usize> ExportablePrivateKey for ECDSAPrivateKey<C, H>
     where
-        C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+        C: NamedCurve
+            + ECDSACurve
+            + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
         H: ECDSAHash,
     {
         const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);

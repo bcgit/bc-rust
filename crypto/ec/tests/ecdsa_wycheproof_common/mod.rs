@@ -23,8 +23,8 @@
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
-use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::ECDSACurve;
 use bouncycastle_ec::ecdsa::ECDSAHash;
 use bouncycastle_ec::ecdsa::ECDSAPublicKey;
 use bouncycastle_ec::ecdsa::der;
@@ -68,7 +68,7 @@ pub fn run<C, H, const PK_LEN: usize, const SIG_LEN: usize>(
     encoding: Encoding,
 ) -> usize
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN], Signature = [u8; SIG_LEN]>,
     H: ECDSAHash,
 {
     let contents = get_test_data(file);
@@ -132,7 +132,7 @@ fn verify_der<C, H, const SIG_LEN: usize>(
     sig: &[u8],
 ) -> Option<()>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
     H: ECDSAHash,
 {
     let mut raw = [0u8; SIG_LEN];

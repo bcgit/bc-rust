@@ -195,6 +195,13 @@ of `mldsa_lowmemory_` and `mldsa_common_`), so select one module's test files by
 by a `--test 'mldsa_*'` glob. In `crypto/ec` the `sm2_` prefix is shared by the SM2 curve's
 arithmetic tests at the root (`sm2_field_tests.rs`) and the `sm2` module's (`sm2_sm2_tests.rs`).
 
+`curve::Curve` is what ECC CDH is generic over, and it has eight implementors: the seven ECDSA
+curves and `CurveSM2` (RFC 8998's curveSM2, for agreement only). ECDSA and `pkix`'s ECDSA
+bindings are bound on the sealed `ecdsa::ECDSACurve`, which `CurveSM2` does not implement, so a
+curve added for agreement does not become an ECDSA curve by being a `Curve`; a new ECDSA curve
+owes both impls. `CurveSM2` has only the raw shared-secret role, the KDF pairings (`MatchedHash`)
+being over SHA-2.
+
 Every library crate is `#![no_std]` (the two test frameworks are not), and the workspace dependency table takes every
 one that has features with `default-features = false`, so a `--no-default-features` build of a library crate, or of the
 umbrella, has no `std` and no allocator. Each of `core`, `digest`, `symmetric`, `ec`, `pqc`, `modexp`, `hybrid`, `rng`
@@ -839,8 +846,9 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
   `sm2.rs` for the signing key and signing (the harness reports the depth with the wipe's body taken out).
 - `ecdsa-stack.yml`: `dev_scripts/check_ecdsa_stack.sh`, the same shape and matrix over
   `dev_scripts/ecdsa_stack_harness`, which runs ECDSA's and ECC CDH's key decoding, encoding, generation and
-  `pub_key`, the drawing of `k`, the one-shots and the signers' finals, on all seven curves, ECC CDH's agreement
-  (raw and through its KDFs), DHKEM over the NIST curves and X448 with its labeled HKDF steps, and, in its `ed`
+  `pub_key`, the drawing of `k`, the one-shots and the signers' finals, on all seven ECDSA curves, ECC CDH's
+  agreement (raw and through its KDFs, and raw over the SM2 curve, `CurveSM2`, with that curve's key
+  handling), DHKEM over the NIST curves and X448 with its labeled HKDF steps, and, in its `ed`
   module, Ed25519's and Ed448's key generation, decoding, copies, encodings and every form of signing and X25519's
   and X448's keys and agreement (X25519's DHKEM, and the comparison of its scalar multiplications, are reported,
   not failed), searching for the keys, `k` or EdDSA's `r` and prefix, the RNG's output, the DH products and the

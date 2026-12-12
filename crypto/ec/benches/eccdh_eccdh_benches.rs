@@ -6,7 +6,7 @@ use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::dhkem::DHKEMCurve;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
-use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 use bouncycastle_rng::DefaultRNG;
 use criterion::{Criterion, criterion_group, criterion_main};
 use std::hint::black_box;
@@ -57,6 +57,7 @@ fn bench_eccdh(c: &mut Criterion) {
     bench_curve::<Bp256r1, 32>(c, "eccdh_bp256r1");
     bench_curve::<Bp384r1, 48>(c, "eccdh_bp384r1");
     bench_curve::<Bp512r1, 64>(c, "eccdh_bp512r1");
+    bench_curve::<CurveSM2, 32>(c, "eccdh_curvesm2");
 }
 
 fn bench_dhkem(c: &mut Criterion) {

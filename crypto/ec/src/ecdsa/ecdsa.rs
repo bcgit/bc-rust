@@ -38,7 +38,7 @@ pub(in crate::ecdsa) const MAX_HASH_LEN: usize = 64;
 /// number of bytes (the leftmost `len(n)` bits are the first `len(n) / 8` bytes), and RFC 6979
 /// step h.2 needs no more rounds than the buffer holds. Evaluated as a `const` in every
 /// instantiation, so a pairing outside those conditions does not compile.
-pub(in crate::ecdsa) const fn check_hash_fits<C: Curve, H: HashAlgParams>() {
+pub(in crate::ecdsa) const fn check_hash_fits<C: ECDSACurve, H: HashAlgParams>() {
     assert!(H::OUTPUT_LEN <= MAX_HASH_LEN, "the hash output fits MAX_HASH_LEN");
     assert!(
         C::ORDER_BITS % 8 == 0 || 8 * H::OUTPUT_LEN <= C::ORDER_BITS,
@@ -54,7 +54,7 @@ pub(in crate::ecdsa) const fn check_hash_fits<C: Curve, H: HashAlgParams>() {
 /// `len(n) >= hashlen`, else its leftmost `len(n)` bits (whole bytes here, see
 /// [`check_hash_fits`]), zero-extended on the left to the scalar width and converted as Appendix
 /// B.2.1 says (big-endian). Also RFC 6979 Section 2.3.2's `bits2int(h1)`, which is the same rule.
-pub(in crate::ecdsa) fn hash_to_limbs<C: Curve>(h: &[u8]) -> C::Limbs {
+pub(in crate::ecdsa) fn hash_to_limbs<C: ECDSACurve>(h: &[u8]) -> C::Limbs {
     let take = if 8 * h.len() <= C::ORDER_BITS { h.len() } else { C::ORDER_BITS / 8 };
     let mut bytes = C::ScalarBytes::ZEROED;
     let width = bytes.as_ref().len();
@@ -162,9 +162,9 @@ const fn min_strength(a: SecurityStrength, b: SecurityStrength) -> SecurityStren
 /// which branches on the identity. `R` is never the identity: `k` is in `[1, n-1]` (RFC 6979 or
 /// Appendix A.3.1, both by construction) and `G` has prime order `n` (cofactor 1 on every curve
 /// here), so skipping the branch leaks nothing about which `k` was drawn.
-pub struct ECDSA<C: Curve, H: ECDSAHash>(PhantomData<(C, H)>);
+pub struct ECDSA<C: ECDSACurve, H: ECDSAHash>(PhantomData<(C, H)>);
 
-impl<C: Curve, H: ECDSAHash> ECDSA<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> ECDSA<C, H> {
     const NAME: ConstStr<48> = ConstStr::concat(&["ECDSA-", C::NAME, "-", H::ALG_NAME]);
     const DET_NAME: ConstStr<48> = ConstStr::concat(&["ECDetDSA-", C::NAME, "-", H::ALG_NAME]);
     /// What the deterministic signer reports as its algorithm name: the algorithm is still this
@@ -172,15 +172,50 @@ impl<C: Curve, H: ECDSAHash> ECDSA<C, H> {
     pub const DETERMINISTIC_ALG_NAME: &'static str = Self::DET_NAME.as_str();
 }
 
-impl<C: Curve, H: ECDSAHash> Algorithm for ECDSA<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> Algorithm for ECDSA<C, H> {
     const ALG_NAME: &'static str = Self::NAME.as_str();
     const MAX_SECURITY_STRENGTH: SecurityStrength =
         min_strength(C::STRENGTH, H::MAX_SECURITY_STRENGTH);
 }
 
-impl<C: Curve, H: ECDSAHash> SignatureAlgorithm for ECDSA<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> SignatureAlgorithm for ECDSA<C, H> {
     type Context<'c> = ();
 }
+
+/// A curve ECDSA is offered over: the seven of the module docs. Sealed, and narrower than
+/// [`Curve`], so that a curve with a signature algorithm of its own is not also an ECDSA curve.
+///
+/// ```
+/// fn offered<C: bouncycastle_ec::ecdsa::ECDSACurve>() {}
+/// offered::<bouncycastle_ec::P256>();
+/// ```
+///
+/// The SM2 curve is a [`Curve`], for key agreement, and signs with [`crate::sm2`]:
+///
+/// ```compile_fail,E0277
+/// fn offered<C: bouncycastle_ec::ecdsa::ECDSACurve>() {}
+/// offered::<bouncycastle_ec::CurveSM2>();
+/// ```
+pub trait ECDSACurve: Curve + sealed::Sealed {}
+
+mod sealed {
+    pub trait Sealed {}
+}
+
+impl sealed::Sealed for P256 {}
+impl ECDSACurve for P256 {}
+impl sealed::Sealed for P384 {}
+impl ECDSACurve for P384 {}
+impl sealed::Sealed for P521 {}
+impl ECDSACurve for P521 {}
+impl sealed::Sealed for Secp256K1 {}
+impl ECDSACurve for Secp256K1 {}
+impl sealed::Sealed for Bp256r1 {}
+impl ECDSACurve for Bp256r1 {}
+impl sealed::Sealed for Bp384r1 {}
+impl ECDSACurve for Bp384r1 {}
+impl sealed::Sealed for Bp512r1 {}
+impl ECDSACurve for Bp512r1 {}
 
 /// A hash ECDSA is paired with: any [`HMACParams`] hash, because the deterministic signer keys RFC
 /// 6979's HMAC on it. Implemented for every such hash, so the bound is a name for "a hash", not
@@ -210,7 +245,7 @@ pub type ECDSABp512r1 = ECDSA<Bp512r1, SHA512>;
 /// `k` is drawn from the caller's RNG when the signer is created (Appendix A.3.1, "extra random
 /// bits"), since it does not depend on the message; the signer then only hashes. Two signatures
 /// of one message under one key differ.
-pub struct ECDSASigner<'k, C: Curve, H: ECDSAHash> {
+pub struct ECDSASigner<'k, C: ECDSACurve, H: ECDSAHash> {
     sk: &'k ECDSAPrivateKey<C, H>,
     hash: H,
     k: C::Scalar,
@@ -219,13 +254,13 @@ pub struct ECDSASigner<'k, C: Curve, H: ECDSAHash> {
 /// The signer [`DeterministicSigningKey::create_signer_deterministic`] hands out: Deterministic
 /// ECDSA, `k` from `d` and the message hash by RFC 6979, so the same key and message always give
 /// the same signature and signing draws no randomness. Reports `ECDetDSA-<curve>-<hash>`.
-pub struct ECDetDSASigner<'k, C: Curve, H: ECDSAHash> {
+pub struct ECDetDSASigner<'k, C: ECDSACurve, H: ECDSAHash> {
     sk: &'k ECDSAPrivateKey<C, H>,
     hash: H,
 }
 
 /// The verifier [`VerifyingKey::create_verifier`] hands out; FIPS 186-5 Section 6.4.2.
-pub struct ECDSAVerifier<'k, C: Curve, H: ECDSAHash> {
+pub struct ECDSAVerifier<'k, C: ECDSACurve, H: ECDSAHash> {
     pk: &'k ECDSAPublicKey<C, H>,
     hash: H,
 }
@@ -233,7 +268,7 @@ pub struct ECDSAVerifier<'k, C: Curve, H: ECDSAHash> {
 /// FIPS 186-5 Section 6.4.1 steps 4-12, given `k` already generated (step 3) by one of Appendix
 /// A.3's methods. Returns `None` for step 11's `r = 0` or `s = 0` case; each caller acts on it
 /// as step 11 directs for its way of generating `k`.
-fn sign_with_k<C: Curve, H: ECDSAHash>(
+fn sign_with_k<C: ECDSACurve, H: ECDSAHash>(
     sk: &ECDSAPrivateKey<C, H>,
     e: &C::ScalarField,
     k: &C::Scalar,
@@ -275,7 +310,7 @@ fn sign_with_k<C: Curve, H: ECDSAHash>(
 /// FIPS 186-5 Section 6.4.1 step 3 by Appendix A.3.1: the curve's extra-bits draw from `rng`
 /// (at least `N + 64` bits, step 3's `t >= 64`), reduced into `[1, n-1]` by the curve's
 /// `reduce_wide_bits_mod_n_minus_1`. The one place the random signer draws `k`.
-fn random_k<C: Curve>(rng: &mut dyn RNG) -> Result<C::Scalar, SignatureError> {
+fn random_k<C: ECDSACurve>(rng: &mut dyn RNG) -> Result<C::Scalar, SignatureError> {
     // Raw DRBG output, reduced below into the per-message secret: held in a Secret so it is
     // scrubbed when this function returns rather than left on the stack.
     let mut extra_bits = Secret::<C::ExtraBitsDraw>::new();
@@ -284,14 +319,14 @@ fn random_k<C: Curve>(rng: &mut dyn RNG) -> Result<C::Scalar, SignatureError> {
 }
 
 /// `e` from the message hash, [`hash_to_limbs`] reduced mod `n` by the scalar field's load.
-fn e_from_hash<C: Curve>(h: &[u8]) -> C::ScalarField {
+fn e_from_hash<C: ECDSACurve>(h: &[u8]) -> C::ScalarField {
     C::ScalarField::from_limbs(hash_to_limbs::<C>(h))
 }
 
 /// FIPS 186-5 Section 6.4.1 step 11's `r = 0` or `s = 0` check, named so it has something to
 /// unit test directly: reaching either branch through `sign_with_k` needs an `r`/`s` value that
 /// is astronomically unlikely for any real `k`/`d`/message.
-fn r_or_s_is_zero<C: Curve>(r: &C::ScalarField, s: &C::ScalarField) -> bool {
+fn r_or_s_is_zero<C: ECDSACurve>(r: &C::ScalarField, s: &C::ScalarField) -> bool {
     *r == C::ScalarField::ZERO || *s == C::ScalarField::ZERO
 }
 
@@ -305,7 +340,7 @@ fn finish_hash<H: ECDSAHash>(hash: &mut H, token: &FinishToken) -> [u8; MAX_HASH
 /// FIPS 186-5 Section 6.4.2 on the finished message hash: step 1's range check, then steps 3-9
 /// (step 2 is the hashing the caller has done). Both signer types' `do_verify_final` are this
 /// one function, since how `k` was generated does not enter verification.
-fn verify_final<C: Curve, H: ECDSAHash>(
+fn verify_final<C: ECDSACurve, H: ECDSAHash>(
     hash: &mut H,
     token: &FinishToken,
     pk: &ECDSAPublicKey<C, H>,
@@ -362,7 +397,7 @@ fn verify_final<C: Curve, H: ECDSAHash>(
 impl<C, H: ECDSAHash + CollisionResistantHash, const SIG_LEN: usize>
     SigningKey<ECDSA<C, H>, SIG_LEN> for ECDSAPrivateKey<C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     type Signer<'k>
         = ECDSASigner<'k, C, H>
@@ -386,7 +421,7 @@ where
 impl<C, H: ECDSAHash + CollisionResistantHash, const SIG_LEN: usize>
     OneShotSigningKey<ECDSA<C, H>, SIG_LEN> for ECDSAPrivateKey<C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     fn sign_out(
         &self,
@@ -406,7 +441,7 @@ where
 impl<C, H: ECDSAHash + CollisionResistantHash, const SIG_LEN: usize>
     DeterministicSigningKey<ECDSA<C, H>, SIG_LEN> for ECDSAPrivateKey<C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     type Signer<'k>
         = ECDetDSASigner<'k, C, H>
@@ -426,7 +461,7 @@ where
 impl<C, H: ECDSAHash + CollisionResistantHash, const SIG_LEN: usize>
     DeterministicOneShotSigningKey<ECDSA<C, H>, SIG_LEN> for ECDSAPrivateKey<C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     fn sign_deterministic_out(
         &self,
@@ -445,7 +480,7 @@ where
 impl<C, H: ECDSAHash, const SIG_LEN: usize> VerifyingKey<ECDSA<C, H>, SIG_LEN>
     for ECDSAPublicKey<C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     type Verifier<'k>
         = ECDSAVerifier<'k, C, H>
@@ -461,7 +496,7 @@ where
 impl<C, H: ECDSAHash, const SIG_LEN: usize> OneShotVerifyingKey<ECDSA<C, H>, SIG_LEN>
     for ECDSAPublicKey<C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     fn verify(&self, msg: &[u8], ctx: (), sig: &[u8]) -> Result<(), SignatureError> {
         let verifier = VerifyingKey::<ECDSA<C, H>, SIG_LEN>::create_verifier(self, ctx)?;
@@ -469,7 +504,7 @@ where
     }
 }
 
-impl<C: Curve, H: ECDSAHash> AlgorithmInfo for ECDSASigner<'_, C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> AlgorithmInfo for ECDSASigner<'_, C, H> {
     fn alg_name(&self) -> &'static str {
         ECDSA::<C, H>::ALG_NAME
     }
@@ -481,7 +516,7 @@ impl<C: Curve, H: ECDSAHash> AlgorithmInfo for ECDSASigner<'_, C, H> {
 
 impl<C, H: ECDSAHash, const SIG_LEN: usize> SignatureSigner<SIG_LEN> for ECDSASigner<'_, C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
         self.hash.do_update(msg_chunk);
@@ -509,7 +544,7 @@ where
     }
 }
 
-impl<C: Curve, H: ECDSAHash> AlgorithmInfo for ECDetDSASigner<'_, C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> AlgorithmInfo for ECDetDSASigner<'_, C, H> {
     fn alg_name(&self) -> &'static str {
         ECDSA::<C, H>::DETERMINISTIC_ALG_NAME
     }
@@ -521,7 +556,7 @@ impl<C: Curve, H: ECDSAHash> AlgorithmInfo for ECDetDSASigner<'_, C, H> {
 
 impl<C, H: ECDSAHash, const SIG_LEN: usize> SignatureSigner<SIG_LEN> for ECDetDSASigner<'_, C, H>
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
 {
     fn do_update(&mut self, msg_chunk: &[u8]) {
         self.hash.do_update(msg_chunk);
@@ -549,7 +584,7 @@ where
     }
 }
 
-impl<C: Curve, H: ECDSAHash> AlgorithmInfo for ECDSAVerifier<'_, C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> AlgorithmInfo for ECDSAVerifier<'_, C, H> {
     fn alg_name(&self) -> &'static str {
         ECDSA::<C, H>::ALG_NAME
     }
@@ -559,7 +594,7 @@ impl<C: Curve, H: ECDSAHash> AlgorithmInfo for ECDSAVerifier<'_, C, H> {
     }
 }
 
-impl<C: Curve, H: ECDSAHash> SignatureVerifier for ECDSAVerifier<'_, C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> SignatureVerifier for ECDSAVerifier<'_, C, H> {
     fn do_update(&mut self, msg_chunk: &[u8]) {
         self.hash.do_update(msg_chunk);
     }

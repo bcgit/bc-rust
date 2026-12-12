@@ -1,6 +1,6 @@
 //! ECDSA over seven curves and any hash: key generation (FIPS 186-5 Appendix A.2.1), signature
 //! generation (Section 6.4.1) and verification (Section 6.4.2), written once over
-//! [`crate::curve::Curve`] and [`ECDSAHash`], which every SHA-2 and
+//! [`ECDSACurve`] and [`ECDSAHash`], which every SHA-2 and
 //! SHA-3 hash implements. The algorithm is
 //! [`ECDSA<C, H>`](ecdsa::ECDSA) for a curve marker `C` from [`bouncycastle_ec`](crate) and a hash `H`,
 //! named `ECDSA-P256-SHA256` and so on, at the lesser of the curve's and the hash's strength;
@@ -279,8 +279,8 @@ pub(crate) mod ecdsa;
 pub(crate) mod keys;
 
 pub use ecdsa::{
-    ECDSA, ECDSABp256r1, ECDSABp384r1, ECDSABp512r1, ECDSAHash, ECDSAP256, ECDSAP384, ECDSAP521,
-    ECDSASecp256K1, ECDSASigner, ECDSAVerifier, ECDetDSASigner,
+    ECDSA, ECDSABp256r1, ECDSABp384r1, ECDSABp512r1, ECDSACurve, ECDSAHash, ECDSAP256, ECDSAP384,
+    ECDSAP521, ECDSASecp256K1, ECDSASigner, ECDSAVerifier, ECDetDSASigner,
 };
 pub use keys::{ECDSAPrivateKey, ECDSAPublicKey};
 pub(in crate::ecdsa) mod rfc6979;

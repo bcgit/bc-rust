@@ -102,7 +102,7 @@ mod ecdsa {
     use bouncycastle_core::traits::PublicKey;
     use bouncycastle_ec::curve::Curve;
     use bouncycastle_ec::eccdh::ECCDHPublicKey;
-    use bouncycastle_ec::ecdsa::{ECDSAHash, ECDSAPublicKey};
+    use bouncycastle_ec::ecdsa::{ECDSACurve, ECDSAHash, ECDSAPublicKey};
     use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 
     use crate::PkixError;
@@ -183,7 +183,7 @@ mod ecdsa {
     /// and specifiedCurve MUST NOT be used in PKIX"), and the key a SEC 1 point on it.
     impl<C, H, const PK_LEN: usize> SubjectPublicKey for ECDSAPublicKey<C, H>
     where
-        C: NamedCurve + Curve<PkUncompressed = [u8; PK_LEN]>,
+        C: NamedCurve + ECDSACurve + Curve<PkUncompressed = [u8; PK_LEN]>,
         H: ECDSAHash,
     {
         const SPKI_SCRATCH_LEN: usize = PK_LEN;

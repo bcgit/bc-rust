@@ -43,10 +43,11 @@
 //!
 //! Most callers want [`ecdsa`], [`eccdh`] or [`sm2`] rather than the arithmetic directly. Their
 //! key types name a curve marker from here, [`P256`], [`P384`], [`P521`], [`Secp256K1`],
-//! [`Bp256r1`], [`Bp384r1`] or [`Bp512r1`] (`ECDSAPrivateKey::<P256, _>::generate(&mut rng)`,
+//! [`Bp256r1`], [`Bp384r1`], [`Bp512r1`] or, for key agreement only, [`CurveSM2`]
+//! (`ECDSAPrivateKey::<P256, _>::generate(&mut rng)`,
 //! `ECCDHPrivateKey::<P256>::generate(&mut rng)`); the marker itself carries nothing. What follows is the layer underneath them.
 //!
-//! Code written once over the seven curves takes the curve as a type parameter bound on
+//! Code written once over the curves takes the curve as a type parameter bound on
 //! [`curve::Curve`], which names the curve's types and routes to its arithmetic:
 //!
 //! ```
@@ -244,5 +245,5 @@ pub mod sm2;
 pub mod x25519;
 pub mod x448;
 
-pub use curves::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+pub use curves::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 pub use ed::{ed448, ed25519};

@@ -8,7 +8,7 @@ use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 #[cfg(feature = "ecdsa")]
 use bouncycastle_ec::curve::Curve;
 #[cfg(feature = "ecdsa")]
-use bouncycastle_ec::ecdsa::{ECDSA, ECDSAPrivateKey};
+use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAPrivateKey};
 #[cfg(feature = "eddsa")]
 use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey};
 #[cfg(feature = "eddsa")]
@@ -111,7 +111,7 @@ fn names<A: PkixSignatureAlgorithm<SIG_LEN>, const SIG_LEN: usize>(
 #[cfg(feature = "ecdsa")]
 /// An EC key on `C` under each hash ECDSA signs with here: an ECDSA key type names its
 /// hash, which a `PrivateKeyInfo` does not, and a signer borrows its key.
-struct EcKeys<C: Curve> {
+struct EcKeys<C: ECDSACurve> {
     sha224: ECDSAPrivateKey<C, SHA224>,
     sha256: ECDSAPrivateKey<C, SHA256>,
     sha384: ECDSAPrivateKey<C, SHA384>,
@@ -130,7 +130,7 @@ type EcSigner<'k, C, const SIG_LEN: usize> = Four<
 >;
 
 #[cfg(feature = "ecdsa")]
-impl<C: NamedCurve> EcKeys<C> {
+impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
     fn from_info<const SK_LEN: usize, const PK_LEN: usize>(
         info: &PrivateKeyInfo<'_>,
     ) -> Result<Self, PkixError>

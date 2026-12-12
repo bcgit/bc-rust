@@ -31,7 +31,7 @@ use bouncycastle::core::signature_key::{
 };
 use bouncycastle::core::traits::{CollisionResistantHash, PrivateKey, PublicKey};
 use bouncycastle::digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle::ec::curve::Curve;
+use bouncycastle::ec::ecdsa::ECDSACurve;
 use bouncycastle::ec::ecdsa::ECDSAHash;
 use bouncycastle::ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
@@ -42,7 +42,7 @@ use bouncycastle::rng::DefaultRNG;
 const MSG: &[u8] = b"peak stack usage of ECDSA sign/verify, held constant across every curve";
 
 /// The in-memory size of a curve's key structs, plus their on-disk encoded length.
-fn print_sizes<C: Curve, H: ECDSAHash>(name: &str) {
+fn print_sizes<C: ECDSACurve, H: ECDSAHash>(name: &str) {
     use core::mem::size_of;
 
     println!("\nECDSA {name}");
@@ -75,7 +75,7 @@ fn bench_do_nothing() {
 /// keygen's own stack cost is not folded into a sign or verify measurement.
 fn fixed_key<C, H, const SK_LEN: usize>() -> ECDSAPrivateKey<C, H>
 where
-    C: Curve<ScalarBytes = [u8; SK_LEN]>,
+    C: ECDSACurve<ScalarBytes = [u8; SK_LEN]>,
     H: ECDSAHash,
 {
     let mut bytes = [0u8; SK_LEN];
@@ -85,7 +85,7 @@ where
 
 fn keygen_bench<C, H, const PK_LEN: usize>(name: &str)
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDSA {name}/KeyGen");
@@ -96,7 +96,7 @@ where
 
 fn sign_bench<C, H, const SK_LEN: usize, const SIG_LEN: usize>(name: &str)
 where
-    C: Curve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDSA {name}/Sign");
@@ -108,7 +108,7 @@ where
 
 fn sign_deterministic_bench<C, H, const SK_LEN: usize, const SIG_LEN: usize>(name: &str)
 where
-    C: Curve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDetDSA {name}/Sign");
@@ -120,7 +120,11 @@ where
 
 fn verify_bench<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>(name: &str)
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<
+            PkUncompressed = [u8; PK_LEN],
+            ScalarBytes = [u8; SK_LEN],
+            Signature = [u8; SIG_LEN],
+        >,
     H: ECDSAHash + CollisionResistantHash,
 {
     eprintln!("ECDSA {name}/Verify");

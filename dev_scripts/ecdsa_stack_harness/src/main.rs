@@ -1,5 +1,6 @@
 //! What ECDSA signing and the handling of its private keys (bouncycastle_ec::ecdsa), ECC CDH's
-//! private keys and agreement (bouncycastle_ec::eccdh), DHKEM over the NIST curves, X448 and
+//! private keys and agreement (bouncycastle_ec::eccdh, over the SM2 curve as well as ECDSA's
+//! seven), DHKEM over the NIST curves, X448 and
 //! X25519 with its labeled HKDF steps (bouncycastle_ec::dhkem), and Ed25519, Ed448, X25519 and
 //! X448 with their keys (`bouncycastle_ec`, in [`ed`]) leave on the dead stack, for
 //! `../check_ecdsa_stack.sh`. For each operation the stack below the call is painted, the
@@ -57,12 +58,12 @@ use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEMPa
 use bouncycastle_ec::dhkem::{DHKEMCurve, derive_key_pair};
 use bouncycastle_ec::eccdh::{ECCDH, MatchedHash};
 use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
-use bouncycastle_ec::ecdsa::{ECDSA, ECDSAHash};
+use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash};
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{ed448, ed25519};
 use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
 use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
-use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 use std::collections::HashSet;
 use std::hint::black_box;
@@ -485,6 +486,8 @@ fn main() {
     eccdh::<Bp256r1, 32, 65, 32>(&mut scan, "brainpoolP256r1");
     eccdh::<Bp384r1, 48, 97, 48>(&mut scan, "brainpoolP384r1");
     eccdh::<Bp512r1, 64, 129, 64>(&mut scan, "brainpoolP512r1");
+    // No KDF pairing on this curve: TLS (RFC 8998) takes the raw secret.
+    eccdh_raw::<CurveSM2, 32, 65, 32>(&mut scan, "curveSM2");
 
     labeled::<SHA256>(&mut scan, "SHA-256");
     labeled::<SHA384>(&mut scan, "SHA-384");
@@ -524,7 +527,7 @@ fn main() {
 /// and the streaming final.
 fn ecdsa<C, H, const SK: usize, const PK: usize, const SIG: usize>(scan: &mut Scan, curve: &str)
 where
-    C: Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], Signature = [u8; SIG]>,
+    C: ECDSACurve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], Signature = [u8; SIG]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let draw_len = C::EXTRA_BITS_DRAW_LEN;
@@ -801,10 +804,14 @@ fn shared_values<C, const SK: usize, const PK: usize, const FE: usize>(
 }
 
 /// The ECC CDH private key over `C`: loaded, generated, encoded, its public key derived, and
-/// agreeing, raw and through the X9.63 and concatenation KDFs.
-fn eccdh<C, const SK: usize, const PK: usize, const FE: usize>(scan: &mut Scan, curve: &str)
+/// agreeing, raw. Returns the two private keys and the peer's public key, for
+/// [`eccdh`]'s agreements through a KDF.
+fn eccdh_raw<C, const SK: usize, const PK: usize, const FE: usize>(
+    scan: &mut Scan,
+    curve: &str,
+) -> ([[u8; SK]; 2], [u8; PK])
 where
-    C: Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], FeBytes = [u8; FE]> + MatchedHash,
+    C: Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], FeBytes = [u8; FE]>,
 {
     let draw_len = C::EXTRA_BITS_DRAW_LEN;
     let key_draws = [0, 1].map(|i| bytes_of(&format!("{curve} agreement key {i}"), draw_len));
@@ -908,6 +915,23 @@ where
         scan.clean(&op("agree_out"), &values);
     }
     scan.same(&op("agree_out"), &[], &[]);
+    (keys, peer_encoded)
+}
+
+/// [`eccdh_raw`], and the same keys agreeing through the X9.63 and concatenation KDFs.
+fn eccdh<C, const SK: usize, const PK: usize, const FE: usize>(scan: &mut Scan, curve: &str)
+where
+    C: Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], FeBytes = [u8; FE]> + MatchedHash,
+{
+    let (keys, peer_encoded) = eccdh_raw::<C, SK, PK, FE>(scan, curve);
+    let op = |name: &str| format!("ECCDH {curve} {name}");
+    let peer = ECCDHPublicKey::<C>::from_bytes(&peer_encoded).unwrap();
+    let agree_values = |d: &[u8; SK]| {
+        let mut values = key_values(d);
+        shared_values::<C, SK, PK, FE>(&mut values, "Z", d, &peer_encoded);
+        values
+    };
+    let mut sk = Box::new(ECCDHPrivateKey::<C>::from_bytes(&keys[0]).unwrap());
 
     let kdf = X963KDF::<C::Hash>::new();
     let params = KDFParams::new(&kdf, b"stack harness", KeyLen::<32>);

@@ -6,7 +6,7 @@ use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 #[cfg(feature = "ecdsa")]
 use bouncycastle_ec::curve::Curve;
 #[cfg(feature = "ecdsa")]
-use bouncycastle_ec::ecdsa::{ECDSA, ECDSAPublicKey};
+use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAPublicKey};
 #[cfg(feature = "eddsa")]
 use bouncycastle_ec::ed448::Ed448PublicKey;
 #[cfg(feature = "eddsa")]
@@ -183,7 +183,7 @@ where
 #[cfg(feature = "ecdsa")]
 /// An EC key on `C` under each hash ECDSA signs with here: an ECDSA key type names its
 /// hash, which a `SubjectPublicKeyInfo` does not, and a verifier borrows its key.
-struct EcKeys<C: Curve> {
+struct EcKeys<C: ECDSACurve> {
     sha224: ECDSAPublicKey<C, SHA224>,
     sha256: ECDSAPublicKey<C, SHA256>,
     sha384: ECDSAPublicKey<C, SHA384>,
@@ -202,7 +202,7 @@ type EcVerifier<'k, C, const SIG_LEN: usize> = Four<
 >;
 
 #[cfg(feature = "ecdsa")]
-impl<C: NamedCurve> EcKeys<C> {
+impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
     fn from_spki<const PK_LEN: usize>(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError>
     where
         C: Curve<PkUncompressed = [u8; PK_LEN]>,

@@ -9,8 +9,8 @@
 //! RFC says. The buffers are sized for the largest hash and the most rounds any pairing here
 //! needs, and held in `Secret`s.
 
-use crate::curve::{Curve, ScalarFieldElement, SecretScalar};
-use crate::ecdsa::ecdsa::{MAX_HASH_LEN, check_hash_fits, hash_to_limbs};
+use crate::curve::{ScalarFieldElement, SecretScalar};
+use crate::ecdsa::ecdsa::{ECDSACurve, MAX_HASH_LEN, check_hash_fits, hash_to_limbs};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
@@ -41,7 +41,7 @@ fn hmac_k<H: HMACParams>(key: &[u8], data: &[&[u8]], out: &mut [u8]) {
 /// (the value is below `2^qlen < 2n`, so one conditional subtraction, which the scalar field's
 /// load performs), then `int2octets` to `rlen` bytes. `h1` is the public message hash, so there is
 /// no constant-time obligation here; the branch-free form is the house style.
-fn bits2octets<C: Curve>(h1: &[u8]) -> C::ScalarBytes {
+fn bits2octets<C: ECDSACurve>(h1: &[u8]) -> C::ScalarBytes {
     let reduced = C::ScalarField::from_limbs(hash_to_limbs::<C>(h1)).to_limbs();
     C::be_bytes_from_limbs(&reduced)
 }
@@ -51,7 +51,7 @@ fn bits2octets<C: Curve>(h1: &[u8]) -> C::ScalarBytes {
 /// first `rlen / 8` bytes shifted right by `rlen - qlen` bits (7 for P-521, 0 where `qlen` is a
 /// multiple of 8), carrying across the byte boundaries; keeping the bytes and masking the last
 /// one would leave every bit `2^(rlen - qlen)` too high.
-fn bits2int_leftmost<C: Curve>(t: &[u8], out: &mut C::ScalarBytes) {
+fn bits2int_leftmost<C: ECDSACurve>(t: &[u8], out: &mut C::ScalarBytes) {
     let rlen_bytes = C::SCALAR_LEN;
     let shift = 8 * rlen_bytes - C::ORDER_BITS;
     let prefix = &t[..rlen_bytes];
@@ -103,7 +103,10 @@ fn bits2int_leftmost<C: Curve>(t: &[u8], out: &mut C::ScalarBytes) {
 /// The loop rejects only out-of-range candidates. RFC 6979 Section 3.4 would also loop on a `k`
 /// giving `r = 0`; this module follows FIPS 186-5 Section 6.4.1 step 11 instead, under which
 /// deterministic signing outputs failure there (see [`crate::ecdsa`]'s Security Considerations).
-pub(in crate::ecdsa) fn generate_k<C: Curve, H: HMACParams>(d: &C::Scalar, h1: &[u8]) -> C::Scalar {
+pub(in crate::ecdsa) fn generate_k<C: ECDSACurve, H: HMACParams>(
+    d: &C::Scalar,
+    h1: &[u8],
+) -> C::Scalar {
     const { check_hash_fits::<C, H>() };
     let hlen = H::OUTPUT_LEN;
     let rounds = C::ORDER_BITS.div_ceil(8 * hlen);

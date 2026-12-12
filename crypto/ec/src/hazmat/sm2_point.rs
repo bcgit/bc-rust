@@ -18,6 +18,7 @@
 //! representations, covering every exceptional case (`self`/`other` infinite, same point, opposite
 //! point) plus the ordinary case, before any of this was ported here.
 
+use crate::curve::JacobianPoint;
 use crate::hazmat::sm2::SM2FieldElement;
 use crate::hazmat::sm2_domain::B_LIMBS;
 use bouncycastle_utils::ct;
@@ -290,6 +291,51 @@ impl SM2JacobianPoint {
         let y3 = acc.add(&v.sub(&x3).mul(&r));
         let z3 = h.mul(&self.z); // H * Z1, with Z2 = 1
         Self { x: x3, y: y3, z: z3 }
+    }
+}
+
+impl JacobianPoint for SM2JacobianPoint {
+    type Fe = SM2FieldElement;
+    const INFINITY: Self = SM2JacobianPoint::INFINITY;
+
+    fn from_affine(x: SM2FieldElement, y: SM2FieldElement) -> Self {
+        SM2JacobianPoint::from_affine(x, y)
+    }
+
+    fn x(&self) -> &SM2FieldElement {
+        &self.x
+    }
+
+    fn y(&self) -> &SM2FieldElement {
+        &self.y
+    }
+
+    fn z(&self) -> &SM2FieldElement {
+        &self.z
+    }
+
+    fn is_infinity(&self) -> Condition<u64> {
+        SM2JacobianPoint::is_infinity(self)
+    }
+
+    fn to_affine(&self) -> Option<(SM2FieldElement, SM2FieldElement)> {
+        SM2JacobianPoint::to_affine(self)
+    }
+
+    fn negate(&self) -> Self {
+        SM2JacobianPoint::negate(self)
+    }
+
+    fn zeroize(&mut self) {
+        SM2JacobianPoint::zeroize(self)
+    }
+
+    fn double(&self) -> Self {
+        SM2JacobianPoint::double(self)
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        SM2JacobianPoint::add(self, other)
     }
 }
 

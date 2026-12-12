@@ -1,5 +1,5 @@
 //! The behavioural suite every curve's test file runs over its conventional pairing, written
-//! once over `C: Curve` and `H: ECDSAHash`: the core framework conformance suites (per
+//! once over `C: ECDSACurve` and `H: ECDSAHash`: the core framework conformance suites (per
 //! QUALITY_AND_STYLE's rule that trait conformance lives there), key loading at its edges,
 //! the two signers against one verifier, and the signature's range and length checks.
 
@@ -19,13 +19,13 @@ use bouncycastle_core_test_framework::signature::{
     TestFrameworkSignature, TestFrameworkSignatureKeys,
 };
 use bouncycastle_core_test_framework::{FailingRNG, ShortRNG};
-use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::ECDSACurve;
 use bouncycastle_ec::ecdsa::ECDSAHash;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_rng::DefaultRNG;
 
-fn keygen_default<C: Curve, H: ECDSAHash + CollisionResistantHash>()
+fn keygen_default<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>()
 -> Result<(ECDSAPublicKey<C, H>, ECDSAPrivateKey<C, H>), SignatureError> {
     ECDSAPrivateKey::<C, H>::generate(&mut DefaultRNG::default())
 }
@@ -45,8 +45,12 @@ pub fn framework_and_metadata<
     deterministic_alg_name: &str,
     strength: SecurityStrength,
 ) where
-    C: Curve
-        + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve
+        + ECDSACurve<
+            PkUncompressed = [u8; PK_LEN],
+            ScalarBytes = [u8; SK_LEN],
+            Signature = [u8; SIG_LEN],
+        >,
     H: ECDSAHash + CollisionResistantHash,
 {
     let framework = TestFrameworkSignature::new();
@@ -82,7 +86,7 @@ pub fn framework_and_metadata<
 /// signatures of one message differ and both verify, and a signature fails under another key.
 pub fn two_signers_one_verifier<C, H, const SIG_LEN: usize>()
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let (pk, sk) = keygen_default::<C, H>().unwrap();
@@ -114,7 +118,7 @@ where
 /// of rejecting would give one key unboundedly many encodings), and `n - 1` loads.
 pub fn key_loading<C, H, const PK_LEN: usize, const SK_LEN: usize>()
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let (pk, _) = keygen_default::<C, H>().unwrap();
@@ -172,7 +176,7 @@ where
 /// key generation is a function of the DRBG output alone.
 pub fn rng_rules<C, H, const PK_LEN: usize>(strength: SecurityStrength, below: SecurityStrength)
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let mut weak = FixedSeedRNG::new([0x42u8; 96]);
@@ -204,7 +208,7 @@ where
 /// signing that draws one, and `sign_out` leaves its output zeroized.
 pub fn short_draw_is_refused<C, H, const SIG_LEN: usize>()
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let short = |r: Result<(), SignatureError>| {
@@ -227,7 +231,7 @@ where
 /// can be what rejects the result.
 pub fn signature_length_and_range<C, H, const SK_LEN: usize, const SIG_LEN: usize>()
 where
-    C: Curve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let (pk, sk) = keygen_default::<C, H>().unwrap();
@@ -274,7 +278,7 @@ where
 fn keygen_out_default<C, H, const PK_LEN: usize>()
 -> Result<(ECDSAPublicKey<C, H>, ECDSAPrivateKey<C, H>), SignatureError>
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let mut sk = ECDSAPrivateKey::zeroized();
@@ -288,7 +292,11 @@ where
 pub fn keygen_out_suite<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>(
     below: SecurityStrength,
 ) where
-    C: Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<
+            PkUncompressed = [u8; PK_LEN],
+            ScalarBytes = [u8; SK_LEN],
+            Signature = [u8; SIG_LEN],
+        >,
     H: ECDSAHash + CollisionResistantHash,
 {
     let framework = TestFrameworkSignature::new();

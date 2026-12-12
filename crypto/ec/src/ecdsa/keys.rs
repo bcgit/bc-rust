@@ -1,11 +1,11 @@
 //! The ECDSA key types; the docs are on [`ECDSAPrivateKey`].
 
 use crate::curve::{
-    Curve, DECODE_STACK_FIXED, DECODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, ENCODE_STACK_PER_LIMB,
+    DECODE_STACK_FIXED, DECODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, ENCODE_STACK_PER_LIMB,
     KEYGEN_STACK_FIXED, KEYGEN_STACK_PER_LIMB, SecretScalar, keygen_scalar_into,
     private_key_from_be_bytes, public_point_wiped, scalar_is_filled, zero_scalar,
 };
-use crate::ecdsa::ecdsa::ECDSAHash;
+use crate::ecdsa::ecdsa::{ECDSACurve, ECDSAHash};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
 use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::traits::{
@@ -21,18 +21,18 @@ use core::marker::PhantomData;
 /// Section 2.3.7's integer-to-octet-string of `d`, `C::SCALAR_LEN` bytes, the same under every
 /// hash.
 ///
-/// ECDSA key types over any [`Curve`] and hash, and key-pair generation (FIPS 186-5 Section 6.2
+/// ECDSA key types over any [`ECDSACurve`] and hash, and key-pair generation (FIPS 186-5 Section 6.2
 /// and Appendix A.2.1). A key names the pairing it signs or verifies under,
 /// [`ECDSA<C, H>`](crate::ecdsa::ECDSA), so that `sk.sign(..)` and `pk.verify(..)` resolve
 /// without naming the algorithm at the call: `ECDSAPrivateKey<P256, SHA256>` is the
 /// ECDSA-P256-SHA256 key, spelled in full since the customary pairing is a convention that
 /// moves, and [`ECDSAPrivateKey::with_hash`] re-pairs the same key bytes with another hash.
-pub struct ECDSAPrivateKey<C: Curve, H: ECDSAHash> {
+pub struct ECDSAPrivateKey<C: ECDSACurve, H: ECDSAHash> {
     d: C::Scalar,
     _hash: PhantomData<H>,
 }
 
-impl<C: Curve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     /// The key `ECDSAPrivateKey::generate_out` writes into, so that `d` is reduced where it will live and never
     /// moved: `d = 0`, which is not a key. Until `keygen_out` fills it, it has no public key and
     /// signs nothing ([`KeyMaterialError::ActingOnZeroizedKey`]), and it is equal to no key that
@@ -81,7 +81,9 @@ impl<C: Curve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     }
 }
 
-impl<C: Curve, H: ECDSAHash + CollisionResistantHash> KeyPairGenerator for ECDSAPrivateKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash> KeyPairGenerator
+    for ECDSAPrivateKey<C, H>
+{
     type PublicKey = ECDSAPublicKey<C, H>;
     type Error = SignatureError;
 
@@ -106,7 +108,7 @@ impl<C: Curve, H: ECDSAHash + CollisionResistantHash> KeyPairGenerator for ECDSA
 
 impl<C, H: ECDSAHash, const SK_LEN: usize> PrivateKey<SK_LEN> for ECDSAPrivateKey<C, H>
 where
-    C: Curve<ScalarBytes = [u8; SK_LEN]>,
+    C: ECDSACurve<ScalarBytes = [u8; SK_LEN]>,
 {
     // `encode` converts in a wiped frame, whose conversion stages the bytes of `d`, and the array
     // it returns is written to the caller's slot, not staged above that frame. `encode_out`
@@ -148,13 +150,13 @@ where
 /// affine coordinates. Encoded as SEC 1 Section 2.3.3's uncompressed `04 || X || Y`,
 /// `C::PK_UNCOMPRESSED_LEN` bytes, the same under every hash; the compressed form is also
 /// accepted on decode.
-pub struct ECDSAPublicKey<C: Curve, H: ECDSAHash> {
+pub struct ECDSAPublicKey<C: ECDSACurve, H: ECDSAHash> {
     pub(in crate::ecdsa) x: C::Fe,
     pub(in crate::ecdsa) y: C::Fe,
     _hash: PhantomData<H>,
 }
 
-impl<C: Curve, H: ECDSAHash> ECDSAPublicKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> ECDSAPublicKey<C, H> {
     /// The same key under another hash, for verifying what was signed with it.
     pub fn with_hash<H2: ECDSAHash>(self) -> ECDSAPublicKey<C, H2> {
         ECDSAPublicKey { x: self.x, y: self.y, _hash: PhantomData }
@@ -163,7 +165,7 @@ impl<C: Curve, H: ECDSAHash> ECDSAPublicKey<C, H> {
 
 impl<C, H: ECDSAHash, const PK_LEN: usize> PublicKey<PK_LEN> for ECDSAPublicKey<C, H>
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN]>,
 {
     fn encode(&self) -> [u8; PK_LEN] {
         C::encode_uncompressed(&self.x, &self.y)
@@ -186,7 +188,7 @@ where
     }
 }
 
-impl<C: Curve, H: ECDSAHash> Display for ECDSAPublicKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> Display for ECDSAPublicKey<C, H> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         write!(
             f,
@@ -222,7 +224,7 @@ impl<C: Curve, H: ECDSAHash> Display for ECDSAPublicKey<C, H> {
 ///
 /// # Errors
 /// [`SignatureError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
-pub(crate) fn keygen<C: Curve, H: ECDSAHash + CollisionResistantHash>(
+pub(crate) fn keygen<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
     rng: &mut dyn RNG,
 ) -> Result<(ECDSAPublicKey<C, H>, ECDSAPrivateKey<C, H>), SignatureError> {
     in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
@@ -242,7 +244,7 @@ pub(crate) fn keygen<C: Curve, H: ECDSAHash + CollisionResistantHash>(
 ///
 /// # Errors
 /// As [`keygen`].
-pub(crate) fn keygen_out<C: Curve, H: ECDSAHash + CollisionResistantHash>(
+pub(crate) fn keygen_out<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
     rng: &mut dyn RNG,
     sk: &mut ECDSAPrivateKey<C, H>,
 ) -> Result<(), SignatureError> {
@@ -261,7 +263,7 @@ pub(crate) fn keygen_out<C: Curve, H: ECDSAHash + CollisionResistantHash>(
 // The derives would bound `H` as well as the fields, so these are written out: the hash is a
 // marker and takes no part in cloning, comparing or printing a key.
 
-impl<C: Curve, H: ECDSAHash> Clone for ECDSAPrivateKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> Clone for ECDSAPrivateKey<C, H> {
     fn clone(&self) -> Self {
         Self { d: self.d.clone(), _hash: PhantomData }
     }
@@ -270,7 +272,7 @@ impl<C: Curve, H: ECDSAHash> Clone for ECDSAPrivateKey<C, H> {
 /// The key's type and the identifier of its public key
 /// ([`bouncycastle_core::key_id::public_key_id`] of the SEC 1 uncompressed encoding), which is
 /// computed for it; nothing of the private key.
-impl<C: Curve, H: ECDSAHash> Debug for ECDSAPrivateKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> Debug for ECDSAPrivateKey<C, H> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         let encoded = self.pub_key().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
         let public: Option<&[u8]> = encoded.as_ref().map(|e| e.as_ref());
@@ -278,32 +280,32 @@ impl<C: Curve, H: ECDSAHash> Debug for ECDSAPrivateKey<C, H> {
     }
 }
 
-impl<C: Curve, H: ECDSAHash> PartialEq for ECDSAPrivateKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> PartialEq for ECDSAPrivateKey<C, H> {
     fn eq(&self, other: &Self) -> bool {
         self.d == other.d
     }
 }
 
-impl<C: Curve, H: ECDSAHash> Eq for ECDSAPrivateKey<C, H> {}
+impl<C: ECDSACurve, H: ECDSAHash> Eq for ECDSAPrivateKey<C, H> {}
 
-impl<C: Curve, H: ECDSAHash> Clone for ECDSAPublicKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> Clone for ECDSAPublicKey<C, H> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<C: Curve, H: ECDSAHash> Copy for ECDSAPublicKey<C, H> {}
+impl<C: ECDSACurve, H: ECDSAHash> Copy for ECDSAPublicKey<C, H> {}
 
-impl<C: Curve, H: ECDSAHash> Debug for ECDSAPublicKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> Debug for ECDSAPublicKey<C, H> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("ECDSAPublicKey").field("x", &self.x).field("y", &self.y).finish()
     }
 }
 
-impl<C: Curve, H: ECDSAHash> PartialEq for ECDSAPublicKey<C, H> {
+impl<C: ECDSACurve, H: ECDSAHash> PartialEq for ECDSAPublicKey<C, H> {
     fn eq(&self, other: &Self) -> bool {
         self.x == other.x && self.y == other.y
     }
 }
 
-impl<C: Curve, H: ECDSAHash> Eq for ECDSAPublicKey<C, H> {}
+impl<C: ECDSACurve, H: ECDSAHash> Eq for ECDSAPublicKey<C, H> {}

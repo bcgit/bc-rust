@@ -4,7 +4,7 @@ use bouncycastle_core::signature_key::{
 use bouncycastle_core::traits::CollisionResistantHash;
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_ec::curve::Curve;
+use bouncycastle_ec::ecdsa::ECDSACurve;
 use bouncycastle_ec::ecdsa::ECDSAHash;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
@@ -18,7 +18,7 @@ const MSG: &[u8] = b"a representative message for benchmarking ECDSA";
 /// and hash. The one-shots and the workers share the core, so one bench of each covers both.
 fn bench_curve<C, H, const SIG_LEN: usize>(c: &mut Criterion, group: &str)
 where
-    C: Curve<Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<Signature = [u8; SIG_LEN]>,
     H: ECDSAHash + CollisionResistantHash,
 {
     let (pk, sk) = ECDSAPrivateKey::<C, H>::generate(&mut DefaultRNG::default()).unwrap();

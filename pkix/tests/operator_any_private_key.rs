@@ -113,7 +113,7 @@ fn signs(
     }
 }
 
-fn ec<C: bouncycastle_ec::curve::Curve, const N: usize>(name: &str)
+fn ec<C: bouncycastle_ec::ecdsa::ECDSACurve, const N: usize>(name: &str)
 where
     ECDSA<C, SHA224>: PkixSignatureAlgorithm<N>,
     ECDSA<C, SHA256>: PkixSignatureAlgorithm<N>,

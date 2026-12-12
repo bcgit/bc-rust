@@ -1,4 +1,4 @@
-//! The curve as a type parameter: [`Curve`], implemented by the seven markers at the crate root,
+//! The curve as a type parameter: [`Curve`], implemented by the eight markers at the crate root,
 //! names a curve's arithmetic types and routes to its [`hazmat`](crate::hazmat) functions, so that
 //! a signature or key-agreement crate is written once over `C: Curve` and instantiated per curve.
 //! The constant-time arithmetic stays in the per-curve hazmat modules; nothing here computes, it

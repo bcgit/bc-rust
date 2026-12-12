@@ -195,8 +195,8 @@ pub fn result_is_pass(fields: &BTreeMap<String, String>) -> bool {
 use bouncycastle_core::signature_key::{OneShotSigningKey, OneShotVerifyingKey};
 use bouncycastle_core::traits::{CollisionResistantHash, PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ecdsa::ECDSACurve;
 use bouncycastle_ec::ecdsa::ECDSAHash;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_rng::DefaultRNG;
@@ -216,7 +216,7 @@ pub fn uncompressed_pk(qx: &[u8], qy: &[u8]) -> Vec<u8> {
 /// verification, every record's verdict as given.
 pub fn sigver<C, H, const PK_LEN: usize, const SIG_LEN: usize>(section: &str)
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN], Signature = [u8; SIG_LEN]>,
     H: ECDSAHash,
 {
     let width = C::SCALAR_LEN;
@@ -258,8 +258,12 @@ where
 /// `[curve,hash]` section under `ECDSA<C, H>`.
 pub fn siggen<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>(section: &str)
 where
-    C: Curve
-        + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve
+        + ECDSACurve<
+            PkUncompressed = [u8; PK_LEN],
+            ScalarBytes = [u8; SK_LEN],
+            Signature = [u8; SIG_LEN],
+        >,
     H: ECDSAHash + CollisionResistantHash,
 {
     let width = C::SCALAR_LEN;
@@ -300,7 +304,7 @@ where
 /// `ECDSA_PKV.rsp`'s `[curve]` section: public-key validation, every verdict as given.
 pub fn pkv<C, const PK_LEN: usize>(section: &str)
 where
-    C: Curve<PkUncompressed = [u8; PK_LEN]>,
+    C: ECDSACurve<PkUncompressed = [u8; PK_LEN]>,
 {
     let content = get_test_data("ECDSA_PKV.rsp");
     let records: Vec<Record> = parse_records(&content)
@@ -328,8 +332,12 @@ where
 /// through a signature under `d` verifying under `Q`.
 pub fn keypair<C, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>(section: &str)
 where
-    C: Curve
-        + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], Signature = [u8; SIG_LEN]>,
+    C: ECDSACurve
+        + ECDSACurve<
+            PkUncompressed = [u8; PK_LEN],
+            ScalarBytes = [u8; SK_LEN],
+            Signature = [u8; SIG_LEN],
+        >,
     H: ECDSAHash + CollisionResistantHash,
 {
     let width = C::SCALAR_LEN;

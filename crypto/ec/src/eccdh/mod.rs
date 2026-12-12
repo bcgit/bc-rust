@@ -1,5 +1,5 @@
 //! ECC CDH, the Elliptic Curve Cryptography Cofactor Diffie-Hellman primitive of SP 800-56A
-//! Rev. 3 Section 5.7.1.2, over seven curves, built on [`bouncycastle_ec`](crate)'s arithmetic, SEC 1
+//! Rev. 3 Section 5.7.1.2, over eight curves, built on [`bouncycastle_ec`](crate)'s arithmetic, SEC 1
 //! encodings and constant-time multipliers, written once over [`crate::curve::Curve`].
 //! The algorithm is [`ECCDH<C>`](eccdh::ECCDH) for a curve marker `C` from [`bouncycastle_ec`](crate),
 //! with a key pair of its own, generated on the private key type
@@ -103,27 +103,29 @@
 //! ```
 //!
 //! Every type is generic over the curve, a marker from [`bouncycastle_ec`](crate) (`P256`, `P384`,
-//! `P521`, `Secp256K1`, `Bp256r1`, `Bp384r1`, `Bp512r1`): the algorithm is
+//! `P521`, `Secp256K1`, `Bp256r1`, `Bp384r1`, `Bp512r1`, `CurveSM2`): the algorithm is
 //! [`ECCDH<C>`](eccdh::ECCDH), the keys [`ECCDHPublicKey<C>`](keys::ECCDHPublicKey) and
 //! [`ECCDHPrivateKey<C>`](keys::ECCDHPrivateKey), and code written once over `C: Curve` serves
-//! all seven.
+//! all eight.
 //!
 //! The keys over `P256`, `P384` and `P521` also carry the KEM roles, as the DHKEM of RFC 9180
 //! Section 4.1 over that curve; see `dhkem`.
 //!
 //! # Status
 //!
-//! Seven curves: P-256, P-384, P-521, secp256k1, brainpoolP256r1, brainpoolP384r1 and
-//! brainpoolP512r1, each with cofactor 1. SP 800-56A Rev. 3 approves the NIST curves for key
-//! agreement (Appendix D); secp256k1 and the brainpool curves are not in that list, so its
+//! Eight curves: P-256, P-384, P-521, secp256k1, brainpoolP256r1, brainpoolP384r1,
+//! brainpoolP512r1 and the SM2 curve, each with cofactor 1. SP 800-56A Rev. 3 approves the NIST
+//! curves for key agreement (Appendix D); secp256k1 and the brainpool curves are not in that list, so its
 //! procedures are applied to them by analogy, as SP 800-186 Appendix H allows the brainpool
 //! curves "for interoperability reasons" and secp256k1 "for blockchain-related applications".
-//! Every curve carries the X9.63 KDF and the
+//! Over the SM2 curve (`CurveSM2`) the primitive is the ECDHE of RFC 8998, raw `Z` only: it
+//! has no KDF variant here. Every other curve carries the X9.63 KDF and the
 //! concatenation KDF variants over the hash matched to its strength (SHA-256, SHA-384 or
 //! SHA-512), and P-256 the HKDF-SHA256 one; the raw
 //! `Z` is there for any other KDF. Not here: the
 //! key-agreement schemes of SP 800-56A Rev. 3 Section 6 and key confirmation, ECC MQV
-//! (Section 5.7.2.3), X25519/X448 (another curve form), and SM2 key exchange.
+//! (Section 5.7.2.3), X25519/X448 (another curve form), and the SM2 key exchange protocol of
+//! GB/T 32918.3.
 //!
 //! # Memory Usage
 //!
@@ -140,6 +142,7 @@
 //! | ECC CDH brainpoolP256r1  | 65              | 64                | 32              | 32                |
 //! | ECC CDH brainpoolP384r1  | 97              | 96                | 48              | 48                |
 //! | ECC CDH brainpoolP512r1  | 129             | 128               | 64              | 64                |
+//! | ECC CDH curveSM2         | 65              | 64                | 32              | 32                |
 //!
 //! Peak stack usage of each operation, in bytes, as the deepest frame chain from the
 //! `mem_usage_benches` harness's `measure` wrapper down (its own frame, which holds what the
@@ -160,6 +163,7 @@
 //! | brainpoolP256r1 | 5,832  | 7,096  |        |        |
 //! | brainpoolP384r1 | 7,416  | 9,160  |        |        |
 //! | brainpoolP512r1 | 9,000  | 11,240 |        |        |
+//! | curveSM2        | 6,136  | 7,176  |        |        |
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -183,8 +187,8 @@
 //!   depend on secret data, each on a condition that is public or that no valid input reaches:
 //!   Section 5.7.1.2 step 2's identity test, made after the intermediates are scrubbed and false
 //!   for every validated peer key and in-range `d`; the typing of an all-zero `Z` (`x_P = 0`, on
-//!   the curve for P-256, P-384 and P-521 only, and not arrangeable without `d`; the buffer
-//!   decides it, and skips the test while the caller's hazardous window is open); the one masked
+//!   the curve for P-256, P-384, P-521 and the SM2 curve only, and not arrangeable without `d`;
+//!   the buffer decides it, and skips the test while the caller's hazardous window is open); the one masked
 //!   decision of the private key's range check, which reveals whether the key loaded; and
 //!   `to_affine`'s identity branch at key generation and in `pub_key`, false for every valid
 //!   `d`. Of Section 5.7.1.2 step 4's destruction of intermediates, this module does its own

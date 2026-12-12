@@ -22,6 +22,7 @@
 //! `n`. Verified (not checked in) against 30,000 random trials plus the `(n-1)*(n-1)` worst case:
 //! the reduction never touches beyond a 9-limb accumulator, which is what `redc` uses.
 
+use crate::curve::{PublicScalar, ScalarFieldElement, SecretScalar};
 use bouncycastle_utils::ct;
 use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::nat;
@@ -360,6 +361,18 @@ fn reduce_once(limbs: [u64; 4]) -> [u64; 4] {
     result
 }
 
+/// The one conditional subtraction of `n`, of a borrowed value into `out`, in place: `out`
+/// takes `limbs - n`, and `limbs` is moved back in under the borrow's mask where the
+/// subtraction borrowed. For a secret value, so that no copy of it is staged in a return slot.
+fn reduce_once_into(limbs: &[u64; 4], out: &mut [u64; 4]) {
+    out.copy_from_slice(limbs);
+    let borrow = nat::sub_assign(out, &N_LIMBS);
+    let keep = Condition::<u64>::from_lsb(borrow);
+    for i in 0..4 {
+        keep.mov(limbs[i], &mut out[i]);
+    }
+}
+
 /// A scalar mod `n`, `< n`, held in `Secret` -- for a value that must never be handled in
 /// non-constant time: a private key `d`, or the per-signature secret `k`. There is deliberately no
 /// conversion from `SM2Scalar` to [`SM2PublicScalar`]: the crate's constant-time and
@@ -377,6 +390,15 @@ impl SM2Scalar {
     pub fn from_limbs(limbs: [u64; 4]) -> Self {
         let mut secret = Secret::<[u64; 4]>::new();
         *secret = reduce_once(limbs);
+        Self(secret)
+    }
+
+    /// As [`Self::from_limbs`], from limbs the caller holds (a `Secret`'s, usually): the
+    /// reduction is made in the new `Secret` itself, so no by-value copy of the value is staged
+    /// on the way. The returned scalar is moved out, which a move does not wipe.
+    pub fn from_borrowed_limbs(limbs: &[u64; 4]) -> Self {
+        let mut secret = Secret::<[u64; 4]>::new();
+        reduce_once_into(limbs, &mut secret);
         Self(secret)
     }
 
@@ -416,6 +438,111 @@ impl SM2PublicScalar {
     /// Returns the scalar's little-endian `u64` limbs, `< n`.
     pub fn to_limbs(&self) -> [u64; 4] {
         self.0
+    }
+
+    /// `self^-1 mod n` in **variable time**, as an [`SM2ScalarField`], or `0` for `0`: for a
+    /// public value only, which is why it is on this type and not on [`SM2ScalarField`], whose
+    /// `invert` is the constant-time one. See [`crate::inverse_vartime`].
+    pub fn invert_vartime(&self) -> SM2ScalarField {
+        SM2ScalarField::from_limbs(crate::inverse_vartime::mod_inverse(&self.0, &N_LIMBS))
+    }
+}
+
+impl SecretScalar for SM2Scalar {
+    type Limbs = [u64; 4];
+    type Bytes = [u8; 32];
+
+    fn from_limbs(limbs: [u64; 4]) -> Self {
+        SM2Scalar::from_limbs(limbs)
+    }
+
+    fn from_borrowed_limbs(limbs: &[u64; 4]) -> Self {
+        SM2Scalar::from_borrowed_limbs(limbs)
+    }
+
+    fn from_borrowed_limbs_into(limbs: &[u64; 4], out: &mut Self) {
+        reduce_once_into(limbs, &mut out.0);
+    }
+
+    fn from_be_bytes(bytes: &[u8; 32]) -> Self {
+        SM2Scalar::from_be_bytes(bytes)
+    }
+
+    fn to_be_bytes(&self) -> [u8; 32] {
+        SM2Scalar::to_be_bytes(self)
+    }
+
+    #[inline(never)]
+    fn to_be_bytes_into(&self, out: &mut [u8; 32]) {
+        crate::hazmat::sm2_sec1::be_bytes_from_limbs_into(self.limbs(), out)
+    }
+}
+
+impl ScalarFieldElement for SM2ScalarField {
+    type Limbs = [u64; 4];
+    type Secret = SM2Scalar;
+    const ZERO: Self = SM2ScalarField::ZERO;
+    const ONE: Self = SM2ScalarField::ONE;
+
+    fn from_limbs(limbs: [u64; 4]) -> Self {
+        SM2ScalarField::from_limbs(limbs)
+    }
+
+    fn to_limbs(&self) -> [u64; 4] {
+        SM2ScalarField::to_limbs(self)
+    }
+
+    fn is_zero(&self) -> Condition<u64> {
+        SM2ScalarField::is_zero(self)
+    }
+
+    fn zeroize(&mut self) {
+        SM2ScalarField::zeroize(self)
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        SM2ScalarField::add(self, other)
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        SM2ScalarField::sub(self, other)
+    }
+
+    fn negate(&self) -> Self {
+        SM2ScalarField::negate(self)
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        SM2ScalarField::mul(self, other)
+    }
+
+    fn square(&self) -> Self {
+        SM2ScalarField::square(self)
+    }
+
+    fn from_secret(secret: &SM2Scalar) -> Self {
+        SM2ScalarField::from_secret(secret)
+    }
+
+    fn invert(&self) -> Self {
+        SM2ScalarField::invert(self)
+    }
+}
+
+impl PublicScalar for SM2PublicScalar {
+    type Limbs = [u64; 4];
+    type Field = SM2ScalarField;
+
+    fn from_limbs(limbs: [u64; 4]) -> Self {
+        SM2PublicScalar::from_limbs(limbs)
+    }
+
+    fn to_limbs(&self) -> [u64; 4] {
+        SM2PublicScalar::to_limbs(self)
+    }
+
+    fn invert_vartime(&self) -> SM2ScalarField {
+        SM2PublicScalar::invert_vartime(self)
     }
 }
 

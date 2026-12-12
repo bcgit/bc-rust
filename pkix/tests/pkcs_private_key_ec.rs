@@ -39,7 +39,9 @@ fn written<K: ExportablePrivateKey>(key: &K) -> Vec<u8> {
 /// the public key OpenSSL gives for it, and each is written as a key that reads back.
 fn an_ec_key_of<C, const SK_LEN: usize, const PK_LEN: usize>(name: &str)
 where
-    C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+    C: NamedCurve
+        + bouncycastle_ec::ecdsa::ECDSACurve
+        + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
 {
     let (der, public) = (data(name), data(&format!("{name}-pub")));
     let info = PrivateKeyInfo::from_der(&der).unwrap();

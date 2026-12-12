@@ -223,6 +223,26 @@ pub fn keygen_out_suite<C, const PK_LEN: usize, const SK_LEN: usize, const SS_LE
     C: MatchedHash
         + Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], FeBytes = [u8; SS_LEN]>,
 {
+    let (zero, pk) = keygen_out_raw::<C, PK_LEN, SK_LEN, SS_LEN>(below);
+    let refused = |r: Result<(), KeyAgreementError>| {
+        matches!(r, Err(KeyAgreementError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey)))
+    };
+    let kdf = X963KDF::<C::Hash>::new();
+    let params = KDFParams::new(&kdf, b"unfilled", KeyLen::<32>);
+    assert!(refused(zero.agree(&pk, params).map(|_| ())));
+    let kdf = ConcatKDF::<C::Hash>::new();
+    let params = KDFParams::new(&kdf, b"unfilled", KeyLen::<32>);
+    assert!(refused(zero.agree(&pk, params).map(|_| ())));
+}
+
+/// [`keygen_out_suite`] without the KDF pairings, for a curve that has none: returns the
+/// unfilled key and a public key for the caller's further refusals.
+pub fn keygen_out_raw<C, const PK_LEN: usize, const SK_LEN: usize, const SS_LEN: usize>(
+    below: SecurityStrength,
+) -> (ECCDHPrivateKey<C>, ECCDHPublicKey<C>)
+where
+    C: Curve<PkUncompressed = [u8; PK_LEN], ScalarBytes = [u8; SK_LEN], FeBytes = [u8; SS_LEN]>,
+{
     fn keygen_out_default<C, const PK_LEN: usize>()
     -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KeyAgreementError>
     where
@@ -278,10 +298,5 @@ pub fn keygen_out_suite<C, const PK_LEN: usize, const SK_LEN: usize, const SS_LE
     ));
     let mut z = KeyMaterial::<SS_LEN>::new();
     assert!(refused(zero.agree_out(&pk, RawSharedSecret, &mut z).map(|_| ())));
-    let kdf = X963KDF::<C::Hash>::new();
-    let params = KDFParams::new(&kdf, b"unfilled", KeyLen::<32>);
-    assert!(refused(zero.agree(&pk, params).map(|_| ())));
-    let kdf = ConcatKDF::<C::Hash>::new();
-    let params = KDFParams::new(&kdf, b"unfilled", KeyLen::<32>);
-    assert!(refused(zero.agree(&pk, params).map(|_| ())));
+    (zero, pk)
 }

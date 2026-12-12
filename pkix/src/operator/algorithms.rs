@@ -57,9 +57,8 @@ mod ecdsa {
     use crate::asn1::Oid;
     use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
     use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
-    use bouncycastle_ec::curve::Curve;
     use bouncycastle_ec::ecdsa::der;
-    use bouncycastle_ec::ecdsa::{ECDSA, ECDSAHash};
+    use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash};
 
     use super::{insufficient, sealed};
     use crate::PkixError;
@@ -100,7 +99,7 @@ mod ecdsa {
     /// `r || s` through [`bouncycastle_ec::ecdsa::der`].
     impl<C, H, const SIG_LEN: usize> PkixSignatureAlgorithm<SIG_LEN> for ECDSA<C, H>
     where
-        C: Curve<Signature = [u8; SIG_LEN]>,
+        C: ECDSACurve<Signature = [u8; SIG_LEN]>,
         H: EcdsaWithSha2,
     {
         type Digest = H;

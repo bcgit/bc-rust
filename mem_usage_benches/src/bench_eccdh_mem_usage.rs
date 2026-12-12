@@ -42,7 +42,7 @@ use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::ec::curve::Curve;
 use bouncycastle::ec::dhkem::DHKEMCurve;
 use bouncycastle::ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
-use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 use bouncycastle::rng::DefaultRNG;
 
 /// Runs the operation under measurement out of line, so that its frames sit below one symbol
@@ -73,6 +73,7 @@ fn print_struct_sizes() {
     print_sizes::<Bp256r1>("brainpoolP256r1");
     print_sizes::<Bp384r1>("brainpoolP384r1");
     print_sizes::<Bp512r1>("brainpoolP512r1");
+    print_sizes::<CurveSM2>("curveSM2");
 }
 
 /// This exists that /usr/bin/time can be used to measure the base memory footprint of the cargo bench harness
@@ -248,6 +249,14 @@ fn bench_bp512r1_agree() {
     agree_bench::<Bp512r1, 129, 64, 64>("brainpoolP512r1");
 }
 
+fn bench_curvesm2_keygen() {
+    keygen_bench::<CurveSM2, 65>("curveSM2");
+}
+
+fn bench_curvesm2_agree() {
+    agree_bench::<CurveSM2, 65, 32, 32>("curveSM2");
+}
+
 fn main() {
     print_struct_sizes()
     // bench_do_nothing()
@@ -271,4 +280,6 @@ fn main() {
     // bench_bp384r1_agree()
     // bench_bp512r1_keygen()
     // bench_bp512r1_agree()
+    // bench_curvesm2_keygen()
+    // bench_curvesm2_agree()
 }

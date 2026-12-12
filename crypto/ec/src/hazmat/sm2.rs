@@ -48,6 +48,7 @@
 //! survives in two places: [`SM2FieldElement::add`] uses it to correct a carry out of the top
 //! limb, and `reduce`'s final fold uses it on the accumulator's top limb.
 
+use crate::curve::FieldElement;
 use bouncycastle_utils::ct;
 use bouncycastle_utils::ct::Condition;
 use bouncycastle_utils::nat;
@@ -99,6 +100,11 @@ impl SM2FieldElement {
     /// Returns the canonical little-endian `u64` limbs, `< p`.
     pub fn to_limbs(&self) -> [u64; 4] {
         self.0
+    }
+
+    /// [`Self::to_limbs`] into `out`, for a caller keeping the limbs in a `Secret`.
+    pub fn to_limbs_into(&self, out: &mut [u64; 4]) {
+        out.copy_from_slice(&self.0);
     }
 
     /// The limbs exactly as this type stores them: the canonical value itself, so this is
@@ -223,6 +229,56 @@ impl SM2FieldElement {
             }
         }
         result
+    }
+}
+
+impl FieldElement for SM2FieldElement {
+    type Limbs = [u64; 4];
+    const ZERO: Self = SM2FieldElement::ZERO;
+    const ONE: Self = SM2FieldElement::ONE;
+
+    fn from_limbs(limbs: [u64; 4]) -> Self {
+        SM2FieldElement::from_limbs(limbs)
+    }
+
+    fn to_limbs(&self) -> [u64; 4] {
+        SM2FieldElement::to_limbs(self)
+    }
+
+    fn to_limbs_into(&self, out: &mut [u64; 4]) {
+        SM2FieldElement::to_limbs_into(self, out)
+    }
+
+    fn is_zero(&self) -> Condition<u64> {
+        SM2FieldElement::is_zero(self)
+    }
+
+    fn zeroize(&mut self) {
+        SM2FieldElement::zeroize(self)
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        SM2FieldElement::add(self, other)
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        SM2FieldElement::sub(self, other)
+    }
+
+    fn negate(&self) -> Self {
+        SM2FieldElement::negate(self)
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        SM2FieldElement::mul(self, other)
+    }
+
+    fn square(&self) -> Self {
+        SM2FieldElement::square(self)
+    }
+
+    fn invert(&self) -> Self {
+        SM2FieldElement::invert(self)
     }
 }
 
