@@ -48,8 +48,12 @@ impl SM4Internal {
     /// buffer holding material only derived at a lower strength.
     ///
     /// Returns the key bytes as a fixed-size array, so that the length check and the conversion
-    /// the schedule needs are one and the same operation.
-    fn validate(key: &KeyMaterial<KEY_LEN>) -> Result<&[u8; KEY_LEN], SymmetricCipherError> {
+    /// the schedule needs are one and the same operation. `allow_weak` skips the strength check
+    /// and no other.
+    fn validate(
+        key: &KeyMaterial<KEY_LEN>,
+        allow_weak: bool,
+    ) -> Result<&[u8; KEY_LEN], SymmetricCipherError> {
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "SM4 requires a key of type KeyType::SymmetricCipherKey.",
@@ -60,7 +64,7 @@ impl SM4Internal {
         // conversion succeeds exactly when that is the whole 16 bytes, so it is the length check.
         let bytes: &[u8; KEY_LEN] =
             key.ref_to_bytes().try_into().map_err(|_| KeyMaterialError::InvalidLength)?;
-        if key.security_strength() < SecurityStrength::from_bytes(KEY_LEN) {
+        if !allow_weak && key.security_strength() < SecurityStrength::from_bytes(KEY_LEN) {
             return Err(KeyMaterialError::SecurityStrength(
                 "The provided key has a lower security strength than the SM4 key length implies.",
             )
@@ -76,7 +80,15 @@ impl SM4Internal {
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 16 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
     pub(in crate::sm4) fn new(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        let bytes = Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::sm4) fn keyed(
+        key: &KeyMaterial<KEY_LEN>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        let bytes = Self::validate(key, allow_weak)?;
         Ok(Self { rk: expand(bytes) })
     }
 
@@ -224,6 +236,10 @@ impl Algorithm for SM4Internal {
 impl KeyExpansion<KEY_LEN> for SM4Internal {
     fn new(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
         SM4Internal::new(key)
+    }
+
+    fn new_allow_weak(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        SM4Internal::keyed(key, true)
     }
 }
 

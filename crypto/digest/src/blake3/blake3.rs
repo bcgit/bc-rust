@@ -18,7 +18,9 @@ use bouncycastle_core::errors::{
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token, label_kdf_output};
 use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
+use bouncycastle_core::symmetric_key::{
+    FromAnyKeyMaterial, KeyStrength, MACGenerationKey, MACVerificationKey,
+};
 use bouncycastle_core::traits::{
     Algorithm, FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable, XOF,
     XOFOneShot, XOFSqueezer,
@@ -1283,6 +1285,14 @@ impl XOFSqueezer for BLAKE3DeriveKeySqueezer {
 #[derive(Clone)]
 pub struct BLAKE3KeyedHashKey {
     key_words: Secret<[u32; 8]>,
+    /// The strength of the material the key was made from, capped at the algorithm's 128 bits.
+    strength: SecurityStrength,
+}
+
+impl KeyStrength for BLAKE3KeyedHashKey {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
 }
 
 impl BLAKE3KeyedHashKey {
@@ -1293,7 +1303,9 @@ impl BLAKE3KeyedHashKey {
         key: &dyn KeyMaterialTrait,
         allow_weak_key: bool,
     ) -> Result<Self, MACError> {
-        let mut this = Self { key_words: Secret::new() };
+        let strength =
+            SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_128bit);
+        let mut this = Self { key_words: Secret::new(), strength };
         let checked = Self::read_key_words_in_own_frame(key, allow_weak_key, &mut this.key_words);
         wipe_stack_below::<KEY_WIPED_STACK_WORDS>();
         checked.map(|()| this.clone())

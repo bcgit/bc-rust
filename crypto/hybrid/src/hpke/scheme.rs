@@ -139,9 +139,10 @@ pub trait HPKE_AEAD: Sized + sealed::Sealed {
     /// Nk, the key length; 0 for [`ExportOnly`].
     const NK: usize;
 
-    /// The key object for the `NK` bytes the key schedule derived.
+    /// The key object for the `NK` bytes the key schedule derived, at `strength`, the suite's.
     #[doc(hidden)]
-    fn from_key_bytes(key: &[u8]) -> Result<Self, SymmetricCipherError>;
+    fn from_key_bytes(key: &[u8], strength: SecurityStrength)
+    -> Result<Self, SymmetricCipherError>;
 }
 
 /// An [`HPKE_AEAD`] that encrypts: every one but [`ExportOnly`].
@@ -167,12 +168,17 @@ pub trait HPKECipher: HPKE_AEAD {
     ) -> Result<usize, SymmetricCipherError>;
 }
 
-/// The key object of `K` over `key`, typed as `K` requires and at the strength its length
-/// carries. The suite's own strength is what [`HPKEContext::export_out`] reports; this key never
-/// leaves the context.
-fn aead_key<K: FromKeyMaterial<N>, const N: usize>(key: &[u8]) -> Result<K, SymmetricCipherError> {
-    let key = KeyMaterial::<N>::from_bytes_as_type(key, K::KEY_TYPE)?;
-    K::from_key_material(&key)
+/// The key object of `K` over `key`, typed as `K` requires, at `strength`, the suite's, which
+/// may be below the AEAD's own: the key is derived from the KEM's shared secret and has no more.
+fn aead_key<K: FromKeyMaterial<N>, const N: usize>(
+    key: &[u8],
+    strength: SecurityStrength,
+) -> Result<K, SymmetricCipherError> {
+    let mut key = KeyMaterial::<N>::from_bytes_as_type(key, K::KEY_TYPE)?;
+    if key.security_strength() > strength {
+        key.set_security_strength(strength)?;
+    }
+    K::from_key_material_allow_weak(&key)
 }
 
 impl sealed::Sealed for AES128Key<GCM> {}
@@ -180,8 +186,11 @@ impl HPKE_AEAD for AES128Key<GCM> {
     const AEAD_ID: u16 = 0x0001;
     const NK: usize = 16;
 
-    fn from_key_bytes(key: &[u8]) -> Result<Self, SymmetricCipherError> {
-        aead_key::<Self, 16>(key)
+    fn from_key_bytes(
+        key: &[u8],
+        strength: SecurityStrength,
+    ) -> Result<Self, SymmetricCipherError> {
+        aead_key::<Self, 16>(key, strength)
     }
 }
 
@@ -212,8 +221,11 @@ impl HPKE_AEAD for AES256Key<GCM> {
     const AEAD_ID: u16 = 0x0002;
     const NK: usize = 32;
 
-    fn from_key_bytes(key: &[u8]) -> Result<Self, SymmetricCipherError> {
-        aead_key::<Self, 32>(key)
+    fn from_key_bytes(
+        key: &[u8],
+        strength: SecurityStrength,
+    ) -> Result<Self, SymmetricCipherError> {
+        aead_key::<Self, 32>(key, strength)
     }
 }
 
@@ -244,8 +256,11 @@ impl HPKE_AEAD for ChaCha20Poly1305Key {
     const AEAD_ID: u16 = 0x0003;
     const NK: usize = 32;
 
-    fn from_key_bytes(key: &[u8]) -> Result<Self, SymmetricCipherError> {
-        aead_key::<Self, 32>(key)
+    fn from_key_bytes(
+        key: &[u8],
+        strength: SecurityStrength,
+    ) -> Result<Self, SymmetricCipherError> {
+        aead_key::<Self, 32>(key, strength)
     }
 }
 
@@ -282,7 +297,10 @@ impl HPKE_AEAD for ExportOnly {
     const AEAD_ID: u16 = 0xFFFF;
     const NK: usize = 0;
 
-    fn from_key_bytes(_key: &[u8]) -> Result<Self, SymmetricCipherError> {
+    fn from_key_bytes(
+        _key: &[u8],
+        _strength: SecurityStrength,
+    ) -> Result<Self, SymmetricCipherError> {
         Ok(ExportOnly)
     }
 }
@@ -519,9 +537,13 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
         } else {
             H::HMAC_MAX_SECURITY_STRENGTH
         };
+        // The exporter secret has the suite's strength, not what its length could carry.
+        if exporter_secret.security_strength() > strength {
+            exporter_secret.set_security_strength(strength).expect("a strength lowered");
+        }
         // return Context<ROLE>(key, base_nonce, 0, exporter_secret)
         Ok(Self {
-            aead: A::from_key_bytes(&key[..A::NK])?,
+            aead: A::from_key_bytes(&key[..A::NK], strength)?,
             base_nonce,
             seq: 0,
             exporter_secret,
@@ -1162,5 +1184,25 @@ mod tests {
         // The export interface is not bounded by it.
         let mut exported = KeyMaterial::<32>::new();
         assert_eq!(sender.export_out(b"", &mut exported), 32);
+    }
+
+    /// The AEAD key and the exporter secret carry the suite's strength, the KEM's here, not
+    /// what a 32-byte key and a 64-byte secret could.
+    #[test]
+    fn the_derived_keys_have_the_suites_strength() {
+        use bouncycastle_core::symmetric_key::KeyStrength;
+
+        let params = HPKEParams::new(b"");
+        let context: HPKEContext<Sender, SHA512, AES256Key<GCM>> =
+            HPKEContext::key_schedule::<TestKem>(false, &[1u8; 32], &params).unwrap();
+        assert_eq!(context.strength, SecurityStrength::_128bit);
+        assert_eq!(context.aead.security_strength(), SecurityStrength::_128bit);
+        assert_eq!(context.exporter_secret.security_strength(), SecurityStrength::_128bit);
+        assert_eq!(context.export::<64>(b"").security_strength(), SecurityStrength::_128bit);
+
+        let params = HPKEParams::new(b"");
+        let context: HPKEContext<Sender, SHA512, ChaCha20Poly1305Key> =
+            HPKEContext::key_schedule::<TestKem>(false, &[1u8; 32], &params).unwrap();
+        assert_eq!(context.aead.security_strength(), SecurityStrength::_128bit);
     }
 }

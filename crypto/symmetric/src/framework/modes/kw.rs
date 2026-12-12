@@ -154,8 +154,10 @@
 //! SP 800-38F Appendix A.2: "the generation and management of the KEK should be at least as
 //! strong cryptographically as any key that it protects". The wrapped data is plain bytes with no
 //! security strength attached, so this mode cannot check it; it is the caller's responsibility.
-//! The KEK itself must be a `SymmetricCipherKey` at least as strong as the permutation's
-//! `MAX_SECURITY_STRENGTH`, which the key's constructor enforces.
+//! The KEK itself must be a `SymmetricCipherKey`, and `from_key_material` takes one only if it
+//! is at least as strong as the permutation's `MAX_SECURITY_STRENGTH`. A KEK made by
+//! `from_key_material_allow_weak` may be weaker, and reports the strength it has
+//! (`KeyStrength::security_strength`): compare that with what it is to protect.
 //!
 //! ## The length limits are part of the security argument
 //!
@@ -341,7 +343,7 @@ where
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::KW_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }
@@ -396,7 +398,7 @@ where
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::KW_INV_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         InverseCipher::new(perm)
     }
 }

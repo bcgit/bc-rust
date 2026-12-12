@@ -12,6 +12,7 @@
 //! * **Construction**, for keys the process holds: [`FromKeyMaterial`] for a key of exactly
 //!   `KEY_LEN` bytes, [`FromAnyKeyMaterial`] for a construction that accepts any byte string.
 //!   A key that lives in a hardware token implements neither; it has its own way in.
+//!   [`KeyStrength`] is the strength the key then operates at, its material's.
 //! * **Roles**, one trait per direction: [`AEADEncryptionKey`] / [`AEADDecryptionKey`], their
 //!   declared-length forms [`AEADDeclaredEncryptionKey`] / [`AEADDeclaredDecryptionKey`] for a mode that must
 //!   know the lengths up front, [`AEADInPlaceEncryptionKey`] / [`AEADInPlaceDecryptionKey`] for a
@@ -57,6 +58,7 @@ use crate::errors::{KeyMaterialError, MACError, SymmetricCipherError};
 use crate::key_material::SecretVec;
 use crate::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 pub use crate::provided::{decrypt_detached_inplace, encrypt_detached_inplace};
+use crate::security_strength::SecurityStrength;
 #[cfg(feature = "alloc")]
 use crate::traits::AEADEncryptedTuple;
 use crate::traits::{
@@ -73,7 +75,7 @@ use bouncycastle_utils::secret::Secret;
 /// Implemented per concrete key length (`AES128Key<M>` implements `FromKeyMaterial<16>`), because
 /// a `KeyMaterial<N>` argument cannot be sized from an associated constant on stable Rust; the
 /// fixed-capacity argument is what makes a wrong-length key a compile error.
-pub trait FromKeyMaterial<const KEY_LEN: usize>: Sized {
+pub trait FromKeyMaterial<const KEY_LEN: usize>: Sized + KeyStrength {
     /// The [`KeyType`] the material must carry: [`KeyType::SymmetricCipherKey`] for a cipher key,
     /// [`KeyType::MACKey`] for a MAC built on a cipher. A mode-bound key takes it from its mode.
     const KEY_TYPE: KeyType;
@@ -86,6 +88,20 @@ pub trait FromKeyMaterial<const KEY_LEN: usize>: Sized {
     /// [`Self::KEY_TYPE`], carries a security strength below the key length, or fails the
     /// algorithm's own key checks.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError>;
+
+    /// As [`from_key_material`](Self::from_key_material) without the strength check, for a
+    /// protocol whose key is as strong as what it was derived from and not as its length: a
+    /// TLS 1.3 traffic key of 256 bits under a key exchange of 128. Every implementor has it,
+    /// a MAC mode's key (CMAC, GMAC) and a key-wrap key included. The key is taken at the
+    /// strength it has, and that, never the algorithm's, is what the key object reports
+    /// ([`KeyStrength`]). The key type and the algorithm's own key checks hold as they do there.
+    ///
+    /// # Errors
+    /// [`SymmetricCipherError::KeyMaterialError`] if the key is not of type
+    /// [`Self::KEY_TYPE`] or fails the algorithm's own key checks.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<KEY_LEN>,
+    ) -> Result<Self, SymmetricCipherError>;
 
     /// Draws `KEY_LEN` bytes from `rng`, tags them [`Self::KEY_TYPE`] and constructs the key. The
     /// material carries the RNG's security strength, so an RNG instantiated below the key's
@@ -103,9 +119,10 @@ pub trait FromKeyMaterial<const KEY_LEN: usize>: Sized {
 /// Construction of a key object from key material of any length: HMAC and KMAC accept any byte
 /// string as a key, so [`FromKeyMaterial`] does not fit them.
 ///
-/// This is the only constructor with a weak-key form. A key built on a cipher takes a full-length
-/// cipher key through [`FromKeyMaterial`] and the cipher's own policy, with no exemption.
-pub trait FromAnyKeyMaterial: Sized {
+/// Its weak-key form takes a key of any strength and of any length; [`FromKeyMaterial`]'s takes
+/// one of any strength, at the cipher's length and under the cipher's own key checks. Either
+/// way the key object operates at the strength of its material ([`KeyStrength`]).
+pub trait FromAnyKeyMaterial: Sized + KeyStrength {
     /// Checks the key type and that the key's security strength meets the construction's, then
     /// does the construction's per-key work once.
     ///
@@ -114,7 +131,9 @@ pub trait FromAnyKeyMaterial: Sized {
     fn from_key_material(key: &dyn KeyMaterialTrait) -> Result<Self, MACError>;
 
     /// As [`from_key_material`](Self::from_key_material) without the strength check, for a
-    /// protocol that calls for a weak or all-zero key such as an absent HKDF salt.
+    /// protocol that calls for a weak or all-zero key such as an absent HKDF salt. The key is
+    /// taken at the strength it has, and that, never the algorithm's, is what the key object
+    /// reports ([`KeyStrength`]).
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the key type is wrong.
@@ -127,6 +146,15 @@ pub trait FromAnyKeyMaterial: Sized {
     /// [`MACError::KeyMaterialError`] if the RNG fails or its strength is below the
     /// construction's.
     fn generate(rng: &mut dyn RNG) -> Result<Self, MACError>;
+}
+
+/// The security strength a key object operates at: that of the material it was made from,
+/// capped by its algorithm's maximum. A key made by `from_key_material` reports the algorithm's
+/// maximum; one made by `from_key_material_allow_weak` from weaker material reports the
+/// material's, which may be [`SecurityStrength::None`].
+pub trait KeyStrength {
+    /// The strength this key operates at.
+    fn security_strength(&self) -> SecurityStrength;
 }
 
 // The lengths are const generics on the role traits rather than associated constants, because

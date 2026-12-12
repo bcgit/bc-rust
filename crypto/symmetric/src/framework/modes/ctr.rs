@@ -40,6 +40,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{ElectronicCodeBook, KeyExpansion, Mode, SymmetricDecryptMode, SymmetricEncryptMode};
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
@@ -50,7 +51,7 @@
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
 //! // `CTR`'s defaults: a 12-byte nonce, leaving a 4-byte counter on a 16-byte block.
-//! let state = <CTR<12, 16> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <CTR<12, 16> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //!
 //! let plaintext = b"the quick brown fox!!";
 //! let mut data = *plaintext;
@@ -68,6 +69,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{ElectronicCodeBook, KeyExpansion, Mode, SymmetricDecryptMode, SymmetricEncryptMode};
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
@@ -77,7 +79,7 @@
 //!
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <CTR<12, 16> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <CTR<12, 16> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //! let mut data = [0x5Au8; 40];
 //!
 //! let (nonce, mut encryptor) =
@@ -103,6 +105,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{ElectronicCodeBook, KeyExpansion, Mode, SymmetricDecryptMode, SymmetricEncryptMode};
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
@@ -112,7 +115,7 @@
 //!
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <CTR<12, 16> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <CTR<12, 16> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //! let mut data = [0x5Au8; 40];
 //! let (nonce, mut encryptor) =
 //!     CTR::<12, 16>::encrypt_init(&state, &mut HashDRBG_SHA512::new_from_os()).expect("nonce draw");
@@ -149,6 +152,7 @@ use bouncycastle_core::hazmat::{
     BlockPermutation, ElectronicCodeBook, Mode, SymmetricDecryptMode, SymmetricEncryptMode,
 };
 use bouncycastle_core::key_material::KeyType;
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_utils::secret::Secret;
 
@@ -185,7 +189,7 @@ impl<P: Clone + ModeNames, const NONCE_LEN: usize, const BLOCK_LEN: usize> Mode<
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::CTR_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }
@@ -263,6 +267,7 @@ where
 ///
 /// ```
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{ElectronicCodeBook, KeyExpansion, Mode, SymmetricEncryptMode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -273,9 +278,9 @@ where
 /// let perm = ToyBlockCipher::new(&key).unwrap();
 /// let mut rng = HashDRBG_SHA512::new_from_os();
 /// // 4-byte counter
-/// let _ = CTR::<12>::encrypt_init(&<CTR<12> as Mode<ToyBlockCipher>>::key_state(perm.clone()), &mut rng).unwrap();
+/// let _ = CTR::<12>::encrypt_init(&<CTR<12> as Mode<ToyBlockCipher>>::key_state(perm.clone(), ToyBlockCipher::MAX_SECURITY_STRENGTH), &mut rng).unwrap();
 /// // 1-byte counter
-/// let _ = CTR::<15>::encrypt_init(&<CTR<15> as Mode<ToyBlockCipher>>::key_state(perm), &mut rng).unwrap();
+/// let _ = CTR::<15>::encrypt_init(&<CTR<15> as Mode<ToyBlockCipher>>::key_state(perm, ToyBlockCipher::MAX_SECURITY_STRENGTH), &mut rng).unwrap();
 /// ```
 pub type CTRWorker<'k, P, Dir, const BLOCK_LEN: usize, const INIT_DATA_LEN: usize> =
     StreamCipher<CTRKeyStream<'k, P, BLOCK_LEN, INIT_DATA_LEN>, Dir, INIT_DATA_LEN, BLOCK_LEN>;

@@ -303,6 +303,7 @@ mod tests {
     use bouncycastle_core::errors::KeyMaterialError;
     use bouncycastle_core::key_material::KeyMaterialTrait;
     use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::symmetric_key::KeyStrength;
     use bouncycastle_core::traits::Algorithm;
 
     const MOCK_KEK_LEN: usize = 16;
@@ -314,6 +315,13 @@ mod tests {
     /// XORs `S` with the repeated KEK.
     struct MockKeyWrapKey {
         kek: [u8; MOCK_KEK_LEN],
+        strength: SecurityStrength,
+    }
+
+    impl KeyStrength for MockKeyWrapKey {
+        fn security_strength(&self) -> SecurityStrength {
+            self.strength
+        }
     }
 
     /// The worker: the KEK bytes, borrowed.
@@ -332,13 +340,23 @@ mod tests {
         fn from_key_material(
             kek: &KeyMaterial<MOCK_KEK_LEN>,
         ) -> Result<Self, SymmetricCipherError> {
-            if kek.key_type() != KeyType::SymmetricCipherKey {
-                Err(KeyMaterialError::InvalidKeyType("KEK must be a SymmetricCipherKey"))?
-            }
             if kek.security_strength() < MockKeyWrap::MAX_SECURITY_STRENGTH {
                 Err(KeyMaterialError::SecurityStrength("KEK is weaker than the algorithm"))?
             }
-            Ok(Self { kek: kek.ref_to_bytes().try_into().unwrap() })
+            Self::from_key_material_allow_weak(kek)
+        }
+
+        fn from_key_material_allow_weak(
+            kek: &KeyMaterial<MOCK_KEK_LEN>,
+        ) -> Result<Self, SymmetricCipherError> {
+            if kek.key_type() != KeyType::SymmetricCipherKey {
+                Err(KeyMaterialError::InvalidKeyType("KEK must be a SymmetricCipherKey"))?
+            }
+            let strength = SecurityStrength::weaker_of(
+                kek.security_strength(),
+                MockKeyWrap::MAX_SECURITY_STRENGTH,
+            );
+            Ok(Self { kek: kek.ref_to_bytes().try_into().unwrap(), strength })
         }
     }
 

@@ -14,7 +14,6 @@
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
-use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::KDF;
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
@@ -216,14 +215,12 @@ where
     Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
 {
     // The scheme and the key wrap are the message's to pair, and a 256-bit key wrap over
-    // P-256 is a common pairing. The key wrap takes a key at its length's strength, so the
-    // derived key is given that.
-    do_hazardous_operations(&mut kek, |kek| {
-        kek.set_key_type(KeyType::SymmetricCipherKey)?;
-        kek.set_security_strength(SecurityStrength::from_bits(8 * KEK_LEN))
-    })
-    .map_err(KDFError::from)?;
-    AesKeyWrap::from_key_material(&kek)
+    // P-256 is a common pairing. The derived key keeps the strength the KDF gave it, and the
+    // key wrap takes it at that. Only its type is set, in a window because a key the KDF
+    // typed `Unknown` is not otherwise retyped.
+    do_hazardous_operations(&mut kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
+        .map_err(KDFError::from)?;
+    AesKeyWrap::from_key_material_allow_weak(&kek)
 }
 
 /// The encoding of the AES key wrap's identifier, the scheme's parameters, and its length.
@@ -456,5 +453,26 @@ impl<K: KeyAgreePrivateKey> KeyAgreeKeyUnwrapper for KeyAgreeRecipientKeyUnwrapp
             24 => unwrap_at::<K, 24>(self.sk, &kdf, encrypted, out),
             _ => unwrap_at::<K, 32>(self.sk, &kdf, encrypted, out),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::symmetric_key::KeyStrength;
+
+    /// The key wrap takes a derived key at the strength it came with, not its length's.
+    #[test]
+    fn the_key_wrap_has_the_derived_keys_strength() {
+        let full = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::CryptographicRandom)
+            .unwrap();
+        let mut kek = full.clone();
+        kek.set_security_strength(SecurityStrength::_128bit).unwrap();
+        assert_eq!(aes_key_wrap(kek).unwrap().security_strength(), SecurityStrength::_128bit);
+        assert_eq!(aes_key_wrap(full).unwrap().security_strength(), SecurityStrength::_256bit);
+
+        let unknown = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::Unknown).unwrap();
+        assert_eq!(aes_key_wrap(unknown).unwrap().security_strength(), SecurityStrength::None);
     }
 }

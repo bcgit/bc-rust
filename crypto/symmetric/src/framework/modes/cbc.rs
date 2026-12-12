@@ -29,6 +29,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{BlockDecryptMode, BlockEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -38,7 +39,7 @@
 //!
 //! let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <CBC<Blocks> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <CBC<Blocks> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //! let mut rng = HashDRBG_SHA512::new_from_os();
 //!
 //! // Three whole blocks: the workers take `&mut [[u8; 16]]`, so a partial block cannot be
@@ -61,6 +62,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{BlockDecryptMode, BlockEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
@@ -70,7 +72,7 @@
 //!
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x07; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <CBC<Blocks> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <CBC<Blocks> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //!
 //! let (iv, mut encryptor) =
 //!     CBC::<Blocks>::encrypt_init(&state, &mut HashDRBG_SHA512::new_from_os()).expect("iv draw");
@@ -145,7 +147,7 @@ impl<P: Clone + ModeNames, X> Mode<P> for CBC<X> {
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::CBC_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }

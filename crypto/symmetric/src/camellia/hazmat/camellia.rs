@@ -65,8 +65,9 @@ impl<P: CamelliaParams> CamelliaInternal<P> {
     /// strength.
     ///
     /// Takes `&dyn KeyMaterialTrait` so the three constructors, whose `KeyMaterial<N>` capacities
-    /// differ, can share one implementation.
-    fn validate(key: &dyn KeyMaterialTrait) -> Result<(), SymmetricCipherError> {
+    /// differ, can share one implementation. `allow_weak` skips the strength check and no
+    /// other.
+    fn validate(key: &dyn KeyMaterialTrait, allow_weak: bool) -> Result<(), SymmetricCipherError> {
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "Camellia requires a key of type KeyType::SymmetricCipherKey.",
@@ -76,7 +77,7 @@ impl<P: CamelliaParams> CamelliaInternal<P> {
         if key.key_len() != P::KEY_LEN {
             return Err(KeyMaterialError::InvalidLength.into());
         }
-        if key.security_strength() < SecurityStrength::from_bytes(P::KEY_LEN) {
+        if !allow_weak && key.security_strength() < SecurityStrength::from_bytes(P::KEY_LEN) {
             return Err(KeyMaterialError::SecurityStrength(
                 "The provided key has a lower security strength than the Camellia key length \
                  implies.",
@@ -170,7 +171,15 @@ impl Camellia128Internal {
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 16 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
     pub(in crate::camellia) fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::camellia) fn keyed(
+        key: &KeyMaterial<16>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         Ok(Self { schedule: expand::<Camellia128Params>(key.ref_to_bytes()) })
     }
 }
@@ -183,7 +192,15 @@ impl Camellia192Internal {
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 24 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
     pub(in crate::camellia) fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::camellia) fn keyed(
+        key: &KeyMaterial<24>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         Ok(Self { schedule: expand::<Camellia192Params>(key.ref_to_bytes()) })
     }
 }
@@ -196,7 +213,15 @@ impl Camellia256Internal {
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 32 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
     pub(in crate::camellia) fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::camellia) fn keyed(
+        key: &KeyMaterial<32>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         Ok(Self { schedule: expand::<Camellia256Params>(key.ref_to_bytes()) })
     }
 }
@@ -228,6 +253,10 @@ impl KeyExpansion<16> for Camellia128Internal {
     fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
         Camellia128Internal::new(key)
     }
+
+    fn new_allow_weak(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
+        Camellia128Internal::keyed(key, true)
+    }
 }
 
 impl BlockPermutation<BLOCK_LEN> for Camellia128Internal {
@@ -255,6 +284,10 @@ impl KeyExpansion<24> for Camellia192Internal {
     fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
         Camellia192Internal::new(key)
     }
+
+    fn new_allow_weak(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
+        Camellia192Internal::keyed(key, true)
+    }
 }
 
 impl BlockPermutation<BLOCK_LEN> for Camellia192Internal {
@@ -281,6 +314,10 @@ impl BlockPermutation<BLOCK_LEN> for Camellia192Internal {
 impl KeyExpansion<32> for Camellia256Internal {
     fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
         Camellia256Internal::new(key)
+    }
+
+    fn new_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
+        Camellia256Internal::keyed(key, true)
     }
 }
 

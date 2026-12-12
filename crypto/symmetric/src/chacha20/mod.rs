@@ -71,7 +71,7 @@
 //!
 //! | Type | In-memory size (bytes) |
 //! |------|------------------------|
-//! | [`ChaCha20Key`] | 32 |
+//! | [`ChaCha20Key`] | 36 |
 //! | [`ChaCha20`] | 104 |
 //! | [`hazmat::ChaCha20KeyStream`] | 32 |
 //!
@@ -105,9 +105,10 @@ use crate::stream::hazmat::stream_cipher_over;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
-    FromKeyMaterial, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    FromKeyMaterial, KeyStrength, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{RNG, RNGExt};
 use hazmat::{ChaCha20KeyState, ChaCha20KeyStream};
@@ -164,7 +165,21 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Key {
     /// * [`KeyMaterialError::SecurityStrength`](bouncycastle_core::errors::KeyMaterialError::SecurityStrength)
     ///   if the key carries a strength below 256 bits.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        Ok(Self { state: ChaCha20KeyState::new(key)? })
+        Ok(Self { state: ChaCha20KeyState::new(key, false)? })
+    }
+
+    /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
+    /// taken at the strength it carries, which [`KeyStrength::security_strength`] then reports.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<KEY_LEN>,
+    ) -> Result<Self, SymmetricCipherError> {
+        Ok(Self { state: ChaCha20KeyState::new(key, true)? })
+    }
+}
+
+impl KeyStrength for ChaCha20Key {
+    fn security_strength(&self) -> SecurityStrength {
+        self.state.strength
     }
 }
 

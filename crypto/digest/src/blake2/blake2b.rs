@@ -8,7 +8,9 @@ use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
+use bouncycastle_core::symmetric_key::{
+    FromAnyKeyMaterial, KeyStrength, MACGenerationKey, MACVerificationKey,
+};
 use bouncycastle_core::traits::{
     FinishToken, Hash, HashOneShot, MACGenerator, MACVerifier, RNG, Suspendable,
 };
@@ -462,6 +464,14 @@ pub struct BLAKE2b_512_MACKey {
     /// The engine after keyed initialisation: h with kk bound into p[0], t = 0, and the padded
     /// key block `d[0]` in the buffer.
     core: Blake2bCore,
+    /// The strength of the material the key was made from, capped at the algorithm's.
+    strength: SecurityStrength,
+}
+
+impl KeyStrength for BLAKE2b_512_MACKey {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
 }
 
 impl BLAKE2b_512_MACKey {
@@ -488,7 +498,9 @@ impl BLAKE2b_512_MACKey {
         if key.key_len() == 0 || key.key_len() > MAX_KK {
             return Err(MACError::InvalidLength("BLAKE2b key must be 1 to 64 bytes"));
         }
-        Ok(Self { core: Blake2bCore::new_keyed(key.ref_to_bytes()) })
+        let strength =
+            SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_256bit);
+        Ok(Self { core: Blake2bCore::new_keyed(key.ref_to_bytes()), strength })
     }
 }
 

@@ -64,8 +64,9 @@ impl<P: ARIAParams> ARIAInternal<P> {
     /// strength.
     ///
     /// Takes `&dyn KeyMaterialTrait` so the three constructors, whose `KeyMaterial<N>` capacities
-    /// differ, can share one implementation.
-    fn validate(key: &dyn KeyMaterialTrait) -> Result<(), SymmetricCipherError> {
+    /// differ, can share one implementation. `allow_weak` skips the strength check and no
+    /// other.
+    fn validate(key: &dyn KeyMaterialTrait, allow_weak: bool) -> Result<(), SymmetricCipherError> {
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "ARIA requires a key of type KeyType::SymmetricCipherKey.",
@@ -75,7 +76,7 @@ impl<P: ARIAParams> ARIAInternal<P> {
         if key.key_len() != P::KEY_LEN {
             return Err(KeyMaterialError::InvalidLength.into());
         }
-        if key.security_strength() < SecurityStrength::from_bytes(P::KEY_LEN) {
+        if !allow_weak && key.security_strength() < SecurityStrength::from_bytes(P::KEY_LEN) {
             return Err(KeyMaterialError::SecurityStrength(
                 "The provided key has a lower security strength than the ARIA key length implies.",
             )
@@ -173,7 +174,15 @@ impl ARIA128Internal {
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 16 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
     pub(in crate::aria) fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::aria) fn keyed(
+        key: &KeyMaterial<16>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         Ok(Self { schedule: expand::<ARIA128Params>(key.ref_to_bytes()) })
     }
 }
@@ -182,7 +191,15 @@ impl ARIA192Internal {
     /// Expands a 24-byte key into the ARIA-192 round keys. See [`KeyExpansion::new`] for the error
     /// cases.
     pub(in crate::aria) fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::aria) fn keyed(
+        key: &KeyMaterial<24>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         Ok(Self { schedule: expand::<ARIA192Params>(key.ref_to_bytes()) })
     }
 }
@@ -191,7 +208,15 @@ impl ARIA256Internal {
     /// Expands a 32-byte key into the ARIA-256 round keys. See [`KeyExpansion::new`] for the error
     /// cases.
     pub(in crate::aria) fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::aria) fn keyed(
+        key: &KeyMaterial<32>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         Ok(Self { schedule: expand::<ARIA256Params>(key.ref_to_bytes()) })
     }
 }
@@ -223,6 +248,10 @@ impl KeyExpansion<16> for ARIA128Internal {
     fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
         ARIA128Internal::new(key)
     }
+
+    fn new_allow_weak(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
+        ARIA128Internal::keyed(key, true)
+    }
 }
 
 impl BlockPermutation<BLOCK_LEN> for ARIA128Internal {
@@ -250,6 +279,10 @@ impl KeyExpansion<24> for ARIA192Internal {
     fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
         ARIA192Internal::new(key)
     }
+
+    fn new_allow_weak(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
+        ARIA192Internal::keyed(key, true)
+    }
 }
 
 impl BlockPermutation<BLOCK_LEN> for ARIA192Internal {
@@ -276,6 +309,10 @@ impl BlockPermutation<BLOCK_LEN> for ARIA192Internal {
 impl KeyExpansion<32> for ARIA256Internal {
     fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
         ARIA256Internal::new(key)
+    }
+
+    fn new_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
+        ARIA256Internal::keyed(key, true)
     }
 }
 

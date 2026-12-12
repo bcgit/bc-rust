@@ -65,7 +65,7 @@
 //! | Object                                    | Size (bytes) |
 //! |-------------------------------------------|--------------|
 //! | [`BLAKE3`], [`BLAKE3DeriveKey`]           | 1880         |
-//! | [`BLAKE3KeyedHashKey`]                    | 32           |
+//! | [`BLAKE3KeyedHashKey`]                    | 36           |
 //! | [`BLAKE3KeyedHash`]                       | 1856         |
 //! | [`BLAKE3Squeezer`]                        | 192          |
 //! | [`BLAKE3KeyedSqueezer`], [`BLAKE3DeriveKeySqueezer`] | 192 |

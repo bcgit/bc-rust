@@ -108,7 +108,7 @@ fn key_capacity_does_not_replace_key_length() {
 #[test]
 fn sizes_match_the_documented_memory_table() {
     use core::mem::size_of;
-    assert_eq!(size_of::<ChaCha20Poly1305Key>(), 32);
+    assert_eq!(size_of::<ChaCha20Poly1305Key>(), 36);
     assert_eq!(size_of::<Enc<'static>>(), 344);
     assert_eq!(size_of::<Dec<'static>>(), 344);
 }

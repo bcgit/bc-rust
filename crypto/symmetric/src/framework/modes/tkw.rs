@@ -89,7 +89,7 @@ where
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::KW_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }

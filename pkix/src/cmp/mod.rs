@@ -25,7 +25,7 @@
 //! use bouncycastle_rng::DefaultRNG;
 //!
 //! let mut rng = DefaultRNG::default();
-//! let secret = KeyMaterial::<32>::from_bytes_as_type(b"shared out of band", KeyType::MACKey)?;
+//! let secret = KeyMaterial::<32>::from_bytes_as_type(b"shared out of band", KeyType::Unknown)?;
 //! let salt = [0x5A; 16]; // drawn from an RNG
 //!
 //! let (mut sender, mut recipient) = ([0u8; 64], [0u8; 8]);

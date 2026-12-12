@@ -125,7 +125,7 @@ where
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::KWP_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }
@@ -181,7 +181,7 @@ where
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::KWP_INV_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         InverseCipher::new(perm)
     }
 }

@@ -70,7 +70,7 @@
 //!
 //! | Type | In-memory size (bytes) |
 //! |------|------------------------|
-//! | [`ChaCha20Poly1305Key`] | 32 |
+//! | [`ChaCha20Poly1305Key`] | 36 |
 //! | [`ChaCha20_Poly1305<Encrypting>`] | 344 |
 //! | [`ChaCha20_Poly1305<Decrypting>`] | 344 |
 //!
@@ -111,7 +111,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
     AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
-    FromKeyMaterial,
+    FromKeyMaterial, KeyStrength,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Algorithm, FinishToken, MACGenerator, MACVerifier,
@@ -541,6 +541,19 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Poly1305Key {
     /// As [`ChaCha20Key`]'s.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
         Ok(Self { key: ChaCha20Key::from_key_material(key)? })
+    }
+
+    /// As [`ChaCha20Key`]'s.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<KEY_LEN>,
+    ) -> Result<Self, SymmetricCipherError> {
+        Ok(Self { key: ChaCha20Key::from_key_material_allow_weak(key)? })
+    }
+}
+
+impl KeyStrength for ChaCha20Poly1305Key {
+    fn security_strength(&self) -> SecurityStrength {
+        self.key.security_strength()
     }
 }
 

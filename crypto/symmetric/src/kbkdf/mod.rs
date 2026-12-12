@@ -324,19 +324,40 @@ pub(in crate::kbkdf) fn k_in_into<K: KeyMaterialTrait + ?Sized>(
     at
 }
 
+/// The strength `K_IN`, the concatenation of `keys`, carries before its length caps it: that
+/// of its strongest key that is full-entropy keying material, which is what the
+/// [`KDF`](bouncycastle_core::traits::KDF) trait's rule credits an output with.
+pub(in crate::kbkdf) fn k_in_strength<K: KeyMaterialTrait + ?Sized>(
+    keys: &[&K],
+) -> SecurityStrength {
+    let mut strength = SecurityStrength::None;
+    for key in keys {
+        if key.is_full_entropy() && key.security_strength() > strength {
+            strength = key.security_strength();
+        }
+    }
+    strength
+}
+
 /// The PRF's key, written in place: `fill` writes the key bytes into the front of the buffer it
 /// is handed and returns their length, and `key` is typed the [`KeyType::MACKey`] the PRF takes,
-/// at the strength that length gives. Built where it is kept, so that `K_IN` is not copied into
-/// a staging buffer on the way.
+/// at `strength`, the strength of the keys it was filled from ([`k_in_strength`]), capped at
+/// what that length carries. It may be below the PRF's own, so the PRF is keyed through its
+/// weak-key form. Built where it is kept, so that `K_IN` is not copied into a staging buffer on
+/// the way.
 pub(in crate::kbkdf) fn mac_key_in_place<const N: usize>(
     key: &mut KeyMaterial<N>,
+    strength: SecurityStrength,
     fill: impl FnOnce(&mut [u8]) -> usize,
 ) -> Result<(), KDFError> {
     do_hazardous_operations(key, |k| {
         let len = fill(k.ref_to_bytes_mut()?);
         k.set_key_len(len)?;
         k.set_key_type(KeyType::MACKey)?;
-        k.set_security_strength(SecurityStrength::from_bytes(len))
+        k.set_security_strength(SecurityStrength::weaker_of(
+            strength,
+            SecurityStrength::from_bytes(len),
+        ))
     })?;
     Ok(())
 }
@@ -442,3 +463,55 @@ pub type KDF_DoublePipeline_HMAC_SHA512 = KDF_DoublePipeline<PRF_HMAC<SHA512>>;
 /// The KDF in Double-Pipeline Mode over CMAC-AES128.
 #[allow(non_camel_case_types)]
 pub type KDF_DoublePipeline_CMAC_AES128 = KDF_DoublePipeline<PRF_CMAC_AES128>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(len: usize, key_type: KeyType, strength: SecurityStrength) -> KeyMaterial<64> {
+        let mut key = KeyMaterial::<64>::new();
+        do_hazardous_operations(&mut key, |key| {
+            key.set_bytes_as_type(&[0x5A; 64][..len], key_type)?;
+            key.set_security_strength(strength)
+        })
+        .unwrap();
+        key
+    }
+
+    /// `K_IN` is as strong as its strongest full-entropy key, and a key of no known origin
+    /// adds nothing.
+    #[test]
+    fn k_in_is_as_strong_as_its_strongest_full_entropy_key() {
+        let weak = typed(32, KeyType::SharedSecret, SecurityStrength::_112bit);
+        let strong = typed(32, KeyType::MACKey, SecurityStrength::_192bit);
+        let unknown = typed(32, KeyType::Unknown, SecurityStrength::None);
+        assert_eq!(k_in_strength::<KeyMaterial<64>>(&[]), SecurityStrength::None);
+        assert_eq!(k_in_strength(&[&unknown]), SecurityStrength::None);
+        assert_eq!(k_in_strength(&[&weak]), SecurityStrength::_112bit);
+        assert_eq!(k_in_strength(&[&weak, &unknown, &strong]), SecurityStrength::_192bit);
+    }
+
+    /// The PRF's key is a `MACKey` at the strength it is handed, not at what its length could
+    /// carry, and at no more than its length can.
+    #[test]
+    fn the_prf_key_is_labelled_with_the_strength_it_is_handed() {
+        let fill = |buf: &mut [u8]| {
+            buf[..32].fill(0x5A);
+            32
+        };
+        for strength in [SecurityStrength::None, SecurityStrength::_112bit] {
+            let mut key = KeyMaterial::<64>::new();
+            mac_key_in_place(&mut key, strength, fill).unwrap();
+            assert_eq!(key.key_type(), KeyType::MACKey);
+            assert_eq!(key.key_len(), 32);
+            assert_eq!(key.security_strength(), strength);
+        }
+        let mut key = KeyMaterial::<64>::new();
+        mac_key_in_place(&mut key, SecurityStrength::_256bit, |buf| {
+            buf[..16].fill(0x5A);
+            16
+        })
+        .unwrap();
+        assert_eq!(key.security_strength(), SecurityStrength::_128bit);
+    }
+}

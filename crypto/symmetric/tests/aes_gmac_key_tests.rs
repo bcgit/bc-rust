@@ -144,10 +144,11 @@ fn generate_draws_a_mac_key() {
 #[test]
 fn sizes() {
     use core::mem::size_of;
-    assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<GCMKeyState<AES128Internal>>());
+    // The mode's state and the key's strength, a byte padded to the state's alignment.
+    assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<GCMKeyState<AES128Internal>>() + 4);
     assert_eq!(
         [size_of::<AES128Key<GMAC>>(), size_of::<AES192Key<GMAC>>(), size_of::<AES256Key<GMAC>>()],
-        [192, 224, 256]
+        [196, 228, 260]
     );
     assert_eq!(size_of::<AES128Key<GMAC>>(), size_of::<AES128Key<GCM>>());
     assert_eq!(size_of::<AES_GMAC_128<'_, Encrypting>>(), size_of::<AES_GCM_128<'_, Encrypting>>());

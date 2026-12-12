@@ -121,8 +121,20 @@ pub trait KeyExpansion<const KEY_LEN: usize>: Sized {
     /// # Errors
     /// Rejects a key whose [`KeyType`] is not [`KeyType::SymmetricCipherKey`], and one whose
     /// security strength is below [`Algorithm::MAX_SECURITY_STRENGTH`], both as a
-    /// [`SymmetricCipherError::KeyMaterialError`].
+    /// [`SymmetricCipherError::KeyMaterialError`], with whatever else the algorithm checks of
+    /// its keys.
     fn new(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError>;
+
+    /// As [`new`](Self::new) without the strength check: the key is expanded whatever strength
+    /// it carries, and the caller answers for the strength it then claims. The provided body is
+    /// `new`, for a permutation with no weak form.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), but for the security strength where the implementor has a weak
+    /// form.
+    fn new_allow_weak(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        Self::new(key)
+    }
 }
 
 /// A [`BlockPermutation`] with its [`KeyExpansion`]: the bound the modes in

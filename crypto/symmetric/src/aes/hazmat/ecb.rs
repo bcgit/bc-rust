@@ -268,6 +268,13 @@ impl KeyExpansion<16> for AES128Internal {
         crate::aes::self_test::require_passed()?;
         AES128Internal::new(key)
     }
+
+    fn new_allow_weak(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
+        // The same gate as `new`.
+        #[cfg(feature = "fips")]
+        crate::aes::self_test::require_passed()?;
+        AES128Internal::keyed(key, true)
+    }
 }
 
 impl BlockPermutation<AES_BLOCK_LEN> for AES128Internal {
@@ -309,6 +316,13 @@ impl KeyExpansion<24> for AES192Internal {
         crate::aes::self_test::require_passed()?;
         AES192Internal::new(key)
     }
+
+    fn new_allow_weak(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
+        // The same gate as `new`.
+        #[cfg(feature = "fips")]
+        crate::aes::self_test::require_passed()?;
+        AES192Internal::keyed(key, true)
+    }
 }
 
 impl BlockPermutation<AES_BLOCK_LEN> for AES192Internal {
@@ -349,6 +363,13 @@ impl KeyExpansion<32> for AES256Internal {
         #[cfg(feature = "fips")]
         crate::aes::self_test::require_passed()?;
         AES256Internal::new(key)
+    }
+
+    fn new_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
+        // The same gate as `new`.
+        #[cfg(feature = "fips")]
+        crate::aes::self_test::require_passed()?;
+        AES256Internal::keyed(key, true)
     }
 }
 

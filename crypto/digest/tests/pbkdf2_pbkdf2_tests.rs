@@ -186,11 +186,10 @@ fn bad_requests_are_refused_with_the_buffer_zeroized() {
     );
 }
 
-/// A password credits nothing, so its key is `Unknown`; full-entropy keying material of half a
-/// hash output or more gives `CryptographicRandom` at the least of its strength, HMAC's and the
-/// length's.
+/// The key is `Unknown`, with no strength, whatever the password is typed as: a typed key of
+/// any length and strength credits no more than a password does.
 #[test]
-fn the_output_is_typed_from_the_input() {
+fn the_output_claims_nothing_whatever_the_input() {
     let typed = |len: usize, strength: SecurityStrength| {
         let mut k =
             KeyMaterial::<64>::from_bytes_as_type(&[0x33; 64][..len], KeyType::SharedSecret)
@@ -200,32 +199,19 @@ fn the_output_is_typed_from_the_input() {
     };
     fn label<H: HMACParams>(key: &dyn KeyMaterialTrait, len: usize) -> (KeyType, SecurityStrength) {
         let out = derive::<H>(key, b"salt", 2, len);
+        assert_eq!(out.key_len(), len);
         (out.key_type(), out.security_strength())
     }
-    let random = KeyType::CryptographicRandom;
     let unknown = (KeyType::Unknown, SecurityStrength::None);
 
     assert_eq!(label::<SHA256>(&password(b"correct horse battery staple"), 32), unknown);
     assert_eq!(label::<SHA256>(&KeyMaterial::<32>::new(), 32), unknown);
-    let unstated =
-        KeyMaterial::<64>::from_bytes_as_type(&[0x33; 64], KeyType::SharedSecret).unwrap();
-    assert_eq!(label::<SHA512>(&unstated, 32), unknown);
-
     let strong = typed(64, SecurityStrength::_256bit);
-    assert_eq!(label::<SHA256>(&strong, 64), (random, SecurityStrength::_128bit));
-    assert_eq!(label::<SHA512>(&strong, 64), (random, SecurityStrength::_256bit));
-    assert_eq!(label::<SHA512>(&strong, 16), (random, SecurityStrength::_128bit));
-    assert_eq!(
-        label::<SHA512>(&typed(64, SecurityStrength::_112bit), 64),
-        (random, SecurityStrength::_112bit)
-    );
-    // Half a hash output seeds it; one byte less does not.
-    assert_eq!(
-        label::<SHA256>(&typed(16, SecurityStrength::_128bit), 32),
-        (random, SecurityStrength::_128bit)
-    );
-    assert_eq!(label::<SHA256>(&typed(15, SecurityStrength::_112bit), 32), unknown);
-    assert_eq!(label::<SHA512>(&typed(31, SecurityStrength::_192bit), 32), unknown);
+    assert_eq!(label::<SHA256>(&strong, 64), unknown);
+    assert_eq!(label::<SHA512>(&strong, 64), unknown);
+    assert_eq!(label::<SHA512>(&typed(16, SecurityStrength::_128bit), 16), unknown);
+    let mac_key = KeyMaterial::<64>::from_bytes_as_type(&[0x33; 64], KeyType::MACKey).unwrap();
+    assert_eq!(label::<SHA512>(&mac_key, 64), unknown);
 }
 
 /// SP 800-132's figures for the key, the salt and the iteration count are the caller's to meet

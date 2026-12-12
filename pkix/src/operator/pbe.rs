@@ -21,14 +21,14 @@
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
-use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 
 use crate::PkixError;
 use crate::asn1::{Asn1, Config, OctetString, Oid, oid};
 use crate::operator::aes::{
-    Aes, AesInputDecryptorProvider, AesKeyLen, AesMode, AesOutputEncryptor,
+    Aes, AesInputDecryptor, AesInputDecryptorProvider, AesKeyLen, AesMode, AesOutputEncryptor,
 };
 use crate::operator::mac::{
     DEFAULT_MAX_ITERATIONS, ID_PBKDF2, MAX_MAC_LEN, MIN_ITERATIONS, MacHash, PBKDF2_params,
@@ -88,7 +88,12 @@ where
             return Err(PkixError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
         }
         let dk = pbkdf2_key::<H>(password, salt, iterations, KEY_LEN)?;
-        let cipher = AesOutputEncryptor::from_key_bytes(AesMode::Cbc, dk.ref_to_bytes(), rng)?;
+        let cipher = AesOutputEncryptor::from_key_bytes(
+            AesMode::Cbc,
+            dk.ref_to_bytes(),
+            dk.security_strength(),
+            rng,
+        )?;
         let parameters = PBES2_params {
             key_derivation_func: PBKDF2AlgorithmIdentifier {
                 algorithm: ID_PBKDF2,
@@ -193,9 +198,7 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PBES2Decryptor<'k, K> {
             Sha2::SHA384 => pbkdf2_key::<SHA384>(self.password, salt, iterations, key_len)?,
             Sha2::SHA512 => pbkdf2_key::<SHA512>(self.password, salt, iterations, key_len)?,
         };
-        AesInputDecryptorProvider::new()
-            .get(scheme, dk.ref_to_bytes())?
-            .decrypt_out(ciphertext, out)
+        decryptor(&AesInputDecryptorProvider::new(), scheme, &dk)?.decrypt_out(ciphertext, out)
     }
 }
 
@@ -207,5 +210,47 @@ impl<K: KeyMaterialTrait + ?Sized> PasswordDecryptor for PBES2Decryptor<'_, K> {
         out: &mut [u8],
     ) -> Result<usize, PkixError> {
         zeroized_on_error(out, |out| self.decrypt(algorithm, ciphertext, out))
+    }
+}
+
+/// The decryptor `scheme` names under the derived key `dk`, at the strength `dk` has.
+fn decryptor<'k>(
+    provider: &'k AesInputDecryptorProvider,
+    scheme: &AlgorithmIdentifier<'_>,
+    dk: &'k KeyMaterial<MAX_MAC_LEN>,
+) -> Result<AesInputDecryptor<'k>, PkixError> {
+    Ok(provider.get(scheme, dk.ref_to_bytes())?.with_key_strength(dk.security_strength()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::operator::OutputEncryptor;
+    use bouncycastle_core::key_material::KeyType;
+    use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_digest::sha2::SHA256;
+    use bouncycastle_rng::DefaultRNG;
+
+    /// The content-encryption key derived from a password claims no strength on either side,
+    /// even when the password was typed as a key at its length's strength.
+    #[test]
+    fn a_password_derived_content_key_claims_no_strength() {
+        let password = KeyMaterial::<32>::from_bytes_as_type(&[0x70; 32], KeyType::MACKey).unwrap();
+        assert_eq!(password.security_strength(), SecurityStrength::_256bit);
+        let iterations = NonZeroU32::new(MIN_ITERATIONS).unwrap();
+        let mut rng = DefaultRNG::default();
+        let mut scratch = [0u8; 256];
+        let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+            &password, &[7; 16], iterations, &mut rng, &mut scratch,
+        )
+        .unwrap();
+        assert_eq!(encryptor.cipher.key_strength(), SecurityStrength::None);
+
+        let dk = pbkdf2_key::<SHA256>(&password, &[7; 16], iterations, 32).unwrap();
+        assert_eq!(dk.security_strength(), SecurityStrength::None);
+        let provider = AesInputDecryptorProvider::new();
+        let scheme = encryptor.cipher.algorithm_identifier();
+        let decryptor = decryptor(&provider, &scheme, &dk).unwrap();
+        assert_eq!(decryptor.key_strength(), SecurityStrength::None);
     }
 }

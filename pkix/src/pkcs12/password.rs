@@ -2,7 +2,8 @@
 
 use core::fmt;
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_utils::secret::Secret;
 
 use crate::pkcs12::Pkcs12Error;
@@ -41,8 +42,10 @@ impl Pkcs12Password {
     /// # Errors
     /// [`Pkcs12Error::PasswordTooLong`] above [`MAX_PASSWORD_LEN`] octets.
     pub fn new(password: &str) -> Result<Self, Pkcs12Error> {
-        let utf8 = KeyMaterial::from_bytes_as_type(password.as_bytes(), KeyType::MACKey)
+        let mut utf8 = KeyMaterial::from_bytes_as_type(password.as_bytes(), KeyType::MACKey)
             .map_err(|_| Pkcs12Error::PasswordTooLong)?;
+        // A password claims no strength, whatever its length.
+        let _ = utf8.set_security_strength(SecurityStrength::None);
         let mut bmp = Secret::<[u8; BMP_CAPACITY]>::new();
         let mut bmp_len = 0usize;
         // No more UTF-16 code units than octets of UTF-8, so every unit has a slot.

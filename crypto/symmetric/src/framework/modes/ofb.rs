@@ -38,6 +38,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{ElectronicCodeBook, KeyExpansion, Mode, SymmetricDecryptMode, SymmetricEncryptMode};
 //! use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
@@ -47,7 +48,7 @@
 //!
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <OFB as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <OFB as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //!
 //! let plaintext = b"the quick brown fox!!";
 //! let mut data = *plaintext;
@@ -112,6 +113,7 @@ use bouncycastle_core::hazmat::{
     ElectronicCodeBook, Mode, SymmetricDecryptMode, SymmetricEncryptMode,
 };
 use bouncycastle_core::key_material::KeyType;
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 
 // Imports needed for docs
@@ -147,7 +149,7 @@ impl<P: Clone + ModeNames> Mode<P> for OFB {
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::OFB_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }

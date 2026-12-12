@@ -246,7 +246,7 @@ fn key_capacity_does_not_replace_key_length() {
 #[test]
 fn sizes_match_the_documented_memory_table() {
     use core::mem::size_of;
-    assert_eq!(size_of::<ChaCha20Key>(), 32);
+    assert_eq!(size_of::<ChaCha20Key>(), 36);
     assert_eq!(size_of::<ChaCha20KeyStream<'static>>(), 32);
     assert_eq!(size_of::<ChaCha20<'static, Encrypting>>(), 104);
     assert_eq!(size_of::<ChaCha20<'static, Decrypting>>(), 104);

@@ -84,7 +84,7 @@ where
     const KEY_TYPE: KeyType = KeyType::MACKey;
     const ALG_NAME: &'static str = P::GMAC_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         GCMKeyState::new(perm)
     }
 }

@@ -46,12 +46,13 @@
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! - **A password is not a key.** The derived key is typed `Unknown`, with no strength, unless
-//!   what went in was full-entropy keying material: iterating does not add entropy, it raises
+//! - **A password is not a key.** The derived key is typed `Unknown`, with no strength,
+//!   whatever the password was typed as: iterating does not add entropy, it raises
 //!   the cost of each guess (RFC 8018 Section 4.2: "an iteration count of c will increase the
 //!   security strength of a password by log2(c) bits against trial-based attacks"). A caller
 //!   who uses the result as a cipher key vouches for the password, through
-//!   `bouncycastle_core::hazmat::do_hazardous_operations`.
+//!   `bouncycastle_core::hazmat::do_hazardous_operations`; one deriving from a real key wants
+//!   HKDF or KBKDF.
 //! - **The salt and the iteration count are the caller's to choose, and nothing here enforces
 //!   a minimum.** NIST SP 800-132 Section 5.1: "The length of the randomly-generated portion of
 //!   the salt shall be at least 128 bits"; Section 5.2: "The iteration count shall be selected
@@ -69,7 +70,7 @@ use crate::hmac::{HMACKey, HMACParams, LARGEST_HASHER_BLOCK_LEN, hazmat as hmac_
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_core::errors::KDFError;
-use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token, label_kdf_output};
+use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
@@ -141,9 +142,8 @@ impl<H: HMACParams> PBKDF2<H> {
     /// and the iteration count ("c, a positive integer" is the type's), written to the front of `dk`, which is zeroized first. Returns
     /// the number of bytes written, `len`.
     ///
-    /// The output is typed as the module docs' Security Considerations say: `Unknown` unless
-    /// `password` is full-entropy keying material of at least half a hash output, in which
-    /// case it is `CryptographicRandom` at the least of its strength, HMAC's and the length's.
+    /// The output is typed `Unknown`, with no strength, whatever `password` is typed as (the
+    /// module docs' Security Considerations).
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero, exceeds [`PBKDF2::MAX_LEN`] ("derived key
@@ -156,7 +156,6 @@ impl<H: HMACParams> PBKDF2<H> {
         dk: &mut (impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, KDFError> {
         let () = Self::CHECKS;
-        let h_len = H::OUTPUT_LEN;
 
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dk.zeroize();
@@ -179,9 +178,13 @@ impl<H: HMACParams> PBKDF2<H> {
             Self::fill(&key, salt, iterations, &mut out[..len]);
             Ok(())
         });
-        // What the output can claim is the `KDF` trait's rule, applied once it is in place.
+        // A key derived from a password claims nothing, whatever the password was typed as.
         let labelled = filled.and_then(|()| {
-            label_kdf_output(&[password], len, h_len / 2, H::HMAC_MAX_SECURITY_STRENGTH, dk)
+            do_hazardous_operations(dk, |dk| {
+                dk.set_key_len(len)?;
+                dk.set_key_type(KeyType::Unknown)?;
+                dk.set_security_strength(SecurityStrength::None)
+            })
         });
         if labelled.is_err() {
             dk.zeroize();
@@ -214,10 +217,12 @@ impl<H: HMACParams> PBKDF2<H> {
             }
             at
         };
-        let mac_key = KeyMaterial::<LARGEST_HASHER_BLOCK_LEN>::from_bytes_as_type(
+        let mut mac_key = KeyMaterial::<LARGEST_HASHER_BLOCK_LEN>::from_bytes_as_type(
             &p[..p_len],
             KeyType::MACKey,
         )?;
+        // A password claims no strength, whatever it was typed as, and neither does its copy.
+        mac_key.set_security_strength(SecurityStrength::None)?;
         // The pads are absorbed once, here; each PRF call costs two compressions.
         Ok(HMACKey::<H>::from_key_material_allow_weak(&mac_key)?)
     }
@@ -302,5 +307,28 @@ pub mod hazmat {
         let key = PBKDF2::<H>::prf_key(keys)?;
         PBKDF2::<H>::fill(&key, salt, iterations, out);
         Ok(out.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bouncycastle_core::symmetric_key::KeyStrength;
+
+    /// The PRF's key and the derived key claim nothing, even for a password typed as a key
+    /// at its length's strength.
+    #[test]
+    fn a_password_and_what_is_derived_from_it_claim_nothing() {
+        let password = KeyMaterial::<64>::from_bytes_as_type(&[0x70; 48], KeyType::MACKey).unwrap();
+        assert_eq!(password.security_strength(), SecurityStrength::_256bit);
+        let key = PBKDF2::<SHA256>::prf_key(&[&password]).unwrap();
+        assert_eq!(key.security_strength(), SecurityStrength::None);
+
+        let mut dk = KeyMaterial::<32>::new();
+        let iterations = NonZeroU32::new(2).unwrap();
+        PBKDF2::<SHA256>::derive_key_out(&password, b"salt", iterations, 32, &mut dk).unwrap();
+        assert_eq!(dk.key_type(), KeyType::Unknown);
+        assert_eq!(dk.security_strength(), SecurityStrength::None);
+        assert_eq!(dk.key_len(), 32);
     }
 }

@@ -30,8 +30,9 @@ use bouncycastle_symmetric::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 pub const TOY_LEN: usize = 16;
 
 /// Shared key validation, so the toys reject the same keys a real permutation would and the
-/// framework's key-handling checks are meaningful.
-fn validate(key: &dyn KeyMaterialTrait) -> Result<(), SymmetricCipherError> {
+/// framework's key-handling checks are meaningful; `allow_weak` skips the strength check, as
+/// theirs does.
+fn validate(key: &dyn KeyMaterialTrait, allow_weak: bool) -> Result<(), SymmetricCipherError> {
     if key.key_type() != KeyType::SymmetricCipherKey {
         return Err(
             KeyMaterialError::InvalidKeyType("toy cipher needs a SymmetricCipherKey").into()
@@ -40,7 +41,7 @@ fn validate(key: &dyn KeyMaterialTrait) -> Result<(), SymmetricCipherError> {
     if key.key_len() != TOY_LEN {
         return Err(KeyMaterialError::InvalidLength.into());
     }
-    if key.security_strength() < SecurityStrength::_128bit {
+    if !allow_weak && key.security_strength() < SecurityStrength::_128bit {
         return Err(KeyMaterialError::SecurityStrength("toy cipher needs a 128-bit key").into());
     }
     Ok(())
@@ -91,7 +92,14 @@ impl CBCCSNames for Toy {
 
 impl KeyExpansion<TOY_LEN> for Toy {
     fn new(key: &KeyMaterial<TOY_LEN>) -> Result<Self, SymmetricCipherError> {
-        validate(key)?;
+        validate(key, false)?;
+        let mut bytes = [0u8; TOY_LEN];
+        bytes.copy_from_slice(key.ref_to_bytes());
+        Ok(Self { key: bytes })
+    }
+
+    fn new_allow_weak(key: &KeyMaterial<TOY_LEN>) -> Result<Self, SymmetricCipherError> {
+        validate(key, true)?;
         let mut bytes = [0u8; TOY_LEN];
         bytes.copy_from_slice(key.ref_to_bytes());
         Ok(Self { key: bytes })

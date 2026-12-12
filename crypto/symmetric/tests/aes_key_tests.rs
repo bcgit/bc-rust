@@ -13,6 +13,7 @@ use bouncycastle_core::symmetric_key::{
     AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
     FromKeyMaterial,
 };
+use bouncycastle_core::traits::Algorithm;
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
@@ -99,7 +100,10 @@ fn the_key_type_a_mode_requires_is_the_constructor_constant() {
 fn create_encryptor_matches_the_key_state_route() {
     let km = material::<32>();
     let key = AES256Key::<GCM>::from_key_material(&km).expect("a valid key");
-    let state = <GCM as Mode<AES256Internal>>::key_state(AES256Internal::new(&km).unwrap());
+    let state = <GCM as Mode<AES256Internal>>::key_state(
+        AES256Internal::new(&km).unwrap(),
+        AES256Internal::MAX_SECURITY_STRENGTH,
+    );
 
     let (nonce_state, mut enc_state) =
         <GCM as AEADEncryptMode<AES256Internal, 32, 12, 16, 16>>::encrypt_init(&state, &mut rng())
@@ -199,7 +203,10 @@ fn the_key_and_the_key_state_route_interoperate_at_every_key_length() {
         P: ElectronicCodeBook<N, 16> + ModeNames + Clone,
         K: AEADEncryptionKey<N, 12, 16, 16> + AEADDecryptionKey<N, 12, 16, 16>,
     {
-        let state = <GCM as Mode<P>>::key_state(P::new(&material::<N>()).unwrap());
+        let state = <GCM as Mode<P>>::key_state(
+            P::new(&material::<N>()).unwrap(),
+            P::MAX_SECURITY_STRENGTH,
+        );
 
         let (nonce, mut enc) =
             <GCM as AEADEncryptMode<P, N, 12, 16, 16>>::encrypt_init(&state, &mut rng()).unwrap();

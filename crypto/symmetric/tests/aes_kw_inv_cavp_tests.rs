@@ -362,7 +362,7 @@ fn sizes() {
     use core::mem::size_of;
     assert_eq!(size_of::<AES128Key<KW_INV>>(), size_of::<AES128Key<KW>>());
     assert_eq!(size_of::<AES192Key<KWP_INV>>(), size_of::<AES192Key<KWP>>());
-    assert_eq!(size_of::<AES256Key<KW_INV>>(), size_of::<AES256Internal>());
+    assert_eq!(size_of::<AES256Key<KW_INV>>(), size_of::<AES256Internal>() + 4);
     assert_eq!(size_of::<AES_KW_INV_128<'_, Encrypting>>(), size_of::<&AES128Internal>());
     assert_eq!(size_of::<AES_KWP_INV_256<'_, Decrypting>>(), size_of::<&AES256Internal>());
 }

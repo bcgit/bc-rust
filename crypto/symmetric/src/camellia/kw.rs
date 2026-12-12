@@ -44,8 +44,8 @@ use crate::modes::KWWorker;
 ///
 /// # Memory Usage
 ///
-/// A key is the expanded schedule: 208, 272 and 272 bytes for Camellia-128, -192 and -256. A
-/// worker is the borrow of it, one pointer, and the wrapping function's scratch is one block on
+/// A key is the expanded schedule and its strength: 216, 280 and 280 bytes for Camellia-128,
+/// -192 and -256. A worker is the borrow of it, one pointer, and the wrapping function's scratch is one block on
 /// the stack; the data is wrapped and unwrapped in the caller's buffers.
 #[allow(non_camel_case_types)]
 pub type Camellia_KW_128<'k, Dir> = KWWorker<'k, Camellia128Internal, Dir>;

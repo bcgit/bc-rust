@@ -141,7 +141,7 @@
 //!
 //! | Type | In-memory size (bytes) | Suspended state size (bytes) |
 //! |------|-------------------------|-------------------------------|
-//! | [`AsconAEAD128Key`] | 16 | |
+//! | [`AsconAEAD128Key`] | 24 | |
 //! | [`Ascon_AEAD128<Encrypting>`] | 96 | |
 //! | [`Ascon_AEAD128<Decrypting>`] | 96 | |
 //! | [`AsconHash256`] | 64 | [`SUSPENDED_ASCON_HASH256_STATE_LEN`] (53) |

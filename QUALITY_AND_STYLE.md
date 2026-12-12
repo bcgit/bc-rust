@@ -98,6 +98,21 @@ whole (ACVP tests HKDF, not "HMAC used as RFC 5869 says"), so a protocol that ne
 would be the same. Where the service's API lacks the shape a protocol needs, the service's own module gains it, under
 `hazmat` if it gives up a check, so that there is one implementation and it is the validated one.
 
+A key is as strong as the material it was made from, and nothing claims more for it. A cipher or MAC may be keyed with
+material weaker than the algorithm's potential (a 256-bit TLS 1.3 traffic key derived from a 128-bit key exchange); FIPS
+allows that. What it does not allow is a claim that the algorithm is then operating at its maximum strength: the
+strength of the system is the strength of the key. So:
+
+- The ordinary constructor (`from_key_material`) refuses material weaker than the algorithm, and the weak form
+  (`from_key_material_allow_weak`) is the explicit opt-in. The weak form skips the strength comparison and nothing else:
+  the key type, the length and the algorithm's own key checks hold.
+- Key material is never relabelled to get past a check. No code raises a `KeyMaterial`'s strength to the one a
+  constructor wants, in a copy or otherwise; a path that needs a weaker key is given one that accepts it.
+- A key object keeps the strength it was made with, the material's capped by the algorithm's maximum, and reports it
+  (`KeyStrength::security_strength`). `Algorithm::MAX_SECURITY_STRENGTH` and `max_security_strength()` are the
+  algorithm's ceiling and say nothing about a keyed instance; docs do not describe them as the strength in use.
+- A protocol reports the strength of its keys, not that of the cipher its suite names.
+
 ## Naming Conventions
 
 All normal rust naming conventions from clippy apply, with one exception:

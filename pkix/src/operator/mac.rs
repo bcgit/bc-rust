@@ -26,6 +26,7 @@ use core::num::NonZeroU32;
 
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_core::traits::Hash;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
@@ -333,8 +334,10 @@ fn password_based_key<H: MacHash>(
         core::mem::swap(&mut *k, &mut *next);
     }
     let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-    // The key is no longer than the buffer it is copied into.
+    // The key is no longer than the buffer it is copied into, and claims no strength: what
+    // it has is the password's.
     let _ = dk.set_bytes_as_type(k.get(..len).unwrap_or_default(), KeyType::MACKey);
+    let _ = dk.set_security_strength(SecurityStrength::None);
     dk
 }
 
@@ -348,6 +351,8 @@ pub(crate) fn pbkdf2_key<H: MacHash>(
 ) -> Result<KeyMaterial<MAX_MAC_LEN>, PkixError> {
     let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
     PBKDF2::<H>::derive_key_out(password, salt, iterations, len, &mut dk)?;
+    // A key derived from a password claims no strength, whatever the password was typed as.
+    let _ = dk.set_security_strength(SecurityStrength::None);
     Ok(dk)
 }
 
@@ -384,7 +389,7 @@ pub(crate) fn identifier_in<'s>(
 /// };
 /// use bouncycastle_pkix::operator::ContentVerifier;
 ///
-/// let password = KeyMaterial::<32>::from_bytes_as_type(b"a shared secret", KeyType::MACKey)?;
+/// let password = KeyMaterial::<32>::from_bytes_as_type(b"a shared secret", KeyType::Unknown)?;
 /// let salt = [0x5A; 16]; // drawn from an RNG
 /// let mut scratch = [0u8; 128];
 /// let mut calculator =
@@ -719,5 +724,24 @@ impl ContentVerifier for HmacVerifier<'_> {
         } else {
             Err(PkixError::Mac(bouncycastle_core::errors::MACError::VerificationFailed))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bouncycastle_digest::sha2::SHA256;
+
+    /// A key derived from a password claims no strength, by either derivation, even when the
+    /// password was typed as a key at its length's strength.
+    #[test]
+    fn password_derived_keys_claim_no_strength() {
+        let password = KeyMaterial::<32>::from_bytes_as_type(&[0x70; 32], KeyType::MACKey).unwrap();
+        assert_eq!(password.security_strength(), SecurityStrength::_256bit);
+        let iterations = NonZeroU32::new(2).unwrap();
+        let dk = pbkdf2_key::<SHA256>(&password, &[7; 16], iterations, 32).unwrap();
+        assert_eq!(dk.security_strength(), SecurityStrength::None);
+        let dk = password_based_key::<SHA256>(&password, &[7; 16], 2);
+        assert_eq!(dk.security_strength(), SecurityStrength::None);
     }
 }

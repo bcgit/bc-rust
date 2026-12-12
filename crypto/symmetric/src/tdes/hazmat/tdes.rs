@@ -183,17 +183,27 @@ impl KeyExpansion<KEY_LEN> for TDESInternal {
         // (`self_test::KatTDES`), so that run does not come back through the gate.
         #[cfg(feature = "fips")]
         crate::tdes::self_test::require_passed()?;
-        Self::expand_bundle(key)
+        Self::expand_bundle(key, Self::MAX_SECURITY_STRENGTH)
+    }
+
+    /// As [`new`](KeyExpansion::new), the FIPS gate included, but for the strength check: the
+    /// distinct-component and weak-key rules hold.
+    fn new_allow_weak(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
+        #[cfg(feature = "fips")]
+        crate::tdes::self_test::require_passed()?;
+        // No strength is below `None`, so the wrapper's strength check passes every key.
+        Self::expand_bundle(key, SecurityStrength::None)
     }
 }
 
 impl TDESInternal {
-    /// [`KeyExpansion::new`] without the FIPS gate: the checks and the expansion. Only the
-    /// self-test's key calls it directly.
+    /// [`KeyExpansion::new`] without the FIPS gate: the checks, with `min_strength` the least the
+    /// key may carry, and the expansion. Only the self-test's key calls it directly.
     pub(in crate::tdes) fn expand_bundle(
         key: &KeyMaterial<KEY_LEN>,
+        min_strength: SecurityStrength,
     ) -> Result<Self, SymmetricCipherError> {
-        validate_wrapper(key, KEY_LEN, Self::MAX_SECURITY_STRENGTH)?;
+        validate_wrapper(key, KEY_LEN, min_strength)?;
         // `validate_wrapper` has established the length; this is a type change, not a check.
         let bytes: &[u8; KEY_LEN] =
             key.ref_to_bytes().try_into().map_err(|_| KeyMaterialError::InvalidLength)?;

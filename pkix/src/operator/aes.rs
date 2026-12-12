@@ -6,9 +6,10 @@ use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::BlockPermutation;
 use bouncycastle_core::hazmat::SymmetricIVEncryptionKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey,
-    SymmetricDecryptionKey, SymmetricEncryptionKey,
+    AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial, KeyStrength, KeyUnwrappingKey,
+    KeyWrappingKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::RNG;
 use bouncycastle_core::traits::{
@@ -136,10 +137,16 @@ fn key_error(_: bouncycastle_core::errors::KeyMaterialError) -> PkixError {
     PkixError::Cipher(SymmetricCipherError::GenericError("not a key of this length"))
 }
 
+/// `key` as the material of `K`, at `strength` where that is below what its length carries.
 fn key_material<K: FromKeyMaterial<N>, const N: usize>(
     key: &[u8],
+    strength: SecurityStrength,
 ) -> Result<KeyMaterial<N>, PkixError> {
-    KeyMaterial::<N>::from_bytes_as_type(key, K::KEY_TYPE).map_err(key_error)
+    let mut key = KeyMaterial::<N>::from_bytes_as_type(key, K::KEY_TYPE).map_err(key_error)?;
+    if key.security_strength() > strength {
+        key.set_security_strength(strength).map_err(key_error)?;
+    }
+    Ok(key)
 }
 
 /// An [`OutputEncryptor`] over AES with a `KEY_LEN`-octet key: it draws the
@@ -168,16 +175,24 @@ where
         Self::with_key(mode, key, rng)
     }
 
-    /// An encryptor in `mode` under `key`, a key derived for the one message, with a fresh
-    /// IV from `rng`.
+    /// An encryptor in `mode` under `key`, a key derived for the one message, which has
+    /// `strength` and no more, with a fresh IV from `rng`.
     #[cfg(feature = "pbe")]
     pub(crate) fn from_key_bytes(
         mode: AesMode,
         key: &[u8],
+        strength: SecurityStrength,
         rng: &mut dyn RNG,
     ) -> Result<Self, PkixError> {
-        let key = key_material::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc, KEY_LEN>(key)?;
+        let key =
+            key_material::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc, KEY_LEN>(key, strength)?;
         Self::with_key(mode, key, rng)
+    }
+
+    /// What the content-encryption key claims.
+    #[cfg(all(test, feature = "pbe"))]
+    pub(crate) fn key_strength(&self) -> SecurityStrength {
+        self.key.security_strength()
     }
 
     fn with_key(
@@ -257,7 +272,8 @@ where
         where
             K: FromKeyMaterial<N> + SymmetricIVEncryptionKey<N, BLOCK_LEN, F>,
         {
-            let key = K::from_key_material(key)?;
+            // The key is taken at the strength it has: a derived one may be below AES's.
+            let key = K::from_key_material_allow_weak(key)?;
             Ok(key.encrypt_iv_out(iv, plaintext, out)?)
         }
         let len = self.encrypted_len(plaintext.len());
@@ -310,6 +326,8 @@ impl Default for AesInputDecryptorProvider {
 /// The [`InputDecryptor`] of [`AesInputDecryptorProvider`].
 pub struct AesInputDecryptor<'k> {
     key: &'k [u8],
+    /// What the key claims: its length's strength, unless its maker says less.
+    strength: SecurityStrength,
     iv: [u8; BLOCK_LEN],
     mode: AesMode,
 }
@@ -366,7 +384,8 @@ impl InputDecryptorProvider for AesInputDecryptorProvider {
                 "the key is not the algorithm's length",
             )));
         }
-        Ok(AesInputDecryptor { key, iv, mode })
+        let strength = SecurityStrength::from_bytes(key.len());
+        Ok(AesInputDecryptor { key, strength, iv, mode })
     }
 
     type StreamKey = AesDecryptStreamKey;
@@ -381,6 +400,20 @@ impl InputDecryptorProvider for AesInputDecryptorProvider {
 }
 
 impl AesInputDecryptor<'_> {
+    /// The decryptor with its key at `strength`, for a key derived from a secret that has
+    /// no more.
+    #[cfg(feature = "pbe")]
+    pub(crate) fn with_key_strength(mut self, strength: SecurityStrength) -> Self {
+        self.strength = strength;
+        self
+    }
+
+    /// What the key claims.
+    #[cfg(all(test, feature = "pbe"))]
+    pub(crate) fn key_strength(&self) -> SecurityStrength {
+        self.strength
+    }
+
     fn decrypt_at<const N: usize>(
         self,
         ciphertext: &[u8],
@@ -390,7 +423,7 @@ impl AesInputDecryptor<'_> {
         Aes<N>: AesKeyLen<N>,
     {
         fn run<K, const N: usize, const F: usize>(
-            key: &[u8],
+            (key, strength): (&[u8], SecurityStrength),
             iv: &[u8; BLOCK_LEN],
             ciphertext: &[u8],
             out: &mut [u8],
@@ -398,18 +431,19 @@ impl AesInputDecryptor<'_> {
         where
             K: FromKeyMaterial<N> + SymmetricDecryptionKey<N, BLOCK_LEN, F>,
         {
-            let key = K::from_key_material(&key_material::<K, N>(key)?)?;
+            let key = K::from_key_material_allow_weak(&key_material::<K, N>(key, strength)?)?;
             Ok(key.decrypt_out(iv, ciphertext, out)?)
         }
+        let key = (self.key, self.strength);
         match self.mode {
-            AesMode::Cbc => run::<<Aes<N> as AesKeyLen<N>>::Cbc, N, BLOCK_LEN>(
-                self.key, &self.iv, ciphertext, out,
-            ),
+            AesMode::Cbc => {
+                run::<<Aes<N> as AesKeyLen<N>>::Cbc, N, BLOCK_LEN>(key, &self.iv, ciphertext, out)
+            }
             AesMode::Cfb => {
-                run::<<Aes<N> as AesKeyLen<N>>::Cfb, N, 0>(self.key, &self.iv, ciphertext, out)
+                run::<<Aes<N> as AesKeyLen<N>>::Cfb, N, 0>(key, &self.iv, ciphertext, out)
             }
             AesMode::Cfb8 => {
-                run::<<Aes<N> as AesKeyLen<N>>::Cfb8, N, 0>(self.key, &self.iv, ciphertext, out)
+                run::<<Aes<N> as AesKeyLen<N>>::Cfb8, N, 0>(key, &self.iv, ciphertext, out)
             }
         }
     }
@@ -417,16 +451,20 @@ impl AesInputDecryptor<'_> {
 
 impl AesInputDecryptor<'_> {
     fn stream_key(&self) -> Result<AesDecryptStreamKey, PkixError> {
-        fn at<const N: usize>(mode: AesMode, key: &[u8]) -> Result<ModeKey<N>, PkixError>
+        fn at<const N: usize>(
+            mode: AesMode,
+            key: &[u8],
+            strength: SecurityStrength,
+        ) -> Result<ModeKey<N>, PkixError>
         where
             Aes<N>: AesKeyLen<N>,
         {
-            ModeKey::new(mode, &key_material::<CbcKey<N>, N>(key)?)
+            ModeKey::new(mode, &key_material::<CbcKey<N>, N>(key, strength)?)
         }
         let cipher = match self.key.len() {
-            16 => LenKey::K16(at::<16>(self.mode, self.key)?),
-            24 => LenKey::K24(at::<24>(self.mode, self.key)?),
-            _ => LenKey::K32(at::<32>(self.mode, self.key)?),
+            16 => LenKey::K16(at::<16>(self.mode, self.key, self.strength)?),
+            24 => LenKey::K24(at::<24>(self.mode, self.key, self.strength)?),
+            _ => LenKey::K32(at::<32>(self.mode, self.key, self.strength)?),
         };
         Ok(AesDecryptStreamKey { cipher, iv: self.iv })
     }
@@ -632,7 +670,10 @@ impl AesGcmInputDecryptor<'_> {
         ));
         let mac: &[u8; T] = mac.try_into().map_err(|_| PkixError::AlgorithmMismatch)?;
         let out = out.get_mut(..ciphertext.len()).ok_or(short)?;
-        let key = Key::<N, T>::from_key_material(&key_material::<Key<N, T>, N>(self.key)?)?;
+        let key = Key::<N, T>::from_key_material(&key_material::<Key<N, T>, N>(
+            self.key,
+            SecurityStrength::from_bytes(N),
+        )?)?;
         let mut decryptor = key.create_decryptor(&self.nonce);
         for part in aad {
             decryptor.do_update_aad(part)?;
@@ -680,7 +721,10 @@ impl AesGcmInputDecryptor<'_> {
             where
                 Aes<N>: AesKeyLen<N>,
             {
-                Ok(GcmKey::<N, T>::from_key_material(&key_material::<GcmKey<N, T>, N>(key)?)?)
+                Ok(GcmKey::<N, T>::from_key_material(&key_material::<GcmKey<N, T>, N>(
+                    key,
+                    SecurityStrength::from_bytes(N),
+                )?)?)
             }
             Ok(match key.len() {
                 16 => GcmLenKey::K16(of::<16, T>(key)?),
@@ -734,6 +778,25 @@ where
     /// [`PkixError::Cipher`] if `kek` is not a key the key wrap takes.
     pub fn from_key_material(kek: &KeyMaterial<KEK_LEN>) -> Result<Self, PkixError> {
         Ok(AesKeyWrap { kek: FromKeyMaterial::from_key_material(kek)? })
+    }
+
+    /// The key wrap under a `kek` that may claim less than its length, a key derived from
+    /// a weaker secret for one: it is taken at the strength it has, which
+    /// [`security_strength`](KeyStrength::security_strength) reports.
+    ///
+    /// # Errors
+    /// [`PkixError::Cipher`] if `kek` is not a key the key wrap takes.
+    pub fn from_key_material_allow_weak(kek: &KeyMaterial<KEK_LEN>) -> Result<Self, PkixError> {
+        Ok(AesKeyWrap { kek: FromKeyMaterial::from_key_material_allow_weak(kek)? })
+    }
+}
+
+impl<const KEK_LEN: usize> KeyStrength for AesKeyWrap<KEK_LEN>
+where
+    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+{
+    fn security_strength(&self) -> SecurityStrength {
+        self.kek.security_strength()
     }
 }
 
@@ -861,9 +924,10 @@ where
 {
     fn new(mode: AesMode, key: &KeyMaterial<N>) -> Result<Self, PkixError> {
         Ok(match mode {
-            AesMode::Cbc => ModeKey::Cbc(CbcKey::<N>::from_key_material(key)?),
-            AesMode::Cfb => ModeKey::Cfb(CfbKey::<N>::from_key_material(key)?),
-            AesMode::Cfb8 => ModeKey::Cfb8(Cfb8Key::<N>::from_key_material(key)?),
+            // The key is taken at the strength it has: a derived one may be below AES's.
+            AesMode::Cbc => ModeKey::Cbc(CbcKey::<N>::from_key_material_allow_weak(key)?),
+            AesMode::Cfb => ModeKey::Cfb(CfbKey::<N>::from_key_material_allow_weak(key)?),
+            AesMode::Cfb8 => ModeKey::Cfb8(Cfb8Key::<N>::from_key_material_allow_weak(key)?),
         })
     }
 

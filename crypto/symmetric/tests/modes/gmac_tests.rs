@@ -13,6 +13,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
     AEADEncryptionKey, FromKeyMaterial, NonceMACGenerationKey, NonceMACVerificationKey,
 };
+use bouncycastle_core::traits::Algorithm;
 use bouncycastle_core::traits::{MACGenerator, MACVerifier};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_core_test_framework::mac::TestFrameworkMAC;
@@ -34,7 +35,7 @@ fn mac_key() -> KeyMaterial<TOY_LEN> {
 
 /// The mode's own route onto the workers, through the hazmat mode trait the key forwards to.
 fn key_state() -> <GMAC as Mode<Toy>>::KeyState {
-    <GMAC as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap())
+    <GMAC as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap(), Toy::MAX_SECURITY_STRENGTH)
 }
 
 fn message(len: usize) -> Vec<u8> {

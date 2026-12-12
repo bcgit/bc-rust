@@ -24,9 +24,10 @@ pub use crate::symmetric_key::{
     AEADDeclaredDecryptionKey as _, AEADDeclaredEncryptionKey as _, AEADDecryptionKey as _,
     AEADEncryptionKey as _, AEADInPlaceDecryptionKey as _, AEADInPlaceEncryptionKey as _,
     BlockDecryptionKey as _, BlockEncryptionKey as _, FromAnyKeyMaterial as _,
-    FromKeyMaterial as _, KeyUnwrappingKey as _, KeyWrappingKey as _, MACGenerationKey as _,
-    MACVerificationKey as _, NonceMACGenerationKey as _, NonceMACVerificationKey as _,
-    SymmetricDecryptionKey as _, SymmetricEncryptionKey as _, SymmetricNonceEncryptionKey as _,
+    FromKeyMaterial as _, KeyStrength as _, KeyUnwrappingKey as _, KeyWrappingKey as _,
+    MACGenerationKey as _, MACVerificationKey as _, NonceMACGenerationKey as _,
+    NonceMACVerificationKey as _, SymmetricDecryptionKey as _, SymmetricEncryptionKey as _,
+    SymmetricNonceEncryptionKey as _,
 };
 pub use crate::traits::{
     AEADCipherDecryptor as _, AEADCipherEncryptor as _, Algorithm as _, AlgorithmInfo as _,

@@ -123,8 +123,9 @@ pub(crate) fn load_key_typed<const KEY_LEN: usize>(
         exit(-1);
     }
 
-    // `from_bytes_as_type` tags the key at the strength its length implies, which is exactly what
-    // the engine requires -- except for an all-zero key, which it marks Zeroized instead.
+    // `from_bytes_as_type` tags the key at the strength its length implies, which is what the
+    // key's constructor asks for -- except for an all-zero key, which it marks Zeroized, with no
+    // strength.
     let mut key =
         KeyMaterial::<KEY_LEN>::from_bytes_as_type(key_bytes, key_type).unwrap_or_else(|e| {
             eprintln!("Error: couldn't load the key: {e:?}");
@@ -137,11 +138,9 @@ pub(crate) fn load_key_typed<const KEY_LEN: usize>(
         eprintln!(
             "Warning: all-zero (or otherwise zeroized) key provided. Proceeding, but this is not secure."
         );
-        do_hazardous_operations(&mut key, |key| {
-            key.set_key_type(key_type)?;
-            key.set_security_strength(SecurityStrength::from_bytes(KEY_LEN))
-        })
-        .unwrap_or_else(|e| {
+        // The type is restored and the strength left at none: `key_object` then takes the key
+        // through the weak-key form, and the key object reports no strength.
+        do_hazardous_operations(&mut key, |key| key.set_key_type(key_type)).unwrap_or_else(|e| {
             eprintln!("Error: couldn't tag the key: {e:?}");
             exit(-1);
         });
@@ -167,12 +166,23 @@ pub(crate) fn load_key_object_typed<K: FromKeyMaterial<KEY_LEN>, const KEY_LEN: 
     alg: &str,
     key_type: KeyType,
 ) -> K {
-    K::from_key_material(&load_key_typed::<KEY_LEN>(key, key_file, alg, key_type)).unwrap_or_else(
-        |e| {
-            eprintln!("Error: couldn't load the key: {e:?}");
-            exit(-1);
-        },
-    )
+    key_object(&load_key_typed::<KEY_LEN>(key, key_file, alg, key_type)).unwrap_or_else(|e| {
+        eprintln!("Error: couldn't load the key: {e:?}");
+        exit(-1);
+    })
+}
+
+/// The key object over `material` as [`load_key_typed`] returns it: through the ordinary
+/// constructor, or through the weak-key form for the all-zero key that was warned about, which
+/// carries no strength.
+pub(crate) fn key_object<K: FromKeyMaterial<KEY_LEN>, const KEY_LEN: usize>(
+    material: &KeyMaterial<KEY_LEN>,
+) -> Result<K, SymmetricCipherError> {
+    if material.security_strength() < SecurityStrength::from_bytes(KEY_LEN) {
+        K::from_key_material_allow_weak(material)
+    } else {
+        K::from_key_material(material)
+    }
 }
 
 /// Loads `--iv-file` (raw bytes; hex with `--hex-input`) or `--iv` (hex); the file wins if

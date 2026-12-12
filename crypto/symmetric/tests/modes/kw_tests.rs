@@ -12,6 +12,7 @@ use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion, KeyUnwrapMode, K
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey};
+use bouncycastle_core::traits::Algorithm;
 use bouncycastle_core::traits::{KeyUnwrapper, KeyWrapper};
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
 use bouncycastle_symmetric::BlockCipherKey;
@@ -45,7 +46,8 @@ fn the_key_and_the_mode_route_agree() {
     let data = [0x5Au8; 32];
 
     let key = kw_key();
-    let state = <KW as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap());
+    let state =
+        <KW as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap(), Toy::MAX_SECURITY_STRENGTH);
     let from_key: [u8; 40] = key
         .wrap_key(
             &KeyMaterial::<128>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap(),
@@ -59,7 +61,8 @@ fn the_key_and_the_mode_route_agree() {
     assert_eq!(*key.unwrap_key::<32, 40>(&from_worker).unwrap(), data);
 
     let key = kwp_key();
-    let state = <KWP as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap());
+    let state =
+        <KWP as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap(), Toy::MAX_SECURITY_STRENGTH);
     let short: [u8; 20] = data[..20].try_into().unwrap();
     let from_key: [u8; 32] = key
         .wrap_key(
@@ -248,11 +251,12 @@ fn kwp_costs_nothing_extra_for_aligned_data() {
     assert_eq!(kwp.wrap_out_len(8), 16, "and 8 bytes need only one block");
 }
 
-/// The worker is the borrow and nothing else, and the key is the permutation and nothing else.
+/// The worker is the borrow and nothing else, and the key is the permutation and its strength,
+/// a byte.
 #[test]
 fn sizes() {
     use core::mem::size_of;
     assert_eq!(size_of::<KWWorker<'_, Toy, Encrypting>>(), size_of::<&Toy>());
     assert_eq!(size_of::<KWPWorker<'_, Toy, Decrypting>>(), size_of::<&Toy>());
-    assert_eq!(size_of::<ToyKwKey>(), size_of::<Toy>());
+    assert_eq!(size_of::<ToyKwKey>(), size_of::<Toy>() + 1);
 }

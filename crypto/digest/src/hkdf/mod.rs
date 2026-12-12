@@ -863,7 +863,12 @@ impl<H: HKDFParams> HKDF<H> {
                 "HKDF salt must not be KeyType::Unknown",
             )));
         }
-        Ok(Self::mac_key_copy(salt.ref_to_bytes())?)
+        let mut copy = Self::mac_key_copy(salt.ref_to_bytes())?;
+        // The copy claims what the salt did, not what its length could carry.
+        if copy.security_strength() > salt.security_strength() {
+            copy.set_security_strength(salt.security_strength())?;
+        }
+        Ok(copy)
     }
 
     /// `bytes` as a [`KeyType::MACKey`] of [`LARGEST_HASHER_BLOCK_LEN`] capacity, HMAC's own bound.

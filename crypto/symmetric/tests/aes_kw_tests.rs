@@ -237,13 +237,18 @@ fn the_keys_hand_out_the_aliased_workers() {
     let _: AES_KWP_256<'_, Encrypting> = kek.create_wrapper();
 }
 
-/// The sizes the docs quote: the key is the schedule, the worker is the borrow.
+/// The sizes the docs quote: the key is the schedule and its strength (a byte, padded to the
+/// schedule's alignment), the worker is the borrow.
 #[test]
 fn sizes() {
     use core::mem::size_of;
     assert_eq!(
         [size_of::<AES128Key<KW>>(), size_of::<AES192Key<KW>>(), size_of::<AES256Key<KW>>()],
-        [size_of::<AES128Internal>(), size_of::<AES192Internal>(), size_of::<AES256Internal>()]
+        [
+            size_of::<AES128Internal>() + 4,
+            size_of::<AES192Internal>() + 4,
+            size_of::<AES256Internal>() + 4
+        ]
     );
     assert_eq!(size_of::<AES128Key<KWP>>(), size_of::<AES128Key<KW>>());
     assert_eq!(size_of::<AES_KW_128<'_, Encrypting>>(), size_of::<&AES128Internal>());

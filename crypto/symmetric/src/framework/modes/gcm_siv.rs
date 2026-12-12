@@ -66,6 +66,7 @@ use bouncycastle_core::hazmat::{
     do_hazardous_operations,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
@@ -122,15 +123,33 @@ impl<P> Mode<P> for GCM_SIV
 where
     P: BlockPermutation<16> + GCMSIVPermutation + Clone,
 {
-    /// The permutation keyed with the key-generating key. Everything else is derived per nonce.
-    type KeyState = P;
+    type KeyState = GCMSIVKeyState<P>;
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::GCM_SIV_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
-        perm
+    fn key_state(perm: P, strength: SecurityStrength) -> Self::KeyState {
+        GCMSIVKeyState { perm, strength }
     }
 }
+
+/// What an AES-GCM-SIV key keeps per key: the permutation keyed with the key-generating key,
+/// and the strength of that key, which is the strength of the message-encryption keys derived
+/// from it. Everything else is derived per nonce.
+#[derive(Clone)]
+pub struct GCMSIVKeyState<P> {
+    perm: P,
+    strength: SecurityStrength,
+}
+
+// The strength takes no part: it is public, and two states with the same schedule are the same
+// key. `P`'s equality is expected to be constant-time, as a keyed permutation's must be.
+impl<P: PartialEq> PartialEq for GCMSIVKeyState<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.perm == other.perm
+    }
+}
+
+impl<P: Eq> Eq for GCMSIVKeyState<P> {}
 
 impl<P, const KEY_LEN: usize> AEADInPlaceEncryptMode<P, KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
     for GCM_SIV
@@ -238,15 +257,16 @@ fn derive_half<P: BlockPermutation<16>>(
 /// copy of either is made on the way.
 ///
 /// The encryption key is built as the `SymmetricCipherKey` the permutation's constructor asks
-/// for, at the permutation's own strength, which the key-generating key had to carry to be
-/// accepted. The bytes and the tags are set inside one hazardous-operations window, so an
-/// all-zero derived key is tagged like any other rather than `Zeroized`.
+/// for, at `strength`, the key-generating key's: a key derived from it has no more. The bytes
+/// and the tags are set inside one hazardous-operations window, so an all-zero derived key is
+/// tagged like any other rather than `Zeroized`.
 ///
 /// # Errors
-/// None for a permutation whose strength its own key length can carry, which every permutation
-/// is; the `KeyMaterial` setters are fallible in general.
+/// None for a strength the key length can carry, which the key-generating key's, of the same
+/// length, is; the `KeyMaterial` setters are fallible in general.
 fn derive_keys<P, const KEY_LEN: usize>(
     key_generating_key: &P,
+    strength: SecurityStrength,
     nonce: &[u8; GCM_SIV_NONCE_LEN],
     message_authentication_key: &mut Secret<[u8; 16]>,
     message_encryption_key: &mut KeyMaterial<KEY_LEN>,
@@ -273,7 +293,7 @@ where
         }
         key.set_key_len(KEY_LEN)?;
         key.set_key_type(KeyType::SymmetricCipherKey)?;
-        key.set_security_strength(P::MAX_SECURITY_STRENGTH)
+        key.set_security_strength(strength)
     })
 }
 
@@ -281,11 +301,14 @@ where
 /// is written to `message_authentication_key` and the permutation keyed for this nonce is
 /// returned. The key bytes themselves are wiped when this returns.
 ///
+/// The expansion is the permutation's weak-key form, since the key-generating key, and so the
+/// derived key, may be below the permutation's strength.
+///
 /// # Errors
 /// As [`derive_keys`], and whatever the permutation's constructor refuses. AES's refuses a key
-/// type, length or strength, none of which a derived key gets wrong, and has no weak keys.
+/// type or length, neither of which a derived key gets wrong, and has no weak keys.
 fn message_keys<P, const KEY_LEN: usize>(
-    key_generating_key: &P,
+    key: &GCMSIVKeyState<P>,
     nonce: &[u8; GCM_SIV_NONCE_LEN],
     message_authentication_key: &mut Secret<[u8; 16]>,
 ) -> Result<P, SymmetricCipherError>
@@ -294,12 +317,13 @@ where
 {
     let mut message_encryption_key = KeyMaterial::<KEY_LEN>::new();
     derive_keys(
-        key_generating_key,
+        &key.perm,
+        key.strength,
         nonce,
         message_authentication_key,
         &mut message_encryption_key,
     )?;
-    P::new(&message_encryption_key)
+    P::new_allow_weak(&message_encryption_key)
 }
 
 /// The tag over `additional_data` and `plaintext` (RFC 8452 Section 4, the same steps as
@@ -391,7 +415,7 @@ fn aes_ctr<P: BlockPermutation<16>>(
 /// untouched. See [`message_keys`] for the errors the key derivation is typed to return; `buf`
 /// is untouched after those too.
 fn encrypt<P, const KEY_LEN: usize>(
-    key_generating_key: &P,
+    key: &GCMSIVKeyState<P>,
     nonce: &[u8; GCM_SIV_NONCE_LEN],
     additional_data: &[u8],
     buf: &mut [u8],
@@ -403,8 +427,7 @@ where
 
     // message_encryption_key, message_authentication_key = derive_keys(key_generating_key, nonce)
     let mut message_authentication_key: Secret<[u8; 16]> = Secret::new();
-    let message_encryption_key =
-        message_keys(key_generating_key, nonce, &mut message_authentication_key)?;
+    let message_encryption_key = message_keys(key, nonce, &mut message_authentication_key)?;
 
     // The tag is taken over the plaintext, so before `buf` is encrypted.
     let mut tag: Secret<[u8; 16]> = Secret::new();
@@ -432,7 +455,7 @@ where
 /// errors [`message_keys`] is typed to return, all with `buf` untouched.
 /// [`SymmetricCipherError::AEADTagCheckFailed`] if the tag does not verify, with `buf` zeroized.
 fn decrypt<P, const KEY_LEN: usize>(
-    key_generating_key: &P,
+    key: &GCMSIVKeyState<P>,
     nonce: &[u8; GCM_SIV_NONCE_LEN],
     additional_data: &[u8],
     buf: &mut [u8],
@@ -445,8 +468,7 @@ where
 
     // message_encryption_key, message_authentication_key = derive_keys(key_generating_key, nonce)
     let mut message_authentication_key: Secret<[u8; 16]> = Secret::new();
-    let message_encryption_key =
-        message_keys(key_generating_key, nonce, &mut message_authentication_key)?;
+    let message_encryption_key = message_keys(key, nonce, &mut message_authentication_key)?;
 
     // plaintext = AES_CTR(key = message_encryption_key, initial_counter_block = counter_block,
     //                     in = ciphertext[:bytelen(ciphertext)-16])
@@ -491,7 +513,6 @@ mod tests {
     use alloc::vec;
     use alloc::vec::Vec;
     use bouncycastle_core::hazmat::KeyExpansion;
-    use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::traits::Algorithm;
 
     // BEGIN values lifted from RFC 8452.
@@ -793,10 +814,12 @@ mod tests {
             &str,
         ),
     ) where
-        P: ElectronicCodeBook<KEY_LEN, 16>,
+        P: ElectronicCodeBook<KEY_LEN, 16> + GCMSIVPermutation + Clone,
     {
         let what = alloc::format!("{section}, plaintext {plaintext}, AAD {aad}");
         let key_generating_key: P = keyed(&hex(key));
+        let state =
+            <GCM_SIV as Mode<P>>::key_state(key_generating_key.clone(), P::MAX_SECURITY_STRENGTH);
         let nonce = nonce_of(nonce);
         let (plaintext, aad, result) = (hex(plaintext), hex(aad), hex(result));
         let (ciphertext, tag) = result.split_at(plaintext.len());
@@ -806,6 +829,7 @@ mod tests {
         let mut message_encryption_key = KeyMaterial::<KEY_LEN>::new();
         derive_keys(
             &key_generating_key,
+            P::MAX_SECURITY_STRENGTH,
             &nonce,
             &mut message_authentication_key,
             &mut message_encryption_key,
@@ -818,11 +842,11 @@ mod tests {
 
         // "Result": the encrypted plaintext, then the tag.
         let mut buf = plaintext.clone();
-        let got_tag = encrypt(&key_generating_key, &nonce, &aad, &mut buf).unwrap();
+        let got_tag = encrypt(&state, &nonce, &aad, &mut buf).unwrap();
         assert_eq!(buf, ciphertext, "{what}");
         assert_eq!(got_tag[..], *tag, "{what}");
 
-        decrypt(&key_generating_key, &nonce, &aad, &mut buf, &got_tag).unwrap();
+        decrypt(&state, &nonce, &aad, &mut buf, &got_tag).unwrap();
         assert_eq!(buf, plaintext, "{what}");
     }
 
@@ -948,7 +972,10 @@ mod tests {
     /// recovered and not the ciphertext, whichever input was wrong.
     #[test]
     fn a_failed_decrypt_leaves_the_buffer_zeroized() {
-        let key: AES128Internal = keyed(&[0x07u8; 16]);
+        let key = <GCM_SIV as Mode<AES128Internal>>::key_state(
+            keyed(&[0x07u8; 16]),
+            AES128Internal::MAX_SECURITY_STRENGTH,
+        );
         let nonce = [0x24u8; GCM_SIV_NONCE_LEN];
         let aad = b"header";
         for len in [1usize, 15, 16, 17, 33, 100] {
@@ -1027,6 +1054,7 @@ mod tests {
         let mut message_encryption_key = KeyMaterial::<32>::new();
         derive_keys(
             &ZeroOutput,
+            SecurityStrength::_256bit,
             &[0x24u8; GCM_SIV_NONCE_LEN],
             &mut message_authentication_key,
             &mut message_encryption_key,
@@ -1037,5 +1065,59 @@ mod tests {
         assert_eq!(message_encryption_key.key_type(), KeyType::SymmetricCipherKey);
         assert_eq!(message_encryption_key.security_strength(), SecurityStrength::_256bit);
         assert!(AES256Internal::new(&message_encryption_key).is_ok());
+    }
+
+    /// The message-encryption key has the key-generating key's strength, not the permutation's,
+    /// and a key below the permutation's strength encrypts and decrypts as the same bytes at
+    /// full strength do.
+    #[test]
+    fn a_derived_key_has_the_key_generating_keys_strength() {
+        let perm: AES256Internal = keyed(&[0x5Au8; 32]);
+        let nonce = [0x24u8; GCM_SIV_NONCE_LEN];
+        let full = <GCM_SIV as Mode<AES256Internal>>::key_state(
+            perm.clone(),
+            AES256Internal::MAX_SECURITY_STRENGTH,
+        );
+        for strength in [SecurityStrength::None, SecurityStrength::_128bit] {
+            let mut message_authentication_key: Secret<[u8; 16]> = Secret::new();
+            let mut message_encryption_key = KeyMaterial::<32>::new();
+            derive_keys(
+                &perm,
+                strength,
+                &nonce,
+                &mut message_authentication_key,
+                &mut message_encryption_key,
+            )
+            .unwrap();
+            assert_eq!(message_encryption_key.security_strength(), strength);
+            assert!(AES256Internal::new(&message_encryption_key).is_err());
+
+            let weak = <GCM_SIV as Mode<AES256Internal>>::key_state(perm.clone(), strength);
+            let (mut buf, mut want) = (*b"a message", *b"a message");
+            let tag = encrypt(&weak, &nonce, b"aad", &mut buf).unwrap();
+            assert_eq!(tag, encrypt(&full, &nonce, b"aad", &mut want).unwrap());
+            assert_eq!(buf, want);
+            decrypt(&weak, &nonce, b"aad", &mut buf, &tag).unwrap();
+            assert_eq!(&buf, b"a message");
+        }
+    }
+
+    /// A key object hands its mode state the strength it has, strict or weak, so the keys
+    /// derived per nonce are labelled with it.
+    #[test]
+    fn a_key_gives_its_state_its_own_strength() {
+        use crate::aes::AES256Key;
+        use bouncycastle_core::symmetric_key::FromKeyMaterial;
+
+        let mut material =
+            KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::SymmetricCipherKey)
+                .unwrap();
+        let strict = AES256Key::<GCM_SIV>::from_key_material(&material).unwrap();
+        assert_eq!(strict.state().strength, SecurityStrength::_256bit);
+        for strength in [SecurityStrength::_128bit, SecurityStrength::None] {
+            material.set_security_strength(strength).unwrap();
+            let weak = AES256Key::<GCM_SIV>::from_key_material_allow_weak(&material).unwrap();
+            assert_eq!(weak.state().strength, strength);
+        }
     }
 }

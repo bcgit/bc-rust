@@ -1,7 +1,7 @@
 //! The KDF Using KMAC, SP 800-108r1 Section 4.4.
 
 use crate::kbkdf::prf::sealed;
-use crate::kbkdf::{k_in_into, k_in_len, mac_key_in_place};
+use crate::kbkdf::{k_in_into, k_in_len, k_in_strength, mac_key_in_place};
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hazmat::finish_token;
@@ -134,10 +134,10 @@ impl<'l, PARAMS: KMACKDFParams> KDF_KMAC<'l, PARAMS> {
         }
 
         // KMAC takes one `MACKey`, so K_IN is concatenated into one, typed as the MAC key it is
-        // here; a key of any strength derives, and what the output may claim is settled from the
-        // keys' own types.
+        // here, at the strength the keys have; a key of any strength derives, and what the
+        // output may claim is settled from the keys' own types.
         let mut mac_key = KeyMaterial::<MAX_KMAC_KDK_LEN>::new();
-        mac_key_in_place(&mut mac_key, |buf| k_in_into(keys, buf))?;
+        mac_key_in_place(&mut mac_key, k_in_strength(keys), |buf| k_in_into(keys, buf))?;
 
         // Step 2: K_OUT = KMAC#(K_IN, Context, L, Label). The length is bound by making the
         // squeezer's only read its final one, which is the fixed-length KMAC of SP 800-185

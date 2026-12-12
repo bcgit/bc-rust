@@ -51,8 +51,8 @@ use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 ///
 /// # Memory Usage
 ///
-/// A key is the engine's expanded schedule, as for the other modes (see the module's table). A
-/// worker is the borrow of it, one pointer, and the wrapping function's scratch is one 8-byte
+/// A key is the engine's expanded schedule and its strength, as for the other modes (see the
+/// module's table). A worker is the borrow of it, one pointer, and the wrapping function's scratch is one 8-byte
 /// block on the stack; the data is wrapped and unwrapped in the caller's buffers.
 #[allow(non_camel_case_types)]
 pub type TDES_TKW<'k, Dir> = TKWWorker<'k, TDESInternal, Dir>;

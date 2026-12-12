@@ -127,9 +127,9 @@
 //!
 //! | Object                                                   | Size (bytes) |
 //! |----------------------------------------------------------|--------------|
-//! | `HMACKey` for `HMAC_SHA224`, `HMAC_SHA256`               | 224          |
-//! | `HMACKey` for `HMAC_SHA384`, `HMAC_SHA512`               | 416          |
-//! | `HMACKey` for `HMAC_SHA3_224` .. `HMAC_SHA3_512`         | 848          |
+//! | `HMACKey` for `HMAC_SHA224`, `HMAC_SHA256`               | 232          |
+//! | `HMACKey` for `HMAC_SHA384`, `HMAC_SHA512`               | 424          |
+//! | `HMACKey` for `HMAC_SHA3_224` .. `HMAC_SHA3_512`         | 856          |
 //! | `HMAC_SHA224`, `HMAC_SHA256` worker                      | 128          |
 //! | `HMAC_SHA384`, `HMAC_SHA512` worker                      | 224          |
 //! | `HMAC_SHA3_224` .. `HMAC_SHA3_512` worker                | 440          |
@@ -188,7 +188,9 @@ use bouncycastle_core::errors::{KeyMaterialError, MACError, RNGError};
 use bouncycastle_core::hazmat::{WithoutCollisionResistance, do_hazardous_operations};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
+use bouncycastle_core::symmetric_key::{
+    FromAnyKeyMaterial, KeyStrength, MACGenerationKey, MACVerificationKey,
+};
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, FinishToken, HashAlgParams, HashOneShot, MACGenerator, MACVerifier,
     RNG,
@@ -529,12 +531,20 @@ pub struct HMACKey<HASH: HMACParams> {
     inner: HASH,
     /// `H` after absorbing `K XOR opad`: the start of step (7).
     outer: HASH,
+    /// The strength of the material the key was made from, capped at the HMAC's.
+    strength: SecurityStrength,
+}
+
+impl<HASH: HMACParams> KeyStrength for HMACKey<HASH> {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
 }
 
 // `Clone` is written out rather than derived so that it has no bound beyond the struct's own.
 impl<HASH: HMACParams> Clone for HMACKey<HASH> {
     fn clone(&self) -> Self {
-        Self { inner: self.inner.clone(), outer: self.outer.clone() }
+        Self { inner: self.inner.clone(), outer: self.outer.clone(), strength: self.strength }
     }
 }
 
@@ -627,7 +637,9 @@ impl<HASH: HMACParams> HMACKey<HASH> {
                 "HMACKey: provided key has a lower security strength than the instantiated HMAC",
             )));
         }
-        let mut key_states = Self { inner: HASH::default(), outer: HASH::default() };
+        let strength =
+            SecurityStrength::weaker_of(key.security_strength(), HASH::HMAC_MAX_SECURITY_STRENGTH);
+        let mut key_states = Self { inner: HASH::default(), outer: HASH::default(), strength };
         key_states.absorb_pads(key.ref_to_bytes());
         Ok(key_states)
     }

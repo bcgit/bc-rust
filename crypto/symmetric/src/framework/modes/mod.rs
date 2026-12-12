@@ -239,7 +239,7 @@ pub use ctr::{CTR, CTR_NONCE_LEN, CTRWorker};
 #[doc(no_inline)]
 pub use gcm::{GCM, GCM_NONCE_LEN, GCMKeyState, GCMWorker};
 #[doc(no_inline)]
-pub use gcm_siv::{GCM_SIV, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
+pub use gcm_siv::{GCM_SIV, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN, GCMSIVKeyState};
 #[doc(no_inline)]
 pub use gmac::{GMAC, GMACWorker};
 #[doc(no_inline)]

@@ -332,7 +332,7 @@ impl Algorithm for KatTDES {
 
 impl KeyExpansion<KEY_LEN> for KatTDES {
     fn new(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        TDESInternal::expand_bundle(key).map(Self)
+        TDESInternal::expand_bundle(key, Self::MAX_SECURITY_STRENGTH).map(Self)
     }
 }
 

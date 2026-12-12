@@ -30,7 +30,7 @@
 //!
 //! let mut rng = DefaultRNG::default();
 //! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
-//! let secret = KeyMaterial::<32>::from_bytes_as_type(b"shared out of band", KeyType::MACKey)?;
+//! let secret = KeyMaterial::<32>::from_bytes_as_type(b"shared out of band", KeyType::Unknown)?;
 //! let salt = [0x5A; 16]; // drawn from an RNG
 //!
 //! let mut spki_scratch = [0u8; 128];

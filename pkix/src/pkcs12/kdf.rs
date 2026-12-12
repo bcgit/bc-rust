@@ -5,6 +5,7 @@ use core::num::NonZeroU32;
 
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
     FromAnyKeyMaterial, FromKeyMaterial, SymmetricDecryptionKey,
 };
@@ -119,18 +120,31 @@ pub(in crate::pkcs12) fn mac_out<H: HMACParams>(
     out: &mut [u8; MAX_MAC_LEN],
 ) -> Result<usize, PkixError> {
     let len = H::OUTPUT_LEN;
-    let mut k = Secret::<[u8; MAX_MAC_LEN]>::new();
-    derive::<H>(ID_MAC, password, salt, iterations, k.get_mut(..len).unwrap_or_default())?;
-    let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-    // The key is no longer than the buffer it is copied into, and is taken whatever
-    // strength it is tagged with: its strength is the password's.
-    let _ = dk.set_bytes_as_type(k.get(..len).unwrap_or_default(), KeyType::MACKey);
-    do_hazardous_operations(&mut dk, |dk| dk.set_key_type(KeyType::MACKey))
-        .map_err(|e| PkixError::Mac(bouncycastle_core::errors::MACError::KeyMaterialError(e)))?;
-    let key = HMACKey::<H>::from_key_material_allow_weak(&dk)?;
+    let key = mac_key::<H>(password, salt, iterations)?;
     let mut inner = hmac_hazmat::inner_state(&key);
     inner.do_update(data);
     Ok(hmac_hazmat::finish_out(&key, &mut inner, out.get_mut(..len).unwrap_or_default()))
+}
+
+/// The HMAC key of [`mac_out`].
+fn mac_key<H: HMACParams>(
+    password: &[u8],
+    salt: &[u8],
+    iterations: NonZeroU32,
+) -> Result<HMACKey<H>, PkixError> {
+    let len = H::OUTPUT_LEN;
+    let mut k = Secret::<[u8; MAX_MAC_LEN]>::new();
+    derive::<H>(ID_MAC, password, salt, iterations, k.get_mut(..len).unwrap_or_default())?;
+    let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
+    // The key is no longer than the buffer it is copied into. Its strength is the
+    // password's, so it claims none, and is taken at that.
+    let _ = dk.set_bytes_as_type(k.get(..len).unwrap_or_default(), KeyType::MACKey);
+    do_hazardous_operations(&mut dk, |dk| {
+        dk.set_key_type(KeyType::MACKey)?;
+        dk.set_security_strength(SecurityStrength::None)
+    })
+    .map_err(|e| PkixError::Mac(bouncycastle_core::errors::MACError::KeyMaterialError(e)))?;
+    Ok(HMACKey::<H>::from_key_material_allow_weak(&dk)?)
 }
 
 /// Decrypts under `pbeWithSHAAnd3-KeyTripleDES-CBC`: a 24-octet key with `ID` 1 and an
@@ -143,17 +157,45 @@ pub(in crate::pkcs12) fn decrypt_3des_out(
     ciphertext: &[u8],
     out: &mut [u8],
 ) -> Result<usize, PkixError> {
-    let mut k = Secret::<[u8; 24]>::new();
     let mut iv = Secret::<[u8; 8]>::new();
-    derive::<SHA1>(ID_KEY, password, salt, iterations, &mut *k)?;
     derive::<SHA1>(ID_IV, password, salt, iterations, &mut *iv)?;
+    let key = tdes_key(password, salt, iterations)?;
+    Ok(key.decrypt_out(&iv, ciphertext, out)?)
+}
+
+/// The triple-DES key of [`decrypt_3des_out`].
+fn tdes_key(
+    password: &[u8],
+    salt: &[u8],
+    iterations: NonZeroU32,
+) -> Result<TDES3Key<CBC<PKCS7>>, PkixError> {
+    let mut k = Secret::<[u8; 24]>::new();
+    derive::<SHA1>(ID_KEY, password, salt, iterations, &mut *k)?;
     let not_a_key = |_| {
         PkixError::Cipher(bouncycastle_core::errors::SymmetricCipherError::GenericError(
             "not a triple-DES key",
         ))
     };
-    let material = KeyMaterial::<24>::from_bytes_as_type(&*k, KeyType::SymmetricCipherKey)
+    // The key's strength is the password's, so it claims none, and is taken at that.
+    let mut material = KeyMaterial::<24>::from_bytes_as_type(&*k, KeyType::SymmetricCipherKey)
         .map_err(not_a_key)?;
-    let key = TDES3Key::<CBC<PKCS7>>::from_key_material(&material)?;
-    Ok(key.decrypt_out(&iv, ciphertext, out)?)
+    material.set_security_strength(SecurityStrength::None).map_err(not_a_key)?;
+    Ok(TDES3Key::<CBC<PKCS7>>::from_key_material_allow_weak(&material)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bouncycastle_core::symmetric_key::KeyStrength;
+    use bouncycastle_digest::sha2::SHA256;
+
+    /// Keys derived from a password claim no strength.
+    #[test]
+    fn password_derived_keys_claim_no_strength() {
+        let iterations = NonZeroU32::new(2).unwrap();
+        let key = mac_key::<SHA256>(b"a long enough password", &[7; 8], iterations).unwrap();
+        assert_eq!(key.security_strength(), SecurityStrength::None);
+        let key = tdes_key(b"a long enough password", &[7; 8], iterations).unwrap();
+        assert_eq!(key.security_strength(), SecurityStrength::None);
+    }
 }

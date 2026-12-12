@@ -55,7 +55,7 @@ fn main() -> Fallible<()> {
         ca_pk.to_spki_vec_backed(&mut ca_spki)?,
     )
     .sign(KeySigner::new(&ca_key, &mut rng)?)?;
-    let secret = KeyMaterial::<32>::from_bytes_as_type(b"one-time secret", KeyType::MACKey)?;
+    let secret = KeyMaterial::<32>::from_bytes_as_type(b"one-time secret", KeyType::Unknown)?;
     const REFERENCE: &str = "reference 17";
 
     // The end entity: a key, a request for it, and the ir.

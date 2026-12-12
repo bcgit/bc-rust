@@ -35,7 +35,8 @@ use crate::sm4::hazmat::SM4Internal;
 ///
 /// # Memory Usage
 ///
-/// A key is its mode's per-key state: the 128-byte round-key schedule, which the four
-/// unauthenticated aliased modes keep alone, plus the 16-byte hash subkey under `GCM`, 144 bytes.
+/// A key is its mode's per-key state and its strength: the 128-byte round-key schedule, which the
+/// four unauthenticated aliased modes keep alone, 132 bytes, plus the 16-byte hash subkey under
+/// `GCM`, 148 bytes.
 /// The cost is paid per key, not per message.
 pub type SM4Key<M> = BlockCipherKey<SM4Internal, M>;

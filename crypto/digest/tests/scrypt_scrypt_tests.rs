@@ -201,10 +201,10 @@ fn every_input_counts() {
     assert_eq!(base, derive(b"salt", 4, 2, 2));
 }
 
-/// A password credits nothing, so its key is `Unknown`; full-entropy keying material gives
-/// `CryptographicRandom`, capped by HMAC-SHA256's strength and the length's.
+/// The key is `Unknown`, with no strength, whatever the password is typed as: a typed key at
+/// full strength credits no more than a password does.
 #[test]
-fn the_output_is_typed_from_the_input() {
+fn the_output_claims_nothing_whatever_the_input() {
     let kdf = Scrypt::new(ScryptParams::new(4, 1, 1).unwrap());
     let mut out = KeyMaterial::<64>::new();
     kdf.derive_key_out(&password(b"correct horse battery staple"), b"salt", 32, &mut out).unwrap();
@@ -219,8 +219,9 @@ fn the_output_is_typed_from_the_input() {
     kdf.derive_key_out(&k, b"salt", 64, &mut out).unwrap();
     assert_eq!(
         (out.key_type(), out.security_strength()),
-        (KeyType::CryptographicRandom, SecurityStrength::_128bit)
+        (KeyType::Unknown, SecurityStrength::None)
     );
+    assert_eq!(out.key_len(), 64);
 }
 
 #[test]

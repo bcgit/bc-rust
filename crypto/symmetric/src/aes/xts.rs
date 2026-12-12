@@ -77,7 +77,8 @@ use crate::modes::XTSKey;
 ///
 /// # Memory Usage
 ///
-/// A key is two AES schedules: 352 bytes for XTS-AES-128 and 480 for XTS-AES-256. A call works in
+/// A key is two AES schedules and its strength: 356 bytes for XTS-AES-128 and 484 for
+/// XTS-AES-256. A call works in
 /// the caller's buffer, so its stack does not grow with the data unit. Measured as the deepest
 /// frame chain below each call in the release build on x86-64 (return addresses included, the
 /// caller's buffer not), over `mem_usage_benches/src/bench_aes_mem_usage.rs`:

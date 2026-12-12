@@ -89,6 +89,6 @@ fn key_sizes_are_the_documented_ones() {
     use bouncycastle_symmetric::modes::{CTR, GCM};
     use bouncycastle_symmetric::sm4::SM4Key;
     use core::mem::size_of;
-    assert_eq!(size_of::<SM4Key<CTR>>(), 128);
-    assert_eq!(size_of::<SM4Key<GCM>>(), 144);
+    assert_eq!(size_of::<SM4Key<CTR>>(), 132);
+    assert_eq!(size_of::<SM4Key<GCM>>(), 148);
 }

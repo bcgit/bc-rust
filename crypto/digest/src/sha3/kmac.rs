@@ -11,7 +11,9 @@ use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
+use bouncycastle_core::symmetric_key::{
+    FromAnyKeyMaterial, KeyStrength, MACGenerationKey, MACVerificationKey,
+};
 use bouncycastle_core::traits::XOFSqueezer;
 use bouncycastle_core::traits::{
     Algorithm, FinishToken, Hash, MACGenerator, MACVerifier, RNG, Suspendable, XOF,
@@ -110,6 +112,22 @@ const KMAC_FUNCTION_NAME: &[u8] = b"KMAC";
 #[derive(Clone)]
 pub struct KMACKeyInternal<PARAMS: SHAKEParams, const MAC_LEN: usize> {
     cshake: CSHAKEInternal<PARAMS>,
+    /// The strength of the material the key was made from, capped at the KMAC's.
+    strength: SecurityStrength,
+}
+
+impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KeyStrength for KMACKeyInternal<PARAMS, MAC_LEN> {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
+}
+
+/// The strength a KMAC key made from `key` operates at: the material's, capped at the KMAC's.
+fn key_strength<PARAMS: SHAKEParams>(key: &dyn KeyMaterialTrait) -> SecurityStrength {
+    SecurityStrength::weaker_of(
+        key.security_strength(),
+        SecurityStrength::from_bits(PARAMS::SIZE as usize),
+    )
 }
 
 /// A KMAC128 key with `MAC_LEN`-byte tags, 32 unless named: see [`KMACKeyInternal`].
@@ -196,7 +214,12 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
         customization: &[u8],
     ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
-        keyed_in_own_frame(|| Ok(Self { cshake: keyed_cshake(key, customization, false)? }))
+        keyed_in_own_frame(|| {
+            Ok(Self {
+                cshake: keyed_cshake(key, customization, false)?,
+                strength: key_strength::<PARAMS>(key),
+            })
+        })
     }
 
     /// As [`from_key_material_with_customization`](Self::from_key_material_with_customization)
@@ -209,7 +232,12 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
         customization: &[u8],
     ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
-        keyed_in_own_frame(|| Ok(Self { cshake: keyed_cshake(key, customization, true)? }))
+        keyed_in_own_frame(|| {
+            Ok(Self {
+                cshake: keyed_cshake(key, customization, true)?,
+                strength: key_strength::<PARAMS>(key),
+            })
+        })
     }
 }
 

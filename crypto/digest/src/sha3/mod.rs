@@ -306,7 +306,8 @@
 //! |-----------------------------------------------------------------|--------------|
 //! | `SHA3_224` .. `SHA3_512`, `SHAKE128/256`, `SHAKESqueezer`       | 424          |
 //! | `CSHAKE128/256`, `KMACXOF128/256`, `TUPLEHASHXOF128/256`, `CSHAKESqueezer` | 432 |
-//! | `KMAC128/256`, `KMAC128Key`/`KMAC256Key`                        | 432          |
+//! | `KMAC128/256`                                                   | 432          |
+//! | `KMAC128Key`/`KMAC256Key`                                       | 440          |
 //! | `TUPLEHASH128/256`                                              | 440          |
 //! | `PARALLELHASHXOF128/256`                                        | 880          |
 //! | `PARALLELHASH128/256`                                           | 888          |

@@ -65,9 +65,9 @@ use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 ///
 /// # Memory Usage
 ///
-/// A key is its mode's per-key state: the expanded schedule, 176, 208 or 240 bytes for AES-128,
-/// -192 and -256, plus 16 bytes of hash subkey under `GCM` or `GMAC`, or 32 bytes of subkeys
-/// under `CMAC`.
+/// A key is its mode's per-key state and the strength it reports: the expanded schedule, 176,
+/// 208 or 240 bytes for AES-128, -192 and -256, 4 bytes for the strength, plus 16 bytes of hash
+/// subkey under `GCM` or `GMAC`, or 32 bytes of subkeys under `CMAC`.
 /// The cost is paid per key, not per message, and replaces the per-message validation and
 /// expansion of the `KeyMaterial` path.
 #[allow(non_camel_case_types)]

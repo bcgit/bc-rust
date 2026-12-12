@@ -6,7 +6,7 @@
 
 use crate::BlockCipherKey;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
-use crate::kbkdf::{k_in_into, k_in_len, mac_key_in_place};
+use crate::kbkdf::{k_in_into, k_in_len, k_in_strength, mac_key_in_place};
 use crate::modes::CMAC;
 use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::KeyExpansion;
@@ -110,7 +110,7 @@ impl<H: HMACParams> sealed::PRFInternal for PRF_HMAC<H> {
         // which is done over the keys in order when their concatenation is that long, so HMAC
         // is keyed exactly as by the concatenation, and the key never outgrows a block.
         let mut mac_key = KeyMaterial::<LARGEST_HASHER_BLOCK_LEN>::new();
-        mac_key_in_place(&mut mac_key, |buf| {
+        mac_key_in_place(&mut mac_key, k_in_strength(keys), |buf| {
             if k_in_len(keys) > H::BLOCK_LEN {
                 let mut hash = H::default();
                 for key in keys {
@@ -158,7 +158,7 @@ const AES_BLOCK_LEN: usize = 16;
 /// The CMAC key for `K_IN`, the concatenation of `keys`, which must be `KEY_LEN` bytes.
 fn cmac_key<P, K, const KEY_LEN: usize>(keys: &[&K]) -> Result<BlockCipherKey<P, CMAC>, KDFError>
 where
-    P: KeyExpansion<KEY_LEN>,
+    P: KeyExpansion<KEY_LEN> + Algorithm,
     CMAC: Mode<P>,
     K: KeyMaterialTrait + ?Sized,
 {
@@ -169,13 +169,13 @@ where
     }
     // The key object takes one `MACKey` of the cipher's length, so K_IN is concatenated into
     // one, typed as the MAC key it is here, whatever its bytes (the `KDF` trait derives from an
-    // all-zero key, and types the output `Unknown`); what the output may claim is settled by the
-    // KDF from the keys' own types.
+    // all-zero key, and types the output `Unknown`), at the strength the keys have; what the
+    // output may claim is settled by the KDF from the keys' own types.
     let mut mac_key = KeyMaterial::<KEY_LEN>::new();
-    mac_key_in_place(&mut mac_key, |buf| k_in_into(keys, buf))?;
-    // With the type, the length and the strength settled above, the key object has nothing
-    // left to refuse.
-    BlockCipherKey::<P, CMAC>::from_key_material(&mac_key)
+    mac_key_in_place(&mut mac_key, k_in_strength(keys), |buf| k_in_into(keys, buf))?;
+    // A key-derivation key of any strength derives, so the key object is asked for no
+    // strength; with the type and the length settled above it has nothing left to refuse.
+    BlockCipherKey::<P, CMAC>::from_key_material_allow_weak(&mac_key)
         .map_err(|_| KDFError::GenericError("the block cipher refused the key-derivation key"))
 }
 

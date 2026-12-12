@@ -219,6 +219,8 @@
 //! | [`TDESInternal`] | 24 B | 3 x 16 | 384 B | 0 B |
 //! | [`TDES2Internal`] | 16 B | 3 x 16 | 256 B | 0 B |
 //!
+//! A key is the engine and the strength it reports, 388 and 260 bytes.
+//!
 //! Each round key is 48 bits stored as two 32-bit words (see the `schedule` module for the
 //! packing), so 128 bytes per DEA key. Per-call stack usage is a few words of block state, the
 //! six 4-byte input planes, and a 128-byte working array for the ANF evaluation, most of which the

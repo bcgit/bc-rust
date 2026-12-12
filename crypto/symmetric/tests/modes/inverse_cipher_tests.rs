@@ -117,7 +117,8 @@ fn the_key_and_the_mode_route_agree() {
         KeyMaterial::<64>::from_bytes_as_type(&data, KeyType::SymmetricCipherKey).unwrap();
 
     let key = BlockCipherKey::<Toy, KW_INV>::from_key_material(&toy_key()).unwrap();
-    let state = <KW_INV as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap());
+    let state =
+        <KW_INV as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap(), Toy::MAX_SECURITY_STRENGTH);
     let from_key: [u8; 40] = key.wrap_key(&to_wrap).unwrap();
     let from_worker: [u8; 40] =
         <KW_INV as KeyWrapMode<Toy, TOY_LEN>>::wrap_init(&state).wrap_key(&data).unwrap();
@@ -130,7 +131,10 @@ fn the_key_and_the_mode_route_agree() {
     assert!(forward.unwrap_key::<32, 40>(&from_key).is_err());
 
     let key = BlockCipherKey::<Toy, KWP_INV>::from_key_material(&toy_key()).unwrap();
-    let state = <KWP_INV as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap());
+    let state = <KWP_INV as Mode<Toy>>::key_state(
+        Toy::new(&toy_key()).unwrap(),
+        Toy::MAX_SECURITY_STRENGTH,
+    );
     let from_key: [u8; 40] = key.wrap_key(&to_wrap).unwrap();
     let from_worker: [u8; 40] =
         <KWP_INV as KeyWrapMode<Toy, TOY_LEN>>::wrap_init(&state).wrap_key(&data).unwrap();

@@ -239,7 +239,8 @@ mod keyed_hash_tests {
             SecurityStrength::_128bit
         );
         assert_eq!(key().create_generator().max_security_strength(), SecurityStrength::_128bit);
-        assert_eq!(size_of::<BLAKE3KeyedHashKey>(), 32);
+        // The key words and the strength.
+        assert_eq!(size_of::<BLAKE3KeyedHashKey>(), 36);
     }
 
     /// After `finish_squeezer`, or a MAC final where the worker sits, the worker takes no more

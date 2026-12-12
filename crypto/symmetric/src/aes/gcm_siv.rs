@@ -100,7 +100,7 @@ use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncr
 ///
 /// # Memory Usage
 ///
-/// A key is the expanded schedule and nothing else: 176 bytes for AES-128 and 240 for AES-256.
+/// A key is the expanded schedule and its strength: 184 bytes for AES-128 and 248 for AES-256.
 /// Each call derives that message's keys from the nonce and expands a second schedule on its own
 /// stack, which is wiped when the call returns. Measured as the deepest frame chain below each
 /// call in the release build on x86-64 (return addresses included, the caller's buffer not), over

@@ -134,8 +134,9 @@ impl<P: AESParams> AESInternal<P> {
     /// strength.
     ///
     /// Takes `&dyn KeyMaterialTrait` so the three constructors, whose `KeyMaterial<N>` capacities
-    /// differ, can share one implementation.
-    fn validate(key: &dyn KeyMaterialTrait) -> Result<(), SymmetricCipherError> {
+    /// differ, can share one implementation. `allow_weak` skips the strength check and no
+    /// other.
+    fn validate(key: &dyn KeyMaterialTrait, allow_weak: bool) -> Result<(), SymmetricCipherError> {
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "AES requires a key of type KeyType::SymmetricCipherKey.",
@@ -145,7 +146,7 @@ impl<P: AESParams> AESInternal<P> {
         if key.key_len() != P::KEY_LEN {
             return Err(KeyMaterialError::InvalidLength.into());
         }
-        if key.security_strength() < SecurityStrength::from_bytes(P::KEY_LEN) {
+        if !allow_weak && key.security_strength() < SecurityStrength::from_bytes(P::KEY_LEN) {
             return Err(KeyMaterialError::SecurityStrength(
                 "The provided key has a lower security strength than the AES key length implies.",
             )
@@ -287,7 +288,15 @@ impl AES128Internal {
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 16 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
     pub(in crate::aes) fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::aes) fn keyed(
+        key: &KeyMaterial<16>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         // `validate` checked key_len() == 16, which is exactly what ref_to_bytes() spans.
         let bytes: &[u8; 16] = key
             .ref_to_bytes()
@@ -300,7 +309,15 @@ impl AES128Internal {
 impl AES192Internal {
     /// Expands a 24-byte key into an AES-192 schedule. See [`AES128Internal::new`] for the error cases.
     pub(in crate::aes) fn new(key: &KeyMaterial<24>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::aes) fn keyed(
+        key: &KeyMaterial<24>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         // `validate` checked key_len() == 24, which is exactly what ref_to_bytes() spans.
         let bytes: &[u8; 24] = key
             .ref_to_bytes()
@@ -313,7 +330,15 @@ impl AES192Internal {
 impl AES256Internal {
     /// Expands a 32-byte key into an AES-256 schedule. See [`AES128Internal::new`] for the error cases.
     pub(in crate::aes) fn new(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
-        Self::validate(key)?;
+        Self::keyed(key, false)
+    }
+
+    /// [`new`](Self::new), without its strength check if `allow_weak`.
+    pub(in crate::aes) fn keyed(
+        key: &KeyMaterial<32>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::validate(key, allow_weak)?;
         // `validate` checked key_len() == 32, which is exactly what ref_to_bytes() spans.
         let bytes: &[u8; 32] = key
             .ref_to_bytes()

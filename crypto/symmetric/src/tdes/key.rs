@@ -13,12 +13,13 @@ use bouncycastle_core::hazmat::{
     BlockIVEncryptionKey, NonceInitMode, SymmetricIVEncryptionKey, UnpredictableIVMode,
 };
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
-    BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey,
-    SymmetricDecryptionKey, SymmetricEncryptionKey,
+    BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial, KeyStrength, KeyUnwrappingKey,
+    KeyWrappingKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
-use bouncycastle_core::traits::RNG;
+use bouncycastle_core::traits::{Algorithm, RNG};
 
 mod sealed {
     pub trait Sealed {}
@@ -54,6 +55,14 @@ impl TDESEngine for TDES2Internal {}
 /// wherever they make one, and two-key TDEA is disallowed for encryption. See [`TDES2Internal`].
 pub struct TDESKey<P: TDESEngine, M: Mode<P>> {
     state: M::KeyState,
+    /// The strength of the material the key was made from, capped at the engine's.
+    strength: SecurityStrength,
+}
+
+impl<P: TDESEngine, M: Mode<P>> KeyStrength for TDESKey<P, M> {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
 }
 
 /// A three-key TDEA key bundle (24 bytes, `Key1 || Key2 || Key3`) under the mode `M`.
@@ -68,12 +77,13 @@ pub type TDES2Key<M> = TDESKey<TDES2Internal, M>;
 // Written out rather than derived so that `M`, a marker type, need not be `Clone`.
 impl<P: TDESEngine, M: Mode<P>> Clone for TDESKey<P, M> {
     fn clone(&self) -> Self {
-        Self { state: self.state.clone() }
+        Self { state: self.state.clone(), strength: self.strength }
     }
 }
 
 // Likewise for equality: two keys are equal when their mode states are, which every state over
 // the engine decides in constant time, so the comparison follows the material without exposing it.
+// The strength takes no part: two keys with the same schedules are the same key.
 impl<P: TDESEngine, M: Mode<P>> PartialEq for TDESKey<P, M>
 where
     M::KeyState: PartialEq,
@@ -100,6 +110,11 @@ fn check_key_type(
     Ok(())
 }
 
+/// The strength a key over the engine `P` operates at: the material's, capped at the engine's.
+fn capped<P: Algorithm>(key: &dyn KeyMaterialTrait) -> SecurityStrength {
+    SecurityStrength::weaker_of(key.security_strength(), P::MAX_SECURITY_STRENGTH)
+}
+
 // The constructors are per engine rather than once over `P`, because stable Rust cannot name
 // `KeyMaterial<{ P::KEY_LEN }>` in a generic signature; the fixed-capacity argument is what makes
 // a wrong-length bundle a compile error rather than a runtime one.
@@ -121,7 +136,22 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
         check_key_type(key, M::KEY_TYPE)?;
-        Ok(Self { state: M::key_state(TDESInternal::new(key)?) })
+        let strength = capped::<TDESInternal>(key);
+        Ok(Self { state: M::key_state(TDESInternal::new(key)?, strength), strength })
+    }
+
+    /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
+    /// taken at the strength it carries, which [`KeyStrength::security_strength`] then reports.
+    /// "Weak" here is the strength alone; a weak DEA key is refused as it is there.
+    ///
+    /// # Errors
+    /// [`KeyMaterialError::InvalidKeyType`] and [`KeyMaterialError::WeakKey`], as there.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
+    ) -> Result<Self, SymmetricCipherError> {
+        check_key_type(key, M::KEY_TYPE)?;
+        let strength = capped::<TDESInternal>(key);
+        Ok(Self { state: M::key_state(TDESInternal::new_allow_weak(key)?, strength), strength })
     }
 }
 
@@ -141,7 +171,15 @@ impl<M: Mode<TDES2Internal>> FromKeyMaterial<{ crate::tdes::KEY_LEN_2KEY }> for 
         key: &KeyMaterial<{ crate::tdes::KEY_LEN_2KEY }>,
     ) -> Result<Self, SymmetricCipherError> {
         check_key_type(key, M::KEY_TYPE)?;
-        Ok(Self { state: M::key_state(TDES2Internal::new(key)?) })
+        let strength = capped::<TDES2Internal>(key);
+        Ok(Self { state: M::key_state(TDES2Internal::new(key)?, strength), strength })
+    }
+
+    /// [`from_key_material`](Self::from_key_material) itself, which asks no strength of a key.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<{ crate::tdes::KEY_LEN_2KEY }>,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::from_key_material(key)
     }
 }
 

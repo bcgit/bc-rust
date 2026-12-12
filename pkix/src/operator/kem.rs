@@ -16,7 +16,6 @@ use core::marker::PhantomData;
 use bouncycastle_core::errors::{KDFError, KEMError, RNGError};
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
-use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams};
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
@@ -131,14 +130,12 @@ where
     )?;
     // RFC 9936 Section 2.1 pairs ML-KEM-768 with AES-Wrap-256, a key longer than the KEM's
     // strength (Table 1: "a 256-bit key is typically used because AES-192 is not as commonly
-    // deployed"). The key wrap takes a key at its length's strength, so the derived key is
-    // given that.
-    do_hazardous_operations(&mut kek, |kek| {
-        kek.set_key_type(KeyType::SymmetricCipherKey)?;
-        kek.set_security_strength(SecurityStrength::from_bits(8 * KEK_LEN))
-    })
-    .map_err(KDFError::from)?;
-    AesKeyWrap::from_key_material(&kek)
+    // deployed"). The derived key keeps the strength the KDF gave it, and the key wrap takes
+    // it at that. Only its type is set, in a window because a key the KDF typed `Unknown`
+    // is not otherwise retyped.
+    do_hazardous_operations(&mut kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
+        .map_err(KDFError::from)?;
+    AesKeyWrap::from_key_material_allow_weak(&kek)
 }
 
 /// A [`KemKeyWrapper`] to the KEM public key `K`, with HKDF over `H` and the AES key wrap
@@ -490,5 +487,30 @@ mod mlkem {
         fn decaps(&self, ct: &[u8]) -> Result<Self::SharedSecret, PkixError> {
             decaps::<_, MLKEM1024_CT_LEN>(self, ct)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::symmetric_key::KeyStrength;
+
+    /// The key-encryption key has the strength the KDF gave it, the shared secret's, not what
+    /// a 256-bit key wrap could carry; one derived from a secret of no known strength has none.
+    #[test]
+    fn the_kek_has_the_shared_secrets_strength() {
+        let mut shared_secret = KeyMaterial::<32>::new();
+        do_hazardous_operations(&mut shared_secret, |ss| {
+            ss.set_bytes_as_type(&[0x5A; 32], KeyType::SharedSecret)?;
+            ss.set_security_strength(SecurityStrength::_192bit)
+        })
+        .unwrap();
+        let wrap = key_wrap::<SHA512, 32>(&shared_secret, None).unwrap();
+        assert_eq!(wrap.security_strength(), SecurityStrength::_192bit);
+
+        let unknown = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::Unknown).unwrap();
+        let wrap = key_wrap::<SHA512, 32>(&unknown, None).unwrap();
+        assert_eq!(wrap.security_strength(), SecurityStrength::None);
     }
 }

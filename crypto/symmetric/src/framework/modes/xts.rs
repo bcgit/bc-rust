@@ -110,7 +110,8 @@ use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::FromKeyMaterial;
+use bouncycastle_core::symmetric_key::{FromKeyMaterial, KeyStrength};
+use bouncycastle_core::traits::Algorithm;
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::min;
 use bouncycastle_utils::secret::Secret;
@@ -148,13 +149,24 @@ pub const XTS_MAX_DATA_UNIT_LEN: usize = (1 << 20) * BLOCK_LEN;
 /// * [`KeyMaterialError::GenericError`] if `Key_1` and `Key_2` are equal (FIPS 140-3 IG C.I);
 /// * [`KeyMaterialError::SecurityStrength`] if it is tagged below the permutation's strength.
 ///   Each half carries the key's strength, capped at what the half's length can carry.
+///
+/// `from_key_material_allow_weak` drops the last of these and keeps the rest; the key then
+/// operates at the strength of its material, which [`KeyStrength`] reports.
 pub struct XTSKey<P> {
-    // Nothing but the two expanded keys, which the permutation holds and wipes on drop (AES keeps
-    // its schedule in a `Secret`).
+    // The two expanded keys, which the permutation holds and wipes on drop (AES keeps its
+    // schedule in a `Secret`), and the strength, which is public.
     /// `Key_1`, which encrypts the data.
     key1: P,
     /// `Key_2`, which encrypts the tweak.
     key2: P,
+    /// The strength of the material the key was made from, capped at the permutation's.
+    strength: SecurityStrength,
+}
+
+impl<P> KeyStrength for XTSKey<P> {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
 }
 
 impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
@@ -345,8 +357,11 @@ where
     /// Splits the 32-byte `Key_1 | Key_2` into two 16-byte keys and expands each; see
     /// [`XTSKey`] for when it refuses.
     fn from_key_material(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
-        let (key1, key2) = expand_halves::<P, 16, 32>(key)?;
-        Ok(Self { key1, key2 })
+        expand_halves::<P, 16, 32>(key, false)
+    }
+
+    fn from_key_material_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
+        expand_halves::<P, 16, 32>(key, true)
     }
 }
 
@@ -359,19 +374,23 @@ where
     /// Splits the 64-byte `Key_1 | Key_2` into two 32-byte keys and expands each; see
     /// [`XTSKey`] for when it refuses.
     fn from_key_material(key: &KeyMaterial<64>) -> Result<Self, SymmetricCipherError> {
-        let (key1, key2) = expand_halves::<P, 32, 64>(key)?;
-        Ok(Self { key1, key2 })
+        expand_halves::<P, 32, 64>(key, false)
+    }
+
+    fn from_key_material_allow_weak(key: &KeyMaterial<64>) -> Result<Self, SymmetricCipherError> {
+        expand_halves::<P, 32, 64>(key, true)
     }
 }
 
 /// Parses `key` as `Key_1 | Key_2` and expands each half for `P`, after the checks that belong to
 /// the XTS key as a whole: its type, its length, and `Key_1 != Key_2`. The permutation then checks
-/// each half as it would any key of its own.
+/// each half as it would any key of its own, but for its strength if `allow_weak`.
 fn expand_halves<P, const HALF: usize, const FULL: usize>(
     key: &KeyMaterial<FULL>,
-) -> Result<(P, P), SymmetricCipherError>
+    allow_weak: bool,
+) -> Result<XTSKey<P>, SymmetricCipherError>
 where
-    P: KeyExpansion<HALF>,
+    P: KeyExpansion<HALF> + Algorithm,
 {
     const { assert!(FULL == 2 * HALF, "an XTS key is two keys for the permutation") };
 
@@ -402,7 +421,15 @@ where
     }
 
     let strength = key.security_strength();
-    Ok((P::new(&half(key1, strength)?)?, P::new(&half(key2, strength)?)?))
+    let expand = |bytes: &[u8]| {
+        let half = half(bytes, strength)?;
+        if allow_weak { P::new_allow_weak(&half) } else { P::new(&half) }
+    };
+    Ok(XTSKey {
+        key1: expand(key1)?,
+        key2: expand(key2)?,
+        strength: SecurityStrength::weaker_of(strength, P::MAX_SECURITY_STRENGTH),
+    })
 }
 
 /// One half of the XTS key as a key for the permutation: `bytes` tagged

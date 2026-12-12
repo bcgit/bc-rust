@@ -429,11 +429,11 @@ fn sizes() {
     assert_eq!(XTS_TWEAK_LEN, 16);
     assert_eq!(XTS_MIN_DATA_UNIT_LEN, 16);
     assert_eq!(XTS_MAX_DATA_UNIT_LEN, 1 << 24);
-    // A key is its two schedules.
-    assert_eq!(size_of::<XTS_AES_128_Key>(), 2 * size_of::<AES128Internal>());
-    assert_eq!(size_of::<XTS_AES_128_Key>(), 352);
-    assert_eq!(size_of::<XTS_AES_256_Key>(), 2 * size_of::<AES256Internal>());
-    assert_eq!(size_of::<XTS_AES_256_Key>(), 480);
+    // A key is its two schedules and its strength, a byte padded to their alignment.
+    assert_eq!(size_of::<XTS_AES_128_Key>(), 2 * size_of::<AES128Internal>() + 4);
+    assert_eq!(size_of::<XTS_AES_128_Key>(), 356);
+    assert_eq!(size_of::<XTS_AES_256_Key>(), 2 * size_of::<AES256Internal>() + 4);
+    assert_eq!(size_of::<XTS_AES_256_Key>(), 484);
 }
 
 // ---- the known answers -------------------------------------------------------------------------

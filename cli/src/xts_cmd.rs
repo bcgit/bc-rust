@@ -2,7 +2,7 @@
 //! key length. What the commands do with their input, the tweak and the key is in the subcommand
 //! help in `main.rs`.
 
-use crate::helpers::block_mode_helpers::CipherDirection;
+use crate::helpers::block_mode_helpers::{CipherDirection, key_object};
 use crate::helpers::{
     decode_hex_arg, flush_stdout, load_secret, read_stdin_chunk, strip_trailing_newline,
     write_bytes_or_hex, write_stdout,
@@ -134,7 +134,7 @@ where
                 eprintln!("Error: couldn't load the key: {e:?}");
                 exit(-1);
             });
-    XTSKey::<P>::from_key_material(&material).unwrap_or_else(|e| {
+    key_object::<XTSKey<P>, KEY_LEN>(&material).unwrap_or_else(|e| {
         eprintln!("Error: couldn't load the key: {e:?}");
         exit(-1);
     })

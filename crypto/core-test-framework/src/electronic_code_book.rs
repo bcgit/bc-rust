@@ -195,6 +195,27 @@ impl TestFrameworkElectronicCodeBook {
                 ),
                 _ => panic!("Unexpected error"),
             };
+            // The weak-key form waives the strength, and only that.
+            assert!(P::new_allow_weak(&key).is_ok(), "the weak form refused strength {ss:?}");
         }
+
+        // What the weak-key form still refuses: a key of another type, of no type, and a
+        // short one.
+        let refused = |key: &KeyMaterial<KEY_LEN>, what: &str| match P::new_allow_weak(key) {
+            Err(SymmetricCipherError::KeyMaterialError(_)) => {}
+            _ => panic!("the weak form took {what}"),
+        };
+        refused(&mac_key, "a MACKey");
+        let unknown =
+            KeyMaterial::<KEY_LEN>::from_bytes_as_type(&DUMMY_SEED[..KEY_LEN], KeyType::Unknown)
+                .unwrap();
+        refused(&unknown, "an Unknown key");
+        refused(&KeyMaterial::<KEY_LEN>::new(), "a Zeroized key");
+        let short = KeyMaterial::<KEY_LEN>::from_bytes_as_type(
+            &DUMMY_SEED[..KEY_LEN - 1],
+            KeyType::SymmetricCipherKey,
+        )
+        .unwrap();
+        refused(&short, "a short key");
     }
 }

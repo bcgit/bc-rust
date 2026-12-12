@@ -25,7 +25,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
     AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
-    FromKeyMaterial,
+    FromKeyMaterial, KeyStrength,
 };
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Algorithm, FinishToken, RNG, RNGExt,
@@ -142,9 +142,10 @@ pub struct Ascon_AEAD128<Dir> {
 impl<Dir> Ascon_AEAD128<Dir> {
     /// Validate a [`KeyMaterial`] for use with Ascon-AEAD128 and return its key words.
     /// The key must be tagged as a [`KeyType::SymmetricCipherKey`] and carry at least the
-    /// algorithm's 128-bit security strength (SP 800-232 R1/R2).
+    /// algorithm's 128-bit security strength (SP 800-232 R1/R2), unless `allow_weak`.
     fn checked_key(
         key: &KeyMaterial<ASCON_AEAD128_KEY_LEN>,
+        allow_weak: bool,
     ) -> Result<[u64; 2], SymmetricCipherError> {
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
@@ -152,7 +153,7 @@ impl<Dir> Ascon_AEAD128<Dir> {
             )
             .into());
         }
-        if key.security_strength() < SecurityStrength::_128bit {
+        if !allow_weak && key.security_strength() < SecurityStrength::_128bit {
             return Err(KeyMaterialError::SecurityStrength(
                 "Ascon-AEAD128 requires a key with at least 128-bit security strength",
             )
@@ -673,16 +674,38 @@ impl Ascon_AEAD128<Decrypting> {
 /// ```
 pub struct AsconAEAD128Key {
     key: Secret<[u64; 2]>,
+    /// The strength of the material the key was made from, capped at the algorithm's 128 bits.
+    strength: SecurityStrength,
 }
 
 impl Clone for AsconAEAD128Key {
     fn clone(&self) -> Self {
-        Self { key: self.key.clone() }
+        Self { key: self.key.clone(), strength: self.strength }
+    }
+}
+
+impl KeyStrength for AsconAEAD128Key {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
+    }
+}
+
+impl AsconAEAD128Key {
+    /// Both constructors: the key checks, without the strength's if `allow_weak`.
+    fn checked(
+        key: &KeyMaterial<ASCON_AEAD128_KEY_LEN>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        let mut key_secret: Secret<[u64; 2]> = Secret::new();
+        *key_secret = Ascon_AEAD128::<Encrypting>::checked_key(key, allow_weak)?;
+        let strength =
+            SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_128bit);
+        Ok(Self { key: key_secret, strength })
     }
 }
 
 // `Secret`'s equality: every byte is inspected, so the time taken does not say where two keys
-// differ.
+// differ. The strength takes no part: two keys with the same words are the same key.
 impl PartialEq for AsconAEAD128Key {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -701,9 +724,15 @@ impl FromKeyMaterial<ASCON_AEAD128_KEY_LEN> for AsconAEAD128Key {
     fn from_key_material(
         key: &KeyMaterial<ASCON_AEAD128_KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
-        let mut key_secret: Secret<[u64; 2]> = Secret::new();
-        *key_secret = Ascon_AEAD128::<Encrypting>::checked_key(key)?;
-        Ok(Self { key: key_secret })
+        Self::checked(key, false)
+    }
+
+    /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
+    /// taken at the strength it carries, which [`KeyStrength::security_strength`] then reports.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<ASCON_AEAD128_KEY_LEN>,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::checked(key, true)
     }
 }
 

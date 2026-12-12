@@ -52,8 +52,10 @@
 //!
 //! | Object                                                  | Size (bytes) |
 //! |---------------------------------------------------------|--------------|
-//! | [`BLAKE2b_512`], [`BLAKE2b_512_MAC`], [`BLAKE2b_512_MACKey`] | 224     |
-//! | [`BLAKE2s_256`], [`BLAKE2s_256_MAC`], [`BLAKE2s_256_MACKey`] | 112     |
+//! | [`BLAKE2b_512`], [`BLAKE2b_512_MAC`]                    | 224          |
+//! | [`BLAKE2s_256`], [`BLAKE2s_256_MAC`]                    | 112          |
+//! | [`BLAKE2b_512_MACKey`]                                  | 240          |
+//! | [`BLAKE2s_256_MACKey`]                                  | 120          |
 //! | BLAKE2b-512 suspended state                             | 212          |
 //! | BLAKE2s-256 suspended state                             | 108          |
 //!

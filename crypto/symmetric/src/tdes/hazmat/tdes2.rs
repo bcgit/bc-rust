@@ -189,6 +189,12 @@ impl KeyExpansion<KEY_LEN_2KEY> for TDES2Internal {
         }
         Ok(Self { schedule })
     }
+
+    /// [`new`](KeyExpansion::new) itself: two-key TDEA asks no strength of a key, so there is
+    /// no check to skip.
+    fn new_allow_weak(key: &KeyMaterial<KEY_LEN_2KEY>) -> Result<Self, SymmetricCipherError> {
+        Self::new(key)
+    }
 }
 
 impl BlockPermutation<BLOCK_LEN> for TDES2Internal {

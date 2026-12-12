@@ -8,6 +8,7 @@ use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{FromKeyMaterial, MACGenerationKey, MACVerificationKey};
+use bouncycastle_core::traits::Algorithm;
 use bouncycastle_core::traits::{MACGenerator, MACVerifier};
 use bouncycastle_symmetric::Encrypting;
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
@@ -53,12 +54,15 @@ fn the_key_object_gives_the_csrc_answer() {
 fn the_key_and_the_bare_key_state_agree_at_every_key_length() {
     let state_16 = <CMAC as Mode<AES128Internal>>::key_state(
         AES128Internal::new(&cipher_key::<16>(0x0b)).unwrap(),
+        AES128Internal::MAX_SECURITY_STRENGTH,
     );
     let state_24 = <CMAC as Mode<AES192Internal>>::key_state(
         AES192Internal::new(&cipher_key::<24>(0x0c)).unwrap(),
+        AES192Internal::MAX_SECURITY_STRENGTH,
     );
     let state_32 = <CMAC as Mode<AES256Internal>>::key_state(
         AES256Internal::new(&cipher_key::<32>(0x0d)).unwrap(),
+        AES256Internal::MAX_SECURITY_STRENGTH,
     );
     for len in [0usize, 1, 15, 16, 17, 43] {
         let msg = &MSG[..len];
@@ -141,13 +145,14 @@ fn generate_draws_a_mac_key() {
 #[test]
 fn sizes() {
     use core::mem::size_of;
+    // The mode's state and the key's strength, a byte padded to the state's alignment.
     assert_eq!(
         size_of::<AES128Key<CMAC>>(),
-        size_of::<CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>()
+        size_of::<CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>() + 4
     );
     assert_eq!(
         [size_of::<AES128Key<CMAC>>(), size_of::<AES192Key<CMAC>>(), size_of::<AES256Key<CMAC>>()],
-        [208, 240, 272]
+        [212, 244, 276]
     );
     assert_eq!(
         [

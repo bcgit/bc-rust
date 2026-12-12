@@ -52,15 +52,13 @@ use std::process::exit;
 use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::core::key_material::KeyMaterial;
-use bouncycastle::core::symmetric_key::{
-    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
-};
+use bouncycastle::core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey};
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::CCM;
 use bouncycastle::symmetric::modes::ModeNames;
 
 use crate::helpers;
-use crate::helpers::block_mode_helpers::{CipherDirection, load_key};
+use crate::helpers::block_mode_helpers::{CipherDirection, key_object, load_key};
 
 /// CCM under a `KEY_LEN`-byte key for the permutation `P`, at the nonce and tag lengths the
 /// flags select; `alg` names the cipher and key length in messages. See the module docs and the
@@ -275,8 +273,8 @@ fn go<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>(
         exit(-1)
     };
     // `load_key` has already checked the length and type, so this is the schedule expansion.
-    let key =
-        BlockCipherKey::<P, CCM<NONCE_LEN, TAG_LEN>>::from_key_material(key).unwrap_or_else(|e| {
+    let key = key_object::<BlockCipherKey<P, CCM<NONCE_LEN, TAG_LEN>>, KEY_LEN>(key)
+        .unwrap_or_else(|e| {
             eprintln!("Error: {alg}-CCM key is not usable: {e:?}");
             exit(-1)
         });

@@ -8,7 +8,7 @@ use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle::core::security_strength::SecurityStrength;
-use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
+use bouncycastle::core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey};
 use bouncycastle::core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
@@ -18,11 +18,11 @@ use bouncycastle::symmetric::ascon::AsconHash256;
 use bouncycastle::symmetric::ascon::AsconXOF128;
 
 use crate::helpers;
+use crate::helpers::block_mode_helpers::key_object;
 use crate::helpers::{CHUNK_LEN, decode_hex_arg, load_secret, read_input_file, read_stdin_chunk};
 
-/// Build the AEAD key from `--key-file` or `--key`, warning (and forcing usable metadata on the
-/// material) only if the key turns out to be low-entropy (e.g. all-zero), the same way
-/// `helpers::parse_seed` does.
+/// Build the AEAD key from `--key-file` or `--key`. A low-entropy key (all-zero, say) is warned
+/// about and taken through the weak-key form, at the strength it has.
 fn load_aead_key(key: &Option<String>, key_file: &Option<String>) -> AsconAEAD128Key {
     let secret = load_secret(key, key_file, "key");
     if secret.key_len() != 16 {
@@ -39,16 +39,13 @@ fn load_aead_key(key: &Option<String>, key_file: &Option<String>) -> AsconAEAD12
         eprintln!(
             "Warning: low entropy key provided. We'll still process it, but it may be insecure."
         );
-        do_hazardous_operations(&mut key, |k| {
-            k.set_key_type(KeyType::SymmetricCipherKey)?;
-            k.set_security_strength(SecurityStrength::_128bit)
-        })
-        .unwrap_or_else(|e| {
-            eprintln!("Error: couldn't tag the key: {e:?}");
-            exit(-1);
-        });
+        do_hazardous_operations(&mut key, |k| k.set_key_type(KeyType::SymmetricCipherKey))
+            .unwrap_or_else(|e| {
+                eprintln!("Error: couldn't tag the key: {e:?}");
+                exit(-1);
+            });
     }
-    AsconAEAD128Key::from_key_material(&key).unwrap_or_else(|e| {
+    key_object::<AsconAEAD128Key, 16>(&key).unwrap_or_else(|e| {
         eprintln!("Error: couldn't load the key: {e:?}");
         exit(-1);
     })

@@ -17,6 +17,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::hazmat::{ECBDecryptMode, ECBEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 //! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -26,7 +27,7 @@
 //!
 //! let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <ECB<Blocks> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <ECB<Blocks> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //! let mut data = [[0x5Au8; 16]; 2]; // two equal blocks
 //!
 //! ECB::<Blocks>::encrypt_init(&state).do_encrypt_blocks_inplace(&mut data).expect("encryption");
@@ -105,7 +106,7 @@ impl<P: Clone + ModeNames, X> Mode<P> for ECB<X> {
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::ECB_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }

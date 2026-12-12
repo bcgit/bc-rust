@@ -11,7 +11,8 @@
 
 use crate::curve::{ScalarFieldElement, SecretScalar};
 use crate::ecdsa::ecdsa::{ECDSACurve, MAX_HASH_LEN, check_hash_fits, hash_to_limbs};
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromAnyKeyMaterial;
 use bouncycastle_digest::hmac::{HMACKey, HMACParams, hazmat as hmac_hazmat};
 use bouncycastle_utils::secret::Secret;
@@ -22,11 +23,12 @@ pub(in crate::ecdsa) const MAX_ROUNDS: usize = 3;
 
 /// `HMAC_K(data)` (Section 3.1.1) over `H`, `data` in pieces, into `out`, `H::OUTPUT_LEN` bytes.
 /// `K` is `hlen` bytes of HMAC_DRBG state derived from the private key (from `0x00..00` in step
-/// c), not an application key, so it is taken at any strength; the output is the next state, or
-/// `k` itself, so it goes into the caller's `Secret` rather than being returned.
+/// c), not an application key, so it claims no strength and is taken at that; the output is the
+/// next state, or `k` itself, so it goes into the caller's `Secret` rather than being returned.
 fn hmac_k<H: HMACParams>(key: &[u8], data: &[&[u8]], out: &mut [u8]) {
-    let key_material = KeyMaterial::<MAX_HASH_LEN>::from_bytes_as_type(key, KeyType::MACKey)
+    let mut key_material = KeyMaterial::<MAX_HASH_LEN>::from_bytes_as_type(key, KeyType::MACKey)
         .expect("the key is a hash output, at most MAX_HASH_LEN bytes");
+    key_material.set_security_strength(SecurityStrength::None).expect("a strength lowered");
     let hmac_key =
         HMACKey::<H>::from_key_material_allow_weak(&key_material).expect("weak key always allowed");
     let mut inner = hmac_hazmat::inner_state(&hmac_key);

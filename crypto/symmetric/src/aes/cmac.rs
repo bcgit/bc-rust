@@ -40,8 +40,8 @@ use crate::modes::CMACWorker;
 ///
 /// # Memory Usage
 ///
-/// A key is the expanded schedule plus the two 16-byte subkeys: 208, 240 and 272 bytes for
-/// AES-128, -192 and -256. A worker borrows that and adds the running `C_i`, the pending block
+/// A key is the expanded schedule plus the two 16-byte subkeys, and its strength: 212, 244 and
+/// 276 bytes for AES-128, -192 and -256. A worker borrows that and adds the running `C_i`, the pending block
 /// and its length: 48 bytes at every key length.
 ///
 /// [`AES128Key<CMAC>`]: crate::aes::AES128Key

@@ -231,7 +231,7 @@ where
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::GCM_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         GCMKeyState::new(perm)
     }
 }
@@ -1418,7 +1418,7 @@ mod tests {
     use bouncycastle_core::hazmat::KeyExpansion;
 
     fn key_state() -> GCMKeyState<Toy> {
-        <GCM<16> as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap())
+        <GCM<16> as Mode<Toy>>::key_state(Toy::new(&toy_key()).unwrap(), Toy::MAX_SECURITY_STRENGTH)
     }
 
     /// An encryptor that has absorbed AAD and nothing else, so its AAD phase is still open and

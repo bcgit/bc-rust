@@ -57,8 +57,8 @@
 //! # 🚨 Security Considerations 🚨
 //!
 //! - **A password is not a key.** As with PBKDF2, the derived key is typed `Unknown`, with no
-//!   strength, unless what went in was full-entropy keying material: the cost parameters raise
-//!   the price of each guess and add no entropy.
+//!   strength, whatever the password was typed as: the cost parameters raise the price of each
+//!   guess and add no entropy. A caller deriving from a real key wants HKDF or KBKDF.
 //! - **The parameters decide the cost to an attacker and to you.** RFC 7914 Section 14: "Poor
 //!   parameter choices can be harmful for security; for example, if you tune the parameters so
 //!   that memory use is reduced to small amounts that will affect the properties of the
@@ -218,7 +218,7 @@ impl Scrypt {
     ///
     /// `work` must be at least [`ScryptParams::work_len`] bytes; that much of it is used, and
     /// wiped before this returns, whichever way it returns. The output is typed as PBKDF2's is:
-    /// `Unknown` unless `password` is full-entropy keying material.
+    /// `Unknown`, with no strength.
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] if `work` is too short, or if `len` is zero, exceeds

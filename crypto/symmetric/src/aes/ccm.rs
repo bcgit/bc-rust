@@ -199,7 +199,7 @@ use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor};
 ///
 /// | Type | AES-128 | AES-192 | AES-256 |
 /// |---|---|---|---|
-/// | [`AES128Key`]`<CCM<..>>` and friends: the key schedule | 176 B | 208 B | 240 B |
+/// | [`AES128Key`]`<CCM<..>>` and friends: the key schedule and its strength | 180 B | 212 B | 244 B |
 /// | its workers, encrypting / decrypting | 96 B / 120 B | 96 B / 120 B | 96 B / 120 B |
 /// | [`AES_CCM_128`] and friends, encrypting, `AAD_LEN = 64` | 176 B | 176 B | 176 B |
 /// | [`AES_CCM_128`] and friends, decrypting, `AAD_LEN = 64` | 200 B | 200 B | 200 B |

@@ -26,10 +26,12 @@ const BLOCK_LIMIT: u64 = 1 << 32;
 #[derive(Clone)]
 pub(in crate::chacha20) struct ChaCha20KeyState {
     key: Secret<[u32; 8]>,
+    /// The strength of the material the key was made from, capped at ChaCha20's.
+    pub(in crate::chacha20) strength: SecurityStrength,
 }
 
 // `Secret`'s equality: every byte is inspected, so the time taken does not say where two keys
-// differ.
+// differ. The strength takes no part: two keys with the same words are the same key.
 impl PartialEq for ChaCha20KeyState {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
@@ -40,9 +42,11 @@ impl Eq for ChaCha20KeyState {}
 
 impl ChaCha20KeyState {
     // The key words of RFC 8439 Sec 2.3, "eight 32-bit little-endian integers". The errors are
-    // the ones `ChaCha20Key::from_key_material` documents.
+    // the ones `ChaCha20Key::from_key_material` documents; `allow_weak` skips the strength check
+    // and no other.
     pub(in crate::chacha20) fn new(
         key: &KeyMaterial<KEY_LEN>,
+        allow_weak: bool,
     ) -> Result<Self, SymmetricCipherError> {
         if key.key_len() != KEY_LEN {
             return Err(KeyMaterialError::InvalidLength.into());
@@ -53,7 +57,7 @@ impl ChaCha20KeyState {
             )
             .into());
         }
-        if key.security_strength() < ChaCha20KeyStream::MAX_SECURITY_STRENGTH {
+        if !allow_weak && key.security_strength() < ChaCha20KeyStream::MAX_SECURITY_STRENGTH {
             return Err(
                 KeyMaterialError::SecurityStrength("ChaCha20 requires a 256-bit key").into()
             );
@@ -63,7 +67,11 @@ impl ChaCha20KeyState {
         for (word, bytes) in words.iter_mut().zip(key_words) {
             *word = u32::from_le_bytes(*bytes);
         }
-        Ok(Self { key: words })
+        let strength = SecurityStrength::weaker_of(
+            key.security_strength(),
+            ChaCha20KeyStream::MAX_SECURITY_STRENGTH,
+        );
+        Ok(Self { key: words, strength })
     }
 }
 

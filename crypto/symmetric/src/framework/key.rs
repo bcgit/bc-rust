@@ -19,8 +19,9 @@ use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
     AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, BlockDecryptionKey, BlockEncryptionKey,
-    FromKeyMaterial, KeyUnwrappingKey, KeyWrappingKey, MACGenerationKey, MACVerificationKey,
-    NonceMACGenerationKey, NonceMACVerificationKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
+    FromKeyMaterial, KeyStrength, KeyUnwrappingKey, KeyWrappingKey, MACGenerationKey,
+    MACVerificationKey, NonceMACGenerationKey, NonceMACVerificationKey, SymmetricDecryptionKey,
+    SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{Algorithm, RNG};
 
@@ -51,10 +52,12 @@ use bouncycastle_core::traits::{Algorithm, RNG};
 /// names for them (`KWNames`, `KWInvNames`, `CBCCSNames`), and `GCM_SIV` exists over AES-128
 /// and AES-256 alone.
 ///
-/// The only state is the mode's per-key state, which holds the expanded schedule in a `Secret`
-/// and so is zeroized on drop; the key has no `Debug` and no way to read the material back. A
-/// caller who needs the bytes again keeps the `KeyMaterial`. Two keys compare equal in constant
-/// time when their mode state does, which the permutations implement over the schedule.
+/// The only secret state is the mode's per-key state, which holds the expanded schedule in a
+/// `Secret` and so is zeroized on drop; the key has no `Debug` and no way to read the material
+/// back. A caller who needs the bytes again keeps the `KeyMaterial`. Two keys compare equal in
+/// constant time when their mode state does, which the permutations implement over the
+/// schedule. Beside the state the key keeps the strength of its material, which [`KeyStrength`]
+/// reports.
 ///
 /// # Usage Examples
 ///
@@ -69,25 +72,36 @@ use bouncycastle_core::traits::{Algorithm, RNG};
 ///
 /// # Memory Usage
 ///
-/// A key is its mode's per-key state: the expanded schedule, whose size each cipher module states
-/// on its alias, plus what the mode keeps per key. The cost is paid per key, not per message.
+/// A key is its mode's per-key state and the strength it reports: the expanded schedule, whose
+/// size each cipher module states on its alias, plus what the mode keeps per key. The cost is
+/// paid per key, not per message.
 pub struct BlockCipherKey<P, M: Mode<P>> {
     state: M::KeyState,
+    /// The strength of the material the key was made from, capped at the permutation's.
+    strength: SecurityStrength,
 }
 
 /// A key is for one algorithm, the mode's over the permutation, and reports its name and the
-/// permutation's strength. This is where a mode with no worker, such as `GCM_SIV`, is named.
+/// most the permutation can give; what this key gives is [`KeyStrength::security_strength`].
+/// This is where a mode with no worker, such as `GCM_SIV`, is named.
 impl<P: Algorithm, M: Mode<P>> Algorithm for BlockCipherKey<P, M> {
     const ALG_NAME: &'static str = M::ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = P::MAX_SECURITY_STRENGTH;
 }
 
-impl<P, M: Mode<P>> Clone for BlockCipherKey<P, M> {
-    fn clone(&self) -> Self {
-        Self { state: self.state.clone() }
+impl<P, M: Mode<P>> KeyStrength for BlockCipherKey<P, M> {
+    fn security_strength(&self) -> SecurityStrength {
+        self.strength
     }
 }
 
+impl<P, M: Mode<P>> Clone for BlockCipherKey<P, M> {
+    fn clone(&self) -> Self {
+        Self { state: self.state.clone(), strength: self.strength }
+    }
+}
+
+// The strength takes no part: two keys with the same schedule are the same key.
 impl<P, M: Mode<P>> PartialEq for BlockCipherKey<P, M>
 where
     M::KeyState: PartialEq,
@@ -117,7 +131,8 @@ fn check_key_type(
 /// The permutation accepts only a `SymmetricCipherKey`, so a MAC mode's key -- already checked to
 /// be the `MACKey` the mode asks for -- is handed to it as a copy retagged at the same strength,
 /// used for nothing else, and written into `cipher_key`, the caller's, so that no other copy is
-/// made on the way. The strength check in the permutation's constructor still applies. Inside the
+/// made on the way. The copy has the key's strength, so the permutation's constructor checks, or
+/// in its weak form skips, the strength of the key itself. Inside the
 /// hazardous block all-zero material keeps the type asked for, so a MAC key deliberately made all
 /// zeros is not refused by the permutation as `Zeroized`.
 fn as_cipher_key<const N: usize>(
@@ -131,9 +146,43 @@ fn as_cipher_key<const N: usize>(
     Ok(())
 }
 
+impl<P, M: Mode<P>> BlockCipherKey<P, M> {
+    /// The checks and the expansion of both constructors: the mode's key type, then the
+    /// permutation's own, with its strength check skipped if `allow_weak`.
+    /// The mode's state, for a mode's unit tests to read what the key gave it.
+    #[cfg(test)]
+    pub(in crate::framework) fn state(&self) -> &M::KeyState {
+        &self.state
+    }
+
+    fn checked<const KEY_LEN: usize>(
+        key: &KeyMaterial<KEY_LEN>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError>
+    where
+        P: KeyExpansion<KEY_LEN> + Algorithm,
+    {
+        check_key_type(key, M::KEY_TYPE)?;
+        let expand = |k: &KeyMaterial<KEY_LEN>| {
+            if allow_weak { P::new_allow_weak(k) } else { P::new(k) }
+        };
+        let perm = match M::KEY_TYPE {
+            KeyType::SymmetricCipherKey => expand(key)?,
+            _ => {
+                let mut cipher_key = KeyMaterial::<KEY_LEN>::new();
+                as_cipher_key(key, &mut cipher_key)?;
+                expand(&cipher_key)?
+            }
+        };
+        let strength =
+            SecurityStrength::weaker_of(key.security_strength(), P::MAX_SECURITY_STRENGTH);
+        Ok(Self { state: M::key_state(perm, strength), strength })
+    }
+}
+
 impl<P, M, const KEY_LEN: usize> FromKeyMaterial<KEY_LEN> for BlockCipherKey<P, M>
 where
-    P: KeyExpansion<KEY_LEN>,
+    P: KeyExpansion<KEY_LEN> + Algorithm,
     M: Mode<P>,
 {
     const KEY_TYPE: KeyType = M::KEY_TYPE;
@@ -146,16 +195,18 @@ where
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below the
     ///   permutation's.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        check_key_type(key, M::KEY_TYPE)?;
-        let perm = match M::KEY_TYPE {
-            KeyType::SymmetricCipherKey => P::new(key)?,
-            _ => {
-                let mut cipher_key = KeyMaterial::<KEY_LEN>::new();
-                as_cipher_key(key, &mut cipher_key)?;
-                P::new(&cipher_key)?
-            }
-        };
-        Ok(Self { state: M::key_state(perm) })
+        Self::checked(key, false)
+    }
+
+    /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
+    /// taken at the strength it carries, which [`KeyStrength::security_strength`] then reports.
+    ///
+    /// # Errors
+    /// [`KeyMaterialError::InvalidKeyType`], as there, and the permutation's own key checks.
+    fn from_key_material_allow_weak(
+        key: &KeyMaterial<KEY_LEN>,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::checked(key, true)
     }
 }
 

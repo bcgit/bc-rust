@@ -98,7 +98,7 @@ where
     const KEY_TYPE: KeyType = KeyType::MACKey;
     const ALG_NAME: &'static str = P::CMAC_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         CMACKeyState::new(perm)
     }
 }

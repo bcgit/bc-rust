@@ -25,6 +25,7 @@
 //!
 //! ```
 //! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+//! # use bouncycastle_core::traits::Algorithm;
 //! # use toy::ToyBlockCipher;
 //! use bouncycastle_core::errors::SymmetricCipherError;
 //! use bouncycastle_core::hazmat::{AEADInPlaceDecryptMode, AEADInPlaceEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
@@ -36,7 +37,7 @@
 //!
 //! let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 //!     .expect("a 16-byte symmetric cipher key");
-//! let state = <Mode12 as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+//! let state = <Mode12 as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 //! let nonce = [0x01u8; 12];
 //! let header = b"authenticated, not encrypted";
 //! let message = b"any length: CCM pads internally";
@@ -926,6 +927,7 @@ where
 ///
 /// ```
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{AEADDecryptMode, AEADEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial128, KeyType};
@@ -938,7 +940,7 @@ where
 ///
 /// let key = KeyMaterial128::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 ///     .expect("a 16-byte symmetric cipher key");
-/// let state = <Frame as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+/// let state = <Frame as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 /// let header = b"frame 7";
 /// let frame = [0x5Au8; 40];
 ///
@@ -977,6 +979,7 @@ where
 ///
 /// ```
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{AEADEncryptMode, ElectronicCodeBook, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -984,7 +987,7 @@ where
 /// use bouncycastle_symmetric::modes::CCM_Packet;
 ///
 /// let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey).unwrap();
-/// let state = <CCM_Packet<8, 16, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+/// let state = <CCM_Packet<8, 16, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 /// // n = 8 is permitted by A.1; the caller's counter supplies it.
 /// let counter = 7u64.to_be_bytes();
 /// let mut enc = CCM_Packet::<8, 16, 64, 256>::encrypt_init_nonce(&state, &counter);
@@ -1000,6 +1003,7 @@ where
 ///
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -1007,7 +1011,7 @@ where
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey).unwrap();
-/// let state = <CCM_Packet<8, 16, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+/// let state = <CCM_Packet<8, 16, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 /// // n = 8 is permitted by A.1, but too short for a random draw.
 /// let _ = CCM_Packet::<8, 16, 64, 256>::encrypt_init(&state, &mut HashDRBG_SHA512::new_from_os());
 /// ```
@@ -1016,6 +1020,7 @@ where
 ///
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -1023,7 +1028,7 @@ where
 /// use bouncycastle_rng::HashDRBG_SHA512;
 ///
 /// let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey).unwrap();
-/// let state = <CCM_Packet<13, 16, 64, 65536> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+/// let state = <CCM_Packet<13, 16, 64, 65536> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 /// // n = 13 leaves q = 2, so the payload is at most 65535 bytes.
 /// let _ = CCM_Packet::<13, 16, 64, 65536>::encrypt_init(&state, &mut HashDRBG_SHA512::new_from_os());
 /// ```
@@ -1038,6 +1043,7 @@ where
 ///
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -1045,7 +1051,7 @@ where
 ///
 /// let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 ///     .unwrap();
-/// let state = <CCM_Packet<6, 16, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+/// let state = <CCM_Packet<6, 16, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 /// // n = 6 is not in {7, ..., 13}: it would make q = 9, which A.1 does not allow.
 /// let _ = CCM_Packet::<6, 16, 64, 256>::encrypt_init_nonce(&state, &[0u8; 6]);
 /// ```
@@ -1054,6 +1060,7 @@ where
 ///
 /// ```compile_fail,E0080
 /// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use bouncycastle_core::traits::Algorithm;
 /// # use toy::ToyBlockCipher;
 /// use bouncycastle_core::hazmat::{AEADEncryptMode, KeyExpansion, Mode};
 /// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
@@ -1061,7 +1068,7 @@ where
 ///
 /// let key = KeyMaterial::<16>::from_bytes_as_type(&[0x42; 16], KeyType::SymmetricCipherKey)
 ///     .unwrap();
-/// let state = <CCM_Packet<12, 15, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap());
+/// let state = <CCM_Packet<12, 15, 64, 256> as Mode<ToyBlockCipher>>::key_state(ToyBlockCipher::new(&key).unwrap(), ToyBlockCipher::MAX_SECURITY_STRENGTH);
 /// // t = 15 is not in {4, 6, 8, 10, 12, 14, 16}.
 /// let _ = CCM_Packet::<12, 15, 64, 256>::encrypt_init_nonce(&state, &[0u8; 12]);
 /// ```
@@ -1734,7 +1741,7 @@ impl<P: Clone + ModeNames, const NONCE_LEN: usize, const TAG_LEN: usize> Mode<P>
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::CCM_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }
@@ -1891,7 +1898,7 @@ impl<
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
     const ALG_NAME: &'static str = P::CCM_ALG_NAME;
 
-    fn key_state(perm: P) -> Self::KeyState {
+    fn key_state(perm: P, _strength: SecurityStrength) -> Self::KeyState {
         perm
     }
 }

@@ -69,6 +69,18 @@ impl CBCCSNames for ToyBlockCipher {
 impl KeyExpansion<TOY_BLOCK_LEN> for ToyBlockCipher {
     /// Rejects the same keys a real permutation would, so that key-policy checks are meaningful.
     fn new(key: &KeyMaterial<TOY_BLOCK_LEN>) -> Result<Self, SymmetricCipherError> {
+        if key.security_strength() < SecurityStrength::_128bit
+            && key.key_type() == KeyType::SymmetricCipherKey
+            && key.key_len() == TOY_BLOCK_LEN
+        {
+            return Err(
+                KeyMaterialError::SecurityStrength("ToyBlockCipher needs a 128-bit key").into()
+            );
+        }
+        Self::new_allow_weak(key)
+    }
+
+    fn new_allow_weak(key: &KeyMaterial<TOY_BLOCK_LEN>) -> Result<Self, SymmetricCipherError> {
         if key.key_type() != KeyType::SymmetricCipherKey {
             return Err(KeyMaterialError::InvalidKeyType(
                 "ToyBlockCipher needs a SymmetricCipherKey",
@@ -77,11 +89,6 @@ impl KeyExpansion<TOY_BLOCK_LEN> for ToyBlockCipher {
         }
         if key.key_len() != TOY_BLOCK_LEN {
             return Err(KeyMaterialError::InvalidLength.into());
-        }
-        if key.security_strength() < SecurityStrength::_128bit {
-            return Err(
-                KeyMaterialError::SecurityStrength("ToyBlockCipher needs a 128-bit key").into()
-            );
         }
         let mut bytes = [0u8; TOY_BLOCK_LEN];
         bytes.copy_from_slice(key.ref_to_bytes());

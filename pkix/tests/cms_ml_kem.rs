@@ -530,3 +530,30 @@ fn rfc9936_appendix_c_message_opens() {
         enveloped.decrypt_out(&recipient.clone().into(), &unwrapper, &provider, &mut out).unwrap();
     assert_eq!(&out[..len], b"Hello, world!");
 }
+
+/// A key-encryption key that claims less than its length, as one derived from ML-KEM-768
+/// for AES-Wrap-256 does, is refused by the strict constructor and taken by the weak one at
+/// the strength it has, wrapping as the same octets at full strength do.
+#[test]
+fn a_kek_weaker_than_its_length_wraps_at_its_own_strength() {
+    use bouncycastle_core::key_material::KeyMaterialTrait;
+    use bouncycastle_core::security_strength::SecurityStrength;
+    use bouncycastle_core::symmetric_key::KeyStrength;
+    use bouncycastle_pkix::operator::KeyWrapper;
+
+    let full = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::SymmetricCipherKey);
+    let full = full.unwrap();
+    let mut weak = full.clone();
+    weak.set_security_strength(SecurityStrength::_192bit).unwrap();
+
+    assert!(AesKeyWrap::<32>::from_key_material(&weak).is_err());
+    let strict = AesKeyWrap::<32>::from_key_material(&full).unwrap();
+    assert_eq!(strict.security_strength(), SecurityStrength::_256bit);
+    let wrap = AesKeyWrap::<32>::from_key_material_allow_weak(&weak).unwrap();
+    assert_eq!(wrap.security_strength(), SecurityStrength::_192bit);
+
+    let (mut by_weak, mut by_full) = ([0u8; 24], [0u8; 24]);
+    wrap.wrap_out(&[0xC5; 16], &mut by_weak).unwrap();
+    strict.wrap_out(&[0xC5; 16], &mut by_full).unwrap();
+    assert_eq!(by_weak, by_full);
+}

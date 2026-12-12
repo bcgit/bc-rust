@@ -30,6 +30,7 @@
 
 use crate::errors::{MACError, SymmetricCipherError};
 use crate::key_material::KeyType;
+use crate::security_strength::SecurityStrength;
 use crate::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, BlockCipherDecryptor, BlockCipherEncryptor,
     KeyUnwrapper, KeyWrapper, MACGenerator, MACVerifier, RNG, SymmetricCipherDecryptor,
@@ -39,8 +40,8 @@ use crate::traits::{
 /// A mode's per-key state over the permutation `P`.
 ///
 /// Implemented by a mode type for every permutation it can run over. The key object stores
-/// `KeyState` and nothing else, so a mode that derives something from the key once -- GCM's hash
-/// subkey -- keeps it here and pays for it per key rather than per message.
+/// `KeyState` beside its strength, so a mode that derives something from the key once -- GCM's
+/// hash subkey -- keeps it here and pays for it per key rather than per message.
 pub trait Mode<P> {
     /// What the mode keeps per key: the permutation plus anything derived from it once. A mode
     /// with nothing to derive sets `type KeyState = P`. Sensitive, and held so that it is zeroized
@@ -56,8 +57,11 @@ pub trait Mode<P> {
     /// and which is also the name its workers carry.
     const ALG_NAME: &'static str;
 
-    /// Builds the per-key state from an already-keyed permutation.
-    fn key_state(perm: P) -> Self::KeyState;
+    /// Builds the per-key state from an already-keyed permutation and `strength`, the strength
+    /// of the key it was keyed with: the least of the material's and the permutation's. A mode
+    /// that derives keys of its own from the key gives them that strength; most have no use
+    /// for it.
+    fn key_state(perm: P, strength: SecurityStrength) -> Self::KeyState;
 }
 
 // `KEY_LEN` is on these traits as the tie between a key's length and its permutation's: a mode

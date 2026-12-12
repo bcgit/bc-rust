@@ -45,7 +45,7 @@ use crate::sm4::hazmat::SM4Internal;
 ///
 /// # Memory Usage
 ///
-/// A key is the 32 round keys, 128 bytes. A worker is the borrow of it, one pointer, and the
+/// A key is the 32 round keys and its strength, 132 bytes. A worker is the borrow of it, one pointer, and the
 /// wrapping function's scratch is one block on the stack; the data is wrapped and unwrapped in
 /// the caller's buffers.
 #[allow(non_camel_case_types)]
