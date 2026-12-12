@@ -1,5 +1,7 @@
 //! The `PrivateKeyInfo` forms of the workspace's private keys: ML-DSA keys (feature `mldsa`,
-//! RFC 9881 Section 6) and ML-KEM keys (feature `mlkem`, RFC 9935 Section 6).
+//! RFC 9881 Section 6), ML-KEM keys (feature `mlkem`, RFC 9935 Section 6), EC keys for ECDSA
+//! and ECDH (feature `ecdsa`, RFC 5915) and X25519 and X448 keys (feature `ecdh`, RFC 8410
+//! Section 7).
 
 use crate::PkixError;
 use crate::pkcs::PrivateKeyInfo;
@@ -8,8 +10,11 @@ use crate::pkcs::PrivateKeyInfo;
 /// counterpart of [`SubjectPublicKey`](crate::x509::algorithms::SubjectPublicKey).
 /// [`PrivateKeyInfo::key`] is the reading call.
 ///
-/// Implemented for the ML-DSA keys (feature `mldsa`) and the ML-KEM keys (feature `mlkem`).
-/// Both are read from any of the three forms their RFCs give, `seed`, `expandedKey` and
+/// Implemented for the ML-DSA keys (feature `mldsa`), the ML-KEM keys (feature `mlkem`),
+/// `ECDSAPrivateKey<C, H>` and `ECCDHPrivateKey<C>` on a
+/// [`NamedCurve`](crate::x509::algorithms::NamedCurve) (feature `ecdsa`), and the X25519
+/// and X448 keys (feature `ecdh`). An EC key is written with its curve and its public key,
+/// and one read with a public key must be that key's. The first two are read from any of the three forms their RFCs give, `seed`, `expandedKey` and
 /// `both`, and written as the seed where the key holds one, "the seed format is
 /// RECOMMENDED", and as the expanded key where it does not.
 pub trait Pkcs8PrivateKey: Sized {
@@ -409,6 +414,318 @@ mod mlkem {
                 oid::ID_ALG_ML_KEM_1024,
                 scratch,
             )
+        }
+    }
+}
+
+#[cfg(feature = "ecdsa")]
+mod ec {
+    use bouncycastle_core::errors::KeyDecodingError;
+    use bouncycastle_core::traits::{PrivateKey, PublicKey};
+    use bouncycastle_ec::curve::Curve;
+    use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
+    use bouncycastle_ec::ecdsa::{ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
+
+    use crate::PkixError;
+    use crate::asn1::{Asn1, BitString, Config, Error, ErrorKind, OctetString, Oid};
+    use crate::asn1::{decode_from_slice, encode_to_slice};
+    use crate::pkcs::PrivateKeyInfo;
+    use crate::pkcs::algorithms::Pkcs8PrivateKey;
+    use crate::x509::algorithms::NamedCurve;
+    use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
+
+    /// `ECPrivateKey ::= SEQUENCE { version INTEGER { ecPrivkeyVer1(1) }, privateKey OCTET
+    /// STRING, parameters [0] ECParameters {{ NamedCurve }} OPTIONAL, publicKey [1] BIT STRING
+    /// OPTIONAL }` (RFC 5915 Section 3), in a module of explicit tags. No `Debug`: it is
+    /// the key.
+    #[derive(Asn1)]
+    struct ECPrivateKey<'a> {
+        version: u8,
+        private_key: OctetString<'a>,
+        #[asn1(explicit = 0)]
+        parameters: Option<Oid<'a>>,
+        #[asn1(explicit = 1)]
+        public_key: Option<BitString<'a>>,
+    }
+
+    /// The scalar of `info`, an EC key on `C`, and the public keys it carries: the
+    /// `ECPrivateKey`'s and the `PrivateKeyInfo`'s own, each of which must be the key's.
+    fn scalar_of<'a, C: NamedCurve>(
+        info: &PrivateKeyInfo<'a>,
+        malformed: fn(KeyDecodingError) -> PkixError,
+    ) -> Result<(&'a [u8], [Option<&'a [u8]>; 2]), PkixError> {
+        let algorithm = &info.private_key_algorithm;
+        let on_curve = algorithm.algorithm == oid::ID_EC_PUBLIC_KEY
+            && matches!(&algorithm.parameters, Some(AlgorithmParameters::Oid(c)) if *c == C::OID);
+        if !on_curve {
+            return Err(PkixError::AlgorithmMismatch);
+        }
+        // "receivers SHOULD be prepared to handle Basic Encoding Rules" (Section 4).
+        let key: ECPrivateKey<'a> = decode_from_slice(info.private_key.as_bytes(), &Config::BER)?;
+        if key.version != 1 {
+            return Err(malformed(KeyDecodingError("the ECPrivateKey version is not 1")));
+        }
+        if key.parameters.as_ref().is_some_and(|curve| *curve != C::OID) {
+            return Err(PkixError::AlgorithmMismatch);
+        }
+        let mut public = [None; 2];
+        for (slot, bits) in public.iter_mut().zip([&key.public_key, &info.public_key]) {
+            if let Some(bits) = bits {
+                if bits.unused_bits() != 0 {
+                    return Err(malformed(KeyDecodingError("the public key has unused bits")));
+                }
+                *slot = Some(bits.data());
+            }
+        }
+        Ok((key.private_key.as_bytes(), public))
+    }
+
+    /// The `PrivateKeyInfo` of an EC key on `C`: `fill` writes the scalar and the public
+    /// point, uncompressed, into what it is given, and says whether there is a key. The
+    /// `ECPrivateKey` has the curve and the public key: "implementations that conform to
+    /// this document MUST always include the parameters field" and "SHOULD always include
+    /// the publicKey field" (Section 3).
+    fn info_of<'s, C: NamedCurve, const SK_LEN: usize, const PK_LEN: usize>(
+        scratch: &'s mut [u8],
+        fill: impl FnOnce(&mut [u8; SK_LEN], &mut [u8; PK_LEN]) -> Result<(), PkixError>,
+    ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+        scratch.fill(0);
+        let required = scratch_len(SK_LEN, PK_LEN);
+        let short = || Error::new(ErrorKind::InsufficientSize { required }, 0);
+        let split = scratch.len().checked_sub(SK_LEN + PK_LEN).ok_or_else(short)?;
+        let (out, raw) = scratch.split_at_mut(split);
+        let (sk, pk) = raw.split_at_mut(SK_LEN);
+        let (Ok(sk), Ok(pk)) =
+            (<&mut [u8; SK_LEN]>::try_from(sk), <&mut [u8; PK_LEN]>::try_from(pk))
+        else {
+            return Err(short().into());
+        };
+        let written = fill(sk, pk).and_then(|()| {
+            let key = ECPrivateKey {
+                version: 1,
+                private_key: OctetString::new(sk),
+                parameters: Some(C::OID),
+                public_key: Some(BitString::new(0, pk)?),
+            };
+            // Whatever the encoder was short by, the caller is short of the scratch.
+            Ok(encode_to_slice(&key, out).map_err(|_| short())?.len())
+        });
+        // The scalar's working copy goes whatever happened.
+        sk.fill(0);
+        pk.fill(0);
+        let len = match written {
+            Ok(len) => len,
+            Err(e) => {
+                out.fill(0);
+                return Err(e);
+            }
+        };
+        let algorithm = AlgorithmIdentifier {
+            algorithm: oid::ID_EC_PUBLIC_KEY,
+            parameters: Some(AlgorithmParameters::Oid(C::OID)),
+        };
+        Ok(PrivateKeyInfo::new(algorithm, scratch.get(..len).unwrap_or_default()))
+    }
+
+    /// The scalar and point the `ECPrivateKey` is made from, and the `ECPrivateKey`: the two
+    /// again with at most 30 octets around them, which is a SEQUENCE header (4), the
+    /// version (3), the headers of the scalar's OCTET STRING (3), of `[0]` and a curve
+    /// identifier of up to 9 octets (13), and of `[1]` and the BIT STRING with its count
+    /// of unused bits (7).
+    const fn scratch_len(sk_len: usize, pk_len: usize) -> usize {
+        2 * (sk_len + pk_len) + 30
+    }
+
+    const UNFILLED: PkixError = PkixError::InvalidForCreation("the key was never filled");
+
+    impl<C, H, const SK_LEN: usize, const PK_LEN: usize> Pkcs8PrivateKey for ECDSAPrivateKey<C, H>
+    where
+        C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+        H: ECDSAHash,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);
+
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            let (scalar, public) = scalar_of::<C>(info, PkixError::from)?;
+            let key = Self::from_bytes(scalar)?;
+            for public in public.into_iter().flatten() {
+                let public: ECDSAPublicKey<C, H> = PublicKey::from_bytes(public)?;
+                if public != key.pub_key()? {
+                    return Err(KeyDecodingError(NOT_THE_KEYS).into());
+                }
+            }
+            Ok(key)
+        }
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+            info_of::<C, SK_LEN, PK_LEN>(scratch, |sk, pk| {
+                self.pub_key().map_err(|_| UNFILLED)?.encode_out(pk);
+                self.encode_out(sk);
+                Ok(())
+            })
+        }
+    }
+
+    impl<C, const SK_LEN: usize, const PK_LEN: usize> Pkcs8PrivateKey for ECCDHPrivateKey<C>
+    where
+        C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(SK_LEN, PK_LEN);
+
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            let (scalar, public) = scalar_of::<C>(info, key_agreement)?;
+            let key = Self::from_bytes(scalar).map_err(key_agreement)?;
+            for public in public.into_iter().flatten() {
+                let public: ECCDHPublicKey<C> =
+                    PublicKey::from_bytes(public).map_err(key_agreement)?;
+                if public != key.pub_key()? {
+                    return Err(key_agreement(KeyDecodingError(NOT_THE_KEYS)));
+                }
+            }
+            Ok(key)
+        }
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+            info_of::<C, SK_LEN, PK_LEN>(scratch, |sk, pk| {
+                self.pub_key().map_err(|_| UNFILLED)?.encode_out(pk);
+                self.encode_out(sk);
+                Ok(())
+            })
+        }
+    }
+
+    const NOT_THE_KEYS: &str = "the public key is not the private key's";
+
+    /// A key agreement key's decoding error.
+    fn key_agreement(e: KeyDecodingError) -> PkixError {
+        PkixError::KeyAgreement(e.into())
+    }
+}
+
+#[cfg(feature = "ecdh")]
+mod xdh {
+    use bouncycastle_core::errors::KeyDecodingError;
+    use bouncycastle_core::traits::{PrivateKey, PublicKey};
+    use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
+    use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
+
+    use crate::PkixError;
+    use crate::asn1::{Config, Error, ErrorKind, OctetString, Oid, decode_from_slice};
+    use crate::pkcs::PrivateKeyInfo;
+    use crate::pkcs::algorithms::Pkcs8PrivateKey;
+    use crate::x509::{AlgorithmIdentifier, oid};
+
+    fn malformed(what: &'static str) -> PkixError {
+        PkixError::KeyAgreement(KeyDecodingError(what).into())
+    }
+
+    /// The key octets of `info`, a key of `algorithm`, which has no parameters, and the
+    /// public key it carries, if it does: "the private key is wrapped in a CurvePrivateKey
+    /// object and wrapped by the OCTET STRING of the 'privateKey' field", with
+    /// `CurvePrivateKey ::= OCTET STRING` (RFC 8410 Section 7).
+    fn octets_of<'a>(
+        info: &PrivateKeyInfo<'a>,
+        algorithm: Oid<'static>,
+    ) -> Result<(&'a [u8], Option<&'a [u8]>), PkixError> {
+        if info.private_key_algorithm != AlgorithmIdentifier::new(algorithm) {
+            return Err(PkixError::AlgorithmMismatch);
+        }
+        let key: OctetString<'a> = decode_from_slice(info.private_key.as_bytes(), &Config::DER)?;
+        let public = match &info.public_key {
+            Some(bits) if bits.unused_bits() != 0 => {
+                return Err(malformed("the public key has unused bits"));
+            }
+            Some(bits) => Some(bits.data()),
+            None => None,
+        };
+        Ok((key.as_bytes(), public))
+    }
+
+    /// The `v1` `PrivateKeyInfo` of the `LEN` key octets `fill` writes.
+    fn info_of<'s, const LEN: usize>(
+        scratch: &'s mut [u8],
+        algorithm: Oid<'static>,
+        fill: impl FnOnce(&mut [u8; LEN]) -> Result<(), PkixError>,
+    ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+        scratch.fill(0);
+        let short = || Error::new(ErrorKind::InsufficientSize { required: LEN + 2 }, 0);
+        let (header, rest) = scratch.split_at_mut_checked(2).ok_or_else(short)?;
+        let key = rest.get_mut(..LEN).and_then(|key| <&mut [u8; LEN]>::try_from(key).ok());
+        let key = key.ok_or_else(short)?;
+        if let Err(e) = fill(key) {
+            key.fill(0);
+            return Err(e);
+        }
+        // The OCTET STRING's tag and its length, which is under 128.
+        header.copy_from_slice(&[0x04, u8::try_from(LEN).unwrap_or(0)]);
+        let encoded = scratch.get(..LEN + 2).unwrap_or_default();
+        Ok(PrivateKeyInfo::new(AlgorithmIdentifier::new(algorithm), encoded))
+    }
+
+    const UNFILLED: PkixError = PkixError::InvalidForCreation("the key was never filled");
+
+    /// The key is written clamped, as [`PrivateKey::encode_out`] gives it: the same key as
+    /// the octets it was read from.
+    impl Pkcs8PrivateKey for X25519PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
+
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            let (octets, public) = octets_of(info, oid::ID_X25519)?;
+            let key = Self::from_bytes(octets).map_err(|e| PkixError::KeyAgreement(e.into()))?;
+            if let Some(public) = public {
+                let public = X25519PublicKey::from_bytes(public)
+                    .map_err(|e| PkixError::KeyAgreement(e.into()))?;
+                if public != key.pub_key()? {
+                    return Err(malformed("the public key is not the private key's"));
+                }
+            }
+            Ok(key)
+        }
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+            info_of::<32>(scratch, oid::ID_X25519, |key| {
+                self.pub_key().map_err(|_| UNFILLED)?;
+                self.encode_out(key);
+                Ok(())
+            })
+        }
+    }
+
+    /// As the X25519 key's.
+    impl Pkcs8PrivateKey for X448PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 58;
+
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            let (octets, public) = octets_of(info, oid::ID_X448)?;
+            let key = Self::from_bytes(octets).map_err(|e| PkixError::KeyAgreement(e.into()))?;
+            if let Some(public) = public {
+                let public = X448PublicKey::from_bytes(public)
+                    .map_err(|e| PkixError::KeyAgreement(e.into()))?;
+                if public != key.pub_key()? {
+                    return Err(malformed("the public key is not the private key's"));
+                }
+            }
+            Ok(key)
+        }
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+            info_of::<56>(scratch, oid::ID_X448, |key| {
+                self.pub_key().map_err(|_| UNFILLED)?;
+                self.encode_out(key);
+                Ok(())
+            })
         }
     }
 }
