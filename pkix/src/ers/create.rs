@@ -311,7 +311,7 @@ impl<'a> EvidenceRecord<'a> {
     /// [`ErsError::NoArchiveTimeStamp`], [`ErsError::UnsupportedDigestAlgorithm`], and
     /// [`ErsError::Tsp`] if the last time-stamp is not an RFC 3161 token.
     pub fn time_stamp_renewal_hash(&self) -> Result<Vec<u8>, ErsError> {
-        Ok(self.time_stamp_renewal(&self.der_form_work()?)?.1.as_bytes().to_vec())
+        Ok(self.time_stamp_renewal(&self.der_form_work(1)?)?.1.as_bytes().to_vec())
     }
 
     fn time_stamp_renewal(&self, work: &DerFormWork) -> Result<(Oid<'a>, HashValue), ErsError> {
@@ -340,7 +340,7 @@ impl<'a> EvidenceRecord<'a> {
     /// renewed record must pass ([`ErsError::TimeStampOrder`] for a token earlier than the
     /// last time-stamp).
     pub fn renew_time_stamp(&self, time_stamp_token: &[u8]) -> Result<Vec<u8>, ErsError> {
-        let work = self.der_form_work()?;
+        let work = self.der_form_work(1)?;
         let (algorithm, h) = self.time_stamp_renewal(&work)?;
         let time_stamp = time_stamp(time_stamp_token, &algorithm, &h)?;
         let added = archive_time_stamp(&algorithm, &[], time_stamp)?;
@@ -363,7 +363,7 @@ impl<'a> EvidenceRecord<'a> {
         digest_algorithm: &Oid<'_>,
         objects: &[D],
     ) -> Result<Vec<u8>, ErsError> {
-        let work = self.der_form_work()?;
+        let work = self.der_form_work(1)?;
         Ok(self.hash_tree_renewal(digest_algorithm, objects, &work)?.1.as_bytes().to_vec())
     }
 
@@ -412,7 +412,8 @@ impl<'a> EvidenceRecord<'a> {
         objects: &[D],
         time_stamp_token: &[u8],
     ) -> Result<Vec<u8>, ErsError> {
-        let work = self.der_form_work()?;
+        // The record is verified as it stands and as it is renewed.
+        let work = self.der_form_work(2)?;
         let (list, node) = self.hash_tree_renewal(digest_algorithm, objects, &work)?;
         let time_stamp = time_stamp(time_stamp_token, digest_algorithm, &node)?;
         let lists = if list.len() > 1 { alloc::vec![list] } else { Vec::new() };

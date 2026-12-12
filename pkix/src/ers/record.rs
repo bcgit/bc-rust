@@ -129,8 +129,8 @@ impl<'a> EvidenceRecord<'a> {
     }
 
     /// Writes the encoding into the front of `out`, zeroized first, and returns its
-    /// length. It is DER but for what is held as it was encoded, the time-stamps among
-    /// it, which is written as it was read.
+    /// length. It is DER but for what is held as it was encoded, the content of each
+    /// time-stamp among it, which is written as it was read.
     ///
     /// # Errors
     /// [`ErsError::Asn1`] with
@@ -179,8 +179,8 @@ impl<'a> ArchiveTimeStamp<'a> {
     }
 
     /// Writes the encoding into the front of `out`, zeroized first, and returns its
-    /// length. It is DER but for what is held as it was encoded, the time-stamps among
-    /// it, which is written as it was read.
+    /// length. It is DER but for what is held as it was encoded, the content of each
+    /// time-stamp among it, which is written as it was read.
     ///
     /// # Errors
     /// [`ErsError::Asn1`] with

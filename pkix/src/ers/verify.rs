@@ -137,14 +137,18 @@ impl EvidenceRecord<'_> {
     }
 
     /// The work the DER forms of the record's chains and time-stamps may take in one
-    /// call, which hashes the chains before each chain again and, in a renewal, verifies
-    /// the record before and after: what the DER form of the whole would be allowed.
-    pub(in crate::ers) fn der_form_work(&self) -> Result<DerFormWork, ErsError> {
+    /// call that verifies the record `verifications` times, each of which hashes the
+    /// chains before each chain again: what the DER form of the whole would be allowed,
+    /// that many times.
+    pub(in crate::ers) fn der_form_work(
+        &self,
+        verifications: usize,
+    ) -> Result<DerFormWork, ErsError> {
         let mut len = 0usize;
         for chain in self.archive_time_stamp_chains() {
             len = len.saturating_add(chain?.raw.len());
         }
-        Ok(DerFormWork::for_len(len))
+        Ok(DerFormWork::for_len(len.saturating_mul(verifications)))
     }
 
     /// Verifies that the record is evidence for each of `objects`: that its hash trees and
@@ -192,7 +196,7 @@ impl EvidenceRecord<'_> {
     }
 
     fn verify<D: DataObject>(&self, objects: &[D], group: bool) -> Result<(), ErsError> {
-        self.verify_within(objects, group, &self.der_form_work()?)
+        self.verify_within(objects, group, &self.der_form_work(1)?)
     }
 
     /// The verification, out of `work`.

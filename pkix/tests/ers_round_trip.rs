@@ -708,7 +708,7 @@ fn the_work_of_the_der_form_is_bounded_over_a_whole_record() {
     read.verify_data_objects(&object).unwrap();
 
     // Many cost more each time than a record of their length is allowed in all.
-    let mut record = with_unsorted_digest_algorithms(&initial(&tsa), 40);
+    let mut record = with_unsorted_digest_algorithms(&initial(&tsa), 70);
     let mut chains = 1;
     let refused = loop {
         let read = EvidenceRecord::from_ber(&record, &mut []).unwrap();
