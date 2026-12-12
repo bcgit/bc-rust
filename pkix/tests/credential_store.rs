@@ -17,10 +17,12 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSA;
 use bouncycastle_ec::ed25519::Ed25519;
 use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::asn1::ErrorKind;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::operator::{
-    AnyKeySigner, AnyKeyVerifierProvider, AnyPrivateKey, ContentSigner, ContentVerifier,
-    ContentVerifierProvider, Credential, CredentialStore, PkixSignatureAlgorithm, PrivateKeyHandle,
+    AnyKeyVerifierProvider, AnyPrivateKey, ContentSigner, ContentVerifier, ContentVerifierProvider,
+    Credential, CredentialStore, PkixSignatureAlgorithm, PrivateKeyHandle,
+    StreamingPrivateKeyHandle,
 };
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
@@ -101,21 +103,23 @@ fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
 }
 
 /// A signature over `MESSAGE` by the key under `alias`, with whatever store it is in.
-fn sign<S: CredentialStore>(
-    store: &S,
+fn sign(
+    store: &dyn CredentialStore,
     alias: &str,
     algorithm: &AlgorithmIdentifier<'_>,
 ) -> Result<Vec<u8>, PkixError> {
     let credential = store.credential(alias)?.expect("the alias is the store's");
     let mut rng = DefaultRNG::default();
-    let mut scratch = [0u8; 64];
-    let mut signer = credential.key().signer(algorithm, &mut rng, &mut scratch)?;
-    assert_eq!(signer.algorithm_identifier(), *algorithm);
-    let mut signature = vec![0u8; signer.max_signature_value_len()];
-    signer.do_update(MESSAGE);
-    let len = signer.do_final_out(&mut signature)?;
+    let mut signature = vec![0u8; credential.key().max_signature_len()];
+    let len = credential.key().sign_out(algorithm, &mut rng, MESSAGE, &mut signature)?;
     signature.truncate(len);
     Ok(signature)
+}
+
+fn aliases(store: &dyn CredentialStore) -> Vec<String> {
+    let mut aliases = Vec::new();
+    store.for_each_alias(&mut |alias| aliases.push(alias.to_owned())).unwrap();
+    aliases
 }
 
 fn ed25519() -> AlgorithmIdentifier<'static> {
@@ -127,11 +131,7 @@ fn ecdsa() -> AlgorithmIdentifier<'static> {
 }
 
 /// `signature` over `MESSAGE` verifies under the key of the credential's own certificate.
-fn verifies<K>(
-    credential: &Credential<'_, K>,
-    algorithm: &AlgorithmIdentifier<'_>,
-    signature: &[u8],
-) {
+fn verifies(credential: &Credential<'_>, algorithm: &AlgorithmIdentifier<'_>, signature: &[u8]) {
     let leaf = credential.iter_der().next().unwrap();
     let certificate = Certificate::from_der(leaf).unwrap();
     let provider =
@@ -161,6 +161,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     // The key agreement key, the RSA key of a size not served and the key with no name
     // are not entries.
     assert_eq!(store.aliases().collect::<Vec<_>>(), ["ed", "ec"]);
+    assert_eq!(aliases(&store), ["ed", "ec"]);
     assert_eq!(format!("{store:?}"), r#"["ed", "ec"]"#);
     assert!(store.credential("x").unwrap().is_none());
     assert!(store.credential("").unwrap().is_none());
@@ -180,6 +181,35 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     assert_eq!(algorithm.algorithm, oid::ID_EC_PUBLIC_KEY);
     assert!(ec.certificates_der().is_empty() && ec.iter_der().next().is_none());
     let signature = sign(&store, "ec", &ecdsa()).unwrap();
+    // A signature that does not fit says so, and the key's own type signs in pieces.
+    let mut short = [0u8; 8];
+    let refused = ec.key().sign_out(&ecdsa(), &mut DefaultRNG::default(), MESSAGE, &mut short);
+    let required = ec.key().max_signature_len();
+    assert!(
+        matches!(&refused, Err(PkixError::Asn1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { required: r } if *r == required)),
+        "{refused:?}"
+    );
+    // A key asked for an algorithm that is not its own refuses, whichever kind it is.
+    for (alias, other) in [("ec", ed25519()), ("ed", ecdsa())] {
+        let refused = sign(&store, alias, &other);
+        assert!(matches!(refused, Err(PkixError::AlgorithmMismatch)), "{refused:?}");
+    }
+    let ed_key = store.credential("ed").unwrap().unwrap().key();
+    assert_eq!(ed_key.max_signature_len(), 64);
+    let refused = ed_key.sign_out(&ed25519(), &mut DefaultRNG::default(), MESSAGE, &mut [0u8; 63]);
+    assert!(matches!(refused, Err(PkixError::Asn1(_))), "{refused:?}");
+    assert!(store.key("x").is_none());
+    let mut rng = DefaultRNG::default();
+    let key = store.key("ed").unwrap();
+    let mut scratch = [0u8; 64];
+    let mut signer =
+        StreamingPrivateKeyHandle::signer(key, &ed25519(), &mut rng, &mut scratch).unwrap();
+    let (head, tail) = MESSAGE.split_at(3);
+    signer.do_update(head);
+    signer.do_update(tail);
+    let mut pieces = [0u8; 64];
+    let len = signer.do_final_out(&mut pieces).unwrap();
+    verifies(&ed, &ed25519(), &pieces[..len]);
     let public = data("pkcs8_data", "ec-p256-pub");
     let spki: bouncycastle_pkix::x509::SubjectPublicKeyInfo<'_> =
         bouncycastle_pkix::asn1::decode_from_slice(&public, &Default::default()).unwrap();
@@ -219,31 +249,33 @@ struct TokenKey {
 }
 
 impl PrivateKeyHandle for TokenKey {
-    type Signer<'k> = AnyKeySigner<'k>;
-
     fn algorithm(&self) -> AlgorithmIdentifier<'static> {
         self.inside.algorithm()
     }
 
-    fn signer<'k>(
-        &'k self,
+    fn max_signature_len(&self) -> usize {
+        self.inside.max_signature_len()
+    }
+
+    fn sign_out(
+        &self,
         algorithm: &AlgorithmIdentifier<'_>,
-        rng: &'k mut dyn RNG,
-        scratch: &'k mut [u8],
-    ) -> Result<AnyKeySigner<'k>, PkixError> {
+        rng: &mut dyn RNG,
+        message: &[u8],
+        signature: &mut [u8],
+    ) -> Result<usize, PkixError> {
         self.asked.borrow_mut().push(algorithm.algorithm.as_bytes().to_vec());
-        self.inside.signer(algorithm, rng, scratch)
+        self.inside.sign_out(algorithm, rng, message, signature)
     }
 }
 
 impl CredentialStore for Token {
-    type Key = TokenKey;
-
-    fn aliases(&self) -> impl Iterator<Item = &str> {
-        self.slots.iter().map(|(alias, ..)| alias.as_str())
+    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PkixError> {
+        self.slots.iter().for_each(|(alias, ..)| visit(alias));
+        Ok(())
     }
 
-    fn credential(&self, alias: &str) -> Result<Option<Credential<'_, TokenKey>>, PkixError> {
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PkixError> {
         if alias == "locked" {
             return Err(PkixError::NotAcceptedByPolicy);
         }
@@ -263,7 +295,15 @@ fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
     let token = Token {
         slots: vec![("slot 1".into(), TokenKey { inside, asked: RefCell::default() }, chain)],
     };
-    assert_eq!(token.aliases().collect::<Vec<_>>(), ["slot 1"]);
+    assert_eq!(aliases(&token), ["slot 1"]);
+    // Which kind of store it is can be decided at run time.
+    let file = build_file(None);
+    let pfx = PfxCredentialStore::from_ber(&file, &Pkcs12Password::new("pw").unwrap()).unwrap();
+    let stores: [(&dyn CredentialStore, &str); 2] = [(&token, "slot 1"), (&pfx, "ed")];
+    for (store, alias) in stores {
+        let credential = store.credential(alias).unwrap().unwrap();
+        verifies(&credential, &ed25519(), &sign(store, alias, &ed25519()).unwrap());
+    }
     assert_eq!(token.credential("locked").map(|_| ()), Err(PkixError::NotAcceptedByPolicy));
 
     let credential = token.credential("slot 1").unwrap().unwrap();
@@ -271,6 +311,7 @@ fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
     let copy = credential;
     verifies(&copy, &ed25519(), &sign(&token, "slot 1", &ed25519()).unwrap());
     assert_eq!(sign(&token, "slot 1", &ecdsa()), Err(PkixError::AlgorithmMismatch));
-    let asked = credential.key().asked.borrow();
-    assert_eq!(*asked, [ed25519().algorithm.as_bytes(), ecdsa().algorithm.as_bytes()]);
+    let asked = token.slots[0].1.asked.borrow();
+    let (ed, ec) = (ed25519(), ecdsa());
+    assert_eq!(*asked, [ed.algorithm.as_bytes(), ed.algorithm.as_bytes(), ec.algorithm.as_bytes()]);
 }

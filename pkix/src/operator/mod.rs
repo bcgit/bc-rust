@@ -40,7 +40,7 @@ pub use algorithm::PkixSignatureAlgorithm;
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 pub use any_private_key::{AnyKeySigner, AnyPrivateKey};
-pub use credential::{Credential, CredentialStore, PrivateKeyHandle};
+pub use credential::{Credential, CredentialStore, PrivateKeyHandle, StreamingPrivateKeyHandle};
 pub use encryption::{
     AeadDecryptStream, AeadDecryptStreamKey, AeadEncryptStream, AeadEncryptStreamKey,
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAeadDecryptor,

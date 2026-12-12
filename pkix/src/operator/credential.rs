@@ -14,17 +14,49 @@ use crate::x509::AlgorithmIdentifier;
 /// so by its own type's
 /// [`ExportablePrivateKey`](crate::pkcs::algorithms::ExportablePrivateKey).
 ///
-/// A handle that also decrypts implements the recipient key trait of what it does
-/// (`KeyTransportPrivateKey`, `KeyAgreePrivateKey`, `KemPrivateKey`) beside this one.
+/// The trait can be used as `dyn PrivateKeyHandle`, which is how a [`Credential`] holds its
+/// key, so it signs a message that is whole, and that is all that is reached through a
+/// `Credential`. A key that also signs a message in pieces is a
+/// [`StreamingPrivateKeyHandle`], and one that decrypts implements the recipient key trait
+/// of what it does (`KeyTransportPrivateKey`, `KeyAgreePrivateKey`, `KemPrivateKey`); those
+/// are reached through the key's own type, as a store hands it out.
 pub trait PrivateKeyHandle {
+    /// The key's algorithm, as its certificate's `SubjectPublicKeyInfo` carries it:
+    /// `id-ecPublicKey` with the `namedCurve`, `rsaEncryption`, `id-Ed25519` and so on.
+    fn algorithm(&self) -> AlgorithmIdentifier<'static>;
+
+    /// The most octets [`sign_out`](Self::sign_out) writes under any algorithm the key signs
+    /// with: a `signature` of this length is never too short.
+    fn max_signature_len(&self) -> usize;
+
+    /// Signs `message` under `algorithm`, a signature algorithm identifier as the signer
+    /// would write it, parameters included, drawing from `rng` what the algorithm needs.
+    /// It writes the signature value, as a certificate or a CMS `SignerInfo` carries it, to
+    /// the front of `signature`, and returns its length.
+    ///
+    /// # Errors
+    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`;
+    /// [`PkixError::Asn1`] with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if
+    /// `signature` is shorter than the algorithm's longest value, which may be found only
+    /// once the key has signed; and what the key meets in signing, a
+    /// [`PkixError::Signature`] from a key in memory.
+    fn sign_out(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &mut dyn RNG,
+        message: &[u8],
+        signature: &mut [u8],
+    ) -> Result<usize, PkixError>;
+}
+
+/// A [`PrivateKeyHandle`] that also signs what it is given in pieces, as a
+/// [`ContentSigner`]: for content too long to hold, a CMS message's say.
+pub trait StreamingPrivateKeyHandle: PrivateKeyHandle {
     /// The signer [`signer`](Self::signer) makes.
     type Signer<'k>: ContentSigner
     where
         Self: 'k;
-
-    /// The key's algorithm, as its certificate's `SubjectPublicKeyInfo` carries it:
-    /// `id-ecPublicKey` with the `namedCurve`, `rsaEncryption`, `id-Ed25519` and so on.
-    fn algorithm(&self) -> AlgorithmIdentifier<'static>;
 
     /// The key's signer under `algorithm`, a signature algorithm identifier as the signer
     /// will write it, drawing from `rng` what the algorithm needs.
@@ -35,7 +67,8 @@ pub trait PrivateKeyHandle {
     /// it, and it may be empty for one.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`.
+    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`, and what
+    /// the key meets in making a signer, a [`PkixError::Signature`] from a key in memory.
     fn signer<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
@@ -48,20 +81,20 @@ pub trait PrivateKeyHandle {
 /// own certificate first, then its issuer, and so on, as far as the store has them. The
 /// chain is the store's account of it: nothing in it has been validated, which is
 /// [`certpath`](crate::certpath)'s to do.
-pub struct Credential<'s, K: ?Sized> {
-    key: &'s K,
+pub struct Credential<'s> {
+    key: &'s dyn PrivateKeyHandle,
     certificates: &'s [u8],
 }
 
-impl<'s, K: ?Sized> Credential<'s, K> {
+impl<'s> Credential<'s> {
     /// A credential of `key` and `certificates`, the DER of each certificate one after
     /// another, the key's own first; empty if the store has none for the key.
-    pub const fn new(key: &'s K, certificates: &'s [u8]) -> Self {
+    pub const fn new(key: &'s dyn PrivateKeyHandle, certificates: &'s [u8]) -> Self {
         Credential { key, certificates }
     }
 
     /// The private key.
-    pub const fn key(&self) -> &'s K {
+    pub const fn key(&self) -> &'s dyn PrivateKeyHandle {
         self.key
     }
 
@@ -83,16 +116,16 @@ impl<'s, K: ?Sized> Credential<'s, K> {
     }
 }
 
-impl<K: ?Sized> Clone for Credential<'_, K> {
+impl Clone for Credential<'_> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<K: ?Sized> Copy for Credential<'_, K> {}
+impl Copy for Credential<'_> {}
 
 /// Nothing of the key: the length of the chain.
-impl<K: ?Sized> core::fmt::Debug for Credential<'_, K> {
+impl core::fmt::Debug for Credential<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Credential").field("certificates", &self.iter_der().count()).finish()
     }
@@ -102,19 +135,23 @@ impl<K: ?Sized> core::fmt::Debug for Credential<'_, K> {
 /// file read into memory (`PfxCredentialStore`), or the keys of a token or an HSM. An
 /// entry is a key; certificates that are trusted and not owned are not credentials, and
 /// are [`TrustAnchor`](crate::certpath::TrustAnchor)s.
+///
+/// The trait can be used as `dyn CredentialStore`, so that which kind of store a program
+/// has is decided when it runs.
 pub trait CredentialStore {
-    /// The keys' type.
-    type Key: PrivateKeyHandle;
-
-    /// The alias of each entry.
-    fn aliases(&self) -> impl Iterator<Item = &str>;
-
-    /// The entry under `alias`, if there is one.
-    ///
-    /// What is returned borrows from the store, so a store over a device holds its keys'
-    /// handles and chains from when it is opened.
+    /// Gives `visit` the alias of each entry, each once, in the store's order. `visit` does
+    /// not call the store.
     ///
     /// # Errors
-    /// What a store may meet in reaching an entry: a device that has gone, say.
-    fn credential(&self, alias: &str) -> Result<Option<Credential<'_, Self::Key>>, PkixError>;
+    /// What a store may meet in listing its entries, a device that has gone, say; `visit`
+    /// may have been given some of them by then.
+    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PkixError>;
+
+    /// The entry under `alias`, if there is one. What is returned borrows from the store,
+    /// so a store over a device holds its keys' handles and chains once it has found them,
+    /// where they do not move: found when it is made, or kept behind a cell per entry.
+    ///
+    /// # Errors
+    /// What a store may meet in reaching an entry.
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PkixError>;
 }

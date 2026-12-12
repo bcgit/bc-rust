@@ -19,7 +19,8 @@ use bouncycastle_modexp::rsa::{
     Conventional, RSA2048, RSA3072, RSA4096, RSAPrivateKey, RSASSA_PKCS1_v1_5, RSASSA_PSS,
 };
 use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Config, decode_from_slice};
+use bouncycastle_pkix::asn1::{Config, ErrorKind, decode_from_slice};
+use bouncycastle_pkix::operator::PrivateKeyHandle;
 use bouncycastle_pkix::operator::{
     AnyKeyVerifierProvider, AnyPrivateKey, ContentSigner, ContentVerifier, ContentVerifierProvider,
     PkixSignatureAlgorithm,
@@ -78,8 +79,30 @@ fn signs(
         let mut verifier = provider.verifier(algorithm, signature).unwrap();
         verifier.do_update(&MESSAGE[1..]);
         assert!(verifier.do_verify_final().is_err());
+
+        // As a handle, the key signs the message whole into a buffer of the length it
+        // names, and reports one octet fewer without writing to it.
+        let handle: &dyn PrivateKeyHandle = &key;
+        let max = handle.max_signature_len();
+        assert!(len <= max);
+        let mut whole = vec![0u8; max];
+        let len = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut whole).unwrap();
+        let mut verifier = provider.verifier(algorithm, &whole[..len]).unwrap();
+        verifier.do_update(MESSAGE);
+        verifier.do_verify_final().unwrap();
+        let mut short = vec![0xA5u8; max - 1];
+        let refused = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut short);
+        assert!(
+            matches!(&refused, Err(PkixError::Asn1(e))
+                if matches!(e.kind(), ErrorKind::InsufficientSize { required } if *required == max)),
+            "{algorithm:?}: {refused:?}"
+        );
+        assert!(short.iter().all(|b| *b == 0xA5));
     }
     for algorithm in others {
+        let handle: &dyn PrivateKeyHandle = &key;
+        let refused = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut [0u8; 8]);
+        assert!(matches!(refused, Err(PkixError::AlgorithmMismatch)), "{algorithm:?}");
         assert!(
             matches!(
                 key.signer(algorithm, &mut rng, &mut scratch),

@@ -146,6 +146,14 @@ impl<C: NamedCurve> EcKeys<C> {
         })
     }
 
+    /// The longest signature value, which the curve fixes and the hash does not change.
+    fn max_signature_len<const SIG_LEN: usize>(&self) -> usize
+    where
+        C: Curve<Signature = [u8; SIG_LEN]>,
+    {
+        <ECDSA<C, SHA256> as PkixSignatureAlgorithm<SIG_LEN>>::MAX_SIGNATURE_VALUE_LEN
+    }
+
     fn signer<'k, const SIG_LEN: usize>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
@@ -870,11 +878,80 @@ impl AnyPrivateKey {
 }
 
 impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
-    type Signer<'k> = AnyKeySigner<'k>;
-
     fn algorithm(&self) -> AlgorithmIdentifier<'static> {
         AnyPrivateKey::algorithm(self)
     }
+
+    fn max_signature_len(&self) -> usize {
+        match &self.keys {
+            #[cfg(feature = "ecdsa")]
+            Keys::P256(keys) => keys.max_signature_len(),
+            #[cfg(feature = "ecdsa")]
+            Keys::P384(keys) => keys.max_signature_len(),
+            #[cfg(feature = "ecdsa")]
+            Keys::P521(keys) => keys.max_signature_len(),
+            #[cfg(feature = "ecdsa")]
+            Keys::Secp256K1(keys) => keys.max_signature_len(),
+            #[cfg(feature = "ecdsa")]
+            Keys::Bp256r1(keys) => keys.max_signature_len(),
+            #[cfg(feature = "ecdsa")]
+            Keys::Bp384r1(keys) => keys.max_signature_len(),
+            #[cfg(feature = "ecdsa")]
+            Keys::Bp512r1(keys) => keys.max_signature_len(),
+            #[cfg(feature = "eddsa")]
+            Keys::Ed25519(_) => 64,
+            #[cfg(feature = "eddsa")]
+            Keys::Ed448(_) => 114,
+            #[cfg(feature = "mldsa")]
+            Keys::MlDsa44(_) => MLDSA44_SIG_LEN,
+            #[cfg(feature = "mldsa")]
+            Keys::MlDsa65(_) => MLDSA65_SIG_LEN,
+            #[cfg(feature = "mldsa")]
+            Keys::MlDsa87(_) => MLDSA87_SIG_LEN,
+            // An RSA signature is as long as the modulus.
+            #[cfg(feature = "rsa")]
+            Keys::Rsa2048(_) => 256,
+            #[cfg(feature = "rsa")]
+            Keys::Rsa3072(_) => 384,
+            #[cfg(feature = "rsa")]
+            Keys::Rsa4096(_) => 512,
+        }
+    }
+
+    fn sign_out(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &mut dyn RNG,
+        message: &[u8],
+        signature: &mut [u8],
+    ) -> Result<usize, PkixError> {
+        // An Edwards-curve key signs the message where it is; its signer would gather it.
+        #[cfg(feature = "eddsa")]
+        {
+            use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
+            match &self.keys {
+                Keys::Ed25519(key) if names::<Ed25519, 64>(algorithm) => {
+                    let mut value = [0u8; 64];
+                    key.sign_deterministic_out(message, Ed25519::no_context(), &mut value)?;
+                    return Ed25519::signature_value_out(&value, signature);
+                }
+                Keys::Ed448(key) if names::<Ed448, 114>(algorithm) => {
+                    let mut value = [0u8; 114];
+                    key.sign_deterministic_out(message, Ed448::no_context(), &mut value)?;
+                    return Ed448::signature_value_out(&value, signature);
+                }
+                Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PkixError::AlgorithmMismatch),
+                _ => {}
+            }
+        }
+        let mut signer = self.signer(algorithm, rng, &mut [])?;
+        signer.do_update(message);
+        signer.do_final_out(signature)
+    }
+}
+
+impl crate::operator::StreamingPrivateKeyHandle for AnyPrivateKey {
+    type Signer<'k> = AnyKeySigner<'k>;
 
     fn signer<'k>(
         &'k self,

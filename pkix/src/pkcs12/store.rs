@@ -28,7 +28,7 @@ struct Entry {
 /// the file has no certificate for it.
 ///
 /// ```no_run
-/// use bouncycastle_pkix::operator::{CredentialStore, PrivateKeyHandle};
+/// use bouncycastle_pkix::operator::CredentialStore;
 /// use bouncycastle_pkix::pkcs12::{PfxCredentialStore, Pkcs12Password};
 ///
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
@@ -83,14 +83,26 @@ impl PfxCredentialStore {
     }
 }
 
-impl CredentialStore for PfxCredentialStore {
-    type Key = AnyPrivateKey;
-
-    fn aliases(&self) -> impl Iterator<Item = &str> {
+impl PfxCredentialStore {
+    /// The alias of each entry, in the file's order.
+    pub fn aliases(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|entry| entry.alias.as_str())
     }
 
-    fn credential(&self, alias: &str) -> Result<Option<Credential<'_, AnyPrivateKey>>, PkixError> {
+    /// The key under `alias` as its own type, which also signs in pieces
+    /// ([`AnyPrivateKey::signer`]).
+    pub fn key(&self, alias: &str) -> Option<&AnyPrivateKey> {
+        self.entries.iter().find(|entry| entry.alias == alias).map(|entry| &*entry.key)
+    }
+}
+
+impl CredentialStore for PfxCredentialStore {
+    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PkixError> {
+        self.aliases().for_each(visit);
+        Ok(())
+    }
+
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PkixError> {
         let entry = self.entries.iter().find(|entry| entry.alias == alias);
         Ok(entry.map(|entry| Credential::new(&*entry.key, &entry.certificates)))
     }
