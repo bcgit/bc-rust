@@ -27,6 +27,11 @@ pub enum PkixError {
     UnsupportedKeyAlgorithm,
     /// A key or a signature algorithm that a verifier's policy does not accept.
     NotAcceptedByPolicy,
+    /// A name that cannot be looked for in a server's certificate; the text says what one
+    /// is.
+    InvalidServerName(&'static str),
+    /// No entry of the certificate's subjectAltName is the server's name (RFC 9525).
+    ServerNameMismatch,
     /// The signature BIT STRING has unused bits; a signature is whole octets.
     UnusedBitsInSignature,
     /// The certificate was built here rather than decoded, so it carries no signed bytes to
@@ -56,6 +61,10 @@ impl core::fmt::Display for PkixError {
         match self {
             PkixError::Asn1(e) => write!(f, "ASN.1: {e}"),
             PkixError::InvalidForCreation(what) => write!(f, "cannot be created: {what}"),
+            PkixError::InvalidServerName(what) => write!(f, "not a server name: {what}"),
+            PkixError::ServerNameMismatch => {
+                f.write_str("the certificate does not name the server")
+            }
             PkixError::AlgorithmMismatch => f.write_str("the signature algorithm is another"),
             PkixError::UnsupportedKeyAlgorithm => f.write_str("unsupported key algorithm"),
             PkixError::NotAcceptedByPolicy => f.write_str("not accepted by the verifier's policy"),

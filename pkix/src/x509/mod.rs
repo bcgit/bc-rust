@@ -165,6 +165,7 @@ mod name_constraints;
 pub(crate) mod name_match;
 pub mod oid;
 mod policies;
+mod server_identity;
 pub mod signature;
 
 pub use attribute::{Attribute, SubjectDirectoryAttributes};
@@ -194,4 +195,5 @@ pub use policies::{
     CertificatePolicies, DisplayText, NoticeReference, PolicyConstraints, PolicyInformation,
     PolicyMapping, PolicyMappings, PolicyQualifierInfo, UserNotice,
 };
+pub use server_identity::{DnsName, ServerName};
 pub use signature::{CertificateBuilder, sign_tbs_certificate_out};
