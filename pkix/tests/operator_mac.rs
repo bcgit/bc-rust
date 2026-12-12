@@ -133,9 +133,9 @@ fn verify(
     message: &[u8],
     mac: &[u8],
 ) -> Result<(), PkixError> {
-    let mut verifier = provider.verifier(algorithm)?;
+    let mut verifier = provider.verifier(algorithm, mac)?;
     verifier.do_update(message);
-    verifier.do_verify_final(mac)
+    verifier.do_verify_final()
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn null(algorithm: bouncycastle_pkix::asn1::Oid<'static>) -> AlgorithmIdentifier
 
 fn refusal(algorithm: &AlgorithmIdentifier<'_>) -> PkixError {
     let password = password();
-    match PasswordMacVerifierProvider::new(&password).verifier(algorithm) {
+    match PasswordMacVerifierProvider::new(&password).verifier(algorithm, &[]) {
         Ok(_) => panic!("served"),
         Err(e) => e,
     }
@@ -234,7 +234,7 @@ fn too_few_iterations_are_refused_both_ways() {
     let mut scratch = [0u8; 128];
     let least = identifier(ID_PASSWORD_BASED_MAC, &pbm(MIN_ITERATIONS), &mut scratch);
     let password = password();
-    assert!(PasswordMacVerifierProvider::new(&password).verifier(&least).is_ok());
+    assert!(PasswordMacVerifierProvider::new(&password).verifier(&least, &[]).is_ok());
 }
 
 #[test]
@@ -294,7 +294,7 @@ fn algorithms_not_served_are_a_mismatch() {
         let mut scratch = [0u8; 160];
         let algorithm = identifier(ID_PBMAC1, &parameters, &mut scratch);
         let password = password();
-        PasswordMacVerifierProvider::new(&password).verifier(&algorithm).map(|_| ())
+        PasswordMacVerifierProvider::new(&password).verifier(&algorithm, &[]).map(|_| ())
     };
     for refused in [1, 2, MIN_PBMAC1_KEY_LEN as u32 - 1, 65] {
         assert_eq!(served(Some(refused)), Err(PkixError::NotAcceptedByPolicy), "{refused}");

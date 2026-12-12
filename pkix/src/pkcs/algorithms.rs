@@ -1,7 +1,7 @@
 //! The `PrivateKeyInfo` forms of the workspace's private keys: ML-DSA keys (feature `mldsa`,
 //! RFC 9881 Section 6), ML-KEM keys (feature `mlkem`, RFC 9935 Section 6), EC keys for ECDSA
-//! and ECDH (feature `ecdsa`, RFC 5915) and X25519 and X448 keys (feature `ecdh`, RFC 8410
-//! Section 7).
+//! and ECDH (feature `ecdsa`, RFC 5915), X25519 and X448 keys (feature `ecdh`) and Ed25519
+//! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7).
 
 use crate::PkixError;
 use crate::pkcs::PrivateKeyInfo;
@@ -12,8 +12,8 @@ use crate::pkcs::PrivateKeyInfo;
 ///
 /// Implemented for the ML-DSA keys (feature `mldsa`), the ML-KEM keys (feature `mlkem`),
 /// `ECDSAPrivateKey<C, H>` and `ECCDHPrivateKey<C>` on a
-/// [`NamedCurve`](crate::x509::algorithms::NamedCurve) (feature `ecdsa`), and the X25519
-/// and X448 keys (feature `ecdh`). An EC key is written with its curve and its public key,
+/// [`NamedCurve`](crate::x509::algorithms::NamedCurve) (feature `ecdsa`), the X25519 and X448
+/// keys (feature `ecdh`) and the Ed25519 and Ed448 keys (feature `eddsa`). An EC key is written with its curve and its public key,
 /// and one read with a public key must be that key's. The first two are read from any of the three forms their RFCs give, `seed`, `expandedKey` and
 /// `both`, and written as the seed where the key holds one, "the seed format is
 /// RECOMMENDED", and as the expanded key where it does not.
@@ -608,11 +608,19 @@ mod ec {
     }
 }
 
-#[cfg(feature = "ecdh")]
-mod xdh {
+/// The private keys of RFC 8410: the X25519 and X448 keys (feature `ecdh`) and the Ed25519
+/// and Ed448 keys (feature `eddsa`).
+#[cfg(any(feature = "ecdh", feature = "eddsa"))]
+mod rfc8410 {
     use bouncycastle_core::errors::KeyDecodingError;
     use bouncycastle_core::traits::{PrivateKey, PublicKey};
+    #[cfg(feature = "eddsa")]
+    use bouncycastle_ec::ed448::{Ed448PrivateKey, Ed448PublicKey};
+    #[cfg(feature = "eddsa")]
+    use bouncycastle_ec::ed25519::{Ed25519PrivateKey, Ed25519PublicKey};
+    #[cfg(feature = "ecdh")]
     use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
+    #[cfg(feature = "ecdh")]
     use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 
     use crate::PkixError;
@@ -621,8 +629,16 @@ mod xdh {
     use crate::pkcs::algorithms::Pkcs8PrivateKey;
     use crate::x509::{AlgorithmIdentifier, oid};
 
+    /// A key agreement key's refusal.
+    #[cfg(feature = "ecdh")]
     fn malformed(what: &'static str) -> PkixError {
         PkixError::KeyAgreement(KeyDecodingError(what).into())
+    }
+
+    /// A signing key's refusal.
+    #[cfg(feature = "eddsa")]
+    fn malformed_signing(what: &'static str) -> PkixError {
+        PkixError::Signature(KeyDecodingError(what).into())
     }
 
     /// The key octets of `info`, a key of `algorithm`, which has no parameters, and the
@@ -632,6 +648,7 @@ mod xdh {
     fn octets_of<'a>(
         info: &PrivateKeyInfo<'a>,
         algorithm: Oid<'static>,
+        malformed: fn(&'static str) -> PkixError,
     ) -> Result<(&'a [u8], Option<&'a [u8]>), PkixError> {
         if info.private_key_algorithm != AlgorithmIdentifier::new(algorithm) {
             return Err(PkixError::AlgorithmMismatch);
@@ -672,11 +689,12 @@ mod xdh {
 
     /// The key is written clamped, as [`PrivateKey::encode_out`] gives it: the same key as
     /// the octets it was read from.
+    #[cfg(feature = "ecdh")]
     impl Pkcs8PrivateKey for X25519PrivateKey {
         const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
 
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
-            let (octets, public) = octets_of(info, oid::ID_X25519)?;
+            let (octets, public) = octets_of(info, oid::ID_X25519, malformed)?;
             let key = Self::from_bytes(octets).map_err(|e| PkixError::KeyAgreement(e.into()))?;
             if let Some(public) = public {
                 let public = X25519PublicKey::from_bytes(public)
@@ -701,11 +719,12 @@ mod xdh {
     }
 
     /// As the X25519 key's.
+    #[cfg(feature = "ecdh")]
     impl Pkcs8PrivateKey for X448PrivateKey {
         const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 58;
 
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
-            let (octets, public) = octets_of(info, oid::ID_X448)?;
+            let (octets, public) = octets_of(info, oid::ID_X448, malformed)?;
             let key = Self::from_bytes(octets).map_err(|e| PkixError::KeyAgreement(e.into()))?;
             if let Some(public) = public {
                 let public = X448PublicKey::from_bytes(public)
@@ -722,6 +741,66 @@ mod xdh {
             scratch: &'s mut [u8],
         ) -> Result<PrivateKeyInfo<'s>, PkixError> {
             info_of::<56>(scratch, oid::ID_X448, |key| {
+                self.pub_key().map_err(|_| UNFILLED)?;
+                self.encode_out(key);
+                Ok(())
+            })
+        }
+    }
+
+    /// The 32-octet seed in a `CurvePrivateKey` (RFC 8410 Section 7).
+    #[cfg(feature = "eddsa")]
+    impl Pkcs8PrivateKey for Ed25519PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 34;
+
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            let (octets, public) = octets_of(info, oid::ID_ED25519, malformed_signing)?;
+            let key = Self::from_bytes(octets).map_err(|e| PkixError::Signature(e.into()))?;
+            if let Some(public) = public {
+                let public = Ed25519PublicKey::from_bytes(public)
+                    .map_err(|e| PkixError::Signature(e.into()))?;
+                if public != key.pub_key()? {
+                    return Err(malformed_signing("the public key is not the private key's"));
+                }
+            }
+            Ok(key)
+        }
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+            info_of::<32>(scratch, oid::ID_ED25519, |key| {
+                self.pub_key().map_err(|_| UNFILLED)?;
+                self.encode_out(key);
+                Ok(())
+            })
+        }
+    }
+
+    /// The 57-octet seed in a `CurvePrivateKey` (RFC 8410 Section 7).
+    #[cfg(feature = "eddsa")]
+    impl Pkcs8PrivateKey for Ed448PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = 59;
+
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+            let (octets, public) = octets_of(info, oid::ID_ED448, malformed_signing)?;
+            let key = Self::from_bytes(octets).map_err(|e| PkixError::Signature(e.into()))?;
+            if let Some(public) = public {
+                let public = Ed448PublicKey::from_bytes(public)
+                    .map_err(|e| PkixError::Signature(e.into()))?;
+                if public != key.pub_key()? {
+                    return Err(malformed_signing("the public key is not the private key's"));
+                }
+            }
+            Ok(key)
+        }
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PkixError> {
+            info_of::<57>(scratch, oid::ID_ED448, |key| {
                 self.pub_key().map_err(|_| UNFILLED)?;
                 self.encode_out(key);
                 Ok(())

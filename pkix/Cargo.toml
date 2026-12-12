@@ -9,7 +9,7 @@ description = "no_std, no-alloc ASN.1 BER/DER, X.509 certificates and CMS signed
 workspace = true
 
 [features]
-default = ["std", "aes", "ecdh", "ecdsa", "mac", "mldsa", "mlkem", "pbe", "rsa"]
+default = ["std", "aes", "ecdh", "ecdsa", "eddsa", "mac", "mldsa", "mlkem", "pbe", "rsa"]
 # The content encryptors and key wrappers over AES: CBC, CFB and CFB8 for CMS enveloped-data
 # and the AES key wrap for its recipients.
 aes = ["dep:bouncycastle-symmetric"]
@@ -26,6 +26,10 @@ heapless = ["dep:heapless"]
 ecdh = ["aes", "ecdsa"]
 # The PkixSignatureAlgorithm bindings for ECDSA over the seven curves with SHA-2.
 ecdsa = ["dep:bouncycastle-ec", "digest"]
+# The PkixSignatureAlgorithm bindings for Ed25519 and Ed448 (RFC 8410, RFC 8419), their
+# signer and verifier provider, and the keys' SubjectPublicKeyInfo and PrivateKeyInfo. It
+# shares the EC crate and the signature plumbing with `ecdsa`.
+eddsa = ["ecdsa"]
 # The MAC calculators and verifiers over a password, PasswordBasedMac (RFC 4211) and PBMAC1
 # (RFC 8018) with HMAC over SHA-2: CRMF's proof-of-possession MAC and CMP's shared-secret
 # message protection.

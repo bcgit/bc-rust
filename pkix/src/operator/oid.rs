@@ -20,6 +20,12 @@ pub const ID_SHA384: Oid<'static> = oid!("2.16.840.1.101.3.4.2.2");
 
 /// `id-sha512 ::= { .. hashalgs(2) 3 }` (RFC 5754 Section 2.4).
 pub const ID_SHA512: Oid<'static> = oid!("2.16.840.1.101.3.4.2.3");
+/// `id-shake256 ::= { hashAlgs 12 }` (RFC 8419 Section 2.3): SHAKE256 as a digest, with a
+/// 512-bit output.
+pub const ID_SHAKE256: Oid<'static> = oid!("2.16.840.1.101.3.4.2.12");
+/// `id-shake256-len`, SHAKE256 with its output length in bits as the parameter (RFC 8419
+/// Section 2.3).
+pub const ID_SHAKE256_LEN: Oid<'static> = oid!("2.16.840.1.101.3.4.2.18");
 
 /// `id-aes128-CBC ::= { aes 2 }`, with `aes ::= { joint-iso-itu-t(2) country(16) us(840)
 /// organization(1) gov(101) csor(3) nistAlgorithm(4) 1 }` (RFC 3565 Section 4.1).

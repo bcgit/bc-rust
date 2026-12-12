@@ -1,6 +1,6 @@
 //! The workspace's signature algorithms bound to their identifiers: ECDSA with SHA-2 over the
-//! seven curves (feature `ecdsa`), ML-DSA (feature `mldsa`), and RSASSA-PKCS1-v1_5 with SHA-2
-//! and RSASSA-PSS (feature `rsa`). The `SubjectPublicKeyInfo` forms of their public keys are
+//! seven curves (feature `ecdsa`), Ed25519 and Ed448 (feature `eddsa`), ML-DSA (feature
+//! `mldsa`), and RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS (feature `rsa`). The `SubjectPublicKeyInfo` forms of their public keys are
 //! in [`crate::x509::algorithms`].
 
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
@@ -26,7 +26,7 @@ mod sealed {
 }
 
 /// A signature value that is the key's signature as it stands.
-#[cfg(any(feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "eddsa", feature = "mldsa", feature = "rsa"))]
 fn raw_out<const SIG_LEN: usize>(
     signature: &[u8; SIG_LEN],
     out: &mut [u8],
@@ -36,7 +36,7 @@ fn raw_out<const SIG_LEN: usize>(
     Ok(SIG_LEN)
 }
 
-#[cfg(any(feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "eddsa", feature = "mldsa", feature = "rsa"))]
 fn raw_from<const SIG_LEN: usize>(
     value: &[u8],
     out: &mut [u8; SIG_LEN],
@@ -121,6 +121,74 @@ mod ecdsa {
 
         fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError> {
             Ok(der::decode(value, out)?)
+        }
+    }
+}
+
+#[cfg(feature = "eddsa")]
+mod eddsa {
+    use bouncycastle_digest::sha2::SHA512;
+    use bouncycastle_digest::sha3::SHAKE256;
+    use bouncycastle_ec::ed448::{self, Ed448};
+    use bouncycastle_ec::ed25519::{self, Ed25519};
+
+    use super::{raw_from, raw_out};
+    use crate::PkixError;
+    use crate::asn1::Oid;
+    use crate::operator::PkixSignatureAlgorithm;
+    use crate::x509::{AlgorithmIdentifier, oid};
+
+    /// `id-Ed25519` with no parameters, the value the raw signature (RFC 8410 Sections 3
+    /// and 6), and SHA-512 the CMS digest (RFC 8419 Section 2.3).
+    impl PkixSignatureAlgorithm<{ ed25519::SIG_LEN }> for Ed25519 {
+        type Digest = SHA512;
+        const ALGORITHM: Oid<'static> = oid::ID_ED25519;
+        const MAX_SIGNATURE_VALUE_LEN: usize = ed25519::SIG_LEN;
+
+        fn no_context<'c>() -> Self::Context<'c> {}
+
+        fn signature_value_out(
+            signature: &[u8; ed25519::SIG_LEN],
+            out: &mut [u8],
+        ) -> Result<usize, PkixError> {
+            raw_out(signature, out)
+        }
+
+        fn signature_from_value(
+            value: &[u8],
+            out: &mut [u8; ed25519::SIG_LEN],
+        ) -> Result<usize, PkixError> {
+            raw_from(value, out)
+        }
+    }
+
+    /// `id-Ed448` likewise, with SHAKE256 at 512 bits the CMS digest, which a signer names
+    /// as `id-shake256-len` (RFC 8419 Section 3.1).
+    impl PkixSignatureAlgorithm<{ ed448::SIG_LEN }> for Ed448 {
+        type Digest = SHAKE256;
+        const ALGORITHM: Oid<'static> = oid::ID_ED448;
+        const MAX_SIGNATURE_VALUE_LEN: usize = ed448::SIG_LEN;
+
+        fn no_context<'c>() -> Self::Context<'c> {
+            &[]
+        }
+
+        fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PkixError> {
+            Ok(crate::operator::eddsa::shake256_len_512())
+        }
+
+        fn signature_value_out(
+            signature: &[u8; ed448::SIG_LEN],
+            out: &mut [u8],
+        ) -> Result<usize, PkixError> {
+            raw_out(signature, out)
+        }
+
+        fn signature_from_value(
+            value: &[u8],
+            out: &mut [u8; ed448::SIG_LEN],
+        ) -> Result<usize, PkixError> {
+            raw_from(value, out)
         }
     }
 }

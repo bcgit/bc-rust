@@ -423,7 +423,7 @@ fn the_shake_forms_are_their_own_identifiers_without_parameters() {
         parameters: Some(AlgorithmParameters::Null(Null)),
     };
     assert!(matches!(
-        KeyVerifierProvider::new(&pk128).verifier(&with_null),
+        KeyVerifierProvider::new(&pk128).verifier(&with_null, &[]),
         Err(PkixError::AlgorithmMismatch)
     ));
 }
@@ -438,10 +438,10 @@ fn serves<P: ContentVerifierProvider>(
         Some(params) => pss_identifier(params),
         None => AlgorithmIdentifier::new(oid::ID_RSASSA_PSS),
     };
-    match provider.verifier(&algorithm) {
+    match provider.verifier(&algorithm, cert.signature_value.data()) {
         Ok(mut verifier) => {
             verifier.do_update(cert.tbs_raw());
-            verifier.do_verify_final(cert.signature_value.data()).unwrap();
+            verifier.do_verify_final().unwrap();
             true
         }
         Err(e) => {
@@ -498,7 +498,7 @@ fn a_verifier_takes_every_encoding_of_its_parameters_and_no_others() {
         algorithm: oid::ID_RSASSA_PSS,
         parameters: Some(AlgorithmParameters::Null(Null)),
     };
-    assert!(matches!(provider.verifier(&null), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(provider.verifier(&null, &[]), Err(PkixError::AlgorithmMismatch)));
     // Another mask generation function, here the PSS identifier where id-mgf1 belongs.
     let pss_oid: &[u8] = &[0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A];
     let other_mgf = common::seq(&[
@@ -529,6 +529,6 @@ fn a_verifier_takes_every_encoding_of_its_parameters_and_no_others() {
         (false, params(None, sha256, None, None, NULL)),
     ] {
         let algorithm = pss_identifier(&encoding);
-        assert_eq!(provider.verifier(&algorithm).is_ok(), taken, "{encoding:02x?}");
+        assert_eq!(provider.verifier(&algorithm, &[]).is_ok(), taken, "{encoding:02x?}");
     }
 }

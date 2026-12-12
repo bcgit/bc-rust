@@ -556,6 +556,67 @@ fn the_writer_and_the_reader_digest_the_content() {
     }
 }
 
+/// An Ed448 signer's digest, SHAKE256 at 512 bits named `id-shake256-len` (RFC 8419 Section
+/// 3.1), is one the writer and the reader keep, and an Ed25519 signer's is SHA-512.
+#[cfg(feature = "eddsa")]
+#[test]
+fn edwards_curve_signers_stream() {
+    use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey};
+    use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
+    use bouncycastle_pkix::operator::eddsa::{EdDsaVerifierProvider, shake256_len_512};
+    use bouncycastle_pkix::operator::{ContentSigner, OneShotKeySigner};
+
+    let mut rng = DefaultRNG::default();
+    let (pk448, sk448) = Ed448PrivateKey::generate(&mut rng).unwrap();
+    let (pk25519, sk25519) = Ed25519PrivateKey::generate(&mut rng).unwrap();
+    let sids: [[u8; 20]; 2] = [[1; 20], [2; 20]];
+    let sid = |i: usize| SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&sids[i]));
+    let (mut gathered448, mut gathered25519) = ([0u8; 512], [0u8; 512]);
+
+    let mut builder = SignedDataStreamBuilder::<2>::new_bounded();
+    let ed448 = OneShotKeySigner::<Ed448, _, 114>::new(&sk448, &mut gathered448);
+    assert_eq!(ed448.digest_algorithm_identifier().unwrap(), shake256_len_512());
+    builder.add_signer(&sid(0), &ed448).unwrap();
+    let ed25519 = OneShotKeySigner::<Ed25519, _, 64>::new(&sk25519, &mut gathered25519);
+    builder.add_signer(&sid(1), &ed25519).unwrap();
+
+    let content = content(3000);
+    let mut message = Vec::new();
+    let mut out = vec![0u8; 2048];
+    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+    let content_at = message.len();
+    for part in content.chunks(777) {
+        let len = writer.update_out(part, &mut out).unwrap();
+        message.extend_from_slice(&out[..len]);
+    }
+    let len = writer.signer_over_content_out(&sid(0), ed448, &mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+    let len = writer.signer_over_content_out(&sid(1), ed25519, &mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+    let len = writer.finish_out(&mut out).unwrap();
+    message.extend_from_slice(&out[..len]);
+
+    let (p448, p25519) = (EdDsaVerifierProvider::new(&pk448), EdDsaVerifierProvider::new(&pk25519));
+    let mut scratch = vec![0u8; 4096];
+    let reader = read_to_end(&message, None, &mut scratch);
+    let trailer = reader.trailer().unwrap();
+    let signers: Vec<_> = trailer.signers().map(|signer| signer.unwrap()).collect();
+    let signer = |i: usize| signers.iter().find(|signer| signer.sid == sid(i)).unwrap();
+    assert_eq!(signer(0).digest_algorithm, shake256_len_512());
+    reader.verify_signer(signer(0), &p448).unwrap();
+    reader.verify_signer(signer(1), &p25519).unwrap();
+    assert_eq!(reader.verify_signer(signer(1), &p448), Err(CmsError::SignatureAlgorithmMismatch));
+
+    let mut changed = message.clone();
+    changed[content_at + 100] ^= 1;
+    let mut scratch = vec![0u8; 4096];
+    let reader = read_to_end(&changed, None, &mut scratch);
+    let trailer = reader.trailer().unwrap();
+    let signer = trailer.signers().map(|s| s.unwrap()).find(|s| s.sid == sid(0)).unwrap();
+    assert_eq!(reader.verify_signer(&signer, &p448), Err(CmsError::MessageDigestMismatch));
+}
+
 /// A detached message's content is given to the writer's and the reader's digests by the
 /// caller; without it the digest is that of no content.
 #[test]

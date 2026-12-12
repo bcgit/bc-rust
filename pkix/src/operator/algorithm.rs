@@ -53,6 +53,16 @@ pub trait PkixSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
         AlgorithmIdentifier::new(Self::ALGORITHM)
     }
 
+    /// What a CMS signer under this algorithm names as its digest algorithm:
+    /// [`Digest`](Self::Digest)'s identifier with absent parameters, unless the algorithm's
+    /// conventions give another.
+    ///
+    /// # Errors
+    /// [`PkixError::Asn1`] if the digest's OID is not a valid object identifier.
+    fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        crate::operator::digest_identifier::<Self::Digest>()
+    }
+
     /// Whether `algorithm` names this algorithm to a verifier: as provided, only
     /// [`algorithm_identifier`](Self::algorithm_identifier) does. An algorithm whose
     /// specification has a verifier accept more than one form overrides it.

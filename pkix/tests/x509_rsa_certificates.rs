@@ -181,9 +181,9 @@ fn a_verifier_accepts_null_or_absent_parameters_and_nothing_else() {
         with_null(oid::SHA256_WITH_RSA_ENCRYPTION),
         AlgorithmIdentifier::new(oid::SHA256_WITH_RSA_ENCRYPTION),
     ] {
-        let mut verifier = provider.verifier(&algorithm).unwrap();
+        let mut verifier = provider.verifier(&algorithm, cert.signature_value.data()).unwrap();
         verifier.do_update(cert.tbs_raw());
-        verifier.do_verify_final(cert.signature_value.data()).unwrap();
+        verifier.do_verify_final().unwrap();
     }
     let refused = [
         with_null(oid::SHA384_WITH_RSA_ENCRYPTION),
@@ -194,13 +194,13 @@ fn a_verifier_accepts_null_or_absent_parameters_and_nothing_else() {
         },
     ];
     for algorithm in refused {
-        assert!(matches!(provider.verifier(&algorithm), Err(PkixError::AlgorithmMismatch)));
+        assert!(matches!(provider.verifier(&algorithm, &[]), Err(PkixError::AlgorithmMismatch)));
     }
     // A value of another length is not a signature of the key.
-    let mut verifier = provider.verifier(&cert.signature_algorithm).unwrap();
-    verifier.do_update(cert.tbs_raw());
     let short = &cert.signature_value.data()[1..];
-    assert!(matches!(verifier.do_verify_final(short), Err(PkixError::Signature(_))));
+    let mut verifier = provider.verifier(&cert.signature_algorithm, short).unwrap();
+    verifier.do_update(cert.tbs_raw());
+    assert!(matches!(verifier.do_verify_final(), Err(PkixError::Signature(_))));
 }
 
 #[test]

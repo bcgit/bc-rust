@@ -12,8 +12,9 @@ use bouncycastle_pkix::PkixError;
 use bouncycastle_pkix::asn1::{BitString, Int, Utf8String, oid};
 use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignerIdentifier, sign_data_out};
 use bouncycastle_pkix::operator::{
-    AnyKeyVerifierProvider, ContentSigner, ContentVerifierProvider, DeterministicKeySigner,
-    KeySigner, KeyVerifierProvider, VerifierPolicy, WithDigest,
+    AcceptAsRead, AnyKeyVerifierProvider, ContentSigner, ContentVerifierProvider,
+    DeterministicKeySigner, KeySigner, KeyVerifierProvider, OnePassVerifier,
+    OnePassVerifierProvider, VerifierPolicy, WithDigest,
 };
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::x509::algorithms::{
@@ -167,10 +168,53 @@ fn openssl_certificates_verify_under_the_issuers_key() {
         x509_oid::ECDSA_WITH_SHA384,
         x509_oid::ECDSA_WITH_SHA512,
     ] {
-        assert!(provider.verifier(&AlgorithmIdentifier::new(served)).is_ok());
+        assert!(provider.verifier(&AlgorithmIdentifier::new(served), &[]).is_ok());
     }
     assert!(matches!(
-        provider.verifier(&AlgorithmIdentifier::new(x509_oid::ID_ML_DSA_65)),
+        provider.verifier(&AlgorithmIdentifier::new(x509_oid::ID_ML_DSA_65), &[]),
+        Err(PkixError::AlgorithmMismatch)
+    ));
+
+    // The same key checks a value that comes after what is signed, as itself and under
+    // the wrappers, and under the same policy.
+    fn one_pass<P: OnePassVerifierProvider>(
+        provider: &P,
+        certificate: &Certificate<'_>,
+        value: &[u8],
+    ) -> Result<(), PkixError> {
+        let mut verifier = provider.one_pass_verifier(&certificate.signature_algorithm)?;
+        let (front, back) = certificate.tbs_raw().split_at(10);
+        verifier.do_update(front);
+        verifier.do_update(back);
+        verifier.do_verify_final(value)
+    }
+    let value = issued.signature_value.data();
+    one_pass(&provider, &issued, value).unwrap();
+    one_pass(
+        &AcceptAsRead::new(AnyKeyVerifierProvider::from_certificate(&ca).unwrap()),
+        &issued,
+        value,
+    )
+    .unwrap();
+    one_pass(
+        &WithDigest::<SHA256, _>::new(AnyKeyVerifierProvider::from_certificate(&ca).unwrap()),
+        &issued,
+        value,
+    )
+    .unwrap();
+    assert!(matches!(one_pass(&provider, &issued, &value[1..]), Err(PkixError::Signature(_))));
+    assert!(matches!(one_pass(&other, &issued, value), Err(PkixError::Signature(_))));
+    let ecdsa_sha512 = [x509_oid::ECDSA_WITH_SHA512];
+    let policy = VerifierPolicy::new().signatures(&ecdsa_sha512);
+    let narrowed =
+        AnyKeyVerifierProvider::from_certificate(&ca).unwrap().with_policy(policy).unwrap();
+    assert_eq!(one_pass(&narrowed, &issued, value), Err(PkixError::NotAcceptedByPolicy));
+    let typed: bouncycastle_ec::ecdsa::ECDSAPublicKey<bouncycastle_ec::P256, SHA256> =
+        ca.public_key().unwrap();
+    one_pass(&KeyVerifierProvider::new(&typed), &issued, value).unwrap();
+    assert!(matches!(
+        KeyVerifierProvider::new(&typed)
+            .one_pass_verifier(&AlgorithmIdentifier::new(x509_oid::ECDSA_WITH_SHA384)),
         Err(PkixError::AlgorithmMismatch)
     ));
 }

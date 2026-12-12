@@ -7,6 +7,7 @@ use bouncycastle_digest::sha3::{SHA3_256, SHA3_384, SHA3_512, SHAKE128, SHAKE256
 
 use crate::asn1::Oid;
 use crate::operator::MAX_DIGEST_LEN;
+use crate::operator::oid::ID_SHAKE256_LEN;
 
 /// A hash chosen by its object identifier.
 #[derive(Clone)]
@@ -50,7 +51,7 @@ impl AnyDigest {
             AnyDigest::Sha3_512(SHA3_512::new())
         } else if names::<SHAKE128>(algorithm) {
             AnyDigest::Shake128(SHAKE128::new())
-        } else if names::<SHAKE256>(algorithm) {
+        } else if names::<SHAKE256>(algorithm) || *algorithm == ID_SHAKE256_LEN {
             AnyDigest::Shake256(SHAKE256::new())
         } else {
             return None;
@@ -68,7 +69,7 @@ impl AnyDigest {
             AnyDigest::Sha3_384(_) => names::<SHA3_384>(algorithm),
             AnyDigest::Sha3_512(_) => names::<SHA3_512>(algorithm),
             AnyDigest::Shake128(_) => names::<SHAKE128>(algorithm),
-            AnyDigest::Shake256(_) => names::<SHAKE256>(algorithm),
+            AnyDigest::Shake256(_) => names::<SHAKE256>(algorithm) || *algorithm == ID_SHAKE256_LEN,
         }
     }
 

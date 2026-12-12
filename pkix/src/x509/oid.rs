@@ -181,6 +181,11 @@ pub const ID_ALG_ML_KEM_1024: Oid<'static> = oid!("2.16.840.1.101.3.4.4.3");
 pub const ID_X25519: Oid<'static> = oid!("1.3.101.110");
 /// `id-X448 ::= { 1 3 101 111 }` (RFC 8410 Section 3).
 pub const ID_X448: Oid<'static> = oid!("1.3.101.111");
+/// `id-Ed25519 ::= { 1 3 101 112 }` (RFC 8410 Section 3): the public key, the private key
+/// and the signature alike, with no parameters, as for the one below.
+pub const ID_ED25519: Oid<'static> = oid!("1.3.101.112");
+/// `id-Ed448 ::= { 1 3 101 113 }` (RFC 8410 Section 3).
+pub const ID_ED448: Oid<'static> = oid!("1.3.101.113");
 
 /// `id-ce-subjectDirectoryAttributes ::= { id-ce 9 }` (RFC 5280 Section 4.2.1.8).
 pub const ID_CE_SUBJECT_DIRECTORY_ATTRIBUTES: Oid<'static> = oid!("2.5.29.9");

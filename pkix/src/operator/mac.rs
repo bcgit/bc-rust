@@ -107,14 +107,14 @@ pub trait MacCalculator<'s> {
 }
 
 /// A source of MAC verifiers, asked for one by the `AlgorithmIdentifier` a structure names.
-/// The verifier is a [`ContentVerifier`] whose value is the MAC.
+/// The verifier is a [`ContentVerifier`] whose value is the MAC, which it is made with.
 pub trait MacVerifierProvider {
     /// The verifier handed out.
     type Verifier<'p>: ContentVerifier
     where
         Self: 'p;
 
-    /// A verifier for `algorithm`.
+    /// A verifier of `value`, the MAC, under `algorithm`.
     ///
     /// # Errors
     /// [`PkixError::AlgorithmMismatch`] if this provider does not verify `algorithm`,
@@ -123,6 +123,7 @@ pub trait MacVerifierProvider {
     fn verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
+        value: &'p [u8],
     ) -> Result<Self::Verifier<'p>, PkixError>;
 
     /// Whether a value read in an encoding that is not DER, whose MAC is over its DER
@@ -394,9 +395,9 @@ pub(crate) fn identifier_in<'s>(
 /// let len = calculator.do_final_out(&mut mac)?;
 ///
 /// let provider = PasswordMacVerifierProvider::new(&password);
-/// let mut verifier = provider.verifier(&algorithm)?;
+/// let mut verifier = provider.verifier(&algorithm, &mac[..len])?;
 /// verifier.do_update(b"to be authenticated");
-/// verifier.do_verify_final(&mac[..len])?;
+/// verifier.do_verify_final()?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct PasswordBasedMacCalculator<'s, H: MacHash> {
@@ -671,11 +672,15 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMacVerifierProvider<'k, K> {
 
 impl<K: KeyMaterialTrait + ?Sized> MacVerifierProvider for PasswordMacVerifierProvider<'_, K> {
     type Verifier<'p>
-        = HmacVerifier
+        = HmacVerifier<'p>
     where
         Self: 'p;
 
-    fn verifier(&self, algorithm: &AlgorithmIdentifier<'_>) -> Result<HmacVerifier, PkixError> {
+    fn verifier<'p>(
+        &'p self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        value: &'p [u8],
+    ) -> Result<HmacVerifier<'p>, PkixError> {
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
             return Err(PkixError::AlgorithmMismatch);
         };
@@ -686,16 +691,17 @@ impl<K: KeyMaterialTrait + ?Sized> MacVerifierProvider for PasswordMacVerifierPr
         } else {
             return Err(PkixError::AlgorithmMismatch);
         };
-        Ok(HmacVerifier { hmac })
+        Ok(HmacVerifier { hmac, value })
     }
 }
 
 /// The verifier a [`PasswordMacVerifierProvider`] hands out.
-pub struct HmacVerifier {
+pub struct HmacVerifier<'v> {
     hmac: AnyHmac,
+    value: &'v [u8],
 }
 
-impl ContentVerifier for HmacVerifier {
+impl ContentVerifier for HmacVerifier<'_> {
     fn do_update(&mut self, data: &[u8]) {
         self.hmac.do_update(data);
     }
@@ -704,9 +710,10 @@ impl ContentVerifier for HmacVerifier {
     /// [`PkixError::Mac`] with
     /// [`MACError::VerificationFailed`](bouncycastle_core::errors::MACError::VerificationFailed)
     /// if `value` is not the MAC, at its whole length.
-    fn do_verify_final(mut self, value: &[u8]) -> Result<(), PkixError> {
+    fn do_verify_final(mut self) -> Result<(), PkixError> {
         let mut mac = Secret::<[u8; MAX_MAC_LEN]>::new();
         let len = self.hmac.finish_out(&mut mac);
+        let value = self.value;
         if value.len() == len && ct_eq_bytes(mac.get(..len).unwrap_or_default(), value) {
             Ok(())
         } else {

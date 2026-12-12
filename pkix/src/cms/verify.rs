@@ -171,7 +171,8 @@ impl SignerInfo<'_> {
     ) -> Result<(), CmsError> {
         let combined = pkcs1::with_digest(&self.signature_algorithm, &self.digest_algorithm)?;
         let algorithm = combined.as_ref().unwrap_or(&self.signature_algorithm);
-        let mut verifier = provider.verifier(algorithm).map_err(|e| match e {
+        let value = self.signature.as_bytes();
+        let mut verifier = provider.verifier(algorithm, value).map_err(|e| match e {
             PkixError::AlgorithmMismatch => CmsError::SignatureAlgorithmMismatch,
             e => e.into(),
         })?;
@@ -179,7 +180,7 @@ impl SignerInfo<'_> {
         let Some(attributes) = &self.signed_attrs else {
             // Section 5.4: with no signed attributes, the content itself is what is signed.
             verifier.do_update(content);
-            verifier.do_verify_final(self.signature.as_bytes())?;
+            verifier.do_verify_final()?;
             return Ok(());
         };
 
@@ -197,22 +198,21 @@ impl SignerInfo<'_> {
         }
         // Section 5.4: the signature covers the DER encoding of the attributes under the
         // SET tag, which the verifier is streamed, so no buffer is needed.
-        let value = self.signature.as_bytes();
         let over_der = attributes
             .write_der_for_signature(&mut |piece| verifier.do_update(piece))
-            .and_then(|()| Ok(verifier.do_verify_final(value)?));
+            .and_then(|()| Ok(verifier.do_verify_final()?));
         if over_der.is_ok() || attributes.is_der_form() || !provider.accepts_signed_as_read() {
             return over_der;
         }
         // A signer that wrote another encoding and signed that.
-        let mut verifier = provider.verifier(algorithm).map_err(|e| match e {
+        let mut verifier = provider.verifier(algorithm, value).map_err(|e| match e {
             PkixError::AlgorithmMismatch => CmsError::SignatureAlgorithmMismatch,
             e => e.into(),
         })?;
         for piece in attributes.as_read_for_signature() {
             verifier.do_update(piece);
         }
-        Ok(verifier.do_verify_final(value)?)
+        Ok(verifier.do_verify_final()?)
     }
 }
 

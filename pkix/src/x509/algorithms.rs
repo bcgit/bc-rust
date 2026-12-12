@@ -294,6 +294,69 @@ mod xdh {
     }
 }
 
+#[cfg(feature = "eddsa")]
+mod eddsa {
+    use bouncycastle_core::traits::PublicKey;
+    use bouncycastle_ec::ed448::Ed448PublicKey;
+    use bouncycastle_ec::ed25519::Ed25519PublicKey;
+
+    use crate::PkixError;
+    use crate::asn1::{BitString, Oid};
+    use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
+    use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
+    use crate::x509::oid;
+
+    /// The key octets of `spki` if its algorithm is `algorithm` with no parameters: "For
+    /// all of the OIDs, the parameters MUST be absent" (RFC 8410 Section 3).
+    fn octets<'a>(
+        spki: &SubjectPublicKeyInfo<'a>,
+        algorithm: Oid<'static>,
+    ) -> Result<&'a [u8], PkixError> {
+        if spki.algorithm != AlgorithmIdentifier::new(algorithm) {
+            return Err(PkixError::AlgorithmMismatch);
+        }
+        key_octets(spki)
+    }
+
+    /// `id-Ed25519`, the key its 32 octets (RFC 8410 Section 4).
+    impl SubjectPublicKey for Ed25519PublicKey {
+        const SPKI_SCRATCH_LEN: usize = 32;
+
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+            Ok(Self::from_bytes(octets(spki, oid::ID_ED25519)?)?)
+        }
+
+        fn to_spki<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+            Ok(SubjectPublicKeyInfo {
+                algorithm: AlgorithmIdentifier::new(oid::ID_ED25519),
+                subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
+            })
+        }
+    }
+
+    /// `id-Ed448`, the key its 57 octets (RFC 8410 Section 4).
+    impl SubjectPublicKey for Ed448PublicKey {
+        const SPKI_SCRATCH_LEN: usize = 57;
+
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+            Ok(Self::from_bytes(octets(spki, oid::ID_ED448)?)?)
+        }
+
+        fn to_spki<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+            Ok(SubjectPublicKeyInfo {
+                algorithm: AlgorithmIdentifier::new(oid::ID_ED448),
+                subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
+            })
+        }
+    }
+}
+
 #[cfg(feature = "mldsa")]
 mod mldsa {
     use bouncycastle_core::traits::PublicKey;

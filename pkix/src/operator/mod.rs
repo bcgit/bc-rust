@@ -13,6 +13,8 @@ pub mod algorithms;
 mod any_key;
 #[cfg(feature = "ecdh")]
 pub mod ecdh;
+#[cfg(feature = "eddsa")]
+pub mod eddsa;
 mod encryption;
 #[cfg(feature = "kem")]
 pub mod kem;
@@ -32,7 +34,7 @@ pub mod xdh;
 
 pub use algorithm::PkixSignatureAlgorithm;
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
-pub use any_key::{AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
+pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
 pub use encryption::{
     AeadDecryptStream, AeadDecryptStreamKey, AeadEncryptStream, AeadEncryptStreamKey,
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAeadDecryptor,
@@ -43,13 +45,13 @@ pub use encryption::{
 };
 pub(crate) use signer::digest_written;
 pub use signer::{
-    ContentSigner, DeterministicKeySigner, KeySigner, WithDigest, digest_identifier, digest_out,
-    sign_encoded, zeroized_on_error,
+    ContentSigner, DeterministicKeySigner, KeySigner, OneShotKeySigner, WithDigest,
+    digest_identifier, digest_out, sign_encoded, zeroized_on_error,
 };
 #[cfg(feature = "alloc")]
 pub(crate) use signer::{signed_capacity, written};
 pub use verifier::{
-    AcceptAsRead, ContentVerifier, ContentVerifierProvider, KeyVerifier, KeyVerifierProvider,
-    MAX_DIGEST_LEN, digest_as,
+    AcceptAsRead, ContentVerifier, ContentVerifierProvider, KeyOnePassVerifier, KeyVerifier,
+    KeyVerifierProvider, MAX_DIGEST_LEN, OnePassVerifier, OnePassVerifierProvider, digest_as,
 };
 pub(crate) use verifier::{verify_pieces, verify_signed};

@@ -151,7 +151,6 @@ fn verify_as_sequence<V: ContentVerifier>(
     verifier: &dyn Fn() -> Result<V, PkixError>,
     as_read: bool,
     raw: &[u8],
-    value: &[u8],
 ) -> Result<(), PkixError> {
     let write_der = |sink: &mut dyn FnMut(&[u8])| {
         let mut first = true;
@@ -169,7 +168,7 @@ fn verify_as_sequence<V: ContentVerifier>(
         sink(raw.get(1..).unwrap_or_default());
     };
     let der = is_der_form(raw, &Config::BER);
-    verify_pieces(verifier, as_read, der, &write_der, &write_as_read, value)
+    verify_pieces(verifier, as_read, der, &write_der, &write_as_read)
 }
 
 impl<'a> CertReqMsg<'a> {
@@ -222,7 +221,7 @@ impl<'a> CertReqMsg<'a> {
         match input {
             Some(input) if !input.raw.is_empty() => {
                 let as_read = provider.accepts_signed_as_read();
-                Ok(verify_as_sequence(&|| provider.verifier(algorithm), as_read, input.raw, value)?)
+                Ok(verify_as_sequence(&|| provider.verifier(algorithm, value), as_read, input.raw)?)
             }
             None if !self.cert_req.raw.is_empty() => {
                 Ok(verify_signed(provider, algorithm, self.cert_req.raw, NO_IMPLICIT_SETS, value)?)
@@ -303,12 +302,11 @@ impl<'a> CertReqMsg<'a> {
             }
             let key = key.ok_or(PkixError::NoSignedBytes)?.raw();
             verify_pieces(
-                &|| mac_provider.verifier(&mac.alg_id),
+                &|| mac_provider.verifier(&mac.alg_id, mac.value.data()),
                 mac_provider.accepts_authenticated_as_read(),
                 is_der_form(key, &Config::BER),
                 &|sink| write_der_form(key, &Config::BER, sink),
                 &|sink| sink(key),
-                mac.value.data(),
             )?;
         }
         self.verify_signature_over(pop, Some(input), provider)

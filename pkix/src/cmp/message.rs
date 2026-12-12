@@ -103,7 +103,6 @@ impl<'a> PKIMessage<'a> {
         &self,
         verifier: &dyn Fn() -> Result<V, PkixError>,
         as_read: bool,
-        value: &[u8],
     ) -> Result<(), CmpError> {
         let (header, body) = (self.header.raw, self.body.raw);
         if header.is_empty() || body.is_empty() {
@@ -134,7 +133,7 @@ impl<'a> PKIMessage<'a> {
             sink(header);
             sink(body);
         };
-        Ok(verify_pieces(verifier, as_read, der, &write_der, &write_as_read, value)?)
+        Ok(verify_pieces(verifier, as_read, der, &write_der, &write_as_read)?)
     }
 
     /// The protection's octets, and the algorithm they are to be checked under.
@@ -169,7 +168,7 @@ impl<'a> PKIMessage<'a> {
     ) -> Result<(), CmpError> {
         let (algorithm, value) = self.protection()?;
         let as_read = provider.accepts_signed_as_read();
-        self.verify_protected_part(&|| provider.verifier(algorithm), as_read, value)
+        self.verify_protected_part(&|| provider.verifier(algorithm, value), as_read)
     }
 
     /// Checks MAC-based protection (RFC 9810 Section 5.1.3.1) with a verifier from
@@ -185,7 +184,7 @@ impl<'a> PKIMessage<'a> {
     ) -> Result<(), CmpError> {
         let (algorithm, value) = self.protection()?;
         let as_read = provider.accepts_authenticated_as_read();
-        self.verify_protected_part(&|| provider.verifier(algorithm), as_read, value)
+        self.verify_protected_part(&|| provider.verifier(algorithm, value), as_read)
     }
 }
 

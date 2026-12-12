@@ -70,8 +70,12 @@ impl HashValue {
     }
 }
 
-/// A computation of the hash `algorithm` names.
+/// A computation of the hash `algorithm` names. `id-shake256-len` is not one here: its
+/// length is a parameter, which an evidence record's identifier is not read for.
 pub(in crate::ers) fn start(algorithm: &Oid<'_>) -> Result<AnyDigest, ErsError> {
+    if *algorithm == crate::operator::oid::ID_SHAKE256_LEN {
+        return Err(ErsError::UnsupportedDigestAlgorithm);
+    }
     AnyDigest::new(algorithm).ok_or(ErsError::UnsupportedDigestAlgorithm)
 }
 

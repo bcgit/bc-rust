@@ -196,7 +196,7 @@ fn a_sha1_certificate_verifies_only_under_the_policy() {
         algorithm: oid::SHA1_WITH_RSA_ENCRYPTION,
         parameters: Some(AlgorithmParameters::Oid(ID_SHA1)),
     };
-    assert!(matches!(allowing.verifier(&odd), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(allowing.verifier(&odd, &[]), Err(PkixError::AlgorithmMismatch)));
 }
 
 /// The one signer of a message over "content" made with `signer`, verified with the
@@ -269,7 +269,7 @@ fn the_policy_is_for_rsa_encryption_keys() {
     let mut scratch = Vec::new();
     let spki = ec.to_spki_vec_backed(&mut scratch).unwrap();
     let provider = AnyKeyVerifierProvider::from_spki(&spki).unwrap().with_policy(allow).unwrap();
-    assert!(matches!(provider.verifier(&sha1_with_rsa), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(provider.verifier(&sha1_with_rsa, &[]), Err(PkixError::AlgorithmMismatch)));
     assert_eq!(
         provider.content_digest_out(&sha1, b"content", &mut out),
         Err(PkixError::AlgorithmMismatch)
@@ -285,7 +285,7 @@ fn the_policy_is_for_rsa_encryption_keys() {
     let mut pss = keys.spki();
     pss.algorithm = AlgorithmIdentifier::new(oid::ID_RSASSA_PSS);
     let provider = AnyKeyVerifierProvider::from_spki(&pss).unwrap().with_policy(allow).unwrap();
-    assert!(matches!(provider.verifier(&sha1_with_rsa), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(provider.verifier(&sha1_with_rsa, &[]), Err(PkixError::AlgorithmMismatch)));
 
     let default = AnyKeyVerifierProvider::from_spki(&spki).unwrap();
     assert_eq!(

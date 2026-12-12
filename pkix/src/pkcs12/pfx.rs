@@ -509,9 +509,9 @@ impl<'a> PFX<'a> {
             let provider = PasswordMacVerifierProvider::new(password.as_utf8())
                 .with_max_iterations(max_iterations)
                 .with_key_length_required();
-            let mut verifier = provider.verifier(algorithm)?;
+            let mut verifier = provider.verifier(algorithm, value)?;
             verifier.do_update(data);
-            return Ok(verifier.do_verify_final(value)?);
+            return Ok(verifier.do_verify_final()?);
         }
         if !matches!(algorithm.parameters, None | Some(AlgorithmParameters::Null(_))) {
             return Err(PkixError::AlgorithmMismatch.into());

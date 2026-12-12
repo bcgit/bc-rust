@@ -7,11 +7,16 @@
 use core::marker::PhantomData;
 
 use crate::asn1::{Encode, Error, ErrorKind, Oid, encode_to_slice};
-use bouncycastle_core::signature_key::{DeterministicSigningKey, SigningKey};
+use bouncycastle_core::signature_key::{
+    DeterministicOneShotSigningKey, DeterministicSigningKey, SigningKey,
+};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, RNG, SignatureSigner};
 
 use crate::PkixError;
-use crate::operator::{ContentVerifierProvider, MAX_DIGEST_LEN, PkixSignatureAlgorithm, digest_as};
+use crate::operator::{
+    ContentVerifierProvider, MAX_DIGEST_LEN, OnePassVerifierProvider, PkixSignatureAlgorithm,
+    digest_as,
+};
 use crate::x509::AlgorithmIdentifier;
 
 /// A signer for one signature: the bytes to sign are streamed in, the signature value is
@@ -147,7 +152,7 @@ where
     K: SigningKey<A, SIG_LEN> + 'k,
 {
     fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
-        digest_identifier::<A::Digest>()
+        A::digest_algorithm_identifier()
     }
 
     fn content_digest_out(
@@ -231,7 +236,7 @@ where
     K: DeterministicSigningKey<A, SIG_LEN> + 'k,
 {
     fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
-        digest_identifier::<A::Digest>()
+        A::digest_algorithm_identifier()
     }
 
     fn content_digest_out(
@@ -257,6 +262,82 @@ where
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
         let mut signature = [0u8; SIG_LEN];
         self.signer.do_final_out(&mut signature)?;
+        A::signature_value_out(&signature, out)
+    }
+}
+
+/// A [`ContentSigner`] over a key that signs a whole message and draws nothing, for an
+/// algorithm that cannot take its message in pieces, as Ed25519 and Ed448 cannot: what is
+/// signed is gathered in the caller's `scratch` and signed at the end, with the empty
+/// context. `scratch` must hold everything the structure signs, a `TBSCertificate` or a
+/// CMS signer's attributes; [`EdDsaVerifierProvider`](crate::operator::eddsa::EdDsaVerifierProvider)
+/// has an example.
+pub struct OneShotKeySigner<'k, 'b, A, K, const SIG_LEN: usize>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: DeterministicOneShotSigningKey<A, SIG_LEN>,
+{
+    sk: &'k K,
+    message: &'b mut [u8],
+    /// What has been given, which is more than `message` holds once it has overflowed.
+    len: usize,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, 'b, A, K, const SIG_LEN: usize> OneShotKeySigner<'k, 'b, A, K, SIG_LEN>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: DeterministicOneShotSigningKey<A, SIG_LEN>,
+{
+    /// A signer over `sk` that gathers what it signs in `scratch`.
+    pub fn new(sk: &'k K, scratch: &'b mut [u8]) -> Self {
+        OneShotKeySigner { sk, message: scratch, len: 0, _algorithm: PhantomData }
+    }
+}
+
+impl<A, K, const SIG_LEN: usize> ContentSigner for OneShotKeySigner<'_, '_, A, K, SIG_LEN>
+where
+    A: PkixSignatureAlgorithm<SIG_LEN>,
+    K: DeterministicOneShotSigningKey<A, SIG_LEN>,
+{
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        A::digest_algorithm_identifier()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        Ok(digest_out::<A::Digest>(content, out))
+    }
+
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        A::algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        A::MAX_SIGNATURE_VALUE_LEN
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        let end = self.len.saturating_add(data.len());
+        if let Some(to) = self.message.get_mut(self.len..end) {
+            to.copy_from_slice(data);
+        }
+        self.len = end;
+    }
+
+    /// [`ErrorKind::InsufficientSize`] with what was needed if the scratch did not hold
+    /// what was signed.
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+        let required = self.len;
+        let message = self
+            .message
+            .get(..required)
+            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let mut signature = [0u8; SIG_LEN];
+        self.sk.sign_deterministic_out(message, A::no_context(), &mut signature)?;
         A::signature_value_out(&signature, out)
     }
 }
@@ -288,8 +369,9 @@ where
     fn verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
+        value: &'p [u8],
     ) -> Result<Self::Verifier<'p>, PkixError> {
-        self.0.verifier(algorithm)
+        self.0.verifier(algorithm, value)
     }
 
     fn accepts_signed_as_read(&self) -> bool {
@@ -303,6 +385,23 @@ where
         out: &mut [u8; MAX_DIGEST_LEN],
     ) -> Result<usize, PkixError> {
         digest_as::<H>(digest_algorithm, content, out)
+    }
+}
+
+impl<H, P: OnePassVerifierProvider> OnePassVerifierProvider for WithDigest<H, P>
+where
+    H: HashOneShot + HashAlgParams + AlgorithmOID,
+{
+    type OnePassVerifier<'p>
+        = P::OnePassVerifier<'p>
+    where
+        Self: 'p;
+
+    fn one_pass_verifier<'p>(
+        &'p self,
+        algorithm: &AlgorithmIdentifier<'_>,
+    ) -> Result<Self::OnePassVerifier<'p>, PkixError> {
+        self.0.one_pass_verifier(algorithm)
     }
 }
 
