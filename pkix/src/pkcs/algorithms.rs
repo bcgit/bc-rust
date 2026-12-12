@@ -856,6 +856,8 @@ mod rfc8410 {
 }
 
 #[cfg(feature = "rsa")]
+pub(crate) use rsa::rsa_modulus_len;
+#[cfg(feature = "rsa")]
 pub use rsa::rsa_private_components_from_info;
 
 #[cfg(feature = "rsa")]
@@ -952,6 +954,23 @@ mod rsa {
             is_the_keys(&public.modulus, &public.public_exponent)?;
         }
         Ok(components)
+    }
+
+    /// The length in octets of the modulus of the `rsaEncryption` key in `info`, as its
+    /// `RSAPrivateKey` states it: what tells a reader which size to read the key as.
+    ///
+    /// # Errors
+    /// [`PkixError::AlgorithmMismatch`] and [`PkixError::Asn1`] as
+    /// [`rsa_private_components_from_info`].
+    pub(crate) fn rsa_modulus_len(info: &PrivateKeyInfo<'_>) -> Result<usize, PkixError> {
+        let algorithm = &info.private_key_algorithm;
+        let rsa_encryption = algorithm.algorithm == oid::RSA_ENCRYPTION
+            && matches!(algorithm.parameters, Some(AlgorithmParameters::Null(_)));
+        if !rsa_encryption {
+            return Err(PkixError::AlgorithmMismatch);
+        }
+        let key: RsaPrivateKey<'_> = decode_from_slice(info.private_key.as_bytes(), &Config::BER)?;
+        Ok(key.modulus.unsigned_bytes()?.len())
     }
 
     /// Read from an `rsaEncryption` key as [`rsa_private_components_from_info`] reads it,

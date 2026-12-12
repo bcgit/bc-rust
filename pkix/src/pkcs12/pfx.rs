@@ -293,6 +293,42 @@ impl<'a> PFX<'a> {
         Ok(PrivateKeyInfo::from_ber_with(key, &READ)?)
     }
 
+    /// The friendly name of each key bag that has one, in the file's order and each name
+    /// once, sought where [`private_key_info_out`](Self::private_key_info_out) seeks a
+    /// key. An encrypted `SafeContents` is opened in `scratch`, of which three times the
+    /// file's length serves, and which is zeroized before and after.
+    ///
+    /// # Errors
+    /// Those of [`authenticated_safe`](Self::authenticated_safe),
+    /// [`SafeContents::decrypt_out`] and [`SafeContents::from_ber`], and
+    /// [`Pkcs12Error::Asn1`] for a bag or a name that does not decode.
+    #[cfg(feature = "alloc")]
+    pub fn key_friendly_names(
+        &self,
+        decryptor: &impl PasswordDecryptor,
+        scratch: &mut [u8],
+    ) -> Result<alloc::vec::Vec<alloc::string::String>, Pkcs12Error> {
+        scratch.fill(0);
+        let mut names = alloc::vec::Vec::new();
+        let walked = self.first_in_safe_contents(decryptor, scratch, |safe, _| {
+            for bag in safe.iter() {
+                let bag = bag?;
+                if bag.bag_id != ID_KEY_BAG && bag.bag_id != ID_PKCS8_SHROUDED_KEY_BAG {
+                    continue;
+                }
+                if let Some(name) = bag.friendly_name()? {
+                    let name = name.chars().collect::<Result<alloc::string::String, _>>()?;
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+            }
+            Ok(None::<()>)
+        });
+        scratch.fill(0);
+        walked.map(|_| names)
+    }
+
     /// Where in `out` the key named `name` was written, and its length.
     fn find_key(
         &self,
@@ -300,11 +336,26 @@ impl<'a> PFX<'a> {
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
     ) -> Result<(usize, usize), Pkcs12Error> {
+        self.first_in_safe_contents(decryptor, out, |safe, rest| {
+            safe.key_out(name, decryptor, rest)
+        })?
+        .ok_or(Pkcs12Error::KeyNotFound)
+    }
+
+    /// Gives `visit` each `SafeContents` of the file in turn, plain or opened by
+    /// `decryptor` into `out`, with what of `out` is free after it, until it returns
+    /// something: that, and where in `out` what it was given began.
+    fn first_in_safe_contents<T>(
+        &self,
+        decryptor: &impl PasswordDecryptor,
+        out: &mut [u8],
+        mut visit: impl FnMut(&SafeContents<'_>, &mut [u8]) -> Result<Option<T>, Pkcs12Error>,
+    ) -> Result<Option<(usize, T)>, Pkcs12Error> {
         for info in self.authenticated_safe()?.iter() {
             match info? {
                 SafeContentsInfo::Plain(safe) => {
-                    if let Some(len) = safe.key_out(name, decryptor, out)? {
-                        return Ok((0, len));
+                    if let Some(found) = visit(&safe, out)? {
+                        return Ok(Some((0, found)));
                     }
                 }
                 SafeContentsInfo::Encrypted(encrypted) => {
@@ -318,14 +369,14 @@ impl<'a> PFX<'a> {
                     };
                     let (scratch, rest) = rest.split_at_mut(again);
                     let safe = SafeContents::from_ber(opened, scratch)?;
-                    if let Some(len) = safe.key_out(name, decryptor, rest)? {
-                        return Ok((start + again, len));
+                    if let Some(found) = visit(&safe, rest)? {
+                        return Ok(Some((start + again, found)));
                     }
                 }
                 SafeContentsInfo::Other(_) => {}
             }
         }
-        Err(Pkcs12Error::KeyNotFound)
+        Ok(None)
     }
 
     /// The certificate with the friendly name `friendly_name` and those that issued it, as

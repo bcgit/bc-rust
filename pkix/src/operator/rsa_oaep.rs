@@ -21,7 +21,7 @@ use core::marker::PhantomData;
 use bouncycastle_core::errors::{KeyTransportError, RNGError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType, Secret};
 use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
-use bouncycastle_core::traits::RNG;
+use bouncycastle_core::traits::{AlgorithmOID, RNG};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_modexp::rsa::{
@@ -29,10 +29,12 @@ use bouncycastle_modexp::rsa::{
 };
 
 use crate::PkixError;
-use crate::asn1::{Error, ErrorKind, Oid};
+use crate::asn1::{Error, ErrorKind, Null, Oid};
 use crate::operator::algorithms::{OaepFunctions, RsaPssHash, oaep_identifier};
+use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::{KeyUnwrapper, KeyWrapper};
 use crate::x509::AlgorithmIdentifier;
+use crate::x509::{AlgorithmParameters, oid};
 
 /// The longest content-encryption key transported: the key-material buffer's size.
 const MAX_KEY_LEN: usize = 64;
@@ -151,110 +153,216 @@ impl Default for RsaOaepPolicy<'_> {
     }
 }
 
-/// Whether `list`, if there is one, has the hash whose DER OBJECT IDENTIFIER is `oid_der`.
-fn accepted(list: Option<&[Oid<'_>]>, oid_der: &[u8]) -> bool {
-    list.is_none_or(|list| list.iter().any(|oid| oid_der.get(2..) == Some(oid.as_bytes())))
+/// One of the hashes RFC 4055 Section 2.1 lists for RSAES-OAEP.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OaepHashAlgorithm {
+    /// SHA-1, the default of an absent field.
+    Sha1,
+    /// SHA-224.
+    Sha224,
+    /// SHA-256.
+    Sha256,
+    /// SHA-384.
+    Sha384,
+    /// SHA-512.
+    Sha512,
 }
 
-/// A [`KeyUnwrapper`] that recovers a content-encryption key with an RSA private key, from
-/// a ciphertext under `id-RSAES-OAEP`. The hash and MGF1's hash are the ones the
-/// identifier's parameters name, each one of RFC 4055 Section 2.1's five, with the empty P.
-/// A device that holds the private key implements [`KeyUnwrapper`] itself.
+impl OaepHashAlgorithm {
+    /// The hash's object identifier.
+    pub const fn oid(self) -> Oid<'static> {
+        match self {
+            OaepHashAlgorithm::Sha1 => ID_SHA1,
+            OaepHashAlgorithm::Sha224 => ID_SHA224,
+            OaepHashAlgorithm::Sha256 => ID_SHA256,
+            OaepHashAlgorithm::Sha384 => ID_SHA384,
+            OaepHashAlgorithm::Sha512 => ID_SHA512,
+        }
+    }
+
+    /// The hash `is` holds of: the identifier's hash, or its MGF1's.
+    fn named(is: impl Fn(&[u8]) -> bool) -> Option<Self> {
+        [
+            (OaepHashAlgorithm::Sha1, SHA1::OID_DER),
+            (OaepHashAlgorithm::Sha224, SHA224::OID_DER),
+            (OaepHashAlgorithm::Sha256, SHA256::OID_DER),
+            (OaepHashAlgorithm::Sha384, SHA384::OID_DER),
+            (OaepHashAlgorithm::Sha512, SHA512::OID_DER),
+        ]
+        .into_iter()
+        .find_map(|(hash, oid_der)| is(oid_der).then_some(hash))
+    }
+}
+
+/// What an `id-RSAES-OAEP` identifier names, as a private key is handed it: the hash and
+/// MGF1's hash. The mask generation function is MGF1 and P is empty; an identifier that
+/// says otherwise does not reach a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RsaOaepParameters {
+    /// The hash over P.
+    pub hash: OaepHashAlgorithm,
+    /// MGF1's hash.
+    pub mgf1_hash: OaepHashAlgorithm,
+}
+
+/// The private key of an RSA key-transport recipient: the workspace's
+/// [`RSAKEMPrivateKey`], or a key held in a token or an HSM, which is handed the functions
+/// as data and names them to the device (the hash and MGF of a PKCS #11 OAEP mechanism,
+/// say).
 ///
-/// Any other identifier is [`PkixError::AlgorithmMismatch`], and a hash the policy does not
-/// accept is [`PkixError::NotAcceptedByPolicy`].
-pub struct RsaOaepKeyUnwrapper<'k, 'p, K: RSASize> {
-    sk: &'k RSAKEMPrivateKey<K>,
-    policy: RsaOaepPolicy<'p>,
+/// # 🚨 Security Considerations 🚨
+/// An implementation reports every ciphertext it does not decrypt as the one
+/// [`KeyTransportError::DecryptionFailed`], and takes the same time over each.
+pub trait KeyTransportPrivateKey {
+    /// The key's algorithm, as its certificate's `SubjectPublicKeyInfo` carries it:
+    /// `rsaEncryption`. A key under another does not decrypt.
+    fn algorithm(&self) -> AlgorithmIdentifier<'static>;
+
+    /// Decrypts `encrypted` with RSAES-OAEP under `parameters`, writing the key it carried
+    /// to the front of `key` and returning its length. `key` is zeroized first, and holds
+    /// nothing of a key after an error.
+    ///
+    /// # Errors
+    /// [`KeyTransportError::DecryptionFailed`] for a ciphertext that does not decrypt, and
+    /// [`ErrorKind::InsufficientSize`] if `key` is shorter than what was carried.
+    fn recover_key_out(
+        &self,
+        parameters: &RsaOaepParameters,
+        encrypted: &[u8],
+        key: &mut [u8],
+    ) -> Result<usize, PkixError>;
 }
 
-impl<'k, K: RSASize> RsaOaepKeyUnwrapper<'k, 'static, K> {
-    /// An unwrapper with `sk` that accepts every hash it supports.
-    pub fn new(sk: &'k RSAKEMPrivateKey<K>) -> Self {
-        RsaOaepKeyUnwrapper { sk, policy: RsaOaepPolicy::new() }
-    }
-}
-
-impl<'k, K: RSASize> RsaOaepKeyUnwrapper<'k, '_, K> {
-    /// The unwrapper limited to what `policy` accepts.
-    pub fn with_policy<'p>(self, policy: RsaOaepPolicy<'p>) -> RsaOaepKeyUnwrapper<'k, 'p, K> {
-        RsaOaepKeyUnwrapper { sk: self.sk, policy }
-    }
-}
-
-impl<K, const K_LEN: usize> RsaOaepKeyUnwrapper<'_, '_, K>
+impl<K, const K_LEN: usize> RSAKEMPrivateKeyRecover<K_LEN> for RSAKEMPrivateKey<K>
 where
     K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
-    /// Recovers the key under `H` and MGF1 with `M`.
-    fn recover<H, M>(&self, wrapped: &[u8], out: &mut [u8]) -> Result<usize, PkixError>
-    where
-        H: RsaPssHash + OAEPHash,
-        M: RsaPssHash + OAEPHash,
-    {
-        if !accepted(self.policy.hashes, H::OID_DER)
-            || !accepted(self.policy.mgf1_hashes, M::OID_DER)
-        {
-            return Err(PkixError::NotAcceptedByPolicy);
-        }
+    fn recover<H: OAEPHash, M: OAEPHash>(
+        &self,
+        encrypted: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PkixError> {
+        out.fill(0);
         // A ciphertext is the modulus's length; its length is public.
         let ciphertext: &[u8; K_LEN] =
-            wrapped.try_into().map_err(|_| KeyTransportError::DecryptionFailed)?;
+            encrypted.try_into().map_err(|_| KeyTransportError::DecryptionFailed)?;
         let mut key = Secret::<[u8; MAX_KEY_LEN]>::new();
-        let len = self.sk.recover_out(ciphertext, OAEPParams::<H, M>::new(&[]), &mut key)?;
+        let len = self.recover_out(ciphertext, OAEPParams::<H, M>::new(&[]), &mut key)?;
         let recovered = key.get(..len).unwrap_or(&[]);
         out.get_mut(..len)
             .ok_or(Error::new(ErrorKind::InsufficientSize { required: len }, 0))?
             .copy_from_slice(recovered);
         Ok(len)
     }
+}
 
-    /// The hash is `H`; MGF1's is the one `functions` names.
-    fn recover_with<H: RsaPssHash + OAEPHash>(
+/// The key's decryption under a hash and an MGF1 hash named as types.
+trait RSAKEMPrivateKeyRecover<const K_LEN: usize> {
+    fn recover<H: OAEPHash, M: OAEPHash>(
         &self,
-        functions: &OaepFunctions<'_>,
-        wrapped: &[u8],
+        encrypted: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PkixError>;
+
+    /// The hash is `H`; MGF1's is `mgf1_hash`.
+    fn recover_with<H: OAEPHash>(
+        &self,
+        mgf1_hash: OaepHashAlgorithm,
+        encrypted: &[u8],
         out: &mut [u8],
     ) -> Result<usize, PkixError> {
-        if functions.mgf1_hash_is::<SHA1>() {
-            self.recover::<H, SHA1>(wrapped, out)
-        } else if functions.mgf1_hash_is::<SHA224>() {
-            self.recover::<H, SHA224>(wrapped, out)
-        } else if functions.mgf1_hash_is::<SHA256>() {
-            self.recover::<H, SHA256>(wrapped, out)
-        } else if functions.mgf1_hash_is::<SHA384>() {
-            self.recover::<H, SHA384>(wrapped, out)
-        } else if functions.mgf1_hash_is::<SHA512>() {
-            self.recover::<H, SHA512>(wrapped, out)
-        } else {
-            Err(PkixError::AlgorithmMismatch)
+        match mgf1_hash {
+            OaepHashAlgorithm::Sha1 => self.recover::<H, SHA1>(encrypted, out),
+            OaepHashAlgorithm::Sha224 => self.recover::<H, SHA224>(encrypted, out),
+            OaepHashAlgorithm::Sha256 => self.recover::<H, SHA256>(encrypted, out),
+            OaepHashAlgorithm::Sha384 => self.recover::<H, SHA384>(encrypted, out),
+            OaepHashAlgorithm::Sha512 => self.recover::<H, SHA512>(encrypted, out),
         }
     }
 }
 
-impl<K, const K_LEN: usize> KeyUnwrapper for RsaOaepKeyUnwrapper<'_, '_, K>
+impl<K, const K_LEN: usize> KeyTransportPrivateKey for RSAKEMPrivateKey<K>
 where
     K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
+    fn algorithm(&self) -> AlgorithmIdentifier<'static> {
+        AlgorithmIdentifier {
+            algorithm: oid::RSA_ENCRYPTION,
+            parameters: Some(AlgorithmParameters::Null(Null)),
+        }
+    }
+
+    fn recover_key_out(
+        &self,
+        parameters: &RsaOaepParameters,
+        encrypted: &[u8],
+        key: &mut [u8],
+    ) -> Result<usize, PkixError> {
+        let mgf1_hash = parameters.mgf1_hash;
+        match parameters.hash {
+            OaepHashAlgorithm::Sha1 => self.recover_with::<SHA1>(mgf1_hash, encrypted, key),
+            OaepHashAlgorithm::Sha224 => self.recover_with::<SHA224>(mgf1_hash, encrypted, key),
+            OaepHashAlgorithm::Sha256 => self.recover_with::<SHA256>(mgf1_hash, encrypted, key),
+            OaepHashAlgorithm::Sha384 => self.recover_with::<SHA384>(mgf1_hash, encrypted, key),
+            OaepHashAlgorithm::Sha512 => self.recover_with::<SHA512>(mgf1_hash, encrypted, key),
+        }
+    }
+}
+
+/// Whether `list`, if there is one, has `hash`.
+fn accepted(list: Option<&[Oid<'_>]>, hash: OaepHashAlgorithm) -> bool {
+    list.is_none_or(|list| list.contains(&hash.oid()))
+}
+
+/// A [`KeyUnwrapper`] that recovers a content-encryption key with an RSA private key, from
+/// a ciphertext under `id-RSAES-OAEP`. The hash and MGF1's hash are the ones the
+/// identifier's parameters name, each one of RFC 4055 Section 2.1's five, with the empty P.
+/// The key is any [`KeyTransportPrivateKey`]: one held in a device is a key type, not
+/// another unwrapper.
+///
+/// Any other identifier, and a key that is not an `rsaEncryption` key, is
+/// [`PkixError::AlgorithmMismatch`], and a hash the policy does not accept is
+/// [`PkixError::NotAcceptedByPolicy`].
+pub struct RsaOaepKeyUnwrapper<'k, 'p, S: KeyTransportPrivateKey + ?Sized> {
+    sk: &'k S,
+    policy: RsaOaepPolicy<'p>,
+}
+
+impl<'k, S: KeyTransportPrivateKey + ?Sized> RsaOaepKeyUnwrapper<'k, 'static, S> {
+    /// An unwrapper with `sk` that accepts every hash it supports.
+    pub fn new(sk: &'k S) -> Self {
+        RsaOaepKeyUnwrapper { sk, policy: RsaOaepPolicy::new() }
+    }
+}
+
+impl<'k, S: KeyTransportPrivateKey + ?Sized> RsaOaepKeyUnwrapper<'k, '_, S> {
+    /// The unwrapper limited to what `policy` accepts.
+    pub fn with_policy<'p>(self, policy: RsaOaepPolicy<'p>) -> RsaOaepKeyUnwrapper<'k, 'p, S> {
+        RsaOaepKeyUnwrapper { sk: self.sk, policy }
+    }
+}
+
+impl<S: KeyTransportPrivateKey + ?Sized> KeyUnwrapper for RsaOaepKeyUnwrapper<'_, '_, S> {
     fn unwrap_out(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         wrapped: &[u8],
         out: &mut [u8],
     ) -> Result<usize, PkixError> {
+        // Nothing stale is left where a key is looked for, whichever way this returns.
+        out.fill(0);
         let functions = OaepFunctions::of(algorithm).ok_or(PkixError::AlgorithmMismatch)?;
-        if functions.hash_is::<SHA1>() {
-            self.recover_with::<SHA1>(&functions, wrapped, out)
-        } else if functions.hash_is::<SHA224>() {
-            self.recover_with::<SHA224>(&functions, wrapped, out)
-        } else if functions.hash_is::<SHA256>() {
-            self.recover_with::<SHA256>(&functions, wrapped, out)
-        } else if functions.hash_is::<SHA384>() {
-            self.recover_with::<SHA384>(&functions, wrapped, out)
-        } else if functions.hash_is::<SHA512>() {
-            self.recover_with::<SHA512>(&functions, wrapped, out)
-        } else {
-            Err(PkixError::AlgorithmMismatch)
+        let hash = OaepHashAlgorithm::named(|oid_der| functions.hash_is_der(oid_der));
+        let mgf1_hash = OaepHashAlgorithm::named(|oid_der| functions.mgf1_hash_is_der(oid_der));
+        let (Some(hash), Some(mgf1_hash)) = (hash, mgf1_hash) else {
+            return Err(PkixError::AlgorithmMismatch);
+        };
+        if self.sk.algorithm().algorithm != oid::RSA_ENCRYPTION {
+            return Err(PkixError::AlgorithmMismatch);
         }
+        if !accepted(self.policy.hashes, hash) || !accepted(self.policy.mgf1_hashes, mgf1_hash) {
+            return Err(PkixError::NotAcceptedByPolicy);
+        }
+        self.sk.recover_key_out(&RsaOaepParameters { hash, mgf1_hash }, wrapped, out)
     }
 }

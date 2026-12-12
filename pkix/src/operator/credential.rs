@@ -1,0 +1,120 @@
+//! Where a signer's credentials come from when they are found at run time: a [`CredentialStore`] of [`Credential`]s, each a private key, as a
+//! [`PrivateKeyHandle`], and the certificate chain that goes with it.
+
+use bouncycastle_core::traits::RNG;
+
+use crate::PkixError;
+use crate::asn1::{Any, Config, SliceReader};
+use crate::operator::ContentSigner;
+use crate::x509::AlgorithmIdentifier;
+
+/// A private key as a store hands it out: what it can do, and nothing of what it is. The
+/// key may be in memory ([`AnyPrivateKey`](crate::operator::AnyPrivateKey)) or in a token or
+/// an HSM, so the trait has no way to the key's octets; a key that can be written out says
+/// so by its own type's
+/// [`ExportablePrivateKey`](crate::pkcs::algorithms::ExportablePrivateKey).
+///
+/// A handle that also decrypts implements the recipient key trait of what it does
+/// (`KeyTransportPrivateKey`, `KeyAgreePrivateKey`, `KemPrivateKey`) beside this one.
+pub trait PrivateKeyHandle {
+    /// The signer [`signer`](Self::signer) makes.
+    type Signer<'k>: ContentSigner
+    where
+        Self: 'k;
+
+    /// The key's algorithm, as its certificate's `SubjectPublicKeyInfo` carries it:
+    /// `id-ecPublicKey` with the `namedCurve`, `rsaEncryption`, `id-Ed25519` and so on.
+    fn algorithm(&self) -> AlgorithmIdentifier<'static>;
+
+    /// The key's signer under `algorithm`, a signature algorithm identifier as the signer
+    /// will write it, drawing from `rng` what the algorithm needs.
+    ///
+    /// `scratch` is where a key whose signature is over the whole of what is signed and
+    /// not a digest of it (Ed25519, Ed448) gathers that; a signer reports from its final
+    /// call what it needed if that was more. A key that digests as it goes does not use
+    /// it, and it may be empty for one.
+    ///
+    /// # Errors
+    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`.
+    fn signer<'k>(
+        &'k self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &'k mut dyn RNG,
+        scratch: &'k mut [u8],
+    ) -> Result<Self::Signer<'k>, PkixError>;
+}
+
+/// One entry of a [`CredentialStore`]: a private key and its certificate chain, the key's
+/// own certificate first, then its issuer, and so on, as far as the store has them. The
+/// chain is the store's account of it: nothing in it has been validated, which is
+/// [`certpath`](crate::certpath)'s to do.
+pub struct Credential<'s, K: ?Sized> {
+    key: &'s K,
+    certificates: &'s [u8],
+}
+
+impl<'s, K: ?Sized> Credential<'s, K> {
+    /// A credential of `key` and `certificates`, the DER of each certificate one after
+    /// another, the key's own first; empty if the store has none for the key.
+    pub const fn new(key: &'s K, certificates: &'s [u8]) -> Self {
+        Credential { key, certificates }
+    }
+
+    /// The private key.
+    pub const fn key(&self) -> &'s K {
+        self.key
+    }
+
+    /// The chain as encoded, one certificate after another.
+    pub const fn certificates_der(&self) -> &'s [u8] {
+        self.certificates
+    }
+
+    /// The encoding of each certificate of the chain, the key's own first. It ends at
+    /// anything that is not an encoded value.
+    pub fn iter_der(&self) -> impl Iterator<Item = &'s [u8]> + 's {
+        let mut rest = self.certificates;
+        core::iter::from_fn(move || {
+            let value = SliceReader::new(rest, &Config::BER).read::<Any<'_>>().ok()?;
+            let (der, after) = rest.split_at_checked(value.raw().len())?;
+            rest = after;
+            (!der.is_empty()).then_some(der)
+        })
+    }
+}
+
+impl<K: ?Sized> Clone for Credential<'_, K> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<K: ?Sized> Copy for Credential<'_, K> {}
+
+/// Nothing of the key: the length of the chain.
+impl<K: ?Sized> core::fmt::Debug for Credential<'_, K> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Credential").field("certificates", &self.iter_der().count()).finish()
+    }
+}
+
+/// A set of private keys with their certificate chains, each under an alias: a PKCS #12
+/// file read into memory (`PfxCredentialStore`), or the keys of a token or an HSM. An
+/// entry is a key; certificates that are trusted and not owned are not credentials, and
+/// are [`TrustAnchor`](crate::certpath::TrustAnchor)s.
+pub trait CredentialStore {
+    /// The keys' type.
+    type Key: PrivateKeyHandle;
+
+    /// The alias of each entry.
+    fn aliases(&self) -> impl Iterator<Item = &str>;
+
+    /// The entry under `alias`, if there is one.
+    ///
+    /// What is returned borrows from the store, so a store over a device holds its keys'
+    /// handles and chains from when it is opened.
+    ///
+    /// # Errors
+    /// What a store may meet in reaching an entry: a device that has gone, say.
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_, Self::Key>>, PkixError>;
+}

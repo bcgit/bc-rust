@@ -13,7 +13,7 @@ default = ["std", "aes", "ecdh", "ecdsa", "eddsa", "mac", "mldsa", "mlkem", "pbe
 # The content encryptors and key wrappers over AES: CBC, CFB and CFB8 for CMS enveloped-data
 # and the AES key wrap for its recipients.
 aes = ["dep:bouncycastle-symmetric"]
-alloc = []
+alloc = ["bouncycastle-core/alloc"]
 # The hashes: the signed-data stream reader and writer digest the content themselves, and the
 # evidence records of `ers` are hash trees. Every signature and KEM feature turns it on.
 digest = ["dep:bouncycastle-digest"]

@@ -22,7 +22,8 @@ use bouncycastle_pkix::operator::aes::{
     AesGcmOutputEncryptor, AesInputDecryptorProvider, AesMode, AesOutputEncryptor,
 };
 use bouncycastle_pkix::operator::rsa_oaep::{
-    RsaOaepKeyUnwrapper, RsaOaepKeyWrapper, RsaOaepPolicy,
+    KeyTransportPrivateKey, OaepHashAlgorithm, RsaOaepKeyUnwrapper, RsaOaepKeyWrapper,
+    RsaOaepParameters, RsaOaepPolicy,
 };
 use bouncycastle_pkix::operator::{KeyUnwrapper, KeyWrapper, oid as operator_oid};
 use bouncycastle_pkix::pem::{self, label};
@@ -510,4 +511,129 @@ fn auth_enveloped_data_interoperates_with_openssl() {
         assert!(decrypted.status.success(), "{i}: {}", String::from_utf8_lossy(&decrypted.stderr));
         assert_eq!(decrypted.stdout, CONTENT, "{i}");
     }
+}
+
+/// A stand-in for a key held in a device: what is inside it is reached only by its own
+/// decryption, which is handed the functions as data.
+struct TokenKey {
+    inside: RSAKEMPrivateKey<RSA2048>,
+    algorithm: AlgorithmIdentifier<'static>,
+    requests: std::cell::RefCell<Vec<RsaOaepParameters>>,
+}
+
+impl KeyTransportPrivateKey for TokenKey {
+    fn algorithm(&self) -> AlgorithmIdentifier<'static> {
+        self.algorithm.clone()
+    }
+
+    fn recover_key_out(
+        &self,
+        parameters: &RsaOaepParameters,
+        encrypted: &[u8],
+        key: &mut [u8],
+    ) -> Result<usize, PkixError> {
+        self.requests.borrow_mut().push(*parameters);
+        self.inside.recover_key_out(parameters, encrypted, key)
+    }
+}
+
+#[test]
+fn a_key_held_elsewhere_is_handed_the_functions_the_message_names() {
+    let sk = private_key();
+    let pk = sk.pub_key().unwrap();
+    let token = TokenKey { algorithm: sk.algorithm(), inside: sk, requests: Default::default() };
+    assert_eq!(token.algorithm().algorithm, oid::RSA_ENCRYPTION);
+    let mut rng = bouncycastle_rng::DefaultRNG::default();
+    let key = [0x5A; 32];
+    let mut wrapped = [0u8; 256];
+    let mut out = [0u8; 64];
+
+    let wrapper = RsaOaepKeyWrapper::<_, SHA256, SHA1>::new(&pk, &mut rng);
+    let len = wrapper.wrap_out(&key, &mut wrapped).unwrap();
+    let unwrapper = RsaOaepKeyUnwrapper::new(&token);
+    let n = unwrapper.unwrap_out(&wrapper.algorithm_identifier(), &wrapped[..len], &mut out);
+    assert_eq!(n, Ok(32));
+    assert_eq!(out[..32], key);
+    let wrapper = RsaOaepKeyWrapper::<_, SHA384>::new(&pk, &mut rng);
+    let len = wrapper.wrap_out(&key, &mut wrapped).unwrap();
+    let algorithm = wrapper.algorithm_identifier();
+    assert_eq!(unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
+    // As a trait object, and a ciphertext that is not one.
+    let dynamic: &dyn KeyTransportPrivateKey = &token;
+    let unwrapper = RsaOaepKeyUnwrapper::new(dynamic);
+    assert_eq!(unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
+    wrapped[9] ^= 1;
+    assert_eq!(
+        unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out),
+        Err(PkixError::KeyTransport(KeyTransportError::DecryptionFailed))
+    );
+    assert_eq!(
+        unwrapper.unwrap_out(&algorithm, &wrapped[..len - 1], &mut out),
+        Err(PkixError::KeyTransport(KeyTransportError::DecryptionFailed))
+    );
+    let sha384 =
+        RsaOaepParameters { hash: OaepHashAlgorithm::Sha384, mgf1_hash: OaepHashAlgorithm::Sha384 };
+    assert_eq!(
+        *token.requests.borrow(),
+        [
+            RsaOaepParameters {
+                hash: OaepHashAlgorithm::Sha256,
+                mgf1_hash: OaepHashAlgorithm::Sha1
+            },
+            sha384,
+            sha384,
+            sha384,
+            sha384
+        ]
+    );
+
+    // What the policy refuses, and a key that is not an rsaEncryption key, is not asked.
+    token.requests.borrow_mut().clear();
+    let sha256 = [operator_oid::ID_SHA256];
+    let limited =
+        RsaOaepKeyUnwrapper::new(&token).with_policy(RsaOaepPolicy::new().hashes(&sha256));
+    assert_eq!(
+        limited.unwrap_out(&algorithm, &wrapped[..len], &mut out),
+        Err(PkixError::NotAcceptedByPolicy)
+    );
+    let pss = TokenKey {
+        inside: private_key(),
+        algorithm: AlgorithmIdentifier::new(oid::ID_RSASSA_PSS),
+        requests: Default::default(),
+    };
+    out.fill(0xA5);
+    assert_eq!(
+        RsaOaepKeyUnwrapper::new(&pss).unwrap_out(&algorithm, &wrapped[..len], &mut out),
+        Err(PkixError::AlgorithmMismatch)
+    );
+    assert_eq!(out, [0; 64], "nothing stale is left after a refusal");
+    // The key's algorithm is looked at before the policy.
+    assert_eq!(
+        RsaOaepKeyUnwrapper::new(&pss)
+            .with_policy(RsaOaepPolicy::new().hashes(&sha256))
+            .unwrap_out(&algorithm, &wrapped[..len], &mut out),
+        Err(PkixError::AlgorithmMismatch)
+    );
+    out.fill(0xA5);
+    wrapped[9] ^= 1;
+    let good = RsaOaepKeyUnwrapper::new(&token);
+    assert_eq!(good.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
+    assert_eq!(out[32..], [0; 32]);
+    token.requests.borrow_mut().clear();
+    assert!(token.requests.borrow().is_empty() && pss.requests.borrow().is_empty());
+    for hash in [
+        OaepHashAlgorithm::Sha1,
+        OaepHashAlgorithm::Sha224,
+        OaepHashAlgorithm::Sha256,
+        OaepHashAlgorithm::Sha384,
+        OaepHashAlgorithm::Sha512,
+    ] {
+        assert_eq!(
+            hash.oid().as_bytes().len(),
+            if hash == OaepHashAlgorithm::Sha1 { 5 } else { 9 }
+        );
+    }
+    assert_eq!(OaepHashAlgorithm::Sha512.oid(), operator_oid::ID_SHA512);
+    assert_eq!(OaepHashAlgorithm::Sha224.oid(), operator_oid::ID_SHA224);
+    assert_eq!(OaepHashAlgorithm::Sha1.oid(), operator_oid::ID_SHA1);
 }

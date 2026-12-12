@@ -11,6 +11,9 @@ mod algorithm;
 pub mod algorithms;
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 mod any_key;
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+mod any_private_key;
+mod credential;
 #[cfg(feature = "ecdh")]
 pub mod ecdh;
 #[cfg(feature = "eddsa")]
@@ -35,6 +38,9 @@ pub mod xdh;
 pub use algorithm::PkixSignatureAlgorithm;
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+pub use any_private_key::{AnyKeySigner, AnyPrivateKey};
+pub use credential::{Credential, CredentialStore, PrivateKeyHandle};
 pub use encryption::{
     AeadDecryptStream, AeadDecryptStreamKey, AeadEncryptStream, AeadEncryptStreamKey,
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAeadDecryptor,

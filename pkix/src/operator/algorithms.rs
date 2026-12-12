@@ -663,14 +663,14 @@ mod rsa {
             (mgf1 && empty_p).then_some(OaepFunctions(params))
         }
 
-        /// Whether the hash is `H`.
-        pub(crate) fn hash_is<H: RsaPssHash>(&self) -> bool {
-            is_hash(self.0.hash_func.as_ref(), H::OID_DER)
+        /// Whether the hash is the one whose DER OBJECT IDENTIFIER is `oid_der`.
+        pub(crate) fn hash_is_der(&self, oid_der: &[u8]) -> bool {
+            is_hash(self.0.hash_func.as_ref(), oid_der)
         }
 
-        /// Whether MGF1's hash is `M`.
-        pub(crate) fn mgf1_hash_is<M: RsaPssHash>(&self) -> bool {
-            is_hash(self.0.mask_gen_func.as_ref().map(|mgf| &mgf.hash), M::OID_DER)
+        /// Whether MGF1's hash is the one whose DER OBJECT IDENTIFIER is `oid_der`.
+        pub(crate) fn mgf1_hash_is_der(&self, oid_der: &[u8]) -> bool {
+            is_hash(self.0.mask_gen_func.as_ref().map(|mgf| &mgf.hash), oid_der)
         }
     }
 

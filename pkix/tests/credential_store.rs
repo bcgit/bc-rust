@@ -1,0 +1,276 @@
+//! `CredentialStore`: a PKCS #12 file read into memory, and a stand-in for a device whose
+//! keys never leave it, each used through the trait alone.
+#![cfg(all(
+    feature = "pbe",
+    feature = "ecdsa",
+    feature = "eddsa",
+    feature = "ecdh",
+    feature = "std"
+))]
+
+use std::cell::RefCell;
+use std::num::NonZeroU32;
+
+use bouncycastle_core::traits::RNG;
+use bouncycastle_digest::sha2::SHA256;
+use bouncycastle_ec::P256;
+use bouncycastle_ec::ecdsa::ECDSA;
+use bouncycastle_ec::ed25519::Ed25519;
+use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
+use bouncycastle_pkix::operator::{
+    AnyKeySigner, AnyKeyVerifierProvider, AnyPrivateKey, ContentSigner, ContentVerifier,
+    ContentVerifierProvider, Credential, CredentialStore, PkixSignatureAlgorithm, PrivateKeyHandle,
+};
+use bouncycastle_pkix::pkcs::PrivateKeyInfo;
+use bouncycastle_pkix::pkcs12::{
+    BagAttributes, PFX, PfxBuilder, PfxCredentialStore, Pkcs12Error, Pkcs12Mac, Pkcs12Password,
+    SafeContentsBuilder,
+};
+use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate, oid};
+use bouncycastle_rng::DefaultRNG;
+
+const MESSAGE: &[u8] = b"signed with a key found by its alias";
+
+fn data(dir: &str, name: &str) -> Vec<u8> {
+    let path = format!("{}/tests/{dir}/{name}.der", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+/// A file with, in a `SafeContents` that is not encrypted, OpenSSL's Ed25519 key shrouded
+/// under the name "ed" and its certificate, and in one that is, its P-256 key under "ec"
+/// with no certificate, its X25519 key under "x", its 1024-bit RSA key under "small", its
+/// P-384 key under no name, and `extra`, if there is one, under "ec" as well.
+fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
+    let mut rng = DefaultRNG::default();
+    let password = Pkcs12Password::new("pw").unwrap();
+    let iterations = NonZeroU32::new(1000).unwrap();
+    let (mut params, mut key_params) = ([0u8; 128], [0u8; 128]);
+    let key_encryptor = PBES2Encryptor::<SHA256, 32>::new(
+        password.as_utf8(),
+        &[3; 16],
+        iterations,
+        &mut rng,
+        &mut key_params,
+    )
+    .unwrap();
+    let (ed, ed_cert) = (data("eddsa_data", "ed25519"), data("eddsa_data", "ed25519-cert"));
+    let (ec, x, unnamed) = (
+        data("pkcs8_data", "ec-p256"),
+        data("pkcs8_data", "x25519"),
+        data("pkcs8_data", "ec-p384"),
+    );
+    let (mut first, mut second, mut scratch) = (Vec::new(), Vec::new(), Vec::new());
+    let named = |name| BagAttributes::none().with_friendly_name(name);
+
+    let first = SafeContentsBuilder::new_vec_backed(&mut first)
+        .with_shrouded_key(
+            &PrivateKeyInfo::from_der(&ed).unwrap(),
+            key_encryptor,
+            &named("ed").with_local_key_id(&[1]),
+        )
+        .with_certificate(&ed_cert, &BagAttributes::none().with_local_key_id(&[1]))
+        .finish()
+        .unwrap();
+    let small = data("pkcs8_data", "rsa-1024");
+    let mut builder = SafeContentsBuilder::new_vec_backed(&mut second);
+    if let Some(extra) = extra {
+        builder = builder.with_key(&PrivateKeyInfo::from_der(extra).unwrap(), &named("last"));
+    }
+    let second = builder
+        .with_key(&PrivateKeyInfo::from_der(&small).unwrap(), &named("small"))
+        .with_key(&PrivateKeyInfo::from_der(&ec).unwrap(), &named("ec"))
+        .with_key(&PrivateKeyInfo::from_der(&x).unwrap(), &named("x"))
+        .with_key(&PrivateKeyInfo::from_der(&unnamed).unwrap(), &BagAttributes::none())
+        .finish()
+        .unwrap();
+    let mut rng2 = DefaultRNG::default();
+    let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+        password.as_utf8(),
+        &[2; 16],
+        iterations,
+        &mut rng2,
+        &mut params,
+    )
+    .unwrap();
+    PfxBuilder::new_vec_backed(&mut scratch)
+        .with_safe_contents(first)
+        .with_encrypted_safe_contents(second, encryptor)
+        .build(Pkcs12Mac::<SHA256>::new(&password, &[4; 16], iterations).unwrap())
+        .unwrap()
+}
+
+/// A signature over `MESSAGE` by the key under `alias`, with whatever store it is in.
+fn sign<S: CredentialStore>(
+    store: &S,
+    alias: &str,
+    algorithm: &AlgorithmIdentifier<'_>,
+) -> Result<Vec<u8>, PkixError> {
+    let credential = store.credential(alias)?.expect("the alias is the store's");
+    let mut rng = DefaultRNG::default();
+    let mut scratch = [0u8; 64];
+    let mut signer = credential.key().signer(algorithm, &mut rng, &mut scratch)?;
+    assert_eq!(signer.algorithm_identifier(), *algorithm);
+    let mut signature = vec![0u8; signer.max_signature_value_len()];
+    signer.do_update(MESSAGE);
+    let len = signer.do_final_out(&mut signature)?;
+    signature.truncate(len);
+    Ok(signature)
+}
+
+fn ed25519() -> AlgorithmIdentifier<'static> {
+    <Ed25519 as PkixSignatureAlgorithm<64>>::algorithm_identifier()
+}
+
+fn ecdsa() -> AlgorithmIdentifier<'static> {
+    <ECDSA<P256, SHA256> as PkixSignatureAlgorithm<64>>::algorithm_identifier()
+}
+
+/// `signature` over `MESSAGE` verifies under the key of the credential's own certificate.
+fn verifies<K>(
+    credential: &Credential<'_, K>,
+    algorithm: &AlgorithmIdentifier<'_>,
+    signature: &[u8],
+) {
+    let leaf = credential.iter_der().next().unwrap();
+    let certificate = Certificate::from_der(leaf).unwrap();
+    let provider =
+        AnyKeyVerifierProvider::from_spki(&certificate.tbs().subject_public_key_info).unwrap();
+    let mut verifier = provider.verifier(algorithm, signature).unwrap();
+    verifier.do_update(MESSAGE);
+    verifier.do_verify_final().unwrap();
+}
+
+#[test]
+fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
+    let file = build_file(None);
+    let password = Pkcs12Password::new("pw").unwrap();
+    let store = PfxCredentialStore::from_ber(&file, &password).unwrap();
+
+    // Every named key bag's name, once, whatever its key; the scratch is left zeroized.
+    let pfx = PFX::from_ber(&file, &mut []).unwrap();
+    let mut scratch = vec![0xA5u8; 3 * file.len()];
+    let names = pfx.key_friendly_names(&password.decryptor(), &mut scratch).unwrap();
+    assert_eq!(names, ["ed", "small", "ec", "x"]);
+    assert!(scratch.iter().all(|b| *b == 0));
+    let wrong = Pkcs12Password::new("wp").unwrap();
+    scratch.fill(0xA5);
+    assert!(pfx.key_friendly_names(&wrong.decryptor(), &mut scratch).is_err());
+    assert!(scratch.iter().all(|b| *b == 0));
+
+    // The key agreement key, the RSA key of a size not served and the key with no name
+    // are not entries.
+    assert_eq!(store.aliases().collect::<Vec<_>>(), ["ed", "ec"]);
+    assert_eq!(format!("{store:?}"), r#"["ed", "ec"]"#);
+    assert!(store.credential("x").unwrap().is_none());
+    assert!(store.credential("").unwrap().is_none());
+
+    let ed = store.credential("ed").unwrap().unwrap();
+    assert_eq!(ed.key().algorithm().algorithm, oid::ID_ED25519);
+    let certificate = data("eddsa_data", "ed25519-cert");
+    assert_eq!(ed.certificates_der(), certificate);
+    assert_eq!(ed.iter_der().collect::<Vec<_>>(), [&certificate[..]]);
+    assert_eq!(format!("{ed:?}"), "Credential { certificates: 1 }");
+    verifies(&ed, &ed25519(), &sign(&store, "ed", &ed25519()).unwrap());
+    assert_eq!(sign(&store, "ed", &ecdsa()), Err(PkixError::AlgorithmMismatch));
+
+    // A key the file has no certificate for is an entry with no chain.
+    let ec = store.credential("ec").unwrap().unwrap();
+    let algorithm = ec.key().algorithm();
+    assert_eq!(algorithm.algorithm, oid::ID_EC_PUBLIC_KEY);
+    assert!(ec.certificates_der().is_empty() && ec.iter_der().next().is_none());
+    let signature = sign(&store, "ec", &ecdsa()).unwrap();
+    let public = data("pkcs8_data", "ec-p256-pub");
+    let spki: bouncycastle_pkix::x509::SubjectPublicKeyInfo<'_> =
+        bouncycastle_pkix::asn1::decode_from_slice(&public, &Default::default()).unwrap();
+    assert_eq!(spki.algorithm, algorithm);
+    let provider = AnyKeyVerifierProvider::from_spki(&spki).unwrap();
+    let mut verifier = provider.verifier(&ecdsa(), &signature).unwrap();
+    verifier.do_update(MESSAGE);
+    verifier.do_verify_final().unwrap();
+
+    // A key of a kind that is read and is not a valid one fails the whole file.
+    let bad = build_file(Some(&data("pkcs8_data", "ml-dsa-44-bad-both")));
+    assert!(matches!(
+        PfxCredentialStore::from_ber(&bad, &password),
+        Err(Pkcs12Error::Operator(PkixError::Signature(_)))
+    ));
+    let twice = build_file(Some(&data("pkcs8_data", "ec-p384")));
+    let store = PfxCredentialStore::from_ber(&twice, &password).unwrap();
+    assert_eq!(store.aliases().collect::<Vec<_>>(), ["ed", "last", "ec"]);
+
+    // A wrong password shows at the MAC, and a file that is not one is refused.
+    assert!(matches!(
+        PfxCredentialStore::from_ber(&file, &wrong),
+        Err(Pkcs12Error::Operator(PkixError::Mac(_)))
+    ));
+    assert!(PfxCredentialStore::from_ber(&file[..file.len() - 1], &password).is_err());
+}
+
+/// A stand-in for a device: its keys are reached only through their handles, which say
+/// what they were asked for.
+struct Token {
+    slots: Vec<(String, TokenKey, Vec<u8>)>,
+}
+
+struct TokenKey {
+    inside: AnyPrivateKey,
+    asked: RefCell<Vec<Vec<u8>>>,
+}
+
+impl PrivateKeyHandle for TokenKey {
+    type Signer<'k> = AnyKeySigner<'k>;
+
+    fn algorithm(&self) -> AlgorithmIdentifier<'static> {
+        self.inside.algorithm()
+    }
+
+    fn signer<'k>(
+        &'k self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &'k mut dyn RNG,
+        scratch: &'k mut [u8],
+    ) -> Result<AnyKeySigner<'k>, PkixError> {
+        self.asked.borrow_mut().push(algorithm.algorithm.as_bytes().to_vec());
+        self.inside.signer(algorithm, rng, scratch)
+    }
+}
+
+impl CredentialStore for Token {
+    type Key = TokenKey;
+
+    fn aliases(&self) -> impl Iterator<Item = &str> {
+        self.slots.iter().map(|(alias, ..)| alias.as_str())
+    }
+
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_, TokenKey>>, PkixError> {
+        if alias == "locked" {
+            return Err(PkixError::NotAcceptedByPolicy);
+        }
+        let slot = self.slots.iter().find(|(name, ..)| name == alias);
+        Ok(slot.map(|(_, key, certificates)| Credential::new(key, certificates)))
+    }
+}
+
+#[test]
+fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
+    let key = data("eddsa_data", "ed25519");
+    let inside =
+        AnyPrivateKey::from_private_key_info(&PrivateKeyInfo::from_der(&key).unwrap()).unwrap();
+    let certificate = data("eddsa_data", "ed25519-cert");
+    // Two certificates, then octets that are not one: the chain ends there.
+    let chain = [&certificate[..], &certificate, &[0xFF, 0x00]].concat();
+    let token = Token {
+        slots: vec![("slot 1".into(), TokenKey { inside, asked: RefCell::default() }, chain)],
+    };
+    assert_eq!(token.aliases().collect::<Vec<_>>(), ["slot 1"]);
+    assert_eq!(token.credential("locked").map(|_| ()), Err(PkixError::NotAcceptedByPolicy));
+
+    let credential = token.credential("slot 1").unwrap().unwrap();
+    assert_eq!(credential.iter_der().collect::<Vec<_>>(), [&certificate[..], &certificate]);
+    let copy = credential;
+    verifies(&copy, &ed25519(), &sign(&token, "slot 1", &ed25519()).unwrap());
+    assert_eq!(sign(&token, "slot 1", &ecdsa()), Err(PkixError::AlgorithmMismatch));
+    let asked = credential.key().asked.borrow();
+    assert_eq!(*asked, [ed25519().algorithm.as_bytes(), ecdsa().algorithm.as_bytes()]);
+}

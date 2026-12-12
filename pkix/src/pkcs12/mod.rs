@@ -151,6 +151,8 @@ mod kdf;
 pub mod oid;
 mod password;
 mod pfx;
+#[cfg(all(feature = "alloc", any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+mod store;
 
 pub use create::{
     BagAttributes, PfxBuilder, PfxMacCalculator, Pkcs12Mac, Pkcs12Pbmac1, SafeContentsBuilder,
@@ -162,3 +164,5 @@ pub use pfx::{
     AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DigestInfo, MacData, PFX,
     Pkcs12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,
 };
+#[cfg(all(feature = "alloc", any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+pub use store::PfxCredentialStore;
