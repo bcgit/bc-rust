@@ -67,7 +67,7 @@ fn wycheproof_ed448() {
             assert_eq!(sig.len() == SIG_LEN, FLAGS[index].1, "{ctx}: length under {flag}");
             assert_eq!(result == "valid", matches!(flag, "Valid" | "Ktv"), "{ctx}: {flag}");
 
-            let verdict = match pk.verify(&msg, b"", &sig) {
+            let verdict = match verify(&pk, &msg, b"", &sig) {
                 Ok(()) => Ok(()),
                 Err(SignatureError::LengthError(_)) => Err("length"),
                 Err(SignatureError::SignatureVerificationFailed) => Err("verify"),
@@ -115,4 +115,19 @@ fn wycheproof_ed448() {
     // The file at the pinned commit 65ca4947.
     assert_eq!((groups, valid, invalid, at_verify, at_length), (15, 17, 70, 58, 12), "{filename}");
     assert_eq!(by_flag, [9, 8, 1, 20, 29, 8, 5, 4, 3], "{filename}");
+}
+
+/// The one-shot's answer, which the verifier made from the signature must give too when
+/// it has the message in pieces.
+fn verify(pk: &Ed448PublicKey, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+    let whole = pk.verify(msg, ctx, sig);
+    let pieces = pk.create_verifier_for(ctx, sig).and_then(|mut verifier| {
+        let (front, back) = msg.split_at(msg.len() / 3);
+        verifier.do_update(front);
+        verifier.do_update(&[]);
+        verifier.do_update(back);
+        verifier.do_final()
+    });
+    assert_eq!(whole, pieces);
+    whole
 }

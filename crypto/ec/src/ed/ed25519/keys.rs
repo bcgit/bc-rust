@@ -449,6 +449,43 @@ impl OneShotVerifyingKey<Ed25519, SIG_LEN> for Ed25519PublicKey {
     }
 }
 
+impl Ed25519PublicKey {
+    /// A verifier of `sig`, which takes the message in pieces: what
+    /// [`OneShotVerifyingKey::verify`] cannot do, since the hash covers part of the
+    /// signature before the message.
+    ///
+    /// # Errors
+    /// [`SignatureError::LengthError`] if `sig` is not [`SIG_LEN`] octets.
+    pub fn create_verifier_for(&self, sig: &[u8]) -> Result<Ed25519Verifier<'_>, SignatureError> {
+        let sig = *signature_octets(sig)?;
+        Ok(Ed25519Verifier { pk: self, hash: scheme::verify_start(&sig, &self.point), sig })
+    }
+}
+
+/// An Ed25519 verification of one signature in progress (RFC 8032 Section 5.1.7), by the
+/// cofactored equation. Made by [`Ed25519PublicKey::create_verifier_for`]; it borrows the
+/// key.
+pub struct Ed25519Verifier<'k> {
+    pk: &'k Ed25519PublicKey,
+    sig: [u8; SIG_LEN],
+    hash: SHA512,
+}
+
+impl Ed25519Verifier<'_> {
+    /// Takes the next piece of the message.
+    pub fn do_update(&mut self, msg_chunk: &[u8]) {
+        self.hash.do_update(msg_chunk);
+    }
+
+    /// Checks the signature over the message given.
+    ///
+    /// # Errors
+    /// [`SignatureError::SignatureVerificationFailed`] if it does not verify.
+    pub fn do_final(self) -> Result<(), SignatureError> {
+        scheme::verify_finish(&self.sig, &self.pk.point, self.hash)
+    }
+}
+
 fn signature_octets(sig: &[u8]) -> Result<&[u8; SIG_LEN], SignatureError> {
     sig.try_into().map_err(|_| SignatureError::LengthError("An Ed25519 signature is 64 bytes"))
 }

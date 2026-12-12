@@ -44,14 +44,13 @@ fn wycheproof_ed25519() {
                     matches!(f.as_str(), Some("SmallOrderPublicKey" | "MixedOrderPublicKey"))
                 });
             assert_eq!(pk.is_err(), key_flagged, "{ctx}: key decode against the key flags");
-            let verdict = pk.as_ref().map_err(|_| "key decode").and_then(|pk| {
-                match pk.verify(&msg, (), &sig) {
+            let verdict =
+                pk.as_ref().map_err(|_| "key decode").and_then(|pk| match verify(pk, &msg, &sig) {
                     Ok(()) => Ok(()),
                     Err(SignatureError::LengthError(_)) => Err("length"),
                     Err(SignatureError::SignatureVerificationFailed) => Err("verify"),
                     Err(e) => panic!("{ctx}: unexpected error {e:?}"),
-                }
-            });
+                });
 
             match test.get("result").and_then(Value::as_str).expect("result") {
                 "valid" => {
@@ -99,4 +98,19 @@ fn wycheproof_ed25519() {
         valid > 0 && at_verify > 0 && at_length > 0 && at_key_decode > 0,
         "{filename}: expected every kind of case"
     );
+}
+
+/// The one-shot's answer, which the verifier made from the signature must give too when
+/// it has the message in pieces.
+fn verify(pk: &Ed25519PublicKey, msg: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
+    let whole = pk.verify(msg, (), sig);
+    let pieces = pk.create_verifier_for(sig).and_then(|mut verifier| {
+        let (front, back) = msg.split_at(msg.len() / 3);
+        verifier.do_update(front);
+        verifier.do_update(&[]);
+        verifier.do_update(back);
+        verifier.do_final()
+    });
+    assert_eq!(whole, pieces);
+    whole
 }

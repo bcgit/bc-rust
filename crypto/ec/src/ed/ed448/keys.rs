@@ -470,6 +470,49 @@ impl OneShotVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
     }
 }
 
+impl Ed448PublicKey {
+    /// A verifier of `sig` under `ctx`, which takes the message in pieces: what
+    /// [`OneShotVerifyingKey::verify`] cannot do, since the hash covers part of the
+    /// signature before the message.
+    ///
+    /// # Errors
+    /// [`SignatureError::LengthError`] if `ctx` is longer than [`CONTEXT_MAX_LEN`] or `sig`
+    /// is not [`SIG_LEN`] octets.
+    pub fn create_verifier_for(
+        &self,
+        ctx: &[u8],
+        sig: &[u8],
+    ) -> Result<Ed448Verifier<'_>, SignatureError> {
+        // The context first, as the one-shot has it.
+        scheme::check_context(ctx)?;
+        let sig = *signature_octets(sig)?;
+        Ok(Ed448Verifier { pk: self, hash: scheme::verify_start(&sig, &self.point, ctx)?, sig })
+    }
+}
+
+/// An Ed448 verification of one signature in progress (RFC 8032 Section 5.2.7), by the
+/// cofactored equation. Made by [`Ed448PublicKey::create_verifier_for`]; it borrows the key.
+pub struct Ed448Verifier<'k> {
+    pk: &'k Ed448PublicKey,
+    sig: [u8; SIG_LEN],
+    hash: SHAKE256,
+}
+
+impl Ed448Verifier<'_> {
+    /// Takes the next piece of the message.
+    pub fn do_update(&mut self, msg_chunk: &[u8]) {
+        self.hash.do_update(msg_chunk);
+    }
+
+    /// Checks the signature over the message given.
+    ///
+    /// # Errors
+    /// [`SignatureError::SignatureVerificationFailed`] if it does not verify.
+    pub fn do_final(self) -> Result<(), SignatureError> {
+        scheme::verify_finish(&self.sig, &self.pk.point, self.hash)
+    }
+}
+
 fn signature_octets(sig: &[u8]) -> Result<&[u8; SIG_LEN], SignatureError> {
     sig.try_into().map_err(|_| SignatureError::LengthError("An Ed448 signature is 114 bytes"))
 }

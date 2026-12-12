@@ -47,8 +47,19 @@ fn sign(sk: &Ed25519PrivateKey, msg: &[u8]) -> [u8; SIG_LEN] {
     sk.sign_deterministic(msg, ()).unwrap()
 }
 
+/// The one-shot's answer, which the verifier made from the signature must give too when
+/// it has the message in pieces.
 fn verify(pk: &Ed25519PublicKey, msg: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
-    pk.verify(msg, (), sig)
+    let whole = pk.verify(msg, (), sig);
+    let pieces = pk.create_verifier_for(sig).and_then(|mut verifier| {
+        let (front, back) = msg.split_at(msg.len() / 3);
+        verifier.do_update(front);
+        verifier.do_update(&[]);
+        verifier.do_update(back);
+        verifier.do_final()
+    });
+    assert_eq!(whole, pieces);
+    whole
 }
 
 fn sign_ph(sk: &Ed25519PrivateKey, msg: &[u8], ctx: &[u8]) -> [u8; SIG_LEN] {

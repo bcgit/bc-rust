@@ -206,7 +206,7 @@ mod scalar;
 mod scheme;
 
 pub use keys::{
-    ED448_NAME, ED448PH_NAME, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448ph, Ed448phPrivateKey,
-    Ed448phPublicKey, Ed448phSigner, Ed448phVerifier, keypair_consistency_check,
+    ED448_NAME, ED448PH_NAME, Ed448, Ed448PrivateKey, Ed448PublicKey, Ed448Verifier, Ed448ph,
+    Ed448phPrivateKey, Ed448phPublicKey, Ed448phSigner, Ed448phVerifier, keypair_consistency_check,
 };
 pub use scheme::{CONTEXT_MAX_LEN, PK_LEN, SIG_LEN, SK_LEN};

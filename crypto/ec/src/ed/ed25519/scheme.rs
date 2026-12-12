@@ -168,6 +168,14 @@ pub(in crate::ed) fn verify(
     verify_core(sig, A, None, M)
 }
 
+/// The hash of RFC 8032 Section 5.1.7 step 2 for an Ed25519 signature, with what precedes
+/// the message absorbed: the message follows in any number of pieces, and
+/// [`verify_finish`] checks the signature.
+#[allow(non_snake_case)]
+pub(in crate::ed) fn verify_start(sig: &[u8; SIG_LEN], A: &PublicPoint) -> SHA512 {
+    k_hash_start(sig, A, None)
+}
+
 /// Verifies an Ed25519ph signature (RFC 8032 Section 5.1.7): `prehash` and `context` as for
 /// [`sign_ph`], with a `LengthError` for a context that is too long and
 /// `SignatureVerificationFailed` otherwise.
@@ -268,7 +276,33 @@ fn verify_core(
     PH_M: &[u8],
 ) -> Result<(), SignatureError> {
     check_context(context)?;
+    let mut hash = k_hash_start(sig, A, context);
+    hash.do_update(PH_M);
+    verify_finish(sig, A, hash)
+}
 
+/// Step 2 of RFC 8032 Section 5.1.7 as far as the message: "Compute SHA512(dom2(F, C) || R
+/// || A || PH(M))". The context has passed [`check_context`].
+#[allow(non_snake_case)]
+fn k_hash_start(sig: &[u8; SIG_LEN], A: &PublicPoint, context: Option<&[u8]>) -> SHA512 {
+    let (halves, _) = sig.as_chunks::<32>();
+    let mut A_encoded = [0_u8; 32];
+    A.encode(&mut A_encoded);
+    let mut hash = SHA512::new();
+    absorb_dom2(&mut hash, context);
+    hash.do_update(&halves[0]);
+    hash.do_update(&A_encoded);
+    hash
+}
+
+/// RFC 8032 Section 5.1.7 from a `hash` that has absorbed all of step 2's input, the message
+/// after what [`k_hash_start`] gave it.
+#[allow(non_snake_case)]
+pub(in crate::ed) fn verify_finish(
+    sig: &[u8; SIG_LEN],
+    A: &PublicPoint,
+    hash: SHA512,
+) -> Result<(), SignatureError> {
     // Step 1: "first split the signature into two 32-octet halves. Decode the first half as
     // a point R, and the second half as an integer S, in the range 0 <= s < L. [..] If any
     // of the decodings fail (including S being out of range), the signature is invalid."
@@ -277,16 +311,8 @@ fn verify_core(
     let R_point = PointAffine::decode_var(R).ok_or(SignatureError::SignatureVerificationFailed)?;
     let S = scalar::decode_canonical_var(S).ok_or(SignatureError::SignatureVerificationFailed)?;
 
-    // Step 2: "Compute SHA512(dom2(F, C) || R || A || PH(M)), and interpret the 64-octet
-    // digest as a little-endian integer k."
-    let mut A_encoded = [0_u8; 32];
-    A.encode(&mut A_encoded);
+    // Step 2: "interpret the 64-octet digest as a little-endian integer k."
     let mut k_digest = [0_u8; 64];
-    let mut hash = SHA512::new();
-    absorb_dom2(&mut hash, context);
-    hash.do_update(R);
-    hash.do_update(&A_encoded);
-    hash.do_update(PH_M);
     hash.do_final_out(&mut k_digest);
     let mut k_octets = [0_u8; 32];
     scalar::reduce_512(&k_digest, &mut k_octets);
