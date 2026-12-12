@@ -25,7 +25,7 @@ const CONTENT: &[u8] = b"hello, CMS";
 /// One signer's message over `CONTENT`, verified with `provider`, and its identifier.
 fn round_trip<S, P>(signer: S, provider: &P) -> AlgorithmIdentifier<'static>
 where
-    S: ContentSigner<Digest = SHA256>,
+    S: ContentSigner,
     P: ContentVerifierProvider,
 {
     let expected = signer.algorithm_identifier();

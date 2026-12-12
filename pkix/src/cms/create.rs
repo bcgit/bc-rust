@@ -16,7 +16,6 @@ use crate::operator::ContentSigner;
 use crate::operator::{sign_encoded, zeroized_on_error};
 use crate::scratch::Scratch;
 use crate::x509::{AlgorithmIdentifier, Certificate};
-use bouncycastle_core::traits::{HashAlgParams, HashOneShot};
 
 use crate::cms::error::CmsError;
 use crate::cms::oid::{ID_CONTENT_TYPE, ID_DATA, ID_MESSAGE_DIGEST, ID_SIGNED_DATA};
@@ -307,10 +306,9 @@ fn encode_signer_info<S: ContentSigner>(
     signer: S,
     scratch: &mut [u8],
 ) -> Result<(usize, u8, AlgorithmIdentifier<'static>), CmsError> {
-    const { assert!(S::Digest::OUTPUT_LEN <= 64, "a digest longer than 64 bytes") };
-    let mut digest = [0u8; 64];
-    let digest_len = S::Digest::hash_out(content, &mut digest);
-    let digest = digest.get(..digest_len).unwrap_or(&[]);
+    let mut digest = [0u8; crate::operator::MAX_DIGEST_LEN];
+    let digest_len = signer.content_digest_out(content, &mut digest)?;
+    let digest = crate::operator::digest_written(&digest, digest_len)?;
     encode_signer_info_over(e_content_type, digest, extra, sid, signer, scratch)
 }
 

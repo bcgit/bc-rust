@@ -18,12 +18,10 @@ use crate::x509::AlgorithmIdentifier;
 /// written out in the form the structure carries (RFC 5758's DER `Ecdsa-Sig-Value`, RFC
 /// 9881's raw ML-DSA signature), and the identifiers that go beside it are reported.
 ///
-/// `Digest` is the digest algorithm a CMS signer pairs with the signature algorithm (RFC
-/// 5652 Section 5.3's message-digest attribute); a certificate signer does not use it.
+/// The digest is the one a CMS signer pairs with the signature algorithm (RFC 5652 Section
+/// 5.3's message-digest attribute); a certificate signer does not use it. A signer over a
+/// hash type has it from [`digest_identifier`] and [`digest_out`].
 pub trait ContentSigner {
-    /// The digest a CMS signer computes over the content.
-    type Digest: HashOneShot + HashAlgParams + AlgorithmOID;
-
     /// The signature algorithm's identifier, as `signatureAlgorithm`.
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static>;
 
@@ -42,16 +40,59 @@ pub trait ContentSigner {
     /// [`max_signature_value_len`](Self::max_signature_value_len).
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError>;
 
-    /// The digest algorithm's identifier with absent parameters (RFC 5754 Section 2), as a
-    /// CMS `digestAlgorithm`.
+    /// The digest algorithm's identifier, as a CMS `digestAlgorithm`: with absent or NULL
+    /// parameters (RFC 5754 Section 2), since what else names the digest, a time-stamp's
+    /// signing certificate attribute among it, names it by its OID alone.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the digest's OID is not a valid object identifier.
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
-        let oid = Oid::new(Self::Digest::OID_DER.get(2..).unwrap_or(&[]))
-            .map_err(|e| Error::new(ErrorKind::InvalidValue(e), 0))?;
-        Ok(AlgorithmIdentifier::new(oid))
+    /// The signer's own.
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError>;
+
+    /// The digest of `content` under that algorithm, into the front of `out`; returns its
+    /// length, which a builder refuses if it is zero or more than `out` holds.
+    ///
+    /// # Errors
+    /// The signer's own, for a digest computed elsewhere.
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError>;
+}
+
+/// What a signer's [`content_digest_out`](ContentSigner::content_digest_out) wrote, by the
+/// length it returned.
+///
+/// # Errors
+/// [`PkixError::InvalidForCreation`] for a length that is zero or more than `out` holds.
+pub(crate) fn digest_written(out: &[u8; MAX_DIGEST_LEN], len: usize) -> Result<&[u8], PkixError> {
+    match out.get(..len) {
+        Some(digest) if !digest.is_empty() => Ok(digest),
+        _ => Err(PkixError::InvalidForCreation("the signer's digest is not of a digest's length")),
     }
+}
+
+/// `H`'s identifier with absent parameters, for
+/// [`ContentSigner::digest_algorithm_identifier`].
+///
+/// # Errors
+/// [`PkixError::Asn1`] if `H`'s OID is not a valid object identifier.
+pub fn digest_identifier<H: AlgorithmOID>() -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    // `AlgorithmOID::OID_DER` is the whole TLV, whose contents follow a one-byte tag and,
+    // for every hash here, a one-byte length.
+    let oid = Oid::new(H::OID_DER.get(2..).unwrap_or(&[]))
+        .map_err(|e| Error::new(ErrorKind::InvalidValue(e), 0))?;
+    Ok(AlgorithmIdentifier::new(oid))
+}
+
+/// `H(content)` into the front of `out`, for [`ContentSigner::content_digest_out`]; returns
+/// its length.
+pub fn digest_out<H: HashOneShot + HashAlgParams>(
+    content: &[u8],
+    out: &mut [u8; MAX_DIGEST_LEN],
+) -> usize {
+    const { assert!(H::OUTPUT_LEN <= MAX_DIGEST_LEN, "a digest longer than MAX_DIGEST_LEN") };
+    H::hash_out(content, out)
 }
 
 /// A [`ContentSigner`] over a `core` signing key under `A`: the key's signer worker, with
@@ -105,7 +146,17 @@ where
     A: PkixSignatureAlgorithm<SIG_LEN>,
     K: SigningKey<A, SIG_LEN> + 'k,
 {
-    type Digest = A::Digest;
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        digest_identifier::<A::Digest>()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        Ok(digest_out::<A::Digest>(content, out))
+    }
 
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
         A::algorithm_identifier()
@@ -179,7 +230,17 @@ where
     A: PkixSignatureAlgorithm<SIG_LEN>,
     K: DeterministicSigningKey<A, SIG_LEN> + 'k,
 {
-    type Digest = A::Digest;
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        digest_identifier::<A::Digest>()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        Ok(digest_out::<A::Digest>(content, out))
+    }
 
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
         A::algorithm_identifier()
@@ -249,7 +310,17 @@ impl<H, S: ContentSigner> ContentSigner for WithDigest<H, S>
 where
     H: HashOneShot + HashAlgParams + AlgorithmOID,
 {
-    type Digest = H;
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        digest_identifier::<H>()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        Ok(digest_out::<H>(content, out))
+    }
 
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
         self.0.algorithm_identifier()

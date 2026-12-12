@@ -14,6 +14,8 @@ use crate::operator::{ContentSigner, zeroized_on_error};
 use crate::x509::{AlgorithmIdentifier, Certificate, Extensions, GeneralName};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
+use crate::PkixError;
+use crate::operator::{MAX_DIGEST_LEN, digest_identifier, digest_out};
 use crate::tsp::error::TspError;
 use crate::tsp::ess::{ESSCertID, ESSCertIDv2, SigningCertificate, SigningCertificateV2};
 use crate::tsp::messages::{Accuracy, PKIStatusInfo, TSTInfo, TimeStampReq};
@@ -60,16 +62,49 @@ pub enum SignerDigest {}
 /// What names the hash of the certificate's identifier in a token signed by `S`: a hash
 /// type, or [`SignerDigest`].
 pub trait CertificateHash<S: ContentSigner> {
-    /// The hash.
-    type Hash: HashOneShot + HashAlgParams + AlgorithmOID;
+    /// The hash's identifier.
+    ///
+    /// # Errors
+    /// As [`ContentSigner::digest_algorithm_identifier`].
+    fn algorithm(signer: &S) -> Result<AlgorithmIdentifier<'static>, PkixError>;
+
+    /// The hash of `certificate` into the front of `out`; returns its length.
+    ///
+    /// # Errors
+    /// As [`ContentSigner::content_digest_out`].
+    fn hash_out(
+        signer: &S,
+        certificate: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError>;
 }
 
 impl<S: ContentSigner> CertificateHash<S> for SignerDigest {
-    type Hash = S::Digest;
+    fn algorithm(signer: &S) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        signer.digest_algorithm_identifier()
+    }
+
+    fn hash_out(
+        signer: &S,
+        certificate: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        signer.content_digest_out(certificate, out)
+    }
 }
 
 impl<S: ContentSigner, H: HashOneShot + HashAlgParams + AlgorithmOID> CertificateHash<S> for H {
-    type Hash = H;
+    fn algorithm(_: &S) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        digest_identifier::<H>()
+    }
+
+    fn hash_out(
+        _: &S,
+        certificate: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        Ok(digest_out::<H>(certificate, out))
+    }
 }
 
 impl<'a> TimeStampTokenBuilder<'a> {
@@ -258,7 +293,7 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
     where
         H: CertificateHash<S>,
     {
-        sign_token_into::<H::Hash, S>(
+        sign_token_into::<H, S>(
             &self.tst_info, self.tsa_certificate, self.include_certificate, signer, out,
         )
     }
@@ -272,7 +307,7 @@ fn sign_token_into<H, S>(
     out: &mut [u8],
 ) -> Result<usize, TspError>
 where
-    H: HashOneShot + HashAlgParams + AlgorithmOID,
+    H: CertificateHash<S>,
     S: ContentSigner,
 {
     if tst_info.version != 1 {
@@ -283,15 +318,14 @@ where
 
     // "certHash is computed over the entire DER encoded certificate including the
     // signature" (RFC 2634 Section 5.4.1).
-    const { assert!(H::OUTPUT_LEN <= 64, "a digest longer than 64 bytes") };
-    let mut hash = [0u8; 64];
-    let hash_len = H::hash_out(tsa_certificate, &mut hash);
-    let cert_hash = OctetString::new(hash.get(..hash_len).unwrap_or(&[]));
-    // `AlgorithmOID::OID_DER` is the whole TLV.
-    let hash_oid = Oid::new(H::OID_DER.get(2..).unwrap_or(&[]))?;
+    let mut hash = [0u8; MAX_DIGEST_LEN];
+    let hash_len = H::hash_out(&signer, tsa_certificate, &mut hash)?;
+    let cert_hash = OctetString::new(crate::operator::digest_written(&hash, hash_len)?);
+    let hash_oid = H::algorithm(&signer)?.algorithm;
 
-    // The attribute's value: three nested SEQUENCE headers, an AlgorithmIdentifier of at
-    // most 13 octets and a hash of at most 66.
+    // The attribute's value: three nested SEQUENCE headers, an AlgorithmIdentifier of 13
+    // octets for a hash of the SHA-2 or SHA-3 arcs, and a hash of at most 66. A longer
+    // identifier is refused as not fitting.
     let mut value = [0u8; 96];
     let (attr_type, value_len) = if hash_oid == ID_SHA1 {
         let certs = [ESSCertID { cert_hash, issuer_serial: None }];

@@ -52,7 +52,17 @@ impl<'a, H> Handmade<'a, H> {
 }
 
 impl<H: HashOneShot + HashAlgParams + AlgorithmOID> ContentSigner for Handmade<'_, H> {
-    type Digest = H;
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        bouncycastle_pkix::operator::digest_identifier::<H>()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; bouncycastle_pkix::operator::MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        Ok(bouncycastle_pkix::operator::digest_out::<H>(content, out))
+    }
 
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
         self.algorithm.clone()

@@ -41,8 +41,10 @@ pub use encryption::{
     KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAeadEncryptor, OutputEncryptor,
     PasswordDecryptor, PasswordEncryptor,
 };
+pub(crate) use signer::digest_written;
 pub use signer::{
-    ContentSigner, DeterministicKeySigner, KeySigner, WithDigest, sign_encoded, zeroized_on_error,
+    ContentSigner, DeterministicKeySigner, KeySigner, WithDigest, digest_identifier, digest_out,
+    sign_encoded, zeroized_on_error,
 };
 #[cfg(feature = "alloc")]
 pub(crate) use signer::{signed_capacity, written};

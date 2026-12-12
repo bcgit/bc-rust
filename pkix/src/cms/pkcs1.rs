@@ -82,7 +82,17 @@ impl<S: ContentSigner> RsaEncryptionSigner<S> {
 }
 
 impl<S: ContentSigner> ContentSigner for RsaEncryptionSigner<S> {
-    type Digest = S::Digest;
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        self.0.digest_algorithm_identifier()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; crate::operator::MAX_DIGEST_LEN],
+    ) -> Result<usize, PkixError> {
+        self.0.content_digest_out(content, out)
+    }
 
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
         AlgorithmIdentifier {
