@@ -19,6 +19,14 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      # Without bc-test-data the SP 800-108 KDF suites of bouncycastle-symmetric fail rather than
+      # skip, and the DRBG CAVP suite of bouncycastle-rng skips. This links the runner's read-only
+      # copy as rust-test.yml does, which says why the check is on the directory the loaders read.
+      - name: Symlink bc-test-data alongside the checkout
+        run: |
+          test -d /bc-test-data/crypto || { echo "/bc-test-data/crypto not found"; exit 1; }
+          ln -sfnT /bc-test-data ../bc-test-data
+
       - name: Install Rust toolchain
         run: |
           if ! command -v rustup >/dev/null; then
@@ -64,7 +72,6 @@ jobs:
 
       # Without `std` the DRBG is seeded by the caller: nothing here draws from the OS.
       - name: Test bouncycastle-rng without std
-        # The CAVP suite needs bc-test-data, which this job does not check out, and skips.
         run: |
           cargo test -p bouncycastle-rng --no-default-features
           cargo test -p bouncycastle-rng --no-default-features --features alloc
@@ -72,8 +79,8 @@ jobs:
       # scrypt without `alloc` is its caller-supplied-memory configuration, and it once did not
       # compile.
       - name: Test bouncycastle-digest without std
-        # The vector suites need bc-test-data, which this job does not check out.
-        # Every target is built first, so that one that stops compiling without std is seen.
+        # The vector suites run in rust-test.yml. Every target is built first, so that one that
+        # stops compiling without std is seen.
         run: |
           cargo test -p bouncycastle-digest --no-default-features --no-run
           cargo test -p bouncycastle-digest --no-default-features --lib --test scrypt_scrypt_caller_memory_tests

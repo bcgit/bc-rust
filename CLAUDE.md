@@ -961,7 +961,8 @@ The gitea origin has its own copies of the thirteen pull-request checks under `.
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml` and `symmetric-stack.yml` run on
 x86-64 only, there being no arm64 runner; and the test job takes its vectors from the runner's read-only
-`/bc-test-data` and `/wycheproof` mounts, failing if either is missing. Wycheproof's are read out
+`/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
+bc-test-data the same way. Wycheproof's are read out
 of the mounted clone at the pinned commit (`git archive`), wherever the clone's `HEAD` is, so the
 runner's clone needs a fetch only when the pin moves past what it holds. The pin is therefore
 written twice, as `ref:` in `.github/workflows/rust-test.yml` and as `WYCHEPROOF_COMMIT` in

@@ -107,9 +107,12 @@ fn the_wrapper_passes_collision_resistance_through() {
 #[test]
 fn the_wrapper_computes_what_the_hash_does() {
     let msg = b"\x01\x02\x04\x10 and the rest";
-    let expected = Toy::hash(msg);
+    let mut expected = [0u8; 2];
+    assert_eq!(Toy::hash_out(msg, &mut expected), 2);
     assert_ne!(expected, [0, 0]);
-    assert_eq!(Wrapped::hash(msg), expected);
+    let mut out = [0u8; 2];
+    assert_eq!(Wrapped::hash_out(msg, &mut out), 2);
+    assert_eq!(out, expected);
 
     // streamed, into a buffer
     let mut h = Wrapped::default();
@@ -122,11 +125,16 @@ fn the_wrapper_computes_what_the_hash_does() {
     // a partial byte, and its refusal of more than seven bits
     let mut bare = Toy::default();
     bare.do_update(b"abc");
-    let expected = bare.do_final_partial_bits(0b1010_0000, 3).unwrap();
-    assert_ne!(expected, Toy::hash(b"abc"));
+    let mut expected = [0u8; 2];
+    assert_eq!(bare.do_final_partial_bits_out(0b1010_0000, 3, &mut expected).unwrap(), 2);
+    let mut whole_bytes = [0u8; 2];
+    assert_eq!(Toy::hash_out(b"abc", &mut whole_bytes), 2);
+    assert_ne!(expected, whole_bytes);
     let mut h = Wrapped::default();
     h.do_update(b"abc");
-    assert_eq!(h.do_final_partial_bits(0b1010_0000, 3).unwrap(), expected);
+    let mut out = [0u8; 2];
+    assert_eq!(h.do_final_partial_bits_out(0b1010_0000, 3, &mut out).unwrap(), 2);
+    assert_eq!(out, expected);
     let mut out = [0u8; 2];
     assert!(matches!(
         Wrapped::default().do_final_partial_bits_out(0, 8, &mut out),
