@@ -190,12 +190,12 @@ fn small_primitives_are_validated_whole() {
     invalid("02 00", Config::DER, ValueError::IntegerEmpty, 2);
     invalid("0A 02 FF 80", Config::DER, ValueError::IntegerNotMinimal, 2);
     invalid("05 01 00", Config::BER, ValueError::NullNotEmpty, 2);
-    invalid("06 00", Config::BER, ValueError::OidEmpty, 2);
-    invalid("06 03 2A 80 01", Config::BER, ValueError::OidNotMinimal, 2);
-    invalid("0D 02 2A 86", Config::BER, ValueError::OidTruncated, 2);
+    invalid("06 00", Config::BER, ValueError::OIDEmpty, 2);
+    invalid("06 03 2A 80 01", Config::BER, ValueError::OIDNotMinimal, 2);
+    invalid("0D 02 2A 86", Config::BER, ValueError::OIDTruncated, 2);
     invalid("01 02 FF FF", Config::BER, ValueError::BooleanLength, 2);
     invalid("01 00", Config::BER, ValueError::BooleanLength, 2);
-    invalid("01 01 02", Config::DER, ValueError::BooleanNotDer, 2);
+    invalid("01 01 02", Config::DER, ValueError::BooleanNotDER, 2);
     valid("01 01 02", Config::BER);
     valid("02 02 00 80", Config::DER);
     valid("06 06 2A 86 48 86 F7 0D", Config::DER);
@@ -295,8 +295,8 @@ fn caller_can_skip_or_tighten_after_a_header() {
     let mut input = &data[..];
     let s = source.step(input, true).unwrap();
     input = &input[s.consumed..];
-    source.tighten_rules(Rules::Der).unwrap();
-    assert_eq!(source.rules(), Rules::Der);
+    source.tighten_rules(Rules::DER).unwrap();
+    assert_eq!(source.rules(), Rules::DER);
     let s = source.step(input, true).unwrap();
     input = &input[s.consumed..];
     let e = loop {
@@ -305,7 +305,7 @@ fn caller_can_skip_or_tighten_after_a_header() {
             Err(e) => break e,
         }
     };
-    assert_eq!(e.kind(), &ErrorKind::InvalidValue(ValueError::BooleanNotDer));
+    assert_eq!(e.kind(), &ErrorKind::InvalidValue(ValueError::BooleanNotDER));
     // gather_content is also allowed by the caller.
     let mut source = ContentValidator::new(Tokenizer::<32>::new(Config::DER));
     let data = hex("02 01 05");

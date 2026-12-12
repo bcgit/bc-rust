@@ -45,4 +45,4 @@ pub mod pkcs12;
 pub mod tsp;
 pub mod x509;
 
-pub use error::PkixError;
+pub use error::PKIXError;

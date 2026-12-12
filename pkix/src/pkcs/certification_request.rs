@@ -1,8 +1,8 @@
 //! `CertificationRequest`, PKCS #10 as RFC 2986 Section 4 gives it, with its builder.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{
-    Asn1, BitString, Config, Error, ErrorKind, Oid, SetOf, SetOfIter, SliceReader, Tag, WithRaw,
+    Asn1, BitString, Config, Error, ErrorKind, OID, SetOf, SetOfIter, SliceReader, Tag, WithRaw,
     encode_to_slice, oid,
 };
 use crate::operator::{
@@ -12,7 +12,7 @@ use crate::x509::{AlgorithmIdentifier, Attribute, Extensions, Name, SubjectPubli
 
 /// `pkcs-9-at-extensionRequest ::= { pkcs-9 14 }`, with `pkcs-9 ::= { iso(1) member-body(2)
 /// us(840) rsadsi(113549) pkcs(1) 9 }` (RFC 2985 Section 5.4.2).
-pub const ID_EXTENSION_REQUEST: Oid<'static> = oid!("1.2.840.113549.1.9.14");
+pub const ID_EXTENSION_REQUEST: OID<'static> = oid!("1.2.840.113549.1.9.14");
 
 /// `CertificationRequest ::= SEQUENCE { certificationRequestInfo CertificationRequestInfo,
 /// signatureAlgorithm AlgorithmIdentifier, signature BIT STRING }` (RFC 2986 Section 4.2).
@@ -72,10 +72,10 @@ impl<'a> CertificationRequestInfo<'a> {
     /// (RFC 2985 Section 5.4.2), if there is one.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if an attribute does not decode, the attribute is there twice or
+    /// [`PKIXError::ASN1`] if an attribute does not decode, the attribute is there twice or
     /// does not have its one value ([`ErrorKind::ConstraintViolated`]; it is "SINGLE VALUE
     /// TRUE"), or the value is not an `Extensions`.
-    pub fn extension_request(&self) -> Result<Option<Extensions<'a>>, PkixError> {
+    pub fn extension_request(&self) -> Result<Option<Extensions<'a>>, PKIXError> {
         let mut found = None;
         for attribute in self.attributes.iter() {
             let attribute = attribute?;
@@ -96,12 +96,12 @@ impl<'a> CertificationRequestInfo<'a> {
 /// from it, to go into a request's attributes.
 ///
 /// # Errors
-/// [`PkixError::Asn1`] if `scratch` is too small ([`ErrorKind::InsufficientSize`]) or the
+/// [`PKIXError::ASN1`] if `scratch` is too small ([`ErrorKind::InsufficientSize`]) or the
 /// extensions cannot be encoded.
 pub fn extension_request_attribute<'s>(
     extensions: &Extensions<'_>,
     scratch: &'s mut [u8],
-) -> Result<Attribute<'s>, PkixError> {
+) -> Result<Attribute<'s>, PKIXError> {
     let written = {
         let values = [extensions.clone()];
         let attribute =
@@ -118,7 +118,7 @@ pub fn extension_request_attribute<'s>(
 /// An `Attribute` over typed values, encode-only.
 #[derive(Asn1)]
 struct AttributeOut<'a> {
-    r#type: Oid<'a>,
+    r#type: OID<'a>,
     values: SetOf<'a, Extensions<'a>>,
 }
 
@@ -126,9 +126,9 @@ impl<'a> CertificationRequest<'a> {
     /// Decodes a DER certification request, the whole of `der`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a version that is not
+    /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a version that is not
     /// `v1`, and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
         Self::from_ber_with(der, &Config::DER)
     }
 
@@ -136,7 +136,7 @@ impl<'a> CertificationRequest<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PKIXError> {
         let mut reader = SliceReader::new(der, config);
         let request = reader.read::<Self>()?;
         reader.finish()?;
@@ -163,20 +163,20 @@ impl<'a> CertificationRequest<'a> {
     /// decoded. Nothing else about the request is checked.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
-    /// [`PkixError::NoSignedBytes`] on a value built rather than decoded, and
-    /// [`PkixError::Signature`] when the value is not the algorithm's form or does not
+    /// [`PKIXError::AlgorithmMismatch`], [`PKIXError::UnusedBitsInSignature`],
+    /// [`PKIXError::NoSignedBytes`] on a value built rather than decoded, and
+    /// [`PKIXError::Signature`] when the value is not the algorithm's form or does not
     /// verify.
     pub fn verify_signature<P: ContentVerifierProvider>(
         &self,
         provider: &P,
-    ) -> Result<(), PkixError> {
+    ) -> Result<(), PKIXError> {
         if self.signature.unused_bits() != 0 {
-            return Err(PkixError::UnusedBitsInSignature);
+            return Err(PKIXError::UnusedBitsInSignature);
         }
         let signed = self.info_raw();
         if signed.is_empty() {
-            return Err(PkixError::NoSignedBytes);
+            return Err(PKIXError::NoSignedBytes);
         }
         // `attributes [0] IMPLICIT SET OF Attribute` is the one SET of the request info
         // that is not under its own tag.
@@ -217,7 +217,7 @@ impl<'a> CertificationRequest<'a> {
 ///
 /// let request = CertificationRequest::from_der(&der)?;
 /// request.verify_signature(&KeyVerifierProvider::new(&pk))?;
-/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct CertificationRequestBuilder<'a> {
@@ -270,16 +270,16 @@ impl<'a> CertificationRequestBuilder<'a> {
     ///
     /// let request = CertificationRequest::from_der(&der)?;
     /// assert_eq!(request.info().extension_request()?, Some(extensions));
-    /// # Ok::<(), bouncycastle_pkix::PkixError>(())
+    /// # Ok::<(), bouncycastle_pkix::PKIXError>(())
     /// ```
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small ([`ErrorKind::InsufficientSize`]).
+    /// [`PKIXError::ASN1`] if `scratch` is too small ([`ErrorKind::InsufficientSize`]).
     pub fn with_extension_request(
         mut self,
         extensions: &Extensions<'_>,
         scratch: &'a mut [u8],
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         let written = {
             let values = [extensions.clone()];
             let attributes =
@@ -300,10 +300,10 @@ impl<'a> CertificationRequestBuilder<'a> {
     /// space.
     ///
     /// # Errors
-    /// [`PkixError::Signature`] from the signer, and [`PkixError::Asn1`] if `out` is too
+    /// [`PKIXError::Signature`] from the signer, and [`PKIXError::ASN1`] if `out` is too
     /// small ([`ErrorKind::InsufficientSize`]) or a value cannot be encoded: attributes that
     /// are not in DER order ([`ErrorKind::SetOfNotSorted`]) among them.
-    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PKIXError> {
         zeroized_on_error(out, |out| {
             let signature_algorithm = signer.algorithm_identifier();
             // The signed bytes are the request information's DER, encoded at the front for
@@ -324,7 +324,7 @@ impl<'a> CertificationRequestBuilder<'a> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PkixError> {
+    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PKIXError> {
         use crate::asn1::Encode;
         let capacity = crate::operator::signed_capacity(self.info.encoded_len()?, &signer, 0)?;
         crate::operator::written(capacity, |out| self.sign_out(signer, out))

@@ -17,16 +17,16 @@ use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_modexp::rsa::{RSA2048, RSAKEMPrivateKey};
 use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, CmsError, ContentInfo, EnvelopedDataBuilder, Recipient,
+    AuthEnvelopedDataBuilder, CMSError, ContentInfo, EnvelopedDataBuilder, Recipient,
     RecipientIdentifier, RecipientInfo,
 };
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::ecdh::EcdhKeyWrapper;
-use bouncycastle_pkix::operator::kem::{KemAesKeyUnwrapper, KemAesKeyWrapper};
+use bouncycastle_pkix::operator::ecdh::ECDHKeyWrapper;
+use bouncycastle_pkix::operator::kem::{KEM_AESKeyUnwrapper, KEM_AESKeyWrapper};
 use bouncycastle_pkix::operator::key_agree::KeyAgreeRecipientKeyUnwrapper;
-use bouncycastle_pkix::operator::rsa_oaep::{RsaOaepKeyUnwrapper, RsaOaepKeyWrapper};
+use bouncycastle_pkix::operator::rsa_oaep::{RSA_OAEPKeyUnwrapper, RSA_OAEPKeyWrapper};
 use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 use bouncycastle_rng::DefaultRNG;
 
@@ -36,13 +36,13 @@ fn rid(name: &'static [u8]) -> RecipientIdentifier<'static> {
     RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(name))
 }
 
-fn kek() -> AesKeyWrap<16> {
+fn kek() -> AESKeyWrap<16> {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
-    AesKeyWrap::<16>::from_key_material(&kek).unwrap()
+    AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
-fn unsupported(result: Result<usize, CmsError>) {
-    assert!(matches!(result, Err(CmsError::UnsupportedRecipient)), "{result:?}");
+fn unsupported(result: Result<usize, CMSError>) {
+    assert!(matches!(result, Err(CMSError::UnsupportedRecipient)), "{result:?}");
 }
 
 #[test]
@@ -52,12 +52,12 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     let (kem_pk, kem_sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let (ec_pk, ec_sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     let (mut rsa_rng, mut kem_rng) = (DefaultRNG::default(), DefaultRNG::default());
-    let rsa_wrapper = RsaOaepKeyWrapper::<_, SHA256>::new(&rsa_pk, &mut rsa_rng);
-    let kem_wrapper = KemAesKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut kem_rng);
-    let ec_wrapper = EcdhKeyWrapper::<P256, SHA256, 32>::new(&ec_pk, &mut rng).unwrap();
+    let rsa_wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&rsa_pk, &mut rsa_rng);
+    let kem_wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut kem_rng);
+    let ec_wrapper = ECDHKeyWrapper::<P256, SHA256, 32>::new(&ec_pk, &mut rng).unwrap();
 
     let mut scratch = vec![0u8; 8192];
-    let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut builder = EnvelopedDataBuilder::new(&mut scratch);
     builder.add_key_trans_recipient(&rid(b"rsa"), &rsa_wrapper, &encryptor).unwrap();
     builder.add_kem_recipient(&rid(b"kem"), &kem_wrapper, &encryptor).unwrap();
@@ -65,7 +65,7 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     builder.add_kek_recipient(b"kek", &kek(), &encryptor).unwrap();
     let enveloped_der = builder.finish(CONTENT, encryptor).unwrap();
 
-    let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
     let mut builder = AuthEnvelopedDataBuilder::new(&mut scratch);
     builder.add_key_trans_recipient(&rid(b"rsa"), &rsa_wrapper, &encryptor).unwrap();
     builder.add_kem_recipient(&rid(b"kem"), &kem_wrapper, &encryptor).unwrap();
@@ -73,10 +73,10 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     builder.add_kek_recipient(b"kek", &kek(), &encryptor).unwrap();
     let auth_der = builder.finish(CONTENT, encryptor).unwrap();
 
-    let rsa = RsaOaepKeyUnwrapper::new(&rsa_sk);
-    let kem = KemAesKeyUnwrapper::new(&kem_sk);
+    let rsa = RSA_OAEPKeyUnwrapper::new(&rsa_sk);
+    let kem = KEM_AESKeyUnwrapper::new(&kem_sk);
     let ecdh = KeyAgreeRecipientKeyUnwrapper::new(&ec_sk);
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let mut out = [0u8; 256];
 
     let info = ContentInfo::from_ber(&enveloped_der, &mut []).unwrap();
@@ -88,12 +88,12 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     assert!(matches!(by_rsa.info(), RecipientInfo::KeyTrans(_)));
     assert!(by_kem.info().kem().unwrap().is_some());
     assert!(matches!(by_ecdh.info(), RecipientInfo::KeyAgree(_)));
-    assert!(matches!(by_kek.info(), RecipientInfo::Kek(_)));
+    assert!(matches!(by_kek.info(), RecipientInfo::KEK(_)));
     // A name nobody has, a key identifier that is a certificate's, and the other way.
-    assert_eq!(enveloped.recipient_for(&rid(b"other")).unwrap_err(), CmsError::NoRecipient);
-    assert_eq!(enveloped.recipient_for(&rid(b"kek")).unwrap_err(), CmsError::NoRecipient);
-    assert_eq!(enveloped.recipient_for_kek(b"rsa").unwrap_err(), CmsError::NoRecipient);
-    assert_eq!(enveloped.recipient_for_kek(b"ke").unwrap_err(), CmsError::NoRecipient);
+    assert_eq!(enveloped.recipient_for(&rid(b"other")).unwrap_err(), CMSError::NoRecipient);
+    assert_eq!(enveloped.recipient_for(&rid(b"kek")).unwrap_err(), CMSError::NoRecipient);
+    assert_eq!(enveloped.recipient_for_kek(b"rsa").unwrap_err(), CMSError::NoRecipient);
+    assert_eq!(enveloped.recipient_for_kek(b"ke").unwrap_err(), CMSError::NoRecipient);
 
     let n = enveloped.decrypt_out(&by_rsa, &rsa, &provider, &mut out).unwrap();
     assert_eq!(&out[..n], CONTENT);
@@ -118,7 +118,7 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     // The same through the form that returns the content, refusals included.
     assert_eq!(enveloped.decrypt(&by_kem, &kem, &provider).unwrap(), CONTENT);
     let refused = enveloped.decrypt(&by_kem, &rsa, &provider);
-    assert!(matches!(refused, Err(CmsError::UnsupportedRecipient)), "{refused:?}");
+    assert!(matches!(refused, Err(CMSError::UnsupportedRecipient)), "{refused:?}");
 
     // A key agreement entry walked to by hand opens once its key is chosen, not before.
     let RecipientInfo::KeyAgree(key_agree) = by_ecdh.info().clone() else { unreachable!() };
@@ -134,8 +134,8 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     let by_kem = auth.recipient_for(&rid(b"kem")).unwrap();
     let by_ecdh = auth.recipient_for(&rid(b"ecdh")).unwrap();
     let by_kek = auth.recipient_for_kek(b"kek").unwrap();
-    assert_eq!(auth.recipient_for(&rid(b"other")).unwrap_err(), CmsError::NoRecipient);
-    assert_eq!(auth.recipient_for_kek(b"other").unwrap_err(), CmsError::NoRecipient);
+    assert_eq!(auth.recipient_for(&rid(b"other")).unwrap_err(), CMSError::NoRecipient);
+    assert_eq!(auth.recipient_for_kek(b"other").unwrap_err(), CMSError::NoRecipient);
     let n = auth.decrypt_out(&by_rsa, &rsa, &provider, &mut out).unwrap();
     assert_eq!(&out[..n], CONTENT);
     let n = auth.decrypt_out(&by_kem, &kem, &provider, &mut out).unwrap();
@@ -147,6 +147,6 @@ fn each_kind_is_found_and_opened_by_its_own_unwrapper() {
     unsupported(auth.decrypt_out(&by_kem, &rsa, &provider, &mut out));
     assert_eq!(auth.decrypt(&by_ecdh, &ecdh, &provider).unwrap(), CONTENT);
     let refused = auth.decrypt(&by_ecdh, &kem, &provider);
-    assert!(matches!(refused, Err(CmsError::UnsupportedRecipient)), "{refused:?}");
+    assert!(matches!(refused, Err(CMSError::UnsupportedRecipient)), "{refused:?}");
     unsupported(auth.decrypt_out(&by_ecdh, &kem, &provider, &mut out));
 }

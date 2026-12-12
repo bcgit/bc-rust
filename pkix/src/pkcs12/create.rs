@@ -6,18 +6,18 @@ use core::num::NonZeroU32;
 
 use bouncycastle_utils::secret::Secret;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Any, Asn1, Encode, Error as Asn1Error, ErrorKind, ImplicitStrings, NO_IMPLICIT_STRINGS,
-    NO_VALUES_AS_READ, OctetString, Oid, SliceReader, Tag, Writer, definite_len, encode_to_slice,
+    NO_VALUES_AS_READ, OID, OctetString, SliceReader, Tag, Writer, definite_len, encode_to_slice,
     header_len, reencode,
 };
 use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
-use crate::cms::{CmsError, ContentInfo, EncryptedData};
+use crate::cms::{CMSError, ContentInfo, EncryptedData};
 use crate::operator::PasswordEncryptor;
 use crate::operator::mac::{
-    MAX_MAC_LEN, MIN_ITERATIONS, MacCalculator, MacHash, PBMAC1Calculator, with_null,
+    MACCalculator, MACHash, MAX_MAC_LEN, MIN_ITERATIONS, PBMAC1Calculator, with_null,
 };
 use crate::pkcs::{EncryptedPrivateKeyInfo, PrivateKeyInfo};
 use crate::scratch::Scratch;
@@ -30,14 +30,14 @@ use crate::pkcs12::oid::{
     ID_X509_CRL,
 };
 use crate::pkcs12::pfx::{DigestInfo, MacData, PFX, READ, SecretBag, encrypted_content};
-use crate::pkcs12::{Pkcs12Error, Pkcs12Password};
+use crate::pkcs12::{PKCS12Error, PKCS12Password};
 
 const SEQUENCE: Identifier = Identifier { tag: Tag::SEQUENCE, constructed: true };
 const SET: Identifier = Identifier { tag: Tag::SET, constructed: true };
 const EXPLICIT_0: Identifier = Identifier { tag: Tag::context(0), constructed: true };
 
-fn too_small(required: usize) -> Pkcs12Error {
-    Pkcs12Error::Asn1(Asn1Error::new(ErrorKind::InsufficientSize { required }, 0))
+fn too_small(required: usize) -> PKCS12Error {
+    PKCS12Error::ASN1(Asn1Error::new(ErrorKind::InsufficientSize { required }, 0))
 }
 
 /// A header and the content it is over.
@@ -45,18 +45,19 @@ fn with_header(tag: Tag, constructed: bool, content_len: usize) -> usize {
     header_len(tag, constructed, content_len).saturating_add(content_len)
 }
 
-fn from_cms(e: CmsError) -> Pkcs12Error {
+fn from_cms(e: CMSError) -> PKCS12Error {
     match e {
-        CmsError::Asn1(e) => Pkcs12Error::Asn1(e),
-        CmsError::X509(e) => e.into(),
-        _ => Pkcs12Error::InvalidForCreation("the content could not be encrypted"),
+        CMSError::ASN1(e) => PKCS12Error::ASN1(e),
+        CMSError::X509(e) => e.into(),
+        _ => PKCS12Error::InvalidForCreation("the content could not be encrypted"),
     }
 }
 
 /// The MAC of a file being written: what goes into its [`MacData`].
 ///
 /// `'s` is the lifetime of the algorithm's parameters and of the salt.
-pub trait PfxMacCalculator<'s> {
+#[allow(non_camel_case_types)]
+pub trait PFX_MACCalculator<'s> {
     /// The `digestAlgorithm` of the `DigestInfo`: the hash HMAC is over, or `id-PBMAC1`
     /// with its parameters.
     fn digest_algorithm(&self) -> AlgorithmIdentifier<'s>;
@@ -71,42 +72,43 @@ pub trait PfxMacCalculator<'s> {
     /// `out`; returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Kdf`] or [`PkixError::Mac`] if the derivation or the MAC refuses.
-    fn mac_out(self, auth_safe: &[u8], out: &mut [u8; MAX_MAC_LEN]) -> Result<usize, PkixError>;
+    /// [`PKIXError::KDF`] or [`PKIXError::MAC`] if the derivation or the MAC refuses.
+    fn mac_out(self, auth_safe: &[u8], out: &mut [u8; MAX_MAC_LEN]) -> Result<usize, PKIXError>;
 }
 
 /// The MAC of RFC 7292: HMAC over `H`, keyed by the derivation of Appendix B. It is the
-/// one every reader has; [`Pkcs12Pbmac1`] is the one RFC 9579 replaces it with.
+/// one every reader has; [`PKCS12_PBMAC1`] is the one RFC 9579 replaces it with.
 #[derive(Debug)]
-pub struct Pkcs12Mac<'s, H: MacHash> {
-    password: &'s Pkcs12Password,
+#[allow(non_camel_case_types)]
+pub struct PKCS12_MAC<'s, H: MACHash> {
+    password: &'s PKCS12Password,
     salt: &'s [u8],
     iterations: NonZeroU32,
     _hash: PhantomData<H>,
 }
 
-impl<'s, H: MacHash> Pkcs12Mac<'s, H> {
+impl<'s, H: MACHash> PKCS12_MAC<'s, H> {
     /// A calculator keyed from `password` with `salt` and `iterations`.
     ///
     /// # Errors
-    /// [`Pkcs12Error::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`] iterations,
+    /// [`PKCS12Error::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`] iterations,
     /// or a salt that is empty or longer than [`MAX_SALT_LEN`].
     pub fn new(
-        password: &'s Pkcs12Password,
+        password: &'s PKCS12Password,
         salt: &'s [u8],
         iterations: NonZeroU32,
-    ) -> Result<Self, Pkcs12Error> {
+    ) -> Result<Self, PKCS12Error> {
         if iterations.get() < MIN_ITERATIONS {
-            return Err(Pkcs12Error::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
+            return Err(PKCS12Error::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
         }
         if salt.is_empty() || salt.len() > MAX_SALT_LEN {
-            return Err(Pkcs12Error::InvalidForCreation("a salt of this length"));
+            return Err(PKCS12Error::InvalidForCreation("a salt of this length"));
         }
-        Ok(Pkcs12Mac { password, salt, iterations, _hash: PhantomData })
+        Ok(PKCS12_MAC { password, salt, iterations, _hash: PhantomData })
     }
 }
 
-impl<'s, H: MacHash> PfxMacCalculator<'s> for Pkcs12Mac<'s, H> {
+impl<'s, H: MACHash> PFX_MACCalculator<'s> for PKCS12_MAC<'s, H> {
     fn digest_algorithm(&self) -> AlgorithmIdentifier<'s> {
         with_null(H::HASH_ID)
     }
@@ -119,48 +121,51 @@ impl<'s, H: MacHash> PfxMacCalculator<'s> for Pkcs12Mac<'s, H> {
         self.iterations.get()
     }
 
-    fn mac_out(self, auth_safe: &[u8], out: &mut [u8; MAX_MAC_LEN]) -> Result<usize, PkixError> {
+    fn mac_out(self, auth_safe: &[u8], out: &mut [u8; MAX_MAC_LEN]) -> Result<usize, PKIXError> {
         kdf::mac_out::<H>(self.password.bmp(), self.salt, self.iterations, auth_safe, out)
     }
 }
 
 /// The MAC of RFC 9579: PBMAC1, with PBKDF2 under HMAC over `H` and HMAC over `H`. The
 /// file's `macSalt` and `iterations`, which a reader "MUST" ignore, repeat PBKDF2's.
-pub struct Pkcs12Pbmac1<'s, H: MacHash> {
+#[allow(non_camel_case_types)]
+pub struct PKCS12_PBMAC1<'s, H: MACHash> {
     calculator: PBMAC1Calculator<'s, H>,
     salt: &'s [u8],
     iterations: u32,
 }
 
-impl<'s, H: MacHash> Pkcs12Pbmac1<'s, H> {
+impl<'s, H: MACHash> PKCS12_PBMAC1<'s, H> {
     /// A calculator keyed from `password` with `salt` and `iterations` of PBKDF2. The
     /// parameters are encoded into `scratch`, which must hold them: the salt and about
     /// seventy octets more.
     ///
     /// # Errors
-    /// [`Pkcs12Error::InvalidForCreation`] for an empty salt, and those of
+    /// [`PKCS12Error::InvalidForCreation`] for an empty salt, and those of
     /// [`PBMAC1Calculator::new`].
     pub fn new(
-        password: &Pkcs12Password,
+        password: &PKCS12Password,
         salt: &'s [u8],
         iterations: NonZeroU32,
         scratch: &'s mut [u8],
-    ) -> Result<Self, Pkcs12Error> {
+    ) -> Result<Self, PKCS12Error> {
         if salt.is_empty() {
-            return Err(Pkcs12Error::InvalidForCreation("an empty salt"));
+            return Err(PKCS12Error::InvalidForCreation("an empty salt"));
         }
         let calculator = PBMAC1Calculator::new(password.as_utf8(), salt, iterations, scratch)?;
-        Ok(Pkcs12Pbmac1 { calculator, salt, iterations: iterations.get() })
+        Ok(PKCS12_PBMAC1 { calculator, salt, iterations: iterations.get() })
     }
 }
 
-impl<H: MacHash> core::fmt::Debug for Pkcs12Pbmac1<'_, H> {
+impl<H: MACHash> core::fmt::Debug for PKCS12_PBMAC1<'_, H> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Pkcs12Pbmac1").field("iterations", &self.iterations).finish_non_exhaustive()
+        f.debug_struct("PKCS12_PBMAC1")
+            .field("iterations", &self.iterations)
+            .finish_non_exhaustive()
     }
 }
 
-impl<'s, H: MacHash> PfxMacCalculator<'s> for Pkcs12Pbmac1<'s, H> {
+impl<'s, H: MACHash> PFX_MACCalculator<'s> for PKCS12_PBMAC1<'s, H> {
     fn digest_algorithm(&self) -> AlgorithmIdentifier<'s> {
         self.calculator.algorithm_identifier()
     }
@@ -177,7 +182,7 @@ impl<'s, H: MacHash> PfxMacCalculator<'s> for Pkcs12Pbmac1<'s, H> {
         mut self,
         auth_safe: &[u8],
         out: &mut [u8; MAX_MAC_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         self.calculator.do_update(auth_safe);
         self.calculator.do_final_out(out)
     }
@@ -213,7 +218,7 @@ impl<'a> BagAttributes<'a> {
     }
 
     /// The lengths of the two attributes' encodings, zero for one that is absent.
-    fn lens(&self) -> Result<(usize, usize), Pkcs12Error> {
+    fn lens(&self) -> Result<(usize, usize), PKCS12Error> {
         let attribute = |value_len: usize| {
             let set = with_header(Tag::SET, true, value_len);
             with_header(Tag::SEQUENCE, true, ATTRIBUTE_ID_LEN.saturating_add(set))
@@ -222,7 +227,7 @@ impl<'a> BagAttributes<'a> {
             None => 0,
             Some(name) => {
                 if name.is_empty() || name.chars().any(|c| u32::from(c) > 0xFFFF) {
-                    return Err(Pkcs12Error::InvalidForCreation(
+                    return Err(PKCS12Error::InvalidForCreation(
                         "a friendlyName that is empty or not a BMPString",
                     ));
                 }
@@ -236,14 +241,14 @@ impl<'a> BagAttributes<'a> {
     }
 
     /// The length of `bagAttributes`, zero if there are none.
-    fn encoded_len(&self) -> Result<usize, Pkcs12Error> {
+    fn encoded_len(&self) -> Result<usize, PKCS12Error> {
         let (name, id) = self.lens()?;
         Ok(if name + id == 0 { 0 } else { with_header(Tag::SET, true, name + id) })
     }
 
     /// Writes `bagAttributes` to the front of `out`, in DER's order for a SET OF, and
     /// returns its length.
-    fn write(&self, out: &mut [u8]) -> Result<usize, Pkcs12Error> {
+    fn write(&self, out: &mut [u8]) -> Result<usize, PKCS12Error> {
         let (name_len, id_len) = self.lens()?;
         if name_len + id_len == 0 {
             return Ok(0);
@@ -297,7 +302,7 @@ impl<'a> BagAttributes<'a> {
 /// `CertBag` and `CRLBag` as written: the type and the DER in an OCTET STRING.
 #[derive(Asn1)]
 struct OctetsBag<'a> {
-    id: Oid<'a>,
+    id: OID<'a>,
     #[asn1(explicit = 0)]
     value: OctetString<'a>,
 }
@@ -316,7 +321,7 @@ const BAG_GAP: usize = 32;
 ///
 /// A key added by [`with_key`](Self::with_key) is in the result as it is: such a
 /// `SafeContents` goes into the file encrypted
-/// ([`PfxBuilder::with_encrypted_safe_contents`]), and the scratch is the caller's to
+/// ([`PFXBuilder::with_encrypted_safe_contents`]), and the scratch is the caller's to
 /// clear. Give that builder a fixed scratch: a `Vec` that grows leaves what it held in
 /// memory it has freed.
 #[derive(Debug)]
@@ -324,7 +329,7 @@ pub struct SafeContentsBuilder<'s> {
     scratch: Scratch<'s>,
     /// The octets of `scratch` written, the bags from its start.
     len: usize,
-    error: Option<Pkcs12Error>,
+    error: Option<PKCS12Error>,
 }
 
 impl<'s> SafeContentsBuilder<'s> {
@@ -344,10 +349,10 @@ impl<'s> SafeContentsBuilder<'s> {
     /// is given, returning its length; `room` is the most it needs.
     fn bag(
         mut self,
-        bag_id: &Oid<'static>,
+        bag_id: &OID<'static>,
         attributes: &BagAttributes<'_>,
         room: usize,
-        value: impl FnOnce(&mut [u8]) -> Result<usize, Pkcs12Error>,
+        value: impl FnOnce(&mut [u8]) -> Result<usize, PKCS12Error>,
     ) -> Self {
         if self.error.is_none() {
             match self.write_bag(bag_id, attributes, room, value) {
@@ -364,11 +369,11 @@ impl<'s> SafeContentsBuilder<'s> {
 
     fn write_bag(
         &mut self,
-        bag_id: &Oid<'static>,
+        bag_id: &OID<'static>,
         attributes: &BagAttributes<'_>,
         room: usize,
-        value: impl FnOnce(&mut [u8]) -> Result<usize, Pkcs12Error>,
-    ) -> Result<usize, Pkcs12Error> {
+        value: impl FnOnce(&mut [u8]) -> Result<usize, PKCS12Error>,
+    ) -> Result<usize, PKCS12Error> {
         let attributes_len = attributes.encoded_len()?;
         let needed = BAG_GAP.saturating_add(room).saturating_add(attributes_len);
         self.scratch.reserve(self.len, needed);
@@ -438,8 +443,8 @@ impl<'s> SafeContentsBuilder<'s> {
 
     fn octets_bag(
         self,
-        bag_id: &Oid<'static>,
-        id: Oid<'static>,
+        bag_id: &OID<'static>,
+        id: OID<'static>,
         der: &[u8],
         attributes: &BagAttributes<'_>,
     ) -> Self {
@@ -463,7 +468,7 @@ impl<'s> SafeContentsBuilder<'s> {
     /// DER value.
     pub fn with_secret(
         self,
-        secret_type_id: Oid<'_>,
+        secret_type_id: OID<'_>,
         secret_value_der: &[u8],
         attributes: &BagAttributes<'_>,
     ) -> Self {
@@ -499,10 +504,10 @@ impl<'s> SafeContentsBuilder<'s> {
     /// The DER `SafeContents`, borrowed from the scratch.
     ///
     /// # Errors
-    /// The first step's that failed: [`Pkcs12Error::Asn1`] if the scratch is too small or a
-    /// value cannot be encoded, [`Pkcs12Error::InvalidForCreation`] for a `friendlyName`
-    /// that is not a BMPString, and an encryptor's errors as [`Pkcs12Error::Operator`].
-    pub fn finish(mut self) -> Result<&'s [u8], Pkcs12Error> {
+    /// The first step's that failed: [`PKCS12Error::ASN1`] if the scratch is too small or a
+    /// value cannot be encoded, [`PKCS12Error::InvalidForCreation`] for a `friendlyName`
+    /// that is not a BMPString, and an encryptor's errors as [`PKCS12Error::Operator`].
+    pub fn finish(mut self) -> Result<&'s [u8], PKCS12Error> {
         if let Some(e) = self.error {
             self.scratch.fill(0);
             return Err(e);
@@ -524,7 +529,7 @@ impl<'s> SafeContentsBuilder<'s> {
 /// A `ContentInfo` of type data, as written.
 #[derive(Asn1)]
 struct DataInfo<'a> {
-    content_type: Oid<'a>,
+    content_type: OID<'a>,
     #[asn1(explicit = 0)]
     content: OctetString<'a>,
 }
@@ -537,30 +542,30 @@ const PFX_GAP: usize = 8;
 /// holds the `AuthenticatedSafe` as it grows. The first step that fails is reported by the
 /// build, and the steps after it do nothing.
 #[derive(Debug)]
-pub struct PfxBuilder<'s> {
+pub struct PFXBuilder<'s> {
     scratch: Scratch<'s>,
     /// The octets of `scratch` written, the `ContentInfo`s from its start.
     len: usize,
-    error: Option<Pkcs12Error>,
+    error: Option<PKCS12Error>,
 }
 
-impl<'s> PfxBuilder<'s> {
+impl<'s> PFXBuilder<'s> {
     /// Nothing yet, to be encoded into `scratch`.
     pub fn new(scratch: &'s mut [u8]) -> Self {
-        PfxBuilder { scratch: Scratch::Fixed(scratch), len: 0, error: None }
+        PFXBuilder { scratch: Scratch::Fixed(scratch), len: 0, error: None }
     }
 
     /// As [`new`](Self::new), into a `Vec` that is lengthened as the contents need: an
     /// empty one will do. What it held is overwritten.
     #[cfg(feature = "alloc")]
     pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
-        PfxBuilder { scratch: Scratch::Growing(scratch), len: 0, error: None }
+        PFXBuilder { scratch: Scratch::Growing(scratch), len: 0, error: None }
     }
 
     fn content(
         mut self,
         room: usize,
-        write: impl FnOnce(&mut [u8]) -> Result<usize, Pkcs12Error>,
+        write: impl FnOnce(&mut [u8]) -> Result<usize, PKCS12Error>,
     ) -> Self {
         if self.error.is_none() {
             self.scratch.reserve(self.len, room);
@@ -587,10 +592,10 @@ impl<'s> PfxBuilder<'s> {
     /// What vouched for `pfx` is not carried over: the file built has the MAC its build
     /// gives it, so [`PFX::verify_mac`] comes before this for a file that is not trusted.
     ///
-    /// The build reports [`Pkcs12Error::NotPasswordIntegrity`] for a file in the other
+    /// The build reports [`PKCS12Error::NotPasswordIntegrity`] for a file in the other
     /// mode.
     pub fn with_pfx(mut self, pfx: &PFX<'_>) -> Self {
-        fn entries<'a>(safes: &'a [u8]) -> Result<SliceReader<'a>, Pkcs12Error> {
+        fn entries<'a>(safes: &'a [u8]) -> Result<SliceReader<'a>, PKCS12Error> {
             let mut reader = SliceReader::new(safes, &READ);
             let all: Any<'a> = reader.read()?;
             reader.finish()?;
@@ -603,7 +608,7 @@ impl<'s> PfxBuilder<'s> {
                 && path.get(2..).is_some_and(encrypted_content)
         };
         let mut reader =
-            match pfx.safes().ok_or(Pkcs12Error::NotPasswordIntegrity).and_then(entries) {
+            match pfx.safes().ok_or(PKCS12Error::NotPasswordIntegrity).and_then(entries) {
                 Ok(reader) => reader,
                 Err(e) => {
                     self.error.get_or_insert(e);
@@ -654,13 +659,13 @@ impl<'s> PfxBuilder<'s> {
     /// octets more.
     ///
     /// # Errors
-    /// The first step's that failed, [`Pkcs12Error::Asn1`] if `out` is too small, and the
-    /// calculator's errors as [`Pkcs12Error::Operator`].
+    /// The first step's that failed, [`PKCS12Error::ASN1`] if `out` is too small, and the
+    /// calculator's errors as [`PKCS12Error::Operator`].
     pub fn build_out<'m>(
         self,
-        mac: impl PfxMacCalculator<'m>,
+        mac: impl PFX_MACCalculator<'m>,
         out: &mut [u8],
-    ) -> Result<usize, Pkcs12Error> {
+    ) -> Result<usize, PKCS12Error> {
         self.write(Some(mac), out)
     }
 
@@ -669,7 +674,7 @@ impl<'s> PfxBuilder<'s> {
     ///
     /// # Errors
     /// Those of [`build_out`](Self::build_out), less the calculator's.
-    pub fn build_unprotected_out(self, out: &mut [u8]) -> Result<usize, Pkcs12Error> {
+    pub fn build_unprotected_out(self, out: &mut [u8]) -> Result<usize, PKCS12Error> {
         self.write(None::<NoMac>, out)
     }
 
@@ -680,8 +685,8 @@ impl<'s> PfxBuilder<'s> {
     #[cfg(feature = "alloc")]
     pub fn build<'m>(
         self,
-        mac: impl PfxMacCalculator<'m>,
-    ) -> Result<alloc::vec::Vec<u8>, Pkcs12Error> {
+        mac: impl PFX_MACCalculator<'m>,
+    ) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
         let room = Encode::encoded_len(&mac.digest_algorithm())?
             .saturating_add(mac.mac_salt().len())
             .saturating_add(MAX_MAC_LEN);
@@ -697,7 +702,7 @@ impl<'s> PfxBuilder<'s> {
     /// Those of [`build_unprotected_out`](Self::build_unprotected_out), less the small
     /// buffer.
     #[cfg(feature = "alloc")]
-    pub fn build_unprotected(self) -> Result<alloc::vec::Vec<u8>, Pkcs12Error> {
+    pub fn build_unprotected(self) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
         let mut out = alloc::vec![0u8; self.len.saturating_add(128)];
         let len = self.build_unprotected_out(&mut out)?;
         out.truncate(len);
@@ -706,9 +711,9 @@ impl<'s> PfxBuilder<'s> {
 
     fn write<'m>(
         self,
-        mac: Option<impl PfxMacCalculator<'m>>,
+        mac: Option<impl PFX_MACCalculator<'m>>,
         out: &mut [u8],
-    ) -> Result<usize, Pkcs12Error> {
+    ) -> Result<usize, PKCS12Error> {
         out.fill(0);
         let result = match self.error {
             Some(e) => Err(e),
@@ -724,7 +729,7 @@ impl<'s> PfxBuilder<'s> {
 /// The calculator of a file with no MAC, which is never called.
 enum NoMac {}
 
-impl PfxMacCalculator<'static> for NoMac {
+impl PFX_MACCalculator<'static> for NoMac {
     fn digest_algorithm(&self) -> AlgorithmIdentifier<'static> {
         match *self {}
     }
@@ -737,7 +742,7 @@ impl PfxMacCalculator<'static> for NoMac {
         match *self {}
     }
 
-    fn mac_out(self, _: &[u8], _: &mut [u8; MAX_MAC_LEN]) -> Result<usize, PkixError> {
+    fn mac_out(self, _: &[u8], _: &mut [u8; MAX_MAC_LEN]) -> Result<usize, PKIXError> {
         match self {}
     }
 }
@@ -746,9 +751,9 @@ impl PfxMacCalculator<'static> for NoMac {
 /// `ContentInfo` of type data, and the MAC over "the contents of the Data".
 fn write_pfx<'m>(
     infos: &[u8],
-    mac: Option<impl PfxMacCalculator<'m>>,
+    mac: Option<impl PFX_MACCalculator<'m>>,
     out: &mut [u8],
-) -> Result<usize, Pkcs12Error> {
+) -> Result<usize, PKCS12Error> {
     let auth_safe_len = with_header(Tag::SEQUENCE, true, infos.len());
     let octets_len = with_header(Tag::OCTET_STRING, false, auth_safe_len);
     let info_content = Encode::encoded_len(&ID_DATA)?.saturating_add(with_header(
@@ -781,7 +786,7 @@ fn write_pfx<'m>(
         let auth_safe = body.get(auth_safe_start..auth_safe_end).unwrap_or_default();
         let value_len = mac.mac_out(auth_safe, &mut value)?;
         if value_len == 0 || value_len > MAX_MAC_LEN {
-            return Err(Pkcs12Error::InvalidForCreation("a MAC of this length"));
+            return Err(PKCS12Error::InvalidForCreation("a MAC of this length"));
         }
         let mac_data = MacData {
             mac: DigestInfo {

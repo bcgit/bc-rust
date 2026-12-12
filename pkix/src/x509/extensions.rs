@@ -4,12 +4,12 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Asn1, Config, Decode, Encode, ErrorKind, Int, NamedBits, OctetString, Oid, SequenceOf,
+    Asn1, Config, Decode, Encode, ErrorKind, Int, NamedBits, OID, OctetString, SequenceOf,
     SequenceOfIter, SliceReader, Tag, Writer, encode_to_slice, header_len,
 };
 use crate::scratch::Scratch;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::x509::attribute::SubjectDirectoryAttributes;
 use crate::x509::crl_entry::{CRLReason, InvalidityDate};
 use crate::x509::distribution_point::{CRLDistributionPoints, IssuingDistributionPoint};
@@ -71,8 +71,8 @@ impl<'a> Extensions<'a> {
     /// The extension identified by `id`, if present.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if an extension before it does not decode.
-    pub fn get(&self, id: &Oid<'_>) -> Result<Option<Extension<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if an extension before it does not decode.
+    pub fn get(&self, id: &OID<'_>) -> Result<Option<Extension<'a>>, PKIXError> {
         for extension in self.iter() {
             let extension = extension?;
             if extension.extn_id == *id {
@@ -85,33 +85,33 @@ impl<'a> Extensions<'a> {
     /// The basicConstraints extension's value, if present (Section 4.2.1.9).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `BasicConstraints`, or breaks its rule
+    /// [`PKIXError::ASN1`] if the value is not a DER `BasicConstraints`, or breaks its rule
     /// on `pathLenConstraint`.
-    pub fn basic_constraints(&self) -> Result<Option<BasicConstraints>, PkixError> {
+    pub fn basic_constraints(&self) -> Result<Option<BasicConstraints>, PKIXError> {
         self.get(&ID_CE_BASIC_CONSTRAINTS)?.map(|e| e.value()).transpose()
     }
 
     /// The keyUsage extension's value, if present (Section 4.2.1.3).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER named bit list.
-    pub fn key_usage(&self) -> Result<Option<KeyUsage<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER named bit list.
+    pub fn key_usage(&self) -> Result<Option<KeyUsage<'a>>, PKIXError> {
         self.get(&ID_CE_KEY_USAGE)?.map(|e| e.value()).transpose()
     }
 
     /// The extKeyUsage extension's value, if present (Section 4.2.1.12).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `ExtKeyUsageSyntax`.
-    pub fn extended_key_usage(&self) -> Result<Option<ExtendedKeyUsage<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `ExtKeyUsageSyntax`.
+    pub fn extended_key_usage(&self) -> Result<Option<ExtendedKeyUsage<'a>>, PKIXError> {
         self.get(&ID_CE_EXT_KEY_USAGE)?.map(|e| e.value()).transpose()
     }
 
     /// The cRLDistributionPoints extension's value, if present (Section 4.2.1.13).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `CRLDistributionPoints`.
-    pub fn crl_distribution_points(&self) -> Result<Option<CRLDistributionPoints<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `CRLDistributionPoints`.
+    pub fn crl_distribution_points(&self) -> Result<Option<CRLDistributionPoints<'a>>, PKIXError> {
         self.get(&ID_CE_CRL_DISTRIBUTION_POINTS)?.map(|e| e.value()).transpose()
     }
 
@@ -119,86 +119,86 @@ impl<'a> Extensions<'a> {
     /// 5.2.5).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `IssuingDistributionPoint`.
+    /// [`PKIXError::ASN1`] if the value is not a DER `IssuingDistributionPoint`.
     pub fn issuing_distribution_point(
         &self,
-    ) -> Result<Option<IssuingDistributionPoint<'a>>, PkixError> {
+    ) -> Result<Option<IssuingDistributionPoint<'a>>, PKIXError> {
         self.get(&ID_CE_ISSUING_DISTRIBUTION_POINT)?.map(|e| e.value()).transpose()
     }
 
     /// The authorityKeyIdentifier extension's value, if present (Sections 4.2.1.1 and 5.2.1).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `AuthorityKeyIdentifier`.
+    /// [`PKIXError::ASN1`] if the value is not a DER `AuthorityKeyIdentifier`.
     pub fn authority_key_identifier(
         &self,
-    ) -> Result<Option<AuthorityKeyIdentifier<'a>>, PkixError> {
+    ) -> Result<Option<AuthorityKeyIdentifier<'a>>, PKIXError> {
         self.get(&ID_CE_AUTHORITY_KEY_IDENTIFIER)?.map(|e| e.value()).transpose()
     }
 
     /// The subjectKeyIdentifier extension's value, the identifier, if present (Section 4.2.1.2).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER OCTET STRING.
-    pub fn subject_key_identifier(&self) -> Result<Option<OctetString<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER OCTET STRING.
+    pub fn subject_key_identifier(&self) -> Result<Option<OctetString<'a>>, PKIXError> {
         self.get(&ID_CE_SUBJECT_KEY_IDENTIFIER)?.map(|e| e.value()).transpose()
     }
 
     /// The certificatePolicies extension's value, if present (Section 4.2.1.4).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `CertificatePolicies`.
-    pub fn certificate_policies(&self) -> Result<Option<CertificatePolicies<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `CertificatePolicies`.
+    pub fn certificate_policies(&self) -> Result<Option<CertificatePolicies<'a>>, PKIXError> {
         self.get(&ID_CE_CERTIFICATE_POLICIES)?.map(|e| e.value()).transpose()
     }
 
     /// The policyMappings extension's value, if present (Section 4.2.1.5).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `PolicyMappings`.
-    pub fn policy_mappings(&self) -> Result<Option<PolicyMappings<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `PolicyMappings`.
+    pub fn policy_mappings(&self) -> Result<Option<PolicyMappings<'a>>, PKIXError> {
         self.get(&ID_CE_POLICY_MAPPINGS)?.map(|e| e.value()).transpose()
     }
 
     /// The subjectAltName extension's value, if present (Section 4.2.1.6).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `GeneralNames`.
-    pub fn subject_alt_name(&self) -> Result<Option<GeneralNames<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `GeneralNames`.
+    pub fn subject_alt_name(&self) -> Result<Option<GeneralNames<'a>>, PKIXError> {
         self.get(&ID_CE_SUBJECT_ALT_NAME)?.map(|e| e.value()).transpose()
     }
 
     /// The issuerAltName extension's value, if present (Sections 4.2.1.7 and 5.2.2).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `GeneralNames`.
-    pub fn issuer_alt_name(&self) -> Result<Option<GeneralNames<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `GeneralNames`.
+    pub fn issuer_alt_name(&self) -> Result<Option<GeneralNames<'a>>, PKIXError> {
         self.get(&ID_CE_ISSUER_ALT_NAME)?.map(|e| e.value()).transpose()
     }
 
     /// The subjectDirectoryAttributes extension's value, if present (Section 4.2.1.8).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `SubjectDirectoryAttributes`.
+    /// [`PKIXError::ASN1`] if the value is not a DER `SubjectDirectoryAttributes`.
     pub fn subject_directory_attributes(
         &self,
-    ) -> Result<Option<SubjectDirectoryAttributes<'a>>, PkixError> {
+    ) -> Result<Option<SubjectDirectoryAttributes<'a>>, PKIXError> {
         self.get(&ID_CE_SUBJECT_DIRECTORY_ATTRIBUTES)?.map(|e| e.value()).transpose()
     }
 
     /// The nameConstraints extension's value, if present (Section 4.2.1.10).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `NameConstraints`.
-    pub fn name_constraints(&self) -> Result<Option<NameConstraints<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `NameConstraints`.
+    pub fn name_constraints(&self) -> Result<Option<NameConstraints<'a>>, PKIXError> {
         self.get(&ID_CE_NAME_CONSTRAINTS)?.map(|e| e.value()).transpose()
     }
 
     /// The policyConstraints extension's value, if present (Section 4.2.1.11).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `PolicyConstraints`.
-    pub fn policy_constraints(&self) -> Result<Option<PolicyConstraints>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `PolicyConstraints`.
+    pub fn policy_constraints(&self) -> Result<Option<PolicyConstraints>, PKIXError> {
         self.get(&ID_CE_POLICY_CONSTRAINTS)?.map(|e| e.value()).transpose()
     }
 
@@ -206,8 +206,8 @@ impl<'a> Extensions<'a> {
     /// anyPolicy is still honoured, if present (Section 4.2.1.14).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER INTEGER from 0 to 2^32 - 1.
-    pub fn inhibit_any_policy(&self) -> Result<Option<u32>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER INTEGER from 0 to 2^32 - 1.
+    pub fn inhibit_any_policy(&self) -> Result<Option<u32>, PKIXError> {
         self.get(&ID_CE_INHIBIT_ANY_POLICY)?.map(|e| e.value()).transpose()
     }
 
@@ -215,32 +215,32 @@ impl<'a> Extensions<'a> {
     /// 4.2.1.15 and 5.2.6).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `CRLDistributionPoints`.
-    pub fn freshest_crl(&self) -> Result<Option<CRLDistributionPoints<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `CRLDistributionPoints`.
+    pub fn freshest_crl(&self) -> Result<Option<CRLDistributionPoints<'a>>, PKIXError> {
         self.get(&ID_CE_FRESHEST_CRL)?.map(|e| e.value()).transpose()
     }
 
     /// The authorityInfoAccess extension's value, if present (Sections 4.2.2.1 and 5.2.7).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `AuthorityInfoAccessSyntax`.
-    pub fn authority_info_access(&self) -> Result<Option<AuthorityInfoAccess<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `AuthorityInfoAccessSyntax`.
+    pub fn authority_info_access(&self) -> Result<Option<AuthorityInfoAccess<'a>>, PKIXError> {
         self.get(&ID_PE_AUTHORITY_INFO_ACCESS)?.map(|e| e.value()).transpose()
     }
 
     /// The subjectInfoAccess extension's value, if present (Section 4.2.2.2).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `SubjectInfoAccessSyntax`.
-    pub fn subject_info_access(&self) -> Result<Option<SubjectInfoAccess<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `SubjectInfoAccessSyntax`.
+    pub fn subject_info_access(&self) -> Result<Option<SubjectInfoAccess<'a>>, PKIXError> {
         self.get(&ID_PE_SUBJECT_INFO_ACCESS)?.map(|e| e.value()).transpose()
     }
 
     /// The cRLNumber extension's value, if present: a CRL extension (Section 5.2.3).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER non-negative INTEGER.
-    pub fn crl_number(&self) -> Result<Option<CRLNumber<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER non-negative INTEGER.
+    pub fn crl_number(&self) -> Result<Option<CRLNumber<'a>>, PKIXError> {
         self.get(&ID_CE_CRL_NUMBER)?.map(|e| e.value()).transpose()
     }
 
@@ -248,16 +248,16 @@ impl<'a> Extensions<'a> {
     /// to, if present: a CRL extension (Section 5.2.4).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER non-negative INTEGER.
-    pub fn delta_crl_indicator(&self) -> Result<Option<CRLNumber<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER non-negative INTEGER.
+    pub fn delta_crl_indicator(&self) -> Result<Option<CRLNumber<'a>>, PKIXError> {
         self.get(&ID_CE_DELTA_CRL_INDICATOR)?.map(|e| e.value()).transpose()
     }
 
     /// The reasonCode extension's value, if present: a CRL entry extension (Section 5.3.1).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `CRLReason` with one of its values.
-    pub fn reason_code(&self) -> Result<Option<CRLReason>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `CRLReason` with one of its values.
+    pub fn reason_code(&self) -> Result<Option<CRLReason>, PKIXError> {
         self.get(&ID_CE_CRL_REASONS)?.map(|e| e.value()).transpose()
     }
 
@@ -265,8 +265,8 @@ impl<'a> Extensions<'a> {
     /// 5.3.2).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER GeneralizedTime in whole seconds.
-    pub fn invalidity_date(&self) -> Result<Option<InvalidityDate>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER GeneralizedTime in whole seconds.
+    pub fn invalidity_date(&self) -> Result<Option<InvalidityDate>, PKIXError> {
         self.get(&ID_CE_INVALIDITY_DATE)?.map(|e| e.value()).transpose()
     }
 
@@ -274,8 +274,8 @@ impl<'a> Extensions<'a> {
     /// indirect CRL (Section 5.3.3), which CRL issuers "MUST mark .. as critical".
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the value is not a DER `GeneralNames`.
-    pub fn certificate_issuer(&self) -> Result<Option<GeneralNames<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the value is not a DER `GeneralNames`.
+    pub fn certificate_issuer(&self) -> Result<Option<GeneralNames<'a>>, PKIXError> {
         self.get(&ID_CE_CERTIFICATE_ISSUER)?.map(|e| e.value()).transpose()
     }
 
@@ -285,11 +285,11 @@ impl<'a> Extensions<'a> {
     /// module's typed readers help with and do not decide.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if an extension does not decode.
+    /// [`PKIXError::ASN1`] if an extension does not decode.
     pub fn unrecognized_critical(
         &self,
-        recognized: &[Oid<'_>],
-    ) -> Result<Option<Extension<'a>>, PkixError> {
+        recognized: &[OID<'_>],
+    ) -> Result<Option<Extension<'a>>, PKIXError> {
         for extension in self.iter() {
             let extension = extension?;
             if extension.critical && !recognized.contains(&extension.extn_id) {
@@ -302,14 +302,14 @@ impl<'a> Extensions<'a> {
     /// Extensions from a slice, in its order, encoded into `scratch` and borrowed from it.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small
+    /// [`PKIXError::ASN1`] if `scratch` is too small
     /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), the
     /// slice is empty or an identifier repeats
     /// ([`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated)).
     pub fn from_slice<'s>(
         extensions: &[Extension<'_>],
         scratch: &'s mut [u8],
-    ) -> Result<Extensions<'s>, PkixError> {
+    ) -> Result<Extensions<'s>, PKIXError> {
         let encoded = encode_to_slice(&SequenceOf::from_slice(extensions), scratch)?;
         let mut reader = SliceReader::new(encoded, &Config::DER);
         let extensions = reader.read::<Extensions<'s>>()?;
@@ -331,7 +331,7 @@ impl<'a> Extensions<'a> {
 ///     .finish()?;
 /// assert!(extensions.basic_constraints()?.is_some_and(|bc| bc.is_ca()));
 /// assert!(extensions.key_usage()?.is_some_and(|ku| ku.has(KeyUsage::cRLSign)));
-/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 ///
 /// The first step that fails is reported by [`finish`](Self::finish), and the steps after it
@@ -341,7 +341,7 @@ pub struct ExtensionsBuilder<'s> {
     scratch: Scratch<'s>,
     /// The octets of `scratch` written, the extensions from its start.
     len: usize,
-    error: Option<PkixError>,
+    error: Option<PKIXError>,
 }
 
 impl<'s> ExtensionsBuilder<'s> {
@@ -358,7 +358,7 @@ impl<'s> ExtensionsBuilder<'s> {
     }
 
     /// With the extension `extn_id`, whose value is `value`.
-    pub fn with_value<T: Encode>(mut self, extn_id: Oid<'_>, critical: bool, value: &T) -> Self {
+    pub fn with_value<T: Encode>(mut self, extn_id: OID<'_>, critical: bool, value: &T) -> Self {
         if self.error.is_none() {
             match self.write(&extn_id, critical, value) {
                 Ok(written) => self.len += written,
@@ -403,7 +403,7 @@ impl<'s> ExtensionsBuilder<'s> {
     }
 
     /// With extKeyUsage (Section 4.2.1.12): the purposes, at least one.
-    pub fn with_extended_key_usage(self, critical: bool, purposes: &[Oid<'_>]) -> Self {
+    pub fn with_extended_key_usage(self, critical: bool, purposes: &[OID<'_>]) -> Self {
         self.with_value(ID_CE_EXT_KEY_USAGE, critical, &ExtendedKeyUsage::from_slice(purposes))
     }
 
@@ -425,10 +425,10 @@ impl<'s> ExtensionsBuilder<'s> {
     /// The extensions, borrowed from the scratch.
     ///
     /// # Errors
-    /// The first error of a step: [`PkixError::Asn1`] if the scratch is too small or a value
-    /// breaks a constraint of its type. Otherwise [`PkixError::Asn1`] if there is no
+    /// The first error of a step: [`PKIXError::ASN1`] if the scratch is too small or a value
+    /// breaks a constraint of its type. Otherwise [`PKIXError::ASN1`] if there is no
     /// extension, an identifier repeats, or the scratch has no room for the outer header.
-    pub fn finish(self) -> Result<Extensions<'s>, PkixError> {
+    pub fn finish(self) -> Result<Extensions<'s>, PKIXError> {
         let ExtensionsBuilder { mut scratch, len, error } = self;
         if let Some(error) = error {
             return Err(error);
@@ -455,7 +455,7 @@ impl<'s> ExtensionsBuilder<'s> {
     /// Writes one `Extension` after those written, returning its length.
     fn write<T: Encode>(
         &mut self,
-        extn_id: &Oid<'_>,
+        extn_id: &OID<'_>,
         critical: bool,
         value: &T,
     ) -> Result<usize, crate::asn1::Error> {
@@ -497,7 +497,7 @@ impl Eq for Extensions<'_> {}
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct Extension<'a> {
     /// The extension's identifier.
-    pub extn_id: Oid<'a>,
+    pub extn_id: OID<'a>,
     /// Whether a user that does not recognize the extension must reject the certificate
     /// (Section 4.2).
     #[asn1(default = false, tolerate(encoded_default))]
@@ -508,7 +508,7 @@ pub struct Extension<'a> {
 
 impl<'a> Extension<'a> {
     /// An extension from the DER encoding of its value.
-    pub const fn new(extn_id: Oid<'a>, critical: bool, value_der: &'a [u8]) -> Self {
+    pub const fn new(extn_id: OID<'a>, critical: bool, value_der: &'a [u8]) -> Self {
         Extension { extn_id, critical, extn_value: OctetString::new(value_der) }
     }
 
@@ -518,21 +518,21 @@ impl<'a> Extension<'a> {
     /// [`OctetString`].
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value breaks a rule of its type.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value breaks a rule of its type.
     pub fn from_value<T: Encode>(
-        extn_id: Oid<'a>,
+        extn_id: OID<'a>,
         critical: bool,
         value: &T,
         scratch: &'a mut [u8],
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         Ok(Extension::new(extn_id, critical, encode_to_slice(value, scratch)?))
     }
 
     /// The value, decoded as `T` under strict DER: the whole of `extnValue` must be one `T`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if it is not.
-    pub fn value<T: Decode<'a>>(&self) -> Result<T, PkixError> {
+    /// [`PKIXError::ASN1`] if it is not.
+    pub fn value<T: Decode<'a>>(&self) -> Result<T, PKIXError> {
         let mut reader = SliceReader::new(self.extn_value.as_bytes(), &Config::DER);
         let value = reader.read::<T>()?;
         reader.finish()?;
@@ -592,12 +592,12 @@ impl BasicConstraints {
     /// (Section 4.2.1.9).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small.
+    /// [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_BASIC_CONSTRAINTS, critical, der))
     }
@@ -658,10 +658,10 @@ impl<'a> KeyUsage<'a> {
     /// KeyUsage::cRLSign`), in DER's shortest form, borrowed from `scratch`.
     ///
     /// # Errors
-    /// [`PkixError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
-    pub fn from_bits(bits: u16, scratch: &'a mut [u8; 2]) -> Result<KeyUsage<'a>, PkixError> {
+    /// [`PKIXError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
+    pub fn from_bits(bits: u16, scratch: &'a mut [u8; 2]) -> Result<KeyUsage<'a>, PKIXError> {
         if bits & !Self::ALL != 0 {
-            return Err(PkixError::InvalidForCreation("KeyUsage has nine named bits"));
+            return Err(PKIXError::InvalidForCreation("KeyUsage has nine named bits"));
         }
         Ok(KeyUsage(named_bits_of(bits, scratch)?))
     }
@@ -670,12 +670,12 @@ impl<'a> KeyUsage<'a> {
     /// present, conforming CAs SHOULD mark this extension as critical" (Section 4.2.1.3).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small.
+    /// [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_KEY_USAGE, critical, der))
     }
@@ -686,16 +686,16 @@ impl<'a> KeyUsage<'a> {
 /// for, each an identifier such as [`ID_KP_SERVER_AUTH`](crate::x509::oid::ID_KP_SERVER_AUTH).
 #[derive(Asn1, Clone, Debug)]
 #[asn1(transparent, constraint = "SIZE (1..MAX)")]
-pub struct ExtendedKeyUsage<'a>(pub SequenceOf<'a, Oid<'a>>);
+pub struct ExtendedKeyUsage<'a>(pub SequenceOf<'a, OID<'a>>);
 
 impl<'a> ExtendedKeyUsage<'a> {
     /// The purposes, in order.
-    pub fn iter(&self) -> SequenceOfIter<'a, Oid<'a>> {
+    pub fn iter(&self) -> SequenceOfIter<'a, OID<'a>> {
         self.0.iter()
     }
 
     /// The purposes of a slice, which must not be empty, borrowed from it.
-    pub const fn from_slice(purposes: &'a [Oid<'a>]) -> Self {
+    pub const fn from_slice(purposes: &'a [OID<'a>]) -> Self {
         ExtendedKeyUsage(SequenceOf::from_slice(purposes))
     }
 
@@ -705,8 +705,8 @@ impl<'a> ExtendedKeyUsage<'a> {
     /// so whether it stands for `purpose` is the caller's to decide.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a purpose does not decode.
-    pub fn has(&self, purpose: &Oid<'_>) -> Result<bool, PkixError> {
+    /// [`PKIXError::ASN1`] if a purpose does not decode.
+    pub fn has(&self, purpose: &OID<'_>) -> Result<bool, PKIXError> {
         for listed in self.iter() {
             if listed? == *purpose {
                 return Ok(true);
@@ -718,12 +718,12 @@ impl<'a> ExtendedKeyUsage<'a> {
     /// The value as an extension, its DER encoded into `scratch` and borrowed from it.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or there are no purposes.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or there are no purposes.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_EXT_KEY_USAGE, critical, der))
     }
@@ -751,12 +751,12 @@ impl<'a> CRLNumber<'a> {
     /// [`ID_CE_DELTA_CRL_INDICATOR`].
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the number is negative.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the number is negative.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_CRL_NUMBER, critical, der))
     }
@@ -775,7 +775,7 @@ pub(in crate::x509) fn mask_of(bits: &NamedBits<'_>) -> u16 {
 pub(in crate::x509) fn named_bits_of(
     mask: u16,
     scratch: &mut [u8; 2],
-) -> Result<NamedBits<'_>, PkixError> {
+) -> Result<NamedBits<'_>, PKIXError> {
     let [first, second] = mask.to_le_bytes();
     *scratch = [first, second];
     // DER keeps the bits up to the last asserted one: both octets with named bit 8, which

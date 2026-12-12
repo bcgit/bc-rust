@@ -1,7 +1,7 @@
 //! Status and failure information, RFC 9810 Section 5.2.3.
 
 use crate::asn1::{Asn1, ContentCodec, Error, FixedTag, NamedBits, Rules, Tag, ValueError};
-use crate::cmp::error::CmpError;
+use crate::cmp::error::CMPError;
 use crate::tsp::PKIFreeText;
 
 /// `PKIStatus` (RFC 9810 Section 5.2.3). Another value does not decode.
@@ -148,10 +148,10 @@ impl<'a> PKIFailureInfo<'a> {
     /// The failures of `bits`, encoded into `scratch`.
     ///
     /// # Errors
-    /// [`CmpError::InvalidForCreation`] for a bit the syntax does not name.
-    pub fn from_bits(bits: u32, scratch: &'a mut [u8; 8]) -> Result<Self, CmpError> {
+    /// [`CMPError::InvalidForCreation`] for a bit the syntax does not name.
+    pub fn from_bits(bits: u32, scratch: &'a mut [u8; 8]) -> Result<Self, CMPError> {
         if bits & !Self::ALL != 0 {
-            return Err(CmpError::InvalidForCreation("PKIFailureInfo has 27 named bits"));
+            return Err(CMPError::InvalidForCreation("PKIFailureInfo has 27 named bits"));
         }
         Ok(PKIFailureInfo(NamedBits::from_bits(u64::from(bits), scratch)))
     }

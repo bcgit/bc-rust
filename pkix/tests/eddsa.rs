@@ -13,18 +13,18 @@ use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey, Ed448PublicKey};
 use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey, Ed25519PublicKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Any, Config, ErrorKind, Int, Null, OctetString, Oid, decode_from_slice, encode_to_slice,
+    Any, Config, ErrorKind, Int, Null, OID, OctetString, decode_from_slice, encode_to_slice,
     oid as asn1_oid,
 };
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignedDataBuilder, SignerIdentifier, oid};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignedDataBuilder, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::eddsa::{
-    EdDsaPublicKey, EdDsaVerifierProvider, shake256_512_as, shake256_len_512,
+    EdDSAPublicKey, EdDSAVerifierProvider, shake256_512_as, shake256_len_512,
 };
 use bouncycastle_pkix::operator::{
     AnyKeyVerifierProvider, ContentSigner, ContentVerifier, ContentVerifierProvider,
-    MAX_DIGEST_LEN, OnePassVerifierProvider, OneShotKeySigner, PkixSignatureAlgorithm, WithDigest,
+    MAX_DIGEST_LEN, OnePassVerifierProvider, OneShotKeySigner, PKIXSignatureAlgorithm, WithDigest,
     digest_identifier,
 };
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
@@ -97,7 +97,7 @@ fn the_examples_of_rfc_8410() {
     let der = common::pem_block(RFC_CERTIFICATE, "CERTIFICATE");
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.signature_algorithm, AlgorithmIdentifier::new(x509_oid::ID_ED25519));
-    certificate.verify_signature(&EdDsaVerifierProvider::new(&public)).unwrap();
+    certificate.verify_signature(&EdDSAVerifierProvider::new(&public)).unwrap();
 }
 
 /// OpenSSL's key is read with the public key OpenSSL gives for it and written as it was
@@ -108,7 +108,7 @@ where
     K: ExportablePrivateKey + PartialEq + core::fmt::Debug,
     K: KeyPairGenerator<Error = SignatureError>,
     <K as KeyPairGenerator>::PublicKey:
-        SubjectPublicKey + EdDsaPublicKey + PartialEq + core::fmt::Debug,
+        SubjectPublicKey + EdDSAPublicKey + PartialEq + core::fmt::Debug,
 {
     let (key_der, public_der) = (data(name), data(&format!("{name}-pub")));
     let key: K = PrivateKeyInfo::from_der(&key_der).unwrap().key().unwrap();
@@ -123,7 +123,7 @@ where
     let der = data(&format!("{name}-cert"));
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.tbs().subject_public_key_info, spki_of(&public_der));
-    certificate.verify_signature(&EdDsaVerifierProvider::new(&public)).unwrap();
+    certificate.verify_signature(&EdDSAVerifierProvider::new(&public)).unwrap();
     let any = AnyKeyVerifierProvider::from_certificate(&certificate).unwrap();
     certificate.verify_signature(&any).unwrap();
 
@@ -135,11 +135,11 @@ where
     for bad in [bad_signature, bad_tbs] {
         let certificate = Certificate::from_der(&bad).unwrap();
         for result in [
-            certificate.verify_signature(&EdDsaVerifierProvider::new(&public)),
+            certificate.verify_signature(&EdDSAVerifierProvider::new(&public)),
             certificate.verify_signature(&any),
         ] {
             let failed = SignatureError::SignatureVerificationFailed;
-            assert_eq!(result, Err(PkixError::Signature(failed)));
+            assert_eq!(result, Err(PKIXError::Signature(failed)));
         }
     }
 }
@@ -184,9 +184,9 @@ fn openssl_verifies(der: &[u8], tag: usize) {
 /// algorithm.
 fn made_here<A, SK, PK, H, const SIG_LEN: usize>(pk: &PK, sk: &SK)
 where
-    A: PkixSignatureAlgorithm<SIG_LEN, Digest = H>,
+    A: PKIXSignatureAlgorithm<SIG_LEN, Digest = H>,
     SK: DeterministicOneShotSigningKey<A, SIG_LEN>,
-    PK: SubjectPublicKey + EdDsaPublicKey,
+    PK: SubjectPublicKey + EdDSAPublicKey,
     H: bouncycastle_core::traits::HashOneShot
         + bouncycastle_core::traits::HashAlgParams
         + bouncycastle_core::traits::AlgorithmOID,
@@ -213,20 +213,20 @@ where
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.signature_algorithm, AlgorithmIdentifier::new(PK::ALGORITHM));
     assert_eq!(certificate.signature_value.data().len(), SIG_LEN);
-    certificate.verify_signature(&EdDsaVerifierProvider::new(pk)).unwrap();
+    certificate.verify_signature(&EdDSAVerifierProvider::new(pk)).unwrap();
     let any = AnyKeyVerifierProvider::from_certificate(&certificate).unwrap();
     certificate.verify_signature(&any).unwrap();
     // Not with the value after what is signed, which the algorithm cannot do.
     assert!(matches!(
         any.one_pass_verifier(&certificate.signature_algorithm),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
     openssl_verifies(&der, SIG_LEN);
 
     // A scratch that does not hold what is signed is reported with what was needed.
     let mut short = [0u8; 16];
     let mut spki_again = vec![0u8; PK::SPKI_SCRATCH_LEN];
-    let Err(PkixError::Asn1(error)) = builder(pk.to_spki(&mut spki_again).unwrap())
+    let Err(PKIXError::ASN1(error)) = builder(pk.to_spki(&mut spki_again).unwrap())
         .sign(OneShotKeySigner::<A, _, SIG_LEN>::new(sk, &mut short))
     else {
         panic!("a short scratch")
@@ -246,11 +246,11 @@ where
     let signer = message.signers().next().unwrap().unwrap();
     assert_eq!(signer.digest_algorithm, A::digest_algorithm_identifier().unwrap());
     assert_eq!(signer.signature_algorithm, AlgorithmIdentifier::new(PK::ALGORITHM));
-    message.verify_signer(&signer, &EdDsaVerifierProvider::new(pk)).unwrap();
+    message.verify_signer(&signer, &EdDSAVerifierProvider::new(pk)).unwrap();
     message.verify_signer(&signer, &any).unwrap();
     assert_eq!(
-        signer.verify::<SHA256, _>(&oid::ID_DATA, content, &EdDsaVerifierProvider::new(pk)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        signer.verify::<SHA256, _>(&oid::ID_DATA, content, &EdDSAVerifierProvider::new(pk)),
+        Err(CMSError::DigestAlgorithmMismatch)
     );
 
     // The digest named by its own identifier with no parameters, which RFC 8419 Section
@@ -263,15 +263,15 @@ where
     let message = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     let signer = message.signers().next().unwrap().unwrap();
     assert_eq!(signer.digest_algorithm, digest_identifier::<H>().unwrap());
-    signer.verify::<H, _>(&oid::ID_DATA, content, &EdDsaVerifierProvider::new(pk)).unwrap();
-    message.verify_signer(&signer, &EdDsaVerifierProvider::new(pk)).unwrap();
+    signer.verify::<H, _>(&oid::ID_DATA, content, &EdDSAVerifierProvider::new(pk)).unwrap();
+    message.verify_signer(&signer, &EdDSAVerifierProvider::new(pk)).unwrap();
     message.verify_signer(&signer, &any).unwrap();
 
     let mut bad = out[..len].to_vec();
     *bad.last_mut().unwrap() ^= 0x01;
     let message = ContentInfo::from_ber(&bad, &mut []).unwrap().signed_data().unwrap();
     let signer = message.signers().next().unwrap().unwrap();
-    assert!(matches!(message.verify_signer(&signer, &any), Err(CmsError::Signature(_))));
+    assert!(matches!(message.verify_signer(&signer, &any), Err(CMSError::Signature(_))));
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn what_the_signer_writes_and_the_provider_serves() {
     assert_eq!(value, sk.sign_deterministic(b"in two pieces", &[]).unwrap());
     pk.verify(b"in two pieces", &[], &value).unwrap();
 
-    let provider = EdDsaVerifierProvider::new(&pk);
+    let provider = EdDSAVerifierProvider::new(&pk);
     let ed448 = AlgorithmIdentifier::new(x509_oid::ID_ED448);
     let mut verifier = provider.verifier(&ed448, &value).unwrap();
     verifier.do_update(b"in two pieces");
@@ -308,23 +308,23 @@ fn what_the_signer_writes_and_the_provider_serves() {
         parameters: Some(AlgorithmParameters::Null(Null)),
     };
     for other in [AlgorithmIdentifier::new(x509_oid::ID_ED25519), with_null] {
-        assert!(matches!(provider.verifier(&other, &value), Err(PkixError::AlgorithmMismatch)));
+        assert!(matches!(provider.verifier(&other, &value), Err(PKIXError::AlgorithmMismatch)));
     }
     assert!(matches!(
         provider.verifier(&ed448, &value[1..]),
-        Err(PkixError::Signature(SignatureError::DecodingError(_)))
+        Err(PKIXError::Signature(SignatureError::DecodingError(_)))
     ));
 
     // A key of the other curve is not read as this one, and an unfilled key is not written.
     let key_der = data("ed25519");
     let info = PrivateKeyInfo::from_der(&key_der).unwrap();
-    assert_eq!(info.key::<Ed448PrivateKey>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(info.key::<Ed448PrivateKey>(), Err(PKIXError::AlgorithmMismatch));
     let public_der = data("ed25519-pub");
-    assert_eq!(Ed448PublicKey::from_spki(&spki_of(&public_der)), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(Ed448PublicKey::from_spki(&spki_of(&public_der)), Err(PKIXError::AlgorithmMismatch));
     let mut scratch = [0xA5u8; 64];
     assert!(matches!(
         Ed25519PrivateKey::zeroized().to_private_key_info(&mut scratch),
-        Err(PkixError::InvalidForCreation(_))
+        Err(PKIXError::InvalidForCreation(_))
     ));
     assert_eq!(scratch, [0u8; 64]);
 
@@ -335,7 +335,7 @@ fn what_the_signer_writes_and_the_provider_serves() {
     let info = info.with_public_key(stranger.subject_public_key.clone());
     assert!(matches!(
         info.key::<Ed25519PrivateKey>(),
-        Err(PkixError::Signature(SignatureError::DecodingError(_)))
+        Err(PKIXError::Signature(SignatureError::DecodingError(_)))
     ));
 }
 
@@ -361,7 +361,7 @@ fn ed448s_digest_is_shake256_at_512_bits_by_either_name() {
         ]
     );
 
-    let with = |oid: Oid<'static>, parameters: Option<&'static [u8]>| {
+    let with = |oid: OID<'static>, parameters: Option<&'static [u8]>| {
         let mut identifier = AlgorithmIdentifier::new(oid);
         identifier.parameters =
             parameters.map(|der| AlgorithmParameters::Unknown(Any::from_der(der).unwrap()));
@@ -388,7 +388,7 @@ fn ed448s_digest_is_shake256_at_512_bits_by_either_name() {
         let mut out = [0u8; MAX_DIGEST_LEN];
         assert_eq!(
             shake256_512_as(&refused, content, &mut out),
-            Err(PkixError::AlgorithmMismatch),
+            Err(PKIXError::AlgorithmMismatch),
             "{refused:?}"
         );
     }
@@ -402,7 +402,7 @@ fn an_ed448_key_with_another_keys_public_key_is_refused() {
     let (own, sk) = Ed448PrivateKey::generate(&mut rng).unwrap();
     let (stranger, _) = Ed448PrivateKey::generate(&mut rng).unwrap();
     let (mut scratch, mut spki, mut own_spki) = ([0u8; 59], [0u8; 57], [0u8; 57]);
-    let Err(PkixError::Asn1(error)) = sk.to_private_key_info(&mut scratch[..58]) else {
+    let Err(PKIXError::ASN1(error)) = sk.to_private_key_info(&mut scratch[..58]) else {
         panic!("a short scratch")
     };
     assert_eq!(*error.kind(), ErrorKind::InsufficientSize { required: 59 });
@@ -412,7 +412,7 @@ fn an_ed448_key_with_another_keys_public_key_is_refused() {
     let stranger = stranger.to_spki(&mut spki).unwrap().subject_public_key.clone();
     assert!(matches!(
         info.with_public_key(stranger).key::<Ed448PrivateKey>(),
-        Err(PkixError::Signature(SignatureError::DecodingError(_)))
+        Err(PKIXError::Signature(SignatureError::DecodingError(_)))
     ));
 }
 
@@ -441,7 +441,7 @@ fn the_one_shot_signer_gathers_what_is_signed() {
     gathering.do_update(b"fghi");
     gathering.do_update(b"j");
     let mut untouched = [0xA5u8; 64];
-    let Err(PkixError::Asn1(error)) = gathering.do_final_out(&mut untouched) else {
+    let Err(PKIXError::ASN1(error)) = gathering.do_final_out(&mut untouched) else {
         panic!("more than the scratch holds")
     };
     assert_eq!(*error.kind(), ErrorKind::InsufficientSize { required: 10 });

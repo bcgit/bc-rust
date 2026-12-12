@@ -3,14 +3,14 @@
 
 use core::fmt;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Asn1, BitString, Config, Encode, OctetString, SetOf, SliceReader, Tag, Writer, encode_to_slice,
 };
 use crate::cms::Attribute;
 use crate::operator::{PasswordDecryptor, PasswordEncryptor, zeroized_on_error};
-use crate::pkcs::algorithms::Pkcs8PrivateKey;
+use crate::pkcs::algorithms::PKCS8PrivateKey;
 use crate::x509::AlgorithmIdentifier;
 
 /// `OneAsymmetricKey ::= SEQUENCE { version Version, privateKeyAlgorithm
@@ -81,17 +81,17 @@ impl<'a> PrivateKeyInfo<'a> {
     /// The private key, as a key type that is read from one.
     ///
     /// # Errors
-    /// As [`Pkcs8PrivateKey::from_private_key_info`].
-    pub fn key<K: Pkcs8PrivateKey>(&self) -> Result<K, PkixError> {
+    /// As [`PKCS8PrivateKey::from_private_key_info`].
+    pub fn key<K: PKCS8PrivateKey>(&self) -> Result<K, PKIXError> {
         K::from_private_key_info(self)
     }
 
     /// Decodes a DER `PrivateKeyInfo`, the whole of `der`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a version that does not
+    /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a version that does not
     /// cover the fields present, and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
         Self::from_ber_with(der, &Config::DER)
     }
 
@@ -100,7 +100,7 @@ impl<'a> PrivateKeyInfo<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` allows.
-    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PKIXError> {
         let mut reader = SliceReader::new(der, config);
         let key = reader.read::<Self>()?;
         reader.finish()?;
@@ -110,8 +110,8 @@ impl<'a> PrivateKeyInfo<'a> {
     /// The length of the DER encoding.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a value cannot be encoded.
-    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PKIXError> {
         Ok(Encode::encoded_len(self)?)
     }
 
@@ -119,9 +119,9 @@ impl<'a> PrivateKeyInfo<'a> {
     /// error, and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len) or a
+    /// [`PKIXError::ASN1`] if `out` is shorter than [`encoded_len`](Self::encoded_len) or a
     /// value cannot be encoded.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         out.fill(0);
         match encode_to_slice(self, out).map(<[u8]>::len) {
             Ok(len) => Ok(len),
@@ -142,13 +142,13 @@ impl PrivateKeyInfo<'_> {
     /// returning.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `out` is too small or a value cannot be encoded, and the
+    /// [`PKIXError::ASN1`] if `out` is too small or a value cannot be encoded, and the
     /// encryptor's errors.
     pub fn encrypt_out<'s>(
         &self,
         encryptor: impl PasswordEncryptor<'s>,
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         zeroized_on_error(out, |out| {
             let plain_len = Encode::encoded_len(self)?;
             let algorithm = encryptor.algorithm_identifier();
@@ -176,7 +176,7 @@ impl PrivateKeyInfo<'_> {
             let result = encryptor.encrypt_out(plain, target);
             plain.fill(0);
             if result? != encrypted_len {
-                return Err(PkixError::InvalidForCreation(
+                return Err(PKIXError::InvalidForCreation(
                     "an encryptor that did not write the length it gave",
                 ));
             }
@@ -213,8 +213,8 @@ impl<'a> EncryptedPrivateKeyInfo<'a> {
     /// Decodes a DER `EncryptedPrivateKeyInfo`, the whole of `der`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+    /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
         let mut reader = SliceReader::new(der, &Config::DER);
         let key = reader.read::<Self>()?;
         reader.finish()?;
@@ -234,7 +234,7 @@ impl<'a> EncryptedPrivateKeyInfo<'a> {
         &self,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         decryptor.decrypt_out(&self.encryption_algorithm, self.encrypted_data.as_bytes(), out)
     }
 }

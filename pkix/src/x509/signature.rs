@@ -3,7 +3,7 @@
 
 use crate::asn1::{BitString, Int, NO_IMPLICIT_SETS};
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::operator::{ContentSigner, sign_encoded, zeroized_on_error};
 use crate::operator::{ContentVerifierProvider, verify_signed};
 use crate::x509::certificate::{Certificate, SubjectPublicKeyInfo, TBSCertificate, Validity};
@@ -22,23 +22,23 @@ impl<'a> Certificate<'a> {
     /// decoded. Nothing else about the certificate is checked.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
-    /// [`PkixError::NoSignedBytes`] on a certificate built rather than decoded, and
-    /// [`PkixError::Signature`] when the value is not the algorithm's form or does not
+    /// [`PKIXError::AlgorithmMismatch`], [`PKIXError::UnusedBitsInSignature`],
+    /// [`PKIXError::NoSignedBytes`] on a certificate built rather than decoded, and
+    /// [`PKIXError::Signature`] when the value is not the algorithm's form or does not
     /// verify.
     pub fn verify_signature<P: ContentVerifierProvider>(
         &self,
         provider: &P,
-    ) -> Result<(), PkixError> {
+    ) -> Result<(), PKIXError> {
         if self.signature_algorithm != self.tbs().signature {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         if self.signature_value.unused_bits() != 0 {
-            return Err(PkixError::UnusedBitsInSignature);
+            return Err(PKIXError::UnusedBitsInSignature);
         }
         let signed = self.tbs_raw();
         if signed.is_empty() {
-            return Err(PkixError::NoSignedBytes);
+            return Err(PKIXError::NoSignedBytes);
         }
         let value = self.signature_value.data();
         verify_signed(provider, &self.signature_algorithm, signed, NO_IMPLICIT_SETS, value)
@@ -56,16 +56,16 @@ impl<'a> Certificate<'a> {
 /// (Section 4.1.2.2). The profile's structural rules are the types' own.
 ///
 /// # Errors
-/// [`PkixError::AlgorithmMismatch`] if `tbs.signature` is not the signer's identifier,
-/// [`PkixError::InvalidForCreation`] for the refusals above, [`PkixError::Signature`] from the
-/// signer, and [`PkixError::Asn1`] if `out` is too small
+/// [`PKIXError::AlgorithmMismatch`] if `tbs.signature` is not the signer's identifier,
+/// [`PKIXError::InvalidForCreation`] for the refusals above, [`PKIXError::Signature`] from the
+/// signer, and [`PKIXError::ASN1`] if `out` is too small
 /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)) or a
 /// value cannot be encoded.
 pub fn sign_tbs_certificate_out<S: ContentSigner>(
     tbs: &TBSCertificate<'_>,
     signer: S,
     out: &mut [u8],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     zeroized_on_error(out, |out| sign_into(tbs, signer, out))
 }
 
@@ -73,16 +73,16 @@ fn sign_into<S: ContentSigner>(
     tbs: &TBSCertificate<'_>,
     signer: S,
     out: &mut [u8],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     let identifier = signer.algorithm_identifier();
     if tbs.signature != identifier {
-        return Err(PkixError::AlgorithmMismatch);
+        return Err(PKIXError::AlgorithmMismatch);
     }
     if tbs.issuer.is_empty() {
-        return Err(PkixError::InvalidForCreation("the issuer name is empty"));
+        return Err(PKIXError::InvalidForCreation("the issuer name is empty"));
     }
     if !tbs.serial_number_is_conforming() {
-        return Err(PkixError::InvalidForCreation(
+        return Err(PKIXError::InvalidForCreation(
             "the serial number is not a positive integer of at most 20 octets",
         ));
     }
@@ -127,7 +127,7 @@ fn sign_into<S: ContentSigner>(
 /// let certificate = Certificate::from_der(&der)?;
 /// assert_eq!(certificate.signature_algorithm.algorithm, oid::ECDSA_WITH_SHA256);
 /// certificate.verify_signature(&KeyVerifierProvider::new(&pk))?;
-/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct CertificateBuilder<'a> {
@@ -181,8 +181,8 @@ impl<'a> CertificateBuilder<'a> {
     /// refusals.
     ///
     /// # Errors
-    /// As [`sign_tbs_certificate_out`], less [`PkixError::AlgorithmMismatch`].
-    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PkixError> {
+    /// As [`sign_tbs_certificate_out`], less [`PKIXError::AlgorithmMismatch`].
+    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PKIXError> {
         sign_tbs_certificate_out(&self.tbs(&signer), signer, out)
     }
 
@@ -192,7 +192,7 @@ impl<'a> CertificateBuilder<'a> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PkixError> {
+    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PKIXError> {
         let tbs = self.tbs(&signer);
         let capacity = crate::operator::signed_capacity(tbs.encoded_len()?, &signer, 0)?;
         crate::operator::written(capacity, |out| sign_tbs_certificate_out(&tbs, signer, out))

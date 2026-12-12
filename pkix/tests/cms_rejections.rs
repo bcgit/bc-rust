@@ -4,7 +4,7 @@
 mod common;
 
 use bouncycastle_pkix::asn1::ErrorKind;
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignedAttributes, SignerIdentifier, oid};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignedAttributes, SignerIdentifier, oid};
 use bouncycastle_pkix::x509::oid as x509_oid;
 use common::{algorithm, oid as oid_tlv, seq, set, tlv};
 
@@ -43,9 +43,9 @@ fn attribute(id: &[u8], values: &[&[u8]]) -> Vec<u8> {
     seq(&[&oid_tlv(id), &set(values)])
 }
 
-fn kind(result: Result<ContentInfo<'_>, CmsError>) -> ErrorKind {
+fn kind(result: Result<ContentInfo<'_>, CMSError>) -> ErrorKind {
     match result {
-        Err(CmsError::Asn1(e)) => e.kind().clone(),
+        Err(CMSError::ASN1(e)) => e.kind().clone(),
         other => panic!("expected an ASN.1 error, got {other:?}"),
     }
 }
@@ -55,7 +55,7 @@ fn another_content_type_is_not_signed_data() {
     let der = seq(&[&oid_tlv(oid::ID_DATA.as_bytes()), &tlv(0xA0, &tlv(0x04, b"x"))]);
     let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_DATA);
-    assert_eq!(info.signed_data().err(), Some(CmsError::NotSignedData));
+    assert_eq!(info.signed_data().err(), Some(CMSError::NotSignedData));
     let mut trailing = der.clone();
     trailing.push(0);
     assert_eq!(kind(ContentInfo::from_ber(&trailing, &mut [])), ErrorKind::TrailingData);
@@ -119,7 +119,7 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     assert!(attributes.get(&oid::ID_SIGNING_TIME).unwrap().is_none());
     // der_for_signature needs the SET header and the contents.
     let mut small = vec![0u8; sorted.len()];
-    assert!(matches!(attributes.der_for_signature(&mut small), Err(CmsError::Asn1(_))));
+    assert!(matches!(attributes.der_for_signature(&mut small), Err(CMSError::ASN1(_))));
     let mut enough = vec![0u8; sorted.len() + 2];
     assert_eq!(attributes.der_for_signature(&mut enough).unwrap(), sorted.len() + 2);
     assert_eq!(enough, set(&[&sorted]));
@@ -133,14 +133,14 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     let attributes = s.signed_attrs.as_ref().unwrap();
-    assert_eq!(attributes.content_type().err(), Some(CmsError::AttributeValueCount));
+    assert_eq!(attributes.content_type().err(), Some(CMSError::AttributeValueCount));
     let der = message(&signer(1, &by_ias, Some(&content_type)));
     let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
     let attributes = s.signed_attrs.as_ref().unwrap();
     assert_eq!(
         attributes.message_digest().err(),
-        Some(CmsError::MissingAttribute("message-digest"))
+        Some(CMSError::MissingAttribute("message-digest"))
     );
     // A content-type whose value is not an OBJECT IDENTIFIER.
     let wrong =
@@ -149,7 +149,7 @@ fn signed_attributes_must_be_non_empty_sorted_and_single_valued() {
     let der = message(&signer(1, &by_ias, Some(&wrong)));
     let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let s = signed.signers().next().unwrap().unwrap();
-    assert!(matches!(s.signed_attrs.as_ref().unwrap().content_type(), Err(CmsError::Asn1(_))));
+    assert!(matches!(s.signed_attrs.as_ref().unwrap().content_type(), Err(CMSError::ASN1(_))));
     let _: Option<&SignedAttributes<'_>> = s.signed_attrs.as_ref();
 }
 
@@ -167,7 +167,7 @@ fn a_version_above_5_is_refused() {
     ]);
     let der = seq(&[&oid_tlv(oid::ID_SIGNED_DATA.as_bytes()), &tlv(0xA0, &signed_data)]);
     let info = ContentInfo::from_ber(&der, &mut []).unwrap();
-    assert!(matches!(info.signed_data(), Err(CmsError::Asn1(_))));
+    assert!(matches!(info.signed_data(), Err(CMSError::ASN1(_))));
     // Version 3, no signers, no content: the degenerate case decodes.
     let signed_data = seq(&[
         &tlv(0x02, &[3]),

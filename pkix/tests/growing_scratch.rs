@@ -15,7 +15,7 @@ use bouncycastle_pkix::cms::{
 };
 use bouncycastle_pkix::operator::DeterministicKeySigner;
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::x509::{
     BasicConstraints, ExtensionsBuilder, KeyUsage, NameBuilder, oid as x509_oid,
@@ -106,22 +106,22 @@ fn signed_data() {
 fn enveloped_and_authenticated_enveloped_data() {
     let mut rng = DefaultRNG::default();
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
-    let wrap = AesKeyWrap::<16>::from_key_material(&kek).unwrap();
+    let wrap = AESKeyWrap::<16>::from_key_material(&kek).unwrap();
     let ids: Vec<Vec<u8>> = (0..8u8).map(|i| vec![i; 200]).collect();
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
 
     for len in [0usize, 1, 16, 100_000] {
         let content = vec![0xC3u8; len];
         let mut fixed = vec![0u8; len + 8192];
 
-        let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+        let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
         let mut builder = EnvelopedDataBuilder::new(&mut fixed);
         for id in &ids {
             builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
         }
         let expected_len = builder.finish(&content, encryptor).unwrap().len();
         let mut scratch = Vec::new();
-        let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+        let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
         let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
         for id in &ids {
             builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
@@ -135,14 +135,14 @@ fn enveloped_and_authenticated_enveloped_data() {
             assert_eq!(enveloped.decrypt(&recipient, &wrap, &provider).unwrap(), content);
         }
 
-        let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+        let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
         let mut builder = AuthEnvelopedDataBuilder::new(&mut fixed).with_content_type_attribute();
         for id in &ids {
             builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
         }
         let expected_len = builder.finish(&content, encryptor).unwrap().len();
         let mut scratch = vec![0xFF; 3];
-        let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+        let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
         let mut builder =
             AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
         for id in &ids {

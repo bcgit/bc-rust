@@ -12,18 +12,18 @@ use bouncycastle_digest::sha2::{SHA256, SHA384};
 use bouncycastle_ec::P256;
 use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::x25519::{X25519, X25519PrivateKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{
     ContentInfo, EnvelopedDataBuilder, Recipient, RecipientInfo, SignerIdentifier,
 };
 use bouncycastle_pkix::operator::KeyAgreeKeyWrapper;
-use bouncycastle_pkix::operator::aes::{AesInputDecryptorProvider, AesMode, AesOutputEncryptor};
-use bouncycastle_pkix::operator::ecdh::EcdhKeyWrapper;
+use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
+use bouncycastle_pkix::operator::ecdh::ECDHKeyWrapper;
 use bouncycastle_pkix::operator::key_agree::{
-    KeyAgreeHash, KeyAgreeKdf, KeyAgreePrivateKey, KeyAgreeRecipientKeyUnwrapper,
+    KeyAgreeHash, KeyAgreeKDF, KeyAgreePrivateKey, KeyAgreeRecipientKeyUnwrapper,
 };
-use bouncycastle_pkix::operator::xdh::{Hkdf, XdhKeyWrapper};
+use bouncycastle_pkix::operator::xdh::{XDH_HKDF, XDHKeyWrapper};
 use bouncycastle_pkix::x509::AlgorithmIdentifier;
 use bouncycastle_rng::DefaultRNG;
 
@@ -55,18 +55,18 @@ impl<K: KeyAgreePrivateKey> KeyAgreePrivateKey for TokenKey<K> {
     fn derive_kek_out(
         &self,
         originator: &[u8],
-        kdf: &KeyAgreeKdf<'_>,
+        kdf: &KeyAgreeKDF<'_>,
         kek: &mut dyn KeyMaterialTrait,
-    ) -> Result<(), PkixError> {
+    ) -> Result<(), PKIXError> {
         let request = match *kdf {
-            KeyAgreeKdf::X963 { hash, shared_info } => Request {
+            KeyAgreeKDF::X963 { hash, shared_info } => Request {
                 hkdf: false,
                 hash,
                 salt: None,
                 info: shared_info.to_vec(),
                 kek_len: kek.capacity(),
             },
-            KeyAgreeKdf::Hkdf { hash, salt, info } => Request {
+            KeyAgreeKDF::HKDF { hash, salt, info } => Request {
                 hkdf: true,
                 hash,
                 salt: salt.map(<[u8]>::to_vec),
@@ -75,13 +75,13 @@ impl<K: KeyAgreePrivateKey> KeyAgreePrivateKey for TokenKey<K> {
             },
         };
         let rebuilt = if request.hkdf {
-            KeyAgreeKdf::Hkdf {
+            KeyAgreeKDF::HKDF {
                 hash: request.hash,
                 salt: request.salt.as_deref(),
                 info: &request.info,
             }
         } else {
-            KeyAgreeKdf::X963 { hash: request.hash, shared_info: &request.info }
+            KeyAgreeKDF::X963 { hash: request.hash, shared_info: &request.info }
         };
         let result = self.inside.derive_kek_out(originator, &rebuilt, kek);
         self.requests.borrow_mut().push(request);
@@ -92,7 +92,7 @@ impl<K: KeyAgreePrivateKey> KeyAgreePrivateKey for TokenKey<K> {
 fn message(wrapper: &impl KeyAgreeKeyWrapper) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 1024];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_key_agree_recipient(&rid, wrapper, &encryptor).unwrap();
@@ -111,7 +111,7 @@ fn open<K: KeyAgreePrivateKey>(message: &[u8], token: &TokenKey<K>) -> Vec<u8> {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = vec![0u8; message.len()];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(token);
     let len = enveloped
         .decrypt_out(
@@ -137,14 +137,14 @@ fn ends_with_kek_bits(info: &[u8], bits: u32) -> bool {
 fn an_ec_token_key_opens_a_message() {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
-    let wrapper = EcdhKeyWrapper::<P256, SHA384, 32>::new(&pk, &mut rng).unwrap().with_ukm(UKM);
+    let wrapper = ECDHKeyWrapper::<P256, SHA384, 32>::new(&pk, &mut rng).unwrap().with_ukm(UKM);
     let token = TokenKey { inside: sk, requests: RefCell::new(Vec::new()) };
     assert_eq!(open(&message(&wrapper), &token), CONTENT);
 
     let requests = token.requests.borrow();
     let [request] = requests.as_slice() else { panic!("one derivation") };
     assert!(!request.hkdf);
-    assert_eq!(request.hash, KeyAgreeHash::Sha384);
+    assert_eq!(request.hash, KeyAgreeHash::SHA384);
     assert_eq!(request.kek_len, 32);
     assert!(ends_with_kek_bits(&request.info, 256));
     // The user keying material is in the SharedInfo, as entityUInfo.
@@ -157,15 +157,15 @@ fn an_x25519_token_key_opens_a_message() {
     let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
     let token = TokenKey { inside: sk, requests: RefCell::new(Vec::new()) };
 
-    let wrapper = XdhKeyWrapper::<X25519, Hkdf<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
     assert_eq!(open(&message(&wrapper.with_ukm(UKM)), &token), CONTENT);
-    let wrapper = XdhKeyWrapper::<X25519, Hkdf<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
     assert_eq!(open(&message(&wrapper), &token), CONTENT);
 
     let requests = token.requests.borrow();
     let [with_ukm, without] = requests.as_slice() else { panic!("two derivations") };
     assert!(with_ukm.hkdf && without.hkdf);
-    assert_eq!(with_ukm.hash, KeyAgreeHash::Sha256);
+    assert_eq!(with_ukm.hash, KeyAgreeHash::SHA256);
     assert_eq!(with_ukm.kek_len, 16);
     // RFC 8418 Section 2.2: the ukm is the salt as well as the entityUInfo.
     assert_eq!(with_ukm.salt.as_deref(), Some(UKM));

@@ -4,7 +4,7 @@ use crate::asn1::codec::{Header, Identifier};
 use crate::asn1::stream::{EventSource, StepKind, Tokenizer};
 use crate::asn1::{
     Any, Asn1, Config, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag, ImplicitStrings, Int,
-    NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OctetString, Oid, Rules, SetOf, SetOfIter, SliceReader,
+    NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OID, OctetString, Rules, SetOf, SetOfIter, SliceReader,
     Tag, Tolerance, Tolerances, ValueCount, ValuesAsRead, Writer, definite_out,
     has_constructed_strings, is_der_form_of_set, write_der_form_of_set,
 };
@@ -12,7 +12,7 @@ use crate::x509::{
     AlgorithmIdentifier, Certificate, CertificateList, Name, TBSCertificate, Time, oid as x509_oid,
 };
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{
     ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_ENCRYPTED_DATA, ID_ENVELOPED_DATA,
     ID_MESSAGE_DIGEST, ID_SIGNED_DATA, ID_SIGNING_TIME,
@@ -23,7 +23,7 @@ use crate::cms::oid::{
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct ContentInfo<'a> {
     /// The content type; [`ID_SIGNED_DATA`] for signed-data.
-    pub content_type: Oid<'a>,
+    pub content_type: OID<'a>,
     /// The content, as encoded.
     #[asn1(explicit = 0)]
     pub content: Any<'a>,
@@ -74,10 +74,10 @@ impl<'a> ContentInfo<'a> {
     /// refused.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] for anything the BER rules refuse and trailing bytes, with
+    /// [`CMSError::ASN1`] for anything the BER rules refuse and trailing bytes, with
     /// [`ErrorKind::InsufficientSize`] for a `scratch` that is too short.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, CmsError> {
-        fn read<'a>(ber: &'a [u8]) -> Result<ContentInfo<'a>, CmsError> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, CMSError> {
+        fn read<'a>(ber: &'a [u8]) -> Result<ContentInfo<'a>, CMSError> {
             let mut reader = SliceReader::new(ber, &Config::BER);
             let info = reader.read::<ContentInfo<'a>>()?;
             reader.finish()?;
@@ -113,7 +113,7 @@ impl<'a> ContentInfo<'a> {
     pub fn from_ber_vec_backed(
         ber: &'a [u8],
         scratch: &'a mut alloc::vec::Vec<u8>,
-    ) -> Result<Self, CmsError> {
+    ) -> Result<Self, CMSError> {
         scratch.clear();
         scratch.resize(crate::asn1::definite_len(ber.len()), 0);
         Self::from_ber(ber, scratch)
@@ -122,11 +122,11 @@ impl<'a> ContentInfo<'a> {
     /// The content as signed-data.
     ///
     /// # Errors
-    /// [`CmsError::NotSignedData`] if `contentType` is not `id-signedData`, [`CmsError::Asn1`]
+    /// [`CMSError::NotSignedData`] if `contentType` is not `id-signedData`, [`CMSError::ASN1`]
     /// if the content is not a `SignedData`.
-    pub fn signed_data(&self) -> Result<SignedData<'a>, CmsError> {
+    pub fn signed_data(&self) -> Result<SignedData<'a>, CMSError> {
         if self.content_type != ID_SIGNED_DATA {
-            return Err(CmsError::NotSignedData);
+            return Err(CMSError::NotSignedData);
         }
         // The content is the SignedData TLV itself.
         let mut reader =
@@ -177,7 +177,7 @@ impl<'a> SignedData<'a> {
 
     /// The X.509 certificates of the `certificates` field, in order, skipping the other
     /// certificate forms.
-    pub fn certificates(&self) -> impl Iterator<Item = Result<Certificate<'a>, CmsError>> + '_ {
+    pub fn certificates(&self) -> impl Iterator<Item = Result<Certificate<'a>, CMSError>> + '_ {
         self.certificates.iter().flat_map(|set| set.iter()).filter_map(|choice| match choice {
             Ok(CertificateChoices::Certificate(cert)) => Some(Ok(cert)),
             Ok(CertificateChoices::Unknown(_)) => None,
@@ -186,9 +186,9 @@ impl<'a> SignedData<'a> {
     }
 
     /// The CRLs of the `crls` field, in order, skipping the other revocation formats.
-    pub fn crls(&self) -> impl Iterator<Item = Result<CertificateList<'a>, CmsError>> + '_ {
+    pub fn crls(&self) -> impl Iterator<Item = Result<CertificateList<'a>, CMSError>> + '_ {
         self.crls.iter().flat_map(|set| set.iter()).filter_map(|choice| match choice {
-            Ok(RevocationInfoChoice::Crl(crl)) => Some(Ok(crl)),
+            Ok(RevocationInfoChoice::CRL(crl)) => Some(Ok(crl)),
             Ok(RevocationInfoChoice::Unknown(_)) => None,
             Err(e) => Some(Err(e.into())),
         })
@@ -198,11 +198,11 @@ impl<'a> SignedData<'a> {
     /// and serial number, or by the value of its subjectKeyIdentifier extension (Section 5.3).
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if a certificate or its extensions do not decode.
+    /// [`CMSError::ASN1`] if a certificate or its extensions do not decode.
     pub fn find_certificate(
         &self,
         sid: &SignerIdentifier<'_>,
-    ) -> Result<Option<Certificate<'a>>, CmsError> {
+    ) -> Result<Option<Certificate<'a>>, CMSError> {
         find_certificate(&self.certificates, sid)
     }
 }
@@ -211,7 +211,7 @@ impl<'a> SignedData<'a> {
 pub(in crate::cms) fn find_certificate<'a>(
     certificates: &Option<SetOf<'a, CertificateChoices<'a>>>,
     sid: &SignerIdentifier<'_>,
-) -> Result<Option<Certificate<'a>>, CmsError> {
+) -> Result<Option<Certificate<'a>>, CMSError> {
     for choice in certificates.iter().flat_map(|set| set.iter()) {
         let CertificateChoices::Certificate(certificate) = choice? else { continue };
         let tbs = certificate.tbs();
@@ -235,7 +235,7 @@ pub(in crate::cms) fn find_certificate<'a>(
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct EncapsulatedContentInfo<'a> {
     /// The content's type; `id-data` for arbitrary octets.
-    pub e_content_type: Oid<'a>,
+    pub e_content_type: OID<'a>,
     /// The content, absent for an external signature.
     #[asn1(explicit = 0)]
     pub e_content: Option<OctetString<'a>>,
@@ -265,7 +265,7 @@ pub enum CertificateChoices<'a> {
 #[allow(clippy::large_enum_variant)]
 pub enum RevocationInfoChoice<'a> {
     /// `crl CertificateList`.
-    Crl(CertificateList<'a>),
+    CRL(CertificateList<'a>),
     /// Any other alternative, with its tag.
     Unknown(Any<'a>),
 }
@@ -332,10 +332,10 @@ impl<'a> SignerIdentifier<'a> {
     /// extension (RFC 5280 Section 4.2.1.2), or `None` if it has no such extension.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if the certificate's extensions, or that one's value, do not decode.
+    /// [`CMSError::ASN1`] if the certificate's extensions, or that one's value, do not decode.
     pub fn from_certificate_key_identifier(
         certificate: &Certificate<'a>,
-    ) -> Result<Option<Self>, CmsError> {
+    ) -> Result<Option<Self>, CMSError> {
         Ok(subject_key_identifier(certificate.tbs())?.map(SignerIdentifier::SubjectKeyIdentifier))
     }
 }
@@ -343,7 +343,7 @@ impl<'a> SignerIdentifier<'a> {
 /// The value of `tbs`'s subjectKeyIdentifier extension, if it has one.
 fn subject_key_identifier<'a>(
     tbs: &TBSCertificate<'a>,
-) -> Result<Option<OctetString<'a>>, CmsError> {
+) -> Result<Option<OctetString<'a>>, CMSError> {
     let Some(extensions) = &tbs.extensions else { return Ok(None) };
     match extensions.get(&x509_oid::ID_CE_SUBJECT_KEY_IDENTIFIER)? {
         Some(extension) => Ok(Some(extension.value()?)),
@@ -366,7 +366,7 @@ pub struct IssuerAndSerialNumber<'a> {
 #[derive(Asn1, Clone, Debug)]
 pub struct Attribute<'a> {
     /// The attribute's type.
-    pub attr_type: Oid<'a>,
+    pub attr_type: OID<'a>,
     /// Its values, each as encoded.
     pub attr_values: SetOf<'a, Any<'a>>,
 }
@@ -376,15 +376,15 @@ impl<'a> Attribute<'a> {
     /// message-digest attributes must (Sections 11.1 and 11.2).
     ///
     /// # Errors
-    /// [`CmsError::AttributeValueCount`] for none or several, [`CmsError::Asn1`] if the value
+    /// [`CMSError::AttributeValueCount`] for none or several, [`CMSError::ASN1`] if the value
     /// does not decode.
-    pub fn single_value(&self) -> Result<Any<'a>, CmsError> {
+    pub fn single_value(&self) -> Result<Any<'a>, CMSError> {
         if self.attr_values.len() != 1 {
-            return Err(CmsError::AttributeValueCount);
+            return Err(CMSError::AttributeValueCount);
         }
         match self.attr_values.iter().next() {
             Some(value) => Ok(value?),
-            None => Err(CmsError::AttributeValueCount),
+            None => Err(CMSError::AttributeValueCount),
         }
     }
 }
@@ -431,8 +431,8 @@ impl<'a> SignedAttributes<'a> {
     /// The attribute of type `id`, if present.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if an attribute before it does not decode.
-    pub fn get(&self, id: &Oid<'_>) -> Result<Option<Attribute<'a>>, CmsError> {
+    /// [`CMSError::ASN1`] if an attribute before it does not decode.
+    pub fn get(&self, id: &OID<'_>) -> Result<Option<Attribute<'a>>, CMSError> {
         for attribute in self.iter() {
             let attribute = attribute?;
             if attribute.attr_type == *id {
@@ -445,11 +445,11 @@ impl<'a> SignedAttributes<'a> {
     /// The content-type attribute's value (Section 11.1).
     ///
     /// # Errors
-    /// [`CmsError::MissingAttribute`] if absent, [`CmsError::AttributeValueCount`] if it has
-    /// other than one value, [`CmsError::Asn1`] if the value is not an OBJECT IDENTIFIER.
-    pub fn content_type(&self) -> Result<Oid<'a>, CmsError> {
+    /// [`CMSError::MissingAttribute`] if absent, [`CMSError::AttributeValueCount`] if it has
+    /// other than one value, [`CMSError::ASN1`] if the value is not an OBJECT IDENTIFIER.
+    pub fn content_type(&self) -> Result<OID<'a>, CMSError> {
         let attribute =
-            self.get(&ID_CONTENT_TYPE)?.ok_or(CmsError::MissingAttribute("content-type"))?;
+            self.get(&ID_CONTENT_TYPE)?.ok_or(CMSError::MissingAttribute("content-type"))?;
         decode_value(&attribute.single_value()?, self.is_der_form())
     }
 
@@ -457,9 +457,9 @@ impl<'a> SignedAttributes<'a> {
     /// at which the signer "(purportedly) performed the signing process".
     ///
     /// # Errors
-    /// [`CmsError::AttributeValueCount`] if it has other than one value, [`CmsError::Asn1`]
+    /// [`CMSError::AttributeValueCount`] if it has other than one value, [`CMSError::ASN1`]
     /// if the value is not a `Time`.
-    pub fn signing_time(&self) -> Result<Option<Time>, CmsError> {
+    pub fn signing_time(&self) -> Result<Option<Time>, CMSError> {
         match self.get(&ID_SIGNING_TIME)? {
             Some(attribute) => {
                 Ok(Some(decode_value(&attribute.single_value()?, self.is_der_form())?))
@@ -471,11 +471,11 @@ impl<'a> SignedAttributes<'a> {
     /// The message-digest attribute's value (Section 11.2).
     ///
     /// # Errors
-    /// [`CmsError::MissingAttribute`] if absent, [`CmsError::AttributeValueCount`] if it has
-    /// other than one value, [`CmsError::Asn1`] if the value is not an OCTET STRING.
-    pub fn message_digest(&self) -> Result<OctetString<'a>, CmsError> {
+    /// [`CMSError::MissingAttribute`] if absent, [`CMSError::AttributeValueCount`] if it has
+    /// other than one value, [`CMSError::ASN1`] if the value is not an OCTET STRING.
+    pub fn message_digest(&self) -> Result<OctetString<'a>, CMSError> {
         let attribute =
-            self.get(&ID_MESSAGE_DIGEST)?.ok_or(CmsError::MissingAttribute("message-digest"))?;
+            self.get(&ID_MESSAGE_DIGEST)?.ok_or(CMSError::MissingAttribute("message-digest"))?;
         decode_value(&attribute.single_value()?, self.is_der_form())
     }
 
@@ -490,9 +490,9 @@ impl<'a> SignedAttributes<'a> {
     /// put in order.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] as [`write_der_form`](crate::asn1::write_der_form), for
+    /// [`CMSError::ASN1`] as [`write_der_form`](crate::asn1::write_der_form), for
     /// attributes that are not DER.
-    pub fn write_der_for_signature(&self, sink: &mut dyn FnMut(&[u8])) -> Result<(), CmsError> {
+    pub fn write_der_for_signature(&self, sink: &mut dyn FnMut(&[u8])) -> Result<(), CMSError> {
         if self.is_der_form() {
             let (header, header_len) = self.header_for_signature();
             sink(header.get(..header_len).unwrap_or(&[]));
@@ -530,10 +530,10 @@ impl<'a> SignedAttributes<'a> {
     /// the front of `out`, zeroized first, and returns its length.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with
+    /// [`CMSError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if `out`
     /// is too small, with nothing written.
-    pub fn der_for_signature(&self, out: &mut [u8]) -> Result<usize, CmsError> {
+    pub fn der_for_signature(&self, out: &mut [u8]) -> Result<usize, CMSError> {
         out.fill(0);
         let mut required = 0usize;
         self.write_der_for_signature(&mut |piece| {
@@ -552,7 +552,7 @@ impl<'a> SignedAttributes<'a> {
 }
 
 /// `value` as a `T`, under DER when the attributes it is of are in it.
-fn decode_value<'a, T: crate::asn1::Decode<'a>>(value: &Any<'a>, der: bool) -> Result<T, CmsError> {
+fn decode_value<'a, T: crate::asn1::Decode<'a>>(value: &Any<'a>, der: bool) -> Result<T, CMSError> {
     let config = if der { &Config::DER } else { &Config::BER };
     let mut reader = SliceReader::with_base(value.raw(), value.header().offset(), config);
     let decoded = reader.read::<T>()?;
@@ -584,8 +584,8 @@ impl<'a> DecodeValue<'a> for SignedAttributes<'a> {
         // Under BER what a signer wrote otherwise is read, in the order it has, and it is
         // the DER form that is verified.
         let config = match contents.config().rules() {
-            Rules::Der => contents.config().clone(),
-            Rules::Ber => {
+            Rules::DER => contents.config().clone(),
+            Rules::BER => {
                 let tolerances = contents.config().tolerances().clone();
                 contents.config().clone().with_tolerances(tolerances.with(Tolerance::UnsortedSetOf))
             }

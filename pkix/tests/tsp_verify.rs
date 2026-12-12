@@ -9,12 +9,12 @@ mod common;
 use bouncycastle_core::traits::{AlgorithmOID, HashOneShot};
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384};
-use bouncycastle_pkix::asn1::{Int, Oid};
-use bouncycastle_pkix::cms::CmsError;
+use bouncycastle_pkix::asn1::{Int, OID};
+use bouncycastle_pkix::cms::CMSError;
 use bouncycastle_pkix::operator::KeyVerifierProvider;
 use bouncycastle_pkix::operator::oid::ID_SHA256;
 use bouncycastle_pkix::tsp::{
-    MessageImprint, TSTInfo, TimeStampToken, TspError, check_tsa_certificate, oid as tsp_oid,
+    MessageImprint, TSPError, TSTInfo, TimeStampToken, check_tsa_certificate, oid as tsp_oid,
 };
 use bouncycastle_pkix::x509::{
     BasicConstraints, Certificate, ExtendedKeyUsage, KeyUsage, oid as x509_oid,
@@ -44,7 +44,7 @@ fn info_der() -> Vec<u8> {
 
 /// What `verify` makes of a token `tsa` signs by hand with these further attributes, or
 /// with no signed attributes at all.
-fn verified(tsa: &Tsa, attributes: Option<Vec<Vec<u8>>>) -> Result<(), TspError> {
+fn verified(tsa: &Tsa, attributes: Option<Vec<Vec<u8>>>) -> Result<(), TSPError> {
     let content = info_der();
     let token = handmade_token(
         tsa,
@@ -94,16 +94,16 @@ fn directory_name(common_name: &str) -> Vec<u8> {
 
 #[test]
 fn the_extended_key_usage_must_be_critical_and_time_stamping_alone() {
-    const STAMPING: Oid<'static> = x509_oid::ID_KP_TIME_STAMPING;
-    const SIGNING: Oid<'static> = x509_oid::ID_KP_CODE_SIGNING;
+    const STAMPING: OID<'static> = x509_oid::ID_KP_TIME_STAMPING;
+    const SIGNING: OID<'static> = x509_oid::ID_KP_CODE_SIGNING;
     let attributes = |tsa: &Tsa| Some(vec![signing_certificate_v2(&tsa.certificate)]);
-    let refused = Err(TspError::ExtendedKeyUsage);
+    let refused = Err(TSPError::ExtendedKeyUsage);
 
     let good = tsa();
     assert_eq!(verified(&good, attributes(&good)), Ok(()));
     check_tsa_certificate(&Certificate::from_der(&good.certificate).unwrap()).unwrap();
 
-    let cases: [Option<(bool, &[Oid<'static>])>; 6] = [
+    let cases: [Option<(bool, &[OID<'static>])>; 6] = [
         None,
         Some((false, &[STAMPING])),
         Some((true, &[SIGNING])),
@@ -148,11 +148,11 @@ fn the_certificate_given_must_be_one() {
     let token = token::<SHA256>(&tsa, &info(), false);
     let token = TimeStampToken::from_ber(&token, &mut []).unwrap();
     let provider = KeyVerifierProvider::new(&tsa.pk);
-    assert!(matches!(token.verify(&[], &provider), Err(TspError::Asn1(_))));
-    assert!(matches!(token.verify(&tsa.certificate[..100], &provider), Err(TspError::Asn1(_))));
+    assert!(matches!(token.verify(&[], &provider), Err(TSPError::ASN1(_))));
+    assert!(matches!(token.verify(&tsa.certificate[..100], &provider), Err(TSPError::ASN1(_))));
     let mut trailing = tsa.certificate.clone();
     trailing.push(0);
-    assert!(matches!(token.verify(&trailing, &provider), Err(TspError::Asn1(_))));
+    assert!(matches!(token.verify(&trailing, &provider), Err(TSPError::ASN1(_))));
 }
 
 #[test]
@@ -165,16 +165,16 @@ fn another_key_or_another_certificate_is_refused() {
     // B's key does not verify A's signature.
     assert!(matches!(
         token.verify(&a.certificate, &KeyVerifierProvider::new(&b.pk)),
-        Err(TspError::Signature(_))
+        Err(TSPError::Signature(_))
     ));
     // A's key does, and B's certificate is not the one the token names.
     assert_eq!(
         token.verify(&b.certificate, &KeyVerifierProvider::new(&a.pk)),
-        Err(TspError::SigningCertificateMismatch)
+        Err(TSPError::SigningCertificateMismatch)
     );
     assert_eq!(
         token.verify_as::<SHA256, _>(&b.certificate, &KeyVerifierProvider::new(&a.pk)),
-        Err(TspError::SigningCertificateMismatch)
+        Err(TSPError::SigningCertificateMismatch)
     );
 }
 
@@ -193,7 +193,7 @@ fn a_changed_tst_info_or_signature_is_refused() {
     assert_eq!(read.tst_info().serial_number, Int::new(&[0x2B]).unwrap());
     assert_eq!(
         read.verify(&tsa.certificate, &provider),
-        Err(TspError::Cms(CmsError::MessageDigestMismatch))
+        Err(TSPError::CMS(CMSError::MessageDigestMismatch))
     );
 
     // The hash inside the signing-certificate-v2 attribute, which the signature covers.
@@ -202,19 +202,19 @@ fn a_changed_tst_info_or_signature_is_refused() {
     let mut changed = token.clone();
     changed[at] ^= 1;
     let read = TimeStampToken::from_ber(&changed, &mut []).unwrap();
-    assert!(matches!(read.verify(&tsa.certificate, &provider), Err(TspError::Signature(_))));
+    assert!(matches!(read.verify(&tsa.certificate, &provider), Err(TSPError::Signature(_))));
 }
 
 #[test]
 fn a_signing_certificate_attribute_is_required() {
     let tsa = tsa();
     // Only content-type and message-digest.
-    assert_eq!(verified(&tsa, Some(vec![])), Err(TspError::MissingSigningCertificate));
+    assert_eq!(verified(&tsa, Some(vec![])), Err(TSPError::MissingSigningCertificate));
     // No signed attributes: the signature is over the TSTInfo, and verifies.
-    assert_eq!(verified(&tsa, None), Err(TspError::MissingSigningCertificate));
+    assert_eq!(verified(&tsa, None), Err(TSPError::MissingSigningCertificate));
     // An attribute that lists no certificate.
-    assert_eq!(verified(&tsa, Some(vec![v2(&[])])), Err(TspError::MissingSigningCertificate));
-    assert_eq!(verified(&tsa, Some(vec![v1(&[])])), Err(TspError::MissingSigningCertificate));
+    assert_eq!(verified(&tsa, Some(vec![v2(&[])])), Err(TSPError::MissingSigningCertificate));
+    assert_eq!(verified(&tsa, Some(vec![v1(&[])])), Err(TSPError::MissingSigningCertificate));
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn the_first_identifier_must_be_the_certificates_hash() {
     let sha1 = SHA1::hash(&tsa.certificate);
     let other256 = SHA256::hash(b"another certificate");
     let other1 = SHA1::hash(b"another certificate");
-    let refused = Err(TspError::SigningCertificateMismatch);
+    let refused = Err(TSPError::SigningCertificateMismatch);
     let id = |hash: &[u8]| cert_id_v2(None, hash, None);
 
     assert_eq!(verified(&tsa, Some(vec![v2(&[id(&sha256)])])), Ok(()));
@@ -249,7 +249,7 @@ fn both_attributes_are_each_evaluated() {
     let sha256 = SHA256::hash(&tsa.certificate);
     let sha1 = SHA1::hash(&tsa.certificate);
     let other = [0x99; 32];
-    let refused = Err(TspError::SigningCertificateMismatch);
+    let refused = Err(TSPError::SigningCertificateMismatch);
     let good_v2 = || v2(&[cert_id_v2(None, &sha256, None)]);
     let bad_v2 = || v2(&[cert_id_v2(None, &other, None)]);
 
@@ -272,11 +272,11 @@ fn both_attributes_are_each_evaluated() {
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert_eq!(
         token.verify_as::<SHA256, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
     assert_eq!(
         token.verify_as::<SHA1, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
 }
 
@@ -298,7 +298,7 @@ fn the_identifiers_hash_algorithm_is_read_and_held_to_the_ones_supported() {
     // The algorithm named is the one used: a SHA-256 hash under SHA-384's name is refused.
     assert_eq!(
         with(&hash_algorithm(SHA384::OID_DER, &[]), &sha256),
-        Err(TspError::SigningCertificateMismatch)
+        Err(TSPError::SigningCertificateMismatch)
     );
     // SHA-256 written out, which DER would omit, and with NULL, which is not the DEFAULT.
     assert_eq!(with(&hash_algorithm(SHA256::OID_DER, &[]), &sha256), Ok(()));
@@ -308,12 +308,12 @@ fn the_identifiers_hash_algorithm_is_read_and_held_to_the_ones_supported() {
     // SHA-224 is not one of the four.
     assert_eq!(
         with(&hash_algorithm(SHA224::OID_DER, &[]), &sha224),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
     // Parameters that are neither absent nor NULL.
     assert_eq!(
         with(&hash_algorithm(SHA384::OID_DER, &[0x04, 0x00]), &sha384),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
 }
 
@@ -321,7 +321,7 @@ fn the_identifiers_hash_algorithm_is_read_and_held_to_the_ones_supported() {
 fn an_issuer_and_serial_number_given_must_be_the_certificates() {
     let tsa = tsa();
     let sha256 = SHA256::hash(&tsa.certificate);
-    let refused = Err(TspError::SigningCertificateMismatch);
+    let refused = Err(TSPError::SigningCertificateMismatch);
     let with = |issuer_serial: &[u8]| {
         verified(&tsa, Some(vec![v2(&[cert_id_v2(None, &sha256, Some(issuer_serial))])]))
     };
@@ -355,25 +355,25 @@ fn a_repeated_or_malformed_attribute_is_refused() {
 
     // Two attributes of one type.
     let twice = vec![signing_certificate_v2(&tsa.certificate); 2];
-    assert_eq!(verified(&tsa, Some(twice)), Err(TspError::RepeatedSigningCertificate));
+    assert_eq!(verified(&tsa, Some(twice)), Err(TSPError::RepeatedSigningCertificate));
     assert_eq!(
         verified(&tsa, Some(vec![v1(&[&sha1]); 2])),
-        Err(TspError::RepeatedSigningCertificate)
+        Err(TSPError::RepeatedSigningCertificate)
     );
     // One attribute with two values, and with none.
     let two_values = attribute(&tsp_oid::ID_AA_SIGNING_CERTIFICATE_V2, &value.repeat(2));
     assert_eq!(
         verified(&tsa, Some(vec![two_values])),
-        Err(TspError::Cms(CmsError::AttributeValueCount))
+        Err(TSPError::CMS(CMSError::AttributeValueCount))
     );
     let no_value = attribute(&tsp_oid::ID_AA_SIGNING_CERTIFICATE_V2, &[]);
     assert_eq!(
         verified(&tsa, Some(vec![no_value])),
-        Err(TspError::Cms(CmsError::AttributeValueCount))
+        Err(TSPError::CMS(CMSError::AttributeValueCount))
     );
     // A value that is not a SigningCertificateV2.
     let not_one = attribute(&tsp_oid::ID_AA_SIGNING_CERTIFICATE_V2, &tlv(0x04, &sha256));
-    assert!(matches!(verified(&tsa, Some(vec![not_one])), Err(TspError::Asn1(_))));
+    assert!(matches!(verified(&tsa, Some(vec![not_one])), Err(TSPError::ASN1(_))));
     // Policies after the identifiers are read past.
     let policy = seq(&[&common::oid(&POLICY)]);
     let with_policies = seq(&[&seq(&[&cert_id_v2(None, &sha256, None)]), &seq(&[&policy])]);

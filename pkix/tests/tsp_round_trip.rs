@@ -11,15 +11,15 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
-use bouncycastle_pkix::asn1::{ErrorKind, Int, Oid, Utf8String};
+use bouncycastle_pkix::asn1::{ErrorKind, Int, OID, UTF8String};
 use bouncycastle_pkix::cms::{SignerIdentifier, oid as cms_oid};
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384, ID_SHA512};
 use bouncycastle_pkix::operator::{
-    AnyKeyVerifierProvider, KeySigner, KeyVerifierProvider, PkixSignatureAlgorithm,
+    AnyKeyVerifierProvider, KeySigner, KeyVerifierProvider, PKIXSignatureAlgorithm,
 };
 use bouncycastle_pkix::tsp::{
-    Accuracy, MessageImprint, TSTInfo, TimeStampReq, TimeStampResp, TimeStampToken,
-    TimeStampTokenBuilder, TspError, oid,
+    Accuracy, MessageImprint, TSPError, TSTInfo, TimeStampReq, TimeStampResp, TimeStampToken,
+    TimeStampTokenBuilder, oid,
 };
 use bouncycastle_pkix::x509::algorithms::ml_dsa_subject_public_key_info;
 use bouncycastle_pkix::x509::{
@@ -90,8 +90,8 @@ fn a_request_encodes_and_draws_its_nonce() {
 
     let mut scratch = [0u8; 8];
     let refused = TimeStampReq::new(imprint()).with_random_nonce(&mut Failing, &mut scratch);
-    assert_eq!(refused.unwrap_err(), TspError::Rng(RNGError::Uninitialized));
-    assert_eq!(TspError::Rng(RNGError::Uninitialized).to_string(), "RNG: Uninitialized");
+    assert_eq!(refused.unwrap_err(), TSPError::RNG(RNGError::Uninitialized));
+    assert_eq!(TSPError::RNG(RNGError::Uninitialized).to_string(), "RNG: Uninitialized");
 }
 
 /// One exchange with the certificate identified under `H`; returns the token's DER.
@@ -130,7 +130,7 @@ where
 }
 
 /// The attribute types of the token's signer, in their encoded order.
-fn attribute_types(token: &TimeStampToken<'_>) -> Vec<Oid<'static>> {
+fn attribute_types(token: &TimeStampToken<'_>) -> Vec<OID<'static>> {
     let attributes = token.signer_info().signed_attrs.as_ref().unwrap();
     let known = [
         cms_oid::ID_CONTENT_TYPE,
@@ -192,11 +192,11 @@ fn a_sha256_identifier_is_signing_certificate_v2_with_the_default_algorithm() {
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert_eq!(
         token.verify_as::<SHA384, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
     assert_eq!(
         token.verify_as::<SHA1, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
 }
 
@@ -214,7 +214,7 @@ fn sha384_and_sha512_identifiers_name_their_algorithm() {
     assert_eq!(id.cert_hash.as_bytes(), SHA384::hash(&tsa.certificate));
     assert_eq!(
         token.verify_as::<SHA256, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
 
     let raw = exchange::<SHA512>(&tsa, true);
@@ -248,7 +248,7 @@ fn a_sha1_identifier_is_the_signing_certificate_attribute() {
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert_eq!(
         token.verify_as::<SHA256, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
 }
 
@@ -259,7 +259,7 @@ fn an_ml_dsa_65_tsa_round_trips() {
     let pk_bytes = pk.encode();
     let cn = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("ML-DSA TSA")),
+        value: AttributeValue::UTF8String(UTF8String::new("ML-DSA TSA")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -370,14 +370,14 @@ fn the_builder_answers_a_request() {
         Int::new(&[1]).unwrap(),
         gen_time(),
     );
-    assert_eq!(other.err(), Some(TspError::PolicyMismatch));
+    assert_eq!(other.err(), Some(TSPError::PolicyMismatch));
 
     // A failure leaves the response's buffer zeroed as well.
     let builder = TimeStampTokenBuilder::new(&tsa.certificate, tst_info(&request))
         .with_certificate_hash::<SHA256>();
     let signer = KeySigner::new(&tsa.sk, &mut DefaultRNG::default()).unwrap();
     let mut small = vec![0xFFu8; 300];
-    assert!(matches!(builder.sign_response_out(signer, &mut small), Err(TspError::Asn1(_))));
+    assert!(matches!(builder.sign_response_out(signer, &mut small), Err(TSPError::ASN1(_))));
     assert!(small.iter().all(|&b| b == 0));
 }
 
@@ -420,16 +420,16 @@ fn signing_refuses_what_is_not_a_token_and_leaves_the_buffer_zeroed() {
     version_2.version = 2;
     assert_eq!(
         sign(&version_2, &tsa.certificate, &mut out),
-        Err(TspError::InvalidForCreation("TSTInfo version must be 1"))
+        Err(TSPError::InvalidForCreation("TSTInfo version must be 1"))
     );
     assert!(out.iter().all(|&b| b == 0));
 
     // A certificate that is not a TSA's, and one that is not a certificate.
     let not_critical = common::tsa_with_usage(Some((false, &[x509_oid::ID_KP_TIME_STAMPING])));
     out.fill(0xFF);
-    assert_eq!(sign(&info, &not_critical.certificate, &mut out), Err(TspError::ExtendedKeyUsage));
+    assert_eq!(sign(&info, &not_critical.certificate, &mut out), Err(TSPError::ExtendedKeyUsage));
     assert!(out.iter().all(|&b| b == 0));
-    assert!(matches!(sign(&info, &tsa.certificate[1..], &mut out), Err(TspError::Asn1(_))));
+    assert!(matches!(sign(&info, &tsa.certificate[1..], &mut out), Err(TSPError::ASN1(_))));
 
     // Too small for the TSTInfo, and too small for the rest.
     let info_len = {
@@ -437,11 +437,11 @@ fn signing_refuses_what_is_not_a_token_and_leaves_the_buffer_zeroed() {
         info.encode_out(&mut encoded).unwrap()
     };
     let mut small = vec![0xFFu8; info_len - 1];
-    let Err(TspError::Asn1(e)) = sign(&info, &tsa.certificate, &mut small) else { panic!() };
+    let Err(TSPError::ASN1(e)) = sign(&info, &tsa.certificate, &mut small) else { panic!() };
     assert_eq!(*e.kind(), ErrorKind::InsufficientSize { required: info_len });
     assert!(small.iter().all(|&b| b == 0));
     let mut small = vec![0xFFu8; 300];
-    assert!(matches!(sign(&info, &tsa.certificate, &mut small), Err(TspError::Asn1(_))));
+    assert!(matches!(sign(&info, &tsa.certificate, &mut small), Err(TSPError::ASN1(_))));
     assert!(small.iter().all(|&b| b == 0));
 
     // And enough: the token, with nothing after it.

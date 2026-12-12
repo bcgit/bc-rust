@@ -10,17 +10,18 @@ use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_ec::curve::Curve;
 use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle_ec::{Bp256r1, P256, P384, P521};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Null, OctetString};
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, CmsError, ContentInfo, EnvelopedDataBuilder,
+    AuthEnvelopedDataBuilder, CMSError, ContentInfo, EnvelopedDataBuilder,
     KeyAgreeRecipientIdentifier, OriginatorIdentifierOrKey, Recipient, RecipientInfo,
     SignerIdentifier,
 };
 use bouncycastle_pkix::operator::aes::{
-    Aes, AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyLen, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESMode,
+    AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::ecdh::{EcdhKdfHash, EcdhKeyWrapper};
+use bouncycastle_pkix::operator::ecdh::{ECDH_KDFHash, ECDHKeyWrapper};
 use bouncycastle_pkix::operator::key_agree::{KeyAgreeRecipientKeyUnwrapper, KeyAgreeUnwrapPolicy};
 use bouncycastle_pkix::operator::{
     KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper, oid as operator_oid,
@@ -134,7 +135,7 @@ fn open<U: KeyAgreeKeyUnwrapper>(
     message: &[u8],
     rid: &SignerIdentifier<'_>,
     unwrapper: &U,
-) -> Result<Vec<u8>, CmsError> {
+) -> Result<Vec<u8>, CMSError> {
     let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap()? else {
@@ -142,7 +143,7 @@ fn open<U: KeyAgreeKeyUnwrapper>(
     };
     let encrypted_key = recipient.encrypted_key_for(rid)?.expect("the recipient's key");
     let mut out = vec![0xAA; message.len()];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let len = enveloped.decrypt_out(
         &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
         unwrapper,
@@ -205,7 +206,7 @@ fn openssl_messages_open() {
     let message = der(OPENSSL_SHA1, label::CMS);
     assert_eq!(
         open(&message, &rid, &unwrapper).err(),
-        Some(CmsError::X509(PkixError::AlgorithmMismatch))
+        Some(CMSError::X509(PKIXError::AlgorithmMismatch))
     );
 
     // A policy: the scheme and the key wrap are each held to its list.
@@ -215,7 +216,7 @@ fn openssl_messages_open() {
     let (aes128, aes256) = ([operator_oid::ID_AES128_WRAP], [operator_oid::ID_AES256_WRAP]);
     let with =
         |policy| open(&message, &rid, &KeyAgreeRecipientKeyUnwrapper::new(&sk).with_policy(policy));
-    let refused = Some(CmsError::X509(PkixError::NotAcceptedByPolicy));
+    let refused = Some(CMSError::X509(PKIXError::NotAcceptedByPolicy));
     assert_eq!(with(KeyAgreeUnwrapPolicy::default()).unwrap(), CONTENT);
     assert_eq!(
         with(KeyAgreeUnwrapPolicy::new().schemes(&sha256).key_wraps(&aes128)).unwrap(),
@@ -229,7 +230,7 @@ fn openssl_messages_open() {
     let (_, other) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     assert!(matches!(
         open(&message, &rid, &KeyAgreeRecipientKeyUnwrapper::new(&other)),
-        Err(CmsError::X509(PkixError::Cipher(_)))
+        Err(CMSError::X509(PKIXError::Cipher(_)))
     ));
 
     // Authenticated-enveloped-data, SHA-512 and AES-256-GCM.
@@ -241,7 +242,7 @@ fn openssl_messages_open() {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = [0u8; 64];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let len = enveloped
         .decrypt_out(
             &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
@@ -267,12 +268,12 @@ fn messages_built_here_open_here_and_with_openssl() {
     let mut built = Vec::new();
 
     for (rid, ukm) in [(&by_issuer, None), (&by_issuer, Some(&b"ukm"[..])), (&by_key, None)] {
-        let wrapper = EcdhKeyWrapper::<P256, SHA256, 16>::new(&pk, &mut rng).unwrap();
+        let wrapper = ECDHKeyWrapper::<P256, SHA256, 16>::new(&pk, &mut rng).unwrap();
         let wrapper = match ukm {
             Some(ukm) => wrapper.with_ukm(ukm),
             None => wrapper,
         };
-        let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+        let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
         let mut scratch = [0u8; 512];
         let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
         builder.add_key_agree_recipient(rid, &wrapper, &encryptor).unwrap();
@@ -295,8 +296,8 @@ fn messages_built_here_open_here_and_with_openssl() {
     }
 
     // Authenticated-enveloped-data to the same recipient.
-    let wrapper = EcdhKeyWrapper::<P256, SHA384, 32>::new(&pk, &mut rng).unwrap();
-    let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng).unwrap();
+    let wrapper = ECDHKeyWrapper::<P256, SHA384, 32>::new(&pk, &mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_key_agree_recipient(&by_issuer, &wrapper, &encryptor).unwrap();
@@ -338,18 +339,18 @@ fn messages_built_here_open_here_and_with_openssl() {
 fn round_trip<C, H, const KEK_LEN: usize, const Z_LEN: usize, const PK_LEN: usize>()
 where
     C: NamedCurve + Curve<FeBytes = [u8; Z_LEN], PkUncompressed = [u8; PK_LEN]>,
-    H: EcdhKdfHash,
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    H: ECDH_KDFHash,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = ECCDHPrivateKey::<C>::generate(&mut rng).unwrap();
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
-    let wrapper = EcdhKeyWrapper::<C, H, KEK_LEN>::new(&pk, &mut rng).unwrap();
+    let wrapper = ECDHKeyWrapper::<C, H, KEK_LEN>::new(&pk, &mut rng).unwrap();
     let wrapper = wrapper.with_ukm(b"user keying material");
     assert_eq!(wrapper.originator_public_key().len(), PK_LEN);
     assert_eq!(wrapper.key_encryption_algorithm().algorithm, H::STD_DH);
     assert_eq!(wrapper.wrapped_len(32), 40);
-    let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 1024];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
@@ -373,7 +374,7 @@ fn messages_round_trip_on_other_curves_hashes_and_key_wraps() {
 fn what_the_unwrapper_refuses() {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
-    let wrapper = EcdhKeyWrapper::<P256, SHA256, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = ECDHKeyWrapper::<P256, SHA256, 16>::new(&pk, &mut rng).unwrap();
     let key = [0x42u8; 16];
     let mut wrapped = [0u8; 24];
     assert_eq!(wrapper.wrap_out(&key, &mut wrapped), Ok(24));
@@ -392,7 +393,7 @@ fn what_the_unwrapper_refuses() {
         unwrapper.unwrap_out(encrypted, &mut out).map(|len| out[..len].to_vec())
     };
     assert_eq!(unwrap(&good).unwrap(), key);
-    let mismatch = Err(PkixError::AlgorithmMismatch);
+    let mismatch = Err(PKIXError::AlgorithmMismatch);
 
     // The originator's key: its curve named, NULL as the legacy form has it, another
     // curve, another algorithm.
@@ -400,7 +401,7 @@ fn what_the_unwrapper_refuses() {
         let originator_algorithm = AlgorithmIdentifier { algorithm, parameters };
         unwrap(&KeyAgreeEncryptedKey { originator_algorithm: &originator_algorithm, ..good })
     };
-    let curve = |curve| Some(AlgorithmParameters::Oid(curve));
+    let curve = |curve| Some(AlgorithmParameters::OID(curve));
     assert_eq!(with_originator(oid::ID_EC_PUBLIC_KEY, curve(oid::SECP256R1)).unwrap(), key);
     let null = Some(AlgorithmParameters::Null(Null));
     assert_eq!(with_originator(oid::ID_EC_PUBLIC_KEY, null).unwrap(), key);
@@ -425,7 +426,7 @@ fn what_the_unwrapper_refuses() {
             ..good
         })
     };
-    const SCHEME: bouncycastle_pkix::asn1::Oid<'static> =
+    const SCHEME: bouncycastle_pkix::asn1::OID<'static> =
         operator_oid::DH_SINGLE_PASS_STD_DH_SHA256KDF_SCHEME;
     // id-aes128-wrap, 2.16.840.1.101.3.4.1.5.
     let aes128_wrap = [0x30, 0x0B, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 5];
@@ -441,24 +442,24 @@ fn what_the_unwrapper_refuses() {
     assert_eq!(with_scheme(operator_oid::ID_AES128_WRAP, Some(&aes128_wrap)), mismatch);
     // Another hash or key wrap than the sender's derives another key.
     let sha384 = operator_oid::DH_SINGLE_PASS_STD_DH_SHA384KDF_SCHEME;
-    assert!(matches!(with_scheme(sha384, Some(&aes128_wrap)), Err(PkixError::Cipher(_))));
+    assert!(matches!(with_scheme(sha384, Some(&aes128_wrap)), Err(PKIXError::Cipher(_))));
     let mut aes256_wrap = aes128_wrap;
     aes256_wrap[12] = 45;
-    assert!(matches!(with_scheme(SCHEME, Some(&aes256_wrap)), Err(PkixError::Cipher(_))));
+    assert!(matches!(with_scheme(SCHEME, Some(&aes256_wrap)), Err(PKIXError::Cipher(_))));
 
     // User keying material the sender did not use, and more than is taken.
     assert!(matches!(
         unwrap(&KeyAgreeEncryptedKey { ukm: Some(b"ukm"), ..good }),
-        Err(PkixError::Cipher(_))
+        Err(PKIXError::Cipher(_))
     ));
     let long = [0u8; 257];
     assert!(matches!(
         unwrap(&KeyAgreeEncryptedKey { ukm: Some(&long), ..good }),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
-    let wrapper = EcdhKeyWrapper::<P256, SHA256, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = ECDHKeyWrapper::<P256, SHA256, 16>::new(&pk, &mut rng).unwrap();
     let wrapper = wrapper.with_ukm(&long);
-    assert!(matches!(wrapper.wrap_out(&key, &mut wrapped), Err(PkixError::Asn1(_))));
+    assert!(matches!(wrapper.wrap_out(&key, &mut wrapped), Err(PKIXError::ASN1(_))));
 }
 
 /// A recipient information the message's opener does not take: a version that is not 3,
@@ -476,7 +477,7 @@ fn recipient_informations_that_are_refused() {
     altered[at] = 4;
     assert!(matches!(
         open(&altered, &rid, &KeyAgreeRecipientKeyUnwrapper::new(&sk)),
-        Err(CmsError::Asn1(_))
+        Err(CMSError::ASN1(_))
     ));
 
     let info = ContentInfo::from_ber(&message, &mut []).unwrap();
@@ -489,7 +490,7 @@ fn recipient_informations_that_are_refused() {
     recipient.originator =
         OriginatorIdentifierOrKey::SubjectKeyIdentifier(OctetString::new(b"originator"));
     let mut out = [0xAAu8; 64];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&sk);
     assert_eq!(
         enveloped.decrypt_out(
@@ -498,7 +499,7 @@ fn recipient_informations_that_are_refused() {
             &provider,
             &mut out
         ),
-        Err(CmsError::UnsupportedRecipient)
+        Err(CMSError::UnsupportedRecipient)
     );
     assert!(out.iter().all(|b| *b == 0));
 }

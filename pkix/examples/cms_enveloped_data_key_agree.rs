@@ -17,10 +17,10 @@ use bouncycastle_ec::eccdh::ECCDHPrivateKey;
 use bouncycastle_ec::x25519::{X25519, X25519PrivateKey};
 use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder, RecipientIdentifier};
-use bouncycastle_pkix::operator::aes::{AesInputDecryptorProvider, AesMode, AesOutputEncryptor};
-use bouncycastle_pkix::operator::ecdh::EcdhKeyWrapper;
+use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
+use bouncycastle_pkix::operator::ecdh::ECDHKeyWrapper;
 use bouncycastle_pkix::operator::key_agree::KeyAgreeRecipientKeyUnwrapper;
-use bouncycastle_pkix::operator::xdh::{Hkdf, XdhKeyWrapper};
+use bouncycastle_pkix::operator::xdh::{XDH_HKDF, XDHKeyWrapper};
 use bouncycastle_rng::DefaultRNG;
 
 const CONTENT: &[u8] = b"The quick brown fox jumps over the lazy dog.";
@@ -40,11 +40,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // unique to the message (RFC 5753 recommends it; RFC 8418's HKDF takes it as the salt).
     let mut ukm = [0u8; 16];
     rng.next_bytes_out(&mut ukm)?;
-    let p256_wrapper = EcdhKeyWrapper::<_, SHA256, 32>::new(&p256_pk, &mut rng)?.with_ukm(&ukm);
+    let p256_wrapper = ECDHKeyWrapper::<_, SHA256, 32>::new(&p256_pk, &mut rng)?.with_ukm(&ukm);
     let x25519_wrapper =
-        XdhKeyWrapper::<X25519, Hkdf<SHA256>, 32>::new(&x25519_pk, &mut rng)?.with_ukm(&ukm);
+        XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 32>::new(&x25519_pk, &mut rng)?.with_ukm(&ukm);
 
-    let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng)?;
+    let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng)?;
     let mut scratch = Vec::new();
     let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
     builder.add_key_agree_recipient(&p256_rid, &p256_wrapper, &encryptor)?;
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Each recipient: its entry among the message's, then the content.
     let info = ContentInfo::from_ber(&message, &mut [])?;
     let enveloped = info.enveloped_data()?;
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
 
     let recipient = enveloped.recipient_for(&p256_rid)?;
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&p256_sk);

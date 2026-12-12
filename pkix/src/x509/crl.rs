@@ -1,7 +1,7 @@
 //! The certificate revocation list, RFC 5280 Section 5: the decoded types, signature
 //! verification and [`CRLBuilder`].
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{
     Asn1, BitString, Config, Int, NO_IMPLICIT_SETS, SequenceOf, SequenceOfIter, SliceReader,
     WithRaw,
@@ -106,10 +106,10 @@ impl<'a> TBSCertList<'a> {
     /// The entries, in order; none when `revokedCertificates` is absent.
     pub fn revoked_certificates(
         &self,
-    ) -> impl Iterator<Item = Result<RevokedCertificate<'a>, PkixError>> + '_ {
+    ) -> impl Iterator<Item = Result<RevokedCertificate<'a>, PKIXError>> + '_ {
         let entries: Option<SequenceOfIter<'a, RevokedCertificate<'a>>> =
             self.revoked_certificates.as_ref().map(|entries| entries.iter());
-        entries.into_iter().flatten().map(|entry| entry.map_err(PkixError::from))
+        entries.into_iter().flatten().map(|entry| entry.map_err(PKIXError::from))
     }
 
     /// The entry for `serial_number`, if the CRL lists it. Entries are matched by serial
@@ -117,11 +117,11 @@ impl<'a> TBSCertList<'a> {
     /// certificate issuer entry extension, Section 5.3.3), that is the caller's to resolve.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if an entry before the match does not decode.
+    /// [`PKIXError::ASN1`] if an entry before the match does not decode.
     pub fn find_revoked(
         &self,
         serial_number: &Int<'_>,
-    ) -> Result<Option<RevokedCertificate<'a>>, PkixError> {
+    ) -> Result<Option<RevokedCertificate<'a>>, PKIXError> {
         for entry in self.revoked_certificates() {
             let entry = entry?;
             if entry.user_certificate.as_bytes() == serial_number.as_bytes() {
@@ -134,8 +134,8 @@ impl<'a> TBSCertList<'a> {
     /// The length of the DER encoding.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a value cannot be encoded.
-    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PKIXError> {
         encoded_len(self)
     }
 
@@ -143,9 +143,9 @@ impl<'a> TBSCertList<'a> {
     /// zeroized first, and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len) or a
+    /// [`PKIXError::ASN1`] if `out` is shorter than [`encoded_len`](Self::encoded_len) or a
     /// value cannot be encoded.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
     }
 }
@@ -168,9 +168,9 @@ impl<'a> CertificateList<'a> {
     /// Decodes a DER CRL, the whole of `der`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a constraint of
+    /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a constraint of
     /// [`TBSCertList`] broken, and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
         Self::from_ber_with(der, &Config::DER)
     }
 
@@ -187,9 +187,9 @@ impl<'a> CertificateList<'a> {
     /// it is the encoding in `scratch`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the BER rules refuse, a constraint of the types
+    /// [`PKIXError::ASN1`] for anything the BER rules refuse, a constraint of the types
     /// broken, trailing bytes, and a `scratch` that is too short.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PkixError> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PKIXError> {
         Self::from_ber_with(
             crate::x509::certificate::unsegmented(ber, scratch)?,
             &crate::x509::certificate::BER,
@@ -204,7 +204,7 @@ impl<'a> CertificateList<'a> {
     pub fn from_ber_vec_backed(
         ber: &'a [u8],
         scratch: &'a mut alloc::vec::Vec<u8>,
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         scratch.clear();
         scratch.resize(crate::asn1::definite_len(ber.len()), 0);
         Self::from_ber(ber, scratch)
@@ -214,7 +214,7 @@ impl<'a> CertificateList<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PKIXError> {
         let mut reader = SliceReader::new(der, config);
         let crl = reader.read::<Self>()?;
         reader.finish()?;
@@ -235,8 +235,8 @@ impl<'a> CertificateList<'a> {
     /// The length of the DER encoding.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a value cannot be encoded.
-    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PKIXError> {
         encoded_len(self)
     }
 
@@ -244,9 +244,9 @@ impl<'a> CertificateList<'a> {
     /// length.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len) or a
+    /// [`PKIXError::ASN1`] if `out` is shorter than [`encoded_len`](Self::encoded_len) or a
     /// value cannot be encoded.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
     }
 
@@ -258,23 +258,23 @@ impl<'a> CertificateList<'a> {
     /// it for one read in another encoding than DER. Nothing else is checked: not the dates, the issuer's name, or the extensions.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`], [`PkixError::UnusedBitsInSignature`],
-    /// [`PkixError::NoSignedBytes`] on a CRL built rather than decoded, and
-    /// [`PkixError::Signature`] when the value is not the algorithm's form or does not
+    /// [`PKIXError::AlgorithmMismatch`], [`PKIXError::UnusedBitsInSignature`],
+    /// [`PKIXError::NoSignedBytes`] on a CRL built rather than decoded, and
+    /// [`PKIXError::Signature`] when the value is not the algorithm's form or does not
     /// verify.
     pub fn verify_signature<P: ContentVerifierProvider>(
         &self,
         provider: &P,
-    ) -> Result<(), PkixError> {
+    ) -> Result<(), PKIXError> {
         if self.signature_algorithm != self.tbs().signature {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         if self.signature_value.unused_bits() != 0 {
-            return Err(PkixError::UnusedBitsInSignature);
+            return Err(PKIXError::UnusedBitsInSignature);
         }
         let signed = self.tbs_raw();
         if signed.is_empty() {
-            return Err(PkixError::NoSignedBytes);
+            return Err(PKIXError::NoSignedBytes);
         }
         let value = self.signature_value.data();
         verify_signed(provider, &self.signature_algorithm, signed, NO_IMPLICIT_SETS, value)
@@ -312,7 +312,7 @@ impl<'a> CertificateList<'a> {
 /// let crl = CertificateList::from_der(&der)?;
 /// crl.verify_signature(&KeyVerifierProvider::new(&pk))?;
 /// assert!(crl.tbs().find_revoked(&Int::new(&[0x12, 0x34])?)?.is_some());
-/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 #[derive(Clone, Debug)]
 #[allow(clippy::upper_case_acronyms)]
@@ -368,14 +368,14 @@ impl<'a> CRLBuilder<'a> {
     /// space.
     ///
     /// # Errors
-    /// [`PkixError::InvalidForCreation`] for an empty issuer (Section 5.1.2.3),
-    /// [`PkixError::Signature`] from the signer, and [`PkixError::Asn1`] if `out` is too
+    /// [`PKIXError::InvalidForCreation`] for an empty issuer (Section 5.1.2.3),
+    /// [`PKIXError::Signature`] from the signer, and [`PKIXError::ASN1`] if `out` is too
     /// small ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize))
     /// or a value cannot be encoded.
-    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PKIXError> {
         zeroized_on_error(out, |out| {
             if self.issuer.is_empty() {
-                return Err(PkixError::InvalidForCreation("the issuer name is empty"));
+                return Err(PKIXError::InvalidForCreation("the issuer name is empty"));
             }
             let identifier = signer.algorithm_identifier();
             let tbs = self.tbs(&signer);
@@ -392,7 +392,7 @@ impl<'a> CRLBuilder<'a> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PkixError> {
+    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PKIXError> {
         let to_sign = self.clone().tbs(&signer).encoded_len()?;
         let capacity = crate::operator::signed_capacity(to_sign, &signer, 0)?;
         crate::operator::written(capacity, |out| self.sign_out(signer, out))

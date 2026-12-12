@@ -2,7 +2,7 @@
 
 use core::cell::Cell;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::certpath::builder;
 use crate::certpath::error::CertPathReason;
 use crate::certpath::names::{
@@ -29,7 +29,7 @@ const ALL_REASONS: u16 = ReasonFlags::ALL & !ReasonFlags::unused;
 
 /// The CRL extensions processed here; a CRL with another marked critical is not used
 /// (Section 5.2). The last is a delta CRL's.
-const CRL_EXTENSIONS: [crate::asn1::Oid<'static>; 6] = [
+const CRL_EXTENSIONS: [crate::asn1::OID<'static>; 6] = [
     ID_CE_AUTHORITY_KEY_IDENTIFIER,
     ID_CE_ISSUER_ALT_NAME,
     ID_CE_CRL_NUMBER,
@@ -149,7 +149,7 @@ fn lookup(
     certificate: &Certificate<'_>,
     indirect: bool,
     date: &Time,
-) -> Result<Option<Option<CRLReason>>, PkixError> {
+) -> Result<Option<Option<CRLReason>>, PKIXError> {
     let issuer = &certificate.tbs().issuer;
     let serial_number = certificate.tbs().serial_number.as_bytes();
     let recognized = ENTRY_EXTENSIONS.get(..if indirect { 3 } else { 2 }).unwrap_or(&[]);
@@ -187,7 +187,7 @@ fn lookup(
 /// here, it was issued by then, and its next update has not passed (Section 6.3.3 (a): past
 /// it a CRL is to be replaced, and nothing is fetched here). One with no next update,
 /// which Section 5.1.2.5 requires of a CRL issuer, is never current.
-fn is_current(crl: &CertificateList<'_>, date: &Time) -> Result<bool, PkixError> {
+fn is_current(crl: &CertificateList<'_>, date: &Time) -> Result<bool, PKIXError> {
     let list = crl.tbs();
     if let Some(extensions) = &list.crl_extensions
         && extensions.unrecognized_critical(&CRL_EXTENSIONS)?.is_some()
@@ -206,7 +206,7 @@ fn delta_for<'c, 'a>(
     complete: &CertificateList<'a>,
     key: &SubjectPublicKeyInfo<'a>,
     chain: &Chain<'c, '_, 'a>,
-) -> Result<Option<&'c CertificateList<'a>>, PkixError> {
+) -> Result<Option<&'c CertificateList<'a>>, PKIXError> {
     let Some(extensions) = complete.tbs().crl_extensions.as_ref() else { return Ok(None) };
     let Some(number) = extensions.crl_number()? else { return Ok(None) };
     let scope = extensions.get(&ID_CE_ISSUING_DISTRIBUTION_POINT)?.map(|e| e.extn_value);
@@ -214,7 +214,7 @@ fn delta_for<'c, 'a>(
     let mut latest: Option<(&CertificateList<'a>, CRLNumber<'a>)> = None;
     for delta in chain.params.crls {
         // One that does not decode is passed over, as it is as a complete CRL.
-        let combines = || -> Result<Option<CRLNumber<'a>>, PkixError> {
+        let combines = || -> Result<Option<CRLNumber<'a>>, PKIXError> {
             let Some(of_delta) = delta.tbs().crl_extensions.as_ref() else { return Ok(None) };
             let (Some(base), Some(delta_number)) =
                 (of_delta.delta_crl_indicator()?, of_delta.crl_number()?)
@@ -241,7 +241,7 @@ fn delta_for<'c, 'a>(
 
 /// The CRL entry extensions processed here; a CRL with another marked critical on any
 /// entry is not used (Section 5.3). The last is processed on an indirect CRL only.
-const ENTRY_EXTENSIONS: [crate::asn1::Oid<'static>; 3] =
+const ENTRY_EXTENSIONS: [crate::asn1::OID<'static>; 3] =
     [ID_CE_CRL_REASONS, ID_CE_INVALIDITY_DATE, ID_CE_CERTIFICATE_ISSUER];
 
 /// What one CRL says of a certificate.
@@ -263,7 +263,7 @@ fn point_names_match(
     b: &DistributionPointName<'_>,
     issuer: &Name<'_>,
 ) -> bool {
-    use DistributionPointName::{FullName, NameRelativeToCrlIssuer};
+    use DistributionPointName::{FullName, NameRelativeToCRLIssuer};
     let full_has = |names: &GeneralNames<'_>, rdn| {
         names
             .iter()
@@ -274,9 +274,9 @@ fn point_names_match(
         (FullName(a), FullName(b)) => {
             a.iter().flatten().any(|x| b.iter().flatten().any(|y| general_names_match(&x, &y)))
         }
-        (NameRelativeToCrlIssuer(a), NameRelativeToCrlIssuer(b)) => rdns_match(a, b),
-        (FullName(names), NameRelativeToCrlIssuer(rdn))
-        | (NameRelativeToCrlIssuer(rdn), FullName(names)) => full_has(names, rdn),
+        (NameRelativeToCRLIssuer(a), NameRelativeToCRLIssuer(b)) => rdns_match(a, b),
+        (FullName(names), NameRelativeToCRLIssuer(rdn))
+        | (NameRelativeToCRLIssuer(rdn), FullName(names)) => full_has(names, rdn),
     }
 }
 
@@ -286,7 +286,7 @@ fn point_names_match(
 fn assumed_point_matches(
     name: &DistributionPointName<'_>,
     certificate: &Certificate<'_>,
-) -> Result<bool, PkixError> {
+) -> Result<bool, PKIXError> {
     let issuer = &certificate.tbs().issuer;
     let alt_names = match certificate.extensions() {
         Some(extensions) => extensions.issuer_alt_name()?,
@@ -296,7 +296,7 @@ fn assumed_point_matches(
         DistributionPointName::FullName(names) => {
             names.iter().flatten().any(|name| general_names_match(&name, candidate))
         }
-        DistributionPointName::NameRelativeToCrlIssuer(rdn) => {
+        DistributionPointName::NameRelativeToCRLIssuer(rdn) => {
             directory_name_is(candidate, |name| is_issuer_with_rdn(name, issuer, rdn))
         }
     };
@@ -314,7 +314,7 @@ fn examine<'a>(
     is_ca: bool,
     reasons_mask: u16,
     chain: &Chain<'_, '_, 'a>,
-) -> Result<Finding, PkixError> {
+) -> Result<Finding, PKIXError> {
     let list = crl.tbs();
     let extensions = list.crl_extensions.as_ref();
     let is_delta = match extensions {
@@ -406,7 +406,7 @@ fn examine<'a>(
     }
     // (k): "If (cert_status is removeFromCRL), then set cert_status to UNREVOKED."
     Ok(match status {
-        Some(reason) if reason != CRLReason::RemoveFromCrl => Finding::Revoked(reason),
+        Some(reason) if reason != CRLReason::RemoveFromCRL => Finding::Revoked(reason),
         _ if adds => Finding::Covers(interim),
         _ => Finding::Unusable,
     })

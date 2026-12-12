@@ -2,10 +2,10 @@
 
 use crate::asn1::{
     Any, Asn1, BitString, Config, ContentCodec, Encode, Error, FixedTag, GeneralizedTime, Int,
-    Null, Oid, Rules, SliceReader, Tag, UtcTime, ValueError, WithRaw, encode_to_slice,
+    Null, OID, Rules, SliceReader, Tag, UTCTime, ValueError, WithRaw, encode_to_slice,
 };
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     NO_IMPLICIT_STRINGS, Tolerance, Tolerances, definite_out, has_constructed_strings,
@@ -80,12 +80,12 @@ impl<'a> Certificate<'a> {
     /// Decodes a DER certificate, the whole of `der`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the strict DER rules refuse, a profile constraint
+    /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, a profile constraint
     /// broken (see [`TBSCertificate`], [`Extensions`], [`BasicConstraints`]) and trailing
     /// bytes after the certificate.
     ///
     /// [`BasicConstraints`]: crate::x509::extensions::BasicConstraints
-    pub fn from_der(der: &'a [u8]) -> Result<Self, PkixError> {
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
         Self::from_ber_with(der, &Config::DER)
     }
 
@@ -102,9 +102,9 @@ impl<'a> Certificate<'a> {
     /// it is the encoding in `scratch`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] for anything the BER rules refuse, a constraint of the types
+    /// [`PKIXError::ASN1`] for anything the BER rules refuse, a constraint of the types
     /// broken, trailing bytes, and a `scratch` that is too short.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PkixError> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PKIXError> {
         Self::from_ber_with(crate::x509::certificate::unsegmented(ber, scratch)?, &BER)
     }
 
@@ -116,7 +116,7 @@ impl<'a> Certificate<'a> {
     pub fn from_ber_vec_backed(
         ber: &'a [u8],
         scratch: &'a mut alloc::vec::Vec<u8>,
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         scratch.clear();
         scratch.resize(crate::asn1::definite_len(ber.len()), 0);
         Self::from_ber(ber, scratch)
@@ -128,7 +128,7 @@ impl<'a> Certificate<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PkixError> {
+    pub fn from_ber_with(der: &'a [u8], config: &Config) -> Result<Self, PKIXError> {
         let mut reader = SliceReader::new(der, config);
         let certificate = reader.read::<Self>()?;
         reader.finish()?;
@@ -151,7 +151,7 @@ impl<'a> Certificate<'a> {
     ///
     /// # Errors
     /// As [`SubjectPublicKey::from_spki`].
-    pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PkixError> {
+    pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PKIXError> {
         self.tbs().subject_public_key_info.public_key()
     }
 
@@ -164,8 +164,8 @@ impl<'a> Certificate<'a> {
     /// The length of the DER encoding, for sizing [`encode_out`](Self::encode_out)'s buffer.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a value cannot be encoded.
-    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PKIXError> {
         encoded_len(self)
     }
 
@@ -173,9 +173,9 @@ impl<'a> Certificate<'a> {
     /// length.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
+    /// [`PKIXError::ASN1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
     /// nothing written, or a value cannot be encoded.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
     }
 }
@@ -278,8 +278,8 @@ impl<'a> TBSCertificate<'a> {
     /// The length of the DER encoding, for sizing [`encode_out`](Self::encode_out)'s buffer.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a value cannot be encoded.
-    pub fn encoded_len(&self) -> Result<usize, PkixError> {
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PKIXError> {
         encoded_len(self)
     }
 
@@ -287,21 +287,21 @@ impl<'a> TBSCertificate<'a> {
     /// zeroized first, and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
+    /// [`PKIXError::ASN1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
     /// nothing written, or a value cannot be encoded.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PkixError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
     }
 }
 
-pub(in crate::x509) fn encoded_len<T: Encode>(value: &T) -> Result<usize, PkixError> {
+pub(in crate::x509) fn encoded_len<T: Encode>(value: &T) -> Result<usize, PKIXError> {
     Ok(value.encoded_len()?)
 }
 
 pub(in crate::x509) fn encode_out<T: Encode>(
     value: &T,
     out: &mut [u8],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     out.fill(0);
     Ok(encode_to_slice(value, out)?.len())
 }
@@ -363,7 +363,7 @@ impl Validity {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub enum Time {
     /// `YYMMDDHHMMSSZ`, for dates through 2049 (Section 4.1.2.5.1).
-    UtcTime(UtcTime),
+    UTCTime(UTCTime),
     /// `YYYYMMDDHHMMSSZ`, for dates in 2050 or later (Section 4.1.2.5.2).
     GeneralTime(GeneralizedTime),
 }
@@ -374,7 +374,7 @@ impl Time {
     /// UTCTime's two-digit year cannot express.
     ///
     /// # Errors
-    /// [`PkixError::InvalidForCreation`] if the fields are not a calendar date and time.
+    /// [`PKIXError::InvalidForCreation`] if the fields are not a calendar date and time.
     pub fn new(
         year: u16,
         month: u8,
@@ -382,7 +382,7 @@ impl Time {
         hour: u8,
         minute: u8,
         second: u8,
-    ) -> Result<Time, PkixError> {
+    ) -> Result<Time, PKIXError> {
         // The ASN.1 time types are built from their text so that the calendar checks (month
         // length, leap years, ranges) are theirs, done once.
         let mut text = [0u8; 15];
@@ -409,11 +409,11 @@ impl Time {
         }
         at += 1;
         let content = text.get(..at).unwrap_or(&[]);
-        let invalid = |_| PkixError::InvalidForCreation("not a calendar date and time");
+        let invalid = |_| PKIXError::InvalidForCreation("not a calendar date and time");
         if utc {
-            UtcTime::decode_content(content, Rules::Der).map(Time::UtcTime).map_err(invalid)
+            UTCTime::decode_content(content, Rules::DER).map(Time::UTCTime).map_err(invalid)
         } else {
-            GeneralizedTime::decode_content(content, Rules::Der)
+            GeneralizedTime::decode_content(content, Rules::DER)
                 .map(Time::GeneralTime)
                 .map_err(invalid)
         }
@@ -422,7 +422,7 @@ impl Time {
     /// `99991231235959Z`, the `notAfter` of a certificate with no well-defined expiration
     /// date (Section 4.1.2.5).
     pub fn no_well_defined_expiration() -> Time {
-        match GeneralizedTime::decode_content(b"99991231235959Z", Rules::Der) {
+        match GeneralizedTime::decode_content(b"99991231235959Z", Rules::DER) {
             Ok(time) => Time::GeneralTime(time),
             // The literal is a valid GeneralizedTime; the branch only satisfies the type.
             Err(_) => unreachable!("99991231235959Z is a valid GeneralizedTime"),
@@ -432,7 +432,7 @@ impl Time {
     /// The year.
     pub fn year(&self) -> u16 {
         match self {
-            Time::UtcTime(t) => t.year(),
+            Time::UTCTime(t) => t.year(),
             Time::GeneralTime(t) => t.year(),
         }
     }
@@ -440,7 +440,7 @@ impl Time {
     /// The calendar fields `(year, month, day, hour, minute, second)`.
     pub fn fields(&self) -> (u16, u8, u8, u8, u8, u8) {
         match self {
-            Time::UtcTime(t) => (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()),
+            Time::UTCTime(t) => (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()),
             Time::GeneralTime(t) => {
                 (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second())
             }
@@ -453,14 +453,14 @@ impl Time {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct AlgorithmIdentifier<'a> {
     /// The algorithm.
-    pub algorithm: Oid<'a>,
+    pub algorithm: OID<'a>,
     /// Its parameters, in the form the algorithm's specification gives them.
     pub parameters: Option<AlgorithmParameters<'a>>,
 }
 
 impl<'a> AlgorithmIdentifier<'a> {
     /// An identifier with no parameters, the form the signature algorithms here take.
-    pub const fn new(algorithm: Oid<'a>) -> Self {
+    pub const fn new(algorithm: OID<'a>) -> Self {
         AlgorithmIdentifier { algorithm, parameters: None }
     }
 }
@@ -473,7 +473,7 @@ pub enum AlgorithmParameters<'a> {
     /// `NULL`, as RSA's identifiers carry.
     Null(Null),
     /// An OBJECT IDENTIFIER, as an EC key's `namedCurve` is.
-    Oid(Oid<'a>),
+    OID(OID<'a>),
     /// Anything else, as decoded.
     Unknown(Any<'a>),
 }
@@ -497,7 +497,7 @@ impl SubjectPublicKeyInfo<'_> {
     ///
     /// # Errors
     /// As [`SubjectPublicKey::from_spki`].
-    pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PkixError> {
+    pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PKIXError> {
         K::from_spki(self)
     }
 }

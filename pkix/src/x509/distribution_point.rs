@@ -2,7 +2,7 @@
 //! issuing distribution point CRL extension (Section 5.2.5), with the `ReasonFlags` they are
 //! made of.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Asn1, NamedBits, SequenceOf, SequenceOfIter, encode_to_slice};
 use crate::x509::extensions::{Extension, mask_of, named_bits_of};
 use crate::x509::general_name::{GeneralName, GeneralNames};
@@ -58,10 +58,10 @@ impl<'a> ReasonFlags<'a> {
     /// from `scratch`.
     ///
     /// # Errors
-    /// [`PkixError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
-    pub fn from_bits(bits: u16, scratch: &'a mut [u8; 2]) -> Result<ReasonFlags<'a>, PkixError> {
+    /// [`PKIXError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
+    pub fn from_bits(bits: u16, scratch: &'a mut [u8; 2]) -> Result<ReasonFlags<'a>, PKIXError> {
         if bits & !Self::ALL != 0 {
-            return Err(PkixError::InvalidForCreation("ReasonFlags has nine named bits"));
+            return Err(PKIXError::InvalidForCreation("ReasonFlags has nine named bits"));
         }
         Ok(ReasonFlags(named_bits_of(bits, scratch)?))
     }
@@ -76,7 +76,7 @@ pub enum DistributionPointName<'a> {
     FullName(GeneralNames<'a>),
     /// A fragment appended to the CRL issuer's name; "Conforming CAs SHOULD NOT use" it.
     #[asn1(implicit = 1)]
-    NameRelativeToCrlIssuer(RelativeDistinguishedName<'a>),
+    NameRelativeToCRLIssuer(RelativeDistinguishedName<'a>),
 }
 
 /// `DistributionPoint ::= SEQUENCE { distributionPoint [0] DistributionPointName OPTIONAL,
@@ -114,12 +114,12 @@ impl<'a> DistributionPoint<'a> {
     }
 
     /// The names of a `fullName`, in order; none for the other forms.
-    pub fn full_names(&self) -> impl Iterator<Item = Result<GeneralName<'a>, PkixError>> + '_ {
+    pub fn full_names(&self) -> impl Iterator<Item = Result<GeneralName<'a>, PKIXError>> + '_ {
         let names = match &self.distribution_point {
             Some(DistributionPointName::FullName(names)) => Some(names.iter()),
             _ => None,
         };
-        names.into_iter().flatten().map(|name| name.map_err(PkixError::from))
+        names.into_iter().flatten().map(|name| name.map_err(PKIXError::from))
     }
 }
 
@@ -145,12 +145,12 @@ impl<'a> CRLDistributionPoints<'a> {
     /// extension SHOULD be non-critical".
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value breaks a rule above.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value breaks a rule above.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_CRL_DISTRIBUTION_POINTS, critical, der))
     }
@@ -220,12 +220,12 @@ impl<'a> IssuingDistributionPoint<'a> {
     /// "is a critical CRL extension".
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value breaks a rule above.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value breaks a rule above.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_ISSUING_DISTRIBUTION_POINT, critical, der))
     }

@@ -23,7 +23,7 @@
 //! use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 //! use bouncycastle_pkix::asn1::Int;
 //! use bouncycastle_pkix::crmf::{CertReqMsg, CertReqMsgBuilder, CertTemplate, ControlsBuilder};
-//! use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMacVerifierProvider};
+//! use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMACVerifierProvider};
 //! use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 //! use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 //! use bouncycastle_rng::DefaultRNG;
@@ -52,7 +52,7 @@
 //! assert_eq!(controls.reg_token()?.unwrap().as_str(), "ticket 42");
 //! request.verify_pop_signature_with_mac(
 //!     &KeyVerifierProvider::new(&pk),
-//!     &PasswordMacVerifierProvider::new(&secret),
+//!     &PasswordMACVerifierProvider::new(&secret),
 //! )?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -108,7 +108,7 @@ pub use controls::{
     SinglePubInfo,
 };
 pub use create::CertReqMsgBuilder;
-pub use error::CrmfError;
+pub use error::CRMFError;
 pub use messages::{
     AttributeTypeAndValue, CertReqMessages, CertReqMsg, CertRequest, CertTemplate, OptionalValidity,
 };

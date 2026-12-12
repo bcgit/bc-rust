@@ -12,13 +12,13 @@ use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512_256};
 use bouncycastle_digest::sha3::SHA3_256;
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{P256, P384};
-use bouncycastle_pkix::asn1::{ErrorKind, Int, OctetString, Oid, Utf8String, oid};
+use bouncycastle_pkix::asn1::{ErrorKind, Int, OID, OctetString, UTF8String, oid};
 use bouncycastle_pkix::cms::{
-    CmsError, ContentInfo, SEGMENT_OVERHEAD, SignedDataStreamBuilder, SignedDataStreamReader,
+    CMSError, ContentInfo, SEGMENT_OVERHEAD, SignedDataStreamBuilder, SignedDataStreamReader,
     SignedDataStreamWriter, SignerIdentifier, StreamEvent, oid as cms_oid,
 };
 use bouncycastle_pkix::operator::{
-    KeySigner, KeyVerifierProvider, PkixSignatureAlgorithm, WithDigest,
+    KeySigner, KeyVerifierProvider, PKIXSignatureAlgorithm, WithDigest,
 };
 use bouncycastle_pkix::x509::algorithms::ec_subject_public_key_info;
 use bouncycastle_pkix::x509::{
@@ -27,8 +27,8 @@ use bouncycastle_pkix::x509::{
 };
 use bouncycastle_rng::DefaultRNG;
 
-const SHA256_OID: Oid<'static> = oid!("2.16.840.1.101.3.4.2.1");
-const SHA384_OID: Oid<'static> = oid!("2.16.840.1.101.3.4.2.2");
+const SHA256_OID: OID<'static> = oid!("2.16.840.1.101.3.4.2.1");
+const SHA384_OID: OID<'static> = oid!("2.16.840.1.101.3.4.2.2");
 
 fn content(len: usize) -> Vec<u8> {
     (0..len).map(|i| (i * 3 + i / 255) as u8).collect()
@@ -47,7 +47,7 @@ fn certificate(pk: &ECDSAPublicKey<P256, SHA256>, sk: &ECDSAPrivateKey<P256, SHA
     let point = pk.encode();
     let cn = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("CMS stream signer")),
+        value: AttributeValue::UTF8String(UTF8String::new("CMS stream signer")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -100,7 +100,7 @@ fn write(
     for part in content.chunks(piece) {
         hash.do_update(part);
         if detached {
-            assert!(matches!(writer.update_out(part, &mut out), Err(CmsError::ContentNotDetached)));
+            assert!(matches!(writer.update_out(part, &mut out), Err(CMSError::ContentNotDetached)));
         } else {
             let len = writer.update_out(part, &mut out).unwrap();
             message.extend_from_slice(&out[..len]);
@@ -110,7 +110,7 @@ fn write(
     hash.do_final_out(&mut digest);
     let len = writer.signer_out(&sid, signer, &digest, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    assert!(matches!(writer.update_out(b"more", &mut out), Err(CmsError::ContentNotDetached)));
+    assert!(matches!(writer.update_out(b"more", &mut out), Err(CMSError::ContentNotDetached)));
     let len = writer.finish_out(&mut out[..SignedDataStreamWriter::FINISH_LEN]).unwrap();
     message.extend_from_slice(&out[..len]);
     message
@@ -119,7 +119,7 @@ fn write(
 /// Reads `message`, `feed` octets arriving at a time, digesting the content it carries,
 /// or `external` if it carries none, and verifies its one signer with the certificate in
 /// it. Returns the content read.
-fn read(message: &[u8], feed: usize, external: &[u8]) -> Result<Vec<u8>, CmsError> {
+fn read(message: &[u8], feed: usize, external: &[u8]) -> Result<Vec<u8>, CMSError> {
     let mut scratch = vec![0u8; 4096];
     let mut reader = SignedDataStreamReader::new(&mut scratch);
     let mut content = Vec::new();
@@ -192,7 +192,7 @@ fn messages_round_trip_with_the_content_inside_and_outside() {
             assert_eq!(read(&message, feed, &content).unwrap(), [0u8; 0]);
             assert!(matches!(
                 read(&message, feed, b"other content"),
-                Err(CmsError::MessageDigestMismatch)
+                Err(CMSError::MessageDigestMismatch)
             ));
         }
     }
@@ -214,7 +214,7 @@ fn what_was_changed_is_refused() {
     let mut changed = message.clone();
     let at = changed.windows(4).position(|w| w == [0xa0, 0x80, 0x24, 0x80]).unwrap() + 4 + 2;
     changed[at] ^= 1;
-    assert!(matches!(read(&changed, 64, &[]), Err(CmsError::MessageDigestMismatch)));
+    assert!(matches!(read(&changed, 64, &[]), Err(CMSError::MessageDigestMismatch)));
 
     // The signature's last octet, before four end-of-contents.
     let mut changed = message.clone();
@@ -223,14 +223,14 @@ fn what_was_changed_is_refused() {
     assert!(read(&changed, 64, &[]).is_err());
 
     for cut in [message.len() - 1, message.len() - 9, message.len() / 2, 5] {
-        assert!(matches!(read(&message[..cut], 64, &[]), Err(CmsError::Asn1(_))), "{cut}");
+        assert!(matches!(read(&message[..cut], 64, &[]), Err(CMSError::ASN1(_))), "{cut}");
     }
 
     // Another content type.
     let mut other = message.clone();
     let at = other.windows(2).position(|w| w == [0x07, 0x02]).unwrap();
     other[at + 1] = 0x03;
-    assert!(matches!(read(&other, 64, &[]), Err(CmsError::NotSignedData)));
+    assert!(matches!(read(&other, 64, &[]), Err(CMSError::NotSignedData)));
 
     // A trailer longer than the scratch.
     let mut scratch = [0u8; 256];
@@ -245,7 +245,7 @@ fn what_was_changed_is_refused() {
             Err(e) => break e,
         }
     };
-    assert!(matches!(refused, CmsError::Asn1(_)), "{refused:?}");
+    assert!(matches!(refused, CMSError::ASN1(_)), "{refused:?}");
 
     // Another digest algorithm than the signer's, and another digest.
     let mut scratch = vec![0u8; 4096];
@@ -267,15 +267,15 @@ fn what_was_changed_is_refused() {
     signer.verify_digest(&cms_oid::ID_DATA, &sha256_oid, &digest, &provider).unwrap();
     assert!(matches!(
         signer.verify_digest(&cms_oid::ID_DATA, &sha384_oid, &digest, &provider),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     ));
     assert!(matches!(
         signer.verify_digest(&cms_oid::ID_DATA, &sha256_oid, &digest[..31], &provider),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     ));
     assert!(matches!(
         signer.verify_digest(&cms_oid::ID_ENVELOPED_DATA, &sha256_oid, &digest, &provider),
-        Err(CmsError::ContentTypeMismatch)
+        Err(CMSError::ContentTypeMismatch)
     ));
 }
 
@@ -506,7 +506,7 @@ fn the_writer_and_the_reader_digest_the_content() {
     let len = writer.signer_over_content_out(&sid(2), sha3(), &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let refused = writer.signer_over_content_out(&sid(3), unkept(), &mut out);
-    assert_eq!(refused, Err(CmsError::NoContentDigest));
+    assert_eq!(refused, Err(CMSError::NoContentDigest));
     let by_hand = SHA512_256::hash(&content);
     let len = writer.signer_out(&sid(3), unkept(), &by_hand, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
@@ -528,18 +528,18 @@ fn the_writer_and_the_reader_digest_the_content() {
     reader.verify_signer(signer(2), &p1_sha3).unwrap();
     // The digest is kept, and the provider does not accept it for its key.
     let refused = reader.verify_signer(signer(2), &p1);
-    assert_eq!(refused, Err(CmsError::DigestAlgorithmMismatch));
+    assert_eq!(refused, Err(CMSError::DigestAlgorithmMismatch));
     let refused = reader.verify_signer(signer(0), &p1_sha3);
-    assert_eq!(refused, Err(CmsError::DigestAlgorithmMismatch));
+    assert_eq!(refused, Err(CMSError::DigestAlgorithmMismatch));
     // Another signer's key, of another algorithm and of the same.
     let refused = reader.verify_signer(signer(0), &p2);
-    assert_eq!(refused, Err(CmsError::SignatureAlgorithmMismatch));
+    assert_eq!(refused, Err(CMSError::SignatureAlgorithmMismatch));
     let (stranger, _) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
     let refused = reader.verify_signer(signer(0), &KeyVerifierProvider::new(&stranger));
-    assert!(matches!(refused, Err(CmsError::Signature(_))), "{refused:?}");
+    assert!(matches!(refused, Err(CMSError::Signature(_))), "{refused:?}");
     // A digest that is not kept: the caller's.
     let refused = reader.verify_signer(signer(3), &p1_unkept);
-    assert_eq!(refused, Err(CmsError::NoContentDigest));
+    assert_eq!(refused, Err(CMSError::NoContentDigest));
     let sha512_256 = oid!("2.16.840.1.101.3.4.2.6");
     signer(3).verify_digest(&cms_oid::ID_DATA, &sha512_256, &by_hand, &p1_unkept).unwrap();
 
@@ -552,7 +552,7 @@ fn the_writer_and_the_reader_digest_the_content() {
     for signer in trailer.signers() {
         let signer = signer.unwrap();
         let provider = if signer.sid == sid(0) { &p1 } else { continue };
-        assert_eq!(reader.verify_signer(&signer, provider), Err(CmsError::MessageDigestMismatch));
+        assert_eq!(reader.verify_signer(&signer, provider), Err(CMSError::MessageDigestMismatch));
     }
 }
 
@@ -563,7 +563,7 @@ fn the_writer_and_the_reader_digest_the_content() {
 fn edwards_curve_signers_stream() {
     use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey};
     use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
-    use bouncycastle_pkix::operator::eddsa::{EdDsaVerifierProvider, shake256_len_512};
+    use bouncycastle_pkix::operator::eddsa::{EdDSAVerifierProvider, shake256_len_512};
     use bouncycastle_pkix::operator::{ContentSigner, OneShotKeySigner};
 
     let mut rng = DefaultRNG::default();
@@ -597,7 +597,7 @@ fn edwards_curve_signers_stream() {
     let len = writer.finish_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
 
-    let (p448, p25519) = (EdDsaVerifierProvider::new(&pk448), EdDsaVerifierProvider::new(&pk25519));
+    let (p448, p25519) = (EdDSAVerifierProvider::new(&pk448), EdDSAVerifierProvider::new(&pk25519));
     let mut scratch = vec![0u8; 4096];
     let reader = read_to_end(&message, None, &mut scratch);
     let trailer = reader.trailer().unwrap();
@@ -606,7 +606,7 @@ fn edwards_curve_signers_stream() {
     assert_eq!(signer(0).digest_algorithm, shake256_len_512());
     reader.verify_signer(signer(0), &p448).unwrap();
     reader.verify_signer(signer(1), &p25519).unwrap();
-    assert_eq!(reader.verify_signer(signer(1), &p448), Err(CmsError::SignatureAlgorithmMismatch));
+    assert_eq!(reader.verify_signer(signer(1), &p448), Err(CMSError::SignatureAlgorithmMismatch));
 
     let mut changed = message.clone();
     changed[content_at + 100] ^= 1;
@@ -614,7 +614,7 @@ fn edwards_curve_signers_stream() {
     let reader = read_to_end(&changed, None, &mut scratch);
     let trailer = reader.trailer().unwrap();
     let signer = trailer.signers().map(|s| s.unwrap()).find(|s| s.sid == sid(0)).unwrap();
-    assert_eq!(reader.verify_signer(&signer, &p448), Err(CmsError::MessageDigestMismatch));
+    assert_eq!(reader.verify_signer(&signer, &p448), Err(CMSError::MessageDigestMismatch));
 }
 
 /// A detached message's content is given to the writer's and the reader's digests by the
@@ -650,7 +650,7 @@ fn detached_content_is_digested_when_given() {
     let reader = read_to_end(&message, None, &mut scratch);
     let trailer = reader.trailer().unwrap();
     let info = trailer.signers().next().unwrap().unwrap();
-    assert_eq!(reader.verify_signer(&info, &provider), Err(CmsError::MessageDigestMismatch));
+    assert_eq!(reader.verify_signer(&info, &provider), Err(CMSError::MessageDigestMismatch));
 }
 
 /// What the stream writer writes, BER with the content in segments, is read whole through
@@ -664,7 +664,7 @@ fn a_stream_is_read_whole() {
     for (len, piece) in [(0, 16), (1, 1), (1000, 7), (70_001, 4096)] {
         let content = content(len);
         let message = write(&content, piece, false, &certificate, &sk);
-        let Err(CmsError::Asn1(e)) = ContentInfo::from_ber(&message, &mut []) else {
+        let Err(CMSError::ASN1(e)) = ContentInfo::from_ber(&message, &mut []) else {
             panic!("read with no scratch")
         };
         assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{e:?}");
@@ -689,7 +689,7 @@ fn a_stream_is_read_whole() {
         let signer = signed.signers().next().unwrap().unwrap();
         assert_eq!(
             signed.verify_signer(&signer, &KeyVerifierProvider::new(&pk)),
-            Err(CmsError::MessageDigestMismatch)
+            Err(CMSError::MessageDigestMismatch)
         );
     }
 }

@@ -7,8 +7,8 @@ use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Config, Int, SequenceOf, SliceReader, Utf8String};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Config, Int, SequenceOf, SliceReader, UTF8String};
 use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::x509::{
@@ -51,7 +51,7 @@ const AUTHORITY_KEY_IDENTIFIER: [u8; 24] = [
 const CRL_NUMBER: [u8; 3] = [0x02, 0x01, 0x01];
 /// `CRLReason` keyCompromise(1).
 const KEY_COMPROMISE: [u8; 3] = [0x0A, 0x01, 0x01];
-const ID_CE_AUTHORITY_KEY_IDENTIFIER: bouncycastle_pkix::asn1::Oid<'static> =
+const ID_CE_AUTHORITY_KEY_IDENTIFIER: bouncycastle_pkix::asn1::OID<'static> =
     bouncycastle_pkix::asn1::oid!("2.5.29.35");
 
 fn der(text: &str, expected: &str) -> Vec<u8> {
@@ -73,7 +73,7 @@ fn ca_key() -> ECDSAPublicKey<P256, SHA256> {
 fn name<'s>(cn: &str, scratch: &'s mut [u8]) -> Name<'s> {
     let cn = [AttributeTypeAndValue {
         r#type: oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new(cn)),
+        value: AttributeValue::UTF8String(UTF8String::new(cn)),
     }];
     Name::from_rdns(&[&cn], scratch).unwrap()
 }
@@ -146,7 +146,7 @@ fn the_builder_writes_the_tbs_cert_list_openssl_wrote() {
     crl.verify_signature(&KeyVerifierProvider::new(&pk)).unwrap();
     // It is not the CA's signature.
     let error = crl.verify_signature(&KeyVerifierProvider::new(&ca_key()));
-    assert!(matches!(error, Err(PkixError::Signature(_))));
+    assert!(matches!(error, Err(PKIXError::Signature(_))));
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn the_version_follows_the_fields() {
     let mut out = [0xFFu8; 512];
     let error =
         CRLBuilder::new(empty, issued).sign_out(KeySigner::new(&sk, &mut rng).unwrap(), &mut out);
-    assert!(matches!(error, Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(error, Err(PKIXError::InvalidForCreation(_))));
     assert!(out.iter().all(|b| *b == 0));
     let mut short = vec![0xFFu8; len / 2];
     assert!(builder.sign_out(KeySigner::new(&sk, &mut rng).unwrap(), &mut short).is_err());
@@ -242,7 +242,7 @@ fn what_breaks_the_profile_is_refused() {
     let at = changed.windows(4).position(|w| w == [0x02, 0x02, 0x12, 0x34]).unwrap();
     changed[at + 3] = 0x35;
     let crl = CertificateList::from_der(&changed).unwrap();
-    assert!(matches!(crl.verify_signature(&provider), Err(PkixError::Signature(_))));
+    assert!(matches!(crl.verify_signature(&provider), Err(PKIXError::Signature(_))));
 
     // The outer signatureAlgorithm made ecdsa-with-SHA384: not the signed one.
     let mut mismatched = good.clone();
@@ -250,14 +250,14 @@ fn what_breaks_the_profile_is_refused() {
     let at = mismatched.windows(10).rposition(|w| w == ecdsa_sha256).unwrap();
     mismatched[at + 9] = 0x03;
     let crl = CertificateList::from_der(&mismatched).unwrap();
-    assert!(matches!(crl.verify_signature(&provider), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(crl.verify_signature(&provider), Err(PKIXError::AlgorithmMismatch)));
 
     // Version v1(0) or v3(2) written out: "if present, MUST be v2".
     for version in [0x00, 0x02] {
         let mut versioned = good.clone();
         assert_eq!(&versioned[6..9], &[0x02, 0x01, 0x01]);
         versioned[8] = version;
-        assert!(matches!(CertificateList::from_der(&versioned), Err(PkixError::Asn1(_))));
+        assert!(matches!(CertificateList::from_der(&versioned), Err(PKIXError::ASN1(_))));
     }
 
     // Trailing bytes.
@@ -272,7 +272,7 @@ fn what_breaks_the_profile_is_refused() {
         crl.signature_algorithm.clone(),
         crl.signature_value.clone(),
     );
-    assert!(matches!(rebuilt.verify_signature(&provider), Err(PkixError::NoSignedBytes)));
+    assert!(matches!(rebuilt.verify_signature(&provider), Err(PKIXError::NoSignedBytes)));
     // Its encoding is the CRL again.
     let mut out = vec![0u8; good.len()];
     assert_eq!(rebuilt.encode_out(&mut out).unwrap(), good.len());
@@ -290,7 +290,7 @@ fn extensions_without_v2_and_an_empty_list_are_refused() {
     no_version.drain(6..9);
     no_version[2] -= 3;
     no_version[5] -= 3;
-    assert!(matches!(CertificateList::from_der(&no_version), Err(PkixError::Asn1(_))));
+    assert!(matches!(CertificateList::from_der(&no_version), Err(PKIXError::ASN1(_))));
 
     // `revokedCertificates` present and empty, in a v1 CRL with nothing else: the list is
     // the SEQUENCE of length zero after thisUpdate.

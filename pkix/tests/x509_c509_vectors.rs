@@ -33,7 +33,7 @@ fn p256_certificates_decode() {
         assert_eq!(cert.signature_algorithm, AlgorithmIdentifier::new(oid::ECDSA_WITH_SHA256));
         let spki = &cert.tbs().subject_public_key_info;
         assert_eq!(spki.algorithm.algorithm, oid::ID_EC_PUBLIC_KEY);
-        assert_eq!(spki.algorithm.parameters, Some(AlgorithmParameters::Oid(oid::SECP256R1)));
+        assert_eq!(spki.algorithm.parameters, Some(AlgorithmParameters::OID(oid::SECP256R1)));
         // RFC 5480 Section 2.2: an uncompressed point is 0x04 and two coordinates.
         assert_eq!(spki.subject_public_key.data().len(), 65);
         assert_eq!(spki.subject_public_key.data()[0], 0x04);
@@ -83,7 +83,7 @@ fn a5_self_signed_brainpool_p384r1_verifies() {
     let cert = Certificate::from_der(&der).unwrap();
     assert_eq!(cert.signature_algorithm, AlgorithmIdentifier::new(oid::ECDSA_WITH_SHA384));
     let spki = &cert.tbs().subject_public_key_info;
-    assert_eq!(spki.algorithm.parameters, Some(AlgorithmParameters::Oid(oid::BRAINPOOL_P384R1)));
+    assert_eq!(spki.algorithm.parameters, Some(AlgorithmParameters::OID(oid::BRAINPOOL_P384R1)));
     assert_eq!(cert.tbs().issuer, cert.tbs().subject);
     let types: Vec<_> = cert
         .tbs()

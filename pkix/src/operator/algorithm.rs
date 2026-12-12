@@ -3,8 +3,8 @@
 use bouncycastle_core::signature_key::SignatureAlgorithm;
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
-use crate::PkixError;
-use crate::asn1::Oid;
+use crate::PKIXError;
+use crate::asn1::OID;
 use crate::x509::AlgorithmIdentifier;
 
 /// A signature algorithm as a certificate names it: its `AlgorithmIdentifier`, the form its
@@ -13,14 +13,14 @@ use crate::x509::AlgorithmIdentifier;
 ///
 /// Implemented in [`crate::operator::algorithms`] for the workspace's algorithms; a caller binds
 /// another algorithm by implementing it.
-pub trait PkixSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
+pub trait PKIXSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
     /// The digest a CMS signer computes over the content by default: for ECDSA the
     /// signature's own hash, for ML-DSA SHA-512, which RFC 9882 Section 3.3 says "MUST be
     /// supported" and names for the case without signed attributes.
     type Digest: HashOneShot + HashAlgParams + AlgorithmOID;
 
     /// The algorithm's identifier.
-    const ALGORITHM: Oid<'static>;
+    const ALGORITHM: OID<'static>;
 
     /// The most octets a signature value takes: the working space a generator reserves for
     /// it.
@@ -30,18 +30,18 @@ pub trait PkixSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
     /// their length.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] with
+    /// [`PKIXError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if `out`
     /// is shorter than [`MAX_SIGNATURE_VALUE_LEN`](Self::MAX_SIGNATURE_VALUE_LEN).
-    fn signature_value_out(signature: &[u8; SIG_LEN], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn signature_value_out(signature: &[u8; SIG_LEN], out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// Reads a signature value back into the key's form, into `out`, and returns `SIG_LEN`.
     ///
     /// # Errors
-    /// [`PkixError::Signature`] with
+    /// [`PKIXError::Signature`] with
     /// [`SignatureError::DecodingError`](bouncycastle_core::errors::SignatureError::DecodingError)
     /// if `value` is not a signature of this algorithm.
-    fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError>;
+    fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError>;
 
     /// The context a certificate or CMS signature is made with: none (ECDSA takes no context;
     /// ML-DSA's is empty, RFC 9881 Section 3).
@@ -58,8 +58,8 @@ pub trait PkixSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
     /// conventions give another.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the digest's OID is not a valid object identifier.
-    fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    /// [`PKIXError::ASN1`] if the digest's OID is not a valid object identifier.
+    fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         crate::operator::digest_identifier::<Self::Digest>()
     }
 

@@ -40,7 +40,7 @@
 //! token.verify(&tsa_certificate, &KeyVerifierProvider::new(&pk))?;
 //! let time = &token.tst_info().gen_time;
 //! # let _ = time;
-//! # Ok::<(), bouncycastle_pkix::tsp::TspError>(())
+//! # Ok::<(), bouncycastle_pkix::tsp::TSPError>(())
 //! ```
 //!
 //! `examples/tsp_round_trip.rs` has both sides.
@@ -86,7 +86,7 @@ pub mod oid;
 mod token;
 
 pub use create::{CertificateHash, SignerDigest, TimeStampTokenBuilder, time_stamp_resp_out};
-pub use error::TspError;
+pub use error::TSPError;
 pub use ess::{ESSCertID, ESSCertIDv2, IssuerSerial, SigningCertificate, SigningCertificateV2};
 pub use messages::{
     Accuracy, MessageImprint, PKIFailureInfo, PKIFreeText, PKIStatus, PKIStatusInfo, TSTInfo,

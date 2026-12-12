@@ -53,7 +53,7 @@
 //! // Anything critical this code does not handle means the certificate must be rejected.
 //! let known = [oid::ID_CE_BASIC_CONSTRAINTS, oid::ID_CE_KEY_USAGE];
 //! assert!(extensions.unrecognized_critical(&known)?.is_none());
-//! # Ok::<(), bouncycastle_pkix::PkixError>(())
+//! # Ok::<(), bouncycastle_pkix::PKIXError>(())
 //! ```
 //!
 //! Building a certificate: the names and extensions are encoded into scratch the caller
@@ -97,7 +97,7 @@
 //! let mut cert_der = [0u8; 1024];
 //! let cert_len = certificate.encode_out(&mut cert_der)?;
 //! assert_eq!(Certificate::from_der(&cert_der[..cert_len])?.tbs_raw(), &tbs_der[..tbs_len]);
-//! # Ok::<(), bouncycastle_pkix::PkixError>(())
+//! # Ok::<(), bouncycastle_pkix::PKIXError>(())
 //! ```
 //!
 //! # Memory Usage
@@ -183,7 +183,7 @@ pub use extensions::{
     BasicConstraints, CRLNumber, ExtendedKeyUsage, Extension, Extensions, ExtensionsBuilder,
     KeyUsage,
 };
-pub use general_name::{AnotherName, DirectoryString, EdiPartyName, GeneralName, GeneralNames};
+pub use general_name::{AnotherName, DirectoryString, EDIPartyName, GeneralName, GeneralNames};
 pub use info_access::{AccessDescription, AuthorityInfoAccess, SubjectInfoAccess};
 pub use key_identifier::AuthorityKeyIdentifier;
 pub use name::{
@@ -195,5 +195,5 @@ pub use policies::{
     CertificatePolicies, DisplayText, NoticeReference, PolicyConstraints, PolicyInformation,
     PolicyMapping, PolicyMappings, PolicyQualifierInfo, UserNotice,
 };
-pub use server_identity::{DnsName, ServerName};
+pub use server_identity::{DNSName, ServerName};
 pub use signature::{CertificateBuilder, sign_tbs_certificate_out};

@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::vec::Vec;
 
 use crate::asn1::Encode;
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::stream::SEGMENT_OVERHEAD;
 use crate::cms::{
     AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamWriter, EnvelopedDataBuilder,
@@ -13,8 +13,8 @@ use crate::cms::{
 #[cfg(feature = "digest")]
 use crate::operator::MAX_DIGEST_LEN;
 use crate::operator::{
-    AeadEncryptStream, AeadEncryptStreamKey, ContentSigner, EncryptStream, EncryptStreamKey,
-    OutputAeadEncryptor, OutputEncryptor,
+    AEADEncryptStream, AEADEncryptStreamKey, ContentSigner, EncryptStream, EncryptStreamKey,
+    OutputAEADEncryptor, OutputEncryptor,
 };
 
 mod sealed {
@@ -42,13 +42,13 @@ pub trait StreamWriter<S>: sealed::Sealed {
         stream: &mut S,
         content: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError>;
+    ) -> Result<usize, CMSError>;
 
     /// Writes the end of the message into the front of `out`, and returns its length.
     ///
     /// # Errors
     /// The writer's and the cipher's own.
-    fn finish_out(self, stream: S, out: &mut [u8]) -> Result<usize, CmsError>;
+    fn finish_out(self, stream: S, out: &mut [u8]) -> Result<usize, CMSError>;
 }
 
 impl<S: EncryptStream> StreamWriter<S> for EnvelopedDataStreamWriter {
@@ -63,16 +63,16 @@ impl<S: EncryptStream> StreamWriter<S> for EnvelopedDataStreamWriter {
         stream: &mut S,
         content: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         EnvelopedDataStreamWriter::update_out(self, stream, content, out)
     }
 
-    fn finish_out(self, stream: S, out: &mut [u8]) -> Result<usize, CmsError> {
+    fn finish_out(self, stream: S, out: &mut [u8]) -> Result<usize, CMSError> {
         EnvelopedDataStreamWriter::finish_out(self, stream, out)
     }
 }
 
-impl<S: AeadEncryptStream> StreamWriter<S> for AuthEnvelopedDataStreamWriter {
+impl<S: AEADEncryptStream> StreamWriter<S> for AuthEnvelopedDataStreamWriter {
     const FINISH_LEN: usize = AuthEnvelopedDataStreamWriter::FINISH_LEN;
 
     fn update_out_len(stream: &S, len: usize) -> usize {
@@ -84,11 +84,11 @@ impl<S: AeadEncryptStream> StreamWriter<S> for AuthEnvelopedDataStreamWriter {
         stream: &mut S,
         content: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         AuthEnvelopedDataStreamWriter::update_out(self, stream, content, out)
     }
 
-    fn finish_out(self, stream: S, out: &mut [u8]) -> Result<usize, CmsError> {
+    fn finish_out(self, stream: S, out: &mut [u8]) -> Result<usize, CMSError> {
         AuthEnvelopedDataStreamWriter::finish_out(self, stream, out)
     }
 }
@@ -126,7 +126,7 @@ pub struct EncryptingWriter<Wr, S> {
 /// ```
 ///
 /// The buffer grows to the largest piece written. A writer's refusal is an [`io::Error`]
-/// whose source is the [`CmsError`].
+/// whose source is the [`CMSError`].
 #[derive(Debug)]
 pub struct StreamOutput<W> {
     to: W,
@@ -144,7 +144,7 @@ impl<W: Write> StreamOutput<W> {
     ///
     /// # Errors
     /// `write`'s, and the destination's.
-    pub fn write_with<E: Into<CmsError>>(
+    pub fn write_with<E: Into<CMSError>>(
         &mut self,
         capacity: usize,
         write: impl FnOnce(&mut [u8]) -> Result<usize, E>,
@@ -157,7 +157,7 @@ impl<W: Write> StreamOutput<W> {
     ///
     /// # Errors
     /// `write`'s, and the destination's.
-    pub fn start_with<T, E: Into<CmsError>>(
+    pub fn start_with<T, E: Into<CMSError>>(
         &mut self,
         capacity: usize,
         write: impl FnOnce(&mut [u8]) -> Result<(usize, T), E>,
@@ -271,7 +271,7 @@ fn start_len(
     Ok(recipients + rest + 128)
 }
 
-fn other(e: CmsError) -> io::Error {
+fn other(e: CMSError) -> io::Error {
     io::Error::other(e)
 }
 
@@ -305,13 +305,13 @@ impl<const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
 impl<const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
     /// Sends everything before the encrypted content to `output`, and returns the writer
     /// for the content, with the one worker of `key`, the encryptor's
-    /// [`stream_key`](OutputAeadEncryptor::stream_key):
+    /// [`stream_key`](OutputAEADEncryptor::stream_key):
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
     /// As [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
     /// destination's.
-    pub fn start_stream<'k, E: OutputAeadEncryptor, W: Write>(
+    pub fn start_stream<'k, E: OutputAEADEncryptor, W: Write>(
         self,
         encryptor: &E,
         key: &'k E::StreamKey,
@@ -319,7 +319,7 @@ impl<const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
     ) -> io::Result<
         EncryptingWriter<
             AuthEnvelopedDataStreamWriter,
-            <E::StreamKey as AeadEncryptStreamKey>::Stream<'k>,
+            <E::StreamKey as AEADEncryptStreamKey>::Stream<'k>,
         >,
     > {
         let capacity = start_len(

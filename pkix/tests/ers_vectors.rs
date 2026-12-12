@@ -6,12 +6,12 @@
 
 use std::path::PathBuf;
 
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::cms::CmsError;
-use bouncycastle_pkix::ers::{ErsError, EvidenceRecord, MAX_HASH_LIST_LEN};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::cms::CMSError;
+use bouncycastle_pkix::ers::{ERSError, EvidenceRecord, MAX_HASH_LIST_LEN};
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384, ID_SHA512};
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, VerifierPolicy};
-use bouncycastle_pkix::tsp::TspError;
+use bouncycastle_pkix::tsp::TSPError;
 use bouncycastle_pkix::x509::oid as x509_oid;
 
 const TOOL: &str = "20170316_Testdaten/Testdaten_ERS-Testool/rfc4998";
@@ -62,13 +62,13 @@ fn the_test_tool_records_verify() {
         record.verify_data_objects::<&[u8]>(&[]).unwrap();
         // The first list has the hash value of another object beside this one's.
         #[cfg(feature = "alloc")]
-        assert_eq!(record.verify_data_group(&[&data[..]]), Err(ErsError::NotTheDataGroup));
+        assert_eq!(record.verify_data_group(&[&data[..]]), Err(ERSError::NotTheDataGroup));
         let mut other = data.clone();
         other[0] ^= 1;
-        assert_eq!(record.verify_data_objects(&[&other[..]]), Err(ErsError::DataObjectNotCovered));
+        assert_eq!(record.verify_data_objects(&[&other[..]]), Err(ERSError::DataObjectNotCovered));
         assert_eq!(
             record.verify_data_objects(&[&data[..], &other[..]]),
-            Err(ErsError::DataObjectNotCovered)
+            Err(ERSError::DataObjectNotCovered)
         );
 
         for (chain_index, chain) in record.archive_time_stamp_chains().enumerate() {
@@ -88,7 +88,7 @@ fn the_test_tool_records_verify() {
                     ("1Chain2ATS/testRenewal.ers", 1) => {
                         assert_eq!(
                             verified,
-                            Err(TspError::Cms(CmsError::X509(PkixError::NotAcceptedByPolicy))),
+                            Err(TSPError::CMS(CMSError::X509(PKIXError::NotAcceptedByPolicy))),
                             "{record_name}"
                         );
                         let allowing = AnyKeyVerifierProvider::from_certificate(&certificate)
@@ -139,13 +139,13 @@ fn the_test_tool_records_name_their_algorithms() {
 /// and each spoiled one is refused for what was spoiled.
 #[test]
 fn the_bsi_records_are_told_apart() {
-    let cases: [(&str, &[usize], Result<(), ErsError>); 6] = [
+    let cases: [(&str, &[usize], Result<(), ERSError>); 6] = [
         ("ER_OK_INIT.ers", &[1], Ok(())),
         ("ER_OK_CHAIN.ers", &[2], Ok(())),
         ("ER_OK_SEQ.ers", &[2, 1], Ok(())),
-        ("ER_NOK_INIT.ers", &[1], Err(ErsError::RootHashMismatch)),
-        ("ER_NOK_CHAIN.ers", &[2], Err(ErsError::TimeStampNotCovered)),
-        ("ER_NOK_SEQ.ers", &[2, 1], Err(ErsError::RootHashMismatch)),
+        ("ER_NOK_INIT.ers", &[1], Err(ERSError::RootHashMismatch)),
+        ("ER_NOK_CHAIN.ers", &[2], Err(ERSError::TimeStampNotCovered)),
+        ("ER_NOK_SEQ.ers", &[2, 1], Err(ERSError::RootHashMismatch)),
     ];
     for (name, chains, expected) in cases {
         let Some(der) = read(&format!("{BSI}/{name}")) else { return };
@@ -160,7 +160,7 @@ fn the_bsi_records_are_told_apart() {
     let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let last = record.last_archive_time_stamp().unwrap();
     assert_eq!(last.hashtree_digest_algorithm().unwrap().algorithm, ID_SHA384);
-    assert_eq!(record.verify_data_objects(&[&data[..]]), Err(ErsError::DataObjectNotCovered));
+    assert_eq!(record.verify_data_objects(&[&data[..]]), Err(ERSError::DataObjectNotCovered));
 }
 
 /// A record that is cut short, or followed by anything, does not decode; one whose
@@ -170,11 +170,11 @@ fn a_damaged_record_is_refused() {
     let Some(der) = read("BIN_ER.ers") else { return };
     assert!(matches!(
         EvidenceRecord::from_ber(&der[..der.len() - 1], &mut []),
-        Err(ErsError::Asn1(_))
+        Err(ERSError::ASN1(_))
     ));
     let mut longer = der.clone();
     longer.push(0);
-    assert!(matches!(EvidenceRecord::from_ber(&longer, &mut []), Err(ErsError::Asn1(_))));
+    assert!(matches!(EvidenceRecord::from_ber(&longer, &mut []), Err(ERSError::ASN1(_))));
 
     // id-signedData's last arc, 2, made 1: id-data.
     let signed_data = [0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x07, 0x02];
@@ -182,9 +182,9 @@ fn a_damaged_record_is_refused() {
     let mut spoiled = der.clone();
     spoiled[at + signed_data.len() - 1] = 0x01;
     let record = EvidenceRecord::from_ber(&spoiled, &mut []).unwrap();
-    assert!(matches!(record.verify_data_objects::<&[u8]>(&[]), Err(ErsError::Tsp(_))));
+    assert!(matches!(record.verify_data_objects::<&[u8]>(&[]), Err(ERSError::TSP(_))));
     let last = record.last_archive_time_stamp().unwrap();
-    assert!(matches!(last.time_stamp_token(), Err(ErsError::Tsp(TspError::Cms(_)))));
+    assert!(matches!(last.time_stamp_token(), Err(ERSError::TSP(TSPError::CMS(_)))));
 }
 
 fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
@@ -224,10 +224,10 @@ fn a_long_list_needs_alloc() {
         let der = with_list_of(count);
         EvidenceRecord::from_ber(&der, &mut []).unwrap().verify_data_objects::<&[u8]>(&[])
     };
-    assert_eq!(verify(MAX_HASH_LIST_LEN), Err(ErsError::RootHashMismatch));
+    assert_eq!(verify(MAX_HASH_LIST_LEN), Err(ERSError::RootHashMismatch));
     let longer = match cfg!(feature = "alloc") {
-        true => ErsError::RootHashMismatch,
-        false => ErsError::HashListTooLong,
+        true => ERSError::RootHashMismatch,
+        false => ERSError::HashListTooLong,
     };
     assert_eq!(verify(MAX_HASH_LIST_LEN + 1), Err(longer));
 }

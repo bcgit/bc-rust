@@ -2,10 +2,10 @@
 //! (Section 4.2.1.5) and policy constraints (Section 4.2.1.11). Inhibit anyPolicy (Section
 //! 4.2.1.14) is an INTEGER and has no type of its own.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{
-    Any, Asn1, BmpString, Config, Decode, Ia5String, Int, Oid, SequenceOf, SequenceOfIter,
-    SliceReader, Utf8String, VisibleString, encode_to_slice,
+    Any, Asn1, BMPString, Config, Decode, IA5String, Int, OID, SequenceOf, SequenceOfIter,
+    SliceReader, UTF8String, VisibleString, encode_to_slice,
 };
 use crate::x509::extensions::Extension;
 use crate::x509::oid::{
@@ -50,12 +50,12 @@ impl<'a> CertificatePolicies<'a> {
     /// The value as an extension, its DER encoded into `scratch` and borrowed from it.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value breaks a rule above.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value breaks a rule above.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_CERTIFICATE_POLICIES, critical, der))
     }
@@ -66,7 +66,7 @@ impl<'a> CertificatePolicies<'a> {
 #[derive(Asn1, Clone, Debug)]
 pub struct PolicyInformation<'a> {
     /// The policy, [`ANY_POLICY`](crate::x509::oid::ANY_POLICY) for every one.
-    pub policy_identifier: Oid<'a>,
+    pub policy_identifier: OID<'a>,
     /// The policy's qualifiers.
     #[asn1(constraint = "SIZE (1..MAX)")]
     pub policy_qualifiers: Option<SequenceOf<'a, PolicyQualifierInfo<'a>>>,
@@ -74,7 +74,7 @@ pub struct PolicyInformation<'a> {
 
 impl<'a> PolicyInformation<'a> {
     /// A policy with no qualifiers.
-    pub const fn new(policy_identifier: Oid<'a>) -> Self {
+    pub const fn new(policy_identifier: OID<'a>) -> Self {
         PolicyInformation { policy_identifier, policy_qualifiers: None }
     }
 
@@ -87,9 +87,9 @@ impl<'a> PolicyInformation<'a> {
     /// The qualifiers, in order; none when the field is absent.
     pub fn qualifiers(
         &self,
-    ) -> impl Iterator<Item = Result<PolicyQualifierInfo<'a>, PkixError>> + '_ {
+    ) -> impl Iterator<Item = Result<PolicyQualifierInfo<'a>, PKIXError>> + '_ {
         let qualifiers = self.policy_qualifiers.as_ref().map(|qualifiers| qualifiers.iter());
-        qualifiers.into_iter().flatten().map(|qualifier| qualifier.map_err(PkixError::from))
+        qualifiers.into_iter().flatten().map(|qualifier| qualifier.map_err(PKIXError::from))
     }
 }
 
@@ -98,7 +98,7 @@ impl<'a> PolicyInformation<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct PolicyQualifierInfo<'a> {
     /// The kind of qualifier: [`ID_QT_CPS`] or [`ID_QT_UNOTICE`] in this profile.
-    pub policy_qualifier_id: Oid<'a>,
+    pub policy_qualifier_id: OID<'a>,
     /// The qualifier, as encoded.
     pub qualifier: Any<'a>,
 }
@@ -107,8 +107,8 @@ impl<'a> PolicyQualifierInfo<'a> {
     /// A CPS pointer qualifier, its DER encoded into `scratch` and borrowed from it.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small.
-    pub fn from_cps_uri(uri: &Ia5String<'_>, scratch: &'a mut [u8]) -> Result<Self, PkixError> {
+    /// [`PKIXError::ASN1`] if `scratch` is too small.
+    pub fn from_cps_uri(uri: &IA5String<'_>, scratch: &'a mut [u8]) -> Result<Self, PKIXError> {
         let der = encode_to_slice(uri, scratch)?;
         Ok(PolicyQualifierInfo { policy_qualifier_id: ID_QT_CPS, qualifier: Any::from_der(der)? })
     }
@@ -116,11 +116,11 @@ impl<'a> PolicyQualifierInfo<'a> {
     /// A user notice qualifier, its DER encoded into `scratch` and borrowed from it.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small.
+    /// [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn from_user_notice(
         notice: &UserNotice<'_>,
         scratch: &'a mut [u8],
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         let der = encode_to_slice(notice, scratch)?;
         Ok(PolicyQualifierInfo {
             policy_qualifier_id: ID_QT_UNOTICE,
@@ -131,20 +131,20 @@ impl<'a> PolicyQualifierInfo<'a> {
     /// The URI of a CPS pointer qualifier; `None` for another kind.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the qualifier is not a DER `IA5String`.
-    pub fn cps_uri(&self) -> Result<Option<Ia5String<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the qualifier is not a DER `IA5String`.
+    pub fn cps_uri(&self) -> Result<Option<IA5String<'a>>, PKIXError> {
         self.qualifier_as(&ID_QT_CPS)
     }
 
     /// The notice of a user notice qualifier; `None` for another kind.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if the qualifier is not a DER `UserNotice`.
-    pub fn user_notice(&self) -> Result<Option<UserNotice<'a>>, PkixError> {
+    /// [`PKIXError::ASN1`] if the qualifier is not a DER `UserNotice`.
+    pub fn user_notice(&self) -> Result<Option<UserNotice<'a>>, PKIXError> {
         self.qualifier_as(&ID_QT_UNOTICE)
     }
 
-    fn qualifier_as<T: Decode<'a>>(&self, id: &Oid<'_>) -> Result<Option<T>, PkixError> {
+    fn qualifier_as<T: Decode<'a>>(&self, id: &OID<'_>) -> Result<Option<T>, PKIXError> {
         if self.policy_qualifier_id != *id {
             return Ok(None);
         }
@@ -184,23 +184,23 @@ pub struct NoticeReference<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub enum DisplayText<'a> {
     /// `ia5String IA5String`.
-    Ia5String(Ia5String<'a>),
+    IA5String(IA5String<'a>),
     /// `visibleString VisibleString`.
     VisibleString(VisibleString<'a>),
     /// `bmpString BMPString`.
-    BmpString(BmpString<'a>),
+    BMPString(BMPString<'a>),
     /// `utf8String UTF8String`, the one "Conforming CAs SHOULD use" for `explicitText`.
-    Utf8String(Utf8String<'a>),
+    UTF8String(UTF8String<'a>),
 }
 
 impl<'a> DisplayText<'a> {
     /// The text of every alternative but `bmpString`, whose characters are not `str`.
     pub fn as_str(&self) -> Option<&'a str> {
         match self {
-            DisplayText::Ia5String(s) => Some(s.as_str()),
+            DisplayText::IA5String(s) => Some(s.as_str()),
             DisplayText::VisibleString(s) => Some(s.as_str()),
-            DisplayText::Utf8String(s) => Some(s.as_str()),
-            DisplayText::BmpString(_) => None,
+            DisplayText::UTF8String(s) => Some(s.as_str()),
+            DisplayText::BMPString(_) => None,
         }
     }
 }
@@ -210,9 +210,9 @@ impl<'a> DisplayText<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct PolicyMapping<'a> {
     /// The issuing CA's policy.
-    pub issuer_domain_policy: Oid<'a>,
+    pub issuer_domain_policy: OID<'a>,
     /// The subject CA's policy that the issuer considers equivalent to it.
-    pub subject_domain_policy: Oid<'a>,
+    pub subject_domain_policy: OID<'a>,
 }
 
 /// `PolicyMappings ::= SEQUENCE SIZE (1..MAX) OF SEQUENCE { .. }` (RFC 5280 Section 4.2.1.5).
@@ -235,12 +235,12 @@ impl<'a> PolicyMappings<'a> {
     /// "Conforming CAs SHOULD mark this extension as critical."
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or there are no mappings.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or there are no mappings.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_POLICY_MAPPINGS, critical, der))
     }
@@ -271,12 +271,12 @@ impl PolicyConstraints {
     /// "Conforming CAs MUST mark this extension as critical."
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value is empty.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value is empty.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_POLICY_CONSTRAINTS, critical, der))
     }

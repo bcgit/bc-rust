@@ -5,11 +5,11 @@
 //! end, with the tag.
 
 use crate::asn1::{
-    Asn1, Config, OctetString, Oid, SetOf, SetOfIter, Tag, WithRaw, decode_from_slice,
+    Asn1, Config, OID, OctetString, SetOf, SetOfIter, Tag, WithRaw, decode_from_slice,
 };
 use crate::operator::{
-    AeadDecryptStream, AeadEncryptStream, InputAeadDecryptorProvider, MAX_STREAM_FINAL_LEN,
-    OutputAeadEncryptor, zeroized_on_error,
+    AEADDecryptStream, AEADEncryptStream, InputAEADDecryptorProvider, MAX_STREAM_FINAL_LEN,
+    OutputAEADEncryptor, zeroized_on_error,
 };
 use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
@@ -18,7 +18,7 @@ use crate::cms::auth_enveloped_data::AuthEnvelopedDataBuilder;
 use crate::cms::create::{Attribute, AttributeSet};
 use crate::cms::enveloped_data::RecipientIdentifier;
 use crate::cms::enveloped_data::{OriginatorInfo, RecipientInfo};
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_DATA};
 use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
 use crate::cms::signed_data::SignedAttributes;
@@ -34,17 +34,17 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     /// Writes the start of a BER `ContentInfo`, everything before the encrypted content,
     /// into the front of `out`, and returns its length with the writer for the content.
     /// `encryptor` is the one the recipients were added with and `stream` the one worker
-    /// of its [`stream_key`](OutputAeadEncryptor::stream_key), which is given the
+    /// of its [`stream_key`](OutputAEADEncryptor::stream_key), which is given the
     /// authenticated attributes here.
     ///
     /// # Errors
     /// As [`finish_out`](Self::finish_out); `out` is left zeroized.
-    pub fn start_stream_out<E: OutputAeadEncryptor, S: AeadEncryptStream>(
+    pub fn start_stream_out<E: OutputAEADEncryptor, S: AEADEncryptStream>(
         self,
         encryptor: &E,
         stream: &mut S,
         out: &mut [u8],
-    ) -> Result<(usize, AuthEnvelopedDataStreamWriter), CmsError> {
+    ) -> Result<(usize, AuthEnvelopedDataStreamWriter), CMSError> {
         let attributes = self.content_type_attribute;
         let originator = self.originator;
         let len = zeroized_on_error(out, |out| {
@@ -90,16 +90,16 @@ impl AuthEnvelopedDataStreamWriter {
 
     /// Encrypts `content` with `stream` and writes what that produces, as one segment,
     /// into the front of `out`, which must hold [`SEGMENT_OVERHEAD`] more than
-    /// [`AeadEncryptStream::update_out_len`] of it. Returns the length written.
+    /// [`AEADEncryptStream::update_out_len`] of it. Returns the length written.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with `InsufficientSize`, and the cipher's own.
-    pub fn update_out<S: AeadEncryptStream>(
+    /// [`CMSError::ASN1`] with `InsufficientSize`, and the cipher's own.
+    pub fn update_out<S: AEADEncryptStream>(
         &mut self,
         stream: &mut S,
         content: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let mut out = Out::new(out);
         out.segment(|body| stream.update_out(content, body))?;
         Ok(out.len())
@@ -111,18 +111,18 @@ impl AuthEnvelopedDataStreamWriter {
     ///
     /// # Errors
     /// As [`update_out`](Self::update_out).
-    pub fn finish_out<S: AeadEncryptStream>(
+    pub fn finish_out<S: AEADEncryptStream>(
         self,
         stream: S,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let mut mac = [0u8; MAX_MAC_LEN];
         let mut mac_len = 0;
         let mut out = Out::new(out);
         out.segment(|body| {
             let (len, tag_len) = stream.finish_out(body, &mut mac)?;
             mac_len = tag_len;
-            Ok::<_, CmsError>(len)
+            Ok::<_, CMSError>(len)
         })?;
         // encryptedContent, EncryptedContentInfo.
         out.ends(2)?;
@@ -154,7 +154,7 @@ pub struct AuthEnvelopedDataHeader<'a> {
     /// The per-recipient information.
     pub recipient_infos: SetOf<'a, RecipientInfo<'a>>,
     /// The type of the content that was encrypted.
-    pub content_type: Oid<'a>,
+    pub content_type: OID<'a>,
     /// The content-authenticated-encryption algorithm, with its parameters.
     pub content_encryption_algorithm: AlgorithmIdentifier<'a>,
 }
@@ -168,18 +168,18 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CMSError> {
         recipient_for(self.recipients(), rid)
     }
 
     /// The entry for the key-encryption key `key_identifier` names.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CMSError> {
         recipient_for_kek(self.recipients(), key_identifier)
     }
 
@@ -193,10 +193,10 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
         recipient: &Recipient<'_>,
         unwrapper: &U,
         provider: &P,
-    ) -> Result<P::StreamKey, CmsError>
+    ) -> Result<P::StreamKey, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
-        P: InputAeadDecryptorProvider,
+        P: InputAEADDecryptorProvider,
     {
         let algorithm = &self.content_encryption_algorithm;
         unwrapper.content_key(recipient, |key| Ok(provider.stream_key(algorithm, key)?))
@@ -271,15 +271,15 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     /// does.
     ///
     /// # Errors
-    /// [`CmsError::NotAuthEnvelopedData`] for another content type, [`CmsError::Asn1`]
+    /// [`CMSError::NotAuthEnvelopedData`] for another content type, [`CMSError::ASN1`]
     /// for a message that is not an authenticated-enveloped-data one, is cut short, or
     /// has a header and attributes longer than the scratch (`InsufficientSize`).
-    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         let (opening, state) = (&mut self.opening, &mut self.state);
         let (header, trailer) = (&mut self.header, &mut self.trailer);
         self.scanner.step(input, eof, |scanner, seen, raw| {
             if *opening != Opening::Open {
-                let wrong = CmsError::NotAuthEnvelopedData;
+                let wrong = CMSError::NotAuthEnvelopedData;
                 opening.advance(scanner, &seen, raw, &ID_CT_AUTH_ENVELOPED_DATA, wrong)?;
                 return Ok(None);
             }
@@ -332,9 +332,9 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     /// The header, once [`step`](Self::step) has reported it.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if what precedes the content is not an
+    /// [`CMSError::ASN1`] if what precedes the content is not an
     /// authenticated-enveloped-data message's.
-    pub fn header(&self) -> Result<AuthEnvelopedDataHeader<'_>, CmsError> {
+    pub fn header(&self) -> Result<AuthEnvelopedDataHeader<'_>, CMSError> {
         Ok(decode_from_slice(self.scanner.sealed(self.header), &Config::BER)?)
     }
 
@@ -349,10 +349,10 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
         rid: &RecipientIdentifier<'_>,
         unwrapper: &U,
         provider: &P,
-    ) -> Result<P::StreamKey, CmsError>
+    ) -> Result<P::StreamKey, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
-        P: InputAeadDecryptorProvider,
+        P: InputAEADDecryptorProvider,
     {
         let header = self.header()?;
         header.stream_key(&header.recipient_for(rid)?, unwrapper, provider)
@@ -368,24 +368,24 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
         key_identifier: &[u8],
         unwrapper: &U,
         provider: &P,
-    ) -> Result<P::StreamKey, CmsError>
+    ) -> Result<P::StreamKey, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
-        P: InputAeadDecryptorProvider,
+        P: InputAEADDecryptorProvider,
     {
         let header = self.header()?;
         header.stream_key(&header.recipient_for_kek(key_identifier)?, unwrapper, provider)
     }
 
-    fn trailer(&self) -> Result<Trailer<'_>, CmsError> {
+    fn trailer(&self) -> Result<Trailer<'_>, CMSError> {
         Ok(decode_from_slice(self.scanner.sealed(self.trailer), &Config::BER)?)
     }
 
     /// The authenticated attributes, once [`step`](Self::step) has reported the end.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if what follows the content is not attributes and a tag.
-    pub fn auth_attrs(&self) -> Result<Option<SignedAttributes<'_>>, CmsError> {
+    /// [`CMSError::ASN1`] if what follows the content is not attributes and a tag.
+    pub fn auth_attrs(&self) -> Result<Option<SignedAttributes<'_>>, CMSError> {
         Ok(self.trailer()?.auth_attrs.map(|attributes| attributes.value))
     }
 
@@ -395,16 +395,16 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     /// message's.
     ///
     /// # Errors
-    /// [`CmsError::ContentTypeMismatch`] and [`CmsError::NoAuthenticatedAttributes`] as
-    /// the whole-buffer API, [`CmsError::Asn1`] with `InsufficientSize` if the attributes
+    /// [`CMSError::ContentTypeMismatch`] and [`CMSError::NoAuthenticatedAttributes`] as
+    /// the whole-buffer API, [`CMSError::ASN1`] with `InsufficientSize` if the attributes
     /// are not DER and `out` has no room for their DER form after
     /// [`MAX_STREAM_FINAL_LEN`] octets, and
-    /// [`CmsError::X509`] if the tag does not verify. `out` is left zeroized.
-    pub fn finish_out<S: AeadDecryptStream>(
+    /// [`CMSError::X509`] if the tag does not verify. `out` is left zeroized.
+    pub fn finish_out<S: AEADDecryptStream>(
         &self,
         stream: S,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         out.fill(0);
         let trailer = self.trailer()?;
         let content_type = self.header()?.content_type;
@@ -412,7 +412,7 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
             Some(WithRaw { value: attributes, raw }) => {
                 let stated = attributes.get(&ID_CONTENT_TYPE)?.is_some();
                 if stated && attributes.content_type()? != content_type {
-                    return Err(CmsError::ContentTypeMismatch);
+                    return Err(CMSError::ContentTypeMismatch);
                 }
                 // The additional authenticated data is the DER encoding (Section 2.2),
                 // which what was captured is when its length is in the shortest form and
@@ -444,7 +444,7 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
             }
             // "The authAttrs MUST be present if the content type carried in
             // EncryptedContentInfo is not id-data."
-            None if content_type != ID_DATA => return Err(CmsError::NoAuthenticatedAttributes),
+            None if content_type != ID_DATA => return Err(CMSError::NoAuthenticatedAttributes),
             None => &[],
         };
         Ok(stream.finish_out(aad, trailer.mac.as_bytes(), out)?)

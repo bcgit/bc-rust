@@ -20,7 +20,7 @@
 //! use bouncycastle_pkix::asn1::SequenceOf;
 //! use bouncycastle_pkix::cmp::lightweight::Transaction;
 //! use bouncycastle_pkix::cmp::{InfoTypeAndValue, PKIBody, PKIMessage, PKIMessageBuilder, Pvno, oid};
-//! use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMacVerifierProvider};
+//! use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMACVerifierProvider};
 //! use bouncycastle_pkix::x509::{GeneralName, NameBuilder};
 //! use bouncycastle_rng::DefaultRNG;
 //!
@@ -46,7 +46,7 @@
 //!
 //! // The CA, which finds the secret by senderKID.
 //! let message = PKIMessage::from_der(&der[..len])?;
-//! message.verify_mac(&PasswordMacVerifierProvider::new(&secret))?;
+//! message.verify_mac(&PasswordMACVerifierProvider::new(&secret))?;
 //! assert!(matches!(message.body(), PKIBody::genm(_)));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
@@ -80,7 +80,7 @@
 //! certificate, or `messageTime`.
 //!
 //! An unprotected message decodes like any other, and [`PKIMessage::verify_signature`] and
-//! [`PKIMessage::verify_mac`] refuse it with [`CmpError::NotProtected`]. The verifying
+//! [`PKIMessage::verify_mac`] refuse it with [`CMPError::NotProtected`]. The verifying
 //! method is the caller's statement of the kind of protection it expects; a receiver that
 //! accepts both kinds decides from `protectionAlg` which secret or key applies, and a MAC
 //! must not be accepted where a signature is required.
@@ -113,7 +113,7 @@ pub use body::{
     OOBCertHash, PKIBody, PollRep, PollReq, Rand, RevAnnContent, RevDetails, RevRepContent,
     RootCaKeyUpdateContent,
 };
-pub use error::CmpError;
+pub use error::CMPError;
 pub use header::{InfoTypeAndValue, PKIHeader, Pvno};
 pub use message::{PKIMessage, PKIMessageBuilder, PKIMessages, ProtectedPart};
 pub use status::{PKIFailureInfo, PKIStatus, PKIStatusInfo};

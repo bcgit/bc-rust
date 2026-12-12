@@ -1,10 +1,10 @@
 //! Verification, RFC 4998 Sections 4.3 and 5.3.
 
 use crate::asn1::codec::Length;
-use crate::asn1::{DerFormWork, GeneralizedTime, Oid};
+use crate::asn1::{DerFormWork, GeneralizedTime, OID};
 use crate::tsp::TimeStampToken;
 
-use crate::ers::error::ErsError;
+use crate::ers::error::ERSError;
 use crate::ers::hashtree::{
     DataObject, HashValue, contains, data_object_hash, der_form_len, finish, hash_der_form,
     node_hash, start, update_der_form,
@@ -15,21 +15,21 @@ use crate::ers::record::{ArchiveTimeStamp, EvidenceRecord};
 struct Stamp<'a> {
     archive_time_stamp: ArchiveTimeStamp<'a>,
     token: TimeStampToken<'a>,
-    algorithm: Oid<'a>,
+    algorithm: OID<'a>,
 }
 
 impl<'a> Stamp<'a> {
     /// # Errors
-    /// [`ErsError::DigestAlgorithmMismatch`] unless, as "digestAlgorithm must correspond to
+    /// [`ERSError::DigestAlgorithmMismatch`] unless, as "digestAlgorithm must correspond to
     /// hashAlgorithm field" of the time-stamp's message imprint (Section 4.3, step 4), the
     /// two name one algorithm: the identifiers are compared, the parameters are not.
     /// Section 4.2, step 5 would let a `digestAlgorithm` that is present differ from the
     /// time-stamp's; the verification step is the one followed.
-    fn new(archive_time_stamp: ArchiveTimeStamp<'a>) -> Result<Self, ErsError> {
+    fn new(archive_time_stamp: ArchiveTimeStamp<'a>) -> Result<Self, ERSError> {
         let token = archive_time_stamp.time_stamp_token()?;
         let algorithm = archive_time_stamp.hashtree_digest_algorithm()?.algorithm;
         if token.tst_info().message_imprint.hash_algorithm.algorithm != algorithm {
-            return Err(ErsError::DigestAlgorithmMismatch);
+            return Err(ERSError::DigestAlgorithmMismatch);
         }
         Ok(Stamp { archive_time_stamp, token, algorithm })
     }
@@ -41,10 +41,10 @@ impl<'a> Stamp<'a> {
 
     /// Whether `value` is in the first list of hash values (Section 4.3, step 2), or,
     /// there being no lists, is what the time-stamp is over.
-    fn covers(&self, value: &HashValue) -> Result<bool, ErsError> {
+    fn covers(&self, value: &HashValue) -> Result<bool, ERSError> {
         match &self.archive_time_stamp.reduced_hashtree {
             Some(lists) => {
-                let first = lists.iter().next().ok_or(ErsError::EmptyHashtree)??;
+                let first = lists.iter().next().ok_or(ERSError::EmptyHashtree)??;
                 contains(&first, value.as_bytes())
             }
             None => Ok(value.as_bytes() == self.imprint()),
@@ -57,13 +57,13 @@ impl<'a> Stamp<'a> {
     /// A first list of one value under further lists is refused: its value is passed on
     /// unhashed, so the list of a group of several, cut in two, would read the same.
     #[cfg(feature = "alloc")]
-    fn check_group(&self, objects: &mut [HashValue]) -> Result<(), ErsError> {
+    fn check_group(&self, objects: &mut [HashValue]) -> Result<(), ERSError> {
         let mut values: alloc::vec::Vec<&[u8]> = alloc::vec::Vec::new();
         match &self.archive_time_stamp.reduced_hashtree {
             Some(lists) => {
-                let first = lists.iter().next().ok_or(ErsError::EmptyHashtree)??;
+                let first = lists.iter().next().ok_or(ERSError::EmptyHashtree)??;
                 if first.len() == 1 && lists.len() > 1 {
-                    return Err(ErsError::NotTheDataGroup);
+                    return Err(ERSError::NotTheDataGroup);
                 }
                 for value in first.iter() {
                     values.push(value?.as_bytes());
@@ -76,7 +76,7 @@ impl<'a> Stamp<'a> {
         if values.len() != objects.len()
             || values.iter().zip(objects.iter()).any(|(value, object)| *value != object.as_bytes())
         {
-            return Err(ErsError::NotTheDataGroup);
+            return Err(ERSError::NotTheDataGroup);
         }
         Ok(())
     }
@@ -84,15 +84,15 @@ impl<'a> Stamp<'a> {
     /// Section 4.3, steps 3 and 4: each list's node "MUST become a member of the next
     /// higher list of hash values", and the last node, the root, "must correspond to
     /// hashedMessage".
-    fn check_root(&self) -> Result<(), ErsError> {
+    fn check_root(&self) -> Result<(), ERSError> {
         let Some(lists) = &self.archive_time_stamp.reduced_hashtree else { return Ok(()) };
         let mut node: Option<HashValue> = None;
         for list in lists.iter() {
             node = Some(node_hash(&self.algorithm, &list?, node.as_ref())?);
         }
-        let root = node.ok_or(ErsError::EmptyHashtree)?;
+        let root = node.ok_or(ERSError::EmptyHashtree)?;
         if root.as_bytes() != self.imprint() {
-            return Err(ErsError::RootHashMismatch);
+            return Err(ERSError::RootHashMismatch);
         }
         Ok(())
     }
@@ -111,10 +111,10 @@ impl EvidenceRecord<'_> {
     /// tags" (RFC 4998 Section 5.2, step 3).
     pub(in crate::ers) fn previous_chains_hash(
         &self,
-        algorithm: &Oid<'_>,
+        algorithm: &OID<'_>,
         count: usize,
         work: &DerFormWork,
-    ) -> Result<HashValue, ErsError> {
+    ) -> Result<HashValue, ERSError> {
         let mut contents_len = 0u64;
         for chain in self.archive_time_stamp_chains().take(count) {
             contents_len = contents_len.saturating_add(der_form_len(chain?.raw, work)?);
@@ -143,7 +143,7 @@ impl EvidenceRecord<'_> {
     pub(in crate::ers) fn der_form_work(
         &self,
         verifications: usize,
-    ) -> Result<DerFormWork, ErsError> {
+    ) -> Result<DerFormWork, ERSError> {
         let mut len = 0usize;
         for chain in self.archive_time_stamp_chains() {
             len = len.saturating_add(chain?.raw.len());
@@ -163,19 +163,19 @@ impl EvidenceRecord<'_> {
     /// considerations.
     ///
     /// # Errors
-    /// - [`ErsError::UnsupportedVersion`], [`ErsError::NoArchiveTimeStamp`],
-    ///   [`ErsError::EmptyHashtree`] and [`ErsError::Asn1`] for a record that is not
-    ///   well formed, and [`ErsError::Tsp`] for a time-stamp that is not an RFC 3161 token.
-    /// - [`ErsError::UnsupportedDigestAlgorithm`] and [`ErsError::DigestAlgorithmMismatch`],
+    /// - [`ERSError::UnsupportedVersion`], [`ERSError::NoArchiveTimeStamp`],
+    ///   [`ERSError::EmptyHashtree`] and [`ERSError::ASN1`] for a record that is not
+    ///   well formed, and [`ERSError::TSP`] for a time-stamp that is not an RFC 3161 token.
+    /// - [`ERSError::UnsupportedDigestAlgorithm`] and [`ERSError::DigestAlgorithmMismatch`],
     ///   the latter also when a chain's archive time-stamps use different algorithms.
-    /// - [`ErsError::DataObjectNotCovered`] if the first archive time-stamp of a chain
+    /// - [`ERSError::DataObjectNotCovered`] if the first archive time-stamp of a chain
     ///   does not cover an object.
-    /// - [`ErsError::TimeStampNotCovered`] if an archive time-stamp does not cover the
+    /// - [`ERSError::TimeStampNotCovered`] if an archive time-stamp does not cover the
     ///   time-stamp of the one before it in its chain.
-    /// - [`ErsError::RootHashMismatch`] if a time-stamp is not over its hash tree's root.
-    /// - [`ErsError::TimeStampOrder`] if a time-stamp is earlier than the one before it.
-    /// - [`ErsError::DataObjectUnreadable`] from an object.
-    pub fn verify_data_objects<D: DataObject>(&self, objects: &[D]) -> Result<(), ErsError> {
+    /// - [`ERSError::RootHashMismatch`] if a time-stamp is not over its hash tree's root.
+    /// - [`ERSError::TimeStampOrder`] if a time-stamp is earlier than the one before it.
+    /// - [`ERSError::DataObjectUnreadable`] from an object.
+    pub fn verify_data_objects<D: DataObject>(&self, objects: &[D]) -> Result<(), ERSError> {
         self.verify(objects, false)
     }
 
@@ -189,13 +189,13 @@ impl EvidenceRecord<'_> {
     ///
     /// # Errors
     /// As [`verify_data_objects`](Self::verify_data_objects), and
-    /// [`ErsError::NotTheDataGroup`], which is also the answer for no objects.
+    /// [`ERSError::NotTheDataGroup`], which is also the answer for no objects.
     #[cfg(feature = "alloc")]
-    pub fn verify_data_group<D: DataObject>(&self, objects: &[D]) -> Result<(), ErsError> {
+    pub fn verify_data_group<D: DataObject>(&self, objects: &[D]) -> Result<(), ERSError> {
         self.verify(objects, true)
     }
 
-    fn verify<D: DataObject>(&self, objects: &[D], group: bool) -> Result<(), ErsError> {
+    fn verify<D: DataObject>(&self, objects: &[D], group: bool) -> Result<(), ERSError> {
         self.verify_within(objects, group, &self.der_form_work(1)?)
     }
 
@@ -205,12 +205,12 @@ impl EvidenceRecord<'_> {
         objects: &[D],
         group: bool,
         work: &DerFormWork,
-    ) -> Result<(), ErsError> {
+    ) -> Result<(), ERSError> {
         if self.version != 1 {
-            return Err(ErsError::UnsupportedVersion);
+            return Err(ERSError::UnsupportedVersion);
         }
         if self.archive_time_stamp_sequence.is_empty() {
-            return Err(ErsError::NoArchiveTimeStamp);
+            return Err(ERSError::NoArchiveTimeStamp);
         }
         #[cfg(feature = "alloc")]
         let mut group_hashes: alloc::vec::Vec<HashValue> = alloc::vec::Vec::new();
@@ -220,24 +220,24 @@ impl EvidenceRecord<'_> {
         for (chain_index, chain) in self.archive_time_stamp_chains().enumerate() {
             let chain = chain?.value;
             if chain.is_empty() {
-                return Err(ErsError::NoArchiveTimeStamp);
+                return Err(ERSError::NoArchiveTimeStamp);
             }
             // What the archive time-stamp before, in this chain, has as its timeStamp.
             let mut previous_time_stamp: Option<&[u8]> = None;
-            let mut chain_algorithm: Option<Oid<'_>> = None;
+            let mut chain_algorithm: Option<OID<'_>> = None;
             for archive_time_stamp in chain.iter() {
                 let stamp = Stamp::new(archive_time_stamp?)?;
                 // "Within an ArchiveTimeStampChain, all reducedHashtrees of the contained
                 // ArchiveTimeStamps MUST use the same Hash-Algorithm" (Section 5.1).
                 let algorithm = chain_algorithm.get_or_insert_with(|| stamp.algorithm.clone());
                 if *algorithm != stamp.algorithm {
-                    return Err(ErsError::DigestAlgorithmMismatch);
+                    return Err(ERSError::DigestAlgorithmMismatch);
                 }
                 // "ArchiveTimeStampChain and ArchiveTimeStampSequence MUST be ordered
                 // ascending by time of timestamp" (Section 5.1).
                 let time = &stamp.token.tst_info().gen_time;
                 if previous_time.as_ref().is_some_and(|before| instant(time) < instant(before)) {
-                    return Err(ErsError::TimeStampOrder);
+                    return Err(ERSError::TimeStampOrder);
                 }
                 previous_time = Some(time.clone());
 
@@ -255,7 +255,7 @@ impl EvidenceRecord<'_> {
                         for object in objects {
                             let h = data_object_hash(&stamp.algorithm, object, ha.as_ref())?;
                             if !stamp.covers(&h)? {
-                                return Err(ErsError::DataObjectNotCovered);
+                                return Err(ERSError::DataObjectNotCovered);
                             }
                             #[cfg(feature = "alloc")]
                             if group && chain_index == 0 {
@@ -276,7 +276,7 @@ impl EvidenceRecord<'_> {
                     Some(time_stamp) => {
                         let h = hash_der_form(&stamp.algorithm, time_stamp, work)?;
                         if !stamp.covers(&h)? {
-                            return Err(ErsError::TimeStampNotCovered);
+                            return Err(ERSError::TimeStampNotCovered);
                         }
                     }
                 }

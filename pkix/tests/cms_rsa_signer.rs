@@ -10,9 +10,9 @@ use bouncycastle_modexp::rsa::RSAPrivateKey;
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256};
 use bouncycastle_pkix::asn1::{Null, OctetString};
 use bouncycastle_pkix::cms::{
-    CmsError, ContentInfo, RsaEncryptionSigner, SignedDataBuilder, SignerIdentifier,
+    CMSError, ContentInfo, RSAEncryptionSigner, SignedDataBuilder, SignerIdentifier,
 };
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::operator::{
     ContentSigner, ContentVerifierProvider, DeterministicKeySigner, KeySigner, KeyVerifierProvider,
     WithDigest,
@@ -45,7 +45,7 @@ where
     signer.verify::<SHA256, _>(content_type, signed.content().unwrap(), provider).unwrap();
     assert!(matches!(
         signer.verify::<SHA256, _>(content_type, b"hello, CMs", provider),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     ));
     expected
 }
@@ -127,20 +127,20 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
     signer.verify::<SHA256, _>(content_type, CONTENT, &provider).unwrap();
     assert!(matches!(
         signer.verify::<SHA256, _>(content_type, b"hello, CMs", &provider),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     ));
     // A PSS key is not served by it.
     let pss_pk = sk.components().key::<RSA2048_PSS_SHA256>().pub_key().unwrap();
     assert!(matches!(
         signer.verify::<SHA256, _>(content_type, CONTENT, &KeyVerifierProvider::new(&pss_pk)),
-        Err(CmsError::SignatureAlgorithmMismatch)
+        Err(CMSError::SignatureAlgorithmMismatch)
     ));
 
     // The signer's digest is part of the algorithm: id-sha384 there makes it
     // sha384WithRSAEncryption, which this key's algorithm is not, and a digest that is
     // none of RFC 5754's is refused.
     for (arc, error) in
-        [(0x02, CmsError::SignatureAlgorithmMismatch), (0x09, CmsError::DigestAlgorithmMismatch)]
+        [(0x02, CMSError::SignatureAlgorithmMismatch), (0x09, CMSError::DigestAlgorithmMismatch)]
     {
         let rewritten = as_rsa_encryption(&message[..len], arc);
         let info = ContentInfo::from_ber(&rewritten, &mut []).unwrap();
@@ -163,7 +163,7 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
     let signer = signed.signers().next().unwrap().unwrap();
     assert!(matches!(
         signer.verify::<SHA256, _>(content_type, CONTENT, &provider),
-        Err(CmsError::SignatureAlgorithmMismatch)
+        Err(CMSError::SignatureAlgorithmMismatch)
     ));
 }
 
@@ -173,7 +173,7 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
 fn a_signer_writes_rsa_encryption() {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::generate(&mut rng).unwrap();
-    let signer = RsaEncryptionSigner::new(DeterministicKeySigner::new(&sk).unwrap()).unwrap();
+    let signer = RSAEncryptionSigner::new(DeterministicKeySigner::new(&sk).unwrap()).unwrap();
     assert_eq!(signer.max_signature_value_len(), 256);
     let written = round_trip(signer, &KeyVerifierProvider::new(&pk));
     assert_eq!(written.algorithm, x509_oid::RSA_ENCRYPTION);
@@ -181,12 +181,12 @@ fn a_signer_writes_rsa_encryption() {
 
     let pss_sk = sk.components().key::<RSA2048_PSS_SHA256>();
     assert!(matches!(
-        RsaEncryptionSigner::new(KeySigner::new(&pss_sk, &mut rng).unwrap()),
-        Err(CmsError::SignatureAlgorithmMismatch)
+        RSAEncryptionSigner::new(KeySigner::new(&pss_sk, &mut rng).unwrap()),
+        Err(CMSError::SignatureAlgorithmMismatch)
     ));
     let other_digest = WithDigest::<SHA512, _>::new(DeterministicKeySigner::new(&sk).unwrap());
     assert!(matches!(
-        RsaEncryptionSigner::new(other_digest),
-        Err(CmsError::DigestAlgorithmMismatch)
+        RSAEncryptionSigner::new(other_digest),
+        Err(CMSError::DigestAlgorithmMismatch)
     ));
 }

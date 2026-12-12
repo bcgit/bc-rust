@@ -396,7 +396,7 @@ impl<'a> SliceReader<'a> {
         match Header::decode(self.rest, self.offset, &self.config, self.rules)? {
             HeaderParse::Complete(header) => {
                 if header.tag() == Tag::EOC {
-                    return Err(Error::new(ErrorKind::UnexpectedEoc, header.offset()));
+                    return Err(Error::new(ErrorKind::UnexpectedEOC, header.offset()));
                 }
                 Ok(header)
             }

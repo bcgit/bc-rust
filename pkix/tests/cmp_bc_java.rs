@@ -15,7 +15,7 @@ use bouncycastle_pkix::asn1::{Null, OctetString, encode_to_slice};
 use bouncycastle_pkix::cmp::{PKIBody, PKIHeader, PKIMessage, PKIMessageBuilder, Pvno};
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
 use bouncycastle_pkix::operator::mac::{
-    PBMAC1Calculator, PasswordBasedMacCalculator, PasswordMacVerifierProvider,
+    PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -82,7 +82,7 @@ fn messages_protected_here_verify_with_bc_java() {
     let password = password();
     let mut scratch = [0u8; 128];
     let pbm =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
     let with_pbm = builder.protect_mac(pbm).unwrap();
     let mut scratch = [0u8; 128];
     let iterations = NonZeroU32::new(1000).unwrap();
@@ -127,7 +127,7 @@ fn messages_protected_by_bc_java_verify_here() {
     };
     let Some(signed) = made("sig") else { return };
     let password = password();
-    let mac_provider = PasswordMacVerifierProvider::new(&password);
+    let mac_provider = PasswordMACVerifierProvider::new(&password);
     let other = KeyMaterial::<64>::from_bytes_as_type(b"another secret", KeyType::MACKey).unwrap();
 
     let public_key: SubjectPublicKeyInfo<'_> = bouncycastle_pkix::asn1::Any::from_der(&signed[0])
@@ -148,7 +148,7 @@ fn messages_protected_by_bc_java_verify_here() {
         let der = made(kind).unwrap().remove(0);
         let message = PKIMessage::from_der(&der).unwrap();
         message.verify_mac(&mac_provider).unwrap();
-        assert!(message.verify_mac(&PasswordMacVerifierProvider::new(&other)).is_err());
+        assert!(message.verify_mac(&PasswordMACVerifierProvider::new(&other)).is_err());
         assert!(message.verify_signature(&provider).is_err());
     }
 }

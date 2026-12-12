@@ -2,14 +2,14 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, Config, Encode, NO_IMPLICIT_STRINGS, OctetString, Oid, SequenceOf, SequenceOfIter,
+    Any, Asn1, Config, Encode, NO_IMPLICIT_STRINGS, OID, OctetString, SequenceOf, SequenceOfIter,
     SetOf, SliceReader, Tag, WithRaw, definite_out, encode_to_slice, has_constructed_strings,
 };
 use crate::cms::ContentInfo;
 use crate::tsp::TimeStampToken;
 use crate::x509::AlgorithmIdentifier;
 
-use crate::ers::error::ErsError;
+use crate::ers::error::ERSError;
 
 /// `PartialHashtree ::= SEQUENCE OF OCTET STRING` (RFC 4998 Section 4.1): the hash values
 /// under one node of a hash tree.
@@ -53,7 +53,7 @@ pub struct EvidenceRecord<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct EncryptionInfo<'a> {
     /// The kind of information.
-    pub encryption_info_type: Oid<'a>,
+    pub encryption_info_type: OID<'a>,
     /// The information, as encoded.
     pub encryption_info_value: Any<'a>,
 }
@@ -86,8 +86,8 @@ fn decode_whole<'a, T: crate::asn1::Decode<'a>>(
     ber: &'a [u8],
     scratch: &'a mut [u8],
     depth: usize,
-) -> Result<T, ErsError> {
-    fn read<'a, T: crate::asn1::Decode<'a>>(ber: &'a [u8]) -> Result<T, ErsError> {
+) -> Result<T, ERSError> {
+    fn read<'a, T: crate::asn1::Decode<'a>>(ber: &'a [u8]) -> Result<T, ERSError> {
         let mut reader = SliceReader::new(ber, &Config::BER);
         let value = reader.read::<T>()?;
         reader.finish()?;
@@ -109,7 +109,7 @@ fn decode_whole<'a, T: crate::asn1::Decode<'a>>(
 
 /// Writes the encoding of `value` into the front of `out`, zeroized first, and returns its
 /// length.
-fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, ErsError> {
+fn encode_whole<T: Encode>(value: &T, out: &mut [u8]) -> Result<usize, ERSError> {
     out.fill(0);
     Ok(encode_to_slice(value, out)?.len())
 }
@@ -122,8 +122,8 @@ impl<'a> EvidenceRecord<'a> {
     /// with no such string needs none, and `&mut []` serves.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] for anything the BER rules refuse and trailing bytes.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ErsError> {
+    /// [`ERSError::ASN1`] for anything the BER rules refuse and trailing bytes.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ERSError> {
         // The record, the sequence of chains, a chain and an archive time-stamp.
         decode_whole(ber, scratch, 4)
     }
@@ -133,19 +133,19 @@ impl<'a> EvidenceRecord<'a> {
     /// time-stamp among it, which is written as it was read.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] with
+    /// [`ERSError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `out` is
     /// too small.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, ErsError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, ERSError> {
         encode_whole(self, out)
     }
 
     /// The encoding, as [`encode_out`](Self::encode_out) writes it.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] if a field does not encode.
+    /// [`ERSError::ASN1`] if a field does not encode.
     #[cfg(feature = "alloc")]
-    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, ErsError> {
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, ERSError> {
         crate::operator::written(self.encoded_len()?, |out| self.encode_out(out))
     }
 
@@ -160,11 +160,11 @@ impl<'a> EvidenceRecord<'a> {
     /// time-stamp and algorithms have to be good when the record is relied on.
     ///
     /// # Errors
-    /// [`ErsError::NoArchiveTimeStamp`] if there is none, and [`ErsError::Asn1`].
-    pub fn last_archive_time_stamp(&self) -> Result<ArchiveTimeStamp<'a>, ErsError> {
+    /// [`ERSError::NoArchiveTimeStamp`] if there is none, and [`ERSError::ASN1`].
+    pub fn last_archive_time_stamp(&self) -> Result<ArchiveTimeStamp<'a>, ERSError> {
         let chain =
-            self.archive_time_stamp_chains().last().ok_or(ErsError::NoArchiveTimeStamp)??;
-        Ok(chain.value.iter().last().ok_or(ErsError::NoArchiveTimeStamp)??)
+            self.archive_time_stamp_chains().last().ok_or(ERSError::NoArchiveTimeStamp)??;
+        Ok(chain.value.iter().last().ok_or(ERSError::NoArchiveTimeStamp)??)
     }
 }
 
@@ -173,8 +173,8 @@ impl<'a> ArchiveTimeStamp<'a> {
     /// [`EvidenceRecord::from_ber`] reads a record.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] for anything the BER rules refuse and trailing bytes.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ErsError> {
+    /// [`ERSError::ASN1`] for anything the BER rules refuse and trailing bytes.
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ERSError> {
         decode_whole(ber, scratch, 1)
     }
 
@@ -183,19 +183,19 @@ impl<'a> ArchiveTimeStamp<'a> {
     /// time-stamp among it, which is written as it was read.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] with
+    /// [`ERSError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `out` is
     /// too small.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, ErsError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, ERSError> {
         encode_whole(self, out)
     }
 
     /// The encoding, as [`encode_out`](Self::encode_out) writes it.
     ///
     /// # Errors
-    /// [`ErsError::Asn1`] if a field does not encode.
+    /// [`ERSError::ASN1`] if a field does not encode.
     #[cfg(feature = "alloc")]
-    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, ErsError> {
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, ERSError> {
         crate::operator::written(self.encoded_len()?, |out| self.encode_out(out))
     }
 
@@ -203,8 +203,8 @@ impl<'a> ArchiveTimeStamp<'a> {
     /// against the TSA's certificate.
     ///
     /// # Errors
-    /// [`ErsError::Tsp`] if `timeStamp` is not a time-stamp token.
-    pub fn time_stamp_token(&self) -> Result<TimeStampToken<'a>, ErsError> {
+    /// [`ERSError::TSP`] if `timeStamp` is not a time-stamp token.
+    pub fn time_stamp_token(&self) -> Result<TimeStampToken<'a>, ERSError> {
         Ok(TimeStampToken::from_content_info(&self.time_stamp.value)?)
     }
 
@@ -212,7 +212,7 @@ impl<'a> ArchiveTimeStamp<'a> {
     ///
     /// # Errors
     /// As [`time_stamp_token`](Self::time_stamp_token), where the field is absent.
-    pub fn hashtree_digest_algorithm(&self) -> Result<AlgorithmIdentifier<'a>, ErsError> {
+    pub fn hashtree_digest_algorithm(&self) -> Result<AlgorithmIdentifier<'a>, ERSError> {
         match &self.digest_algorithm {
             Some(algorithm) => Ok(algorithm.clone()),
             None => Ok(self.time_stamp_token()?.tst_info().message_imprint.hash_algorithm.clone()),

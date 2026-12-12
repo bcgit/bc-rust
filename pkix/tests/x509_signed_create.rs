@@ -14,10 +14,10 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSA;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_ec::ecdsa::ECDSAPublicKey;
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{BitString, Int, Utf8String};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{BitString, Int, UTF8String};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeySigner};
 use bouncycastle_pkix::x509::algorithms::{
     ec_subject_public_key_info, ml_dsa_subject_public_key_info,
@@ -30,8 +30,8 @@ use bouncycastle_pkix::x509::{
 use bouncycastle_pqc::mldsa::{MLDSA65, MLDSA65_SIG_LEN, MLDSA65PrivateKey, MLDSA65PublicKey};
 use bouncycastle_rng::DefaultRNG;
 
-fn attribute<'a>(id: bouncycastle_pkix::asn1::Oid<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
-    AttributeTypeAndValue { r#type: id, value: AttributeValue::Utf8String(Utf8String::new(text)) }
+fn attribute<'a>(id: bouncycastle_pkix::asn1::OID<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
+    AttributeTypeAndValue { r#type: id, value: AttributeValue::UTF8String(UTF8String::new(text)) }
 }
 
 /// A CA's extensions: basicConstraints cA with the path length, keyUsage keyCertSign and
@@ -39,7 +39,7 @@ fn attribute<'a>(id: bouncycastle_pkix::asn1::Oid<'a>, text: &'a str) -> Attribu
 fn ca_extensions<'s>(
     path_len: Option<u32>,
     scratch: &'s mut [u8; 128],
-) -> Result<Extensions<'s>, PkixError> {
+) -> Result<Extensions<'s>, PKIXError> {
     let (bc_scratch, rest) = scratch.split_at_mut(16);
     let (ku_bits, rest) = rest.split_at_mut(2);
     let (ku_scratch, ext_scratch) = rest.split_at_mut(16);
@@ -125,7 +125,7 @@ fn an_ml_dsa_65_ca_signs_itself_and_an_ecdsa_end_entity() {
     );
     assert!(matches!(
         built.verify_signature(&KeyVerifierProvider::new(&ca_pk)),
-        Err(PkixError::NoSignedBytes)
+        Err(PKIXError::NoSignedBytes)
     ));
     let mut again = vec![0u8; ca_len];
     assert_eq!(built.encode_out(&mut again).unwrap(), ca_len);
@@ -167,7 +167,7 @@ fn an_ml_dsa_65_ca_signs_itself_and_an_ecdsa_end_entity() {
     assert_eq!(spki.algorithm.algorithm, oid::ID_EC_PUBLIC_KEY);
     assert_eq!(
         spki.algorithm.parameters,
-        Some(bouncycastle_pkix::x509::AlgorithmParameters::Oid(oid::SECP256R1))
+        Some(bouncycastle_pkix::x509::AlgorithmParameters::OID(oid::SECP256R1))
     );
     let read_back =
         ECDSAPublicKey::<P256, SHA256>::from_bytes(spki.subject_public_key.data()).unwrap();
@@ -257,7 +257,7 @@ fn the_builder_takes_the_signature_algorithm_from_the_signer() {
     let mut out = vec![0xAAu8; 1024];
     assert!(matches!(
         refused.sign_out(DeterministicKeySigner::new(&sk).unwrap(), &mut out),
-        Err(PkixError::InvalidForCreation(_))
+        Err(PKIXError::InvalidForCreation(_))
     ));
     assert!(out.iter().all(|&b| b == 0));
 }
@@ -391,19 +391,19 @@ fn signing_refuses_what_a_conforming_ca_may_not_issue() {
 
     let mut wrong_algorithm = good.clone();
     wrong_algorithm.signature = MLDSA65::algorithm_identifier();
-    assert!(matches!(sign(&wrong_algorithm, &mut out), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(sign(&wrong_algorithm, &mut out), Err(PKIXError::AlgorithmMismatch)));
 
     let mut empty_issuer = good.clone();
     empty_issuer.issuer = empty;
-    assert!(matches!(sign(&empty_issuer, &mut out), Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(sign(&empty_issuer, &mut out), Err(PKIXError::InvalidForCreation(_))));
 
     let mut zero_serial = good.clone();
     zero_serial.serial_number = Int::new(&[0]).unwrap();
-    assert!(matches!(sign(&zero_serial, &mut out), Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(sign(&zero_serial, &mut out), Err(PKIXError::InvalidForCreation(_))));
 
     // The buffer must hold the certificate and the staged signature value.
     let mut small = vec![0u8; 300];
-    assert!(matches!(sign(&good, &mut small), Err(PkixError::Asn1(_))));
+    assert!(matches!(sign(&good, &mut small), Err(PKIXError::ASN1(_))));
     assert!(small.iter().all(|&b| b == 0), "a refused signing leaves the buffer zeroized");
 }
 
@@ -434,7 +434,7 @@ fn verification_refuses_unused_bits_and_malformed_values() {
     let cert = Certificate::from_der(&der[..len]).unwrap();
     assert!(matches!(
         cert.verify_signature(&KeyVerifierProvider::new(&pk)),
-        Err(PkixError::UnusedBitsInSignature)
+        Err(PKIXError::UnusedBitsInSignature)
     ));
     // Not a DER Ecdsa-Sig-Value.
     let garbage = Certificate::new(
@@ -446,7 +446,7 @@ fn verification_refuses_unused_bits_and_malformed_values() {
     let cert = Certificate::from_der(&der[..len]).unwrap();
     assert!(matches!(
         cert.verify_signature(&KeyVerifierProvider::new(&pk)),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
     // The conversions on their own.
     let raw = [0x11u8; 64];
@@ -458,6 +458,6 @@ fn verification_refuses_unused_bits_and_malformed_values() {
     let mut short = [0u8; 16];
     assert!(matches!(
         ECDSA::<P256, SHA256>::signature_value_out(&raw, &mut short),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
 }

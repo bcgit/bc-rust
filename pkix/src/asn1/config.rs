@@ -4,10 +4,10 @@
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
 pub enum Rules {
     /// Basic Encoding Rules.
-    Ber,
+    BER,
     /// Distinguished Encoding Rules.
     #[default]
-    Der,
+    DER,
 }
 
 /// How many top-level values the input holds.
@@ -38,7 +38,7 @@ impl Config {
     /// DER rules, [`ValueCount::One`], 64 MiB maximum value length, maximum tag number 16 383
     /// (two base-128 digits) and no tolerances.
     pub const DER: Config = Config {
-        rules: Rules::Der,
+        rules: Rules::DER,
         value_count: ValueCount::One,
         max_value_len: 64 << 20,
         max_tag_number: 16_383,
@@ -46,7 +46,7 @@ impl Config {
     };
 
     /// [`Config::DER`] with BER rules.
-    pub const BER: Config = Config::DER.with_rules(Rules::Ber);
+    pub const BER: Config = Config::DER.with_rules(Rules::BER);
 
     /// Sets the encoding rules.
     pub const fn with_rules(mut self, rules: Rules) -> Self {

@@ -6,12 +6,12 @@ mod common;
 
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_pkix::asn1::{Int, oid};
-use bouncycastle_pkix::cms::{CmsError, oid as cms_oid};
+use bouncycastle_pkix::cms::{CMSError, oid as cms_oid};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384};
 use bouncycastle_pkix::tsp::{
-    MessageImprint, PKIFailureInfo, PKIStatus, PKIStatusInfo, TSTInfo, TimeStampReq, TimeStampResp,
-    TimeStampToken, TspError, oid as tsp_oid, time_stamp_resp_out,
+    MessageImprint, PKIFailureInfo, PKIStatus, PKIStatusInfo, TSPError, TSTInfo, TimeStampReq,
+    TimeStampResp, TimeStampToken, oid as tsp_oid, time_stamp_resp_out,
 };
 use common::{
     Handmade, POLICY, Tsa, gen_time, granted, handmade_token, seq, signing_certificate_v2, tlv,
@@ -44,7 +44,7 @@ fn answer() -> TSTInfo<'static> {
 }
 
 /// What `validate` makes of a granted response carrying a token over `info`.
-fn validated(tsa: &Tsa, request: &TimeStampReq<'_>, info: &TSTInfo<'_>) -> Result<(), TspError> {
+fn validated(tsa: &Tsa, request: &TimeStampReq<'_>, info: &TSTInfo<'_>) -> Result<(), TSPError> {
     let response = granted(&token::<SHA256>(tsa, info, false));
     TimeStampResp::from_ber(&response, &mut []).unwrap().validate(request).map(|_| ())
 }
@@ -81,13 +81,13 @@ fn a_status_that_is_not_granted_is_refused_with_the_status() {
         let mut out = [0u8; 32];
         let len = time_stamp_resp_out(&info, None, &mut out).unwrap();
         let response = TimeStampResp::from_ber(&out[..len], &mut []).unwrap();
-        assert_eq!(response.validate(&request()).err(), Some(TspError::NotGranted(status)));
+        assert_eq!(response.validate(&request()).err(), Some(TSPError::NotGranted(status)));
     }
     let response = common::hex(common::RESPONSE_4);
     let response = TimeStampResp::from_ber(&response, &mut []).unwrap();
     assert_eq!(
         response.validate(&request()).err(),
-        Some(TspError::NotGranted(PKIStatus::rejection))
+        Some(TSPError::NotGranted(PKIStatus::rejection))
     );
 }
 
@@ -99,12 +99,12 @@ fn a_token_is_present_exactly_when_the_status_is_granted() {
     for status in [0u8, 1] {
         let response = seq(&[&seq(&[&tlv(0x02, &[status])])]);
         let response = TimeStampResp::from_ber(&response, &mut []).unwrap();
-        assert_eq!(response.validate(&request()).err(), Some(TspError::MissingToken));
+        assert_eq!(response.validate(&request()).err(), Some(TSPError::MissingToken));
     }
     for status in 2..=5u8 {
         let response = seq(&[&seq(&[&tlv(0x02, &[status])]), &token]);
         let response = TimeStampResp::from_ber(&response, &mut []).unwrap();
-        assert_eq!(response.validate(&request()).err(), Some(TspError::UnexpectedToken));
+        assert_eq!(response.validate(&request()).err(), Some(TSPError::UnexpectedToken));
     }
 }
 
@@ -114,12 +114,12 @@ fn another_imprint_is_refused() {
     let mut other_hash = answer();
     let other = [0x6C; 32];
     other_hash.message_imprint = MessageImprint::new(ID_SHA256, &other);
-    assert_eq!(validated(&tsa, &request(), &other_hash), Err(TspError::MessageImprintMismatch));
+    assert_eq!(validated(&tsa, &request(), &other_hash), Err(TSPError::MessageImprintMismatch));
     let mut other_algorithm = answer();
     other_algorithm.message_imprint = MessageImprint::new(ID_SHA384, &DIGEST);
     assert_eq!(
         validated(&tsa, &request(), &other_algorithm),
-        Err(TspError::MessageImprintMismatch)
+        Err(TSPError::MessageImprintMismatch)
     );
 }
 
@@ -128,10 +128,10 @@ fn a_nonce_sent_must_come_back_the_same() {
     let tsa = tsa();
     let mut absent = answer();
     absent.nonce = None;
-    assert_eq!(validated(&tsa, &request(), &absent), Err(TspError::NonceMismatch));
+    assert_eq!(validated(&tsa, &request(), &absent), Err(TSPError::NonceMismatch));
     let mut other = answer();
     other.nonce = Some(Int::new(&[0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x49]).unwrap());
-    assert_eq!(validated(&tsa, &request(), &other), Err(TspError::NonceMismatch));
+    assert_eq!(validated(&tsa, &request(), &other), Err(TSPError::NonceMismatch));
 
     // Without a nonce in the request, the token's is not compared.
     let no_nonce = TimeStampReq::new(MessageImprint::new(ID_SHA256, &DIGEST));
@@ -144,7 +144,7 @@ fn a_policy_requested_must_be_the_tokens() {
     let tsa = tsa();
     let mut other = answer();
     other.policy = oid!("1.3.6.1.4.1.22554.5.2");
-    assert_eq!(validated(&tsa, &request(), &other), Err(TspError::PolicyMismatch));
+    assert_eq!(validated(&tsa, &request(), &other), Err(TSPError::PolicyMismatch));
 
     // Without a policy in the request, the TSA's own stands.
     let no_policy = TimeStampReq::new(MessageImprint::new(ID_SHA256, &DIGEST)).with_nonce(nonce());
@@ -173,39 +173,39 @@ fn a_token_that_is_not_one_is_refused() {
 
     // The content type is not id-ct-TSTInfo.
     let data = Handmade { e_content_type: cms_oid::ID_DATA, ..good_parts(content, attributes()) };
-    assert_eq!(refusal(&data), Some(TspError::NotTimeStampToken));
+    assert_eq!(refusal(&data), Some(TSPError::NotTimeStampToken));
     // No content.
     let detached = Handmade { content: None, ..good_parts(content, attributes()) };
-    assert_eq!(refusal(&detached), Some(TspError::Cms(CmsError::NoEncapsulatedContent)));
+    assert_eq!(refusal(&detached), Some(TSPError::CMS(CMSError::NoEncapsulatedContent)));
     // Two signers, and none.
     let two = Handmade { signers: 2, ..good_parts(content, attributes()) };
-    assert_eq!(refusal(&two), Some(TspError::SignerCount));
+    assert_eq!(refusal(&two), Some(TSPError::SignerCount));
     let none = Handmade { signers: 0, ..good_parts(content, attributes()) };
-    assert_eq!(refusal(&none), Some(TspError::SignerCount));
+    assert_eq!(refusal(&none), Some(TSPError::SignerCount));
     // Content that is not a TSTInfo, or is one and more.
     let not_info = Handmade { content: Some(&[0x30, 0x00]), ..good_parts(content, attributes()) };
-    assert!(matches!(refusal(&not_info), Some(TspError::Asn1(_))));
+    assert!(matches!(refusal(&not_info), Some(TSPError::ASN1(_))));
     let mut trailing = content.to_vec();
     trailing.push(0x00);
     let trailing = Handmade { content: Some(&trailing), ..good_parts(content, attributes()) };
-    assert!(matches!(refusal(&trailing), Some(TspError::Asn1(_))));
+    assert!(matches!(refusal(&trailing), Some(TSPError::ASN1(_))));
     // A TSTInfo of another version.
     let mut version_2 = answer();
     version_2.version = 2;
     let len = version_2.encode_out(&mut encoded).unwrap();
     let version_2 = Handmade { content: Some(&encoded[..len]), ..good_parts(&[], attributes()) };
-    assert_eq!(refusal(&version_2), Some(TspError::UnsupportedVersion));
+    assert_eq!(refusal(&version_2), Some(TSPError::UnsupportedVersion));
 
     // A ContentInfo that is not signed-data.
     let not_signed = seq(&[&common::oid(&cms_oid::ID_DATA), &tlv(0xA0, &tlv(0x04, b"x"))]);
     let response = granted(&not_signed);
     assert_eq!(
         TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request()).err(),
-        Some(TspError::Cms(CmsError::NotSignedData))
+        Some(TSPError::CMS(CMSError::NotSignedData))
     );
     assert_eq!(
         TimeStampToken::from_ber(&not_signed, &mut []).err(),
-        Some(TspError::Cms(CmsError::NotSignedData))
+        Some(TSPError::CMS(CMSError::NotSignedData))
     );
 }
 
@@ -229,5 +229,5 @@ fn validation_does_not_stand_in_for_verification() {
     let response = granted(&token);
     let token = TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request()).unwrap();
     let provider = KeyVerifierProvider::new(&tsa.pk);
-    assert!(matches!(token.verify(&tsa.certificate, &provider), Err(TspError::Signature(_))));
+    assert!(matches!(token.verify(&tsa.certificate, &provider), Err(TSPError::Signature(_))));
 }

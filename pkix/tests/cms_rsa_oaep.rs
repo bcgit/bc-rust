@@ -12,18 +12,18 @@ use bouncycastle_core::errors::KeyTransportError;
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA256, SHA384};
 use bouncycastle_modexp::rsa::{RSA2048, RSA3072, RSAKEMPrivateKey, RSAKEMPublicKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Asn1, Config, Int, decode_from_slice};
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, CmsError, ContentInfo, EnvelopedDataBuilder, RecipientInfo,
+    AuthEnvelopedDataBuilder, CMSError, ContentInfo, EnvelopedDataBuilder, RecipientInfo,
     SignerIdentifier,
 };
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::rsa_oaep::{
-    KeyTransportPrivateKey, OaepHashAlgorithm, RsaOaepKeyUnwrapper, RsaOaepKeyWrapper,
-    RsaOaepParameters, RsaOaepPolicy,
+    KeyTransportPrivateKey, OAEPHashAlgorithm, RSA_OAEPKeyUnwrapper, RSA_OAEPKeyWrapper,
+    RSA_OAEPParameters, RSA_OAEPPolicy,
 };
 use bouncycastle_pkix::operator::{KeyUnwrapper, KeyWrapper, oid as operator_oid};
 use bouncycastle_pkix::pem::{self, label};
@@ -213,12 +213,12 @@ fn private_key() -> RSAKEMPrivateKey<RSA2048> {
 }
 
 /// Opens `message` as its first recipient with `unwrapper`.
-fn open<U: KeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CmsError> {
+fn open<U: KeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CMSError> {
     let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let len = enveloped.decrypt_out(&recipient.clone().into(), unwrapper, &provider, &mut out)?;
     out.truncate(len);
     Ok(out)
@@ -228,11 +228,11 @@ fn open<U: KeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CmsEr
 fn openssl_messages_open() {
     let sk = private_key();
     let sha256 = der(OPENSSL_SHA256, label::CMS);
-    assert_eq!(open(&sha256, &RsaOaepKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
+    assert_eq!(open(&sha256, &RSA_OAEPKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
     let sha1 = der(OPENSSL_SHA1, label::CMS);
-    assert_eq!(open(&sha1, &RsaOaepKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
+    assert_eq!(open(&sha1, &RSA_OAEPKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
     let mixed = der(OPENSSL_SHA384_MGF1_SHA256, label::CMS);
-    let unwrapper = RsaOaepKeyUnwrapper::new(&sk);
+    let unwrapper = RSA_OAEPKeyUnwrapper::new(&sk);
     assert_eq!(open(&mixed, &unwrapper).unwrap(), CONTENT);
 
     // The recipient is named by the certificate's issuer and serial number, version 0.
@@ -251,14 +251,14 @@ fn openssl_messages_open() {
     // key work.
     let (sha1_only, sha2) =
         ([operator_oid::ID_SHA1], [operator_oid::ID_SHA256, operator_oid::ID_SHA384]);
-    let by_hash = RsaOaepKeyUnwrapper::new(&sk).with_policy(RsaOaepPolicy::new().hashes(&sha2));
-    let by_mgf1 =
-        RsaOaepKeyUnwrapper::new(&sk).with_policy(RsaOaepPolicy::default().mgf1_hashes(&sha1_only));
+    let by_hash = RSA_OAEPKeyUnwrapper::new(&sk).with_policy(RSA_OAEPPolicy::new().hashes(&sha2));
+    let by_mgf1 = RSA_OAEPKeyUnwrapper::new(&sk)
+        .with_policy(RSA_OAEPPolicy::default().mgf1_hashes(&sha1_only));
     assert_eq!(open(&sha256, &by_hash).unwrap(), CONTENT);
     assert_eq!(open(&mixed, &by_hash).unwrap(), CONTENT);
     assert_eq!(open(&sha1, &by_mgf1).unwrap(), CONTENT);
     for refused in [open(&sha1, &by_hash), open(&sha256, &by_mgf1), open(&mixed, &by_mgf1)] {
-        assert_eq!(refused, Err(CmsError::X509(PkixError::NotAcceptedByPolicy)));
+        assert_eq!(refused, Err(CMSError::X509(PKIXError::NotAcceptedByPolicy)));
     }
 }
 
@@ -267,7 +267,7 @@ fn openssl_messages_open() {
 #[test]
 fn identifiers_the_unwrapper_refuses_and_takes() {
     let sk = private_key();
-    let unwrapper = RsaOaepKeyUnwrapper::new(&sk);
+    let unwrapper = RSA_OAEPKeyUnwrapper::new(&sk);
     let message = der(OPENSSL_SHA1, label::CMS);
     let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
@@ -300,7 +300,7 @@ fn identifiers_the_unwrapper_refuses_and_takes() {
     assert_eq!(with(&written_out), Ok(16));
     assert_eq!(with(&[0x30, 0x00]), Ok(16));
 
-    let mismatch = Err(PkixError::AlgorithmMismatch);
+    let mismatch = Err(PKIXError::AlgorithmMismatch);
     // A P that is not empty, a mask generation function that is not MGF1, and hashes that
     // are not among the five (id-mgf1 standing in for one).
     let p_set = seq(0x30, &[&p_specified, &[0x04, 0x01, 0x00]]);
@@ -324,7 +324,7 @@ fn identifiers_the_unwrapper_refuses_and_takes() {
 /// A message to the test certificate under `H` and MGF1 with `M`.
 fn build<W: KeyWrapper>(certificate: &Certificate<'_>, wrapper: &W) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 1024];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     let rid = SignerIdentifier::from_certificate(certificate);
@@ -345,12 +345,12 @@ fn messages_built_here_open_here_and_with_openssl() {
     let sk = private_key();
 
     let mut rng = DefaultRNG::default();
-    let sha256 = build(&certificate, &RsaOaepKeyWrapper::<_, SHA256>::new(&pk, &mut rng));
-    let sha1 = build(&certificate, &RsaOaepKeyWrapper::<_, SHA1>::new(&pk, &mut rng));
-    let mixed = build(&certificate, &RsaOaepKeyWrapper::<_, SHA384, SHA256>::new(&pk, &mut rng));
-    assert_eq!(open(&sha256, &RsaOaepKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
-    assert_eq!(open(&sha1, &RsaOaepKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
-    let unwrapper = RsaOaepKeyUnwrapper::new(&sk);
+    let sha256 = build(&certificate, &RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk, &mut rng));
+    let sha1 = build(&certificate, &RSA_OAEPKeyWrapper::<_, SHA1>::new(&pk, &mut rng));
+    let mixed = build(&certificate, &RSA_OAEPKeyWrapper::<_, SHA384, SHA256>::new(&pk, &mut rng));
+    assert_eq!(open(&sha256, &RSA_OAEPKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
+    assert_eq!(open(&sha1, &RSA_OAEPKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
+    let unwrapper = RSA_OAEPKeyUnwrapper::new(&sk);
     assert_eq!(open(&mixed, &unwrapper).unwrap(), CONTENT);
 
     // A ciphertext that is not one for this key is the one error.
@@ -365,8 +365,8 @@ fn messages_built_here_open_here_and_with_openssl() {
     let at = sha256.windows(encrypted_key.len()).position(|w| w == encrypted_key).unwrap();
     damaged[at + 100] ^= 1;
     assert_eq!(
-        open(&damaged, &RsaOaepKeyUnwrapper::new(&sk)),
-        Err(CmsError::X509(PkixError::KeyTransport(KeyTransportError::DecryptionFailed)))
+        open(&damaged, &RSA_OAEPKeyUnwrapper::new(&sk)),
+        Err(CMSError::X509(PKIXError::KeyTransport(KeyTransportError::DecryptionFailed)))
     );
 
     if Command::new("openssl").arg("version").output().is_err() {
@@ -418,9 +418,9 @@ fn the_identifier_omits_defaults() {
         };
         any.raw().to_vec()
     };
-    let sha1 = RsaOaepKeyWrapper::<_, SHA1>::new(&pk, &mut rng).algorithm_identifier();
+    let sha1 = RSA_OAEPKeyWrapper::<_, SHA1>::new(&pk, &mut rng).algorithm_identifier();
     assert_eq!(params(sha1), [0x30, 0x00]);
-    let sha256 = RsaOaepKeyWrapper::<_, SHA256>::new(&pk, &mut rng).algorithm_identifier();
+    let sha256 = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk, &mut rng).algorithm_identifier();
     // SEQUENCE { [0] { sha256, NULL }, [1] { id-mgf1, { sha256, NULL } } }.
     let sha256_id = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00];
     let mgf1 = [0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x08];
@@ -432,19 +432,19 @@ fn the_identifier_omits_defaults() {
     expected.extend_from_slice(&sha256_id);
     assert_eq!(params(sha256), expected);
     // Only the MGF1 hash at its default.
-    let mixed = RsaOaepKeyWrapper::<_, SHA256, SHA1>::new(&pk, &mut rng).algorithm_identifier();
+    let mixed = RSA_OAEPKeyWrapper::<_, SHA256, SHA1>::new(&pk, &mut rng).algorithm_identifier();
     let mut expected = vec![0x30, 0x11, 0xA0, 0x0F, 0x30, 0x0D];
     expected.extend_from_slice(&sha256_id);
     assert_eq!(params(mixed), expected);
 }
 
-fn open_auth(message: &[u8], sk: &RSAKEMPrivateKey<RSA2048>) -> Result<Vec<u8>, CmsError> {
+fn open_auth(message: &[u8], sk: &RSAKEMPrivateKey<RSA2048>) -> Result<Vec<u8>, CMSError> {
     let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AesInputDecryptorProvider::new();
-    let unwrapper = RsaOaepKeyUnwrapper::new(sk);
+    let provider = AESInputDecryptorProvider::new();
+    let unwrapper = RSA_OAEPKeyUnwrapper::new(sk);
     let len = enveloped.decrypt_out(&recipient.clone().into(), &unwrapper, &provider, &mut out)?;
     out.truncate(len);
     Ok(out)
@@ -464,10 +464,10 @@ fn auth_enveloped_data_interoperates_with_openssl() {
     let rid = SignerIdentifier::from_certificate(&certificate);
     let mut rng = DefaultRNG::default();
     let mut wrap_rng = DefaultRNG::default();
-    let wrapper = RsaOaepKeyWrapper::<_, SHA256>::new(&pk, &mut wrap_rng);
+    let wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk, &mut wrap_rng);
     let mut built = Vec::new();
     for with_attributes in [false, true] {
-        let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng).unwrap();
+        let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
         let mut scratch = vec![0u8; 1024];
         let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
         if with_attributes {
@@ -518,7 +518,7 @@ fn auth_enveloped_data_interoperates_with_openssl() {
 struct TokenKey {
     inside: RSAKEMPrivateKey<RSA2048>,
     algorithm: AlgorithmIdentifier<'static>,
-    requests: std::cell::RefCell<Vec<RsaOaepParameters>>,
+    requests: std::cell::RefCell<Vec<RSA_OAEPParameters>>,
 }
 
 impl KeyTransportPrivateKey for TokenKey {
@@ -528,10 +528,10 @@ impl KeyTransportPrivateKey for TokenKey {
 
     fn recover_key_out(
         &self,
-        parameters: &RsaOaepParameters,
+        parameters: &RSA_OAEPParameters,
         encrypted: &[u8],
         key: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         self.requests.borrow_mut().push(*parameters);
         self.inside.recover_key_out(parameters, encrypted, key)
     }
@@ -548,37 +548,39 @@ fn a_key_held_elsewhere_is_handed_the_functions_the_message_names() {
     let mut wrapped = [0u8; 256];
     let mut out = [0u8; 64];
 
-    let wrapper = RsaOaepKeyWrapper::<_, SHA256, SHA1>::new(&pk, &mut rng);
+    let wrapper = RSA_OAEPKeyWrapper::<_, SHA256, SHA1>::new(&pk, &mut rng);
     let len = wrapper.wrap_out(&key, &mut wrapped).unwrap();
-    let unwrapper = RsaOaepKeyUnwrapper::new(&token);
+    let unwrapper = RSA_OAEPKeyUnwrapper::new(&token);
     let n = unwrapper.unwrap_out(&wrapper.algorithm_identifier(), &wrapped[..len], &mut out);
     assert_eq!(n, Ok(32));
     assert_eq!(out[..32], key);
-    let wrapper = RsaOaepKeyWrapper::<_, SHA384>::new(&pk, &mut rng);
+    let wrapper = RSA_OAEPKeyWrapper::<_, SHA384>::new(&pk, &mut rng);
     let len = wrapper.wrap_out(&key, &mut wrapped).unwrap();
     let algorithm = wrapper.algorithm_identifier();
     assert_eq!(unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
     // As a trait object, and a ciphertext that is not one.
     let dynamic: &dyn KeyTransportPrivateKey = &token;
-    let unwrapper = RsaOaepKeyUnwrapper::new(dynamic);
+    let unwrapper = RSA_OAEPKeyUnwrapper::new(dynamic);
     assert_eq!(unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
     wrapped[9] ^= 1;
     assert_eq!(
         unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out),
-        Err(PkixError::KeyTransport(KeyTransportError::DecryptionFailed))
+        Err(PKIXError::KeyTransport(KeyTransportError::DecryptionFailed))
     );
     assert_eq!(
         unwrapper.unwrap_out(&algorithm, &wrapped[..len - 1], &mut out),
-        Err(PkixError::KeyTransport(KeyTransportError::DecryptionFailed))
+        Err(PKIXError::KeyTransport(KeyTransportError::DecryptionFailed))
     );
-    let sha384 =
-        RsaOaepParameters { hash: OaepHashAlgorithm::Sha384, mgf1_hash: OaepHashAlgorithm::Sha384 };
+    let sha384 = RSA_OAEPParameters {
+        hash: OAEPHashAlgorithm::SHA384,
+        mgf1_hash: OAEPHashAlgorithm::SHA384,
+    };
     assert_eq!(
         *token.requests.borrow(),
         [
-            RsaOaepParameters {
-                hash: OaepHashAlgorithm::Sha256,
-                mgf1_hash: OaepHashAlgorithm::Sha1
+            RSA_OAEPParameters {
+                hash: OAEPHashAlgorithm::SHA256,
+                mgf1_hash: OAEPHashAlgorithm::SHA1
             },
             sha384,
             sha384,
@@ -591,10 +593,10 @@ fn a_key_held_elsewhere_is_handed_the_functions_the_message_names() {
     token.requests.borrow_mut().clear();
     let sha256 = [operator_oid::ID_SHA256];
     let limited =
-        RsaOaepKeyUnwrapper::new(&token).with_policy(RsaOaepPolicy::new().hashes(&sha256));
+        RSA_OAEPKeyUnwrapper::new(&token).with_policy(RSA_OAEPPolicy::new().hashes(&sha256));
     assert_eq!(
         limited.unwrap_out(&algorithm, &wrapped[..len], &mut out),
-        Err(PkixError::NotAcceptedByPolicy)
+        Err(PKIXError::NotAcceptedByPolicy)
     );
     let pss = TokenKey {
         inside: private_key(),
@@ -603,37 +605,37 @@ fn a_key_held_elsewhere_is_handed_the_functions_the_message_names() {
     };
     out.fill(0xA5);
     assert_eq!(
-        RsaOaepKeyUnwrapper::new(&pss).unwrap_out(&algorithm, &wrapped[..len], &mut out),
-        Err(PkixError::AlgorithmMismatch)
+        RSA_OAEPKeyUnwrapper::new(&pss).unwrap_out(&algorithm, &wrapped[..len], &mut out),
+        Err(PKIXError::AlgorithmMismatch)
     );
     assert_eq!(out, [0; 64], "nothing stale is left after a refusal");
     // The key's algorithm is looked at before the policy.
     assert_eq!(
-        RsaOaepKeyUnwrapper::new(&pss)
-            .with_policy(RsaOaepPolicy::new().hashes(&sha256))
+        RSA_OAEPKeyUnwrapper::new(&pss)
+            .with_policy(RSA_OAEPPolicy::new().hashes(&sha256))
             .unwrap_out(&algorithm, &wrapped[..len], &mut out),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     out.fill(0xA5);
     wrapped[9] ^= 1;
-    let good = RsaOaepKeyUnwrapper::new(&token);
+    let good = RSA_OAEPKeyUnwrapper::new(&token);
     assert_eq!(good.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
     assert_eq!(out[32..], [0; 32]);
     token.requests.borrow_mut().clear();
     assert!(token.requests.borrow().is_empty() && pss.requests.borrow().is_empty());
     for hash in [
-        OaepHashAlgorithm::Sha1,
-        OaepHashAlgorithm::Sha224,
-        OaepHashAlgorithm::Sha256,
-        OaepHashAlgorithm::Sha384,
-        OaepHashAlgorithm::Sha512,
+        OAEPHashAlgorithm::SHA1,
+        OAEPHashAlgorithm::SHA224,
+        OAEPHashAlgorithm::SHA256,
+        OAEPHashAlgorithm::SHA384,
+        OAEPHashAlgorithm::SHA512,
     ] {
         assert_eq!(
             hash.oid().as_bytes().len(),
-            if hash == OaepHashAlgorithm::Sha1 { 5 } else { 9 }
+            if hash == OAEPHashAlgorithm::SHA1 { 5 } else { 9 }
         );
     }
-    assert_eq!(OaepHashAlgorithm::Sha512.oid(), operator_oid::ID_SHA512);
-    assert_eq!(OaepHashAlgorithm::Sha224.oid(), operator_oid::ID_SHA224);
-    assert_eq!(OaepHashAlgorithm::Sha1.oid(), operator_oid::ID_SHA1);
+    assert_eq!(OAEPHashAlgorithm::SHA512.oid(), operator_oid::ID_SHA512);
+    assert_eq!(OAEPHashAlgorithm::SHA224.oid(), operator_oid::ID_SHA224);
+    assert_eq!(OAEPHashAlgorithm::SHA1.oid(), operator_oid::ID_SHA1);
 }

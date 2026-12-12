@@ -148,13 +148,13 @@ fn stream_encoder_definite_and_indefinite() {
     let octets = id(Tag::OCTET_STRING, false);
     let seq = id(Tag::SEQUENCE, true);
     let out = stream(
-        Rules::Der,
+        Rules::DER,
         &[Begin(octets, Length::Definite(4)), Content(&[1, 2]), Content(&[3, 4]), End],
     )
     .unwrap();
     assert_eq!(out, hex("04 04 01 02 03 04"));
     let out = stream(
-        Rules::Der,
+        Rules::DER,
         &[
             Begin(seq, Length::Definite(8)),
             Begin(octets, Length::Definite(1)),
@@ -170,7 +170,7 @@ fn stream_encoder_definite_and_indefinite() {
     assert_eq!(out, hex("30 08 04 01 09 04 03 01 02 03"));
     let constructed_octets = id(Tag::OCTET_STRING, true);
     let out = stream(
-        Rules::Ber,
+        Rules::BER,
         &[
             Begin(constructed_octets, Length::Indefinite),
             Begin(octets, Length::Definite(2)),
@@ -189,7 +189,7 @@ fn stream_encoder_definite_and_indefinite() {
     assert_eq!(events.len(), 1 + 2 * 3 + 1 + 1 - 1 + 1 - 1);
     // An indefinite SEQUENCE inside a definite one counts its header and end-of-contents.
     let out = stream(
-        Rules::Ber,
+        Rules::BER,
         &[
             Begin(seq, Length::Definite(6)),
             Begin(seq, Length::Indefinite),
@@ -210,34 +210,34 @@ fn stream_encoder_enforces_lengths_and_state() {
     let seq = id(Tag::SEQUENCE, true);
     let kind = |steps: &[Step], rules| stream(rules, steps).unwrap_err().kind().clone();
     assert_eq!(
-        kind(&[Begin(seq, Length::Indefinite)], Rules::Der),
+        kind(&[Begin(seq, Length::Indefinite)], Rules::DER),
         ErrorKind::IndefiniteNotAllowed
     );
     assert_eq!(
-        kind(&[Begin(octets, Length::Indefinite)], Rules::Ber),
+        kind(&[Begin(octets, Length::Indefinite)], Rules::BER),
         ErrorKind::IndefiniteOnPrimitive
     );
     assert_eq!(
-        kind(&[Begin(octets, Length::Definite(1)), Content(&[1, 2])], Rules::Der),
+        kind(&[Begin(octets, Length::Definite(1)), Content(&[1, 2])], Rules::DER),
         ErrorKind::ChildOverrunsParent
     );
     assert_eq!(
-        kind(&[Begin(octets, Length::Definite(2)), Content(&[1]), End], Rules::Der),
+        kind(&[Begin(octets, Length::Definite(2)), Content(&[1]), End], Rules::DER),
         ErrorKind::Truncated
     );
-    assert_eq!(kind(&[End], Rules::Der), ErrorKind::InvalidState);
-    assert_eq!(kind(&[Content(&[1])], Rules::Der), ErrorKind::InvalidState);
+    assert_eq!(kind(&[End], Rules::DER), ErrorKind::InvalidState);
+    assert_eq!(kind(&[Content(&[1])], Rules::DER), ErrorKind::InvalidState);
     assert_eq!(
-        kind(&[Begin(seq, Length::Definite(0)), Content(&[1])], Rules::Der),
+        kind(&[Begin(seq, Length::Definite(0)), Content(&[1])], Rules::DER),
         ErrorKind::InvalidState
     );
     assert_eq!(
-        kind(&[Begin(octets, Length::Definite(1)), Begin(octets, Length::Definite(0))], Rules::Der),
+        kind(&[Begin(octets, Length::Definite(1)), Begin(octets, Length::Definite(0))], Rules::DER),
         ErrorKind::InvalidState
     );
     // A child must fit its definite-length parent.
     assert_eq!(
-        kind(&[Begin(seq, Length::Definite(2)), Begin(octets, Length::Definite(1))], Rules::Der),
+        kind(&[Begin(seq, Length::Definite(2)), Begin(octets, Length::Definite(1))], Rules::DER),
         ErrorKind::ChildOverrunsParent
     );
     assert_eq!(
@@ -247,18 +247,18 @@ fn stream_encoder_enforces_lengths_and_state() {
                 Begin(seq, Length::Indefinite),
                 Begin(octets, Length::Definite(1))
             ],
-            Rules::Ber
+            Rules::BER
         ),
         ErrorKind::ChildOverrunsParent
     );
     // Depth.
     let deep: Vec<Step> = (0..5).map(|i| Begin(seq, Length::Definite(1000 - 100 * i))).collect();
-    assert_eq!(kind(&deep, Rules::Der), ErrorKind::DepthExceeded);
+    assert_eq!(kind(&deep, Rules::DER), ErrorKind::DepthExceeded);
 }
 
 #[test]
 fn stream_encoder_insufficient_size_changes_nothing() {
-    let mut encoder = StreamEncoder::<4>::new(Rules::Ber);
+    let mut encoder = StreamEncoder::<4>::new(Rules::BER);
     let octets = id(Tag::OCTET_STRING, false);
     let mut tiny = [0xEE; 1];
     let e = encoder.begin(octets, Length::Definite(2), &mut tiny).unwrap_err();
@@ -317,11 +317,11 @@ fn interval_sets() {
     assert!(check_range(&IntervalSet::range(i128::MIN, 5), &Int::new(&[0x80; 1]).unwrap()));
     assert!(check_alphabet(
         &IntervalSet::range('a' as i128, 'z' as i128),
-        &Utf8String::new("hello")
+        &UTF8String::new("hello")
     ));
     assert!(!check_alphabet(
         &IntervalSet::range('a' as i128, 'z' as i128),
-        &Utf8String::new("Hello")
+        &UTF8String::new("Hello")
     ));
 }
 
@@ -361,7 +361,7 @@ proptest! {
         let value = OctetString::new(&data);
         let mut one_shot = vec![0u8; data.len() + 8];
         let expected = encode_to_slice(&value, &mut one_shot).unwrap().to_vec();
-        let mut encoder = StreamEncoder::<2>::new(Rules::Der);
+        let mut encoder = StreamEncoder::<2>::new(Rules::DER);
         let mut out = vec![0u8; data.len() + 8];
         let mut used = encoder.begin(id(Tag::OCTET_STRING, false), Length::Definite(data.len() as u64), &mut out).unwrap();
         let cut = split.min(data.len());

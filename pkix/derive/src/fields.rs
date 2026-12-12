@@ -89,7 +89,7 @@ impl FieldInfo {
         }
         if self.attrs.der {
             inner = quote! {
-                contents.tighten_rules(::bouncycastle_pkix::asn1::Rules::Der, |contents| #inner)
+                contents.tighten_rules(::bouncycastle_pkix::asn1::Rules::DER, |contents| #inner)
             };
         }
         inner

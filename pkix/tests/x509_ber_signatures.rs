@@ -5,8 +5,8 @@ use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Config, Int, SequenceOf, Utf8String};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Config, Int, SequenceOf, UTF8String};
 use bouncycastle_pkix::operator::{
     AcceptAsRead, ContentSigner, DeterministicKeySigner, KeySigner, KeyVerifierProvider,
 };
@@ -115,7 +115,7 @@ fn a_certificate_in_ber_verifies_over_its_der_form() {
     assert!(read.tbs().extensions.as_ref().unwrap().iter().next().unwrap().unwrap().critical);
     read.verify_signature(&KeyVerifierProvider::new(&pk)).unwrap();
     let wrong = read.verify_signature(&KeyVerifierProvider::new(&other));
-    assert!(matches!(wrong, Err(PkixError::Signature(_))));
+    assert!(matches!(wrong, Err(PKIXError::Signature(_))));
 
     // A changed octet of the name is seen: "Root" is in the issuer and the subject.
     let at = ber.windows(4).position(|w| w == b"Root").unwrap();
@@ -123,7 +123,7 @@ fn a_certificate_in_ber_verifies_over_its_der_form() {
     changed[at] = b'r';
     let read = Certificate::from_ber_with(&changed, &Config::BER).unwrap();
     let error = read.verify_signature(&KeyVerifierProvider::new(&pk));
-    assert!(matches!(error, Err(PkixError::Signature(_))));
+    assert!(matches!(error, Err(PKIXError::Signature(_))));
 }
 
 /// A certificate in DER is verified over its bytes whatever its values hold: here a
@@ -180,7 +180,7 @@ fn a_certificate_signed_as_it_is_encoded_verifies() {
 
     let read = Certificate::from_ber_with(&ber, &Config::BER).unwrap();
     let refused = read.verify_signature(&KeyVerifierProvider::new(&pk));
-    assert!(matches!(refused, Err(PkixError::Signature(_))), "{refused:?}");
+    assert!(matches!(refused, Err(PKIXError::Signature(_))), "{refused:?}");
     read.verify_signature(&AcceptAsRead::new(KeyVerifierProvider::new(&pk))).unwrap();
 
     // With the signature in segments the certificate is read through a scratch, where
@@ -193,7 +193,7 @@ fn a_certificate_signed_as_it_is_encoded_verifies() {
     let read = Certificate::from_ber_vec_backed(&ber, &mut scratch).unwrap();
     assert_eq!(read.tbs_raw(), tbs);
     let refused = read.verify_signature(&KeyVerifierProvider::new(&pk));
-    assert!(matches!(refused, Err(PkixError::Signature(_))), "{refused:?}");
+    assert!(matches!(refused, Err(PKIXError::Signature(_))), "{refused:?}");
     read.verify_signature(&AcceptAsRead::new(KeyVerifierProvider::new(&pk))).unwrap();
 }
 
@@ -291,8 +291,8 @@ fn an_unsorted_name_verifies_either_way() {
     // One relative distinguished name of two attributes: CN "b" (2.5.4.3) and O "a"
     // (2.5.4.10), which DER has in that order.
     let attributes = [
-        AttributeTypeAndValue::new(ID_AT_COMMON_NAME, Utf8String::new("b")),
-        AttributeTypeAndValue::new(ID_AT_ORGANIZATION_NAME, Utf8String::new("a")),
+        AttributeTypeAndValue::new(ID_AT_COMMON_NAME, UTF8String::new("b")),
+        AttributeTypeAndValue::new(ID_AT_ORGANIZATION_NAME, UTF8String::new("a")),
     ];
     let name = NameBuilder::new(&mut scratch).with_rdns(&attributes).finish().unwrap();
     let validity = Validity {
@@ -338,6 +338,6 @@ fn an_unsorted_name_verifies_either_way() {
     let as_encoded = [&[0x30, 0x80][..], tbs, algorithm, &value, &[0, 0]].concat();
     let read = Certificate::from_ber(&as_encoded, &mut []).unwrap();
     let refused = read.verify_signature(&KeyVerifierProvider::new(&pk));
-    assert!(matches!(refused, Err(PkixError::Signature(_))), "{refused:?}");
+    assert!(matches!(refused, Err(PKIXError::Signature(_))), "{refused:?}");
     read.verify_signature(&AcceptAsRead::new(KeyVerifierProvider::new(&pk))).unwrap();
 }

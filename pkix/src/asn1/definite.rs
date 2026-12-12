@@ -58,7 +58,7 @@ pub fn has_constructed_strings(
     config: &Config,
     implicit: ImplicitStrings<'_>,
 ) -> Result<bool, Error> {
-    let mut tokenizer = Tokenizer::<DEPTH>::new(config.clone().with_rules(Rules::Ber));
+    let mut tokenizer = Tokenizer::<DEPTH>::new(config.clone().with_rules(Rules::BER));
     let mut path = [Identifier { tag: Tag::EOC, constructed: false }; DEPTH];
     let mut used = 0;
     loop {
@@ -131,7 +131,7 @@ pub(crate) fn reencode(
     implicit: ImplicitStrings<'_>,
     as_read: ValuesAsRead<'_>,
 ) -> Result<usize, Error> {
-    let config = config.clone().with_rules(Rules::Ber);
+    let config = config.clone().with_rules(Rules::BER);
     let mut source = StringReassembler::new(Tokenizer::<DEPTH>::new(config));
     let none = Open { id: Identifier { tag: Tag::EOC, constructed: false }, at: 0 };
     let mut open = [none; DEPTH];

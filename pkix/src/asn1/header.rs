@@ -82,7 +82,7 @@ impl<'a> Header<'a> {
         {
             return Err(Error::new(ErrorKind::WrongUniversalForm, base));
         }
-        if rules == Rules::Der && id.constructed && is_string_type(id.tag) {
+        if rules == Rules::DER && id.constructed && is_string_type(id.tag) {
             return Err(Error::new(ErrorKind::ConstructedNotAllowed, base));
         }
         let length_at = base.saturating_add(saturating_to_u64(id_len));

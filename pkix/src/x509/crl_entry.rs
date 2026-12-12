@@ -1,7 +1,7 @@
 //! The CRL entry extensions of RFC 5280 Section 5.3: the reason code and the invalidity date.
 //! The certificate issuer (Section 5.3.3) is a `GeneralNames` and has no type of its own.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{
     Asn1, ContentCodec, Error, FixedTag, GeneralizedTime, Rules, Tag, ValueError, encode_to_slice,
 };
@@ -21,7 +21,7 @@ pub enum CRLReason {
     /// `keyCompromise (1)`.
     KeyCompromise = 1,
     /// `cACompromise (2)`.
-    CaCompromise = 2,
+    CACompromise = 2,
     /// `affiliationChanged (3)`.
     AffiliationChanged = 3,
     /// `superseded (4)`.
@@ -31,11 +31,11 @@ pub enum CRLReason {
     /// `certificateHold (6)`.
     CertificateHold = 6,
     /// `removeFromCRL (8)`, which "may only appear in delta CRLs".
-    RemoveFromCrl = 8,
+    RemoveFromCRL = 8,
     /// `privilegeWithdrawn (9)`.
     PrivilegeWithdrawn = 9,
     /// `aACompromise (10)`.
-    AaCompromise = 10,
+    AACompromise = 10,
 }
 
 impl FixedTag for CRLReason {
@@ -48,14 +48,14 @@ impl<'a> ContentCodec<'a> for CRLReason {
         match u8::decode_content(content, rules)? {
             0 => Ok(CRLReason::Unspecified),
             1 => Ok(CRLReason::KeyCompromise),
-            2 => Ok(CRLReason::CaCompromise),
+            2 => Ok(CRLReason::CACompromise),
             3 => Ok(CRLReason::AffiliationChanged),
             4 => Ok(CRLReason::Superseded),
             5 => Ok(CRLReason::CessationOfOperation),
             6 => Ok(CRLReason::CertificateHold),
-            8 => Ok(CRLReason::RemoveFromCrl),
+            8 => Ok(CRLReason::RemoveFromCRL),
             9 => Ok(CRLReason::PrivilegeWithdrawn),
-            10 => Ok(CRLReason::AaCompromise),
+            10 => Ok(CRLReason::AACompromise),
             _ => Err(ValueError::IntegerOutOfRange),
         }
     }
@@ -74,12 +74,12 @@ impl CRLReason {
     /// "non-critical CRL entry extension".
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small.
+    /// [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_CRL_REASONS, critical, der))
     }
@@ -105,12 +105,12 @@ impl InvalidityDate {
     /// "non-critical CRL entry extension".
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the time has a fraction of a second.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the time has a fraction of a second.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_INVALIDITY_DATE, critical, der))
     }

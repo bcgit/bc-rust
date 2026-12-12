@@ -6,10 +6,10 @@ use core::num::NonZeroU32;
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, SliceReader};
 use bouncycastle_pkix::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, EncryptedData};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, EncryptedData};
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2Decryptor, PBES2Encryptor};
 use bouncycastle_rng::DefaultRNG;
 
@@ -60,7 +60,7 @@ fn encrypted_data_round_trips() {
     let limited = PBES2Decryptor::new(&pw).with_max_iterations(999);
     assert!(matches!(
         data.decrypt_out(&limited, &mut plain),
-        Err(CmsError::X509(PkixError::NotAcceptedByPolicy))
+        Err(CMSError::X509(PKIXError::NotAcceptedByPolicy))
     ));
     assert_eq!(plain, [0u8; 128]);
 }
@@ -77,7 +77,7 @@ fn encrypted_data_in_a_content_info() {
 
     let info = ContentInfo::from_ber(&out[..len], &mut []).unwrap();
     assert_eq!(info.content_type, ID_ENCRYPTED_DATA);
-    assert!(matches!(info.signed_data(), Err(CmsError::NotSignedData)));
+    assert!(matches!(info.signed_data(), Err(CMSError::NotSignedData)));
     let data = info.encrypted_data().unwrap();
     let mut plain = [0u8; 128];
     let n = data.decrypt_out(&PBES2Decryptor::new(&pw), &mut plain).unwrap();

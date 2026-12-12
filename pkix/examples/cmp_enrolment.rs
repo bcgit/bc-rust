@@ -26,7 +26,7 @@ use bouncycastle_pkix::cmp::{
     PKIMessageBuilder, PKIStatusInfo, Pvno,
 };
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
-use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMacVerifierProvider};
+use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMACVerifierProvider};
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
@@ -97,7 +97,7 @@ fn main() -> Fallible<()> {
         received.header().sender_kid.as_ref().map(|kid| kid.as_bytes()),
         Some(REFERENCE.as_bytes())
     );
-    received.verify_mac(&PasswordMacVerifierProvider::new(&secret))?;
+    received.verify_mac(&PasswordMACVerifierProvider::new(&secret))?;
     let ca = Transaction::accept_request(&received, &mut rng)?;
     let request = single_request(&received)?;
     let template = request.cert_template();
@@ -143,7 +143,7 @@ fn main() -> Fallible<()> {
     // The end entity: verifies the ip under the secret, then the profile's rules, and
     // takes the certificate.
     let received = PKIMessage::from_der(&ip)?;
-    received.verify_mac(&PasswordMacVerifierProvider::new(&secret))?;
+    received.verify_mac(&PasswordMACVerifierProvider::new(&secret))?;
     ee.accept(&received)?;
     let issued = issued_certificate(&received, EnrolmentRequest::ir)?;
     assert!(issued.implicit_confirm, "no certConf is owed");

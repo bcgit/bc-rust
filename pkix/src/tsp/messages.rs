@@ -3,18 +3,18 @@
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Asn1, Config, ContentCodec, Decode, Encode, Error, FixedTag, GeneralizedTime, Int,
-    NO_IMPLICIT_STRINGS, NamedBits, OctetString, Oid, Rules, SequenceOf, SequenceOfIter,
-    SliceReader, Tag, Utf8String, ValueError, WithRaw, definite_out, encode_to_slice,
+    NO_IMPLICIT_STRINGS, NamedBits, OID, OctetString, Rules, SequenceOf, SequenceOfIter,
+    SliceReader, Tag, UTF8String, ValueError, WithRaw, definite_out, encode_to_slice,
     has_constructed_strings,
 };
 use crate::cms::ContentInfo;
 use crate::x509::{AlgorithmIdentifier, Extensions, GeneralName};
 
-use crate::tsp::error::TspError;
+use crate::tsp::error::TSPError;
 use crate::tsp::token::TimeStampToken;
 
 /// Decodes the whole of `der` as one `T` under strict DER.
-pub(in crate::tsp) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, TspError> {
+pub(in crate::tsp) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, TSPError> {
     let mut reader = SliceReader::new(der, &Config::DER);
     let value = reader.read::<T>()?;
     reader.finish()?;
@@ -25,7 +25,7 @@ pub(in crate::tsp) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T
 pub(in crate::tsp) fn encode_whole<T: Encode>(
     value: &T,
     out: &mut [u8],
-) -> Result<usize, TspError> {
+) -> Result<usize, TSPError> {
     out.fill(0);
     Ok(encode_to_slice(value, out)?.len())
 }
@@ -44,7 +44,7 @@ pub struct MessageImprint<'a> {
 impl<'a> MessageImprint<'a> {
     /// The imprint of `digest` under the hash `hash_algorithm` names (one of
     /// [`operator::oid`](crate::operator::oid)'s, say), its parameters absent.
-    pub const fn new(hash_algorithm: Oid<'a>, digest: &'a [u8]) -> Self {
+    pub const fn new(hash_algorithm: OID<'a>, digest: &'a [u8]) -> Self {
         MessageImprint {
             hash_algorithm: AlgorithmIdentifier::new(hash_algorithm),
             hashed_message: OctetString::new(digest),
@@ -55,7 +55,7 @@ impl<'a> MessageImprint<'a> {
     /// identifier and the hash value are compared, the algorithm's parameters are not (RFC
     /// 3161 Section 2.2 has the requester check "the correct data imprint and the correct
     /// hash algorithm OID").
-    pub fn matches(&self, hash_algorithm: &Oid<'_>, digest: &[u8]) -> bool {
+    pub fn matches(&self, hash_algorithm: &OID<'_>, digest: &[u8]) -> bool {
         self.hash_algorithm.algorithm == *hash_algorithm && self.hashed_message.as_bytes() == digest
     }
 }
@@ -72,7 +72,7 @@ pub struct TimeStampReq<'a> {
     pub message_imprint: MessageImprint<'a>,
     /// `TSAPolicyId ::= OBJECT IDENTIFIER`, "the TSA policy under which the TimeStampToken
     /// SHOULD be provided".
-    pub req_policy: Option<Oid<'a>>,
+    pub req_policy: Option<OID<'a>>,
     /// A number the requester uses once, to be returned in the token.
     pub nonce: Option<Int<'a>>,
     /// `BOOLEAN DEFAULT FALSE`: whether the TSA is to put its certificate in the token.
@@ -99,7 +99,7 @@ impl<'a> TimeStampReq<'a> {
     }
 
     /// Asks for a token under `policy`.
-    pub fn with_policy(mut self, policy: Oid<'a>) -> Self {
+    pub fn with_policy(mut self, policy: OID<'a>) -> Self {
         self.req_policy = Some(policy);
         self
     }
@@ -118,13 +118,13 @@ impl<'a> TimeStampReq<'a> {
     /// shortest form.
     ///
     /// # Errors
-    /// [`TspError::Rng`] if `rng` fails.
+    /// [`TSPError::RNG`] if `rng` fails.
     pub fn with_random_nonce(
         self,
         rng: &mut dyn bouncycastle_core::traits::RNG,
         scratch: &'a mut [u8; 8],
-    ) -> Result<Self, TspError> {
-        rng.next_bytes_out(scratch).map_err(TspError::Rng)?;
+    ) -> Result<Self, TSPError> {
+        rng.next_bytes_out(scratch).map_err(TSPError::RNG)?;
         scratch[0] = (scratch[0] & 0x7F) | 0x40;
         Ok(self.with_nonce(Int::new(scratch)?))
     }
@@ -138,8 +138,8 @@ impl<'a> TimeStampReq<'a> {
     /// Decodes a DER `TimeStampReq`, the whole of `der`.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, TspError> {
+    /// [`TSPError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, TSPError> {
         decode_whole(der)
     }
 
@@ -147,19 +147,19 @@ impl<'a> TimeStampReq<'a> {
     /// length.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] with
+    /// [`TSPError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if `out`
     /// is too small.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, TspError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, TSPError> {
         encode_whole(self, out)
     }
 
     /// The DER encoding.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] if a field does not encode.
+    /// [`TSPError::ASN1`] if a field does not encode.
     #[cfg(feature = "alloc")]
-    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, TspError> {
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, TSPError> {
         crate::operator::written(self.encoded_len()?, |out| self.encode_out(out))
     }
 }
@@ -278,10 +278,10 @@ impl<'a> PKIFailureInfo<'a> {
     /// `scratch`.
     ///
     /// # Errors
-    /// [`TspError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
-    pub fn from_bits(bits: u32, scratch: &'a mut [u8; 8]) -> Result<Self, TspError> {
+    /// [`TSPError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
+    pub fn from_bits(bits: u32, scratch: &'a mut [u8; 8]) -> Result<Self, TSPError> {
         if bits & !Self::ALL != 0 {
-            return Err(TspError::InvalidForCreation("PKIFailureInfo has eight named bits"));
+            return Err(TSPError::InvalidForCreation("PKIFailureInfo has eight named bits"));
         }
         Ok(PKIFailureInfo(NamedBits::from_bits(u64::from(bits), scratch)))
     }
@@ -291,16 +291,16 @@ impl<'a> PKIFailureInfo<'a> {
 /// 3161's module imports): reason text.
 #[derive(Asn1, Clone, Debug)]
 #[asn1(transparent, constraint = "SIZE (1..MAX)")]
-pub struct PKIFreeText<'a>(pub SequenceOf<'a, Utf8String<'a>>);
+pub struct PKIFreeText<'a>(pub SequenceOf<'a, UTF8String<'a>>);
 
 impl<'a> PKIFreeText<'a> {
     /// The strings, in order.
-    pub fn iter(&self) -> SequenceOfIter<'a, Utf8String<'a>> {
+    pub fn iter(&self) -> SequenceOfIter<'a, UTF8String<'a>> {
         self.0.iter()
     }
 
     /// The strings of a slice, which must not be empty, borrowed from it.
-    pub const fn from_slice(strings: &'a [Utf8String<'a>]) -> Self {
+    pub const fn from_slice(strings: &'a [UTF8String<'a>]) -> Self {
         PKIFreeText(SequenceOf::from_slice(strings))
     }
 }
@@ -361,10 +361,10 @@ impl<'a> TimeStampResp<'a> {
     /// than the TSA's.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] for anything the BER rules refuse, a status or failure bit RFC
+    /// [`TSPError::ASN1`] for anything the BER rules refuse, a status or failure bit RFC
     /// 3161 does not define, and trailing bytes.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, TspError> {
-        fn read<'a>(ber: &'a [u8]) -> Result<TimeStampResp<'a>, TspError> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, TSPError> {
+        fn read<'a>(ber: &'a [u8]) -> Result<TimeStampResp<'a>, TSPError> {
             let mut reader = SliceReader::new(ber, &Config::BER);
             let value = reader.read::<TimeStampResp<'a>>()?;
             reader.finish()?;
@@ -393,19 +393,19 @@ impl<'a> TimeStampResp<'a> {
     /// token carries a certificate as `certReq` asked is not checked either.
     ///
     /// # Errors
-    /// [`TspError::NotGranted`], [`TspError::MissingToken`], [`TspError::UnexpectedToken`],
-    /// [`TspError::MessageImprintMismatch`], [`TspError::NonceMismatch`],
-    /// [`TspError::PolicyMismatch`], and those of [`TimeStampToken::from_content_info`].
-    pub fn validate(&self, request: &TimeStampReq<'_>) -> Result<TimeStampToken<'a>, TspError> {
+    /// [`TSPError::NotGranted`], [`TSPError::MissingToken`], [`TSPError::UnexpectedToken`],
+    /// [`TSPError::MessageImprintMismatch`], [`TSPError::NonceMismatch`],
+    /// [`TSPError::PolicyMismatch`], and those of [`TimeStampToken::from_content_info`].
+    pub fn validate(&self, request: &TimeStampReq<'_>) -> Result<TimeStampToken<'a>, TSPError> {
         let status = self.status.status;
         // "When the status contains the value zero or one, a TimeStampToken MUST be present.
         // When status contains a value other than zero or one, a TimeStampToken MUST NOT be
         // present."
         let token = match (&self.time_stamp_token, status.is_granted()) {
             (Some(token), true) => TimeStampToken::from_content_info(&token.value)?,
-            (None, true) => return Err(TspError::MissingToken),
-            (Some(_), false) => return Err(TspError::UnexpectedToken),
-            (None, false) => return Err(TspError::NotGranted(status)),
+            (None, true) => return Err(TSPError::MissingToken),
+            (Some(_), false) => return Err(TSPError::UnexpectedToken),
+            (None, false) => return Err(TSPError::NotGranted(status)),
         };
         let info = token.tst_info();
         // "The messageImprint MUST have the same value as the similar field in TimeStampReq".
@@ -414,17 +414,17 @@ impl<'a> TimeStampResp<'a> {
             .message_imprint
             .matches(&imprint.hash_algorithm.algorithm, imprint.hashed_message.as_bytes())
         {
-            return Err(TspError::MessageImprintMismatch);
+            return Err(TSPError::MessageImprintMismatch);
         }
         // "The nonce field MUST be present if it was present in the TimeStampReq. In such a
         // case it MUST equal the value provided in the TimeStampReq structure."
         if request.nonce.is_some() && info.nonce != request.nonce {
-            return Err(TspError::NonceMismatch);
+            return Err(TSPError::NonceMismatch);
         }
         // "If a similar field was present in the TimeStampReq, then it MUST have the same
         // value".
         if request.req_policy.as_ref().is_some_and(|policy| *policy != info.policy) {
-            return Err(TspError::PolicyMismatch);
+            return Err(TSPError::PolicyMismatch);
         }
         Ok(token)
     }
@@ -437,7 +437,7 @@ pub struct TSTInfo<'a> {
     /// `INTEGER { v1(1) }`, kept as encoded.
     pub version: u8,
     /// "The TSA's policy under which the response was produced".
-    pub policy: Oid<'a>,
+    pub policy: OID<'a>,
     /// The request's imprint.
     pub message_imprint: MessageImprint<'a>,
     /// "An integer assigned by the TSA to each TimeStampToken", unique for the TSA, of up to
@@ -466,7 +466,7 @@ pub struct TSTInfo<'a> {
 impl<'a> TSTInfo<'a> {
     /// A version 1 `TSTInfo` of the required fields, for a TSA.
     pub const fn new(
-        policy: Oid<'a>,
+        policy: OID<'a>,
         message_imprint: MessageImprint<'a>,
         serial_number: Int<'a>,
         gen_time: GeneralizedTime,
@@ -489,17 +489,17 @@ impl<'a> TSTInfo<'a> {
     /// request's imprint, and its nonce if it has one, as Section 2.4.2 requires of both.
     ///
     /// # Errors
-    /// [`TspError::PolicyMismatch`] if the request names another policy, for which the
+    /// [`TSPError::PolicyMismatch`] if the request names another policy, for which the
     /// answer is a rejection with
     /// [`unacceptedPolicy`](PKIFailureInfo::unacceptedPolicy).
     pub fn for_request(
         request: &TimeStampReq<'a>,
-        policy: Oid<'a>,
+        policy: OID<'a>,
         serial_number: Int<'a>,
         gen_time: GeneralizedTime,
-    ) -> Result<Self, TspError> {
+    ) -> Result<Self, TSPError> {
         if request.req_policy.as_ref().is_some_and(|requested| *requested != policy) {
-            return Err(TspError::PolicyMismatch);
+            return Err(TSPError::PolicyMismatch);
         }
         let mut info = Self::new(policy, request.message_imprint.clone(), serial_number, gen_time);
         info.nonce = request.nonce.clone();
@@ -516,20 +516,20 @@ impl<'a> TSTInfo<'a> {
     /// data under `hash_algorithm` ([`MessageImprint::matches`]).
     ///
     /// # Errors
-    /// [`TspError::MessageImprintMismatch`] if it does not.
-    pub fn check_imprint(&self, hash_algorithm: &Oid<'_>, digest: &[u8]) -> Result<(), TspError> {
+    /// [`TSPError::MessageImprintMismatch`] if it does not.
+    pub fn check_imprint(&self, hash_algorithm: &OID<'_>, digest: &[u8]) -> Result<(), TSPError> {
         if self.message_imprint.matches(hash_algorithm, digest) {
             Ok(())
         } else {
-            Err(TspError::MessageImprintMismatch)
+            Err(TSPError::MessageImprintMismatch)
         }
     }
 
     /// Decodes a DER `TSTInfo`, the whole of `der`.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, TspError> {
+    /// [`TSPError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, TSPError> {
         decode_whole(der)
     }
 
@@ -537,10 +537,10 @@ impl<'a> TSTInfo<'a> {
     /// length.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] with
+    /// [`TSPError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if `out`
     /// is too small.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, TspError> {
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, TSPError> {
         encode_whole(self, out)
     }
 }

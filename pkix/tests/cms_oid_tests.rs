@@ -1,7 +1,7 @@
 //! The DER contents of every identifier constant against the arcs RFC 5652 gives, encoded
 //! here from first principles (X.690 Section 8.19).
 
-use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::cms::oid;
 
 fn encode(arcs: &[u32]) -> Vec<u8> {
@@ -23,7 +23,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(Oid<'static>, &[u32]); 9] = [
+    let expected: [(OID<'static>, &[u32]); 9] = [
         (oid::ID_CT_CONTENT_INFO, &[1, 2, 840, 113549, 1, 9, 16, 1, 6]),
         (oid::ID_DATA, &[1, 2, 840, 113549, 1, 7, 1]),
         (oid::ID_SIGNED_DATA, &[1, 2, 840, 113549, 1, 7, 2]),

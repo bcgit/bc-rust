@@ -1,10 +1,10 @@
 //! The PKI message header, RFC 9810 Section 5.1.1.
 
 use crate::asn1::{
-    Any, Asn1, Config, ContentCodec, Decode, Encode, Error, FixedTag, GeneralizedTime, OctetString,
-    Oid, Rules, SequenceOf, Tag, ValueError,
+    Any, Asn1, Config, ContentCodec, Decode, Encode, Error, FixedTag, GeneralizedTime, OID,
+    OctetString, Rules, SequenceOf, Tag, ValueError,
 };
-use crate::cmp::error::CmpError;
+use crate::cmp::error::CMPError;
 use crate::tsp::PKIFreeText;
 use crate::x509::{AlgorithmIdentifier, GeneralName};
 
@@ -164,8 +164,8 @@ impl<'a> PKIHeader<'a> {
     /// value.
     ///
     /// # Errors
-    /// [`CmpError::Asn1`] if an entry does not decode.
-    pub fn general_info(&self, id: &Oid<'_>) -> Result<Option<Option<Any<'a>>>, CmpError> {
+    /// [`CMPError::ASN1`] if an entry does not decode.
+    pub fn general_info(&self, id: &OID<'_>) -> Result<Option<Option<Any<'a>>>, CMPError> {
         let Some(info) = &self.general_info else { return Ok(None) };
         for entry in info.iter() {
             let entry = entry?;
@@ -183,14 +183,14 @@ impl<'a> PKIHeader<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct InfoTypeAndValue<'a> {
     /// What `info_value` is.
-    pub info_type: Oid<'a>,
+    pub info_type: OID<'a>,
     /// The value, as encoded; a general message asking for one leaves it out.
     pub info_value: Option<Any<'a>>,
 }
 
 impl<'a> InfoTypeAndValue<'a> {
     /// An entry of type `info_type` with no value.
-    pub const fn new(info_type: Oid<'a>) -> Self {
+    pub const fn new(info_type: OID<'a>) -> Self {
         InfoTypeAndValue { info_type, info_value: None }
     }
 
@@ -198,12 +198,12 @@ impl<'a> InfoTypeAndValue<'a> {
     /// `scratch`.
     ///
     /// # Errors
-    /// [`CmpError::Asn1`] if `scratch` is too small or the value cannot be encoded.
+    /// [`CMPError::ASN1`] if `scratch` is too small or the value cannot be encoded.
     pub fn with_value(
-        info_type: Oid<'a>,
+        info_type: OID<'a>,
         value: &impl Encode,
         scratch: &'a mut [u8],
-    ) -> Result<Self, CmpError> {
+    ) -> Result<Self, CMPError> {
         let len = crate::asn1::encode_to_slice(value, &mut *scratch)?.len();
         let encoded: &'a [u8] = scratch;
         let value = Any::from_der(encoded.get(..len).unwrap_or_default())?;
@@ -213,8 +213,8 @@ impl<'a> InfoTypeAndValue<'a> {
     /// The value decoded as a `T`, if there is one.
     ///
     /// # Errors
-    /// [`CmpError::Asn1`] if the value is not a DER `T`.
-    pub fn value_as<T: Decode<'a>>(&self) -> Result<Option<T>, CmpError> {
+    /// [`CMPError::ASN1`] if the value is not a DER `T`.
+    pub fn value_as<T: Decode<'a>>(&self) -> Result<Option<T>, CMPError> {
         match &self.info_value {
             Some(value) => Ok(Some(value.decode_as::<T>(&Config::DER)?)),
             None => Ok(None),

@@ -44,12 +44,12 @@ impl SizeConstrainable for OctetString<'_> {
 
 /// A UTF8String.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct Utf8String<'a>(&'a str);
+pub struct UTF8String<'a>(&'a str);
 
-impl<'a> Utf8String<'a> {
+impl<'a> UTF8String<'a> {
     /// Wraps `s`.
     pub const fn new(s: &'a str) -> Self {
-        Utf8String(s)
+        UTF8String(s)
     }
 
     /// The text.
@@ -58,11 +58,11 @@ impl<'a> Utf8String<'a> {
     }
 }
 
-fixed_tag!(Utf8String<'_>, Tag::UTF8_STRING);
+fixed_tag!(UTF8String<'_>, Tag::UTF8_STRING);
 
-impl<'a> ContentCodec<'a> for Utf8String<'a> {
+impl<'a> ContentCodec<'a> for UTF8String<'a> {
     fn decode_content(content: &'a [u8], _rules: Rules) -> Result<Self, ValueError> {
-        str::from_utf8(content).map(Utf8String).map_err(|_| ValueError::InvalidCharacterEncoding)
+        str::from_utf8(content).map(UTF8String).map_err(|_| ValueError::InvalidCharacterEncoding)
     }
 
     fn content_len(&self) -> usize {
@@ -74,13 +74,13 @@ impl<'a> ContentCodec<'a> for Utf8String<'a> {
     }
 }
 
-impl SizeConstrainable for Utf8String<'_> {
+impl SizeConstrainable for UTF8String<'_> {
     fn constraint_size(&self) -> u64 {
         crate::asn1::util::saturating_to_u64(self.0.chars().count())
     }
 }
 
-impl AlphabetConstrainable for Utf8String<'_> {
+impl AlphabetConstrainable for UTF8String<'_> {
     fn constraint_chars(&self) -> impl Iterator<Item = char> {
         self.0.chars()
     }
@@ -164,7 +164,7 @@ ascii_string!(
 );
 ascii_string!(
     /// An IA5String.
-    Ia5String,
+    IA5String,
     Tag::IA5_STRING,
     |b| b < 0x80
 );
@@ -221,9 +221,9 @@ impl SizeConstrainable for TeletexString<'_> {
 
 /// A BMPString: UCS-2 big-endian with no surrogates.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct BmpString<'a>(&'a [u8]);
+pub struct BMPString<'a>(&'a [u8]);
 
-impl<'a> BmpString<'a> {
+impl<'a> BMPString<'a> {
     /// Wraps UCS-2 big-endian `bytes` after validating them.
     ///
     /// # Errors
@@ -236,7 +236,7 @@ impl<'a> BmpString<'a> {
             return Err(ValueError::InvalidLength);
         }
         units.iter().try_for_each(|u| Self::decode_unit(*u).map(drop))?;
-        Ok(BmpString(bytes))
+        Ok(BMPString(bytes))
     }
 
     /// Decodes one big-endian UCS-2 code unit.
@@ -256,11 +256,11 @@ impl<'a> BmpString<'a> {
     }
 }
 
-fixed_tag!(BmpString<'_>, Tag::BMP_STRING);
+fixed_tag!(BMPString<'_>, Tag::BMP_STRING);
 
-impl<'a> ContentCodec<'a> for BmpString<'a> {
+impl<'a> ContentCodec<'a> for BMPString<'a> {
     fn decode_content(content: &'a [u8], _rules: Rules) -> Result<Self, ValueError> {
-        BmpString::new(content)
+        BMPString::new(content)
     }
 
     fn content_len(&self) -> usize {
@@ -272,13 +272,13 @@ impl<'a> ContentCodec<'a> for BmpString<'a> {
     }
 }
 
-impl SizeConstrainable for BmpString<'_> {
+impl SizeConstrainable for BMPString<'_> {
     fn constraint_size(&self) -> u64 {
         crate::asn1::util::saturating_to_u64(self.0.len() / 2)
     }
 }
 
-impl AlphabetConstrainable for BmpString<'_> {
+impl AlphabetConstrainable for BMPString<'_> {
     fn constraint_chars(&self) -> impl Iterator<Item = char> {
         self.chars().map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
     }

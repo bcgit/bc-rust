@@ -12,8 +12,8 @@ use std::process::{Command, Output};
 
 use bouncycastle_core::traits::PrivateKey;
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_pkix::asn1::{GeneralizedTime, Int, Oid};
-use bouncycastle_pkix::ers::{ArchiveTimeStampBuilder, ErsError, EvidenceRecord};
+use bouncycastle_pkix::asn1::{GeneralizedTime, Int, OID};
+use bouncycastle_pkix::ers::{ArchiveTimeStampBuilder, ERSError, EvidenceRecord};
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA512};
 use bouncycastle_pkix::tsp::{MessageImprint, TSTInfo, TimeStampReq};
 use bouncycastle_pkix::x509::Certificate;
@@ -41,7 +41,7 @@ fn bc_java(args: &[&str]) -> Option<Output> {
 }
 
 /// The TSA's token over `digest`, carrying its certificate, which bc-java looks for.
-fn time_stamp(tsa: &Tsa, algorithm: Oid<'static>, digest: &[u8], minute: u8) -> Vec<u8> {
+fn time_stamp(tsa: &Tsa, algorithm: OID<'static>, digest: &[u8], minute: u8) -> Vec<u8> {
     let request = TimeStampReq::new(MessageImprint::new(algorithm, digest));
     let time = GeneralizedTime::new(2026, 12, 11, 9, minute, 0, 0).unwrap();
     let serial = [minute + 1];
@@ -126,7 +126,7 @@ fn records_made_by_bc_java_verify_here() {
         record.verify_data_objects(&[&b"two"[..]]).unwrap();
         assert_eq!(
             record.verify_data_objects(&[&b"three"[..]]),
-            Err(ErsError::DataObjectNotCovered)
+            Err(ERSError::DataObjectNotCovered)
         );
         for chain in record.archive_time_stamp_chains() {
             for archive_time_stamp in chain.unwrap().value.iter() {

@@ -2,13 +2,13 @@
 
 use crate::asn1::header::{is_string_type, segment_tag};
 use crate::asn1::primitives::strings::{
-    BmpString, Ia5String, NumericString, PrintableString, UniversalString, VisibleString,
+    BMPString, IA5String, NumericString, PrintableString, UniversalString, VisibleString,
 };
 use crate::asn1::primitives::validate_content;
 use crate::asn1::stream::{Event, EventSource, Step, StepKind, Tokenizer};
 use crate::asn1::{
     Class, Config, ContentCodec, Deviations, Error, ErrorKind, GeneralizedTime, Rules, Tag,
-    UtcTime, ValueError,
+    UTCTime, ValueError,
 };
 
 #[derive(Clone, Debug)]
@@ -43,7 +43,7 @@ impl StringCheck {
                 12 => self.feed_utf8(b),
                 18 => check_byte(NumericString::is_allowed_byte, b),
                 19 => check_byte(PrintableString::is_allowed_byte, b),
-                22 => check_byte(Ia5String::is_allowed_byte, b),
+                22 => check_byte(IA5String::is_allowed_byte, b),
                 26 => check_byte(VisibleString::is_allowed_byte, b),
                 28 => self.feed_units(b, 4),
                 30 => self.feed_units(b, 2),
@@ -79,7 +79,7 @@ impl StringCheck {
         self.push_carry(b);
         if self.carry_len == width {
             match *self.carried() {
-                [a, b] => BmpString::decode_unit([a, b]).map(drop)?,
+                [a, b] => BMPString::decode_unit([a, b]).map(drop)?,
                 [a, b, c, d] => UniversalString::decode_unit([a, b, c, d]).map(drop)?,
                 _ => {}
             }
@@ -118,7 +118,7 @@ struct TimeCopy {
 impl TimeCopy {
     fn max_len(&self) -> usize {
         if self.tag == Tag::UTC_TIME {
-            <UtcTime as ContentCodec>::MAX_COPY_LEN
+            <UTCTime as ContentCodec>::MAX_COPY_LEN
         } else {
             <GeneralizedTime as ContentCodec>::MAX_COPY_LEN
         }
@@ -137,7 +137,7 @@ impl TimeCopy {
     fn finish(&self, rules: Rules) -> Result<(), ValueError> {
         let content = self.buf.get(..self.len).unwrap_or(&[]);
         if self.tag == Tag::UTC_TIME {
-            UtcTime::decode_from_copy(content, rules).map(drop)
+            UTCTime::decode_from_copy(content, rules).map(drop)
         } else {
             GeneralizedTime::decode_from_copy(content, rules).map(drop)
         }
@@ -188,7 +188,7 @@ impl BitSegments {
         if self.awaiting_unused || (self.data_len == 0 && self.unused != 0) {
             return Err(ValueError::BitStringUnusedBits);
         }
-        if rules == Rules::Der && self.unused > 0 && self.last_octet & ((1 << self.unused) - 1) != 0
+        if rules == Rules::DER && self.unused > 0 && self.last_octet & ((1 << self.unused) - 1) != 0
         {
             return Err(ValueError::BitStringPaddingNotZero);
         }

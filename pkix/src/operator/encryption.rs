@@ -4,7 +4,7 @@
 //! [`InputDecryptorProvider`] hands out the [`InputDecryptor`] for the algorithm the message
 //! names.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::x509::AlgorithmIdentifier;
 
 /// A content encryptor for one message: it holds the content-encryption key it generated
@@ -24,9 +24,9 @@ pub trait OutputEncryptor {
     /// Encrypts `plaintext` into the front of `out` and returns the length written.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`encrypted_len`](Self::encrypted_len) or the cipher refuses.
-    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// The cipher under this encryptor's key and parameters, for content encrypted a piece
     /// at a time.
@@ -36,8 +36,8 @@ pub trait OutputEncryptor {
     /// would repeat the IV.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if the key is not the cipher's.
-    fn stream_key(&self) -> Result<Self::StreamKey, PkixError>;
+    /// [`PKIXError::Cipher`] if the key is not the cipher's.
+    fn stream_key(&self) -> Result<Self::StreamKey, PKIXError>;
 }
 
 /// A content decryptor for one message, made by an [`InputDecryptorProvider`].
@@ -46,9 +46,9 @@ pub trait InputDecryptor {
     /// `ciphertext`, and returns the length of the content.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if the ciphertext is not one of this algorithm (a length that
+    /// [`PKIXError::Cipher`] if the ciphertext is not one of this algorithm (a length that
     /// is not whole blocks, padding that is not there) or `out` is too short.
-    fn decrypt_out(self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn decrypt_out(self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// The content-encryption algorithms a recipient accepts: given the identifier a message
@@ -62,14 +62,14 @@ pub trait InputDecryptorProvider {
     /// A decryptor for `algorithm` under `key`.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if `algorithm` is not one this provider serves or
-    /// its parameters are not the algorithm's, and [`PkixError::Cipher`] if `key` is not a
+    /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not one this provider serves or
+    /// its parameters are not the algorithm's, and [`PKIXError::Cipher`] if `key` is not a
     /// key of it.
     fn get<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &'k [u8],
-    ) -> Result<Self::Decryptor<'k>, PkixError>;
+    ) -> Result<Self::Decryptor<'k>, PKIXError>;
 
     /// The cipher [`get`](Self::get) would decrypt with, for content decrypted a piece at
     /// a time.
@@ -83,7 +83,7 @@ pub trait InputDecryptorProvider {
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &[u8],
-    ) -> Result<Self::StreamKey, PkixError>;
+    ) -> Result<Self::StreamKey, PKIXError>;
 }
 
 /// The most a stream's `finish_out` writes: a padded block, or what an authenticated
@@ -110,16 +110,16 @@ pub trait EncryptStream {
     /// returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`update_out_len`](Self::update_out_len), and the cipher's own.
-    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// Writes the end of the ciphertext, at most [`MAX_STREAM_FINAL_LEN`] octets, into the
     /// front of `out` and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is too short, and the cipher's own.
-    fn finish_out(self, out: &mut [u8]) -> Result<usize, PkixError>;
+    /// [`PKIXError::Cipher`] if `out` is too short, and the cipher's own.
+    fn finish_out(self, out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// A content cipher that hands out a decrypting worker, which borrows it.
@@ -143,23 +143,23 @@ pub trait DecryptStream {
     /// returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`update_out_len`](Self::update_out_len), and the cipher's own.
-    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// Writes the end of the plaintext, at most [`MAX_STREAM_FINAL_LEN`] octets, into the
     /// front of `out` and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if the ciphertext was not one the cipher produced (its
+    /// [`PKIXError::Cipher`] if the ciphertext was not one the cipher produced (its
     /// length, its padding) or `out` is too short.
-    fn finish_out(self, out: &mut [u8]) -> Result<usize, PkixError>;
+    fn finish_out(self, out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// An authenticated content cipher that hands out an encrypting worker, which borrows it.
-pub trait AeadEncryptStreamKey {
+pub trait AEADEncryptStreamKey {
     /// The worker.
-    type Stream<'k>: AeadEncryptStream
+    type Stream<'k>: AEADEncryptStream
     where
         Self: 'k;
 
@@ -169,12 +169,12 @@ pub trait AeadEncryptStreamKey {
 
 /// Authenticated content encryption a piece at a time: the additional authenticated data,
 /// then the content, then the tag.
-pub trait AeadEncryptStream {
+pub trait AEADEncryptStream {
     /// Takes `aad` as more of the additional authenticated data.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] once content has been encrypted.
-    fn update_aad(&mut self, aad: &[u8]) -> Result<(), PkixError>;
+    /// [`PKIXError::Cipher`] once content has been encrypted.
+    fn update_aad(&mut self, aad: &[u8]) -> Result<(), PKIXError>;
 
     /// What the next [`update_out`](Self::update_out) writes for `len` more octets.
     fn update_out_len(&self, len: usize) -> usize;
@@ -182,22 +182,22 @@ pub trait AeadEncryptStream {
     /// Encrypts `plaintext` into the front of `out` and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`update_out_len`](Self::update_out_len), and the cipher's own.
-    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// Writes the end of the ciphertext, at most [`MAX_STREAM_FINAL_LEN`] octets, into the
     /// front of `out` and the tag into the front of `mac`, and returns the two lengths.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if either buffer is too short, and the cipher's own.
-    fn finish_out(self, out: &mut [u8], mac: &mut [u8]) -> Result<(usize, usize), PkixError>;
+    /// [`PKIXError::Cipher`] if either buffer is too short, and the cipher's own.
+    fn finish_out(self, out: &mut [u8], mac: &mut [u8]) -> Result<(usize, usize), PKIXError>;
 }
 
 /// An authenticated content cipher that hands out a decrypting worker, which borrows it.
-pub trait AeadDecryptStreamKey {
+pub trait AEADDecryptStreamKey {
     /// The worker.
-    type Stream<'k>: AeadDecryptStream
+    type Stream<'k>: AEADDecryptStream
     where
         Self: 'k;
 
@@ -209,7 +209,7 @@ pub trait AeadDecryptStreamKey {
 /// [`update_out`](Self::update_out) releases is not authenticated until
 /// [`finish_out`](Self::finish_out) returns `Ok`: it is for holding, not for acting on
 /// (RFC 5083 Section 2.2).
-pub trait AeadDecryptStream {
+pub trait AEADDecryptStream {
     /// What the next [`update_out`](Self::update_out) writes for `len` more octets.
     fn update_out_len(&self, len: usize) -> usize;
 
@@ -217,9 +217,9 @@ pub trait AeadDecryptStream {
     /// returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`update_out_len`](Self::update_out_len), and the cipher's own.
-    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// Checks `mac` over `aad`, all of the additional authenticated data, and the content,
     /// and writes the end of the plaintext, at most [`MAX_STREAM_FINAL_LEN`] octets, into
@@ -227,9 +227,9 @@ pub trait AeadDecryptStream {
     /// authenticated attributes follow its content (RFC 5083 Section 2.1).
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if the tag does not verify, when nothing released for this
+    /// [`PKIXError::Cipher`] if the tag does not verify, when nothing released for this
     /// content is to be used; `out` is left zeroized.
-    fn finish_out(self, aad: &[u8], mac: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn finish_out(self, aad: &[u8], mac: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// Encrypts a content-encryption key for one recipient, under a key-encryption key or the
@@ -244,10 +244,10 @@ pub trait KeyWrapper {
     /// Writes the encrypted `key` into the front of `out` and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] or [`PkixError::KeyTransport`] if the algorithm cannot wrap a
-    /// key of that length, and the first or [`PkixError::Asn1`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] or [`PKIXError::KeyTransport`] if the algorithm cannot wrap a
+    /// key of that length, and the first or [`PKIXError::ASN1`] if `out` is shorter than
     /// [`wrapped_len`](Self::wrapped_len).
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// Recovers a content-encryption key encrypted for this recipient.
@@ -256,21 +256,21 @@ pub trait KeyUnwrapper {
     /// be at least as long as `wrapped`, and returns the key's length.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if `algorithm` is not this unwrapper's, and
-    /// [`PkixError::Cipher`] or [`PkixError::KeyTransport`] if `wrapped` was not encrypted
+    /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not this unwrapper's, and
+    /// [`PKIXError::Cipher`] or [`PKIXError::KeyTransport`] if `wrapped` was not encrypted
     /// under its key.
     fn unwrap_out(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         wrapped: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// A content encryptor for one authenticated-enveloped-data message (RFC 5083): as an
 /// [`OutputEncryptor`], with an authentication tag over the content and the additional
 /// authenticated data.
-pub trait OutputAeadEncryptor {
+pub trait OutputAEADEncryptor {
     /// The content-authenticated-encryption algorithm's identifier, with its parameters.
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'_>;
 
@@ -289,7 +289,7 @@ pub trait OutputAeadEncryptor {
     /// ciphertext's length.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`encrypted_len`](Self::encrypted_len), `mac` than [`mac_len`](Self::mac_len), or
     /// the cipher refuses.
     fn encrypt_out(
@@ -298,30 +298,30 @@ pub trait OutputAeadEncryptor {
         plaintext: &[u8],
         out: &mut [u8],
         mac: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 
     /// The cipher under this encryptor's key and parameters, for content encrypted a piece
     /// at a time.
-    type StreamKey: AeadEncryptStreamKey;
+    type StreamKey: AEADEncryptStreamKey;
 
-    /// The cipher [`AeadEncryptStreamKey::encrypt_stream`] makes the one worker of: a
+    /// The cipher [`AEADEncryptStreamKey::encrypt_stream`] makes the one worker of: a
     /// second would repeat the nonce.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if the key is not the cipher's.
-    fn stream_key(&self) -> Result<Self::StreamKey, PkixError>;
+    /// [`PKIXError::Cipher`] if the key is not the cipher's.
+    fn stream_key(&self) -> Result<Self::StreamKey, PKIXError>;
 }
 
 /// A content decryptor for one authenticated-enveloped-data message, made by an
-/// [`InputAeadDecryptorProvider`].
-pub trait InputAeadDecryptor {
+/// [`InputAEADDecryptorProvider`].
+pub trait InputAEADDecryptor {
     /// Decrypts `ciphertext` into the front of `out`, which must be at least as long, and
     /// checks `mac` over it and the parts of `aad`. Returns the content's length; on an
     /// error nothing that was decrypted is left in `out`.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if `mac` is not the length the algorithm's
-    /// parameters state, and [`PkixError::Cipher`] if the tag does not verify or `out` is
+    /// [`PKIXError::AlgorithmMismatch`] if `mac` is not the length the algorithm's
+    /// parameters state, and [`PKIXError::Cipher`] if the tag does not verify or `out` is
     /// too short.
     fn decrypt_out(
         self,
@@ -329,27 +329,27 @@ pub trait InputAeadDecryptor {
         ciphertext: &[u8],
         mac: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// The content-authenticated-encryption algorithms a recipient accepts.
-pub trait InputAeadDecryptorProvider {
+pub trait InputAEADDecryptorProvider {
     /// The decryptor handed out.
-    type Decryptor<'k>: InputAeadDecryptor
+    type Decryptor<'k>: InputAEADDecryptor
     where
         Self: 'k;
 
     /// A decryptor for `algorithm` under `key`.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if `algorithm` is not one this provider serves or
-    /// its parameters are not the algorithm's, and [`PkixError::Cipher`] if `key` is not a
+    /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not one this provider serves or
+    /// its parameters are not the algorithm's, and [`PKIXError::Cipher`] if `key` is not a
     /// key of it.
     fn get<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &'k [u8],
-    ) -> Result<Self::Decryptor<'k>, PkixError>;
+    ) -> Result<Self::Decryptor<'k>, PKIXError>;
 
     /// Whether a message whose tag does not verify over the DER form of authenticated
     /// attributes that were read in another encoding is also tried over the attributes as
@@ -361,7 +361,7 @@ pub trait InputAeadDecryptorProvider {
 
     /// The cipher [`get`](Self::get) would decrypt with, for content decrypted a piece at
     /// a time.
-    type StreamKey: AeadDecryptStreamKey;
+    type StreamKey: AEADDecryptStreamKey;
 
     /// The cipher for `algorithm` under `key`, which it keeps no reference to.
     ///
@@ -371,14 +371,14 @@ pub trait InputAeadDecryptorProvider {
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &[u8],
-    ) -> Result<Self::StreamKey, PkixError>;
+    ) -> Result<Self::StreamKey, PKIXError>;
 }
 
 /// Encrypts a content-encryption key for a KEM recipient (RFC 9629): it encapsulates to
 /// the recipient's public key, derives a key-encryption key from the shared secret with
 /// its KDF, and wraps the key under that. What it returns the identifiers and lengths of
 /// is what a `KEMRecipientInfo` carries.
-pub trait KemKeyWrapper {
+pub trait KEMKeyWrapper {
     /// `kem`: the KEM algorithm.
     fn kem_algorithm(&self) -> AlgorithmIdentifier<'static>;
 
@@ -404,7 +404,7 @@ pub trait KemKeyWrapper {
     /// the front of `out`, returning the two lengths in that order.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if a buffer is shorter than
+    /// [`PKIXError::ASN1`] if a buffer is shorter than
     /// [`ciphertext_len`](Self::ciphertext_len) or [`wrapped_len`](Self::wrapped_len), and
     /// the KEM's, the KDF's and the key wrap's own.
     fn wrap_out(
@@ -412,13 +412,13 @@ pub trait KemKeyWrapper {
         key: &[u8],
         kemct: &mut [u8],
         out: &mut [u8],
-    ) -> Result<(usize, usize), PkixError>;
+    ) -> Result<(usize, usize), PKIXError>;
 }
 
 /// What a KEM recipient is sent: the fields of a `KEMRecipientInfo` (RFC 9629 Section 3)
 /// that the key is recovered from.
 #[derive(Clone, Copy, Debug)]
-pub struct KemEncryptedKey<'a> {
+pub struct KEMEncryptedKey<'a> {
     /// `kem`: the KEM algorithm.
     pub kem: &'a AlgorithmIdentifier<'a>,
     /// `kemct`: the KEM ciphertext.
@@ -436,21 +436,21 @@ pub struct KemEncryptedKey<'a> {
 }
 
 /// Recovers a content-encryption key as a KEM recipient (RFC 9629).
-pub trait KemKeyUnwrapper {
+pub trait KEMKeyUnwrapper {
     /// Writes the key `encrypted` carries into the front of `out`, which is at least as
     /// long as the encrypted key, and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if an algorithm is not this unwrapper's or
+    /// [`PKIXError::AlgorithmMismatch`] if an algorithm is not this unwrapper's or
     /// `kekLength` is not its key wrap's ("Implementations MUST confirm that the value
     /// provided is consistent with the key-encryption algorithm"), and the KEM's, the
     /// KDF's and the key wrap's own; a ciphertext for another key shows as a key that does
     /// not unwrap.
     fn unwrap_out(
         &self,
-        encrypted: &KemEncryptedKey<'_>,
+        encrypted: &KEMEncryptedKey<'_>,
         out: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// Encrypts a content-encryption key for a key agreement recipient (RFC 5652 Section
@@ -478,9 +478,9 @@ pub trait KeyAgreeKeyWrapper {
     /// front of `out`, returning its length.
     ///
     /// # Errors
-    /// The agreement's, the derivation's and the key wrap's own, and [`PkixError::Cipher`]
+    /// The agreement's, the derivation's and the key wrap's own, and [`PKIXError::Cipher`]
     /// if `out` is shorter than [`wrapped_len`](Self::wrapped_len).
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// What a key agreement recipient is given to recover the content-encryption key from: the
@@ -507,14 +507,14 @@ pub trait KeyAgreeKeyUnwrapper {
     /// the encrypted key. Returns the key's length.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the originator's key, the key agreement or the
-    /// key wrap is not one this unwrapper supports, [`PkixError::NotAcceptedByPolicy`] if
+    /// [`PKIXError::AlgorithmMismatch`] if the originator's key, the key agreement or the
+    /// key wrap is not one this unwrapper supports, [`PKIXError::NotAcceptedByPolicy`] if
     /// one is not accepted, and the agreement's, the derivation's and the key wrap's own.
     fn unwrap_out(
         &self,
         encrypted: &KeyAgreeEncryptedKey<'_>,
         out: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// An encryptor of one value under a password.
@@ -532,9 +532,9 @@ pub trait PasswordEncryptor<'s> {
     /// error, and returns the length written.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `out` is shorter than
+    /// [`PKIXError::Cipher`] if `out` is shorter than
     /// [`encrypted_len`](Self::encrypted_len) or the cipher refuses.
-    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError>;
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// A decryptor under a password, for the algorithm a structure names.
@@ -544,14 +544,14 @@ pub trait PasswordDecryptor {
     /// Returns the length of the plaintext.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if this decryptor does not serve `algorithm` or its
-    /// parameters, [`PkixError::NotAcceptedByPolicy`] if it refuses them, and
-    /// [`PkixError::Cipher`] if the ciphertext is not one of the algorithm under this
+    /// [`PKIXError::AlgorithmMismatch`] if this decryptor does not serve `algorithm` or its
+    /// parameters, [`PKIXError::NotAcceptedByPolicy`] if it refuses them, and
+    /// [`PKIXError::Cipher`] if the ciphertext is not one of the algorithm under this
     /// password: a wrong password is most often reported so.
     fn decrypt_out(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }

@@ -69,8 +69,8 @@ proptest! {
         let l = Length::Definite(v);
         let n = l.encode(&mut buf).unwrap();
         prop_assert_eq!(n, l.encoded_len());
-        prop_assert_eq!(Length::decode(&buf[..n], Rules::Der).unwrap(), (l, n));
-        prop_assert_eq!(Length::decode(&buf[..n], Rules::Ber).unwrap(), (l, n));
+        prop_assert_eq!(Length::decode(&buf[..n], Rules::DER).unwrap(), (l, n));
+        prop_assert_eq!(Length::decode(&buf[..n], Rules::BER).unwrap(), (l, n));
     }
 
     #[test]
@@ -80,13 +80,13 @@ proptest! {
         let mut buf = [0u8; 8];
         let n = i.encode(&mut buf).unwrap();
         prop_assert_eq!(n, i.encoded_len());
-        prop_assert_eq!(Identifier::decode(&buf[..n], &Config::DER, Rules::Der).unwrap(), (i, n));
+        prop_assert_eq!(Identifier::decode(&buf[..n], &Config::DER, Rules::DER).unwrap(), (i, n));
     }
 
     #[test]
     fn header_never_panics(bytes in proptest::collection::vec(any::<u8>(), 0..20)) {
-        let _ = Header::decode(&bytes, 7, &Config::BER, Rules::Ber);
-        let _ = Header::decode(&bytes, 7, &Config::DER, Rules::Der);
+        let _ = Header::decode(&bytes, 7, &Config::BER, Rules::BER);
+        let _ = Header::decode(&bytes, 7, &Config::DER, Rules::DER);
     }
 
     #[test]
@@ -96,7 +96,7 @@ proptest! {
         let mut buf = [0u8; 15];
         let a = i.encode(&mut buf).unwrap();
         let b = Length::Definite(len).encode(&mut buf[a..]).unwrap();
-        match Header::decode(&buf[..a + b], 100, &Config::DER, Rules::Der) {
+        match Header::decode(&buf[..a + b], 100, &Config::DER, Rules::DER) {
             Ok(HeaderParse::Complete(h)) => {
                 prop_assert_eq!(h.id(), i);
                 prop_assert_eq!(h.length(), Length::Definite(len));
@@ -117,7 +117,7 @@ proptest! {
 #[test]
 fn exhaustive_one_and_two_octet_identifiers_and_lengths() {
     for a in 0..=255u8 {
-        let r = Identifier::decode(&[a], &Config::BER, Rules::Ber);
+        let r = Identifier::decode(&[a], &Config::BER, Rules::BER);
         if a & 0x1F == 0x1F {
             assert_eq!(r.unwrap_err().kind(), &ErrorKind::Truncated);
         } else {
@@ -129,7 +129,7 @@ fn exhaustive_one_and_two_octet_identifiers_and_lengths() {
             i.encode(&mut out).unwrap();
             assert_eq!(out[0], a);
         }
-        let l = Length::decode(&[a], Rules::Ber);
+        let l = Length::decode(&[a], Rules::BER);
         match a {
             0xFF => assert_eq!(l.unwrap_err().kind(), &ErrorKind::ReservedLengthOctet),
             0x80 => assert_eq!(l.unwrap(), (Length::Indefinite, 1)),
@@ -137,7 +137,7 @@ fn exhaustive_one_and_two_octet_identifiers_and_lengths() {
             _ => assert_eq!(l.unwrap(), (Length::Definite(u64::from(a)), 1)),
         }
         for b in 0..=255u8 {
-            let r = Identifier::decode(&[a, b], &Config::BER, Rules::Ber);
+            let r = Identifier::decode(&[a, b], &Config::BER, Rules::BER);
             if a & 0x1F == 0x1F {
                 match b {
                     0x80 => assert_eq!(r.unwrap_err().kind(), &ErrorKind::NonMinimalBase128),
@@ -148,13 +148,13 @@ fn exhaustive_one_and_two_octet_identifiers_and_lengths() {
             } else {
                 assert_eq!(r.unwrap().1, 1);
             }
-            let r = Length::decode(&[a, b], Rules::Ber);
+            let r = Length::decode(&[a, b], Rules::BER);
             match a {
                 0x81 => assert_eq!(r.unwrap(), (Length::Definite(u64::from(b)), 2)),
                 0x82..=0xFE => assert_eq!(r.unwrap_err().kind(), &ErrorKind::Truncated),
                 _ => {}
             }
-            let r = Length::decode(&[a, b], Rules::Der);
+            let r = Length::decode(&[a, b], Rules::DER);
             if a == 0x81 {
                 if b < 128 {
                     assert_eq!(r.unwrap_err().kind(), &ErrorKind::NonMinimalLength);
@@ -169,23 +169,23 @@ fn exhaustive_one_and_two_octet_identifiers_and_lengths() {
 #[test]
 fn identifier_rules() {
     // High form for a low number is invalid in BER too.
-    let e = Identifier::decode(&[0x1F, 0x1E], &Config::BER, Rules::Ber).unwrap_err();
+    let e = Identifier::decode(&[0x1F, 0x1E], &Config::BER, Rules::BER).unwrap_err();
     assert_eq!(e.kind(), &ErrorKind::HighFormForLowTag);
-    let (i, n) = Identifier::decode(&[0x1F, 0x1F], &Config::BER, Rules::Ber).unwrap();
+    let (i, n) = Identifier::decode(&[0x1F, 0x1F], &Config::BER, Rules::BER).unwrap();
     assert_eq!((i.tag.number, n), (31, 2));
-    let e = Identifier::decode(&[0x1F, 0x80, 0x1F], &Config::BER, Rules::Ber).unwrap_err();
+    let e = Identifier::decode(&[0x1F, 0x80, 0x1F], &Config::BER, Rules::BER).unwrap_err();
     assert_eq!((e.kind(), e.offset()), (&ErrorKind::NonMinimalBase128, 1));
     // Above max_tag_number, and above u32.
-    let e = Identifier::decode(&[0x1F, 0x81, 0x80, 0x00], &Config::DER, Rules::Der).unwrap_err();
+    let e = Identifier::decode(&[0x1F, 0x81, 0x80, 0x00], &Config::DER, Rules::DER).unwrap_err();
     assert_eq!(e.kind(), &ErrorKind::TagNumberTooLarge);
-    let e = Identifier::decode(&[0x1F, 0x90, 0x80, 0x80, 0x80, 0x00], &Config::DER, Rules::Der)
+    let e = Identifier::decode(&[0x1F, 0x90, 0x80, 0x80, 0x80, 0x00], &Config::DER, Rules::DER)
         .unwrap_err();
     assert_eq!(e.kind(), &ErrorKind::TagNumberTooLarge);
     let cfg = Config::DER.with_max_tag_number(40);
-    assert!(Identifier::decode(&[0x1F, 0x28], &cfg, Rules::Der).is_ok());
-    assert!(Identifier::decode(&[0x1F, 0x29], &cfg, Rules::Der).is_err());
+    assert!(Identifier::decode(&[0x1F, 0x28], &cfg, Rules::DER).is_ok());
+    assert!(Identifier::decode(&[0x1F, 0x29], &cfg, Rules::DER).is_err());
     assert_eq!(
-        Identifier::decode(&[0x1F, 0x7F], &Config::DER, Rules::Der).unwrap().0.tag.number,
+        Identifier::decode(&[0x1F, 0x7F], &Config::DER, Rules::DER).unwrap().0.tag.number,
         127
     );
     // Ordering ignores the constructed bit.
@@ -200,22 +200,22 @@ fn length_rules() {
     // 0x89 00 .. 05 is a valid 5 in BER.
     let mut long = vec![0x89];
     long.extend([0, 0, 0, 0, 0, 0, 0, 0, 5]);
-    assert_eq!(Length::decode(&long, Rules::Ber).unwrap(), (Length::Definite(5), 10));
-    assert_eq!(Length::decode(&long, Rules::Der).unwrap_err().kind(), &ErrorKind::NonMinimalLength);
+    assert_eq!(Length::decode(&long, Rules::BER).unwrap(), (Length::Definite(5), 10));
+    assert_eq!(Length::decode(&long, Rules::DER).unwrap_err().kind(), &ErrorKind::NonMinimalLength);
     // Nine significant octets overflow u64.
     let mut over = vec![0x89, 1];
     over.extend([0; 8]);
-    assert_eq!(Length::decode(&over, Rules::Ber).unwrap_err().kind(), &ErrorKind::LengthOverflow);
+    assert_eq!(Length::decode(&over, Rules::BER).unwrap_err().kind(), &ErrorKind::LengthOverflow);
     assert_eq!(
-        Length::decode(&[0x80], Rules::Der).unwrap_err().kind(),
+        Length::decode(&[0x80], Rules::DER).unwrap_err().kind(),
         &ErrorKind::IndefiniteNotAllowed
     );
     assert_eq!(
-        Length::decode(&[0x82, 0x00, 0x80], Rules::Der).unwrap_err().kind(),
+        Length::decode(&[0x82, 0x00, 0x80], Rules::DER).unwrap_err().kind(),
         &ErrorKind::NonMinimalLength
     );
     assert_eq!(
-        Length::decode(&[0x82, 0x01, 0x00], Rules::Der).unwrap(),
+        Length::decode(&[0x82, 0x01, 0x00], Rules::DER).unwrap(),
         (Length::Definite(256), 3)
     );
     let mut out = [0u8; 9];
@@ -241,47 +241,47 @@ fn error_kind(bytes: &[u8], cfg: &Config, rules: Rules) -> ErrorKind {
 fn header_checks() {
     // Indefinite is fine on constructed values under BER only.
     assert!(matches!(
-        decode_header(&[0x30, 0x80], &Config::BER, Rules::Ber),
+        decode_header(&[0x30, 0x80], &Config::BER, Rules::BER),
         Ok(HeaderParse::Complete(_))
     ));
     assert_eq!(
-        error_kind(&[0x30, 0x80], &Config::DER, Rules::Der),
+        error_kind(&[0x30, 0x80], &Config::DER, Rules::DER),
         ErrorKind::IndefiniteNotAllowed
     );
     assert_eq!(
-        error_kind(&[0x04, 0x80], &Config::BER, Rules::Ber),
+        error_kind(&[0x04, 0x80], &Config::BER, Rules::BER),
         ErrorKind::IndefiniteOnPrimitive
     );
     // Fixed universal forms.
     for tag in [0x10u8, 0x11] {
         assert_eq!(
-            error_kind(&[tag, 0x00], &Config::BER, Rules::Ber),
+            error_kind(&[tag, 0x00], &Config::BER, Rules::BER),
             ErrorKind::WrongUniversalForm
         );
     }
     for tag in [0x01u8, 0x02, 0x05, 0x06, 0x0A, 0x0D] {
         assert_eq!(
-            error_kind(&[tag | 0x20, 0x00], &Config::BER, Rules::Ber),
+            error_kind(&[tag | 0x20, 0x00], &Config::BER, Rules::BER),
             ErrorKind::WrongUniversalForm
         );
     }
     // Constructed strings are DER-invalid and BER-valid.
     for tag in [0x03u8, 0x04, 0x0C, 0x12, 0x13, 0x14, 0x16, 0x17, 0x18, 0x1A, 0x1C, 0x1E] {
         assert_eq!(
-            error_kind(&[tag | 0x20, 0x00], &Config::DER, Rules::Der),
+            error_kind(&[tag | 0x20, 0x00], &Config::DER, Rules::DER),
             ErrorKind::ConstructedNotAllowed
         );
-        assert!(decode_header(&[tag | 0x20, 0x00], &Config::BER, Rules::Ber).is_ok());
+        assert!(decode_header(&[tag | 0x20, 0x00], &Config::BER, Rules::BER).is_ok());
     }
     // Rules argument overrides config rules.
     assert_eq!(
-        error_kind(&[0x24, 0x00], &Config::BER, Rules::Der),
+        error_kind(&[0x24, 0x00], &Config::BER, Rules::DER),
         ErrorKind::ConstructedNotAllowed
     );
     // Length limit.
     let cfg = Config::DER.with_max_value_len(10);
-    assert!(decode_header(&[0x04, 0x0A], &cfg, Rules::Der).is_ok());
-    let e = decode_header(&[0x04, 0x0B], &cfg, Rules::Der).unwrap_err();
+    assert!(decode_header(&[0x04, 0x0A], &cfg, Rules::DER).is_ok());
+    let e = decode_header(&[0x04, 0x0B], &cfg, Rules::DER).unwrap_err();
     assert_eq!((e.kind(), e.offset()), (&ErrorKind::ElementTooLarge, 1));
 }
 
@@ -289,11 +289,11 @@ fn header_checks() {
 fn header_incomplete_and_offsets() {
     let full = [0xBF, 0x82, 0x01, 0x82, 0x01, 0x00];
     for cut in 0..full.len() - 1 {
-        let r = Header::decode(&full[..cut], 0, &Config::DER, Rules::Der).unwrap();
+        let r = Header::decode(&full[..cut], 0, &Config::DER, Rules::DER).unwrap();
         let HeaderParse::Incomplete { at_least } = r else { panic!("{cut}") };
         assert!(at_least > cut && at_least <= full.len(), "{cut} {at_least}");
     }
-    let HeaderParse::Complete(h) = Header::decode(&full, 1000, &Config::DER, Rules::Der).unwrap()
+    let HeaderParse::Complete(h) = Header::decode(&full, 1000, &Config::DER, Rules::DER).unwrap()
     else {
         panic!()
     };
@@ -302,9 +302,9 @@ fn header_incomplete_and_offsets() {
     assert_eq!(h.length(), Length::Definite(256));
     assert_eq!((h.offset(), h.content_offset(), h.raw().len()), (1000, 1006, 6));
     // Errors carry absolute offsets.
-    let e = Header::decode(&[0x04, 0xFF], 50, &Config::DER, Rules::Der).unwrap_err();
+    let e = Header::decode(&[0x04, 0xFF], 50, &Config::DER, Rules::DER).unwrap_err();
     assert_eq!((e.kind(), e.offset()), (&ErrorKind::ReservedLengthOctet, 51));
-    let e = Header::decode(&[0x04, 0x81, 0x05], 50, &Config::DER, Rules::Der).unwrap_err();
+    let e = Header::decode(&[0x04, 0x81, 0x05], 50, &Config::DER, Rules::DER).unwrap_err();
     assert_eq!((e.kind(), e.offset()), (&ErrorKind::NonMinimalLength, 51));
 }
 
@@ -312,8 +312,8 @@ fn header_incomplete_and_offsets() {
 fn offsets_near_u64_max_never_panic() {
     let bytes = [0x25, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
     for base in [u64::MAX, u64::MAX - 1, u64::MAX - 5] {
-        let _ = Header::decode(&bytes, base, &Config::BER, Rules::Ber);
-        let _ = Header::decode(&bytes[..2], base, &Config::BER, Rules::Ber);
+        let _ = Header::decode(&bytes, base, &Config::BER, Rules::BER);
+        let _ = Header::decode(&bytes[..2], base, &Config::BER, Rules::BER);
         let mut r = SliceReader::with_base(&[0x04, 0x01, 0x00], base, &Config::DER);
         let _ = r.read::<OctetString>();
         let mut t = Tokenizer::<4>::new(Config::DER);

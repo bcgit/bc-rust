@@ -12,7 +12,7 @@ use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, PFX, PfxBuilder, Pkcs12Error, Pkcs12Mac, Pkcs12Password, SafeContentsBuilder,
+    BagAttributes, PFX, PFXBuilder, PKCS12_MAC, PKCS12Error, PKCS12Password, SafeContentsBuilder,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
@@ -84,7 +84,7 @@ fn file(
     key_id: &[u8],
 ) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     let mut params = [0u8; 128];
     let encryptor = PBES2Encryptor::<SHA256, 32>::new(
         password.as_utf8(),
@@ -113,15 +113,15 @@ fn file(
         builder = builder.with_key(&key, &attributes);
     }
     let second = builder.finish().unwrap();
-    PfxBuilder::new_vec_backed(&mut scratch)
+    PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
         .with_encrypted_safe_contents(second, encryptor)
-        .build(Pkcs12Mac::<SHA256>::new(&password, &[4; 16], iterations()).unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations()).unwrap())
         .unwrap()
 }
 
-fn chain_of(der: &[u8], name: &str) -> Result<Vec<Vec<u8>>, Pkcs12Error> {
-    let password = Pkcs12Password::new("pw").unwrap();
+fn chain_of(der: &[u8], name: &str) -> Result<Vec<Vec<u8>>, PKCS12Error> {
+    let password = PKCS12Password::new("pw").unwrap();
     let pfx = PFX::from_ber(der, &mut []).unwrap();
     let mut out = vec![0xA5u8; 4 * der.len()];
     let result = pfx.certificate_chain_out(name, &password.decryptor(), &mut out).map(|chain| {
@@ -171,7 +171,7 @@ fn a_chain_is_found_by_name_and_put_in_order() {
     assert_eq!(chain_of(&der, "ca").unwrap(), [ca_der.clone(), root_der.clone()]);
     for name in ["EE", "e", "", "root"] {
         let missing = chain_of(&der, name);
-        assert!(matches!(missing, Err(Pkcs12Error::CertificateNotFound)), "{name:?}");
+        assert!(matches!(missing, Err(PKCS12Error::CertificateNotFound)), "{name:?}");
     }
 
     // The issuer is not in the file: the chain is as far as the file goes.
@@ -180,15 +180,15 @@ fn a_chain_is_found_by_name_and_put_in_order() {
 
     // A wrong password, and an output with no room.
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
-    let wrong = Pkcs12Password::new("other").unwrap();
+    let wrong = PKCS12Password::new("other").unwrap();
     let mut out = vec![0xA5u8; 4 * der.len()];
     assert!(pfx.certificate_chain_out("ee", &wrong.decryptor(), &mut out).is_err());
     assert!(out.iter().all(|b| *b == 0));
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     for short in [0, 16, ee_der.len(), root_der.len() + ee_der.len() + 8] {
         let mut out = vec![0xA5u8; short];
         let result = pfx.certificate_chain_out("ee", &password.decryptor(), &mut out);
-        let Err(Pkcs12Error::Asn1(e)) = result else { panic!("{short}: {result:?}") };
+        let Err(PKCS12Error::ASN1(e)) = result else { panic!("{short}: {result:?}") };
         assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{short}: {e:?}");
         assert!(out.iter().all(|b| *b == 0), "{short}");
     }
@@ -238,7 +238,7 @@ fn a_keys_name_finds_its_certificate() {
     }
     // No certificate has the key's identifier.
     let der = file(&[(&root_der, none()), (&ee_der, with_id(&[7]))], &[], &[7, 7]);
-    assert!(matches!(chain_of(&der, "key"), Err(Pkcs12Error::CertificateNotFound)));
+    assert!(matches!(chain_of(&der, "key"), Err(PKCS12Error::CertificateNotFound)));
     // A certificate with the name itself.
     let named = BagAttributes::none().with_friendly_name("key");
     let der = file(&[(&root_der, named), (&ee_der, with_id(&[7, 7]))], &[], &[7, 7]);
@@ -296,7 +296,7 @@ fn a_chain_is_found_in_a_ber_file() {
     let ber: Vec<u8> = (0..text.len() / 2)
         .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
         .collect();
-    let password = Pkcs12Password::new("pässwörd").unwrap();
+    let password = PKCS12Password::new("pässwörd").unwrap();
     let mut scratch = Vec::new();
     let pfx = PFX::from_ber_vec_backed(&ber, &mut scratch).unwrap();
     let mut out = vec![0xA5u8; 4 * ber.len()];

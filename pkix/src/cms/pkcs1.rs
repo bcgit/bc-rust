@@ -3,16 +3,16 @@
 //! values regardless of the message digest algorithm employed", so the signature it names is
 //! the `sha*WithRSAEncryption` of the signer's `digestAlgorithm`.
 
-use crate::PkixError;
-use crate::asn1::{Null, Oid};
+use crate::PKIXError;
+use crate::asn1::{Null, OID};
 use crate::operator::ContentSigner;
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid as x509_oid};
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 
 /// Each of RFC 5754's digests with its `sha*WithRSAEncryption` (Section 3.2).
-const WITH_DIGEST: [(Oid<'static>, Oid<'static>); 4] = [
+const WITH_DIGEST: [(OID<'static>, OID<'static>); 4] = [
     (ID_SHA224, x509_oid::SHA224_WITH_RSA_ENCRYPTION),
     (ID_SHA256, x509_oid::SHA256_WITH_RSA_ENCRYPTION),
     (ID_SHA384, x509_oid::SHA384_WITH_RSA_ENCRYPTION),
@@ -28,15 +28,15 @@ const WITH_DIGEST: [(Oid<'static>, Oid<'static>); 4] = [
 pub(in crate::cms) fn with_digest(
     signature_algorithm: &AlgorithmIdentifier<'_>,
     digest_algorithm: &AlgorithmIdentifier<'_>,
-) -> Result<Option<AlgorithmIdentifier<'static>>, CmsError> {
+) -> Result<Option<AlgorithmIdentifier<'static>>, CMSError> {
     if signature_algorithm.algorithm != x509_oid::RSA_ENCRYPTION {
         return Ok(None);
     }
     if !matches!(signature_algorithm.parameters, Some(AlgorithmParameters::Null(_))) {
-        return Err(CmsError::SignatureAlgorithmMismatch);
+        return Err(CMSError::SignatureAlgorithmMismatch);
     }
     if !matches!(digest_algorithm.parameters, None | Some(AlgorithmParameters::Null(_))) {
-        return Err(CmsError::DigestAlgorithmMismatch);
+        return Err(CMSError::DigestAlgorithmMismatch);
     }
     // With SHA-1 the signature is `sha1WithRSAEncryption` (RFC 3370 Section 3.2). No signer
     // here is under it, and a provider verifies it only under a policy that allows it.
@@ -44,7 +44,7 @@ pub(in crate::cms) fn with_digest(
         match WITH_DIGEST.iter().find(|(digest, _)| *digest == digest_algorithm.algorithm) {
             Some((_, algorithm)) => algorithm,
             None if digest_algorithm.algorithm == ID_SHA1 => &x509_oid::SHA1_WITH_RSA_ENCRYPTION,
-            None => return Err(CmsError::DigestAlgorithmMismatch),
+            None => return Err(CMSError::DigestAlgorithmMismatch),
         };
     Ok(Some(AlgorithmIdentifier {
         algorithm: algorithm.clone(),
@@ -58,31 +58,31 @@ pub(in crate::cms) fn with_digest(
 /// signature is the inner signer's; a verifier reads the digest from `digestAlgorithm`.
 ///
 /// For a signed-data signer only: a certificate's signature algorithm names its digest.
-pub struct RsaEncryptionSigner<S>(S);
+pub struct RSAEncryptionSigner<S>(S);
 
-impl<S: ContentSigner> RsaEncryptionSigner<S> {
+impl<S: ContentSigner> RSAEncryptionSigner<S> {
     /// `signer` under `rsaEncryption`.
     ///
     /// # Errors
-    /// [`CmsError::SignatureAlgorithmMismatch`] if `signer`'s algorithm is not a
-    /// `sha*WithRSAEncryption`, and [`CmsError::DigestAlgorithmMismatch`] if its digest is
+    /// [`CMSError::SignatureAlgorithmMismatch`] if `signer`'s algorithm is not a
+    /// `sha*WithRSAEncryption`, and [`CMSError::DigestAlgorithmMismatch`] if its digest is
     /// not that algorithm's (a [`WithDigest`](bouncycastle_pkix::operator::WithDigest) over another),
     /// which a verifier could not then recover.
-    pub fn new(signer: S) -> Result<Self, CmsError> {
+    pub fn new(signer: S) -> Result<Self, CMSError> {
         let algorithm = signer.algorithm_identifier().algorithm;
         let (digest, _) = WITH_DIGEST
             .iter()
             .find(|(_, with_rsa)| *with_rsa == algorithm)
-            .ok_or(CmsError::SignatureAlgorithmMismatch)?;
+            .ok_or(CMSError::SignatureAlgorithmMismatch)?;
         if signer.digest_algorithm_identifier()?.algorithm != *digest {
-            return Err(CmsError::DigestAlgorithmMismatch);
+            return Err(CMSError::DigestAlgorithmMismatch);
         }
-        Ok(RsaEncryptionSigner(signer))
+        Ok(RSAEncryptionSigner(signer))
     }
 }
 
-impl<S: ContentSigner> ContentSigner for RsaEncryptionSigner<S> {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+impl<S: ContentSigner> ContentSigner for RSAEncryptionSigner<S> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         self.0.digest_algorithm_identifier()
     }
 
@@ -90,7 +90,7 @@ impl<S: ContentSigner> ContentSigner for RsaEncryptionSigner<S> {
         &self,
         content: &[u8],
         out: &mut [u8; crate::operator::MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         self.0.content_digest_out(content, out)
     }
 
@@ -109,7 +109,7 @@ impl<S: ContentSigner> ContentSigner for RsaEncryptionSigner<S> {
         self.0.do_update(data);
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         self.0.do_final_out(out)
     }
 }

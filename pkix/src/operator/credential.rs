@@ -3,7 +3,7 @@
 
 use bouncycastle_core::traits::RNG;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Any, Config, SliceReader};
 use crate::operator::ContentSigner;
 use crate::x509::AlgorithmIdentifier;
@@ -18,7 +18,7 @@ use crate::x509::AlgorithmIdentifier;
 /// key, so it signs a message that is whole, and that is all that is reached through a
 /// `Credential`. A key that also signs a message in pieces is a
 /// [`StreamingPrivateKeyHandle`], and one that decrypts implements the recipient key trait
-/// of what it does (`KeyTransportPrivateKey`, `KeyAgreePrivateKey`, `KemPrivateKey`); those
+/// of what it does (`KeyTransportPrivateKey`, `KeyAgreePrivateKey`, `KEMPrivateKey`); those
 /// are reached through the key's own type, as a store hands it out.
 pub trait PrivateKeyHandle {
     /// The key's algorithm, as its certificate's `SubjectPublicKeyInfo` carries it:
@@ -35,19 +35,19 @@ pub trait PrivateKeyHandle {
     /// the front of `signature`, and returns its length.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`;
-    /// [`PkixError::Asn1`] with
+    /// [`PKIXError::AlgorithmMismatch`] if the key does not sign under `algorithm`;
+    /// [`PKIXError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if
     /// `signature` is shorter than the algorithm's longest value, which may be found only
     /// once the key has signed; and what the key meets in signing, a
-    /// [`PkixError::Signature`] from a key in memory.
+    /// [`PKIXError::Signature`] from a key in memory.
     fn sign_out(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
         message: &[u8],
         signature: &mut [u8],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// A [`PrivateKeyHandle`] that also signs what it is given in pieces, as a
@@ -67,14 +67,14 @@ pub trait StreamingPrivateKeyHandle: PrivateKeyHandle {
     /// it, and it may be empty for one.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`, and what
-    /// the key meets in making a signer, a [`PkixError::Signature`] from a key in memory.
+    /// [`PKIXError::AlgorithmMismatch`] if the key does not sign under `algorithm`, and what
+    /// the key meets in making a signer, a [`PKIXError::Signature`] from a key in memory.
     fn signer<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &'k mut dyn RNG,
         scratch: &'k mut [u8],
-    ) -> Result<Self::Signer<'k>, PkixError>;
+    ) -> Result<Self::Signer<'k>, PKIXError>;
 }
 
 /// One entry of a [`CredentialStore`]: a private key and its certificate chain, the key's
@@ -132,7 +132,7 @@ impl core::fmt::Debug for Credential<'_> {
 }
 
 /// A set of private keys with their certificate chains, each under an alias: a PKCS #12
-/// file read into memory (`PfxCredentialStore`), or the keys of a token or an HSM. An
+/// file read into memory (`PFXCredentialStore`), or the keys of a token or an HSM. An
 /// entry is a key; certificates that are trusted and not owned are not credentials, and
 /// are [`TrustAnchor`](crate::certpath::TrustAnchor)s.
 ///
@@ -145,7 +145,7 @@ pub trait CredentialStore {
     /// # Errors
     /// What a store may meet in listing its entries, a device that has gone, say; `visit`
     /// may have been given some of them by then.
-    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PkixError>;
+    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PKIXError>;
 
     /// The entry under `alias`, if there is one. What is returned borrows from the store,
     /// so a store over a device holds its keys' handles and chains once it has found them,
@@ -153,5 +153,5 @@ pub trait CredentialStore {
     ///
     /// # Errors
     /// What a store may meet in reaching an entry.
-    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PkixError>;
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PKIXError>;
 }

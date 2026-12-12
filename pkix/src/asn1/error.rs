@@ -93,7 +93,7 @@ pub enum ErrorKind {
     /// A nested value extends past its enclosing definite-length value.
     ChildOverrunsParent,
     /// A universal tag 0 encoding outside an indefinite-length value.
-    UnexpectedEoc,
+    UnexpectedEOC,
     /// Typed decoding met a tag the schema doesn't allow there; `expected` is `None` when
     /// several tags would have been accepted.
     UnexpectedTag {
@@ -134,7 +134,7 @@ pub enum ValueError {
     /// BOOLEAN contents aren't exactly one octet.
     BooleanLength,
     /// Under DER, a BOOLEAN is neither `0x00` nor `0xFF`.
-    BooleanNotDer,
+    BooleanNotDER,
     /// INTEGER or ENUMERATED contents are empty.
     IntegerEmpty,
     /// The first nine bits of an INTEGER or ENUMERATED are all zeros or all ones.
@@ -144,15 +144,15 @@ pub enum ValueError {
     /// NULL contents aren't empty.
     NullNotEmpty,
     /// OBJECT IDENTIFIER or RELATIVE-OID contents are empty.
-    OidEmpty,
+    OIDEmpty,
     /// The first OID arcs are not a valid combination.
-    OidFirstArc,
+    OIDFirstArc,
     /// An OID or RELATIVE-OID component starts with `0x80`.
-    OidNotMinimal,
+    OIDNotMinimal,
     /// The last OID or RELATIVE-OID component never ends.
-    OidTruncated,
+    OIDTruncated,
     /// An arc doesn't fit `u128`.
-    OidArcTooLarge,
+    OIDArcTooLarge,
     /// BIT STRING contents are empty, the unused-bits octet exceeds 7, or it is non-zero with
     /// no data octets.
     BitStringUnusedBits,

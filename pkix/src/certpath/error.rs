@@ -1,6 +1,6 @@
 //! The module's error type.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::x509::CRLReason;
 
 /// Why a certification path was not validated or built, and for which certificate.
@@ -37,7 +37,7 @@ impl CertPathError {
 pub enum CertPathReason {
     /// A certificate, one of its extensions or a key did not decode, or an operator refused
     /// for a reason that is none of the others.
-    Malformed(PkixError),
+    Malformed(PKIXError),
     /// The path has no certificates.
     EmptyPath,
     /// A certificate is in the path twice.
@@ -74,7 +74,7 @@ pub enum CertPathReason {
     /// The policies of the path need more nodes than the policy tree holds.
     PolicyTreeTooLarge,
     /// A certificate that issued another is not a CA certificate (Section 6.1.4 (k)).
-    NotCaCert,
+    NotCACert,
     /// More certificates follow a CA certificate than its, or an earlier, path length
     /// constraint allows.
     PathTooLong,
@@ -113,7 +113,7 @@ impl core::fmt::Display for CertPathError {
             CertPathReason::InvalidName => f.write_str("a name breaks a name constraint"),
             CertPathReason::InvalidPolicy => f.write_str("no valid certificate policy"),
             CertPathReason::PolicyTreeTooLarge => f.write_str("the policy tree is too large"),
-            CertPathReason::NotCaCert => f.write_str("not a CA certificate"),
+            CertPathReason::NotCACert => f.write_str("not a CA certificate"),
             CertPathReason::PathTooLong => f.write_str("a path length constraint is exceeded"),
             CertPathReason::InvalidKeyUsage => f.write_str("keyCertSign is not asserted"),
             CertPathReason::UnrecognizedCriticalExtension => {
@@ -137,14 +137,14 @@ impl core::error::Error for CertPathError {
 /// An operator's or a decoder's refusal as a reason: a policy's and an unserved algorithm's
 /// are [`CertPathReason::AlgorithmConstrained`], a signature's
 /// [`CertPathReason::InvalidSignature`].
-pub(in crate::certpath) fn reason_of(e: PkixError) -> CertPathReason {
+pub(in crate::certpath) fn reason_of(e: PKIXError) -> CertPathReason {
     match e {
-        PkixError::Signature(_) | PkixError::UnusedBitsInSignature => {
+        PKIXError::Signature(_) | PKIXError::UnusedBitsInSignature => {
             CertPathReason::InvalidSignature
         }
-        PkixError::NotAcceptedByPolicy
-        | PkixError::AlgorithmMismatch
-        | PkixError::UnsupportedKeyAlgorithm => CertPathReason::AlgorithmConstrained,
+        PKIXError::NotAcceptedByPolicy
+        | PKIXError::AlgorithmMismatch
+        | PKIXError::UnsupportedKeyAlgorithm => CertPathReason::AlgorithmConstrained,
         e => CertPathReason::Malformed(e),
     }
 }

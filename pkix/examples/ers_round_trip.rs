@@ -18,7 +18,7 @@ use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
-use bouncycastle_pkix::asn1::{GeneralizedTime, Int, Oid, oid};
+use bouncycastle_pkix::asn1::{GeneralizedTime, Int, OID, oid};
 use bouncycastle_pkix::ers::{ArchiveTimeStampBuilder, EvidenceRecord};
 use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA512};
@@ -120,7 +120,7 @@ impl Tsa {
     }
 
     /// The TSA's token over `digest`, a minute after its last.
-    fn time_stamp(&mut self, algorithm: Oid<'static>, digest: &[u8]) -> Fallible<Vec<u8>> {
+    fn time_stamp(&mut self, algorithm: OID<'static>, digest: &[u8]) -> Fallible<Vec<u8>> {
         let mut rng = DefaultRNG::default();
         let request = TimeStampReq::new(MessageImprint::new(algorithm, digest));
         self.minute += 1;

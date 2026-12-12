@@ -2,21 +2,21 @@
 //!
 //! - `#[derive(Asn1)]` turns a struct into a SEQUENCE (or SET with `#[asn1(set)]`) and an enum
 //!   into a CHOICE.
-//! - `oid!("1.2.840.113549")` produces an `Oid<'static>` at compile time.
+//! - `oid!("1.2.840.113549")` produces an `OID<'static>` at compile time.
 //!
 //! # Usage Examples
 //!
 //! ```ignore
-//! use bouncycastle_pkix::asn1::{Any, Oid, oid};
+//! use bouncycastle_pkix::asn1::{Any, OID, oid};
 //! use bouncycastle_pkix_derive::Asn1;
 //!
 //! #[derive(Asn1)]
 //! struct AlgorithmIdentifier<'a> {
-//!     algorithm: Oid<'a>,
+//!     algorithm: OID<'a>,
 //!     parameters: Option<Any<'a>>,
 //! }
 //!
-//! const SHA256: Oid<'static> = oid!("2.16.840.1.101.3.4.2.1");
+//! const SHA256: OID<'static> = oid!("2.16.840.1.101.3.4.2.1");
 //! ```
 //!
 //! # Memory Usage
@@ -115,7 +115,7 @@ pub fn derive_asn1(input: TokenStream) -> TokenStream {
     expand(&input).unwrap_or_else(syn::Error::into_compile_error).into()
 }
 
-/// Produces an `Oid<'static>` from a dotted string such as `"1.2.840.113549"`, checking it at
+/// Produces an `OID<'static>` from a dotted string such as `"1.2.840.113549"`, checking it at
 /// compile time.
 #[proc_macro]
 pub fn oid(input: TokenStream) -> TokenStream {

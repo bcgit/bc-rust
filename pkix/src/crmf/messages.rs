@@ -1,17 +1,17 @@
 //! The certificate request message, RFC 4211 Sections 3 and 5.
 
 use crate::asn1::{
-    Any, Asn1, BitString, Config, Decode, Encode, Int, Oid, SequenceOf, SequenceOfIter,
+    Any, Asn1, BitString, Config, Decode, Encode, Int, OID, SequenceOf, SequenceOfIter,
     SliceReader, WithRaw, encode_to_slice,
 };
 use crate::x509::{AlgorithmIdentifier, Extensions, Name, SubjectPublicKeyInfo, Time, Version};
 
 use crate::crmf::controls::Controls;
-use crate::crmf::error::CrmfError;
+use crate::crmf::error::CRMFError;
 use crate::crmf::pop::ProofOfPossession;
 
 /// Decodes the whole of `der` as one `T` under strict DER.
-pub(in crate::crmf) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, CrmfError> {
+pub(in crate::crmf) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, CRMFError> {
     let mut reader = SliceReader::new(der, &Config::DER);
     let value = reader.read::<T>()?;
     reader.finish()?;
@@ -22,7 +22,7 @@ pub(in crate::crmf) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<
 pub(in crate::crmf) fn encode_whole<T: Encode>(
     value: &T,
     out: &mut [u8],
-) -> Result<usize, CrmfError> {
+) -> Result<usize, CRMFError> {
     out.fill(0);
     Ok(encode_to_slice(value, out)?.len())
 }
@@ -46,8 +46,8 @@ impl<'a> CertReqMessages<'a> {
     /// Decodes a DER `CertReqMessages`, the whole of `der`.
     ///
     /// # Errors
-    /// [`CrmfError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, CrmfError> {
+    /// [`CRMFError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CRMFError> {
         decode_whole(der)
     }
 
@@ -56,7 +56,7 @@ impl<'a> CertReqMessages<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CrmfError> {
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CRMFError> {
         let mut reader = SliceReader::new(ber, config);
         let value = reader.read::<Self>()?;
         reader.finish()?;
@@ -67,8 +67,8 @@ impl<'a> CertReqMessages<'a> {
     /// length.
     ///
     /// # Errors
-    /// [`CrmfError::Asn1`] if `out` is too small or there are no messages.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CrmfError> {
+    /// [`CRMFError::ASN1`] if `out` is too small or there are no messages.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CRMFError> {
         encode_whole(self, out)
     }
 }
@@ -96,8 +96,8 @@ impl<'a> CertReqMsg<'a> {
     /// Decodes a DER `CertReqMsg`, the whole of `der`.
     ///
     /// # Errors
-    /// [`CrmfError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, CrmfError> {
+    /// [`CRMFError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CRMFError> {
         decode_whole(der)
     }
 
@@ -106,7 +106,7 @@ impl<'a> CertReqMsg<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CrmfError> {
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CRMFError> {
         let mut reader = SliceReader::new(ber, config);
         let value = reader.read::<Self>()?;
         reader.finish()?;
@@ -259,7 +259,7 @@ fn one_time_is_present(validity: &OptionalValidity) -> bool {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct AttributeTypeAndValue<'a> {
     /// What `value` is.
-    pub r#type: Oid<'a>,
+    pub r#type: OID<'a>,
     /// The value, as encoded.
     pub value: Any<'a>,
 }

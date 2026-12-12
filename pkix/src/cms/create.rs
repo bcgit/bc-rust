@@ -9,7 +9,7 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Encode, EncodeValue, Error, ErrorKind, Explicit, FixedTag, Implicit, OctetString, Oid,
+    Encode, EncodeValue, Error, ErrorKind, Explicit, FixedTag, Implicit, OID, OctetString,
     SequenceOf, SetOf, Tag, Writer, encode_to_slice, header_len, sort_der_set_of,
 };
 use crate::operator::ContentSigner;
@@ -17,7 +17,7 @@ use crate::operator::{sign_encoded, zeroized_on_error};
 use crate::scratch::Scratch;
 use crate::x509::{AlgorithmIdentifier, Certificate};
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_CONTENT_TYPE, ID_DATA, ID_MESSAGE_DIGEST, ID_SIGNED_DATA};
 use crate::cms::signed_data::{EncapsulatedContentInfo, SignerIdentifier};
 
@@ -92,7 +92,7 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
     /// ([`WithDigest`](bouncycastle_pkix::operator::WithDigest) chooses another).
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with
+    /// [`CMSError::ASN1`] with
     /// [`ErrorKind::CapacityExceeded`](bouncycastle_pkix::asn1::ErrorKind::CapacityExceeded) past
     /// `MAX_SIGNERS` signers or
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) when
@@ -101,7 +101,7 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
         &mut self,
         sid: &SignerIdentifier<'_>,
         signer: S,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         if self.count == MAX_SIGNERS {
             return Err(Error::new(ErrorKind::CapacityExceeded, 0).into());
         }
@@ -132,10 +132,10 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
     /// every error, and returns its length.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if `out` is too small
+    /// [`CMSError::ASN1`] if `out` is too small
     /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), the
     /// certificates are out of order, or a value cannot be encoded.
-    pub fn finish_out(self, out: &mut [u8]) -> Result<usize, CmsError> {
+    pub fn finish_out(self, out: &mut [u8]) -> Result<usize, CMSError> {
         zeroized_on_error(out, |out| self.finish_into(out))
     }
 
@@ -145,7 +145,7 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
     /// # Errors
     /// As [`finish_out`](Self::finish_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn finish(self) -> Result<alloc::vec::Vec<u8>, CmsError> {
+    pub fn finish(self) -> Result<alloc::vec::Vec<u8>, CMSError> {
         // The content, the certificates and the signers as they are, a digest algorithm a
         // signer, and the headers of the six structures around them.
         let mut capacity = self.content.len() + self.used + 32 * self.count + 96;
@@ -155,7 +155,7 @@ impl<'a, 'b, const MAX_SIGNERS: usize> SignedDataBuilder<'a, 'b, MAX_SIGNERS> {
         crate::operator::written(capacity, |out| self.finish_out(out))
     }
 
-    fn finish_into(self, out: &mut [u8]) -> Result<usize, CmsError> {
+    fn finish_into(self, out: &mut [u8]) -> Result<usize, CMSError> {
         // Section 5.1: SignerInfos is a SET OF, so under DER the encodings are in ascending
         // order; an insertion sort of the indices, compared on the bytes.
         let signer = |i: usize| -> &[u8] {
@@ -228,7 +228,7 @@ pub fn sign_data_out<S: ContentSigner>(
     certificate: Option<&Certificate<'_>>,
     signer: S,
     out: &mut [u8],
-) -> Result<usize, CmsError> {
+) -> Result<usize, CMSError> {
     zeroized_on_error(out, |out| sign_into(&ID_DATA, content, None, sid, certificate, signer, out))
 }
 
@@ -242,7 +242,7 @@ pub fn sign_data<S: ContentSigner>(
     sid: &SignerIdentifier<'_>,
     certificate: Option<&Certificate<'_>>,
     signer: S,
-) -> Result<alloc::vec::Vec<u8>, CmsError> {
+) -> Result<alloc::vec::Vec<u8>, CMSError> {
     use crate::asn1::Encode;
     let certificate_len = match certificate {
         Some(certificate) => certificate.encoded_len()?,
@@ -263,14 +263,14 @@ pub fn sign_data<S: ContentSigner>(
 /// [`sign_data_out`] without the zeroizing, over content of type `e_content_type` and with
 /// `extra` as a third signed attribute.
 pub(crate) fn sign_into<S: ContentSigner>(
-    e_content_type: &Oid<'_>,
+    e_content_type: &OID<'_>,
     content: &[u8],
     extra: Option<EncodedAttribute<'_>>,
     sid: &SignerIdentifier<'_>,
     certificate: Option<&Certificate<'_>>,
     signer: S,
     out: &mut [u8],
-) -> Result<usize, CmsError> {
+) -> Result<usize, CMSError> {
     // The signer is encoded at the front of `out`, the message after it, and the message is
     // then moved to the front: one buffer, with the signer's encoding as the scratch.
     let (signer_len, version, digest_algorithm) =
@@ -299,13 +299,13 @@ pub(crate) fn sign_into<S: ContentSigner>(
 /// into the front of `scratch`, using the end of `scratch` as working space; returns the
 /// encoding's length, the signer's version and its digest algorithm.
 fn encode_signer_info<S: ContentSigner>(
-    e_content_type: &Oid<'_>,
+    e_content_type: &OID<'_>,
     content: &[u8],
     extra: Option<EncodedAttribute<'_>>,
     sid: &SignerIdentifier<'_>,
     signer: S,
     scratch: &mut [u8],
-) -> Result<(usize, u8, AlgorithmIdentifier<'static>), CmsError> {
+) -> Result<(usize, u8, AlgorithmIdentifier<'static>), CMSError> {
     let mut digest = [0u8; crate::operator::MAX_DIGEST_LEN];
     let digest_len = signer.content_digest_out(content, &mut digest)?;
     let digest = crate::operator::digest_written(&digest, digest_len)?;
@@ -315,13 +315,13 @@ fn encode_signer_info<S: ContentSigner>(
 /// As [`encode_signer_info`], over the content's digest under the signer's digest
 /// algorithm.
 pub(in crate::cms) fn encode_signer_info_over<S: ContentSigner>(
-    e_content_type: &Oid<'_>,
+    e_content_type: &OID<'_>,
     digest: &[u8],
     extra: Option<EncodedAttribute<'_>>,
     sid: &SignerIdentifier<'_>,
     signer: S,
     scratch: &mut [u8],
-) -> Result<(usize, u8, AlgorithmIdentifier<'static>), CmsError> {
+) -> Result<(usize, u8, AlgorithmIdentifier<'static>), CMSError> {
     let digest_algorithm = signer.digest_algorithm_identifier()?;
     let signature_algorithm = signer.algorithm_identifier();
 
@@ -366,14 +366,14 @@ pub(in crate::cms) fn encode_signer_info_over<S: ContentSigner>(
 
 /// One signed attribute, encode-only (Section 5.3's `Attribute` with a single value).
 pub(in crate::cms) enum Attribute<'a> {
-    ContentType(Oid<'a>),
+    ContentType(OID<'a>),
     MessageDigest(OctetString<'a>),
     Encoded(EncodedAttribute<'a>),
 }
 
 /// A signed attribute of type `attr_type` whose one value is the DER encoding `value`.
 pub(crate) struct EncodedAttribute<'a> {
-    pub(crate) attr_type: Oid<'a>,
+    pub(crate) attr_type: OID<'a>,
     pub(crate) value: &'a [u8],
 }
 

@@ -18,7 +18,7 @@ struct Input {
 
 fuzz_target!(|input: Input| {
     let (config, rules) =
-        if input.ber { (Config::BER, Rules::Ber) } else { (Config::DER, Rules::Der) };
+        if input.ber { (Config::BER, Rules::BER) } else { (Config::DER, Rules::DER) };
     // Decoding never panics.
     let _ = Header::decode(&input.bytes, input.base, &config, rules);
 
@@ -34,7 +34,7 @@ fuzz_target!(|input: Input| {
     let n = id.encode(&mut buf).unwrap();
     let m = length.encode(&mut buf[n..]).unwrap();
     let config = Config::BER.with_max_value_len(u64::MAX);
-    match Header::decode(&buf[..n + m], input.base % (1 << 60), &config, Rules::Ber) {
+    match Header::decode(&buf[..n + m], input.base % (1 << 60), &config, Rules::BER) {
         Ok(HeaderParse::Complete(h)) => {
             assert_eq!(h.id(), id);
             assert_eq!(h.length(), length);

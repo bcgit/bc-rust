@@ -19,8 +19,8 @@ use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384, ID_SHA512};
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeyVerifierProvider};
 use bouncycastle_pkix::pem;
 use bouncycastle_pkix::tsp::{
-    Accuracy, MessageImprint, PKIStatus, TSTInfo, TimeStampReq, TimeStampResp, TimeStampToken,
-    TspError,
+    Accuracy, MessageImprint, PKIStatus, TSPError, TSTInfo, TimeStampReq, TimeStampResp,
+    TimeStampToken,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate, GeneralName};
 use common::{
@@ -49,7 +49,7 @@ fn an_openssl_token_with_the_sha1_signing_certificate_attribute_verifies() {
     info.check_imprint(&ID_SHA256, &SHA256::hash(DATA)).unwrap();
     assert_eq!(
         info.check_imprint(&ID_SHA384, &SHA256::hash(DATA)),
-        Err(TspError::MessageImprintMismatch)
+        Err(TSPError::MessageImprintMismatch)
     );
     assert_eq!(info.serial_number, Int::new(&[0x02]).unwrap());
     assert_eq!(info.gen_time, GeneralizedTime::new(2026, 12, 10, 16, 14, 25, 0).unwrap());
@@ -82,16 +82,16 @@ fn an_openssl_token_with_the_sha1_signing_certificate_attribute_verifies() {
     token.verify_as::<SHA1, _>(&tsa.certificate, &provider).unwrap();
     assert_eq!(
         token.verify_as::<SHA256, _>(&tsa.certificate, &provider),
-        Err(TspError::CertificateHashAlgorithm)
+        Err(TSPError::CertificateHashAlgorithm)
     );
     // The CA's certificate is not a TSA's, and the other TSA's is not this token's.
     assert_eq!(
         token.verify(&pem_der(common::CA_CERTIFICATE), &provider),
-        Err(TspError::ExtendedKeyUsage)
+        Err(TSPError::ExtendedKeyUsage)
     );
     assert_eq!(
         token.verify(&pem_der(common::TSA_RSA_CERTIFICATE), &provider),
-        Err(TspError::SigningCertificateMismatch)
+        Err(TSPError::SigningCertificateMismatch)
     );
 }
 
@@ -165,7 +165,7 @@ fn an_openssl_rsa_token_with_a_sha512_chain_of_identifiers_verifies() {
     let provider = AnyKeyVerifierProvider::from_certificate(&carried).unwrap();
     token.verify(&tsa_der, &provider).unwrap();
     token.verify_as::<SHA512, _>(&tsa_der, &provider).unwrap();
-    assert_eq!(token.verify(&ca_der, &provider), Err(TspError::ExtendedKeyUsage));
+    assert_eq!(token.verify(&ca_der, &provider), Err(TSPError::ExtendedKeyUsage));
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn an_openssl_response_is_held_to_its_own_query() {
     let other = hex(common::QUERY_3);
     assert_eq!(
         response.validate(&TimeStampReq::from_der(&other).unwrap()).err(),
-        Some(TspError::MessageImprintMismatch)
+        Some(TSPError::MessageImprintMismatch)
     );
     // The same digest, with another nonce and with a policy the TSA did not use.
     let digest = SHA256::hash(DATA);
@@ -185,11 +185,11 @@ fn an_openssl_response_is_held_to_its_own_query() {
     let nonce = Int::new(&[0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01]).unwrap();
     assert_eq!(
         response.validate(&request.clone().with_nonce(nonce)).err(),
-        Some(TspError::NonceMismatch)
+        Some(TSPError::NonceMismatch)
     );
     assert_eq!(
         response.validate(&request.clone().with_policy(oid!("1.2.3.4"))).err(),
-        Some(TspError::PolicyMismatch)
+        Some(TSPError::PolicyMismatch)
     );
     response.validate(&request.with_policy(POLICY)).unwrap();
 }
@@ -382,5 +382,5 @@ fn openssl_answers_a_request_made_here() {
     let _ = openssl.ts(&arguments);
     let reply = std::fs::read(openssl.path("refused.tsr")).unwrap();
     let response = TimeStampResp::from_ber(&reply, &mut []).unwrap();
-    assert_eq!(response.validate(&refused).err(), Some(TspError::NotGranted(PKIStatus::rejection)));
+    assert_eq!(response.validate(&refused).err(), Some(TSPError::NotGranted(PKIStatus::rejection)));
 }

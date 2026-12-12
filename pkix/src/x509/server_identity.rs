@@ -3,7 +3,7 @@
 
 use core::net::IpAddr;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::x509::{Certificate, GeneralName};
 
 /// The longest DNS name in its text form, without a final dot (RFC 1035 Section 2.3.4's 255
@@ -17,34 +17,34 @@ const MAX_LABEL_LEN: usize = 63;
 /// An internationalized name is given in its A-label form (`xn--..`); nothing here converts
 /// a U-label. One final dot, the root's, is dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DnsName<'a>(&'a str);
+pub struct DNSName<'a>(&'a str);
 
-impl<'a> DnsName<'a> {
+impl<'a> DNSName<'a> {
     /// `name` as a reference identifier.
     ///
     /// # Errors
-    /// [`PkixError::InvalidServerName`] if `name` is empty or too long, has an empty or an
+    /// [`PKIXError::InvalidServerName`] if `name` is empty or too long, has an empty or an
     /// over-long label, a character that is not a letter, a digit or a hyphen, or a label
     /// that starts or ends with a hyphen, or ends in a label that is a number, decimal or
     /// `0x` hexadecimal: resolvers and URL parsers read such a name as an IPv4 address in
     /// one of its forms (`192.0.2.7`, `127.1`, `0x7f.0.0.1`, `2130706433`), and "Consistent
     /// classification of identifiers avoids this problem" (RFC 9525 Section 7.4).
-    pub fn new(name: &'a str) -> Result<Self, PkixError> {
+    pub fn new(name: &'a str) -> Result<Self, PKIXError> {
         let name = name.strip_suffix('.').unwrap_or(name);
         if name.is_empty() || name.len() > MAX_NAME_LEN {
-            return Err(PkixError::InvalidServerName("a DNS name of 1 to 253 characters"));
+            return Err(PKIXError::InvalidServerName("a DNS name of 1 to 253 characters"));
         }
         if !name.split('.').all(is_label) {
-            return Err(PkixError::InvalidServerName(
+            return Err(PKIXError::InvalidServerName(
                 "labels of letters, digits and inner hyphens, 1 to 63 characters each",
             ));
         }
         if ends_in_a_number(name) {
-            return Err(PkixError::InvalidServerName(
+            return Err(PKIXError::InvalidServerName(
                 "a name whose last label is a number is an IP address, not a DNS name",
             ));
         }
-        Ok(DnsName(name))
+        Ok(DNSName(name))
     }
 
     /// The name, without a final dot.
@@ -106,20 +106,20 @@ fn ends_in_a_number(name: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServerName<'a> {
     /// A DNS name.
-    Dns(DnsName<'a>),
+    DNS(DNSName<'a>),
     /// An IP address.
-    Ip(IpAddr),
+    IP(IpAddr),
 }
 
 impl<'a> ServerName<'a> {
     /// `name` as an address if it is one in text form, and as a DNS name if not.
     ///
     /// # Errors
-    /// As [`DnsName::new`].
-    pub fn new(name: &'a str) -> Result<Self, PkixError> {
+    /// As [`DNSName::new`].
+    pub fn new(name: &'a str) -> Result<Self, PKIXError> {
         match name.parse::<IpAddr>() {
-            Ok(address) => Ok(ServerName::Ip(address)),
-            Err(_) => Ok(ServerName::Dns(DnsName::new(name)?)),
+            Ok(address) => Ok(ServerName::IP(address)),
+            Err(_) => Ok(ServerName::DNS(DNSName::new(name)?)),
         }
     }
 }
@@ -135,20 +135,20 @@ impl Certificate<'_> {
     /// [`certpath`](crate::certpath)'s.
     ///
     /// # Errors
-    /// [`PkixError::ServerNameMismatch`] if no entry matches, which includes a certificate
-    /// with no subjectAltName, and [`PkixError::Asn1`] if the extension does not decode.
-    pub fn verify_server_name(&self, name: &ServerName<'_>) -> Result<(), PkixError> {
-        let extensions = self.tbs().extensions.as_ref().ok_or(PkixError::ServerNameMismatch)?;
-        let names = extensions.subject_alt_name()?.ok_or(PkixError::ServerNameMismatch)?;
+    /// [`PKIXError::ServerNameMismatch`] if no entry matches, which includes a certificate
+    /// with no subjectAltName, and [`PKIXError::ASN1`] if the extension does not decode.
+    pub fn verify_server_name(&self, name: &ServerName<'_>) -> Result<(), PKIXError> {
+        let extensions = self.tbs().extensions.as_ref().ok_or(PKIXError::ServerNameMismatch)?;
+        let names = extensions.subject_alt_name()?.ok_or(PKIXError::ServerNameMismatch)?;
         for presented in names.iter() {
             let matched = match (name, presented?) {
-                (ServerName::Dns(name), GeneralName::DnsName(presented)) => {
+                (ServerName::DNS(name), GeneralName::DNSName(presented)) => {
                     name.is_presented_as(presented.as_str())
                 }
-                (ServerName::Ip(IpAddr::V4(address)), GeneralName::IpAddress(presented)) => {
+                (ServerName::IP(IpAddr::V4(address)), GeneralName::IPAddress(presented)) => {
                     presented.as_bytes() == address.octets()
                 }
-                (ServerName::Ip(IpAddr::V6(address)), GeneralName::IpAddress(presented)) => {
+                (ServerName::IP(IpAddr::V6(address)), GeneralName::IPAddress(presented)) => {
                     presented.as_bytes() == address.octets()
                 }
                 _ => false,
@@ -157,6 +157,6 @@ impl Certificate<'_> {
                 return Ok(());
             }
         }
-        Err(PkixError::ServerNameMismatch)
+        Err(PKIXError::ServerNameMismatch)
     }
 }

@@ -5,13 +5,13 @@
 #[path = "x509_common/mod.rs"]
 mod common;
 
-use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::x509::{
     AlgorithmParameters, Certificate, KeyUsage, Name, RelativeDistinguishedName, Time, Version, oid,
 };
 
 /// The attributes of a name as `(type, text)`, one RDN of one attribute each in PKITS.
-fn attributes(name: &Name<'_>) -> Vec<(Oid<'static>, String)> {
+fn attributes(name: &Name<'_>) -> Vec<(OID<'static>, String)> {
     name.iter()
         .map(|rdn: Result<RelativeDistinguishedName<'_>, _>| {
             let rdn = rdn.unwrap();
@@ -29,7 +29,7 @@ fn attributes(name: &Name<'_>) -> Vec<(Oid<'static>, String)> {
         .collect()
 }
 
-fn dn(c: &str, o: &str, cn: &str) -> Vec<(Oid<'static>, String)> {
+fn dn(c: &str, o: &str, cn: &str) -> Vec<(OID<'static>, String)> {
     vec![
         (oid::ID_AT_COUNTRY_NAME, c.to_owned()),
         (oid::ID_AT_ORGANIZATION_NAME, o.to_owned()),
@@ -61,7 +61,7 @@ fn trust_anchor_root_certificate() {
     assert_eq!(tbs.subject, tbs.issuer);
     assert_eq!(tbs.validity.not_before.fields(), (2001, 4, 19, 14, 57, 20));
     assert_eq!(tbs.validity.not_after.fields(), (2011, 4, 19, 14, 57, 20));
-    assert!(matches!(tbs.validity.not_before, Time::UtcTime(_)));
+    assert!(matches!(tbs.validity.not_before, Time::UTCTime(_)));
     // sha1WithRSAEncryption carries NULL parameters; so does the RSA key's identifier.
     assert_eq!(
         cert.signature_algorithm.parameters,
@@ -127,7 +127,7 @@ fn generalized_time_not_before() {
     let validity = &cert.tbs().validity;
     assert!(matches!(validity.not_before, Time::GeneralTime(_)));
     assert_eq!(validity.not_before.fields(), (2002, 1, 1, 12, 1, 0));
-    assert!(matches!(validity.not_after, Time::UtcTime(_)));
+    assert!(matches!(validity.not_after, Time::UTCTime(_)));
     assert_eq!(validity.not_after.fields(), (2011, 4, 19, 14, 57, 20));
     assert_eq!(cert.tbs().serial_number.as_bytes(), [5]);
 }

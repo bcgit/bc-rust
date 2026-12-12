@@ -20,14 +20,14 @@ use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::{CBC, CFB, CFB8, GCM, GCM_NONCE_LEN, GCMWorker, KW, ModeNames};
 use bouncycastle_symmetric::padding::PKCS7;
 
-use crate::PkixError;
-use crate::asn1::{Any, Asn1, Config, OctetString, Oid, encode_to_slice};
+use crate::PKIXError;
+use crate::asn1::{Any, Asn1, Config, OID, OctetString, encode_to_slice};
 use crate::operator::oid;
 use crate::operator::{
-    AeadDecryptStream, AeadDecryptStreamKey, AeadEncryptStream, AeadEncryptStreamKey,
-    DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAeadDecryptor,
-    InputAeadDecryptorProvider, InputDecryptor, InputDecryptorProvider, KeyUnwrapper, KeyWrapper,
-    OutputAeadEncryptor, OutputEncryptor,
+    AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStream, AEADEncryptStreamKey,
+    DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAEADDecryptor,
+    InputAEADDecryptorProvider, InputDecryptor, InputDecryptorProvider, KeyUnwrapper, KeyWrapper,
+    OutputAEADEncryptor, OutputEncryptor,
 };
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
@@ -37,9 +37,9 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// An AES key length in octets, 16, 24 or 32, as [`Aes<KEY_LEN>`](Aes) carries it: the key
+/// An AES key length in octets, 16, 24 or 32, as [`AESAlgorithm<KEY_LEN>`](AESAlgorithm) carries it: the key
 /// types and identifiers of that length.
-pub trait AesKeyLen<const KEY_LEN: usize>: sealed::Sealed {
+pub trait AESKeyLen<const KEY_LEN: usize>: sealed::Sealed {
     /// The CBC key, padded as RFC 5652 Section 6.3 pads.
     type Cbc: FromKeyMaterial<KEY_LEN>
         + SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, BLOCK_LEN>
@@ -59,67 +59,67 @@ pub trait AesKeyLen<const KEY_LEN: usize>: sealed::Sealed {
     /// The key-wrap key.
     type Wrap: FromKeyMaterial<KEY_LEN> + KeyWrappingKey<KEY_LEN> + KeyUnwrappingKey<KEY_LEN>;
     /// `id-aes*-CBC`.
-    const CBC: Oid<'static>;
+    const CBC: OID<'static>;
     /// `id-aes*-CFB`.
-    const CFB: Oid<'static>;
+    const CFB: OID<'static>;
     /// `id-aes*-GCM`.
-    const GCM: Oid<'static>;
+    const GCM: OID<'static>;
     /// `id-aes*-wrap`.
-    const WRAP: Oid<'static>;
+    const WRAP: OID<'static>;
 }
 
 /// AES with a `KEY_LEN`-octet key.
-pub struct Aes<const KEY_LEN: usize>;
+pub struct AESAlgorithm<const KEY_LEN: usize>;
 
-impl sealed::Sealed for Aes<16> {}
-impl AesKeyLen<16> for Aes<16> {
+impl sealed::Sealed for AESAlgorithm<16> {}
+impl AESKeyLen<16> for AESAlgorithm<16> {
     type Cbc = AES128Key<CBC<PKCS7>>;
     type Cfb = AES128Key<CFB>;
     type Cfb8 = AES128Key<CFB8>;
     type Gcm<const TAG_LEN: usize> = AES128Key<GCM<TAG_LEN>>;
     type Wrap = AES128Key<KW>;
-    const CBC: Oid<'static> = oid::ID_AES128_CBC;
-    const CFB: Oid<'static> = oid::ID_AES128_CFB;
-    const GCM: Oid<'static> = oid::ID_AES128_GCM;
-    const WRAP: Oid<'static> = oid::ID_AES128_WRAP;
+    const CBC: OID<'static> = oid::ID_AES128_CBC;
+    const CFB: OID<'static> = oid::ID_AES128_CFB;
+    const GCM: OID<'static> = oid::ID_AES128_GCM;
+    const WRAP: OID<'static> = oid::ID_AES128_WRAP;
 }
 
-impl sealed::Sealed for Aes<24> {}
-impl AesKeyLen<24> for Aes<24> {
+impl sealed::Sealed for AESAlgorithm<24> {}
+impl AESKeyLen<24> for AESAlgorithm<24> {
     type Cbc = AES192Key<CBC<PKCS7>>;
     type Cfb = AES192Key<CFB>;
     type Cfb8 = AES192Key<CFB8>;
     type Gcm<const TAG_LEN: usize> = AES192Key<GCM<TAG_LEN>>;
     type Wrap = AES192Key<KW>;
-    const CBC: Oid<'static> = oid::ID_AES192_CBC;
-    const CFB: Oid<'static> = oid::ID_AES192_CFB;
-    const GCM: Oid<'static> = oid::ID_AES192_GCM;
-    const WRAP: Oid<'static> = oid::ID_AES192_WRAP;
+    const CBC: OID<'static> = oid::ID_AES192_CBC;
+    const CFB: OID<'static> = oid::ID_AES192_CFB;
+    const GCM: OID<'static> = oid::ID_AES192_GCM;
+    const WRAP: OID<'static> = oid::ID_AES192_WRAP;
 }
 
-impl sealed::Sealed for Aes<32> {}
-impl AesKeyLen<32> for Aes<32> {
+impl sealed::Sealed for AESAlgorithm<32> {}
+impl AESKeyLen<32> for AESAlgorithm<32> {
     type Cbc = AES256Key<CBC<PKCS7>>;
     type Cfb = AES256Key<CFB>;
     type Cfb8 = AES256Key<CFB8>;
     type Gcm<const TAG_LEN: usize> = AES256Key<GCM<TAG_LEN>>;
     type Wrap = AES256Key<KW>;
-    const CBC: Oid<'static> = oid::ID_AES256_CBC;
-    const CFB: Oid<'static> = oid::ID_AES256_CFB;
-    const GCM: Oid<'static> = oid::ID_AES256_GCM;
-    const WRAP: Oid<'static> = oid::ID_AES256_WRAP;
+    const CBC: OID<'static> = oid::ID_AES256_CBC;
+    const CFB: OID<'static> = oid::ID_AES256_CFB;
+    const GCM: OID<'static> = oid::ID_AES256_GCM;
+    const WRAP: OID<'static> = oid::ID_AES256_WRAP;
 }
 
 /// The mode a content is encrypted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AesMode {
+pub enum AESMode {
     /// Cipher block chaining, padded as RFC 5652 Section 6.3 pads; `id-aes*-CBC` with the IV
     /// as its parameters (RFC 3565 Section 4.1).
-    Cbc,
+    CBC,
     /// Cipher feedback with 128-bit segments; `id-aes*-CFB` with `numberOfBits` 128.
-    Cfb,
+    CFB,
     /// Cipher feedback with 8-bit segments; `id-aes*-CFB` with `numberOfBits` 8.
-    Cfb8,
+    CFB8,
 }
 
 /// `CFBParameters ::= SEQUENCE { aes-IV AES-IV, numberOfBits NumberOfBits }`, with `AES-IV ::=
@@ -133,15 +133,15 @@ struct CfbParameters<'a> {
 /// The longest parameters: `CFBParameters` with `numberOfBits` 128, a two-octet INTEGER.
 const PARAMS_CAPACITY: usize = 24;
 
-fn key_error(_: bouncycastle_core::errors::KeyMaterialError) -> PkixError {
-    PkixError::Cipher(SymmetricCipherError::GenericError("not a key of this length"))
+fn key_error(_: bouncycastle_core::errors::KeyMaterialError) -> PKIXError {
+    PKIXError::Cipher(SymmetricCipherError::GenericError("not a key of this length"))
 }
 
 /// `key` as the material of `K`, at `strength` where that is below what its length carries.
 fn key_material<K: FromKeyMaterial<N>, const N: usize>(
     key: &[u8],
     strength: SecurityStrength,
-) -> Result<KeyMaterial<N>, PkixError> {
+) -> Result<KeyMaterial<N>, PKIXError> {
     let mut key = KeyMaterial::<N>::from_bytes_as_type(key, K::KEY_TYPE).map_err(key_error)?;
     if key.security_strength() > strength {
         key.set_security_strength(strength).map_err(key_error)?;
@@ -151,25 +151,26 @@ fn key_material<K: FromKeyMaterial<N>, const N: usize>(
 
 /// An [`OutputEncryptor`] over AES with a `KEY_LEN`-octet key: it draws the
 /// content-encryption key and the IV when it is made.
-pub struct AesOutputEncryptor<const KEY_LEN: usize> {
+pub struct AESOutputEncryptor<const KEY_LEN: usize> {
     key: KeyMaterial<KEY_LEN>,
     iv: [u8; BLOCK_LEN],
-    mode: AesMode,
+    mode: AESMode,
     params: [u8; PARAMS_CAPACITY],
     params_len: usize,
 }
 
-impl<const KEY_LEN: usize> AesOutputEncryptor<KEY_LEN>
+impl<const KEY_LEN: usize> AESOutputEncryptor<KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     /// An encryptor in `mode`, with a fresh key and IV from `rng`.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `rng` fails.
-    pub fn new(mode: AesMode, rng: &mut dyn RNG) -> Result<Self, PkixError> {
-        let key_type =
-            <<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc as FromKeyMaterial<KEY_LEN>>::KEY_TYPE;
+    /// [`PKIXError::Cipher`] if `rng` fails.
+    pub fn new(mode: AESMode, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        let key_type = <<AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::Cbc as FromKeyMaterial<
+            KEY_LEN,
+        >>::KEY_TYPE;
         let key =
             KeyMaterial::<KEY_LEN>::from_rng_as_type(rng, KEY_LEN, key_type).map_err(key_error)?;
         Self::with_key(mode, key, rng)
@@ -179,13 +180,14 @@ where
     /// `strength` and no more, with a fresh IV from `rng`.
     #[cfg(feature = "pbe")]
     pub(crate) fn from_key_bytes(
-        mode: AesMode,
+        mode: AESMode,
         key: &[u8],
         strength: SecurityStrength,
         rng: &mut dyn RNG,
-    ) -> Result<Self, PkixError> {
-        let key =
-            key_material::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc, KEY_LEN>(key, strength)?;
+    ) -> Result<Self, PKIXError> {
+        let key = key_material::<<AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::Cbc, KEY_LEN>(
+            key, strength,
+        )?;
         Self::with_key(mode, key, rng)
     }
 
@@ -196,23 +198,23 @@ where
     }
 
     fn with_key(
-        mode: AesMode,
+        mode: AESMode,
         key: KeyMaterial<KEY_LEN>,
         rng: &mut dyn RNG,
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         let mut iv = [0u8; BLOCK_LEN];
         rng.next_bytes_out(&mut iv)
-            .map_err(|_| PkixError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
+            .map_err(|_| PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
         let mut params = [0u8; PARAMS_CAPACITY];
         let params_len = match mode {
-            AesMode::Cbc => encode_to_slice(&OctetString::new(&iv), &mut params)?.len(),
-            AesMode::Cfb | AesMode::Cfb8 => {
-                let number_of_bits = if mode == AesMode::Cfb { 128 } else { 8 };
+            AESMode::CBC => encode_to_slice(&OctetString::new(&iv), &mut params)?.len(),
+            AESMode::CFB | AESMode::CFB8 => {
+                let number_of_bits = if mode == AESMode::CFB { 128 } else { 8 };
                 let parameters = CfbParameters { aes_iv: OctetString::new(&iv), number_of_bits };
                 encode_to_slice(&parameters, &mut params)?.len()
             }
         };
-        Ok(AesOutputEncryptor { key, iv, mode, params, params_len })
+        Ok(AESOutputEncryptor { key, iv, mode, params, params_len })
     }
 
     /// With the IV alone as the parameters, whatever the mode: for `id-aes*-CFB` that is
@@ -220,22 +222,22 @@ where
     /// and Bouncy Castle Java write and the only one they read.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] never in practice: the buffer holds an IV.
-    pub fn with_bare_iv(mut self) -> Result<Self, PkixError> {
+    /// [`PKIXError::ASN1`] never in practice: the buffer holds an IV.
+    pub fn with_bare_iv(mut self) -> Result<Self, PKIXError> {
         self.params = [0u8; PARAMS_CAPACITY];
         self.params_len = encode_to_slice(&OctetString::new(&self.iv), &mut self.params)?.len();
         Ok(self)
     }
 }
 
-impl<const KEY_LEN: usize> OutputEncryptor for AesOutputEncryptor<KEY_LEN>
+impl<const KEY_LEN: usize> OutputEncryptor for AESOutputEncryptor<KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'_> {
         let algorithm = match self.mode {
-            AesMode::Cbc => <Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::CBC,
-            AesMode::Cfb | AesMode::Cfb8 => <Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::CFB,
+            AESMode::CBC => <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::CBC,
+            AESMode::CFB | AESMode::CFB8 => <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::CFB,
         };
         let der = self.params.get(..self.params_len).unwrap_or(&[]);
         // `der` is the one value `new` encoded, so this is always `Some`.
@@ -243,10 +245,10 @@ where
         AlgorithmIdentifier { algorithm, parameters }
     }
 
-    type StreamKey = AesEncryptStreamKey<KEY_LEN>;
+    type StreamKey = AESEncryptStreamKey<KEY_LEN>;
 
-    fn stream_key(&self) -> Result<Self::StreamKey, PkixError> {
-        Ok(AesEncryptStreamKey { cipher: ModeKey::new(self.mode, &self.key)?, iv: self.iv })
+    fn stream_key(&self) -> Result<Self::StreamKey, PKIXError> {
+        Ok(AESEncryptStreamKey { cipher: ModeKey::new(self.mode, &self.key)?, iv: self.iv })
     }
 
     fn key(&self) -> &[u8] {
@@ -257,18 +259,18 @@ where
         match self.mode {
             // RFC 5652 Section 6.3: padded with k - (lth mod k) octets, a whole block when
             // the length is already a multiple.
-            AesMode::Cbc => (plaintext_len / BLOCK_LEN + 1) * BLOCK_LEN,
-            AesMode::Cfb | AesMode::Cfb8 => plaintext_len,
+            AESMode::CBC => (plaintext_len / BLOCK_LEN + 1) * BLOCK_LEN,
+            AESMode::CFB | AESMode::CFB8 => plaintext_len,
         }
     }
 
-    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         fn run<K, const N: usize, const F: usize>(
             key: &KeyMaterial<N>,
             iv: &[u8; BLOCK_LEN],
             plaintext: &[u8],
             out: &mut [u8],
-        ) -> Result<usize, PkixError>
+        ) -> Result<usize, PKIXError>
         where
             K: FromKeyMaterial<N> + SymmetricIVEncryptionKey<N, BLOCK_LEN, F>,
         {
@@ -277,19 +279,23 @@ where
             Ok(key.encrypt_iv_out(iv, plaintext, out)?)
         }
         let len = self.encrypted_len(plaintext.len());
-        let out = out.get_mut(..len).ok_or(PkixError::Cipher(
+        let out = out.get_mut(..len).ok_or(PKIXError::Cipher(
             SymmetricCipherError::GenericError("the output is shorter than the ciphertext"),
         ))?;
         match self.mode {
-            AesMode::Cbc => run::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cbc, KEY_LEN, BLOCK_LEN>(
+            AESMode::CBC => {
+                run::<<AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::Cbc, KEY_LEN, BLOCK_LEN>(
+                    &self.key, &self.iv, plaintext, out,
+                )
+            }
+            AESMode::CFB => run::<<AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::Cfb, KEY_LEN, 0>(
                 &self.key, &self.iv, plaintext, out,
             ),
-            AesMode::Cfb => run::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cfb, KEY_LEN, 0>(
-                &self.key, &self.iv, plaintext, out,
-            ),
-            AesMode::Cfb8 => run::<<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Cfb8, KEY_LEN, 0>(
-                &self.key, &self.iv, plaintext, out,
-            ),
+            AESMode::CFB8 => {
+                run::<<AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::Cfb8, KEY_LEN, 0>(
+                    &self.key, &self.iv, plaintext, out,
+                )
+            }
         }
     }
 }
@@ -301,49 +307,49 @@ where
 /// is not NIST's syntax and does not say: OpenSSL does so for both segment sizes. Such an
 /// identifier is taken as 128-bit segments by [`new`](Self::new), as Bouncy Castle Java
 /// takes it, and as 8-bit segments by [`bare_iv_as_cfb8`](Self::bare_iv_as_cfb8).
-pub struct AesInputDecryptorProvider {
-    bare_iv_cfb: AesMode,
+pub struct AESInputDecryptorProvider {
+    bare_iv_cfb: AESMode,
 }
 
-impl AesInputDecryptorProvider {
+impl AESInputDecryptorProvider {
     /// The provider, reading `id-aes*-CFB` with a bare IV as 128-bit segments.
     pub const fn new() -> Self {
-        AesInputDecryptorProvider { bare_iv_cfb: AesMode::Cfb }
+        AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB }
     }
 
     /// The provider, reading `id-aes*-CFB` with a bare IV as 8-bit segments.
     pub const fn bare_iv_as_cfb8() -> Self {
-        AesInputDecryptorProvider { bare_iv_cfb: AesMode::Cfb8 }
+        AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB8 }
     }
 }
 
-impl Default for AesInputDecryptorProvider {
+impl Default for AESInputDecryptorProvider {
     fn default() -> Self {
         Self::new()
     }
 }
 
-/// The [`InputDecryptor`] of [`AesInputDecryptorProvider`].
-pub struct AesInputDecryptor<'k> {
+/// The [`InputDecryptor`] of [`AESInputDecryptorProvider`].
+pub struct AESInputDecryptor<'k> {
     key: &'k [u8],
     /// What the key claims: its length's strength, unless its maker says less.
     strength: SecurityStrength,
     iv: [u8; BLOCK_LEN],
-    mode: AesMode,
+    mode: AESMode,
 }
 
-fn iv_of(octets: &OctetString<'_>) -> Result<[u8; BLOCK_LEN], PkixError> {
-    <[u8; BLOCK_LEN]>::try_from(octets.as_bytes()).map_err(|_| PkixError::AlgorithmMismatch)
+fn iv_of(octets: &OctetString<'_>) -> Result<[u8; BLOCK_LEN], PKIXError> {
+    <[u8; BLOCK_LEN]>::try_from(octets.as_bytes()).map_err(|_| PKIXError::AlgorithmMismatch)
 }
 
-impl InputDecryptorProvider for AesInputDecryptorProvider {
-    type Decryptor<'k> = AesInputDecryptor<'k>;
+impl InputDecryptorProvider for AESInputDecryptorProvider {
+    type Decryptor<'k> = AESInputDecryptor<'k>;
 
     fn get<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &'k [u8],
-    ) -> Result<AesInputDecryptor<'k>, PkixError> {
+    ) -> Result<AESInputDecryptor<'k>, PKIXError> {
         let id = &algorithm.algorithm;
         let (key_len, cbc) = if *id == oid::ID_AES128_CBC {
             (16, true)
@@ -358,48 +364,48 @@ impl InputDecryptorProvider for AesInputDecryptorProvider {
         } else if *id == oid::ID_AES256_CFB {
             (32, false)
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         let bare_iv = parameters.decode_as::<OctetString<'_>>(&Config::DER);
         let (iv, mode) = match (cbc, bare_iv) {
-            (true, Ok(iv)) => (iv_of(&iv)?, AesMode::Cbc),
+            (true, Ok(iv)) => (iv_of(&iv)?, AESMode::CBC),
             (false, Ok(iv)) => (iv_of(&iv)?, self.bare_iv_cfb),
-            (true, Err(_)) => return Err(PkixError::AlgorithmMismatch),
+            (true, Err(_)) => return Err(PKIXError::AlgorithmMismatch),
             (false, Err(_)) => {
                 let parameters: CfbParameters<'_> =
-                    parameters.decode_as(&Config::DER).map_err(|_| PkixError::AlgorithmMismatch)?;
+                    parameters.decode_as(&Config::DER).map_err(|_| PKIXError::AlgorithmMismatch)?;
                 let mode = match parameters.number_of_bits {
-                    128 => AesMode::Cfb,
-                    8 => AesMode::Cfb8,
-                    _ => return Err(PkixError::AlgorithmMismatch),
+                    128 => AESMode::CFB,
+                    8 => AESMode::CFB8,
+                    _ => return Err(PKIXError::AlgorithmMismatch),
                 };
                 (iv_of(&parameters.aes_iv)?, mode)
             }
         };
         if key.len() != key_len {
-            return Err(PkixError::Cipher(SymmetricCipherError::GenericError(
+            return Err(PKIXError::Cipher(SymmetricCipherError::GenericError(
                 "the key is not the algorithm's length",
             )));
         }
         let strength = SecurityStrength::from_bytes(key.len());
-        Ok(AesInputDecryptor { key, strength, iv, mode })
+        Ok(AESInputDecryptor { key, strength, iv, mode })
     }
 
-    type StreamKey = AesDecryptStreamKey;
+    type StreamKey = AESDecryptStreamKey;
 
     fn stream_key(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &[u8],
-    ) -> Result<Self::StreamKey, PkixError> {
+    ) -> Result<Self::StreamKey, PKIXError> {
         InputDecryptorProvider::get(self, algorithm, key)?.stream_key()
     }
 }
 
-impl AesInputDecryptor<'_> {
+impl AESInputDecryptor<'_> {
     /// The decryptor with its key at `strength`, for a key derived from a secret that has
     /// no more.
     #[cfg(feature = "pbe")]
@@ -418,16 +424,16 @@ impl AesInputDecryptor<'_> {
         self,
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError>
+    ) -> Result<usize, PKIXError>
     where
-        Aes<N>: AesKeyLen<N>,
+        AESAlgorithm<N>: AESKeyLen<N>,
     {
         fn run<K, const N: usize, const F: usize>(
             (key, strength): (&[u8], SecurityStrength),
             iv: &[u8; BLOCK_LEN],
             ciphertext: &[u8],
             out: &mut [u8],
-        ) -> Result<usize, PkixError>
+        ) -> Result<usize, PKIXError>
         where
             K: FromKeyMaterial<N> + SymmetricDecryptionKey<N, BLOCK_LEN, F>,
         {
@@ -436,28 +442,28 @@ impl AesInputDecryptor<'_> {
         }
         let key = (self.key, self.strength);
         match self.mode {
-            AesMode::Cbc => {
-                run::<<Aes<N> as AesKeyLen<N>>::Cbc, N, BLOCK_LEN>(key, &self.iv, ciphertext, out)
+            AESMode::CBC => run::<<AESAlgorithm<N> as AESKeyLen<N>>::Cbc, N, BLOCK_LEN>(
+                key, &self.iv, ciphertext, out,
+            ),
+            AESMode::CFB => {
+                run::<<AESAlgorithm<N> as AESKeyLen<N>>::Cfb, N, 0>(key, &self.iv, ciphertext, out)
             }
-            AesMode::Cfb => {
-                run::<<Aes<N> as AesKeyLen<N>>::Cfb, N, 0>(key, &self.iv, ciphertext, out)
-            }
-            AesMode::Cfb8 => {
-                run::<<Aes<N> as AesKeyLen<N>>::Cfb8, N, 0>(key, &self.iv, ciphertext, out)
+            AESMode::CFB8 => {
+                run::<<AESAlgorithm<N> as AESKeyLen<N>>::Cfb8, N, 0>(key, &self.iv, ciphertext, out)
             }
         }
     }
 }
 
-impl AesInputDecryptor<'_> {
-    fn stream_key(&self) -> Result<AesDecryptStreamKey, PkixError> {
+impl AESInputDecryptor<'_> {
+    fn stream_key(&self) -> Result<AESDecryptStreamKey, PKIXError> {
         fn at<const N: usize>(
-            mode: AesMode,
+            mode: AESMode,
             key: &[u8],
             strength: SecurityStrength,
-        ) -> Result<ModeKey<N>, PkixError>
+        ) -> Result<ModeKey<N>, PKIXError>
         where
-            Aes<N>: AesKeyLen<N>,
+            AESAlgorithm<N>: AESKeyLen<N>,
         {
             ModeKey::new(mode, &key_material::<CbcKey<N>, N>(key, strength)?)
         }
@@ -466,12 +472,12 @@ impl AesInputDecryptor<'_> {
             24 => LenKey::K24(at::<24>(self.mode, self.key, self.strength)?),
             _ => LenKey::K32(at::<32>(self.mode, self.key, self.strength)?),
         };
-        Ok(AesDecryptStreamKey { cipher, iv: self.iv })
+        Ok(AESDecryptStreamKey { cipher, iv: self.iv })
     }
 }
 
-impl InputDecryptor for AesInputDecryptor<'_> {
-    fn decrypt_out(self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+impl InputDecryptor for AESInputDecryptor<'_> {
+    fn decrypt_out(self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match self.key.len() {
             16 => self.decrypt_at::<16>(ciphertext, out),
             24 => self.decrypt_at::<24>(ciphertext, out),
@@ -492,61 +498,65 @@ struct GcmParameters<'a> {
 /// The tag length written: the whole tag.
 const GCM_TAG_LEN: usize = 16;
 
-fn tag_failed() -> PkixError {
-    PkixError::Cipher(SymmetricCipherError::AEADTagCheckFailed)
+fn tag_failed() -> PKIXError {
+    PKIXError::Cipher(SymmetricCipherError::AEADTagCheckFailed)
 }
 
-/// An [`OutputAeadEncryptor`] over AES-GCM with a `KEY_LEN`-octet key, a 12-octet nonce and
+/// An [`OutputAEADEncryptor`] over AES-GCM with a `KEY_LEN`-octet key, a 12-octet nonce and
 /// a 16-octet tag, as `id-aes*-GCM` with `GCMParameters` (RFC 5084 Section 3.2): it draws
 /// the content-authenticated-encryption key and the nonce when it is made. The key is for
 /// the one message.
-pub struct AesGcmOutputEncryptor<const KEY_LEN: usize> {
+#[allow(non_camel_case_types)]
+pub struct AES_GCMOutputEncryptor<const KEY_LEN: usize> {
     key: KeyMaterial<KEY_LEN>,
     nonce: [u8; GCM_NONCE_LEN],
     params: [u8; PARAMS_CAPACITY],
     params_len: usize,
 }
 
-impl<const KEY_LEN: usize> AesGcmOutputEncryptor<KEY_LEN>
+impl<const KEY_LEN: usize> AES_GCMOutputEncryptor<KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     /// An encryptor with a fresh key and nonce from `rng`.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `rng` fails.
-    pub fn new(rng: &mut dyn RNG) -> Result<Self, PkixError> {
-        type Key<const N: usize> = <Aes<N> as AesKeyLen<N>>::Gcm<GCM_TAG_LEN>;
+    /// [`PKIXError::Cipher`] if `rng` fails.
+    pub fn new(rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        type Key<const N: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::Gcm<GCM_TAG_LEN>;
         let key_type = <Key<KEY_LEN> as FromKeyMaterial<KEY_LEN>>::KEY_TYPE;
         let key =
             KeyMaterial::<KEY_LEN>::from_rng_as_type(rng, KEY_LEN, key_type).map_err(key_error)?;
         let mut nonce = [0u8; GCM_NONCE_LEN];
         rng.next_bytes_out(&mut nonce)
-            .map_err(|_| PkixError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
+            .map_err(|_| PKIXError::Cipher(SymmetricCipherError::GenericError("the RNG failed")))?;
         let mut params = [0u8; PARAMS_CAPACITY];
         let parameters =
             GcmParameters { aes_nonce: OctetString::new(&nonce), aes_icv_len: GCM_TAG_LEN as u8 };
         let params_len = encode_to_slice(&parameters, &mut params)?.len();
-        Ok(AesGcmOutputEncryptor { key, nonce, params, params_len })
+        Ok(AES_GCMOutputEncryptor { key, nonce, params, params_len })
     }
 }
 
-impl<const KEY_LEN: usize> OutputAeadEncryptor for AesGcmOutputEncryptor<KEY_LEN>
+impl<const KEY_LEN: usize> OutputAEADEncryptor for AES_GCMOutputEncryptor<KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'_> {
         let der = self.params.get(..self.params_len).unwrap_or(&[]);
         // `der` is the one value `new` encoded, so this is always `Some`.
         let parameters = Any::from_der(der).ok().map(AlgorithmParameters::Unknown);
-        AlgorithmIdentifier { algorithm: <Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::GCM, parameters }
+        AlgorithmIdentifier {
+            algorithm: <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::GCM,
+            parameters,
+        }
     }
 
-    type StreamKey = AesGcmEncryptStreamKey<KEY_LEN>;
+    type StreamKey = AES_GCMEncryptStreamKey<KEY_LEN>;
 
-    fn stream_key(&self) -> Result<Self::StreamKey, PkixError> {
+    fn stream_key(&self) -> Result<Self::StreamKey, PKIXError> {
         let key = GcmKey::<KEY_LEN, GCM_TAG_LEN>::from_key_material(&self.key)?;
-        Ok(AesGcmEncryptStreamKey { key, nonce: self.nonce })
+        Ok(AES_GCMEncryptStreamKey { key, nonce: self.nonce })
     }
 
     fn key(&self) -> &[u8] {
@@ -567,8 +577,8 @@ where
         plaintext: &[u8],
         out: &mut [u8],
         mac: &mut [u8],
-    ) -> Result<usize, PkixError> {
-        let short = PkixError::Cipher(SymmetricCipherError::GenericError(
+    ) -> Result<usize, PKIXError> {
+        let short = PKIXError::Cipher(SymmetricCipherError::GenericError(
             "the output is shorter than the ciphertext or the tag",
         ));
         let (Some(out), Some(mac)) = (out.get_mut(..plaintext.len()), mac.get_mut(..GCM_TAG_LEN))
@@ -576,7 +586,9 @@ where
             return Err(short);
         };
         let key =
-            <<Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::Gcm<GCM_TAG_LEN>>::from_key_material(&self.key)?;
+            <<AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::Gcm<GCM_TAG_LEN>>::from_key_material(
+                &self.key,
+            )?;
         let mut encryptor = key.create_encryptor_nonce(&self.nonce);
         for part in aad {
             encryptor.do_update_aad(part)?;
@@ -592,9 +604,10 @@ where
     }
 }
 
-/// An [`InputAeadDecryptor`] over AES-GCM, for the key, nonce and tag length an
-/// [`AesInputDecryptorProvider`] was given.
-pub struct AesGcmInputDecryptor<'k> {
+/// An [`InputAEADDecryptor`] over AES-GCM, for the key, nonce and tag length an
+/// [`AESInputDecryptorProvider`] was given.
+#[allow(non_camel_case_types)]
+pub struct AES_GCMInputDecryptor<'k> {
     key: &'k [u8],
     nonce: [u8; GCM_NONCE_LEN],
     tag_len: usize,
@@ -602,15 +615,15 @@ pub struct AesGcmInputDecryptor<'k> {
 
 /// AES-GCM at the three key lengths, with a 12-octet nonce, the one length the GCM here
 /// takes, and a tag of 12 to 16 octets. A nonce of another length is
-/// [`PkixError::AlgorithmMismatch`].
-impl InputAeadDecryptorProvider for AesInputDecryptorProvider {
-    type Decryptor<'k> = AesGcmInputDecryptor<'k>;
+/// [`PKIXError::AlgorithmMismatch`].
+impl InputAEADDecryptorProvider for AESInputDecryptorProvider {
+    type Decryptor<'k> = AES_GCMInputDecryptor<'k>;
 
     fn get<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &'k [u8],
-    ) -> Result<Self::Decryptor<'k>, PkixError> {
+    ) -> Result<Self::Decryptor<'k>, PKIXError> {
         let oid = &algorithm.algorithm;
         let key_len = if *oid == oid::ID_AES128_GCM {
             16
@@ -619,56 +632,56 @@ impl InputAeadDecryptorProvider for AesInputDecryptorProvider {
         } else if *oid == oid::ID_AES256_GCM {
             32
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         // "the AlgorithmIdentifier parameters field MUST be present, and the parameters
         // field must contain a GCMParameter".
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         let parameters: GcmParameters<'_> =
-            parameters.decode_as(&Config::DER).map_err(|_| PkixError::AlgorithmMismatch)?;
+            parameters.decode_as(&Config::DER).map_err(|_| PKIXError::AlgorithmMismatch)?;
         let nonce: [u8; GCM_NONCE_LEN] =
-            parameters.aes_nonce.as_bytes().try_into().map_err(|_| PkixError::AlgorithmMismatch)?;
+            parameters.aes_nonce.as_bytes().try_into().map_err(|_| PKIXError::AlgorithmMismatch)?;
         let tag_len = usize::from(parameters.aes_icv_len);
         if !(12..=16).contains(&tag_len) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         if key.len() != key_len {
-            return Err(PkixError::Cipher(SymmetricCipherError::GenericError(
+            return Err(PKIXError::Cipher(SymmetricCipherError::GenericError(
                 "the key is not the algorithm's length",
             )));
         }
-        Ok(AesGcmInputDecryptor { key, nonce, tag_len })
+        Ok(AES_GCMInputDecryptor { key, nonce, tag_len })
     }
 
-    type StreamKey = AesGcmDecryptStreamKey;
+    type StreamKey = AES_GCMDecryptStreamKey;
 
     fn stream_key(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &[u8],
-    ) -> Result<Self::StreamKey, PkixError> {
-        InputAeadDecryptorProvider::get(self, algorithm, key)?.stream_key()
+    ) -> Result<Self::StreamKey, PKIXError> {
+        InputAEADDecryptorProvider::get(self, algorithm, key)?.stream_key()
     }
 }
 
-impl AesGcmInputDecryptor<'_> {
+impl AES_GCMInputDecryptor<'_> {
     fn decrypt_at<const N: usize, const T: usize>(
         self,
         aad: &[&[u8]],
         ciphertext: &[u8],
         mac: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError>
+    ) -> Result<usize, PKIXError>
     where
-        Aes<N>: AesKeyLen<N>,
+        AESAlgorithm<N>: AESKeyLen<N>,
     {
-        type Key<const N: usize, const T: usize> = <Aes<N> as AesKeyLen<N>>::Gcm<T>;
-        let short = PkixError::Cipher(SymmetricCipherError::GenericError(
+        type Key<const N: usize, const T: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::Gcm<T>;
+        let short = PKIXError::Cipher(SymmetricCipherError::GenericError(
             "the output is shorter than the ciphertext",
         ));
-        let mac: &[u8; T] = mac.try_into().map_err(|_| PkixError::AlgorithmMismatch)?;
+        let mac: &[u8; T] = mac.try_into().map_err(|_| PKIXError::AlgorithmMismatch)?;
         let out = out.get_mut(..ciphertext.len()).ok_or(short)?;
         let key = Key::<N, T>::from_key_material(&key_material::<Key<N, T>, N>(
             self.key,
@@ -700,9 +713,9 @@ impl AesGcmInputDecryptor<'_> {
         ciphertext: &[u8],
         mac: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError>
+    ) -> Result<usize, PKIXError>
     where
-        Aes<N>: AesKeyLen<N>,
+        AESAlgorithm<N>: AESKeyLen<N>,
     {
         match self.tag_len {
             12 => self.decrypt_at::<N, 12>(aad, ciphertext, mac, out),
@@ -714,12 +727,12 @@ impl AesGcmInputDecryptor<'_> {
     }
 }
 
-impl AesGcmInputDecryptor<'_> {
-    fn stream_key(&self) -> Result<AesGcmDecryptStreamKey, PkixError> {
-        fn at<const T: usize>(key: &[u8]) -> Result<GcmLenKey<T>, PkixError> {
-            fn of<const N: usize, const T: usize>(key: &[u8]) -> Result<GcmKey<N, T>, PkixError>
+impl AES_GCMInputDecryptor<'_> {
+    fn stream_key(&self) -> Result<AES_GCMDecryptStreamKey, PKIXError> {
+        fn at<const T: usize>(key: &[u8]) -> Result<GcmLenKey<T>, PKIXError> {
+            fn of<const N: usize, const T: usize>(key: &[u8]) -> Result<GcmKey<N, T>, PKIXError>
             where
-                Aes<N>: AesKeyLen<N>,
+                AESAlgorithm<N>: AESKeyLen<N>,
             {
                 Ok(GcmKey::<N, T>::from_key_material(&key_material::<GcmKey<N, T>, N>(
                     key,
@@ -739,18 +752,18 @@ impl AesGcmInputDecryptor<'_> {
             15 => GcmTagKey::T15(at::<15>(self.key)?),
             _ => GcmTagKey::T16(at::<16>(self.key)?),
         };
-        Ok(AesGcmDecryptStreamKey { key, nonce: self.nonce })
+        Ok(AES_GCMDecryptStreamKey { key, nonce: self.nonce })
     }
 }
 
-impl InputAeadDecryptor for AesGcmInputDecryptor<'_> {
+impl InputAEADDecryptor for AES_GCMInputDecryptor<'_> {
     fn decrypt_out(
         self,
         aad: &[&[u8]],
         ciphertext: &[u8],
         mac: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         match self.key.len() {
             16 => self.decrypt_with_key::<16>(aad, ciphertext, mac, out),
             24 => self.decrypt_with_key::<24>(aad, ciphertext, mac, out),
@@ -761,23 +774,23 @@ impl InputAeadDecryptor for AesGcmInputDecryptor<'_> {
 
 /// The AES key wrap (RFC 3394) under a `KEK_LEN`-octet key-encryption key, as `id-aes*-wrap`
 /// with no parameters (RFC 3565 Section 2.3.2): a [`KeyWrapper`] and a [`KeyUnwrapper`].
-pub struct AesKeyWrap<const KEK_LEN: usize>
+pub struct AESKeyWrap<const KEK_LEN: usize>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    kek: <Aes<KEK_LEN> as AesKeyLen<KEK_LEN>>::Wrap,
+    kek: <AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::Wrap,
 }
 
-impl<const KEK_LEN: usize> AesKeyWrap<KEK_LEN>
+impl<const KEK_LEN: usize> AESKeyWrap<KEK_LEN>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     /// The key wrap under `kek`.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `kek` is not a key the key wrap takes.
-    pub fn from_key_material(kek: &KeyMaterial<KEK_LEN>) -> Result<Self, PkixError> {
-        Ok(AesKeyWrap { kek: FromKeyMaterial::from_key_material(kek)? })
+    /// [`PKIXError::Cipher`] if `kek` is not a key the key wrap takes.
+    pub fn from_key_material(kek: &KeyMaterial<KEK_LEN>) -> Result<Self, PKIXError> {
+        Ok(AESKeyWrap { kek: FromKeyMaterial::from_key_material(kek)? })
     }
 
     /// The key wrap under a `kek` that may claim less than its length, a key derived from
@@ -785,60 +798,60 @@ where
     /// [`security_strength`](KeyStrength::security_strength) reports.
     ///
     /// # Errors
-    /// [`PkixError::Cipher`] if `kek` is not a key the key wrap takes.
-    pub fn from_key_material_allow_weak(kek: &KeyMaterial<KEK_LEN>) -> Result<Self, PkixError> {
-        Ok(AesKeyWrap { kek: FromKeyMaterial::from_key_material_allow_weak(kek)? })
+    /// [`PKIXError::Cipher`] if `kek` is not a key the key wrap takes.
+    pub fn from_key_material_allow_weak(kek: &KeyMaterial<KEK_LEN>) -> Result<Self, PKIXError> {
+        Ok(AESKeyWrap { kek: FromKeyMaterial::from_key_material_allow_weak(kek)? })
     }
 }
 
-impl<const KEK_LEN: usize> KeyStrength for AesKeyWrap<KEK_LEN>
+impl<const KEK_LEN: usize> KeyStrength for AESKeyWrap<KEK_LEN>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     fn security_strength(&self) -> SecurityStrength {
         self.kek.security_strength()
     }
 }
 
-impl<const KEK_LEN: usize> KeyWrapper for AesKeyWrap<KEK_LEN>
+impl<const KEK_LEN: usize> KeyWrapper for AESKeyWrap<KEK_LEN>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
-        AlgorithmIdentifier::new(<Aes<KEK_LEN> as AesKeyLen<KEK_LEN>>::WRAP)
+        AlgorithmIdentifier::new(<AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::WRAP)
     }
 
     fn wrapped_len(&self, key_len: usize) -> usize {
         self.kek.wrap_out_len(key_len)
     }
 
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         Ok(self.kek.wrap_out(key, out)?)
     }
 }
 
-impl<const KEK_LEN: usize> KeyUnwrapper for AesKeyWrap<KEK_LEN>
+impl<const KEK_LEN: usize> KeyUnwrapper for AESKeyWrap<KEK_LEN>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     fn unwrap_out(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         wrapped: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         // "In all cases the parameters field MUST be absent."
         if *algorithm != KeyWrapper::algorithm_identifier(self) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         Ok(self.kek.unwrap_out(wrapped, out)?)
     }
 }
 
-type CbcKey<const N: usize> = <Aes<N> as AesKeyLen<N>>::Cbc;
-type CfbKey<const N: usize> = <Aes<N> as AesKeyLen<N>>::Cfb;
-type Cfb8Key<const N: usize> = <Aes<N> as AesKeyLen<N>>::Cfb8;
-type GcmKey<const N: usize, const T: usize> = <Aes<N> as AesKeyLen<N>>::Gcm<T>;
+type CbcKey<const N: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::Cbc;
+type CfbKey<const N: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::Cfb;
+type Cfb8Key<const N: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::Cfb8;
+type GcmKey<const N: usize, const T: usize> = <AESAlgorithm<N> as AESKeyLen<N>>::Gcm<T>;
 type Enc<'k, K, const N: usize, const F: usize> =
     <K as SymmetricEncryptionKey<N, BLOCK_LEN, F>>::Encryptor<'k>;
 type Dec<'k, K, const N: usize, const F: usize> =
@@ -848,12 +861,12 @@ type GcmEnc<'k, const N: usize, const T: usize> =
 type GcmDec<'k, const N: usize, const T: usize> =
     <GcmKey<N, T> as AEADDecryptionKey<N, GCM_NONCE_LEN, T, T>>::Decryptor<'k>;
 
-fn short() -> PkixError {
-    PkixError::Cipher(SymmetricCipherError::GenericError("the output is too short"))
+fn short() -> PKIXError {
+    PKIXError::Cipher(SymmetricCipherError::GenericError("the output is too short"))
 }
 
 /// The front of `out`, `len` octets of it.
-fn front(out: &mut [u8], len: usize) -> Result<&mut [u8], PkixError> {
+fn front(out: &mut [u8], len: usize) -> Result<&mut [u8], PKIXError> {
     out.get_mut(..len).ok_or_else(short)
 }
 
@@ -861,7 +874,7 @@ fn encrypt_update<S, const I: usize, const F: usize>(
     stream: &mut S,
     plaintext: &[u8],
     out: &mut [u8],
-) -> Result<usize, PkixError>
+) -> Result<usize, PKIXError>
 where
     S: SymmetricCipherEncryptor<I, F>,
 {
@@ -872,7 +885,7 @@ where
 fn encrypt_finish<S, const I: usize, const F: usize>(
     stream: S,
     out: &mut [u8],
-) -> Result<usize, PkixError>
+) -> Result<usize, PKIXError>
 where
     S: SymmetricCipherEncryptor<I, F>,
 {
@@ -886,7 +899,7 @@ fn decrypt_update<S, const I: usize, const F: usize>(
     stream: &mut S,
     ciphertext: &[u8],
     out: &mut [u8],
-) -> Result<usize, PkixError>
+) -> Result<usize, PKIXError>
 where
     S: SymmetricCipherDecryptor<I, F>,
 {
@@ -897,7 +910,7 @@ where
 fn decrypt_finish<S, const I: usize, const F: usize>(
     stream: S,
     out: &mut [u8],
-) -> Result<usize, PkixError>
+) -> Result<usize, PKIXError>
 where
     S: SymmetricCipherDecryptor<I, F>,
 {
@@ -911,7 +924,7 @@ where
 /// One key under one of the three modes.
 enum ModeKey<const N: usize>
 where
-    Aes<N>: AesKeyLen<N>,
+    AESAlgorithm<N>: AESKeyLen<N>,
 {
     Cbc(CbcKey<N>),
     Cfb(CfbKey<N>),
@@ -920,14 +933,14 @@ where
 
 impl<const N: usize> ModeKey<N>
 where
-    Aes<N>: AesKeyLen<N>,
+    AESAlgorithm<N>: AESKeyLen<N>,
 {
-    fn new(mode: AesMode, key: &KeyMaterial<N>) -> Result<Self, PkixError> {
+    fn new(mode: AESMode, key: &KeyMaterial<N>) -> Result<Self, PKIXError> {
         Ok(match mode {
             // The key is taken at the strength it has: a derived one may be below AES's.
-            AesMode::Cbc => ModeKey::Cbc(CbcKey::<N>::from_key_material_allow_weak(key)?),
-            AesMode::Cfb => ModeKey::Cfb(CfbKey::<N>::from_key_material_allow_weak(key)?),
-            AesMode::Cfb8 => ModeKey::Cfb8(Cfb8Key::<N>::from_key_material_allow_weak(key)?),
+            AESMode::CBC => ModeKey::Cbc(CbcKey::<N>::from_key_material_allow_weak(key)?),
+            AESMode::CFB => ModeKey::Cfb(CfbKey::<N>::from_key_material_allow_weak(key)?),
+            AESMode::CFB8 => ModeKey::Cfb8(Cfb8Key::<N>::from_key_material_allow_weak(key)?),
         })
     }
 
@@ -940,10 +953,10 @@ where
     }
 }
 
-/// The streaming cipher of an [`AesOutputEncryptor`].
-pub struct AesEncryptStreamKey<const KEY_LEN: usize>
+/// The streaming cipher of an [`AESOutputEncryptor`].
+pub struct AESEncryptStreamKey<const KEY_LEN: usize>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     cipher: ModeKey<KEY_LEN>,
     iv: [u8; BLOCK_LEN],
@@ -951,26 +964,26 @@ where
 
 enum ModeEnc<'k, const N: usize>
 where
-    Aes<N>: AesKeyLen<N>,
+    AESAlgorithm<N>: AESKeyLen<N>,
 {
     Cbc(Enc<'k, CbcKey<N>, N, BLOCK_LEN>),
     Cfb(Enc<'k, CfbKey<N>, N, 0>),
     Cfb8(Enc<'k, Cfb8Key<N>, N, 0>),
 }
 
-/// The encrypting worker of an [`AesEncryptStreamKey`].
-pub struct AesEncryptStream<'k, const KEY_LEN: usize>(ModeEnc<'k, KEY_LEN>)
+/// The encrypting worker of an [`AESEncryptStreamKey`].
+pub struct AESEncryptStream<'k, const KEY_LEN: usize>(ModeEnc<'k, KEY_LEN>)
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>;
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>;
 
-impl<const KEY_LEN: usize> EncryptStreamKey for AesEncryptStreamKey<KEY_LEN>
+impl<const KEY_LEN: usize> EncryptStreamKey for AESEncryptStreamKey<KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
-    type Stream<'k> = AesEncryptStream<'k, KEY_LEN>;
+    type Stream<'k> = AESEncryptStream<'k, KEY_LEN>;
 
     fn encrypt_stream(&self) -> Self::Stream<'_> {
-        AesEncryptStream(match &self.cipher {
+        AESEncryptStream(match &self.cipher {
             ModeKey::Cbc(key) => ModeEnc::Cbc(key.create_encryptor_iv(&self.iv)),
             ModeKey::Cfb(key) => ModeEnc::Cfb(key.create_encryptor_iv(&self.iv)),
             ModeKey::Cfb8(key) => ModeEnc::Cfb8(key.create_encryptor_iv(&self.iv)),
@@ -978,9 +991,9 @@ where
     }
 }
 
-impl<const KEY_LEN: usize> EncryptStream for AesEncryptStream<'_, KEY_LEN>
+impl<const KEY_LEN: usize> EncryptStream for AESEncryptStream<'_, KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     fn update_out_len(&self, len: usize) -> usize {
         match &self.0 {
@@ -990,7 +1003,7 @@ where
         }
     }
 
-    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match &mut self.0 {
             ModeEnc::Cbc(stream) => encrypt_update(stream, plaintext, out),
             ModeEnc::Cfb(stream) => encrypt_update(stream, plaintext, out),
@@ -998,7 +1011,7 @@ where
         }
     }
 
-    fn finish_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn finish_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         match self.0 {
             ModeEnc::Cbc(stream) => encrypt_finish(stream, out),
             ModeEnc::Cfb(stream) => encrypt_finish(stream, out),
@@ -1009,7 +1022,7 @@ where
 
 enum ModeDec<'k, const N: usize>
 where
-    Aes<N>: AesKeyLen<N>,
+    AESAlgorithm<N>: AESKeyLen<N>,
 {
     Cbc(Dec<'k, CbcKey<N>, N, BLOCK_LEN>),
     Cfb(Dec<'k, CfbKey<N>, N, 0>),
@@ -1018,7 +1031,7 @@ where
 
 impl<const N: usize> ModeDec<'_, N>
 where
-    Aes<N>: AesKeyLen<N>,
+    AESAlgorithm<N>: AESKeyLen<N>,
 {
     fn update_out_len(&self, len: usize) -> usize {
         match self {
@@ -1028,7 +1041,7 @@ where
         }
     }
 
-    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match self {
             ModeDec::Cbc(stream) => decrypt_update(stream, ciphertext, out),
             ModeDec::Cfb(stream) => decrypt_update(stream, ciphertext, out),
@@ -1036,7 +1049,7 @@ where
         }
     }
 
-    fn finish_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn finish_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         match self {
             ModeDec::Cbc(stream) => decrypt_finish(stream, out),
             ModeDec::Cfb(stream) => decrypt_finish(stream, out),
@@ -1057,20 +1070,20 @@ enum LenDec<'k> {
     K32(ModeDec<'k, 32>),
 }
 
-/// The streaming cipher of an [`AesInputDecryptor`].
-pub struct AesDecryptStreamKey {
+/// The streaming cipher of an [`AESInputDecryptor`].
+pub struct AESDecryptStreamKey {
     cipher: LenKey,
     iv: [u8; BLOCK_LEN],
 }
 
-/// The decrypting worker of an [`AesDecryptStreamKey`].
-pub struct AesDecryptStream<'k>(LenDec<'k>);
+/// The decrypting worker of an [`AESDecryptStreamKey`].
+pub struct AESDecryptStream<'k>(LenDec<'k>);
 
-impl DecryptStreamKey for AesDecryptStreamKey {
-    type Stream<'k> = AesDecryptStream<'k>;
+impl DecryptStreamKey for AESDecryptStreamKey {
+    type Stream<'k> = AESDecryptStream<'k>;
 
     fn decrypt_stream(&self) -> Self::Stream<'_> {
-        AesDecryptStream(match &self.cipher {
+        AESDecryptStream(match &self.cipher {
             LenKey::K16(key) => LenDec::K16(key.decrypt_stream(&self.iv)),
             LenKey::K24(key) => LenDec::K24(key.decrypt_stream(&self.iv)),
             LenKey::K32(key) => LenDec::K32(key.decrypt_stream(&self.iv)),
@@ -1078,7 +1091,7 @@ impl DecryptStreamKey for AesDecryptStreamKey {
     }
 }
 
-impl DecryptStream for AesDecryptStream<'_> {
+impl DecryptStream for AESDecryptStream<'_> {
     fn update_out_len(&self, len: usize) -> usize {
         match &self.0 {
             LenDec::K16(stream) => stream.update_out_len(len),
@@ -1087,7 +1100,7 @@ impl DecryptStream for AesDecryptStream<'_> {
         }
     }
 
-    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match &mut self.0 {
             LenDec::K16(stream) => stream.update_out(ciphertext, out),
             LenDec::K24(stream) => stream.update_out(ciphertext, out),
@@ -1095,7 +1108,7 @@ impl DecryptStream for AesDecryptStream<'_> {
         }
     }
 
-    fn finish_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn finish_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         match self.0 {
             LenDec::K16(stream) => stream.finish_out(out),
             LenDec::K24(stream) => stream.finish_out(out),
@@ -1104,36 +1117,38 @@ impl DecryptStream for AesDecryptStream<'_> {
     }
 }
 
-/// The streaming cipher of an [`AesGcmOutputEncryptor`].
-pub struct AesGcmEncryptStreamKey<const KEY_LEN: usize>
+/// The streaming cipher of an [`AES_GCMOutputEncryptor`].
+#[allow(non_camel_case_types)]
+pub struct AES_GCMEncryptStreamKey<const KEY_LEN: usize>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     key: GcmKey<KEY_LEN, GCM_TAG_LEN>,
     nonce: [u8; GCM_NONCE_LEN],
 }
 
-/// The encrypting worker of an [`AesGcmEncryptStreamKey`].
-pub struct AesGcmEncryptStream<'k, const KEY_LEN: usize>(GcmEnc<'k, KEY_LEN, GCM_TAG_LEN>)
+/// The encrypting worker of an [`AES_GCMEncryptStreamKey`].
+#[allow(non_camel_case_types)]
+pub struct AES_GCMEncryptStream<'k, const KEY_LEN: usize>(GcmEnc<'k, KEY_LEN, GCM_TAG_LEN>)
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>;
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>;
 
-impl<const KEY_LEN: usize> AeadEncryptStreamKey for AesGcmEncryptStreamKey<KEY_LEN>
+impl<const KEY_LEN: usize> AEADEncryptStreamKey for AES_GCMEncryptStreamKey<KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
-    type Stream<'k> = AesGcmEncryptStream<'k, KEY_LEN>;
+    type Stream<'k> = AES_GCMEncryptStream<'k, KEY_LEN>;
 
     fn encrypt_stream(&self) -> Self::Stream<'_> {
-        AesGcmEncryptStream(self.key.create_encryptor_nonce(&self.nonce))
+        AES_GCMEncryptStream(self.key.create_encryptor_nonce(&self.nonce))
     }
 }
 
-impl<const KEY_LEN: usize> AeadEncryptStream for AesGcmEncryptStream<'_, KEY_LEN>
+impl<const KEY_LEN: usize> AEADEncryptStream for AES_GCMEncryptStream<'_, KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
-    fn update_aad(&mut self, aad: &[u8]) -> Result<(), PkixError> {
+    fn update_aad(&mut self, aad: &[u8]) -> Result<(), PKIXError> {
         Ok(self.0.do_update_aad(aad)?)
     }
 
@@ -1141,11 +1156,11 @@ where
         self.0.do_encrypt_out_len(len)
     }
 
-    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn update_out(&mut self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         encrypt_update(&mut self.0, plaintext, out)
     }
 
-    fn finish_out(self, out: &mut [u8], mac: &mut [u8]) -> Result<(usize, usize), PkixError> {
+    fn finish_out(self, out: &mut [u8], mac: &mut [u8]) -> Result<(usize, usize), PKIXError> {
         let mac = front(mac, GCM_TAG_LEN)?;
         let mut last = [0u8; GCM_TAG_LEN];
         let (len, tag) = self.0.do_encrypt_final_detached_out(&mut last)?;
@@ -1173,7 +1188,7 @@ fn gcm_finish<P, const T: usize>(
     aad: &[u8],
     mac: &[u8],
     out: &mut [u8],
-) -> Result<usize, PkixError>
+) -> Result<usize, PKIXError>
 where
     P: BlockPermutation<16> + ModeNames,
 {
@@ -1205,7 +1220,7 @@ impl<const T: usize> GcmLenDec<'_, T> {
         }
     }
 
-    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match self {
             GcmLenDec::K16(stream) => decrypt_update(stream, ciphertext, out),
             GcmLenDec::K24(stream) => decrypt_update(stream, ciphertext, out),
@@ -1213,7 +1228,7 @@ impl<const T: usize> GcmLenDec<'_, T> {
         }
     }
 
-    fn finish_out(self, aad: &[u8], mac: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn finish_out(self, aad: &[u8], mac: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match self {
             GcmLenDec::K16(stream) => gcm_finish(stream, aad, mac, out),
             GcmLenDec::K24(stream) => gcm_finish(stream, aad, mac, out),
@@ -1238,21 +1253,23 @@ enum GcmTagDec<'k> {
     T16(GcmLenDec<'k, 16>),
 }
 
-/// The streaming cipher of an [`AesGcmInputDecryptor`].
-pub struct AesGcmDecryptStreamKey {
+/// The streaming cipher of an [`AES_GCMInputDecryptor`].
+#[allow(non_camel_case_types)]
+pub struct AES_GCMDecryptStreamKey {
     key: GcmTagKey,
     nonce: [u8; GCM_NONCE_LEN],
 }
 
-/// The decrypting worker of an [`AesGcmDecryptStreamKey`]. It holds back the last octets
+/// The decrypting worker of an [`AES_GCMDecryptStreamKey`]. It holds back the last octets
 /// it has seen, as many as the tag is long, until the finish.
-pub struct AesGcmDecryptStream<'k>(GcmTagDec<'k>);
+#[allow(non_camel_case_types)]
+pub struct AES_GCMDecryptStream<'k>(GcmTagDec<'k>);
 
-impl AeadDecryptStreamKey for AesGcmDecryptStreamKey {
-    type Stream<'k> = AesGcmDecryptStream<'k>;
+impl AEADDecryptStreamKey for AES_GCMDecryptStreamKey {
+    type Stream<'k> = AES_GCMDecryptStream<'k>;
 
     fn decrypt_stream(&self) -> Self::Stream<'_> {
-        AesGcmDecryptStream(match &self.key {
+        AES_GCMDecryptStream(match &self.key {
             GcmTagKey::T12(key) => GcmTagDec::T12(key.decrypt_stream(&self.nonce)),
             GcmTagKey::T13(key) => GcmTagDec::T13(key.decrypt_stream(&self.nonce)),
             GcmTagKey::T14(key) => GcmTagDec::T14(key.decrypt_stream(&self.nonce)),
@@ -1262,7 +1279,7 @@ impl AeadDecryptStreamKey for AesGcmDecryptStreamKey {
     }
 }
 
-impl AeadDecryptStream for AesGcmDecryptStream<'_> {
+impl AEADDecryptStream for AES_GCMDecryptStream<'_> {
     fn update_out_len(&self, len: usize) -> usize {
         match &self.0 {
             GcmTagDec::T12(stream) => stream.update_out_len(len),
@@ -1273,7 +1290,7 @@ impl AeadDecryptStream for AesGcmDecryptStream<'_> {
         }
     }
 
-    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn update_out(&mut self, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match &mut self.0 {
             GcmTagDec::T12(stream) => stream.update_out(ciphertext, out),
             GcmTagDec::T13(stream) => stream.update_out(ciphertext, out),
@@ -1283,7 +1300,7 @@ impl AeadDecryptStream for AesGcmDecryptStream<'_> {
         }
     }
 
-    fn finish_out(self, aad: &[u8], mac: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn finish_out(self, aad: &[u8], mac: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         match self.0 {
             GcmTagDec::T12(stream) => stream.finish_out(aad, mac, out),
             GcmTagDec::T13(stream) => stream.finish_out(aad, mac, out),

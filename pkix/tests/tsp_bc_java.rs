@@ -15,7 +15,7 @@ use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_pkix::asn1::{GeneralizedTime, Int};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA512};
-use bouncycastle_pkix::tsp::{Accuracy, PKIStatus, TSTInfo, TimeStampReq, TimeStampResp, TspError};
+use bouncycastle_pkix::tsp::{Accuracy, PKIStatus, TSPError, TSTInfo, TimeStampReq, TimeStampResp};
 use bouncycastle_pkix::x509::Certificate;
 use common::{DATA, POLICY, Tsa, TsaPrivateKey, TsaPublicKey, granted, hex, pem_der, token};
 
@@ -126,7 +126,7 @@ fn bc_java_responses_validate_and_verify() {
         assert!(token.verify_by_certificate(&pem_der(common::TSA_RSA_CERTIFICATE)).is_err());
         assert_eq!(
             token.verify(&pem_der(common::TSA_RSA_CERTIFICATE), &provider),
-            Err(TspError::SigningCertificateMismatch),
+            Err(TSPError::SigningCertificateMismatch),
             "{i}"
         );
     }

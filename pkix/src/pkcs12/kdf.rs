@@ -16,12 +16,12 @@ use bouncycastle_symmetric::padding::PKCS7;
 use bouncycastle_symmetric::tdes::TDES3Key;
 use bouncycastle_utils::secret::Secret;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Asn1, OctetString};
 use crate::operator::mac::MAX_MAC_LEN;
 
 /// The longest salt the derivation of RFC 7292 Appendix B takes here; a longer one is
-/// refused with [`PkixError::NotAcceptedByPolicy`].
+/// refused with [`PKIXError::NotAcceptedByPolicy`].
 pub const MAX_SALT_LEN: usize = 256;
 
 /// The longest block of a hash the derivation runs over: `v` of 1024 bits.
@@ -57,11 +57,11 @@ fn derive<H: HMACParams>(
     salt: &[u8],
     iterations: NonZeroU32,
     out: &mut [u8],
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     let (u, v) = (H::OUTPUT_LEN, H::BLOCK_LEN);
     const { assert!(H::OUTPUT_LEN <= MAX_MAC_LEN && H::BLOCK_LEN <= MAX_V && H::BLOCK_LEN > 0) };
     if salt.len() > MAX_SALT_LEN {
-        return Err(PkixError::NotAcceptedByPolicy);
+        return Err(PKIXError::NotAcceptedByPolicy);
     }
     // Step 1: "Construct a string, D (the "diversifier"), by concatenating v/8 copies of
     // ID."
@@ -71,8 +71,8 @@ fn derive<H: HMACParams>(
     let s_len = salt.len().div_ceil(v) * v;
     let i_len = s_len + password.len().div_ceil(v) * v;
     let mut i = Secret::<[u8; MAX_I]>::new();
-    let filled = i.get_mut(..i_len).ok_or(PkixError::NotAcceptedByPolicy)?;
-    let (s, p) = filled.split_at_mut_checked(s_len).ok_or(PkixError::NotAcceptedByPolicy)?;
+    let filled = i.get_mut(..i_len).ok_or(PKIXError::NotAcceptedByPolicy)?;
+    let (s, p) = filled.split_at_mut_checked(s_len).ok_or(PKIXError::NotAcceptedByPolicy)?;
     s.iter_mut().zip(salt.iter().cycle()).for_each(|(dst, src)| *dst = *src);
     p.iter_mut().zip(password.iter().cycle()).for_each(|(dst, src)| *dst = *src);
 
@@ -118,7 +118,7 @@ pub(in crate::pkcs12) fn mac_out<H: HMACParams>(
     iterations: NonZeroU32,
     data: &[u8],
     out: &mut [u8; MAX_MAC_LEN],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     let len = H::OUTPUT_LEN;
     let key = mac_key::<H>(password, salt, iterations)?;
     let mut inner = hmac_hazmat::inner_state(&key);
@@ -131,7 +131,7 @@ fn mac_key<H: HMACParams>(
     password: &[u8],
     salt: &[u8],
     iterations: NonZeroU32,
-) -> Result<HMACKey<H>, PkixError> {
+) -> Result<HMACKey<H>, PKIXError> {
     let len = H::OUTPUT_LEN;
     let mut k = Secret::<[u8; MAX_MAC_LEN]>::new();
     derive::<H>(ID_MAC, password, salt, iterations, k.get_mut(..len).unwrap_or_default())?;
@@ -143,7 +143,7 @@ fn mac_key<H: HMACParams>(
         dk.set_key_type(KeyType::MACKey)?;
         dk.set_security_strength(SecurityStrength::None)
     })
-    .map_err(|e| PkixError::Mac(bouncycastle_core::errors::MACError::KeyMaterialError(e)))?;
+    .map_err(|e| PKIXError::MAC(bouncycastle_core::errors::MACError::KeyMaterialError(e)))?;
     Ok(HMACKey::<H>::from_key_material_allow_weak(&dk)?)
 }
 
@@ -156,7 +156,7 @@ pub(in crate::pkcs12) fn decrypt_3des_out(
     iterations: NonZeroU32,
     ciphertext: &[u8],
     out: &mut [u8],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     let mut iv = Secret::<[u8; 8]>::new();
     derive::<SHA1>(ID_IV, password, salt, iterations, &mut *iv)?;
     let key = tdes_key(password, salt, iterations)?;
@@ -168,11 +168,11 @@ fn tdes_key(
     password: &[u8],
     salt: &[u8],
     iterations: NonZeroU32,
-) -> Result<TDES3Key<CBC<PKCS7>>, PkixError> {
+) -> Result<TDES3Key<CBC<PKCS7>>, PKIXError> {
     let mut k = Secret::<[u8; 24]>::new();
     derive::<SHA1>(ID_KEY, password, salt, iterations, &mut *k)?;
     let not_a_key = |_| {
-        PkixError::Cipher(bouncycastle_core::errors::SymmetricCipherError::GenericError(
+        PKIXError::Cipher(bouncycastle_core::errors::SymmetricCipherError::GenericError(
             "not a triple-DES key",
         ))
     };

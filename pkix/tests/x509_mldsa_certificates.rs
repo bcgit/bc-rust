@@ -9,10 +9,10 @@ mod common;
 use bouncycastle_core::signature_key::VerifyingKey;
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_core::traits::PublicKey;
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::operator::KeyVerifierProvider;
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate, KeyUsage, oid};
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65,
@@ -21,9 +21,9 @@ use bouncycastle_pqc::mldsa::{
 };
 use bouncycastle_rng::DefaultRNG;
 
-fn check<A, PK, const SIG_LEN: usize, const PK_LEN: usize>(file: &str, expected: Oid<'static>)
+fn check<A, PK, const SIG_LEN: usize, const PK_LEN: usize>(file: &str, expected: OID<'static>)
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     PK: VerifyingKey<A, SIG_LEN> + PublicKey<PK_LEN>,
 {
     let Some(pem) = common::mldsa_pem(file) else { return };
@@ -66,7 +66,7 @@ where
     let cert = Certificate::from_der(&bad_signature).unwrap();
     assert!(matches!(
         cert.verify_signature(&KeyVerifierProvider::new(&pk)),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
     let mut bad_tbs = der.clone();
     let serial_at = der.windows(2).position(|w| w == [0x02, 0x14]).expect("the serial");
@@ -74,7 +74,7 @@ where
     let cert = Certificate::from_der(&bad_tbs).unwrap();
     assert!(matches!(
         cert.verify_signature(&KeyVerifierProvider::new(&pk)),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
 }
 
@@ -111,7 +111,7 @@ fn the_algorithm_must_match_the_key() {
     let (pk44, _) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert!(matches!(
         cert.verify_signature(&KeyVerifierProvider::new(&pk44)),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
 }
 
@@ -128,11 +128,11 @@ fn the_signature_value_is_the_raw_signature() {
     let mut short = vec![0u8; MLDSA65_SIG_LEN - 1];
     assert!(matches!(
         MLDSA65::signature_value_out(&signature, &mut short),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
     assert!(matches!(
         MLDSA65::signature_from_value(&value[..MLDSA65_SIG_LEN - 1], &mut back),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
     assert_eq!(MLDSA65::MAX_SIGNATURE_VALUE_LEN, MLDSA65_SIG_LEN);
 }

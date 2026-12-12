@@ -1,6 +1,6 @@
 //! The `valid_policy_tree` of RFC 5280 Section 6.1.
 
-use crate::asn1::{Oid, SequenceOf};
+use crate::asn1::{OID, SequenceOf};
 use crate::certpath::error::CertPathReason;
 use crate::x509::oid::ANY_POLICY;
 use crate::x509::{CertificatePolicies, PolicyMappings, PolicyQualifierInfo};
@@ -20,7 +20,7 @@ type Qualifiers<'a> = Option<SequenceOf<'a, PolicyQualifierInfo<'a>>>;
 /// processed.
 #[derive(Clone, Debug)]
 pub struct PolicyNode<'a> {
-    valid_policy: Oid<'a>,
+    valid_policy: OID<'a>,
     qualifiers: Qualifiers<'a>,
     depth: usize,
     parent: usize,
@@ -30,7 +30,7 @@ pub struct PolicyNode<'a> {
 
 impl<'a> PolicyNode<'a> {
     /// The policy that is valid for the path down to this node's depth.
-    pub const fn valid_policy(&self) -> &Oid<'a> {
+    pub const fn valid_policy(&self) -> &OID<'a> {
         &self.valid_policy
     }
 
@@ -87,7 +87,7 @@ impl<'a> PolicyTree<'a> {
     /// target certificate is valid for, as its own certificate names them. Where policies
     /// were mapped along the path those are the subject domain's, and the policy of the
     /// initial set that one stands for is up the tree, at the depth before the mapping.
-    pub fn policies_at(&self, depth: usize) -> impl Iterator<Item = &Oid<'a>> + '_ {
+    pub fn policies_at(&self, depth: usize) -> impl Iterator<Item = &OID<'a>> + '_ {
         self.nodes().filter(move |node| node.depth == depth).map(PolicyNode::valid_policy)
     }
 
@@ -104,7 +104,7 @@ impl<'a> PolicyTree<'a> {
             .filter_map(move |(i, node)| node.as_ref().filter(|n| n.depth == depth).map(|n| (i, n)))
     }
 
-    fn has_child(&self, parent: usize, policy: Option<&Oid<'_>>) -> bool {
+    fn has_child(&self, parent: usize, policy: Option<&OID<'_>>) -> bool {
         self.nodes.iter().take(self.len).enumerate().any(|(i, node)| {
             node.as_ref().is_some_and(|n| {
                 i != parent && n.parent == parent && policy.is_none_or(|p| n.valid_policy == *p)
@@ -115,7 +115,7 @@ impl<'a> PolicyTree<'a> {
     fn add(
         &mut self,
         parent: usize,
-        valid_policy: Oid<'a>,
+        valid_policy: OID<'a>,
         qualifiers: Qualifiers<'a>,
         depth: usize,
         mapped: bool,
@@ -137,7 +137,7 @@ impl<'a> PolicyTree<'a> {
     fn expects(
         &self,
         index: usize,
-        policy: &Oid<'_>,
+        policy: &OID<'_>,
         mappings: Option<&PolicyMappings<'a>>,
     ) -> bool {
         let Some(node) = self.node(index) else { return false };
@@ -311,7 +311,7 @@ impl<'a> PolicyTree<'a> {
     pub(in crate::certpath) fn intersect(
         &mut self,
         depth: usize,
-        initial_policies: &[Oid<'a>],
+        initial_policies: &[OID<'a>],
     ) -> Result<bool, CertPathReason> {
         // 1. and 2.: of the nodes whose parent is for anyPolicy, those for a policy that is
         // neither in the set nor anyPolicy go, and `prune` takes their descendants.

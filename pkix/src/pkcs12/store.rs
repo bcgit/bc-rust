@@ -6,9 +6,9 @@ use alloc::vec::Vec;
 
 use bouncycastle_core::key_material::SecretVec;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::operator::{AnyPrivateKey, Credential, CredentialStore};
-use crate::pkcs12::{PFX, Pkcs12Error, Pkcs12Password};
+use crate::pkcs12::{PFX, PKCS12Error, PKCS12Password};
 
 struct Entry {
     alias: String,
@@ -29,11 +29,11 @@ struct Entry {
 ///
 /// ```no_run
 /// use bouncycastle_pkix::operator::CredentialStore;
-/// use bouncycastle_pkix::pkcs12::{PfxCredentialStore, Pkcs12Password};
+/// use bouncycastle_pkix::pkcs12::{PFXCredentialStore, PKCS12Password};
 ///
 /// # fn main() -> Result<(), Box<dyn core::error::Error>> {
 /// let file = std::fs::read("server.p12")?;
-/// let store = PfxCredentialStore::from_ber(&file, &Pkcs12Password::new("password")?)?;
+/// let store = PFXCredentialStore::from_ber(&file, &PKCS12Password::new("password")?)?;
 /// for alias in store.aliases() {
 ///     let credential = store.credential(alias)?.expect("an alias the store gave");
 ///     println!("{alias}: {:?}, {credential:?}", credential.key().algorithm().algorithm);
@@ -41,20 +41,20 @@ struct Entry {
 /// # Ok(())
 /// # }
 /// ```
-pub struct PfxCredentialStore {
+pub struct PFXCredentialStore {
     entries: Vec<Entry>,
 }
 
-impl PfxCredentialStore {
+impl PFXCredentialStore {
     /// The store of the file `ber`, whose MAC is verified under `password` first and
     /// whose encrypted parts are opened with it.
     ///
     /// # Errors
     /// Those of [`PFX::from_ber`], [`PFX::verify_mac`], which is how a wrong password
     /// shows, [`PFX::private_key_info_out`] and [`PFX::certificate_chain_out`], and as
-    /// [`Pkcs12Error::Operator`] what [`AnyPrivateKey::from_private_key_info`] reports of
+    /// [`PKCS12Error::Operator`] what [`AnyPrivateKey::from_private_key_info`] reports of
     /// a key of a kind it reads that is not a valid one.
-    pub fn from_ber(ber: &[u8], password: &Pkcs12Password) -> Result<Self, Pkcs12Error> {
+    pub fn from_ber(ber: &[u8], password: &PKCS12Password) -> Result<Self, PKCS12Error> {
         // Wiped when dropped: a file with strings in segments is written again here, a key
         // bag that is not shrouded with it.
         let mut parsed = SecretVec::new(PFX::ber_scratch_len(ber.len()));
@@ -69,21 +69,21 @@ impl PfxCredentialStore {
             let info = pfx.private_key_info_out(&alias, &decryptor, &mut scratch)?;
             let key = match AnyPrivateKey::from_private_key_info(&info) {
                 Ok(key) => Box::new(key),
-                Err(PkixError::UnsupportedKeyAlgorithm) => continue,
+                Err(PKIXError::UnsupportedKeyAlgorithm) => continue,
                 Err(e) => return Err(e.into()),
             };
             let certificates = match pfx.certificate_chain_out(&alias, &decryptor, &mut scratch) {
                 Ok(chain) => chain.as_bytes().to_vec(),
-                Err(Pkcs12Error::CertificateNotFound) => Vec::new(),
+                Err(PKCS12Error::CertificateNotFound) => Vec::new(),
                 Err(e) => return Err(e),
             };
             entries.push(Entry { alias, key, certificates });
         }
-        Ok(PfxCredentialStore { entries })
+        Ok(PFXCredentialStore { entries })
     }
 }
 
-impl PfxCredentialStore {
+impl PFXCredentialStore {
     /// The alias of each entry, in the file's order.
     pub fn aliases(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|entry| entry.alias.as_str())
@@ -96,20 +96,20 @@ impl PfxCredentialStore {
     }
 }
 
-impl CredentialStore for PfxCredentialStore {
-    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PkixError> {
+impl CredentialStore for PFXCredentialStore {
+    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PKIXError> {
         self.aliases().for_each(visit);
         Ok(())
     }
 
-    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PkixError> {
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PKIXError> {
         let entry = self.entries.iter().find(|entry| entry.alias == alias);
         Ok(entry.map(|entry| Credential::new(&*entry.key, &entry.certificates)))
     }
 }
 
 /// The aliases: nothing of the keys.
-impl core::fmt::Debug for PfxCredentialStore {
+impl core::fmt::Debug for PFXCredentialStore {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_list().entries(self.aliases()).finish()
     }

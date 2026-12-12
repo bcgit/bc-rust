@@ -120,7 +120,7 @@ fn native_integer_fields() {
 fn booleans_and_null() {
     assert!(both::<bool>(h("01 01 FF")));
     assert!(!both::<bool>(h("01 01 00")));
-    assert!(ber_only::<bool>(h("01 01 01"), ErrorKind::InvalidValue(ValueError::BooleanNotDer)));
+    assert!(ber_only::<bool>(h("01 01 01"), ErrorKind::InvalidValue(ValueError::BooleanNotDER)));
     invalid::<bool>(h("01 00"), ValueError::BooleanLength);
     invalid::<bool>(h("01 02 FF FF"), ValueError::BooleanLength);
     both::<Null>(h("05 00"));
@@ -130,22 +130,22 @@ fn booleans_and_null() {
 
 #[test]
 fn object_identifiers() {
-    let oid = both::<Oid>(h("06 06 2A 86 48 86 F7 0D"));
+    let oid = both::<OID>(h("06 06 2A 86 48 86 F7 0D"));
     assert_eq!(oid.arcs().collect::<Vec<_>>(), [1, 2, 840, 113549]);
     assert_eq!(oid.to_string(), "1.2.840.113549");
-    let rel = both::<RelOid>(h("0D 05 81 FD 59 03 02"));
+    let rel = both::<RelativeOID>(h("0D 05 81 FD 59 03 02"));
     assert_eq!(rel.arcs().collect::<Vec<_>>(), [32473, 3, 2]);
-    assert_eq!(both::<Oid>(h("06 03 55 04 03")).arcs().collect::<Vec<_>>(), [2, 5, 4, 3]);
-    assert_eq!(both::<Oid>(h("06 01 00")).arcs().collect::<Vec<_>>(), [0, 0]);
-    assert_eq!(both::<Oid>(h("06 01 50")).arcs().collect::<Vec<_>>(), [2, 0]);
+    assert_eq!(both::<OID>(h("06 03 55 04 03")).arcs().collect::<Vec<_>>(), [2, 5, 4, 3]);
+    assert_eq!(both::<OID>(h("06 01 00")).arcs().collect::<Vec<_>>(), [0, 0]);
+    assert_eq!(both::<OID>(h("06 01 50")).arcs().collect::<Vec<_>>(), [2, 0]);
     // UUID arcs under 2.25 need 128 bits.
     let mut buf = [0u8; 32];
-    let uuid = Oid::from_arcs(&[2, 25, u128::MAX - 100], &mut buf).unwrap();
+    let uuid = OID::from_arcs(&[2, 25, u128::MAX - 100], &mut buf).unwrap();
     assert_eq!(uuid.arcs().collect::<Vec<_>>(), [2, 25, u128::MAX - 100]);
-    invalid::<Oid>(h("06 00"), ValueError::OidEmpty);
-    invalid::<Oid>(h("06 03 2A 80 01"), ValueError::OidNotMinimal);
-    invalid::<Oid>(h("06 02 2A 86"), ValueError::OidTruncated);
-    invalid::<RelOid>(h("0D 00"), ValueError::OidEmpty);
+    invalid::<OID>(h("06 00"), ValueError::OIDEmpty);
+    invalid::<OID>(h("06 03 2A 80 01"), ValueError::OIDNotMinimal);
+    invalid::<OID>(h("06 02 2A 86"), ValueError::OIDTruncated);
+    invalid::<RelativeOID>(h("0D 00"), ValueError::OIDEmpty);
     let mut too_big = vec![0x06, 0x16, 0x2A];
     too_big.extend([
         0x82, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
@@ -154,22 +154,22 @@ fn object_identifiers() {
     too_big.truncate(2 + 0x16.min(too_big.len() - 2));
     let len = too_big.len() - 2;
     too_big[1] = len as u8;
-    invalid::<Oid>(&too_big, ValueError::OidArcTooLarge);
+    invalid::<OID>(&too_big, ValueError::OIDArcTooLarge);
     // First arc combinations.
     for arcs in [&[3u128, 1][..], &[0, 40], &[1, 40], &[1][..]] {
-        let e = Oid::from_arcs(arcs, &mut buf).unwrap_err();
-        assert_eq!(e.kind(), &ErrorKind::InvalidValue(ValueError::OidFirstArc));
+        let e = OID::from_arcs(arcs, &mut buf).unwrap_err();
+        assert_eq!(e.kind(), &ErrorKind::InvalidValue(ValueError::OIDFirstArc));
     }
     assert_eq!(
-        Oid::from_arcs(&[], &mut buf).unwrap_err().kind(),
-        &ErrorKind::InvalidValue(ValueError::OidEmpty)
+        OID::from_arcs(&[], &mut buf).unwrap_err().kind(),
+        &ErrorKind::InvalidValue(ValueError::OIDEmpty)
     );
-    assert!(Oid::from_arcs(&[1, 39, 5], &mut buf).is_ok());
-    let e = Oid::from_arcs(&[2, 999, 1_000_000], &mut buf[..2]).unwrap_err();
+    assert!(OID::from_arcs(&[1, 39, 5], &mut buf).is_ok());
+    let e = OID::from_arcs(&[2, 999, 1_000_000], &mut buf[..2]).unwrap_err();
     assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }));
     // Equality and hashing are byte comparisons.
-    assert_eq!(Oid::new(&[0x2A]).unwrap(), Oid::new(&[0x2A]).unwrap());
-    const OID: Oid<'static> = match Oid::new(&[0x55, 0x04, 0x03]) {
+    assert_eq!(OID::new(&[0x2A]).unwrap(), OID::new(&[0x2A]).unwrap());
+    const OID: OID<'static> = match OID::new(&[0x55, 0x04, 0x03]) {
         Ok(o) => o,
         Err(_) => panic!(),
     };
@@ -226,27 +226,27 @@ fn octet_and_character_strings() {
         );
     }
     assert_eq!(
-        both::<Ia5String>(h("16 11 74 65 73 74 31 40 65 78 61 6D 70 6C 65 2E 63 6F 6D")).as_str(),
+        both::<IA5String>(h("16 11 74 65 73 74 31 40 65 78 61 6D 70 6C 65 2E 63 6F 6D")).as_str(),
         "test1@example.com"
     );
     assert_eq!(
         both::<PrintableString>(h("13 0B 54 65 73 74 20 55 73 65 72 20 31")).as_str(),
         "Test User 1"
     );
-    assert_eq!(both::<Utf8String>(h("0C 09 ED 95 9C EA B5 AD EC 96 B4")).as_str(), "한국어");
+    assert_eq!(both::<UTF8String>(h("0C 09 ED 95 9C EA B5 AD EC 96 B4")).as_str(), "한국어");
     invalid::<PrintableString>(h("13 01 40"), ValueError::NotInAlphabet);
     invalid::<PrintableString>(h("13 01 2A"), ValueError::NotInAlphabet);
-    invalid::<Ia5String>(h("16 01 80"), ValueError::NotInAlphabet);
+    invalid::<IA5String>(h("16 01 80"), ValueError::NotInAlphabet);
     invalid::<VisibleString>(h("1A 01 1F"), ValueError::NotInAlphabet);
     invalid::<VisibleString>(h("1A 01 7F"), ValueError::NotInAlphabet);
     invalid::<NumericString>(h("12 01 41"), ValueError::NotInAlphabet);
     assert_eq!(both::<NumericString>(h("12 04 31 20 32 39")).as_str(), "1 29");
-    invalid::<Utf8String>(h("0C 02 C3 28"), ValueError::InvalidCharacterEncoding);
-    invalid::<Utf8String>(h("0C 03 ED A0 80"), ValueError::InvalidCharacterEncoding);
-    let bmp = both::<BmpString>(h("1E 04 00 41 20 AC"));
+    invalid::<UTF8String>(h("0C 02 C3 28"), ValueError::InvalidCharacterEncoding);
+    invalid::<UTF8String>(h("0C 03 ED A0 80"), ValueError::InvalidCharacterEncoding);
+    let bmp = both::<BMPString>(h("1E 04 00 41 20 AC"));
     assert_eq!(bmp.chars().collect::<Result<String, _>>().unwrap(), "A€");
-    invalid::<BmpString>(h("1E 03 00 41 20"), ValueError::InvalidLength);
-    invalid::<BmpString>(h("1E 02 D8 00"), ValueError::InvalidCharacterEncoding);
+    invalid::<BMPString>(h("1E 03 00 41 20"), ValueError::InvalidLength);
+    invalid::<BMPString>(h("1E 02 D8 00"), ValueError::InvalidCharacterEncoding);
     let uni = both::<UniversalString>(h("1C 08 00 00 00 41 00 01 F6 00"));
     assert_eq!(uni.chars().collect::<Result<String, _>>().unwrap(), "A\u{1F600}");
     invalid::<UniversalString>(h("1C 06 00 00 00 41 00 00"), ValueError::InvalidLength);
@@ -258,7 +258,7 @@ fn octet_and_character_strings() {
 fn check_utc(hx: &str, expected: Option<(u16, u8, u8, u8, u8, u8)>) {
     let bytes = hex(hx);
     for config in [Config::BER, Config::DER] {
-        match (dec::<UtcTime>(&bytes, &config), expected) {
+        match (dec::<UTCTime>(&bytes, &config), expected) {
             (Ok(t), Some(e)) => {
                 assert_eq!((t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()), e)
             }
@@ -269,13 +269,13 @@ fn check_utc(hx: &str, expected: Option<(u16, u8, u8, u8, u8, u8)>) {
         }
     }
     if expected.is_some() {
-        assert_eq!(enc(&dec::<UtcTime>(&bytes, &Config::DER).unwrap()), bytes);
+        assert_eq!(enc(&dec::<UTCTime>(&bytes, &Config::DER).unwrap()), bytes);
     }
 }
 
 #[test]
 fn times() {
-    let t = both::<UtcTime>(h("17 0D 39 31 30 35 30 36 32 33 34 35 34 30 5A"));
+    let t = both::<UTCTime>(h("17 0D 39 31 30 35 30 36 32 33 34 35 34 30 5A"));
     assert_eq!(
         (t.year(), t.month(), t.day(), t.hour(), t.minute(), t.second()),
         (1991, 5, 6, 23, 45, 40)
@@ -336,9 +336,9 @@ fn times() {
 
 #[test]
 fn time_constructors_check_the_calendar() {
-    let t = UtcTime::new(1991, 5, 6, 23, 45, 40).unwrap();
+    let t = UTCTime::new(1991, 5, 6, 23, 45, 40).unwrap();
     assert_eq!(enc(&t), hex("17 0D 39 31 30 35 30 36 32 33 34 35 34 30 5A"));
-    assert_eq!(dec::<UtcTime>(&enc(&t), &Config::DER).unwrap(), t);
+    assert_eq!(dec::<UTCTime>(&enc(&t), &Config::DER).unwrap(), t);
     let g = GeneralizedTime::new(9999, 12, 31, 23, 59, 59, 0).unwrap();
     assert_eq!(enc(&g), hex("18 0F 39 39 39 39 31 32 33 31 32 33 35 39 35 39 5A"));
     assert_eq!(dec::<GeneralizedTime>(&enc(&g), &Config::DER).unwrap(), g);
@@ -347,11 +347,11 @@ fn time_constructors_check_the_calendar() {
         510_000_000
     );
 
-    assert_eq!(UtcTime::new(1991, 5, 6, 24, 0, 0), Err(ValueError::InvalidTime));
-    assert_eq!(UtcTime::new(1991, 4, 31, 0, 0, 0), Err(ValueError::InvalidTime));
-    assert_eq!(UtcTime::new(1949, 12, 31, 23, 59, 59), Err(ValueError::InvalidTime));
-    assert_eq!(UtcTime::new(2050, 1, 1, 0, 0, 0), Err(ValueError::InvalidTime));
-    assert!(UtcTime::new(2000, 2, 29, 0, 0, 0).is_ok());
+    assert_eq!(UTCTime::new(1991, 5, 6, 24, 0, 0), Err(ValueError::InvalidTime));
+    assert_eq!(UTCTime::new(1991, 4, 31, 0, 0, 0), Err(ValueError::InvalidTime));
+    assert_eq!(UTCTime::new(1949, 12, 31, 23, 59, 59), Err(ValueError::InvalidTime));
+    assert_eq!(UTCTime::new(2050, 1, 1, 0, 0, 0), Err(ValueError::InvalidTime));
+    assert!(UTCTime::new(2000, 2, 29, 0, 0, 0).is_ok());
     assert_eq!(GeneralizedTime::new(2020, 1, 1, 24, 0, 0, 0), Err(ValueError::InvalidTime));
     assert_eq!(GeneralizedTime::new(2021, 4, 31, 0, 0, 0, 0), Err(ValueError::InvalidTime));
     assert_eq!(GeneralizedTime::new(1900, 2, 29, 0, 0, 0, 0), Err(ValueError::InvalidTime));
@@ -364,7 +364,7 @@ fn time_constructors_check_the_calendar() {
 
 #[test]
 fn time_encoded_len_matches_encoding() {
-    let t = UtcTime::new(1991, 5, 6, 23, 45, 40).unwrap();
+    let t = UTCTime::new(1991, 5, 6, 23, 45, 40).unwrap();
     assert_eq!(t.encoded_len().unwrap(), 15);
     assert_eq!(enc(&t).len(), 15);
     for (nanos, content_len) in
@@ -401,7 +401,7 @@ fn ber_only_time_forms_are_rejected() {
         for config in [Config::BER, Config::DER] {
             let tag = bytes[0];
             let kind = if tag == 0x17 {
-                dec::<UtcTime>(&bytes, &config).unwrap_err().kind().clone()
+                dec::<UTCTime>(&bytes, &config).unwrap_err().kind().clone()
             } else {
                 dec::<GeneralizedTime>(&bytes, &config).unwrap_err().kind().clone()
             };
@@ -414,22 +414,22 @@ fn ber_only_time_forms_are_rejected() {
 fn constructed_times_decode_by_copying_segments() {
     // UTCTime 910506234540Z split over two OCTET STRING segments.
     let bytes = hex("37 80 04 04 39 31 30 35 04 09 30 36 32 33 34 35 34 30 5A 00 00");
-    let t = dec::<UtcTime>(&bytes, &Config::BER).unwrap();
+    let t = dec::<UTCTime>(&bytes, &Config::BER).unwrap();
     assert_eq!((t.year(), t.month(), t.second()), (1991, 5, 40));
     assert_eq!(
-        dec::<UtcTime>(&bytes, &Config::DER).unwrap_err().kind(),
+        dec::<UTCTime>(&bytes, &Config::DER).unwrap_err().kind(),
         &ErrorKind::ConstructedNotAllowed
     );
     let nested = hex("37 80 04 04 39 31 30 35 24 80 04 09 30 36 32 33 34 35 34 30 5A 00 00 00 00");
-    assert_eq!(dec::<UtcTime>(&nested, &Config::BER).unwrap().second(), 40);
+    assert_eq!(dec::<UTCTime>(&nested, &Config::BER).unwrap().second(), 40);
     let implicit = hex("A0 80 04 04 39 31 30 35 04 09 30 36 32 33 34 35 34 30 5A 00 00");
-    assert_eq!(dec::<Implicit<0, UtcTime>>(&implicit, &Config::BER).unwrap().0.second(), 40);
+    assert_eq!(dec::<Implicit<0, UTCTime>>(&implicit, &Config::BER).unwrap().0.second(), 40);
     let wrong = |found| ErrorKind::UnexpectedTag { expected: Some(Tag::OCTET_STRING), found };
     let repeated = hex("37 80 17 04 39 31 30 35 17 09 30 36 32 33 34 35 34 30 5A 00 00");
-    assert_eq!(dec::<UtcTime>(&repeated, &Config::BER).unwrap_err().kind(), &wrong(Tag::UTC_TIME));
+    assert_eq!(dec::<UTCTime>(&repeated, &Config::BER).unwrap_err().kind(), &wrong(Tag::UTC_TIME));
     let repeated = hex("A0 80 80 04 39 31 30 35 80 09 30 36 32 33 34 35 34 30 5A 00 00");
     assert_eq!(
-        dec::<Implicit<0, UtcTime>>(&repeated, &Config::BER).unwrap_err().kind(),
+        dec::<Implicit<0, UTCTime>>(&repeated, &Config::BER).unwrap_err().kind(),
         &wrong(Tag::context(0))
     );
 }
@@ -451,7 +451,7 @@ fn error_offsets_are_absolute() {
 
 #[test]
 fn size_and_range_traits_use_characters() {
-    let s = Utf8String::new("한국어");
+    let s = UTF8String::new("한국어");
     assert_eq!(s.constraint_size(), 3);
     assert_eq!(BitString::new(6, &[0, 0, 0]).unwrap().constraint_size(), 18);
 }

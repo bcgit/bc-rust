@@ -13,9 +13,9 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSA;
 use bouncycastle_ec::ecdsa::der;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignerIdentifier, oid};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::x509::oid as x509_oid;
 use bouncycastle_rng::DefaultRNG;
 use common::{algorithm, oid as oid_tlv, seq, set, tlv};
@@ -112,15 +112,15 @@ fn a_signer_with_signed_attributes_verifies() {
     let (other, _) = keys();
     assert!(matches!(
         signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&other)),
-        Err(CmsError::Signature(_))
+        Err(CMSError::Signature(_))
     ));
     assert_eq!(
         signer.verify::<SHA512, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     );
     assert_eq!(
         signer.verify::<SHA256, _>(&oid::ID_DATA, b"other", &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     );
     // The same signer verifies the content given externally too.
     let detached = message(&signer_info(&sk, Some(&contents), &[]), None);
@@ -146,7 +146,7 @@ fn null_digest_parameters_are_accepted() {
     let signer = signed.signers().next().unwrap().unwrap();
     assert_eq!(
         signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     );
 }
 
@@ -160,7 +160,7 @@ fn a_signer_without_signed_attributes_signs_the_content() {
     signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)).unwrap();
     assert!(matches!(
         signer.verify::<SHA256, _>(&oid::ID_DATA, b"other", &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::Signature(_))
+        Err(CMSError::Signature(_))
     ));
     // The signature algorithm must be the one asked for.
     assert_eq!(
@@ -171,7 +171,7 @@ fn a_signer_without_signed_attributes_signs_the_content() {
                 &ECDSAPublicKey::<P256, SHA512>::from_bytes(&pk.encode()).unwrap()
             )
         ),
-        Err(CmsError::SignatureAlgorithmMismatch)
+        Err(CMSError::SignatureAlgorithmMismatch)
     );
     assert_eq!(Algorithm::MAX_SIGNATURE_VALUE_LEN, der::max_len(32));
 }

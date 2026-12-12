@@ -21,7 +21,7 @@ fn the_crls_of_a_signed_data_are_certificate_lists() {
     assert_eq!(signed_data.signers().count(), 0);
     assert_eq!(signed_data.certificates().count(), 1);
     let choices: Vec<_> = signed_data.crls.as_ref().unwrap().iter().map(|c| c.unwrap()).collect();
-    assert!(matches!(choices.as_slice(), [RevocationInfoChoice::Crl(_)]));
+    assert!(matches!(choices.as_slice(), [RevocationInfoChoice::CRL(_)]));
 
     let crls: Vec<_> = signed_data.crls().map(|crl| crl.unwrap()).collect();
     assert_eq!(crls.len(), 1);

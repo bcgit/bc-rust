@@ -5,7 +5,7 @@
 //! taken from the text of `PKITS.pdf`.
 #![cfg(all(feature = "rsa", feature = "std"))]
 
-use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathValidator, PKIXBuilderParameters,
     PKIXParameters, TrustAnchor, X509CertSelector,
@@ -44,7 +44,7 @@ fn read(kind: &str, name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-fn policy(n: u8) -> Oid<'static> {
+fn policy(n: u8) -> OID<'static> {
     // 2.16.840.1.101.3.2.1.48.n
     const POLICIES: [[u8; 9]; 6] = {
         let mut all = [[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x02, 0x01, 0x30]; 6];
@@ -65,7 +65,7 @@ fn policy(n: u8) -> Oid<'static> {
         }
         all
     };
-    Oid::new(&ENCODED[usize::from(n) - 1]).unwrap()
+    OID::new(&ENCODED[usize::from(n) - 1]).unwrap()
 }
 
 struct Outcomes {

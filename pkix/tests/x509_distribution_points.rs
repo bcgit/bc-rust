@@ -7,8 +7,8 @@
 //! the CRL's issuing distribution point is critical, for user certificates only and two
 //! reasons.
 
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Config, Ia5String, SliceReader, Utf8String, encode_to_slice};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Config, IA5String, SliceReader, UTF8String, encode_to_slice};
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::x509::{
     AttributeTypeAndValue, AttributeValue, CRLDistributionPoints, Certificate, CertificateList,
@@ -57,7 +57,7 @@ fn der(text: &str, expected: &str) -> Vec<u8> {
 }
 
 fn uri(text: &str) -> GeneralName<'_> {
-    GeneralName::UniformResourceIdentifier(Ia5String::new(text).unwrap())
+    GeneralName::UniformResourceIdentifier(IA5String::new(text).unwrap())
 }
 
 fn uris(point: &DistributionPoint<'_>) -> Vec<String> {
@@ -128,7 +128,7 @@ fn built_values_encode_as_openssl_encoded_them() {
 
     let cn = [AttributeTypeAndValue {
         r#type: oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("CRL test CA")),
+        value: AttributeValue::UTF8String(UTF8String::new("CRL test CA")),
     }];
     let mut name_scratch = [0u8; 64];
     let issuer = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -219,7 +219,7 @@ fn reason_flags_are_masks_in_shortest_der() {
         let mut bits = [0u8; 2];
         assert!(matches!(
             ReasonFlags::from_bits(stray, &mut bits),
-            Err(PkixError::InvalidForCreation(_))
+            Err(PKIXError::InvalidForCreation(_))
         ));
     }
 }
@@ -273,12 +273,12 @@ fn what_the_profile_forbids_is_refused() {
 #[test]
 fn general_names_round_trip() {
     let cases: [(&[u8], &str); 8] = [
-        (&[0x81, 0x03, b'a', b'@', b'b'], "Rfc822Name"),
-        (&[0x82, 0x03, b'a', b'.', b'b'], "DnsName"),
+        (&[0x81, 0x03, b'a', b'@', b'b'], "RFC822Name"),
+        (&[0x82, 0x03, b'a', b'.', b'b'], "DNSName"),
         (&[0xA4, 0x02, 0x30, 0x00], "DirectoryName"),
         (&[0x86, 0x03, b'x', b':', b'y'], "UniformResourceIdentifier"),
-        (&[0x87, 0x04, 192, 0, 2, 1], "IpAddress"),
-        (&[0x88, 0x03, 0x2A, 0x03, 0x04], "RegisteredId"),
+        (&[0x87, 0x04, 192, 0, 2, 1], "IPAddress"),
+        (&[0x88, 0x03, 0x2A, 0x03, 0x04], "RegisteredID"),
         // otherName [0] { OID 1.2.3.4, [0] EXPLICIT NULL }.
         (&[0xA0, 0x09, 0x06, 0x03, 0x2A, 0x03, 0x04, 0xA0, 0x02, 0x05, 0x00], "OtherName"),
         // x400Address [3] {}: kept as encoded.

@@ -80,7 +80,7 @@ const RENDER_CAP: usize = 32;
 
 // `Render::push` relies on every rendering fitting.
 const _: () = assert!(
-    <UtcTime as ContentCodec<'static>>::MAX_COPY_LEN <= RENDER_CAP
+    <UTCTime as ContentCodec<'static>>::MAX_COPY_LEN <= RENDER_CAP
         && <GeneralizedTime as ContentCodec<'static>>::MAX_COPY_LEN <= RENDER_CAP
 );
 
@@ -123,7 +123,7 @@ impl Render {
 /// so `000229` is valid and `970229` is not), hour 0–23, minute 0–59 and second 0–59.
 /// Only `YYMMDDHHMMSSZ` is accepted, under BER as well as DER.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub struct UtcTime {
+pub struct UTCTime {
     year: u16,
     month: u8,
     day: u8,
@@ -132,7 +132,7 @@ pub struct UtcTime {
     second: u8,
 }
 
-impl UtcTime {
+impl UTCTime {
     /// The four-digit year, 1950 through 2049.
     pub const fn year(&self) -> u16 {
         self.year
@@ -180,7 +180,7 @@ impl UtcTime {
             return Err(ValueError::InvalidTime);
         }
         check_fields(year, month, day, hour, minute, second)?;
-        Ok(UtcTime { year, month, day, hour, minute, second })
+        Ok(UTCTime { year, month, day, hour, minute, second })
     }
 
     /// Parses `YYMMDDHHMMSSZ`, the only form accepted under BER as well as DER.
@@ -198,7 +198,7 @@ impl UtcTime {
         }
         cur.finish()?;
         check_fields(year, month, day, hour, minute, second)?;
-        Ok(UtcTime { year, month, day, hour, minute, second })
+        Ok(UTCTime { year, month, day, hour, minute, second })
     }
 
     /// `YYMMDDHHMMSSZ`.
@@ -213,18 +213,18 @@ impl UtcTime {
     }
 }
 
-fixed_tag!(UtcTime, Tag::UTC_TIME);
+fixed_tag!(UTCTime, Tag::UTC_TIME);
 
-impl<'a> ContentCodec<'a> for UtcTime {
+impl<'a> ContentCodec<'a> for UTCTime {
     /// `YYMMDDHHMMSSZ`.
     const MAX_COPY_LEN: usize = 13;
 
     fn decode_content(content: &'a [u8], _: Rules) -> Result<Self, ValueError> {
-        UtcTime::parse(content)
+        UTCTime::parse(content)
     }
 
     fn decode_from_copy(content: &[u8], _: Rules) -> Result<Self, ValueError> {
-        UtcTime::parse(content)
+        UTCTime::parse(content)
     }
 
     fn content_len(&self) -> usize {
@@ -328,7 +328,7 @@ impl GeneralizedTime {
                 last = cur.take().unwrap_or(b'0');
                 nanos += u32::from(last - b'0') * 10u32.pow(9 - digits);
             }
-            if digits == 0 || (rules == Rules::Der && last == b'0') {
+            if digits == 0 || (rules == Rules::DER && last == b'0') {
                 return Err(ValueError::InvalidTime);
             }
         }

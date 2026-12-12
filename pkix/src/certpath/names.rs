@@ -1,7 +1,7 @@
 //! Name comparison (RFC 5280 Section 7.1) and the subtrees of the name constraints
 //! extension (Section 4.2.1.10).
 
-use crate::asn1::Ia5String;
+use crate::asn1::IA5String;
 use crate::certpath::error::CertPathReason;
 pub(in crate::certpath) use crate::x509::name_match::{names_match, rdns_match, starts_with};
 use crate::x509::oid::ID_EMAIL_ADDRESS;
@@ -163,22 +163,22 @@ fn within(
         (GeneralName::DirectoryName(name), GeneralName::DirectoryName(base)) => {
             starts_with(name, base)
         }
-        (GeneralName::DnsName(name), GeneralName::DnsName(base)) => {
+        (GeneralName::DNSName(name), GeneralName::DNSName(base)) => {
             dns_within(name.as_str(), base.as_str(), excluded)?
         }
-        (GeneralName::Rfc822Name(name), GeneralName::Rfc822Name(base)) => {
+        (GeneralName::RFC822Name(name), GeneralName::RFC822Name(base)) => {
             rfc822_within(name.as_str(), base.as_str())?
         }
         (
             GeneralName::UniformResourceIdentifier(name),
             GeneralName::UniformResourceIdentifier(base),
         ) => host_within(uri_host(name.as_str())?, base.as_str())?,
-        (GeneralName::IpAddress(name), GeneralName::IpAddress(base)) => {
+        (GeneralName::IPAddress(name), GeneralName::IPAddress(base)) => {
             ip_within(name.as_bytes(), base.as_bytes())?
         }
         (GeneralName::OtherName(_), GeneralName::OtherName(_))
-        | (GeneralName::EdiPartyName(_), GeneralName::EdiPartyName(_))
-        | (GeneralName::RegisteredId(_), GeneralName::RegisteredId(_)) => {
+        | (GeneralName::EDIPartyName(_), GeneralName::EDIPartyName(_))
+        | (GeneralName::RegisteredID(_), GeneralName::RegisteredID(_)) => {
             return Err(CertPathReason::InvalidName);
         }
         (GeneralName::Unknown(name), GeneralName::Unknown(base))
@@ -234,7 +234,7 @@ fn constrains_rfc822(constraints: &NameConstraints<'_>) -> Result<bool, CertPath
     let lists = [&constraints.permitted_subtrees, &constraints.excluded_subtrees];
     for subtree in lists.into_iter().flatten().flat_map(|subtrees| subtrees.iter()) {
         let subtree = subtree.map_err(|e| CertPathReason::Malformed(e.into()))?;
-        if matches!(subtree.base, GeneralName::Rfc822Name(_)) {
+        if matches!(subtree.base, GeneralName::RFC822Name(_)) {
             return Ok(true);
         }
     }
@@ -256,7 +256,7 @@ pub(in crate::certpath) fn check_certificate(
     certificate: &Certificate<'_>,
     constraints: &NameConstraints<'_>,
 ) -> Result<(), CertPathReason> {
-    let malformed = |e: crate::PkixError| CertPathReason::Malformed(e);
+    let malformed = |e: crate::PKIXError| CertPathReason::Malformed(e);
     let subject = &certificate.tbs().subject;
     if !subject.is_empty() {
         check_name(&GeneralName::DirectoryName(subject.clone()), constraints)?;
@@ -268,7 +268,7 @@ pub(in crate::certpath) fn check_certificate(
     let mut has_address = false;
     for name in alt_names.iter().flat_map(|names| names.iter()) {
         let name = name.map_err(|e| malformed(e.into()))?;
-        has_address |= matches!(name, GeneralName::Rfc822Name(_));
+        has_address |= matches!(name, GeneralName::RFC822Name(_));
         check_name(&name, constraints)?;
     }
     if has_address || !constrains_rfc822(constraints)? {
@@ -281,9 +281,9 @@ pub(in crate::certpath) fn check_certificate(
                 continue;
             }
             // An address in a string type that is not IA5String is compared as its text.
-            let address = attribute.value.as_str().and_then(|text| Ia5String::new(text).ok());
+            let address = attribute.value.as_str().and_then(|text| IA5String::new(text).ok());
             let Some(address) = address else { return Err(CertPathReason::InvalidName) };
-            check_name(&GeneralName::Rfc822Name(address), constraints)?;
+            check_name(&GeneralName::RFC822Name(address), constraints)?;
         }
     }
     Ok(())

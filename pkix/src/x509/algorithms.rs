@@ -3,7 +3,7 @@
 //! and RSA keys, under `rsaEncryption` or `id-RSASSA-PSS` (feature `rsa`). The algorithms'
 //! identifiers are bound in [`crate::operator::algorithms`].
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::x509::certificate::SubjectPublicKeyInfo;
 
 /// A public key type that can be read out of a `SubjectPublicKeyInfo`: the algorithm
@@ -23,20 +23,20 @@ pub trait SubjectPublicKey: Sized {
     /// The key in `spki`.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the algorithm or its parameters are not this key
-    /// type's, [`PkixError::Signature`] if the BIT STRING has unused bits, and the key
+    /// [`PKIXError::AlgorithmMismatch`] if the algorithm or its parameters are not this key
+    /// type's, [`PKIXError::Signature`] if the BIT STRING has unused bits, and the key
     /// type's decoding error if the octets are not a valid key.
-    fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError>;
+    fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError>;
 
     /// The key as a `SubjectPublicKeyInfo`, its encoding written into `scratch` and borrowed
     /// from it: `CertificateBuilder::self_signed(serial, name, validity,
     /// pk.to_spki(&mut scratch)?)`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] with
+    /// [`PKIXError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if
     /// `scratch` is shorter than the key's encoding.
-    fn to_spki<'s>(&self, scratch: &'s mut [u8]) -> Result<SubjectPublicKeyInfo<'s>, PkixError>;
+    fn to_spki<'s>(&self, scratch: &'s mut [u8]) -> Result<SubjectPublicKeyInfo<'s>, PKIXError>;
 
     /// [`to_spki`](Self::to_spki) into a `Vec` that is lengthened to what the key needs:
     /// an empty one will do. What it held is overwritten.
@@ -47,7 +47,7 @@ pub trait SubjectPublicKey: Sized {
     fn to_spki_vec_backed<'s>(
         &self,
         scratch: &'s mut alloc::vec::Vec<u8>,
-    ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+    ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
         if scratch.len() < Self::SPKI_SCRATCH_LEN {
             scratch.resize(Self::SPKI_SCRATCH_LEN, 0);
         }
@@ -60,7 +60,7 @@ pub trait SubjectPublicKey: Sized {
 fn encoded_into<'s, K, const PK_LEN: usize>(
     key: &K,
     scratch: &'s mut [u8],
-) -> Result<&'s [u8], PkixError>
+) -> Result<&'s [u8], PKIXError>
 where
     K: bouncycastle_core::traits::PublicKey<PK_LEN>,
 {
@@ -74,9 +74,9 @@ where
 
 /// The key octets of `spki`, which a key in whole octets has no unused bits after.
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "mlkem"))]
-fn key_octets<'a>(spki: &SubjectPublicKeyInfo<'a>) -> Result<&'a [u8], PkixError> {
+fn key_octets<'a>(spki: &SubjectPublicKeyInfo<'a>) -> Result<&'a [u8], PKIXError> {
     if spki.subject_public_key.unused_bits() != 0 {
-        return Err(PkixError::Signature(
+        return Err(PKIXError::Signature(
             bouncycastle_core::errors::SignatureError::DecodingError(
                 "the key BIT STRING has unused bits",
             ),
@@ -90,7 +90,7 @@ pub use self::ecdsa::{NamedCurve, ec_subject_public_key_info};
 #[cfg(feature = "mldsa")]
 pub use self::mldsa::ml_dsa_subject_public_key_info;
 #[cfg(feature = "mlkem")]
-pub use self::mlkem::{MlKem, ml_kem_subject_public_key_info};
+pub use self::mlkem::{MLKEMParameterSet, ml_kem_subject_public_key_info};
 #[cfg(feature = "rsa")]
 pub use self::rsa::{
     rsa_pss_public_key_from_spki, rsa_pss_subject_public_key_info, rsa_public_components_from_spki,
@@ -105,8 +105,8 @@ mod ecdsa {
     use bouncycastle_ec::ecdsa::{ECDSACurve, ECDSAHash, ECDSAPublicKey};
     use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 
-    use crate::PkixError;
-    use crate::asn1::{BitString, Oid};
+    use crate::PKIXError;
+    use crate::asn1::{BitString, OID};
     use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
     use crate::x509::certificate::{
         AlgorithmIdentifier, AlgorithmParameters, SubjectPublicKeyInfo,
@@ -122,42 +122,42 @@ mod ecdsa {
     /// Appendix A.2.1 for secp256k1).
     pub trait NamedCurve: Curve + sealed::Sealed {
         /// The curve's identifier.
-        const OID: Oid<'static>;
+        const OID: OID<'static>;
     }
 
     impl sealed::Sealed for P256 {}
     impl NamedCurve for P256 {
-        const OID: Oid<'static> = oid::SECP256R1;
+        const OID: OID<'static> = oid::SECP256R1;
     }
 
     impl sealed::Sealed for P384 {}
     impl NamedCurve for P384 {
-        const OID: Oid<'static> = oid::SECP384R1;
+        const OID: OID<'static> = oid::SECP384R1;
     }
 
     impl sealed::Sealed for P521 {}
     impl NamedCurve for P521 {
-        const OID: Oid<'static> = oid::SECP521R1;
+        const OID: OID<'static> = oid::SECP521R1;
     }
 
     impl sealed::Sealed for Secp256K1 {}
     impl NamedCurve for Secp256K1 {
-        const OID: Oid<'static> = oid::SECP256K1;
+        const OID: OID<'static> = oid::SECP256K1;
     }
 
     impl sealed::Sealed for Bp256r1 {}
     impl NamedCurve for Bp256r1 {
-        const OID: Oid<'static> = oid::BRAINPOOL_P256R1;
+        const OID: OID<'static> = oid::BRAINPOOL_P256R1;
     }
 
     impl sealed::Sealed for Bp384r1 {}
     impl NamedCurve for Bp384r1 {
-        const OID: Oid<'static> = oid::BRAINPOOL_P384R1;
+        const OID: OID<'static> = oid::BRAINPOOL_P384R1;
     }
 
     impl sealed::Sealed for Bp512r1 {}
     impl NamedCurve for Bp512r1 {
-        const OID: Oid<'static> = oid::BRAINPOOL_P512R1;
+        const OID: OID<'static> = oid::BRAINPOOL_P512R1;
     }
 
     /// The `SubjectPublicKeyInfo` of an EC public key on `C`: `id-ecPublicKey` with the
@@ -166,14 +166,14 @@ mod ecdsa {
     /// and 2.2).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `point` is empty.
+    /// [`PKIXError::ASN1`] if `point` is empty.
     pub fn ec_subject_public_key_info<C: NamedCurve>(
         point: &[u8],
-    ) -> Result<SubjectPublicKeyInfo<'_>, PkixError> {
+    ) -> Result<SubjectPublicKeyInfo<'_>, PKIXError> {
         Ok(SubjectPublicKeyInfo {
             algorithm: AlgorithmIdentifier {
                 algorithm: oid::ID_EC_PUBLIC_KEY,
-                parameters: Some(AlgorithmParameters::Oid(C::OID)),
+                parameters: Some(AlgorithmParameters::OID(C::OID)),
             },
             subject_public_key: BitString::new(0, point)?,
         })
@@ -188,11 +188,11 @@ mod ecdsa {
     {
         const SPKI_SCRATCH_LEN: usize = PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             let on_curve = spki.algorithm.algorithm == oid::ID_EC_PUBLIC_KEY
-                && matches!(&spki.algorithm.parameters, Some(AlgorithmParameters::Oid(c)) if *c == C::OID);
+                && matches!(&spki.algorithm.parameters, Some(AlgorithmParameters::OID(c)) if *c == C::OID);
             if !on_curve {
-                return Err(PkixError::AlgorithmMismatch);
+                return Err(PKIXError::AlgorithmMismatch);
             }
             Ok(Self::from_bytes(key_octets(spki)?)?)
         }
@@ -200,7 +200,7 @@ mod ecdsa {
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             ec_subject_public_key_info::<C>(encoded_into(self, scratch)?)
         }
     }
@@ -213,11 +213,11 @@ mod ecdsa {
     {
         const SPKI_SCRATCH_LEN: usize = PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             let on_curve = spki.algorithm.algorithm == oid::ID_EC_PUBLIC_KEY
-                && matches!(&spki.algorithm.parameters, Some(AlgorithmParameters::Oid(c)) if *c == C::OID);
+                && matches!(&spki.algorithm.parameters, Some(AlgorithmParameters::OID(c)) if *c == C::OID);
             if !on_curve {
-                return Err(PkixError::AlgorithmMismatch);
+                return Err(PKIXError::AlgorithmMismatch);
             }
             Ok(Self::from_bytes(key_octets(spki)?)?)
         }
@@ -225,7 +225,7 @@ mod ecdsa {
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             ec_subject_public_key_info::<C>(encoded_into(self, scratch)?)
         }
     }
@@ -237,8 +237,8 @@ mod xdh {
     use bouncycastle_ec::x448::X448PublicKey;
     use bouncycastle_ec::x25519::X25519PublicKey;
 
-    use crate::PkixError;
-    use crate::asn1::{BitString, Oid};
+    use crate::PKIXError;
+    use crate::asn1::{BitString, OID};
     use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
     use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
     use crate::x509::oid;
@@ -247,10 +247,10 @@ mod xdh {
     /// all of the OIDs, the parameters MUST be absent" (RFC 8410 Section 3).
     fn octets<'a>(
         spki: &SubjectPublicKeyInfo<'a>,
-        algorithm: Oid<'static>,
-    ) -> Result<&'a [u8], PkixError> {
+        algorithm: OID<'static>,
+    ) -> Result<&'a [u8], PKIXError> {
         if spki.algorithm != AlgorithmIdentifier::new(algorithm) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         key_octets(spki)
     }
@@ -259,14 +259,14 @@ mod xdh {
     impl SubjectPublicKey for X25519PublicKey {
         const SPKI_SCRATCH_LEN: usize = 32;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(Self::from_bytes(octets(spki, oid::ID_X25519)?)?)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_X25519),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -278,14 +278,14 @@ mod xdh {
     impl SubjectPublicKey for X448PublicKey {
         const SPKI_SCRATCH_LEN: usize = 56;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(Self::from_bytes(octets(spki, oid::ID_X448)?)?)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_X448),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -300,8 +300,8 @@ mod eddsa {
     use bouncycastle_ec::ed448::Ed448PublicKey;
     use bouncycastle_ec::ed25519::Ed25519PublicKey;
 
-    use crate::PkixError;
-    use crate::asn1::{BitString, Oid};
+    use crate::PKIXError;
+    use crate::asn1::{BitString, OID};
     use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
     use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
     use crate::x509::oid;
@@ -310,10 +310,10 @@ mod eddsa {
     /// all of the OIDs, the parameters MUST be absent" (RFC 8410 Section 3).
     fn octets<'a>(
         spki: &SubjectPublicKeyInfo<'a>,
-        algorithm: Oid<'static>,
-    ) -> Result<&'a [u8], PkixError> {
+        algorithm: OID<'static>,
+    ) -> Result<&'a [u8], PKIXError> {
         if spki.algorithm != AlgorithmIdentifier::new(algorithm) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         key_octets(spki)
     }
@@ -322,14 +322,14 @@ mod eddsa {
     impl SubjectPublicKey for Ed25519PublicKey {
         const SPKI_SCRATCH_LEN: usize = 32;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(Self::from_bytes(octets(spki, oid::ID_ED25519)?)?)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_ED25519),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -341,14 +341,14 @@ mod eddsa {
     impl SubjectPublicKey for Ed448PublicKey {
         const SPKI_SCRATCH_LEN: usize = 57;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(Self::from_bytes(octets(spki, oid::ID_ED448)?)?)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_ED448),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -362,9 +362,9 @@ mod mldsa {
     use bouncycastle_core::traits::PublicKey;
     use bouncycastle_pqc::mldsa::{MLDSA44PublicKey, MLDSA65PublicKey, MLDSA87PublicKey};
 
-    use crate::PkixError;
-    use crate::asn1::{BitString, Oid};
-    use crate::operator::algorithms::MlDsa;
+    use crate::PKIXError;
+    use crate::asn1::{BitString, OID};
+    use crate::operator::algorithms::MLDSAParameterSet;
     use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
     use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
     use crate::x509::oid;
@@ -374,10 +374,10 @@ mod mldsa {
     /// `MLDSAPublicKey::encode` gives), as the key (RFC 9881 Section 4).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `public_key` is empty.
-    pub fn ml_dsa_subject_public_key_info<A: MlDsa<SIG_LEN>, const SIG_LEN: usize>(
+    /// [`PKIXError::ASN1`] if `public_key` is empty.
+    pub fn ml_dsa_subject_public_key_info<A: MLDSAParameterSet<SIG_LEN>, const SIG_LEN: usize>(
         public_key: &[u8],
-    ) -> Result<SubjectPublicKeyInfo<'_>, PkixError> {
+    ) -> Result<SubjectPublicKeyInfo<'_>, PKIXError> {
         Ok(SubjectPublicKeyInfo {
             algorithm: AlgorithmIdentifier::new(A::ALGORITHM),
             subject_public_key: BitString::new(0, public_key)?,
@@ -389,10 +389,10 @@ mod mldsa {
     /// FIPS 204 encoding.
     fn key_from_spki<K: PublicKey<PK_LEN>, const PK_LEN: usize>(
         spki: &SubjectPublicKeyInfo<'_>,
-        algorithm: Oid<'static>,
-    ) -> Result<K, PkixError> {
+        algorithm: OID<'static>,
+    ) -> Result<K, PKIXError> {
         if spki.algorithm.algorithm != algorithm || spki.algorithm.parameters.is_some() {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         Ok(K::from_bytes(key_octets(spki)?)?)
     }
@@ -400,14 +400,14 @@ mod mldsa {
     impl SubjectPublicKey for MLDSA44PublicKey {
         const SPKI_SCRATCH_LEN: usize = bouncycastle_pqc::mldsa::MLDSA44_PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             key_from_spki(spki, oid::ID_ML_DSA_44)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_ML_DSA_44),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -418,14 +418,14 @@ mod mldsa {
     impl SubjectPublicKey for MLDSA65PublicKey {
         const SPKI_SCRATCH_LEN: usize = bouncycastle_pqc::mldsa::MLDSA65_PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             key_from_spki(spki, oid::ID_ML_DSA_65)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_ML_DSA_65),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -436,14 +436,14 @@ mod mldsa {
     impl SubjectPublicKey for MLDSA87PublicKey {
         const SPKI_SCRATCH_LEN: usize = bouncycastle_pqc::mldsa::MLDSA87_PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             key_from_spki(spki, oid::ID_ML_DSA_87)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             Ok(SubjectPublicKeyInfo {
                 algorithm: AlgorithmIdentifier::new(oid::ID_ML_DSA_87),
                 subject_public_key: BitString::new(0, encoded_into(self, scratch)?)?,
@@ -459,8 +459,8 @@ mod mlkem {
         MLKEM512, MLKEM512PublicKey, MLKEM768, MLKEM768PublicKey, MLKEM1024, MLKEM1024PublicKey,
     };
 
-    use crate::PkixError;
-    use crate::asn1::{BitString, Oid};
+    use crate::PKIXError;
+    use crate::asn1::{BitString, OID};
     use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
     use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
     use crate::x509::oid;
@@ -471,22 +471,22 @@ mod mlkem {
 
     /// One of ML-KEM-512, -768 and -1024, with the identifier of its public key (RFC 9935
     /// Section 3).
-    pub trait MlKem: sealed::Sealed {
+    pub trait MLKEMParameterSet: sealed::Sealed {
         /// `id-alg-ml-kem-*`.
-        const ALGORITHM: Oid<'static>;
+        const ALGORITHM: OID<'static>;
     }
 
     impl sealed::Sealed for MLKEM512 {}
-    impl MlKem for MLKEM512 {
-        const ALGORITHM: Oid<'static> = oid::ID_ALG_ML_KEM_512;
+    impl MLKEMParameterSet for MLKEM512 {
+        const ALGORITHM: OID<'static> = oid::ID_ALG_ML_KEM_512;
     }
     impl sealed::Sealed for MLKEM768 {}
-    impl MlKem for MLKEM768 {
-        const ALGORITHM: Oid<'static> = oid::ID_ALG_ML_KEM_768;
+    impl MLKEMParameterSet for MLKEM768 {
+        const ALGORITHM: OID<'static> = oid::ID_ALG_ML_KEM_768;
     }
     impl sealed::Sealed for MLKEM1024 {}
-    impl MlKem for MLKEM1024 {
-        const ALGORITHM: Oid<'static> = oid::ID_ALG_ML_KEM_1024;
+    impl MLKEMParameterSet for MLKEM1024 {
+        const ALGORITHM: OID<'static> = oid::ID_ALG_ML_KEM_1024;
     }
 
     /// The `SubjectPublicKeyInfo` of an ML-KEM public key: the parameter set's identifier
@@ -494,10 +494,10 @@ mod mlkem {
     /// `MLKEMPublicKey::encode` gives), as the key (RFC 9935 Section 4).
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `public_key` is empty.
-    pub fn ml_kem_subject_public_key_info<A: MlKem>(
+    /// [`PKIXError::ASN1`] if `public_key` is empty.
+    pub fn ml_kem_subject_public_key_info<A: MLKEMParameterSet>(
         public_key: &[u8],
-    ) -> Result<SubjectPublicKeyInfo<'_>, PkixError> {
+    ) -> Result<SubjectPublicKeyInfo<'_>, PKIXError> {
         Ok(SubjectPublicKeyInfo {
             algorithm: AlgorithmIdentifier::new(A::ALGORITHM),
             subject_public_key: BitString::new(0, public_key)?,
@@ -507,11 +507,11 @@ mod mlkem {
     /// The parameter set's identifier with no parameters (RFC 9935 Section 3: "The
     /// parameters field of the AlgorithmIdentifier for the ML-KEM public key MUST be
     /// absent"), and the key its FIPS 203 encoding.
-    fn key_from_spki<A: MlKem, K: PublicKey<PK_LEN>, const PK_LEN: usize>(
+    fn key_from_spki<A: MLKEMParameterSet, K: PublicKey<PK_LEN>, const PK_LEN: usize>(
         spki: &SubjectPublicKeyInfo<'_>,
-    ) -> Result<K, PkixError> {
+    ) -> Result<K, PKIXError> {
         if spki.algorithm.algorithm != A::ALGORITHM || spki.algorithm.parameters.is_some() {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         Ok(K::from_bytes(key_octets(spki)?)?)
     }
@@ -519,14 +519,14 @@ mod mlkem {
     impl SubjectPublicKey for MLKEM512PublicKey {
         const SPKI_SCRATCH_LEN: usize = bouncycastle_pqc::mlkem::MLKEM512_PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             key_from_spki::<MLKEM512, Self, { bouncycastle_pqc::mlkem::MLKEM512_PK_LEN }>(spki)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             ml_kem_subject_public_key_info::<MLKEM512>(encoded_into(self, scratch)?)
         }
     }
@@ -534,14 +534,14 @@ mod mlkem {
     impl SubjectPublicKey for MLKEM768PublicKey {
         const SPKI_SCRATCH_LEN: usize = bouncycastle_pqc::mlkem::MLKEM768_PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             key_from_spki::<MLKEM768, Self, { bouncycastle_pqc::mlkem::MLKEM768_PK_LEN }>(spki)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             ml_kem_subject_public_key_info::<MLKEM768>(encoded_into(self, scratch)?)
         }
     }
@@ -549,14 +549,14 @@ mod mlkem {
     impl SubjectPublicKey for MLKEM1024PublicKey {
         const SPKI_SCRATCH_LEN: usize = bouncycastle_pqc::mlkem::MLKEM1024_PK_LEN;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             key_from_spki::<MLKEM1024, Self, { bouncycastle_pqc::mlkem::MLKEM1024_PK_LEN }>(spki)
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             ml_kem_subject_public_key_info::<MLKEM1024>(encoded_into(self, scratch)?)
         }
     }
@@ -571,10 +571,10 @@ mod rsa {
     };
     use bouncycastle_utils::secret::ZeroizablePrimitive;
 
-    use crate::PkixError;
+    use crate::PKIXError;
     use crate::asn1::{Asn1, BitString, Config, Int, Null, decode_from_slice, encode_to_slice};
     use crate::operator::algorithms::{
-        RsaPssHash, RsaPssParameters, RsaWithSha2, pss_identifier, pss_key_allows,
+        RSA_PSSHash, RSA_PSSParameters, RSAWithSHA2, pss_identifier, pss_key_allows,
     };
     use crate::x509::algorithms::SubjectPublicKey;
     use crate::x509::certificate::{
@@ -595,13 +595,13 @@ mod rsa {
     /// is at most `K::K_LEN + 20`.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] with
+    /// [`PKIXError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize) if
     /// `out` is too short.
     pub fn rsa_public_key_out<K: RSASize>(
         key: &RSAPublicComponents<K>,
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         // An INTEGER is two's complement, so the modulus, whose top bit a key of size `K`
         // always has set, takes a leading zero octet. The key's own encoding is eight octets
         // longer than the modulus, which is the room for it.
@@ -630,10 +630,10 @@ mod rsa {
     /// key.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `rsa_public_key` is empty.
+    /// [`PKIXError::ASN1`] if `rsa_public_key` is empty.
     pub fn rsa_subject_public_key_info(
         rsa_public_key: &[u8],
-    ) -> Result<SubjectPublicKeyInfo<'_>, PkixError> {
+    ) -> Result<SubjectPublicKeyInfo<'_>, PKIXError> {
         Ok(SubjectPublicKeyInfo {
             algorithm: AlgorithmIdentifier {
                 algorithm: oid::RSA_ENCRYPTION,
@@ -648,26 +648,26 @@ mod rsa {
     /// `RSAPublicKey` in whole octets. `into_key` makes it the key of a signature algorithm.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the algorithm is another or its parameters are not
-    /// NULL, [`PkixError::Asn1`] if the key is not a DER `RSAPublicKey` of non-negative
-    /// integers, and [`PkixError::Signature`] if the BIT STRING has unused bits or the
+    /// [`PKIXError::AlgorithmMismatch`] if the algorithm is another or its parameters are not
+    /// NULL, [`PKIXError::ASN1`] if the key is not a DER `RSAPublicKey` of non-negative
+    /// integers, and [`PKIXError::Signature`] if the BIT STRING has unused bits or the
     /// integers are not a valid key of size `K`.
     pub fn rsa_public_components_from_spki<K: RSASize>(
         spki: &SubjectPublicKeyInfo<'_>,
-    ) -> Result<RSAPublicComponents<K>, PkixError> {
+    ) -> Result<RSAPublicComponents<K>, PKIXError> {
         let rsa_encryption = spki.algorithm.algorithm == oid::RSA_ENCRYPTION
             && matches!(spki.algorithm.parameters, Some(AlgorithmParameters::Null(_)));
         if !rsa_encryption {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         components_from_key_bits(spki)
     }
     /// The DER `RSAPublicKey` in `spki`'s BIT STRING, whatever algorithm names it.
     fn components_from_key_bits<K: RSASize>(
         spki: &SubjectPublicKeyInfo<'_>,
-    ) -> Result<RSAPublicComponents<K>, PkixError> {
+    ) -> Result<RSAPublicComponents<K>, PKIXError> {
         if spki.subject_public_key.unused_bits() != 0 {
-            return Err(PkixError::Signature(SignatureError::DecodingError(
+            return Err(PKIXError::Signature(SignatureError::DecodingError(
                 "the key BIT STRING has unused bits",
             )));
         }
@@ -685,10 +685,10 @@ mod rsa {
     /// key. A key not so limited goes under [`rsa_subject_public_key_info`].
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `rsa_public_key` is empty.
-    pub fn rsa_pss_subject_public_key_info<H: RsaPssHash, P: RsaPssParameters<H>>(
+    /// [`PKIXError::ASN1`] if `rsa_public_key` is empty.
+    pub fn rsa_pss_subject_public_key_info<H: RSA_PSSHash, P: RSA_PSSParameters<H>>(
         rsa_public_key: &[u8],
-    ) -> Result<SubjectPublicKeyInfo<'_>, PkixError> {
+    ) -> Result<SubjectPublicKeyInfo<'_>, PKIXError> {
         Ok(SubjectPublicKeyInfo {
             algorithm: pss_identifier::<H, P>(),
             subject_public_key: BitString::new(0, rsa_public_key)?,
@@ -704,36 +704,36 @@ mod rsa {
     /// key under `rsaEncryption` is read with [`rsa_public_components_from_spki`].
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the algorithm is another or its parameters do not
+    /// [`PKIXError::AlgorithmMismatch`] if the algorithm is another or its parameters do not
     /// allow `H` and `P`, and otherwise as [`rsa_public_components_from_spki`].
     pub fn rsa_pss_public_key_from_spki<K, H, P>(
         spki: &SubjectPublicKeyInfo<'_>,
-    ) -> Result<RSAPublicKey<RSASSA_PSS<K, H, P>>, PkixError>
+    ) -> Result<RSAPublicKey<RSASSA_PSS<K, H, P>>, PKIXError>
     where
         K: RSASize,
-        H: RsaPssHash,
-        P: RsaPssParameters<H>,
+        H: RSA_PSSHash,
+        P: RSA_PSSParameters<H>,
     {
         if !pss_key_allows::<H, P>(&spki.algorithm) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         Ok(components_from_key_bits::<K>(spki)?.into_key())
     }
 
-    impl<K: RSASize, H: RsaWithSha2> SubjectPublicKey for RSAPublicKey<RSASSA_PKCS1_v1_5<K, H>>
+    impl<K: RSASize, H: RSAWithSHA2> SubjectPublicKey for RSAPublicKey<RSASSA_PKCS1_v1_5<K, H>>
     where
         RSASSA_PKCS1_v1_5<K, H>: RSASignatureAlgorithm<Size = K>,
     {
         const SPKI_SCRATCH_LEN: usize = K::K_LEN + 20;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(rsa_public_components_from_spki::<K>(spki)?.into_key())
         }
 
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             let len = rsa_public_key_out(self.components(), scratch)?;
             rsa_subject_public_key_info(scratch.get(..len).unwrap_or(&[]))
         }
@@ -742,13 +742,13 @@ mod rsa {
     impl<K, H, P> SubjectPublicKey for RSAPublicKey<RSASSA_PSS<K, H, P>>
     where
         K: RSASize,
-        H: RsaPssHash,
-        P: RsaPssParameters<H>,
+        H: RSA_PSSHash,
+        P: RSA_PSSParameters<H>,
         RSASSA_PSS<K, H, P>: RSASignatureAlgorithm<Size = K>,
     {
         const SPKI_SCRATCH_LEN: usize = K::K_LEN + 20;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             if spki.algorithm.algorithm == oid::RSA_ENCRYPTION {
                 return Ok(rsa_public_components_from_spki::<K>(spki)?.into_key());
             }
@@ -760,7 +760,7 @@ mod rsa {
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
             let len = rsa_public_key_out(self.components(), scratch)?;
             rsa_subject_public_key_info(scratch.get(..len).unwrap_or(&[]))
         }
@@ -773,19 +773,19 @@ mod rsa {
     impl<K: RSASize> SubjectPublicKey for RSAKEMPublicKey<K> {
         const SPKI_SCRATCH_LEN: usize = K::K_LEN + 20;
 
-        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
             let algorithm = &spki.algorithm;
             let rsa_encryption = algorithm.algorithm == oid::RSA_ENCRYPTION
                 && matches!(algorithm.parameters, Some(AlgorithmParameters::Null(_)));
             let oaep = algorithm.algorithm == oid::ID_RSAES_OAEP && algorithm.parameters.is_none();
             if !rsa_encryption && !oaep {
-                return Err(PkixError::AlgorithmMismatch);
+                return Err(PKIXError::AlgorithmMismatch);
             }
             // `pk.n()` and `pk.e()` of the signing components, which the key-establishment
             // key adds its exponent floor to.
             let components = components_from_key_bits::<K>(spki)?;
             RSAKEMPublicKey::new(components.n(), components.e()).map_err(|_| {
-                PkixError::Signature(SignatureError::DecodingError(
+                PKIXError::Signature(SignatureError::DecodingError(
                     "not an RSA key-establishment key",
                 ))
             })
@@ -795,8 +795,8 @@ mod rsa {
         fn to_spki<'s>(
             &self,
             scratch: &'s mut [u8],
-        ) -> Result<SubjectPublicKeyInfo<'s>, PkixError> {
-            let invalid = |_| PkixError::UnsupportedKeyAlgorithm;
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
+            let invalid = |_| PKIXError::UnsupportedKeyAlgorithm;
             let components = RSAPublicComponents::<K>::new(self.n(), self.e()).map_err(invalid)?;
             let len = rsa_public_key_out(&components, scratch)?;
             rsa_subject_public_key_info(scratch.get(..len).unwrap_or(&[]))

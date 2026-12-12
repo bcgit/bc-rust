@@ -1,13 +1,13 @@
 //! Verifying a signer, RFC 5652 Sections 5.4 and 5.6.
 
-use crate::PkixError;
-use crate::asn1::Oid;
+use crate::PKIXError;
+use crate::asn1::OID;
 use crate::operator::oid::ID_SHA1;
 use crate::operator::{ContentVerifier, ContentVerifierProvider, MAX_DIGEST_LEN, digest_as};
 use crate::x509::{AlgorithmIdentifier, oid as x509_oid};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::pkcs1;
 use crate::cms::signed_data::{SignedData, SignerInfo};
 
@@ -20,15 +20,15 @@ impl SignedData<'_> {
     /// [`WithDigest`](crate::operator::WithDigest) over it.
     ///
     /// # Errors
-    /// [`CmsError::NoEncapsulatedContent`] if the signature is external, for which
+    /// [`CMSError::NoEncapsulatedContent`] if the signature is external, for which
     /// [`verify_signer_detached`](Self::verify_signer_detached) is the call, and otherwise
-    /// as [`SignerInfo::verify`]; [`CmsError::DigestAlgorithmMismatch`] is the signer
+    /// as [`SignerInfo::verify`]; [`CMSError::DigestAlgorithmMismatch`] is the signer
     /// naming a digest the provider does not accept.
-    pub fn verify_signer<P>(&self, signer: &SignerInfo<'_>, provider: &P) -> Result<(), CmsError>
+    pub fn verify_signer<P>(&self, signer: &SignerInfo<'_>, provider: &P) -> Result<(), CMSError>
     where
         P: ContentVerifierProvider,
     {
-        let content = self.content().ok_or(CmsError::NoEncapsulatedContent)?;
+        let content = self.content().ok_or(CMSError::NoEncapsulatedContent)?;
         signer.verify_with(
             &self.encap_content_info.e_content_type,
             content,
@@ -44,19 +44,19 @@ impl SignedData<'_> {
     /// (RFC 5652 Section 5.2), with this message's content type and the provider's digest for the signer.
     ///
     /// # Errors
-    /// [`CmsError::ContentNotDetached`] if the message carries its content, and otherwise as
+    /// [`CMSError::ContentNotDetached`] if the message carries its content, and otherwise as
     /// [`verify_signer`](Self::verify_signer).
     pub fn verify_signer_detached<P>(
         &self,
         signer: &SignerInfo<'_>,
         content: &[u8],
         provider: &P,
-    ) -> Result<(), CmsError>
+    ) -> Result<(), CMSError>
     where
         P: ContentVerifierProvider,
     {
         if self.content().is_some() {
-            return Err(CmsError::ContentNotDetached);
+            return Err(CMSError::ContentNotDetached);
         }
         signer.verify_with(
             &self.encap_content_info.e_content_type,
@@ -93,16 +93,16 @@ impl SignerInfo<'_> {
     /// decision.
     ///
     /// # Errors
-    /// [`CmsError::SignatureAlgorithmMismatch`], [`CmsError::ContentTypeMismatch`],
-    /// [`CmsError::DigestAlgorithmMismatch`], [`CmsError::MessageDigestMismatch`], the
+    /// [`CMSError::SignatureAlgorithmMismatch`], [`CMSError::ContentTypeMismatch`],
+    /// [`CMSError::DigestAlgorithmMismatch`], [`CMSError::MessageDigestMismatch`], the
     /// attribute errors of [`SignedAttributes`](crate::cms::SignedAttributes), and
-    /// [`CmsError::Signature`] when the value is not the algorithm's form or does not verify.
+    /// [`CMSError::Signature`] when the value is not the algorithm's form or does not verify.
     pub fn verify<H, P>(
         &self,
-        e_content_type: &Oid<'_>,
+        e_content_type: &OID<'_>,
         content: &[u8],
         provider: &P,
-    ) -> Result<(), CmsError>
+    ) -> Result<(), CMSError>
     where
         H: HashOneShot + HashAlgParams + AlgorithmOID,
         P: ContentVerifierProvider,
@@ -119,24 +119,24 @@ impl SignerInfo<'_> {
     /// [`verify`](Self::verify), with the digest compared and not recomputed.
     ///
     /// # Errors
-    /// [`CmsError::DigestAlgorithmMismatch`] if `digest_algorithm` is not the signer's,
-    /// [`CmsError::NoSignedAttributes`] for a signer whose signature is over the content
+    /// [`CMSError::DigestAlgorithmMismatch`] if `digest_algorithm` is not the signer's,
+    /// [`CMSError::NoSignedAttributes`] for a signer whose signature is over the content
     /// itself, and those of [`verify`](Self::verify).
     pub fn verify_digest<P: ContentVerifierProvider>(
         &self,
-        e_content_type: &Oid<'_>,
-        digest_algorithm: &Oid<'_>,
+        e_content_type: &OID<'_>,
+        digest_algorithm: &OID<'_>,
         digest: &[u8],
         provider: &P,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         if self.digest_algorithm.algorithm != *digest_algorithm {
-            return Err(CmsError::DigestAlgorithmMismatch);
+            return Err(CMSError::DigestAlgorithmMismatch);
         }
         if self.signed_attrs.is_none() {
-            return Err(CmsError::NoSignedAttributes);
+            return Err(CMSError::NoSignedAttributes);
         }
         self.verify_with(e_content_type, &[], provider, |_, out| {
-            let slot = out.get_mut(..digest.len()).ok_or(CmsError::MessageDigestMismatch)?;
+            let slot = out.get_mut(..digest.len()).ok_or(CMSError::MessageDigestMismatch)?;
             slot.copy_from_slice(digest);
             Ok(digest.len())
         })
@@ -147,33 +147,33 @@ impl SignerInfo<'_> {
     /// signature over a stronger hash does not take a SHA-1 digest of the content.
     ///
     /// # Errors
-    /// [`CmsError::DigestAlgorithmMismatch`].
-    pub(in crate::cms) fn check_sha1_digest(&self) -> Result<(), CmsError> {
+    /// [`CMSError::DigestAlgorithmMismatch`].
+    pub(in crate::cms) fn check_sha1_digest(&self) -> Result<(), CMSError> {
         let signature = &self.signature_algorithm.algorithm;
         if self.digest_algorithm.algorithm == ID_SHA1
             && *signature != x509_oid::SHA1_WITH_RSA_ENCRYPTION
             && *signature != x509_oid::RSA_ENCRYPTION
         {
-            return Err(CmsError::DigestAlgorithmMismatch);
+            return Err(CMSError::DigestAlgorithmMismatch);
         }
         Ok(())
     }
 
     pub(in crate::cms) fn verify_with<P: ContentVerifierProvider>(
         &self,
-        e_content_type: &Oid<'_>,
+        e_content_type: &OID<'_>,
         content: &[u8],
         provider: &P,
         content_digest: impl FnOnce(
             &AlgorithmIdentifier<'_>,
             &mut [u8; MAX_DIGEST_LEN],
-        ) -> Result<usize, CmsError>,
-    ) -> Result<(), CmsError> {
+        ) -> Result<usize, CMSError>,
+    ) -> Result<(), CMSError> {
         let combined = pkcs1::with_digest(&self.signature_algorithm, &self.digest_algorithm)?;
         let algorithm = combined.as_ref().unwrap_or(&self.signature_algorithm);
         let value = self.signature.as_bytes();
         let mut verifier = provider.verifier(algorithm, value).map_err(|e| match e {
-            PkixError::AlgorithmMismatch => CmsError::SignatureAlgorithmMismatch,
+            PKIXError::AlgorithmMismatch => CMSError::SignatureAlgorithmMismatch,
             e => e.into(),
         })?;
 
@@ -187,14 +187,14 @@ impl SignerInfo<'_> {
         // Section 5.6: the content-type attribute "MUST match the SignedData
         // encapContentInfo eContentType value".
         if attributes.content_type()? != *e_content_type {
-            return Err(CmsError::ContentTypeMismatch);
+            return Err(CMSError::ContentTypeMismatch);
         }
         // "The recipient MUST NOT rely on any message digest values computed by the
         // originator": the digest of the content is recomputed and compared.
         let mut digest = [0u8; MAX_DIGEST_LEN];
         let digest_len = content_digest(&self.digest_algorithm, &mut digest)?;
         if attributes.message_digest()?.as_bytes() != digest.get(..digest_len).unwrap_or(&[]) {
-            return Err(CmsError::MessageDigestMismatch);
+            return Err(CMSError::MessageDigestMismatch);
         }
         // Section 5.4: the signature covers the DER encoding of the attributes under the
         // SET tag, which the verifier is streamed, so no buffer is needed.
@@ -206,7 +206,7 @@ impl SignerInfo<'_> {
         }
         // A signer that wrote another encoding and signed that.
         let mut verifier = provider.verifier(algorithm, value).map_err(|e| match e {
-            PkixError::AlgorithmMismatch => CmsError::SignatureAlgorithmMismatch,
+            PKIXError::AlgorithmMismatch => CMSError::SignatureAlgorithmMismatch,
             e => e.into(),
         })?;
         for piece in attributes.as_read_for_signature() {
@@ -217,9 +217,9 @@ impl SignerInfo<'_> {
 }
 
 /// A provider's refusal of the signer's digest algorithm, as this module reports it.
-pub(in crate::cms) fn digest_refused(e: PkixError) -> CmsError {
+pub(in crate::cms) fn digest_refused(e: PKIXError) -> CMSError {
     match e {
-        PkixError::AlgorithmMismatch => CmsError::DigestAlgorithmMismatch,
+        PKIXError::AlgorithmMismatch => CMSError::DigestAlgorithmMismatch,
         e => e.into(),
     }
 }

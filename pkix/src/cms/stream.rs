@@ -8,11 +8,11 @@
 
 use crate::asn1::codec::Length;
 use crate::asn1::stream::{Event, EventSource, StepKind, Tokenizer};
-use crate::asn1::{Config, Encode, Error, ErrorKind, Oid, Tag, encode_to_slice};
+use crate::asn1::{Config, Encode, Error, ErrorKind, OID, Tag, encode_to_slice};
 use crate::cms::enveloped_data::OriginatorInfoOut;
 use crate::scratch::Scratch;
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 
 /// The most a stream writer's call adds around the content it is given: an OCTET STRING
 /// header.
@@ -25,11 +25,11 @@ const DEPTH: usize = 16;
 /// Where room for a SEQUENCE header is left in the scratch.
 const WRAPPER_LEN: usize = 4;
 
-pub(in crate::cms) fn insufficient(required: usize) -> CmsError {
+pub(in crate::cms) fn insufficient(required: usize) -> CMSError {
     Error::new(ErrorKind::InsufficientSize { required }, 0).into()
 }
 
-pub(in crate::cms) fn malformed(offset: u64) -> CmsError {
+pub(in crate::cms) fn malformed(offset: u64) -> CMSError {
     Error::new(ErrorKind::ConstraintViolated, offset).into()
 }
 
@@ -48,14 +48,14 @@ impl<'o> Out<'o> {
         self.len
     }
 
-    pub(in crate::cms) fn bytes(&mut self, bytes: &[u8]) -> Result<(), CmsError> {
+    pub(in crate::cms) fn bytes(&mut self, bytes: &[u8]) -> Result<(), CMSError> {
         let end = self.len + bytes.len();
         self.out.get_mut(self.len..end).ok_or_else(|| insufficient(end))?.copy_from_slice(bytes);
         self.len = end;
         Ok(())
     }
 
-    pub(in crate::cms) fn value<T: Encode>(&mut self, value: &T) -> Result<(), CmsError> {
+    pub(in crate::cms) fn value<T: Encode>(&mut self, value: &T) -> Result<(), CMSError> {
         let free = self.out.get_mut(self.len..).unwrap_or_default();
         self.len += encode_to_slice(value, free)?.len();
         Ok(())
@@ -63,10 +63,10 @@ impl<'o> Out<'o> {
 
     /// One segment of the content: what `fill` writes, as an OCTET STRING. Nothing is
     /// written when `fill` writes nothing.
-    pub(in crate::cms) fn segment<E: Into<CmsError>>(
+    pub(in crate::cms) fn segment<E: Into<CMSError>>(
         &mut self,
         fill: impl FnOnce(&mut [u8]) -> Result<usize, E>,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let free = self.out.get_mut(self.len..).unwrap_or_default();
         let body =
             free.get_mut(SEGMENT_OVERHEAD..).ok_or_else(|| insufficient(SEGMENT_OVERHEAD))?;
@@ -95,7 +95,7 @@ impl<'o> Out<'o> {
     pub(in crate::cms) fn originator(
         &mut self,
         originator: &OriginatorInfoOut<'_>,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         if originator.is_present() {
             let at = self.len;
             self.value(originator)?;
@@ -122,7 +122,7 @@ impl<'o> Out<'o> {
     }
 
     /// `count` end-of-contents markers.
-    pub(in crate::cms) fn ends(&mut self, count: usize) -> Result<(), CmsError> {
+    pub(in crate::cms) fn ends(&mut self, count: usize) -> Result<(), CMSError> {
         (0..count).try_for_each(|_| self.bytes(&[0, 0]))
     }
 }
@@ -195,7 +195,7 @@ impl<'s> Scanner<'s> {
         self.tokenizer.position()
     }
 
-    fn push(&mut self, bytes: &[u8]) -> Result<(), CmsError> {
+    fn push(&mut self, bytes: &[u8]) -> Result<(), CMSError> {
         let end = self.len + bytes.len();
         self.scratch.reserve(self.len, bytes.len());
         self.scratch
@@ -207,7 +207,7 @@ impl<'s> Scanner<'s> {
     }
 
     /// Captures the value whose start was just seen, at `depth`, header and all.
-    pub(in crate::cms) fn capture(&mut self, header: &[u8], depth: usize) -> Result<(), CmsError> {
+    pub(in crate::cms) fn capture(&mut self, header: &[u8], depth: usize) -> Result<(), CMSError> {
         self.capturing = Some(depth);
         self.push(header)
     }
@@ -219,7 +219,7 @@ impl<'s> Scanner<'s> {
         header: &[u8],
         depth: usize,
         tag: u8,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let at = self.len;
         self.capture(header, depth)?;
         if let Some(octet) = self.scratch.get_mut(at) {
@@ -229,7 +229,7 @@ impl<'s> Scanner<'s> {
     }
 
     /// Skips the value whose start was just seen.
-    pub(in crate::cms) fn skip(&mut self) -> Result<(), CmsError> {
+    pub(in crate::cms) fn skip(&mut self) -> Result<(), CMSError> {
         Ok(self.tokenizer.skip_content()?)
     }
 
@@ -250,7 +250,7 @@ impl<'s> Scanner<'s> {
 
     /// Wraps what has been captured as the contents of one SEQUENCE and returns where it
     /// is, for [`sealed`](Self::sealed). What is captured next is kept apart from it.
-    pub(in crate::cms) fn seal(&mut self) -> Result<(usize, usize), CmsError> {
+    pub(in crate::cms) fn seal(&mut self) -> Result<(usize, usize), CMSError> {
         let length = Length::Definite((self.len - self.base) as u64);
         let header_len = 1 + length.encoded_len();
         let start = WRAPPER_LEN.checked_sub(header_len).ok_or_else(|| insufficient(self.len))?;
@@ -279,8 +279,8 @@ impl<'s> Scanner<'s> {
         &mut self,
         input: &'a [u8],
         eof: bool,
-        mut on: impl FnMut(&mut Self, Seen<'a>, &'a [u8]) -> Result<Option<StreamEvent<'a>>, CmsError>,
-    ) -> Result<StreamStep<'a>, CmsError> {
+        mut on: impl FnMut(&mut Self, Seen<'a>, &'a [u8]) -> Result<Option<StreamEvent<'a>>, CMSError>,
+    ) -> Result<StreamStep<'a>, CMSError> {
         let mut consumed = 0;
         loop {
             if self.done {
@@ -347,9 +347,9 @@ impl Opening {
         scanner: &mut Scanner<'_>,
         seen: &Seen<'_>,
         raw: &[u8],
-        content_type: &Oid<'static>,
-        wrong_type: CmsError,
-    ) -> Result<(), CmsError> {
+        content_type: &OID<'static>,
+        wrong_type: CMSError,
+    ) -> Result<(), CMSError> {
         *self = match (*self, seen) {
             (Opening::ContentInfo, Seen::Start(tag, true, 0)) if *tag == Tag::SEQUENCE => {
                 Opening::ContentType
@@ -397,7 +397,7 @@ impl Segments {
         &self,
         scanner: &Scanner<'_>,
         seen: Seen<'a>,
-    ) -> Result<Piece<'a>, CmsError> {
+    ) -> Result<Piece<'a>, CMSError> {
         match seen {
             // "the encrypted content ... is an OCTET STRING": its segments are too.
             Seen::Start(tag, _, depth) if depth > self.depth && tag == Tag::OCTET_STRING => {

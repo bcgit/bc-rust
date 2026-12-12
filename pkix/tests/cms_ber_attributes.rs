@@ -9,7 +9,7 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::asn1::OctetString;
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignerIdentifier, oid, sign_data_out};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignerIdentifier, oid, sign_data_out};
 use bouncycastle_pkix::operator::{
     AcceptAsRead, ContentSigner, DeterministicKeySigner, KeySigner, KeyVerifierProvider,
 };
@@ -83,7 +83,7 @@ fn message(sk: &Key, rng: &mut DefaultRNG) -> Vec<u8> {
 fn verify(
     message: &[u8],
     provider: &impl bouncycastle_pkix::operator::ContentVerifierProvider,
-) -> Result<(), CmsError> {
+) -> Result<(), CMSError> {
     let mut scratch = Vec::new();
     let signed = ContentInfo::from_ber_vec_backed(message, &mut scratch)?.signed_data()?;
     let signer = signed.signers().next().unwrap()?;
@@ -117,9 +117,9 @@ fn attributes_in_ber_verify_over_their_der_form() {
         verify(&ber, &KeyVerifierProvider::new(&pk)).unwrap();
         verify(&ber, &AcceptAsRead::new(KeyVerifierProvider::new(&pk))).unwrap();
         let refused = verify(&ber, &KeyVerifierProvider::new(&other));
-        assert!(matches!(refused, Err(CmsError::Signature(_))), "{refused:?}");
+        assert!(matches!(refused, Err(CMSError::Signature(_))), "{refused:?}");
         let either = AcceptAsRead::new(KeyVerifierProvider::new(&other));
-        assert!(matches!(verify(&ber, &either), Err(CmsError::Signature(_))));
+        assert!(matches!(verify(&ber, &either), Err(CMSError::Signature(_))));
     }
 
     // The two attributes in the other order, and nothing else changed.
@@ -143,7 +143,7 @@ fn attributes_in_ber_verify_over_their_der_form() {
     let len = attributes.der_for_signature(&mut in_der).unwrap();
     assert_eq!(in_der[2..len], *contents);
     let mut short = [0xAAu8; 16];
-    assert!(matches!(attributes.der_for_signature(&mut short), Err(CmsError::Asn1(_))));
+    assert!(matches!(attributes.der_for_signature(&mut short), Err(CMSError::ASN1(_))));
     assert_eq!(short, [0u8; 16]);
     verify(&swapped, &KeyVerifierProvider::new(&pk)).unwrap();
 }
@@ -172,7 +172,7 @@ fn attributes_signed_as_they_were_written_need_a_provider_that_accepts_it() {
 
     let plain = KeyVerifierProvider::new(&pk);
     let refused = verify(&ber, &plain);
-    assert!(matches!(refused, Err(CmsError::Signature(_))), "{refused:?}");
+    assert!(matches!(refused, Err(CMSError::Signature(_))), "{refused:?}");
     verify(&ber, &AcceptAsRead::new(KeyVerifierProvider::new(&pk))).unwrap();
     // Neither form is of a message with an attribute changed.
     let digest = [0x04, 0x82, 0x00, 0x20];

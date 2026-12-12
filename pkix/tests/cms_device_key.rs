@@ -12,9 +12,9 @@ use bouncycastle_digest::sha2::{SHA256, SHA384};
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::der;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::OctetString;
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignedDataBuilder, SignerIdentifier, oid};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignedDataBuilder, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::{
     ContentSigner, KeyVerifierProvider, MAX_DIGEST_LEN, WithDigest, digest_identifier, digest_out,
 };
@@ -41,8 +41,8 @@ impl DeviceKey {
 /// The content digest the device is set to, which the signer learns when it is asked.
 #[derive(Clone, Copy)]
 enum Digest {
-    Sha256,
-    Sha384,
+    SHA256,
+    SHA384,
     /// Says it wrote this many octets.
     OfLength(usize),
     Failing,
@@ -57,9 +57,9 @@ struct DeviceSigner<'k> {
 }
 
 impl ContentSigner for DeviceSigner<'_> {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         match self.digest {
-            Digest::Sha384 => digest_identifier::<SHA384>(),
+            Digest::SHA384 => digest_identifier::<SHA384>(),
             _ => digest_identifier::<SHA256>(),
         }
     }
@@ -68,12 +68,12 @@ impl ContentSigner for DeviceSigner<'_> {
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         match self.digest {
-            Digest::Sha256 => Ok(digest_out::<SHA256>(content, out)),
-            Digest::Sha384 => Ok(digest_out::<SHA384>(content, out)),
+            Digest::SHA256 => Ok(digest_out::<SHA256>(content, out)),
+            Digest::SHA384 => Ok(digest_out::<SHA384>(content, out)),
             Digest::OfLength(len) => Ok(len),
-            Digest::Failing => Err(PkixError::AlgorithmMismatch),
+            Digest::Failing => Err(PKIXError::AlgorithmMismatch),
         }
     }
 
@@ -90,7 +90,7 @@ impl ContentSigner for DeviceSigner<'_> {
         self.len += chunk.len();
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         Ok(self.key.sign(&self.message[..self.len], out))
     }
 }
@@ -107,7 +107,7 @@ fn a_key_that_only_exposes_sign_makes_a_verifiable_signer() {
     builder
         .add_signer(
             &sid,
-            DeviceSigner { key: &device, digest: Digest::Sha256, message: [0; 512], len: 0 },
+            DeviceSigner { key: &device, digest: Digest::SHA256, message: [0; 512], len: 0 },
         )
         .unwrap();
     let mut out = [0u8; 1024];
@@ -133,7 +133,7 @@ fn the_digest_is_the_signers_at_run_time() {
 
     let mut scratch = [0u8; 1024];
     let mut builder = SignedDataBuilder::<2>::new_bounded(content, &mut scratch);
-    builder.add_signer(&sid, signer(Digest::Sha384)).unwrap();
+    builder.add_signer(&sid, signer(Digest::SHA384)).unwrap();
     let mut out = [0u8; 1024];
     let len = builder.finish_out(&mut out).unwrap();
     let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
@@ -150,11 +150,11 @@ fn the_digest_is_the_signers_at_run_time() {
         let mut out = [0u8; 1024];
         added.and_then(|()| builder.finish_out(&mut out)).unwrap_err()
     };
-    assert_eq!(refused(Digest::Failing), CmsError::X509(PkixError::AlgorithmMismatch));
+    assert_eq!(refused(Digest::Failing), CMSError::X509(PKIXError::AlgorithmMismatch));
     for len in [0, MAX_DIGEST_LEN + 1, 100] {
         assert!(matches!(
             refused(Digest::OfLength(len)),
-            CmsError::X509(PkixError::InvalidForCreation(_))
+            CMSError::X509(PKIXError::InvalidForCreation(_))
         ));
     }
 }

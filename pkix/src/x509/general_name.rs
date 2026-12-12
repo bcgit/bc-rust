@@ -3,8 +3,8 @@
 //! point extensions are made of.
 
 use crate::asn1::{
-    Any, Asn1, BmpString, Ia5String, OctetString, Oid, PrintableString, SequenceOf, SequenceOfIter,
-    TeletexString, UniversalString, Utf8String,
+    Any, Asn1, BMPString, IA5String, OID, OctetString, PrintableString, SequenceOf, SequenceOfIter,
+    TeletexString, UTF8String, UniversalString,
 };
 use crate::x509::name::Name;
 
@@ -18,26 +18,26 @@ pub enum GeneralName<'a> {
     OtherName(AnotherName<'a>),
     /// `rfc822Name [1] IA5String`.
     #[asn1(implicit = 1)]
-    Rfc822Name(Ia5String<'a>),
+    RFC822Name(IA5String<'a>),
     /// `dNSName [2] IA5String`.
     #[asn1(implicit = 2)]
-    DnsName(Ia5String<'a>),
+    DNSName(IA5String<'a>),
     /// `directoryName [4] Name`.
     #[asn1(explicit = 4)]
     DirectoryName(Name<'a>),
     /// `ediPartyName [5] EDIPartyName`.
     #[asn1(implicit = 5)]
-    EdiPartyName(EdiPartyName<'a>),
+    EDIPartyName(EDIPartyName<'a>),
     /// `uniformResourceIdentifier [6] IA5String`.
     #[asn1(implicit = 6)]
-    UniformResourceIdentifier(Ia5String<'a>),
+    UniformResourceIdentifier(IA5String<'a>),
     /// `iPAddress [7] OCTET STRING`: four octets for IPv4, sixteen for IPv6, and in a name
     /// constraint the address followed by a mask of the same length (Section 4.2.1.10).
     #[asn1(implicit = 7)]
-    IpAddress(OctetString<'a>),
+    IPAddress(OctetString<'a>),
     /// `registeredID [8] OBJECT IDENTIFIER`.
     #[asn1(implicit = 8)]
-    RegisteredId(Oid<'a>),
+    RegisteredID(OID<'a>),
     /// Any other alternative, with its tag.
     Unknown(Any<'a>),
 }
@@ -47,7 +47,7 @@ pub enum GeneralName<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct AnotherName<'a> {
     /// What kind of name `value` is.
-    pub type_id: Oid<'a>,
+    pub type_id: OID<'a>,
     /// The name, as encoded.
     #[asn1(explicit = 0)]
     pub value: Any<'a>,
@@ -57,7 +57,7 @@ pub struct AnotherName<'a> {
 /// DirectoryString }` (RFC 5280 Section 4.2.1.6). Both tags are explicit, the type being a
 /// CHOICE.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
-pub struct EdiPartyName<'a> {
+pub struct EDIPartyName<'a> {
     /// Who assigned the party's name.
     #[asn1(explicit = 0)]
     pub name_assigner: Option<DirectoryString<'a>>,
@@ -76,9 +76,9 @@ pub enum DirectoryString<'a> {
     /// `universalString UniversalString`.
     UniversalString(UniversalString<'a>),
     /// `utf8String UTF8String`.
-    Utf8String(Utf8String<'a>),
+    UTF8String(UTF8String<'a>),
     /// `bmpString BMPString`.
-    BmpString(BmpString<'a>),
+    BMPString(BMPString<'a>),
 }
 
 /// `GeneralNames ::= SEQUENCE SIZE (1..MAX) OF GeneralName` (RFC 5280 Section 4.2.1.6): the

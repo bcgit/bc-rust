@@ -13,8 +13,8 @@ use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, BagValue, PFX, PfxBuilder, Pkcs12Error, Pkcs12Mac, Pkcs12Password, Pkcs12Pbmac1,
-    SafeContents, SafeContentsBuilder, SafeContentsInfo,
+    BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_MAC, PKCS12_PBMAC1, PKCS12Error,
+    PKCS12Password, SafeContents, SafeContentsBuilder, SafeContentsInfo,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::oid::ID_ML_DSA_65;
@@ -73,7 +73,7 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
     private_key[2..].copy_from_slice(seed.ref_to_bytes());
     let key = PrivateKeyInfo::new(AlgorithmIdentifier::new(ID_ML_DSA_65), &private_key);
 
-    let password = Pkcs12Password::new(PASSWORD).unwrap();
+    let password = PKCS12Password::new(PASSWORD).unwrap();
     let attributes = BagAttributes::none().with_friendly_name("signer").with_local_key_id(&[7]);
     let (mut key_params, mut cert_params, mut mac_params) = ([0u8; 128], [0u8; 128], [0u8; 128]);
     let utf8 = password.as_utf8();
@@ -102,16 +102,17 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
         .with_certificate(&certificate, &attributes)
         .finish()
         .unwrap();
-    let pfx = PfxBuilder::new_vec_backed(&mut scratch)
+    let pfx = PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(keys)
         .with_encrypted_safe_contents(certs, cert_encryptor);
     if pbmac1 {
         let mac =
-            Pkcs12Pbmac1::<SHA512>::new(&password, &[3; 16], iterations(1000), &mut mac_params)
+            PKCS12_PBMAC1::<SHA512>::new(&password, &[3; 16], iterations(1000), &mut mac_params)
                 .unwrap();
         pfx.build(mac).unwrap()
     } else {
-        pfx.build(Pkcs12Mac::<SHA256>::new(&password, &[3; 16], iterations(1000)).unwrap()).unwrap()
+        pfx.build(PKCS12_MAC::<SHA256>::new(&password, &[3; 16], iterations(1000)).unwrap())
+            .unwrap()
     }
 }
 
@@ -142,10 +143,10 @@ fn key_stores_bc_java_made_open_here() {
         let (der, key, certificate) =
             (lines.next().unwrap(), lines.next().unwrap(), lines.next().unwrap());
 
-        let password = Pkcs12Password::new(PASSWORD).unwrap();
+        let password = PKCS12Password::new(PASSWORD).unwrap();
         let pfx = PFX::from_ber(&der, &mut []).unwrap();
         pfx.verify_mac(&password).unwrap_or_else(|e| panic!("{store_type}: {e:?}"));
-        assert!(pfx.verify_mac(&Pkcs12Password::new("other").unwrap()).is_err());
+        assert!(pfx.verify_mac(&PKCS12Password::new("other").unwrap()).is_err());
         let decryptor = password.decryptor();
         let (mut keys, mut certificates) = (Vec::new(), Vec::new());
         for info in pfx.authenticated_safe().unwrap().iter() {
@@ -200,11 +201,11 @@ fn ber_key_stores_bc_java_made_open_here() {
             (lines.next().unwrap(), lines.next().unwrap(), lines.next().unwrap());
         assert!(ber.windows(2).any(|w| w == [0x30, 0x80]), "{store_type}: not BER");
 
-        let password = Pkcs12Password::new(PASSWORD).unwrap();
+        let password = PKCS12Password::new(PASSWORD).unwrap();
         let mut scratch = Vec::new();
         let pfx = PFX::from_ber_vec_backed(&ber, &mut scratch).unwrap();
         pfx.verify_mac(&password).unwrap_or_else(|e| panic!("{store_type}: {e:?}"));
-        assert!(pfx.verify_mac(&Pkcs12Password::new("other").unwrap()).is_err());
+        assert!(pfx.verify_mac(&PKCS12Password::new("other").unwrap()).is_err());
         let decryptor = password.decryptor();
 
         let mut out = vec![0u8; 2 * ber.len()];
@@ -213,7 +214,7 @@ fn ber_key_stores_bc_java_made_open_here() {
         assert_eq!(found.private_key.as_bytes(), expected.private_key.as_bytes(), "{store_type}");
         assert_eq!(found.private_key_algorithm, expected.private_key_algorithm);
         let missing = pfx.private_key_info_out("other", &decryptor, &mut out);
-        assert!(matches!(missing, Err(Pkcs12Error::KeyNotFound)));
+        assert!(matches!(missing, Err(PKCS12Error::KeyNotFound)));
         assert!(out.iter().all(|b| *b == 0), "nothing is left after an error");
 
         let mut certificates = Vec::new();

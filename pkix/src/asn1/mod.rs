@@ -10,7 +10,7 @@
 //!   decoding of a complete buffer into Rust types, written by hand or with `#[derive(Asn1)]`.
 //! - **Encoding** ([`encode_to_slice`], [`Writer`], [`Encode`]): DER encoding into a
 //!   caller-provided buffer.
-//! - **Primitives** ([`Int`], [`Oid`], [`BitString`], …): one type per universal type.
+//! - **Primitives** ([`Int`], [`OID`], [`BitString`], …): one type per universal type.
 //! - **Streaming** ([`stream`]): decoding and encoding in constant memory. A
 //!   [`Tokenizer`](stream::Tokenizer) turns input supplied in chunks into header, content and
 //!   end events; [`Tokenizer::validating`](stream::Tokenizer::validating) adds content
@@ -22,7 +22,7 @@
 //! # Usage Examples
 //!
 //! ```
-//! use bouncycastle_pkix::asn1::{Config, SliceReader, Oid, Null};
+//! use bouncycastle_pkix::asn1::{Config, SliceReader, OID, Null};
 //!
 //! // AlgorithmIdentifier { sha256WithRSAEncryption, NULL }
 //! let der = [
@@ -30,7 +30,7 @@
 //! ];
 //! let mut reader = SliceReader::new(&der, &Config::DER);
 //! let (oid, _params) = reader.read_sequence(|seq| {
-//!     let oid: Oid = seq.read()?;
+//!     let oid: OID = seq.read()?;
 //!     let params: Null = seq.read()?;
 //!     Ok((oid, params))
 //! })?;
@@ -42,11 +42,11 @@
 //! The same with the derive, which the default `derive` feature provides:
 //!
 //! ```
-//! use bouncycastle_pkix::asn1::{Any, Asn1, Config, Oid, decode_from_slice, encode_to_slice, oid};
+//! use bouncycastle_pkix::asn1::{Any, Asn1, Config, OID, decode_from_slice, encode_to_slice, oid};
 //!
 //! #[derive(Asn1)]
 //! struct AlgorithmIdentifier<'a> {
-//!     algorithm: Oid<'a>,
+//!     algorithm: OID<'a>,
 //!     parameters: Option<Any<'a>>,
 //! }
 //!
@@ -159,9 +159,9 @@ pub use der_form::{is_der_form, write_der_form};
 pub use error::{Error, ErrorKind, ValueError};
 pub use identifier::{Class, Tag};
 pub use primitives::{
-    Arcs, BitString, BmpString, ContentCodec, Enumerated, GeneralizedTime, Ia5String, Int,
-    NamedBits, Null, NumericString, OctetString, Oid, PrintableString, RelOid, TeletexString,
-    UniversalString, UtcTime, Utf8String, VisibleString, days_in_month,
+    Arcs, BMPString, BitString, ContentCodec, Enumerated, GeneralizedTime, IA5String, Int,
+    NamedBits, Null, NumericString, OID, OctetString, PrintableString, RelativeOID, TeletexString,
+    UTCTime, UTF8String, UniversalString, VisibleString, days_in_month,
 };
 pub use reader::{SliceReader, decode_from_slice};
 pub use traits::{Decode, DecodeValue, Encode, EncodeValue, FixedTag, MatchTag, header_len};

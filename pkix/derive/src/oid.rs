@@ -38,8 +38,8 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
         base128(*arc, &mut bytes);
     }
     Ok(quote! {{
-        const OID: ::bouncycastle_pkix::asn1::Oid<'static> =
-            match ::bouncycastle_pkix::asn1::Oid::new(&[ #( #bytes ),* ]) {
+        const OID: ::bouncycastle_pkix::asn1::OID<'static> =
+            match ::bouncycastle_pkix::asn1::OID::new(&[ #( #bytes ),* ]) {
                 ::core::result::Result::Ok(oid) => oid,
                 ::core::result::Result::Err(_) => panic!("invalid object identifier"),
             };

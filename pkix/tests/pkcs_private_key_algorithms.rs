@@ -5,7 +5,7 @@
 
 use bouncycastle_core::errors::{KEMError, SignatureError};
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, ErrorKind, Null};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
@@ -20,11 +20,11 @@ fn data(name: &str) -> Vec<u8> {
 }
 
 /// A decoding error of the key's kind: a signature key's is not a KEM key's.
-fn is_malformed<K: core::fmt::Debug + 'static>(result: Result<K, PkixError>, what: &str) {
+fn is_malformed<K: core::fmt::Debug + 'static>(result: Result<K, PKIXError>, what: &str) {
     let kem = core::any::type_name::<K>().contains("MLKEM");
     match result {
-        Err(PkixError::Signature(SignatureError::DecodingError(_))) if !kem => {}
-        Err(PkixError::Kem(KEMError::DecodingError(_))) if kem => {}
+        Err(PKIXError::Signature(SignatureError::DecodingError(_))) if !kem => {}
+        Err(PKIXError::KEM(KEMError::DecodingError(_))) if kem => {}
         other => panic!("{what}: {other:?}"),
     }
 }
@@ -69,7 +69,7 @@ where
         (&from_expanded, K::PRIVATE_KEY_INFO_SCRATCH_LEN),
     ] {
         let e = key.to_private_key_info(&mut scratch[..len - 1]).map(|_| ()).unwrap_err();
-        let PkixError::Asn1(e) = e else { panic!("{e:?}") };
+        let PKIXError::ASN1(e) = e else { panic!("{e:?}") };
         assert_eq!(e.kind(), &ErrorKind::InsufficientSize { required: len });
         assert!(key.to_private_key_info(&mut scratch[..len]).is_ok());
     }
@@ -117,13 +117,13 @@ fn what_is_refused() {
     let key: MLDSA44PrivateKey = info.key().unwrap();
 
     // Another parameter set's identifier, another algorithm's, and parameters.
-    assert_eq!(info.key::<MLDSA65PrivateKey>().unwrap_err(), PkixError::AlgorithmMismatch);
-    assert_eq!(info.key::<MLKEM512PrivateKey>().unwrap_err(), PkixError::AlgorithmMismatch);
+    assert_eq!(info.key::<MLDSA65PrivateKey>().unwrap_err(), PKIXError::AlgorithmMismatch);
+    assert_eq!(info.key::<MLKEM512PrivateKey>().unwrap_err(), PKIXError::AlgorithmMismatch);
     let mut with_parameters = info.clone();
     with_parameters.private_key_algorithm.parameters = Some(AlgorithmParameters::Null(Null));
     assert_eq!(
         with_parameters.key::<MLDSA44PrivateKey>().unwrap_err(),
-        PkixError::AlgorithmMismatch
+        PKIXError::AlgorithmMismatch
     );
 
     // The private key: a seed of another length, under another tag, with octets after it,
@@ -143,8 +143,8 @@ fn what_is_refused() {
     {
         let changed = PrivateKeyInfo::new(info.private_key_algorithm.clone(), octets);
         let e = changed.key::<MLDSA44PrivateKey>().unwrap_err();
-        assert_eq!(matches!(e, PkixError::Asn1(_)), asn1, "{e:?}");
-        assert!(asn1 || matches!(e, PkixError::Signature(_)), "{e:?}");
+        assert_eq!(matches!(e, PKIXError::ASN1(_)), asn1, "{e:?}");
+        assert!(asn1 || matches!(e, PKIXError::Signature(_)), "{e:?}");
     }
 
     // A public key with the private key must be its own.
@@ -160,7 +160,7 @@ fn what_is_refused() {
 
     // A key that was never filled is not written.
     let mut scratch = vec![0u8; MLDSA87PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
-    let never = PkixError::InvalidForCreation("a key that was never filled");
+    let never = PKIXError::InvalidForCreation("a key that was never filled");
     let unfilled = MLKEM768PrivateKey::zeroized();
     assert_eq!(unfilled.to_private_key_info(&mut scratch).map(|_| ()).unwrap_err(), never);
     let unfilled = MLDSA87PrivateKey::zeroized();
@@ -200,12 +200,12 @@ fn forms_that_are_refused() {
             }
         };
         let malformed = |private_key: &[u8], what: &str| match (read(private_key), kem) {
-            (Err(PkixError::Signature(SignatureError::DecodingError(_))), false) => {}
-            (Err(PkixError::Kem(KEMError::DecodingError(_))), true) => {}
+            (Err(PKIXError::Signature(SignatureError::DecodingError(_))), false) => {}
+            (Err(PKIXError::KEM(KEMError::DecodingError(_))), true) => {}
             (other, _) => panic!("{set} {what}: {other:?}"),
         };
         let not_asn1 = |private_key: &[u8], what: &str| {
-            assert!(matches!(read(private_key), Err(PkixError::Asn1(_))), "{set} {what}");
+            assert!(matches!(read(private_key), Err(PKIXError::ASN1(_))), "{set} {what}");
         };
         let der = |form: &str| data(&format!("{set}-{form}"));
         let (seed_der, expanded_der, both_der) = (der("seed"), der("expanded"), der("both"));
@@ -286,7 +286,7 @@ fn forms_that_are_refused() {
     with_parameters.private_key_algorithm.parameters = Some(AlgorithmParameters::Null(Null));
     assert_eq!(
         with_parameters.key::<MLKEM512PrivateKey>().unwrap_err(),
-        PkixError::AlgorithmMismatch
+        PKIXError::AlgorithmMismatch
     );
 }
 

@@ -7,9 +7,9 @@ use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Config, PrintableString, SetOf, SliceReader, Tolerance, Tolerances, Utf8String,
+    Config, PrintableString, SetOf, SliceReader, Tolerance, Tolerances, UTF8String,
     encode_to_slice, oid,
 };
 use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
@@ -68,7 +68,7 @@ fn key_of(request: &CertificationRequest<'_>) -> ECDSAPublicKey<P256, SHA256> {
 }
 
 fn attribute<'a>(
-    r#type: bouncycastle_pkix::asn1::Oid<'a>,
+    r#type: bouncycastle_pkix::asn1::OID<'a>,
     value: AttributeValue<'a>,
 ) -> [AttributeTypeAndValue<'a>; 1] {
     [AttributeTypeAndValue { r#type, value }]
@@ -114,11 +114,11 @@ fn the_builder_writes_the_request_information_openssl_wrote() {
     );
     let o = attribute(
         x509_oid::ID_AT_ORGANIZATION_NAME,
-        AttributeValue::Utf8String(Utf8String::new("Example")),
+        AttributeValue::UTF8String(UTF8String::new("Example")),
     );
     let cn = attribute(
         x509_oid::ID_AT_COMMON_NAME,
-        AttributeValue::Utf8String(Utf8String::new("example.org")),
+        AttributeValue::UTF8String(UTF8String::new("example.org")),
     );
     let mut name_scratch = [0u8; 128];
     let subject = Name::from_rdns(&[&c, &o, &cn], &mut name_scratch).unwrap();
@@ -167,12 +167,12 @@ fn the_builder_writes_the_request_information_openssl_wrote() {
     assert_eq!(by_step.info_raw(), openssl.info_raw());
     assert!(matches!(
         build(&mut vec![0u8; attributes_len - 1], &mut [0u8; 512]),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
     assert_eq!(request.signature_algorithm, openssl.signature_algorithm);
     // Signed by another key than the one it names, it is not a proof of possession.
     let error = request.verify_signature(&KeyVerifierProvider::new(&key_of(&request)));
-    assert!(matches!(error, Err(PkixError::Signature(_))));
+    assert!(matches!(error, Err(PKIXError::Signature(_))));
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn a_built_request_verifies_and_a_changed_one_does_not() {
     let point = pk.encode();
     let cn = attribute(
         x509_oid::ID_AT_COMMON_NAME,
-        AttributeValue::Utf8String(Utf8String::new("device 17")),
+        AttributeValue::UTF8String(UTF8String::new("device 17")),
     );
     let mut name_scratch = [0u8; 64];
     let subject = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -205,13 +205,13 @@ fn a_built_request_verifies_and_a_changed_one_does_not() {
     let at = changed.windows(9).position(|w| w == b"device 17").unwrap();
     changed[at + 8] = b'8';
     let request = CertificationRequest::from_der(&changed).unwrap();
-    assert!(matches!(request.verify_signature(&provider), Err(PkixError::Signature(_))));
+    assert!(matches!(request.verify_signature(&provider), Err(PKIXError::Signature(_))));
 
     // A version other than v1 is refused: the INTEGER after the two SEQUENCE headers.
     let mut versioned = out[..len].to_vec();
     let at = versioned.windows(3).position(|w| w == [0x02, 0x01, 0x00]).unwrap();
     versioned[at + 2] = 0x01;
-    assert!(matches!(CertificationRequest::from_der(&versioned), Err(PkixError::Asn1(_))));
+    assert!(matches!(CertificationRequest::from_der(&versioned), Err(PKIXError::ASN1(_))));
 
     // Trailing bytes are refused.
     let mut trailing = out[..len].to_vec();
@@ -231,7 +231,7 @@ fn a_repeated_or_many_valued_extension_request_is_refused() {
     let point = pk.encode();
     let cn = attribute(
         x509_oid::ID_AT_COMMON_NAME,
-        AttributeValue::Utf8String(Utf8String::new("twice")),
+        AttributeValue::UTF8String(UTF8String::new("twice")),
     );
     let mut name_scratch = [0u8; 64];
     let subject = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -253,7 +253,7 @@ fn a_repeated_or_many_valued_extension_request_is_refused() {
     .unwrap();
     let request = CertificationRequest::from_der(&out[..len]).unwrap();
     assert_eq!(request.info().attributes().count(), 2);
-    assert!(matches!(request.info().extension_request(), Err(PkixError::Asn1(_))));
+    assert!(matches!(request.info().extension_request(), Err(PKIXError::ASN1(_))));
 
     // An attribute with no values is refused: "at least one value is required". This is
     // extensionRequest with an empty SET.
@@ -286,7 +286,7 @@ fn attributes_out_of_order_verify_in_order() {
     let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
     let point = pk.encode();
     let cn =
-        attribute(x509_oid::ID_AT_COMMON_NAME, AttributeValue::Utf8String(Utf8String::new("two")));
+        attribute(x509_oid::ID_AT_COMMON_NAME, AttributeValue::UTF8String(UTF8String::new("two")));
     let mut name_scratch = [0u8; 64];
     let subject = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
     let alt_name = [Extension::new(oid!("2.5.29.17"), false, &SUBJECT_ALT_NAME)];
@@ -337,5 +337,5 @@ fn attributes_out_of_order_verify_in_order() {
     let mut changed = swapped.clone();
     changed[at + both.len() - 1] ^= 0x80;
     let read = CertificationRequest::from_ber_with(&changed, &unsorted).unwrap();
-    assert!(matches!(read.verify_signature(&provider), Err(PkixError::Signature(_))));
+    assert!(matches!(read.verify_signature(&provider), Err(PKIXError::Signature(_))));
 }

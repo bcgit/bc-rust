@@ -12,15 +12,15 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, CmsError, EnvelopedDataBuilder,
+    AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, CMSError, EnvelopedDataBuilder,
     EnvelopedDataStreamReader, SignedDataBuilder, SignedDataStreamReader, SignerIdentifier,
     StreamInput,
 };
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
-    AeadDecryptStreamKey, DecryptStreamKey, KeySigner, OutputEncryptor,
+    AEADDecryptStreamKey, DecryptStreamKey, KeySigner, OutputEncryptor,
 };
 use bouncycastle_rng::DefaultRNG;
 
@@ -41,9 +41,9 @@ fn content() -> Vec<u8> {
     (0..5000u32).map(|i| (i * 7 + i / 255) as u8).collect()
 }
 
-fn key_wrap() -> AesKeyWrap<16> {
+fn key_wrap() -> AESKeyWrap<16> {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
-    AesKeyWrap::<16>::from_key_material(&kek).unwrap()
+    AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
 /// Every delivery and capacity the readers are tried at.
@@ -55,7 +55,7 @@ fn deliveries() -> impl Iterator<Item = (usize, usize)> {
 fn authenticated_enveloped_data() {
     let content = content();
     let mut rng = DefaultRNG::default();
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut scratch = vec![0u8; 8192];
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
@@ -75,7 +75,7 @@ fn authenticated_enveloped_data() {
                 .stream_key(
                     &recipient.clone().into(),
                     &key_wrap(),
-                    &AesInputDecryptorProvider::new(),
+                    &AESInputDecryptorProvider::new(),
                 )
                 .unwrap()
         };
@@ -102,18 +102,18 @@ fn authenticated_enveloped_data() {
         let mut changed = message.clone();
         changed[at] ^= 1;
         let error = read(&changed, 64, 64).unwrap_err();
-        assert!(error.get_ref().is_some_and(|e| e.is::<CmsError>()), "{at} {error:?}");
+        assert!(error.get_ref().is_some_and(|e| e.is::<CMSError>()), "{at} {error:?}");
     }
     // What the reader refuses is its error, as the source of the I/O error.
     let error = read(&[0x04, 0x00], 64, 64).unwrap_err();
-    assert!(error.get_ref().is_some_and(|e| e.is::<CmsError>()), "{error:?}");
+    assert!(error.get_ref().is_some_and(|e| e.is::<CMSError>()), "{error:?}");
 }
 
 #[test]
 fn enveloped_data() {
     let content = content();
     let mut rng = DefaultRNG::default();
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 8192];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
@@ -133,7 +133,7 @@ fn enveloped_data() {
                 .stream_key(
                     &recipient.clone().into(),
                     &key_wrap(),
-                    &AesInputDecryptorProvider::new(),
+                    &AESInputDecryptorProvider::new(),
                 )
                 .unwrap()
         };

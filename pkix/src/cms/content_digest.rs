@@ -2,7 +2,7 @@
 //! passes: what the signed-data stream writer signs and its reader verifies.
 
 use crate::any_digest::AnyDigest;
-use crate::asn1::Oid;
+use crate::asn1::OID;
 use crate::operator::MAX_DIGEST_LEN;
 
 /// The digests kept at once: a message's signers seldom name more than one algorithm.
@@ -18,7 +18,7 @@ pub(in crate::cms) struct ContentDigests {
 
 impl ContentDigests {
     /// Starts the digest under `algorithm`, unless it is kept already.
-    pub(in crate::cms) fn add(&mut self, algorithm: &Oid<'_>) {
+    pub(in crate::cms) fn add(&mut self, algorithm: &OID<'_>) {
         if self.digests.iter().flatten().any(|digest| digest.is(algorithm)) {
             return;
         }
@@ -38,7 +38,7 @@ impl ContentDigests {
     /// if it is kept.
     pub(in crate::cms) fn digest_out(
         &self,
-        algorithm: &Oid<'_>,
+        algorithm: &OID<'_>,
         out: &mut [u8; MAX_DIGEST_LEN],
     ) -> Option<usize> {
         let digest = self.digests.iter().flatten().find(|digest| digest.is(algorithm))?;

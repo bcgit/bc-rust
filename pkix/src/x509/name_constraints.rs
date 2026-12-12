@@ -1,6 +1,6 @@
 //! The name constraints extension (RFC 5280 Section 4.2.1.10).
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Asn1, SequenceOf, SequenceOfIter, encode_to_slice};
 use crate::x509::extensions::Extension;
 use crate::x509::general_name::GeneralName;
@@ -31,12 +31,12 @@ impl<'a> NameConstraints<'a> {
     /// "Conforming CAs MUST mark this extension as critical."
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value breaks a rule above.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value breaks a rule above.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_NAME_CONSTRAINTS, critical, der))
     }

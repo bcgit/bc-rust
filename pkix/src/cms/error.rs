@@ -1,20 +1,20 @@
 //! The crate's error type.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
 use bouncycastle_core::errors::{KeyDecodingError, SignatureError};
 
 /// What can go wrong decoding a CMS message or verifying a signer.
 #[derive(PartialEq, Eq, Debug)]
 #[non_exhaustive]
-pub enum CmsError {
+pub enum CMSError {
     /// The ASN.1 layer refused the encoding, a value broke one of the syntax's constraints
     /// ([`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated)),
     /// or an output buffer was too small.
-    Asn1(Asn1Error),
+    ASN1(Asn1Error),
     /// A certificate inside the message, or the signature value's conversion, was refused by
     /// the certificate crate.
-    X509(PkixError),
+    X509(PKIXError),
     /// The `ContentInfo` is not signed-data (RFC 5652 Section 5.1).
     NotSignedData,
     /// The `ContentInfo` is not enveloped-data (RFC 5652 Section 6.1).
@@ -66,76 +66,76 @@ pub enum CmsError {
     Signature(SignatureError),
 }
 
-impl core::fmt::Display for CmsError {
+impl core::fmt::Display for CMSError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            CmsError::Asn1(e) => return write!(f, "ASN.1: {e}"),
-            CmsError::X509(e) => return write!(f, "{e}"),
-            CmsError::MissingAttribute(name) => return write!(f, "no {name} attribute"),
-            CmsError::Signature(e) => return write!(f, "signature: {e}"),
-            CmsError::NotSignedData => "not signed-data",
-            CmsError::NotEnvelopedData => "not enveloped-data",
-            CmsError::NotEncryptedData => "not encrypted-data",
-            CmsError::NotAuthEnvelopedData => "not authenticated-enveloped-data",
-            CmsError::NoAuthenticatedAttributes => "no authenticated attributes",
-            CmsError::UnsupportedRecipient => "unsupported recipient",
-            CmsError::NoRecipient => "no entry for the recipient",
-            CmsError::NoContentDigest => "no digest of the content under the signer's algorithm",
-            CmsError::NoSignedAttributes => "no signed attributes",
-            CmsError::NoEncapsulatedContent => "the content is not in the message",
-            CmsError::ContentNotDetached => "the content is in the message",
-            CmsError::NoEncryptedContent => "the encrypted content is not in the message",
-            CmsError::AttributeValueCount => "an attribute without exactly one value",
-            CmsError::ContentTypeMismatch => "the content-type attribute is another type",
-            CmsError::DigestAlgorithmMismatch => "the digest algorithm is another",
-            CmsError::MessageDigestMismatch => "the message digest is not the content's",
-            CmsError::SignatureAlgorithmMismatch => "the signature algorithm is another",
+            CMSError::ASN1(e) => return write!(f, "ASN.1: {e}"),
+            CMSError::X509(e) => return write!(f, "{e}"),
+            CMSError::MissingAttribute(name) => return write!(f, "no {name} attribute"),
+            CMSError::Signature(e) => return write!(f, "signature: {e}"),
+            CMSError::NotSignedData => "not signed-data",
+            CMSError::NotEnvelopedData => "not enveloped-data",
+            CMSError::NotEncryptedData => "not encrypted-data",
+            CMSError::NotAuthEnvelopedData => "not authenticated-enveloped-data",
+            CMSError::NoAuthenticatedAttributes => "no authenticated attributes",
+            CMSError::UnsupportedRecipient => "unsupported recipient",
+            CMSError::NoRecipient => "no entry for the recipient",
+            CMSError::NoContentDigest => "no digest of the content under the signer's algorithm",
+            CMSError::NoSignedAttributes => "no signed attributes",
+            CMSError::NoEncapsulatedContent => "the content is not in the message",
+            CMSError::ContentNotDetached => "the content is in the message",
+            CMSError::NoEncryptedContent => "the encrypted content is not in the message",
+            CMSError::AttributeValueCount => "an attribute without exactly one value",
+            CMSError::ContentTypeMismatch => "the content-type attribute is another type",
+            CMSError::DigestAlgorithmMismatch => "the digest algorithm is another",
+            CMSError::MessageDigestMismatch => "the message digest is not the content's",
+            CMSError::SignatureAlgorithmMismatch => "the signature algorithm is another",
         })
     }
 }
 
-impl core::error::Error for CmsError {
+impl core::error::Error for CMSError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            CmsError::Asn1(e) => Some(e),
-            CmsError::X509(e) => Some(e),
-            CmsError::Signature(e) => Some(e),
+            CMSError::ASN1(e) => Some(e),
+            CMSError::X509(e) => Some(e),
+            CMSError::Signature(e) => Some(e),
             _ => None,
         }
     }
 }
 
-impl From<Asn1Error> for CmsError {
+impl From<Asn1Error> for CMSError {
     fn from(e: Asn1Error) -> Self {
-        CmsError::Asn1(e)
+        CMSError::ASN1(e)
     }
 }
 
 /// A value that could not be built, reported at offset 0.
-impl From<ValueError> for CmsError {
+impl From<ValueError> for CMSError {
     fn from(e: ValueError) -> Self {
-        CmsError::Asn1(Asn1Error::new(ErrorKind::InvalidValue(e), 0))
+        CMSError::ASN1(Asn1Error::new(ErrorKind::InvalidValue(e), 0))
     }
 }
 
-impl From<PkixError> for CmsError {
-    fn from(e: PkixError) -> Self {
+impl From<PKIXError> for CMSError {
+    fn from(e: PKIXError) -> Self {
         match e {
-            PkixError::Signature(e) => CmsError::Signature(e),
-            PkixError::Asn1(e) => CmsError::Asn1(e),
-            other => CmsError::X509(other),
+            PKIXError::Signature(e) => CMSError::Signature(e),
+            PKIXError::ASN1(e) => CMSError::ASN1(e),
+            other => CMSError::X509(other),
         }
     }
 }
 
-impl From<SignatureError> for CmsError {
+impl From<SignatureError> for CMSError {
     fn from(e: SignatureError) -> Self {
-        CmsError::Signature(e)
+        CMSError::Signature(e)
     }
 }
 
-impl From<KeyDecodingError> for CmsError {
+impl From<KeyDecodingError> for CMSError {
     fn from(e: KeyDecodingError) -> Self {
-        CmsError::Signature(e.into())
+        CMSError::Signature(e.into())
     }
 }

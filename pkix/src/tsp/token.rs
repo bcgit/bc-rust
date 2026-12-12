@@ -1,16 +1,16 @@
 //! The time-stamp token and its verification, RFC 3161 Sections 2.3 and 2.4.2 as updated by
 //! RFC 5816.
 
-use crate::PkixError;
-use crate::asn1::{Any, Config, Decode, Oid, Tolerance, Tolerances};
-use crate::cms::{Attribute, CmsError, ContentInfo, SignedAttributes, SignedData, SignerInfo};
+use crate::PKIXError;
+use crate::asn1::{Any, Config, Decode, OID, Tolerance, Tolerances};
+use crate::cms::{Attribute, CMSError, ContentInfo, SignedAttributes, SignedData, SignerInfo};
 use crate::operator::oid::ID_SHA1;
 use crate::operator::{ContentVerifierProvider, MAX_DIGEST_LEN, digest_as};
 use crate::x509::oid::{ID_CE_EXT_KEY_USAGE, ID_KP_TIME_STAMPING};
 use crate::x509::{AlgorithmIdentifier, Certificate, ExtendedKeyUsage};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
-use crate::tsp::error::TspError;
+use crate::tsp::error::TSPError;
 use crate::tsp::ess::{IssuerSerial, SigningCertificate, SigningCertificateV2};
 use crate::tsp::messages::{TSTInfo, decode_whole};
 use crate::tsp::oid::{ID_AA_SIGNING_CERTIFICATE, ID_AA_SIGNING_CERTIFICATE_V2, ID_CT_TST_INFO};
@@ -35,9 +35,9 @@ impl<'a> TimeStampToken<'a> {
     /// message, which is BER, and `scratch` is used as the first uses its own.
     ///
     /// # Errors
-    /// [`TspError::Asn1`] for anything the BER rules refuse and trailing bytes, and those
+    /// [`TSPError::ASN1`] for anything the BER rules refuse and trailing bytes, and those
     /// of [`from_content_info`](Self::from_content_info).
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, TspError> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, TSPError> {
         Self::from_content_info(&ContentInfo::from_ber(ber, scratch)?)
     }
 
@@ -45,27 +45,27 @@ impl<'a> TimeStampToken<'a> {
     /// `id-ct-TSTInfo`, which is the DER of a version 1 [`TSTInfo`], and exactly one signer.
     ///
     /// # Errors
-    /// [`TspError::Cms`] with [`CmsError::NotSignedData`] or
-    /// [`CmsError::NoEncapsulatedContent`], [`TspError::NotTimeStampToken`],
-    /// [`TspError::UnsupportedVersion`], [`TspError::SignerCount`], and [`TspError::Asn1`]
+    /// [`TSPError::CMS`] with [`CMSError::NotSignedData`] or
+    /// [`CMSError::NoEncapsulatedContent`], [`TSPError::NotTimeStampToken`],
+    /// [`TSPError::UnsupportedVersion`], [`TSPError::SignerCount`], and [`TSPError::ASN1`]
     /// if a part does not decode.
-    pub fn from_content_info(info: &ContentInfo<'a>) -> Result<Self, TspError> {
+    pub fn from_content_info(info: &ContentInfo<'a>) -> Result<Self, TSPError> {
         let signed_data = info.signed_data()?;
         if signed_data.encap_content_info.e_content_type != ID_CT_TST_INFO {
-            return Err(TspError::NotTimeStampToken);
+            return Err(TSPError::NotTimeStampToken);
         }
         // "The eContent SHALL be the DER-encoded value of TSTInfo."
-        let content = signed_data.content().ok_or(CmsError::NoEncapsulatedContent)?;
+        let content = signed_data.content().ok_or(CMSError::NoEncapsulatedContent)?;
         let tst_info: TSTInfo<'a> = decode_whole(content)?;
         if tst_info.version != 1 {
-            return Err(TspError::UnsupportedVersion);
+            return Err(TSPError::UnsupportedVersion);
         }
         // "The time-stamp token MUST NOT contain any signatures other than the signature of
         // the TSA."
         let mut signers = signed_data.signers();
         let signer = match (signers.next(), signers.next()) {
             (Some(signer), None) => signer?,
-            _ => return Err(TspError::SignerCount),
+            _ => return Err(TSPError::SignerCount),
         };
         Ok(TimeStampToken { signed_data, signer, tst_info })
     }
@@ -89,10 +89,10 @@ impl<'a> TimeStampToken<'a> {
     /// has one.
     ///
     /// # Errors
-    /// [`TspError::RepeatedSigningCertificate`] for two such attributes, [`TspError::Cms`]
-    /// with [`CmsError::AttributeValueCount`] for other than one value, and
-    /// [`TspError::Asn1`] if the value does not decode.
-    pub fn signing_certificate(&self) -> Result<Option<SigningCertificate<'a>>, TspError> {
+    /// [`TSPError::RepeatedSigningCertificate`] for two such attributes, [`TSPError::CMS`]
+    /// with [`CMSError::AttributeValueCount`] for other than one value, and
+    /// [`TSPError::ASN1`] if the value does not decode.
+    pub fn signing_certificate(&self) -> Result<Option<SigningCertificate<'a>>, TSPError> {
         self.signed_attribute(&ID_AA_SIGNING_CERTIFICATE)
     }
 
@@ -101,13 +101,13 @@ impl<'a> TimeStampToken<'a> {
     ///
     /// # Errors
     /// Those of [`signing_certificate`](Self::signing_certificate).
-    pub fn signing_certificate_v2(&self) -> Result<Option<SigningCertificateV2<'a>>, TspError> {
+    pub fn signing_certificate_v2(&self) -> Result<Option<SigningCertificateV2<'a>>, TSPError> {
         self.signed_attribute(&ID_AA_SIGNING_CERTIFICATE_V2)
     }
 
     /// The one value of the one signed attribute of type `id`, if there is such an
     /// attribute.
-    fn signed_attribute<T: Decode<'a>>(&self, id: &Oid<'_>) -> Result<Option<T>, TspError> {
+    fn signed_attribute<T: Decode<'a>>(&self, id: &OID<'_>) -> Result<Option<T>, TSPError> {
         let Some(attributes) = &self.signer.signed_attrs else { return Ok(None) };
         let Some(value) = single_attribute_value(attributes, id)? else { return Ok(None) };
         Ok(Some(value.decode_as::<T>(&ESS_CONFIG)?))
@@ -134,14 +134,14 @@ impl<'a> TimeStampToken<'a> {
     /// taken from the token is given here as [`Certificate::encode_out`] writes it.
     ///
     /// # Errors
-    /// [`TspError::X509`] or [`TspError::Asn1`] if the certificate does not decode,
-    /// [`TspError::ExtendedKeyUsage`], [`TspError::MissingSigningCertificate`],
-    /// [`TspError::SigningCertificateMismatch`], [`TspError::CertificateHashAlgorithm`],
+    /// [`TSPError::X509`] or [`TSPError::ASN1`] if the certificate does not decode,
+    /// [`TSPError::ExtendedKeyUsage`], [`TSPError::MissingSigningCertificate`],
+    /// [`TSPError::SigningCertificateMismatch`], [`TSPError::CertificateHashAlgorithm`],
     /// those of [`signing_certificate`](Self::signing_certificate), and those of
-    /// [`SignedData::verify_signer`], its [`CmsError::Signature`] as
-    /// [`TspError::Signature`].
+    /// [`SignedData::verify_signer`], its [`CMSError::Signature`] as
+    /// [`TSPError::Signature`].
     #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
-    pub fn verify<P>(&self, tsa_certificate: &[u8], provider: &P) -> Result<(), TspError>
+    pub fn verify<P>(&self, tsa_certificate: &[u8], provider: &P) -> Result<(), TSPError>
     where
         P: ContentVerifierProvider,
     {
@@ -162,9 +162,9 @@ impl<'a> TimeStampToken<'a> {
     /// # Errors
     /// Those of [`verify`](Self::verify), and of
     /// [`AnyKeyVerifierProvider::from_certificate`](crate::operator::AnyKeyVerifierProvider::from_certificate)
-    /// as [`TspError::X509`].
+    /// as [`TSPError::X509`].
     #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
-    pub fn verify_by_certificate(&self, tsa_certificate: &[u8]) -> Result<(), TspError> {
+    pub fn verify_by_certificate(&self, tsa_certificate: &[u8]) -> Result<(), TSPError> {
         let certificate = Certificate::from_der(tsa_certificate)?;
         let provider = crate::operator::AnyKeyVerifierProvider::from_certificate(&certificate)?;
         self.verify(tsa_certificate, &provider)
@@ -175,9 +175,9 @@ impl<'a> TimeStampToken<'a> {
     /// of its identifier for one with signing-certificate-v2 alone.
     ///
     /// # Errors
-    /// Those of [`verify`](Self::verify); [`TspError::CertificateHashAlgorithm`] is an
+    /// Those of [`verify`](Self::verify); [`TSPError::CertificateHashAlgorithm`] is an
     /// identifier under another hash.
-    pub fn verify_as<H, P>(&self, tsa_certificate: &[u8], provider: &P) -> Result<(), TspError>
+    pub fn verify_as<H, P>(&self, tsa_certificate: &[u8], provider: &P) -> Result<(), TSPError>
     where
         H: HashOneShot + HashAlgParams + AlgorithmOID,
         P: ContentVerifierProvider,
@@ -195,8 +195,8 @@ impl<'a> TimeStampToken<'a> {
             &AlgorithmIdentifier<'_>,
             &[u8],
             &mut [u8; MAX_DIGEST_LEN],
-        ) -> Result<usize, PkixError>,
-    ) -> Result<(), TspError> {
+        ) -> Result<usize, PKIXError>,
+    ) -> Result<(), TSPError> {
         let certificate = Certificate::from_der(tsa_certificate)?;
         check_tsa_certificate(&certificate)?;
         self.signed_data.verify_signer(&self.signer, provider)?;
@@ -204,12 +204,12 @@ impl<'a> TimeStampToken<'a> {
         let identified = |algorithm: &AlgorithmIdentifier<'_>,
                           cert_hash: &[u8],
                           issuer_serial: &Option<IssuerSerial<'_>>|
-         -> Result<(), TspError> {
+         -> Result<(), TSPError> {
             let mut digest = [0u8; MAX_DIGEST_LEN];
             let len =
                 certificate_digest(algorithm, tsa_certificate, &mut digest).map_err(
                     |e| match e {
-                        PkixError::AlgorithmMismatch => TspError::CertificateHashAlgorithm,
+                        PKIXError::AlgorithmMismatch => TSPError::CertificateHashAlgorithm,
                         e => e.into(),
                     },
                 )?;
@@ -218,7 +218,7 @@ impl<'a> TimeStampToken<'a> {
             if hash_matches && names_it {
                 Ok(())
             } else {
-                Err(TspError::SigningCertificateMismatch)
+                Err(TSPError::SigningCertificateMismatch)
             }
         };
 
@@ -227,15 +227,15 @@ impl<'a> TimeStampToken<'a> {
         let v1 = self.signing_certificate()?;
         let v2 = self.signing_certificate_v2()?;
         if v1.is_none() && v2.is_none() {
-            return Err(TspError::MissingSigningCertificate);
+            return Err(TSPError::MissingSigningCertificate);
         }
         if let Some(value) = v1 {
-            let first = value.certs.iter().next().ok_or(TspError::MissingSigningCertificate)??;
+            let first = value.certs.iter().next().ok_or(TSPError::MissingSigningCertificate)??;
             let sha1 = AlgorithmIdentifier::new(ID_SHA1);
             identified(&sha1, first.cert_hash.as_bytes(), &first.issuer_serial)?;
         }
         if let Some(value) = v2 {
-            let first = value.certs.iter().next().ok_or(TspError::MissingSigningCertificate)??;
+            let first = value.certs.iter().next().ok_or(TSPError::MissingSigningCertificate)??;
             identified(&first.hash_algorithm, first.cert_hash.as_bytes(), &first.issuer_serial)?;
         }
         Ok(())
@@ -248,14 +248,14 @@ impl<'a> TimeStampToken<'a> {
 /// AttributeValue".
 fn single_attribute_value<'a>(
     attributes: &SignedAttributes<'a>,
-    id: &Oid<'_>,
-) -> Result<Option<Any<'a>>, TspError> {
+    id: &OID<'_>,
+) -> Result<Option<Any<'a>>, TSPError> {
     let mut found: Option<Attribute<'a>> = None;
     for attribute in attributes.iter() {
         let attribute = attribute?;
         if attribute.attr_type == *id {
             if found.is_some() {
-                return Err(TspError::RepeatedSigningCertificate);
+                return Err(TSPError::RepeatedSigningCertificate);
             }
             found = Some(attribute);
         }
@@ -271,13 +271,13 @@ fn single_attribute_value<'a>(
 /// with KeyPurposeID having value: id-kp-timeStamping. This extension MUST be critical."
 ///
 /// # Errors
-/// [`TspError::ExtendedKeyUsage`] if the extension is absent, not critical, or lists
-/// anything but that one purpose, and [`TspError::Asn1`] if the extensions do not decode.
-pub fn check_tsa_certificate(certificate: &Certificate<'_>) -> Result<(), TspError> {
-    let extensions = certificate.extensions().ok_or(TspError::ExtendedKeyUsage)?;
-    let extension = extensions.get(&ID_CE_EXT_KEY_USAGE)?.ok_or(TspError::ExtendedKeyUsage)?;
+/// [`TSPError::ExtendedKeyUsage`] if the extension is absent, not critical, or lists
+/// anything but that one purpose, and [`TSPError::ASN1`] if the extensions do not decode.
+pub fn check_tsa_certificate(certificate: &Certificate<'_>) -> Result<(), TSPError> {
+    let extensions = certificate.extensions().ok_or(TSPError::ExtendedKeyUsage)?;
+    let extension = extensions.get(&ID_CE_EXT_KEY_USAGE)?.ok_or(TSPError::ExtendedKeyUsage)?;
     if !extension.critical {
-        return Err(TspError::ExtendedKeyUsage);
+        return Err(TSPError::ExtendedKeyUsage);
     }
     let usage: ExtendedKeyUsage<'_> = extension.value()?;
     let mut purposes = usage.iter();
@@ -286,9 +286,9 @@ pub fn check_tsa_certificate(certificate: &Certificate<'_>) -> Result<(), TspErr
             if purpose? == ID_KP_TIME_STAMPING {
                 Ok(())
             } else {
-                Err(TspError::ExtendedKeyUsage)
+                Err(TSPError::ExtendedKeyUsage)
             }
         }
-        _ => Err(TspError::ExtendedKeyUsage),
+        _ => Err(TSPError::ExtendedKeyUsage),
     }
 }

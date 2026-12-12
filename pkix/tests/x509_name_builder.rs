@@ -1,12 +1,12 @@
 //! `NameBuilder`: the names it writes are the ones `Name::from_rdns` writes and OpenSSL 3.0
 //! wrote, and a step that cannot be encoded is reported by `finish`.
 
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{ErrorKind, Ia5String, PrintableString, Utf8String, encode_to_slice};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{ErrorKind, IA5String, PrintableString, UTF8String, encode_to_slice};
 use bouncycastle_pkix::x509::{AttributeTypeAndValue, AttributeValue, Name, NameBuilder, oid};
 
-fn utf8<'a>(r#type: bouncycastle_pkix::asn1::Oid<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
-    AttributeTypeAndValue { r#type, value: AttributeValue::Utf8String(Utf8String::new(text)) }
+fn utf8<'a>(r#type: bouncycastle_pkix::asn1::OID<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
+    AttributeTypeAndValue { r#type, value: AttributeValue::UTF8String(UTF8String::new(text)) }
 }
 
 fn der(name: &Name<'_>) -> Vec<u8> {
@@ -14,9 +14,9 @@ fn der(name: &Name<'_>) -> Vec<u8> {
     encode_to_slice(name, &mut out).unwrap().to_vec()
 }
 
-fn kind(result: Result<Name<'_>, PkixError>) -> ErrorKind {
+fn kind(result: Result<Name<'_>, PKIXError>) -> ErrorKind {
     match result {
-        Err(PkixError::Asn1(e)) => e.kind().clone(),
+        Err(PKIXError::ASN1(e)) => e.kind().clone(),
         other => panic!("an ASN.1 error: {other:?}"),
     }
 }
@@ -31,7 +31,7 @@ const FOUR: [u8; 77] = [
     0x03, 0x0C, 0x0A, 0x45, 0x78, 0x61, 0x6D, 0x70, 0x6C, 0x65, 0x20, 0x43, 0x41,
 ];
 
-fn four(scratch: &mut [u8]) -> Result<Name<'_>, PkixError> {
+fn four(scratch: &mut [u8]) -> Result<Name<'_>, PKIXError> {
     NameBuilder::new(scratch)
         .with_country("AU")
         .with_organization("Example Org")
@@ -107,14 +107,14 @@ fn every_named_step_writes_its_attribute() {
         .with_common_name("Example CA")
         .with_serial_number("12345")
         .with_email_address("ca@example.org")
-        .with_atv(oid::ID_AT_TITLE, Utf8String::new("Dr"))
-        .with_atv(oid::ID_AT_PSEUDONYM, AttributeValue::Utf8String(Utf8String::new("X")))
-        .with_rdn(AttributeTypeAndValue::new(oid::ID_AT_SURNAME, Utf8String::new("Y")))
+        .with_atv(oid::ID_AT_TITLE, UTF8String::new("Dr"))
+        .with_atv(oid::ID_AT_PSEUDONYM, AttributeValue::UTF8String(UTF8String::new("X")))
+        .with_rdn(AttributeTypeAndValue::new(oid::ID_AT_SURNAME, UTF8String::new("Y")))
         .finish()
         .unwrap();
     let printable = |text| AttributeValue::PrintableString(PrintableString::new(text).unwrap());
-    let ia5 = |text| AttributeValue::Ia5String(Ia5String::new(text).unwrap());
-    let utf8 = |text| AttributeValue::Utf8String(Utf8String::new(text));
+    let ia5 = |text| AttributeValue::IA5String(IA5String::new(text).unwrap());
+    let utf8 = |text| AttributeValue::UTF8String(UTF8String::new(text));
     let expected = [
         (oid::ID_DOMAIN_COMPONENT, ia5("org")),
         (oid::ID_DOMAIN_COMPONENT, ia5("example")),
@@ -156,7 +156,7 @@ fn a_multi_valued_rdn_is_one_set() {
     assert_eq!(kind(unsorted), ErrorKind::SetOfNotSorted);
     let mut scratch = [0u8; 64];
     let empty = NameBuilder::new(&mut scratch).with_rdns(&[]).with_country("AU").finish();
-    assert!(matches!(empty, Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(empty, Err(PKIXError::InvalidForCreation(_))));
 }
 
 #[test]
@@ -172,28 +172,28 @@ fn no_steps_are_the_empty_name() {
 fn the_first_failure_is_reported() {
     let mut scratch = [0u8; 128];
     let three = NameBuilder::new(&mut scratch).with_country("AUS").with_common_name("x").finish();
-    assert_eq!(three, Err(PkixError::InvalidForCreation("countryName is two characters")));
+    assert_eq!(three, Err(PKIXError::InvalidForCreation("countryName is two characters")));
     let mut scratch = [0u8; 128];
     let one = NameBuilder::new(&mut scratch).with_country("A").finish();
-    assert!(matches!(one, Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(one, Err(PKIXError::InvalidForCreation(_))));
 
     // The length is the attribute's, by whichever step it comes.
     let mut scratch = [0u8; 128];
     let three = PrintableString::new("AUS").unwrap();
     let by_rdn =
         NameBuilder::new(&mut scratch).with_atv(oid::ID_AT_COUNTRY_NAME, three.clone()).finish();
-    assert_eq!(by_rdn, Err(PkixError::InvalidForCreation("countryName is two characters")));
+    assert_eq!(by_rdn, Err(PKIXError::InvalidForCreation("countryName is two characters")));
     let mut scratch = [0u8; 128];
     let by_rdn = NameBuilder::new(&mut scratch)
-        .with_rdn(AttributeTypeAndValue::new(oid::ID_AT_COUNTRY_NAME, Utf8String::new("A")))
+        .with_rdn(AttributeTypeAndValue::new(oid::ID_AT_COUNTRY_NAME, UTF8String::new("A")))
         .finish();
-    assert!(matches!(by_rdn, Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(by_rdn, Err(PKIXError::InvalidForCreation(_))));
     let mut scratch = [0u8; 128];
     let country =
         AttributeTypeAndValue { r#type: oid::ID_AT_COUNTRY_NAME, value: three.clone().into() };
     let attributes = [utf8(oid::ID_AT_COMMON_NAME, "A"), country];
     let by_rdns = NameBuilder::new(&mut scratch).with_rdns(&attributes).finish();
-    assert!(matches!(by_rdns, Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(by_rdns, Err(PKIXError::InvalidForCreation(_))));
     // Two characters pass, and another attribute's length is its own.
     let mut scratch = [0u8; 128];
     let name = NameBuilder::new(&mut scratch)
@@ -227,24 +227,24 @@ fn the_first_failure_is_reported() {
     // A bad country, then steps that would fit: nothing more is written, and it fails.
     let mut scratch = [0u8; 128];
     let first = NameBuilder::new(&mut scratch).with_country("AUS").with_serial_number("a_b");
-    assert!(matches!(first.finish(), Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(first.finish(), Err(PKIXError::InvalidForCreation(_))));
 }
 
 /// Each string type an attribute value has an alternative for converts to that alternative.
 #[test]
 fn string_types_convert_to_their_alternative() {
-    use bouncycastle_pkix::asn1::{BmpString, TeletexString, UniversalString};
+    use bouncycastle_pkix::asn1::{BMPString, TeletexString, UniversalString};
     let printable = PrintableString::new("a").unwrap();
-    let ia5 = Ia5String::new("a").unwrap();
-    let bmp = BmpString::new(&[0, b'a']).unwrap();
+    let ia5 = IA5String::new("a").unwrap();
+    let bmp = BMPString::new(&[0, b'a']).unwrap();
     let universal = UniversalString::new(&[0, 0, 0, b'a']).unwrap();
     assert_eq!(
-        AttributeValue::from(Utf8String::new("a")),
-        AttributeValue::Utf8String(Utf8String::new("a"))
+        AttributeValue::from(UTF8String::new("a")),
+        AttributeValue::UTF8String(UTF8String::new("a"))
     );
     assert_eq!(AttributeValue::from(printable.clone()), AttributeValue::PrintableString(printable));
-    assert_eq!(AttributeValue::from(ia5.clone()), AttributeValue::Ia5String(ia5));
-    assert_eq!(AttributeValue::from(bmp.clone()), AttributeValue::BmpString(bmp));
+    assert_eq!(AttributeValue::from(ia5.clone()), AttributeValue::IA5String(ia5));
+    assert_eq!(AttributeValue::from(bmp.clone()), AttributeValue::BMPString(bmp));
     assert_eq!(AttributeValue::from(universal.clone()), AttributeValue::UniversalString(universal));
     assert_eq!(
         AttributeValue::from(TeletexString::new(b"a")),

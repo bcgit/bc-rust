@@ -1,9 +1,9 @@
 //! The object identifiers of RFC 4211 and RFC 9810's registration controls, arc by arc, and
 //! the errors' text.
 
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Error as Asn1Error, ErrorKind};
-use bouncycastle_pkix::crmf::{CrmfError, oid};
+use bouncycastle_pkix::crmf::{CRMFError, oid};
 
 #[test]
 fn the_identifiers_are_the_modules() {
@@ -29,30 +29,30 @@ fn errors_say_what_they_are() {
     use core::error::Error;
     let asn1 = Asn1Error::new(ErrorKind::TrailingData, 3);
     let cases = [
-        (CrmfError::InvalidForCreation("why"), "cannot be created: why"),
-        (CrmfError::NoProofOfPossession, "no proof of possession"),
-        (CrmfError::ProofOfPossessionKind, "the proof of possession is of another kind"),
-        (CrmfError::PoposkInput, "poposkInput is present with a full template, or absent without"),
-        (CrmfError::PublicKeyMismatch, "the public key in poposkInput is not the template's"),
-        (CrmfError::PublicKeyMac, "a publicKeyMAC is not verified here"),
-        (CrmfError::NoPublicKeyMac, "the request has no publicKeyMAC"),
-        (CrmfError::RepeatedControl, "a control is repeated"),
+        (CRMFError::InvalidForCreation("why"), "cannot be created: why"),
+        (CRMFError::NoProofOfPossession, "no proof of possession"),
+        (CRMFError::ProofOfPossessionKind, "the proof of possession is of another kind"),
+        (CRMFError::PoposkInput, "poposkInput is present with a full template, or absent without"),
+        (CRMFError::PublicKeyMismatch, "the public key in poposkInput is not the template's"),
+        (CRMFError::PublicKeyMAC, "a publicKeyMAC is not verified here"),
+        (CRMFError::NoPublicKeyMAC, "the request has no publicKeyMAC"),
+        (CRMFError::RepeatedControl, "a control is repeated"),
     ];
     for (error, text) in cases {
         assert_eq!(error.to_string(), text);
         assert!(error.source().is_none());
     }
-    let error = CrmfError::Asn1(asn1.clone());
+    let error = CRMFError::ASN1(asn1.clone());
     assert_eq!(error.to_string(), format!("ASN.1: {asn1}"));
     assert!(error.source().is_some());
-    let error = CrmfError::Operator(PkixError::AlgorithmMismatch);
-    assert_eq!(error.to_string(), format!("operator: {}", PkixError::AlgorithmMismatch));
+    let error = CRMFError::Operator(PKIXError::AlgorithmMismatch);
+    assert_eq!(error.to_string(), format!("operator: {}", PKIXError::AlgorithmMismatch));
     assert!(error.source().is_some());
 
     // An operator's ASN.1 error is the module's.
-    assert_eq!(CrmfError::from(PkixError::Asn1(asn1.clone())), CrmfError::Asn1(asn1));
+    assert_eq!(CRMFError::from(PKIXError::ASN1(asn1.clone())), CRMFError::ASN1(asn1));
     assert_eq!(
-        CrmfError::from(PkixError::AlgorithmMismatch),
-        CrmfError::Operator(PkixError::AlgorithmMismatch)
+        CRMFError::from(PKIXError::AlgorithmMismatch),
+        CRMFError::Operator(PKIXError::AlgorithmMismatch)
     );
 }

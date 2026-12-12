@@ -11,8 +11,8 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_pkix::asn1::Int;
-use bouncycastle_pkix::crmf::{AuthInfo, CertReqMsg, CertReqMsgBuilder, CertTemplate, CrmfError};
-use bouncycastle_pkix::operator::mac::{PasswordBasedMacCalculator, PasswordMacVerifierProvider};
+use bouncycastle_pkix::crmf::{AuthInfo, CRMFError, CertReqMsg, CertReqMsgBuilder, CertTemplate};
+use bouncycastle_pkix::operator::mac::{PasswordBasedMACCalculator, PasswordMACVerifierProvider};
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{GeneralName, NameBuilder};
@@ -71,7 +71,7 @@ fn requests_made_here_verify_with_bc_java() {
     let password = password();
     let mut scratch = [0u8; 128];
     let mac =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
     let signer = KeySigner::new(&sk, &mut rng).unwrap();
     let len = no_subject.sign_with_public_key_mac_out(mac, signer, &mut out).unwrap();
     let with_mac = out[..len].to_vec();
@@ -110,7 +110,7 @@ fn requests_made_by_bc_java_verify_here() {
     let with_sender = made("sender").unwrap();
     let with_mac = made("mac").unwrap();
     let password = password();
-    let mac_provider = PasswordMacVerifierProvider::new(&password);
+    let mac_provider = PasswordMACVerifierProvider::new(&password);
 
     for der in [&with_subject, &with_sender, &with_mac] {
         let request = CertReqMsg::from_der(der).unwrap();
@@ -135,11 +135,11 @@ fn requests_made_by_bc_java_verify_here() {
     let request = CertReqMsg::from_der(&with_mac).unwrap();
     let public_key = request.cert_template().public_key.as_ref().unwrap();
     let provider = AnyKeyVerifierProvider::from_spki(public_key).unwrap();
-    assert_eq!(request.verify_pop_signature(&provider), Err(CrmfError::PublicKeyMac));
+    assert_eq!(request.verify_pop_signature(&provider), Err(CRMFError::PublicKeyMAC));
     let other = KeyMaterial::<64>::from_bytes_as_type(b"another secret", KeyType::MACKey).unwrap();
     assert!(
         request
-            .verify_pop_signature_with_mac(&provider, &PasswordMacVerifierProvider::new(&other))
+            .verify_pop_signature_with_mac(&provider, &PasswordMACVerifierProvider::new(&other))
             .is_err()
     );
 }

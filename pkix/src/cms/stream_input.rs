@@ -4,12 +4,12 @@ use std::io::{self, Read};
 use std::ops::Range;
 use std::vec::Vec;
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::stream::{StreamEvent, StreamStep};
 use crate::cms::{
     AuthEnvelopedDataStreamReader, EnvelopedDataStreamReader, SignedDataStreamReader,
 };
-use crate::operator::{AeadDecryptStream, DecryptStream, MAX_STREAM_FINAL_LEN};
+use crate::operator::{AEADDecryptStream, DecryptStream, MAX_STREAM_FINAL_LEN};
 
 mod sealed {
     pub trait Sealed {}
@@ -26,23 +26,23 @@ pub trait StreamReader: sealed::Sealed {
     ///
     /// # Errors
     /// The reader's own, for a message it refuses.
-    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError>;
+    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError>;
 }
 
 impl StreamReader for SignedDataStreamReader<'_> {
-    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         SignedDataStreamReader::step(self, input, eof)
     }
 }
 
 impl StreamReader for EnvelopedDataStreamReader<'_> {
-    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         EnvelopedDataStreamReader::step(self, input, eof)
     }
 }
 
 impl StreamReader for AuthEnvelopedDataStreamReader<'_> {
-    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+    fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         AuthEnvelopedDataStreamReader::step(self, input, eof)
     }
 }
@@ -58,7 +58,7 @@ pub trait DecryptingStreamReader<S>: StreamReader {
     ///
     /// # Errors
     /// The cipher's own.
-    fn update_out(stream: &mut S, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CmsError>;
+    fn update_out(stream: &mut S, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CMSError>;
 
     /// Ends the decryption, once the reader has reported the end: writes the end of the
     /// plaintext, at most [`MAX_STREAM_FINAL_LEN`] octets, into the front of `out` and
@@ -67,7 +67,7 @@ pub trait DecryptingStreamReader<S>: StreamReader {
     ///
     /// # Errors
     /// The reader's and the cipher's own.
-    fn finish_out(&self, stream: S, out: &mut [u8]) -> Result<usize, CmsError>;
+    fn finish_out(&self, stream: S, out: &mut [u8]) -> Result<usize, CMSError>;
 }
 
 impl<S: DecryptStream> DecryptingStreamReader<S> for EnvelopedDataStreamReader<'_> {
@@ -75,25 +75,25 @@ impl<S: DecryptStream> DecryptingStreamReader<S> for EnvelopedDataStreamReader<'
         stream.update_out_len(len)
     }
 
-    fn update_out(stream: &mut S, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CmsError> {
+    fn update_out(stream: &mut S, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CMSError> {
         Ok(stream.update_out(ciphertext, out)?)
     }
 
-    fn finish_out(&self, stream: S, out: &mut [u8]) -> Result<usize, CmsError> {
+    fn finish_out(&self, stream: S, out: &mut [u8]) -> Result<usize, CMSError> {
         Ok(stream.finish_out(out)?)
     }
 }
 
-impl<S: AeadDecryptStream> DecryptingStreamReader<S> for AuthEnvelopedDataStreamReader<'_> {
+impl<S: AEADDecryptStream> DecryptingStreamReader<S> for AuthEnvelopedDataStreamReader<'_> {
     fn update_out_len(stream: &S, len: usize) -> usize {
         stream.update_out_len(len)
     }
 
-    fn update_out(stream: &mut S, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CmsError> {
+    fn update_out(stream: &mut S, ciphertext: &[u8], out: &mut [u8]) -> Result<usize, CMSError> {
         Ok(stream.update_out(ciphertext, out)?)
     }
 
-    fn finish_out(&self, stream: S, out: &mut [u8]) -> Result<usize, CmsError> {
+    fn finish_out(&self, stream: S, out: &mut [u8]) -> Result<usize, CMSError> {
         AuthEnvelopedDataStreamReader::finish_out(self, stream, out)
     }
 }
@@ -123,7 +123,7 @@ enum Found {
 ///
 /// The buffer starts at the capacity given and grows only when the reader asks for more
 /// at once, which it does for the header and the trailer, not for the content. A reader's
-/// refusal is an [`io::Error`] whose source is the [`CmsError`].
+/// refusal is an [`io::Error`] whose source is the [`CMSError`].
 ///
 /// An encrypted message's content is decrypted on the way, by the worker of the reader's
 /// `stream_key`:
@@ -131,10 +131,10 @@ enum Found {
 /// ```no_run
 /// # use std::io::Write;
 /// # use bouncycastle_pkix::cms::{AuthEnvelopedDataStreamReader, StreamInput};
-/// # use bouncycastle_pkix::operator::AeadDecryptStream;
+/// # use bouncycastle_pkix::operator::AEADDecryptStream;
 /// # fn open(
 /// #     mut input: StreamInput<std::fs::File>, mut reader: AuthEnvelopedDataStreamReader<'_>,
-/// #     mut stream: impl AeadDecryptStream, mut plaintext: impl Write,
+/// #     mut stream: impl AEADDecryptStream, mut plaintext: impl Write,
 /// # ) -> std::io::Result<()> {
 /// while let Some(piece) = input.read_decrypted(&mut reader, &mut stream)? {
 ///     plaintext.write_all(piece)?; // not yet authenticated

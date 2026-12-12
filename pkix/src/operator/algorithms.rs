@@ -7,16 +7,16 @@
 use crate::asn1::{Error, ErrorKind};
 
 #[cfg(feature = "ecdsa")]
-pub use self::ecdsa::EcdsaWithSha2;
+pub use self::ecdsa::ECDSAWithSHA2;
 #[cfg(feature = "mldsa")]
-pub use self::mldsa::MlDsa;
+pub use self::mldsa::MLDSAParameterSet;
 #[cfg(feature = "rsa")]
-pub(crate) use self::rsa::{OaepFunctions, oaep_identifier, pss_identifier, pss_key_allows};
+pub(crate) use self::rsa::{OAEPFunctions, oaep_identifier, pss_identifier, pss_key_allows};
 #[cfg(feature = "rsa")]
-pub use self::rsa::{RsaPssHash, RsaPssParameters, RsaWithSha2};
+pub use self::rsa::{RSA_PSSHash, RSA_PSSParameters, RSAWithSHA2};
 
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
-fn insufficient(required: usize) -> crate::PkixError {
+fn insufficient(required: usize) -> crate::PKIXError {
     Error::new(ErrorKind::InsufficientSize { required }, 0).into()
 }
 
@@ -30,7 +30,7 @@ mod sealed {
 fn raw_out<const SIG_LEN: usize>(
     signature: &[u8; SIG_LEN],
     out: &mut [u8],
-) -> Result<usize, crate::PkixError> {
+) -> Result<usize, crate::PKIXError> {
     let dst = out.get_mut(..SIG_LEN).ok_or_else(|| insufficient(SIG_LEN))?;
     dst.copy_from_slice(signature);
     Ok(SIG_LEN)
@@ -40,9 +40,9 @@ fn raw_out<const SIG_LEN: usize>(
 fn raw_from<const SIG_LEN: usize>(
     value: &[u8],
     out: &mut [u8; SIG_LEN],
-) -> Result<usize, crate::PkixError> {
+) -> Result<usize, crate::PKIXError> {
     if value.len() != SIG_LEN {
-        return Err(crate::PkixError::Signature(
+        return Err(crate::PKIXError::Signature(
             bouncycastle_core::errors::SignatureError::DecodingError(
                 "the signature value is not the algorithm's length",
             ),
@@ -54,56 +54,56 @@ fn raw_from<const SIG_LEN: usize>(
 
 #[cfg(feature = "ecdsa")]
 mod ecdsa {
-    use crate::asn1::Oid;
+    use crate::asn1::OID;
     use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
     use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
     use bouncycastle_ec::ecdsa::der;
     use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash};
 
     use super::{insufficient, sealed};
-    use crate::PkixError;
-    use crate::operator::PkixSignatureAlgorithm;
+    use crate::PKIXError;
+    use crate::operator::PKIXSignatureAlgorithm;
     use crate::x509::oid;
 
     /// A SHA-2 hash ECDSA signs certificates with, naming its `ecdsa-with-SHA*` identifier
     /// (RFC 5758 Section 3.2). Implemented for SHA-224, SHA-256, SHA-384 and SHA-512.
-    pub trait EcdsaWithSha2:
+    pub trait ECDSAWithSHA2:
         ECDSAHash + HashOneShot + HashAlgParams + AlgorithmOID + sealed::Sealed
     {
         /// The signature algorithm's identifier.
-        const ALGORITHM: Oid<'static>;
+        const ALGORITHM: OID<'static>;
     }
 
     impl sealed::Sealed for SHA224 {}
-    impl EcdsaWithSha2 for SHA224 {
-        const ALGORITHM: Oid<'static> = oid::ECDSA_WITH_SHA224;
+    impl ECDSAWithSHA2 for SHA224 {
+        const ALGORITHM: OID<'static> = oid::ECDSA_WITH_SHA224;
     }
 
     impl sealed::Sealed for SHA256 {}
-    impl EcdsaWithSha2 for SHA256 {
-        const ALGORITHM: Oid<'static> = oid::ECDSA_WITH_SHA256;
+    impl ECDSAWithSHA2 for SHA256 {
+        const ALGORITHM: OID<'static> = oid::ECDSA_WITH_SHA256;
     }
 
     impl sealed::Sealed for SHA384 {}
-    impl EcdsaWithSha2 for SHA384 {
-        const ALGORITHM: Oid<'static> = oid::ECDSA_WITH_SHA384;
+    impl ECDSAWithSHA2 for SHA384 {
+        const ALGORITHM: OID<'static> = oid::ECDSA_WITH_SHA384;
     }
 
     impl sealed::Sealed for SHA512 {}
-    impl EcdsaWithSha2 for SHA512 {
-        const ALGORITHM: Oid<'static> = oid::ECDSA_WITH_SHA512;
+    impl ECDSAWithSHA2 for SHA512 {
+        const ALGORITHM: OID<'static> = oid::ECDSA_WITH_SHA512;
     }
 
     /// The signature value is the DER `Ecdsa-Sig-Value ::= SEQUENCE { r INTEGER, s INTEGER }`
     /// of RFC 3279 Section 2.2.3 (RFC 5758 Section 3.2), converted to and from the key's raw
     /// `r || s` through [`bouncycastle_ec::ecdsa::der`].
-    impl<C, H, const SIG_LEN: usize> PkixSignatureAlgorithm<SIG_LEN> for ECDSA<C, H>
+    impl<C, H, const SIG_LEN: usize> PKIXSignatureAlgorithm<SIG_LEN> for ECDSA<C, H>
     where
         C: ECDSACurve<Signature = [u8; SIG_LEN]>,
-        H: EcdsaWithSha2,
+        H: ECDSAWithSHA2,
     {
         type Digest = H;
-        const ALGORITHM: Oid<'static> = H::ALGORITHM;
+        const ALGORITHM: OID<'static> = H::ALGORITHM;
         const MAX_SIGNATURE_VALUE_LEN: usize = der::max_len(SIG_LEN / 2);
 
         fn no_context<'c>() -> Self::Context<'c> {}
@@ -111,14 +111,14 @@ mod ecdsa {
         fn signature_value_out(
             signature: &[u8; SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             let required = Self::MAX_SIGNATURE_VALUE_LEN;
             // `der::encode` needs the full `max_len` even when the result is shorter.
             let dst = out.get_mut(..required).ok_or_else(|| insufficient(required))?;
             Ok(der::encode(signature, dst)?)
         }
 
-        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError> {
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
             Ok(der::decode(value, out)?)
         }
     }
@@ -132,16 +132,16 @@ mod eddsa {
     use bouncycastle_ec::ed25519::{self, Ed25519};
 
     use super::{raw_from, raw_out};
-    use crate::PkixError;
-    use crate::asn1::Oid;
-    use crate::operator::PkixSignatureAlgorithm;
+    use crate::PKIXError;
+    use crate::asn1::OID;
+    use crate::operator::PKIXSignatureAlgorithm;
     use crate::x509::{AlgorithmIdentifier, oid};
 
     /// `id-Ed25519` with no parameters, the value the raw signature (RFC 8410 Sections 3
     /// and 6), and SHA-512 the CMS digest (RFC 8419 Section 2.3).
-    impl PkixSignatureAlgorithm<{ ed25519::SIG_LEN }> for Ed25519 {
+    impl PKIXSignatureAlgorithm<{ ed25519::SIG_LEN }> for Ed25519 {
         type Digest = SHA512;
-        const ALGORITHM: Oid<'static> = oid::ID_ED25519;
+        const ALGORITHM: OID<'static> = oid::ID_ED25519;
         const MAX_SIGNATURE_VALUE_LEN: usize = ed25519::SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {}
@@ -149,44 +149,44 @@ mod eddsa {
         fn signature_value_out(
             signature: &[u8; ed25519::SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
         fn signature_from_value(
             value: &[u8],
             out: &mut [u8; ed25519::SIG_LEN],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }
 
     /// `id-Ed448` likewise, with SHAKE256 at 512 bits the CMS digest, which a signer names
     /// as `id-shake256-len` (RFC 8419 Section 3.1).
-    impl PkixSignatureAlgorithm<{ ed448::SIG_LEN }> for Ed448 {
+    impl PKIXSignatureAlgorithm<{ ed448::SIG_LEN }> for Ed448 {
         type Digest = SHAKE256;
-        const ALGORITHM: Oid<'static> = oid::ID_ED448;
+        const ALGORITHM: OID<'static> = oid::ID_ED448;
         const MAX_SIGNATURE_VALUE_LEN: usize = ed448::SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {
             &[]
         }
 
-        fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PkixError> {
+        fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PKIXError> {
             Ok(crate::operator::eddsa::shake256_len_512())
         }
 
         fn signature_value_out(
             signature: &[u8; ed448::SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
         fn signature_from_value(
             value: &[u8],
             out: &mut [u8; ed448::SIG_LEN],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }
@@ -194,30 +194,30 @@ mod eddsa {
 
 #[cfg(feature = "mldsa")]
 mod mldsa {
-    use crate::asn1::Oid;
+    use crate::asn1::OID;
     use bouncycastle_digest::sha2::SHA512;
     use bouncycastle_pqc::mldsa::{
         MLDSA44, MLDSA44_SIG_LEN, MLDSA65, MLDSA65_SIG_LEN, MLDSA87, MLDSA87_SIG_LEN,
     };
 
     use super::{raw_from, raw_out, sealed};
-    use crate::PkixError;
-    use crate::operator::PkixSignatureAlgorithm;
+    use crate::PKIXError;
+    use crate::operator::PKIXSignatureAlgorithm;
     use crate::x509::oid;
 
     /// One of ML-DSA-44, -65 and -87 (RFC 9881), whose identifier names both the signature
     /// algorithm and the public key.
-    pub trait MlDsa<const SIG_LEN: usize>:
-        PkixSignatureAlgorithm<SIG_LEN> + sealed::Sealed
+    pub trait MLDSAParameterSet<const SIG_LEN: usize>:
+        PKIXSignatureAlgorithm<SIG_LEN> + sealed::Sealed
     {
     }
 
     // The signature value is the raw ML-DSA signature (RFC 9881 Section 3).
     impl sealed::Sealed for MLDSA44 {}
-    impl MlDsa<MLDSA44_SIG_LEN> for MLDSA44 {}
-    impl PkixSignatureAlgorithm<MLDSA44_SIG_LEN> for MLDSA44 {
+    impl MLDSAParameterSet<MLDSA44_SIG_LEN> for MLDSA44 {}
+    impl PKIXSignatureAlgorithm<MLDSA44_SIG_LEN> for MLDSA44 {
         type Digest = SHA512;
-        const ALGORITHM: Oid<'static> = oid::ID_ML_DSA_44;
+        const ALGORITHM: OID<'static> = oid::ID_ML_DSA_44;
         const MAX_SIGNATURE_VALUE_LEN: usize = MLDSA44_SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {
@@ -227,23 +227,23 @@ mod mldsa {
         fn signature_value_out(
             signature: &[u8; MLDSA44_SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
         fn signature_from_value(
             value: &[u8],
             out: &mut [u8; MLDSA44_SIG_LEN],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }
 
     impl sealed::Sealed for MLDSA65 {}
-    impl MlDsa<MLDSA65_SIG_LEN> for MLDSA65 {}
-    impl PkixSignatureAlgorithm<MLDSA65_SIG_LEN> for MLDSA65 {
+    impl MLDSAParameterSet<MLDSA65_SIG_LEN> for MLDSA65 {}
+    impl PKIXSignatureAlgorithm<MLDSA65_SIG_LEN> for MLDSA65 {
         type Digest = SHA512;
-        const ALGORITHM: Oid<'static> = oid::ID_ML_DSA_65;
+        const ALGORITHM: OID<'static> = oid::ID_ML_DSA_65;
         const MAX_SIGNATURE_VALUE_LEN: usize = MLDSA65_SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {
@@ -253,23 +253,23 @@ mod mldsa {
         fn signature_value_out(
             signature: &[u8; MLDSA65_SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
         fn signature_from_value(
             value: &[u8],
             out: &mut [u8; MLDSA65_SIG_LEN],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }
 
     impl sealed::Sealed for MLDSA87 {}
-    impl MlDsa<MLDSA87_SIG_LEN> for MLDSA87 {}
-    impl PkixSignatureAlgorithm<MLDSA87_SIG_LEN> for MLDSA87 {
+    impl MLDSAParameterSet<MLDSA87_SIG_LEN> for MLDSA87 {}
+    impl PKIXSignatureAlgorithm<MLDSA87_SIG_LEN> for MLDSA87 {
         type Digest = SHA512;
-        const ALGORITHM: Oid<'static> = oid::ID_ML_DSA_87;
+        const ALGORITHM: OID<'static> = oid::ID_ML_DSA_87;
         const MAX_SIGNATURE_VALUE_LEN: usize = MLDSA87_SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {
@@ -279,14 +279,14 @@ mod mldsa {
         fn signature_value_out(
             signature: &[u8; MLDSA87_SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
         fn signature_from_value(
             value: &[u8],
             out: &mut [u8; MLDSA87_SIG_LEN],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }
@@ -294,7 +294,7 @@ mod mldsa {
 
 #[cfg(feature = "rsa")]
 mod rsa {
-    use crate::asn1::{Any, Asn1, Config, Int, Null, Oid};
+    use crate::asn1::{Any, Asn1, Config, Int, Null, OID};
 
     use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
     use bouncycastle_digest::sha1::SHA1;
@@ -305,8 +305,8 @@ mod rsa {
     };
 
     use super::{raw_from, raw_out};
-    use crate::PkixError;
-    use crate::operator::PkixSignatureAlgorithm;
+    use crate::PKIXError;
+    use crate::operator::PKIXSignatureAlgorithm;
     use crate::x509::oid;
     use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
@@ -317,41 +317,41 @@ mod rsa {
     /// A SHA-2 hash RSASSA-PKCS1-v1_5 signs certificates with, naming its
     /// `sha*WithRSAEncryption` identifier (RFC 4055 Section 5). Implemented for SHA-224,
     /// SHA-256, SHA-384 and SHA-512.
-    pub trait RsaWithSha2: HashOneShot + HashAlgParams + AlgorithmOID + sealed::Sealed {
+    pub trait RSAWithSHA2: HashOneShot + HashAlgParams + AlgorithmOID + sealed::Sealed {
         /// The signature algorithm's identifier.
-        const ALGORITHM: Oid<'static>;
+        const ALGORITHM: OID<'static>;
     }
 
     impl sealed::Sealed for SHA224 {}
-    impl RsaWithSha2 for SHA224 {
-        const ALGORITHM: Oid<'static> = oid::SHA224_WITH_RSA_ENCRYPTION;
+    impl RSAWithSHA2 for SHA224 {
+        const ALGORITHM: OID<'static> = oid::SHA224_WITH_RSA_ENCRYPTION;
     }
 
     impl sealed::Sealed for SHA256 {}
-    impl RsaWithSha2 for SHA256 {
-        const ALGORITHM: Oid<'static> = oid::SHA256_WITH_RSA_ENCRYPTION;
+    impl RSAWithSHA2 for SHA256 {
+        const ALGORITHM: OID<'static> = oid::SHA256_WITH_RSA_ENCRYPTION;
     }
 
     impl sealed::Sealed for SHA384 {}
-    impl RsaWithSha2 for SHA384 {
-        const ALGORITHM: Oid<'static> = oid::SHA384_WITH_RSA_ENCRYPTION;
+    impl RSAWithSHA2 for SHA384 {
+        const ALGORITHM: OID<'static> = oid::SHA384_WITH_RSA_ENCRYPTION;
     }
 
     impl sealed::Sealed for SHA512 {}
-    impl RsaWithSha2 for SHA512 {
-        const ALGORITHM: Oid<'static> = oid::SHA512_WITH_RSA_ENCRYPTION;
+    impl RSAWithSHA2 for SHA512 {
+        const ALGORITHM: OID<'static> = oid::SHA512_WITH_RSA_ENCRYPTION;
     }
 
     /// The signature value is the signature as RFC 8017 Section 8.2.1 gives it, the length of
     /// the modulus. RFC 4055 Section 5 on the identifier: "the parameters MUST be NULL.
     /// Implementations MUST accept the parameters being absent as well as present."
-    impl<K, H, const SIG_LEN: usize> PkixSignatureAlgorithm<SIG_LEN> for RSASSA_PKCS1_v1_5<K, H>
+    impl<K, H, const SIG_LEN: usize> PKIXSignatureAlgorithm<SIG_LEN> for RSASSA_PKCS1_v1_5<K, H>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
-        H: RsaWithSha2,
+        H: RSAWithSHA2,
     {
         type Digest = H;
-        const ALGORITHM: Oid<'static> = H::ALGORITHM;
+        const ALGORITHM: OID<'static> = H::ALGORITHM;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {}
@@ -359,11 +359,11 @@ mod rsa {
         fn signature_value_out(
             signature: &[u8; SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
-        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError> {
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
 
@@ -383,44 +383,46 @@ mod rsa {
     /// A hash `RSASSA-PSS-params` can name, as the message hash or as MGF1's: SHA-1,
     /// SHA-224, SHA-256, SHA-384 and SHA-512 (RFC 4055 Section 2.1: "no other one-way hash
     /// functions are supported by this specification").
-    pub trait RsaPssHash: HashOneShot + HashAlgParams + AlgorithmOID + sealed::Sealed {}
+    #[allow(non_camel_case_types)]
+    pub trait RSA_PSSHash: HashOneShot + HashAlgParams + AlgorithmOID + sealed::Sealed {}
 
     impl sealed::Sealed for SHA1 {}
-    impl RsaPssHash for SHA1 {}
-    impl RsaPssHash for SHA224 {}
-    impl RsaPssHash for SHA256 {}
-    impl RsaPssHash for SHA384 {}
-    impl RsaPssHash for SHA512 {}
+    impl RSA_PSSHash for SHA1 {}
+    impl RSA_PSSHash for SHA224 {}
+    impl RSA_PSSHash for SHA256 {}
+    impl RSA_PSSHash for SHA384 {}
+    impl RSA_PSSHash for SHA512 {}
 
     /// The RSASSA-PSS parameters over the message hash `H` that `RSASSA-PSS-params` can
-    /// express (RFC 4055 Section 3.1): MGF1 over one of [`RsaPssHash`] and the salt length.
+    /// express (RFC 4055 Section 3.1): MGF1 over one of [`RSA_PSSHash`] and the salt length.
     /// Implemented for [`Conventional`], [`MGF1`] and [`NoSalt`].
-    pub trait RsaPssParameters<H: RsaPssHash>: PSSParams<H> + sealed::Sealed {
+    #[allow(non_camel_case_types)]
+    pub trait RSA_PSSParameters<H: RSA_PSSHash>: PSSParams<H> + sealed::Sealed {
         /// The DER OBJECT IDENTIFIER of MGF1's hash.
         const MGF1_HASH_OID_DER: &'static [u8];
     }
 
     impl sealed::Sealed for Conventional {}
-    impl<H: RsaPssHash + PSSHash> RsaPssParameters<H> for Conventional {
+    impl<H: RSA_PSSHash + PSSHash> RSA_PSSParameters<H> for Conventional {
         const MGF1_HASH_OID_DER: &'static [u8] = H::OID_DER;
     }
 
     impl<M, const SALT_LEN: usize> sealed::Sealed for MGF1<M, SALT_LEN> {}
-    impl<H: RsaPssHash, M: RsaPssHash, const SALT_LEN: usize> RsaPssParameters<H>
+    impl<H: RSA_PSSHash, M: RSA_PSSHash, const SALT_LEN: usize> RSA_PSSParameters<H>
         for MGF1<M, SALT_LEN>
     {
         const MGF1_HASH_OID_DER: &'static [u8] = M::OID_DER;
     }
 
     impl<M> sealed::Sealed for NoSalt<M> {}
-    impl<H: RsaPssHash, M: RsaPssHash> RsaPssParameters<H> for NoSalt<M> {
+    impl<H: RSA_PSSHash, M: RSA_PSSHash> RSA_PSSParameters<H> for NoSalt<M> {
         const MGF1_HASH_OID_DER: &'static [u8] = M::OID_DER;
     }
 
     /// `MaskGenAlgorithm` with MGF1's parameters, a hash identifier (RFC 4055 Section 2.2).
     #[derive(Asn1)]
     struct MaskGenAlgorithm<'a> {
-        algorithm: Oid<'a>,
+        algorithm: OID<'a>,
         hash: AlgorithmIdentifier<'a>,
     }
 
@@ -467,7 +469,7 @@ mod rsa {
 
         /// Whether these name the hash and MGF1 hash of `H` and `P`, and the one trailer field
         /// there is ("The value MUST be 1").
-        fn names_functions<H: RsaPssHash, P: RsaPssParameters<H>>(&self) -> bool {
+        fn names_functions<H: RSA_PSSHash, P: RSA_PSSParameters<H>>(&self) -> bool {
             let mgf1 = match &self.mask_gen_algorithm {
                 None => is_hash(None, P::MGF1_HASH_OID_DER),
                 Some(mgf) => {
@@ -577,7 +579,7 @@ mod rsa {
     /// The parameters of `RSASSA_PSS<_, H, P>`, encoded once per `(H, P)`.
     struct PssIdentifier<H, P>(core::marker::PhantomData<(H, P)>);
 
-    impl<H: RsaPssHash, P: RsaPssParameters<H>> PssIdentifier<H, P> {
+    impl<H: RSA_PSSHash, P: RSA_PSSParameters<H>> PssIdentifier<H, P> {
         const PARAMS: ConstDer = pss_params_der(H::OID_DER, P::MGF1_HASH_OID_DER, P::SALT_LEN);
 
         /// `id-RSASSA-PSS` with the parameters.
@@ -596,7 +598,7 @@ mod rsa {
     /// `RSAES-OAEP-params ::= SEQUENCE { hashFunc [0] AlgorithmIdentifier DEFAULT
     /// sha1Identifier, maskGenFunc [1] AlgorithmIdentifier DEFAULT mgf1SHA1Identifier,
     /// pSourceFunc [2] AlgorithmIdentifier DEFAULT pSpecifiedEmptyIdentifier }` (RFC 4055
-    /// Section 4.1), as read; the defaults are applied by [`OaepFunctions`], a decryptor having
+    /// Section 4.1), as read; the defaults are applied by [`OAEPFunctions`], a decryptor having
     /// to take an encoded default too.
     #[derive(Asn1)]
     struct RsaesOaepParams<'a> {
@@ -611,7 +613,7 @@ mod rsa {
     /// The parameters of RSAES-OAEP over `H` and MGF1 with `M`, encoded once per `(H, M)`.
     struct OaepIdentifier<H, M>(core::marker::PhantomData<(H, M)>);
 
-    impl<H: RsaPssHash, M: RsaPssHash> OaepIdentifier<H, M> {
+    impl<H: RSA_PSSHash, M: RSA_PSSHash> OaepIdentifier<H, M> {
         // The first two fields of `RSAES-OAEP-params` are those of `RSASSA-PSS-params`, and
         // with the salt at its default that encoding has no third: it is this one with
         // `pSourceFunc` left out, as an encryptor "MUST omit" it for the empty P.
@@ -620,7 +622,8 @@ mod rsa {
 
     /// `id-RSAES-OAEP` with the parameters of `H`, MGF1 over `M` and the empty P, as an
     /// encryptor writes them (RFC 4055 Section 4.1: each field omitted at its default).
-    pub(crate) fn oaep_identifier<H: RsaPssHash, M: RsaPssHash>() -> AlgorithmIdentifier<'static> {
+    pub(crate) fn oaep_identifier<H: RSA_PSSHash, M: RSA_PSSHash>() -> AlgorithmIdentifier<'static>
+    {
         let params: &'static ConstDer = &OaepIdentifier::<H, M>::PARAMS;
         let der = params.bytes.get(..params.len).unwrap_or(&[]);
         AlgorithmIdentifier {
@@ -632,9 +635,9 @@ mod rsa {
 
     /// The functions an RSAES-OAEP identifier names. A field absent is its default (SHA-1,
     /// MGF1 with SHA-1, the empty P), which a decryptor also takes written out.
-    pub(crate) struct OaepFunctions<'a>(RsaesOaepParams<'a>);
+    pub(crate) struct OAEPFunctions<'a>(RsaesOaepParams<'a>);
 
-    impl<'a> OaepFunctions<'a> {
+    impl<'a> OAEPFunctions<'a> {
         /// Those of `algorithm`, or `None` if it is not `id-RSAES-OAEP` with parameters
         /// (which "MUST be present when used in the algorithm identifier associated with
         /// an encrypted value"), MGF1 as the mask generation function and the empty P.
@@ -659,7 +662,7 @@ mod rsa {
                     source.algorithm == oid::ID_P_SPECIFIED && empty
                 }
             };
-            (mgf1 && empty_p).then_some(OaepFunctions(params))
+            (mgf1 && empty_p).then_some(OAEPFunctions(params))
         }
 
         /// Whether the hash is the one whose DER OBJECT IDENTIFIER is `oid_der`.
@@ -674,7 +677,7 @@ mod rsa {
     }
 
     /// `id-RSASSA-PSS` with the parameters of `H` and `P`, as a key limited to them carries it.
-    pub(crate) fn pss_identifier<H: RsaPssHash, P: RsaPssParameters<H>>()
+    pub(crate) fn pss_identifier<H: RSA_PSSHash, P: RSA_PSSParameters<H>>()
     -> AlgorithmIdentifier<'static> {
         PssIdentifier::<H, P>::identifier()
     }
@@ -682,7 +685,7 @@ mod rsa {
     /// Whether a key under `algorithm` verifies RSASSA-PSS over `H` and `P`: `id-RSASSA-PSS`
     /// with no parameters, or with parameters that name `H`, `P`'s MGF1 hash and a salt no
     /// longer than `P`'s (RFC 4055 Section 3.3).
-    pub(crate) fn pss_key_allows<H: RsaPssHash, P: RsaPssParameters<H>>(
+    pub(crate) fn pss_key_allows<H: RSA_PSSHash, P: RSA_PSSParameters<H>>(
         algorithm: &AlgorithmIdentifier<'_>,
     ) -> bool {
         algorithm.algorithm == oid::ID_RSASSA_PSS
@@ -700,14 +703,14 @@ mod rsa {
     /// signature value". A verifier takes any encoding of the parameters that names this
     /// hash, MGF1 hash and salt length. The signature value is the signature, "the same
     /// length in octets as the RSA modulus n" (Section 3.2).
-    impl<K, H, P, const SIG_LEN: usize> PkixSignatureAlgorithm<SIG_LEN> for RSASSA_PSS<K, H, P>
+    impl<K, H, P, const SIG_LEN: usize> PKIXSignatureAlgorithm<SIG_LEN> for RSASSA_PSS<K, H, P>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
-        H: RsaPssHash,
-        P: RsaPssParameters<H>,
+        H: RSA_PSSHash,
+        P: RSA_PSSParameters<H>,
     {
         type Digest = H;
-        const ALGORITHM: Oid<'static> = oid::ID_RSASSA_PSS;
+        const ALGORITHM: OID<'static> = oid::ID_RSASSA_PSS;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {}
@@ -715,11 +718,11 @@ mod rsa {
         fn signature_value_out(
             signature: &[u8; SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
-        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError> {
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
 
@@ -738,12 +741,12 @@ mod rsa {
     /// RSASSA-PSS with SHAKE128 as the hash and, natively, as the mask, with a 32-octet salt
     /// (RFC 8692 Section 4.1.1): `id-RSASSA-PSS-SHAKE128`, whose "encoding MUST omit the
     /// parameters field".
-    impl<K, const SIG_LEN: usize> PkixSignatureAlgorithm<SIG_LEN> for RSASSA_PSS<K, SHAKE128>
+    impl<K, const SIG_LEN: usize> PKIXSignatureAlgorithm<SIG_LEN> for RSASSA_PSS<K, SHAKE128>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
     {
         type Digest = SHAKE128;
-        const ALGORITHM: Oid<'static> = oid::ID_RSASSA_PSS_SHAKE128;
+        const ALGORITHM: OID<'static> = oid::ID_RSASSA_PSS_SHAKE128;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {}
@@ -751,23 +754,23 @@ mod rsa {
         fn signature_value_out(
             signature: &[u8; SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
-        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError> {
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }
 
     /// RSASSA-PSS with SHAKE256 and a 64-octet salt (RFC 8692 Section 4.1.1):
     /// `id-RSASSA-PSS-SHAKE256`, parameters absent.
-    impl<K, const SIG_LEN: usize> PkixSignatureAlgorithm<SIG_LEN> for RSASSA_PSS<K, SHAKE256>
+    impl<K, const SIG_LEN: usize> PKIXSignatureAlgorithm<SIG_LEN> for RSASSA_PSS<K, SHAKE256>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
     {
         type Digest = SHAKE256;
-        const ALGORITHM: Oid<'static> = oid::ID_RSASSA_PSS_SHAKE256;
+        const ALGORITHM: OID<'static> = oid::ID_RSASSA_PSS_SHAKE256;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {}
@@ -775,11 +778,11 @@ mod rsa {
         fn signature_value_out(
             signature: &[u8; SIG_LEN],
             out: &mut [u8],
-        ) -> Result<usize, PkixError> {
+        ) -> Result<usize, PKIXError> {
             raw_out(signature, out)
         }
 
-        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PkixError> {
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
             raw_from(value, out)
         }
     }

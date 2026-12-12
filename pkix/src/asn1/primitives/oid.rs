@@ -28,16 +28,16 @@ impl<'a> ContentCodec<'a> for Null {
 /// Checks the component structure shared by OBJECT IDENTIFIER and RELATIVE-OID.
 const fn validate_components(mut bytes: &[u8]) -> Result<(), ValueError> {
     if bytes.is_empty() {
-        return Err(ValueError::OidEmpty);
+        return Err(ValueError::OIDEmpty);
     }
     let mut at_start = true;
     let mut value: u128 = 0;
     while let [b, rest @ ..] = bytes {
         if at_start && *b == 0x80 {
-            return Err(ValueError::OidNotMinimal);
+            return Err(ValueError::OIDNotMinimal);
         }
         if value >> 121 != 0 {
-            return Err(ValueError::OidArcTooLarge);
+            return Err(ValueError::OIDArcTooLarge);
         }
         value = (value << 7) | (*b & 0x7F) as u128;
         at_start = *b & 0x80 == 0;
@@ -46,27 +46,27 @@ const fn validate_components(mut bytes: &[u8]) -> Result<(), ValueError> {
         }
         bytes = rest;
     }
-    if at_start { Ok(()) } else { Err(ValueError::OidTruncated) }
+    if at_start { Ok(()) } else { Err(ValueError::OIDTruncated) }
 }
 
 /// An OBJECT IDENTIFIER, borrowing its validated encoding.
 ///
 /// Equality, ordering and hashing compare encodings, so ordering is not numeric arc order.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub struct Oid<'a> {
+pub struct OID<'a> {
     bytes: &'a [u8],
 }
 
-impl<'a> Oid<'a> {
+impl<'a> OID<'a> {
     /// Wraps already-encoded OBJECT IDENTIFIER contents after validating them.
     ///
     /// # Errors
     ///
-    /// [`ValueError::OidEmpty`], [`ValueError::OidNotMinimal`], [`ValueError::OidTruncated`]
-    /// or [`ValueError::OidArcTooLarge`].
+    /// [`ValueError::OIDEmpty`], [`ValueError::OIDNotMinimal`], [`ValueError::OIDTruncated`]
+    /// or [`ValueError::OIDArcTooLarge`].
     pub const fn new(bytes: &'a [u8]) -> Result<Self, ValueError> {
         match validate_components(bytes) {
-            Ok(()) => Ok(Oid { bytes }),
+            Ok(()) => Ok(OID { bytes }),
             Err(e) => Err(e),
         }
     }
@@ -75,25 +75,25 @@ impl<'a> Oid<'a> {
     ///
     /// # Errors
     ///
-    /// [`ValueError::OidEmpty`] for no arcs, [`ValueError::OidFirstArc`] for fewer than two
+    /// [`ValueError::OIDEmpty`] for no arcs, [`ValueError::OIDFirstArc`] for fewer than two
     /// arcs, a first arc above 2 or a second arc of 40 or more under first arc 0 or 1, and
     /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `out` is too small.
     pub fn from_arcs(arcs: &[u128], out: &'a mut [u8]) -> Result<Self, Error> {
         let invalid = |e| Error::value(e, 0);
-        let (&first, rest) = arcs.split_first().ok_or(invalid(ValueError::OidEmpty))?;
-        let (&second, rest) = rest.split_first().ok_or(invalid(ValueError::OidFirstArc))?;
+        let (&first, rest) = arcs.split_first().ok_or(invalid(ValueError::OIDEmpty))?;
+        let (&second, rest) = rest.split_first().ok_or(invalid(ValueError::OIDFirstArc))?;
         if first > 2 || (first < 2 && second >= 40) {
-            return Err(invalid(ValueError::OidFirstArc));
+            return Err(invalid(ValueError::OIDFirstArc));
         }
         let head = first * 40;
-        let head = head.checked_add(second).ok_or(invalid(ValueError::OidArcTooLarge))?;
+        let head = head.checked_add(second).ok_or(invalid(ValueError::OIDArcTooLarge))?;
         let mut used = base128::encode(head, out)?;
         for &arc in rest {
             let tail = out.get_mut(used..).unwrap_or_default();
             used += base128::encode(arc, tail)?;
         }
         let encoded: &'a [u8] = out;
-        Ok(Oid { bytes: encoded.get(..used).unwrap_or(&[]) })
+        Ok(OID { bytes: encoded.get(..used).unwrap_or(&[]) })
     }
 
     /// The validated contents octets.
@@ -107,7 +107,7 @@ impl<'a> Oid<'a> {
     }
 }
 
-impl fmt::Display for Oid<'_> {
+impl fmt::Display for OID<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_arcs(f, self.arcs())
     }
@@ -123,7 +123,7 @@ fn write_arcs(f: &mut fmt::Formatter<'_>, arcs: Arcs<'_>) -> fmt::Result {
     Ok(())
 }
 
-/// The arcs of an [`Oid`] or [`RelOid`].
+/// The arcs of an [`OID`] or [`RelativeOID`].
 #[derive(Clone, Debug)]
 pub struct Arcs<'a> {
     rest: &'a [u8],
@@ -149,11 +149,11 @@ impl Iterator for Arcs<'_> {
     }
 }
 
-fixed_tag!(Oid<'_>, Tag::OBJECT_IDENTIFIER);
+fixed_tag!(OID<'_>, Tag::OBJECT_IDENTIFIER);
 
-impl<'a> ContentCodec<'a> for Oid<'a> {
+impl<'a> ContentCodec<'a> for OID<'a> {
     fn decode_content(content: &'a [u8], _rules: Rules) -> Result<Self, ValueError> {
-        Oid::new(content)
+        OID::new(content)
     }
 
     fn content_len(&self) -> usize {
@@ -167,20 +167,20 @@ impl<'a> ContentCodec<'a> for Oid<'a> {
 
 /// A RELATIVE-OID.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub struct RelOid<'a> {
+pub struct RelativeOID<'a> {
     bytes: &'a [u8],
 }
 
-impl<'a> RelOid<'a> {
+impl<'a> RelativeOID<'a> {
     /// Wraps already-encoded RELATIVE-OID contents after validating them.
     ///
     /// # Errors
     ///
-    /// [`ValueError::OidEmpty`], [`ValueError::OidNotMinimal`], [`ValueError::OidTruncated`]
-    /// or [`ValueError::OidArcTooLarge`].
+    /// [`ValueError::OIDEmpty`], [`ValueError::OIDNotMinimal`], [`ValueError::OIDTruncated`]
+    /// or [`ValueError::OIDArcTooLarge`].
     pub const fn new(bytes: &'a [u8]) -> Result<Self, ValueError> {
         match validate_components(bytes) {
-            Ok(()) => Ok(RelOid { bytes }),
+            Ok(()) => Ok(RelativeOID { bytes }),
             Err(e) => Err(e),
         }
     }
@@ -196,17 +196,17 @@ impl<'a> RelOid<'a> {
     }
 }
 
-impl fmt::Display for RelOid<'_> {
+impl fmt::Display for RelativeOID<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_arcs(f, self.arcs())
     }
 }
 
-fixed_tag!(RelOid<'_>, Tag::RELATIVE_OID);
+fixed_tag!(RelativeOID<'_>, Tag::RELATIVE_OID);
 
-impl<'a> ContentCodec<'a> for RelOid<'a> {
+impl<'a> ContentCodec<'a> for RelativeOID<'a> {
     fn decode_content(content: &'a [u8], _rules: Rules) -> Result<Self, ValueError> {
-        RelOid::new(content)
+        RelativeOID::new(content)
     }
 
     fn content_len(&self) -> usize {

@@ -1,6 +1,6 @@
 //! Proof of possession, RFC 4211 Section 4.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{
     Asn1, BitString, Config, ContentCodec, Error, FixedTag, Implicit, NO_IMPLICIT_SETS, Null,
     Rules, Tag, ValueError, WithRaw, is_der_form, write_der_form,
@@ -9,7 +9,7 @@ use crate::cms::EnvelopedData;
 use crate::operator::{ContentVerifier, ContentVerifierProvider, verify_pieces, verify_signed};
 use crate::x509::{AlgorithmIdentifier, GeneralName, SubjectPublicKeyInfo};
 
-use crate::crmf::error::CrmfError;
+use crate::crmf::error::CRMFError;
 use crate::crmf::messages::CertReqMsg;
 
 /// `ProofOfPossession ::= CHOICE { raVerified [0] NULL, signature [1] POPOSigningKey,
@@ -19,7 +19,7 @@ pub enum ProofOfPossession<'a> {
     /// "Used if the RA has already verified that the requester is in possession of the
     /// private key".
     #[asn1(implicit = 0)]
-    RaVerified(Null),
+    RAVerified(Null),
     /// A signature with the key to be certified.
     #[asn1(implicit = 1)]
     Signature(POPOSigningKey<'a>),
@@ -67,7 +67,7 @@ pub enum AuthInfo<'a> {
     Sender(GeneralName<'a>),
     /// `publicKeyMAC PKMACValue`: "a computed value that uses a shared secret between the
     /// CA/RA and the certificate requestor".
-    PublicKeyMac(PKMACValue<'a>),
+    PublicKeyMAC(PKMACValue<'a>),
 }
 
 /// `PKMACValue ::= SEQUENCE { algId AlgorithmIdentifier, value BIT STRING }` (RFC 4211
@@ -98,11 +98,12 @@ pub enum POPOPrivKey<'a> {
     SubsequentMessage(SubsequentMessage),
     /// A MAC from a Diffie-Hellman agreement; deprecated "in favor of the agreeMAC field".
     #[asn1(implicit = 2)]
-    DhMac(BitString<'a>),
+    #[allow(non_camel_case_types)]
+    DH_MAC(BitString<'a>),
     /// "A computed MAC that is obtained by using the requestor's private key and a matching
     /// CA/RA public key."
     #[asn1(implicit = 3)]
-    AgreeMac(PKMACValue<'a>),
+    AgreeMAC(PKMACValue<'a>),
     /// "The encrypted private key matching the public key for which the certificate is to be
     /// issued", in an enveloped-data whose content type "MUST be id-ct-encKeyWithID".
     #[asn1(implicit = 4)]
@@ -148,10 +149,10 @@ impl<'a> ContentCodec<'a> for SubsequentMessage {
 /// `as_read`, as it was read. A string or a SET under an IMPLICIT tag inside it, as a
 /// template's unique identifiers are, is not put into the DER form.
 fn verify_as_sequence<V: ContentVerifier>(
-    verifier: &dyn Fn() -> Result<V, PkixError>,
+    verifier: &dyn Fn() -> Result<V, PKIXError>,
     as_read: bool,
     raw: &[u8],
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     let write_der = |sink: &mut dyn FnMut(&[u8])| {
         let mut first = true;
         write_der_form(raw, &Config::BER, &mut |piece| {
@@ -175,12 +176,12 @@ impl<'a> CertReqMsg<'a> {
     /// The signature proof of possession, if that is what the request has.
     ///
     /// # Errors
-    /// [`CrmfError::NoProofOfPossession`] and [`CrmfError::ProofOfPossessionKind`].
-    pub fn pop_signature(&self) -> Result<&POPOSigningKey<'a>, CrmfError> {
+    /// [`CRMFError::NoProofOfPossession`] and [`CRMFError::ProofOfPossessionKind`].
+    pub fn pop_signature(&self) -> Result<&POPOSigningKey<'a>, CRMFError> {
         match &self.popo {
             Some(ProofOfPossession::Signature(pop)) => Ok(pop),
-            Some(_) => Err(CrmfError::ProofOfPossessionKind),
-            None => Err(CrmfError::NoProofOfPossession),
+            Some(_) => Err(CRMFError::ProofOfPossessionKind),
+            None => Err(CRMFError::NoProofOfPossession),
         }
     }
 
@@ -189,7 +190,7 @@ impl<'a> CertReqMsg<'a> {
     fn checked_poposk_input(
         &self,
         pop: &'_ POPOSigningKey<'a>,
-    ) -> Result<Option<WithRaw<'a, Implicit<0, POPOSigningKeyInput<'a>>>>, CrmfError> {
+    ) -> Result<Option<WithRaw<'a, Implicit<0, POPOSigningKeyInput<'a>>>>, CRMFError> {
         let template = self.cert_template();
         let full = template.subject.is_some() && template.public_key.is_some();
         match (&pop.poposk_input, full) {
@@ -200,11 +201,11 @@ impl<'a> CertReqMsg<'a> {
                 // "This MUST be exactly the same value as is contained in the certificate
                 // template."
                 if template.public_key.as_ref() != Some(&input.value.0.public_key) {
-                    return Err(CrmfError::PublicKeyMismatch);
+                    return Err(CRMFError::PublicKeyMismatch);
                 }
                 Ok(Some(input.clone()))
             }
-            _ => Err(CrmfError::PoposkInput),
+            _ => Err(CRMFError::PoposkInput),
         }
     }
 
@@ -213,9 +214,9 @@ impl<'a> CertReqMsg<'a> {
         pop: &POPOSigningKey<'a>,
         input: Option<&WithRaw<'a, Implicit<0, POPOSigningKeyInput<'a>>>>,
         provider: &P,
-    ) -> Result<(), CrmfError> {
+    ) -> Result<(), CRMFError> {
         if pop.signature.unused_bits() != 0 {
-            return Err(PkixError::UnusedBitsInSignature.into());
+            return Err(PKIXError::UnusedBitsInSignature.into());
         }
         let (algorithm, value) = (&pop.algorithm_identifier, pop.signature.data());
         match input {
@@ -226,7 +227,7 @@ impl<'a> CertReqMsg<'a> {
             None if !self.cert_req.raw.is_empty() => {
                 Ok(verify_signed(provider, algorithm, self.cert_req.raw, NO_IMPLICIT_SETS, value)?)
             }
-            _ => Err(PkixError::NoSignedBytes.into()),
+            _ => Err(PKIXError::NoSignedBytes.into()),
         }
     }
 
@@ -243,20 +244,20 @@ impl<'a> CertReqMsg<'a> {
     /// The name in a `sender` is the caller's to check.
     ///
     /// # Errors
-    /// [`CrmfError::NoProofOfPossession`], [`CrmfError::ProofOfPossessionKind`],
-    /// [`CrmfError::PoposkInput`], [`CrmfError::PublicKeyMismatch`],
-    /// [`CrmfError::PublicKeyMac`], and [`CrmfError::Operator`] when the provider does not
+    /// [`CRMFError::NoProofOfPossession`], [`CRMFError::ProofOfPossessionKind`],
+    /// [`CRMFError::PoposkInput`], [`CRMFError::PublicKeyMismatch`],
+    /// [`CRMFError::PublicKeyMAC`], and [`CRMFError::Operator`] when the provider does not
     /// serve the algorithm, the request was built and not decoded, or the signature does not
     /// verify.
     pub fn verify_pop_signature<P: ContentVerifierProvider>(
         &self,
         provider: &P,
-    ) -> Result<(), CrmfError> {
+    ) -> Result<(), CRMFError> {
         let pop = self.pop_signature()?;
         let input = self.checked_poposk_input(pop)?;
-        if matches!(&input, Some(input) if matches!(input.value.0.auth_info, AuthInfo::PublicKeyMac(_)))
+        if matches!(&input, Some(input) if matches!(input.value.0.auth_info, AuthInfo::PublicKeyMAC(_)))
         {
-            return Err(CrmfError::PublicKeyMac);
+            return Err(CRMFError::PublicKeyMAC);
         }
         self.verify_signature_over(pop, input.as_ref(), provider)
     }
@@ -269,28 +270,28 @@ impl<'a> CertReqMsg<'a> {
     ///
     /// # Errors
     /// As [`verify_pop_signature`](Self::verify_pop_signature), with
-    /// [`CrmfError::NoPublicKeyMac`] in place of [`CrmfError::PublicKeyMac`], and
-    /// [`CrmfError::Operator`] when the MAC's algorithm is not served or the MAC does not
+    /// [`CRMFError::NoPublicKeyMAC`] in place of [`CRMFError::PublicKeyMAC`], and
+    /// [`CRMFError::Operator`] when the MAC's algorithm is not served or the MAC does not
     /// verify.
     #[cfg(feature = "mac")]
     pub fn verify_pop_signature_with_mac<P, M>(
         &self,
         provider: &P,
         mac_provider: &M,
-    ) -> Result<(), CrmfError>
+    ) -> Result<(), CRMFError>
     where
         P: ContentVerifierProvider,
-        M: crate::operator::mac::MacVerifierProvider,
+        M: crate::operator::mac::MACVerifierProvider,
     {
         let pop = self.pop_signature()?;
         let input = self.checked_poposk_input(pop)?;
-        let Some(input) = &input else { return Err(CrmfError::NoPublicKeyMac) };
-        let AuthInfo::PublicKeyMac(mac) = &input.value.0.auth_info else {
-            return Err(CrmfError::NoPublicKeyMac);
+        let Some(input) = &input else { return Err(CRMFError::NoPublicKeyMAC) };
+        let AuthInfo::PublicKeyMAC(mac) = &input.value.0.auth_info else {
+            return Err(CRMFError::NoPublicKeyMAC);
         };
         {
             if mac.value.unused_bits() != 0 {
-                return Err(PkixError::UnusedBitsInSignature.into());
+                return Err(PKIXError::UnusedBitsInSignature.into());
             }
             // The public key is the input's last field.
             let whole: crate::asn1::Any<'_> =
@@ -300,7 +301,7 @@ impl<'a> CertReqMsg<'a> {
             while !fields.is_empty() {
                 key = Some(fields.read::<crate::asn1::Any<'_>>()?);
             }
-            let key = key.ok_or(PkixError::NoSignedBytes)?.raw();
+            let key = key.ok_or(PKIXError::NoSignedBytes)?.raw();
             verify_pieces(
                 &|| mac_provider.verifier(&mac.alg_id, mac.value.data()),
                 mac_provider.accepts_authenticated_as_read(),

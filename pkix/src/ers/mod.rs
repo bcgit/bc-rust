@@ -25,7 +25,7 @@
 //! record.verify_data_objects(&[&data[..]])?;
 //! let last = record.last_archive_time_stamp()?;
 //! last.time_stamp_token()?.verify_by_certificate(&tsa_certificate)?;
-//! # Ok::<(), bouncycastle_pkix::ers::ErsError>(())
+//! # Ok::<(), bouncycastle_pkix::ers::ERSError>(())
 //! ```
 //!
 //! [`ArchiveTimeStampBuilder`] has an example of creation.
@@ -66,7 +66,7 @@
 //!
 //! With `alloc`, each list of hash values is sorted. Without it the values are ordered by
 //! repeated search, quadratic in the list's length, so a list of more than
-//! [`MAX_HASH_LIST_LEN`] values is refused ([`ErsError::HashListTooLong`]): a record for a
+//! [`MAX_HASH_LIST_LEN`] values is refused ([`ERSError::HashListTooLong`]): a record for a
 //! larger group of data objects verifies only with `alloc`.
 
 #[cfg(feature = "alloc")]
@@ -79,7 +79,7 @@ mod verify;
 
 #[cfg(feature = "alloc")]
 pub use create::ArchiveTimeStampBuilder;
-pub use error::ErsError;
+pub use error::ERSError;
 pub use hashtree::{DataObject, MAX_HASH_LIST_LEN};
 pub use record::{
     ArchiveTimeStamp, ArchiveTimeStampChain, ArchiveTimeStampSequence, EncryptionInfo,

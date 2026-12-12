@@ -6,15 +6,15 @@
 
 use core::marker::PhantomData;
 
-use crate::asn1::{Encode, Error, ErrorKind, Oid, encode_to_slice};
+use crate::asn1::{Encode, Error, ErrorKind, OID, encode_to_slice};
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, SigningKey,
 };
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, RNG, SignatureSigner};
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::operator::{
-    ContentVerifierProvider, MAX_DIGEST_LEN, OnePassVerifierProvider, PkixSignatureAlgorithm,
+    ContentVerifierProvider, MAX_DIGEST_LEN, OnePassVerifierProvider, PKIXSignatureAlgorithm,
     digest_as,
 };
 use crate::x509::AlgorithmIdentifier;
@@ -40,10 +40,10 @@ pub trait ContentSigner {
     /// Writes the signature value's octets into the front of `out` and returns their length.
     ///
     /// # Errors
-    /// [`PkixError::Signature`] from the key, and [`PkixError::Asn1`] with
+    /// [`PKIXError::Signature`] from the key, and [`PKIXError::ASN1`] with
     /// [`ErrorKind::InsufficientSize`] if `out` is shorter than
     /// [`max_signature_value_len`](Self::max_signature_value_len).
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError>;
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError>;
 
     /// The digest algorithm's identifier, as a CMS `digestAlgorithm`: with absent or NULL
     /// parameters (RFC 5754 Section 2), since what else names the digest, a time-stamp's
@@ -51,7 +51,7 @@ pub trait ContentSigner {
     ///
     /// # Errors
     /// The signer's own.
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError>;
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError>;
 
     /// The digest of `content` under that algorithm, into the front of `out`; returns its
     /// length, which a builder refuses if it is zero or more than `out` holds.
@@ -62,18 +62,18 @@ pub trait ContentSigner {
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// What a signer's [`content_digest_out`](ContentSigner::content_digest_out) wrote, by the
 /// length it returned.
 ///
 /// # Errors
-/// [`PkixError::InvalidForCreation`] for a length that is zero or more than `out` holds.
-pub(crate) fn digest_written(out: &[u8; MAX_DIGEST_LEN], len: usize) -> Result<&[u8], PkixError> {
+/// [`PKIXError::InvalidForCreation`] for a length that is zero or more than `out` holds.
+pub(crate) fn digest_written(out: &[u8; MAX_DIGEST_LEN], len: usize) -> Result<&[u8], PKIXError> {
     match out.get(..len) {
         Some(digest) if !digest.is_empty() => Ok(digest),
-        _ => Err(PkixError::InvalidForCreation("the signer's digest is not of a digest's length")),
+        _ => Err(PKIXError::InvalidForCreation("the signer's digest is not of a digest's length")),
     }
 }
 
@@ -81,11 +81,11 @@ pub(crate) fn digest_written(out: &[u8; MAX_DIGEST_LEN], len: usize) -> Result<&
 /// [`ContentSigner::digest_algorithm_identifier`].
 ///
 /// # Errors
-/// [`PkixError::Asn1`] if `H`'s OID is not a valid object identifier.
-pub fn digest_identifier<H: AlgorithmOID>() -> Result<AlgorithmIdentifier<'static>, PkixError> {
+/// [`PKIXError::ASN1`] if `H`'s OID is not a valid object identifier.
+pub fn digest_identifier<H: AlgorithmOID>() -> Result<AlgorithmIdentifier<'static>, PKIXError> {
     // `AlgorithmOID::OID_DER` is the whole TLV, whose contents follow a one-byte tag and,
     // for every hash here, a one-byte length.
-    let oid = Oid::new(H::OID_DER.get(2..).unwrap_or(&[]))
+    let oid = OID::new(H::OID_DER.get(2..).unwrap_or(&[]))
         .map_err(|e| Error::new(ErrorKind::InvalidValue(e), 0))?;
     Ok(AlgorithmIdentifier::new(oid))
 }
@@ -124,7 +124,7 @@ pub fn digest_out<H: HashOneShot + HashAlgParams>(
 /// ```
 pub struct KeySigner<'k, A, K, const SIG_LEN: usize>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: SigningKey<A, SIG_LEN> + 'k,
 {
     signer: K::Signer<'k>,
@@ -133,25 +133,25 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> KeySigner<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: SigningKey<A, SIG_LEN> + 'k,
 {
     /// A signer over `sk`, drawing from `rng` whatever the algorithm needs, with the empty
     /// context (RFC 9881 Section 3; ECDSA has none).
     ///
     /// # Errors
-    /// [`PkixError::Signature`] if the key refuses to make a signer.
-    pub fn new(sk: &'k K, rng: &mut dyn RNG) -> Result<Self, PkixError> {
+    /// [`PKIXError::Signature`] if the key refuses to make a signer.
+    pub fn new(sk: &'k K, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
         Ok(KeySigner { signer: sk.create_signer(A::no_context(), rng)?, _algorithm: PhantomData })
     }
 }
 
 impl<'k, A, K, const SIG_LEN: usize> ContentSigner for KeySigner<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: SigningKey<A, SIG_LEN> + 'k,
 {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         A::digest_algorithm_identifier()
     }
 
@@ -159,7 +159,7 @@ where
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         Ok(digest_out::<A::Digest>(content, out))
     }
 
@@ -175,7 +175,7 @@ where
         self.signer.do_update(data);
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         let mut signature = [0u8; SIG_LEN];
         self.signer.do_final_out(&mut signature)?;
         A::signature_value_out(&signature, out)
@@ -206,7 +206,7 @@ where
 /// ```
 pub struct DeterministicKeySigner<'k, A, K, const SIG_LEN: usize>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: DeterministicSigningKey<A, SIG_LEN> + 'k,
 {
     signer: K::Signer<'k>,
@@ -215,14 +215,14 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> DeterministicKeySigner<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: DeterministicSigningKey<A, SIG_LEN> + 'k,
 {
     /// A signer over `sk`, with the empty context.
     ///
     /// # Errors
-    /// [`PkixError::Signature`] if the key refuses to make a signer.
-    pub fn new(sk: &'k K) -> Result<Self, PkixError> {
+    /// [`PKIXError::Signature`] if the key refuses to make a signer.
+    pub fn new(sk: &'k K) -> Result<Self, PKIXError> {
         Ok(DeterministicKeySigner {
             signer: sk.create_signer_deterministic(A::no_context())?,
             _algorithm: PhantomData,
@@ -232,10 +232,10 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> ContentSigner for DeterministicKeySigner<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: DeterministicSigningKey<A, SIG_LEN> + 'k,
 {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         A::digest_algorithm_identifier()
     }
 
@@ -243,7 +243,7 @@ where
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         Ok(digest_out::<A::Digest>(content, out))
     }
 
@@ -259,7 +259,7 @@ where
         self.signer.do_update(data);
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         let mut signature = [0u8; SIG_LEN];
         self.signer.do_final_out(&mut signature)?;
         A::signature_value_out(&signature, out)
@@ -270,11 +270,11 @@ where
 /// algorithm that cannot take its message in pieces, as Ed25519 and Ed448 cannot: what is
 /// signed is gathered in the caller's `scratch` and signed at the end, with the empty
 /// context. `scratch` must hold everything the structure signs, a `TBSCertificate` or a
-/// CMS signer's attributes; [`EdDsaVerifierProvider`](crate::operator::eddsa::EdDsaVerifierProvider)
+/// CMS signer's attributes; [`EdDSAVerifierProvider`](crate::operator::eddsa::EdDSAVerifierProvider)
 /// has an example.
 pub struct OneShotKeySigner<'k, 'b, A, K, const SIG_LEN: usize>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: DeterministicOneShotSigningKey<A, SIG_LEN>,
 {
     sk: &'k K,
@@ -286,7 +286,7 @@ where
 
 impl<'k, 'b, A, K, const SIG_LEN: usize> OneShotKeySigner<'k, 'b, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: DeterministicOneShotSigningKey<A, SIG_LEN>,
 {
     /// A signer over `sk` that gathers what it signs in `scratch`.
@@ -297,10 +297,10 @@ where
 
 impl<A, K, const SIG_LEN: usize> ContentSigner for OneShotKeySigner<'_, '_, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: DeterministicOneShotSigningKey<A, SIG_LEN>,
 {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         A::digest_algorithm_identifier()
     }
 
@@ -308,7 +308,7 @@ where
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         Ok(digest_out::<A::Digest>(content, out))
     }
 
@@ -330,7 +330,7 @@ where
 
     /// [`ErrorKind::InsufficientSize`] with what was needed if the scratch did not hold
     /// what was signed.
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         let required = self.len;
         let message = self
             .message
@@ -370,7 +370,7 @@ where
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError> {
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
         self.0.verifier(algorithm, value)
     }
 
@@ -383,7 +383,7 @@ where
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         digest_as::<H>(digest_algorithm, content, out)
     }
 }
@@ -400,7 +400,7 @@ where
     fn one_pass_verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<Self::OnePassVerifier<'p>, PkixError> {
+    ) -> Result<Self::OnePassVerifier<'p>, PKIXError> {
         self.0.one_pass_verifier(algorithm)
     }
 }
@@ -409,7 +409,7 @@ impl<H, S: ContentSigner> ContentSigner for WithDigest<H, S>
 where
     H: HashOneShot + HashAlgParams + AlgorithmOID,
 {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         digest_identifier::<H>()
     }
 
@@ -417,7 +417,7 @@ where
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         Ok(digest_out::<H>(content, out))
     }
 
@@ -433,7 +433,7 @@ where
         self.0.do_update(data);
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         self.0.do_final_out(out)
     }
 }
@@ -445,13 +445,13 @@ where
 /// encoding plus [`max_signature_value_len`](ContentSigner::max_signature_value_len) octets.
 ///
 /// # Errors
-/// [`PkixError::Asn1`] if `out` is too small or `to_sign` cannot be encoded, and those of
+/// [`PKIXError::ASN1`] if `out` is too small or `to_sign` cannot be encoded, and those of
 /// [`ContentSigner::do_final_out`].
 pub fn sign_encoded<'o, S: ContentSigner>(
     to_sign: &impl Encode,
     mut signer: S,
     out: &'o mut [u8],
-) -> Result<(&'o mut [u8], &'o [u8]), PkixError> {
+) -> Result<(&'o mut [u8], &'o [u8]), PKIXError> {
     // The value is staged at the end and the encoding written at the front; the two cannot
     // overlap, which is what the working-space requirement is for.
     let staging = out.len().saturating_sub(signer.max_signature_value_len());
@@ -470,7 +470,7 @@ pub(crate) fn signed_capacity<S: ContentSigner>(
     to_sign_len: usize,
     signer: &S,
     rest: usize,
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     let algorithm = signer.algorithm_identifier().encoded_len()?;
     let value = signer.max_signature_value_len();
     // Headers of the structure, of the BIT STRING and its unused-bits octet: 32 covers them.

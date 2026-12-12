@@ -1,9 +1,9 @@
 //! The object identifiers of RFC 9810, arc by arc, and the errors' text.
 
 use bouncycastle_core::errors::RNGError;
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Error as Asn1Error, ErrorKind};
-use bouncycastle_pkix::cmp::{CmpError, PKIFailureInfo, oid};
+use bouncycastle_pkix::cmp::{CMPError, PKIFailureInfo, oid};
 
 #[test]
 fn the_identifiers_are_the_modules() {
@@ -46,33 +46,33 @@ fn errors_say_what_they_are() {
     use core::error::Error;
     let asn1 = Asn1Error::new(ErrorKind::TrailingData, 3);
     let cases = [
-        (CmpError::InvalidForCreation("why"), "cannot be created: why"),
-        (CmpError::NotProtected, "the message is not protected"),
+        (CMPError::InvalidForCreation("why"), "cannot be created: why"),
+        (CMPError::NotProtected, "the message is not protected"),
         (
-            CmpError::Validation { fail_info: PKIFailureInfo::badTime, what: "which" },
+            CMPError::Validation { fail_info: PKIFailureInfo::badTime, what: "which" },
             "not valid: which",
         ),
-        (CmpError::Rejected, "the request was rejected"),
-        (CmpError::Waiting, "the response is delayed"),
+        (CMPError::Rejected, "the request was rejected"),
+        (CMPError::Waiting, "the response is delayed"),
     ];
     for (error, text) in cases {
         assert_eq!(error.to_string(), text);
         assert!(error.source().is_none());
     }
-    let error = CmpError::Asn1(asn1.clone());
+    let error = CMPError::ASN1(asn1.clone());
     assert_eq!(error.to_string(), format!("ASN.1: {asn1}"));
     assert!(error.source().is_some());
-    let error = CmpError::Operator(PkixError::AlgorithmMismatch);
-    assert_eq!(error.to_string(), format!("operator: {}", PkixError::AlgorithmMismatch));
+    let error = CMPError::Operator(PKIXError::AlgorithmMismatch);
+    assert_eq!(error.to_string(), format!("operator: {}", PKIXError::AlgorithmMismatch));
     assert!(error.source().is_some());
-    let error = CmpError::Rng(RNGError::GenericError("x"));
+    let error = CMPError::RNG(RNGError::GenericError("x"));
     assert!(error.to_string().starts_with("RNG: "));
     assert!(error.source().is_some());
 
     // An operator's ASN.1 error is the module's.
-    assert_eq!(CmpError::from(PkixError::Asn1(asn1.clone())), CmpError::Asn1(asn1));
+    assert_eq!(CMPError::from(PKIXError::ASN1(asn1.clone())), CMPError::ASN1(asn1));
     assert_eq!(
-        CmpError::from(PkixError::AlgorithmMismatch),
-        CmpError::Operator(PkixError::AlgorithmMismatch)
+        CMPError::from(PKIXError::AlgorithmMismatch),
+        CMPError::Operator(PKIXError::AlgorithmMismatch)
     );
 }

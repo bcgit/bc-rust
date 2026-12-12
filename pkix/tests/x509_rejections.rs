@@ -4,9 +4,9 @@
 #[path = "x509_common/mod.rs"]
 mod common;
 
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    BitString, Config, ErrorKind, Int, Tolerance, Tolerances, Utf8String,
+    BitString, Config, ErrorKind, Int, Tolerance, Tolerances, UTF8String,
 };
 use bouncycastle_pkix::x509::{
     AlgorithmIdentifier, AttributeTypeAndValue, AttributeValue, BasicConstraints, Certificate,
@@ -44,9 +44,9 @@ fn certificate_der(tbs: &[u8]) -> Vec<u8> {
     seq(&[tbs, &algorithm_der(), &tlv(0x03, &[0x00, 0xBB])])
 }
 
-fn kind(result: Result<Certificate<'_>, PkixError>) -> ErrorKind {
+fn kind(result: Result<Certificate<'_>, PKIXError>) -> ErrorKind {
     match result {
-        Err(PkixError::Asn1(e)) => e.kind().clone(),
+        Err(PKIXError::ASN1(e)) => e.kind().clone(),
         other => panic!("expected an ASN.1 error, got {other:?}"),
     }
 }
@@ -61,7 +61,7 @@ fn a_minimal_v1_certificate_decodes() {
     let attribute =
         cert.tbs().issuer.iter().next().unwrap().unwrap().iter().next().unwrap().unwrap();
     assert_eq!(attribute.r#type, oid::ID_AT_COMMON_NAME);
-    assert_eq!(attribute.value, AttributeValue::Utf8String(Utf8String::new("a")));
+    assert_eq!(attribute.value, AttributeValue::UTF8String(UTF8String::new("a")));
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn an_encoded_critical_false_needs_the_tolerance() {
     let cert = Certificate::from_der(&der).unwrap();
     let strict = cert.tbs().extensions.as_ref().unwrap().get(&oid::ID_CE_BASIC_CONSTRAINTS);
     assert!(
-        matches!(strict, Err(PkixError::Asn1(ref e)) if *e.kind() == ErrorKind::DefaultValueEncoded)
+        matches!(strict, Err(PKIXError::ASN1(ref e)) if *e.kind() == ErrorKind::DefaultValueEncoded)
     );
     let tolerant = Config::DER.with_tolerances(Tolerances::NONE.with(Tolerance::EncodedDefault));
     let cert = Certificate::from_ber_with(&der, &tolerant).unwrap();
@@ -171,9 +171,9 @@ fn a_repeated_extension_is_refused() {
     let mut scratch = [0u8; 64];
     assert!(matches!(
         Extensions::from_slice(&[one.clone(), one], &mut scratch),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
-    assert!(matches!(Extensions::from_slice(&[], &mut scratch), Err(PkixError::Asn1(_))));
+    assert!(matches!(Extensions::from_slice(&[], &mut scratch), Err(PKIXError::ASN1(_))));
 }
 
 #[test]
@@ -187,8 +187,8 @@ fn a_malformed_typed_extension_surfaces_when_read() {
     let cert = Certificate::from_der(&der).unwrap();
     let extensions = cert.tbs().extensions.as_ref().unwrap();
     assert_eq!(extensions.len(), 2);
-    assert!(matches!(extensions.basic_constraints(), Err(PkixError::Asn1(_))));
-    assert!(matches!(extensions.key_usage(), Err(PkixError::Asn1(_))));
+    assert!(matches!(extensions.basic_constraints(), Err(PKIXError::ASN1(_))));
+    assert!(matches!(extensions.key_usage(), Err(PKIXError::ASN1(_))));
     // A trailing-zero-bit keyUsage is BER, and the extension value is always read as DER.
     assert!(matches!(
         Certificate::from_ber_with(&der, &Config::BER)
@@ -198,7 +198,7 @@ fn a_malformed_typed_extension_surfaces_when_read() {
             .as_ref()
             .unwrap()
             .key_usage(),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
 }
 
@@ -211,7 +211,7 @@ fn path_len_constraint_needs_ca() {
     let cert = Certificate::from_der(&der).unwrap();
     let result = cert.tbs().extensions.as_ref().unwrap().basic_constraints();
     assert!(
-        matches!(result, Err(PkixError::Asn1(ref e)) if *e.kind() == ErrorKind::ConstraintViolated)
+        matches!(result, Err(PKIXError::ASN1(ref e)) if *e.kind() == ErrorKind::ConstraintViolated)
     );
 }
 
@@ -237,7 +237,7 @@ fn an_unrecognized_critical_extension_is_found() {
 fn the_builders_refuse_what_the_decoder_refuses() {
     let cn = [AttributeTypeAndValue {
         r#type: oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("a")),
+        value: AttributeValue::UTF8String(UTF8String::new("a")),
     }];
     let mut name_scratch = [0u8; 32];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();

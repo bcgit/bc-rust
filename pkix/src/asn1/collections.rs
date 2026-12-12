@@ -279,7 +279,7 @@ impl<'a, T: Decode<'a>> DecodeValue<'a> for SetOf<'a, T> {
         let reader = contents.clone();
         let mut previous: Option<&'a [u8]> = None;
         let len = count_elements(contents, |contents, raw, at| {
-            if contents.rules() == crate::asn1::Rules::Der && previous.is_some_and(|p| p > raw) {
+            if contents.rules() == crate::asn1::Rules::DER && previous.is_some_and(|p| p > raw) {
                 if !contents.tolerates(Tolerance::UnsortedSetOf) {
                     return Err(Error::new(ErrorKind::SetOfNotSorted, at));
                 }

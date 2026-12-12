@@ -1,6 +1,6 @@
 //! Enveloped-data written and read a piece at a time.
 
-use crate::asn1::{Asn1, Config, Oid, SetOf, SetOfIter, Tag, decode_from_slice};
+use crate::asn1::{Asn1, Config, OID, SetOf, SetOfIter, Tag, decode_from_slice};
 use crate::operator::{
     EncryptStream, InputDecryptorProvider, MAX_STREAM_FINAL_LEN, OutputEncryptor, zeroized_on_error,
 };
@@ -9,7 +9,7 @@ use crate::x509::AlgorithmIdentifier;
 
 use crate::cms::enveloped_data::RecipientIdentifier;
 use crate::cms::enveloped_data::{EnvelopedDataBuilder, OriginatorInfo, RecipientInfo};
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_DATA, ID_ENVELOPED_DATA};
 use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
 use crate::cms::stream::{
@@ -29,7 +29,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         self,
         encryptor: &E,
         out: &mut [u8],
-    ) -> Result<(usize, EnvelopedDataStreamWriter), CmsError> {
+    ) -> Result<(usize, EnvelopedDataStreamWriter), CMSError> {
         let originator = self.originator;
         let version = self.recipients.enveloped_data_version(originator.is_present());
         let len = zeroized_on_error(out, |out| {
@@ -69,13 +69,13 @@ impl EnvelopedDataStreamWriter {
     /// while the cipher holds a partial block.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with `InsufficientSize`, and the cipher's own.
+    /// [`CMSError::ASN1`] with `InsufficientSize`, and the cipher's own.
     pub fn update_out<S: EncryptStream>(
         &mut self,
         stream: &mut S,
         content: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let mut out = Out::new(out);
         out.segment(|body| stream.update_out(content, body))?;
         Ok(out.len())
@@ -90,7 +90,7 @@ impl EnvelopedDataStreamWriter {
         self,
         stream: S,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let mut out = Out::new(out);
         out.segment(|body| stream.finish_out(body))?;
         // encryptedContent, EncryptedContentInfo, EnvelopedData, [0], ContentInfo.
@@ -112,7 +112,7 @@ pub struct EnvelopedDataHeader<'a> {
     /// The per-recipient information.
     pub recipient_infos: SetOf<'a, RecipientInfo<'a>>,
     /// The type of the content that was encrypted.
-    pub content_type: Oid<'a>,
+    pub content_type: OID<'a>,
     /// The content-encryption algorithm, with its parameters.
     pub content_encryption_algorithm: AlgorithmIdentifier<'a>,
 }
@@ -126,18 +126,18 @@ impl<'a> EnvelopedDataHeader<'a> {
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CMSError> {
         recipient_for(self.recipients(), rid)
     }
 
     /// The entry for the key-encryption key `key_identifier` names.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CMSError> {
         recipient_for_kek(self.recipients(), key_identifier)
     }
 
@@ -151,7 +151,7 @@ impl<'a> EnvelopedDataHeader<'a> {
         recipient: &Recipient<'_>,
         unwrapper: &U,
         provider: &P,
-    ) -> Result<P::StreamKey, CmsError>
+    ) -> Result<P::StreamKey, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
         P: InputDecryptorProvider,
@@ -217,14 +217,14 @@ impl<'s> EnvelopedDataStreamReader<'s> {
     /// Octets after the message are not consumed.
     ///
     /// # Errors
-    /// [`CmsError::NotEnvelopedData`] for another content type, [`CmsError::Asn1`] for a
+    /// [`CMSError::NotEnvelopedData`] for another content type, [`CMSError::ASN1`] for a
     /// message that is not an enveloped-data one, is cut short, or has a header longer
     /// than the scratch (`InsufficientSize`).
-    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         let (opening, state, header) = (&mut self.opening, &mut self.state, &mut self.header);
         self.scanner.step(input, eof, |scanner, seen, raw| {
             if *opening != Opening::Open {
-                let wrong = CmsError::NotEnvelopedData;
+                let wrong = CMSError::NotEnvelopedData;
                 opening.advance(scanner, &seen, raw, &ID_ENVELOPED_DATA, wrong)?;
                 return Ok(None);
             }
@@ -264,9 +264,9 @@ impl<'s> EnvelopedDataStreamReader<'s> {
     /// The header, once [`step`](Self::step) has reported it.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if what precedes the content is not an enveloped-data
+    /// [`CMSError::ASN1`] if what precedes the content is not an enveloped-data
     /// message's.
-    pub fn header(&self) -> Result<EnvelopedDataHeader<'_>, CmsError> {
+    pub fn header(&self) -> Result<EnvelopedDataHeader<'_>, CMSError> {
         Ok(decode_from_slice(self.scanner.sealed(self.header), &Config::BER)?)
     }
 
@@ -281,7 +281,7 @@ impl<'s> EnvelopedDataStreamReader<'s> {
         rid: &RecipientIdentifier<'_>,
         unwrapper: &U,
         provider: &P,
-    ) -> Result<P::StreamKey, CmsError>
+    ) -> Result<P::StreamKey, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
         P: InputDecryptorProvider,
@@ -300,7 +300,7 @@ impl<'s> EnvelopedDataStreamReader<'s> {
         key_identifier: &[u8],
         unwrapper: &U,
         provider: &P,
-    ) -> Result<P::StreamKey, CmsError>
+    ) -> Result<P::StreamKey, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
         P: InputDecryptorProvider,

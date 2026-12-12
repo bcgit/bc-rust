@@ -1,8 +1,8 @@
 //! The private Internet extensions of RFC 5280 Section 4.2.2: authority information access
 //! and subject information access.
 
-use crate::PkixError;
-use crate::asn1::{Asn1, Oid, SequenceOf, SequenceOfIter, encode_to_slice};
+use crate::PKIXError;
+use crate::asn1::{Asn1, OID, SequenceOf, SequenceOfIter, encode_to_slice};
 use crate::x509::extensions::Extension;
 use crate::x509::general_name::GeneralName;
 use crate::x509::oid::{ID_PE_AUTHORITY_INFO_ACCESS, ID_PE_SUBJECT_INFO_ACCESS};
@@ -13,7 +13,7 @@ use crate::x509::oid::{ID_PE_AUTHORITY_INFO_ACCESS, ID_PE_SUBJECT_INFO_ACCESS};
 pub struct AccessDescription<'a> {
     /// What is found there: [`ID_AD_OCSP`](crate::x509::oid::ID_AD_OCSP),
     /// [`ID_AD_CA_ISSUERS`](crate::x509::oid::ID_AD_CA_ISSUERS) and the like.
-    pub access_method: Oid<'a>,
+    pub access_method: OID<'a>,
     /// Where.
     pub access_location: GeneralName<'a>,
 }
@@ -39,12 +39,12 @@ impl<'a> AuthorityInfoAccess<'a> {
     /// "Conforming CAs MUST mark this extension as non-critical."
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or there are no descriptions.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or there are no descriptions.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_PE_AUTHORITY_INFO_ACCESS, critical, der))
     }
@@ -71,12 +71,12 @@ impl<'a> SubjectInfoAccess<'a> {
     /// "Conforming CAs MUST mark this extension as non-critical."
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or there are no descriptions.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or there are no descriptions.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_PE_SUBJECT_INFO_ACCESS, critical, der))
     }

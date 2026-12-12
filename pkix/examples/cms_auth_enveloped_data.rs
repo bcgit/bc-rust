@@ -8,7 +8,7 @@
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_pkix::cms::{AuthEnvelopedDataBuilder, ContentInfo};
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap,
 };
 use bouncycastle_rng::DefaultRNG;
 
@@ -18,11 +18,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The key-encryption key both sides hold, and the name the message gives it.
     let kek = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey)?;
-    let key_wrap = AesKeyWrap::<32>::from_key_material(&kek)?;
+    let key_wrap = AESKeyWrap::<32>::from_key_material(&kek)?;
 
     // The sender: a fresh AES-256-GCM key and nonce, wrapped for the recipient. The
     // content-type attribute is authenticated with the content.
-    let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng)?;
+    let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng)?;
     let mut scratch = Vec::new();
     let mut builder =
         AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
@@ -34,7 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let info = ContentInfo::from_ber(&message, &mut [])?;
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipient_for_kek(b"kek-2026")?;
-    let opened = enveloped.decrypt(&recipient, &key_wrap, &AesInputDecryptorProvider::new())?;
+    let opened = enveloped.decrypt(&recipient, &key_wrap, &AESInputDecryptorProvider::new())?;
     assert_eq!(opened, content);
     println!("opened: {}", String::from_utf8_lossy(&opened));
     Ok(())

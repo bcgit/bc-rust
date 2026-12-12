@@ -72,7 +72,7 @@ impl<const DEPTH: usize> StreamEncoder<DEPTH> {
     /// and [`ErrorKind::InsufficientSize`].
     pub fn begin(&mut self, id: Identifier, len: Length, out: &mut [u8]) -> Result<usize, Error> {
         if len == Length::Indefinite {
-            if self.rules != Rules::Ber {
+            if self.rules != Rules::BER {
                 return Err(Error::new(ErrorKind::IndefiniteNotAllowed, 0));
             }
             if !id.constructed {

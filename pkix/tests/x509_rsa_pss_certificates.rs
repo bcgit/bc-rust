@@ -20,10 +20,10 @@ use bouncycastle_modexp::rsa::{
     Conventional, MGF1, NoSalt, PSSHash, RSA2048, RSAPrivateComponents, RSAPrivateKey,
     RSAPublicKey, RSASSA_PSS,
 };
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Any, Int, Null, Utf8String};
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
-use bouncycastle_pkix::operator::algorithms::RsaPssHash;
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Any, Int, Null, UTF8String};
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
+use bouncycastle_pkix::operator::algorithms::RSA_PSSHash;
 use bouncycastle_pkix::operator::{
     ContentSigner, ContentVerifier, ContentVerifierProvider, DeterministicKeySigner, KeySigner,
     KeyVerifierProvider,
@@ -83,7 +83,7 @@ fn pss_identifier(params: &[u8]) -> AlgorithmIdentifier<'_> {
     }
 }
 
-fn written_params<A: PkixSignatureAlgorithm<SIG_LEN>>() -> Vec<u8> {
+fn written_params<A: PKIXSignatureAlgorithm<SIG_LEN>>() -> Vec<u8> {
     let identifier = A::algorithm_identifier();
     assert_eq!(identifier.algorithm, oid::ID_RSASSA_PSS);
     match identifier.parameters {
@@ -139,9 +139,9 @@ fn certificate_der(file: &str) -> Option<Vec<u8>> {
 
 fn check_chain<H>(bits: &str, hash_oid: &[u8], salt_len: u8)
 where
-    H: RsaPssHash + PSSHash,
+    H: RSA_PSSHash + PSSHash,
     RSAPublicKey<Pss<H>>: VerifyingKey<Pss<H>, SIG_LEN>,
-    Pss<H>: PkixSignatureAlgorithm<SIG_LEN>,
+    Pss<H>: PKIXSignatureAlgorithm<SIG_LEN>,
 {
     let Some(ca_der) = certificate_der(&format!("x509-ca-rsa_pss_{bits}.pem")) else { return };
     let ca = Certificate::from_der(&ca_der).unwrap();
@@ -163,16 +163,16 @@ where
         let mut bad = der.clone();
         *bad.last_mut().unwrap() ^= 0x01;
         let cert = Certificate::from_der(&bad).unwrap();
-        assert!(matches!(cert.verify_signature(&provider), Err(PkixError::Signature(_))));
+        assert!(matches!(cert.verify_signature(&provider), Err(PKIXError::Signature(_))));
         let mut bad = der.clone();
         let at = bad.windows(cert.tbs_raw().len()).position(|w| w == cert.tbs_raw()).unwrap();
         bad[at + cert.tbs_raw().len() - 1] ^= 0x01;
         let cert = Certificate::from_der(&bad).unwrap();
-        assert!(matches!(cert.verify_signature(&provider), Err(PkixError::Signature(_))));
+        assert!(matches!(cert.verify_signature(&provider), Err(PKIXError::Signature(_))));
     }
 
     // It is not an rsaEncryption key.
-    assert_eq!(rsa_public_components_from_spki::<RSA2048>(spki), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(rsa_public_components_from_spki::<RSA2048>(spki), Err(PKIXError::AlgorithmMismatch));
 }
 
 #[test]
@@ -197,24 +197,24 @@ fn a_key_with_parameters_is_the_key_of_those_parameters_only() {
     // That key is not the one the certificate's signature names.
     assert_eq!(
         ca.verify_signature(&KeyVerifierProvider::new(&longer)),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
 
     assert_eq!(
         rsa_pss_public_key_from_spki::<RSA2048, SHA256, MGF1<SHA256, 31>>(spki).err(),
-        Some(PkixError::AlgorithmMismatch)
+        Some(PKIXError::AlgorithmMismatch)
     );
     assert_eq!(
         rsa_pss_public_key_from_spki::<RSA2048, SHA256, NoSalt<SHA256>>(spki).err(),
-        Some(PkixError::AlgorithmMismatch)
+        Some(PKIXError::AlgorithmMismatch)
     );
     assert_eq!(
         rsa_pss_public_key_from_spki::<RSA2048, SHA384, Conventional>(spki).err(),
-        Some(PkixError::AlgorithmMismatch)
+        Some(PKIXError::AlgorithmMismatch)
     );
     assert_eq!(
         rsa_pss_public_key_from_spki::<RSA2048, SHA256, MGF1<SHA384, 32>>(spki).err(),
-        Some(PkixError::AlgorithmMismatch)
+        Some(PKIXError::AlgorithmMismatch)
     );
 
     // Without parameters the key is not limited; under another algorithm it is not a PSS key.
@@ -227,7 +227,7 @@ fn a_key_with_parameters_is_the_key_of_those_parameters_only() {
     let rsa_encryption = rsa_subject_public_key_info(spki.subject_public_key.data()).unwrap();
     assert_eq!(
         rsa_pss_public_key_from_spki::<RSA2048, SHA256, Conventional>(&rsa_encryption).err(),
-        Some(PkixError::AlgorithmMismatch)
+        Some(PKIXError::AlgorithmMismatch)
     );
     let null = SubjectPublicKeyInfo {
         algorithm: AlgorithmIdentifier {
@@ -238,7 +238,7 @@ fn a_key_with_parameters_is_the_key_of_those_parameters_only() {
     };
     assert_eq!(
         rsa_pss_public_key_from_spki::<RSA2048, SHA256, Conventional>(&null).err(),
-        Some(PkixError::AlgorithmMismatch)
+        Some(PKIXError::AlgorithmMismatch)
     );
 }
 
@@ -251,7 +251,7 @@ fn key_pair() -> RSAPrivateComponents<RSA2048> {
 fn self_signed<S: ContentSigner>(spki: SubjectPublicKeyInfo<'_>, signer: S) -> Vec<u8> {
     let cn = [AttributeTypeAndValue {
         r#type: oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("Example RSA-PSS Root CA")),
+        value: AttributeValue::UTF8String(UTF8String::new("Example RSA-PSS Root CA")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -412,11 +412,11 @@ fn the_shake_forms_are_their_own_identifiers_without_parameters() {
     // Each key serves its own identifier only, and not with parameters.
     assert_eq!(
         cert128.verify_signature(&KeyVerifierProvider::new(&pk256)),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     assert_eq!(
         cert256.verify_signature(&KeyVerifierProvider::new(&pk128)),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     let with_null = AlgorithmIdentifier {
         algorithm: oid::ID_RSASSA_PSS_SHAKE128,
@@ -424,7 +424,7 @@ fn the_shake_forms_are_their_own_identifiers_without_parameters() {
     };
     assert!(matches!(
         KeyVerifierProvider::new(&pk128).verifier(&with_null, &[]),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
 }
 
@@ -445,7 +445,7 @@ fn serves<P: ContentVerifierProvider>(
             true
         }
         Err(e) => {
-            assert_eq!(e, PkixError::AlgorithmMismatch);
+            assert_eq!(e, PKIXError::AlgorithmMismatch);
             false
         }
     }
@@ -498,7 +498,7 @@ fn a_verifier_takes_every_encoding_of_its_parameters_and_no_others() {
         algorithm: oid::ID_RSASSA_PSS,
         parameters: Some(AlgorithmParameters::Null(Null)),
     };
-    assert!(matches!(provider.verifier(&null, &[]), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(provider.verifier(&null, &[]), Err(PKIXError::AlgorithmMismatch)));
     // Another mask generation function, here the PSS identifier where id-mgf1 belongs.
     let pss_oid: &[u8] = &[0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0A];
     let other_mgf = common::seq(&[

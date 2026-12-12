@@ -9,7 +9,7 @@ use bouncycastle_modexp::rsa::{
     RSA2048, RSA3072, RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSASSA_PKCS1_v1_5,
     RSASSA_PSS,
 };
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, Config, Null, decode_from_slice};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs::algorithms::rsa_private_components_from_info;
@@ -81,9 +81,9 @@ fn what_is_refused() {
     let info = PrivateKeyInfo::from_der(&der).unwrap();
     let read =
         |info: &PrivateKeyInfo<'_>| rsa_private_components_from_info::<RSA2048>(info).map(|_| ());
-    let malformed = |result: Result<(), PkixError>| {
+    let malformed = |result: Result<(), PKIXError>| {
         assert!(
-            matches!(result, Err(PkixError::Signature(SignatureError::DecodingError(_)))),
+            matches!(result, Err(PKIXError::Signature(SignatureError::DecodingError(_)))),
             "{result:?}"
         );
     };
@@ -102,7 +102,7 @@ fn what_is_refused() {
         AlgorithmIdentifier::new(oid::ID_ML_DSA_44),
     ] {
         let other = PrivateKeyInfo::new(algorithm, inner);
-        assert_eq!(read(&other), Err(PkixError::AlgorithmMismatch));
+        assert_eq!(read(&other), Err(PKIXError::AlgorithmMismatch));
     }
 
     // Each of the values that are read, with a bit changed: the modulus (1), the public
@@ -143,7 +143,7 @@ fn what_is_refused() {
     // Not an RSAPrivateKey.
     assert!(matches!(
         read(&PrivateKeyInfo::new(rsa.clone(), &inner[..inner.len() - 1])),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
 
     // A public key beside it that is another key's, or has unused bits.

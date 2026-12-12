@@ -17,7 +17,7 @@ use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, BagValue, PFX, PfxBuilder, Pkcs12Password, Pkcs12Pbmac1, SafeContents,
+    BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_PBMAC1, PKCS12Password, SafeContents,
     SafeContentsBuilder, SafeContentsInfo,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -61,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for salt in &mut salts {
         rng.next_bytes_out(salt)?;
     }
-    let password = Pkcs12Password::new("correct horse battery staple")?;
+    let password = PKCS12Password::new("correct horse battery staple")?;
     // The key and its certificate are matched by the identifier they share.
     let attributes =
         BagAttributes::none().with_friendly_name("ml-dsa-65 signer").with_local_key_id(&[0x01]);
@@ -94,8 +94,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The file, with its MAC.
     let (mut mac_params, mut pfx_scratch) = ([0u8; 128], Vec::new());
-    let mac = Pkcs12Pbmac1::<SHA256>::new(&password, &salts[2], ITERATIONS, &mut mac_params)?;
-    let pfx_der = PfxBuilder::new_vec_backed(&mut pfx_scratch)
+    let mac = PKCS12_PBMAC1::<SHA256>::new(&password, &salts[2], ITERATIONS, &mut mac_params)?;
+    let pfx_der = PFXBuilder::new_vec_backed(&mut pfx_scratch)
         .with_encrypted_safe_contents(certs, cert_encryptor)
         .with_safe_contents(keys)
         .build(mac)?;

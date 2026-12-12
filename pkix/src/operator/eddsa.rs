@@ -11,8 +11,8 @@ use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_ec::ed448::{Ed448PublicKey, Ed448Verifier};
 use bouncycastle_ec::ed25519::{Ed25519PublicKey, Ed25519Verifier};
 
-use crate::PkixError;
-use crate::asn1::{Any, Oid};
+use crate::PKIXError;
+use crate::asn1::{Any, OID};
 use crate::operator::oid::{ID_SHAKE256, ID_SHAKE256_LEN};
 use crate::operator::{ContentVerifier, ContentVerifierProvider, MAX_DIGEST_LEN, digest_as};
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
@@ -21,12 +21,12 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// An EdDSA public key as [`EdDsaVerifierProvider`] uses it: [`Ed25519PublicKey`] or
+/// An EdDSA public key as [`EdDSAVerifierProvider`] uses it: [`Ed25519PublicKey`] or
 /// [`Ed448PublicKey`].
-pub trait EdDsaPublicKey: sealed::Sealed {
+pub trait EdDSAPublicKey: sealed::Sealed {
     /// The key's algorithm, which names its signatures too, with no parameters (RFC 8410
     /// Section 3).
-    const ALGORITHM: Oid<'static>;
+    const ALGORITHM: OID<'static>;
 
     /// The key's verifier of one signature.
     type Verifier<'k>
@@ -52,19 +52,19 @@ pub trait EdDsaPublicKey: sealed::Sealed {
     /// attribute, when `digest_algorithm` names the key's digest (RFC 8419 Section 2.3).
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if it names another.
+    /// [`PKIXError::AlgorithmMismatch`] if it names another.
     fn content_digest_out(
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 impl sealed::Sealed for Ed25519PublicKey {}
 /// "When signing with Ed25519, the message digest algorithm MUST be SHA-512" (RFC 8419
 /// Section 2.3).
-impl EdDsaPublicKey for Ed25519PublicKey {
-    const ALGORITHM: Oid<'static> = oid::ID_ED25519;
+impl EdDSAPublicKey for Ed25519PublicKey {
+    const ALGORITHM: OID<'static> = oid::ID_ED25519;
     type Verifier<'k> = Ed25519Verifier<'k>;
 
     fn verifier_for<'k>(&'k self, signature: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
@@ -83,7 +83,7 @@ impl EdDsaPublicKey for Ed25519PublicKey {
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         digest_as::<SHA512>(digest_algorithm, content, out)
     }
 }
@@ -91,8 +91,8 @@ impl EdDsaPublicKey for Ed25519PublicKey {
 impl sealed::Sealed for Ed448PublicKey {}
 /// "When signing with Ed448, the message digest algorithm MUST be SHAKE256 \[FIPS202\] with
 /// a 512-bit output value" (RFC 8419 Section 2.3), named as [`shake256_512_as`] accepts.
-impl EdDsaPublicKey for Ed448PublicKey {
-    const ALGORITHM: Oid<'static> = oid::ID_ED448;
+impl EdDSAPublicKey for Ed448PublicKey {
+    const ALGORITHM: OID<'static> = oid::ID_ED448;
     type Verifier<'k> = Ed448Verifier<'k>;
 
     fn verifier_for<'k>(&'k self, signature: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
@@ -111,7 +111,7 @@ impl EdDsaPublicKey for Ed448PublicKey {
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         shake256_512_as(digest_algorithm, content, out)
     }
 }
@@ -135,12 +135,12 @@ pub fn shake256_len_512() -> AlgorithmIdentifier<'static> {
 /// (Section 3.1); one that used the second is not refused for it.
 ///
 /// # Errors
-/// [`PkixError::AlgorithmMismatch`] if `digest_algorithm` is neither.
+/// [`PKIXError::AlgorithmMismatch`] if `digest_algorithm` is neither.
 pub fn shake256_512_as(
     digest_algorithm: &AlgorithmIdentifier<'_>,
     content: &[u8],
     out: &mut [u8; MAX_DIGEST_LEN],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     let named = match &digest_algorithm.parameters {
         None => digest_algorithm.algorithm == ID_SHAKE256,
         Some(AlgorithmParameters::Unknown(length)) => {
@@ -149,7 +149,7 @@ pub fn shake256_512_as(
         Some(_) => false,
     };
     if !named {
-        return Err(PkixError::AlgorithmMismatch);
+        return Err(PKIXError::AlgorithmMismatch);
     }
     Ok(SHAKE256::hash_out(content, out))
 }
@@ -161,7 +161,7 @@ pub fn shake256_512_as(
 /// ```
 /// use bouncycastle_core::traits::KeyPairGenerator;
 /// use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
-/// use bouncycastle_pkix::operator::eddsa::EdDsaVerifierProvider;
+/// use bouncycastle_pkix::operator::eddsa::EdDSAVerifierProvider;
 /// use bouncycastle_pkix::operator::{
 ///     ContentSigner, ContentVerifier, ContentVerifierProvider, OneShotKeySigner,
 /// };
@@ -176,7 +176,7 @@ pub fn shake256_512_as(
 /// let mut value = [0u8; 64];
 /// let len = signer.do_final_out(&mut value).unwrap();
 ///
-/// let provider = EdDsaVerifierProvider::new(&pk);
+/// let provider = EdDSAVerifierProvider::new(&pk);
 /// let mut verifier = provider.verifier(&algorithm, &value[..len]).unwrap();
 /// verifier.do_update(b"to be signed");
 /// verifier.do_verify_final().unwrap();
@@ -187,27 +187,27 @@ pub fn shake256_512_as(
 /// ```compile_fail,E0277
 /// use bouncycastle_ec::ed25519::Ed25519PublicKey;
 /// use bouncycastle_pkix::operator::OnePassVerifierProvider;
-/// use bouncycastle_pkix::operator::eddsa::EdDsaVerifierProvider;
+/// use bouncycastle_pkix::operator::eddsa::EdDSAVerifierProvider;
 ///
 /// fn one_pass<P: OnePassVerifierProvider>(_: &P) {}
-/// fn of(provider: &EdDsaVerifierProvider<'_, Ed25519PublicKey>) {
+/// fn of(provider: &EdDSAVerifierProvider<'_, Ed25519PublicKey>) {
 ///     one_pass(provider);
 /// }
 /// ```
-pub struct EdDsaVerifierProvider<'k, K: EdDsaPublicKey> {
+pub struct EdDSAVerifierProvider<'k, K: EdDSAPublicKey> {
     pk: &'k K,
 }
 
-impl<'k, K: EdDsaPublicKey> EdDsaVerifierProvider<'k, K> {
+impl<'k, K: EdDSAPublicKey> EdDSAVerifierProvider<'k, K> {
     /// A provider over `pk`.
     pub fn new(pk: &'k K) -> Self {
-        EdDsaVerifierProvider { pk }
+        EdDSAVerifierProvider { pk }
     }
 }
 
-impl<'k, K: EdDsaPublicKey> ContentVerifierProvider for EdDsaVerifierProvider<'k, K> {
+impl<'k, K: EdDSAPublicKey> ContentVerifierProvider for EdDSAVerifierProvider<'k, K> {
     type Verifier<'p>
-        = EdDsaVerifier<'k, K>
+        = EdDSAVerifier<'k, K>
     where
         Self: 'p;
 
@@ -215,8 +215,8 @@ impl<'k, K: EdDsaPublicKey> ContentVerifierProvider for EdDsaVerifierProvider<'k
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError> {
-        EdDsaVerifier::new(self.pk, algorithm, value)
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
+        EdDSAVerifier::new(self.pk, algorithm, value)
     }
 
     fn content_digest_out(
@@ -224,40 +224,40 @@ impl<'k, K: EdDsaPublicKey> ContentVerifierProvider for EdDsaVerifierProvider<'k
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         K::content_digest_out(digest_algorithm, content, out)
     }
 }
 
-/// The [`ContentVerifier`] an [`EdDsaVerifierProvider`] hands out.
-pub struct EdDsaVerifier<'k, K: EdDsaPublicKey + 'k> {
+/// The [`ContentVerifier`] an [`EdDSAVerifierProvider`] hands out.
+pub struct EdDSAVerifier<'k, K: EdDSAPublicKey + 'k> {
     verifier: K::Verifier<'k>,
 }
 
-impl<'k, K: EdDsaPublicKey> EdDsaVerifier<'k, K> {
+impl<'k, K: EdDSAPublicKey> EdDSAVerifier<'k, K> {
     /// `pk`'s verifier of `value`, when `algorithm` is the key's with no parameters.
     pub(crate) fn new(
         pk: &'k K,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &[u8],
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         if *algorithm != AlgorithmIdentifier::new(K::ALGORITHM) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         // The variant a value of the wrong length has under every other algorithm.
         let verifier = pk.verifier_for(value).map_err(|_| {
             SignatureError::DecodingError("the signature value is not the algorithm's length")
         })?;
-        Ok(EdDsaVerifier { verifier })
+        Ok(EdDSAVerifier { verifier })
     }
 }
 
-impl<K: EdDsaPublicKey> ContentVerifier for EdDsaVerifier<'_, K> {
+impl<K: EdDSAPublicKey> ContentVerifier for EdDSAVerifier<'_, K> {
     fn do_update(&mut self, data: &[u8]) {
         K::update(&mut self.verifier, data);
     }
 
-    fn do_verify_final(self) -> Result<(), PkixError> {
+    fn do_verify_final(self) -> Result<(), PKIXError> {
         Ok(K::finish(self.verifier)?)
     }
 }

@@ -5,8 +5,8 @@ use libfuzzer_sys::fuzz_target;
 
 /// Decoding never panics, and DER decode-then-encode gives the same bytes.
 fn check<'a, T: ContentCodec<'a>>(bytes: &'a [u8]) {
-    let _ = T::decode_content(bytes, Rules::Ber);
-    if let Ok(value) = T::decode_content(bytes, Rules::Der) {
+    let _ = T::decode_content(bytes, Rules::BER);
+    if let Ok(value) = T::decode_content(bytes, Rules::DER) {
         let mut out = vec![0u8; bytes.len() + 8];
         assert_eq!(value.content_len(), bytes.len());
         let n = value.encode_content(&mut out).expect("a decoded value encodes");
@@ -19,20 +19,20 @@ fuzz_target!(|bytes: &[u8]| {
     check::<Int>(bytes);
     check::<Enumerated>(bytes);
     check::<Null>(bytes);
-    check::<Oid>(bytes);
-    check::<RelOid>(bytes);
+    check::<OID>(bytes);
+    check::<RelativeOID>(bytes);
     check::<BitString>(bytes);
     check::<NamedBits>(bytes);
     check::<OctetString>(bytes);
-    check::<Utf8String>(bytes);
+    check::<UTF8String>(bytes);
     check::<PrintableString>(bytes);
-    check::<Ia5String>(bytes);
+    check::<IA5String>(bytes);
     check::<VisibleString>(bytes);
     check::<NumericString>(bytes);
-    check::<BmpString>(bytes);
+    check::<BMPString>(bytes);
     check::<UniversalString>(bytes);
     check::<TeletexString>(bytes);
-    check::<UtcTime>(bytes);
+    check::<UTCTime>(bytes);
     check::<GeneralizedTime>(bytes);
     check::<i8>(bytes);
     check::<i16>(bytes);

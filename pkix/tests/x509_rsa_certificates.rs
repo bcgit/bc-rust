@@ -16,9 +16,9 @@ use bouncycastle_modexp::rsa::rsa_2048::{
 use bouncycastle_modexp::rsa::{
     RSA2048, RSA3072, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{BitString, Int, Null, Utf8String};
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{BitString, Int, Null, UTF8String};
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::operator::{
     ContentVerifier, ContentVerifierProvider, DeterministicKeySigner, KeyVerifierProvider,
 };
@@ -34,7 +34,7 @@ use bouncycastle_rng::DefaultRNG;
 
 type Sha256Rsa = RSA2048_PKCS1_v1_5_SHA256;
 
-fn with_null(algorithm: bouncycastle_pkix::asn1::Oid<'static>) -> AlgorithmIdentifier<'static> {
+fn with_null(algorithm: bouncycastle_pkix::asn1::OID<'static>) -> AlgorithmIdentifier<'static> {
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Null(Null)) }
 }
 
@@ -71,12 +71,12 @@ fn the_test_ca_verifies_itself_and_what_it_issued() {
         let mut bad = der.clone();
         *bad.last_mut().unwrap() ^= 0x01;
         let cert = Certificate::from_der(&bad).unwrap();
-        assert!(matches!(cert.verify_signature(&provider), Err(PkixError::Signature(_))));
+        assert!(matches!(cert.verify_signature(&provider), Err(PKIXError::Signature(_))));
         let mut bad = der.clone();
         let at = bad.windows(cert.tbs_raw().len()).position(|w| w == cert.tbs_raw()).unwrap();
         bad[at + cert.tbs_raw().len() - 1] ^= 0x01;
         let cert = Certificate::from_der(&bad).unwrap();
-        assert!(matches!(cert.verify_signature(&provider), Err(PkixError::Signature(_))));
+        assert!(matches!(cert.verify_signature(&provider), Err(PKIXError::Signature(_))));
     }
 
     // A key of another hash does not serve the certificate's identifier, and the key is not
@@ -84,11 +84,11 @@ fn the_test_ca_verifies_itself_and_what_it_issued() {
     let sha384: RSAPublicKey<RSA2048_PKCS1_v1_5_SHA384> = components.key();
     assert_eq!(
         ca.verify_signature(&KeyVerifierProvider::new(&sha384)),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     assert!(matches!(
         rsa_public_components_from_spki::<RSA3072>(spki),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
 }
 
@@ -97,7 +97,7 @@ fn self_signed(sk: &RSAPrivateKey<Sha256Rsa>, pk: &RSAPublicKey<Sha256Rsa>) -> V
     let pk_len = rsa_public_key_out(pk.components(), &mut pk_der).unwrap();
     let cn = [AttributeTypeAndValue {
         r#type: oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("Example RSA Root CA")),
+        value: AttributeValue::UTF8String(UTF8String::new("Example RSA Root CA")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -190,17 +190,17 @@ fn a_verifier_accepts_null_or_absent_parameters_and_nothing_else() {
         with_null(oid::RSA_ENCRYPTION),
         AlgorithmIdentifier {
             algorithm: oid::SHA256_WITH_RSA_ENCRYPTION,
-            parameters: Some(AlgorithmParameters::Oid(oid::SHA256_WITH_RSA_ENCRYPTION)),
+            parameters: Some(AlgorithmParameters::OID(oid::SHA256_WITH_RSA_ENCRYPTION)),
         },
     ];
     for algorithm in refused {
-        assert!(matches!(provider.verifier(&algorithm, &[]), Err(PkixError::AlgorithmMismatch)));
+        assert!(matches!(provider.verifier(&algorithm, &[]), Err(PKIXError::AlgorithmMismatch)));
     }
     // A value of another length is not a signature of the key.
     let short = &cert.signature_value.data()[1..];
     let mut verifier = provider.verifier(&cert.signature_algorithm, short).unwrap();
     verifier.do_update(cert.tbs_raw());
-    assert!(matches!(verifier.do_verify_final(), Err(PkixError::Signature(_))));
+    assert!(matches!(verifier.do_verify_final(), Err(PKIXError::Signature(_))));
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn the_public_key_encoding_is_minimal_der_at_every_exponent() {
         assert_eq!(rsa_public_components_from_spki::<RSA2048>(&spki).unwrap(), key);
         // One octet short is refused.
         let mut short = vec![0u8; len - 1];
-        assert!(matches!(rsa_public_key_out(&key, &mut short), Err(PkixError::Asn1(_))));
+        assert!(matches!(rsa_public_key_out(&key, &mut short), Err(PKIXError::ASN1(_))));
     }
 }
 
@@ -249,7 +249,7 @@ fn a_key_that_is_not_rsa_encryption_with_null_is_refused() {
     ] {
         assert_eq!(
             rsa_public_components_from_spki::<RSA2048>(&with(algorithm)),
-            Err(PkixError::AlgorithmMismatch)
+            Err(PKIXError::AlgorithmMismatch)
         );
     }
 
@@ -262,12 +262,12 @@ fn a_key_that_is_not_rsa_encryption_with_null_is_refused() {
     };
     assert!(matches!(
         rsa_public_components_from_spki::<RSA2048>(&unused),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
     let truncated = rsa_subject_public_key_info(&pk_der[..len - 1]).unwrap();
     assert!(matches!(
         rsa_public_components_from_spki::<RSA2048>(&truncated),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
     let mut modulus = Vec::new();
     modulus.extend(pk.n().iter().rev().flat_map(|limb| limb.to_be_bytes()));
@@ -276,6 +276,6 @@ fn a_key_that_is_not_rsa_encryption_with_null_is_refused() {
     let negative = rsa_subject_public_key_info(&negative).unwrap();
     assert!(matches!(
         rsa_public_components_from_spki::<RSA2048>(&negative),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
 }

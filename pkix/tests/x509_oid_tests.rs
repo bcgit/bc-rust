@@ -2,7 +2,7 @@
 //! here from first principles (X.690 Section 8.19: the first two arcs as `40 * X + Y`, each
 //! arc in base 128 with the high bit set on every octet but the last).
 
-use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::x509::oid;
 
 fn encode(arcs: &[u32]) -> Vec<u8> {
@@ -24,7 +24,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(Oid<'static>, &[u32]); 89] = [
+    let expected: [(OID<'static>, &[u32]); 89] = [
         (oid::ID_CE, &[2, 5, 29]),
         (oid::ID_CE_SUBJECT_KEY_IDENTIFIER, &[2, 5, 29, 14]),
         (oid::ID_CE_KEY_USAGE, &[2, 5, 29, 15]),

@@ -2,7 +2,7 @@
 //! private key as a trait, the derivation of the key-encryption key, and the unwrapper.
 //!
 //! The recipient's key is a [`KeyAgreePrivateKey`]: it is handed the originator's key and
-//! the derivation as a [`KeyAgreeKdf`], every parameter readable, and gives back the
+//! the derivation as a [`KeyAgreeKDF`], every parameter readable, and gives back the
 //! key-encryption key. That is the shape of `bouncycastle_core`'s `AgreementKey` over
 //! `KDFParams`, with the hash and the length chosen at run time, as the message chooses
 //! them; a key held in a device implements it by handing the device the same derivation.
@@ -19,9 +19,9 @@ use bouncycastle_digest::hkdf::{HKDF, HKDFParams};
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_digest::x963kdf::{X963KDF, X963KDFParams};
 
-use crate::PkixError;
-use crate::asn1::{Asn1, Config, Error, ErrorKind, OctetString, Oid, encode_to_slice};
-use crate::operator::aes::{Aes, AesKeyLen, AesKeyWrap};
+use crate::PKIXError;
+use crate::asn1::{Asn1, Config, Error, ErrorKind, OID, OctetString, encode_to_slice};
+use crate::operator::aes::{AESAlgorithm, AESKeyLen, AESKeyWrap};
 use crate::operator::oid;
 use crate::operator::{KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyUnwrapper, KeyWrapper};
 use crate::x509::oid::{ID_EC_PUBLIC_KEY, ID_X448, ID_X25519};
@@ -37,19 +37,19 @@ pub(in crate::operator) const WRAP_ID_CAPACITY: usize = 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyAgreeHash {
     /// SHA-224.
-    Sha224,
+    SHA224,
     /// SHA-256.
-    Sha256,
+    SHA256,
     /// SHA-384.
-    Sha384,
+    SHA384,
     /// SHA-512.
-    Sha512,
+    SHA512,
 }
 
 /// How a key agreement's key-encryption key comes of its shared secret, with everything
 /// the derivation is made from: the length aside, which is the key's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyAgreeKdf<'a> {
+pub enum KeyAgreeKDF<'a> {
     /// The X9.63 KDF (SEC 1 Section 3.6.1, RFC 8418 Section 2.1): `Hash(K || counter ||
     /// SharedInfo)`, block by block.
     X963 {
@@ -60,7 +60,7 @@ pub enum KeyAgreeKdf<'a> {
     },
     /// HKDF (RFC 5869, RFC 8418 Section 2.2): `PRK = HKDF-Extract(salt, K)`, then
     /// `HKDF-Expand(PRK, info, length)`.
-    Hkdf {
+    HKDF {
         /// The hash, SHA-256 to SHA-512.
         hash: KeyAgreeHash,
         /// The salt: the user keying material, when the message has any.
@@ -74,7 +74,7 @@ fn x963_out<H: X963KDFParams>(
     k: &dyn KeyMaterialTrait,
     shared_info: &[u8],
     kek: &mut dyn KeyMaterialTrait,
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     let len = kek.capacity();
     X963KDF::<H>::new().derive_key_out(k, shared_info, len, kek)?;
     Ok(())
@@ -85,7 +85,7 @@ fn hkdf_out<H: HKDFParams>(
     salt: Option<&[u8]>,
     info: &[u8],
     kek: &mut dyn KeyMaterialTrait,
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     let len = kek.capacity();
     match salt {
         // An empty salt is no salt: HMAC pads either to a block of zeros.
@@ -108,30 +108,30 @@ fn hkdf_out<H: HKDFParams>(
     Ok(())
 }
 
-impl KeyAgreeKdf<'_> {
+impl KeyAgreeKDF<'_> {
     /// Derives `kek`, at its capacity, from the shared secret `k`: what a
     /// [`KeyAgreePrivateKey`] in software does once it has agreed.
     ///
     /// # Errors
-    /// [`PkixError::Kdf`] if the derivation refuses its input, and
-    /// [`PkixError::AlgorithmMismatch`] for HKDF over SHA-224, which has no scheme.
+    /// [`PKIXError::KDF`] if the derivation refuses its input, and
+    /// [`PKIXError::AlgorithmMismatch`] for HKDF over SHA-224, which has no scheme.
     pub fn derive_out(
         &self,
         k: &dyn KeyMaterialTrait,
         kek: &mut dyn KeyMaterialTrait,
-    ) -> Result<(), PkixError> {
+    ) -> Result<(), PKIXError> {
         match *self {
-            KeyAgreeKdf::X963 { hash, shared_info } => match hash {
-                KeyAgreeHash::Sha224 => x963_out::<SHA224>(k, shared_info, kek),
-                KeyAgreeHash::Sha256 => x963_out::<SHA256>(k, shared_info, kek),
-                KeyAgreeHash::Sha384 => x963_out::<SHA384>(k, shared_info, kek),
-                KeyAgreeHash::Sha512 => x963_out::<SHA512>(k, shared_info, kek),
+            KeyAgreeKDF::X963 { hash, shared_info } => match hash {
+                KeyAgreeHash::SHA224 => x963_out::<SHA224>(k, shared_info, kek),
+                KeyAgreeHash::SHA256 => x963_out::<SHA256>(k, shared_info, kek),
+                KeyAgreeHash::SHA384 => x963_out::<SHA384>(k, shared_info, kek),
+                KeyAgreeHash::SHA512 => x963_out::<SHA512>(k, shared_info, kek),
             },
-            KeyAgreeKdf::Hkdf { hash, salt, info } => match hash {
-                KeyAgreeHash::Sha224 => Err(PkixError::AlgorithmMismatch),
-                KeyAgreeHash::Sha256 => hkdf_out::<SHA256>(k, salt, info, kek),
-                KeyAgreeHash::Sha384 => hkdf_out::<SHA384>(k, salt, info, kek),
-                KeyAgreeHash::Sha512 => hkdf_out::<SHA512>(k, salt, info, kek),
+            KeyAgreeKDF::HKDF { hash, salt, info } => match hash {
+                KeyAgreeHash::SHA224 => Err(PKIXError::AlgorithmMismatch),
+                KeyAgreeHash::SHA256 => hkdf_out::<SHA256>(k, salt, info, kek),
+                KeyAgreeHash::SHA384 => hkdf_out::<SHA384>(k, salt, info, kek),
+                KeyAgreeHash::SHA512 => hkdf_out::<SHA512>(k, salt, info, kek),
             },
         }
     }
@@ -155,9 +155,9 @@ pub trait KeyAgreePrivateKey {
     fn derive_kek_out(
         &self,
         originator: &[u8],
-        kdf: &KeyAgreeKdf<'_>,
+        kdf: &KeyAgreeKDF<'_>,
         kek: &mut dyn KeyMaterialTrait,
-    ) -> Result<(), PkixError>;
+    ) -> Result<(), PKIXError>;
 }
 
 /// `ECC-CMS-SharedInfo ::= SEQUENCE { keyInfo AlgorithmIdentifier, entityUInfo [0] EXPLICIT
@@ -176,12 +176,12 @@ struct EccCmsSharedInfo<'a> {
 pub(in crate::operator) const SHARED_INFO_CAPACITY: usize = 48 + MAX_UKM_LEN;
 
 /// The AES key wrap's identifier for a key of `kek_len` octets.
-fn wrap_oid(kek_len: usize) -> Result<Oid<'static>, PkixError> {
+fn wrap_oid(kek_len: usize) -> Result<OID<'static>, PKIXError> {
     match kek_len {
         16 => Ok(oid::ID_AES128_WRAP),
         24 => Ok(oid::ID_AES192_WRAP),
         32 => Ok(oid::ID_AES256_WRAP),
-        _ => Err(PkixError::AlgorithmMismatch),
+        _ => Err(PKIXError::AlgorithmMismatch),
     }
 }
 
@@ -191,7 +191,7 @@ pub(in crate::operator) fn shared_info<'b>(
     kek_len: usize,
     ukm: Option<&[u8]>,
     encoded: &'b mut [u8; SHARED_INFO_CAPACITY],
-) -> Result<&'b [u8], PkixError> {
+) -> Result<&'b [u8], PKIXError> {
     if ukm.is_some_and(|ukm| ukm.len() > MAX_UKM_LEN) {
         return Err(Error::new(ErrorKind::InsufficientSize { required: MAX_UKM_LEN }, 0).into());
     }
@@ -210,9 +210,9 @@ pub(in crate::operator) fn shared_info<'b>(
 /// The AES key wrap under a derived key-encryption key.
 pub(in crate::operator) fn aes_key_wrap<const KEK_LEN: usize>(
     mut kek: KeyMaterial<KEK_LEN>,
-) -> Result<AesKeyWrap<KEK_LEN>, PkixError>
+) -> Result<AESKeyWrap<KEK_LEN>, PKIXError>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     // The scheme and the key wrap are the message's to pair, and a 256-bit key wrap over
     // P-256 is a common pairing. The derived key keeps the strength the KDF gave it, and the
@@ -220,17 +220,17 @@ where
     // typed `Unknown` is not otherwise retyped.
     do_hazardous_operations(&mut kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
         .map_err(KDFError::from)?;
-    AesKeyWrap::from_key_material_allow_weak(&kek)
+    AESKeyWrap::from_key_material_allow_weak(&kek)
 }
 
 /// The encoding of the AES key wrap's identifier, the scheme's parameters, and its length.
 pub(in crate::operator) fn wrap_identifier<const KEK_LEN: usize>()
--> Result<([u8; WRAP_ID_CAPACITY], usize), PkixError>
+-> Result<([u8; WRAP_ID_CAPACITY], usize), PKIXError>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let mut wrap = [0u8; WRAP_ID_CAPACITY];
-    let identifier = AlgorithmIdentifier::new(<Aes<KEK_LEN> as AesKeyLen<KEK_LEN>>::WRAP);
+    let identifier = AlgorithmIdentifier::new(<AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::WRAP);
     let wrap_len = encode_to_slice(&identifier, &mut wrap)?.len();
     Ok((wrap, wrap_len))
 }
@@ -239,24 +239,24 @@ where
 fn accepted_key_wrap<'a>(
     encrypted: &KeyAgreeEncryptedKey<'a>,
     policy: &KeyAgreeUnwrapPolicy<'_>,
-) -> Result<Oid<'a>, PkixError> {
+) -> Result<OID<'a>, PKIXError> {
     // The parameters of the key agreement algorithm are the KeyWrapAlgorithm (RFC 5753
     // Section 7.1.4), and "the AES wraps have absent parameters" (Section 7.2).
     let Some(AlgorithmParameters::Unknown(wrap)) = &encrypted.key_encryption_algorithm.parameters
     else {
-        return Err(PkixError::AlgorithmMismatch);
+        return Err(PKIXError::AlgorithmMismatch);
     };
     let wrap: AlgorithmIdentifier<'a> =
-        wrap.decode_as(&Config::DER).map_err(|_| PkixError::AlgorithmMismatch)?;
+        wrap.decode_as(&Config::DER).map_err(|_| PKIXError::AlgorithmMismatch)?;
     if wrap.parameters.is_some() {
-        return Err(PkixError::AlgorithmMismatch);
+        return Err(PKIXError::AlgorithmMismatch);
     }
-    let accepted = |list: Option<&[Oid<'_>]>, algorithm: &Oid<'_>| {
+    let accepted = |list: Option<&[OID<'_>]>, algorithm: &OID<'_>| {
         list.is_none_or(|list| list.iter().any(|accepted| accepted == algorithm))
     };
     let scheme = &encrypted.key_encryption_algorithm.algorithm;
     if !accepted(policy.schemes, scheme) || !accepted(policy.key_wraps, &wrap.algorithm) {
-        return Err(PkixError::NotAcceptedByPolicy);
+        return Err(PKIXError::NotAcceptedByPolicy);
     }
     Ok(wrap.algorithm)
 }
@@ -275,8 +275,8 @@ fn accepted_key_wrap<'a>(
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct KeyAgreeUnwrapPolicy<'a> {
-    schemes: Option<&'a [Oid<'a>]>,
-    key_wraps: Option<&'a [Oid<'a>]>,
+    schemes: Option<&'a [OID<'a>]>,
+    key_wraps: Option<&'a [OID<'a>]>,
 }
 
 impl<'a> KeyAgreeUnwrapPolicy<'a> {
@@ -286,13 +286,13 @@ impl<'a> KeyAgreeUnwrapPolicy<'a> {
     }
 
     /// Accepts only the key agreement schemes whose identifiers are listed.
-    pub const fn schemes(mut self, accepted: &'a [Oid<'a>]) -> Self {
+    pub const fn schemes(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.schemes = Some(accepted);
         self
     }
 
     /// Accepts only the key wraps whose identifiers are listed.
-    pub const fn key_wraps(mut self, accepted: &'a [Oid<'a>]) -> Self {
+    pub const fn key_wraps(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.key_wraps = Some(accepted);
         self
     }
@@ -316,8 +316,8 @@ impl Default for KeyAgreeUnwrapPolicy<'_> {
 /// each with the AES key wrap under a 128-, 192- or 256-bit key.
 ///
 /// An originator key, scheme or key wrap that is not one of those is
-/// [`PkixError::AlgorithmMismatch`]; one the policy does not accept is
-/// [`PkixError::NotAcceptedByPolicy`].
+/// [`PKIXError::AlgorithmMismatch`]; one the policy does not accept is
+/// [`PKIXError::NotAcceptedByPolicy`].
 pub struct KeyAgreeRecipientKeyUnwrapper<'k, 'p, K> {
     sk: &'k K,
     policy: KeyAgreeUnwrapPolicy<'p>,
@@ -348,34 +348,34 @@ struct Scheme {
     xdh: bool,
 }
 
-fn scheme_of(scheme: &Oid<'_>) -> Option<Scheme> {
-    use KeyAgreeHash::{Sha224, Sha256, Sha384, Sha512};
+fn scheme_of(scheme: &OID<'_>) -> Option<Scheme> {
+    use KeyAgreeHash::{SHA224, SHA256, SHA384, SHA512};
     // RFC 5753 Section 7.1.4 has the X9.63 schemes, for EC keys; RFC 8418 Section 7 takes
     // its stdDH ones over SHA-256, SHA-384 and SHA-512 for X25519 and X448, and adds HKDF.
     let x963 = |hash, xdh| Some(Scheme { hkdf: false, hash, ec: true, xdh });
     let hkdf = |hash| Some(Scheme { hkdf: true, hash, ec: false, xdh: true });
     if *scheme == oid::DH_SINGLE_PASS_STD_DH_SHA224KDF_SCHEME {
-        x963(Sha224, false)
+        x963(SHA224, false)
     } else if *scheme == oid::DH_SINGLE_PASS_STD_DH_SHA256KDF_SCHEME {
-        x963(Sha256, true)
+        x963(SHA256, true)
     } else if *scheme == oid::DH_SINGLE_PASS_STD_DH_SHA384KDF_SCHEME {
-        x963(Sha384, true)
+        x963(SHA384, true)
     } else if *scheme == oid::DH_SINGLE_PASS_STD_DH_SHA512KDF_SCHEME {
-        x963(Sha512, true)
+        x963(SHA512, true)
     } else if *scheme == oid::DH_SINGLE_PASS_COFACTOR_DH_SHA224KDF_SCHEME {
-        x963(Sha224, false)
+        x963(SHA224, false)
     } else if *scheme == oid::DH_SINGLE_PASS_COFACTOR_DH_SHA256KDF_SCHEME {
-        x963(Sha256, false)
+        x963(SHA256, false)
     } else if *scheme == oid::DH_SINGLE_PASS_COFACTOR_DH_SHA384KDF_SCHEME {
-        x963(Sha384, false)
+        x963(SHA384, false)
     } else if *scheme == oid::DH_SINGLE_PASS_COFACTOR_DH_SHA512KDF_SCHEME {
-        x963(Sha512, false)
+        x963(SHA512, false)
     } else if *scheme == oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA256_SCHEME {
-        hkdf(Sha256)
+        hkdf(SHA256)
     } else if *scheme == oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA384_SCHEME {
-        hkdf(Sha384)
+        hkdf(SHA384)
     } else if *scheme == oid::DH_SINGLE_PASS_STD_DH_HKDF_SHA512_SCHEME {
-        hkdf(Sha512)
+        hkdf(SHA512)
     } else {
         None
     }
@@ -384,12 +384,12 @@ fn scheme_of(scheme: &Oid<'_>) -> Option<Scheme> {
 /// The key wrap's length is known.
 fn unwrap_at<K: KeyAgreePrivateKey, const KEK_LEN: usize>(
     sk: &K,
-    kdf: &KeyAgreeKdf<'_>,
+    kdf: &KeyAgreeKDF<'_>,
     encrypted: &KeyAgreeEncryptedKey<'_>,
     out: &mut [u8],
-) -> Result<usize, PkixError>
+) -> Result<usize, PKIXError>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let mut kek = KeyMaterial::<KEK_LEN>::new();
     sk.derive_kek_out(encrypted.originator_public_key, kdf, &mut kek)?;
@@ -403,7 +403,7 @@ impl<K: KeyAgreePrivateKey> KeyAgreeKeyUnwrapper for KeyAgreeRecipientKeyUnwrapp
         &self,
         encrypted: &KeyAgreeEncryptedKey<'_>,
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         let wrap = accepted_key_wrap(encrypted, &self.policy)?;
         let kek_len = if wrap == oid::ID_AES128_WRAP {
             16
@@ -412,10 +412,10 @@ impl<K: KeyAgreePrivateKey> KeyAgreeKeyUnwrapper for KeyAgreeRecipientKeyUnwrapp
         } else if wrap == oid::ID_AES256_WRAP {
             32
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         let scheme = scheme_of(&encrypted.key_encryption_algorithm.algorithm)
-            .ok_or(PkixError::AlgorithmMismatch)?;
+            .ok_or(PKIXError::AlgorithmMismatch)?;
 
         let key = self.sk.algorithm();
         let originator = encrypted.originator_algorithm;
@@ -425,7 +425,7 @@ impl<K: KeyAgreePrivateKey> KeyAgreeKeyUnwrapper for KeyAgreeRecipientKeyUnwrapp
             // MUST be namedCurve".
             let on_curve = match &originator.parameters {
                 None | Some(AlgorithmParameters::Null(_)) => true,
-                curve @ Some(AlgorithmParameters::Oid(_)) => *curve == key.parameters,
+                curve @ Some(AlgorithmParameters::OID(_)) => *curve == key.parameters,
                 Some(AlgorithmParameters::Unknown(_)) => false,
             };
             scheme.ec && originator.algorithm == ID_EC_PUBLIC_KEY && on_curve
@@ -437,16 +437,16 @@ impl<K: KeyAgreePrivateKey> KeyAgreeKeyUnwrapper for KeyAgreeRecipientKeyUnwrapp
             false
         };
         if !taken {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
 
         let mut encoded = [0u8; SHARED_INFO_CAPACITY];
         let info = shared_info(kek_len, encrypted.ukm, &mut encoded)?;
         let kdf = if scheme.hkdf {
             // "If the ukm is present, the ukm is also used as the HKDF salt."
-            KeyAgreeKdf::Hkdf { hash: scheme.hash, salt: encrypted.ukm, info }
+            KeyAgreeKDF::HKDF { hash: scheme.hash, salt: encrypted.ukm, info }
         } else {
-            KeyAgreeKdf::X963 { hash: scheme.hash, shared_info: info }
+            KeyAgreeKDF::X963 { hash: scheme.hash, shared_info: info }
         };
         match kek_len {
             16 => unwrap_at::<K, 16>(self.sk, &kdf, encrypted, out),

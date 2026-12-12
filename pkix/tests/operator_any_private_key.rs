@@ -18,12 +18,12 @@ use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle_modexp::rsa::{
     Conventional, RSA2048, RSA3072, RSA4096, RSAPrivateKey, RSASSA_PKCS1_v1_5, RSASSA_PSS,
 };
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, ErrorKind, decode_from_slice};
 use bouncycastle_pkix::operator::PrivateKeyHandle;
 use bouncycastle_pkix::operator::{
     AnyKeyVerifierProvider, AnyPrivateKey, ContentSigner, ContentVerifier, ContentVerifierProvider,
-    PkixSignatureAlgorithm,
+    PKIXSignatureAlgorithm,
 };
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::x509::algorithms::ml_dsa_subject_public_key_info;
@@ -41,7 +41,7 @@ fn data(dir: &str, name: &str) -> Vec<u8> {
     std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-fn id<A: PkixSignatureAlgorithm<N>, const N: usize>() -> AlgorithmIdentifier<'static> {
+fn id<A: PKIXSignatureAlgorithm<N>, const N: usize>() -> AlgorithmIdentifier<'static> {
     A::algorithm_identifier()
 }
 
@@ -93,7 +93,7 @@ fn signs(
         let mut short = vec![0xA5u8; max - 1];
         let refused = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut short);
         assert!(
-            matches!(&refused, Err(PkixError::Asn1(e))
+            matches!(&refused, Err(PKIXError::ASN1(e))
                 if matches!(e.kind(), ErrorKind::InsufficientSize { required } if *required == max)),
             "{algorithm:?}: {refused:?}"
         );
@@ -102,11 +102,11 @@ fn signs(
     for algorithm in others {
         let handle: &dyn PrivateKeyHandle = &key;
         let refused = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut [0u8; 8]);
-        assert!(matches!(refused, Err(PkixError::AlgorithmMismatch)), "{algorithm:?}");
+        assert!(matches!(refused, Err(PKIXError::AlgorithmMismatch)), "{algorithm:?}");
         assert!(
             matches!(
                 key.signer(algorithm, &mut rng, &mut scratch),
-                Err(PkixError::AlgorithmMismatch)
+                Err(PKIXError::AlgorithmMismatch)
             ),
             "{algorithm:?}"
         );
@@ -115,10 +115,10 @@ fn signs(
 
 fn ec<C: bouncycastle_ec::ecdsa::ECDSACurve, const N: usize>(name: &str)
 where
-    ECDSA<C, SHA224>: PkixSignatureAlgorithm<N>,
-    ECDSA<C, SHA256>: PkixSignatureAlgorithm<N>,
-    ECDSA<C, SHA384>: PkixSignatureAlgorithm<N>,
-    ECDSA<C, SHA512>: PkixSignatureAlgorithm<N>,
+    ECDSA<C, SHA224>: PKIXSignatureAlgorithm<N>,
+    ECDSA<C, SHA256>: PKIXSignatureAlgorithm<N>,
+    ECDSA<C, SHA384>: PKIXSignatureAlgorithm<N>,
+    ECDSA<C, SHA512>: PKIXSignatureAlgorithm<N>,
 {
     signs(
         &data("pkcs8_data", name),
@@ -140,14 +140,14 @@ where
 fn rsa_ids<K: bouncycastle_modexp::rsa::RSASize, const N: usize>()
 -> [AlgorithmIdentifier<'static>; 8]
 where
-    RSASSA_PKCS1_v1_5<K, SHA224>: PkixSignatureAlgorithm<N>,
-    RSASSA_PKCS1_v1_5<K, SHA256>: PkixSignatureAlgorithm<N>,
-    RSASSA_PKCS1_v1_5<K, SHA384>: PkixSignatureAlgorithm<N>,
-    RSASSA_PKCS1_v1_5<K, SHA512>: PkixSignatureAlgorithm<N>,
-    RSASSA_PSS<K, SHA224, Conventional>: PkixSignatureAlgorithm<N>,
-    RSASSA_PSS<K, SHA256, Conventional>: PkixSignatureAlgorithm<N>,
-    RSASSA_PSS<K, SHA384, Conventional>: PkixSignatureAlgorithm<N>,
-    RSASSA_PSS<K, SHA512, Conventional>: PkixSignatureAlgorithm<N>,
+    RSASSA_PKCS1_v1_5<K, SHA224>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PKCS1_v1_5<K, SHA256>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PKCS1_v1_5<K, SHA384>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PKCS1_v1_5<K, SHA512>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PSS<K, SHA224, Conventional>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PSS<K, SHA256, Conventional>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PSS<K, SHA384, Conventional>: PKIXSignatureAlgorithm<N>,
+    RSASSA_PSS<K, SHA512, Conventional>: PKIXSignatureAlgorithm<N>,
 {
     [
         id::<RSASSA_PKCS1_v1_5<K, SHA224>, N>(),
@@ -232,10 +232,10 @@ fn edwards_curve_keys_sign_with_the_message_in_the_scratch() {
 
 fn ml_dsa<K, A, const PK_LEN: usize, const N: usize>(name: &str)
 where
-    K: KeyPairGenerator + bouncycastle_pkix::pkcs::algorithms::Pkcs8PrivateKey,
+    K: KeyPairGenerator + bouncycastle_pkix::pkcs::algorithms::PKCS8PrivateKey,
     K::PublicKey: PublicKey<PK_LEN>,
     K::Error: core::fmt::Debug,
-    A: PkixSignatureAlgorithm<N> + bouncycastle_pkix::operator::algorithms::MlDsa<N>,
+    A: PKIXSignatureAlgorithm<N> + bouncycastle_pkix::operator::algorithms::MLDSAParameterSet<N>,
 {
     let der = data("pkcs8_data", name);
     let typed: K = PrivateKeyInfo::from_der(&der).unwrap().key().unwrap();
@@ -264,7 +264,7 @@ fn ml_dsa_keys_sign_their_parameter_set() {
         AnyPrivateKey::from_private_key_info(&PrivateKeyInfo::from_der(&der).unwrap()).unwrap();
     assert!(matches!(
         key.signer(&id::<MLDSA65, MLDSA65_SIG_LEN>(), &mut DefaultRNG::default(), &mut []),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
 }
 
@@ -276,7 +276,7 @@ fn keys_that_do_not_sign_are_refused_when_read() {
         assert!(
             matches!(
                 AnyPrivateKey::from_private_key_info(&info),
-                Err(PkixError::UnsupportedKeyAlgorithm)
+                Err(PKIXError::UnsupportedKeyAlgorithm)
             ),
             "{name}"
         );
@@ -297,7 +297,7 @@ fn a_key_that_is_not_valid_is_refused_as_its_own_type_refuses_it() {
     info.private_key_algorithm.parameters = None;
     assert_eq!(
         AnyPrivateKey::from_private_key_info(&info).map(|_| ()),
-        Err(PkixError::UnsupportedKeyAlgorithm)
+        Err(PKIXError::UnsupportedKeyAlgorithm)
     );
 
     // An RSA key is read at its modulus's size, and what is wrong with it is that size's
@@ -308,6 +308,6 @@ fn a_key_that_is_not_valid_is_refused_as_its_own_type_refuses_it() {
     *inner.last_mut().unwrap() ^= 0x04;
     let changed = PrivateKeyInfo::new(info.private_key_algorithm.clone(), &inner);
     let typed = changed.key::<RSAPrivateKey<RSASSA_PKCS1_v1_5<RSA2048, SHA256>>>().map(|_| ());
-    assert!(matches!(typed, Err(PkixError::Signature(_))), "{typed:?}");
+    assert!(matches!(typed, Err(PKIXError::Signature(_))), "{typed:?}");
     assert_eq!(AnyPrivateKey::from_private_key_info(&changed).map(|_| ()), typed);
 }

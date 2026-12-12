@@ -52,7 +52,7 @@ pub fn is_der_form(encoding: &[u8], config: &Config) -> bool {
 
 /// [`is_der_form`] of a value in which `sets` names the SETs under IMPLICIT tags.
 pub(crate) fn is_der_form_with(encoding: &[u8], config: &Config, sets: ImplicitSets<'_>) -> bool {
-    let config = config.clone().with_rules(Rules::Der);
+    let config = config.clone().with_rules(Rules::DER);
     if check(encoding, config.clone()).is_err() {
         return false;
     }
@@ -186,7 +186,7 @@ fn members_sorted(
 
 /// Whether `contents`, the members of a SET, are as [`write_der_form_of_set`] writes them.
 pub(crate) fn is_der_form_of_set(contents: &[u8], config: &Config) -> bool {
-    let config = config.clone().with_rules(Rules::Der);
+    let config = config.clone().with_rules(Rules::DER);
     if check(contents, config.clone().with_value_count(ValueCount::Many)).is_err() {
         return false;
     }
@@ -238,7 +238,7 @@ impl Work {
 /// # Errors
 /// As [`write_der_form`], but for the work of putting SETs in order, which is not done.
 pub(crate) fn der_form_len_within(ber: &[u8], config: &Config, work: &Work) -> Result<u64, Error> {
-    let config = config.clone().with_rules(Rules::Ber);
+    let config = config.clone().with_rules(Rules::BER);
     check(ber, config.clone())?;
     let any: Any<'_> = crate::asn1::decode_from_slice(ber, &config)?;
     Walk { config: &config, sets: NO_IMPLICIT_SETS, work: &work.0 }.value_len(&any, 0)
@@ -253,7 +253,7 @@ pub(crate) fn write_der_form_within(
     work: &Work,
     sink: &mut dyn FnMut(&[u8]),
 ) -> Result<(), Error> {
-    let config = config.clone().with_rules(Rules::Ber);
+    let config = config.clone().with_rules(Rules::BER);
     check(ber, config.clone())?;
     let any: Any<'_> = crate::asn1::decode_from_slice(ber, &config)?;
     Walk { config: &config, sets: NO_IMPLICIT_SETS, work: &work.0 }.write_value(&any, 0, sink)
@@ -564,7 +564,7 @@ pub(crate) fn write_der_form_with(
     sets: ImplicitSets<'_>,
     sink: &mut dyn FnMut(&[u8]),
 ) -> Result<(), Error> {
-    let config = config.clone().with_rules(Rules::Ber);
+    let config = config.clone().with_rules(Rules::BER);
     check(ber, config.clone())?;
     let any: Any<'_> = crate::asn1::decode_from_slice(ber, &config)?;
     let work = Cell::new(work_for(ber.len()));
@@ -587,7 +587,7 @@ pub(crate) fn write_der_form_of_set(
     config: &Config,
     sink: &mut dyn FnMut(&[u8]),
 ) -> Result<(), Error> {
-    let config = config.clone().with_rules(Rules::Ber);
+    let config = config.clone().with_rules(Rules::BER);
     check(contents, config.clone().with_value_count(ValueCount::Many))?;
     let members = Members { bytes: contents, base: 0 };
     let work = Cell::new(0);

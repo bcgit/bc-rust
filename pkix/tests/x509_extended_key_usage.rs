@@ -2,7 +2,7 @@
 //! wrote with serverAuth, clientAuth and 1.2.3.4, critical, is read, and the same purposes
 //! listed here encode to the same octets.
 
-use bouncycastle_pkix::asn1::{Config, Oid, SliceReader, oid};
+use bouncycastle_pkix::asn1::{Config, OID, SliceReader, oid};
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::x509::oid::{
     ANY_EXTENDED_KEY_USAGE, ID_CE_EXT_KEY_USAGE, ID_KP_CLIENT_AUTH, ID_KP_CODE_SIGNING,
@@ -24,7 +24,7 @@ qLZg75g=
 -----END CERTIFICATE-----
 ";
 
-const PRIVATE_PURPOSE: Oid<'static> = oid!("1.2.3.4");
+const PRIVATE_PURPOSE: OID<'static> = oid!("1.2.3.4");
 
 fn der(text: &str, expected: &str) -> Vec<u8> {
     let block = pem::parse(text.as_bytes()).unwrap();

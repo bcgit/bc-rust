@@ -13,7 +13,7 @@
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder, RecipientInfo};
 use bouncycastle_pkix::operator::aes::{
-    AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_rng::DefaultRNG;
 
@@ -29,13 +29,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The key wrap over the shared key-encryption key.
     let kek = KeyMaterial::<16>::from_bytes_as_type(&KEK, KeyType::SymmetricCipherKey)?;
-    let wrap = AesKeyWrap::<16>::from_key_material(&kek)?;
+    let wrap = AESKeyWrap::<16>::from_key_material(&kek)?;
 
     // --- Creating ---------------------------------------------------------------------
 
     // The content encryptor draws a 128-bit content key and an IV; the key length is the
     // type's, the mode is chosen here.
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng)?;
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng)?;
 
     // One recipient: the content key wrapped under the key-encryption key, named `kek-1`.
     let mut scratch = Vec::new();
@@ -57,10 +57,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // key-encryption key, and decrypts; the provider reads the cipher, mode and IV from the
     // message's algorithm identifier.
     let recipient = enveloped.recipient_for_kek(KEK_ID)?;
-    if let RecipientInfo::Kek(kek_recipient) = recipient.info() {
+    if let RecipientInfo::KEK(kek_recipient) = recipient.info() {
         println!("key encryption:      {}", kek_recipient.key_encryption_algorithm.algorithm);
     }
-    let content = enveloped.decrypt(&recipient, &wrap, &AesInputDecryptorProvider::new())?;
+    let content = enveloped.decrypt(&recipient, &wrap, &AESInputDecryptorProvider::new())?;
     println!("content:             {:?}", String::from_utf8_lossy(&content));
     assert_eq!(content, CONTENT);
     Ok(())

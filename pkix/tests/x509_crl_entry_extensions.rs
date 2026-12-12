@@ -2,8 +2,8 @@
 //! code and an invalidity date on its entry is read, the same values built here encode to
 //! the same octets, and what the profile forbids is refused.
 
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Decode, ErrorKind, GeneralizedTime, Ia5String};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Decode, ErrorKind, GeneralizedTime, IA5String};
 use bouncycastle_pkix::pem::{self, label};
 use bouncycastle_pkix::x509::oid as x509_oid;
 use bouncycastle_pkix::x509::{
@@ -33,13 +33,13 @@ fn der(text: &str, expected: &str) -> Vec<u8> {
     out
 }
 
-fn value<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, PkixError> {
+fn value<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, PKIXError> {
     Extension::new(x509_oid::ID_CE, false, der).value::<T>()
 }
 
-fn kind<T>(result: Result<T, PkixError>) -> ErrorKind {
+fn kind<T>(result: Result<T, PKIXError>) -> ErrorKind {
     match result {
-        Err(PkixError::Asn1(e)) => e.kind().clone(),
+        Err(PKIXError::ASN1(e)) => e.kind().clone(),
         _ => panic!("an ASN.1 error"),
     }
 }
@@ -76,14 +76,14 @@ fn every_reason_has_its_value() {
     let reasons = [
         (CRLReason::Unspecified, 0u8),
         (CRLReason::KeyCompromise, 1),
-        (CRLReason::CaCompromise, 2),
+        (CRLReason::CACompromise, 2),
         (CRLReason::AffiliationChanged, 3),
         (CRLReason::Superseded, 4),
         (CRLReason::CessationOfOperation, 5),
         (CRLReason::CertificateHold, 6),
-        (CRLReason::RemoveFromCrl, 8),
+        (CRLReason::RemoveFromCRL, 8),
         (CRLReason::PrivilegeWithdrawn, 9),
-        (CRLReason::AaCompromise, 10),
+        (CRLReason::AACompromise, 10),
     ];
     for (reason, number) in reasons {
         let mut scratch = [0u8; 8];
@@ -126,7 +126,7 @@ fn a_certificate_issuer_round_trips() {
     let issuer = NameBuilder::new(&mut name).with_common_name("Another CA").finish().unwrap();
     let names = [
         GeneralName::DirectoryName(issuer),
-        GeneralName::Rfc822Name(Ia5String::new("ca@example.org").unwrap()),
+        GeneralName::RFC822Name(IA5String::new("ca@example.org").unwrap()),
     ];
     let mut scratch = [0u8; 64];
     let id = x509_oid::ID_CE_CERTIFICATE_ISSUER;

@@ -6,7 +6,7 @@
 use bouncycastle_digest::sha2::{SHA256, SHA384};
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPublicKey;
-use bouncycastle_pkix::cms::{CmsError, ContentInfo};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo};
 use bouncycastle_pkix::operator::{KeyVerifierProvider, WithDigest};
 use bouncycastle_pkix::pem::{self, label};
 
@@ -82,14 +82,14 @@ fn encapsulated_content_is_verified_from_the_message() {
     signed.verify_signer(&signer, &provider).unwrap();
     // Asked to expect another, the signer's is refused.
     let sha384 = WithDigest::<SHA384, _>::new(KeyVerifierProvider::new(&key));
-    assert_eq!(signed.verify_signer(&signer, &sha384), Err(CmsError::DigestAlgorithmMismatch));
+    assert_eq!(signed.verify_signer(&signer, &sha384), Err(CMSError::DigestAlgorithmMismatch));
     // The explicit form on the signer is unchanged.
     let content_type = &signed.encap_content_info.e_content_type;
     signer.verify::<SHA256, _>(content_type, CONTENT, &provider).unwrap();
     // The message's own content is the content: other content is not taken in its place.
     assert_eq!(
         signed.verify_signer_detached(&signer, CONTENT, &provider),
-        Err(CmsError::ContentNotDetached)
+        Err(CMSError::ContentNotDetached)
     );
 }
 
@@ -107,7 +107,7 @@ fn external_content_is_verified_from_the_caller() {
     signed.verify_signer_detached(&signer, CONTENT, &provider).unwrap();
     assert_eq!(
         signed.verify_signer_detached(&signer, b"other content", &provider),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     );
-    assert_eq!(signed.verify_signer(&signer, &provider), Err(CmsError::NoEncapsulatedContent));
+    assert_eq!(signed.verify_signer(&signer, &provider), Err(CMSError::NoEncapsulatedContent));
 }

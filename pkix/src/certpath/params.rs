@@ -1,6 +1,6 @@
 //! The inputs: trust anchors, the target selector and the two parameter sets.
 
-use crate::asn1::{Int, Oid};
+use crate::asn1::{Int, OID};
 use crate::operator::VerifierPolicy;
 use crate::x509::{
     Certificate, CertificateList, Name, NameConstraints, SubjectPublicKeyInfo, Time,
@@ -171,7 +171,7 @@ impl<'s, 'a> X509CertSelector<'s, 'a> {
 pub struct PKIXParameters<'s, 'a> {
     pub(in crate::certpath) trust_anchors: &'s [TrustAnchor<'a>],
     pub(in crate::certpath) date: Time,
-    pub(in crate::certpath) initial_policies: &'s [Oid<'a>],
+    pub(in crate::certpath) initial_policies: &'s [OID<'a>],
     pub(in crate::certpath) explicit_policy_required: bool,
     pub(in crate::certpath) policy_mapping_inhibited: bool,
     pub(in crate::certpath) any_policy_inhibited: bool,
@@ -181,7 +181,7 @@ pub struct PKIXParameters<'s, 'a> {
     pub(in crate::certpath) certificates: &'s [Certificate<'a>],
     pub(in crate::certpath) crls: &'s [CertificateList<'a>],
     pub(in crate::certpath) verifier_policy: VerifierPolicy<'s>,
-    pub(in crate::certpath) recognized_critical_extensions: &'s [Oid<'s>],
+    pub(in crate::certpath) recognized_critical_extensions: &'s [OID<'s>],
 }
 
 impl<'s, 'a> PKIXParameters<'s, 'a> {
@@ -207,7 +207,7 @@ impl<'s, 'a> PKIXParameters<'s, 'a> {
 
     /// The user-initial-policy-set: the policies acceptable to the caller. Empty, as it is
     /// to begin with, or containing `anyPolicy`, it is any-policy.
-    pub const fn with_initial_policies(mut self, initial_policies: &'s [Oid<'a>]) -> Self {
+    pub const fn with_initial_policies(mut self, initial_policies: &'s [OID<'a>]) -> Self {
         self.initial_policies = initial_policies;
         self
     }
@@ -277,7 +277,7 @@ impl<'s, 'a> PKIXParameters<'s, 'a> {
 
     /// Extensions the caller processes itself, so that a certificate having one marked
     /// critical is not refused for it (Section 6.1.4 (o), Section 6.1.5 (f)).
-    pub const fn with_recognized_critical_extensions(mut self, extensions: &'s [Oid<'s>]) -> Self {
+    pub const fn with_recognized_critical_extensions(mut self, extensions: &'s [OID<'s>]) -> Self {
         self.recognized_critical_extensions = extensions;
         self
     }

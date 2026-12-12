@@ -66,7 +66,7 @@ impl<'a> ContentCodec<'a> for BitString<'a> {
     fn decode_content(content: &'a [u8], rules: Rules) -> Result<Self, ValueError> {
         let (&unused, data) = content.split_first().ok_or(ValueError::BitStringUnusedBits)?;
         let bits = BitString::new(unused, data)?;
-        if rules == Rules::Der && !bits.padding_is_zero() {
+        if rules == Rules::DER && !bits.padding_is_zero() {
             return Err(ValueError::BitStringPaddingNotZero);
         }
         Ok(bits)
@@ -143,7 +143,7 @@ fixed_tag!(NamedBits<'_>, Tag::BIT_STRING);
 impl<'a> ContentCodec<'a> for NamedBits<'a> {
     fn decode_content(content: &'a [u8], rules: Rules) -> Result<Self, ValueError> {
         let bits = NamedBits(BitString::decode_content(content, rules)?);
-        if rules == Rules::Der {
+        if rules == Rules::DER {
             bits.check_trailing()?;
         }
         Ok(bits)

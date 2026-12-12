@@ -45,7 +45,7 @@
 //!     content,
 //!     &KeyVerifierProvider::new(&pk),
 //! )?;
-//! # Ok::<(), bouncycastle_pkix::cms::CmsError>(())
+//! # Ok::<(), bouncycastle_pkix::cms::CMSError>(())
 //! ```
 //!
 //! # Memory Usage
@@ -144,10 +144,10 @@ pub use enveloped_data::{
 pub use enveloped_data_stream::{
     EnvelopedDataHeader, EnvelopedDataStreamReader, EnvelopedDataStreamWriter,
 };
-pub use error::CmsError;
-pub use pkcs1::RsaEncryptionSigner;
+pub use error::CMSError;
+pub use pkcs1::RSAEncryptionSigner;
 pub use recipient::{
-    ByKemKeyUnwrapper, ByKeyAgreeKeyUnwrapper, ByKeyUnwrapper, Recipient, RecipientKeyUnwrapper,
+    ByKEMKeyUnwrapper, ByKeyAgreeKeyUnwrapper, ByKeyUnwrapper, Recipient, RecipientKeyUnwrapper,
 };
 pub(crate) use signed_data::signed_attributes;
 pub use signed_data::{

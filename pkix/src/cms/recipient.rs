@@ -2,13 +2,13 @@
 //! content key from it.
 
 use crate::asn1::SetOfIter;
-use crate::operator::{KemKeyUnwrapper, KeyAgreeKeyUnwrapper, KeyUnwrapper};
+use crate::operator::{KEMKeyUnwrapper, KeyAgreeKeyUnwrapper, KeyUnwrapper};
 
 use crate::cms::enveloped_data::{
     KeyAgreeRecipientInfo, RecipientEncryptedKey, RecipientIdentifier, RecipientInfo,
     kem_recipient_key, key_agree_recipient_key, recipient_key,
 };
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 
 /// The recipient entry a message is opened as: one of its [`RecipientInfo`]s and, for a
 /// key agreement entry, which holds a key for each of several recipients, the one that
@@ -39,7 +39,7 @@ impl<'a> Recipient<'a> {
 }
 
 /// The entry as it is. A key agreement entry made this way names none of its encrypted
-/// keys, and opening a message as it is [`CmsError::UnsupportedRecipient`].
+/// keys, and opening a message as it is [`CMSError::UnsupportedRecipient`].
 impl<'a> From<RecipientInfo<'a>> for Recipient<'a> {
     fn from(info: RecipientInfo<'a>) -> Self {
         Recipient { info, encrypted_key: None }
@@ -51,7 +51,7 @@ impl<'a> From<RecipientInfo<'a>> for Recipient<'a> {
 pub(in crate::cms) fn recipient_for<'a>(
     infos: SetOfIter<'a, RecipientInfo<'a>>,
     rid: &RecipientIdentifier<'_>,
-) -> Result<Recipient<'a>, CmsError> {
+) -> Result<Recipient<'a>, CMSError> {
     for info in infos {
         let info = info?;
         let encrypted_key = match &info {
@@ -65,22 +65,22 @@ pub(in crate::cms) fn recipient_for<'a>(
         };
         return Ok(Recipient { info, encrypted_key });
     }
-    Err(CmsError::NoRecipient)
+    Err(CMSError::NoRecipient)
 }
 
 /// The first of `infos` that is for the key-encryption key `key_identifier` names.
 pub(in crate::cms) fn recipient_for_kek<'a>(
     infos: SetOfIter<'a, RecipientInfo<'a>>,
     key_identifier: &[u8],
-) -> Result<Recipient<'a>, CmsError> {
+) -> Result<Recipient<'a>, CMSError> {
     for info in infos {
         let info = info?;
-        if matches!(&info, RecipientInfo::Kek(kek) if kek.kekid.key_identifier.as_bytes() == key_identifier)
+        if matches!(&info, RecipientInfo::KEK(kek) if kek.kekid.key_identifier.as_bytes() == key_identifier)
         {
             return Ok(info.into());
         }
     }
-    Err(CmsError::NoRecipient)
+    Err(CMSError::NoRecipient)
 }
 
 /// [`RecipientKeyUnwrapper`]'s kind for a [`KeyUnwrapper`]: key-transport and
@@ -88,34 +88,34 @@ pub(in crate::cms) fn recipient_for_kek<'a>(
 #[derive(Debug)]
 pub struct ByKeyUnwrapper;
 
-/// [`RecipientKeyUnwrapper`]'s kind for a [`KemKeyUnwrapper`]: KEM entries (RFC 9629).
+/// [`RecipientKeyUnwrapper`]'s kind for a [`KEMKeyUnwrapper`]: KEM entries (RFC 9629).
 #[derive(Debug)]
-pub struct ByKemKeyUnwrapper;
+pub struct ByKEMKeyUnwrapper;
 
 /// [`RecipientKeyUnwrapper`]'s kind for a [`KeyAgreeKeyUnwrapper`]: key agreement entries.
 #[derive(Debug)]
 pub struct ByKeyAgreeKeyUnwrapper;
 
 /// What recovers a content key from a [`Recipient`]: every [`KeyUnwrapper`],
-/// [`KemKeyUnwrapper`] and [`KeyAgreeKeyUnwrapper`], each for the entries of its kind
-/// and refusing the others as [`CmsError::UnsupportedRecipient`].
+/// [`KEMKeyUnwrapper`] and [`KeyAgreeKeyUnwrapper`], each for the entries of its kind
+/// and refusing the others as [`CMSError::UnsupportedRecipient`].
 ///
 /// `Kind` is inferred for a type that implements one of the three; one that implements
-/// two names it (`decrypt_out::<_, _, ByKemKeyUnwrapper>`).
+/// two names it (`decrypt_out::<_, _, ByKEMKeyUnwrapper>`).
 pub trait RecipientKeyUnwrapper<Kind>: sealed::ContentKey<Kind> {}
 
 impl<Kind, U: sealed::ContentKey<Kind>> RecipientKeyUnwrapper<Kind> for U {}
 
 pub(in crate::cms) mod sealed {
-    use super::{CmsError, Recipient};
+    use super::{CMSError, Recipient};
 
     pub trait ContentKey<Kind> {
         /// Recovers the content key of `recipient` and returns what `use_key` makes of it.
         fn content_key<T>(
             &self,
             recipient: &Recipient<'_>,
-            use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-        ) -> Result<T, CmsError>;
+            use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+        ) -> Result<T, CMSError>;
     }
 }
 
@@ -123,18 +123,18 @@ impl<U: KeyUnwrapper> sealed::ContentKey<ByKeyUnwrapper> for U {
     fn content_key<T>(
         &self,
         recipient: &Recipient<'_>,
-        use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-    ) -> Result<T, CmsError> {
+        use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+    ) -> Result<T, CMSError> {
         recipient_key(&recipient.info, self, use_key)
     }
 }
 
-impl<U: KemKeyUnwrapper> sealed::ContentKey<ByKemKeyUnwrapper> for U {
+impl<U: KEMKeyUnwrapper> sealed::ContentKey<ByKEMKeyUnwrapper> for U {
     fn content_key<T>(
         &self,
         recipient: &Recipient<'_>,
-        use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-    ) -> Result<T, CmsError> {
+        use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+    ) -> Result<T, CMSError> {
         kem_recipient_key(&recipient.info, self, use_key)
     }
 }
@@ -143,13 +143,13 @@ impl<U: KeyAgreeKeyUnwrapper> sealed::ContentKey<ByKeyAgreeKeyUnwrapper> for U {
     fn content_key<T>(
         &self,
         recipient: &Recipient<'_>,
-        use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-    ) -> Result<T, CmsError> {
+        use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+    ) -> Result<T, CMSError> {
         match (&recipient.info, &recipient.encrypted_key) {
             (RecipientInfo::KeyAgree(info), Some(encrypted_key)) => {
                 key_agree_recipient_key(info, encrypted_key, self, use_key)
             }
-            _ => Err(CmsError::UnsupportedRecipient),
+            _ => Err(CMSError::UnsupportedRecipient),
         }
     }
 }

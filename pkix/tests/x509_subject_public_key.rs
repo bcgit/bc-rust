@@ -10,7 +10,7 @@ use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, SIG_LEN};
 use bouncycastle_modexp::rsa::{
     Conventional, RSA2048, RSA3072, RSAPrivateKey, RSAPublicKey, RSASSA_PKCS1_v1_5, RSASSA_PSS,
 };
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, Null};
 use bouncycastle_pkix::x509::algorithms::{
     ec_subject_public_key_info, ml_dsa_subject_public_key_info, rsa_pss_subject_public_key_info,
@@ -32,20 +32,20 @@ fn an_ml_dsa_key_is_read_under_its_own_identifier() {
     assert_eq!(read, pk);
 
     // Another parameter set is another algorithm, whatever the octets.
-    assert_eq!(spki.public_key::<MLDSA44PublicKey>(), Err(PkixError::AlgorithmMismatch));
-    assert_eq!(spki.public_key::<MLDSA87PublicKey>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(spki.public_key::<MLDSA44PublicKey>(), Err(PKIXError::AlgorithmMismatch));
+    assert_eq!(spki.public_key::<MLDSA87PublicKey>(), Err(PKIXError::AlgorithmMismatch));
     assert_eq!(
         spki.public_key::<ECDSAPublicKey<P256, SHA256>>(),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     // Parameters "MUST be absent".
     let mut with_null = spki.clone();
     with_null.algorithm.parameters = Some(AlgorithmParameters::Null(Null));
-    assert_eq!(with_null.public_key::<MLDSA65PublicKey>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(with_null.public_key::<MLDSA65PublicKey>(), Err(PKIXError::AlgorithmMismatch));
     // A key is whole octets, and all of them.
     let mut bits = spki.clone();
     bits.subject_public_key = BitString::new(1, &encoded[..encoded.len() - 1]).unwrap();
-    assert!(matches!(bits.public_key::<MLDSA65PublicKey>(), Err(PkixError::Signature(_))));
+    assert!(matches!(bits.public_key::<MLDSA65PublicKey>(), Err(PKIXError::Signature(_))));
     let mut short = spki.clone();
     short.subject_public_key = BitString::new(0, &encoded[..encoded.len() - 1]).unwrap();
     assert!(short.public_key::<MLDSA65PublicKey>().is_err());
@@ -64,15 +64,15 @@ fn an_ec_key_is_read_on_its_named_curve() {
 
     assert_eq!(
         spki.public_key::<ECDSAPublicKey<P384, SHA384>>(),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
-    assert_eq!(spki.public_key::<MLDSA65PublicKey>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(spki.public_key::<MLDSA65PublicKey>(), Err(PKIXError::AlgorithmMismatch));
     // The curve must be named.
     let mut unnamed = spki.clone();
     unnamed.algorithm.parameters = None;
     assert_eq!(
         unnamed.public_key::<ECDSAPublicKey<P256, SHA256>>(),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     // A point that is not on the curve is not a key.
     let mut off = point;
@@ -86,7 +86,7 @@ fn an_ec_key_is_read_on_its_named_curve() {
     };
     assert!(matches!(
         bits.public_key::<ECDSAPublicKey<P256, SHA256>>(),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
 }
 
@@ -106,16 +106,16 @@ fn an_rsa_key_is_read_as_the_scheme_its_identifier_allows() {
     assert_eq!(pss.components(), pk.components());
     // Another size is not this key's.
     assert!(spki.public_key::<RSAPublicKey<RSASSA_PKCS1_v1_5<RSA3072, SHA256>>>().is_err());
-    assert_eq!(spki.public_key::<MLDSA65PublicKey>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(spki.public_key::<MLDSA65PublicKey>(), Err(PKIXError::AlgorithmMismatch));
 
     // id-RSASSA-PSS limits the key to PSS under its parameters.
     let limited = rsa_pss_subject_public_key_info::<SHA256, Conventional>(&der[..len]).unwrap();
     assert_eq!(limited.algorithm.algorithm, oid::ID_RSASSA_PSS);
     let pss: RSAPublicKey<Pss> = limited.public_key().unwrap();
     assert_eq!(pss.components(), pk.components());
-    assert_eq!(limited.public_key::<RSAPublicKey<Pkcs1>>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(limited.public_key::<RSAPublicKey<Pkcs1>>(), Err(PKIXError::AlgorithmMismatch));
     assert_eq!(
         limited.public_key::<RSAPublicKey<RSASSA_PSS<RSA2048, SHA384, Conventional>>>(),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
 }

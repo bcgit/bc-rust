@@ -1,16 +1,16 @@
 //! The module's error type.
 
 use crate::asn1::Error as Asn1Error;
-use crate::tsp::TspError;
+use crate::tsp::TSPError;
 
 /// What can go wrong decoding, verifying, creating or renewing an evidence record.
 #[derive(PartialEq, Eq, Debug)]
 #[non_exhaustive]
-pub enum ErsError {
+pub enum ERSError {
     /// The ASN.1 layer refused the encoding, or an output buffer was too small.
-    Asn1(Asn1Error),
+    ASN1(Asn1Error),
     /// A `timeStamp` field is not a time-stamp token the `tsp` module reads.
-    Tsp(TspError),
+    TSP(TSPError),
     /// A value RFC 4998 does not allow in a structure being created; the text says which.
     InvalidForCreation(&'static str),
     /// The record's version is not 1.
@@ -46,50 +46,50 @@ pub enum ErsError {
     DataObjectUnreadable,
 }
 
-impl core::fmt::Display for ErsError {
+impl core::fmt::Display for ERSError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            ErsError::Asn1(e) => return write!(f, "ASN.1: {e}"),
-            ErsError::Tsp(e) => return write!(f, "time-stamp: {e}"),
-            ErsError::InvalidForCreation(what) => return write!(f, "cannot be created: {what}"),
-            ErsError::UnsupportedVersion => "the evidence record version is not 1",
-            ErsError::NoArchiveTimeStamp => "an empty archive time-stamp sequence or chain",
-            ErsError::UnsupportedDigestAlgorithm => "the digest algorithm is not supported",
-            ErsError::DigestAlgorithmMismatch => "the digest algorithm is another",
-            ErsError::EmptyHashtree => "an empty reduced hash tree or hash value list",
-            ErsError::HashValueLength => "a hash value is not of the digest's length",
-            ErsError::HashListTooLong => "a hash value list is too long to verify without alloc",
-            ErsError::DataObjectNotCovered => "the data object is not covered",
-            ErsError::NotTheDataGroup => "the first hash value list holds other data objects",
-            ErsError::TimeStampNotCovered => "the time-stamp before is not covered",
-            ErsError::RootHashMismatch => "the root hash value is not the time-stamp's",
-            ErsError::TimeStampOrder => "the time-stamps are not in ascending order",
-            ErsError::DataObjectUnreadable => "the data object could not be read",
+            ERSError::ASN1(e) => return write!(f, "ASN.1: {e}"),
+            ERSError::TSP(e) => return write!(f, "time-stamp: {e}"),
+            ERSError::InvalidForCreation(what) => return write!(f, "cannot be created: {what}"),
+            ERSError::UnsupportedVersion => "the evidence record version is not 1",
+            ERSError::NoArchiveTimeStamp => "an empty archive time-stamp sequence or chain",
+            ERSError::UnsupportedDigestAlgorithm => "the digest algorithm is not supported",
+            ERSError::DigestAlgorithmMismatch => "the digest algorithm is another",
+            ERSError::EmptyHashtree => "an empty reduced hash tree or hash value list",
+            ERSError::HashValueLength => "a hash value is not of the digest's length",
+            ERSError::HashListTooLong => "a hash value list is too long to verify without alloc",
+            ERSError::DataObjectNotCovered => "the data object is not covered",
+            ERSError::NotTheDataGroup => "the first hash value list holds other data objects",
+            ERSError::TimeStampNotCovered => "the time-stamp before is not covered",
+            ERSError::RootHashMismatch => "the root hash value is not the time-stamp's",
+            ERSError::TimeStampOrder => "the time-stamps are not in ascending order",
+            ERSError::DataObjectUnreadable => "the data object could not be read",
         })
     }
 }
 
-impl core::error::Error for ErsError {
+impl core::error::Error for ERSError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            ErsError::Asn1(e) => Some(e),
-            ErsError::Tsp(e) => Some(e),
+            ERSError::ASN1(e) => Some(e),
+            ERSError::TSP(e) => Some(e),
             _ => None,
         }
     }
 }
 
-impl From<Asn1Error> for ErsError {
+impl From<Asn1Error> for ERSError {
     fn from(e: Asn1Error) -> Self {
-        ErsError::Asn1(e)
+        ERSError::ASN1(e)
     }
 }
 
-impl From<TspError> for ErsError {
-    fn from(e: TspError) -> Self {
+impl From<TSPError> for ERSError {
+    fn from(e: TSPError) -> Self {
         match e {
-            TspError::Asn1(e) => ErsError::Asn1(e),
-            other => ErsError::Tsp(other),
+            TSPError::ASN1(e) => ERSError::ASN1(e),
+            other => ERSError::TSP(other),
         }
     }
 }

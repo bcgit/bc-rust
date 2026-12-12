@@ -10,9 +10,9 @@ use core::marker::PhantomData;
 use bouncycastle_core::signature_key::VerifyingKey;
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, SignatureVerifier};
 
-use crate::PkixError;
-use crate::asn1::{Config, ImplicitSets, Oid, is_der_form_with, write_der_form_with};
-use crate::operator::{InputAeadDecryptorProvider, PkixSignatureAlgorithm};
+use crate::PKIXError;
+use crate::asn1::{Config, ImplicitSets, OID, is_der_form_with, write_der_form_with};
+use crate::operator::{InputAEADDecryptorProvider, PKIXSignatureAlgorithm};
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
 /// A verifier of one signature value, which it was made with: the signed bytes are streamed
@@ -26,9 +26,9 @@ pub trait ContentVerifier {
     /// Checks the signature value over the bytes taken.
     ///
     /// # Errors
-    /// [`PkixError::Signature`] when the value is not the algorithm's form or does not
+    /// [`PKIXError::Signature`] when the value is not the algorithm's form or does not
     /// verify.
-    fn do_verify_final(self) -> Result<(), PkixError>;
+    fn do_verify_final(self) -> Result<(), PKIXError>;
 }
 
 /// A verifier that takes the signature value after the signed bytes, for a reader that
@@ -42,9 +42,9 @@ pub trait OnePassVerifier {
     /// Checks `value`, the signature value's octets, over the bytes taken.
     ///
     /// # Errors
-    /// [`PkixError::Signature`] when the value is not the algorithm's form or does not
+    /// [`PKIXError::Signature`] when the value is not the algorithm's form or does not
     /// verify.
-    fn do_verify_final(self, value: &[u8]) -> Result<(), PkixError>;
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError>;
 }
 
 /// A [`ContentVerifierProvider`] that also hands out [`OnePassVerifier`]s.
@@ -61,7 +61,7 @@ pub trait OnePassVerifierProvider: ContentVerifierProvider {
     fn one_pass_verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<Self::OnePassVerifier<'p>, PkixError>;
+    ) -> Result<Self::OnePassVerifier<'p>, PKIXError>;
 }
 
 /// Checks `value` over `signed`, the encoding as it was read of a value whose signature is
@@ -79,12 +79,12 @@ pub(crate) fn verify_signed<P: ContentVerifierProvider>(
     signed: &[u8],
     sets: ImplicitSets<'_>,
     value: &[u8],
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     if !is_der_form_with(signed, &Config::BER, sets) {
         let mut verifier = provider.verifier(algorithm, value)?;
         let written =
             write_der_form_with(signed, &Config::BER, sets, &mut |piece| verifier.do_update(piece));
-        let over_der = written.map_err(PkixError::from).and_then(|()| verifier.do_verify_final());
+        let over_der = written.map_err(PKIXError::from).and_then(|()| verifier.do_verify_final());
         if over_der.is_ok() || !provider.accepts_signed_as_read() {
             return over_der;
         }
@@ -98,16 +98,16 @@ pub(crate) fn verify_signed<P: ContentVerifierProvider>(
 /// one that is whole: over `write_der`, its DER form, unless `der` says it is in it as
 /// read, and failing that, if `as_read`, over `write_as_read`.
 pub(crate) fn verify_pieces<V: ContentVerifier>(
-    verifier: &dyn Fn() -> Result<V, PkixError>,
+    verifier: &dyn Fn() -> Result<V, PKIXError>,
     as_read: bool,
     der: bool,
     write_der: &dyn Fn(&mut dyn FnMut(&[u8])) -> Result<(), crate::asn1::Error>,
     write_as_read: &dyn Fn(&mut dyn FnMut(&[u8])),
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     if !der {
         let mut over = verifier()?;
         let written = write_der(&mut |piece| over.do_update(piece));
-        let over_der = written.map_err(PkixError::from).and_then(|()| over.do_verify_final());
+        let over_der = written.map_err(PKIXError::from).and_then(|()| over.do_verify_final());
         if over_der.is_ok() || !as_read {
             return over_der;
         }
@@ -128,13 +128,13 @@ pub trait ContentVerifierProvider {
     /// A verifier of `value`, the signature value's octets, under `algorithm`.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if this provider does not verify `algorithm`, and
-    /// [`PkixError::Signature`] if the key refuses to make a verifier.
+    /// [`PKIXError::AlgorithmMismatch`] if this provider does not verify `algorithm`, and
+    /// [`PKIXError::Signature`] if the key refuses to make a verifier.
     fn verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError>;
+    ) -> Result<Self::Verifier<'p>, PKIXError>;
 
     /// Whether a signature that does not verify over the DER form of a value that was read
     /// in another encoding is also checked over the encoding as it was read: for a signer
@@ -151,13 +151,13 @@ pub trait ContentVerifierProvider {
     /// that expects a single digest `H` returns [`digest_as::<H>`](digest_as).
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the provider does not accept `digest_algorithm`.
+    /// [`PKIXError::AlgorithmMismatch`] if the provider does not accept `digest_algorithm`.
     fn content_digest_out(
         &self,
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 /// The longest digest [`ContentVerifierProvider::content_digest_out`] writes.
@@ -168,27 +168,27 @@ pub const MAX_DIGEST_LEN: usize = 64;
 /// "implementations MUST accept both NULL and absent").
 ///
 /// # Errors
-/// [`PkixError::AlgorithmMismatch`] if `digest_algorithm` is another.
+/// [`PKIXError::AlgorithmMismatch`] if `digest_algorithm` is another.
 pub fn digest_as<H: HashOneShot + HashAlgParams + AlgorithmOID>(
     digest_algorithm: &AlgorithmIdentifier<'_>,
     content: &[u8],
     out: &mut [u8; MAX_DIGEST_LEN],
-) -> Result<usize, PkixError> {
+) -> Result<usize, PKIXError> {
     const { assert!(H::OUTPUT_LEN <= MAX_DIGEST_LEN, "a digest longer than MAX_DIGEST_LEN") };
     // `AlgorithmOID::OID_DER` is the whole TLV, whose contents follow a one-byte tag and,
     // for every hash here, a one-byte length.
-    let named = Oid::new(H::OID_DER.get(2..).unwrap_or(&[]))
+    let named = OID::new(H::OID_DER.get(2..).unwrap_or(&[]))
         .is_ok_and(|oid| digest_algorithm.algorithm == oid);
     let parameters_ok =
         matches!(digest_algorithm.parameters, None | Some(AlgorithmParameters::Null(_)));
     if !named || !parameters_ok {
-        return Err(PkixError::AlgorithmMismatch);
+        return Err(PKIXError::AlgorithmMismatch);
     }
     Ok(H::hash_out(content, out))
 }
 
 /// A [`ContentVerifierProvider`] over a `core` verifying key under `A`, serving what
-/// [`A::is_identified_by`](PkixSignatureAlgorithm::is_identified_by) accepts and nothing else.
+/// [`A::is_identified_by`](PKIXSignatureAlgorithm::is_identified_by) accepts and nothing else.
 ///
 /// ```
 /// use bouncycastle_ec::P256;
@@ -197,7 +197,7 @@ pub fn digest_as<H: HashOneShot + HashAlgParams + AlgorithmOID>(
 /// use bouncycastle_rng::DefaultRNG;
 /// use bouncycastle_digest::sha2::SHA256;
 /// use bouncycastle_pkix::operator::{ContentSigner, ContentVerifier, ContentVerifierProvider, KeySigner, KeyVerifierProvider};
-/// use bouncycastle_pkix::PkixError;
+/// use bouncycastle_pkix::PKIXError;
 /// use bouncycastle_pkix::x509::{AlgorithmIdentifier, oid};
 ///
 /// let mut rng = DefaultRNG::default();
@@ -216,12 +216,12 @@ pub fn digest_as<H: HashOneShot + HashAlgParams + AlgorithmOID>(
 /// // Another algorithm is refused before any key work.
 /// assert!(matches!(
 ///     provider.verifier(&AlgorithmIdentifier::new(oid::ECDSA_WITH_SHA384), &value[..len]),
-///     Err(PkixError::AlgorithmMismatch)
+///     Err(PKIXError::AlgorithmMismatch)
 /// ));
 /// ```
 pub struct KeyVerifierProvider<'k, A, K, const SIG_LEN: usize>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     pk: &'k K,
@@ -230,7 +230,7 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> KeyVerifierProvider<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     /// A provider over `pk`.
@@ -242,7 +242,7 @@ where
 impl<'k, A, K, const SIG_LEN: usize> ContentVerifierProvider
     for KeyVerifierProvider<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     type Verifier<'p>
@@ -256,7 +256,7 @@ where
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError> {
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
         KeyVerifier::new(self.pk, algorithm, value)
     }
 
@@ -267,7 +267,7 @@ where
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         digest_as::<A::Digest>(digest_algorithm, content, out)
     }
 }
@@ -275,7 +275,7 @@ where
 impl<'k, A, K, const SIG_LEN: usize> OnePassVerifierProvider
     for KeyVerifierProvider<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     type OnePassVerifier<'p>
@@ -286,7 +286,7 @@ where
     fn one_pass_verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<Self::OnePassVerifier<'p>, PkixError> {
+    ) -> Result<Self::OnePassVerifier<'p>, PKIXError> {
         KeyOnePassVerifier::new(self.pk, algorithm)
     }
 }
@@ -295,7 +295,7 @@ where
 /// with the value read into `A`'s `SIG_LEN`-byte form at the end.
 pub struct KeyOnePassVerifier<'k, A, K, const SIG_LEN: usize>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     verifier: K::Verifier<'k>,
@@ -304,13 +304,13 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> KeyOnePassVerifier<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     /// `pk`'s verifier with the empty context, when `algorithm` identifies `A`.
-    pub(crate) fn new(pk: &'k K, algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PkixError> {
+    pub(crate) fn new(pk: &'k K, algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
         if !A::is_identified_by(algorithm) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         Ok(KeyOnePassVerifier {
             verifier: pk.create_verifier(A::no_context())?,
@@ -321,14 +321,14 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> OnePassVerifier for KeyOnePassVerifier<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     fn do_update(&mut self, data: &[u8]) {
         self.verifier.do_update(data);
     }
 
-    fn do_verify_final(self, value: &[u8]) -> Result<(), PkixError> {
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
         let mut signature = [0u8; SIG_LEN];
         A::signature_from_value(value, &mut signature)?;
         self.verifier.do_verify_final(&signature)?;
@@ -340,7 +340,7 @@ where
 /// with the value it was made for read into `A`'s `SIG_LEN`-byte form at the end.
 pub struct KeyVerifier<'k, A, K, const SIG_LEN: usize>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     verifier: K::Verifier<'k>,
@@ -350,7 +350,7 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> KeyVerifier<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     /// `pk`'s verifier of `value` with the empty context, when `algorithm` identifies `A`.
@@ -358,9 +358,9 @@ where
         pk: &'k K,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'k [u8],
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         if !A::is_identified_by(algorithm) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         Ok(KeyVerifier {
             verifier: pk.create_verifier(A::no_context())?,
@@ -372,14 +372,14 @@ where
 
 impl<'k, A, K, const SIG_LEN: usize> ContentVerifier for KeyVerifier<'k, A, K, SIG_LEN>
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
     fn do_update(&mut self, data: &[u8]) {
         self.verifier.do_update(data);
     }
 
-    fn do_verify_final(self) -> Result<(), PkixError> {
+    fn do_verify_final(self) -> Result<(), PKIXError> {
         let mut signature = [0u8; SIG_LEN];
         A::signature_from_value(self.value, &mut signature)?;
         self.verifier.do_verify_final(&signature)?;
@@ -388,7 +388,7 @@ where
 }
 
 /// A [`ContentVerifierProvider`] or an
-/// [`InputAeadDecryptorProvider`](crate::operator::InputAeadDecryptorProvider) that also
+/// [`InputAEADDecryptorProvider`](crate::operator::InputAEADDecryptorProvider) that also
 /// accepts a signature or a tag over a value's encoding as it was read, when that is not
 /// DER and the check over its DER form has failed. A certificate's signature is "computed
 /// upon the ASN.1 DER encoded tbsCertificate" (RFC 5280 Section 4.1.1.3), and a CMS
@@ -417,7 +417,7 @@ impl<P: ContentVerifierProvider> ContentVerifierProvider for AcceptAsRead<P> {
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError> {
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
         self.0.verifier(algorithm, value)
     }
 
@@ -430,7 +430,7 @@ impl<P: ContentVerifierProvider> ContentVerifierProvider for AcceptAsRead<P> {
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         self.0.content_digest_out(digest_algorithm, content, out)
     }
 }
@@ -444,13 +444,13 @@ impl<P: OnePassVerifierProvider> OnePassVerifierProvider for AcceptAsRead<P> {
     fn one_pass_verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<Self::OnePassVerifier<'p>, PkixError> {
+    ) -> Result<Self::OnePassVerifier<'p>, PKIXError> {
         self.0.one_pass_verifier(algorithm)
     }
 }
 
 #[cfg(feature = "mac")]
-impl<P: crate::operator::mac::MacVerifierProvider> crate::operator::mac::MacVerifierProvider
+impl<P: crate::operator::mac::MACVerifierProvider> crate::operator::mac::MACVerifierProvider
     for AcceptAsRead<P>
 {
     type Verifier<'p>
@@ -462,7 +462,7 @@ impl<P: crate::operator::mac::MacVerifierProvider> crate::operator::mac::MacVeri
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError> {
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
         self.0.verifier(algorithm, value)
     }
 
@@ -471,7 +471,7 @@ impl<P: crate::operator::mac::MacVerifierProvider> crate::operator::mac::MacVeri
     }
 }
 
-impl<P: InputAeadDecryptorProvider> InputAeadDecryptorProvider for AcceptAsRead<P> {
+impl<P: InputAEADDecryptorProvider> InputAEADDecryptorProvider for AcceptAsRead<P> {
     type Decryptor<'k>
         = P::Decryptor<'k>
     where
@@ -481,7 +481,7 @@ impl<P: InputAeadDecryptorProvider> InputAeadDecryptorProvider for AcceptAsRead<
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &'k [u8],
-    ) -> Result<Self::Decryptor<'k>, PkixError> {
+    ) -> Result<Self::Decryptor<'k>, PKIXError> {
         self.0.get(algorithm, key)
     }
 
@@ -495,7 +495,7 @@ impl<P: InputAeadDecryptorProvider> InputAeadDecryptorProvider for AcceptAsRead<
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         key: &[u8],
-    ) -> Result<Self::StreamKey, PkixError> {
+    ) -> Result<Self::StreamKey, PKIXError> {
         self.0.stream_key(algorithm, key)
     }
 }

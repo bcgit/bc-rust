@@ -193,7 +193,7 @@ fn field_value(f: &FieldInfo) -> syn::Result<TokenStream> {
             let #bind: #ty = match __asn1_read {
                 ::core::option::Option::Some(__asn1_w) => {
                     let __asn1_v: #ty = #unwrapped;
-                    if __asn1_v == __asn1_default && contents.rules() == #lib::Rules::Der {
+                    if __asn1_v == __asn1_default && contents.rules() == #lib::Rules::DER {
                         #tolerated
                     }
                     __asn1_v
@@ -317,7 +317,7 @@ fn set_decode(infos: &[FieldInfo], extensible: bool) -> Result<TokenStream> {
                 let #bind: #ty = match #slot {
                     ::core::option::Option::Some(__asn1_w) => {
                         let __asn1_v: #vt = #unwrapped;
-                        if __asn1_v == __asn1_default && contents.rules() == #lib::Rules::Der { #encoded }
+                        if __asn1_v == __asn1_default && contents.rules() == #lib::Rules::DER { #encoded }
                         __asn1_v
                     }
                     ::core::option::Option::None => __asn1_default,
@@ -343,7 +343,7 @@ fn set_decode(infos: &[FieldInfo], extensible: bool) -> Result<TokenStream> {
         let mut __asn1_previous: ::core::option::Option<#lib::Tag> = ::core::option::Option::None;
         while let ::core::option::Option::Some(__asn1_tag) = contents.peek_tag()? {
             let __asn1_at = contents.offset();
-            if contents.rules() == #lib::Rules::Der
+            if contents.rules() == #lib::Rules::DER
                 && __asn1_previous.is_some_and(|p| p > __asn1_tag)
             {
                 return Err(#lib::Error::new(#lib::ErrorKind::SetOfNotSorted, __asn1_at));

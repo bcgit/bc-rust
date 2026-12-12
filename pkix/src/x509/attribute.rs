@@ -1,6 +1,6 @@
 //! `Attribute`, as RFC 5280's module gives it.
 
-use crate::asn1::{Any, Asn1, Oid, SequenceOf, SequenceOfIter, SetOf, SetOfIter};
+use crate::asn1::{Any, Asn1, OID, SequenceOf, SequenceOfIter, SetOf, SetOfIter};
 
 /// `Attribute ::= SEQUENCE { type AttributeType, values SET OF AttributeValue }`, "at least
 /// one value is required" (RFC 5280 Appendix A.1), each value as encoded. It is the
@@ -9,7 +9,7 @@ use crate::asn1::{Any, Asn1, Oid, SequenceOf, SequenceOfIter, SetOf, SetOfIter};
 #[derive(Asn1, Clone, Debug)]
 pub struct Attribute<'a> {
     /// The attribute's type.
-    pub r#type: Oid<'a>,
+    pub r#type: OID<'a>,
     /// Its values, each as encoded.
     #[asn1(constraint = "SIZE (1..MAX)")]
     pub values: SetOf<'a, Any<'a>>,

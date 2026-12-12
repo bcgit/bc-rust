@@ -1,11 +1,11 @@
-//! The textual encoding of RFC 7468, "PEM": a parser ([`PemParser`], [`parse`]) and an
+//! The textual encoding of RFC 7468, "PEM": a parser ([`PEMParser`], [`parse`]) and an
 //! encoder ([`encode_out`]).
 //!
 //! A text holds any number of blocks, each between a `-----BEGIN <label>-----` line and its
 //! `-----END <label>-----` line; text outside the blocks is ignored. The parser finds the
 //! blocks without decoding them, so a caller picks one by its label and decodes it into a
 //! buffer of its own. Nothing allocates unless the `alloc` feature's [`encode`] and
-//! [`PemBlock::decode`] are used.
+//! [`PEMBlock::decode`] are used.
 //!
 //! ```
 //! use bouncycastle_pkix::pem::{self, label};
@@ -19,7 +19,7 @@
 //! let mut der = [0u8; 16];
 //! let len = block.decode_out(&mut der)?;
 //! assert_eq!(&der[..len], &[0x30, 0x03, 0x02, 0x01, 0x05]);
-//! # Ok::<(), pem::PemError>(())
+//! # Ok::<(), pem::PEMError>(())
 //! ```
 //!
 //! # What is accepted
@@ -72,7 +72,7 @@ const LINE_OCTETS: usize = 48;
 
 /// What the parser or the encoder refuses.
 #[derive(Debug)]
-pub enum PemError {
+pub enum PEMError {
     /// The text holds no `-----BEGIN` line.
     NoBlock,
     /// A boundary line is not `-----BEGIN <label>-----` or `-----END <label>-----` with a
@@ -91,38 +91,38 @@ pub enum PemError {
     },
 }
 
-impl core::fmt::Display for PemError {
+impl core::fmt::Display for PEMError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            PemError::NoBlock => f.write_str("no PEM block"),
-            PemError::InvalidLabel => f.write_str("not a PEM boundary or label"),
-            PemError::MissingEnd => f.write_str("PEM block without its END line"),
-            PemError::LabelMismatch => f.write_str("PEM BEGIN and END labels differ"),
-            PemError::Base64(e) => write!(f, "PEM body: {e}"),
-            PemError::InsufficientSize { required } => {
+            PEMError::NoBlock => f.write_str("no PEM block"),
+            PEMError::InvalidLabel => f.write_str("not a PEM boundary or label"),
+            PEMError::MissingEnd => f.write_str("PEM block without its END line"),
+            PEMError::LabelMismatch => f.write_str("PEM BEGIN and END labels differ"),
+            PEMError::Base64(e) => write!(f, "PEM body: {e}"),
+            PEMError::InsufficientSize { required } => {
                 write!(f, "output buffer shorter than {required}")
             }
         }
     }
 }
 
-impl core::error::Error for PemError {}
+impl core::error::Error for PEMError {}
 
 /// One block of a text: its label, and the base64 between its boundaries, not yet decoded.
 #[derive(Clone, Copy)]
-pub struct PemBlock<'a> {
+pub struct PEMBlock<'a> {
     label: &'a str,
     body: &'a [u8],
 }
 
 // The body may be a private key.
-impl core::fmt::Debug for PemBlock<'_> {
+impl core::fmt::Debug for PEMBlock<'_> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("PemBlock").field("label", &self.label).finish_non_exhaustive()
+        f.debug_struct("PEMBlock").field("label", &self.label).finish_non_exhaustive()
     }
 }
 
-impl<'a> PemBlock<'a> {
+impl<'a> PEMBlock<'a> {
     /// The label of the `-----BEGIN` line.
     pub fn label(&self) -> &'a str {
         self.label
@@ -138,24 +138,24 @@ impl<'a> PemBlock<'a> {
     /// and returns the data's length.
     ///
     /// # Errors
-    /// [`PemError::InsufficientSize`] if `out` is shorter than
-    /// [`decoded_max_len`](Self::decoded_max_len), [`PemError::Base64`] if the body is not
+    /// [`PEMError::InsufficientSize`] if `out` is shorter than
+    /// [`decoded_max_len`](Self::decoded_max_len), [`PEMError::Base64`] if the body is not
     /// base64.
-    pub fn decode_out(&self, out: &mut [u8]) -> Result<usize, PemError> {
+    pub fn decode_out(&self, out: &mut [u8]) -> Result<usize, PEMError> {
         out.fill(0);
         let required = self.decoded_max_len();
         if out.len() < required {
-            return Err(PemError::InsufficientSize { required });
+            return Err(PEMError::InsufficientSize { required });
         }
-        Base64Decoder::new(true).do_final_out(self.body, out).map_err(PemError::Base64)
+        Base64Decoder::new(true).do_final_out(self.body, out).map_err(PEMError::Base64)
     }
 
     /// The block's data.
     ///
     /// # Errors
-    /// [`PemError::Base64`] if the body is not base64.
+    /// [`PEMError::Base64`] if the body is not base64.
     #[cfg(feature = "alloc")]
-    pub fn decode(&self) -> Result<Vec<u8>, PemError> {
+    pub fn decode(&self) -> Result<Vec<u8>, PEMError> {
         let mut out = alloc::vec![0u8; self.decoded_max_len()];
         let len = self.decode_out(&mut out)?;
         out.truncate(len);
@@ -166,22 +166,22 @@ impl<'a> PemBlock<'a> {
 /// The first block of `text`.
 ///
 /// # Errors
-/// [`PemError::NoBlock`] if there is none, and the errors of [`PemParser`].
-pub fn parse(text: &[u8]) -> Result<PemBlock<'_>, PemError> {
-    PemParser::new(text).next().unwrap_or(Err(PemError::NoBlock))
+/// [`PEMError::NoBlock`] if there is none, and the errors of [`PEMParser`].
+pub fn parse(text: &[u8]) -> Result<PEMBlock<'_>, PEMError> {
+    PEMParser::new(text).next().unwrap_or(Err(PEMError::NoBlock))
 }
 
-/// The blocks of a text, in order: an iterator of [`PemBlock`]s, which ends at the first
+/// The blocks of a text, in order: an iterator of [`PEMBlock`]s, which ends at the first
 /// error.
 #[derive(Clone, Debug)]
-pub struct PemParser<'a> {
+pub struct PEMParser<'a> {
     rest: &'a [u8],
 }
 
-impl<'a> PemParser<'a> {
+impl<'a> PEMParser<'a> {
     /// A parser over `text`.
     pub fn new(text: &'a [u8]) -> Self {
-        PemParser { rest: text }
+        PEMParser { rest: text }
     }
 
     /// The next line of the text without its end, CRLF, CR or LF.
@@ -210,15 +210,15 @@ fn trim_blanks(line: &[u8]) -> &[u8] {
 }
 
 /// The label of a boundary line that starts with `prefix`.
-fn boundary_label<'a>(line: &'a [u8], prefix: &[u8]) -> Result<&'a str, PemError> {
+fn boundary_label<'a>(line: &'a [u8], prefix: &[u8]) -> Result<&'a str, PEMError> {
     let label = trim_blanks(line)
         .strip_prefix(prefix)
         .and_then(|rest| rest.strip_suffix(DASHES))
-        .ok_or(PemError::InvalidLabel)?;
+        .ok_or(PEMError::InvalidLabel)?;
     if !is_label(label) {
-        return Err(PemError::InvalidLabel);
+        return Err(PEMError::InvalidLabel);
     }
-    core::str::from_utf8(label).map_err(|_| PemError::InvalidLabel)
+    core::str::from_utf8(label).map_err(|_| PEMError::InvalidLabel)
 }
 
 /// `label = [ labelchar *( ["-" / SP] labelchar ) ]`, with `labelchar = %x21-2C / %x2E-7E`
@@ -237,8 +237,8 @@ fn is_label(label: &[u8]) -> bool {
     label.is_empty() || !after_separator
 }
 
-impl<'a> Iterator for PemParser<'a> {
-    type Item = Result<PemBlock<'a>, PemError>;
+impl<'a> Iterator for PEMParser<'a> {
+    type Item = Result<PEMBlock<'a>, PEMError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let label = loop {
@@ -251,17 +251,17 @@ impl<'a> Iterator for PemParser<'a> {
             let body_start = self.rest;
             loop {
                 let before = self.rest.len();
-                let line = self.next_line().ok_or(PemError::MissingEnd)?;
+                let line = self.next_line().ok_or(PEMError::MissingEnd)?;
                 if line.starts_with(BEGIN) {
-                    return Err(PemError::MissingEnd);
+                    return Err(PEMError::MissingEnd);
                 }
                 if line.starts_with(END) {
                     if boundary_label(line, END)? != label {
-                        return Err(PemError::LabelMismatch);
+                        return Err(PEMError::LabelMismatch);
                     }
                     let body_len = body_start.len() - before;
                     let body = body_start.get(..body_len).unwrap_or(&[]);
-                    return Ok(PemBlock { label, body });
+                    return Ok(PEMBlock { label, body });
                 }
             }
         });
@@ -307,16 +307,16 @@ impl Output<'_> {
 /// first and left so on an error, and returns the length written.
 ///
 /// # Errors
-/// [`PemError::InvalidLabel`] if `label` is not one of RFC 7468's grammar, and
-/// [`PemError::InsufficientSize`] if `out` is shorter than [`encoded_len`].
-pub fn encode_out(label: &str, data: &[u8], out: &mut [u8]) -> Result<usize, PemError> {
+/// [`PEMError::InvalidLabel`] if `label` is not one of RFC 7468's grammar, and
+/// [`PEMError::InsufficientSize`] if `out` is shorter than [`encoded_len`].
+pub fn encode_out(label: &str, data: &[u8], out: &mut [u8]) -> Result<usize, PEMError> {
     out.fill(0);
     if !is_label(label.as_bytes()) {
-        return Err(PemError::InvalidLabel);
+        return Err(PEMError::InvalidLabel);
     }
     let required = encoded_len(label, data.len());
     if out.len() < required {
-        return Err(PemError::InsufficientSize { required });
+        return Err(PEMError::InsufficientSize { required });
     }
     let mut output = Output { out, at: 0 };
     output.boundary(BEGIN, label);
@@ -333,7 +333,7 @@ pub fn encode_out(label: &str, data: &[u8], out: &mut [u8]) -> Result<usize, Pem
         line.fill(0);
         if let Err(e) = written {
             output.out.fill(0);
-            return Err(PemError::Base64(e));
+            return Err(PEMError::Base64(e));
         }
     }
     output.boundary(END, label);
@@ -343,12 +343,12 @@ pub fn encode_out(label: &str, data: &[u8], out: &mut [u8]) -> Result<usize, Pem
 /// `data` under `label` in RFC 7468's strict form.
 ///
 /// # Errors
-/// [`PemError::InvalidLabel`] if `label` is not one of RFC 7468's grammar.
+/// [`PEMError::InvalidLabel`] if `label` is not one of RFC 7468's grammar.
 #[cfg(feature = "alloc")]
-pub fn encode(label: &str, data: &[u8]) -> Result<String, PemError> {
+pub fn encode(label: &str, data: &[u8]) -> Result<String, PEMError> {
     let mut out = alloc::vec![0u8; encoded_len(label, data.len())];
     let len = encode_out(label, data, &mut out)?;
     out.truncate(len);
     // The encoder writes base64, the label, which is a `str`, and ASCII punctuation.
-    String::from_utf8(out).map_err(|_| PemError::InvalidLabel)
+    String::from_utf8(out).map_err(|_| PEMError::InvalidLabel)
 }

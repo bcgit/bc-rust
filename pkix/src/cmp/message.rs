@@ -1,13 +1,13 @@
 //! The PKI message and its protection, RFC 9810 Sections 5.1 and 5.1.3.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Asn1, BitString, Config, Decode, DerFormWork, Error, SequenceOf, SliceReader, Tag, WithRaw,
     Writer, der_form_len_within, encode_to_slice, is_der_form, write_der_form,
 };
 use crate::cmp::body::PKIBody;
-use crate::cmp::error::CmpError;
+use crate::cmp::error::CMPError;
 use crate::cmp::header::PKIHeader;
 use crate::operator::{
     ContentSigner, ContentVerifier, ContentVerifierProvider, sign_encoded, verify_pieces,
@@ -16,7 +16,7 @@ use crate::operator::{
 use crate::x509::Certificate;
 
 /// Decodes the whole of `der` as one `T` under strict DER.
-pub(in crate::cmp) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, CmpError> {
+pub(in crate::cmp) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, CMPError> {
     let mut reader = SliceReader::new(der, &Config::DER);
     let value = reader.read::<T>()?;
     reader.finish()?;
@@ -63,8 +63,8 @@ impl<'a> PKIMessage<'a> {
     /// Decodes a DER `PKIMessage`, the whole of `der`.
     ///
     /// # Errors
-    /// [`CmpError::Asn1`] for anything the strict DER rules refuse and trailing bytes.
-    pub fn from_der(der: &'a [u8]) -> Result<Self, CmpError> {
+    /// [`CMPError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, CMPError> {
         decode_whole(der)
     }
 
@@ -74,7 +74,7 @@ impl<'a> PKIMessage<'a> {
     ///
     /// # Errors
     /// Those of [`from_der`](Self::from_der), less what `config` tolerates.
-    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CmpError> {
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, CMPError> {
         let mut reader = SliceReader::new(ber, config);
         let value = reader.read::<Self>()?;
         reader.finish()?;
@@ -101,12 +101,12 @@ impl<'a> PKIMessage<'a> {
     /// two, and failing that, if `as_read`, one over the two as they were read.
     fn verify_protected_part<V: ContentVerifier>(
         &self,
-        verifier: &dyn Fn() -> Result<V, PkixError>,
+        verifier: &dyn Fn() -> Result<V, PKIXError>,
         as_read: bool,
-    ) -> Result<(), CmpError> {
+    ) -> Result<(), CMPError> {
         let (header, body) = (self.header.raw, self.body.raw);
         if header.is_empty() || body.is_empty() {
-            return Err(PkixError::NoSignedBytes.into());
+            return Err(PKIXError::NoSignedBytes.into());
         }
         let sequence = |len: usize| -> Result<([u8; 16], usize), Error> {
             let mut sequence = [0u8; 16];
@@ -137,13 +137,13 @@ impl<'a> PKIMessage<'a> {
     }
 
     /// The protection's octets, and the algorithm they are to be checked under.
-    fn protection(&self) -> Result<(&crate::x509::AlgorithmIdentifier<'a>, &'a [u8]), CmpError> {
+    fn protection(&self) -> Result<(&crate::x509::AlgorithmIdentifier<'a>, &'a [u8]), CMPError> {
         let (Some(protection), Some(algorithm)) = (&self.protection, &self.header().protection_alg)
         else {
-            return Err(CmpError::NotProtected);
+            return Err(CMPError::NotProtected);
         };
         if protection.unused_bits() != 0 {
-            return Err(PkixError::UnusedBitsInSignature.into());
+            return Err(PKIXError::UnusedBitsInSignature.into());
         }
         Ok((algorithm, protection.data()))
     }
@@ -159,13 +159,13 @@ impl<'a> PKIMessage<'a> {
     /// verifying with its key shows only that its holder sent the message.
     ///
     /// # Errors
-    /// [`CmpError::NotProtected`] without `protection` or `protectionAlg`, and
-    /// [`CmpError::Operator`] when the provider does not serve the algorithm, the message
+    /// [`CMPError::NotProtected`] without `protection` or `protectionAlg`, and
+    /// [`CMPError::Operator`] when the provider does not serve the algorithm, the message
     /// was built and not decoded, or the signature does not verify.
     pub fn verify_signature<P: ContentVerifierProvider>(
         &self,
         provider: &P,
-    ) -> Result<(), CmpError> {
+    ) -> Result<(), CMPError> {
         let (algorithm, value) = self.protection()?;
         let as_read = provider.accepts_signed_as_read();
         self.verify_protected_part(&|| provider.verifier(algorithm, value), as_read)
@@ -178,10 +178,10 @@ impl<'a> PKIMessage<'a> {
     /// # Errors
     /// As [`verify_signature`](Self::verify_signature), for the MAC.
     #[cfg(feature = "mac")]
-    pub fn verify_mac<M: crate::operator::mac::MacVerifierProvider>(
+    pub fn verify_mac<M: crate::operator::mac::MACVerifierProvider>(
         &self,
         provider: &M,
-    ) -> Result<(), CmpError> {
+    ) -> Result<(), CMPError> {
         let (algorithm, value) = self.protection()?;
         let as_read = provider.accepts_authenticated_as_read();
         self.verify_protected_part(&|| provider.verifier(algorithm, value), as_read)
@@ -251,8 +251,8 @@ impl<'a> PKIMessageBuilder<'a> {
     /// message to a sender no key is shared with (Section 5.1.3).
     ///
     /// # Errors
-    /// [`CmpError::Asn1`] if `out` is too small or a value cannot be encoded.
-    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CmpError> {
+    /// [`CMPError::ASN1`] if `out` is too small or a value cannot be encoded.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CMPError> {
         out.fill(0);
         let mut header = self.header.clone();
         header.protection_alg = None;
@@ -267,9 +267,9 @@ impl<'a> PKIMessageBuilder<'a> {
     /// space.
     ///
     /// # Errors
-    /// [`CmpError::Operator`] from the signer, and [`CmpError::Asn1`] if `out` is too small
+    /// [`CMPError::Operator`] from the signer, and [`CMPError::ASN1`] if `out` is too small
     /// or a value cannot be encoded.
-    pub fn sign_out<S: ContentSigner>(&self, signer: S, out: &mut [u8]) -> Result<usize, CmpError> {
+    pub fn sign_out<S: ContentSigner>(&self, signer: S, out: &mut [u8]) -> Result<usize, CMPError> {
         zeroized_on_error(out, |out| {
             let mut header = self.header.clone();
             header.protection_alg = Some(signer.algorithm_identifier());
@@ -285,7 +285,7 @@ impl<'a> PKIMessageBuilder<'a> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign<S: ContentSigner>(&self, signer: S) -> Result<alloc::vec::Vec<u8>, CmpError> {
+    pub fn sign<S: ContentSigner>(&self, signer: S) -> Result<alloc::vec::Vec<u8>, CMPError> {
         use crate::asn1::Encode;
         let rest = self.message(self.header.clone(), None).encoded_len()?;
         let capacity = crate::operator::signed_capacity(rest, &signer, rest)?;
@@ -297,19 +297,19 @@ impl<'a> PKIMessageBuilder<'a> {
     /// zeroized first and left so on every error, returning its length.
     ///
     /// # Errors
-    /// [`CmpError::InvalidForCreation`] if the MAC is longer than
-    /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CmpError::Operator`] from the
-    /// calculator, and [`CmpError::Asn1`] if `out` is too small or a value cannot be
+    /// [`CMPError::InvalidForCreation`] if the MAC is longer than
+    /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CMPError::Operator`] from the
+    /// calculator, and [`CMPError::ASN1`] if `out` is too small or a value cannot be
     /// encoded.
     #[cfg(feature = "mac")]
-    pub fn protect_mac_out<'s, M>(&self, mut mac: M, out: &mut [u8]) -> Result<usize, CmpError>
+    pub fn protect_mac_out<'s, M>(&self, mut mac: M, out: &mut [u8]) -> Result<usize, CMPError>
     where
-        M: crate::operator::mac::MacCalculator<'s>,
+        M: crate::operator::mac::MACCalculator<'s>,
     {
         use crate::operator::mac::MAX_MAC_LEN;
         zeroized_on_error(out, |out| {
             if mac.max_mac_len() > MAX_MAC_LEN {
-                return Err(CmpError::InvalidForCreation("the MAC is longer than MAX_MAC_LEN"));
+                return Err(CMPError::InvalidForCreation("the MAC is longer than MAX_MAC_LEN"));
             }
             let mut header = self.header.clone();
             header.protection_alg = Some(mac.algorithm_identifier());
@@ -329,9 +329,9 @@ impl<'a> PKIMessageBuilder<'a> {
     /// # Errors
     /// As [`protect_mac_out`](Self::protect_mac_out), less the buffer's.
     #[cfg(all(feature = "mac", feature = "alloc"))]
-    pub fn protect_mac<'s, M>(&self, mac: M) -> Result<alloc::vec::Vec<u8>, CmpError>
+    pub fn protect_mac<'s, M>(&self, mac: M) -> Result<alloc::vec::Vec<u8>, CMPError>
     where
-        M: crate::operator::mac::MacCalculator<'s>,
+        M: crate::operator::mac::MACCalculator<'s>,
     {
         let mut header = self.header.clone();
         header.protection_alg = Some(mac.algorithm_identifier());

@@ -7,16 +7,16 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::ErrorKind;
-use bouncycastle_pkix::operator::mac::{ID_PBMAC1, MacHash};
+use bouncycastle_pkix::operator::mac::{ID_PBMAC1, MACHash};
 use bouncycastle_pkix::operator::oid::{ID_SHA1, ID_SHA256, ID_SHA512};
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2Encryptor};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::oid::ID_PBE_WITH_SHA_AND_3_KEY_TRIPLE_DES_CBC;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, BagValue, PFX, PfxBuilder, Pkcs12Error, Pkcs12Mac, Pkcs12Password, Pkcs12Pbmac1,
-    SafeContents, SafeContentsBuilder, SafeContentsInfo,
+    BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_MAC, PKCS12_PBMAC1, PKCS12Error,
+    PKCS12Password, SafeContents, SafeContentsBuilder, SafeContentsInfo,
 };
 use bouncycastle_rng::DefaultRNG;
 
@@ -35,12 +35,12 @@ fn iterations(n: u32) -> NonZeroU32 {
     NonZeroU32::new(n).unwrap()
 }
 
-fn operator(e: PkixError) -> Pkcs12Error {
-    Pkcs12Error::Operator(e)
+fn operator(e: PKIXError) -> PKCS12Error {
+    PKCS12Error::Operator(e)
 }
 
-const MAC_FAILED: PkixError =
-    PkixError::Mac(bouncycastle_core::errors::MACError::VerificationFailed);
+const MAC_FAILED: PKIXError =
+    PKIXError::MAC(bouncycastle_core::errors::MACError::VerificationFailed);
 
 /// What a file holds, with every encrypted part opened: the keys as `PrivateKeyInfo` DER
 /// and the certificates as DER, each with its friendly name and local key identifier, and
@@ -56,7 +56,7 @@ fn name_of(bag: &bouncycastle_pkix::pkcs12::SafeBag<'_>) -> Option<String> {
     bag.friendly_name().unwrap().map(|name| name.chars().map(Result::unwrap).collect())
 }
 
-fn read_bags(safe: &SafeContents<'_>, password: &Pkcs12Password, contents: &mut Contents) {
+fn read_bags(safe: &SafeContents<'_>, password: &PKCS12Password, contents: &mut Contents) {
     for bag in safe.iter() {
         let bag = bag.unwrap();
         let (name, id) = (name_of(&bag), bag.local_key_id().unwrap().map(<[u8]>::to_vec));
@@ -87,8 +87,8 @@ fn read_bags(safe: &SafeContents<'_>, password: &Pkcs12Password, contents: &mut 
     }
 }
 
-fn read(der: &[u8], password: &str) -> Result<Contents, Pkcs12Error> {
-    let password = Pkcs12Password::new(password)?;
+fn read(der: &[u8], password: &str) -> Result<Contents, PKCS12Error> {
+    let password = PKCS12Password::new(password)?;
     let pfx = PFX::from_ber(der, &mut [])?;
     pfx.verify_mac(&password)?;
     let mut contents = Contents::default();
@@ -138,7 +138,7 @@ fn rfc9579_invalid_vectors_are_refused() {
     let a6 = include_bytes!("pkcs12_data/rfc9579_a6.p12");
     assert_eq!(read(a4, "1234").unwrap_err(), operator(MAC_FAILED));
     assert_eq!(read(a5, "1234").unwrap_err(), operator(MAC_FAILED));
-    assert_eq!(read(a6, "1234").unwrap_err(), operator(PkixError::NotAcceptedByPolicy));
+    assert_eq!(read(a6, "1234").unwrap_err(), operator(PKIXError::NotAcceptedByPolicy));
 }
 
 /// Files `openssl pkcs12 -export` (3.0.13) wrote over the key and certificate above, with
@@ -171,10 +171,10 @@ fn files_openssl_wrote_verify_and_open() {
         assert_eq!(read(der, "pW").unwrap_err(), operator(MAC_FAILED));
         assert_eq!(read(der, "").unwrap_err(), operator(MAC_FAILED));
         // A count above the reader's limit is refused before any work.
-        let password = Pkcs12Password::new("pw").unwrap();
+        let password = PKCS12Password::new("pw").unwrap();
         assert_eq!(
             pfx.verify_mac_with_max_iterations(&password, 2047).unwrap_err(),
-            operator(PkixError::NotAcceptedByPolicy)
+            operator(PKIXError::NotAcceptedByPolicy)
         );
         // Every octet of the MAC'd content is covered.
         let mut changed = der.to_vec();
@@ -185,7 +185,7 @@ fn files_openssl_wrote_verify_and_open() {
 
 /// A file with the key in a shrouded bag and the certificate in an encrypted
 /// `SafeContents`, under the MAC `mac` names.
-fn build(password: &Pkcs12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
+fn build(password: &PKCS12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let (key_der, certificate) = (hex(KEY), hex(CERTIFICATE));
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
@@ -216,13 +216,13 @@ fn build(password: &Pkcs12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
         (
             SafeContentsBuilder::new_vec_backed(&mut keys_vec),
             SafeContentsBuilder::new_vec_backed(&mut certs_vec),
-            PfxBuilder::new_vec_backed(&mut pfx_vec),
+            PFXBuilder::new_vec_backed(&mut pfx_vec),
         )
     } else {
         (
             SafeContentsBuilder::new(&mut keys_buf),
             SafeContentsBuilder::new(&mut certs_buf),
-            PfxBuilder::new(&mut pfx_buf),
+            PFXBuilder::new(&mut pfx_buf),
         )
     };
     let keys = keys.with_shrouded_key(&key, key_encryptor, &attributes).finish().unwrap();
@@ -231,11 +231,11 @@ fn build(password: &Pkcs12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
     let mut mac_params = [0u8; 128];
     if pbmac1 {
         let mac =
-            Pkcs12Pbmac1::<SHA256>::new(password, &[3; 16], iterations(1000), &mut mac_params)
+            PKCS12_PBMAC1::<SHA256>::new(password, &[3; 16], iterations(1000), &mut mac_params)
                 .unwrap();
         pfx.build(mac).unwrap()
     } else {
-        pfx.build(Pkcs12Mac::<SHA256>::new(password, &[3; 16], iterations(1000)).unwrap()).unwrap()
+        pfx.build(PKCS12_MAC::<SHA256>::new(password, &[3; 16], iterations(1000)).unwrap()).unwrap()
     }
 }
 
@@ -243,7 +243,7 @@ fn build(password: &Pkcs12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
 fn what_the_builders_write_reads_back() {
     // A character outside the Basic Multilingual Plane goes through both password forms.
     for text in ["pw", "", "pässwörd \u{1F511}"] {
-        let password = Pkcs12Password::new(text).unwrap();
+        let password = PKCS12Password::new(text).unwrap();
         for (pbmac1, vec_backed) in [(false, false), (false, true), (true, false), (true, true)] {
             let der = build(&password, pbmac1, vec_backed);
             let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -285,7 +285,7 @@ fn openssl_reads_what_the_builders_write() {
         return;
     }
     for text in ["pw", "pässwörd"] {
-        let der = build(&Pkcs12Password::new(text).unwrap(), false, false);
+        let der = build(&PKCS12Password::new(text).unwrap(), false, false);
         let pass = format!("pass:{text}");
         let (ok, out) = openssl(&["pkcs12", "-nodes", "-passin", &pass], &der);
         assert!(ok, "openssl refused the file");
@@ -298,21 +298,21 @@ fn openssl_reads_what_the_builders_write() {
 }
 
 /// A file with one certificate, not encrypted, under the MAC of RFC 7292 over `H`.
-fn under_mac<H: MacHash>(password: &Pkcs12Password) -> Vec<u8> {
+fn under_mac<H: MACHash>(password: &PKCS12Password) -> Vec<u8> {
     let (mut safe, mut scratch) = (Vec::new(), Vec::new());
     let safe = SafeContentsBuilder::new_vec_backed(&mut safe)
         .with_certificate(&hex(CERTIFICATE), &BagAttributes::none())
         .finish()
         .unwrap();
-    let mac = Pkcs12Mac::<H>::new(password, &[5; 20], iterations(2000)).unwrap();
-    PfxBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).build(mac).unwrap()
+    let mac = PKCS12_MAC::<H>::new(password, &[5; 20], iterations(2000)).unwrap();
+    PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).build(mac).unwrap()
 }
 
 /// The MAC of RFC 7292 over each SHA-2 hash verifies here, and with OpenSSL when it is on
 /// the path.
 #[test]
 fn the_mac_over_each_hash() {
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     let files = [
         under_mac::<SHA224>(&password),
         under_mac::<SHA256>(&password),
@@ -349,13 +349,13 @@ fn the_other_bags_and_an_unprotected_file() {
         .unwrap();
     let mut scratch = [0u8; 1300];
     let mut out = [0u8; 1400];
-    let len = PfxBuilder::new(&mut scratch)
+    let len = PFXBuilder::new(&mut scratch)
         .with_safe_contents(outer)
         .build_unprotected_out(&mut out)
         .unwrap();
     let pfx = PFX::from_ber(&out[..len], &mut []).unwrap();
-    let password = Pkcs12Password::new("pw").unwrap();
-    assert_eq!(pfx.verify_mac(&password).unwrap_err(), Pkcs12Error::NoMac);
+    let password = PKCS12Password::new("pw").unwrap();
+    assert_eq!(pfx.verify_mac(&password).unwrap_err(), PKCS12Error::NoMAC);
 
     let safe = pfx.authenticated_safe().unwrap();
     let mut infos = safe.iter();
@@ -377,21 +377,21 @@ fn the_other_bags_and_an_unprotected_file() {
 
 #[test]
 fn what_cannot_be_written_or_read() {
-    let password = Pkcs12Password::new("pw").unwrap();
-    assert_eq!(Pkcs12Password::new(&"p".repeat(129)).unwrap_err(), Pkcs12Error::PasswordTooLong);
-    Pkcs12Password::new(&"p".repeat(128)).unwrap();
-    assert_eq!(format!("{password:?}"), "Pkcs12Password");
+    let password = PKCS12Password::new("pw").unwrap();
+    assert_eq!(PKCS12Password::new(&"p".repeat(129)).unwrap_err(), PKCS12Error::PasswordTooLong);
+    PKCS12Password::new(&"p".repeat(128)).unwrap();
+    assert_eq!(format!("{password:?}"), "PKCS12Password");
 
     // The calculators' floors.
     for (salt, count) in [(&[1u8; 8][..], 99), (&[][..], 1000), (&[0u8; 257][..], 1000)] {
         assert!(matches!(
-            Pkcs12Mac::<SHA256>::new(&password, salt, iterations(count)),
-            Err(Pkcs12Error::InvalidForCreation(_))
+            PKCS12_MAC::<SHA256>::new(&password, salt, iterations(count)),
+            Err(PKCS12Error::InvalidForCreation(_))
         ));
     }
     let mut params = [0u8; 128];
-    assert!(Pkcs12Pbmac1::<SHA256>::new(&password, &[], iterations(1000), &mut params).is_err());
-    assert!(Pkcs12Pbmac1::<SHA256>::new(&password, &[1; 8], iterations(99), &mut params).is_err());
+    assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[], iterations(1000), &mut params).is_err());
+    assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[1; 8], iterations(99), &mut params).is_err());
 
     // A friendly name outside the plane, and an empty one.
     let certificate = hex(CERTIFICATE);
@@ -402,7 +402,7 @@ fn what_cannot_be_written_or_read() {
             SafeContentsBuilder::new(&mut scratch)
                 .with_certificate(&certificate, &attributes)
                 .finish(),
-            Err(Pkcs12Error::InvalidForCreation(_))
+            Err(PKCS12Error::InvalidForCreation(_))
         ));
     }
 
@@ -411,7 +411,7 @@ fn what_cannot_be_written_or_read() {
     let mut small = [0u8; 100];
     let e = SafeContentsBuilder::new(&mut small).with_certificate(&certificate, &none).finish();
     assert!(
-        matches!(e, Err(Pkcs12Error::Asn1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { .. }))
+        matches!(e, Err(PKCS12Error::ASN1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { .. }))
     );
     let mut scratch = [0u8; 600];
     let safe = SafeContentsBuilder::new(&mut scratch)
@@ -420,9 +420,9 @@ fn what_cannot_be_written_or_read() {
         .unwrap();
     let mut pfx_scratch = [0u8; 600];
     let mut out = [0xAAu8; 300];
-    let mac = Pkcs12Mac::<SHA256>::new(&password, &[1; 8], iterations(1000)).unwrap();
-    let e = PfxBuilder::new(&mut pfx_scratch).with_safe_contents(safe).build_out(mac, &mut out);
-    assert!(matches!(e, Err(Pkcs12Error::Asn1(_))));
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[1; 8], iterations(1000)).unwrap();
+    let e = PFXBuilder::new(&mut pfx_scratch).with_safe_contents(safe).build_out(mac, &mut out);
+    assert!(matches!(e, Err(PKCS12Error::ASN1(_))));
     assert_eq!(out, [0u8; 300]);
 
     // A version other than 3, and trailing octets.
@@ -430,10 +430,10 @@ fn what_cannot_be_written_or_read() {
     let mut other = der.clone();
     assert_eq!(other[4..7], [0x02, 0x01, 0x03]);
     other[6] = 4;
-    assert_eq!(PFX::from_ber(&other, &mut []).unwrap_err(), Pkcs12Error::UnsupportedVersion);
+    assert_eq!(PFX::from_ber(&other, &mut []).unwrap_err(), PKCS12Error::UnsupportedVersion);
     let mut longer = der.clone();
     longer.push(0);
-    assert!(matches!(PFX::from_ber(&longer, &mut []), Err(Pkcs12Error::Asn1(_))));
+    assert!(matches!(PFX::from_ber(&longer, &mut []), Err(PKCS12Error::ASN1(_))));
 
     // A decryptor's limit, and its refusal of another algorithm, leave the output clear.
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -443,10 +443,10 @@ fn what_cannot_be_written_or_read() {
             let decryptor = password.decryptor().with_max_iterations(999);
             assert_eq!(
                 SafeContents::decrypt_out(&encrypted, &decryptor, &mut out).unwrap_err(),
-                operator(PkixError::NotAcceptedByPolicy)
+                operator(PKIXError::NotAcceptedByPolicy)
             );
             assert_eq!(out, [0u8; 1024]);
-            let wrong = Pkcs12Password::new("pW").unwrap();
+            let wrong = PKCS12Password::new("pW").unwrap();
             let mut out = [0xAAu8; 1024];
             if SafeContents::decrypt_out(&encrypted, &wrong.decryptor(), &mut out).is_err() {
                 assert_eq!(out, [0u8; 1024]);
@@ -497,7 +497,7 @@ fn debug_prints_no_key() {
         .finish()
         .unwrap();
     let (mut pfx_scratch, mut out) = ([0u8; 500], [0u8; 600]);
-    let len = PfxBuilder::new(&mut pfx_scratch)
+    let len = PFXBuilder::new(&mut pfx_scratch)
         .with_safe_contents(safe)
         .build_unprotected_out(&mut out)
         .unwrap();
@@ -560,11 +560,11 @@ fn bags_of_other_types_and_attributes_of_other_counts() {
     };
     let der = safe_of(&bag);
     let read = SafeContents::from_ber(&der, &mut []).unwrap().iter().next().unwrap().unwrap();
-    assert_eq!(read.friendly_name().unwrap_err(), Pkcs12Error::AttributeValueCount);
+    assert_eq!(read.friendly_name().unwrap_err(), PKCS12Error::AttributeValueCount);
     assert_eq!(read.local_key_id().unwrap(), None);
     let BagValue::Cert(cert) = read.value().unwrap() else { panic!("not a certBag") };
-    assert_eq!(cert.x509_certificate_der().unwrap_err(), Pkcs12Error::TypeMismatch);
-    assert_eq!(cert.x509_certificate().unwrap_err(), Pkcs12Error::TypeMismatch);
+    assert_eq!(cert.x509_certificate_der().unwrap_err(), PKCS12Error::TypeMismatch);
+    assert_eq!(cert.x509_certificate().unwrap_err(), PKCS12Error::TypeMismatch);
 
     // A bag of a type not known here is handed over as encoded.
     let bag = SafeBag { bag_id: ID_DATA, bag_value: octets, bag_attributes: None };
@@ -576,7 +576,7 @@ fn bags_of_other_types_and_attributes_of_other_counts() {
 
 #[test]
 fn crl_bags_keys_already_encrypted_and_the_other_integrity_mode() {
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     // The shrouded key of a file made here goes into another as it is.
     let der = build(&password, false, false);
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -601,17 +601,17 @@ fn crl_bags_keys_already_encrypted_and_the_other_integrity_mode() {
     let mut out = [0u8; 256];
     let len = encrypted.decrypt_out(&password.decryptor(), &mut out).unwrap();
     assert_eq!(out[..len], hex(KEY));
-    let BagValue::Crl(crl) = bags[1].value().unwrap() else { panic!("not a crlBag") };
+    let BagValue::CRL(crl) = bags[1].value().unwrap() else { panic!("not a crlBag") };
     assert_eq!(crl.x509_crl_der().unwrap(), [0x30, 0x00]);
-    assert!(matches!(crl.x509_crl(), Err(Pkcs12Error::Asn1(_))));
+    assert!(matches!(crl.x509_crl(), Err(PKCS12Error::ASN1(_))));
 
     // `authSafe` of type signed-data is public-key integrity mode.
     let mut signed = der.clone();
     assert_eq!(signed[11..22], [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01]);
     signed[21] = 0x02;
     let pfx = PFX::from_ber(&signed, &mut []).unwrap();
-    assert_eq!(pfx.verify_mac(&password).unwrap_err(), Pkcs12Error::NotPasswordIntegrity);
-    assert_eq!(pfx.authenticated_safe().unwrap_err(), Pkcs12Error::NotPasswordIntegrity);
+    assert_eq!(pfx.verify_mac(&password).unwrap_err(), PKCS12Error::NotPasswordIntegrity);
+    assert_eq!(pfx.authenticated_safe().unwrap_err(), PKCS12Error::NotPasswordIntegrity);
 }
 
 /// A secret bag whose type is a long identifier fits a `Vec` scratch.
@@ -620,7 +620,7 @@ fn a_secret_with_a_long_type_identifier() {
     let mut arcs = vec![1u128, 2];
     arcs.extend((0..60).map(|i| 1000 + i));
     let mut oid_der = [0u8; 256];
-    let oid = bouncycastle_pkix::asn1::Oid::from_arcs(&arcs, &mut oid_der).unwrap();
+    let oid = bouncycastle_pkix::asn1::OID::from_arcs(&arcs, &mut oid_der).unwrap();
     let mut scratch = Vec::new();
     let safe = SafeContentsBuilder::new_vec_backed(&mut scratch)
         .with_secret(oid.clone(), &[0x04, 0x02, 0xAB, 0xCD], &BagAttributes::none())
@@ -636,7 +636,7 @@ fn a_secret_with_a_long_type_identifier() {
 #[test]
 fn a_key_is_found_by_its_friendly_name() {
     let mut rng = DefaultRNG::default();
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     let (key_der, certificate) = (hex(KEY), hex(CERTIFICATE));
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
     let named = |name| BagAttributes::none().with_friendly_name(name);
@@ -666,10 +666,10 @@ fn a_key_is_found_by_its_friendly_name() {
         .with_shrouded_key(&key, in_encrypted, &named("inner"))
         .finish()
         .unwrap();
-    let der = PfxBuilder::new_vec_backed(&mut scratch)
+    let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
         .with_encrypted_safe_contents(second, safe)
-        .build(Pkcs12Mac::<SHA256>::new(&password, &[4; 16], iterations(1000)).unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations(1000)).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -687,11 +687,11 @@ fn a_key_is_found_by_its_friendly_name() {
     }
     for name in ["kay", "käy ", "", "INNER"] {
         let missing = pfx.private_key_info_out(name, &decryptor, &mut out);
-        assert!(matches!(missing, Err(Pkcs12Error::KeyNotFound)), "{name:?}");
+        assert!(matches!(missing, Err(PKCS12Error::KeyNotFound)), "{name:?}");
         assert!(out.iter().all(|b| *b == 0), "nothing is left after an error");
     }
     // A wrong password, and an output with no room for the key.
-    let wrong = Pkcs12Password::new("other").unwrap();
+    let wrong = PKCS12Password::new("other").unwrap();
     assert!(pfx.private_key_info_out("käy", &wrong.decryptor(), &mut out).is_err());
     assert!(out.iter().all(|b| *b == 0));
     assert!(pfx.private_key_info_out("bare", &decryptor, &mut out[..16]).is_err());
@@ -706,15 +706,15 @@ fn a_ber_file_is_read_through_the_scratch() {
     let ber = hex(include_str!("pkcs12_data/bc_java_ber.hex"));
     let key_der = hex(include_str!("pkcs12_data/bc_java_ber_key.hex"));
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
-    let password = Pkcs12Password::new("pässwörd").unwrap();
+    let password = PKCS12Password::new("pässwörd").unwrap();
 
-    let Err(Pkcs12Error::Asn1(e)) = PFX::from_ber(&ber, &mut []) else { panic!("no scratch") };
+    let Err(PKCS12Error::ASN1(e)) = PFX::from_ber(&ber, &mut []) else { panic!("no scratch") };
     assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{e:?}");
 
     let mut scratch = vec![0u8; PFX::ber_scratch_len(ber.len())];
     let pfx = PFX::from_ber(&ber, &mut scratch).unwrap();
     pfx.verify_mac(&password).unwrap();
-    assert!(pfx.verify_mac(&Pkcs12Password::new("other").unwrap()).is_err());
+    assert!(pfx.verify_mac(&PKCS12Password::new("other").unwrap()).is_err());
     let mut out = vec![0u8; 2 * ber.len()];
     let found = pfx.private_key_info_out("bc key", &password.decryptor(), &mut out).unwrap();
     assert_eq!(found.private_key.as_bytes(), key.private_key.as_bytes());
@@ -742,7 +742,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
     use bouncycastle_pkix::pkcs12::oid::{ID_FRIENDLY_NAME, ID_KEY_BAG};
 
     let mut rng = DefaultRNG::default();
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     let (key_der, certificate) = (hex(KEY), hex(CERTIFICATE));
     let key = PrivateKeyInfo::from_der(&key_der).unwrap();
     let named = |name| BagAttributes::none().with_friendly_name(name);
@@ -787,10 +787,10 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
     assert_eq!(second[..2], [0x30, 0x81]);
     let body = u16::try_from(joined.len() - 4).unwrap();
     joined[2..4].copy_from_slice(&body.to_be_bytes());
-    let der = PfxBuilder::new_vec_backed(&mut scratch)
+    let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_encrypted_safe_contents(first, encryptor)
         .with_safe_contents(&joined)
-        .build(Pkcs12Mac::<SHA256>::new(&password, &[4; 16], iterations(1000)).unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations(1000)).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -810,7 +810,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
 /// and what is added goes after them under a new MAC.
 #[test]
 fn a_file_is_built_from_one_that_was_read() {
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     let der = build(&password, true, false);
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
     pfx.verify_mac(&password).unwrap();
@@ -822,9 +822,9 @@ fn a_file_is_built_from_one_that_was_read() {
         .with_certificate(&certificate, &attributes)
         .finish()
         .unwrap();
-    let mac = || Pkcs12Mac::<SHA512>::new(&password, &[9; 16], iterations(1000)).unwrap();
+    let mac = || PKCS12_MAC::<SHA512>::new(&password, &[9; 16], iterations(1000)).unwrap();
     let mut scratch = Vec::new();
-    let rebuilt = PfxBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).with_safe_contents(added);
+    let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).with_safe_contents(added);
     let rebuilt = rebuilt.build(mac()).unwrap();
 
     let contents = read(&rebuilt, "pw").unwrap();
@@ -842,18 +842,18 @@ fn a_file_is_built_from_one_that_was_read() {
     // A fixed scratch too small is reported by the build, and so is a file in the other
     // integrity mode, whose content is not data.
     let mut small = [0u8; 64];
-    let refused = PfxBuilder::new(&mut small).with_pfx(&pfx).build(mac());
-    assert!(matches!(refused, Err(Pkcs12Error::Asn1(_))), "{refused:?}");
+    let refused = PFXBuilder::new(&mut small).with_pfx(&pfx).build(mac());
+    assert!(matches!(refused, Err(PKCS12Error::ASN1(_))), "{refused:?}");
 
     // A file BER wrote, with strings in segments, comes out with every length definite
     // and holds what it held.
     let ber = hex(include_str!("pkcs12_data/bc_java_ber.hex"));
-    let password = Pkcs12Password::new("pässwörd").unwrap();
+    let password = PKCS12Password::new("pässwörd").unwrap();
     let mut read_scratch = Vec::new();
     let pfx = PFX::from_ber_vec_backed(&ber, &mut read_scratch).unwrap();
     let mut scratch = Vec::new();
-    let mac = Pkcs12Mac::<SHA256>::new(&password, &[9; 16], iterations(1000)).unwrap();
-    let rebuilt = PfxBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).build(mac).unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[9; 16], iterations(1000)).unwrap();
+    let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).build(mac).unwrap();
     let again = PFX::from_ber(&rebuilt, &mut []).unwrap();
     again.verify_mac(&password).unwrap();
     assert_eq!(again.authenticated_safe().unwrap().iter().count(), 2);

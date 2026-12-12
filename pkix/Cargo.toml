@@ -24,9 +24,9 @@ heapless = ["dep:heapless"]
 # with the X9.63 KDF (RFC 5753), X25519 and X448 with the X9.63 KDF or HKDF (RFC 8418), and
 # the AES key wrap.
 ecdh = ["aes", "ecdsa"]
-# The PkixSignatureAlgorithm bindings for ECDSA over the seven curves with SHA-2.
+# The PKIXSignatureAlgorithm bindings for ECDSA over the seven curves with SHA-2.
 ecdsa = ["dep:bouncycastle-ec", "digest"]
-# The PkixSignatureAlgorithm bindings for Ed25519 and Ed448 (RFC 8410, RFC 8419), their
+# The PKIXSignatureAlgorithm bindings for Ed25519 and Ed448 (RFC 8410, RFC 8419), their
 # signer and verifier provider, and the keys' SubjectPublicKeyInfo and PrivateKeyInfo. It
 # shares the EC crate and the signature plumbing with `ecdsa`.
 eddsa = ["ecdsa"]
@@ -38,14 +38,14 @@ mac = ["digest", "dep:bouncycastle-utils"]
 # CBC, for an encrypted private key, CMS encrypted-data and the `pkcs12` module (RFC 7292,
 # with RFC 9579's PBMAC1).
 pbe = ["aes", "mac"]
-# The PkixSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
+# The PKIXSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
 mldsa = ["dep:bouncycastle-pqc", "dep:bouncycastle-utils", "digest"]
 # The KEM recipient's key wrapper (RFC 9629) over any KEM key: HKDF and the AES key wrap.
 kem = ["aes", "digest"]
 # ML-KEM-512, -768 and -1024 as that wrapper's KEM (RFC 9936), and their public keys'
 # SubjectPublicKeyInfo (RFC 9935).
 mlkem = ["kem", "dep:bouncycastle-pqc", "dep:bouncycastle-utils"]
-# The PkixSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, the
+# The PKIXSignatureAlgorithm bindings for RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS, the
 # RSA public key's SubjectPublicKeyInfo.
 rsa = ["dep:bouncycastle-modexp", "digest", "dep:bouncycastle-utils"]
 

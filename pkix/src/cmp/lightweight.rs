@@ -16,7 +16,7 @@ use bouncycastle_core::traits::RNG;
 
 use crate::asn1::{Any, Int, OctetString};
 use crate::cmp::body::{CertOrEncCert, CertStatus, ErrorMsgContent, PKIBody};
-use crate::cmp::error::CmpError;
+use crate::cmp::error::CMPError;
 use crate::cmp::header::{InfoTypeAndValue, PKIHeader, Pvno};
 use crate::cmp::message::PKIMessage;
 use crate::cmp::oid::ID_IT_IMPLICIT_CONFIRM;
@@ -50,13 +50,13 @@ impl PeerValue {
     }
 }
 
-const fn refused(fail_info: u32, what: &'static str) -> CmpError {
-    CmpError::Validation { fail_info, what }
+const fn refused(fail_info: u32, what: &'static str) -> CMPError {
+    CMPError::Validation { fail_info, what }
 }
 
 /// The header checks of RFC 9483 Section 3.5 that every received message gets, and the
 /// sender's nonce if they pass.
-fn check_header(message: &PKIMessage<'_>) -> Result<PeerValue, CmpError> {
+fn check_header(message: &PKIMessage<'_>) -> Result<PeerValue, CMPError> {
     let header = message.header();
     // "The pvno MUST be cmp2000(2) or cmp2021(3). (failInfo bit: unsupportedVersion)"
     if header.pvno < Pvno::cmp2000 {
@@ -102,9 +102,9 @@ pub struct Transaction {
 }
 
 impl Transaction {
-    fn fresh(rng: &mut dyn RNG) -> Result<[u8; NONCE_LEN], CmpError> {
+    fn fresh(rng: &mut dyn RNG) -> Result<[u8; NONCE_LEN], CMPError> {
         let mut value = [0u8; NONCE_LEN];
-        rng.next_bytes_out(&mut value).map_err(CmpError::Rng)?;
+        rng.next_bytes_out(&mut value).map_err(CMPError::RNG)?;
         Ok(value)
     }
 
@@ -112,8 +112,8 @@ impl Transaction {
     /// `rng`.
     ///
     /// # Errors
-    /// [`CmpError::Rng`] if `rng` fails.
-    pub fn start(rng: &mut dyn RNG) -> Result<Self, CmpError> {
+    /// [`CMPError::RNG`] if `rng` fails.
+    pub fn start(rng: &mut dyn RNG) -> Result<Self, CMPError> {
         let mut bytes = [0u8; MAX_PEER_VALUE_LEN];
         let (id, _) = bytes.split_at_mut(NONCE_LEN);
         id.copy_from_slice(&Self::fresh(rng)?);
@@ -132,10 +132,10 @@ impl Transaction {
     /// the transaction identifier is already in use is the caller's to know.
     ///
     /// # Errors
-    /// [`CmpError::Validation`] for a rule of RFC 9483 Section 3.5 the request breaks, or
-    /// a transaction identifier longer than [`MAX_PEER_VALUE_LEN`], and [`CmpError::Rng`]
+    /// [`CMPError::Validation`] for a rule of RFC 9483 Section 3.5 the request breaks, or
+    /// a transaction identifier longer than [`MAX_PEER_VALUE_LEN`], and [`CMPError::RNG`]
     /// if `rng` fails.
-    pub fn accept_request(request: &PKIMessage<'_>, rng: &mut dyn RNG) -> Result<Self, CmpError> {
+    pub fn accept_request(request: &PKIMessage<'_>, rng: &mut dyn RNG) -> Result<Self, CMPError> {
         let peer_nonce = check_header(request)?;
         let id = request.header().transaction_id.as_ref().map(OctetString::as_bytes);
         let transaction_id = PeerValue::new(id.unwrap_or_default())
@@ -183,8 +183,8 @@ impl Transaction {
     /// header. A message that is refused changes nothing.
     ///
     /// # Errors
-    /// [`CmpError::Validation`] with the failure bit the profile names.
-    pub fn accept(&mut self, message: &PKIMessage<'_>) -> Result<(), CmpError> {
+    /// [`CMPError::Validation`] with the failure bit the profile names.
+    pub fn accept(&mut self, message: &PKIMessage<'_>) -> Result<(), CMPError> {
         let peer_nonce = check_header(message)?;
         let header = message.header();
         let id = header.transaction_id.as_ref().map(OctetString::as_bytes);
@@ -211,8 +211,8 @@ impl Transaction {
     /// last one has been accepted.
     ///
     /// # Errors
-    /// [`CmpError::Rng`] if `rng` fails.
-    pub fn renew_nonce(&mut self, rng: &mut dyn RNG) -> Result<(), CmpError> {
+    /// [`CMPError::RNG`] if `rng` fails.
+    pub fn renew_nonce(&mut self, rng: &mut dyn RNG) -> Result<(), CMPError> {
         self.sender_nonce = Self::fresh(rng)?;
         Ok(())
     }
@@ -224,8 +224,8 @@ impl Transaction {
     /// response is accepted.
     ///
     /// # Errors
-    /// [`CmpError::Rng`] if `rng` fails.
-    pub fn renew_nonce_for_poll(&mut self, rng: &mut dyn RNG) -> Result<(), CmpError> {
+    /// [`CMPError::RNG`] if `rng` fails.
+    pub fn renew_nonce_for_poll(&mut self, rng: &mut dyn RNG) -> Result<(), CMPError> {
         let fresh = Self::fresh(rng)?;
         self.delayed_nonce.get_or_insert(self.sender_nonce);
         self.sender_nonce = fresh;
@@ -247,9 +247,9 @@ pub fn implicit_confirm() -> InfoTypeAndValue<'static> {
 /// Whether `message` carries `implicitConfirm` in its general information.
 ///
 /// # Errors
-/// [`CmpError::Validation`] with `badDataFormat` if it is there with a value that is not
-/// NULL, and [`CmpError::Asn1`] if the general information does not decode.
-pub fn has_implicit_confirm(message: &PKIMessage<'_>) -> Result<bool, CmpError> {
+/// [`CMPError::Validation`] with `badDataFormat` if it is there with a value that is not
+/// NULL, and [`CMPError::ASN1`] if the general information does not decode.
+pub fn has_implicit_confirm(message: &PKIMessage<'_>) -> Result<bool, CMPError> {
     match message.header().general_info(&ID_IT_IMPLICIT_CONFIRM)? {
         None => Ok(false),
         Some(Some(value)) if value.raw() == NULL => Ok(true),
@@ -263,10 +263,10 @@ pub fn has_implicit_confirm(message: &PKIMessage<'_>) -> Result<bool, CmpError> 
 /// with [`CertReqMsg::verify_pop_signature`].
 ///
 /// # Errors
-/// [`CmpError::Validation`] with `badRequest` for another body, `badDataFormat` for a
+/// [`CMPError::Validation`] with `badRequest` for another body, `badDataFormat` for a
 /// count other than one, and `badCertTemplate` for the identifier or a missing subject;
-/// [`CmpError::Asn1`] if the request does not decode.
-pub fn single_request<'a>(message: &PKIMessage<'a>) -> Result<CertReqMsg<'a>, CmpError> {
+/// [`CMPError::ASN1`] if the request does not decode.
+pub fn single_request<'a>(message: &PKIMessage<'a>) -> Result<CertReqMsg<'a>, CMPError> {
     let (PKIBody::ir(requests) | PKIBody::cr(requests) | PKIBody::kur(requests)) = message.body()
     else {
         return Err(refused(PKIFailureInfo::badRequest, "not a certificate request"));
@@ -329,21 +329,21 @@ pub struct IssuedCertificate<'a> {
 /// confirming it.
 ///
 /// # Errors
-/// [`CmpError::Rejected`] for an error message or a `rejection`, [`CmpError::Waiting`]
-/// for a `waiting` status, [`CmpError::Validation`] for anything else the profile does not
-/// allow, and [`CmpError::Asn1`] if the response does not decode.
+/// [`CMPError::Rejected`] for an error message or a `rejection`, [`CMPError::Waiting`]
+/// for a `waiting` status, [`CMPError::Validation`] for anything else the profile does not
+/// allow, and [`CMPError::ASN1`] if the response does not decode.
 pub fn issued_certificate<'a>(
     message: &PKIMessage<'a>,
     request: EnrolmentRequest,
-) -> Result<IssuedCertificate<'a>, CmpError> {
+) -> Result<IssuedCertificate<'a>, CMPError> {
     let reply = match (message.body(), request) {
         (PKIBody::ip(reply), EnrolmentRequest::ir)
         | (PKIBody::cp(reply), EnrolmentRequest::cr | EnrolmentRequest::p10cr)
         | (PKIBody::kup(reply), EnrolmentRequest::kur) => reply,
         (PKIBody::error(error), _) if error.pki_status_info.status == PKIStatus::waiting => {
-            return Err(CmpError::Waiting);
+            return Err(CMPError::Waiting);
         }
-        (PKIBody::error(_), _) => return Err(CmpError::Rejected),
+        (PKIBody::error(_), _) => return Err(CMPError::Rejected),
         _ => return Err(refused(PKIFailureInfo::badRequest, "not the response to the request")),
     };
     let mut responses = reply.response.iter();
@@ -358,8 +358,8 @@ pub fn issued_certificate<'a>(
     let with_mods = match response.status.status {
         PKIStatus::accepted => false,
         PKIStatus::grantedWithMods => true,
-        PKIStatus::rejection => return Err(CmpError::Rejected),
-        PKIStatus::waiting => return Err(CmpError::Waiting),
+        PKIStatus::rejection => return Err(CMPError::Rejected),
+        PKIStatus::waiting => return Err(CMPError::Waiting),
         _ => return Err(refused(PKIFailureInfo::badDataFormat, "a status the profile lacks")),
     };
     // "MUST be absent if status is "accepted" or "grantedWithMods""
@@ -396,20 +396,20 @@ pub fn cert_status<'a>(cert_hash: &'a [u8], cert_req_id: Int<'a>) -> CertStatus<
 }
 
 /// The body of an error message for `error`, a failure on this side (RFC 9483 Section
-/// 3.6.4): the status `rejection` with the failure bit a [`CmpError::Validation`] carries,
+/// 3.6.4): the status `rejection` with the failure bit a [`CMPError::Validation`] carries,
 /// `badDataFormat` for a message that did not decode, `badAlg` for an algorithm the
 /// operator does not serve, `badMessageCheck` for protection that did not verify, and
 /// `systemFailure` for anything else. The bits are encoded into `scratch`.
 ///
 /// # Errors
-/// [`CmpError::InvalidForCreation`] for a [`CmpError::Validation`] whose `fail_info` has a
+/// [`CMPError::InvalidForCreation`] for a [`CMPError::Validation`] whose `fail_info` has a
 /// bit the syntax does not name.
-pub fn error_body<'a>(error: &CmpError, scratch: &'a mut [u8; 8]) -> Result<PKIBody<'a>, CmpError> {
+pub fn error_body<'a>(error: &CMPError, scratch: &'a mut [u8; 8]) -> Result<PKIBody<'a>, CMPError> {
     let bits = match error {
-        CmpError::Validation { fail_info, .. } => *fail_info,
-        CmpError::Asn1(_) => PKIFailureInfo::badDataFormat,
-        CmpError::Operator(crate::PkixError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
-        CmpError::Operator(_) | CmpError::NotProtected => PKIFailureInfo::badMessageCheck,
+        CMPError::Validation { fail_info, .. } => *fail_info,
+        CMPError::ASN1(_) => PKIFailureInfo::badDataFormat,
+        CMPError::Operator(crate::PKIXError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
+        CMPError::Operator(_) | CMPError::NotProtected => PKIFailureInfo::badMessageCheck,
         _ => PKIFailureInfo::systemFailure,
     };
     let fail_info = PKIFailureInfo::from_bits(bits, scratch)?;

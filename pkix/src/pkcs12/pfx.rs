@@ -7,18 +7,18 @@ use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, BmpString, Config, ImplicitStrings, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ,
-    OctetString, Oid, SequenceOf, SetOf, SliceReader, Tag, Tolerance, Tolerances, definite_len,
+    Any, Asn1, BMPString, Config, ImplicitStrings, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OID,
+    OctetString, SequenceOf, SetOf, SliceReader, Tag, Tolerance, Tolerances, definite_len,
     has_constructed_strings, reencode, wrap_out,
 };
 use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
 use crate::cms::{Attribute, ContentInfo, EncryptedData};
 use crate::operator::mac::{
-    DEFAULT_MAX_ITERATIONS, ID_PBMAC1, MAX_MAC_LEN, MacVerifierProvider,
-    PasswordMacVerifierProvider,
+    DEFAULT_MAX_ITERATIONS, ID_PBMAC1, MACVerifierProvider, MAX_MAC_LEN,
+    PasswordMACVerifierProvider,
 };
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::pbe::{ID_PBES2, PBES2Decryptor};
@@ -33,7 +33,7 @@ use crate::pkcs12::oid::{
     ID_PBE_WITH_SHA_AND_3_KEY_TRIPLE_DES_CBC, ID_PKCS8_SHROUDED_KEY_BAG, ID_SAFE_CONTENTS_BAG,
     ID_SECRET_BAG, ID_X509_CERTIFICATE, ID_X509_CRL,
 };
-use crate::pkcs12::{Pkcs12Error, Pkcs12Password};
+use crate::pkcs12::{PKCS12Error, PKCS12Password};
 
 /// BER: "ASN.1 and BER-encoding ensure platform independence" (RFC 7292 Section 4). With
 /// it, a bag's attributes in any order and `iterations` encoded at its default.
@@ -44,7 +44,7 @@ pub(in crate::pkcs12) const READ: Config = Config::BER.with_tolerances(
 fn read_all<'a, T: crate::asn1::Decode<'a>>(
     ber: &'a [u8],
     config: &Config,
-) -> Result<T, Pkcs12Error> {
+) -> Result<T, PKCS12Error> {
     let mut reader = SliceReader::new(ber, config);
     let value = reader.read::<T>()?;
     reader.finish()?;
@@ -58,7 +58,7 @@ fn definite<'a>(
     ber: &'a [u8],
     scratch: &'a mut [u8],
     implicit: ImplicitStrings<'_>,
-) -> Result<(&'a [u8], &'a mut [u8]), Pkcs12Error> {
+) -> Result<(&'a [u8], &'a mut [u8]), PKCS12Error> {
     if !has_constructed_strings(ber, &READ, implicit)? {
         return Ok((ber, scratch));
     }
@@ -78,7 +78,7 @@ pub(in crate::pkcs12) fn encrypted_content(path: &[Identifier]) -> bool {
 /// The `AuthenticatedSafe` in `octets` with the strings of each `SafeContents` and of each
 /// `EncryptedData` in one piece: `octets` if they are so already, and if not, written
 /// again into `scratch`.
-fn definite_safes<'a>(octets: &'a [u8], scratch: &'a mut [u8]) -> Result<&'a [u8], Pkcs12Error> {
+fn definite_safes<'a>(octets: &'a [u8], scratch: &'a mut [u8]) -> Result<&'a [u8], PKCS12Error> {
     let (safes, scratch) = definite(octets, scratch, NO_IMPLICIT_STRINGS)?;
     let entries: SequenceOf<'a, ContentInfo<'a>> = read_all(safes, &READ)?;
     let mut again = false;
@@ -137,10 +137,10 @@ fn definite_safes<'a>(octets: &'a [u8], scratch: &'a mut [u8]) -> Result<&'a [u8
                         )
                     }
                 })?;
-                Ok::<_, Pkcs12Error>(id + content)
+                Ok::<_, PKCS12Error>(id + content)
             })?;
         }
-        Ok::<_, Pkcs12Error>(pos)
+        Ok::<_, PKCS12Error>(pos)
     })?;
     let (written, _) = scratch.split_at_mut(len);
     Ok(written)
@@ -209,16 +209,16 @@ impl<'a> PFX<'a> {
     /// the MAC can be verified.
     ///
     /// # Errors
-    /// [`Pkcs12Error::Asn1`] for anything the BER rules refuse and trailing bytes, with
+    /// [`PKCS12Error::ASN1`] for anything the BER rules refuse and trailing bytes, with
     /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) for a
-    /// `scratch` that is too short, and [`Pkcs12Error::UnsupportedVersion`] for a version
+    /// `scratch` that is too short, and [`PKCS12Error::UnsupportedVersion`] for a version
     /// other than 3.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, Pkcs12Error> {
-        fn read<'a>(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<PFX<'a>, Pkcs12Error> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PKCS12Error> {
+        fn read<'a>(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<PFX<'a>, PKCS12Error> {
             let (file, scratch) = definite(ber, scratch, NO_IMPLICIT_STRINGS)?;
             let PfxFields { version, auth_safe, mac_data } = read_all(file, &READ)?;
             if version != 3 {
-                return Err(Pkcs12Error::UnsupportedVersion);
+                return Err(PKCS12Error::UnsupportedVersion);
             }
             let safes = if auth_safe.content_type == ID_DATA {
                 let octets = auth_safe.content.decode_as::<OctetString<'a>>(&READ)?;
@@ -252,7 +252,7 @@ impl<'a> PFX<'a> {
     pub fn from_ber_vec_backed(
         ber: &'a [u8],
         scratch: &'a mut alloc::vec::Vec<u8>,
-    ) -> Result<Self, Pkcs12Error> {
+    ) -> Result<Self, PKCS12Error> {
         scratch.clear();
         scratch.resize(Self::ber_scratch_len(ber.len()), 0);
         Self::from_ber(ber, scratch)
@@ -267,16 +267,16 @@ impl<'a> PFX<'a> {
     /// caller's.
     ///
     /// # Errors
-    /// [`Pkcs12Error::KeyNotFound`] if no key has the name, those of
+    /// [`PKCS12Error::KeyNotFound`] if no key has the name, those of
     /// [`authenticated_safe`](Self::authenticated_safe), [`SafeContents::decrypt_out`]
-    /// and [`EncryptedPrivateKeyInfo::decrypt_out`], and [`Pkcs12Error::Asn1`] for a key
+    /// and [`EncryptedPrivateKeyInfo::decrypt_out`], and [`PKCS12Error::ASN1`] for a key
     /// that does not decode, which is how a wrong password may show.
     pub fn private_key_info_out<'o>(
         &self,
         friendly_name: &str,
         decryptor: &impl PasswordDecryptor,
         out: &'o mut [u8],
-    ) -> Result<PrivateKeyInfo<'o>, Pkcs12Error> {
+    ) -> Result<PrivateKeyInfo<'o>, PKCS12Error> {
         out.fill(0);
         let (start, len) = match self.find_key(friendly_name, decryptor, out) {
             Ok(found) => found,
@@ -301,13 +301,13 @@ impl<'a> PFX<'a> {
     /// # Errors
     /// Those of [`authenticated_safe`](Self::authenticated_safe),
     /// [`SafeContents::decrypt_out`] and [`SafeContents::from_ber`], and
-    /// [`Pkcs12Error::Asn1`] for a bag or a name that does not decode.
+    /// [`PKCS12Error::ASN1`] for a bag or a name that does not decode.
     #[cfg(feature = "alloc")]
     pub fn key_friendly_names(
         &self,
         decryptor: &impl PasswordDecryptor,
         scratch: &mut [u8],
-    ) -> Result<alloc::vec::Vec<alloc::string::String>, Pkcs12Error> {
+    ) -> Result<alloc::vec::Vec<alloc::string::String>, PKCS12Error> {
         scratch.fill(0);
         let mut names = alloc::vec::Vec::new();
         let walked = self.first_in_safe_contents(decryptor, scratch, |safe, _| {
@@ -335,11 +335,11 @@ impl<'a> PFX<'a> {
         name: &str,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<(usize, usize), Pkcs12Error> {
+    ) -> Result<(usize, usize), PKCS12Error> {
         self.first_in_safe_contents(decryptor, out, |safe, rest| {
             safe.key_out(name, decryptor, rest)
         })?
-        .ok_or(Pkcs12Error::KeyNotFound)
+        .ok_or(PKCS12Error::KeyNotFound)
     }
 
     /// Gives `visit` each `SafeContents` of the file in turn, plain or opened by
@@ -349,8 +349,8 @@ impl<'a> PFX<'a> {
         &self,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-        mut visit: impl FnMut(&SafeContents<'_>, &mut [u8]) -> Result<Option<T>, Pkcs12Error>,
-    ) -> Result<Option<(usize, T)>, Pkcs12Error> {
+        mut visit: impl FnMut(&SafeContents<'_>, &mut [u8]) -> Result<Option<T>, PKCS12Error>,
+    ) -> Result<Option<(usize, T)>, PKCS12Error> {
         for info in self.authenticated_safe()?.iter() {
             match info? {
                 SafeContentsInfo::Plain(safe) => {
@@ -400,10 +400,10 @@ impl<'a> PFX<'a> {
     /// and left so on every error, and on success holds the chain alone.
     ///
     /// # Errors
-    /// [`Pkcs12Error::CertificateNotFound`] if no certificate is found by the name, those
+    /// [`PKCS12Error::CertificateNotFound`] if no certificate is found by the name, those
     /// of [`authenticated_safe`](Self::authenticated_safe),
     /// [`SafeContents::decrypt_out`] and [`SafeContents::from_ber`], the last being how
-    /// a wrong password usually shows, and [`Pkcs12Error::Asn1`] for a certificate bag
+    /// a wrong password usually shows, and [`PKCS12Error::ASN1`] for a certificate bag
     /// or a named certificate that does not decode and, with
     /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize), for an
     /// `out` that is too short.
@@ -412,7 +412,7 @@ impl<'a> PFX<'a> {
         friendly_name: &str,
         decryptor: &impl PasswordDecryptor,
         out: &'o mut [u8],
-    ) -> Result<CertificateChain<'o>, Pkcs12Error> {
+    ) -> Result<CertificateChain<'o>, PKCS12Error> {
         out.fill(0);
         match self.chain(friendly_name, decryptor, out) {
             Ok((len, count)) => {
@@ -436,13 +436,13 @@ impl<'a> PFX<'a> {
         name: &str,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<(usize, usize), Pkcs12Error> {
+    ) -> Result<(usize, usize), PKCS12Error> {
         let mut found = self.certificates(&Leaf::Name(name), decryptor, out)?;
         if let (None, Some((id, id_len))) = (found.leaf, found.key_id) {
             let id = id.get(..id_len).unwrap_or_default();
             found = self.certificates(&Leaf::KeyId(id), decryptor, out)?;
         }
-        let (start, len) = found.leaf.ok_or(Pkcs12Error::CertificateNotFound)?;
+        let (start, len) = found.leaf.ok_or(PKCS12Error::CertificateNotFound)?;
         // Every certificate of the file is at the front of `out`; the chain is put
         // together after them, and then moved down.
         let (pool, chain) = out.split_at_mut(found.pool_len.min(out.len()));
@@ -478,7 +478,7 @@ impl<'a> PFX<'a> {
         leaf: &Leaf<'_>,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<Gathered, Pkcs12Error> {
+    ) -> Result<Gathered, PKCS12Error> {
         out.fill(0);
         let mut found = Gathered { pool_len: 0, leaf: None, key_id: None };
         for info in self.authenticated_safe()?.iter() {
@@ -519,9 +519,9 @@ impl<'a> PFX<'a> {
 
     /// The octets the MAC is over, "the contents of the Data" (Section 5.1 step 5B): the
     /// encoded `AuthenticatedSafe`.
-    fn auth_safe_octets(&self) -> Result<&'a [u8], Pkcs12Error> {
+    fn auth_safe_octets(&self) -> Result<&'a [u8], PKCS12Error> {
         if self.auth_safe.content_type != ID_DATA {
-            return Err(Pkcs12Error::NotPasswordIntegrity);
+            return Err(PKCS12Error::NotPasswordIntegrity);
         }
         Ok(self.auth_safe.content.decode_as::<OctetString<'a>>(&READ)?.as_bytes())
     }
@@ -531,14 +531,14 @@ impl<'a> PFX<'a> {
     /// by the derivation of RFC 7292 Appendix B under HMAC with SHA-1 or SHA-2.
     ///
     /// # Errors
-    /// [`Pkcs12Error::NoMac`] if there is none, [`Pkcs12Error::NotPasswordIntegrity`] if
-    /// the content is not data, and as [`Pkcs12Error::Operator`]:
-    /// [`PkixError::Mac`] if the MAC does not verify, which is how a wrong password shows,
-    /// [`PkixError::AlgorithmMismatch`] for an algorithm not served (SHA-512/224 and
+    /// [`PKCS12Error::NoMAC`] if there is none, [`PKCS12Error::NotPasswordIntegrity`] if
+    /// the content is not data, and as [`PKCS12Error::Operator`]:
+    /// [`PKIXError::MAC`] if the MAC does not verify, which is how a wrong password shows,
+    /// [`PKIXError::AlgorithmMismatch`] for an algorithm not served (SHA-512/224 and
     /// SHA-512/256 among them) or a count of zero, and
-    /// [`PkixError::NotAcceptedByPolicy`] for a count above the limit, a salt above
+    /// [`PKIXError::NotAcceptedByPolicy`] for a count above the limit, a salt above
     /// [`MAX_SALT_LEN`](crate::pkcs12::MAX_SALT_LEN) or PBMAC1 parameters that are refused.
-    pub fn verify_mac(&self, password: &Pkcs12Password) -> Result<(), Pkcs12Error> {
+    pub fn verify_mac(&self, password: &PKCS12Password) -> Result<(), PKCS12Error> {
         self.verify_mac_with_max_iterations(password, DEFAULT_MAX_ITERATIONS)
     }
 
@@ -549,15 +549,15 @@ impl<'a> PFX<'a> {
     /// Those of [`verify_mac`](Self::verify_mac).
     pub fn verify_mac_with_max_iterations(
         &self,
-        password: &Pkcs12Password,
+        password: &PKCS12Password,
         max_iterations: u32,
-    ) -> Result<(), Pkcs12Error> {
+    ) -> Result<(), PKCS12Error> {
         let data = self.auth_safe_octets()?;
-        let mac_data = self.mac_data.as_ref().ok_or(Pkcs12Error::NoMac)?;
+        let mac_data = self.mac_data.as_ref().ok_or(PKCS12Error::NoMAC)?;
         let algorithm = &mac_data.mac.digest_algorithm;
         let value = mac_data.mac.digest.as_bytes();
         if algorithm.algorithm == ID_PBMAC1 {
-            let provider = PasswordMacVerifierProvider::new(password.as_utf8())
+            let provider = PasswordMACVerifierProvider::new(password.as_utf8())
                 .with_max_iterations(max_iterations)
                 .with_key_length_required();
             let mut verifier = provider.verifier(algorithm, value)?;
@@ -565,13 +565,13 @@ impl<'a> PFX<'a> {
             return Ok(verifier.do_verify_final()?);
         }
         if !matches!(algorithm.parameters, None | Some(AlgorithmParameters::Null(_))) {
-            return Err(PkixError::AlgorithmMismatch.into());
+            return Err(PKIXError::AlgorithmMismatch.into());
         }
         if mac_data.iterations > max_iterations {
-            return Err(PkixError::NotAcceptedByPolicy.into());
+            return Err(PKIXError::NotAcceptedByPolicy.into());
         }
         let iterations =
-            NonZeroU32::new(mac_data.iterations).ok_or(PkixError::AlgorithmMismatch)?;
+            NonZeroU32::new(mac_data.iterations).ok_or(PKIXError::AlgorithmMismatch)?;
         let (bmp, salt) = (password.bmp(), mac_data.mac_salt.as_bytes());
         let mut mac = Secret::<[u8; MAX_MAC_LEN]>::new();
         let id = &algorithm.algorithm;
@@ -586,12 +586,12 @@ impl<'a> PFX<'a> {
         } else if *id == ID_SHA224 {
             kdf::mac_out::<SHA224>(bmp, salt, iterations, data, &mut mac)?
         } else {
-            return Err(PkixError::AlgorithmMismatch.into());
+            return Err(PKIXError::AlgorithmMismatch.into());
         };
         if value.len() == len && ct_eq_bytes(mac.get(..len).unwrap_or_default(), value) {
             Ok(())
         } else {
-            Err(PkixError::Mac(bouncycastle_core::errors::MACError::VerificationFailed).into())
+            Err(PKIXError::MAC(bouncycastle_core::errors::MACError::VerificationFailed).into())
         }
     }
 
@@ -604,10 +604,10 @@ impl<'a> PFX<'a> {
     /// The `AuthenticatedSafe` the file holds.
     ///
     /// # Errors
-    /// [`Pkcs12Error::NotPasswordIntegrity`] if the content is not data, and
-    /// [`Pkcs12Error::Asn1`] if it does not decode.
-    pub fn authenticated_safe(&self) -> Result<AuthenticatedSafe<'a>, Pkcs12Error> {
-        let safes = self.safes.ok_or(Pkcs12Error::NotPasswordIntegrity)?;
+    /// [`PKCS12Error::NotPasswordIntegrity`] if the content is not data, and
+    /// [`PKCS12Error::ASN1`] if it does not decode.
+    pub fn authenticated_safe(&self) -> Result<AuthenticatedSafe<'a>, PKCS12Error> {
+        let safes = self.safes.ok_or(PKCS12Error::NotPasswordIntegrity)?;
         Ok(AuthenticatedSafe(read_all(safes, &READ)?))
     }
 }
@@ -633,7 +633,7 @@ struct Gathered {
     key_id: Option<([u8; MAX_KEY_ID_LEN], usize)>,
 }
 
-fn insufficient(required: usize) -> Pkcs12Error {
+fn insufficient(required: usize) -> PKCS12Error {
     crate::asn1::Error::new(crate::asn1::ErrorKind::InsufficientSize { required }, 0).into()
 }
 
@@ -729,7 +729,7 @@ impl<'o> CertificateChain<'o> {
     }
 
     /// The certificates, the one asked for first.
-    pub fn iter(&self) -> impl Iterator<Item = Result<Certificate<'o>, Pkcs12Error>> + 'o {
+    pub fn iter(&self) -> impl Iterator<Item = Result<Certificate<'o>, PKCS12Error>> + 'o {
         self.iter_der().map(|der| Ok(Certificate::from_ber_with(der, &READ)?))
     }
 }
@@ -753,7 +753,7 @@ pub enum SafeContentsInfo<'a> {
 
 impl<'a> AuthenticatedSafe<'a> {
     /// The elements, in the file's order.
-    pub fn iter(&self) -> impl Iterator<Item = Result<SafeContentsInfo<'a>, Pkcs12Error>> + 'a {
+    pub fn iter(&self) -> impl Iterator<Item = Result<SafeContentsInfo<'a>, PKCS12Error>> + 'a {
         self.0.iter().map(|info| {
             let info = info?;
             if info.content_type == ID_DATA {
@@ -780,10 +780,10 @@ impl<'a> SafeContents<'a> {
     /// left zeroized on every error.
     ///
     /// # Errors
-    /// [`Pkcs12Error::Asn1`] if it does not decode; what a wrong password leaves of an
+    /// [`PKCS12Error::ASN1`] if it does not decode; what a wrong password leaves of an
     /// encrypted one, when the padding happened to be valid, is reported so.
-    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, Pkcs12Error> {
-        fn read<'a>(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<SafeContents<'a>, Pkcs12Error> {
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, PKCS12Error> {
+        fn read<'a>(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<SafeContents<'a>, PKCS12Error> {
             let (contents, _) = definite(ber, scratch, NO_IMPLICIT_STRINGS)?;
             Ok(SafeContents(read_all(contents, &READ)?))
         }
@@ -802,7 +802,7 @@ impl<'a> SafeContents<'a> {
         name: &str,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<Option<usize>, Pkcs12Error> {
+    ) -> Result<Option<usize>, PKCS12Error> {
         for bag in self.iter() {
             let bag = bag?;
             if !bag.is_named(name) {
@@ -834,7 +834,7 @@ impl<'a> SafeContents<'a> {
         leaf: &Leaf<'_>,
         pool: &mut [u8],
         found: &mut Gathered,
-    ) -> Result<(), Pkcs12Error> {
+    ) -> Result<(), PKCS12Error> {
         for bag in self.iter() {
             let bag = bag?;
             if bag.bag_id == ID_KEY_BAG || bag.bag_id == ID_PKCS8_SHROUDED_KEY_BAG {
@@ -882,25 +882,25 @@ impl<'a> SafeContents<'a> {
     /// so on every error.
     ///
     /// # Errors
-    /// [`Pkcs12Error::TypeMismatch`] if the encrypted content is not data or is not in the
+    /// [`PKCS12Error::TypeMismatch`] if the encrypted content is not data or is not in the
     /// file, and those of [`PasswordDecryptor::decrypt_out`], as
-    /// [`Pkcs12Error::Operator`].
+    /// [`PKCS12Error::Operator`].
     pub fn decrypt_out(
         encrypted: &EncryptedData<'_>,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<usize, Pkcs12Error> {
+    ) -> Result<usize, PKCS12Error> {
         out.fill(0);
         let info = &encrypted.encrypted_content_info;
         if info.content_type != ID_DATA {
-            return Err(Pkcs12Error::TypeMismatch);
+            return Err(PKCS12Error::TypeMismatch);
         }
-        let content = info.encrypted_content.as_ref().ok_or(Pkcs12Error::TypeMismatch)?;
+        let content = info.encrypted_content.as_ref().ok_or(PKCS12Error::TypeMismatch)?;
         Ok(decryptor.decrypt_out(&info.content_encryption_algorithm, content.as_bytes(), out)?)
     }
 
     /// The bags, in the file's order.
-    pub fn iter(&self) -> impl Iterator<Item = Result<SafeBag<'a>, Pkcs12Error>> + 'a {
+    pub fn iter(&self) -> impl Iterator<Item = Result<SafeBag<'a>, PKCS12Error>> + 'a {
         self.0.iter().map(|bag| Ok(bag?))
     }
 }
@@ -910,7 +910,7 @@ impl<'a> SafeContents<'a> {
 #[derive(Asn1, Clone)]
 pub struct SafeBag<'a> {
     /// The type of the bag.
-    pub bag_id: Oid<'a>,
+    pub bag_id: OID<'a>,
     /// Its value, as encoded; [`value`](Self::value) types it.
     #[asn1(explicit = 0)]
     pub bag_value: Any<'a>,
@@ -929,7 +929,7 @@ pub enum BagValue<'a> {
     /// A certificate.
     Cert(CertBag<'a>),
     /// A CRL.
-    Crl(CRLBag<'a>),
+    CRL(CRLBag<'a>),
     /// "Miscellaneous personal secrets".
     Secret(SecretBag<'a>),
     /// A nested `SafeContents`.
@@ -943,8 +943,8 @@ impl<'a> SafeBag<'a> {
     /// The bag's value, by its type.
     ///
     /// # Errors
-    /// [`Pkcs12Error::Asn1`] if the value is not what `bagId` says.
-    pub fn value(&self) -> Result<BagValue<'a>, Pkcs12Error> {
+    /// [`PKCS12Error::ASN1`] if the value is not what `bagId` says.
+    pub fn value(&self) -> Result<BagValue<'a>, PKCS12Error> {
         let (id, value) = (&self.bag_id, &self.bag_value);
         Ok(if *id == ID_KEY_BAG {
             BagValue::Key(value.decode_as(&READ)?)
@@ -953,7 +953,7 @@ impl<'a> SafeBag<'a> {
         } else if *id == ID_CERT_BAG {
             BagValue::Cert(value.decode_as(&READ)?)
         } else if *id == ID_CRL_BAG {
-            BagValue::Crl(value.decode_as(&READ)?)
+            BagValue::CRL(value.decode_as(&READ)?)
         } else if *id == ID_SECRET_BAG {
             BagValue::Secret(value.decode_as(&READ)?)
         } else if *id == ID_SAFE_CONTENTS_BAG {
@@ -976,7 +976,7 @@ impl<'a> SafeBag<'a> {
     }
 
     /// The one value of the attribute `id`, if the bag has it.
-    fn attribute(&self, id: &Oid<'_>) -> Result<Option<Any<'a>>, Pkcs12Error> {
+    fn attribute(&self, id: &OID<'_>) -> Result<Option<Any<'a>>, PKCS12Error> {
         let Some(attributes) = &self.bag_attributes else { return Ok(None) };
         for attribute in attributes.iter() {
             let attribute = attribute?;
@@ -984,7 +984,7 @@ impl<'a> SafeBag<'a> {
                 let mut values = attribute.attr_values.iter();
                 return match (values.next(), values.next()) {
                     (Some(value), None) => Ok(Some(value?)),
-                    _ => Err(Pkcs12Error::AttributeValueCount),
+                    _ => Err(PKCS12Error::AttributeValueCount),
                 };
             }
         }
@@ -995,10 +995,10 @@ impl<'a> SafeBag<'a> {
     /// entry by.
     ///
     /// # Errors
-    /// [`Pkcs12Error::AttributeValueCount`] unless it has one value ("friendlyName
-    /// attributes must have a single attribute value"), [`Pkcs12Error::Asn1`] if that is
+    /// [`PKCS12Error::AttributeValueCount`] unless it has one value ("friendlyName
+    /// attributes must have a single attribute value"), [`PKCS12Error::ASN1`] if that is
     /// not a BMPString.
-    pub fn friendly_name(&self) -> Result<Option<BmpString<'a>>, Pkcs12Error> {
+    pub fn friendly_name(&self) -> Result<Option<BMPString<'a>>, PKCS12Error> {
         Ok(match self.attribute(&ID_FRIENDLY_NAME)? {
             Some(value) => Some(value.decode_as(&READ)?),
             None => None,
@@ -1009,9 +1009,9 @@ impl<'a> SafeBag<'a> {
     /// certificate share.
     ///
     /// # Errors
-    /// [`Pkcs12Error::AttributeValueCount`] unless it has one value,
-    /// [`Pkcs12Error::Asn1`] if that is not an OCTET STRING.
-    pub fn local_key_id(&self) -> Result<Option<&'a [u8]>, Pkcs12Error> {
+    /// [`PKCS12Error::AttributeValueCount`] unless it has one value,
+    /// [`PKCS12Error::ASN1`] if that is not an OCTET STRING.
+    pub fn local_key_id(&self) -> Result<Option<&'a [u8]>, PKCS12Error> {
         Ok(match self.attribute(&ID_LOCAL_KEY_ID)? {
             Some(value) => Some(value.decode_as::<OctetString<'a>>(&READ)?.as_bytes()),
             None => None,
@@ -1024,7 +1024,7 @@ impl<'a> SafeBag<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct CertBag<'a> {
     /// The type of certificate.
-    pub cert_id: Oid<'a>,
+    pub cert_id: OID<'a>,
     /// The certificate, in the form its type has.
     #[asn1(explicit = 0)]
     pub cert_value: Any<'a>,
@@ -1035,11 +1035,11 @@ impl<'a> CertBag<'a> {
     /// STRING".
     ///
     /// # Errors
-    /// [`Pkcs12Error::TypeMismatch`] for another type of certificate,
-    /// [`Pkcs12Error::Asn1`] if the value is not an OCTET STRING.
-    pub fn x509_certificate_der(&self) -> Result<&'a [u8], Pkcs12Error> {
+    /// [`PKCS12Error::TypeMismatch`] for another type of certificate,
+    /// [`PKCS12Error::ASN1`] if the value is not an OCTET STRING.
+    pub fn x509_certificate_der(&self) -> Result<&'a [u8], PKCS12Error> {
         if self.cert_id != ID_X509_CERTIFICATE {
-            return Err(Pkcs12Error::TypeMismatch);
+            return Err(PKCS12Error::TypeMismatch);
         }
         Ok(self.cert_value.decode_as::<OctetString<'a>>(&READ)?.as_bytes())
     }
@@ -1049,7 +1049,7 @@ impl<'a> CertBag<'a> {
     /// # Errors
     /// Those of [`x509_certificate_der`](Self::x509_certificate_der) and of
     /// [`Certificate::from_der`].
-    pub fn x509_certificate(&self) -> Result<Certificate<'a>, Pkcs12Error> {
+    pub fn x509_certificate(&self) -> Result<Certificate<'a>, PKCS12Error> {
         Ok(Certificate::from_der(self.x509_certificate_der()?)?)
     }
 }
@@ -1059,7 +1059,7 @@ impl<'a> CertBag<'a> {
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct CRLBag<'a> {
     /// The type of CRL.
-    pub crl_id: Oid<'a>,
+    pub crl_id: OID<'a>,
     /// The CRL, in the form its type has.
     #[asn1(explicit = 0)]
     pub crl_value: Any<'a>,
@@ -1069,11 +1069,11 @@ impl<'a> CRLBag<'a> {
     /// The DER of an `x509CRL`, a "DER-encoded X.509 CRL stored in OCTET STRING".
     ///
     /// # Errors
-    /// [`Pkcs12Error::TypeMismatch`] for another type of CRL, [`Pkcs12Error::Asn1`] if
+    /// [`PKCS12Error::TypeMismatch`] for another type of CRL, [`PKCS12Error::ASN1`] if
     /// the value is not an OCTET STRING.
-    pub fn x509_crl_der(&self) -> Result<&'a [u8], Pkcs12Error> {
+    pub fn x509_crl_der(&self) -> Result<&'a [u8], PKCS12Error> {
         if self.crl_id != ID_X509_CRL {
-            return Err(Pkcs12Error::TypeMismatch);
+            return Err(PKCS12Error::TypeMismatch);
         }
         Ok(self.crl_value.decode_as::<OctetString<'a>>(&READ)?.as_bytes())
     }
@@ -1082,7 +1082,7 @@ impl<'a> CRLBag<'a> {
     ///
     /// # Errors
     /// Those of [`x509_crl_der`](Self::x509_crl_der) and of [`CertificateList::from_der`].
-    pub fn x509_crl(&self) -> Result<CertificateList<'a>, Pkcs12Error> {
+    pub fn x509_crl(&self) -> Result<CertificateList<'a>, PKCS12Error> {
         Ok(CertificateList::from_der(self.x509_crl_der()?)?)
     }
 }
@@ -1092,7 +1092,7 @@ impl<'a> CRLBag<'a> {
 #[derive(Asn1, Clone, PartialEq, Eq)]
 pub struct SecretBag<'a> {
     /// The type of secret.
-    pub secret_type_id: Oid<'a>,
+    pub secret_type_id: OID<'a>,
     /// The secret, as encoded.
     #[asn1(explicit = 0)]
     pub secret_value: Any<'a>,
@@ -1165,7 +1165,7 @@ impl core::fmt::Debug for BagValue<'_> {
                 f.debug_tuple("ShroudedKey").field(&key.encryption_algorithm.algorithm).finish()
             }
             BagValue::Cert(bag) => f.debug_tuple("Cert").field(&bag.cert_id).finish(),
-            BagValue::Crl(bag) => f.debug_tuple("Crl").field(&bag.crl_id).finish(),
+            BagValue::CRL(bag) => f.debug_tuple("CRL").field(&bag.crl_id).finish(),
             BagValue::Secret(bag) => f.debug_tuple("Secret").field(bag).finish(),
             BagValue::SafeContents(safe) => f.debug_tuple("SafeContents").field(safe).finish(),
             BagValue::Other(value) => f.debug_tuple("Other").field(&value.raw().len()).finish(),
@@ -1175,21 +1175,21 @@ impl core::fmt::Debug for BagValue<'_> {
 
 /// The [`PasswordDecryptor`] for what a PKCS #12 file encrypts under its password: PBES2
 /// as [`PBES2Decryptor`] serves it, and `pbeWithSHAAnd3-KeyTripleDES-CBC` (RFC 7292
-/// Appendix C), which older files use. One is made by [`Pkcs12Password::decryptor`].
+/// Appendix C), which older files use. One is made by [`PKCS12Password::decryptor`].
 #[derive(Debug)]
-pub struct Pkcs12Decryptor<'p> {
-    password: &'p Pkcs12Password,
+pub struct PKCS12Decryptor<'p> {
+    password: &'p PKCS12Password,
     max_iterations: u32,
 }
 
-impl Pkcs12Password {
+impl PKCS12Password {
     /// A decryptor under this password, accepting up to [`DEFAULT_MAX_ITERATIONS`].
-    pub const fn decryptor(&self) -> Pkcs12Decryptor<'_> {
-        Pkcs12Decryptor { password: self, max_iterations: DEFAULT_MAX_ITERATIONS }
+    pub const fn decryptor(&self) -> PKCS12Decryptor<'_> {
+        PKCS12Decryptor { password: self, max_iterations: DEFAULT_MAX_ITERATIONS }
     }
 }
 
-impl Pkcs12Decryptor<'_> {
+impl PKCS12Decryptor<'_> {
     /// Accepts up to `max_iterations`: the work a file may ask of this decryptor.
     pub const fn with_max_iterations(mut self, max_iterations: u32) -> Self {
         self.max_iterations = max_iterations;
@@ -1201,28 +1201,28 @@ impl Pkcs12Decryptor<'_> {
         algorithm: &AlgorithmIdentifier<'_>,
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         let parameters = parameters.decode_as::<pkcs_12PbeParams<'_>>(&READ)?;
         if parameters.iterations > self.max_iterations {
-            return Err(PkixError::NotAcceptedByPolicy);
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
         let iterations =
-            NonZeroU32::new(parameters.iterations).ok_or(PkixError::AlgorithmMismatch)?;
+            NonZeroU32::new(parameters.iterations).ok_or(PKIXError::AlgorithmMismatch)?;
         let salt = parameters.salt.as_bytes();
         kdf::decrypt_3des_out(self.password.bmp(), salt, iterations, ciphertext, out)
     }
 }
 
-impl PasswordDecryptor for Pkcs12Decryptor<'_> {
+impl PasswordDecryptor for PKCS12Decryptor<'_> {
     fn decrypt_out(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         if algorithm.algorithm == ID_PBES2 {
             PBES2Decryptor::new(self.password.as_utf8())
                 .with_max_iterations(self.max_iterations)
@@ -1231,7 +1231,7 @@ impl PasswordDecryptor for Pkcs12Decryptor<'_> {
             zeroized_on_error(out, |out| self.decrypt_3des(algorithm, ciphertext, out))
         } else {
             out.fill(0);
-            Err(PkixError::AlgorithmMismatch)
+            Err(PKIXError::AlgorithmMismatch)
         }
     }
 }

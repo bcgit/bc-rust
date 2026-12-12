@@ -1,7 +1,7 @@
 //! The DER contents of every identifier constant against the arcs RFC 5754, RFC 3565 and
 //! NIST's AES module give, encoded here from first principles (X.690 Section 8.19).
 
-use bouncycastle_pkix::asn1::Oid;
+use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::operator::oid;
 
 fn encode(arcs: &[u32]) -> Vec<u8> {
@@ -23,7 +23,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(Oid<'static>, &[u32]); 31] = [
+    let expected: [(OID<'static>, &[u32]); 31] = [
         (oid::ID_SHA1, &[1, 3, 14, 3, 2, 26]),
         (oid::ID_SHA224, &[2, 16, 840, 1, 101, 3, 4, 2, 4]),
         (oid::ID_SHA256, &[2, 16, 840, 1, 101, 3, 4, 2, 1]),

@@ -17,19 +17,19 @@ use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::asn1::{Int, Utf8String};
+use bouncycastle_pkix::asn1::{Int, UTF8String};
 use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, AuthEnvelopedDataStreamWriter,
     ContentInfo, EnvelopedDataBuilder, EnvelopedDataStreamReader, EnvelopedDataStreamWriter,
     OriginatorInfo, SEGMENT_OVERHEAD, StreamEvent,
 };
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
-    AeadEncryptStreamKey, EncryptStreamKey, OutputAeadEncryptor, OutputEncryptor,
+    AEADEncryptStreamKey, EncryptStreamKey, OutputAEADEncryptor, OutputEncryptor,
 };
-use bouncycastle_pkix::operator::{KeySigner, PkixSignatureAlgorithm};
+use bouncycastle_pkix::operator::{KeySigner, PKIXSignatureAlgorithm};
 use bouncycastle_pkix::x509::algorithms::ec_subject_public_key_info;
 use bouncycastle_pkix::x509::{
     AttributeTypeAndValue, AttributeValue, Certificate, CertificateList, Name, TBSCertificate,
@@ -43,10 +43,10 @@ use common::{PKCS7_WITH_CRL, hex};
 const CONTENT: &[u8] = b"content with an originator";
 const KEK_HEX: &str = "000102030405060708090a0b0c0d0e0f";
 
-fn key_wrap() -> AesKeyWrap<16> {
+fn key_wrap() -> AESKeyWrap<16> {
     let key_type = <AES128Key<KW> as FromKeyMaterial<16>>::KEY_TYPE;
     let kek = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK_HEX), key_type).unwrap();
-    AesKeyWrap::<16>::from_key_material(&kek).unwrap()
+    AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
 /// A self-signed P-256 certificate's DER, for `sk`.
@@ -54,7 +54,7 @@ fn certificate(pk: &ECDSAPublicKey<P256, SHA256>, sk: &ECDSAPrivateKey<P256, SHA
     let point = pk.encode();
     let cn = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("CMS stream signer")),
+        value: AttributeValue::UTF8String(UTF8String::new("CMS stream signer")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -108,7 +108,7 @@ fn enveloped(
     stream: bool,
 ) -> Vec<u8> {
     let encryptor =
-        AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut DefaultRNG::default()).unwrap();
+        AESOutputEncryptor::<16>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch)
         .with_originator_certificates(certificates)
@@ -139,7 +139,7 @@ fn auth_enveloped(
     stream: bool,
     attributes: bool,
 ) -> Vec<u8> {
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch)
         .with_originator_certificates(certificates)
@@ -211,7 +211,7 @@ fn the_originator_is_written_in_the_order_given() {
     let cases: [(&[Certificate<'_>], &[CertificateList<'_>]); 5] =
         [(&both, &crl), (&reversed, &crl), (&reversed, &[]), (&[], &crl), (&[], &[])];
     for (certificates, crls) in cases {
-        let provider = AesInputDecryptorProvider::new();
+        let provider = AESInputDecryptorProvider::new();
 
         let message = enveloped(certificates, crls, false);
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();

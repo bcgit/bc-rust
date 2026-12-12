@@ -2,7 +2,7 @@
 
 use core::cell::Cell;
 
-use crate::asn1::Oid;
+use crate::asn1::OID;
 use crate::certpath::error::{CertPathError, CertPathReason, reason_of};
 use crate::certpath::names::{check_certificate, names_match};
 use crate::certpath::params::{PKIXParameters, TrustAnchor};
@@ -21,7 +21,7 @@ use crate::x509::{Certificate, KeyUsage, SubjectPublicKeyInfo, Version};
 /// The extensions the algorithm processes, or that say nothing a path's validity depends
 /// on: a certificate with any other marked critical is refused unless the caller lists it
 /// ([`PKIXParameters::with_recognized_critical_extensions`]).
-const RECOGNIZED: [Oid<'static>; 11] = [
+const RECOGNIZED: [OID<'static>; 11] = [
     ID_CE_BASIC_CONSTRAINTS,
     ID_CE_KEY_USAGE,
     ID_CE_CERTIFICATE_POLICIES,
@@ -338,7 +338,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
             None => None,
         };
         let Some(basic) = basic.filter(|basic| tbs.version == Version::V3 && basic.is_ca()) else {
-            return Err(fail(CertPathReason::NotCaCert));
+            return Err(fail(CertPathReason::NotCACert));
         };
         // (l) and (m)
         if !self_issued {

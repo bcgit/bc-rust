@@ -2,7 +2,7 @@
 //! its digest is the caller's to compute as it goes, with the signer's hash on the way out
 //! and with the hashes the header names on the way in.
 
-use crate::asn1::{Asn1, Config, Error, ErrorKind, Oid, SequenceOf, SetOf, Tag, decode_from_slice};
+use crate::asn1::{Asn1, Config, Error, ErrorKind, OID, SequenceOf, SetOf, Tag, decode_from_slice};
 use crate::asn1::{SetOfIter, sort_der_set_of};
 #[cfg(feature = "digest")]
 use crate::cms::content_digest::ContentDigests;
@@ -15,7 +15,7 @@ use crate::scratch::Scratch;
 use crate::x509::{AlgorithmIdentifier, Certificate};
 
 use crate::cms::create::encode_signer_info_over;
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_DATA, ID_SIGNED_DATA};
 use crate::cms::signed_data::{
     CertificateChoices, EncapsulatedContentInfo, RevocationInfoChoice, SignerIdentifier, SignerInfo,
@@ -71,13 +71,13 @@ impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
     /// identifier's form fixes the version and `signer` gives the digest algorithm.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with `CapacityExceeded` past `MAX_SIGNERS` distinct digest
+    /// [`CMSError::ASN1`] with `CapacityExceeded` past `MAX_SIGNERS` distinct digest
     /// algorithms, and the signer's own if it has no digest algorithm.
     pub fn add_signer<S: ContentSigner>(
         &mut self,
         sid: &SignerIdentifier<'_>,
         signer: &S,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let digest_algorithm = signer.digest_algorithm_identifier()?;
         // Each distinct digest algorithm once (Section 5.1).
         if !self.digest_algorithms.iter().flatten().any(|a| *a == digest_algorithm) {
@@ -92,7 +92,7 @@ impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
 
     /// The most [`start_out`](Self::start_out) writes.
     #[cfg(feature = "std")]
-    pub(in crate::cms) fn start_len(&self) -> Result<usize, CmsError> {
+    pub(in crate::cms) fn start_len(&self) -> Result<usize, CMSError> {
         use crate::asn1::Encode;
         // The digest algorithms, and 64 for the fixed fields and the headers.
         let mut len = 64usize;
@@ -106,11 +106,11 @@ impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
     /// front of `out`, and returns its length with the writer for the rest.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with `InsufficientSize`; `out` is left zeroized.
+    /// [`CMSError::ASN1`] with `InsufficientSize`; `out` is left zeroized.
     pub fn start_out(
         self,
         out: &mut [u8],
-    ) -> Result<(usize, SignedDataStreamWriter<'a>), CmsError> {
+    ) -> Result<(usize, SignedDataStreamWriter<'a>), CMSError> {
         let mut digest_algorithms: [AlgorithmIdentifier<'static>; MAX_SIGNERS] =
             core::array::from_fn(|i| {
                 let algorithm = self.digest_algorithms.get(i).and_then(Clone::clone);
@@ -138,7 +138,7 @@ impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
                 out.value(&ID_DATA)?;
                 out.bytes(&[0xa0, 0x80, 0x24, 0x80])?;
             }
-            Ok::<_, CmsError>(out.len())
+            Ok::<_, CMSError>(out.len())
         })?;
         let state = if self.detached { State::AfterContent } else { State::Content };
         #[cfg(feature = "digest")]
@@ -194,17 +194,17 @@ impl SignedDataStreamWriter<'_> {
     /// length written.
     ///
     /// # Errors
-    /// [`CmsError::ContentNotDetached`] for a detached message or once a signer has
-    /// been written, and [`CmsError::Asn1`] with `InsufficientSize`.
-    pub fn update_out(&mut self, content: &[u8], out: &mut [u8]) -> Result<usize, CmsError> {
+    /// [`CMSError::ContentNotDetached`] for a detached message or once a signer has
+    /// been written, and [`CMSError::ASN1`] with `InsufficientSize`.
+    pub fn update_out(&mut self, content: &[u8], out: &mut [u8]) -> Result<usize, CMSError> {
         if self.state != State::Content {
-            return Err(CmsError::ContentNotDetached);
+            return Err(CMSError::ContentNotDetached);
         }
         let mut out = Out::new(out);
         out.segment(|body| {
             let slot = body.get_mut(..content.len()).ok_or_else(|| insufficient(content.len()))?;
             slot.copy_from_slice(content);
-            Ok::<_, CmsError>(content.len())
+            Ok::<_, CMSError>(content.len())
         })?;
         #[cfg(feature = "digest")]
         self.digests.do_update(content);
@@ -222,7 +222,7 @@ impl SignedDataStreamWriter<'_> {
     /// content.
     ///
     /// # Errors
-    /// [`CmsError::NoContentDigest`] if the writer kept none under the signer's digest
+    /// [`CMSError::NoContentDigest`] if the writer kept none under the signer's digest
     /// algorithm, and as [`signer_out`](Self::signer_out).
     #[cfg(feature = "digest")]
     pub fn signer_over_content_out<S: ContentSigner>(
@@ -230,13 +230,13 @@ impl SignedDataStreamWriter<'_> {
         sid: &SignerIdentifier<'_>,
         signer: S,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let algorithm = signer.digest_algorithm_identifier()?;
         let mut digest = [0u8; MAX_DIGEST_LEN];
         let len = self
             .digests
             .digest_out(&algorithm.algorithm, &mut digest)
-            .ok_or(CmsError::NoContentDigest)?;
+            .ok_or(CMSError::NoContentDigest)?;
         self.signer_out(sid, signer, digest.get(..len).unwrap_or(&[]), out)
     }
 
@@ -244,7 +244,7 @@ impl SignedDataStreamWriter<'_> {
     /// signers are open, and before that the end of the content, the certificates and
     /// their header, and the start of the signers.
     #[cfg(feature = "std")]
-    fn open_signers_len(&self) -> Result<usize, CmsError> {
+    fn open_signers_len(&self) -> Result<usize, CMSError> {
         if self.state == State::Signers {
             return Ok(0);
         }
@@ -263,19 +263,19 @@ impl SignedDataStreamWriter<'_> {
         &self,
         sid: &SignerIdentifier<'_>,
         signer: &S,
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let sid = crate::asn1::Encode::encoded_len(sid)?;
         Ok(self.open_signers_len()? + 2 * sid + 3 * signer.max_signature_value_len() + 512)
     }
 
     /// A buffer length that serves [`finish_out`](Self::finish_out).
     #[cfg(feature = "std")]
-    pub(in crate::cms) fn finish_len(&self) -> Result<usize, CmsError> {
+    pub(in crate::cms) fn finish_len(&self) -> Result<usize, CMSError> {
         Ok(self.open_signers_len()? + Self::FINISH_LEN)
     }
 
     /// Ends the content, and writes the certificates and the start of the signers.
-    fn open_signers(&mut self, out: &mut Out<'_>) -> Result<(), CmsError> {
+    fn open_signers(&mut self, out: &mut Out<'_>) -> Result<(), CMSError> {
         if self.state == State::Content {
             // The OCTET STRING, eContent, EncapsulatedContentInfo.
             out.ends(3)?;
@@ -299,7 +299,7 @@ impl SignedDataStreamWriter<'_> {
     /// as the builder was given.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with `InsufficientSize`, and the signer's own; `out` is left
+    /// [`CMSError::ASN1`] with `InsufficientSize`, and the signer's own; `out` is left
     /// zeroized and the writer is not to be used further.
     pub fn signer_out<S: ContentSigner>(
         &mut self,
@@ -307,7 +307,7 @@ impl SignedDataStreamWriter<'_> {
         signer: S,
         digest: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         zeroized_on_error(out, |out| {
             let mut out = Out::new(out);
             self.open_signers(&mut out)?;
@@ -322,8 +322,8 @@ impl SignedDataStreamWriter<'_> {
     /// at most [`FINISH_LEN`](Self::FINISH_LEN) octets once a signer has been written.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with `InsufficientSize`.
-    pub fn finish_out(mut self, out: &mut [u8]) -> Result<usize, CmsError> {
+    /// [`CMSError::ASN1`] with `InsufficientSize`.
+    pub fn finish_out(mut self, out: &mut [u8]) -> Result<usize, CMSError> {
         let mut out = Out::new(out);
         self.open_signers(&mut out)?;
         // signerInfos, SignedData, [0], ContentInfo.
@@ -343,7 +343,7 @@ pub struct SignedDataHeader<'a> {
     /// it is read.
     pub digest_algorithms: SetOf<'a, AlgorithmIdentifier<'a>>,
     /// The content's type.
-    pub e_content_type: Oid<'a>,
+    pub e_content_type: OID<'a>,
 }
 
 /// What a signed-data message has after its content: the certificates, the CRLs and the
@@ -371,11 +371,11 @@ impl<'a> SignedDataTrailer<'a> {
     /// [`SignedData::find_certificate`](crate::cms::SignedData::find_certificate) finds it.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if a certificate or its extensions do not decode.
+    /// [`CMSError::ASN1`] if a certificate or its extensions do not decode.
     pub fn find_certificate(
         &self,
         sid: &SignerIdentifier<'_>,
-    ) -> Result<Option<Certificate<'a>>, CmsError> {
+    ) -> Result<Option<Certificate<'a>>, CMSError> {
         crate::cms::signed_data::find_certificate(&self.certificates, sid)
     }
 }
@@ -441,15 +441,15 @@ impl<'s> SignedDataStreamReader<'s> {
     /// does.
     ///
     /// # Errors
-    /// [`CmsError::NotSignedData`] for another content type, [`CmsError::Asn1`] for a
+    /// [`CMSError::NotSignedData`] for another content type, [`CMSError::ASN1`] for a
     /// message that is not a signed-data one, is cut short, or has a header and trailer
     /// longer than the scratch (`InsufficientSize`).
-    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CmsError> {
+    pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         let (opening, state) = (&mut self.opening, &mut self.state);
         let (header, trailer) = (&mut self.header, &mut self.trailer);
         let step = self.scanner.step(input, eof, |scanner, seen, raw| {
             if *opening != Opening::Open {
-                opening.advance(scanner, &seen, raw, &ID_SIGNED_DATA, CmsError::NotSignedData)?;
+                opening.advance(scanner, &seen, raw, &ID_SIGNED_DATA, CMSError::NotSignedData)?;
                 return Ok(None);
             }
             match (*state, seen) {
@@ -518,24 +518,24 @@ impl<'s> SignedDataStreamReader<'s> {
     /// accept for its key.
     ///
     /// # Errors
-    /// [`CmsError::NoContentDigest`] if the reader kept no digest under the signer's
+    /// [`CMSError::NoContentDigest`] if the reader kept no digest under the signer's
     /// algorithm, for which [`SignerInfo::verify_digest`] takes one the caller computed;
-    /// [`CmsError::NoSignedAttributes`] for a signer whose signature is over the content
+    /// [`CMSError::NoSignedAttributes`] for a signer whose signature is over the content
     /// itself; and those of [`SignerInfo::verify`].
     #[cfg(feature = "digest")]
     pub fn verify_signer<P: ContentVerifierProvider>(
         &self,
         signer: &SignerInfo<'_>,
         provider: &P,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let header = self.header()?;
         let mut kept = [0u8; MAX_DIGEST_LEN];
         let len = self
             .digests
             .digest_out(&signer.digest_algorithm.algorithm, &mut kept)
-            .ok_or(CmsError::NoContentDigest)?;
+            .ok_or(CMSError::NoContentDigest)?;
         if signer.signed_attrs.is_none() {
-            return Err(CmsError::NoSignedAttributes);
+            return Err(CMSError::NoSignedAttributes);
         }
         signer.verify_with(&header.e_content_type, &[], provider, |algorithm, out| {
             // The provider is asked for a digest, of nothing, so that it refuses an
@@ -551,16 +551,16 @@ impl<'s> SignedDataStreamReader<'s> {
     /// The header, once [`step`](Self::step) has reported it.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if what precedes the content is not a signed-data message's.
-    pub fn header(&self) -> Result<SignedDataHeader<'_>, CmsError> {
+    /// [`CMSError::ASN1`] if what precedes the content is not a signed-data message's.
+    pub fn header(&self) -> Result<SignedDataHeader<'_>, CMSError> {
         Ok(decode_from_slice(self.scanner.sealed(self.header), &Config::BER)?)
     }
 
     /// The trailer, once [`step`](Self::step) has reported the end.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if what follows the content is not a signed-data message's.
-    pub fn trailer(&self) -> Result<SignedDataTrailer<'_>, CmsError> {
+    /// [`CMSError::ASN1`] if what follows the content is not a signed-data message's.
+    pub fn trailer(&self) -> Result<SignedDataTrailer<'_>, CMSError> {
         Ok(decode_from_slice(self.scanner.sealed(self.trailer), &Config::BER)?)
     }
 }

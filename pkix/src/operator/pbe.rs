@@ -25,14 +25,15 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 
-use crate::PkixError;
-use crate::asn1::{Asn1, Config, OctetString, Oid, oid};
+use crate::PKIXError;
+use crate::asn1::{Asn1, Config, OID, OctetString, oid};
 use crate::operator::aes::{
-    Aes, AesInputDecryptor, AesInputDecryptorProvider, AesKeyLen, AesMode, AesOutputEncryptor,
+    AESAlgorithm, AESInputDecryptor, AESInputDecryptorProvider, AESKeyLen, AESMode,
+    AESOutputEncryptor,
 };
 use crate::operator::mac::{
-    DEFAULT_MAX_ITERATIONS, ID_PBKDF2, MAX_MAC_LEN, MIN_ITERATIONS, MacHash, PBKDF2_params,
-    PBKDF2AlgorithmIdentifier, PBKDF2Salt, Sha2, identifier_in, pbkdf2_key, with_null,
+    DEFAULT_MAX_ITERATIONS, ID_PBKDF2, MACHash, MAX_MAC_LEN, MIN_ITERATIONS, PBKDF2_params,
+    PBKDF2AlgorithmIdentifier, PBKDF2Salt, SHA2, identifier_in, pbkdf2_key, with_null,
 };
 use crate::operator::oid::{ID_AES128_CBC, ID_AES192_CBC, ID_AES256_CBC};
 use crate::operator::{
@@ -43,7 +44,7 @@ use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
 /// `id-PBES2 ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-5(5) 13 }`
 /// (RFC 8018 Appendix A.4).
-pub const ID_PBES2: Oid<'static> = oid!("1.2.840.113549.1.5.13");
+pub const ID_PBES2: OID<'static> = oid!("1.2.840.113549.1.5.13");
 
 /// `PBES2-params ::= SEQUENCE { keyDerivationFunc AlgorithmIdentifier, encryptionScheme
 /// AlgorithmIdentifier }` (RFC 8018 Appendix A.4).
@@ -59,37 +60,37 @@ pub struct PBES2_params<'a> {
 /// A [`PasswordEncryptor`] for PBES2 (RFC 8018 Section 6.2.1): the key is PBKDF2's under
 /// HMAC over `H`, and the cipher AES in CBC with a `KEY_LEN`-octet key and an IV drawn when
 /// the encryptor is made.
-pub struct PBES2Encryptor<'s, H: MacHash, const KEY_LEN: usize> {
+pub struct PBES2Encryptor<'s, H: MACHash, const KEY_LEN: usize> {
     algorithm: AlgorithmIdentifier<'s>,
-    cipher: AesOutputEncryptor<KEY_LEN>,
+    cipher: AESOutputEncryptor<KEY_LEN>,
     _hash: PhantomData<H>,
 }
 
-impl<'s, H: MacHash, const KEY_LEN: usize> PBES2Encryptor<'s, H, KEY_LEN>
+impl<'s, H: MACHash, const KEY_LEN: usize> PBES2Encryptor<'s, H, KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     /// An encryptor keyed from `password` with `salt` and `iterations` of PBKDF2, its IV
     /// from `rng`. The parameters are encoded into `scratch`, which must hold them: the
     /// salt and about a hundred octets more.
     ///
     /// # Errors
-    /// [`PkixError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`],
-    /// [`PkixError::Kdf`] if the derivation refuses, [`PkixError::Cipher`] if `rng` fails,
-    /// and [`PkixError::Asn1`] if `scratch` is too small.
+    /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`],
+    /// [`PKIXError::KDF`] if the derivation refuses, [`PKIXError::Cipher`] if `rng` fails,
+    /// and [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn new(
         password: &(impl KeyMaterialTrait + ?Sized),
         salt: &[u8],
         iterations: NonZeroU32,
         rng: &mut dyn RNG,
         scratch: &'s mut [u8],
-    ) -> Result<Self, PkixError> {
+    ) -> Result<Self, PKIXError> {
         if iterations.get() < MIN_ITERATIONS {
-            return Err(PkixError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
+            return Err(PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
         }
         let dk = pbkdf2_key::<H>(password, salt, iterations, KEY_LEN)?;
-        let cipher = AesOutputEncryptor::from_key_bytes(
-            AesMode::Cbc,
+        let cipher = AESOutputEncryptor::from_key_bytes(
+            AESMode::CBC,
             dk.ref_to_bytes(),
             dk.security_strength(),
             rng,
@@ -111,9 +112,9 @@ where
     }
 }
 
-impl<'s, H: MacHash, const KEY_LEN: usize> PasswordEncryptor<'s> for PBES2Encryptor<'s, H, KEY_LEN>
+impl<'s, H: MACHash, const KEY_LEN: usize> PasswordEncryptor<'s> for PBES2Encryptor<'s, H, KEY_LEN>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'s> {
         self.algorithm.clone()
@@ -123,7 +124,7 @@ where
         self.cipher.encrypted_len(plaintext_len)
     }
 
-    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PkixError> {
+    fn encrypt_out(self, plaintext: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         zeroized_on_error(out, |out| self.cipher.encrypt_out(plaintext, out))
     }
 }
@@ -155,23 +156,23 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PBES2Decryptor<'k, K> {
         algorithm: &AlgorithmIdentifier<'_>,
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         if algorithm.algorithm != ID_PBES2 {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         let parameters = parameters.decode_as::<PBES2_params<'_>>(&Config::DER)?;
         let kdf = &parameters.key_derivation_func;
         if kdf.algorithm != ID_PBKDF2 {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         let PBKDF2Salt::Specified(salt) = &kdf.parameters.salt else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         // An absent prf is HMAC with SHA-1, which is not served.
-        let prf = Sha2::hmac(kdf.parameters.prf.as_ref().ok_or(PkixError::AlgorithmMismatch)?)?;
+        let prf = SHA2::hmac(kdf.parameters.prf.as_ref().ok_or(PKIXError::AlgorithmMismatch)?)?;
         let scheme = &parameters.encryption_scheme;
         let key_len: usize = if scheme.algorithm == ID_AES128_CBC {
             16
@@ -180,25 +181,25 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PBES2Decryptor<'k, K> {
         } else if scheme.algorithm == ID_AES256_CBC {
             32
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         };
         const { assert!(MAX_MAC_LEN >= 32) };
         if kdf.parameters.key_length.is_some_and(|len| len as usize != key_len) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         if kdf.parameters.iteration_count > self.max_iterations {
-            return Err(PkixError::NotAcceptedByPolicy);
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
         let iterations =
-            NonZeroU32::new(kdf.parameters.iteration_count).ok_or(PkixError::AlgorithmMismatch)?;
+            NonZeroU32::new(kdf.parameters.iteration_count).ok_or(PKIXError::AlgorithmMismatch)?;
         let salt = salt.as_bytes();
         let dk = match prf {
-            Sha2::SHA224 => pbkdf2_key::<SHA224>(self.password, salt, iterations, key_len)?,
-            Sha2::SHA256 => pbkdf2_key::<SHA256>(self.password, salt, iterations, key_len)?,
-            Sha2::SHA384 => pbkdf2_key::<SHA384>(self.password, salt, iterations, key_len)?,
-            Sha2::SHA512 => pbkdf2_key::<SHA512>(self.password, salt, iterations, key_len)?,
+            SHA2::SHA224 => pbkdf2_key::<SHA224>(self.password, salt, iterations, key_len)?,
+            SHA2::SHA256 => pbkdf2_key::<SHA256>(self.password, salt, iterations, key_len)?,
+            SHA2::SHA384 => pbkdf2_key::<SHA384>(self.password, salt, iterations, key_len)?,
+            SHA2::SHA512 => pbkdf2_key::<SHA512>(self.password, salt, iterations, key_len)?,
         };
-        decryptor(&AesInputDecryptorProvider::new(), scheme, &dk)?.decrypt_out(ciphertext, out)
+        decryptor(&AESInputDecryptorProvider::new(), scheme, &dk)?.decrypt_out(ciphertext, out)
     }
 }
 
@@ -208,17 +209,17 @@ impl<K: KeyMaterialTrait + ?Sized> PasswordDecryptor for PBES2Decryptor<'_, K> {
         algorithm: &AlgorithmIdentifier<'_>,
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         zeroized_on_error(out, |out| self.decrypt(algorithm, ciphertext, out))
     }
 }
 
 /// The decryptor `scheme` names under the derived key `dk`, at the strength `dk` has.
 fn decryptor<'k>(
-    provider: &'k AesInputDecryptorProvider,
+    provider: &'k AESInputDecryptorProvider,
     scheme: &AlgorithmIdentifier<'_>,
     dk: &'k KeyMaterial<MAX_MAC_LEN>,
-) -> Result<AesInputDecryptor<'k>, PkixError> {
+) -> Result<AESInputDecryptor<'k>, PKIXError> {
     Ok(provider.get(scheme, dk.ref_to_bytes())?.with_key_strength(dk.security_strength()))
 }
 
@@ -248,7 +249,7 @@ mod tests {
 
         let dk = pbkdf2_key::<SHA256>(&password, &[7; 16], iterations, 32).unwrap();
         assert_eq!(dk.security_strength(), SecurityStrength::None);
-        let provider = AesInputDecryptorProvider::new();
+        let provider = AESInputDecryptorProvider::new();
         let scheme = encryptor.cipher.algorithm_identifier();
         let decryptor = decryptor(&provider, &scheme, &dk).unwrap();
         assert_eq!(decryptor.key_strength(), SecurityStrength::None);

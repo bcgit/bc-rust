@@ -114,7 +114,7 @@ struct Frame {
 
 impl Frame {
     const EMPTY: Frame =
-        Frame { tag: Tag::EOC, start: 0, rules: Rules::Der, end: Some(0), constructed: false };
+        Frame { tag: Tag::EOC, start: 0, rules: Rules::DER, end: Some(0), constructed: false };
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -269,7 +269,7 @@ impl<const DEPTH: usize> Tokenizer<DEPTH> {
             return Ok(false);
         }
         if !matches!(header.raw(), [0, 0]) {
-            return Err(Error::new(ErrorKind::UnexpectedEoc, header.offset()));
+            return Err(Error::new(ErrorKind::UnexpectedEOC, header.offset()));
         }
         Ok(true)
     }
@@ -328,7 +328,7 @@ impl<const DEPTH: usize> Tokenizer<DEPTH> {
         };
         if Self::is_eoc(&header)? {
             if top.end.is_some() {
-                return Err(Error::new(ErrorKind::UnexpectedEoc, header.offset()));
+                return Err(Error::new(ErrorKind::UnexpectedEOC, header.offset()));
             }
             return Ok(self.pop_end(header.raw().len()));
         }
@@ -355,7 +355,7 @@ impl<const DEPTH: usize> Tokenizer<DEPTH> {
             Next::Wait(kind) => return Ok(Step { consumed: 0, kind }),
         };
         if Self::is_eoc(&header)? {
-            return Err(Error::new(ErrorKind::UnexpectedEoc, header.offset()));
+            return Err(Error::new(ErrorKind::UnexpectedEOC, header.offset()));
         }
         self.open(header)
     }

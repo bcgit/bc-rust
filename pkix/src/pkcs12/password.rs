@@ -6,7 +6,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_utils::secret::Secret;
 
-use crate::pkcs12::Pkcs12Error;
+use crate::pkcs12::PKCS12Error;
 
 /// The longest password, in octets of UTF-8.
 pub const MAX_PASSWORD_LEN: usize = 128;
@@ -29,21 +29,21 @@ const BMP_CAPACITY: usize = 2 * MAX_PASSWORD_LEN + 2;
 /// RFC 9579 Section 6 says a PBMAC1 password is the second form; its own test vectors
 /// (Appendix A) verify under the first and not the second, and so do the files other
 /// implementations write, so the first is what is used here.
-pub struct Pkcs12Password {
+pub struct PKCS12Password {
     utf8: KeyMaterial<MAX_PASSWORD_LEN>,
     bmp: Secret<[u8; BMP_CAPACITY]>,
     /// The length of the second form.
     bmp_len: usize,
 }
 
-impl Pkcs12Password {
+impl PKCS12Password {
     /// The password `password`; the empty string is the empty password.
     ///
     /// # Errors
-    /// [`Pkcs12Error::PasswordTooLong`] above [`MAX_PASSWORD_LEN`] octets.
-    pub fn new(password: &str) -> Result<Self, Pkcs12Error> {
+    /// [`PKCS12Error::PasswordTooLong`] above [`MAX_PASSWORD_LEN`] octets.
+    pub fn new(password: &str) -> Result<Self, PKCS12Error> {
         let mut utf8 = KeyMaterial::from_bytes_as_type(password.as_bytes(), KeyType::MACKey)
-            .map_err(|_| Pkcs12Error::PasswordTooLong)?;
+            .map_err(|_| PKCS12Error::PasswordTooLong)?;
         // A password claims no strength, whatever its length.
         let _ = utf8.set_security_strength(SecurityStrength::None);
         let mut bmp = Secret::<[u8; BMP_CAPACITY]>::new();
@@ -56,7 +56,7 @@ impl Pkcs12Password {
         // "The 2 bytes produced from the last character in the BMPString are followed by 2
         // additional bytes with the value 0x00", which the buffer already holds.
         bmp_len += 2;
-        Ok(Pkcs12Password { utf8, bmp, bmp_len })
+        Ok(PKCS12Password { utf8, bmp, bmp_len })
     }
 
     /// The UTF-8 form, as the password of a PBES2 or PBMAC1 operator.
@@ -70,8 +70,8 @@ impl Pkcs12Password {
     }
 }
 
-impl fmt::Debug for Pkcs12Password {
+impl fmt::Debug for PKCS12Password {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Pkcs12Password")
+        f.write_str("PKCS12Password")
     }
 }

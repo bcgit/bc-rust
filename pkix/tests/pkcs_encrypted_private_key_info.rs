@@ -6,7 +6,7 @@ use core::num::NonZeroU32;
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, encode_to_slice};
 use bouncycastle_pkix::operator::PasswordEncryptor;
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2_params, PBES2Decryptor, PBES2Encryptor};
@@ -57,13 +57,13 @@ fn a_key_openssl_encrypted_decrypts() {
     let mut out = [0xAAu8; 256];
     assert!(matches!(
         encrypted.decrypt_out(&PBES2Decryptor::new(&wrong), &mut out),
-        Err(PkixError::Cipher(_))
+        Err(PKIXError::Cipher(_))
     ));
     assert_eq!(out, [0u8; 256]);
 
     // More iterations than the decryptor allows, and exactly as many.
     let limited = PBES2Decryptor::new(&pw).with_max_iterations(2047);
-    assert_eq!(encrypted.decrypt_out(&limited, &mut out), Err(PkixError::NotAcceptedByPolicy));
+    assert_eq!(encrypted.decrypt_out(&limited, &mut out), Err(PKIXError::NotAcceptedByPolicy));
     let limited = PBES2Decryptor::new(&pw).with_max_iterations(2048);
     assert_eq!(encrypted.decrypt_out(&limited, &mut out), Ok(len));
 
@@ -75,8 +75,8 @@ fn a_key_openssl_encrypted_decrypts() {
 
 fn round_trip<const KEY_LEN: usize>(expected_oid: &str)
 where
-    bouncycastle_pkix::operator::aes::Aes<KEY_LEN>:
-        bouncycastle_pkix::operator::aes::AesKeyLen<KEY_LEN>,
+    bouncycastle_pkix::operator::aes::AESAlgorithm<KEY_LEN>:
+        bouncycastle_pkix::operator::aes::AESKeyLen<KEY_LEN>,
 {
     let plain = plain();
     let key = PrivateKeyInfo::from_der(&plain).unwrap();
@@ -141,26 +141,26 @@ fn two_encryptions_differ_and_small_buffers_are_refused() {
     let mut exact = vec![0xAAu8; needed];
     assert_eq!(encrypt(&mut rng, &mut exact), Ok(len));
     let mut short = vec![0xAAu8; needed - 1];
-    assert!(matches!(encrypt(&mut rng, &mut short), Err(PkixError::Asn1(_))));
+    assert!(matches!(encrypt(&mut rng, &mut short), Err(PKIXError::ASN1(_))));
     assert!(short.iter().all(|b| *b == 0));
 
     // A scratch too small for the parameters.
     let mut scratch = [0u8; 40];
     assert!(matches!(
         PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], iterations(100), &mut rng, &mut scratch),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
 
     // Fewer than MIN_ITERATIONS (100), which the MAC calculators refuse as well.
     let mut scratch = [0u8; 128];
     assert!(matches!(
         PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], iterations(99), &mut rng, &mut scratch),
-        Err(PkixError::InvalidForCreation(_))
+        Err(PKIXError::InvalidForCreation(_))
     ));
 }
 
 /// The OpenSSL key's algorithm with one change to its parameters.
-fn with_parameters(change: impl FnOnce(&mut PBES2_params<'_>)) -> Result<usize, PkixError> {
+fn with_parameters(change: impl FnOnce(&mut PBES2_params<'_>)) -> Result<usize, PKIXError> {
     let der = pem::parse(OPENSSL_ENCRYPTED.as_bytes()).unwrap().decode().unwrap();
     let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
     let Some(AlgorithmParameters::Unknown(parameters)) = &encrypted.encryption_algorithm.parameters
@@ -190,7 +190,7 @@ fn with_parameters(change: impl FnOnce(&mut PBES2_params<'_>)) -> Result<usize, 
 fn parameters_a_decryptor_refuses() {
     use bouncycastle_pkix::asn1::oid;
     assert_eq!(with_parameters(|_| ()), Ok(138));
-    let mismatch = Err(PkixError::AlgorithmMismatch);
+    let mismatch = Err(PKIXError::AlgorithmMismatch);
     // A keyLength that is not the cipher's; an absent one is the cipher's.
     assert_eq!(
         with_parameters(|p| p.key_derivation_func.parameters.key_length = Some(16)),
@@ -210,7 +210,7 @@ fn parameters_a_decryptor_refuses() {
     );
     // Another count derives another key: a padding failure (or, rarely, garbage).
     let result = with_parameters(|p| p.key_derivation_func.parameters.iteration_count = 2047);
-    assert!(matches!(result, Err(PkixError::Cipher(_)) | Ok(_)));
+    assert!(matches!(result, Err(PKIXError::Cipher(_)) | Ok(_)));
 
     let der = pem::parse(OPENSSL_ENCRYPTED.as_bytes()).unwrap().decode().unwrap();
     let mut encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();

@@ -15,9 +15,9 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, SIG_LEN};
 use bouncycastle_modexp::rsa::{RSA2048, RSAPrivateKey, RSASSA_PKCS1_v1_5};
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Int, Null, OctetString, Utf8String};
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignedDataBuilder, SignerIdentifier};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Int, Null, OctetString, UTF8String};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignedDataBuilder, SignerIdentifier};
 use bouncycastle_pkix::operator::oid::{ID_SHA1, ID_SHA256};
 use bouncycastle_pkix::operator::{
     AnyKeyVerifierProvider, ContentSigner, ContentVerifierProvider, VerifierPolicy,
@@ -52,7 +52,7 @@ impl<'a, H> Handmade<'a, H> {
 }
 
 impl<H: HashOneShot + HashAlgParams + AlgorithmOID> ContentSigner for Handmade<'_, H> {
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         bouncycastle_pkix::operator::digest_identifier::<H>()
     }
 
@@ -60,7 +60,7 @@ impl<H: HashOneShot + HashAlgParams + AlgorithmOID> ContentSigner for Handmade<'
         &self,
         content: &[u8],
         out: &mut [u8; bouncycastle_pkix::operator::MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         Ok(bouncycastle_pkix::operator::digest_out::<H>(content, out))
     }
 
@@ -76,13 +76,13 @@ impl<H: HashOneShot + HashAlgParams + AlgorithmOID> ContentSigner for Handmade<'
         self.data.extend_from_slice(data);
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         out[..SIG_LEN].copy_from_slice(&(self.sign)(&self.data));
         Ok(SIG_LEN)
     }
 }
 
-fn with_null(algorithm: bouncycastle_pkix::asn1::Oid<'static>) -> AlgorithmIdentifier<'static> {
+fn with_null(algorithm: bouncycastle_pkix::asn1::OID<'static>) -> AlgorithmIdentifier<'static> {
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Null(Null)) }
 }
 
@@ -119,7 +119,7 @@ impl Keys {
     fn certificate(&self, algorithm: AlgorithmIdentifier<'static>) -> Vec<u8> {
         let cn = [AttributeTypeAndValue {
             r#type: oid::ID_AT_COMMON_NAME,
-            value: AttributeValue::Utf8String(Utf8String::new("An old CA")),
+            value: AttributeValue::UTF8String(UTF8String::new("An old CA")),
         }];
         let mut name_scratch = [0u8; 64];
         let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -143,8 +143,8 @@ impl Keys {
     }
 }
 
-const SHA1_WITH_RSA: [bouncycastle_pkix::asn1::Oid<'static>; 1] = [oid::SHA1_WITH_RSA_ENCRYPTION];
-const SHA256_WITH_RSA: [bouncycastle_pkix::asn1::Oid<'static>; 1] =
+const SHA1_WITH_RSA: [bouncycastle_pkix::asn1::OID<'static>; 1] = [oid::SHA1_WITH_RSA_ENCRYPTION];
+const SHA256_WITH_RSA: [bouncycastle_pkix::asn1::OID<'static>; 1] =
     [oid::SHA256_WITH_RSA_ENCRYPTION];
 
 /// A `sha-1WithRSAEncryption` certificate, its parameters NULL or absent, verifies only
@@ -164,7 +164,7 @@ fn a_sha1_certificate_verifies_only_under_the_policy() {
         let der = keys.certificate(algorithm);
         let certificate = Certificate::from_der(&der).unwrap();
         let verify = |policy| certificate.verify_signature(&provider(policy));
-        let refused = Err(PkixError::NotAcceptedByPolicy);
+        let refused = Err(PKIXError::NotAcceptedByPolicy);
 
         assert_eq!(
             certificate.verify_signature(&AnyKeyVerifierProvider::from_spki(&spki).unwrap()),
@@ -187,21 +187,21 @@ fn a_sha1_certificate_verifies_only_under_the_policy() {
         let changed = Certificate::from_der(&changed).unwrap();
         assert!(matches!(
             changed.verify_signature(&provider(VerifierPolicy::new().allow_sha1_with_rsa())),
-            Err(PkixError::Signature(_))
+            Err(PKIXError::Signature(_))
         ));
     }
     // Other parameters do not name the algorithm.
     let allowing = provider(VerifierPolicy::new().allow_sha1_with_rsa());
     let odd = AlgorithmIdentifier {
         algorithm: oid::SHA1_WITH_RSA_ENCRYPTION,
-        parameters: Some(AlgorithmParameters::Oid(ID_SHA1)),
+        parameters: Some(AlgorithmParameters::OID(ID_SHA1)),
     };
-    assert!(matches!(allowing.verifier(&odd, &[]), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(allowing.verifier(&odd, &[]), Err(PKIXError::AlgorithmMismatch)));
 }
 
 /// The one signer of a message over "content" made with `signer`, verified with the
 /// provider's own digest.
-fn cms<S: ContentSigner>(signer: S, provider: &AnyKeyVerifierProvider<'_>) -> Result<(), CmsError> {
+fn cms<S: ContentSigner>(signer: S, provider: &AnyKeyVerifierProvider<'_>) -> Result<(), CMSError> {
     let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0x5A; 20]));
     let mut scratch = vec![0u8; 2048];
     let mut builder = SignedDataBuilder::<1>::new_bounded(b"content", &mut scratch);
@@ -232,7 +232,7 @@ fn a_sha1_cms_signer_verifies_only_under_the_policy() {
         .unwrap();
     let sha1 = keys.sign_sha1();
     let sha256 = keys.sign_sha256();
-    let refused = Err(CmsError::X509(PkixError::NotAcceptedByPolicy));
+    let refused = Err(CMSError::X509(PKIXError::NotAcceptedByPolicy));
 
     for algorithm in [oid::SHA1_WITH_RSA_ENCRYPTION, oid::RSA_ENCRYPTION] {
         let signer = || Handmade::<SHA1>::new(with_null(algorithm.clone()), &sha1);
@@ -247,8 +247,8 @@ fn a_sha1_cms_signer_verifies_only_under_the_policy() {
 
     // sha256WithRSAEncryption with SHA-1 as the content's digest.
     let signer = || Handmade::<SHA1>::new(with_null(oid::SHA256_WITH_RSA_ENCRYPTION), &sha256);
-    assert_eq!(cms(signer(), &default), Err(CmsError::DigestAlgorithmMismatch));
-    assert_eq!(cms(signer(), &allowing), Err(CmsError::DigestAlgorithmMismatch));
+    assert_eq!(cms(signer(), &default), Err(CMSError::DigestAlgorithmMismatch));
+    assert_eq!(cms(signer(), &allowing), Err(CMSError::DigestAlgorithmMismatch));
     // And with its own digest, as ever.
     let signer = || Handmade::<SHA256>::new(with_null(oid::SHA256_WITH_RSA_ENCRYPTION), &sha256);
     assert_eq!(cms(signer(), &default), Ok(()));
@@ -269,10 +269,10 @@ fn the_policy_is_for_rsa_encryption_keys() {
     let mut scratch = Vec::new();
     let spki = ec.to_spki_vec_backed(&mut scratch).unwrap();
     let provider = AnyKeyVerifierProvider::from_spki(&spki).unwrap().with_policy(allow).unwrap();
-    assert!(matches!(provider.verifier(&sha1_with_rsa, &[]), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(provider.verifier(&sha1_with_rsa, &[]), Err(PKIXError::AlgorithmMismatch)));
     assert_eq!(
         provider.content_digest_out(&sha1, b"content", &mut out),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     let sha256 = AlgorithmIdentifier::new(ID_SHA256);
     assert_eq!(provider.content_digest_out(&sha256, b"content", &mut out), Ok(32));
@@ -285,12 +285,12 @@ fn the_policy_is_for_rsa_encryption_keys() {
     let mut pss = keys.spki();
     pss.algorithm = AlgorithmIdentifier::new(oid::ID_RSASSA_PSS);
     let provider = AnyKeyVerifierProvider::from_spki(&pss).unwrap().with_policy(allow).unwrap();
-    assert!(matches!(provider.verifier(&sha1_with_rsa, &[]), Err(PkixError::AlgorithmMismatch)));
+    assert!(matches!(provider.verifier(&sha1_with_rsa, &[]), Err(PKIXError::AlgorithmMismatch)));
 
     let default = AnyKeyVerifierProvider::from_spki(&spki).unwrap();
     assert_eq!(
         default.content_digest_out(&sha1, b"content", &mut out),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     let allowing = AnyKeyVerifierProvider::from_spki(&spki).unwrap().with_policy(allow).unwrap();
     assert_eq!(allowing.content_digest_out(&sha1, b"content", &mut out), Ok(20));

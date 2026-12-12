@@ -18,7 +18,7 @@ use bouncycastle_ec::x25519::X25519PrivateKey;
 use bouncycastle_ec::{Bp384r1, P256};
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256};
 use bouncycastle_modexp::rsa::{RSA2048, RSAKEMPrivateKey, RSAPrivateKey};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{ErrorKind, GeneralizedTime, Int, SequenceOf, encode_to_slice, oid};
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pkcs::{CertificationRequest, CertificationRequestBuilder};
@@ -50,7 +50,7 @@ fn round_trip<K: SubjectPublicKey + PartialEq + core::fmt::Debug>(key: &K) -> Ve
     assert_eq!(K::from_spki(&key.to_spki(&mut exact).unwrap()).unwrap(), *key);
     let short = key.to_spki(&mut exact[..len - 1]);
     assert!(
-        matches!(&short, Err(PkixError::Asn1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { .. })),
+        matches!(&short, Err(PKIXError::ASN1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { .. })),
         "{short:?}"
     );
 
@@ -194,5 +194,5 @@ fn sign_returns_what_sign_out_writes() {
     let mut empty_scratch = [0u8; 8];
     let empty = bouncycastle_pkix::x509::Name::from_rdns(&[], &mut empty_scratch).unwrap();
     let refused = CRLBuilder::new(empty, Time::new(2026, 1, 1, 0, 0, 0).unwrap()).sign(signer());
-    assert!(matches!(refused, Err(PkixError::InvalidForCreation(_))), "{refused:?}");
+    assert!(matches!(refused, Err(PKIXError::InvalidForCreation(_))), "{refused:?}");
 }

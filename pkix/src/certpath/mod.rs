@@ -18,7 +18,7 @@
 //! | issuer is the subject of the one before | 6.1.3 (a) (4) | [`NameChaining`] |
 //! | names within the name constraints | 6.1.3 (b), (c) | [`InvalidName`] |
 //! | certificate policies, mappings and constraints | 6.1.3 (d) to (f), 6.1.4 (a), (b), (h) to (j), 6.1.5 | [`InvalidPolicy`] |
-//! | an issuer is a CA, within the path length | 6.1.4 (k) to (m) | [`NotCaCert`], [`PathTooLong`] |
+//! | an issuer is a CA, within the path length | 6.1.4 (k) to (m) | [`NotCACert`], [`PathTooLong`] |
 //! | an issuer's key usage has `keyCertSign` | 6.1.4 (n) | [`InvalidKeyUsage`] |
 //! | no unprocessed critical extension | 6.1.4 (o), 6.1.5 (f) | [`UnrecognizedCriticalExtension`] |
 //!
@@ -31,7 +31,7 @@
 //! [`NameChaining`]: CertPathReason::NameChaining
 //! [`InvalidName`]: CertPathReason::InvalidName
 //! [`InvalidPolicy`]: CertPathReason::InvalidPolicy
-//! [`NotCaCert`]: CertPathReason::NotCaCert
+//! [`NotCACert`]: CertPathReason::NotCACert
 //! [`PathTooLong`]: CertPathReason::PathTooLong
 //! [`InvalidKeyUsage`]: CertPathReason::InvalidKeyUsage
 //! [`UnrecognizedCriticalExtension`]: CertPathReason::UnrecognizedCriticalExtension
@@ -78,7 +78,7 @@
 //! assert!(result.cert_path().is_validated());
 //! let key = result.public_key();
 //! # let _ = key;
-//! # Ok::<(), bouncycastle_pkix::PkixError>(())
+//! # Ok::<(), bouncycastle_pkix::PKIXError>(())
 //! ```
 //!
 //! Building the path from an unordered collection:
@@ -100,7 +100,7 @@
 //! let mut storage = [const { None }; 8];
 //! let result = CertPathBuilder::new().build(&params, &mut storage).expect("a path");
 //! assert!(result.cert_path().is_validated());
-//! # Ok::<(), bouncycastle_pkix::PkixError>(())
+//! # Ok::<(), bouncycastle_pkix::PKIXError>(())
 //! ```
 //!
 //! # Memory Usage

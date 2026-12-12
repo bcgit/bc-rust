@@ -9,7 +9,7 @@ impl<'a> ContentCodec<'a> for bool {
         match content {
             [0x00] => Ok(false),
             [0xFF] => Ok(true),
-            [_] if rules == Rules::Der => Err(ValueError::BooleanNotDer),
+            [_] if rules == Rules::DER => Err(ValueError::BooleanNotDER),
             [_] => Ok(true),
             _ => Err(ValueError::BooleanLength),
         }

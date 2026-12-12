@@ -14,7 +14,7 @@ use bouncycastle_core::traits::{
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey, der as ecdsa_der};
-use bouncycastle_pkix::asn1::{GeneralizedTime, Int, Oid, Utf8String, oid};
+use bouncycastle_pkix::asn1::{GeneralizedTime, Int, OID, UTF8String, oid};
 use bouncycastle_pkix::cms::oid as cms_oid;
 use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::pem;
@@ -49,7 +49,7 @@ pub fn tsa() -> Tsa {
 
 /// A TSA whose certificate has the given extended key usage, as (critical, purposes), or
 /// no extensions at all.
-pub fn tsa_with_usage(usage: Option<(bool, &[Oid<'static>])>) -> Tsa {
+pub fn tsa_with_usage(usage: Option<(bool, &[OID<'static>])>) -> Tsa {
     let mut scratch = [0u8; 64];
     match usage {
         Some((critical, purposes)) => {
@@ -68,7 +68,7 @@ pub fn tsa_with_extensions(extensions: &[Extension<'_>]) -> Tsa {
     let point = pk.encode();
     let cn = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("TSP test TSA")),
+        value: AttributeValue::UTF8String(UTF8String::new("TSP test TSA")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -130,12 +130,12 @@ pub fn seq(parts: &[&[u8]]) -> Vec<u8> {
 }
 
 /// An OBJECT IDENTIFIER TLV.
-pub fn oid(id: &Oid<'_>) -> Vec<u8> {
+pub fn oid(id: &OID<'_>) -> Vec<u8> {
     tlv(0x06, id.as_bytes())
 }
 
 /// An `Attribute` with one value.
-pub fn attribute(id: &Oid<'_>, value: &[u8]) -> Vec<u8> {
+pub fn attribute(id: &OID<'_>, value: &[u8]) -> Vec<u8> {
     seq(&[&oid(id), &tlv(0x31, value)])
 }
 
@@ -149,7 +149,7 @@ pub fn signing_certificate_v2(certificate: &[u8]) -> Vec<u8> {
 /// What [`handmade_token`] varies.
 pub struct Handmade<'a> {
     /// The encapsulated content type.
-    pub e_content_type: Oid<'a>,
+    pub e_content_type: OID<'a>,
     /// The encapsulated content, if any.
     pub content: Option<&'a [u8]>,
     /// The signed attributes besides content-type and message-digest, each an `Attribute`
@@ -207,7 +207,7 @@ pub fn handmade_token(tsa: &Tsa, parts: &Handmade<'_>) -> Vec<u8> {
 }
 
 /// The policy the TSAs here issue under.
-pub const POLICY: Oid<'static> = oid!("1.3.6.1.4.1.22554.5.1");
+pub const POLICY: OID<'static> = oid!("1.3.6.1.4.1.22554.5.1");
 
 /// The time the TSA made here gives.
 pub fn gen_time() -> GeneralizedTime {

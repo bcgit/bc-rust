@@ -6,25 +6,25 @@
 mod common;
 
 use bouncycastle_pkix::asn1::{
-    ErrorKind, GeneralizedTime, Int, Null, OctetString, Oid, Utf8String, ValueError, oid,
+    ErrorKind, GeneralizedTime, Int, Null, OID, OctetString, UTF8String, ValueError, oid,
 };
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384};
 use bouncycastle_pkix::tsp::{
-    Accuracy, MessageImprint, PKIFailureInfo, PKIFreeText, PKIStatus, PKIStatusInfo, TSTInfo,
-    TimeStampReq, TimeStampResp, TspError, time_stamp_resp_out,
+    Accuracy, MessageImprint, PKIFailureInfo, PKIFreeText, PKIStatus, PKIStatusInfo, TSPError,
+    TSTInfo, TimeStampReq, TimeStampResp, time_stamp_resp_out,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use common::{POLICY, gen_time, hex, seq, tlv};
 
-fn asn1_kind(error: TspError) -> ErrorKind {
+fn asn1_kind(error: TSPError) -> ErrorKind {
     match error {
-        TspError::Asn1(e) => e.kind().clone(),
+        TSPError::ASN1(e) => e.kind().clone(),
         other => panic!("not an ASN.1 error: {other:?}"),
     }
 }
 
 /// OpenSSL writes the hash algorithm with NULL parameters.
-fn imprint_with_null<'a>(algorithm: Oid<'a>, digest: &'a [u8]) -> MessageImprint<'a> {
+fn imprint_with_null<'a>(algorithm: OID<'a>, digest: &'a [u8]) -> MessageImprint<'a> {
     MessageImprint {
         hash_algorithm: AlgorithmIdentifier {
             algorithm,
@@ -99,13 +99,13 @@ fn a_request_buffer_too_small_is_refused_and_left_zeroed() {
 fn a_request_with_trailing_bytes_or_an_encoded_default_is_refused() {
     let mut query = hex(common::QUERY_2);
     query.push(0);
-    assert!(matches!(TimeStampReq::from_der(&query), Err(TspError::Asn1(_))));
+    assert!(matches!(TimeStampReq::from_der(&query), Err(TSPError::ASN1(_))));
 
     // certReq FALSE written out is not DER.
     let digest = [0x5A; 32];
     let imprint = seq(&[&seq(&[&tlv(0x06, ID_SHA256.as_bytes())]), &tlv(0x04, &digest)]);
     let encoded_default = seq(&[&tlv(0x02, &[1]), &imprint, &tlv(0x01, &[0x00])]);
-    assert!(matches!(TimeStampReq::from_der(&encoded_default), Err(TspError::Asn1(_))));
+    assert!(matches!(TimeStampReq::from_der(&encoded_default), Err(TSPError::ASN1(_))));
     let cert_req = seq(&[&tlv(0x02, &[1]), &imprint, &tlv(0x01, &[0xFF])]);
     assert!(TimeStampReq::from_der(&cert_req).unwrap().cert_req);
 }
@@ -174,7 +174,7 @@ fn a_tst_info_round_trips_with_and_without_its_optional_fields() {
     let kind = asn1_kind(plain.encode_out(&mut small).unwrap_err());
     assert!(matches!(kind, ErrorKind::InsufficientSize { .. }));
     assert_eq!(small, [0u8; 16]);
-    assert!(matches!(TSTInfo::from_der(&expected[..expected.len() - 1]), Err(TspError::Asn1(_))));
+    assert!(matches!(TSTInfo::from_der(&expected[..expected.len() - 1]), Err(TSPError::ASN1(_))));
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn for_request_copies_the_imprint_and_nonce_and_holds_the_policy() {
     let other = request.with_policy(oid!("1.2.3.4"));
     assert_eq!(
         TSTInfo::for_request(&other, POLICY, serial(), gen_time()),
-        Err(TspError::PolicyMismatch)
+        Err(TSPError::PolicyMismatch)
     );
 }
 
@@ -240,8 +240,8 @@ fn check_imprint_compares_the_callers_digest() {
     let digest = [0x44; 32];
     let built = info(&digest);
     assert_eq!(built.check_imprint(&ID_SHA256, &digest), Ok(()));
-    assert_eq!(built.check_imprint(&ID_SHA384, &digest), Err(TspError::MessageImprintMismatch));
-    assert_eq!(built.check_imprint(&ID_SHA256, &[0x45; 32]), Err(TspError::MessageImprintMismatch));
+    assert_eq!(built.check_imprint(&ID_SHA384, &digest), Err(TSPError::MessageImprintMismatch));
+    assert_eq!(built.check_imprint(&ID_SHA256, &[0x45; 32]), Err(TSPError::MessageImprintMismatch));
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn failure_bits_are_the_eight_named_ones() {
         let mut scratch = [0u8; 8];
         assert!(matches!(
             PKIFailureInfo::from_bits(undefined, &mut scratch),
-            Err(TspError::InvalidForCreation(_))
+            Err(TSPError::InvalidForCreation(_))
         ));
     }
 }
@@ -301,10 +301,10 @@ fn the_openssl_rejection_is_read_and_rebuilt() {
     assert_eq!(fail_info.bits(), PKIFailureInfo::unacceptedPolicy);
     let text: Vec<_> =
         response.status.status_string.as_ref().unwrap().iter().map(|s| s.unwrap()).collect();
-    assert_eq!(text, [Utf8String::new("Requested policy is not supported.")]);
+    assert_eq!(text, [UTF8String::new("Requested policy is not supported.")]);
 
     let mut scratch = [0u8; 8];
-    let strings = [Utf8String::new("Requested policy is not supported.")];
+    let strings = [UTF8String::new("Requested policy is not supported.")];
     let status = PKIStatusInfo::rejection(
         PKIFailureInfo::from_bits(PKIFailureInfo::unacceptedPolicy, &mut scratch).unwrap(),
     )
@@ -344,14 +344,14 @@ fn a_status_or_failure_the_rfc_does_not_define_is_refused() {
     assert_eq!(read.status.fail_info.unwrap().bits(), PKIFailureInfo::systemFailure);
     // An empty PKIFreeText is not SIZE (1..MAX).
     let empty_text = seq(&[&seq(&[&tlv(0x02, &[2]), &tlv(0x30, &[])])]);
-    assert!(matches!(TimeStampResp::from_ber(&empty_text, &mut []), Err(TspError::Asn1(_))));
+    assert!(matches!(TimeStampResp::from_ber(&empty_text, &mut []), Err(TSPError::ASN1(_))));
 }
 
 #[test]
 fn a_response_has_a_token_exactly_when_granted() {
     let mut out = [0xFFu8; 64];
     let token = seq(&[&tlv(0x06, &[0x2A, 0x03])]);
-    let refused = Err(TspError::InvalidForCreation(
+    let refused = Err(TSPError::InvalidForCreation(
         "a TimeStampResp has a token exactly when its status is granted",
     ));
     assert_eq!(time_stamp_resp_out(&PKIStatusInfo::granted(), None, &mut out), refused);

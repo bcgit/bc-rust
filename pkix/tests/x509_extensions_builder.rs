@@ -1,7 +1,7 @@
 //! `ExtensionsBuilder` against `Extensions::from_slice` over the per-type `to_extension`s.
 
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{ErrorKind, Ia5String, OctetString, SequenceOf, encode_to_slice};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{ErrorKind, IA5String, OctetString, SequenceOf, encode_to_slice};
 use bouncycastle_pkix::x509::{
     AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, Extension, Extensions,
     ExtensionsBuilder, GeneralName, GeneralNames, KeyUsage, oid,
@@ -20,7 +20,7 @@ fn encoded(extensions: &Extensions<'_>) -> Vec<u8> {
 fn steps_match_to_extension() {
     let purposes = [oid::ID_KP_SERVER_AUTH, oid::ID_KP_CLIENT_AUTH];
     let akid = AuthorityKeyIdentifier::from_key_identifier(&KEY_ID);
-    let names = [GeneralName::DnsName(Ia5String::new("example.org").unwrap())];
+    let names = [GeneralName::DNSName(IA5String::new("example.org").unwrap())];
     let names = GeneralNames(SequenceOf::from_slice(&names));
 
     let (mut a, mut b, mut c, mut d, mut e, mut f) =
@@ -72,9 +72,9 @@ fn raw_and_typed_values() {
     assert_eq!(built.inhibit_any_policy().unwrap(), Some(3));
 }
 
-fn kind(result: Result<Extensions<'_>, PkixError>) -> ErrorKind {
+fn kind(result: Result<Extensions<'_>, PKIXError>) -> ErrorKind {
     match result {
-        Err(PkixError::Asn1(e)) => e.kind().clone(),
+        Err(PKIXError::ASN1(e)) => e.kind().clone(),
         other => panic!("{other:?}"),
     }
 }
@@ -109,7 +109,7 @@ fn scratch_bounds() {
     for short in 0..len {
         let result = build(&mut vec![0u8; short]);
         assert!(
-            matches!(&result, Err(PkixError::Asn1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { .. })),
+            matches!(&result, Err(PKIXError::ASN1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { .. })),
             "{short}: {result:?}"
         );
     }

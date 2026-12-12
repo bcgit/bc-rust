@@ -2,13 +2,13 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Any, Asn1, BmpString, Config, Encode, Ia5String, Oid, PrintableString, SequenceOf,
-    SequenceOfIter, SetOf, SetOfIter, SliceReader, Tag, TeletexString, UniversalString, Utf8String,
+    Any, Asn1, BMPString, Config, Encode, IA5String, OID, PrintableString, SequenceOf,
+    SequenceOfIter, SetOf, SetOfIter, SliceReader, Tag, TeletexString, UTF8String, UniversalString,
     Writer, header_len, sort_der_set_of,
 };
 use crate::scratch::Scratch;
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::x509::oid::{
     ID_AT_COMMON_NAME, ID_AT_COUNTRY_NAME, ID_AT_LOCALITY_NAME, ID_AT_ORGANIZATION_NAME,
     ID_AT_ORGANIZATIONAL_UNIT_NAME, ID_AT_SERIAL_NUMBER, ID_AT_STATE_OR_PROVINCE_NAME,
@@ -44,14 +44,14 @@ impl<'a> Name<'a> {
     /// ([`sort_attributes`]), encoded into `scratch` and borrowed from it.
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small
+    /// [`PKIXError::ASN1`] if `scratch` is too small
     /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), an
     /// RDN is empty or its attributes are not in DER order
     /// ([`ErrorKind::SetOfNotSorted`](bouncycastle_pkix::asn1::ErrorKind::SetOfNotSorted)).
     pub fn from_rdns<'s>(
         rdns: &[&[AttributeTypeAndValue<'_>]],
         scratch: &'s mut [u8],
-    ) -> Result<Name<'s>, PkixError> {
+    ) -> Result<Name<'s>, PKIXError> {
         let mut content_len = 0u64;
         for rdn in rdns {
             let rdn_len = SetOf::from_slice(rdn).encoded_len()?;
@@ -88,7 +88,7 @@ impl<'a> Name<'a> {
 ///     .with_common_name("Example CA")
 ///     .finish()?;
 /// assert_eq!(name.len(), 4);
-/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 ///
 /// The first step that fails is reported by [`finish`](Self::finish), and the steps after
@@ -100,7 +100,7 @@ pub struct NameBuilder<'s> {
     scratch: Scratch<'s>,
     /// The octets of `scratch` written, the RDNs from its start.
     len: usize,
-    error: Option<PkixError>,
+    error: Option<PKIXError>,
 }
 
 impl<'s> NameBuilder<'s> {
@@ -123,7 +123,7 @@ impl<'s> NameBuilder<'s> {
             return self;
         }
         if attributes.is_empty() {
-            self.error = Some(PkixError::InvalidForCreation(
+            self.error = Some(PKIXError::InvalidForCreation(
                 "a relative distinguished name has an attribute",
             ));
             return self;
@@ -134,7 +134,7 @@ impl<'s> NameBuilder<'s> {
                 && attribute.value.as_str().is_some_and(|country| country.len() != 2)
         };
         if attributes.iter().any(short_or_long) {
-            self.error = Some(PkixError::InvalidForCreation("countryName is two characters"));
+            self.error = Some(PKIXError::InvalidForCreation("countryName is two characters"));
             return self;
         }
         let rdn = SetOf::from_slice(attributes);
@@ -156,7 +156,7 @@ impl<'s> NameBuilder<'s> {
 
     /// With a relative distinguished name of one attribute, from its type and its value:
     /// an [`AttributeValue`] or one of the string types it has an alternative for.
-    pub fn with_atv<'v>(self, r#type: Oid<'v>, value: impl Into<AttributeValue<'v>>) -> Self {
+    pub fn with_atv<'v>(self, r#type: OID<'v>, value: impl Into<AttributeValue<'v>>) -> Self {
         self.with_rdn(AttributeTypeAndValue::new(r#type, value))
     }
 
@@ -211,14 +211,14 @@ impl<'s> NameBuilder<'s> {
     /// The name, borrowed from the buffer.
     ///
     /// # Errors
-    /// The first failure of a step: [`PkixError::Asn1`] if the buffer is too small
+    /// The first failure of a step: [`PKIXError::ASN1`] if the buffer is too small
     /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), a
     /// string has a character its type does not, or the attributes of
     /// [`with_rdns`](Self::with_rdns) are not in DER order, and
-    /// [`PkixError::InvalidForCreation`] if a country is not two characters or
+    /// [`PKIXError::InvalidForCreation`] if a country is not two characters or
     /// [`with_rdns`](Self::with_rdns) was given no attributes. The buffer
     /// must also hold the name's own header, of up to four octets for a name under 64 KiB.
-    pub fn finish(self) -> Result<Name<'s>, PkixError> {
+    pub fn finish(self) -> Result<Name<'s>, PKIXError> {
         let NameBuilder { mut scratch, len, error } = self;
         if let Some(error) = error {
             return Err(error);
@@ -244,11 +244,11 @@ impl<'s> NameBuilder<'s> {
         Ok(name)
     }
 
-    fn with_utf8(self, r#type: Oid<'_>, text: &str) -> Self {
-        self.with_atv(r#type, Utf8String::new(text))
+    fn with_utf8(self, r#type: OID<'_>, text: &str) -> Self {
+        self.with_atv(r#type, UTF8String::new(text))
     }
 
-    fn with_printable(mut self, r#type: Oid<'_>, text: &str) -> Self {
+    fn with_printable(mut self, r#type: OID<'_>, text: &str) -> Self {
         match PrintableString::new(text) {
             Ok(text) => self.with_atv(r#type, text),
             Err(e) => {
@@ -258,8 +258,8 @@ impl<'s> NameBuilder<'s> {
         }
     }
 
-    fn with_ia5(mut self, r#type: Oid<'_>, text: &str) -> Self {
-        match Ia5String::new(text) {
+    fn with_ia5(mut self, r#type: OID<'_>, text: &str) -> Self {
+        match IA5String::new(text) {
             Ok(text) => self.with_atv(r#type, text),
             Err(e) => {
                 self.error.get_or_insert(invalid_value(e));
@@ -269,7 +269,7 @@ impl<'s> NameBuilder<'s> {
     }
 }
 
-fn invalid_value(e: crate::asn1::ValueError) -> PkixError {
+fn invalid_value(e: crate::asn1::ValueError) -> PKIXError {
     crate::asn1::Error::new(crate::asn1::ErrorKind::InvalidValue(e), 0).into()
 }
 
@@ -324,12 +324,12 @@ impl Eq for RelativeDistinguishedName<'_> {}
 /// [`Name::from_rdns`]. `scratch` must hold the two largest attribute encodings at once.
 ///
 /// # Errors
-/// [`PkixError::Asn1`] if `scratch` is too small, with nothing sorted, or an attribute cannot
+/// [`PKIXError::ASN1`] if `scratch` is too small, with nothing sorted, or an attribute cannot
 /// be encoded.
 pub fn sort_attributes(
     attributes: &mut [AttributeTypeAndValue<'_>],
     scratch: &mut [u8],
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     sort_der_set_of(attributes, scratch)?;
     Ok(())
 }
@@ -339,7 +339,7 @@ pub fn sort_attributes(
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 pub struct AttributeTypeAndValue<'a> {
     /// `AttributeType ::= OBJECT IDENTIFIER`; the standard ones are in [`crate::x509::oid`].
-    pub r#type: Oid<'a>,
+    pub r#type: OID<'a>,
     /// `AttributeValue ::= ANY DEFINED BY AttributeType`.
     pub value: AttributeValue<'a>,
 }
@@ -360,11 +360,11 @@ pub enum AttributeValue<'a> {
     /// `universalString UniversalString`.
     UniversalString(UniversalString<'a>),
     /// `utf8String UTF8String`.
-    Utf8String(Utf8String<'a>),
+    UTF8String(UTF8String<'a>),
     /// `bmpString BMPString`.
-    BmpString(BmpString<'a>),
+    BMPString(BMPString<'a>),
     /// An IA5String, the type of `domainComponent` and `emailAddress`.
-    Ia5String(Ia5String<'a>),
+    IA5String(IA5String<'a>),
     /// A value of another type.
     Unknown(Any<'a>),
 }
@@ -372,7 +372,7 @@ pub enum AttributeValue<'a> {
 impl<'a> AttributeTypeAndValue<'a> {
     /// The attribute of a type and its value: an [`AttributeValue`] or one of the string
     /// types it has an alternative for.
-    pub fn new(r#type: Oid<'a>, value: impl Into<AttributeValue<'a>>) -> Self {
+    pub fn new(r#type: OID<'a>, value: impl Into<AttributeValue<'a>>) -> Self {
         AttributeTypeAndValue { r#type, value: value.into() }
     }
 }
@@ -395,21 +395,21 @@ impl<'a> From<UniversalString<'a>> for AttributeValue<'a> {
     }
 }
 
-impl<'a> From<Utf8String<'a>> for AttributeValue<'a> {
-    fn from(value: Utf8String<'a>) -> Self {
-        AttributeValue::Utf8String(value)
+impl<'a> From<UTF8String<'a>> for AttributeValue<'a> {
+    fn from(value: UTF8String<'a>) -> Self {
+        AttributeValue::UTF8String(value)
     }
 }
 
-impl<'a> From<BmpString<'a>> for AttributeValue<'a> {
-    fn from(value: BmpString<'a>) -> Self {
-        AttributeValue::BmpString(value)
+impl<'a> From<BMPString<'a>> for AttributeValue<'a> {
+    fn from(value: BMPString<'a>) -> Self {
+        AttributeValue::BMPString(value)
     }
 }
 
-impl<'a> From<Ia5String<'a>> for AttributeValue<'a> {
-    fn from(value: Ia5String<'a>) -> Self {
-        AttributeValue::Ia5String(value)
+impl<'a> From<IA5String<'a>> for AttributeValue<'a> {
+    fn from(value: IA5String<'a>) -> Self {
+        AttributeValue::IA5String(value)
     }
 }
 
@@ -419,14 +419,14 @@ impl<'a> AttributeValue<'a> {
     pub fn as_str(&self) -> Option<&'a str> {
         match self {
             AttributeValue::PrintableString(s) => Some(s.as_str()),
-            AttributeValue::Utf8String(s) => Some(s.as_str()),
-            AttributeValue::Ia5String(s) => Some(s.as_str()),
+            AttributeValue::UTF8String(s) => Some(s.as_str()),
+            AttributeValue::IA5String(s) => Some(s.as_str()),
             _ => None,
         }
     }
 
     /// Whether the value is one of `DirectoryString`'s five alternatives.
     pub fn is_directory_string(&self) -> bool {
-        !matches!(self, AttributeValue::Ia5String(_) | AttributeValue::Unknown(_))
+        !matches!(self, AttributeValue::IA5String(_) | AttributeValue::Unknown(_))
     }
 }

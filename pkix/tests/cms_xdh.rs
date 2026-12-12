@@ -13,17 +13,18 @@ use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey};
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_ec::x448::{X448, X448PrivateKey, X448PublicKey};
 use bouncycastle_ec::x25519::{X25519, X25519PrivateKey, X25519PublicKey};
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Any, Null, OctetString, Oid};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{Any, Null, OID, OctetString};
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, CmsError, ContentInfo, EnvelopedDataBuilder,
+    AuthEnvelopedDataBuilder, CMSError, ContentInfo, EnvelopedDataBuilder,
     OriginatorIdentifierOrKey, Recipient, RecipientInfo, SignerIdentifier,
 };
 use bouncycastle_pkix::operator::aes::{
-    Aes, AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyLen, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESMode,
+    AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::key_agree::{KeyAgreeRecipientKeyUnwrapper, KeyAgreeUnwrapPolicy};
-use bouncycastle_pkix::operator::xdh::{Hkdf, X963, Xdh, XdhKdf, XdhKeyWrapper};
+use bouncycastle_pkix::operator::xdh::{XDH_HKDF, XDH_KDF, XDH_X963, XDHAlgorithm, XDHKeyWrapper};
 use bouncycastle_pkix::operator::{
     KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper, oid as operator_oid,
 };
@@ -147,7 +148,7 @@ const X448_VECTORS: &[Vector] = &[
     },
 ];
 
-fn scheme(vector: &Vector) -> Oid<'static> {
+fn scheme(vector: &Vector) -> OID<'static> {
     match (vector.kdf, vector.hash) {
         ("x963", "sha256") => operator_oid::DH_SINGLE_PASS_STD_DH_SHA256KDF_SCHEME,
         ("x963", "sha384") => operator_oid::DH_SINGLE_PASS_STD_DH_SHA384KDF_SCHEME,
@@ -169,7 +170,10 @@ fn wrap_identifier(kek_len: usize) -> [u8; 13] {
     [0x30, 0x0B, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, arc]
 }
 
-fn unwrap_vector<A: Xdh>(vector: &Vector, sk: &A::PrivateKey) -> Result<Vec<u8>, PkixError> {
+fn unwrap_vector<A: XDHAlgorithm>(
+    vector: &Vector,
+    sk: &A::PrivateKey,
+) -> Result<Vec<u8>, PKIXError> {
     let originator_algorithm = AlgorithmIdentifier::new(A::ALGORITHM);
     let wrap = wrap_identifier(vector.kek_len);
     let key_encryption_algorithm = AlgorithmIdentifier {
@@ -200,7 +204,7 @@ fn keys_wrapped_by_another_implementation_unwrap() {
         assert_eq!(key, cek[..vector.kek_len], "{} {}", vector.kdf, vector.hash);
         // The ukm is part of the derivation under either KDF.
         let altered = Vector { ukm: Some(b"another"), ..*vector };
-        assert!(matches!(unwrap_vector::<X25519>(&altered, &sk), Err(PkixError::Cipher(_))));
+        assert!(matches!(unwrap_vector::<X25519>(&altered, &sk), Err(PKIXError::Cipher(_))));
     }
     for vector in X448_VECTORS {
         let sk = <X448PrivateKey as PrivateKey<56>>::from_bytes(&hex(vector.sk)).unwrap();
@@ -217,15 +221,15 @@ impl Clone for Vector {
 }
 impl Copy for Vector {}
 
-fn round_trip<A: Xdh, D: XdhKdf, const KEK_LEN: usize>(public_key_len: usize)
+fn round_trip<A: XDHAlgorithm, D: XDH_KDF, const KEK_LEN: usize>(public_key_len: usize)
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = A::generate(&mut rng).unwrap();
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
     for ukm in [None, Some(&b"user keying material"[..])] {
-        let wrapper = XdhKeyWrapper::<A, D, KEK_LEN>::new(&pk, &mut rng).unwrap();
+        let wrapper = XDHKeyWrapper::<A, D, KEK_LEN>::new(&pk, &mut rng).unwrap();
         let wrapper = match ukm {
             Some(ukm) => wrapper.with_ukm(ukm),
             None => wrapper,
@@ -234,7 +238,7 @@ where
         assert_eq!(wrapper.originator_public_key().len(), public_key_len);
         assert_eq!(wrapper.key_encryption_algorithm().algorithm, D::SCHEME);
         assert_eq!(wrapper.wrapped_len(32), 40);
-        let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng).unwrap();
+        let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
         let mut scratch = [0u8; 512];
         let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
         builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
@@ -257,7 +261,7 @@ where
         assert_eq!(originator.public_key.data().len(), public_key_len);
         let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
         let mut out = [0u8; 512];
-        let provider = AesInputDecryptorProvider::new();
+        let provider = AESInputDecryptorProvider::new();
         let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&sk);
         let len = enveloped
             .decrypt_out(
@@ -273,14 +277,14 @@ where
 
 #[test]
 fn messages_round_trip_under_each_derivation() {
-    round_trip::<X25519, X963<SHA256>, 16>(32);
-    round_trip::<X25519, X963<SHA384>, 24>(32);
-    round_trip::<X25519, X963<SHA512>, 32>(32);
-    round_trip::<X25519, Hkdf<SHA256>, 16>(32);
-    round_trip::<X25519, Hkdf<SHA384>, 24>(32);
-    round_trip::<X25519, Hkdf<SHA512>, 32>(32);
-    round_trip::<X448, X963<SHA512>, 32>(56);
-    round_trip::<X448, Hkdf<SHA512>, 32>(56);
+    round_trip::<X25519, XDH_X963<SHA256>, 16>(32);
+    round_trip::<X25519, XDH_X963<SHA384>, 24>(32);
+    round_trip::<X25519, XDH_X963<SHA512>, 32>(32);
+    round_trip::<X25519, XDH_HKDF<SHA256>, 16>(32);
+    round_trip::<X25519, XDH_HKDF<SHA384>, 24>(32);
+    round_trip::<X25519, XDH_HKDF<SHA512>, 32>(32);
+    round_trip::<X448, XDH_X963<SHA512>, 32>(56);
+    round_trip::<X448, XDH_HKDF<SHA512>, 32>(56);
 }
 
 /// The recipient's key from an RFC 8410 certificate, and authenticated-enveloped-data to
@@ -292,12 +296,12 @@ fn certificates_give_the_keys() {
     let pk: X25519PublicKey = certificate.public_key().unwrap();
     let sk = <X25519PrivateKey as PrivateKey<32>>::from_bytes(&hex(X25519_PRIVATE_KEY)).unwrap();
     assert_eq!(pk, sk.pub_key().unwrap());
-    assert_eq!(certificate.public_key::<X448PublicKey>().err(), Some(PkixError::AlgorithmMismatch));
+    assert_eq!(certificate.public_key::<X448PublicKey>().err(), Some(PKIXError::AlgorithmMismatch));
 
     let rid = SignerIdentifier::from_certificate(&certificate);
     let mut rng = DefaultRNG::default();
-    let wrapper = XdhKeyWrapper::<X25519, Hkdf<SHA256>, 16>::new(&pk, &mut rng).unwrap();
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
@@ -310,9 +314,9 @@ fn certificates_give_the_keys() {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = [0u8; 64];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&sk);
-    let opened: Result<usize, CmsError> = enveloped.decrypt_out(
+    let opened: Result<usize, CMSError> = enveloped.decrypt_out(
         &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
         &unwrapper,
         &provider,
@@ -354,7 +358,7 @@ fn what_the_unwrapper_refuses() {
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&sk);
     let unwrap = |encrypted: &KeyAgreeEncryptedKey<'_>| unwrap_with(&unwrapper, encrypted);
     assert_eq!(unwrap(&good).unwrap().len(), 16);
-    let mismatch = Err(PkixError::AlgorithmMismatch);
+    let mismatch = Err(PKIXError::AlgorithmMismatch);
 
     // The originator's key: another algorithm, parameters where none may be, another
     // length, and the point of order one, whose shared secret is all zero.
@@ -376,7 +380,7 @@ fn what_the_unwrapper_refuses() {
     for point in [[0u8; 32], low_order] {
         assert!(matches!(
             unwrap(&KeyAgreeEncryptedKey { originator_public_key: &point, ..good }),
-            Err(PkixError::KeyAgreement(_))
+            Err(PKIXError::KeyAgreement(_))
         ));
     }
 
@@ -401,7 +405,7 @@ fn what_the_unwrapper_refuses() {
     };
     assert!(matches!(
         unwrap(&KeyAgreeEncryptedKey { key_encryption_algorithm: &hkdf, ..good }),
-        Err(PkixError::Cipher(_))
+        Err(PKIXError::Cipher(_))
     ));
 
     // The policy.
@@ -413,23 +417,23 @@ fn what_the_unwrapper_refuses() {
     assert!(with(KeyAgreeUnwrapPolicy::new().schemes(&x963)).is_ok());
     assert_eq!(
         with(KeyAgreeUnwrapPolicy::new().schemes(&hkdf)),
-        Err(PkixError::NotAcceptedByPolicy)
+        Err(PKIXError::NotAcceptedByPolicy)
     );
     assert_eq!(
         with(KeyAgreeUnwrapPolicy::new().key_wraps(&aes256)),
-        Err(PkixError::NotAcceptedByPolicy)
+        Err(PKIXError::NotAcceptedByPolicy)
     );
 
     // User keying material longer than is taken.
     let long = [0u8; 257];
     assert!(matches!(
         unwrap(&KeyAgreeEncryptedKey { ukm: Some(&long), ..good }),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
     // An empty ukm is no salt to HKDF, and is still in the SharedInfo.
     let mut rng = DefaultRNG::default();
     let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
-    let wrapper = XdhKeyWrapper::<X25519, Hkdf<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
     let wrapper = wrapper.with_ukm(b"");
     let mut wrapped = [0u8; 24];
     assert_eq!(wrapper.wrap_out(&[7u8; 16], &mut wrapped), Ok(24));
@@ -503,7 +507,7 @@ const BC_JAVA_MESSAGES: &[(&str, &str, &str)] = &[
     ),
 ];
 
-fn open_as<A: Xdh>(message: &[u8], sk: &A::PrivateKey) -> Vec<u8> {
+fn open_as<A: XDHAlgorithm>(message: &[u8], sk: &A::PrivateKey) -> Vec<u8> {
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
     let info = ContentInfo::from_ber(message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
@@ -512,7 +516,7 @@ fn open_as<A: Xdh>(message: &[u8], sk: &A::PrivateKey) -> Vec<u8> {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = vec![0u8; message.len()];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(sk);
     let len = enveloped
         .decrypt_out(
@@ -547,18 +551,21 @@ fn to_hex(bytes: &[u8]) -> String {
 }
 
 /// A message to `pk` under `D`, with or without user keying material.
-fn build<A: Xdh, D: XdhKdf, const KEK_LEN: usize>(pk: &A::PublicKey, ukm: Option<&[u8]>) -> Vec<u8>
+fn build<A: XDHAlgorithm, D: XDH_KDF, const KEK_LEN: usize>(
+    pk: &A::PublicKey,
+    ukm: Option<&[u8]>,
+) -> Vec<u8>
 where
-    Aes<KEK_LEN>: AesKeyLen<KEK_LEN>,
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let mut rng = DefaultRNG::default();
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
-    let wrapper = XdhKeyWrapper::<A, D, KEK_LEN>::new(pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<A, D, KEK_LEN>::new(pk, &mut rng).unwrap();
     let wrapper = match ukm {
         Some(ukm) => wrapper.with_ukm(ukm),
         None => wrapper,
     };
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
@@ -582,11 +589,11 @@ fn messages_built_here_open_with_bc_java() {
     let (sk1, sk4) = (to_hex(&sk1.encode()), to_hex(&sk4.encode()));
     let ukm = Some(&b"user keying material"[..]);
     let cases = [
-        ("X25519", &sk1, build::<X25519, Hkdf<SHA256>, 16>(&pk1, None)),
-        ("X25519", &sk1, build::<X25519, Hkdf<SHA384>, 24>(&pk1, ukm)),
-        ("X25519", &sk1, build::<X25519, Hkdf<SHA512>, 32>(&pk1, ukm)),
-        ("X448", &sk4, build::<X448, Hkdf<SHA512>, 32>(&pk4, None)),
-        ("X448", &sk4, build::<X448, Hkdf<SHA256>, 16>(&pk4, ukm)),
+        ("X25519", &sk1, build::<X25519, XDH_HKDF<SHA256>, 16>(&pk1, None)),
+        ("X25519", &sk1, build::<X25519, XDH_HKDF<SHA384>, 24>(&pk1, ukm)),
+        ("X25519", &sk1, build::<X25519, XDH_HKDF<SHA512>, 32>(&pk1, ukm)),
+        ("X448", &sk4, build::<X448, XDH_HKDF<SHA512>, 32>(&pk4, None)),
+        ("X448", &sk4, build::<X448, XDH_HKDF<SHA256>, 16>(&pk4, ukm)),
     ];
     let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/bc_java/CmsXdhInterop.java");
     for (i, (curve, sk, message)) in cases.iter().enumerate() {

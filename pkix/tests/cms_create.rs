@@ -9,13 +9,13 @@ use bouncycastle_core::traits::{AlgorithmOID, PublicKey};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
-use bouncycastle_pkix::asn1::{BitString, Int, OctetString, Utf8String};
+use bouncycastle_pkix::asn1::{BitString, Int, OctetString, UTF8String};
 use bouncycastle_pkix::cms::{
-    CertificateChoices, CmsError, ContentInfo, IssuerAndSerialNumber, SignerIdentifier, oid,
+    CMSError, CertificateChoices, ContentInfo, IssuerAndSerialNumber, SignerIdentifier, oid,
     sign_data_out,
 };
 use bouncycastle_pkix::operator::KeyVerifierProvider;
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::operator::{KeySigner, WithDigest};
 use bouncycastle_pkix::x509::algorithms::ml_dsa_subject_public_key_info;
 use bouncycastle_pkix::x509::{
@@ -35,7 +35,7 @@ fn ml_dsa_certificate(
     let pk_bytes = pk.encode();
     let cn = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("CMS test signer")),
+        value: AttributeValue::UTF8String(UTF8String::new("CMS test signer")),
     }];
     let mut name_scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut name_scratch).unwrap();
@@ -136,7 +136,7 @@ fn an_ml_dsa_65_signer_with_its_certificate_round_trips() {
             b"other",
             &KeyVerifierProvider::new(&key)
         ),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     );
     // The digest can be chosen explicitly: SHA-384 is in RFC 9882's table for ML-DSA-65.
     let signer = WithDigest::<bouncycastle_digest::sha2::SHA384, _>::new(
@@ -158,14 +158,14 @@ fn an_ml_dsa_65_signer_with_its_certificate_round_trips() {
         .unwrap();
     assert_eq!(
         signer.verify::<SHA512, _>(&oid::ID_DATA, CONTENT, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     );
     // A buffer too small for the message plus the staged signature value.
     let mut small = vec![0u8; len];
     let signer = KeySigner::new(&sk, &mut rng).unwrap();
     assert!(matches!(
         sign_data_out(CONTENT, &sid, Some(&certificate), signer, &mut small),
-        Err(CmsError::Asn1(_))
+        Err(CMSError::ASN1(_))
     ));
     assert!(small.iter().all(|&b| b == 0));
 }
@@ -262,7 +262,7 @@ fn two_signers_of_different_algorithms() {
     builder.add_signer(&other, KeySigner::new(&sk2, &mut rng).unwrap()).unwrap();
     assert!(matches!(
         builder.add_signer(&other, KeySigner::new(&sk2, &mut rng).unwrap()),
-        Err(CmsError::Asn1(_))
+        Err(CMSError::ASN1(_))
     ));
     let len = builder.finish_out(&mut out).unwrap();
     let signed = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();

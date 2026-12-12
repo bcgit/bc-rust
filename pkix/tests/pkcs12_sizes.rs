@@ -4,14 +4,14 @@
 
 use core::mem::size_of;
 
-use bouncycastle_pkix::pkcs12::{PFX, PfxBuilder, Pkcs12Password, SafeBag, SafeContentsBuilder};
+use bouncycastle_pkix::pkcs12::{PFX, PFXBuilder, PKCS12Password, SafeBag, SafeContentsBuilder};
 
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn type_sizes() {
-    assert_eq!(size_of::<Pkcs12Password>(), 416);
+    assert_eq!(size_of::<PKCS12Password>(), 416);
     assert_eq!(size_of::<PFX<'_>>(), 240);
     assert_eq!(size_of::<SafeBag<'_>>(), 168);
     assert_eq!(size_of::<SafeContentsBuilder<'_>>(), 64);
-    assert_eq!(size_of::<PfxBuilder<'_>>(), 64);
+    assert_eq!(size_of::<PFXBuilder<'_>>(), 64);
 }

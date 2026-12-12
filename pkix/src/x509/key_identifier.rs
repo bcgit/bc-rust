@@ -1,7 +1,7 @@
 //! The authority key identifier extension (RFC 5280 Sections 4.2.1.1 and 5.2.1). The subject
 //! key identifier (Section 4.2.1.2) is an OCTET STRING and has no type of its own.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Asn1, Int, OctetString, encode_to_slice};
 use crate::x509::extensions::Extension;
 use crate::x509::general_name::GeneralNames;
@@ -46,12 +46,12 @@ impl<'a> AuthorityKeyIdentifier<'a> {
     /// "Conforming CAs MUST mark this extension as non-critical."
     ///
     /// # Errors
-    /// [`PkixError::Asn1`] if `scratch` is too small or the value breaks the rule above.
+    /// [`PKIXError::ASN1`] if `scratch` is too small or the value breaks the rule above.
     pub fn to_extension<'s>(
         &self,
         critical: bool,
         scratch: &'s mut [u8],
-    ) -> Result<Extension<'s>, PkixError> {
+    ) -> Result<Extension<'s>, PKIXError> {
         let der = encode_to_slice(self, scratch)?;
         Ok(Extension::new(ID_CE_AUTHORITY_KEY_IDENTIFIER, critical, der))
     }

@@ -28,12 +28,12 @@ use bouncycastle_pqc::mldsa::{
 
 use bouncycastle_core::traits::RNG;
 
-use crate::PkixError;
+use crate::PKIXError;
 #[cfg(feature = "rsa")]
 use crate::operator::DeterministicKeySigner;
 #[cfg(feature = "eddsa")]
 use crate::operator::OneShotKeySigner;
-use crate::operator::{ContentSigner, KeySigner, MAX_DIGEST_LEN, PkixSignatureAlgorithm};
+use crate::operator::{ContentSigner, KeySigner, MAX_DIGEST_LEN, PKIXSignatureAlgorithm};
 use crate::pkcs::PrivateKeyInfo;
 #[cfg(any(feature = "ecdsa", feature = "rsa"))]
 use crate::x509::AlgorithmParameters;
@@ -71,14 +71,14 @@ impl<A: ContentSigner, B: ContentSigner> ContentSigner for Either<A, B> {
         }
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         match self {
             Either::Left(signer) => signer.do_final_out(out),
             Either::Right(signer) => signer.do_final_out(out),
         }
     }
 
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         match self {
             Either::Left(signer) => signer.digest_algorithm_identifier(),
             Either::Right(signer) => signer.digest_algorithm_identifier(),
@@ -89,7 +89,7 @@ impl<A: ContentSigner, B: ContentSigner> ContentSigner for Either<A, B> {
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         match self {
             Either::Left(signer) => signer.content_digest_out(content, out),
             Either::Right(signer) => signer.content_digest_out(content, out),
@@ -102,7 +102,7 @@ impl<A: ContentSigner, B: ContentSigner> ContentSigner for Either<A, B> {
 type Four<A, B, C, D> = Either<Either<A, B>, Either<C, D>>;
 
 /// Whether `algorithm` is what a signer under `A` writes as its own.
-fn names<A: PkixSignatureAlgorithm<SIG_LEN>, const SIG_LEN: usize>(
+fn names<A: PKIXSignatureAlgorithm<SIG_LEN>, const SIG_LEN: usize>(
     algorithm: &AlgorithmIdentifier<'_>,
 ) -> bool {
     *algorithm == A::algorithm_identifier()
@@ -133,7 +133,7 @@ type EcSigner<'k, C, const SIG_LEN: usize> = Four<
 impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
     fn from_info<const SK_LEN: usize, const PK_LEN: usize>(
         info: &PrivateKeyInfo<'_>,
-    ) -> Result<Self, PkixError>
+    ) -> Result<Self, PKIXError>
     where
         C: Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
     {
@@ -151,14 +151,14 @@ impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
     where
         C: Curve<Signature = [u8; SIG_LEN]>,
     {
-        <ECDSA<C, SHA256> as PkixSignatureAlgorithm<SIG_LEN>>::MAX_SIGNATURE_VALUE_LEN
+        <ECDSA<C, SHA256> as PKIXSignatureAlgorithm<SIG_LEN>>::MAX_SIGNATURE_VALUE_LEN
     }
 
     fn signer<'k, const SIG_LEN: usize>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-    ) -> Result<EcSigner<'k, C, SIG_LEN>, PkixError>
+    ) -> Result<EcSigner<'k, C, SIG_LEN>, PKIXError>
     where
         C: Curve<Signature = [u8; SIG_LEN]>,
     {
@@ -171,7 +171,7 @@ impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
         } else if names::<ECDSA<C, SHA512>, SIG_LEN>(algorithm) {
             Either::Right(Either::Right(KeySigner::new(&self.sha512, rng)?))
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         })
     }
 }
@@ -237,7 +237,7 @@ impl RsaKeys<RSA2048> {
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-    ) -> Result<RsaSigner<'k, RSA2048, 256>, PkixError> {
+    ) -> Result<RsaSigner<'k, RSA2048, 256>, PKIXError> {
         type K = RSA2048;
         const N: usize = 256;
         Ok(if names::<Pkcs1<K, SHA224>, N>(algorithm) {
@@ -265,7 +265,7 @@ impl RsaKeys<RSA2048> {
         } else if names::<Pss<K, SHA512>, N>(algorithm) {
             Either::Right(Either::Right(Either::Right(KeySigner::new(&self.pss_sha512, rng)?)))
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         })
     }
 }
@@ -289,7 +289,7 @@ impl RsaKeys<RSA3072> {
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-    ) -> Result<RsaSigner<'k, RSA3072, 384>, PkixError> {
+    ) -> Result<RsaSigner<'k, RSA3072, 384>, PKIXError> {
         type K = RSA3072;
         const N: usize = 384;
         Ok(if names::<Pkcs1<K, SHA224>, N>(algorithm) {
@@ -317,7 +317,7 @@ impl RsaKeys<RSA3072> {
         } else if names::<Pss<K, SHA512>, N>(algorithm) {
             Either::Right(Either::Right(Either::Right(KeySigner::new(&self.pss_sha512, rng)?)))
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         })
     }
 }
@@ -341,7 +341,7 @@ impl RsaKeys<RSA4096> {
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-    ) -> Result<RsaSigner<'k, RSA4096, 512>, PkixError> {
+    ) -> Result<RsaSigner<'k, RSA4096, 512>, PKIXError> {
         type K = RSA4096;
         const N: usize = 512;
         Ok(if names::<Pkcs1<K, SHA224>, N>(algorithm) {
@@ -369,7 +369,7 @@ impl RsaKeys<RSA4096> {
         } else if names::<Pss<K, SHA512>, N>(algorithm) {
             Either::Right(Either::Right(Either::Right(KeySigner::new(&self.pss_sha512, rng)?)))
         } else {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         })
     }
 }
@@ -552,7 +552,7 @@ impl ContentSigner for AnyKeySigner<'_> {
         }
     }
 
-    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PkixError> {
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         match self.0 {
             #[cfg(feature = "ecdsa")]
             Signer::P256(signer) => signer.do_final_out(out),
@@ -587,7 +587,7 @@ impl ContentSigner for AnyKeySigner<'_> {
         }
     }
 
-    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         match &self.0 {
             #[cfg(feature = "ecdsa")]
             Signer::P256(signer) => signer.digest_algorithm_identifier(),
@@ -626,7 +626,7 @@ impl ContentSigner for AnyKeySigner<'_> {
         &self,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         match &self.0 {
             #[cfg(feature = "ecdsa")]
             Signer::P256(signer) => signer.content_digest_out(content, out),
@@ -688,19 +688,19 @@ pub struct AnyPrivateKey {
 
 impl AnyPrivateKey {
     /// The key in `info`, read as its key type's
-    /// [`Pkcs8PrivateKey`](crate::pkcs::algorithms::Pkcs8PrivateKey) reads it.
+    /// [`PKCS8PrivateKey`](crate::pkcs::algorithms::PKCS8PrivateKey) reads it.
     ///
     /// # Errors
-    /// [`PkixError::UnsupportedKeyAlgorithm`] if the algorithm, curve or RSA modulus size is
+    /// [`PKIXError::UnsupportedKeyAlgorithm`] if the algorithm, curve or RSA modulus size is
     /// not one of those listed, and otherwise as the key type's reading.
-    pub fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PkixError> {
+    pub fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
         let algorithm = &info.private_key_algorithm.algorithm;
         #[cfg(feature = "ecdsa")]
         if *algorithm == oid::ID_EC_PUBLIC_KEY {
-            let Some(AlgorithmParameters::Oid(curve)) = &info.private_key_algorithm.parameters
+            let Some(AlgorithmParameters::OID(curve)) = &info.private_key_algorithm.parameters
             else {
                 // Explicit or implicit parameters: not a curve that is listed.
-                return Err(PkixError::UnsupportedKeyAlgorithm);
+                return Err(PKIXError::UnsupportedKeyAlgorithm);
             };
             return Ok(AnyPrivateKey {
                 keys: if *curve == P256::OID {
@@ -718,7 +718,7 @@ impl AnyPrivateKey {
                 } else if *curve == Bp512r1::OID {
                     Keys::Bp512r1(EcKeys::from_info(info)?)
                 } else {
-                    return Err(PkixError::UnsupportedKeyAlgorithm);
+                    return Err(PKIXError::UnsupportedKeyAlgorithm);
                 },
             });
         }
@@ -752,11 +752,11 @@ impl AnyPrivateKey {
                 256 => Keys::Rsa2048(RsaKeys::<RSA2048>::from_components(&components(info)?)),
                 384 => Keys::Rsa3072(RsaKeys::<RSA3072>::from_components(&components(info)?)),
                 512 => Keys::Rsa4096(RsaKeys::<RSA4096>::from_components(&components(info)?)),
-                _ => return Err(PkixError::UnsupportedKeyAlgorithm),
+                _ => return Err(PKIXError::UnsupportedKeyAlgorithm),
             };
             return Ok(AnyPrivateKey { keys });
         }
-        Err(PkixError::UnsupportedKeyAlgorithm)
+        Err(PKIXError::UnsupportedKeyAlgorithm)
     }
 
     /// The key's algorithm, as its `PrivateKeyInfo` and its certificate carry it.
@@ -765,7 +765,7 @@ impl AnyPrivateKey {
         fn ec<C: NamedCurve>() -> AlgorithmIdentifier<'static> {
             AlgorithmIdentifier {
                 algorithm: oid::ID_EC_PUBLIC_KEY,
-                parameters: Some(AlgorithmParameters::Oid(C::OID)),
+                parameters: Some(AlgorithmParameters::OID(C::OID)),
             }
         }
         match &self.keys {
@@ -821,14 +821,14 @@ impl AnyPrivateKey {
     /// and it may be empty for one.
     ///
     /// # Errors
-    /// [`PkixError::AlgorithmMismatch`] if the key does not sign under `algorithm`, and
-    /// [`PkixError::Signature`] if it refuses to make a signer.
+    /// [`PKIXError::AlgorithmMismatch`] if the key does not sign under `algorithm`, and
+    /// [`PKIXError::Signature`] if it refuses to make a signer.
     pub fn signer<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &'k mut dyn RNG,
         scratch: &'k mut [u8],
-    ) -> Result<AnyKeySigner<'k>, PkixError> {
+    ) -> Result<AnyKeySigner<'k>, PKIXError> {
         let _ = &scratch;
         Ok(AnyKeySigner(match &self.keys {
             #[cfg(feature = "ecdsa")]
@@ -872,7 +872,7 @@ impl AnyPrivateKey {
             #[cfg(feature = "rsa")]
             Keys::Rsa4096(keys) => Signer::Rsa4096(keys.signer(algorithm, rng)?),
             #[cfg(any(feature = "eddsa", feature = "mldsa"))]
-            _ => return Err(PkixError::AlgorithmMismatch),
+            _ => return Err(PKIXError::AlgorithmMismatch),
         }))
     }
 }
@@ -924,7 +924,7 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
         rng: &mut dyn RNG,
         message: &[u8],
         signature: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         // An Edwards-curve key signs the message where it is; its signer would gather it.
         #[cfg(feature = "eddsa")]
         {
@@ -940,7 +940,7 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
                     key.sign_deterministic_out(message, Ed448::no_context(), &mut value)?;
                     return Ed448::signature_value_out(&value, signature);
                 }
-                Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PkixError::AlgorithmMismatch),
+                Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PKIXError::AlgorithmMismatch),
                 _ => {}
             }
         }
@@ -958,7 +958,7 @@ impl crate::operator::StreamingPrivateKeyHandle for AnyPrivateKey {
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &'k mut dyn RNG,
         scratch: &'k mut [u8],
-    ) -> Result<AnyKeySigner<'k>, PkixError> {
+    ) -> Result<AnyKeySigner<'k>, PKIXError> {
         AnyPrivateKey::signer(self, algorithm, rng, scratch)
     }
 }

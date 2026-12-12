@@ -13,7 +13,7 @@ use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
 use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, Config, ErrorKind, decode_from_slice};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
@@ -107,13 +107,13 @@ fn x25519_and_x448_keys_openssl_made_are_read_and_written() {
 fn what_is_refused() {
     let p256 = data("ec-p256");
     let info = PrivateKeyInfo::from_der(&p256).unwrap();
-    assert_eq!(info.key::<ECDSAPrivateKey<P384, SHA256>>(), Err(PkixError::AlgorithmMismatch));
-    assert_eq!(info.key::<ECCDHPrivateKey<Bp256r1>>(), Err(PkixError::AlgorithmMismatch));
-    assert_eq!(info.key::<X25519PrivateKey>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(info.key::<ECDSAPrivateKey<P384, SHA256>>(), Err(PKIXError::AlgorithmMismatch));
+    assert_eq!(info.key::<ECCDHPrivateKey<Bp256r1>>(), Err(PKIXError::AlgorithmMismatch));
+    assert_eq!(info.key::<X25519PrivateKey>(), Err(PKIXError::AlgorithmMismatch));
     let x25519 = data("x25519");
     let x = PrivateKeyInfo::from_der(&x25519).unwrap();
-    assert_eq!(x.key::<X448PrivateKey>(), Err(PkixError::AlgorithmMismatch));
-    assert_eq!(x.key::<ECCDHPrivateKey<P256>>(), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(x.key::<X448PrivateKey>(), Err(PKIXError::AlgorithmMismatch));
+    assert_eq!(x.key::<ECCDHPrivateKey<P256>>(), Err(PKIXError::AlgorithmMismatch));
 
     // The last octet of the DER is the last of the public point.
     let mut other = p256.clone();
@@ -121,11 +121,11 @@ fn what_is_refused() {
     let info = PrivateKeyInfo::from_der(&other).unwrap();
     assert!(matches!(
         info.key::<ECDSAPrivateKey<P256, SHA256>>(),
-        Err(PkixError::Signature(SignatureError::DecodingError(_)))
+        Err(PKIXError::Signature(SignatureError::DecodingError(_)))
     ));
     assert!(matches!(
         info.key::<ECCDHPrivateKey<P256>>(),
-        Err(PkixError::KeyAgreement(KeyAgreementError::DecodingError(_)))
+        Err(PKIXError::KeyAgreement(KeyAgreementError::DecodingError(_)))
     ));
 
     // A public key in the PrivateKeyInfo that is another key's.
@@ -138,7 +138,7 @@ fn what_is_refused() {
     let info = info.with_public_key(stranger.subject_public_key.clone());
     assert!(matches!(
         info.key::<X25519PrivateKey>(),
-        Err(PkixError::KeyAgreement(KeyAgreementError::DecodingError(_)))
+        Err(PKIXError::KeyAgreement(KeyAgreementError::DecodingError(_)))
     ));
 
     // A key that was never filled is not written, and a short scratch is refused.
@@ -146,12 +146,12 @@ fn what_is_refused() {
     let mut scratch = [0xA5u8; 256];
     assert!(matches!(
         empty.to_private_key_info(&mut scratch),
-        Err(PkixError::InvalidForCreation(_))
+        Err(PKIXError::InvalidForCreation(_))
     ));
     assert_eq!(scratch, [0u8; 256]);
     assert!(matches!(
         X448PrivateKey::zeroized().to_private_key_info(&mut scratch),
-        Err(PkixError::InvalidForCreation(_))
+        Err(PKIXError::InvalidForCreation(_))
     ));
     // Short of the raw key, and short of the ECPrivateKey beside it: either way what is
     // asked for is the scratch the type names.
@@ -161,14 +161,14 @@ fn what_is_refused() {
     assert_eq!(P256_SCRATCH, 2 * (32 + 65) + 30);
     for short in [90, 200] {
         scratch.fill(0xA5);
-        let Err(PkixError::Asn1(error)) = key.to_private_key_info(&mut scratch[..short]) else {
+        let Err(PKIXError::ASN1(error)) = key.to_private_key_info(&mut scratch[..short]) else {
             panic!("a short scratch")
         };
         assert_eq!(*error.kind(), ErrorKind::InsufficientSize { required: P256_SCRATCH });
         assert_eq!(scratch[..short], [0u8; 256][..short]);
     }
     let x: X25519PrivateKey = PrivateKeyInfo::from_der(&x25519).unwrap().key().unwrap();
-    let Err(PkixError::Asn1(error)) = x.to_private_key_info(&mut scratch[..33]) else {
+    let Err(PKIXError::ASN1(error)) = x.to_private_key_info(&mut scratch[..33]) else {
         panic!("a short scratch")
     };
     assert_eq!(*error.kind(), ErrorKind::InsufficientSize { required: 34 });
@@ -226,17 +226,17 @@ fn the_ec_private_key_s_fields() {
         let agreeing = info.key::<ECCDHPrivateKey<P256>>();
         assert_eq!(signing.is_ok(), agreeing.is_ok());
         match (&signing, &agreeing) {
-            (Err(PkixError::AlgorithmMismatch), Err(e)) => {
-                assert_eq!(*e, PkixError::AlgorithmMismatch)
+            (Err(PKIXError::AlgorithmMismatch), Err(e)) => {
+                assert_eq!(*e, PKIXError::AlgorithmMismatch)
             }
-            (Err(PkixError::Asn1(_)), Err(e)) => assert!(matches!(e, PkixError::Asn1(_))),
+            (Err(PKIXError::ASN1(_)), Err(e)) => assert!(matches!(e, PKIXError::ASN1(_))),
             (Err(e), Err(f)) => {
                 assert!(
-                    matches!(e, PkixError::Signature(SignatureError::DecodingError(_))),
+                    matches!(e, PKIXError::Signature(SignatureError::DecodingError(_))),
                     "{e:?}"
                 );
                 assert!(
-                    matches!(f, PkixError::KeyAgreement(KeyAgreementError::DecodingError(_))),
+                    matches!(f, PKIXError::KeyAgreement(KeyAgreementError::DecodingError(_))),
                     "{f:?}"
                 );
             }
@@ -269,29 +269,29 @@ fn the_ec_private_key_s_fields() {
         (Some(&other), Some(&point)),
     ] {
         let key = ec_private_key(1, &scalar, None, inner.map(|point| (0, &point[..])));
-        assert!(matches!(read(&key, outer), Err(PkixError::Signature(_))));
+        assert!(matches!(read(&key, outer), Err(PKIXError::Signature(_))));
     }
     // Another version, another curve, unused bits, and a scalar that is not the curve's
     // length or is not below its order.
     assert!(matches!(
         read(&ec_private_key(2, &scalar, None, None), None),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
     assert_eq!(
         read(&ec_private_key(1, &scalar, Some(&P384_OID), None), None),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
     assert!(matches!(
         read(&ec_private_key(1, &scalar, None, Some((1, &point))), None),
-        Err(PkixError::Signature(_))
+        Err(PKIXError::Signature(_))
     ));
     for bad in [&scalar[1..], &[0xFF; 32][..], &[0u8; 32][..], &[0u8; 33][..]] {
         assert!(matches!(
             read(&ec_private_key(1, bad, None, None), None),
-            Err(PkixError::Signature(_))
+            Err(PKIXError::Signature(_))
         ));
     }
-    assert!(matches!(read(&definite[..definite.len() - 1], None), Err(PkixError::Asn1(_))));
+    assert!(matches!(read(&definite[..definite.len() - 1], None), Err(PKIXError::ASN1(_))));
 }
 
 /// A public key beside an X448 key that is another key's.
@@ -307,6 +307,6 @@ fn an_x448_key_with_another_keys_public_key_is_refused() {
     let stranger = stranger.to_spki(&mut spki).unwrap().subject_public_key.clone();
     assert!(matches!(
         info.with_public_key(stranger).key::<X448PrivateKey>(),
-        Err(PkixError::KeyAgreement(KeyAgreementError::DecodingError(_)))
+        Err(PKIXError::KeyAgreement(KeyAgreementError::DecodingError(_)))
     ));
 }

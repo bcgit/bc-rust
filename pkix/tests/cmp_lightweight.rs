@@ -16,12 +16,12 @@ use bouncycastle_pkix::cmp::lightweight::{
     implicit_confirm, issued_certificate, single_request,
 };
 use bouncycastle_pkix::cmp::{
-    CertOrEncCert, CertRepMessage, CertResponse, CertifiedKeyPair, CmpError, ErrorMsgContent,
+    CMPError, CertOrEncCert, CertRepMessage, CertResponse, CertifiedKeyPair, ErrorMsgContent,
     PKIBody, PKIFailureInfo, PKIHeader, PKIMessage, PKIMessageBuilder, PKIStatus, PKIStatusInfo,
     Pvno,
 };
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
-use bouncycastle_pkix::operator::mac::{PasswordBasedMacCalculator, PasswordMacVerifierProvider};
+use bouncycastle_pkix::operator::mac::{PasswordBasedMACCalculator, PasswordMACVerifierProvider};
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{Certificate, GeneralName, NameBuilder};
@@ -60,13 +60,13 @@ fn cert_req_msg(pk: &Pk, sk: &Sk, id: u8, with_subject: bool) -> Vec<u8> {
     }
 }
 
-fn fail_info(result: Result<(), CmpError>) -> u32 {
+fn fail_info(result: Result<(), CMPError>) -> u32 {
     fail_info2(result)
 }
 
-fn fail_info2<T: core::fmt::Debug>(result: Result<T, CmpError>) -> u32 {
+fn fail_info2<T: core::fmt::Debug>(result: Result<T, CMPError>) -> u32 {
     match result {
-        Err(CmpError::Validation { fail_info, .. }) => fail_info,
+        Err(CMPError::Validation { fail_info, .. }) => fail_info,
         other => panic!("{other:?}"),
     }
 }
@@ -181,7 +181,7 @@ fn an_enrolment_under_a_shared_secret_with_implicit_confirmation() {
     let ca_name = general_name(&mut ca_name, "the CA");
     let info = [implicit_confirm()];
     let mac = |scratch| {
-        PasswordBasedMacCalculator::<SHA256>::new(&secret, &[5; 16], 1000, scratch).unwrap()
+        PasswordBasedMACCalculator::<SHA256>::new(&secret, &[5; 16], 1000, scratch).unwrap()
     };
 
     let mut ee = Transaction::start(&mut rng).unwrap();
@@ -197,7 +197,7 @@ fn an_enrolment_under_a_shared_secret_with_implicit_confirmation() {
         .unwrap();
 
     let received = PKIMessage::from_der(&ir).unwrap();
-    received.verify_mac(&PasswordMacVerifierProvider::new(&secret)).unwrap();
+    received.verify_mac(&PasswordMACVerifierProvider::new(&secret)).unwrap();
     let ca = Transaction::accept_request(&received, &mut rng).unwrap();
     single_request(&received).unwrap();
     assert!(lightweight::has_implicit_confirm(&received).unwrap());
@@ -223,7 +223,7 @@ fn an_enrolment_under_a_shared_secret_with_implicit_confirmation() {
     let ip = PKIMessageBuilder::new(header, body).protect_mac(mac(&mut scratch)).unwrap();
 
     let received = PKIMessage::from_der(&ip).unwrap();
-    received.verify_mac(&PasswordMacVerifierProvider::new(&secret)).unwrap();
+    received.verify_mac(&PasswordMACVerifierProvider::new(&secret)).unwrap();
     ee.accept(&received).unwrap();
     let issued = issued_certificate(&received, EnrolmentRequest::ir).unwrap();
     assert!(issued.with_mods && issued.implicit_confirm);
@@ -302,7 +302,7 @@ fn a_transaction_refuses_what_section_3_5_lists() {
     assert_eq!(fail_info(unprotected(PKIBody::pkiconf(Null))), PKIFailureInfo::badMessageCheck);
     let mut bits = [0u8; 8];
     let error = error_body(
-        &CmpError::Validation { fail_info: PKIFailureInfo::badPOP, what: "the proof" },
+        &CMPError::Validation { fail_info: PKIFailureInfo::badPOP, what: "the proof" },
         &mut bits,
     )
     .unwrap();
@@ -363,7 +363,7 @@ fn requests_and_responses_the_profile_does_not_allow() {
     assert!(matches!(
         PKIMessageBuilder::new(header(), PKIBody::ir(CertReqMessages::from_slice(&[])))
             .encode_out(&mut out),
-        Err(CmpError::Asn1(_))
+        Err(CMPError::ASN1(_))
     ));
     let len = PKIMessageBuilder::new(header(), PKIBody::genm(SequenceOf::from_slice(&[])))
         .encode_out(&mut out)
@@ -372,7 +372,7 @@ fn requests_and_responses_the_profile_does_not_allow() {
     let at = out[..len].iter().rposition(|b| *b == 0xB5).unwrap();
     assert_eq!(out[at..len], [0xB5, 0x02, 0x30, 0x00]);
     out[at] = 0xA0;
-    assert!(matches!(PKIMessage::from_der(&out[..len]), Err(CmpError::Asn1(_))));
+    assert!(matches!(PKIMessage::from_der(&out[..len]), Err(CMPError::ASN1(_))));
     assert_eq!(request_info(PKIBody::pkiconf(Null)), PKIFailureInfo::badRequest);
 
     // Responses.
@@ -410,8 +410,8 @@ fn requests_and_responses_the_profile_does_not_allow() {
     assert_eq!(outcome(&[response(1, PKIStatus::accepted, pair())], p10cr), Ok(true));
     bad_format(outcome(&[response(1, PKIStatus::accepted, pair())], cr));
     bad_format(outcome(&[response(0, PKIStatus::accepted, pair())], p10cr));
-    assert_eq!(outcome(&[response(0, PKIStatus::rejection, None)], cr), Err(CmpError::Rejected));
-    assert_eq!(outcome(&[response(0, PKIStatus::waiting, None)], cr), Err(CmpError::Waiting));
+    assert_eq!(outcome(&[response(0, PKIStatus::rejection, None)], cr), Err(CMPError::Rejected));
+    assert_eq!(outcome(&[response(0, PKIStatus::waiting, None)], cr), Err(CMPError::Waiting));
     bad_format(outcome(&[response(0, PKIStatus::accepted, None)], cr));
     bad_format(outcome(&[response(0, PKIStatus::keyUpdateWarning, pair())], cr));
     bad_format(outcome(&[], cr));
@@ -451,8 +451,8 @@ fn requests_and_responses_the_profile_does_not_allow() {
         let info = PKIStatusInfo { status, status_string: None, fail_info: None };
         outcome_in(PKIBody::error(ErrorMsgContent::new(info)), ir)
     };
-    assert_eq!(error(PKIStatus::rejection), Err(CmpError::Rejected));
-    assert_eq!(error(PKIStatus::waiting), Err(CmpError::Waiting));
+    assert_eq!(error(PKIStatus::rejection), Err(CMPError::Rejected));
+    assert_eq!(error(PKIStatus::waiting), Err(CMPError::Waiting));
     assert_eq!(fail_info2(outcome_in(PKIBody::pkiconf(Null), ir)), PKIFailureInfo::badRequest);
 
     // The confirmation repeats the response's certReqId.
@@ -547,7 +547,7 @@ fn implicit_confirm_is_null() {
 
 #[test]
 fn an_error_body_carries_the_failure_bit() {
-    let bits_of = |error: &CmpError| {
+    let bits_of = |error: &CMPError| {
         let mut scratch = [0u8; 8];
         let PKIBody::error(content) = error_body(error, &mut scratch).unwrap() else {
             unreachable!()
@@ -555,18 +555,18 @@ fn an_error_body_carries_the_failure_bit() {
         assert_eq!(content.pki_status_info.status, PKIStatus::rejection);
         content.pki_status_info.fail_info.unwrap().bits()
     };
-    let validation = CmpError::Validation { fail_info: PKIFailureInfo::badSenderNonce, what: "" };
+    let validation = CMPError::Validation { fail_info: PKIFailureInfo::badSenderNonce, what: "" };
     assert_eq!(bits_of(&validation), PKIFailureInfo::badSenderNonce);
-    assert_eq!(bits_of(&CmpError::NotProtected), PKIFailureInfo::badMessageCheck);
-    let mismatch = CmpError::Operator(bouncycastle_pkix::PkixError::AlgorithmMismatch);
+    assert_eq!(bits_of(&CMPError::NotProtected), PKIFailureInfo::badMessageCheck);
+    let mismatch = CMPError::Operator(bouncycastle_pkix::PKIXError::AlgorithmMismatch);
     assert_eq!(bits_of(&mismatch), PKIFailureInfo::badAlg);
-    let policy = CmpError::Operator(bouncycastle_pkix::PkixError::NotAcceptedByPolicy);
+    let policy = CMPError::Operator(bouncycastle_pkix::PKIXError::NotAcceptedByPolicy);
     assert_eq!(bits_of(&policy), PKIFailureInfo::badMessageCheck);
     // A bit the syntax does not name cannot be sent.
     let mut scratch = [0u8; 8];
-    let unnamed = CmpError::Validation { fail_info: 1 << 27, what: "" };
-    assert!(matches!(error_body(&unnamed, &mut scratch), Err(CmpError::InvalidForCreation(_))));
-    assert_eq!(bits_of(&CmpError::Rejected), PKIFailureInfo::systemFailure);
+    let unnamed = CMPError::Validation { fail_info: 1 << 27, what: "" };
+    assert!(matches!(error_body(&unnamed, &mut scratch), Err(CMPError::InvalidForCreation(_))));
+    assert_eq!(bits_of(&CMPError::Rejected), PKIFailureInfo::systemFailure);
     let asn1 = PKIMessage::from_der(&[0x30]).unwrap_err();
     assert_eq!(bits_of(&asn1), PKIFailureInfo::badDataFormat);
 }

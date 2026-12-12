@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Atv<'a> {
-    oid: Oid<'a>,
+    oid: OID<'a>,
     value: Any<'a>,
 }
 
@@ -284,7 +284,7 @@ fn indefinite_lengths() {
 #[test]
 fn eoc_and_depth() {
     let e = SliceReader::new(leak(hex("00 00")), &Config::BER).read::<Any>().unwrap_err();
-    assert_eq!((e.kind(), e.offset()), (&ErrorKind::UnexpectedEoc, 0));
+    assert_eq!((e.kind(), e.offset()), (&ErrorKind::UnexpectedEOC, 0));
     let mut data = Vec::new();
     for _ in 0..40 {
         data.extend([0x30, 0x80]);
@@ -350,17 +350,17 @@ fn tighten_rules_on_reader() {
     let mut r = SliceReader::new(bytes, &Config::BER);
     let e = r
         .read_sequence(|s| {
-            s.tighten_rules(Rules::Der, |s| s.read_set(|set| set.read::<Any>().map(drop)))
+            s.tighten_rules(Rules::DER, |s| s.read_set(|set| set.read::<Any>().map(drop)))
         })
         .unwrap_err();
     assert_eq!(e.kind(), &ErrorKind::NonMinimalLength);
     // The rules revert afterwards.
     let mut r = SliceReader::new(leak(hex("04 81 00")), &Config::BER);
-    r.tighten_rules(Rules::Der, |_| Ok(())).unwrap();
+    r.tighten_rules(Rules::DER, |_| Ok(())).unwrap();
     assert!(r.read::<OctetString>().is_ok());
     let mut r = SliceReader::new(&[], &Config::DER);
     assert_eq!(
-        r.tighten_rules(Rules::Ber, |_| Ok(())).unwrap_err().kind(),
+        r.tighten_rules(Rules::BER, |_| Ok(())).unwrap_err().kind(),
         &ErrorKind::RulesLoosened
     );
 }
@@ -400,7 +400,7 @@ fn containing_decodes_nested_der() {
 
 struct Defined;
 impl DefinedBySet for Defined {
-    fn decode_defined<'a>(id: &Oid<'_>, value: Any<'a>) -> Result<Option<Self>, Error> {
+    fn decode_defined<'a>(id: &OID<'_>, value: Any<'a>) -> Result<Option<Self>, Error> {
         if id.as_bytes() == [0x2A] && value.tag() == Tag::NULL {
             Ok(Some(Defined))
         } else {
@@ -411,10 +411,10 @@ impl DefinedBySet for Defined {
 
 #[test]
 fn defined_by_set() {
-    let oid = Oid::new(&[0x2A]).unwrap();
+    let oid = OID::new(&[0x2A]).unwrap();
     let any = dec::<Any>(h("05 00"), &Config::DER).unwrap();
     assert!(Defined::decode_defined(&oid, any.clone()).unwrap().is_some());
-    let other = Oid::new(&[0x2B]).unwrap();
+    let other = OID::new(&[0x2B]).unwrap();
     assert!(Defined::decode_defined(&other, any).unwrap().is_none());
 }
 
@@ -452,7 +452,7 @@ fn tag_list_overflow_is_none() {
 }
 
 fn codec_round_trip<'a, T: ContentCodec<'a>>(bytes: &'a [u8]) -> Result<(), TestCaseError> {
-    if let Ok(value) = T::decode_content(bytes, Rules::Der) {
+    if let Ok(value) = T::decode_content(bytes, Rules::DER) {
         let mut out = vec![0u8; bytes.len() + 4];
         prop_assert_eq!(value.content_len(), bytes.len());
         let n = value.encode_content(&mut out).unwrap();
@@ -465,7 +465,7 @@ fn codec_round_trip<'a, T: ContentCodec<'a>>(bytes: &'a [u8]) -> Result<(), Test
             prop_assert!(insufficient);
         }
     }
-    let _ = T::decode_content(bytes, Rules::Ber);
+    let _ = T::decode_content(bytes, Rules::BER);
     Ok(())
 }
 
@@ -480,20 +480,20 @@ proptest! {
         codec_round_trip::<Int>(&bytes)?;
         codec_round_trip::<Enumerated>(&bytes)?;
         codec_round_trip::<Null>(&bytes)?;
-        codec_round_trip::<Oid>(&bytes)?;
-        codec_round_trip::<RelOid>(&bytes)?;
+        codec_round_trip::<OID>(&bytes)?;
+        codec_round_trip::<RelativeOID>(&bytes)?;
         codec_round_trip::<BitString>(&bytes)?;
         codec_round_trip::<NamedBits>(&bytes)?;
         codec_round_trip::<OctetString>(&bytes)?;
         codec_round_trip::<TeletexString>(&bytes)?;
-        codec_round_trip::<BmpString>(&bytes)?;
+        codec_round_trip::<BMPString>(&bytes)?;
         codec_round_trip::<UniversalString>(&bytes)?;
-        codec_round_trip::<UtcTime>(&bytes)?;
+        codec_round_trip::<UTCTime>(&bytes)?;
         codec_round_trip::<GeneralizedTime>(&bytes)?;
         for t in [&bytes, &text] {
-            codec_round_trip::<Utf8String>(t)?;
+            codec_round_trip::<UTF8String>(t)?;
             codec_round_trip::<PrintableString>(t)?;
-            codec_round_trip::<Ia5String>(t)?;
+            codec_round_trip::<IA5String>(t)?;
             codec_round_trip::<VisibleString>(t)?;
             codec_round_trip::<NumericString>(t)?;
         }
@@ -531,7 +531,7 @@ proptest! {
             let _ = r.read_sequence(|s| { while !s.is_empty() { s.read::<Any>()?; } Ok(()) });
             let _ = SliceReader::new(&bytes, &config).read::<Name>();
             let _ = SliceReader::new(&bytes, &config).read::<BitString>();
-            let _ = SliceReader::new(&bytes, &config).read::<UtcTime>();
+            let _ = SliceReader::new(&bytes, &config).read::<UTCTime>();
             let _ = SliceReader::new(&bytes, &config).read::<u64>();
             let mut r = SliceReader::new(&bytes, &config);
             let _ = r.read_unknown();

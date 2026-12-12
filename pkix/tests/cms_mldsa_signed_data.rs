@@ -10,9 +10,9 @@ use bouncycastle_core::signature_key::VerifyingKey;
 use bouncycastle_core::traits::{AlgorithmOID, HashOneShot, PublicKey};
 use bouncycastle_digest::sha2::{SHA384, SHA512};
 use bouncycastle_pkix::asn1::{Encode, encode_to_slice};
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignerIdentifier, oid};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
-use bouncycastle_pkix::operator::PkixSignatureAlgorithm;
+use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate};
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44PublicKey, MLDSA65, MLDSA65_PK_LEN,
@@ -22,7 +22,7 @@ use common::{seq, set, tlv};
 
 fn check<A, PK, const SIG_LEN: usize, const PK_LEN: usize>(n: u8)
 where
-    A: PkixSignatureAlgorithm<SIG_LEN>,
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
     PK: VerifyingKey<A, SIG_LEN> + PublicKey<PK_LEN>,
 {
     let Some((der, cert_der)) = common::mldsa_vector(n) else { return };
@@ -88,15 +88,15 @@ where
     other_content[0] ^= 0x01;
     assert_eq!(
         signer.verify::<SHA512, _>(e_content_type, &other_content, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::MessageDigestMismatch)
+        Err(CMSError::MessageDigestMismatch)
     );
     assert_eq!(
         signer.verify::<SHA512, _>(&oid::ID_SIGNED_DATA, content, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::ContentTypeMismatch)
+        Err(CMSError::ContentTypeMismatch)
     );
     assert_eq!(
         signer.verify::<SHA384, _>(e_content_type, content, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     );
     // A flipped bit of the signature, which sits at the end of the message.
     let mut bad = der.clone();
@@ -105,7 +105,7 @@ where
     let bad_signer = bad_signer.signers().next().unwrap().unwrap();
     assert!(matches!(
         bad_signer.verify::<SHA512, _>(e_content_type, content, &KeyVerifierProvider::new(&pk)),
-        Err(CmsError::Signature(_))
+        Err(CMSError::Signature(_))
     ));
     // A flipped bit inside the signed attributes (the first content octet).
     let mut bad = der.clone();
@@ -159,7 +159,7 @@ fn the_signature_algorithm_must_match_the_key() {
             signed.content().unwrap(),
             &KeyVerifierProvider::new(&pk44)
         ),
-        Err(CmsError::SignatureAlgorithmMismatch)
+        Err(CMSError::SignatureAlgorithmMismatch)
     );
 }
 

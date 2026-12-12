@@ -3,18 +3,18 @@
 
 use crate::asn1::{
     Any, Asn1, BitString, Config, Encode, EncodeValue, Error, ErrorKind, Explicit, FixedTag,
-    GeneralizedTime, Implicit, OctetString, Oid, SequenceOf, SetOf, SetOfIter, SliceReader, Tag,
+    GeneralizedTime, Implicit, OID, OctetString, SequenceOf, SetOf, SetOfIter, SliceReader, Tag,
     Writer, encode_to_slice,
 };
 use crate::operator::{
-    InputDecryptor, InputDecryptorProvider, KemEncryptedKey, KemKeyUnwrapper, KemKeyWrapper,
+    InputDecryptor, InputDecryptorProvider, KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper,
     KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper, KeyUnwrapper, KeyWrapper,
     OutputEncryptor, zeroized_on_error,
 };
 use crate::scratch::Scratch;
 use crate::x509::{AlgorithmIdentifier, Certificate, CertificateList};
 
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_DATA, ID_ENVELOPED_DATA, ID_ORI_KEM};
 use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
 use crate::cms::signed_data::ORDER_KEPT;
@@ -35,11 +35,11 @@ impl<'a> ContentInfo<'a> {
     /// The content as enveloped-data.
     ///
     /// # Errors
-    /// [`CmsError::NotEnvelopedData`] if `contentType` is not `id-envelopedData`,
-    /// [`CmsError::Asn1`] if the content is not an `EnvelopedData`.
-    pub fn enveloped_data(&self) -> Result<EnvelopedData<'a>, CmsError> {
+    /// [`CMSError::NotEnvelopedData`] if `contentType` is not `id-envelopedData`,
+    /// [`CMSError::ASN1`] if the content is not an `EnvelopedData`.
+    pub fn enveloped_data(&self) -> Result<EnvelopedData<'a>, CMSError> {
         if self.content_type != ID_ENVELOPED_DATA {
-            return Err(CmsError::NotEnvelopedData);
+            return Err(CMSError::NotEnvelopedData);
         }
         let mut reader =
             SliceReader::with_base(self.content.raw(), self.content.header().offset(), &ORDER_KEPT);
@@ -84,7 +84,7 @@ pub struct OriginatorInfo<'a> {
 
 impl<'a> OriginatorInfo<'a> {
     /// The X.509 certificates of `certs`, in order, skipping the other certificate forms.
-    pub fn certificates(&self) -> impl Iterator<Item = Result<Certificate<'a>, CmsError>> + '_ {
+    pub fn certificates(&self) -> impl Iterator<Item = Result<Certificate<'a>, CMSError>> + '_ {
         self.certs.iter().flat_map(|set| set.iter()).filter_map(|choice| match choice {
             Ok(CertificateChoices::Certificate(cert)) => Some(Ok(cert)),
             Ok(CertificateChoices::Unknown(_)) => None,
@@ -93,9 +93,9 @@ impl<'a> OriginatorInfo<'a> {
     }
 
     /// The CRLs of `crls`, in order, skipping the other revocation formats.
-    pub fn crls(&self) -> impl Iterator<Item = Result<CertificateList<'a>, CmsError>> + '_ {
+    pub fn crls(&self) -> impl Iterator<Item = Result<CertificateList<'a>, CMSError>> + '_ {
         self.crls.iter().flat_map(|set| set.iter()).filter_map(|choice| match choice {
-            Ok(RevocationInfoChoice::Crl(crl)) => Some(Ok(crl)),
+            Ok(RevocationInfoChoice::CRL(crl)) => Some(Ok(crl)),
             Ok(RevocationInfoChoice::Unknown(_)) => None,
             Err(e) => Some(Err(e.into())),
         })
@@ -108,7 +108,7 @@ impl<'a> OriginatorInfo<'a> {
 #[derive(Asn1, Clone, Debug)]
 pub struct EncryptedContentInfo<'a> {
     /// The type of the content that was encrypted.
-    pub content_type: Oid<'a>,
+    pub content_type: OID<'a>,
     /// The content-encryption algorithm, with its parameters.
     pub content_encryption_algorithm: AlgorithmIdentifier<'a>,
     /// The encrypted content; absent when it is supplied by other means.
@@ -128,7 +128,7 @@ pub enum RecipientInfo<'a> {
     KeyTrans(KeyTransRecipientInfo<'a>),
     /// `kekri`: the key encrypted under a previously distributed key-encryption key.
     #[asn1(implicit = 2)]
-    Kek(KEKRecipientInfo<'a>),
+    KEK(KEKRecipientInfo<'a>),
     /// `kari [1] KeyAgreeRecipientInfo`: the key under a pairwise key the originator and
     /// the recipient agree on.
     #[asn1(implicit = 1)]
@@ -215,11 +215,11 @@ impl<'a> KeyAgreeRecipientInfo<'a> {
     /// The encrypted key of the recipient whose certificate `rid` names, if there is one.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if a `RecipientEncryptedKey` is malformed.
+    /// [`CMSError::ASN1`] if a `RecipientEncryptedKey` is malformed.
     pub fn encrypted_key_for(
         &self,
         rid: &RecipientIdentifier<'_>,
-    ) -> Result<Option<RecipientEncryptedKey<'a>>, CmsError> {
+    ) -> Result<Option<RecipientEncryptedKey<'a>>, CMSError> {
         for key in self.recipient_encrypted_keys.iter() {
             let key = key?;
             let named = match (&key.rid, rid) {
@@ -304,7 +304,7 @@ pub struct RecipientKeyIdentifier<'a> {
 #[derive(Asn1, Clone, Debug)]
 pub struct OtherRecipientInfo<'a> {
     /// The key management technique.
-    pub ori_type: Oid<'a>,
+    pub ori_type: OID<'a>,
     /// What the technique defines, as encoded.
     pub ori_value: Any<'a>,
 }
@@ -341,7 +341,7 @@ pub struct KEMRecipientInfo<'a> {
 /// An `ori` recipient of type `id-ori-kem`, as written.
 #[derive(Asn1)]
 struct KemOri<'a> {
-    ori_type: Oid<'a>,
+    ori_type: OID<'a>,
     ori_value: KEMRecipientInfo<'a>,
 }
 
@@ -350,9 +350,9 @@ impl<'a> RecipientInfo<'a> {
     /// any other recipient.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if the value is not a `KEMRecipientInfo`, or its version is not 0
+    /// [`CMSError::ASN1`] if the value is not a `KEMRecipientInfo`, or its version is not 0
     /// or its `kekLength` is 0.
-    pub fn kem(&self) -> Result<Option<KEMRecipientInfo<'a>>, CmsError> {
+    pub fn kem(&self) -> Result<Option<KEMRecipientInfo<'a>>, CMSError> {
         let RecipientInfo::Other(other) = self else { return Ok(None) };
         if other.ori_type != ID_ORI_KEM {
             return Ok(None);
@@ -370,7 +370,7 @@ impl<'a> RecipientInfo<'a> {
             RecipientInfo::KeyTrans(info) => {
                 Some((&info.key_encryption_algorithm, info.encrypted_key.as_bytes()))
             }
-            RecipientInfo::Kek(info) => {
+            RecipientInfo::KEK(info) => {
                 Some((&info.key_encryption_algorithm, info.encrypted_key.as_bytes()))
             }
             RecipientInfo::KeyAgree(_) | RecipientInfo::Other(_) | RecipientInfo::Unknown(_) => {
@@ -394,18 +394,18 @@ impl<'a> EnvelopedData<'a> {
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CMSError> {
         recipient_for(self.recipients(), rid)
     }
 
     /// The entry for the key-encryption key `key_identifier` names.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CMSError> {
         recipient_for_kek(self.recipients(), key_identifier)
     }
 
@@ -422,11 +422,11 @@ impl<'a> EnvelopedData<'a> {
     /// answering an untrusted sender must not report differently from a wrong key.
     ///
     /// # Errors
-    /// [`CmsError::UnsupportedRecipient`] for an entry that is not of the unwrapper's
+    /// [`CMSError::UnsupportedRecipient`] for an entry that is not of the unwrapper's
     /// kind, a key agreement entry with no encrypted key chosen or with an originator
     /// named by a certificate and not sent as a key, and an alternative that is not typed;
-    /// [`CmsError::NoEncryptedContent`] when the content is not in the message;
-    /// [`CmsError::Asn1`] with [`ErrorKind::ConstraintViolated`] for a key agreement entry
+    /// [`CMSError::NoEncryptedContent`] when the content is not in the message;
+    /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] for a key agreement entry
     /// whose version is not 3 or whose originator key is not whole octets, and
     /// [`RecipientInfo::kem`]'s for a KEM entry; and the unwrapper's, the provider's and
     /// the decryptor's errors.
@@ -436,7 +436,7 @@ impl<'a> EnvelopedData<'a> {
         unwrapper: &U,
         provider: &P,
         out: &mut [u8],
-    ) -> Result<usize, CmsError>
+    ) -> Result<usize, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
         P: InputDecryptorProvider,
@@ -458,7 +458,7 @@ impl<'a> EnvelopedData<'a> {
         recipient: &Recipient<'_>,
         unwrapper: &U,
         provider: &P,
-    ) -> Result<alloc::vec::Vec<u8>, CmsError>
+    ) -> Result<alloc::vec::Vec<u8>, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
         P: InputDecryptorProvider,
@@ -471,9 +471,9 @@ impl<'a> EnvelopedData<'a> {
         Ok(out)
     }
 
-    fn ciphertext(&self) -> Result<&'a [u8], CmsError> {
+    fn ciphertext(&self) -> Result<&'a [u8], CMSError> {
         let content = self.encrypted_content_info.encrypted_content.as_ref();
-        Ok(content.ok_or(CmsError::NoEncryptedContent)?.as_bytes())
+        Ok(content.ok_or(CMSError::NoEncryptedContent)?.as_bytes())
     }
 
     fn decrypt_with_key<P: InputDecryptorProvider>(
@@ -482,7 +482,7 @@ impl<'a> EnvelopedData<'a> {
         key: &[u8],
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let algorithm = &self.encrypted_content_info.content_encryption_algorithm;
         Ok(provider.get(algorithm, key)?.decrypt_out(ciphertext, out)?)
     }
@@ -493,21 +493,21 @@ impl<'a> EnvelopedData<'a> {
 pub(in crate::cms) fn recipient_key<U: KeyUnwrapper, T>(
     recipient: &RecipientInfo<'_>,
     unwrapper: &U,
-    use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-) -> Result<T, CmsError> {
-    let (algorithm, wrapped) = recipient.encrypted_key().ok_or(CmsError::UnsupportedRecipient)?;
+    use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+) -> Result<T, CMSError> {
+    let (algorithm, wrapped) = recipient.encrypted_key().ok_or(CMSError::UnsupportedRecipient)?;
     let unwrap = |staging: &mut [u8]| Ok(unwrapper.unwrap_out(algorithm, wrapped, staging)?);
     with_key(wrapped.len(), unwrap, use_key)
 }
 
 /// As [`recipient_key`], for a KEM recipient.
-pub(in crate::cms) fn kem_recipient_key<U: KemKeyUnwrapper, T>(
+pub(in crate::cms) fn kem_recipient_key<U: KEMKeyUnwrapper, T>(
     recipient: &RecipientInfo<'_>,
     unwrapper: &U,
-    use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-) -> Result<T, CmsError> {
-    let info = recipient.kem()?.ok_or(CmsError::UnsupportedRecipient)?;
-    let encrypted = KemEncryptedKey {
+    use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+) -> Result<T, CMSError> {
+    let info = recipient.kem()?.ok_or(CMSError::UnsupportedRecipient)?;
+    let encrypted = KEMEncryptedKey {
         kem: &info.kem,
         kemct: info.kemct.as_bytes(),
         kdf: &info.kdf,
@@ -525,8 +525,8 @@ pub(in crate::cms) fn key_agree_recipient_key<U: KeyAgreeKeyUnwrapper, T>(
     info: &KeyAgreeRecipientInfo<'_>,
     encrypted_key: &RecipientEncryptedKey<'_>,
     unwrapper: &U,
-    use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-) -> Result<T, CmsError> {
+    use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+) -> Result<T, CMSError> {
     // "It MUST always be 3."
     if info.version != 3 {
         return Err(Error::new(ErrorKind::ConstraintViolated, 0).into());
@@ -534,7 +534,7 @@ pub(in crate::cms) fn key_agree_recipient_key<U: KeyAgreeKeyUnwrapper, T>(
     // An originator named by a certificate has a static key, which the caller would have
     // to supply.
     let OriginatorIdentifierOrKey::OriginatorKey(originator) = &info.originator else {
-        return Err(CmsError::UnsupportedRecipient);
+        return Err(CMSError::UnsupportedRecipient);
     };
     if originator.public_key.unused_bits() != 0 {
         return Err(Error::new(ErrorKind::ConstraintViolated, 0).into());
@@ -552,18 +552,18 @@ pub(in crate::cms) fn key_agree_recipient_key<U: KeyAgreeKeyUnwrapper, T>(
 
 fn with_key<T>(
     wrapped_len: usize,
-    unwrap: impl FnOnce(&mut [u8]) -> Result<usize, CmsError>,
-    use_key: impl FnOnce(&[u8]) -> Result<T, CmsError>,
-) -> Result<T, CmsError> {
+    unwrap: impl FnOnce(&mut [u8]) -> Result<usize, CMSError>,
+    use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+) -> Result<T, CMSError> {
     // The key is unwrapped on the stack, into a buffer as long as its wrapped form, and
     // wiped from it.
     let mut key = [0u8; MAX_KEY_LEN];
     let mut staged = [0u8; MAX_WRAPPED_LEN];
     let copied =
-        staged.get_mut(..wrapped_len).ok_or(CmsError::UnsupportedRecipient).and_then(|staging| {
+        staged.get_mut(..wrapped_len).ok_or(CMSError::UnsupportedRecipient).and_then(|staging| {
             let key_len = unwrap(staging)?;
             let unwrapped = staging.get(..key_len).unwrap_or(&[]);
-            let slot = key.get_mut(..key_len).ok_or(CmsError::UnsupportedRecipient)?;
+            let slot = key.get_mut(..key_len).ok_or(CMSError::UnsupportedRecipient)?;
             slot.copy_from_slice(unwrapped);
             Ok(key_len)
         });
@@ -602,9 +602,9 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         key_identifier: &[u8],
         wrapper: &W,
         key: &[u8],
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let (staged, len) = wrap(wrapper, key)?;
-        let recipient = RecipientInfo::Kek(KEKRecipientInfo {
+        let recipient = RecipientInfo::KEK(KEKRecipientInfo {
             version: 4,
             kekid: KEKIdentifier {
                 key_identifier: OctetString::new(key_identifier),
@@ -623,7 +623,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         key: &[u8],
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         // "If the RecipientIdentifier is the CHOICE issuerAndSerialNumber, then the version
         // MUST be 0. If the RecipientIdentifier is subjectKeyIdentifier, then the version
         // MUST be 2."
@@ -642,12 +642,12 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
     }
 
     /// A KEM recipient (RFC 9629 Section 3) for the content key `key`.
-    pub(in crate::cms) fn add_kem<W: KemKeyWrapper>(
+    pub(in crate::cms) fn add_kem<W: KEMKeyWrapper>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         key: &[u8],
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let mut kemct = [0u8; MAX_KEM_CT_LEN];
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
@@ -681,7 +681,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         key: &[u8],
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
         let wrapped_len = wrapper.wrapped_len(key.len());
@@ -716,7 +716,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         self.push(&recipient, false)
     }
 
-    fn push<R: Encode>(&mut self, recipient: &R, version_0: bool) -> Result<(), CmsError> {
+    fn push<R: Encode>(&mut self, recipient: &R, version_0: bool) -> Result<(), CMSError> {
         if self.count == MAX_RECIPIENTS {
             return Err(Error::new(ErrorKind::CapacityExceeded, 0).into());
         }
@@ -760,8 +760,8 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
     pub(in crate::cms) fn finish(
         mut self,
         room: usize,
-        write: impl FnOnce(RawSet<'_>, &mut [u8]) -> Result<usize, CmsError>,
-    ) -> Result<usize, CmsError> {
+        write: impl FnOnce(RawSet<'_>, &mut [u8]) -> Result<usize, CMSError>,
+    ) -> Result<usize, CMSError> {
         if self.count == 0 {
             return Err(Error::new(ErrorKind::ConstraintViolated, 0).into());
         }
@@ -849,14 +849,14 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
     /// [`finish_out`](Self::finish_out) will be given.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with [`ErrorKind::CapacityExceeded`] past `MAX_RECIPIENTS` or
+    /// [`CMSError::ASN1`] with [`ErrorKind::CapacityExceeded`] past `MAX_RECIPIENTS` or
     /// [`ErrorKind::InsufficientSize`] when the scratch is full, and the wrapper's own.
     pub fn add_kek_recipient<W: KeyWrapper, E: OutputEncryptor>(
         &mut self,
         key_identifier: &[u8],
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_kek(key_identifier, wrapper, encryptor.key())
     }
 
@@ -871,7 +871,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_key_trans(rid, wrapper, encryptor.key())
     }
 
@@ -881,12 +881,12 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_kem_recipient<W: KemKeyWrapper, E: OutputEncryptor>(
+    pub fn add_kem_recipient<W: KEMKeyWrapper, E: OutputEncryptor>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_kem(rid, wrapper, encryptor.key())
     }
 
@@ -901,7 +901,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_key_agree(rid, wrapper, encryptor.key())
     }
 
@@ -909,7 +909,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
     /// of `out`, zeroized first and left so on every error, returning its length.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with [`ErrorKind::ConstraintViolated`] if there is no recipient
+    /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] if there is no recipient
     /// ("There MUST be at least one element"), [`ErrorKind::InsufficientSize`] if the
     /// scratch or `out` is too small, and the encryptor's own.
     pub fn finish_out<E: OutputEncryptor>(
@@ -917,7 +917,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         content: &[u8],
         encryptor: E,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let originator = self.originator;
         let version = self.recipients.enveloped_data_version(originator.is_present());
         zeroized_on_error(out, |out| {
@@ -959,7 +959,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         self,
         content: &[u8],
         encryptor: E,
-    ) -> Result<alloc::vec::Vec<u8>, CmsError> {
+    ) -> Result<alloc::vec::Vec<u8>, CMSError> {
         // The recipients as they are, the originator's certificates and CRLs, the content
         // encrypted, and the algorithm identifier, attributes, tag and headers around them.
         let capacity = self.recipients.used()
@@ -975,7 +975,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
 fn wrap<W: KeyWrapper>(
     wrapper: &W,
     key: &[u8],
-) -> Result<([u8; MAX_WRAPPED_LEN], usize), CmsError> {
+) -> Result<([u8; MAX_WRAPPED_LEN], usize), CMSError> {
     let mut staged = [0u8; MAX_WRAPPED_LEN];
     let required = wrapper.wrapped_len(key.len());
     let staging = staged
@@ -1119,7 +1119,7 @@ impl EncodeValue for EnvelopedDataOut<'_> {
 
 /// `ContentInfo` of the given type around its content, encode-only.
 pub(in crate::cms) struct ContentInfoOut<'a, T>(
-    pub(in crate::cms) Oid<'static>,
+    pub(in crate::cms) OID<'static>,
     pub(in crate::cms) &'a T,
 );
 

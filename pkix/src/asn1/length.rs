@@ -28,7 +28,7 @@ impl Length {
         let (&first, rest) = input.split_first().ok_or(Error::new(ErrorKind::Truncated, 0))?;
         match first {
             0xFF => Err(Error::new(ErrorKind::ReservedLengthOctet, 0)),
-            0x80 if rules == Rules::Der => Err(Error::new(ErrorKind::IndefiniteNotAllowed, 0)),
+            0x80 if rules == Rules::DER => Err(Error::new(ErrorKind::IndefiniteNotAllowed, 0)),
             0x80 => Ok((Length::Indefinite, 1)),
             b if b < 0x80 => Ok((Length::Definite(u64::from(b)), 1)),
             b => {
@@ -36,7 +36,7 @@ impl Length {
                 let octets = rest
                     .get(..n)
                     .ok_or(Error::new(ErrorKind::Truncated, saturating_to_u64(input.len())))?;
-                if rules == Rules::Der && octets.first() == Some(&0) {
+                if rules == Rules::DER && octets.first() == Some(&0) {
                     return Err(Error::new(ErrorKind::NonMinimalLength, 0));
                 }
                 let significant = octets.iter().position(|&o| o != 0).unwrap_or(n);
@@ -45,7 +45,7 @@ impl Length {
                     return Err(Error::new(ErrorKind::LengthOverflow, 0));
                 }
                 let value = digits.iter().fold(0u64, |acc, &o| (acc << 8) | u64::from(o));
-                if rules == Rules::Der && value < 128 {
+                if rules == Rules::DER && value < 128 {
                     return Err(Error::new(ErrorKind::NonMinimalLength, 0));
                 }
                 Ok((Length::Definite(value), 1 + n))

@@ -6,8 +6,8 @@ use crate::asn1::{
     SetOfIter, SliceReader, Tag, Writer, encode_to_slice,
 };
 use crate::operator::{
-    InputAeadDecryptor, InputAeadDecryptorProvider, KemKeyWrapper, KeyAgreeKeyWrapper, KeyWrapper,
-    OutputAeadEncryptor, zeroized_on_error,
+    InputAEADDecryptor, InputAEADDecryptorProvider, KEMKeyWrapper, KeyAgreeKeyWrapper, KeyWrapper,
+    OutputAEADEncryptor, zeroized_on_error,
 };
 use crate::scratch::Scratch;
 
@@ -18,7 +18,7 @@ use crate::cms::enveloped_data::{
     ContentInfoOut, EncryptedContentInfo, EncryptedContentInfoOut, OriginatorInfo, RawSet,
     RecipientInfo, Recipients,
 };
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_DATA};
 use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
 use crate::cms::signed_data::ORDER_KEPT;
@@ -32,12 +32,12 @@ impl<'a> ContentInfo<'a> {
     /// The content as authenticated-enveloped-data.
     ///
     /// # Errors
-    /// [`CmsError::NotAuthEnvelopedData`] if `contentType` is not
-    /// `id-ct-authEnvelopedData`, [`CmsError::Asn1`] if the content is not an
+    /// [`CMSError::NotAuthEnvelopedData`] if `contentType` is not
+    /// `id-ct-authEnvelopedData`, [`CMSError::ASN1`] if the content is not an
     /// `AuthEnvelopedData`.
-    pub fn auth_enveloped_data(&self) -> Result<AuthEnvelopedData<'a>, CmsError> {
+    pub fn auth_enveloped_data(&self) -> Result<AuthEnvelopedData<'a>, CMSError> {
         if self.content_type != ID_CT_AUTH_ENVELOPED_DATA {
-            return Err(CmsError::NotAuthEnvelopedData);
+            return Err(CMSError::NotAuthEnvelopedData);
         }
         let mut reader =
             SliceReader::with_base(self.content.raw(), self.content.header().offset(), &ORDER_KEPT);
@@ -90,18 +90,18 @@ impl<'a> AuthEnvelopedData<'a> {
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for(&self, rid: &RecipientIdentifier<'_>) -> Result<Recipient<'a>, CMSError> {
         recipient_for(self.recipients(), rid)
     }
 
     /// The entry for the key-encryption key `key_identifier` names.
     ///
     /// # Errors
-    /// [`CmsError::NoRecipient`] if there is none, and [`CmsError::Asn1`] if an entry is
+    /// [`CMSError::NoRecipient`] if there is none, and [`CMSError::ASN1`] if an entry is
     /// malformed.
-    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CmsError> {
+    pub fn recipient_for_kek(&self, key_identifier: &[u8]) -> Result<Recipient<'a>, CMSError> {
         recipient_for_kek(self.recipients(), key_identifier)
     }
 
@@ -117,8 +117,8 @@ impl<'a> AuthEnvelopedData<'a> {
     ///
     /// # Errors
     /// Those of [`EnvelopedData::decrypt_out`](crate::cms::EnvelopedData::decrypt_out),
-    /// [`CmsError::NoAuthenticatedAttributes`] when content that is not `id-data` comes
-    /// without them, and [`CmsError::ContentTypeMismatch`] when they carry a content-type
+    /// [`CMSError::NoAuthenticatedAttributes`] when content that is not `id-data` comes
+    /// without them, and [`CMSError::ContentTypeMismatch`] when they carry a content-type
     /// attribute that is not the content's type; a tag that does not verify is the
     /// decryptor's.
     pub fn decrypt_out<U, P, Kind>(
@@ -127,10 +127,10 @@ impl<'a> AuthEnvelopedData<'a> {
         unwrapper: &U,
         provider: &P,
         out: &mut [u8],
-    ) -> Result<usize, CmsError>
+    ) -> Result<usize, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
-        P: InputAeadDecryptorProvider,
+        P: InputAEADDecryptorProvider,
     {
         zeroized_on_error(out, |out| {
             let ciphertext = self.checked_ciphertext()?;
@@ -149,10 +149,10 @@ impl<'a> AuthEnvelopedData<'a> {
         recipient: &Recipient<'_>,
         unwrapper: &U,
         provider: &P,
-    ) -> Result<alloc::vec::Vec<u8>, CmsError>
+    ) -> Result<alloc::vec::Vec<u8>, CMSError>
     where
         U: RecipientKeyUnwrapper<Kind>,
-        P: InputAeadDecryptorProvider,
+        P: InputAEADDecryptorProvider,
     {
         let room = self.auth_attrs.as_ref().map_or(0, aad_room);
         let mut out = alloc::vec![0u8; self.checked_ciphertext()?.len().saturating_add(room)];
@@ -164,32 +164,32 @@ impl<'a> AuthEnvelopedData<'a> {
     }
 
     /// The encrypted content, once the authenticated attributes are what its type requires.
-    fn checked_ciphertext(&self) -> Result<&'a [u8], CmsError> {
+    fn checked_ciphertext(&self) -> Result<&'a [u8], CMSError> {
         let content = &self.auth_encrypted_content_info;
         match &self.auth_attrs {
             Some(attributes) => {
                 let stated = attributes.get(&ID_CONTENT_TYPE)?.is_some();
                 if stated && attributes.content_type()? != content.content_type {
-                    return Err(CmsError::ContentTypeMismatch);
+                    return Err(CMSError::ContentTypeMismatch);
                 }
             }
             // "The authAttrs MUST be present if the content type carried in
             // EncryptedContentInfo is not id-data."
             None if content.content_type != ID_DATA => {
-                return Err(CmsError::NoAuthenticatedAttributes);
+                return Err(CMSError::NoAuthenticatedAttributes);
             }
             None => {}
         }
-        Ok(content.encrypted_content.as_ref().ok_or(CmsError::NoEncryptedContent)?.as_bytes())
+        Ok(content.encrypted_content.as_ref().ok_or(CMSError::NoEncryptedContent)?.as_bytes())
     }
 
-    fn decrypt_with_key<P: InputAeadDecryptorProvider>(
+    fn decrypt_with_key<P: InputAEADDecryptorProvider>(
         &self,
         provider: &P,
         key: &[u8],
         ciphertext: &[u8],
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let algorithm = &self.auth_encrypted_content_info.content_encryption_algorithm;
         let decryptor = provider.get(algorithm, key)?;
         let mac = self.mac.as_bytes();
@@ -241,7 +241,7 @@ fn aad_room(attributes: &SignedAttributes<'_>) -> usize {
 /// Builds an authenticated-enveloped-data message over `id-data` content: the recipients
 /// are added as to an [`EnvelopedDataBuilder`](crate::cms::EnvelopedDataBuilder), and
 /// [`finish_out`](Self::finish_out) encrypts and authenticates the content with the
-/// [`OutputAeadEncryptor`] the key came from. `scratch` holds the recipients' encodings
+/// [`OutputAEADEncryptor`] the key came from. `scratch` holds the recipients' encodings
 /// and then the encrypted content.
 ///
 /// `MAX_RECIPIENTS` bounds the recipients.
@@ -305,14 +305,14 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     /// [`finish_out`](Self::finish_out) will be given.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with [`ErrorKind::CapacityExceeded`] past `MAX_RECIPIENTS` or
+    /// [`CMSError::ASN1`] with [`ErrorKind::CapacityExceeded`] past `MAX_RECIPIENTS` or
     /// [`ErrorKind::InsufficientSize`] when the scratch is full, and the wrapper's own.
-    pub fn add_kek_recipient<W: KeyWrapper, E: OutputAeadEncryptor>(
+    pub fn add_kek_recipient<W: KeyWrapper, E: OutputAEADEncryptor>(
         &mut self,
         key_identifier: &[u8],
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_kek(key_identifier, wrapper, encryptor.key())
     }
 
@@ -321,12 +321,12 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_key_trans_recipient<W: KeyWrapper, E: OutputAeadEncryptor>(
+    pub fn add_key_trans_recipient<W: KeyWrapper, E: OutputAEADEncryptor>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_key_trans(rid, wrapper, encryptor.key())
     }
 
@@ -335,12 +335,12 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_kem_recipient<W: KemKeyWrapper, E: OutputAeadEncryptor>(
+    pub fn add_kem_recipient<W: KEMKeyWrapper, E: OutputAEADEncryptor>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_kem(rid, wrapper, encryptor.key())
     }
 
@@ -349,12 +349,12 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_key_agree_recipient<W: KeyAgreeKeyWrapper, E: OutputAeadEncryptor>(
+    pub fn add_key_agree_recipient<W: KeyAgreeKeyWrapper, E: OutputAEADEncryptor>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         encryptor: &E,
-    ) -> Result<(), CmsError> {
+    ) -> Result<(), CMSError> {
         self.recipients.add_key_agree(rid, wrapper, encryptor.key())
     }
 
@@ -363,16 +363,16 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     /// returning its length.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] with [`ErrorKind::ConstraintViolated`] if there is no recipient
+    /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] if there is no recipient
     /// ("There MUST be at least one element"), [`ErrorKind::InsufficientSize`] if the
     /// scratch or `out` is too small or the tag is longer than is written here, and the
     /// encryptor's own.
-    pub fn finish_out<E: OutputAeadEncryptor>(
+    pub fn finish_out<E: OutputAEADEncryptor>(
         self,
         content: &[u8],
         encryptor: E,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let attributes = [Attribute::ContentType(ID_DATA)];
         let auth_attrs = self.content_type_attribute.then_some(AttributeSet(&attributes));
         let originator = self.originator;
@@ -421,11 +421,11 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
     /// # Errors
     /// As [`finish_out`](Self::finish_out), less `out`'s.
     #[cfg(feature = "alloc")]
-    pub fn finish<E: OutputAeadEncryptor>(
+    pub fn finish<E: OutputAEADEncryptor>(
         self,
         content: &[u8],
         encryptor: E,
-    ) -> Result<alloc::vec::Vec<u8>, CmsError> {
+    ) -> Result<alloc::vec::Vec<u8>, CMSError> {
         // The recipients as they are, the originator's certificates and CRLs, the content
         // encrypted, and the algorithm identifier, attributes, tag and headers around them.
         let capacity = self.recipients.used()

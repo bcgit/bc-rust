@@ -9,20 +9,20 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_pkix::asn1::{Int, OctetString};
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, CmsError, ContentInfo, EnvelopedDataBuilder, SignedDataBuilder,
+    AuthEnvelopedDataBuilder, CMSError, ContentInfo, EnvelopedDataBuilder, SignedDataBuilder,
     SignerIdentifier, sign_data, sign_data_out,
 };
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{Certificate, CertificateBuilder, NameBuilder, Time, Validity};
 use bouncycastle_rng::DefaultRNG;
 
-fn key_wrap() -> AesKeyWrap<16> {
+fn key_wrap() -> AESKeyWrap<16> {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
-    AesKeyWrap::<16>::from_key_material(&kek).unwrap()
+    AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
 /// With deterministic signers the message is the one `finish_out` writes: no, one and
@@ -93,18 +93,18 @@ fn enveloped_and_authenticated_enveloped_data() {
         let (mut a, mut b) = (vec![0u8; 8192], vec![0u8; 8192]);
         let mut out = vec![0u8; 8192];
 
-        let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+        let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
         let mut builder = EnvelopedDataBuilder::new(&mut a);
         builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
         let message = builder.finish(&content, encryptor).unwrap();
-        let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+        let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
         let mut builder = EnvelopedDataBuilder::new(&mut b);
         builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
         assert_eq!(message.len(), builder.finish_out(&content, encryptor, &mut out).unwrap());
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         let recipient = enveloped.recipients().next().unwrap().unwrap();
-        let provider = AesInputDecryptorProvider::new();
+        let provider = AESInputDecryptorProvider::new();
         let opened = enveloped
             .decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)
             .unwrap();
@@ -112,11 +112,11 @@ fn enveloped_and_authenticated_enveloped_data() {
         let recipient = recipient.into();
         assert_eq!(enveloped.decrypt(&recipient, &key_wrap(), &provider).unwrap(), content);
 
-        let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+        let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
         let mut builder = AuthEnvelopedDataBuilder::new(&mut a).with_content_type_attribute();
         builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
         let message = builder.finish(&content, encryptor).unwrap();
-        let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+        let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
         let mut builder = AuthEnvelopedDataBuilder::new(&mut b).with_content_type_attribute();
         builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
         assert_eq!(message.len(), builder.finish_out(&content, encryptor, &mut out).unwrap());
@@ -132,7 +132,7 @@ fn enveloped_and_authenticated_enveloped_data() {
     }
 
     let mut scratch = [0u8; 64];
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let none = EnvelopedDataBuilder::new(&mut scratch).finish(b"content", encryptor);
-    assert!(matches!(none, Err(CmsError::Asn1(_))), "{none:?}");
+    assert!(matches!(none, Err(CMSError::ASN1(_))), "{none:?}");
 }

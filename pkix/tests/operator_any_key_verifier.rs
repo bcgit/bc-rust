@@ -8,9 +8,9 @@ use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, SIG_LEN};
 use bouncycastle_modexp::rsa::{
     Conventional, RSA2048, RSAPrivateKey, RSASSA_PKCS1_v1_5, RSASSA_PSS,
 };
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{BitString, Int, Utf8String, oid};
-use bouncycastle_pkix::cms::{CmsError, ContentInfo, SignerIdentifier, sign_data_out};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{BitString, Int, UTF8String, oid};
+use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignerIdentifier, sign_data_out};
 use bouncycastle_pkix::operator::{
     AcceptAsRead, AnyKeyVerifierProvider, ContentSigner, ContentVerifierProvider,
     DeterministicKeySigner, KeySigner, KeyVerifierProvider, OnePassVerifier,
@@ -125,7 +125,7 @@ fn der(text: &str, expected: &str) -> Vec<u8> {
 fn certificate<S: ContentSigner>(spki: SubjectPublicKeyInfo<'_>, signer: S) -> Vec<u8> {
     let cn = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_COMMON_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("run-time key test")),
+        value: AttributeValue::UTF8String(UTF8String::new("run-time key test")),
     }];
     let mut scratch = [0u8; 64];
     let name = Name::from_rdns(&[&cn], &mut scratch).unwrap();
@@ -158,8 +158,8 @@ fn openssl_certificates_verify_under_the_issuers_key() {
     issued.verify_signature(&provider).unwrap();
     // The issued certificate's own key signed neither.
     let other = AnyKeyVerifierProvider::from_certificate(&issued).unwrap();
-    assert!(matches!(ca.verify_signature(&other), Err(PkixError::Signature(_))));
-    assert!(matches!(issued.verify_signature(&other), Err(PkixError::Signature(_))));
+    assert!(matches!(ca.verify_signature(&other), Err(PKIXError::Signature(_))));
+    assert!(matches!(issued.verify_signature(&other), Err(PKIXError::Signature(_))));
 
     // An EC key verifies ECDSA and nothing else.
     for served in [
@@ -172,7 +172,7 @@ fn openssl_certificates_verify_under_the_issuers_key() {
     }
     assert!(matches!(
         provider.verifier(&AlgorithmIdentifier::new(x509_oid::ID_ML_DSA_65), &[]),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
 
     // The same key checks a value that comes after what is signed, as itself and under
@@ -181,7 +181,7 @@ fn openssl_certificates_verify_under_the_issuers_key() {
         provider: &P,
         certificate: &Certificate<'_>,
         value: &[u8],
-    ) -> Result<(), PkixError> {
+    ) -> Result<(), PKIXError> {
         let mut verifier = provider.one_pass_verifier(&certificate.signature_algorithm)?;
         let (front, back) = certificate.tbs_raw().split_at(10);
         verifier.do_update(front);
@@ -202,20 +202,20 @@ fn openssl_certificates_verify_under_the_issuers_key() {
         value,
     )
     .unwrap();
-    assert!(matches!(one_pass(&provider, &issued, &value[1..]), Err(PkixError::Signature(_))));
-    assert!(matches!(one_pass(&other, &issued, value), Err(PkixError::Signature(_))));
+    assert!(matches!(one_pass(&provider, &issued, &value[1..]), Err(PKIXError::Signature(_))));
+    assert!(matches!(one_pass(&other, &issued, value), Err(PKIXError::Signature(_))));
     let ecdsa_sha512 = [x509_oid::ECDSA_WITH_SHA512];
     let policy = VerifierPolicy::new().signatures(&ecdsa_sha512);
     let narrowed =
         AnyKeyVerifierProvider::from_certificate(&ca).unwrap().with_policy(policy).unwrap();
-    assert_eq!(one_pass(&narrowed, &issued, value), Err(PkixError::NotAcceptedByPolicy));
+    assert_eq!(one_pass(&narrowed, &issued, value), Err(PKIXError::NotAcceptedByPolicy));
     let typed: bouncycastle_ec::ecdsa::ECDSAPublicKey<bouncycastle_ec::P256, SHA256> =
         ca.public_key().unwrap();
     one_pass(&KeyVerifierProvider::new(&typed), &issued, value).unwrap();
     assert!(matches!(
         KeyVerifierProvider::new(&typed)
             .one_pass_verifier(&AlgorithmIdentifier::new(x509_oid::ECDSA_WITH_SHA384)),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
 }
 
@@ -231,7 +231,7 @@ fn openssl_signed_data_verifies_with_and_without_its_content() {
             signed.verify_signer_detached(&signer, CONTENT, &provider).unwrap();
             assert_eq!(
                 signed.verify_signer_detached(&signer, b"other", &provider),
-                Err(CmsError::MessageDigestMismatch)
+                Err(CMSError::MessageDigestMismatch)
             );
         } else {
             signed.verify_signer(&signer, &provider).unwrap();
@@ -248,7 +248,7 @@ fn signed_data<S: ContentSigner>(certificate: &Certificate<'_>, signer: S) -> Ve
     out
 }
 
-fn verify_first_signer(message: &[u8]) -> Result<(), CmsError> {
+fn verify_first_signer(message: &[u8]) -> Result<(), CMSError> {
     let signed = ContentInfo::from_ber(message, &mut [])?.signed_data()?;
     let signer = signed.signers().next().unwrap()?;
     let found = signed.find_certificate(&signer.sid)?.unwrap();
@@ -281,14 +281,14 @@ fn ml_dsa_keys_verify_with_the_digests_their_parameter_set_allows() {
     verify_first_signer(&with_sha384).unwrap();
     let sha256 = WithDigest::<SHA256, _>::new(KeySigner::new(&sk, &mut rng).unwrap());
     let with_sha256 = signed_data(&cert, sha256);
-    assert_eq!(verify_first_signer(&with_sha256), Err(CmsError::DigestAlgorithmMismatch));
+    assert_eq!(verify_first_signer(&with_sha256), Err(CMSError::DigestAlgorithmMismatch));
     // The typed provider expects the algorithm's one digest, and takes another on request.
     let signed = ContentInfo::from_ber(&with_sha384, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     let key: MLDSA65PublicKey = cert.public_key().unwrap();
     assert_eq!(
         signed.verify_signer(&signer, &KeyVerifierProvider::new(&key)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     );
     let expecting_sha384 = WithDigest::<SHA384, _>::new(KeyVerifierProvider::new(&key));
     signed.verify_signer(&signer, &expecting_sha384).unwrap();
@@ -303,7 +303,7 @@ fn ml_dsa_keys_verify_with_the_digests_their_parameter_set_allows() {
     let sha384 = WithDigest::<SHA384, _>::new(KeySigner::new(&sk, &mut rng).unwrap());
     assert_eq!(
         verify_first_signer(&signed_data(&cert, sha384)),
-        Err(CmsError::DigestAlgorithmMismatch)
+        Err(CMSError::DigestAlgorithmMismatch)
     );
 }
 
@@ -345,7 +345,7 @@ fn an_rsa_key_verifies_each_scheme_its_identifier_allows() {
     for cert in [&by_pkcs1, &by_sha512, &by_pss384] {
         assert_eq!(
             Certificate::from_der(cert).unwrap().verify_signature(&provider),
-            Err(PkixError::AlgorithmMismatch)
+            Err(PKIXError::AlgorithmMismatch)
         );
     }
 }
@@ -360,23 +360,23 @@ fn keys_that_are_not_supported_are_refused_when_the_provider_is_made() {
     unknown.algorithm.algorithm = oid!("1.2.3.4");
     assert!(matches!(
         AnyKeyVerifierProvider::from_spki(&unknown),
-        Err(PkixError::UnsupportedKeyAlgorithm)
+        Err(PKIXError::UnsupportedKeyAlgorithm)
     ));
     let mut other_curve = spki.clone();
-    other_curve.algorithm.parameters = Some(AlgorithmParameters::Oid(oid!("1.3.132.0.33")));
+    other_curve.algorithm.parameters = Some(AlgorithmParameters::OID(oid!("1.3.132.0.33")));
     assert!(matches!(
         AnyKeyVerifierProvider::from_spki(&other_curve),
-        Err(PkixError::UnsupportedKeyAlgorithm)
+        Err(PKIXError::UnsupportedKeyAlgorithm)
     ));
     let mut unnamed = spki.clone();
     unnamed.algorithm.parameters = None;
     assert!(matches!(
         AnyKeyVerifierProvider::from_spki(&unnamed),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     ));
     // The point is on P-256 and not on P-384.
     let mut wrong_curve = spki.clone();
-    wrong_curve.algorithm.parameters = Some(AlgorithmParameters::Oid(x509_oid::SECP384R1));
+    wrong_curve.algorithm.parameters = Some(AlgorithmParameters::OID(x509_oid::SECP384R1));
     assert!(AnyKeyVerifierProvider::from_spki(&wrong_curve).is_err());
     // An ML-DSA identifier over octets that are not its key.
     let mut not_ml_dsa = spki.clone();
@@ -404,7 +404,7 @@ fn a_policy_narrows_what_is_accepted() {
     let p384_only = [x509_oid::SECP384R1];
     assert!(matches!(
         provider().with_policy(VerifierPolicy::new().curves(&p384_only)),
-        Err(PkixError::NotAcceptedByPolicy)
+        Err(PKIXError::NotAcceptedByPolicy)
     ));
     let both_curves = [x509_oid::SECP384R1, x509_oid::SECP256R1];
     let on_curve = provider().with_policy(VerifierPolicy::new().curves(&both_curves)).unwrap();
@@ -413,7 +413,7 @@ fn a_policy_narrows_what_is_accepted() {
     // The signature algorithm, refused when a verifier is asked for.
     let sha384_only = [x509_oid::ECDSA_WITH_SHA384, x509_oid::ID_ML_DSA_65];
     let strict = provider().with_policy(VerifierPolicy::new().signatures(&sha384_only)).unwrap();
-    assert_eq!(ca.verify_signature(&strict), Err(PkixError::NotAcceptedByPolicy));
+    assert_eq!(ca.verify_signature(&strict), Err(PKIXError::NotAcceptedByPolicy));
     let sha256_too = [x509_oid::ECDSA_WITH_SHA384, x509_oid::ECDSA_WITH_SHA256];
     let listed = provider().with_policy(VerifierPolicy::new().signatures(&sha256_too)).unwrap();
     ca.verify_signature(&listed).unwrap();
@@ -425,7 +425,7 @@ fn a_policy_narrows_what_is_accepted() {
     signed.verify_signer(&signer, &listed).unwrap();
     assert_eq!(
         signed.verify_signer(&signer, &strict),
-        Err(CmsError::X509(PkixError::NotAcceptedByPolicy))
+        Err(CMSError::X509(PKIXError::NotAcceptedByPolicy))
     );
 
     // A minimum RSA size says nothing about an EC key, and an RSA key meets it or not.
@@ -440,7 +440,7 @@ fn a_policy_narrows_what_is_accepted() {
     assert!(rsa().with_policy(VerifierPolicy::new().min_rsa_bits(2048)).is_ok());
     assert!(matches!(
         rsa().with_policy(VerifierPolicy::new().min_rsa_bits(2049)),
-        Err(PkixError::NotAcceptedByPolicy)
+        Err(PKIXError::NotAcceptedByPolicy)
     ));
     // A list of curves says nothing about an RSA key.
     assert!(rsa().with_policy(VerifierPolicy::new().curves(&p384_only)).is_ok());

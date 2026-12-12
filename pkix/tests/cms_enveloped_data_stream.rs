@@ -11,11 +11,11 @@ use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
 use bouncycastle_pkix::asn1::{ErrorKind, OctetString};
 use bouncycastle_pkix::cms::{
-    CmsError, ContentInfo, EnvelopedDataBuilder, EnvelopedDataStreamReader,
+    CMSError, ContentInfo, EnvelopedDataBuilder, EnvelopedDataStreamReader,
     EnvelopedDataStreamWriter, RecipientIdentifier, SEGMENT_OVERHEAD, StreamEvent,
 };
 use bouncycastle_pkix::operator::aes::{
-    Aes, AesInputDecryptorProvider, AesKeyLen, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, MAX_STREAM_FINAL_LEN,
@@ -27,10 +27,10 @@ use bouncycastle_symmetric::modes::KW;
 
 const KEK_HEX: &str = "000102030405060708090a0b0c0d0e0f";
 
-fn key_wrap() -> AesKeyWrap<16> {
+fn key_wrap() -> AESKeyWrap<16> {
     let bytes: Vec<u8> = (0u8..16).collect();
     let kek = KeyMaterial::<16>::from_bytes_as_type(&bytes, AES128Key::<KW>::KEY_TYPE).unwrap();
-    AesKeyWrap::<16>::from_key_material(&kek).unwrap()
+    AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
 fn content(len: usize) -> Vec<u8> {
@@ -38,12 +38,12 @@ fn content(len: usize) -> Vec<u8> {
 }
 
 /// A message over `content`, given to the writer `piece` octets at a time.
-fn write<const KEY_LEN: usize>(mode: AesMode, content: &[u8], piece: usize) -> Vec<u8>
+fn write<const KEY_LEN: usize>(mode: AESMode, content: &[u8], piece: usize) -> Vec<u8>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     let mut rng = DefaultRNG::default();
-    let encryptor = AesOutputEncryptor::<KEY_LEN>::new(mode, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<KEY_LEN>::new(mode, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
@@ -66,7 +66,7 @@ where
 
 /// Reads `message` with the input arriving `feed` octets at a time, and returns the
 /// content.
-fn read(message: &[u8], feed: usize) -> Result<Vec<u8>, CmsError> {
+fn read(message: &[u8], feed: usize) -> Result<Vec<u8>, CMSError> {
     let mut scratch = [0u8; 512];
     let mut reader = EnvelopedDataStreamReader::new(&mut scratch);
     let (mut buffer, mut fed) = (Vec::new(), 0);
@@ -100,11 +100,11 @@ fn read(message: &[u8], feed: usize) -> Result<Vec<u8>, CmsError> {
     let key = {
         let header = reader.header()?;
         assert_eq!(header.version, 2);
-        assert_eq!(header.recipient_for_kek(b"kek-2").unwrap_err(), CmsError::NoRecipient);
+        assert_eq!(header.recipient_for_kek(b"kek-2").unwrap_err(), CMSError::NoRecipient);
         let named = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(b"kek-1"));
-        assert_eq!(header.recipient_for(&named).unwrap_err(), CmsError::NoRecipient);
+        assert_eq!(header.recipient_for(&named).unwrap_err(), CMSError::NoRecipient);
         let recipient = header.recipient_for_kek(b"kek-1")?;
-        header.stream_key(&recipient, &key_wrap(), &AesInputDecryptorProvider::new())?
+        header.stream_key(&recipient, &key_wrap(), &AESInputDecryptorProvider::new())?
     };
     let mut stream = key.decrypt_stream();
     let mut plain = Vec::new();
@@ -148,21 +148,21 @@ fn messages_round_trip_at_every_boundary() {
             if len > 2000 && piece < 16 {
                 continue;
             }
-            for mode in [AesMode::Cbc, AesMode::Cfb, AesMode::Cfb8] {
+            for mode in [AESMode::CBC, AESMode::CFB, AESMode::CFB8] {
                 let message = write::<16>(mode, &content, piece);
                 assert_eq!(read(&message, feed).unwrap(), content, "{len} {piece} {feed} {mode:?}");
             }
         }
     }
     let content = content(3000);
-    assert_eq!(read(&write::<24>(AesMode::Cbc, &content, 500), 64).unwrap(), content);
-    assert_eq!(read(&write::<32>(AesMode::Cfb, &content, 500), 64).unwrap(), content);
+    assert_eq!(read(&write::<24>(AESMode::CBC, &content, 500), 64).unwrap(), content);
+    assert_eq!(read(&write::<32>(AESMode::CFB, &content, 500), 64).unwrap(), content);
 }
 
 #[test]
 fn a_megabyte_is_written_and_read_in_kilobytes() {
     let content = content(1 << 20);
-    let message = write::<32>(AesMode::Cbc, &content, 1024);
+    let message = write::<32>(AESMode::CBC, &content, 1024);
     assert_eq!(read(&message, 1024).unwrap(), content);
 }
 
@@ -172,7 +172,7 @@ fn a_megabyte_is_written_and_read_in_kilobytes() {
 fn a_der_message_is_read_as_a_stream() {
     let content = content(5000);
     let mut rng = DefaultRNG::default();
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 8192];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
@@ -187,25 +187,25 @@ fn a_der_message_is_read_as_a_stream() {
 #[test]
 fn what_is_not_a_message_is_refused() {
     let content = content(100);
-    let message = write::<16>(AesMode::Cbc, &content, 32);
+    let message = write::<16>(AESMode::CBC, &content, 32);
 
     // Cut short anywhere, the message is truncated, never complete.
     for cut in [1, 10, message.len() / 2, message.len() - 2, message.len() - 1] {
         let error = read(&message[..cut], 16).unwrap_err();
-        let CmsError::Asn1(error) = error else { panic!("{cut}: {error:?}") };
+        let CMSError::ASN1(error) = error else { panic!("{cut}: {error:?}") };
         assert_eq!(*error.kind(), ErrorKind::Truncated, "{cut}");
     }
     // Another content type.
     let mut other = message.clone();
     let position = other.windows(2).position(|w| w == [0x07, 0x03]).unwrap();
     other[position + 1] = 0x02;
-    assert!(matches!(read(&other, 16), Err(CmsError::NotEnvelopedData)));
+    assert!(matches!(read(&other, 16), Err(CMSError::NotEnvelopedData)));
 
     // A header longer than the scratch.
     let mut scratch = [0u8; 40];
     let mut reader = EnvelopedDataStreamReader::new(&mut scratch);
     let error = reader.step(&message, true).unwrap_err();
-    let CmsError::Asn1(error) = error else { panic!("{error:?}") };
+    let CMSError::ASN1(error) = error else { panic!("{error:?}") };
     assert!(matches!(error.kind(), ErrorKind::InsufficientSize { .. }));
 
     // A segment that is not an OCTET STRING.
@@ -225,7 +225,7 @@ fn what_is_not_a_message_is_refused() {
 
     // The writer's buffers.
     let mut rng = DefaultRNG::default();
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
@@ -266,7 +266,7 @@ fn openssl_reads_and_writes_the_same_streams() {
     let content = content(100_000);
     let secret = ["-secretkey", KEK_HEX, "-secretkeyid", "6b656b2d31"];
 
-    let message = write::<32>(AesMode::Cbc, &content, 4096);
+    let message = write::<32>(AESMode::CBC, &content, 4096);
     let mut args = vec!["cms", "-decrypt", "-binary", "-inform", "DER"];
     args.extend_from_slice(&secret);
     assert_eq!(openssl(&args, &message).unwrap(), content);
@@ -285,13 +285,13 @@ fn openssl_reads_and_writes_the_same_streams() {
 }
 
 /// `message` read whole, through a scratch, and opened as its first recipient.
-fn whole(message: &[u8]) -> Result<Vec<u8>, CmsError> {
+fn whole(message: &[u8]) -> Result<Vec<u8>, CMSError> {
     let mut scratch = Vec::new();
     let info = ContentInfo::from_ber_vec_backed(message, &mut scratch)?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)?;
     out.truncate(len);
     Ok(out)
@@ -303,8 +303,8 @@ fn whole(message: &[u8]) -> Result<Vec<u8>, CmsError> {
 fn a_stream_is_read_whole() {
     for (len, piece) in [(0, 16), (1, 1), (1000, 7), (70_001, 4096)] {
         let content = content(len);
-        let message = write::<16>(AesMode::Cbc, &content, piece);
-        let Err(CmsError::Asn1(e)) = ContentInfo::from_ber(&message, &mut []) else {
+        let message = write::<16>(AESMode::CBC, &content, piece);
+        let Err(CMSError::ASN1(e)) = ContentInfo::from_ber(&message, &mut []) else {
             panic!("read with no scratch")
         };
         assert!(matches!(e.kind(), ErrorKind::InsufficientSize { .. }), "{e:?}");

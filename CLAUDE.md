@@ -650,12 +650,12 @@ AuthEnvelopedData, key agreement recipients (ECDH, X25519, X448) and a trait for
 keys went into `pkix`. Mechanics to reuse for the next recipient type or content type:
 
 - **The sender names its algorithms in the type; the recipient reads them from the message.**
-  `EcdhKeyWrapper<C, H, KEK_LEN>` fixes scheme and key wrap at compile time; the unwrapper
+  `ECDHKeyWrapper<C, H, KEK_LEN>` fixes scheme and key wrap at compile time; the unwrapper
   takes them from the recipient information and narrows them with an optional policy
-  (`with_policy`). Unsupported is `PkixError::AlgorithmMismatch`, refused by policy is
+  (`with_policy`). Unsupported is `PKIXError::AlgorithmMismatch`, refused by policy is
   `NotAcceptedByPolicy`.
 - **A recipient's private key is a trait with the derivation as readable data.**
-  `operator::key_agree::KeyAgreePrivateKey::derive_kek_out` is handed a `KeyAgreeKdf` whose hash,
+  `operator::key_agree::KeyAgreePrivateKey::derive_kek_out` is handed a `KeyAgreeKDF` whose hash,
   salt and info are plain fields, for the reason given under "KDF descriptions must stay
   readable by hardware". `core`'s `AgreementKey<KDFParams<..>>` has the same shape with the
   hash and length in the type; a message chooses them at run time, hence the enum.

@@ -3,16 +3,16 @@
 #[path = "x509_common/mod.rs"]
 mod common;
 
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{BitString, Int, PrintableString, Utf8String};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{BitString, Int, PrintableString, UTF8String};
 use bouncycastle_pkix::x509::{
     AlgorithmIdentifier, AttributeTypeAndValue, AttributeValue, BasicConstraints, Certificate,
     Extensions, KeyUsage, Name, SubjectPublicKeyInfo, TBSCertificate, Time, Validity, Version, oid,
     sort_attributes,
 };
 
-fn attribute<'a>(id: bouncycastle_pkix::asn1::Oid<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
-    AttributeTypeAndValue { r#type: id, value: AttributeValue::Utf8String(Utf8String::new(text)) }
+fn attribute<'a>(id: bouncycastle_pkix::asn1::OID<'a>, text: &'a str) -> AttributeTypeAndValue<'a> {
+    AttributeTypeAndValue { r#type: id, value: AttributeValue::UTF8String(UTF8String::new(text)) }
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn a_v3_certificate_round_trips_with_every_field() {
     assert_eq!(decoded.tbs().issuer, issuer);
     assert_eq!(decoded.tbs().subject, subject);
     assert_ne!(decoded.tbs().issuer, decoded.tbs().subject);
-    assert!(matches!(decoded.tbs().validity.not_before, Time::UtcTime(_)));
+    assert!(matches!(decoded.tbs().validity.not_before, Time::UTCTime(_)));
     assert!(matches!(decoded.tbs().validity.not_after, Time::GeneralTime(_)));
     let names: Vec<String> = decoded
         .tbs()
@@ -99,7 +99,7 @@ fn a_v3_certificate_round_trips_with_every_field() {
     assert_eq!(&again[..again_len], &der[..len]);
     // A short buffer fails without writing past it.
     let mut short = [0u8; 100];
-    assert!(matches!(decoded.encode_out(&mut short), Err(PkixError::Asn1(_))));
+    assert!(matches!(decoded.encode_out(&mut short), Err(PKIXError::ASN1(_))));
 }
 
 #[test]
@@ -174,7 +174,7 @@ fn a_multi_attribute_rdn_is_sorted_then_accepted() {
     let mut name_scratch = [0u8; 64];
     // Out of DER order (the longer encoding first): refused.
     let unsorted = Name::from_rdns(&[&attributes], &mut name_scratch);
-    assert!(matches!(unsorted, Err(PkixError::Asn1(_))));
+    assert!(matches!(unsorted, Err(PKIXError::ASN1(_))));
     let mut sort_scratch = [0u8; 64];
     sort_attributes(&mut attributes, &mut sort_scratch).unwrap();
     let name = Name::from_rdns(&[&attributes], &mut name_scratch).unwrap();
@@ -256,7 +256,7 @@ fn key_usage_masks_round_trip_in_shortest_der() {
         let mut bits = [0u8; 2];
         assert!(matches!(
             KeyUsage::from_bits(stray | KeyUsage::keyCertSign, &mut bits),
-            Err(PkixError::InvalidForCreation(_))
+            Err(PKIXError::InvalidForCreation(_))
         ));
     }
 }
@@ -284,8 +284,8 @@ fn basic_constraints_round_trip() {
 
 #[test]
 fn times_take_the_form_the_year_requires() {
-    assert!(matches!(Time::new(1950, 1, 1, 0, 0, 0).unwrap(), Time::UtcTime(_)));
-    assert!(matches!(Time::new(2049, 12, 31, 23, 59, 59).unwrap(), Time::UtcTime(_)));
+    assert!(matches!(Time::new(1950, 1, 1, 0, 0, 0).unwrap(), Time::UTCTime(_)));
+    assert!(matches!(Time::new(2049, 12, 31, 23, 59, 59).unwrap(), Time::UTCTime(_)));
     assert!(matches!(Time::new(2050, 1, 1, 0, 0, 0).unwrap(), Time::GeneralTime(_)));
     assert!(matches!(Time::new(1949, 12, 31, 0, 0, 0).unwrap(), Time::GeneralTime(_)));
     assert_eq!(Time::new(2000, 2, 29, 1, 2, 3).unwrap().fields(), (2000, 2, 29, 1, 2, 3));
@@ -298,7 +298,7 @@ fn times_take_the_form_the_year_requires() {
     ] {
         assert!(matches!(
             Time::new(bad.0, bad.1, bad.2, bad.3, bad.4, bad.5),
-            Err(PkixError::InvalidForCreation(_))
+            Err(PKIXError::InvalidForCreation(_))
         ));
     }
     let forever = Time::no_well_defined_expiration();

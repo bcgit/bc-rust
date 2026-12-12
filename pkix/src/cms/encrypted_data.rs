@@ -2,11 +2,11 @@
 //! message says nothing about, which the two sides hold by other means, such as a password.
 
 use crate::asn1::codec::Identifier;
-use crate::asn1::{Any, Asn1, Encode, Oid, SetOf, SliceReader, Tag, Writer, header_len};
+use crate::asn1::{Any, Asn1, Encode, OID, SetOf, SliceReader, Tag, Writer, header_len};
 use crate::operator::{PasswordDecryptor, PasswordEncryptor, zeroized_on_error};
 
 use crate::cms::enveloped_data::EncryptedContentInfo;
-use crate::cms::error::CmsError;
+use crate::cms::error::CMSError;
 use crate::cms::oid::ID_ENCRYPTED_DATA;
 use crate::cms::signed_data::{ContentInfo, ORDER_KEPT};
 
@@ -28,11 +28,11 @@ impl<'a> ContentInfo<'a> {
     /// The content as encrypted-data.
     ///
     /// # Errors
-    /// [`CmsError::NotEncryptedData`] if `contentType` is not `id-encryptedData`,
-    /// [`CmsError::Asn1`] if the content is not an `EncryptedData`.
-    pub fn encrypted_data(&self) -> Result<EncryptedData<'a>, CmsError> {
+    /// [`CMSError::NotEncryptedData`] if `contentType` is not `id-encryptedData`,
+    /// [`CMSError::ASN1`] if the content is not an `EncryptedData`.
+    pub fn encrypted_data(&self) -> Result<EncryptedData<'a>, CMSError> {
         if self.content_type != ID_ENCRYPTED_DATA {
-            return Err(CmsError::NotEncryptedData);
+            return Err(CMSError::NotEncryptedData);
         }
         let mut reader =
             SliceReader::with_base(self.content.raw(), self.content.header().offset(), &ORDER_KEPT);
@@ -48,16 +48,16 @@ impl EncryptedData<'_> {
     /// is zeroized first and left so on every error.
     ///
     /// # Errors
-    /// [`CmsError::NoEncryptedContent`] if the content is not in the message, and those of
-    /// [`PasswordDecryptor::decrypt_out`], as [`CmsError::X509`].
+    /// [`CMSError::NoEncryptedContent`] if the content is not in the message, and those of
+    /// [`PasswordDecryptor::decrypt_out`], as [`CMSError::X509`].
     pub fn decrypt_out(
         &self,
         decryptor: &impl PasswordDecryptor,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         out.fill(0);
         let info = &self.encrypted_content_info;
-        let content = info.encrypted_content.as_ref().ok_or(CmsError::NoEncryptedContent)?;
+        let content = info.encrypted_content.as_ref().ok_or(CMSError::NoEncryptedContent)?;
         Ok(decryptor.decrypt_out(&info.content_encryption_algorithm, content.as_bytes(), out)?)
     }
 
@@ -66,14 +66,14 @@ impl EncryptedData<'_> {
     /// returning its length. The version is 0 and there are no unprotected attributes.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if `out` is too small, and the encryptor's errors, as
-    /// [`CmsError::X509`].
+    /// [`CMSError::ASN1`] if `out` is too small, and the encryptor's errors, as
+    /// [`CMSError::X509`].
     pub fn encrypt_out<'s>(
-        content_type: &Oid<'_>,
+        content_type: &OID<'_>,
         content: &[u8],
         encryptor: impl PasswordEncryptor<'s>,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         Ok(zeroized_on_error(out, |out| write(content_type, content, encryptor, out, false))?)
     }
 
@@ -83,11 +83,11 @@ impl EncryptedData<'_> {
     /// # Errors
     /// Those of [`encrypt_out`](Self::encrypt_out).
     pub fn encrypt_content_info_out<'s>(
-        content_type: &Oid<'_>,
+        content_type: &OID<'_>,
         content: &[u8],
         encryptor: impl PasswordEncryptor<'s>,
         out: &mut [u8],
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         Ok(zeroized_on_error(out, |out| write(content_type, content, encryptor, out, true))?)
     }
 
@@ -96,13 +96,13 @@ impl EncryptedData<'_> {
     /// [`encrypt_content_info_out`](Self::encrypt_content_info_out) does.
     ///
     /// # Errors
-    /// [`CmsError::Asn1`] if a value cannot be encoded.
+    /// [`CMSError::ASN1`] if a value cannot be encoded.
     pub fn encrypted_len<'s>(
-        content_type: &Oid<'_>,
+        content_type: &OID<'_>,
         content_len: usize,
         encryptor: &impl PasswordEncryptor<'s>,
         in_content_info: bool,
-    ) -> Result<usize, CmsError> {
+    ) -> Result<usize, CMSError> {
         let lens = Lens::of(content_type, content_len, encryptor)?;
         Ok(if in_content_info { lens.content_info } else { lens.encrypted_data })
     }
@@ -124,10 +124,10 @@ struct Lens {
 
 impl Lens {
     fn of<'s>(
-        content_type: &Oid<'_>,
+        content_type: &OID<'_>,
         content_len: usize,
         encryptor: &impl PasswordEncryptor<'s>,
-    ) -> Result<Self, crate::PkixError> {
+    ) -> Result<Self, crate::PKIXError> {
         let with_header =
             |tag, constructed, len: usize| header_len(tag, constructed, len).saturating_add(len);
         let ciphertext = encryptor.encrypted_len(content_len);
@@ -151,12 +151,12 @@ impl Lens {
 }
 
 fn write<'s>(
-    content_type: &Oid<'_>,
+    content_type: &OID<'_>,
     content: &[u8],
     encryptor: impl PasswordEncryptor<'s>,
     out: &mut [u8],
     in_content_info: bool,
-) -> Result<usize, crate::PkixError> {
+) -> Result<usize, crate::PKIXError> {
     let lens = Lens::of(content_type, content.len(), &encryptor)?;
     let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
     let mut writer = Writer::new(&mut *out);
@@ -186,7 +186,7 @@ fn write<'s>(
         crate::asn1::Error::new(crate::asn1::ErrorKind::InsufficientSize { required: total }, 0)
     })?;
     if encryptor.encrypt_out(content, target)? != lens.ciphertext {
-        return Err(crate::PkixError::InvalidForCreation(
+        return Err(crate::PKIXError::InvalidForCreation(
             "an encryptor that did not write the length it gave",
         ));
     }

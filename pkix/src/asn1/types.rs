@@ -3,7 +3,7 @@
 use crate::asn1::codec::{Header, Identifier, Length};
 use crate::asn1::util::{head, saturating_to_u64, tail};
 use crate::asn1::{
-    Class, Decode, DecodeValue, Encode, EncodeValue, Error, ErrorKind, FixedTag, MatchTag, Oid,
+    Class, Decode, DecodeValue, Encode, EncodeValue, Error, ErrorKind, FixedTag, MatchTag, OID,
     SliceReader, Tag, Writer, header_len,
 };
 
@@ -404,7 +404,7 @@ impl<T: Encode> EncodeValue for Containing<'_, T> {
 pub trait DefinedBySet: Sized {
     /// Decodes `value` as the type `id` defines; `Ok(None)` for an unknown OID, in which case
     /// the value stays available as [`Any`].
-    fn decode_defined<'a>(id: &Oid<'_>, value: Any<'a>) -> Result<Option<Self>, Error>;
+    fn decode_defined<'a>(id: &OID<'_>, value: Any<'a>) -> Result<Option<Self>, Error>;
 }
 
 /// The tags a type can start with, when they are known at compile time.

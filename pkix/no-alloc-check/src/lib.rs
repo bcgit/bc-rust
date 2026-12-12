@@ -11,7 +11,7 @@
 #![deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use bouncycastle_pkix::asn1::{
-    Asn1, Error, Int, NamedBits, Oid, PrintableString, SequenceOf, SetOf, encode_to_heapless,
+    Asn1, Error, Int, NamedBits, OID, PrintableString, SequenceOf, SetOf, encode_to_heapless,
     encode_to_slice, oid, sort_der_set_of,
 };
 
@@ -38,7 +38,7 @@ pub struct Sample<'a> {
 #[derive(Asn1, Debug, Clone)]
 pub struct AttributeTypeAndValue<'a> {
     /// The attribute type.
-    pub oid: Oid<'a>,
+    pub oid: OID<'a>,
     /// The attribute value.
     pub value: PrintableString<'a>,
 }
@@ -54,11 +54,11 @@ pub struct RelativeDistinguishedName<'a>(pub SetOf<'a, AttributeTypeAndValue<'a>
 pub struct Name<'a>(pub SequenceOf<'a, RelativeDistinguishedName<'a>>);
 
 /// id-at-countryName.
-pub const COUNTRY: Oid<'static> = oid!("2.5.4.6");
+pub const COUNTRY: OID<'static> = oid!("2.5.4.6");
 /// id-at-organizationName.
-pub const ORGANIZATION: Oid<'static> = oid!("2.5.4.10");
+pub const ORGANIZATION: OID<'static> = oid!("2.5.4.10");
 /// id-at-commonName.
-pub const COMMON_NAME: Oid<'static> = oid!("2.5.4.3");
+pub const COMMON_NAME: OID<'static> = oid!("2.5.4.3");
 
 fn with_sample<R>(f: impl FnOnce(&Sample<'_>) -> Result<R, Error>) -> Result<R, Error> {
     let mut scratch = [0u8; 8];

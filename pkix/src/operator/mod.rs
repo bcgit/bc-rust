@@ -35,18 +35,18 @@ mod verifier;
 #[cfg(feature = "ecdh")]
 pub mod xdh;
 
-pub use algorithm::PkixSignatureAlgorithm;
+pub use algorithm::PKIXSignatureAlgorithm;
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 pub use any_private_key::{AnyKeySigner, AnyPrivateKey};
 pub use credential::{Credential, CredentialStore, PrivateKeyHandle, StreamingPrivateKeyHandle};
 pub use encryption::{
-    AeadDecryptStream, AeadDecryptStreamKey, AeadEncryptStream, AeadEncryptStreamKey,
-    DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAeadDecryptor,
-    InputAeadDecryptorProvider, InputDecryptor, InputDecryptorProvider, KemEncryptedKey,
-    KemKeyUnwrapper, KemKeyWrapper, KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper,
-    KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAeadEncryptor, OutputEncryptor,
+    AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStream, AEADEncryptStreamKey,
+    DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAEADDecryptor,
+    InputAEADDecryptorProvider, InputDecryptor, InputDecryptorProvider, KEMEncryptedKey,
+    KEMKeyUnwrapper, KEMKeyWrapper, KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper,
+    KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAEADEncryptor, OutputEncryptor,
     PasswordDecryptor, PasswordEncryptor,
 };
 pub(crate) use signer::digest_written;

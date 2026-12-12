@@ -2,9 +2,9 @@
 //! certificate and a CRL OpenSSL 3.0 wrote with every one of them are read, the same values
 //! built here encode to the same octets, and what the profile forbids is refused.
 
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Any, Ia5String, Int, OctetString, Oid, PrintableString, SetOf, Utf8String, VisibleString,
+    Any, IA5String, Int, OID, OctetString, PrintableString, SetOf, UTF8String, VisibleString,
     encode_to_slice, oid,
 };
 use bouncycastle_pkix::pem::{self, label};
@@ -13,7 +13,7 @@ use bouncycastle_pkix::x509::{
     AccessDescription, AnotherName, Attribute, AttributeTypeAndValue, AttributeValue,
     AuthorityInfoAccess, AuthorityKeyIdentifier, CRLDistributionPoints, CRLNumber, Certificate,
     CertificateList, CertificatePolicies, DirectoryString, DisplayText, DistributionPoint,
-    EdiPartyName, Extension, Extensions, GeneralName, GeneralNames, GeneralSubtree,
+    EDIPartyName, Extension, Extensions, GeneralName, GeneralNames, GeneralSubtree,
     GeneralSubtrees, Name, NameConstraints, NoticeReference, PolicyConstraints, PolicyInformation,
     PolicyMapping, PolicyMappings, PolicyQualifierInfo, SubjectDirectoryAttributes,
     SubjectInfoAccess, UserNotice,
@@ -79,9 +79,9 @@ const IPV4_SUBNET: [u8; 8] = [10, 0, 0, 0, 255, 0, 0, 0];
 const CRL_NUMBER: [u8; 20] =
     [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
-const POLICY: Oid<'static> = oid!("1.2.3.4");
-const UPN: Oid<'static> = oid!("1.3.6.1.4.1.311.20.2.3");
-const COUNTRY_OF_CITIZENSHIP: Oid<'static> = oid!("1.3.6.1.5.5.7.9.4");
+const POLICY: OID<'static> = oid!("1.2.3.4");
+const UPN: OID<'static> = oid!("1.3.6.1.4.1.311.20.2.3");
+const COUNTRY_OF_CITIZENSHIP: OID<'static> = oid!("1.3.6.1.5.5.7.9.4");
 
 fn der(text: &str, expected: &str) -> Vec<u8> {
     let block = pem::parse(text.as_bytes()).unwrap();
@@ -92,8 +92,8 @@ fn der(text: &str, expected: &str) -> Vec<u8> {
     out
 }
 
-fn ia5(text: &str) -> Ia5String<'_> {
-    Ia5String::new(text).unwrap()
+fn ia5(text: &str) -> IA5String<'_> {
+    IA5String::new(text).unwrap()
 }
 
 fn uri(text: &str) -> GeneralName<'_> {
@@ -101,14 +101,14 @@ fn uri(text: &str) -> GeneralName<'_> {
 }
 
 fn email(text: &str) -> GeneralName<'_> {
-    GeneralName::Rfc822Name(ia5(text))
+    GeneralName::RFC822Name(ia5(text))
 }
 
 /// , the directory name the certificate uses twice.
 fn example(scratch: &mut [u8]) -> Name<'_> {
     let o = [AttributeTypeAndValue {
         r#type: x509_oid::ID_AT_ORGANIZATION_NAME,
-        value: AttributeValue::Utf8String(Utf8String::new("Example")),
+        value: AttributeValue::UTF8String(UTF8String::new("Example")),
     }];
     Name::from_rdns(&[&o], scratch).unwrap()
 }
@@ -118,7 +118,7 @@ fn all<T, E: core::fmt::Debug>(items: impl Iterator<Item = Result<T, E>>) -> Vec
 }
 
 /// The extension OpenSSL wrote under uid=1000(dgh) gid=1000(dgh) groups=1000(dgh),4(adm),24(cdrom),27(sudo),30(dip),46(plugdev),122(lpadmin),135(lxd),136(sambashare),137(vboxusers),138(docker).
-fn written<'a>(extensions: &Extensions<'a>, id: &Oid<'_>) -> Extension<'a> {
+fn written<'a>(extensions: &Extensions<'a>, id: &OID<'_>) -> Extension<'a> {
     extensions.get(id).unwrap().unwrap()
 }
 
@@ -126,7 +126,7 @@ fn written<'a>(extensions: &Extensions<'a>, id: &Oid<'_>) -> Extension<'a> {
 fn refused<'a, T: bouncycastle_pkix::asn1::Decode<'a>>(der: &'a [u8]) -> bool {
     matches!(
         Extension::new(x509_oid::ID_CE, false, der).value::<T>(),
-        Err(PkixError::Asn1(e))
+        Err(PKIXError::ASN1(e))
             if *e.kind() == bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated
     )
 }
@@ -165,7 +165,7 @@ fn an_openssl_certificates_extensions_are_read() {
     let numbers: Vec<_> = all(reference.notice_numbers.iter());
     assert_eq!(numbers, [Int::new(&[1]).unwrap(), Int::new(&[2]).unwrap()]);
     let text = notice.explicit_text.unwrap();
-    assert!(matches!(text, DisplayText::Utf8String(_)));
+    assert!(matches!(text, DisplayText::UTF8String(_)));
     assert_eq!(text.as_str(), Some("Relied on at your own risk"));
     assert_eq!(policies[1].policy_identifier, x509_oid::ANY_POLICY);
     assert_eq!(policies[1].qualifiers().count(), 0);
@@ -185,11 +185,11 @@ fn an_openssl_certificates_extensions_are_read() {
     let san = all(extensions.subject_alt_name().unwrap().unwrap().iter());
     assert_eq!(san.len(), 8);
     assert_eq!(san[0], email("subject@example.org"));
-    assert_eq!(san[1], GeneralName::DnsName(ia5("www.example.org")));
+    assert_eq!(san[1], GeneralName::DNSName(ia5("www.example.org")));
     assert_eq!(san[2], uri("http://www.example.org/"));
-    assert_eq!(san[3], GeneralName::IpAddress(OctetString::new(&IPV4)));
-    assert_eq!(san[4], GeneralName::IpAddress(OctetString::new(&IPV6)));
-    assert_eq!(san[5], GeneralName::RegisteredId(POLICY));
+    assert_eq!(san[3], GeneralName::IPAddress(OctetString::new(&IPV4)));
+    assert_eq!(san[4], GeneralName::IPAddress(OctetString::new(&IPV6)));
+    assert_eq!(san[5], GeneralName::RegisteredID(POLICY));
     assert_eq!(san[6], GeneralName::DirectoryName(example.clone()));
     let GeneralName::OtherName(other) = &san[7] else { panic!("an otherName: {:?}", san[7]) };
     assert_eq!(other.type_id, UPN);
@@ -212,13 +212,13 @@ fn an_openssl_certificates_extensions_are_read() {
     assert_eq!(
         all(constraints.permitted_subtrees.unwrap().iter()),
         [
-            GeneralSubtree::new(GeneralName::DnsName(ia5(".example.org"))),
+            GeneralSubtree::new(GeneralName::DNSName(ia5(".example.org"))),
             GeneralSubtree::new(GeneralName::DirectoryName(example)),
         ]
     );
     let excluded = all(constraints.excluded_subtrees.unwrap().iter());
     assert_eq!(excluded.len(), 2);
-    assert_eq!(excluded[0].base, GeneralName::IpAddress(OctetString::new(&IPV4_SUBNET)));
+    assert_eq!(excluded[0].base, GeneralName::IPAddress(OctetString::new(&IPV4_SUBNET)));
     assert_eq!((excluded[0].minimum, excluded[0].maximum), (0, None));
     assert_eq!(excluded[1].base, email(".bad.example"));
 
@@ -325,7 +325,7 @@ fn built_certificate_extensions_encode_as_openssl_encoded_them() {
             organization: DisplayText::VisibleString(VisibleString::new("Example Org").unwrap()),
             notice_numbers: bouncycastle_pkix::asn1::SequenceOf::from_slice(&numbers),
         }),
-        explicit_text: Some(DisplayText::Utf8String(Utf8String::new("Relied on at your own risk"))),
+        explicit_text: Some(DisplayText::UTF8String(UTF8String::new("Relied on at your own risk"))),
     };
     let (mut cps_scratch, mut notice_scratch) = ([0u8; 32], [0u8; 64]);
     let qualifiers = [
@@ -355,14 +355,14 @@ fn built_certificate_extensions_encode_as_openssl_encoded_them() {
     );
 
     let mut upn = [0u8; 32];
-    let upn = encode_to_slice(&Utf8String::new("user@example.org"), &mut upn).unwrap();
+    let upn = encode_to_slice(&UTF8String::new("user@example.org"), &mut upn).unwrap();
     let names = [
         email("subject@example.org"),
-        GeneralName::DnsName(ia5("www.example.org")),
+        GeneralName::DNSName(ia5("www.example.org")),
         uri("http://www.example.org/"),
-        GeneralName::IpAddress(OctetString::new(&IPV4)),
-        GeneralName::IpAddress(OctetString::new(&IPV6)),
-        GeneralName::RegisteredId(POLICY),
+        GeneralName::IPAddress(OctetString::new(&IPV4)),
+        GeneralName::IPAddress(OctetString::new(&IPV6)),
+        GeneralName::RegisteredID(POLICY),
         GeneralName::DirectoryName(example.clone()),
         GeneralName::OtherName(AnotherName { type_id: UPN, value: Any::from_der(upn).unwrap() }),
     ];
@@ -394,11 +394,11 @@ fn built_certificate_extensions_encode_as_openssl_encoded_them() {
     );
 
     let permitted = [
-        GeneralSubtree::new(GeneralName::DnsName(ia5(".example.org"))),
+        GeneralSubtree::new(GeneralName::DNSName(ia5(".example.org"))),
         GeneralSubtree::new(GeneralName::DirectoryName(example)),
     ];
     let excluded = [
-        GeneralSubtree::new(GeneralName::IpAddress(OctetString::new(&IPV4_SUBNET))),
+        GeneralSubtree::new(GeneralName::IPAddress(OctetString::new(&IPV4_SUBNET))),
         GeneralSubtree::new(email(".bad.example")),
     ];
     let constraints = NameConstraints {
@@ -491,11 +491,11 @@ fn built_crl_extensions_encode_as_openssl_encoded_them() {
 /// an `x400Address` is kept with its tag.
 #[test]
 fn the_remaining_general_names_round_trip() {
-    let party = GeneralName::EdiPartyName(EdiPartyName {
+    let party = GeneralName::EDIPartyName(EDIPartyName {
         name_assigner: Some(DirectoryString::PrintableString(
             PrintableString::new("Assigner").unwrap(),
         )),
-        party_name: DirectoryString::Utf8String(Utf8String::new("Party")),
+        party_name: DirectoryString::UTF8String(UTF8String::new("Party")),
     });
     let mut scratch = [0u8; 64];
     let der = encode_to_slice(&party, &mut scratch).unwrap();

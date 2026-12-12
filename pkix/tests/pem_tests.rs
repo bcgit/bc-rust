@@ -2,7 +2,7 @@
 //! 3.0 wrote (`openssl genpkey -algorithm ed25519`, `openssl req -x509`), with their DER
 //! from `openssl x509 -outform DER` and `openssl pkey -outform DER`.
 
-use bouncycastle_pkix::pem::{self, PemBlock, PemError, PemParser, label};
+use bouncycastle_pkix::pem::{self, PEMBlock, PEMError, PEMParser, label};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::x509::Certificate;
 
@@ -44,7 +44,7 @@ fn hex(text: &str) -> Vec<u8> {
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
 }
 
-fn decode(block: &PemBlock<'_>) -> Vec<u8> {
+fn decode(block: &PEMBlock<'_>) -> Vec<u8> {
     let mut out = vec![0xFFu8; block.decoded_max_len()];
     let len = block.decode_out(&mut out).unwrap();
     out.truncate(len);
@@ -52,7 +52,7 @@ fn decode(block: &PemBlock<'_>) -> Vec<u8> {
 }
 
 /// The encoding through `encode_out`, in a buffer of exactly `encoded_len`.
-fn encode(label: &str, data: &[u8]) -> Result<String, PemError> {
+fn encode(label: &str, data: &[u8]) -> Result<String, PEMError> {
     let mut out = vec![0xFFu8; pem::encoded_len(label, data.len())];
     let len = pem::encode_out(label, data, &mut out)?;
     assert_eq!(len, out.len());
@@ -65,9 +65,9 @@ fn the_allocating_forms_agree() {
     let der = hex(KEY_DER);
     assert_eq!(pem::encode(label::PRIVATE_KEY, &der).unwrap(), KEY_PEM);
     assert_eq!(pem::parse(KEY_PEM.as_bytes()).unwrap().decode().unwrap(), der);
-    assert!(matches!(pem::encode("CMS ", &der), Err(PemError::InvalidLabel)));
+    assert!(matches!(pem::encode("CMS ", &der), Err(PEMError::InvalidLabel)));
     let block = pem::parse(b"-----BEGIN CMS-----\nAAA*\n-----END CMS-----\n").unwrap();
-    assert!(matches!(block.decode(), Err(PemError::Base64(_))));
+    assert!(matches!(block.decode(), Err(PEMError::Base64(_))));
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn openssl_blocks_decode_to_their_der() {
     assert_eq!(der, hex(KEY_DER));
     PrivateKeyInfo::from_der(&der).unwrap();
     // The body is not printed.
-    assert_eq!(format!("{key:?}"), "PemBlock { label: \"PRIVATE KEY\", .. }");
+    assert_eq!(format!("{key:?}"), "PEMBlock { label: \"PRIVATE KEY\", .. }");
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn the_encoder_writes_what_openssl_wrote() {
         // One octet short is refused, with the length that is needed, and nothing is left.
         let mut short = vec![0xFFu8; text.len() - 1];
         let error = pem::encode_out(label, &der, &mut short).unwrap_err();
-        assert!(matches!(error, PemError::InsufficientSize { required } if required == text.len()));
+        assert!(matches!(error, PEMError::InsufficientSize { required } if required == text.len()));
         assert!(short.iter().all(|b| *b == 0));
     }
 }
@@ -135,14 +135,14 @@ fn every_length_round_trips_in_strict_form() {
 #[test]
 fn a_text_of_several_blocks_is_read_in_order() {
     let text = format!("subject=CN = pem test\n{CERTIFICATE_PEM}\nand its key:\n{KEY_PEM}trailer");
-    let blocks: Vec<_> = PemParser::new(text.as_bytes()).map(|block| block.unwrap()).collect();
+    let blocks: Vec<_> = PEMParser::new(text.as_bytes()).map(|block| block.unwrap()).collect();
     let labels: Vec<&str> = blocks.iter().map(|block| block.label()).collect();
     assert_eq!(labels, [label::CERTIFICATE, label::PRIVATE_KEY]);
     assert_eq!(decode(&blocks[0]), hex(CERTIFICATE_DER));
     assert_eq!(decode(&blocks[1]), hex(KEY_DER));
-    assert!(matches!(pem::parse(b"no block here\n"), Err(PemError::NoBlock)));
-    assert!(matches!(pem::parse(b""), Err(PemError::NoBlock)));
-    assert_eq!(PemParser::new(b"just text").count(), 0);
+    assert!(matches!(pem::parse(b"no block here\n"), Err(PEMError::NoBlock)));
+    assert!(matches!(pem::parse(b""), Err(PEMError::NoBlock)));
+    assert_eq!(PEMParser::new(b"just text").count(), 0);
 }
 
 /// RFC 7468 Section 2: parsers "MUST handle different newline conventions", and blanks after
@@ -170,15 +170,15 @@ fn other_line_conventions_are_read() {
 fn malformed_boundaries_are_refused() {
     let refused = |text: &str| pem::parse(text.as_bytes()).unwrap_err();
     // The END line is missing, or another block begins first.
-    assert!(matches!(refused("-----BEGIN CMS-----\nAAAA\n"), PemError::MissingEnd));
+    assert!(matches!(refused("-----BEGIN CMS-----\nAAAA\n"), PEMError::MissingEnd));
     assert!(matches!(
         refused("-----BEGIN CMS-----\nAAAA\n-----BEGIN CMS-----\nAAAA\n-----END CMS-----\n"),
-        PemError::MissingEnd
+        PEMError::MissingEnd
     ));
     // The labels differ.
     assert!(matches!(
         refused("-----BEGIN CMS-----\nAAAA\n-----END PKCS7-----\n"),
-        PemError::LabelMismatch
+        PEMError::LabelMismatch
     ));
     // Four dashes, six dashes, text after the boundary, and labels outside the grammar: a
     // space or hyphen at either end, two together, a control character.
@@ -195,22 +195,22 @@ fn malformed_boundaries_are_refused() {
         "-----BEGIN CM\u{e9}S-----",
     ] {
         let text = format!("{line}\nAAAA\n-----END CMS-----\n");
-        assert!(matches!(refused(&text), PemError::InvalidLabel), "{line:?}");
+        assert!(matches!(refused(&text), PEMError::InvalidLabel), "{line:?}");
     }
     assert!(matches!(
         refused("-----BEGIN CMS-----\nAAAA\n-----END CMS----\n"),
-        PemError::InvalidLabel
+        PEMError::InvalidLabel
     ));
     // A single hyphen or space inside a label is within it.
     let block = pem::parse(b"-----BEGIN A-B C-----\n-----END A-B C-----\n").unwrap();
     assert_eq!(block.label(), "A-B C");
     // After an error the parser yields nothing more.
     let mut parser =
-        PemParser::new(b"-----BEGIN CMS----\n-----BEGIN CMS-----\n-----END CMS-----\n");
+        PEMParser::new(b"-----BEGIN CMS----\n-----BEGIN CMS-----\n-----END CMS-----\n");
     assert!(parser.next().unwrap().is_err());
     assert!(parser.next().is_none());
     // A boundary that does not start its line is text.
-    assert!(matches!(refused(" -----BEGIN CMS-----\n-----END CMS-----\n"), PemError::NoBlock));
+    assert!(matches!(refused(" -----BEGIN CMS-----\n-----END CMS-----\n"), PEMError::NoBlock));
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_body_that_is_not_base64_is_refused_and_the_output_wiped() {
         let text = format!("-----BEGIN CMS-----\n{body}\n-----END CMS-----\n");
         let block = pem::parse(text.as_bytes()).unwrap();
         let mut out = [0xFFu8; 64];
-        assert!(matches!(block.decode_out(&mut out), Err(PemError::Base64(_))), "{body:?}");
+        assert!(matches!(block.decode_out(&mut out), Err(PEMError::Base64(_))), "{body:?}");
         assert!(out.iter().all(|b| *b == 0));
     }
     // A buffer shorter than the bound is refused before anything is decoded.
@@ -235,7 +235,7 @@ fn a_body_that_is_not_base64_is_refused_and_the_output_wiped() {
     let mut out = [0xFFu8; 47];
     let error = block.decode_out(&mut out).unwrap_err();
     assert!(
-        matches!(error, PemError::InsufficientSize { required } if required == block.decoded_max_len())
+        matches!(error, PEMError::InsufficientSize { required } if required == block.decoded_max_len())
     );
     assert!(out.iter().all(|b| *b == 0));
 }
@@ -246,7 +246,7 @@ fn the_encoder_refuses_a_label_outside_the_grammar() {
         let mut out = [0xFFu8; 128];
         assert!(matches!(
             pem::encode_out(label, &[1, 2, 3], &mut out),
-            Err(PemError::InvalidLabel)
+            Err(PEMError::InvalidLabel)
         ));
         assert!(out.iter().all(|b| *b == 0));
     }
@@ -254,12 +254,12 @@ fn the_encoder_refuses_a_label_outside_the_grammar() {
 
 #[test]
 fn errors_display() {
-    assert_eq!(PemError::NoBlock.to_string(), "no PEM block");
-    assert_eq!(PemError::InvalidLabel.to_string(), "not a PEM boundary or label");
-    assert_eq!(PemError::MissingEnd.to_string(), "PEM block without its END line");
-    assert_eq!(PemError::LabelMismatch.to_string(), "PEM BEGIN and END labels differ");
+    assert_eq!(PEMError::NoBlock.to_string(), "no PEM block");
+    assert_eq!(PEMError::InvalidLabel.to_string(), "not a PEM boundary or label");
+    assert_eq!(PEMError::MissingEnd.to_string(), "PEM block without its END line");
+    assert_eq!(PEMError::LabelMismatch.to_string(), "PEM BEGIN and END labels differ");
     assert_eq!(
-        PemError::InsufficientSize { required: 7 }.to_string(),
+        PEMError::InsufficientSize { required: 7 }.to_string(),
         "output buffer shorter than 7"
     );
     let block = pem::parse(b"-----BEGIN CMS-----\nAAA*\n-----END CMS-----\n").unwrap();

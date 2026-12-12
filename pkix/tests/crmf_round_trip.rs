@@ -13,16 +13,16 @@ use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{BitString, Config, Int, Null, OctetString, SequenceOf, Utf8String};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{BitString, Config, Int, Null, OctetString, SequenceOf, UTF8String};
 use bouncycastle_pkix::crmf::{
-    AuthInfo, CertId, CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate, Controls,
-    ControlsBuilder, CrmfError, OptionalValidity, PKIArchiveOptions, PKIPublicationInfo,
-    PKMACValue, POPOPrivKey, ProofOfPossession, PublicationAction, PublicationMethod,
-    SinglePubInfo, SubsequentMessage, oid,
+    AuthInfo, CRMFError, CertId, CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate,
+    Controls, ControlsBuilder, OptionalValidity, PKIArchiveOptions, PKIPublicationInfo, PKMACValue,
+    POPOPrivKey, ProofOfPossession, PublicationAction, PublicationMethod, SinglePubInfo,
+    SubsequentMessage, oid,
 };
 use bouncycastle_pkix::operator::mac::{
-    MacCalculator, PBMAC1Calculator, PasswordBasedMacCalculator, PasswordMacVerifierProvider,
+    MACCalculator, PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -73,16 +73,16 @@ fn a_full_template_is_signed_over_cert_req() {
     assert_eq!(
         request.verify_pop_signature_with_mac(
             &KeyVerifierProvider::new(&pk),
-            &PasswordMacVerifierProvider::new(&unused),
+            &PasswordMACVerifierProvider::new(&unused),
         ),
-        Err(CrmfError::NoPublicKeyMac)
+        Err(CRMFError::NoPublicKeyMAC)
     );
 
     // Another key's verifier, and a request changed after signing.
     let (other, _) = key_pair();
     assert_eq!(
         request.verify_pop_signature(&KeyVerifierProvider::new(&other)),
-        Err(CrmfError::Operator(PkixError::Signature(SignatureError::SignatureVerificationFailed)))
+        Err(CRMFError::Operator(PKIXError::Signature(SignatureError::SignatureVerificationFailed)))
     );
     let mut changed = der.clone();
     let at = changed.windows(11).position(|w| w == b"example.org").unwrap();
@@ -90,7 +90,7 @@ fn a_full_template_is_signed_over_cert_req() {
     let request = CertReqMsg::from_der(&changed).unwrap();
     assert_eq!(
         request.verify_pop_signature(&KeyVerifierProvider::new(&pk)),
-        Err(CrmfError::Operator(PkixError::Signature(SignatureError::SignatureVerificationFailed)))
+        Err(CRMFError::Operator(PKIXError::Signature(SignatureError::SignatureVerificationFailed)))
     );
 
     // `sign_out` writes the same message, and reports a buffer that is too small zeroized.
@@ -99,7 +99,7 @@ fn a_full_template_is_signed_over_cert_req() {
     assert_eq!(&out[..len], &der[..]);
     let mut small = [0xFFu8; 100];
     let refused = builder.sign_out(DeterministicKeySigner::new(&sk).unwrap(), &mut small);
-    assert!(matches!(refused, Err(CrmfError::Asn1(_))));
+    assert!(matches!(refused, Err(CRMFError::ASN1(_))));
     assert_eq!(small, [0u8; 100]);
 }
 
@@ -130,7 +130,7 @@ fn a_template_without_a_subject_is_signed_as_a_sender() {
     pop.poposk_input = None;
     assert_eq!(
         stripped.verify_pop_signature(&KeyVerifierProvider::new(&pk)),
-        Err(CrmfError::PoposkInput)
+        Err(CRMFError::PoposkInput)
     );
 }
 
@@ -146,7 +146,7 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
 
     let mut scratch = [0u8; 128];
     let pbm =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
     let mut der = [0u8; 1024];
     let signer = DeterministicKeySigner::new(&sk).unwrap();
     let len = builder.sign_with_public_key_mac_out(pbm, signer, &mut der).unwrap();
@@ -163,19 +163,19 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
     for der in [&with_pbm, &with_pbmac1] {
         let request = CertReqMsg::from_der(der).unwrap();
         let input = request.pop_signature().unwrap().poposk_input.as_ref().unwrap();
-        assert!(matches!(input.value.0.auth_info, AuthInfo::PublicKeyMac(_)));
+        assert!(matches!(input.value.0.auth_info, AuthInfo::PublicKeyMAC(_)));
         // The signature alone is not enough for this form.
-        assert_eq!(request.verify_pop_signature(&provider), Err(CrmfError::PublicKeyMac));
+        assert_eq!(request.verify_pop_signature(&provider), Err(CRMFError::PublicKeyMAC));
         request
-            .verify_pop_signature_with_mac(&provider, &PasswordMacVerifierProvider::new(&password))
+            .verify_pop_signature_with_mac(&provider, &PasswordMACVerifierProvider::new(&password))
             .unwrap();
         let other = secret(b"another secret");
         assert_eq!(
             request.verify_pop_signature_with_mac(
                 &provider,
-                &PasswordMacVerifierProvider::new(&other)
+                &PasswordMACVerifierProvider::new(&other)
             ),
-            Err(CrmfError::Operator(PkixError::Mac(
+            Err(CRMFError::Operator(PKIXError::MAC(
                 bouncycastle_core::errors::MACError::VerificationFailed
             )))
         );
@@ -184,9 +184,9 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
         assert_eq!(
             request.verify_pop_signature_with_mac(
                 &KeyVerifierProvider::new(&other_pk),
-                &PasswordMacVerifierProvider::new(&password)
+                &PasswordMACVerifierProvider::new(&password)
             ),
-            Err(CrmfError::Operator(PkixError::Signature(
+            Err(CRMFError::Operator(PKIXError::Signature(
                 SignatureError::SignatureVerificationFailed
             )))
         );
@@ -203,7 +203,7 @@ fn the_public_key_mac_is_over_the_public_key() {
     let template = CertTemplate::new().with_public_key(public_key.clone());
     let mut scratch = [0u8; 128];
     let calculator =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
     let mut der = [0u8; 1024];
     let signer = DeterministicKeySigner::new(&sk).unwrap();
     let len = CertReqMsgBuilder::new(id(0), template)
@@ -211,13 +211,13 @@ fn the_public_key_mac_is_over_the_public_key() {
         .unwrap();
     let request = CertReqMsg::from_der(&der[..len]).unwrap();
     let input = request.pop_signature().unwrap().poposk_input.as_ref().unwrap();
-    let AuthInfo::PublicKeyMac(PKMACValue { value, .. }) = &input.value.0.auth_info else {
+    let AuthInfo::PublicKeyMAC(PKMACValue { value, .. }) = &input.value.0.auth_info else {
         unreachable!()
     };
 
     let mut scratch = [0u8; 128];
     let mut again =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
     let mut encoded = [0u8; 128];
     again.do_update(bouncycastle_pkix::asn1::encode_to_slice(&public_key, &mut encoded).unwrap());
     let mut mac = [0u8; 32];
@@ -234,7 +234,7 @@ fn what_the_template_lacks_decides_the_form() {
     let sender = GeneralName::DirectoryName(name(&mut sender, "known requester"));
     let signer = || DeterministicKeySigner::new(&sk).unwrap();
     let mut out = [0xFFu8; 512];
-    let refused = |r: Result<usize, CrmfError>| matches!(r, Err(CrmfError::InvalidForCreation(_)));
+    let refused = |r: Result<usize, CRMFError>| matches!(r, Err(CRMFError::InvalidForCreation(_)));
     let zeroized = |out: &mut [u8; 512]| core::mem::replace(out, [0xFF; 512]) == [0u8; 512];
 
     // No public key: nothing to prove possession of.
@@ -258,7 +258,7 @@ fn what_the_template_lacks_decides_the_form() {
     let password = secret(b"shared");
     let mut scratch = [0u8; 128];
     let mac =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
     assert!(refused(full.sign_with_public_key_mac_out(mac, signer(), &mut out)));
     assert!(zeroized(&mut out));
 }
@@ -284,20 +284,20 @@ fn an_input_that_does_not_fit_the_template_is_refused() {
     let mut other = request.clone();
     other.cert_req.value.cert_template.public_key =
         Some(other_pk.to_spki(&mut other_spki).unwrap());
-    assert_eq!(other.verify_pop_signature(&provider), Err(CrmfError::PublicKeyMismatch));
+    assert_eq!(other.verify_pop_signature(&provider), Err(CRMFError::PublicKeyMismatch));
     // The template gains a subject, so the input should not be there.
     let mut subject = [0u8; 64];
     let mut full = request.clone();
     full.cert_req.value.cert_template.subject = Some(name(&mut subject, "example.org"));
-    assert_eq!(full.verify_pop_signature(&provider), Err(CrmfError::PoposkInput));
+    assert_eq!(full.verify_pop_signature(&provider), Err(CRMFError::PoposkInput));
 
     // No proof, and a proof of another kind.
     let mut none = request.clone();
     none.popo = None;
-    assert_eq!(none.verify_pop_signature(&provider), Err(CrmfError::NoProofOfPossession));
+    assert_eq!(none.verify_pop_signature(&provider), Err(CRMFError::NoProofOfPossession));
     let mut ra = request.clone();
-    ra.popo = Some(ProofOfPossession::RaVerified(Null));
-    assert_eq!(ra.verify_pop_signature(&provider), Err(CrmfError::ProofOfPossessionKind));
+    ra.popo = Some(ProofOfPossession::RAVerified(Null));
+    assert_eq!(ra.verify_pop_signature(&provider), Err(CRMFError::ProofOfPossessionKind));
 
     // A signature with unused bits.
     let mut odd = request.clone();
@@ -309,7 +309,7 @@ fn an_input_that_does_not_fit_the_template_is_refused() {
     pop.signature = BitString::new(1, &padded).unwrap();
     assert_eq!(
         odd.verify_pop_signature(&provider),
-        Err(CrmfError::Operator(PkixError::UnusedBitsInSignature))
+        Err(CRMFError::Operator(PKIXError::UnusedBitsInSignature))
     );
 
     // A request built and not decoded has no signed bytes to verify over.
@@ -318,7 +318,7 @@ fn an_input_that_does_not_fit_the_template_is_refused() {
     pop.poposk_input.as_mut().unwrap().raw = &[];
     assert_eq!(
         built.verify_pop_signature(&provider),
-        Err(CrmfError::Operator(PkixError::NoSignedBytes))
+        Err(CRMFError::Operator(PKIXError::NoSignedBytes))
     );
 }
 
@@ -332,7 +332,7 @@ fn the_other_proofs_are_carried() {
 
     let len = builder.ra_verified_out(&mut der).unwrap();
     let request = CertReqMsg::from_der(&der[..len]).unwrap();
-    assert!(matches!(request.popo, Some(ProofOfPossession::RaVerified(Null))));
+    assert!(matches!(request.popo, Some(ProofOfPossession::RAVerified(Null))));
     // `[0] NULL`, implicit: A0 would be explicit.
     assert_eq!(&der[len - 2..len], [0x80, 0x00]);
 
@@ -357,7 +357,7 @@ fn the_other_proofs_are_carried() {
     assert_eq!(&der[len - 5..len], [0xA3, 0x03, 0x81, 0x01, 0x01]);
     // Another SubsequentMessage value does not decode.
     der[len - 1] = 2;
-    assert!(matches!(CertReqMsg::from_der(&der[..len]), Err(CrmfError::Asn1(_))));
+    assert!(matches!(CertReqMsg::from_der(&der[..len]), Err(CRMFError::ASN1(_))));
 }
 
 #[test]
@@ -423,17 +423,17 @@ fn controls_and_registration_information() {
     assert_eq!(controls.alg_id().unwrap().unwrap(), ec);
     assert_eq!(controls.rsa_key_len().unwrap().unwrap().get(), 3072);
     // A control by its identifier, and one that is not there.
-    let token: Utf8String<'_> = controls.get(&oid::ID_REG_CTRL_REG_TOKEN).unwrap().unwrap();
+    let token: UTF8String<'_> = controls.get(&oid::ID_REG_CTRL_REG_TOKEN).unwrap().unwrap();
     assert_eq!(token.as_str(), "one-time");
-    assert!(controls.get::<Utf8String<'_>>(&oid::ID_REG_INFO_UTF8_PAIRS).unwrap().is_none());
+    assert!(controls.get::<UTF8String<'_>>(&oid::ID_REG_INFO_UTF8_PAIRS).unwrap().is_none());
     // A value of another type than asked for.
     assert!(matches!(
         controls.get::<Int<'_>>(&oid::ID_REG_CTRL_REG_TOKEN),
-        Err(CrmfError::Asn1(_))
+        Err(CRMFError::ASN1(_))
     ));
 
     let reg_info = Controls(request.reg_info.clone().unwrap());
-    let pairs: Utf8String<'_> = reg_info.get(&oid::ID_REG_INFO_UTF8_PAIRS).unwrap().unwrap();
+    let pairs: UTF8String<'_> = reg_info.get(&oid::ID_REG_INFO_UTF8_PAIRS).unwrap().unwrap();
     assert_eq!(pairs.as_str(), "version?1%");
 }
 
@@ -441,15 +441,15 @@ fn controls_and_registration_information() {
 fn the_controls_builder_reports_its_first_failure() {
     // No controls: `SIZE (1..MAX)`.
     let mut scratch = [0u8; 64];
-    assert!(matches!(ControlsBuilder::new(&mut scratch).finish(), Err(CrmfError::Asn1(_))));
+    assert!(matches!(ControlsBuilder::new(&mut scratch).finish(), Err(CRMFError::ASN1(_))));
     // A scratch too small for the second control, and for the header.
     let mut scratch = [0u8; 24];
     let built =
         ControlsBuilder::new(&mut scratch).with_reg_token("token").with_reg_token("b").finish();
-    assert!(matches!(built, Err(CrmfError::Asn1(_))));
+    assert!(matches!(built, Err(CRMFError::ASN1(_))));
     let mut scratch = [0u8; 21];
     let built = ControlsBuilder::new(&mut scratch).with_reg_token("token").finish();
-    assert!(matches!(built, Err(CrmfError::Asn1(_))));
+    assert!(matches!(built, Err(CRMFError::ASN1(_))));
     let mut scratch = [0u8; 22];
     let built = ControlsBuilder::new(&mut scratch).with_reg_token("token").finish().unwrap();
     assert_eq!(built.reg_token().unwrap().unwrap().as_str(), "token");
@@ -461,12 +461,12 @@ fn the_controls_builder_reports_its_first_failure() {
         .with_reg_token("b")
         .finish()
         .unwrap();
-    assert_eq!(twice.reg_token(), Err(CrmfError::RepeatedControl));
+    assert_eq!(twice.reg_token(), Err(CRMFError::RepeatedControl));
     // An RSA key length of zero.
     let mut scratch = [0u8; 64];
     let zero =
         ControlsBuilder::new(&mut scratch).with_value(oid::ID_REG_CTRL_RSA_KEY_LEN, &0u32).finish();
-    assert!(matches!(zero.unwrap().rsa_key_len(), Err(CrmfError::Asn1(_))));
+    assert!(matches!(zero.unwrap().rsa_key_len(), Err(CRMFError::ASN1(_))));
 }
 
 #[test]
@@ -495,7 +495,7 @@ fn the_template_carries_what_is_asked_for() {
     // "At least one MUST be present": a validity with neither time does not encode.
     let neither = OptionalValidity { not_before: None, not_after: None };
     let empty = CertReqMsgBuilder::new(id(0), CertTemplate::new().with_validity(neither));
-    assert!(matches!(empty.encode_out(None, &mut der), Err(CrmfError::Asn1(_))));
+    assert!(matches!(empty.encode_out(None, &mut der), Err(CRMFError::ASN1(_))));
 
     // An empty template is `SEQUENCE {}`, and the messages are a sequence of at least one.
     let len =
@@ -505,10 +505,10 @@ fn the_template_carries_what_is_asked_for() {
     let mut messages = [0u8; 64];
     let len = CertReqMessages::from_slice(&one).encode_out(&mut messages).unwrap();
     assert_eq!(CertReqMessages::from_der(&messages[..len]).unwrap().iter().count(), 1);
-    assert!(matches!(CertReqMessages::from_der(&[0x30, 0x00]), Err(CrmfError::Asn1(_))));
+    assert!(matches!(CertReqMessages::from_der(&[0x30, 0x00]), Err(CRMFError::ASN1(_))));
     assert!(matches!(
         CertReqMessages::from_slice(&[]).encode_out(&mut messages),
-        Err(CrmfError::Asn1(_))
+        Err(CRMFError::ASN1(_))
     ));
 }
 
@@ -534,14 +534,14 @@ fn a_request_in_ber_is_verified_over_its_der_form() {
     let as_sender = out[..len].to_vec();
     let mut scratch = [0u8; 128];
     let pbm =
-        PasswordBasedMacCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
     let signer = DeterministicKeySigner::new(&sk).unwrap();
     let len = builder.sign_with_public_key_mac_out(pbm, signer, &mut out).unwrap();
     let with_mac = out[..len].to_vec();
 
     let verify = |request: &CertReqMsg<'_>, mac: bool| match mac {
         true => request
-            .verify_pop_signature_with_mac(&provider, &PasswordMacVerifierProvider::new(&password)),
+            .verify_pop_signature_with_mac(&provider, &PasswordMACVerifierProvider::new(&password)),
         false => request.verify_pop_signature(&provider),
     };
     for (der, mac) in [(&full, false), (&as_sender, false), (&with_mac, true)] {
@@ -556,7 +556,7 @@ fn a_request_in_ber_is_verified_over_its_der_form() {
         changed[at.unwrap() + 6] = 0x02;
         match CertReqMsg::from_ber_with(&changed, &Config::BER) {
             Ok(request) => assert!(verify(&request, mac).is_err()),
-            Err(error) => assert!(matches!(error, CrmfError::Asn1(_))),
+            Err(error) => assert!(matches!(error, CRMFError::ASN1(_))),
         }
     }
 }

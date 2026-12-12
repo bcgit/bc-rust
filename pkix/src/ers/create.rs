@@ -2,35 +2,35 @@
 
 use alloc::vec::Vec;
 
-use crate::asn1::{DerFormWork, Encode, OctetString, Oid, SequenceOf, WithRaw, encode_to_slice};
+use crate::asn1::{DerFormWork, Encode, OID, OctetString, SequenceOf, WithRaw, encode_to_slice};
 use crate::cms::ContentInfo;
 use crate::operator::oid::ID_SHA1;
 use crate::tsp::TimeStampToken;
 use crate::x509::AlgorithmIdentifier;
 
-use crate::ers::error::ErsError;
+use crate::ers::error::ERSError;
 use crate::ers::hashtree::{DataObject, HashValue, data_object_hash, hash, hash_der_form, start};
 use crate::ers::record::{ArchiveTimeStamp, ArchiveTimeStampChain, EvidenceRecord};
 
 /// A hash for a new hash tree: one the module computes, and not SHA-1, which is computed
 /// for the trees that were made with it.
-fn tree_hash(algorithm: &Oid<'_>) -> Result<(), ErsError> {
+fn tree_hash(algorithm: &OID<'_>) -> Result<(), ERSError> {
     start(algorithm)?;
     if *algorithm == ID_SHA1 {
-        return Err(ErsError::InvalidForCreation("a new hash tree under SHA-1"));
+        return Err(ERSError::InvalidForCreation("a new hash tree under SHA-1"));
     }
     Ok(())
 }
 
 /// The DER of `value`.
-fn encoded<T: Encode>(value: &T) -> Result<Vec<u8>, ErsError> {
+fn encoded<T: Encode>(value: &T) -> Result<Vec<u8>, ERSError> {
     crate::operator::written(value.encoded_len()?, |out| {
-        Ok::<_, ErsError>(encode_to_slice(value, out)?.len())
+        Ok::<_, ERSError>(encode_to_slice(value, out)?.len())
     })
 }
 
 /// The hash of `values` in binary ascending order, concatenated.
-fn sorted_hash(algorithm: &Oid<'_>, values: &[HashValue]) -> Result<HashValue, ErsError> {
+fn sorted_hash(algorithm: &OID<'_>, values: &[HashValue]) -> Result<HashValue, ERSError> {
     let mut sorted: Vec<&[u8]> = values.iter().map(HashValue::as_bytes).collect();
     sorted.sort_unstable();
     hash(algorithm, &sorted)
@@ -42,20 +42,20 @@ fn sorted_hash(algorithm: &Oid<'_>, values: &[HashValue]) -> Result<HashValue, E
 /// (RFC 4998 Section 4.2, step 5); here it is always the same.
 fn time_stamp<'t>(
     time_stamp_token: &'t [u8],
-    algorithm: &Oid<'_>,
+    algorithm: &OID<'_>,
     root: &HashValue,
-) -> Result<WithRaw<'t, ContentInfo<'t>>, ErsError> {
+) -> Result<WithRaw<'t, ContentInfo<'t>>, ERSError> {
     // The token is kept as it is given, and an evidence record is DER.
     let value: ContentInfo<'t> =
         crate::asn1::decode_from_slice(time_stamp_token, &crate::asn1::Config::DER)
-            .map_err(crate::tsp::TspError::from)?;
+            .map_err(crate::tsp::TSPError::from)?;
     let token = TimeStampToken::from_content_info(&value)?;
     let imprint = &token.tst_info().message_imprint;
     if imprint.hash_algorithm.algorithm != *algorithm {
-        return Err(ErsError::DigestAlgorithmMismatch);
+        return Err(ERSError::DigestAlgorithmMismatch);
     }
     if imprint.hashed_message.as_bytes() != root.as_bytes() {
-        return Err(ErsError::RootHashMismatch);
+        return Err(ERSError::RootHashMismatch);
     }
     Ok(WithRaw { value, raw: time_stamp_token })
 }
@@ -63,10 +63,10 @@ fn time_stamp<'t>(
 /// The DER of an archive time-stamp with `lists` as its reduced hash tree, none if there
 /// are no lists, and `digestAlgorithm` given where there is a tree.
 fn archive_time_stamp(
-    algorithm: &Oid<'_>,
+    algorithm: &OID<'_>,
     lists: &[Vec<HashValue>],
     time_stamp: WithRaw<'_, ContentInfo<'_>>,
-) -> Result<Vec<u8>, ErsError> {
+) -> Result<Vec<u8>, ERSError> {
     let values: Vec<Vec<OctetString<'_>>> = lists
         .iter()
         .map(|list| list.iter().map(|value| OctetString::new(value.as_bytes())).collect())
@@ -107,10 +107,10 @@ struct Leaf {
 /// let for_contract = builder.evidence_record(contract_index, &token)?;
 /// let for_signed = builder.evidence_record(signed_index, &token)?;
 /// # let _ = (for_contract, for_signed);
-/// # Ok::<(), bouncycastle_pkix::ers::ErsError>(())
+/// # Ok::<(), bouncycastle_pkix::ers::ERSError>(())
 /// ```
 pub struct ArchiveTimeStampBuilder {
-    algorithm: Oid<'static>,
+    algorithm: OID<'static>,
     leaves: Vec<Leaf>,
 }
 
@@ -119,9 +119,9 @@ impl ArchiveTimeStampBuilder {
     /// [`operator::oid`](crate::operator::oid)'s, say), with nothing in it yet.
     ///
     /// # Errors
-    /// [`ErsError::UnsupportedDigestAlgorithm`], and [`ErsError::InvalidForCreation`] for
+    /// [`ERSError::UnsupportedDigestAlgorithm`], and [`ERSError::InvalidForCreation`] for
     /// SHA-1.
-    pub fn new(digest_algorithm: Oid<'static>) -> Result<Self, ErsError> {
+    pub fn new(digest_algorithm: OID<'static>) -> Result<Self, ERSError> {
         tree_hash(&digest_algorithm)?;
         Ok(ArchiveTimeStampBuilder { algorithm: digest_algorithm, leaves: Vec::new() })
     }
@@ -129,8 +129,8 @@ impl ArchiveTimeStampBuilder {
     /// Adds a data object, and returns the index its archive time-stamp is asked for by.
     ///
     /// # Errors
-    /// [`ErsError::DataObjectUnreadable`] from the object.
-    pub fn add_data_object<D: DataObject>(&mut self, object: D) -> Result<usize, ErsError> {
+    /// [`ERSError::DataObjectUnreadable`] from the object.
+    pub fn add_data_object<D: DataObject>(&mut self, object: D) -> Result<usize, ERSError> {
         let node = data_object_hash(&self.algorithm, &object, None)?;
         self.leaves.push(Leaf { members: alloc::vec![node], node });
         Ok(self.leaves.len() - 1)
@@ -140,11 +140,11 @@ impl ArchiveTimeStampBuilder {
     /// time-stamp, and returns the index it is asked for by.
     ///
     /// # Errors
-    /// [`ErsError::InvalidForCreation`] for a group of no objects, and
-    /// [`ErsError::DataObjectUnreadable`] from an object.
-    pub fn add_data_group<D: DataObject>(&mut self, objects: &[D]) -> Result<usize, ErsError> {
+    /// [`ERSError::InvalidForCreation`] for a group of no objects, and
+    /// [`ERSError::DataObjectUnreadable`] from an object.
+    pub fn add_data_group<D: DataObject>(&mut self, objects: &[D]) -> Result<usize, ERSError> {
         if objects.is_empty() {
-            return Err(ErsError::InvalidForCreation("a data object group of no objects"));
+            return Err(ERSError::InvalidForCreation("a data object group of no objects"));
         }
         let mut members = Vec::with_capacity(objects.len());
         for object in objects {
@@ -164,9 +164,9 @@ impl ArchiveTimeStampBuilder {
 
     /// The tree's rows, from the leaves' nodes to the root: each node the hash of the two
     /// below it "in binary ascending order", a row's odd last node carried up as it is.
-    fn rows(&self) -> Result<Vec<Vec<HashValue>>, ErsError> {
+    fn rows(&self) -> Result<Vec<Vec<HashValue>>, ERSError> {
         if self.leaves.is_empty() {
-            return Err(ErsError::InvalidForCreation("a hash tree over no data objects"));
+            return Err(ERSError::InvalidForCreation("a hash tree over no data objects"));
         }
         let mut rows = alloc::vec![self.leaves.iter().map(|leaf| leaf.node).collect::<Vec<_>>()];
         while let Some(row) = rows.last().filter(|row| row.len() > 1) {
@@ -186,8 +186,8 @@ impl ArchiveTimeStampBuilder {
     /// time-stamp request whose `hashAlgorithm` is the builder's.
     ///
     /// # Errors
-    /// [`ErsError::InvalidForCreation`] if nothing was added.
-    pub fn root_hash(&self) -> Result<Vec<u8>, ErsError> {
+    /// [`ERSError::InvalidForCreation`] if nothing was added.
+    pub fn root_hash(&self) -> Result<Vec<u8>, ERSError> {
         let rows = self.rows()?;
         let root = rows.last().and_then(|row| row.first());
         Ok(root.map(|root| root.as_bytes().to_vec()).unwrap_or_default())
@@ -201,17 +201,17 @@ impl ArchiveTimeStampBuilder {
     /// that is alone under the time-stamp has no reduced hash tree.
     ///
     /// # Errors
-    /// [`ErsError::InvalidForCreation`] for an index that was not returned,
-    /// [`ErsError::Tsp`] if the token is not one, [`ErsError::DigestAlgorithmMismatch`]
-    /// and [`ErsError::RootHashMismatch`] if it is over something else.
+    /// [`ERSError::InvalidForCreation`] for an index that was not returned,
+    /// [`ERSError::TSP`] if the token is not one, [`ERSError::DigestAlgorithmMismatch`]
+    /// and [`ERSError::RootHashMismatch`] if it is over something else.
     pub fn archive_time_stamp(
         &self,
         index: usize,
         time_stamp_token: &[u8],
-    ) -> Result<Vec<u8>, ErsError> {
+    ) -> Result<Vec<u8>, ERSError> {
         let rows = self.rows()?;
-        let leaf = self.leaves.get(index).ok_or(ErsError::InvalidForCreation("no such index"))?;
-        let root = rows.last().and_then(|row| row.first()).ok_or(ErsError::EmptyHashtree)?;
+        let leaf = self.leaves.get(index).ok_or(ERSError::InvalidForCreation("no such index"))?;
+        let root = rows.last().and_then(|row| row.first()).ok_or(ERSError::EmptyHashtree)?;
         let time_stamp = time_stamp(time_stamp_token, &self.algorithm, root)?;
 
         // Section 4.2's reduction: "Select all hash values, which have the same father
@@ -246,7 +246,7 @@ impl ArchiveTimeStampBuilder {
         &self,
         index: usize,
         time_stamp_token: &[u8],
-    ) -> Result<Vec<u8>, ErsError> {
+    ) -> Result<Vec<u8>, ERSError> {
         let initial = self.archive_time_stamp(index, time_stamp_token)?;
         let chain = [ArchiveTimeStamp::from_ber(&initial, &mut [])?];
         let chains = [WithRaw { value: SequenceOf::from_slice(&chain), raw: &[][..] }];
@@ -269,8 +269,8 @@ impl<'a> EvidenceRecord<'a> {
         &self,
         added: &[u8],
         new_chain: bool,
-        algorithm: &Oid<'_>,
-    ) -> Result<Vec<u8>, ErsError> {
+        algorithm: &OID<'_>,
+    ) -> Result<Vec<u8>, ERSError> {
         let added = ArchiveTimeStamp::from_ber(added, &mut [])?;
         let mut chains: Vec<WithRaw<'_, ArchiveTimeStampChain<'_>>> = Vec::new();
         for chain in self.archive_time_stamp_chains() {
@@ -278,7 +278,7 @@ impl<'a> EvidenceRecord<'a> {
         }
         let mut last: Vec<ArchiveTimeStamp<'_>> = Vec::new();
         if !new_chain {
-            let chain = chains.pop().ok_or(ErsError::NoArchiveTimeStamp)?;
+            let chain = chains.pop().ok_or(ERSError::NoArchiveTimeStamp)?;
             for archive_time_stamp in chain.value.iter() {
                 last.push(archive_time_stamp?);
             }
@@ -308,13 +308,13 @@ impl<'a> EvidenceRecord<'a> {
     /// is the `hashAlgorithm` of the request.
     ///
     /// # Errors
-    /// [`ErsError::NoArchiveTimeStamp`], [`ErsError::UnsupportedDigestAlgorithm`], and
-    /// [`ErsError::Tsp`] if the last time-stamp is not an RFC 3161 token.
-    pub fn time_stamp_renewal_hash(&self) -> Result<Vec<u8>, ErsError> {
+    /// [`ERSError::NoArchiveTimeStamp`], [`ERSError::UnsupportedDigestAlgorithm`], and
+    /// [`ERSError::TSP`] if the last time-stamp is not an RFC 3161 token.
+    pub fn time_stamp_renewal_hash(&self) -> Result<Vec<u8>, ERSError> {
         Ok(self.time_stamp_renewal(&self.der_form_work(1)?)?.1.as_bytes().to_vec())
     }
 
-    fn time_stamp_renewal(&self, work: &DerFormWork) -> Result<(Oid<'a>, HashValue), ErsError> {
+    fn time_stamp_renewal(&self, work: &DerFormWork) -> Result<(OID<'a>, HashValue), ERSError> {
         let last = self.last_archive_time_stamp()?;
         let algorithm = last.hashtree_digest_algorithm()?.algorithm;
         // "In the case of Timestamp Renewal, the content of the timeStamp field of the
@@ -333,13 +333,13 @@ impl<'a> EvidenceRecord<'a> {
     /// timestamp."
     ///
     /// # Errors
-    /// As [`time_stamp_renewal_hash`](Self::time_stamp_renewal_hash); [`ErsError::Tsp`] if
-    /// the token is not one; [`ErsError::DigestAlgorithmMismatch`] and
-    /// [`ErsError::RootHashMismatch`] if it is over something else; and those of
+    /// As [`time_stamp_renewal_hash`](Self::time_stamp_renewal_hash); [`ERSError::TSP`] if
+    /// the token is not one; [`ERSError::DigestAlgorithmMismatch`] and
+    /// [`ERSError::RootHashMismatch`] if it is over something else; and those of
     /// [`verify_data_objects`](Self::verify_data_objects) with no objects, which the
-    /// renewed record must pass ([`ErsError::TimeStampOrder`] for a token earlier than the
+    /// renewed record must pass ([`ERSError::TimeStampOrder`] for a token earlier than the
     /// last time-stamp).
-    pub fn renew_time_stamp(&self, time_stamp_token: &[u8]) -> Result<Vec<u8>, ErsError> {
+    pub fn renew_time_stamp(&self, time_stamp_token: &[u8]) -> Result<Vec<u8>, ERSError> {
         let work = self.der_form_work(1)?;
         let (algorithm, h) = self.time_stamp_renewal(&work)?;
         let time_stamp = time_stamp(time_stamp_token, &algorithm, &h)?;
@@ -356,13 +356,13 @@ impl<'a> EvidenceRecord<'a> {
     ///
     /// # Errors
     /// Those of [`verify_data_objects`](Self::verify_data_objects), which the record must
-    /// pass for `objects` as it stands, [`ErsError::InvalidForCreation`] with no objects
-    /// or for SHA-1, and [`ErsError::UnsupportedDigestAlgorithm`].
+    /// pass for `objects` as it stands, [`ERSError::InvalidForCreation`] with no objects
+    /// or for SHA-1, and [`ERSError::UnsupportedDigestAlgorithm`].
     pub fn hash_tree_renewal_hash<D: DataObject>(
         &self,
-        digest_algorithm: &Oid<'_>,
+        digest_algorithm: &OID<'_>,
         objects: &[D],
-    ) -> Result<Vec<u8>, ErsError> {
+    ) -> Result<Vec<u8>, ERSError> {
         let work = self.der_form_work(1)?;
         Ok(self.hash_tree_renewal(digest_algorithm, objects, &work)?.1.as_bytes().to_vec())
     }
@@ -370,12 +370,12 @@ impl<'a> EvidenceRecord<'a> {
     /// The new first list and its node.
     fn hash_tree_renewal<D: DataObject>(
         &self,
-        algorithm: &Oid<'_>,
+        algorithm: &OID<'_>,
         objects: &[D],
         work: &DerFormWork,
-    ) -> Result<(Vec<HashValue>, HashValue), ErsError> {
+    ) -> Result<(Vec<HashValue>, HashValue), ERSError> {
         if objects.is_empty() {
-            return Err(ErsError::InvalidForCreation("a hash-tree renewal over no data objects"));
+            return Err(ERSError::InvalidForCreation("a hash-tree renewal over no data objects"));
         }
         tree_hash(algorithm)?;
         self.verify_within(objects, false, work)?;
@@ -402,16 +402,16 @@ impl<'a> EvidenceRecord<'a> {
     /// algorithm and objects.
     ///
     /// # Errors
-    /// As [`hash_tree_renewal_hash`](Self::hash_tree_renewal_hash); [`ErsError::Tsp`] if
-    /// the token is not one; [`ErsError::DigestAlgorithmMismatch`] and
-    /// [`ErsError::RootHashMismatch`] if it is over something else; and
-    /// [`ErsError::TimeStampOrder`] for a token earlier than the last time-stamp.
+    /// As [`hash_tree_renewal_hash`](Self::hash_tree_renewal_hash); [`ERSError::TSP`] if
+    /// the token is not one; [`ERSError::DigestAlgorithmMismatch`] and
+    /// [`ERSError::RootHashMismatch`] if it is over something else; and
+    /// [`ERSError::TimeStampOrder`] for a token earlier than the last time-stamp.
     pub fn renew_hash_tree<D: DataObject>(
         &self,
-        digest_algorithm: &Oid<'_>,
+        digest_algorithm: &OID<'_>,
         objects: &[D],
         time_stamp_token: &[u8],
-    ) -> Result<Vec<u8>, ErsError> {
+    ) -> Result<Vec<u8>, ERSError> {
         // The record is verified as it stands and as it is renewed.
         let work = self.der_form_work(2)?;
         let (list, node) = self.hash_tree_renewal(digest_algorithm, objects, &work)?;

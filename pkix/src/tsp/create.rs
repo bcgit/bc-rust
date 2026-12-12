@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime, Int, OctetString, Oid,
+    Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime, Int, OID, OctetString,
     SequenceOf, Tag, Writer, encode_to_slice, header_len,
 };
 use crate::cms::{EncodedAttribute, SignerIdentifier, sign_into};
@@ -14,9 +14,9 @@ use crate::operator::{ContentSigner, zeroized_on_error};
 use crate::x509::{AlgorithmIdentifier, Certificate, Extensions, GeneralName};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::operator::{MAX_DIGEST_LEN, digest_identifier, digest_out};
-use crate::tsp::error::TspError;
+use crate::tsp::error::TSPError;
 use crate::tsp::ess::{ESSCertID, ESSCertIDv2, SigningCertificate, SigningCertificateV2};
 use crate::tsp::messages::{Accuracy, PKIStatusInfo, TSTInfo, TimeStampReq};
 use crate::tsp::oid::{ID_AA_SIGNING_CERTIFICATE, ID_AA_SIGNING_CERTIFICATE_V2, ID_CT_TST_INFO};
@@ -26,12 +26,12 @@ use crate::tsp::token::check_tsa_certificate;
 /// certificate is `tsa_certificate`, in DER:
 ///
 /// ```no_run
-/// # use bouncycastle_pkix::asn1::{GeneralizedTime, Int, Oid};
+/// # use bouncycastle_pkix::asn1::{GeneralizedTime, Int, OID};
 /// # use bouncycastle_pkix::operator::ContentSigner;
-/// # use bouncycastle_pkix::tsp::{TimeStampReq, TimeStampTokenBuilder, TspError};
-/// # fn answer(request_der: &[u8], tsa_certificate: &[u8], policy: Oid<'_>, serial: Int<'_>,
+/// # use bouncycastle_pkix::tsp::{TimeStampReq, TimeStampTokenBuilder, TSPError};
+/// # fn answer(request_der: &[u8], tsa_certificate: &[u8], policy: OID<'_>, serial: Int<'_>,
 /// #     time: GeneralizedTime, signer: impl ContentSigner, out: &mut [u8])
-/// #     -> Result<usize, TspError> {
+/// #     -> Result<usize, TSPError> {
 /// let request = TimeStampReq::from_der(request_der)?;
 /// TimeStampTokenBuilder::for_request(tsa_certificate, &request, policy, serial, time)?
 ///     .sign_response_out(signer, out)
@@ -66,7 +66,7 @@ pub trait CertificateHash<S: ContentSigner> {
     ///
     /// # Errors
     /// As [`ContentSigner::digest_algorithm_identifier`].
-    fn algorithm(signer: &S) -> Result<AlgorithmIdentifier<'static>, PkixError>;
+    fn algorithm(signer: &S) -> Result<AlgorithmIdentifier<'static>, PKIXError>;
 
     /// The hash of `certificate` into the front of `out`; returns its length.
     ///
@@ -76,11 +76,11 @@ pub trait CertificateHash<S: ContentSigner> {
         signer: &S,
         certificate: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError>;
+    ) -> Result<usize, PKIXError>;
 }
 
 impl<S: ContentSigner> CertificateHash<S> for SignerDigest {
-    fn algorithm(signer: &S) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn algorithm(signer: &S) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         signer.digest_algorithm_identifier()
     }
 
@@ -88,13 +88,13 @@ impl<S: ContentSigner> CertificateHash<S> for SignerDigest {
         signer: &S,
         certificate: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         signer.content_digest_out(certificate, out)
     }
 }
 
 impl<S: ContentSigner, H: HashOneShot + HashAlgParams + AlgorithmOID> CertificateHash<S> for H {
-    fn algorithm(_: &S) -> Result<AlgorithmIdentifier<'static>, PkixError> {
+    fn algorithm(_: &S) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
         digest_identifier::<H>()
     }
 
@@ -102,7 +102,7 @@ impl<S: ContentSigner, H: HashOneShot + HashAlgParams + AlgorithmOID> Certificat
         _: &S,
         certificate: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         Ok(digest_out::<H>(certificate, out))
     }
 }
@@ -123,14 +123,14 @@ impl<'a> TimeStampTokenBuilder<'a> {
     /// certificate if the request's `certReq` asks for it.
     ///
     /// # Errors
-    /// [`TspError::PolicyMismatch`] if the request names another policy.
+    /// [`TSPError::PolicyMismatch`] if the request names another policy.
     pub fn for_request(
         tsa_certificate: &'a [u8],
         request: &TimeStampReq<'a>,
-        policy: Oid<'a>,
+        policy: OID<'a>,
         serial_number: Int<'a>,
         gen_time: GeneralizedTime,
-    ) -> Result<Self, TspError> {
+    ) -> Result<Self, TSPError> {
         let tst_info = TSTInfo::for_request(request, policy, serial_number, gen_time)?;
         Ok(Self::new(tsa_certificate, tst_info).with_certificate(request.cert_req))
     }
@@ -198,11 +198,11 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
     /// [`max_signature_value_len`](ContentSigner::max_signature_value_len) octets.
     ///
     /// # Errors
-    /// [`TspError::InvalidForCreation`] if the `TSTInfo` is not version 1,
-    /// [`TspError::ExtendedKeyUsage`] if the certificate is not a TSA's
-    /// ([`check_tsa_certificate`]), [`TspError::X509`] or [`TspError::Asn1`] if it does not
-    /// decode, [`TspError::Asn1`] if `out` is too small, and the signer's own.
-    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, TspError>
+    /// [`TSPError::InvalidForCreation`] if the `TSTInfo` is not version 1,
+    /// [`TSPError::ExtendedKeyUsage`] if the certificate is not a TSA's
+    /// ([`check_tsa_certificate`]), [`TSPError::X509`] or [`TSPError::ASN1`] if it does not
+    /// decode, [`TSPError::ASN1`] if `out` is too small, and the signer's own.
+    pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, TSPError>
     where
         H: CertificateHash<S>,
     {
@@ -222,7 +222,7 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
         self,
         signer: S,
         out: &mut [u8],
-    ) -> Result<usize, TspError>
+    ) -> Result<usize, TSPError>
     where
         H: CertificateHash<S>,
     {
@@ -255,7 +255,7 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, TspError>
+    pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, TSPError>
     where
         H: CertificateHash<S>,
     {
@@ -269,7 +269,7 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign_response<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, TspError>
+    pub fn sign_response<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, TSPError>
     where
         H: CertificateHash<S>,
     {
@@ -282,14 +282,14 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
     /// the certificate if it is carried, and a `SignerInfo` twice, whose attributes and
     /// identifier are no longer than 512 octets and the certificate together.
     #[cfg(feature = "alloc")]
-    fn capacity<S: ContentSigner>(&self, signer: &S) -> Result<usize, TspError> {
+    fn capacity<S: ContentSigner>(&self, signer: &S) -> Result<usize, TSPError> {
         let content = self.tst_info.encoded_len()?;
         let certificate = self.tsa_certificate.len();
         let signer_info = 512 + certificate;
         Ok(crate::operator::signed_capacity(2 * content, signer, certificate + 2 * signer_info)?)
     }
 
-    fn sign_into<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, TspError>
+    fn sign_into<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, TSPError>
     where
         H: CertificateHash<S>,
     {
@@ -305,13 +305,13 @@ fn sign_token_into<H, S>(
     include_certificate: bool,
     signer: S,
     out: &mut [u8],
-) -> Result<usize, TspError>
+) -> Result<usize, TSPError>
 where
     H: CertificateHash<S>,
     S: ContentSigner,
 {
     if tst_info.version != 1 {
-        return Err(TspError::InvalidForCreation("TSTInfo version must be 1"));
+        return Err(TSPError::InvalidForCreation("TSTInfo version must be 1"));
     }
     let certificate = Certificate::from_der(tsa_certificate)?;
     check_tsa_certificate(&certificate)?;
@@ -369,16 +369,16 @@ where
 /// returns its length. The token is copied as given.
 ///
 /// # Errors
-/// [`TspError::InvalidForCreation`] for a granted status without a token or another status
-/// with one (RFC 3161 Section 2.4.2), and [`TspError::Asn1`] if `out` is too small.
+/// [`TSPError::InvalidForCreation`] for a granted status without a token or another status
+/// with one (RFC 3161 Section 2.4.2), and [`TSPError::ASN1`] if `out` is too small.
 pub fn time_stamp_resp_out(
     status: &PKIStatusInfo<'_>,
     token: Option<&[u8]>,
     out: &mut [u8],
-) -> Result<usize, TspError> {
+) -> Result<usize, TSPError> {
     out.fill(0);
     if status.status.is_granted() != token.is_some() {
-        return Err(TspError::InvalidForCreation(
+        return Err(TSPError::InvalidForCreation(
             "a TimeStampResp has a token exactly when its status is granted",
         ));
     }

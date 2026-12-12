@@ -2,7 +2,7 @@
 //! credentials, which OpenSSL wrote: each decodes, names its algorithm and encodes back to
 //! the same bytes; then the version rule and the `Debug` output.
 
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, ErrorKind, Null};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
@@ -93,7 +93,7 @@ fn built_values_round_trip_and_the_version_follows_the_public_key() {
     assert!(PrivateKeyInfo::from_der(&trailing).is_err());
     let mut short = [0xFFu8; 20];
     let error = v1.encode_out(&mut short).unwrap_err();
-    let PkixError::Asn1(error) = error else { panic!("{error:?}") };
+    let PKIXError::ASN1(error) = error else { panic!("{error:?}") };
     assert!(matches!(error.kind(), ErrorKind::InsufficientSize { .. }));
     assert_eq!(short, [0u8; 20]);
 }

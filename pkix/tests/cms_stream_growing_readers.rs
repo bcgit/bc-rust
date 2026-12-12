@@ -11,16 +11,16 @@ use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_pkix::asn1::{Int, OctetString};
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, CmsError, EnvelopedDataBuilder,
+    AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, CMSError, EnvelopedDataBuilder,
     EnvelopedDataStreamReader, RecipientIdentifier, SignedDataStreamBuilder,
     SignedDataStreamReader, SignerIdentifier, StreamInput, StreamOutput,
 };
 use bouncycastle_pkix::operator::aes::{
-    AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::kem::{KemAesKeyUnwrapper, KemAesKeyWrapper};
+use bouncycastle_pkix::operator::kem::{KEM_AESKeyUnwrapper, KEM_AESKeyWrapper};
 use bouncycastle_pkix::operator::{
-    AeadDecryptStreamKey, AnyKeyVerifierProvider, DecryptStreamKey, KeySigner, OutputAeadEncryptor,
+    AEADDecryptStreamKey, AnyKeyVerifierProvider, DecryptStreamKey, KeySigner, OutputAEADEncryptor,
     OutputEncryptor,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -34,9 +34,9 @@ fn content() -> Vec<u8> {
     (0..20_000usize).map(|i| (i * 7 + i / 251) as u8).collect()
 }
 
-fn key_wrap() -> AesKeyWrap<16> {
+fn key_wrap() -> AESKeyWrap<16> {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[0x24; 16], KeyType::SymmetricCipherKey);
-    AesKeyWrap::from_key_material(&kek.unwrap()).unwrap()
+    AESKeyWrap::from_key_material(&kek.unwrap()).unwrap()
 }
 
 fn kem_rid() -> RecipientIdentifier<'static> {
@@ -53,8 +53,8 @@ fn enveloped_data() {
     let content = content();
     let mut rng = DefaultRNG::default();
     let (kem_pk, kem_sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
-    let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng).unwrap();
-    let wrapper = KemAesKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
+    let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
     let mut scratch = Vec::new();
     let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
     builder.add_kek_recipient(KEK_ID, &key_wrap(), &encryptor).unwrap();
@@ -66,12 +66,12 @@ fn enveloped_data() {
     output.finish(writer).unwrap();
     let message = output.into_inner();
 
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     // The recipients are more than a kilobyte, which a short slice refuses.
     let mut short = [0u8; 256];
     let mut reader = EnvelopedDataStreamReader::new(&mut short);
     let refused = StreamInput::new(&message[..], 4096).read_header(&mut reader);
-    assert!(refused.unwrap_err().get_ref().is_some_and(|e| e.is::<CmsError>()));
+    assert!(refused.unwrap_err().get_ref().is_some_and(|e| e.is::<CMSError>()));
 
     for mut scratch in scratches() {
         for by_kem in [false, true] {
@@ -79,9 +79,9 @@ fn enveloped_data() {
             let mut input = StreamInput::new(&message[..], 4096);
             input.read_header(&mut reader).unwrap();
             let none = reader.stream_key_for_kek(b"another", &key_wrap(), &provider);
-            assert_eq!(none.err(), Some(CmsError::NoRecipient));
+            assert_eq!(none.err(), Some(CMSError::NoRecipient));
             let key = if by_kem {
-                let unwrapper = KemAesKeyUnwrapper::new(&kem_sk);
+                let unwrapper = KEM_AESKeyUnwrapper::new(&kem_sk);
                 reader.stream_key_for(&kem_rid(), &unwrapper, &provider).unwrap()
             } else {
                 reader.stream_key_for_kek(KEK_ID, &key_wrap(), &provider).unwrap()
@@ -102,8 +102,8 @@ fn authenticated_enveloped_data() {
     let content = content();
     let mut rng = DefaultRNG::default();
     let (kem_pk, kem_sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
-    let encryptor = AesGcmOutputEncryptor::<32>::new(&mut rng).unwrap();
-    let wrapper = KemAesKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
+    let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
     let mut scratch = Vec::new();
     let mut builder =
         AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
@@ -116,7 +116,7 @@ fn authenticated_enveloped_data() {
     output.finish(writer).unwrap();
     let message = output.into_inner();
 
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     for mut scratch in scratches() {
         for by_kem in [false, true] {
             let mut reader = AuthEnvelopedDataStreamReader::new_vec_backed(&mut scratch);
@@ -124,9 +124,9 @@ fn authenticated_enveloped_data() {
             input.read_header(&mut reader).unwrap();
             let named = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(KEK_ID));
             let none = reader.stream_key_for(&named, &key_wrap(), &provider);
-            assert_eq!(none.err(), Some(CmsError::NoRecipient));
+            assert_eq!(none.err(), Some(CMSError::NoRecipient));
             let key = if by_kem {
-                let unwrapper = KemAesKeyUnwrapper::new(&kem_sk);
+                let unwrapper = KEM_AESKeyUnwrapper::new(&kem_sk);
                 reader.stream_key_for(&kem_rid(), &unwrapper, &provider).unwrap()
             } else {
                 reader.stream_key_for_kek(KEK_ID, &key_wrap(), &provider).unwrap()
@@ -188,7 +188,7 @@ fn signed_data() {
             other => break other.map(|_| ()),
         }
     };
-    assert!(refused.unwrap_err().get_ref().is_some_and(|e| e.is::<CmsError>()));
+    assert!(refused.unwrap_err().get_ref().is_some_and(|e| e.is::<CMSError>()));
 
     for mut scratch in scratches() {
         let mut reader = SignedDataStreamReader::new_vec_backed(&mut scratch);

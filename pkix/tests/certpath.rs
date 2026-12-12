@@ -3,7 +3,7 @@
 #![cfg(all(feature = "mldsa", feature = "std"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
-use bouncycastle_pkix::asn1::{Ia5String, Int, OctetString, Oid, SequenceOf};
+use bouncycastle_pkix::asn1::{IA5String, Int, OID, OctetString, SequenceOf};
 use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator,
     PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector,
@@ -179,7 +179,7 @@ const REASONS: [CertPathReason; 13] = [
     CertPathReason::UndeterminedRevocationStatus,
     CertPathReason::NameChaining,
     CertPathReason::InvalidName,
-    CertPathReason::NotCaCert,
+    CertPathReason::NotCACert,
     CertPathReason::PathTooLong,
 ];
 
@@ -398,10 +398,10 @@ fn what_an_issuer_must_be() {
     type Extend = fn(ExtensionsBuilder<'_>) -> ExtensionsBuilder<'_>;
     let cases: [(Extend, Option<CertPathReason>); 5] = [
         (ca, None),
-        (none, Some(CertPathReason::NotCaCert)),
+        (none, Some(CertPathReason::NotCACert)),
         (
             |e| e.with_basic_constraints(true, BasicConstraints::end_entity()),
-            Some(CertPathReason::NotCaCert),
+            Some(CertPathReason::NotCACert),
         ),
         (|e| e.with_basic_constraints(true, BasicConstraints::ca()), None),
         (
@@ -441,10 +441,10 @@ fn what_an_issuer_must_be() {
     assert!(validator.validate(&CertPath::new(&path[1..]), &params).is_ok());
 
     // A critical extension nobody processes, until the caller says it does.
-    let private = Oid::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap();
+    let private = OID::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap();
     let odd = extend(|e| {
         e.with_extension(&Extension::new(
-            Oid::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap(),
+            OID::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap(),
             true,
             &[0x05, 0x00],
         ))
@@ -465,10 +465,10 @@ fn name_constraint_forms() {
     let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
     let root_der = root.issue(&root, 1, ca);
     let root_cert = Certificate::from_der(&root_der).unwrap();
-    let dns = |s: &'static str| GeneralName::DnsName(Ia5String::new(s).unwrap());
-    let mail = |s: &'static str| GeneralName::Rfc822Name(Ia5String::new(s).unwrap());
-    let uri = |s: &'static str| GeneralName::UniformResourceIdentifier(Ia5String::new(s).unwrap());
-    let ip = |b: &'static [u8]| GeneralName::IpAddress(OctetString::new(b));
+    let dns = |s: &'static str| GeneralName::DNSName(IA5String::new(s).unwrap());
+    let mail = |s: &'static str| GeneralName::RFC822Name(IA5String::new(s).unwrap());
+    let uri = |s: &'static str| GeneralName::UniformResourceIdentifier(IA5String::new(s).unwrap());
+    let ip = |b: &'static [u8]| GeneralName::IPAddress(OctetString::new(b));
 
     // (the subtree's base, a name, whether the name is within it); `None` for a name the
     // constraint cannot be applied to.
@@ -505,7 +505,7 @@ fn name_constraint_forms() {
         (ip(&[192, 0, 2, 0, 255, 255, 255]), ip(&[192, 0, 2, 77]), None),
         (ip(&[192, 0, 2, 0, 255, 255, 255, 0]), ip(&[192, 0, 2]), None),
         // A form with no rules here cannot be constrained.
-        (GeneralName::RegisteredId(oid::ID_CE), GeneralName::RegisteredId(oid::ID_CE), None),
+        (GeneralName::RegisteredID(oid::ID_CE), GeneralName::RegisteredID(oid::ID_CE), None),
     ];
     for (i, (base, name, within)) in cases.into_iter().enumerate() {
         let names = [name];
@@ -516,7 +516,7 @@ fn name_constraint_forms() {
         let subtrees = [GeneralSubtree::new(base)];
         let subtrees = GeneralSubtrees::from_slice(&subtrees);
         // Of another form: says nothing of the name.
-        let other = [GeneralSubtree::new(GeneralName::RegisteredId(oid::ID_CE_KEY_USAGE))];
+        let other = [GeneralSubtree::new(GeneralName::RegisteredID(oid::ID_CE_KEY_USAGE))];
         let other = GeneralSubtrees::from_slice(&other);
         let is_other = i == 27;
         for (constraints, valid) in [
@@ -714,9 +714,9 @@ fn name_constraints_are_not_stepped_around() {
     let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
     let root_der = root.issue(&root, 1, ca);
     let root_cert = Certificate::from_der(&root_der).unwrap();
-    let dns = |s: &'static str| GeneralName::DnsName(Ia5String::new(s).unwrap());
-    let mail = |s: &'static str| GeneralName::Rfc822Name(Ia5String::new(s).unwrap());
-    let uri = |s: &'static str| GeneralName::UniformResourceIdentifier(Ia5String::new(s).unwrap());
+    let dns = |s: &'static str| GeneralName::DNSName(IA5String::new(s).unwrap());
+    let mail = |s: &'static str| GeneralName::RFC822Name(IA5String::new(s).unwrap());
+    let uri = |s: &'static str| GeneralName::UniformResourceIdentifier(IA5String::new(s).unwrap());
     let validate = |subject: &Entity, name: GeneralName<'_>, base: GeneralName<'_>, excluded| {
         let names = [name];
         let alt =

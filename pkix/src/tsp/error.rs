@@ -1,8 +1,8 @@
 //! The module's error type.
 
-use crate::PkixError;
+use crate::PKIXError;
 use crate::asn1::{Error as Asn1Error, ErrorKind, ValueError};
-use crate::cms::CmsError;
+use crate::cms::CMSError;
 use crate::tsp::PKIStatus;
 use bouncycastle_core::errors::SignatureError;
 
@@ -10,16 +10,16 @@ use bouncycastle_core::errors::SignatureError;
 /// its request, or verifying a token.
 #[derive(PartialEq, Eq, Debug)]
 #[non_exhaustive]
-pub enum TspError {
+pub enum TSPError {
     /// The ASN.1 layer refused the encoding, a value broke one of the syntax's constraints
     /// ([`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated): a
     /// status or failure bit RFC 3161 Section 2.4.2 does not define, among others), or an
     /// output buffer was too small.
-    Asn1(Asn1Error),
+    ASN1(Asn1Error),
     /// The token's signed-data was refused by the `cms` module.
-    Cms(CmsError),
+    CMS(CMSError),
     /// The TSA's certificate was refused by the `x509` module.
-    X509(PkixError),
+    X509(PKIXError),
     /// A value RFC 3161 does not allow in a message being created; the text says which.
     InvalidForCreation(&'static str),
     /// The response's status is neither `granted` nor `grantedWithMods`; its `failInfo` and
@@ -63,79 +63,79 @@ pub enum TspError {
     /// The signature did not verify, or could not be made.
     Signature(SignatureError),
     /// The RNG a nonce was drawn from failed.
-    Rng(bouncycastle_core::errors::RNGError),
+    RNG(bouncycastle_core::errors::RNGError),
 }
 
-impl core::fmt::Display for TspError {
+impl core::fmt::Display for TSPError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
-            TspError::Asn1(e) => return write!(f, "ASN.1: {e}"),
-            TspError::Cms(e) => return write!(f, "{e}"),
-            TspError::X509(e) => return write!(f, "{e}"),
-            TspError::InvalidForCreation(what) => return write!(f, "cannot be created: {what}"),
-            TspError::NotGranted(status) => return write!(f, "not granted: {status:?}"),
-            TspError::Signature(e) => return write!(f, "signature: {e}"),
-            TspError::Rng(e) => return write!(f, "RNG: {e:?}"),
-            TspError::MissingToken => "granted, and no token",
-            TspError::UnexpectedToken => "not granted, and a token",
-            TspError::NotTimeStampToken => "the content is not a TSTInfo",
-            TspError::SignerCount => "not exactly one signer",
-            TspError::UnsupportedVersion => "the TSTInfo version is not 1",
-            TspError::MessageImprintMismatch => "the message imprint is another",
-            TspError::NonceMismatch => "the nonce is not the request's",
-            TspError::PolicyMismatch => "the policy is not the request's",
-            TspError::MissingSigningCertificate => "no signing-certificate attribute",
-            TspError::RepeatedSigningCertificate => "two signing-certificate attributes",
-            TspError::SigningCertificateMismatch => {
+            TSPError::ASN1(e) => return write!(f, "ASN.1: {e}"),
+            TSPError::CMS(e) => return write!(f, "{e}"),
+            TSPError::X509(e) => return write!(f, "{e}"),
+            TSPError::InvalidForCreation(what) => return write!(f, "cannot be created: {what}"),
+            TSPError::NotGranted(status) => return write!(f, "not granted: {status:?}"),
+            TSPError::Signature(e) => return write!(f, "signature: {e}"),
+            TSPError::RNG(e) => return write!(f, "RNG: {e:?}"),
+            TSPError::MissingToken => "granted, and no token",
+            TSPError::UnexpectedToken => "not granted, and a token",
+            TSPError::NotTimeStampToken => "the content is not a TSTInfo",
+            TSPError::SignerCount => "not exactly one signer",
+            TSPError::UnsupportedVersion => "the TSTInfo version is not 1",
+            TSPError::MessageImprintMismatch => "the message imprint is another",
+            TSPError::NonceMismatch => "the nonce is not the request's",
+            TSPError::PolicyMismatch => "the policy is not the request's",
+            TSPError::MissingSigningCertificate => "no signing-certificate attribute",
+            TSPError::RepeatedSigningCertificate => "two signing-certificate attributes",
+            TSPError::SigningCertificateMismatch => {
                 "the signing-certificate attribute names another certificate"
             }
-            TspError::CertificateHashAlgorithm => "the certificate hash algorithm is not accepted",
-            TspError::ExtendedKeyUsage => "the TSA certificate's extended key usage",
+            TSPError::CertificateHashAlgorithm => "the certificate hash algorithm is not accepted",
+            TSPError::ExtendedKeyUsage => "the TSA certificate's extended key usage",
         })
     }
 }
 
-impl core::error::Error for TspError {
+impl core::error::Error for TSPError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
-            TspError::Asn1(e) => Some(e),
-            TspError::Cms(e) => Some(e),
-            TspError::X509(e) => Some(e),
-            TspError::Signature(e) => Some(e),
+            TSPError::ASN1(e) => Some(e),
+            TSPError::CMS(e) => Some(e),
+            TSPError::X509(e) => Some(e),
+            TSPError::Signature(e) => Some(e),
             _ => None,
         }
     }
 }
 
-impl From<Asn1Error> for TspError {
+impl From<Asn1Error> for TSPError {
     fn from(e: Asn1Error) -> Self {
-        TspError::Asn1(e)
+        TSPError::ASN1(e)
     }
 }
 
 /// A value that could not be built, reported at offset 0.
-impl From<ValueError> for TspError {
+impl From<ValueError> for TSPError {
     fn from(e: ValueError) -> Self {
-        TspError::Asn1(Asn1Error::new(ErrorKind::InvalidValue(e), 0))
+        TSPError::ASN1(Asn1Error::new(ErrorKind::InvalidValue(e), 0))
     }
 }
 
-impl From<CmsError> for TspError {
-    fn from(e: CmsError) -> Self {
+impl From<CMSError> for TSPError {
+    fn from(e: CMSError) -> Self {
         match e {
-            CmsError::Asn1(e) => TspError::Asn1(e),
-            CmsError::Signature(e) => TspError::Signature(e),
-            other => TspError::Cms(other),
+            CMSError::ASN1(e) => TSPError::ASN1(e),
+            CMSError::Signature(e) => TSPError::Signature(e),
+            other => TSPError::CMS(other),
         }
     }
 }
 
-impl From<PkixError> for TspError {
-    fn from(e: PkixError) -> Self {
+impl From<PKIXError> for TSPError {
+    fn from(e: PKIXError) -> Self {
         match e {
-            PkixError::Asn1(e) => TspError::Asn1(e),
-            PkixError::Signature(e) => TspError::Signature(e),
-            other => TspError::X509(other),
+            PKIXError::ASN1(e) => TSPError::ASN1(e),
+            PKIXError::Signature(e) => TSPError::Signature(e),
+            other => TSPError::X509(other),
         }
     }
 }

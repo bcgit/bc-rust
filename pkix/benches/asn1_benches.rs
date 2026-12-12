@@ -9,7 +9,7 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 #[derive(Asn1, Clone, Debug)]
 struct RevokedCertificate<'a> {
     serial: Int<'a>,
-    revocation_date: UtcTime,
+    revocation_date: UTCTime,
 }
 
 type RevokedCertificates<'a> = SequenceOf<'a, RevokedCertificate<'a>>;
@@ -55,7 +55,7 @@ fn corpus() -> Vec<(String, Vec<u8>)> {
 fn bench_header(c: &mut Criterion) {
     let header = [0xBF, 0x82, 0x01, 0x82, 0x01, 0x00];
     c.bench_function("header/decode", |b| {
-        b.iter(|| Header::decode(black_box(&header), 0, &Config::DER, Rules::Der))
+        b.iter(|| Header::decode(black_box(&header), 0, &Config::DER, Rules::DER))
     });
 }
 

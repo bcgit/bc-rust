@@ -8,35 +8,35 @@ mod common;
 
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::Any;
 use bouncycastle_pkix::cms::{
-    AuthEnvelopedDataBuilder, CertificateChoices, CmsError, ContentInfo, EnvelopedDataBuilder,
+    AuthEnvelopedDataBuilder, CMSError, CertificateChoices, ContentInfo, EnvelopedDataBuilder,
     RevocationInfoChoice, oid as cms_oid,
 };
 use bouncycastle_pkix::operator::aes::{
-    Aes, AesGcmOutputEncryptor, AesInputDecryptorProvider, AesKeyLen, AesKeyWrap, AesMode,
-    AesOutputEncryptor,
+    AES_GCMOutputEncryptor, AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap,
+    AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
-    InputAeadDecryptor, InputAeadDecryptorProvider, OutputAeadEncryptor, oid,
+    InputAEADDecryptor, InputAEADDecryptorProvider, OutputAEADEncryptor, oid,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use bouncycastle_rng::DefaultRNG;
 
 const CONTENT: &[u8] = b"The quick brown fox jumps over the lazy dog.";
 
-fn key_wrap() -> AesKeyWrap<16> {
+fn key_wrap() -> AESKeyWrap<16> {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
-    AesKeyWrap::from_key_material(&kek).unwrap()
+    AESKeyWrap::from_key_material(&kek).unwrap()
 }
 
 fn build<const KEY_LEN: usize>(content: &[u8], with_attributes: bool) -> Vec<u8>
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     let mut rng = DefaultRNG::default();
-    let encryptor = AesGcmOutputEncryptor::<KEY_LEN>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<KEY_LEN>::new(&mut rng).unwrap();
     let mut scratch = vec![0u8; 256 + content.len()];
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     if with_attributes {
@@ -50,13 +50,13 @@ where
 }
 
 /// Opens `message`; the buffer comes back with the result, to see what an error left.
-fn open(message: &[u8]) -> (Result<usize, CmsError>, Vec<u8>) {
+fn open(message: &[u8]) -> (Result<usize, CMSError>, Vec<u8>) {
     let mut out = vec![0xAA; message.len()];
     let result = (|| {
         let info = ContentInfo::from_ber(message, &mut [])?;
         let enveloped = info.auth_enveloped_data()?;
         let recipient = enveloped.recipients().next().unwrap()?;
-        let provider = AesInputDecryptorProvider::new();
+        let provider = AESInputDecryptorProvider::new();
         enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)
     })();
     (result, out)
@@ -81,7 +81,7 @@ fn messages_round_trip_at_each_key_length() {
     let message = build::<32>(CONTENT, false);
     let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     assert_eq!(info.content_type, cms_oid::ID_CT_AUTH_ENVELOPED_DATA);
-    assert_eq!(info.enveloped_data().err(), Some(CmsError::NotEnvelopedData));
+    assert_eq!(info.enveloped_data().err(), Some(CMSError::NotEnvelopedData));
     let enveloped = info.auth_enveloped_data().unwrap();
     // "It MUST be set to 0", whatever the recipients.
     assert_eq!(enveloped.version, 0);
@@ -102,14 +102,14 @@ fn messages_round_trip_at_each_key_length() {
 
     // An enveloped-data is not an authenticated one.
     let mut rng = DefaultRNG::default();
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 256];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
     let mut plain = [0u8; 256];
     let len = builder.finish_out(CONTENT, encryptor, &mut plain).unwrap();
     let info = ContentInfo::from_ber(&plain[..len], &mut []).unwrap();
-    assert_eq!(info.auth_enveloped_data().err(), Some(CmsError::NotAuthEnvelopedData));
+    assert_eq!(info.auth_enveloped_data().err(), Some(CMSError::NotAuthEnvelopedData));
 }
 
 /// Every octet after the recipients is under the tag or is the tag: altering one that
@@ -139,7 +139,7 @@ fn an_altered_message_is_refused_and_nothing_is_released() {
             let (result, out) = open(&altered);
             assert_eq!(
                 result,
-                Err(CmsError::X509(PkixError::Cipher(SymmetricCipherError::AEADTagCheckFailed))),
+                Err(CMSError::X509(PKIXError::Cipher(SymmetricCipherError::AEADTagCheckFailed))),
                 "{with_attributes} {at}"
             );
             assert!(out.iter().all(|b| *b == 0), "{with_attributes} {at}");
@@ -156,7 +156,7 @@ fn an_altered_message_is_refused_and_nothing_is_released() {
     let mut altered = message.clone();
     altered[at + attributes.len() - 1] ^= 3;
     let (result, out) = open(&altered);
-    assert_eq!(result, Err(CmsError::ContentTypeMismatch));
+    assert_eq!(result, Err(CMSError::ContentTypeMismatch));
     assert!(out.iter().all(|b| *b == 0));
 }
 
@@ -164,21 +164,21 @@ fn an_altered_message_is_refused_and_nothing_is_released() {
 /// tag length of 12 to 16 that the tag has.
 #[test]
 fn the_provider_reads_gcm_parameters() {
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let key = [0x11u8; 16];
-    let get = |algorithm: bouncycastle_pkix::asn1::Oid<'static>, params: &[u8]| {
+    let get = |algorithm: bouncycastle_pkix::asn1::OID<'static>, params: &[u8]| {
         let algorithm = AlgorithmIdentifier {
             algorithm,
             parameters: Some(AlgorithmParameters::Unknown(Any::from_der(params).unwrap())),
         };
-        InputAeadDecryptorProvider::get(&provider, &algorithm, &key).map(|_| ())
+        InputAEADDecryptorProvider::get(&provider, &algorithm, &key).map(|_| ())
     };
     let nonce = [0x04, 0x0C, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     let params = |tail: &[u8]| {
         let body = [&nonce[..], tail].concat();
         [&[0x30, body.len() as u8][..], &body].concat()
     };
-    let mismatch = Err(PkixError::AlgorithmMismatch);
+    let mismatch = Err(PKIXError::AlgorithmMismatch);
     // The tag length at its default of 12, and each length to 16.
     assert_eq!(get(oid::ID_AES128_GCM, &params(&[])), Ok(()));
     for icv_len in 13..=16 {
@@ -191,10 +191,10 @@ fn the_provider_reads_gcm_parameters() {
     assert_eq!(get(oid::ID_AES128_GCM, &nonce), mismatch);
     assert_eq!(get(oid::ID_AES128_CBC, &params(&[])), mismatch);
     let bare = AlgorithmIdentifier::new(oid::ID_AES128_GCM);
-    assert!(InputAeadDecryptorProvider::get(&provider, &bare, &key).is_err());
+    assert!(InputAEADDecryptorProvider::get(&provider, &bare, &key).is_err());
     // A key of another length than the identifier's.
-    assert!(matches!(get(oid::ID_AES256_GCM, &params(&[])), Err(PkixError::Cipher(_))));
-    assert!(matches!(get(oid::ID_AES192_GCM, &params(&[])), Err(PkixError::Cipher(_))));
+    assert!(matches!(get(oid::ID_AES256_GCM, &params(&[])), Err(PKIXError::Cipher(_))));
+    assert!(matches!(get(oid::ID_AES192_GCM, &params(&[])), Err(PKIXError::Cipher(_))));
 
     // A tag that is not the length the parameters state.
     let default_tag = params(&[]);
@@ -202,11 +202,11 @@ fn the_provider_reads_gcm_parameters() {
         algorithm: oid::ID_AES128_GCM,
         parameters: Some(AlgorithmParameters::Unknown(Any::from_der(&default_tag).unwrap())),
     };
-    let decryptor = InputAeadDecryptorProvider::get(&provider, &algorithm, &key).unwrap();
+    let decryptor = InputAEADDecryptorProvider::get(&provider, &algorithm, &key).unwrap();
     let mut out = [0u8; 4];
     assert_eq!(
         decryptor.decrypt_out(&[], &[0; 4], &[0; 16], &mut out),
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     );
 }
 
@@ -215,7 +215,7 @@ fn the_provider_reads_gcm_parameters() {
 #[test]
 fn a_twelve_octet_tag_is_taken() {
     let mut rng = DefaultRNG::default();
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     assert_eq!(encryptor.mac_len(), 16);
     assert_eq!(encryptor.encrypted_len(100), 100);
     let key = encryptor.key().to_vec();
@@ -232,13 +232,13 @@ fn a_twelve_octet_tag_is_taken() {
     let aad: [&[u8]; 2] = [b"split ", b"aad"];
     assert_eq!(encryptor.encrypt_out(&aad, CONTENT, &mut ciphertext, &mut mac), Ok(44));
 
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     let open = |params: &[u8], aad: &[&[u8]], mac: &[u8]| {
         let algorithm = AlgorithmIdentifier {
             algorithm: oid::ID_AES128_GCM,
             parameters: Some(AlgorithmParameters::Unknown(Any::from_der(params).unwrap())),
         };
-        let decryptor = InputAeadDecryptorProvider::get(&provider, &algorithm, &key)?;
+        let decryptor = InputAEADDecryptorProvider::get(&provider, &algorithm, &key)?;
         let mut out = [0u8; 44];
         decryptor.decrypt_out(aad, &ciphertext, mac, &mut out).map(|len| out[..len].to_vec())
     };
@@ -254,9 +254,9 @@ fn a_twelve_octet_tag_is_taken() {
     assert!(open(&twelve, &aad, &wrong[..12]).is_err());
 
     // Buffers too short for the ciphertext or the tag.
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     assert!(encryptor.encrypt_out(&[], CONTENT, &mut ciphertext[..43], &mut mac).is_err());
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     assert!(encryptor.encrypt_out(&[], CONTENT, &mut ciphertext, &mut mac[..15]).is_err());
 }
 
@@ -264,28 +264,28 @@ fn a_twelve_octet_tag_is_taken() {
 fn the_builder_refuses_what_it_cannot_write() {
     let mut rng = DefaultRNG::default();
     // No recipient.
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 256];
     let builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     let mut out = [0xAAu8; 256];
-    assert!(matches!(builder.finish_out(CONTENT, encryptor, &mut out), Err(CmsError::Asn1(_))));
+    assert!(matches!(builder.finish_out(CONTENT, encryptor, &mut out), Err(CMSError::ASN1(_))));
     assert!(out.iter().all(|b| *b == 0));
     // More recipients than the builder holds, a scratch too small for the content, and an
     // output too small for the message.
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
     assert!(builder.add_kek_recipient(b"kek-2", &key_wrap(), &encryptor).is_err());
     let mut small = [0u8; 64];
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut small);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
-    assert!(matches!(builder.finish_out(CONTENT, encryptor, &mut out), Err(CmsError::Asn1(_))));
-    let encryptor = AesGcmOutputEncryptor::<16>::new(&mut rng).unwrap();
+    assert!(matches!(builder.finish_out(CONTENT, encryptor, &mut out), Err(CMSError::ASN1(_))));
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
     assert!(matches!(
         builder.finish_out(CONTENT, encryptor, &mut out[..100]),
-        Err(CmsError::Asn1(_))
+        Err(CMSError::ASN1(_))
     ));
 }
 

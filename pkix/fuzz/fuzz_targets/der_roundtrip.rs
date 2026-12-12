@@ -6,7 +6,7 @@ use libfuzzer_sys::fuzz_target;
 
 #[derive(Asn1, Clone, Debug)]
 struct Attribute<'a> {
-    oid: Oid<'a>,
+    oid: OID<'a>,
     #[asn1(constraint = "SIZE (0..4)")]
     values: SetOf<'a, Any<'a>>,
 }
@@ -14,7 +14,7 @@ struct Attribute<'a> {
 #[derive(Asn1, Debug)]
 enum Choice<'a> {
     Number(i64),
-    Text(Utf8String<'a>),
+    Text(UTF8String<'a>),
     #[asn1(explicit = 0)]
     Raw(OctetString<'a>),
     #[asn1(implicit = 1)]
@@ -31,7 +31,7 @@ struct Schema<'a> {
     #[asn1(implicit = 5)]
     unique_id: Option<BitString<'a>>,
     choice: Choice<'a>,
-    when: UtcTime,
+    when: UTCTime,
     names: SequenceOf<'a, Attribute<'a>>,
     #[asn1(explicit = 2)]
     extra: Option<Any<'a>>,

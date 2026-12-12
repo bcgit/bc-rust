@@ -4,8 +4,8 @@ use core::num::NonZeroU32;
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Asn1, BitString, Config, ContentCodec, Decode, Encode, Error, ErrorKind, FixedTag, Int,
-    OctetString, Oid, Rules, SequenceOf, SequenceOfIter, SliceReader, Tag, Utf8String, ValueError,
+    Asn1, BitString, Config, ContentCodec, Decode, Encode, Error, ErrorKind, FixedTag, Int, OID,
+    OctetString, Rules, SequenceOf, SequenceOfIter, SliceReader, Tag, UTF8String, ValueError,
     Writer, header_len,
 };
 use crate::cms::EnvelopedData;
@@ -13,7 +13,7 @@ use crate::pkcs::PrivateKeyInfo;
 use crate::scratch::Scratch;
 use crate::x509::{AlgorithmIdentifier, GeneralName, SubjectPublicKeyInfo};
 
-use crate::crmf::error::CrmfError;
+use crate::crmf::error::CRMFError;
 use crate::crmf::messages::AttributeTypeAndValue;
 use crate::crmf::oid;
 
@@ -34,9 +34,9 @@ impl<'a> Controls<'a> {
     /// The value of the control `id`, decoded as a `T`, if the control is there.
     ///
     /// # Errors
-    /// [`CrmfError::Asn1`] if a control or the value does not decode, and
-    /// [`CrmfError::RepeatedControl`] if `id` is there twice.
-    pub fn get<T: Decode<'a>>(&self, id: &Oid<'_>) -> Result<Option<T>, CrmfError> {
+    /// [`CRMFError::ASN1`] if a control or the value does not decode, and
+    /// [`CRMFError::RepeatedControl`] if `id` is there twice.
+    pub fn get<T: Decode<'a>>(&self, id: &OID<'_>) -> Result<Option<T>, CRMFError> {
         let mut found = None;
         for control in self.0.iter() {
             let control = control?;
@@ -44,7 +44,7 @@ impl<'a> Controls<'a> {
                 continue;
             }
             if found.is_some() {
-                return Err(CrmfError::RepeatedControl);
+                return Err(CRMFError::RepeatedControl);
             }
             found = Some(control.value.decode_as::<T>(&Config::DER)?);
         }
@@ -56,7 +56,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn reg_token(&self) -> Result<Option<Utf8String<'a>>, CrmfError> {
+    pub fn reg_token(&self) -> Result<Option<UTF8String<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_REG_TOKEN)
     }
 
@@ -65,7 +65,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn authenticator(&self) -> Result<Option<Utf8String<'a>>, CrmfError> {
+    pub fn authenticator(&self) -> Result<Option<UTF8String<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_AUTHENTICATOR)
     }
 
@@ -73,7 +73,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn pki_publication_info(&self) -> Result<Option<PKIPublicationInfo<'a>>, CrmfError> {
+    pub fn pki_publication_info(&self) -> Result<Option<PKIPublicationInfo<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_PKI_PUBLICATION_INFO)
     }
 
@@ -81,7 +81,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn pki_archive_options(&self) -> Result<Option<PKIArchiveOptions<'a>>, CrmfError> {
+    pub fn pki_archive_options(&self) -> Result<Option<PKIArchiveOptions<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_PKI_ARCHIVE_OPTIONS)
     }
 
@@ -89,7 +89,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn old_cert_id(&self) -> Result<Option<CertId<'a>>, CrmfError> {
+    pub fn old_cert_id(&self) -> Result<Option<CertId<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_OLD_CERT_ID)
     }
 
@@ -97,7 +97,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn protocol_encr_key(&self) -> Result<Option<SubjectPublicKeyInfo<'a>>, CrmfError> {
+    pub fn protocol_encr_key(&self) -> Result<Option<SubjectPublicKeyInfo<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_PROTOCOL_ENCR_KEY)
     }
 
@@ -106,7 +106,7 @@ impl<'a> Controls<'a> {
     ///
     /// # Errors
     /// As [`get`](Self::get).
-    pub fn alg_id(&self) -> Result<Option<AlgorithmIdentifier<'a>>, CrmfError> {
+    pub fn alg_id(&self) -> Result<Option<AlgorithmIdentifier<'a>>, CRMFError> {
         self.get(&oid::ID_REG_CTRL_ALG_ID)
     }
 
@@ -114,8 +114,8 @@ impl<'a> Controls<'a> {
     /// request template (RFC 9810 Section 5.3.19.16), an `INTEGER (1..MAX)`.
     ///
     /// # Errors
-    /// As [`get`](Self::get), and [`CrmfError::Asn1`] for a length of zero.
-    pub fn rsa_key_len(&self) -> Result<Option<NonZeroU32>, CrmfError> {
+    /// As [`get`](Self::get), and [`CRMFError::ASN1`] for a length of zero.
+    pub fn rsa_key_len(&self) -> Result<Option<NonZeroU32>, CRMFError> {
         match self.get::<u32>(&oid::ID_REG_CTRL_RSA_KEY_LEN)? {
             Some(bits) => Ok(Some(NonZeroU32::new(bits).ok_or(ValueError::IntegerOutOfRange)?)),
             None => Ok(None),
@@ -135,7 +135,7 @@ impl<'a> Controls<'a> {
 /// let mut scratch = [0u8; 64];
 /// let controls = ControlsBuilder::new(&mut scratch).with_reg_token("one-time secret").finish()?;
 /// assert_eq!(controls.reg_token()?.unwrap().as_str(), "one-time secret");
-/// # Ok::<(), bouncycastle_pkix::crmf::CrmfError>(())
+/// # Ok::<(), bouncycastle_pkix::crmf::CRMFError>(())
 /// ```
 #[derive(Debug)]
 pub struct ControlsBuilder<'s> {
@@ -158,7 +158,7 @@ impl<'s> ControlsBuilder<'s> {
     }
 
     /// Adds the control `id` with `value`.
-    pub fn with_value<T: Encode>(mut self, id: Oid<'_>, value: &T) -> Self {
+    pub fn with_value<T: Encode>(mut self, id: OID<'_>, value: &T) -> Self {
         if self.error.is_none() {
             match self.write(&id, value) {
                 Ok(written) => self.len += written,
@@ -170,12 +170,12 @@ impl<'s> ControlsBuilder<'s> {
 
     /// Adds a registration token (Section 6.1).
     pub fn with_reg_token(self, token: &str) -> Self {
-        self.with_value(oid::ID_REG_CTRL_REG_TOKEN, &Utf8String::new(token))
+        self.with_value(oid::ID_REG_CTRL_REG_TOKEN, &UTF8String::new(token))
     }
 
     /// Adds an authenticator (Section 6.2).
     pub fn with_authenticator(self, authenticator: &str) -> Self {
-        self.with_value(oid::ID_REG_CTRL_AUTHENTICATOR, &Utf8String::new(authenticator))
+        self.with_value(oid::ID_REG_CTRL_AUTHENTICATOR, &UTF8String::new(authenticator))
     }
 
     /// Adds publication information (Section 6.3).
@@ -213,16 +213,16 @@ impl<'s> ControlsBuilder<'s> {
     /// Adds registration information as name and value pairs (Section 7.1), in Appendix A's
     /// form, which is the caller's to write.
     pub fn with_utf8_pairs(self, pairs: &str) -> Self {
-        self.with_value(oid::ID_REG_INFO_UTF8_PAIRS, &Utf8String::new(pairs))
+        self.with_value(oid::ID_REG_INFO_UTF8_PAIRS, &UTF8String::new(pairs))
     }
 
     /// The values, borrowed from the scratch space.
     ///
     /// # Errors
-    /// [`CrmfError::Asn1`]: the first step's that failed, with
+    /// [`CRMFError::ASN1`]: the first step's that failed, with
     /// [`ErrorKind::InsufficientSize`] for a slice that is too small, and
     /// [`ErrorKind::ConstraintViolated`] if no value was added.
-    pub fn finish(self) -> Result<Controls<'s>, CrmfError> {
+    pub fn finish(self) -> Result<Controls<'s>, CRMFError> {
         let ControlsBuilder { mut scratch, len, error } = self;
         if let Some(error) = error {
             return Err(error.into());
@@ -245,7 +245,7 @@ impl<'s> ControlsBuilder<'s> {
         Ok(controls)
     }
 
-    fn write<T: Encode>(&mut self, id: &Oid<'_>, value: &T) -> Result<usize, Error> {
+    fn write<T: Encode>(&mut self, id: &OID<'_>, value: &T) -> Result<usize, Error> {
         let content_len = id.encoded_len()? + value.encoded_len()?;
         self.scratch.reserve(self.len, header_len(Tag::SEQUENCE, true, content_len) + content_len);
         let mut writer = Writer::new(self.scratch.get_mut(self.len..).unwrap_or(&mut []));
@@ -441,7 +441,7 @@ pub struct EncKeyWithID<'a> {
 #[derive(Asn1, Clone, Debug)]
 pub enum EncKeyIdentifier<'a> {
     /// `string UTF8String`.
-    String(Utf8String<'a>),
+    String(UTF8String<'a>),
     /// `generalName GeneralName`.
     GeneralName(GeneralName<'a>),
 }

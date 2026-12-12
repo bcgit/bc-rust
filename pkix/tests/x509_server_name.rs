@@ -8,12 +8,12 @@ use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
-use bouncycastle_pkix::PkixError;
-use bouncycastle_pkix::asn1::{Ia5String, Int, OctetString, oid};
+use bouncycastle_pkix::PKIXError;
+use bouncycastle_pkix::asn1::{IA5String, Int, OctetString, oid};
 use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
-    Certificate, CertificateBuilder, DnsName, Extension, ExtensionsBuilder, GeneralName,
+    Certificate, CertificateBuilder, DNSName, Extension, ExtensionsBuilder, GeneralName,
     GeneralNames, NameBuilder, ServerName, Time, Validity,
 };
 use bouncycastle_rng::DefaultRNG;
@@ -48,11 +48,11 @@ fn certificate(cn: &str, names: &[GeneralName<'_>]) -> Vec<u8> {
 }
 
 fn dns(name: &str) -> GeneralName<'_> {
-    GeneralName::DnsName(Ia5String::new(name).unwrap())
+    GeneralName::DNSName(IA5String::new(name).unwrap())
 }
 
 fn ip(octets: &[u8]) -> GeneralName<'_> {
-    GeneralName::IpAddress(OctetString::new(octets))
+    GeneralName::IPAddress(OctetString::new(octets))
 }
 
 /// Whether the certificate with `names` is `reference`'s.
@@ -61,7 +61,7 @@ fn named(names: &[GeneralName<'_>], reference: &str) -> bool {
     let certificate = Certificate::from_der(&der).unwrap();
     match certificate.verify_server_name(&ServerName::new(reference).unwrap()) {
         Ok(()) => true,
-        Err(PkixError::ServerNameMismatch) => false,
+        Err(PKIXError::ServerNameMismatch) => false,
         Err(e) => panic!("{e:?}"),
     }
 }
@@ -110,7 +110,7 @@ fn a_wildcard_is_the_whole_leftmost_label_and_stands_for_one_label() {
         }
     }
     // A wildcard's own text is not a name to look for, so it cannot match itself.
-    assert!(matches!(ServerName::new("*.example.com"), Err(PkixError::InvalidServerName(_))));
+    assert!(matches!(ServerName::new("*.example.com"), Err(PKIXError::InvalidServerName(_))));
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn an_address_is_matched_octet_for_octet_against_the_addresses() {
     assert!(!named(&[ip(&[192, 0, 2, 7, 255, 255, 255, 255])], "192.0.2.7"));
     assert_eq!(
         ServerName::new("192.0.2.7").unwrap(),
-        ServerName::Ip("192.0.2.7".parse::<IpAddr>().unwrap())
+        ServerName::IP("192.0.2.7".parse::<IpAddr>().unwrap())
     );
 }
 
@@ -156,9 +156,9 @@ fn what_is_a_name_to_look_for() {
     for name in
         ["localhost", "a.b", "3com.example", "a-b.example", "1.2.3.example", "a.0xg", &long_name]
     {
-        assert_eq!(DnsName::new(name).unwrap().as_str(), name);
+        assert_eq!(DNSName::new(name).unwrap().as_str(), name);
     }
-    assert_eq!(DnsName::new("example.com.").unwrap().as_str(), "example.com");
+    assert_eq!(DNSName::new("example.com.").unwrap().as_str(), "example.com");
 
     let too_long_label = "a".repeat(64) + ".example";
     let too_long_name = long_name.clone() + "b";
@@ -169,7 +169,7 @@ fn what_is_a_name_to_look_for() {
         "127.1", "0x7f.0.0.1", "0177.0.0.1", "2130706433", "192.0.2.07", "1.2.3", "192.0.2.256",
         "example.123", "example.0x", "example.0X1f", &too_long_label, &too_long_name,
     ] {
-        assert!(matches!(DnsName::new(name), Err(PkixError::InvalidServerName(_))), "{name:?}");
+        assert!(matches!(DNSName::new(name), Err(PKIXError::InvalidServerName(_))), "{name:?}");
     }
 }
 
@@ -207,15 +207,15 @@ fn a_certificate_without_a_usable_subject_alt_name() {
     };
     let check = |der: &[u8]| Certificate::from_der(der).unwrap().verify_server_name(&reference);
 
-    assert_eq!(check(&with(None)), Err(PkixError::ServerNameMismatch));
+    assert_eq!(check(&with(None)), Err(PKIXError::ServerNameMismatch));
     assert_eq!(
         check(&with(Some(&|e| e.with_key_usage(true, 0x80)))),
-        Err(PkixError::ServerNameMismatch)
+        Err(PKIXError::ServerNameMismatch)
     );
     // A subjectAltName whose value is an INTEGER.
     let not_names = Extension::new(oid!("2.5.29.17"), false, &[0x02, 0x01, 0x00]);
     assert!(matches!(
         check(&with(Some(&|e| e.with_extension(&not_names)))),
-        Err(PkixError::Asn1(_))
+        Err(PKIXError::ASN1(_))
     ));
 }

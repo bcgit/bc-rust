@@ -31,10 +31,10 @@ use bouncycastle_core::signature_key::VerifyingKey;
 #[cfg(feature = "rsa")]
 use bouncycastle_core::traits::SignatureVerifier;
 
-use crate::PkixError;
-use crate::asn1::Oid;
+use crate::PKIXError;
+use crate::asn1::OID;
 #[cfg(feature = "eddsa")]
-use crate::operator::eddsa::EdDsaVerifier;
+use crate::operator::eddsa::EdDSAVerifier;
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::{
     ContentVerifier, ContentVerifierProvider, KeyOnePassVerifier, MAX_DIGEST_LEN, OnePassVerifier,
@@ -64,8 +64,8 @@ use crate::x509::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo, oid};
 /// ```
 #[derive(Clone, Copy, Debug)]
 pub struct VerifierPolicy<'a> {
-    signatures: Option<&'a [Oid<'a>]>,
-    curves: Option<&'a [Oid<'a>]>,
+    signatures: Option<&'a [OID<'a>]>,
+    curves: Option<&'a [OID<'a>]>,
     min_rsa_bits: usize,
     sha1_with_rsa: bool,
     signed_as_read: bool,
@@ -87,14 +87,14 @@ impl<'a> VerifierPolicy<'a> {
     /// `algorithm` of the `AlgorithmIdentifier`: `id-RSASSA-PSS` is every RSASSA-PSS, its
     /// hash being a parameter, and a CMS signer under `rsaEncryption` is asked for as the
     /// `sha*WithRSAEncryption` of its digest.
-    pub const fn signatures(mut self, accepted: &'a [Oid<'a>]) -> Self {
+    pub const fn signatures(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.signatures = Some(accepted);
         self
     }
 
     /// Accepts an EC key only on one of the listed named curves. A key of another kind,
     /// an Ed25519, Ed448 or ML-DSA key among them, is not an EC key and is not narrowed.
-    pub const fn curves(mut self, accepted: &'a [Oid<'a>]) -> Self {
+    pub const fn curves(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.curves = Some(accepted);
         self
     }
@@ -152,7 +152,7 @@ impl<A: OnePassVerifier, B: OnePassVerifier> OnePassVerifier for Either<A, B> {
         }
     }
 
-    fn do_verify_final(self, value: &[u8]) -> Result<(), PkixError> {
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
         match self {
             Either::Left(verifier) => verifier.do_verify_final(value),
             Either::Right(verifier) => verifier.do_verify_final(value),
@@ -168,14 +168,14 @@ type Four<A, B, C, D> = Either<Either<A, B>, Either<C, D>>;
 fn serve<'k, A, K, const SIG_LEN: usize>(
     key: &'k K,
     algorithm: &AlgorithmIdentifier<'_>,
-) -> Result<Option<KeyOnePassVerifier<'k, A, K, SIG_LEN>>, PkixError>
+) -> Result<Option<KeyOnePassVerifier<'k, A, K, SIG_LEN>>, PKIXError>
 where
-    A: crate::operator::PkixSignatureAlgorithm<SIG_LEN>,
+    A: crate::operator::PKIXSignatureAlgorithm<SIG_LEN>,
     K: bouncycastle_core::signature_key::VerifyingKey<A, SIG_LEN> + 'k,
 {
     match KeyOnePassVerifier::new(key, algorithm) {
         Ok(verifier) => Ok(Some(verifier)),
-        Err(PkixError::AlgorithmMismatch) => Ok(None),
+        Err(PKIXError::AlgorithmMismatch) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -203,7 +203,7 @@ type EcVerifier<'k, C, const SIG_LEN: usize> = Four<
 
 #[cfg(feature = "ecdsa")]
 impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
-    fn from_spki<const PK_LEN: usize>(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError>
+    fn from_spki<const PK_LEN: usize>(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError>
     where
         C: Curve<PkUncompressed = [u8; PK_LEN]>,
     {
@@ -219,7 +219,7 @@ impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
     fn verifier<const SIG_LEN: usize>(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<EcVerifier<'_, C, SIG_LEN>, PkixError>
+    ) -> Result<EcVerifier<'_, C, SIG_LEN>, PKIXError>
     where
         C: Curve<Signature = [u8; SIG_LEN]>,
     {
@@ -235,7 +235,7 @@ impl<C: NamedCurve + ECDSACurve> EcKeys<C> {
         if let Some(verifier) = serve(&self.sha512, algorithm)? {
             return Ok(Either::Right(Either::Right(verifier)));
         }
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     }
 }
 
@@ -279,7 +279,7 @@ type RsaKeyVerifier<'k, A, const SIG_LEN: usize> =
 #[cfg(feature = "rsa")]
 /// The verifier of `sha-1WithRSAEncryption` (RFC 3279 Section 2.2.1), which exists only
 /// here, behind [`VerifierPolicy::allow_sha1_with_rsa`]: the algorithm has no
-/// [`PkixSignatureAlgorithm`](crate::operator::PkixSignatureAlgorithm), so no typed
+/// [`PKIXSignatureAlgorithm`](crate::operator::PKIXSignatureAlgorithm), so no typed
 /// provider serves it and nothing signs with it.
 struct Sha1Verifier<'k, K: RSASize, const SIG_LEN: usize>
 where
@@ -301,9 +301,9 @@ where
 
     /// The value is the signature as RFC 8017 Section 8.2.1 gives it, the length of the
     /// modulus.
-    fn do_verify_final(self, value: &[u8]) -> Result<(), PkixError> {
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
         let signature: &[u8; SIG_LEN] = value.try_into().map_err(|_| {
-            PkixError::Signature(SignatureError::DecodingError(
+            PKIXError::Signature(SignatureError::DecodingError(
                 "the signature value is not the algorithm's length",
             ))
         })?;
@@ -346,7 +346,7 @@ where
 {
     /// The key under every scheme its identifier allows, or the reason it is not a key of
     /// size `K`: a PSS key reads from either identifier, so its refusals are the key's.
-    fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+    fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
         let keys = RsaKeys {
             pkcs1_sha1: rsa_public_components_from_spki::<K>(spki)
                 .ok()
@@ -371,16 +371,16 @@ where
         Err(spki
             .public_key::<RSAPublicKey<Pss<K, SHA256>>>()
             .err()
-            .unwrap_or(PkixError::AlgorithmMismatch))
+            .unwrap_or(PKIXError::AlgorithmMismatch))
     }
 
     /// The verifier for `algorithm`; over SHA-1 only with `sha1` set, and otherwise
-    /// [`PkixError::NotAcceptedByPolicy`].
+    /// [`PKIXError::NotAcceptedByPolicy`].
     fn verifier<const SIG_LEN: usize>(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
         sha1: bool,
-    ) -> Result<RsaVerifier<'_, K, SIG_LEN>, PkixError>
+    ) -> Result<RsaVerifier<'_, K, SIG_LEN>, PKIXError>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
         RSAPublicKey<Pkcs1<K, SHA1>>: VerifyingKey<Pkcs1<K, SHA1>, SIG_LEN>,
@@ -393,7 +393,7 @@ where
                 None | Some(crate::x509::AlgorithmParameters::Null(_))
             );
         match &self.pkcs1_sha1 {
-            Some(_) if named && !sha1 => Err(PkixError::NotAcceptedByPolicy),
+            Some(_) if named && !sha1 => Err(PKIXError::NotAcceptedByPolicy),
             Some(key) if named => {
                 Ok(Either::Left(Sha1Verifier { verifier: key.create_verifier(())? }))
             }
@@ -404,7 +404,7 @@ where
     fn sha2_verifier<const SIG_LEN: usize>(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<RsaSha2Verifier<'_, K, SIG_LEN>, PkixError>
+    ) -> Result<RsaSha2Verifier<'_, K, SIG_LEN>, PKIXError>
     where
         K: RSASize<Modulus = [u8; SIG_LEN]>,
     {
@@ -432,7 +432,7 @@ where
         if let Some(verifier) = serve_slot(&self.pss_sha512, algorithm)? {
             return Ok(Either::Right(Either::Right(Either::Right(verifier))));
         }
-        Err(PkixError::AlgorithmMismatch)
+        Err(PKIXError::AlgorithmMismatch)
     }
 }
 
@@ -441,9 +441,9 @@ where
 fn serve_slot<'k, A, K, const SIG_LEN: usize>(
     slot: &'k Option<K>,
     algorithm: &AlgorithmIdentifier<'_>,
-) -> Result<Option<KeyOnePassVerifier<'k, A, K, SIG_LEN>>, PkixError>
+) -> Result<Option<KeyOnePassVerifier<'k, A, K, SIG_LEN>>, PKIXError>
 where
-    A: crate::operator::PkixSignatureAlgorithm<SIG_LEN>,
+    A: crate::operator::PKIXSignatureAlgorithm<SIG_LEN>,
     K: bouncycastle_core::signature_key::VerifyingKey<A, SIG_LEN> + 'k,
 {
     match slot {
@@ -526,9 +526,9 @@ pub struct AnyKeyVerifier<'k>(WithValue<'k>);
 enum WithValue<'k> {
     Kept(Verifier<'k>, &'k [u8]),
     #[cfg(feature = "eddsa")]
-    Ed25519(EdDsaVerifier<'k, Ed25519PublicKey>),
+    Ed25519(EdDSAVerifier<'k, Ed25519PublicKey>),
     #[cfg(feature = "eddsa")]
-    Ed448(EdDsaVerifier<'k, Ed448PublicKey>),
+    Ed448(EdDSAVerifier<'k, Ed448PublicKey>),
 }
 
 impl ContentVerifier for AnyKeyVerifier<'_> {
@@ -542,7 +542,7 @@ impl ContentVerifier for AnyKeyVerifier<'_> {
         }
     }
 
-    fn do_verify_final(self) -> Result<(), PkixError> {
+    fn do_verify_final(self) -> Result<(), PKIXError> {
         match self.0 {
             WithValue::Kept(verifier, value) => {
                 AnyKeyOnePassVerifier(verifier).do_verify_final(value)
@@ -596,7 +596,7 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
         Self::update(&mut self.0, data);
     }
 
-    fn do_verify_final(self, value: &[u8]) -> Result<(), PkixError> {
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
         match self.0 {
             #[cfg(feature = "ecdsa")]
             Verifier::P256(verifier) => verifier.do_verify_final(value),
@@ -687,7 +687,7 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// let certificate = Certificate::from_der(&der)?;
 /// let provider = AnyKeyVerifierProvider::from_certificate(&certificate)?;
 /// certificate.verify_signature(&provider)?;
-/// # Ok::<(), bouncycastle_pkix::PkixError>(())
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 pub struct AnyKeyVerifierProvider<'a> {
     keys: Keys,
@@ -698,16 +698,16 @@ impl AnyKeyVerifierProvider<'static> {
     /// A provider over the key in `spki`.
     ///
     /// # Errors
-    /// [`PkixError::UnsupportedKeyAlgorithm`] if the algorithm or the curve is not one of
-    /// those above, [`PkixError::AlgorithmMismatch`] if its parameters are not the
+    /// [`PKIXError::UnsupportedKeyAlgorithm`] if the algorithm or the curve is not one of
+    /// those above, [`PKIXError::AlgorithmMismatch`] if its parameters are not the
     /// algorithm's, and the key type's decoding error if the octets are not a valid key,
     /// which for RSA includes a key of another size.
-    pub fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PkixError> {
+    pub fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
         let algorithm = &spki.algorithm.algorithm;
         #[cfg(feature = "ecdsa")]
         if *algorithm == oid::ID_EC_PUBLIC_KEY {
-            let Some(AlgorithmParameters::Oid(curve)) = &spki.algorithm.parameters else {
-                return Err(PkixError::AlgorithmMismatch);
+            let Some(AlgorithmParameters::OID(curve)) = &spki.algorithm.parameters else {
+                return Err(PKIXError::AlgorithmMismatch);
             };
             return Ok(Self::of(Self::ec_keys(curve, spki)?));
         }
@@ -743,7 +743,7 @@ impl AnyKeyVerifierProvider<'static> {
                 Keys::Rsa4096(RsaKeys::<RSA4096>::from_spki(spki)?)
             }));
         }
-        Err(PkixError::UnsupportedKeyAlgorithm)
+        Err(PKIXError::UnsupportedKeyAlgorithm)
     }
 
     const fn of(keys: Keys) -> Self {
@@ -753,20 +753,20 @@ impl AnyKeyVerifierProvider<'static> {
     /// This provider under `policy`.
     ///
     /// # Errors
-    /// [`PkixError::NotAcceptedByPolicy`] if the key is an EC key on a curve the policy
+    /// [`PKIXError::NotAcceptedByPolicy`] if the key is an EC key on a curve the policy
     /// does not list or an RSA key shorter than its minimum. A signature algorithm it does
     /// not list is refused when a verifier is asked for.
     pub fn with_policy<'p>(
         self,
         policy: VerifierPolicy<'p>,
-    ) -> Result<AnyKeyVerifierProvider<'p>, PkixError> {
+    ) -> Result<AnyKeyVerifierProvider<'p>, PKIXError> {
         let curve_ok = match (self.curve(), policy.curves) {
             (Some(curve), Some(accepted)) => accepted.contains(&curve),
             _ => true,
         };
         let size_ok = self.rsa_bits().is_none_or(|bits| bits >= policy.min_rsa_bits);
         if !curve_ok || !size_ok {
-            return Err(PkixError::NotAcceptedByPolicy);
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
         Ok(AnyKeyVerifierProvider { keys: self.keys, policy })
     }
@@ -776,12 +776,12 @@ impl AnyKeyVerifierProvider<'static> {
     ///
     /// # Errors
     /// As [`from_spki`](Self::from_spki).
-    pub fn from_certificate(certificate: &Certificate<'_>) -> Result<Self, PkixError> {
+    pub fn from_certificate(certificate: &Certificate<'_>) -> Result<Self, PKIXError> {
         Self::from_spki(&certificate.tbs().subject_public_key_info)
     }
 
     #[cfg(feature = "ecdsa")]
-    fn ec_keys(curve: &Oid<'_>, spki: &SubjectPublicKeyInfo<'_>) -> Result<Keys, PkixError> {
+    fn ec_keys(curve: &OID<'_>, spki: &SubjectPublicKeyInfo<'_>) -> Result<Keys, PKIXError> {
         Ok(if *curve == P256::OID {
             Keys::P256(EcKeys::from_spki(spki)?)
         } else if *curve == P384::OID {
@@ -797,14 +797,14 @@ impl AnyKeyVerifierProvider<'static> {
         } else if *curve == Bp512r1::OID {
             Keys::Bp512r1(EcKeys::from_spki(spki)?)
         } else {
-            return Err(PkixError::UnsupportedKeyAlgorithm);
+            return Err(PKIXError::UnsupportedKeyAlgorithm);
         })
     }
 }
 
 impl AnyKeyVerifierProvider<'_> {
     /// The named curve of an EC key.
-    fn curve(&self) -> Option<Oid<'static>> {
+    fn curve(&self) -> Option<OID<'static>> {
         match self.keys {
             #[cfg(feature = "ecdsa")]
             Keys::P256(_) => Some(P256::OID),
@@ -840,8 +840,8 @@ impl AnyKeyVerifierProvider<'_> {
     }
 
     /// The content digests a signer may name with this key.
-    fn content_digests(&self) -> &'static [Oid<'static>] {
-        static SHA1_AND_SHA2: [Oid<'static>; 5] =
+    fn content_digests(&self) -> &'static [OID<'static>] {
+        static SHA1_AND_SHA2: [OID<'static>; 5] =
             [ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512];
         let (_, sha2) = SHA1_AND_SHA2.split_at(1);
         if self.rsa_bits().is_some() && self.policy.sha1_with_rsa {
@@ -886,13 +886,13 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
-    ) -> Result<Self::Verifier<'p>, PkixError> {
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
         self.check_policy(algorithm)?;
         Ok(AnyKeyVerifier(match &self.keys {
             #[cfg(feature = "eddsa")]
-            Keys::Ed25519(key) => WithValue::Ed25519(EdDsaVerifier::new(key, algorithm, value)?),
+            Keys::Ed25519(key) => WithValue::Ed25519(EdDSAVerifier::new(key, algorithm, value)?),
             #[cfg(feature = "eddsa")]
-            Keys::Ed448(key) => WithValue::Ed448(EdDsaVerifier::new(key, algorithm, value)?),
+            Keys::Ed448(key) => WithValue::Ed448(EdDSAVerifier::new(key, algorithm, value)?),
             _ => WithValue::Kept(self.late_value_verifier(algorithm)?, value),
         }))
     }
@@ -904,10 +904,10 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         digest_algorithm: &AlgorithmIdentifier<'_>,
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         let named = &digest_algorithm.algorithm;
         if !self.content_digests().contains(named) {
-            return Err(PkixError::AlgorithmMismatch);
+            return Err(PKIXError::AlgorithmMismatch);
         }
         #[cfg(feature = "rsa")]
         if *named == ID_SHA1 {
@@ -930,7 +930,7 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
 }
 
 /// For every key but an Ed25519 or an Ed448 key, whose verifier needs the signature before
-/// what is signed: for one of those, [`PkixError::AlgorithmMismatch`].
+/// what is signed: for one of those, [`PKIXError::AlgorithmMismatch`].
 impl OnePassVerifierProvider for AnyKeyVerifierProvider<'_> {
     type OnePassVerifier<'p>
         = AnyKeyOnePassVerifier<'p>
@@ -940,16 +940,16 @@ impl OnePassVerifierProvider for AnyKeyVerifierProvider<'_> {
     fn one_pass_verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<Self::OnePassVerifier<'p>, PkixError> {
+    ) -> Result<Self::OnePassVerifier<'p>, PKIXError> {
         self.check_policy(algorithm)?;
         Ok(AnyKeyOnePassVerifier(self.late_value_verifier(algorithm)?))
     }
 }
 
 impl AnyKeyVerifierProvider<'_> {
-    fn check_policy(&self, algorithm: &AlgorithmIdentifier<'_>) -> Result<(), PkixError> {
+    fn check_policy(&self, algorithm: &AlgorithmIdentifier<'_>) -> Result<(), PKIXError> {
         if self.policy.signatures.is_some_and(|accepted| !accepted.contains(&algorithm.algorithm)) {
-            return Err(PkixError::NotAcceptedByPolicy);
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
         Ok(())
     }
@@ -959,14 +959,14 @@ impl AnyKeyVerifierProvider<'_> {
     fn late_value_verifier(
         &self,
         algorithm: &AlgorithmIdentifier<'_>,
-    ) -> Result<Verifier<'_>, PkixError> {
+    ) -> Result<Verifier<'_>, PKIXError> {
         #[cfg(feature = "mldsa")]
-        let missing = PkixError::AlgorithmMismatch;
+        let missing = PKIXError::AlgorithmMismatch;
         #[cfg(feature = "rsa")]
         let sha1 = self.policy.sha1_with_rsa;
         Ok(match &self.keys {
             #[cfg(feature = "eddsa")]
-            Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PkixError::AlgorithmMismatch),
+            Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PKIXError::AlgorithmMismatch),
             #[cfg(feature = "ecdsa")]
             Keys::P256(keys) => Verifier::P256(keys.verifier(algorithm)?),
             #[cfg(feature = "ecdsa")]

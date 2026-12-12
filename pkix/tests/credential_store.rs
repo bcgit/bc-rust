@@ -16,17 +16,17 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSA;
 use bouncycastle_ec::ed25519::Ed25519;
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::ErrorKind;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::operator::{
     AnyKeyVerifierProvider, AnyPrivateKey, ContentSigner, ContentVerifier, ContentVerifierProvider,
-    Credential, CredentialStore, PkixSignatureAlgorithm, PrivateKeyHandle,
+    Credential, CredentialStore, PKIXSignatureAlgorithm, PrivateKeyHandle,
     StreamingPrivateKeyHandle,
 };
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, PFX, PfxBuilder, PfxCredentialStore, Pkcs12Error, Pkcs12Mac, Pkcs12Password,
+    BagAttributes, PFX, PFXBuilder, PFXCredentialStore, PKCS12_MAC, PKCS12Error, PKCS12Password,
     SafeContentsBuilder,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate, oid};
@@ -45,7 +45,7 @@ fn data(dir: &str, name: &str) -> Vec<u8> {
 /// P-384 key under no name, and `extra`, if there is one, under "ec" as well.
 fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
-    let password = Pkcs12Password::new("pw").unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
     let iterations = NonZeroU32::new(1000).unwrap();
     let (mut params, mut key_params) = ([0u8; 128], [0u8; 128]);
     let key_encryptor = PBES2Encryptor::<SHA256, 32>::new(
@@ -95,10 +95,10 @@ fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
         &mut params,
     )
     .unwrap();
-    PfxBuilder::new_vec_backed(&mut scratch)
+    PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
         .with_encrypted_safe_contents(second, encryptor)
-        .build(Pkcs12Mac::<SHA256>::new(&password, &[4; 16], iterations).unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations).unwrap())
         .unwrap()
 }
 
@@ -107,7 +107,7 @@ fn sign(
     store: &dyn CredentialStore,
     alias: &str,
     algorithm: &AlgorithmIdentifier<'_>,
-) -> Result<Vec<u8>, PkixError> {
+) -> Result<Vec<u8>, PKIXError> {
     let credential = store.credential(alias)?.expect("the alias is the store's");
     let mut rng = DefaultRNG::default();
     let mut signature = vec![0u8; credential.key().max_signature_len()];
@@ -123,11 +123,11 @@ fn aliases(store: &dyn CredentialStore) -> Vec<String> {
 }
 
 fn ed25519() -> AlgorithmIdentifier<'static> {
-    <Ed25519 as PkixSignatureAlgorithm<64>>::algorithm_identifier()
+    <Ed25519 as PKIXSignatureAlgorithm<64>>::algorithm_identifier()
 }
 
 fn ecdsa() -> AlgorithmIdentifier<'static> {
-    <ECDSA<P256, SHA256> as PkixSignatureAlgorithm<64>>::algorithm_identifier()
+    <ECDSA<P256, SHA256> as PKIXSignatureAlgorithm<64>>::algorithm_identifier()
 }
 
 /// `signature` over `MESSAGE` verifies under the key of the credential's own certificate.
@@ -144,8 +144,8 @@ fn verifies(credential: &Credential<'_>, algorithm: &AlgorithmIdentifier<'_>, si
 #[test]
 fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     let file = build_file(None);
-    let password = Pkcs12Password::new("pw").unwrap();
-    let store = PfxCredentialStore::from_ber(&file, &password).unwrap();
+    let password = PKCS12Password::new("pw").unwrap();
+    let store = PFXCredentialStore::from_ber(&file, &password).unwrap();
 
     // Every named key bag's name, once, whatever its key; the scratch is left zeroized.
     let pfx = PFX::from_ber(&file, &mut []).unwrap();
@@ -153,7 +153,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     let names = pfx.key_friendly_names(&password.decryptor(), &mut scratch).unwrap();
     assert_eq!(names, ["ed", "small", "ec", "x"]);
     assert!(scratch.iter().all(|b| *b == 0));
-    let wrong = Pkcs12Password::new("wp").unwrap();
+    let wrong = PKCS12Password::new("wp").unwrap();
     scratch.fill(0xA5);
     assert!(pfx.key_friendly_names(&wrong.decryptor(), &mut scratch).is_err());
     assert!(scratch.iter().all(|b| *b == 0));
@@ -173,7 +173,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     assert_eq!(ed.iter_der().collect::<Vec<_>>(), [&certificate[..]]);
     assert_eq!(format!("{ed:?}"), "Credential { certificates: 1 }");
     verifies(&ed, &ed25519(), &sign(&store, "ed", &ed25519()).unwrap());
-    assert_eq!(sign(&store, "ed", &ecdsa()), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(sign(&store, "ed", &ecdsa()), Err(PKIXError::AlgorithmMismatch));
 
     // A key the file has no certificate for is an entry with no chain.
     let ec = store.credential("ec").unwrap().unwrap();
@@ -186,18 +186,18 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     let refused = ec.key().sign_out(&ecdsa(), &mut DefaultRNG::default(), MESSAGE, &mut short);
     let required = ec.key().max_signature_len();
     assert!(
-        matches!(&refused, Err(PkixError::Asn1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { required: r } if *r == required)),
+        matches!(&refused, Err(PKIXError::ASN1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { required: r } if *r == required)),
         "{refused:?}"
     );
     // A key asked for an algorithm that is not its own refuses, whichever kind it is.
     for (alias, other) in [("ec", ed25519()), ("ed", ecdsa())] {
         let refused = sign(&store, alias, &other);
-        assert!(matches!(refused, Err(PkixError::AlgorithmMismatch)), "{refused:?}");
+        assert!(matches!(refused, Err(PKIXError::AlgorithmMismatch)), "{refused:?}");
     }
     let ed_key = store.credential("ed").unwrap().unwrap().key();
     assert_eq!(ed_key.max_signature_len(), 64);
     let refused = ed_key.sign_out(&ed25519(), &mut DefaultRNG::default(), MESSAGE, &mut [0u8; 63]);
-    assert!(matches!(refused, Err(PkixError::Asn1(_))), "{refused:?}");
+    assert!(matches!(refused, Err(PKIXError::ASN1(_))), "{refused:?}");
     assert!(store.key("x").is_none());
     let mut rng = DefaultRNG::default();
     let key = store.key("ed").unwrap();
@@ -222,19 +222,19 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     // A key of a kind that is read and is not a valid one fails the whole file.
     let bad = build_file(Some(&data("pkcs8_data", "ml-dsa-44-bad-both")));
     assert!(matches!(
-        PfxCredentialStore::from_ber(&bad, &password),
-        Err(Pkcs12Error::Operator(PkixError::Signature(_)))
+        PFXCredentialStore::from_ber(&bad, &password),
+        Err(PKCS12Error::Operator(PKIXError::Signature(_)))
     ));
     let twice = build_file(Some(&data("pkcs8_data", "ec-p384")));
-    let store = PfxCredentialStore::from_ber(&twice, &password).unwrap();
+    let store = PFXCredentialStore::from_ber(&twice, &password).unwrap();
     assert_eq!(store.aliases().collect::<Vec<_>>(), ["ed", "last", "ec"]);
 
     // A wrong password shows at the MAC, and a file that is not one is refused.
     assert!(matches!(
-        PfxCredentialStore::from_ber(&file, &wrong),
-        Err(Pkcs12Error::Operator(PkixError::Mac(_)))
+        PFXCredentialStore::from_ber(&file, &wrong),
+        Err(PKCS12Error::Operator(PKIXError::MAC(_)))
     ));
-    assert!(PfxCredentialStore::from_ber(&file[..file.len() - 1], &password).is_err());
+    assert!(PFXCredentialStore::from_ber(&file[..file.len() - 1], &password).is_err());
 }
 
 /// A stand-in for a device: its keys are reached only through their handles, which say
@@ -263,21 +263,21 @@ impl PrivateKeyHandle for TokenKey {
         rng: &mut dyn RNG,
         message: &[u8],
         signature: &mut [u8],
-    ) -> Result<usize, PkixError> {
+    ) -> Result<usize, PKIXError> {
         self.asked.borrow_mut().push(algorithm.algorithm.as_bytes().to_vec());
         self.inside.sign_out(algorithm, rng, message, signature)
     }
 }
 
 impl CredentialStore for Token {
-    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PkixError> {
+    fn for_each_alias(&self, visit: &mut dyn FnMut(&str)) -> Result<(), PKIXError> {
         self.slots.iter().for_each(|(alias, ..)| visit(alias));
         Ok(())
     }
 
-    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PkixError> {
+    fn credential(&self, alias: &str) -> Result<Option<Credential<'_>>, PKIXError> {
         if alias == "locked" {
-            return Err(PkixError::NotAcceptedByPolicy);
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
         let slot = self.slots.iter().find(|(name, ..)| name == alias);
         Ok(slot.map(|(_, key, certificates)| Credential::new(key, certificates)))
@@ -298,19 +298,19 @@ fn a_store_whose_keys_stay_inside_it_signs_through_the_same_calls() {
     assert_eq!(aliases(&token), ["slot 1"]);
     // Which kind of store it is can be decided at run time.
     let file = build_file(None);
-    let pfx = PfxCredentialStore::from_ber(&file, &Pkcs12Password::new("pw").unwrap()).unwrap();
+    let pfx = PFXCredentialStore::from_ber(&file, &PKCS12Password::new("pw").unwrap()).unwrap();
     let stores: [(&dyn CredentialStore, &str); 2] = [(&token, "slot 1"), (&pfx, "ed")];
     for (store, alias) in stores {
         let credential = store.credential(alias).unwrap().unwrap();
         verifies(&credential, &ed25519(), &sign(store, alias, &ed25519()).unwrap());
     }
-    assert_eq!(token.credential("locked").map(|_| ()), Err(PkixError::NotAcceptedByPolicy));
+    assert_eq!(token.credential("locked").map(|_| ()), Err(PKIXError::NotAcceptedByPolicy));
 
     let credential = token.credential("slot 1").unwrap().unwrap();
     assert_eq!(credential.iter_der().collect::<Vec<_>>(), [&certificate[..], &certificate]);
     let copy = credential;
     verifies(&copy, &ed25519(), &sign(&token, "slot 1", &ed25519()).unwrap());
-    assert_eq!(sign(&token, "slot 1", &ecdsa()), Err(PkixError::AlgorithmMismatch));
+    assert_eq!(sign(&token, "slot 1", &ecdsa()), Err(PKIXError::AlgorithmMismatch));
     let asked = token.slots[0].1.asked.borrow();
     let (ed, ec) = (ed25519(), ecdsa());
     assert_eq!(*asked, [ed.algorithm.as_bytes(), ed.algorithm.as_bytes(), ec.algorithm.as_bytes()]);

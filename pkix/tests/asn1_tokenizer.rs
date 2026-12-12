@@ -128,9 +128,9 @@ fn nesting_invariants() {
         (ErrorKind::ChildOverrunsParent, 4)
     );
     // End-of-contents outside an indefinite value.
-    assert_eq!(err(&hex("00 00"), Config::BER), (ErrorKind::UnexpectedEoc, 0));
-    assert_eq!(err(&hex("30 02 00 00"), Config::BER), (ErrorKind::UnexpectedEoc, 2));
-    assert_eq!(err(&hex("30 80 20 00"), Config::BER), (ErrorKind::UnexpectedEoc, 2));
+    assert_eq!(err(&hex("00 00"), Config::BER), (ErrorKind::UnexpectedEOC, 0));
+    assert_eq!(err(&hex("30 02 00 00"), Config::BER), (ErrorKind::UnexpectedEOC, 2));
+    assert_eq!(err(&hex("30 80 20 00"), Config::BER), (ErrorKind::UnexpectedEOC, 2));
     // Everything well-formed passes, whatever its tag.
     assert!(events(&hex("DF 81 00 01 AA"), Config::DER).is_ok());
 }
@@ -216,7 +216,7 @@ fn gather_content() {
 #[test]
 fn state_dependent_calls_need_a_header() {
     let mut t = Tokenizer::<32>::new(Config::DER);
-    for e in [t.gather_content(), t.skip_content(), t.tighten_rules(Rules::Der)] {
+    for e in [t.gather_content(), t.skip_content(), t.tighten_rules(Rules::DER)] {
         assert_eq!(e.unwrap_err().kind(), &ErrorKind::InvalidState);
     }
     let data = hex("04 01 AA");
@@ -301,8 +301,8 @@ fn tighten_rules_applies_to_subtree_and_reverts() {
                     StepKind::Event(Event::Header { header, .. })
                         if tighten && header.tag() == Tag::SET =>
                     {
-                        t.tighten_rules(Rules::Der)?;
-                        assert_eq!(t.rules(), Rules::Der);
+                        t.tighten_rules(Rules::DER)?;
+                        assert_eq!(t.rules(), Rules::DER);
                     }
                     StepKind::Done => return Ok(()),
                     _ => {}
@@ -325,7 +325,7 @@ fn tighten_rules_applies_to_subtree_and_reverts() {
     // Loosening is an error.
     let mut t = Tokenizer::<32>::new(Config::DER);
     t.step(&hex("30 00"), true).unwrap();
-    assert_eq!(t.tighten_rules(Rules::Ber).unwrap_err().kind(), &ErrorKind::RulesLoosened);
+    assert_eq!(t.tighten_rules(Rules::BER).unwrap_err().kind(), &ErrorKind::RulesLoosened);
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn gather_survives_need_more_across_many_chunks() {
 fn end_of_contents_is_exactly_two_zero_octets() {
     for data in ["E3 80 E3 80 00 00 00 81 00", "30 80 00 81 00", "30 80 00 82 00 00"] {
         let (kind, offset) = err(&hex(data), Config::BER);
-        assert_eq!(kind, ErrorKind::UnexpectedEoc, "{data}");
+        assert_eq!(kind, ErrorKind::UnexpectedEOC, "{data}");
         assert!(offset > 0);
     }
     assert!(events(&hex("E3 80 E3 80 00 00 00 00"), Config::BER).is_ok());

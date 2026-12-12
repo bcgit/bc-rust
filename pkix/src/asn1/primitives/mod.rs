@@ -9,12 +9,12 @@ mod time;
 
 pub use bitstring::{BitString, NamedBits};
 pub use integer::{Enumerated, Int};
-pub use oid::{Arcs, Null, Oid, RelOid};
+pub use oid::{Arcs, Null, OID, RelativeOID};
 pub use strings::{
-    BmpString, Ia5String, NumericString, OctetString, PrintableString, TeletexString,
-    UniversalString, Utf8String, VisibleString,
+    BMPString, IA5String, NumericString, OctetString, PrintableString, TeletexString, UTF8String,
+    UniversalString, VisibleString,
 };
-pub use time::{GeneralizedTime, UtcTime, days_in_month};
+pub use time::{GeneralizedTime, UTCTime, days_in_month};
 
 use crate::asn1::{Error, Rules, ValueError};
 
@@ -61,9 +61,9 @@ pub(in crate::asn1) fn validate_content(
         2 => Int::decode_content(content, rules).map(drop),
         10 => Enumerated::decode_content(content, rules).map(drop),
         5 => Null::decode_content(content, rules).map(drop),
-        6 => Oid::decode_content(content, rules).map(drop),
-        13 => RelOid::decode_content(content, rules).map(drop),
-        23 => UtcTime::decode_content(content, rules).map(drop),
+        6 => OID::decode_content(content, rules).map(drop),
+        13 => RelativeOID::decode_content(content, rules).map(drop),
+        23 => UTCTime::decode_content(content, rules).map(drop),
         24 => GeneralizedTime::decode_content(content, rules).map(drop),
         _ => Ok(()),
     }

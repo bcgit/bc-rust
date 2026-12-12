@@ -27,7 +27,7 @@ fn kind<T: std::fmt::Debug>(r: Result<T, Error>) -> (ErrorKind, u64) {
 
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
 struct AttributeTypeAndValue<'a> {
-    oid: Oid<'a>,
+    oid: OID<'a>,
     value: Any<'a>,
 }
 
@@ -76,7 +76,7 @@ fn name_vectors() {
 
 // --- Built collections --------------------------------------------------------------------
 
-fn atv(oid: Oid<'static>, value: &str) -> AttributeTypeAndValue<'static> {
+fn atv(oid: OID<'static>, value: &str) -> AttributeTypeAndValue<'static> {
     AttributeTypeAndValue { oid, value: Any::from_der(h(value)).unwrap() }
 }
 
@@ -168,7 +168,7 @@ struct Tbs<'a> {
     #[asn1(implicit = 1)]
     unique_id: Option<BitString<'a>>,
     #[asn1(explicit = 2)]
-    note: Option<Utf8String<'a>>,
+    note: Option<UTF8String<'a>>,
     #[asn1(explicit = 3)]
     extensions: Option<SequenceOf<'a, Any<'a>>>,
 }
@@ -268,7 +268,7 @@ fn set_encodes_by_tag_order_and_decodes_in_any_order_under_ber() {
 #[derive(Asn1, Debug, PartialEq)]
 enum Choice<'a> {
     Number(u8),
-    Text(Utf8String<'a>),
+    Text(UTF8String<'a>),
     #[asn1(explicit = 0)]
     Wrapped(OctetString<'a>),
     #[asn1(implicit = 1)]
@@ -288,7 +288,7 @@ struct Holder<'a> {
 fn choice_dispatches_on_tag_and_nests() {
     for (bytes, expected) in [
         ("02 01 05", Choice::Number(5)),
-        ("0C 02 68 69", Choice::Text(Utf8String::new("hi"))),
+        ("0C 02 68 69", Choice::Text(UTF8String::new("hi"))),
         ("A0 03 04 01 AA", Choice::Wrapped(OctetString::new(&[0xAA]))),
         ("81 00", Choice::Nothing(Null)),
     ] {
@@ -311,7 +311,7 @@ fn choice_dispatches_on_tag_and_nests() {
         Holder {
             flag: false,
             choice: Choice::Number(5),
-            tagged_choice: Some(Choice::Text(Utf8String::new("A")))
+            tagged_choice: Some(Choice::Text(UTF8String::new("A")))
         }
     );
     assert_eq!(enc(&holder).unwrap(), bytes);
@@ -396,7 +396,7 @@ struct Constrained<'a> {
     #[asn1(constraint = "SIZE (1..8, ...)")]
     extensible: OctetString<'a>,
     #[asn1(constraint = r#"FROM ("a".."z" | "0".."9")"#)]
-    alphabet: Utf8String<'a>,
+    alphabet: UTF8String<'a>,
     #[asn1(validate = is_even)]
     even: Option<u32>,
 }
@@ -495,7 +495,7 @@ fn validate_hook_on_optional_fields() {
 
 struct KnownParams;
 impl DefinedBySet for KnownParams {
-    fn decode_defined<'a>(id: &Oid<'_>, value: Any<'a>) -> Result<Option<Self>, Error> {
+    fn decode_defined<'a>(id: &OID<'_>, value: Any<'a>) -> Result<Option<Self>, Error> {
         if *id == oid!("1.2.3") {
             // Known parameters must be a NULL.
             let r = value.contents_reader(&Config::DER);
@@ -514,7 +514,7 @@ impl DefinedBySet for KnownParams {
 
 #[derive(Asn1, Debug)]
 struct AlgorithmIdentifier<'a> {
-    algorithm: Oid<'a>,
+    algorithm: OID<'a>,
     #[asn1(defined_by = "algorithm", set = KnownParams)]
     parameters: Option<Any<'a>>,
 }
@@ -571,9 +571,9 @@ fn type_level_validate_hook() {
 
 #[test]
 fn oid_macro() {
-    const SHA256_RSA: Oid<'static> = oid!("1.2.840.113549.1.1.11");
+    const SHA256_RSA: OID<'static> = oid!("1.2.840.113549.1.1.11");
     assert_eq!(SHA256_RSA.as_bytes(), &hex("2A 86 48 86 F7 0D 01 01 0B")[..]);
-    assert_eq!(oid!("2.5.4.3"), Oid::new(&[0x55, 0x04, 0x03]).unwrap());
+    assert_eq!(oid!("2.5.4.3"), OID::new(&[0x55, 0x04, 0x03]).unwrap());
     assert_eq!(oid!("2.999.3").arcs().collect::<Vec<_>>(), [2, 999, 3]);
 }
 

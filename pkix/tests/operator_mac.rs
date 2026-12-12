@@ -7,14 +7,14 @@ use core::num::NonZeroU32;
 use bouncycastle_core::errors::MACError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, OctetString, encode_to_slice};
 use bouncycastle_pkix::operator::ContentVerifier;
 use bouncycastle_pkix::operator::mac::{
-    ID_HMAC_WITH_SHA256, ID_PASSWORD_BASED_MAC, ID_PBKDF2, ID_PBMAC1, MIN_ITERATIONS,
-    MIN_PBMAC1_KEY_LEN, MacCalculator, MacHash, MacVerifierProvider, PBKDF2_params,
+    ID_HMAC_WITH_SHA256, ID_PASSWORD_BASED_MAC, ID_PBKDF2, ID_PBMAC1, MACCalculator, MACHash,
+    MACVerifierProvider, MIN_ITERATIONS, MIN_PBMAC1_KEY_LEN, PBKDF2_params,
     PBKDF2AlgorithmIdentifier, PBKDF2Salt, PBMAC1_params, PBMAC1Calculator, PBMParameter,
-    PasswordBasedMacCalculator, PasswordMacVerifierProvider,
+    PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
 use bouncycastle_pkix::operator::oid::ID_SHA256;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
@@ -31,7 +31,7 @@ fn hex(s: &str) -> Vec<u8> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
 }
 
-fn finish<'s>(mut calculator: impl MacCalculator<'s>) -> Vec<u8> {
+fn finish<'s>(mut calculator: impl MACCalculator<'s>) -> Vec<u8> {
     let mut mac = vec![0xFF; calculator.max_mac_len()];
     // In two pieces, to show the update accumulates.
     calculator.do_update(&MESSAGE[..5]);
@@ -41,14 +41,14 @@ fn finish<'s>(mut calculator: impl MacCalculator<'s>) -> Vec<u8> {
     mac
 }
 
-fn password_based<H: MacHash>(iterations: u32) -> Vec<u8> {
+fn password_based<H: MACHash>(iterations: u32) -> Vec<u8> {
     let mut scratch = [0u8; 128];
     finish(
-        PasswordBasedMacCalculator::<H>::new(&password(), &SALT, iterations, &mut scratch).unwrap(),
+        PasswordBasedMACCalculator::<H>::new(&password(), &SALT, iterations, &mut scratch).unwrap(),
     )
 }
 
-fn pbmac1<H: MacHash>(iterations: u32) -> Vec<u8> {
+fn pbmac1<H: MACHash>(iterations: u32) -> Vec<u8> {
     let mut scratch = [0u8; 128];
     let iterations = NonZeroU32::new(iterations).unwrap();
     finish(PBMAC1Calculator::<H>::new(&password(), &SALT, iterations, &mut scratch).unwrap())
@@ -97,7 +97,7 @@ fn parameters<'a>(algorithm: &AlgorithmIdentifier<'a>) -> bouncycastle_pkix::asn
 fn password_based_mac_identifier() {
     let mut scratch = [0u8; 128];
     let calculator =
-        PasswordBasedMacCalculator::<SHA256>::new(&password(), &SALT, 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password(), &SALT, 1000, &mut scratch).unwrap();
     let algorithm = calculator.algorithm_identifier();
     assert_eq!(algorithm.algorithm, ID_PASSWORD_BASED_MAC);
     let p = parameters(&algorithm).decode_as::<PBMParameter<'_>>(&Config::DER).unwrap();
@@ -128,11 +128,11 @@ fn pbmac1_identifier() {
 }
 
 fn verify(
-    provider: &impl MacVerifierProvider,
+    provider: &impl MACVerifierProvider,
     algorithm: &AlgorithmIdentifier<'_>,
     message: &[u8],
     mac: &[u8],
-) -> Result<(), PkixError> {
+) -> Result<(), PKIXError> {
     let mut verifier = provider.verifier(algorithm, mac)?;
     verifier.do_update(message);
     verifier.do_verify_final()
@@ -141,13 +141,13 @@ fn verify(
 #[test]
 fn the_provider_verifies_both_algorithms_and_refuses_what_differs() {
     let password = password();
-    let provider = PasswordMacVerifierProvider::new(&password);
+    let provider = PasswordMACVerifierProvider::new(&password);
     let other = KeyMaterial::<64>::from_bytes_as_type(b"another secret", KeyType::MACKey).unwrap();
-    let failed = Err(PkixError::Mac(MACError::VerificationFailed));
+    let failed = Err(PKIXError::MAC(MACError::VerificationFailed));
 
     let mut scratch = [0u8; 128];
     let pbm =
-        PasswordBasedMacCalculator::<SHA512>::new(&password, &SALT, 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA512>::new(&password, &SALT, 1000, &mut scratch).unwrap();
     let pbm_alg = pbm.algorithm_identifier();
     let pbm_mac = finish(pbm);
     let mut scratch = [0u8; 128];
@@ -161,7 +161,7 @@ fn the_provider_verifies_both_algorithms_and_refuses_what_differs() {
         assert_eq!(verify(&provider, algorithm, MESSAGE, mac), Ok(()));
         assert_eq!(verify(&provider, algorithm, b"another message", mac), failed);
         assert_eq!(
-            verify(&PasswordMacVerifierProvider::new(&other), algorithm, MESSAGE, mac),
+            verify(&PasswordMACVerifierProvider::new(&other), algorithm, MESSAGE, mac),
             failed
         );
         // A truncated MAC, and one with a bit changed in its last octet.
@@ -171,9 +171,9 @@ fn the_provider_verifies_both_algorithms_and_refuses_what_differs() {
         *changed.last_mut().unwrap() ^= 1;
         assert_eq!(verify(&provider, algorithm, MESSAGE, &changed), failed);
         // More work than the verifier allows, and exactly as much.
-        let capped = PasswordMacVerifierProvider::new(&password).with_max_iterations(999);
-        assert_eq!(verify(&capped, algorithm, MESSAGE, mac), Err(PkixError::NotAcceptedByPolicy));
-        let capped = PasswordMacVerifierProvider::new(&password).with_max_iterations(1000);
+        let capped = PasswordMACVerifierProvider::new(&password).with_max_iterations(999);
+        assert_eq!(verify(&capped, algorithm, MESSAGE, mac), Err(PKIXError::NotAcceptedByPolicy));
+        let capped = PasswordMACVerifierProvider::new(&password).with_max_iterations(1000);
         assert_eq!(verify(&capped, algorithm, MESSAGE, mac), Ok(()));
     }
     // The two MACs are not each other's.
@@ -181,7 +181,7 @@ fn the_provider_verifies_both_algorithms_and_refuses_what_differs() {
 }
 
 fn identifier<'a>(
-    algorithm: bouncycastle_pkix::asn1::Oid<'static>,
+    algorithm: bouncycastle_pkix::asn1::OID<'static>,
     parameters: &impl bouncycastle_pkix::asn1::Encode,
     scratch: &'a mut [u8],
 ) -> AlgorithmIdentifier<'a> {
@@ -190,16 +190,16 @@ fn identifier<'a>(
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Unknown(any)) }
 }
 
-fn null(algorithm: bouncycastle_pkix::asn1::Oid<'static>) -> AlgorithmIdentifier<'static> {
+fn null(algorithm: bouncycastle_pkix::asn1::OID<'static>) -> AlgorithmIdentifier<'static> {
     AlgorithmIdentifier {
         algorithm,
         parameters: Some(AlgorithmParameters::Null(bouncycastle_pkix::asn1::Null)),
     }
 }
 
-fn refusal(algorithm: &AlgorithmIdentifier<'_>) -> PkixError {
+fn refusal(algorithm: &AlgorithmIdentifier<'_>) -> PKIXError {
     let password = password();
-    match PasswordMacVerifierProvider::new(&password).verifier(algorithm, &[]) {
+    match PasswordMACVerifierProvider::new(&password).verifier(algorithm, &[]) {
         Ok(_) => panic!("served"),
         Err(e) => e,
     }
@@ -209,16 +209,16 @@ fn refusal(algorithm: &AlgorithmIdentifier<'_>) -> PkixError {
 #[test]
 fn too_few_iterations_are_refused_both_ways() {
     let mut scratch = [0u8; 128];
-    let made = PasswordBasedMacCalculator::<SHA256>::new(
+    let made = PasswordBasedMACCalculator::<SHA256>::new(
         &password(),
         &SALT,
         MIN_ITERATIONS - 1,
         &mut scratch,
     );
-    assert!(matches!(made, Err(PkixError::InvalidForCreation(_))));
+    assert!(matches!(made, Err(PKIXError::InvalidForCreation(_))));
     let mut scratch = [0u8; 128];
     assert!(
-        PasswordBasedMacCalculator::<SHA256>::new(&password(), &SALT, MIN_ITERATIONS, &mut scratch)
+        PasswordBasedMACCalculator::<SHA256>::new(&password(), &SALT, MIN_ITERATIONS, &mut scratch)
             .is_ok()
     );
 
@@ -230,11 +230,11 @@ fn too_few_iterations_are_refused_both_ways() {
     };
     let mut scratch = [0u8; 128];
     let low = identifier(ID_PASSWORD_BASED_MAC, &pbm(MIN_ITERATIONS - 1), &mut scratch);
-    assert_eq!(refusal(&low), PkixError::NotAcceptedByPolicy);
+    assert_eq!(refusal(&low), PKIXError::NotAcceptedByPolicy);
     let mut scratch = [0u8; 128];
     let least = identifier(ID_PASSWORD_BASED_MAC, &pbm(MIN_ITERATIONS), &mut scratch);
     let password = password();
-    assert!(PasswordMacVerifierProvider::new(&password).verifier(&least, &[]).is_ok());
+    assert!(PasswordMACVerifierProvider::new(&password).verifier(&least, &[]).is_ok());
 }
 
 #[test]
@@ -242,12 +242,12 @@ fn algorithms_not_served_are_a_mismatch() {
     let sha1 = bouncycastle_pkix::operator::oid::ID_SHA1;
     let hmac_sha1 = bouncycastle_pkix::asn1::oid!("1.3.6.1.5.5.8.1.2");
     // Another algorithm altogether, and no parameters.
-    assert_eq!(refusal(&null(ID_HMAC_WITH_SHA256)), PkixError::AlgorithmMismatch);
+    assert_eq!(refusal(&null(ID_HMAC_WITH_SHA256)), PKIXError::AlgorithmMismatch);
     assert_eq!(
         refusal(&AlgorithmIdentifier::new(ID_PASSWORD_BASED_MAC)),
-        PkixError::AlgorithmMismatch
+        PKIXError::AlgorithmMismatch
     );
-    assert_eq!(refusal(&AlgorithmIdentifier::new(ID_PBMAC1)), PkixError::AlgorithmMismatch);
+    assert_eq!(refusal(&AlgorithmIdentifier::new(ID_PBMAC1)), PKIXError::AlgorithmMismatch);
 
     // RFC 4211's own mandatory pair, SHA-1 and HMAC-SHA1, which RFC 9045 replaces.
     let mut scratch = [0u8; 128];
@@ -259,11 +259,11 @@ fn algorithms_not_served_are_a_mismatch() {
     };
     assert_eq!(
         refusal(&identifier(ID_PASSWORD_BASED_MAC, &old, &mut scratch)),
-        PkixError::AlgorithmMismatch
+        PKIXError::AlgorithmMismatch
     );
 
     let pbmac1 =
-        |kdf: bouncycastle_pkix::asn1::Oid<'static>, prf, key_length, salt| PBMAC1_params {
+        |kdf: bouncycastle_pkix::asn1::OID<'static>, prf, key_length, salt| PBMAC1_params {
             key_derivation_func: PBKDF2AlgorithmIdentifier {
                 algorithm: kdf,
                 parameters: PBKDF2_params { salt, iteration_count: 1000, key_length, prf },
@@ -274,13 +274,13 @@ fn algorithms_not_served_are_a_mismatch() {
     let prf = || Some(null(ID_HMAC_WITH_SHA256));
     let cases = [
         // The prf left to its default, HMAC-SHA1.
-        (pbmac1(ID_PBKDF2, None, Some(32), salt()), PkixError::AlgorithmMismatch),
+        (pbmac1(ID_PBKDF2, None, Some(32), salt()), PKIXError::AlgorithmMismatch),
         // A key derivation function that is not PBKDF2.
-        (pbmac1(ID_PBMAC1, prf(), Some(32), salt()), PkixError::AlgorithmMismatch),
+        (pbmac1(ID_PBMAC1, prf(), Some(32), salt()), PKIXError::AlgorithmMismatch),
         // A salt from somewhere else.
         (
             pbmac1(ID_PBKDF2, prf(), Some(32), PBKDF2Salt::OtherSource(null(ID_SHA256))),
-            PkixError::AlgorithmMismatch,
+            PKIXError::AlgorithmMismatch,
         ),
     ];
     for (parameters, expected) in cases {
@@ -294,10 +294,10 @@ fn algorithms_not_served_are_a_mismatch() {
         let mut scratch = [0u8; 160];
         let algorithm = identifier(ID_PBMAC1, &parameters, &mut scratch);
         let password = password();
-        PasswordMacVerifierProvider::new(&password).verifier(&algorithm, &[]).map(|_| ())
+        PasswordMACVerifierProvider::new(&password).verifier(&algorithm, &[]).map(|_| ())
     };
     for refused in [1, 2, MIN_PBMAC1_KEY_LEN as u32 - 1, 65] {
-        assert_eq!(served(Some(refused)), Err(PkixError::NotAcceptedByPolicy), "{refused}");
+        assert_eq!(served(Some(refused)), Err(PKIXError::NotAcceptedByPolicy), "{refused}");
     }
     for accepted in [None, Some(MIN_PBMAC1_KEY_LEN as u32), Some(32), Some(64)] {
         assert_eq!(served(accepted), Ok(()), "{accepted:?}");
@@ -312,13 +312,13 @@ fn pbmac1_keeps_the_floor_and_clears_a_short_output() {
     let low = NonZeroU32::new(MIN_ITERATIONS - 1).unwrap();
     assert!(matches!(
         PBMAC1Calculator::<SHA256>::new(&password(), &SALT, low, &mut scratch),
-        Err(PkixError::InvalidForCreation(_))
+        Err(PKIXError::InvalidForCreation(_))
     ));
     let least = NonZeroU32::new(MIN_ITERATIONS).unwrap();
     let mut scratch = [0u8; 160];
     let mac = PBMAC1Calculator::<SHA256>::new(&password(), &SALT, least, &mut scratch).unwrap();
     let mut short = [0xFFu8; 31];
-    assert!(matches!(mac.do_final_out(&mut short), Err(PkixError::Asn1(_))));
+    assert!(matches!(mac.do_final_out(&mut short), Err(PKIXError::ASN1(_))));
     assert_eq!(short, [0u8; 31]);
     let mut scratch = [0u8; 160];
     let mac = PBMAC1Calculator::<SHA256>::new(&password(), &SALT, least, &mut scratch).unwrap();
@@ -331,12 +331,12 @@ fn pbmac1_keeps_the_floor_and_clears_a_short_output() {
 #[test]
 fn a_small_scratch_is_refused() {
     let mut scratch = [0u8; 20];
-    let made = PasswordBasedMacCalculator::<SHA256>::new(&password(), &SALT, 1000, &mut scratch);
-    assert!(matches!(made, Err(PkixError::Asn1(_))));
+    let made = PasswordBasedMACCalculator::<SHA256>::new(&password(), &SALT, 1000, &mut scratch);
+    assert!(matches!(made, Err(PKIXError::ASN1(_))));
     let mut scratch = [0u8; 20];
     let iterations = NonZeroU32::new(1000).unwrap();
     let made = PBMAC1Calculator::<SHA256>::new(&password(), &SALT, iterations, &mut scratch);
-    assert!(matches!(made, Err(PkixError::Asn1(_))));
+    assert!(matches!(made, Err(PKIXError::ASN1(_))));
 }
 
 /// An output too small for the MAC is refused.
@@ -344,7 +344,7 @@ fn a_small_scratch_is_refused() {
 fn a_small_output_is_refused() {
     let mut scratch = [0u8; 128];
     let calculator =
-        PasswordBasedMacCalculator::<SHA256>::new(&password(), &SALT, 1000, &mut scratch).unwrap();
+        PasswordBasedMACCalculator::<SHA256>::new(&password(), &SALT, 1000, &mut scratch).unwrap();
     assert_eq!(calculator.max_mac_len(), 32);
     let mut out = [0u8; 31];
     assert!(calculator.do_final_out(&mut out).is_err());

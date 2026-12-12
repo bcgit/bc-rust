@@ -11,15 +11,15 @@ mod common;
 
 use bouncycastle_core::key_material::KeyMaterial;
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
-use bouncycastle_pkix::PkixError;
+use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, OctetString};
 use bouncycastle_pkix::cms::{
-    CertificateChoices, CmsError, ContentInfo, EnvelopedDataBuilder, RecipientInfo,
+    CMSError, CertificateChoices, ContentInfo, EnvelopedDataBuilder, RecipientInfo,
     RevocationInfoChoice, SignerIdentifier, oid,
 };
 use bouncycastle_pkix::operator::OutputEncryptor;
 use bouncycastle_pkix::operator::aes::{
-    Aes, AesInputDecryptorProvider, AesKeyLen, AesKeyWrap, AesMode, AesOutputEncryptor,
+    AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::oid as operator_oid;
 use bouncycastle_pkix::x509::AlgorithmParameters;
@@ -66,19 +66,19 @@ fn hex(text: &str) -> Vec<u8> {
 }
 
 /// The key wrap under the 16-octet key `first, first + 1, ..`.
-fn key_wrap(first: u8) -> AesKeyWrap<16> {
+fn key_wrap(first: u8) -> AESKeyWrap<16> {
     let bytes: Vec<u8> = (first..first + 16).collect();
     let key_type = <AES128Key<KW> as FromKeyMaterial<16>>::KEY_TYPE;
     let kek = KeyMaterial::<16>::from_bytes_as_type(&bytes, key_type).unwrap();
-    AesKeyWrap::<16>::from_key_material(&kek).unwrap()
+    AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
 /// Opens `message` as its first recipient.
 fn open(
     message: &[u8],
-    wrap: &AesKeyWrap<16>,
-    provider: &AesInputDecryptorProvider,
-) -> Result<Vec<u8>, CmsError> {
+    wrap: &AESKeyWrap<16>,
+    provider: &AESInputDecryptorProvider,
+) -> Result<Vec<u8>, CMSError> {
     let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
@@ -91,7 +91,7 @@ fn open(
 #[test]
 fn openssl_messages_open() {
     let wrap = key_wrap(0);
-    let read_as_128 = AesInputDecryptorProvider::new();
+    let read_as_128 = AESInputDecryptorProvider::new();
     for message in
         [OPENSSL_AES_128_CBC, OPENSSL_AES_256_CBC, OPENSSL_AES_128_CFB, OPENSSL_AES_192_CFB]
     {
@@ -100,18 +100,18 @@ fn openssl_messages_open() {
     // OpenSSL names its CFB8 `id-aes128-CFB` with a bare IV, as it names its CFB: only the
     // reader can say which it is, and the other reading gives other bytes.
     let cfb8 = hex(OPENSSL_AES_128_CFB8);
-    let read_as_8 = AesInputDecryptorProvider::bare_iv_as_cfb8();
+    let read_as_8 = AESInputDecryptorProvider::bare_iv_as_cfb8();
     assert_eq!(open(&cfb8, &wrap, &read_as_8).unwrap(), CONTENT);
     assert_ne!(open(&cfb8, &wrap, &read_as_128).unwrap(), CONTENT);
 
     let info = ContentInfo::from_ber(&cfb8, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_ENVELOPED_DATA);
-    assert!(matches!(info.signed_data(), Err(CmsError::NotSignedData)));
+    assert!(matches!(info.signed_data(), Err(CMSError::NotSignedData)));
     let enveloped = info.enveloped_data().unwrap();
     // A kekri recipient is version 4, so the envelope is version 2 (Section 6.1).
     assert_eq!(enveloped.version, 2);
     assert_eq!(enveloped.encrypted_content_info.content_type, oid::ID_DATA);
-    let RecipientInfo::Kek(kek) = enveloped.recipients().next().unwrap().unwrap() else {
+    let RecipientInfo::KEK(kek) = enveloped.recipients().next().unwrap().unwrap() else {
         panic!("a kekri recipient");
     };
     assert_eq!(kek.version, 4);
@@ -121,16 +121,16 @@ fn openssl_messages_open() {
 }
 
 /// One message in `mode` under a `KEY_LEN`-octet content key, built, checked and opened.
-fn round_trip<const KEY_LEN: usize>(mode: AesMode, content: &[u8])
+fn round_trip<const KEY_LEN: usize>(mode: AESMode, content: &[u8])
 where
-    Aes<KEY_LEN>: AesKeyLen<KEY_LEN>,
+    AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     let mut rng = DefaultRNG::default();
     let wrap = key_wrap(0);
-    let encryptor = AesOutputEncryptor::<KEY_LEN>::new(mode, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<KEY_LEN>::new(mode, &mut rng).unwrap();
     assert_eq!(encryptor.key().len(), KEY_LEN);
     let padded = content.len() / 16 * 16 + 16;
-    let expected_len = if mode == AesMode::Cbc { padded } else { content.len() };
+    let expected_len = if mode == AESMode::CBC { padded } else { content.len() };
     assert_eq!(encryptor.encrypted_len(content.len()), expected_len);
     let cek = encryptor.key().to_vec();
 
@@ -146,8 +146,8 @@ where
     assert_eq!(enveloped.version, 2);
     let algorithm = &enveloped.encrypted_content_info.content_encryption_algorithm;
     let expected_oid = match mode {
-        AesMode::Cbc => <Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::CBC,
-        AesMode::Cfb | AesMode::Cfb8 => <Aes<KEY_LEN> as AesKeyLen<KEY_LEN>>::CFB,
+        AESMode::CBC => <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::CBC,
+        AESMode::CFB | AESMode::CFB8 => <AESAlgorithm<KEY_LEN> as AESKeyLen<KEY_LEN>>::CFB,
     };
     assert_eq!(algorithm.algorithm, expected_oid);
     let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
@@ -155,13 +155,13 @@ where
     };
     match mode {
         // RFC 3565 Section 4.1: "the parameters field MUST contain a AES-IV", 16 octets.
-        AesMode::Cbc => {
+        AESMode::CBC => {
             let iv: OctetString<'_> = parameters.decode_as(&Config::DER).unwrap();
             assert_eq!(iv.as_bytes().len(), 16);
         }
         // NIST's CFBParameters: SEQUENCE { OCTET STRING (16), INTEGER numberOfBits }.
-        AesMode::Cfb => assert_eq!(&parameters.raw()[20..], &[0x02, 0x02, 0x00, 0x80]),
-        AesMode::Cfb8 => assert_eq!(&parameters.raw()[20..], &[0x02, 0x01, 0x08]),
+        AESMode::CFB => assert_eq!(&parameters.raw()[20..], &[0x02, 0x02, 0x00, 0x80]),
+        AESMode::CFB8 => assert_eq!(&parameters.raw()[20..], &[0x02, 0x01, 0x08]),
     }
     let ciphertext = enveloped.encrypted_content_info.encrypted_content.as_ref().unwrap();
     assert_eq!(ciphertext.as_bytes().len(), expected_len);
@@ -171,15 +171,15 @@ where
         assert!(!message.windows(16).any(|w| w == &content[..16]));
     }
 
-    assert_eq!(open(message, &wrap, &AesInputDecryptorProvider::new()).unwrap(), content);
+    assert_eq!(open(message, &wrap, &AESInputDecryptorProvider::new()).unwrap(), content);
     // Another key-encryption key does not unwrap the content key.
-    let error = open(message, &key_wrap(1), &AesInputDecryptorProvider::new()).unwrap_err();
-    assert!(matches!(error, CmsError::X509(PkixError::Cipher(_))), "{error:?}");
+    let error = open(message, &key_wrap(1), &AESInputDecryptorProvider::new()).unwrap_err();
+    assert!(matches!(error, CMSError::X509(PKIXError::Cipher(_))), "{error:?}");
 }
 
 #[test]
 fn every_mode_and_key_length_round_trips() {
-    for mode in [AesMode::Cbc, AesMode::Cfb, AesMode::Cfb8] {
+    for mode in [AESMode::CBC, AESMode::CFB, AESMode::CFB8] {
         for content in [&b""[..], &CONTENT[..15], &CONTENT[..16], &CONTENT[..17], CONTENT] {
             round_trip::<16>(mode, content);
             round_trip::<24>(mode, content);
@@ -195,11 +195,11 @@ fn a_bare_iv_is_written_on_request() {
     let mut rng = DefaultRNG::default();
     let wrap = key_wrap(0);
     for (mode, provider) in [
-        (AesMode::Cfb, AesInputDecryptorProvider::new()),
-        (AesMode::Cfb8, AesInputDecryptorProvider::bare_iv_as_cfb8()),
+        (AESMode::CFB, AESInputDecryptorProvider::new()),
+        (AESMode::CFB8, AESInputDecryptorProvider::bare_iv_as_cfb8()),
     ] {
         let encryptor =
-            AesOutputEncryptor::<16>::new(mode, &mut rng).unwrap().with_bare_iv().unwrap();
+            AESOutputEncryptor::<16>::new(mode, &mut rng).unwrap().with_bare_iv().unwrap();
         let mut scratch = vec![0u8; 512];
         let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
         builder.add_kek_recipient(b"kek-1", &wrap, &encryptor).unwrap();
@@ -220,7 +220,7 @@ fn a_bare_iv_is_written_on_request() {
 fn two_recipients_are_in_der_order_and_each_opens() {
     let mut rng = DefaultRNG::default();
     let (first, second) = (key_wrap(0), key_wrap(100));
-    let encryptor = AesOutputEncryptor::<32>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 1024];
     let mut builder = EnvelopedDataBuilder::<2>::new_bounded(&mut scratch);
     // Added out of DER order: the identifiers sort the other way.
@@ -237,12 +237,12 @@ fn two_recipients_are_in_der_order_and_each_opens() {
     let identifiers: Vec<&[u8]> = recipients
         .iter()
         .map(|r| match r {
-            RecipientInfo::Kek(kek) => kek.kekid.key_identifier.as_bytes(),
+            RecipientInfo::KEK(kek) => kek.kekid.key_identifier.as_bytes(),
             _ => panic!("a kekri recipient"),
         })
         .collect();
     assert_eq!(identifiers, [&b"kek-1"[..], b"kek-2"]);
-    let provider = AesInputDecryptorProvider::new();
+    let provider = AESInputDecryptorProvider::new();
     for (recipient, wrap) in recipients.iter().zip([&first, &second]) {
         let mut out = vec![0u8; len];
         let n =
@@ -262,7 +262,7 @@ fn a_key_trans_recipient_takes_its_version_from_the_identifier() {
     let mut rng = DefaultRNG::default();
     // The key wrap stands in for a public-key wrapper: the structure is what is checked.
     let wrap = key_wrap(0);
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 512];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0x5A; 20]));
@@ -278,7 +278,7 @@ fn a_key_trans_recipient_takes_its_version_from_the_identifier() {
         panic!("a ktri recipient");
     };
     assert_eq!((ktri.version, &ktri.rid), (2, &rid));
-    assert_eq!(open(&message[..len], &wrap, &AesInputDecryptorProvider::new()).unwrap(), CONTENT);
+    assert_eq!(open(&message[..len], &wrap, &AESInputDecryptorProvider::new()).unwrap(), CONTENT);
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn what_cannot_be_built_or_opened_is_refused() {
     let mut rng = DefaultRNG::default();
     let wrap = key_wrap(0);
     // No recipient: "There MUST be at least one element in the collection."
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 512];
     let builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     let mut out = vec![0xFFu8; 512];
@@ -297,7 +297,7 @@ fn what_cannot_be_built_or_opened_is_refused() {
     let mut message = hex(OPENSSL_AES_128_CBC);
     let last = message.len() - 1;
     message[last] ^= 0x01;
-    let opened = open(&message, &wrap, &AesInputDecryptorProvider::new());
+    let opened = open(&message, &wrap, &AESInputDecryptorProvider::new());
     assert!(opened.map_or(true, |content| content != CONTENT));
 
     // A content-encryption algorithm the provider does not serve: the CBC identifier's last
@@ -306,8 +306,8 @@ fn what_cannot_be_built_or_opened_is_refused() {
     let cbc = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x02];
     let at = message.windows(11).position(|w| w == cbc).unwrap();
     message[at + 10] = 0x03;
-    let error = open(&message, &wrap, &AesInputDecryptorProvider::new()).unwrap_err();
-    assert!(matches!(error, CmsError::X509(PkixError::AlgorithmMismatch)), "{error:?}");
+    let error = open(&message, &wrap, &AESInputDecryptorProvider::new()).unwrap_err();
+    assert!(matches!(error, CMSError::X509(PKIXError::AlgorithmMismatch)), "{error:?}");
 
     // A key-encryption algorithm that is not the unwrapper's: id-aes128-wrap made
     // id-aes192-wrap.
@@ -315,8 +315,8 @@ fn what_cannot_be_built_or_opened_is_refused() {
     let wrap_oid = [0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x05];
     let at = message.windows(11).position(|w| w == wrap_oid).unwrap();
     message[at + 10] = 0x19;
-    let error = open(&message, &wrap, &AesInputDecryptorProvider::new()).unwrap_err();
-    assert!(matches!(error, CmsError::X509(PkixError::AlgorithmMismatch)), "{error:?}");
+    let error = open(&message, &wrap, &AESInputDecryptorProvider::new()).unwrap_err();
+    assert!(matches!(error, CMSError::X509(PKIXError::AlgorithmMismatch)), "{error:?}");
 }
 
 /// An originator's certificates and CRLs are read in the order the message has them.
@@ -324,7 +324,7 @@ fn what_cannot_be_built_or_opened_is_refused() {
 fn originator_info_keeps_its_order() {
     let mut rng = DefaultRNG::default();
     let wrap = key_wrap(0);
-    let encryptor = AesOutputEncryptor::<16>::new(AesMode::Cbc, &mut rng).unwrap();
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 512];
     let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
     builder.add_kek_recipient(b"kek-1", &wrap, &encryptor).unwrap();
@@ -345,5 +345,5 @@ fn originator_info_keeps_its_order() {
         let Ok(RevocationInfoChoice::Unknown(read)) = read else { panic!("{read:?}") };
         assert_eq!(read.raw(), given);
     }
-    assert_eq!(open(&message, &wrap, &AesInputDecryptorProvider::new()).unwrap(), b"in order");
+    assert_eq!(open(&message, &wrap, &AESInputDecryptorProvider::new()).unwrap(), b"in order");
 }

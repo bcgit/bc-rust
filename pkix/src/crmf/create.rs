@@ -5,7 +5,7 @@ use crate::operator::{ContentSigner, sign_encoded, zeroized_on_error};
 use crate::x509::GeneralName;
 
 use crate::crmf::controls::Controls;
-use crate::crmf::error::CrmfError;
+use crate::crmf::error::CRMFError;
 use crate::crmf::messages::{AttributeTypeAndValue, CertReqMsg, CertRequest, CertTemplate};
 use crate::crmf::pop::{AuthInfo, POPOSigningKey, POPOSigningKeyInput, ProofOfPossession};
 
@@ -87,12 +87,12 @@ impl<'a> CertReqMsgBuilder<'a> {
     /// not compute.
     ///
     /// # Errors
-    /// [`CrmfError::Asn1`] if `out` is too small or a value cannot be encoded.
+    /// [`CRMFError::ASN1`] if `out` is too small or a value cannot be encoded.
     pub fn encode_out(
         &self,
         popo: Option<ProofOfPossession<'a>>,
         out: &mut [u8],
-    ) -> Result<usize, CrmfError> {
+    ) -> Result<usize, CRMFError> {
         out.fill(0);
         Ok(encode_to_slice(&self.message(popo), out)?.len())
     }
@@ -102,8 +102,8 @@ impl<'a> CertReqMsgBuilder<'a> {
     ///
     /// # Errors
     /// As [`encode_out`](Self::encode_out).
-    pub fn ra_verified_out(&self, out: &mut [u8]) -> Result<usize, CrmfError> {
-        self.encode_out(Some(ProofOfPossession::RaVerified(Null)), out)
+    pub fn ra_verified_out(&self, out: &mut [u8]) -> Result<usize, CRMFError> {
+        self.encode_out(Some(ProofOfPossession::RAVerified(Null)), out)
     }
 
     /// Signs the request with `signer`, over the private key of the template's public key,
@@ -115,17 +115,17 @@ impl<'a> CertReqMsgBuilder<'a> {
     /// space.
     ///
     /// # Errors
-    /// [`CrmfError::InvalidForCreation`] if the template lacks the subject or the public
-    /// key, [`CrmfError::Operator`] from the signer, and [`CrmfError::Asn1`] if `out` is too
+    /// [`CRMFError::InvalidForCreation`] if the template lacks the subject or the public
+    /// key, [`CRMFError::Operator`] from the signer, and [`CRMFError::ASN1`] if `out` is too
     /// small.
     pub fn sign_out<S: ContentSigner>(
         &self,
         signer: S,
         out: &mut [u8],
-    ) -> Result<usize, CrmfError> {
+    ) -> Result<usize, CRMFError> {
         out.fill(0);
         if !self.template_is_full() {
-            return Err(CrmfError::InvalidForCreation(
+            return Err(CRMFError::InvalidForCreation(
                 "a signature over certReq needs the subject and the public key in the template",
             ));
         }
@@ -147,7 +147,7 @@ impl<'a> CertReqMsgBuilder<'a> {
     /// # Errors
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
-    pub fn sign<S: ContentSigner>(&self, signer: S) -> Result<alloc::vec::Vec<u8>, CrmfError> {
+    pub fn sign<S: ContentSigner>(&self, signer: S) -> Result<alloc::vec::Vec<u8>, CRMFError> {
         use crate::asn1::Encode;
         let rest = self.message(None).encoded_len()?;
         let capacity =
@@ -162,11 +162,11 @@ impl<'a> CertReqMsgBuilder<'a> {
         auth_info: AuthInfo<'_>,
         signer: S,
         out: &mut [u8],
-    ) -> Result<usize, CrmfError> {
+    ) -> Result<usize, CRMFError> {
         out.fill(0);
         let template = &self.cert_req.cert_template;
         let (Some(public_key), None) = (&template.public_key, &template.subject) else {
-            return Err(CrmfError::InvalidForCreation(
+            return Err(CRMFError::InvalidForCreation(
                 "a signature over poposkInput needs the public key, and no subject, in the template",
             ));
         };
@@ -195,14 +195,14 @@ impl<'a> CertReqMsgBuilder<'a> {
     /// [`sign_out`](Self::sign_out).
     ///
     /// # Errors
-    /// [`CrmfError::InvalidForCreation`] if the template has a subject or lacks the public
+    /// [`CRMFError::InvalidForCreation`] if the template has a subject or lacks the public
     /// key, and as [`sign_out`](Self::sign_out).
     pub fn sign_as_sender_out<S: ContentSigner>(
         &self,
         sender: GeneralName<'_>,
         signer: S,
         out: &mut [u8],
-    ) -> Result<usize, CrmfError> {
+    ) -> Result<usize, CRMFError> {
         self.sign_input_out(AuthInfo::Sender(sender), signer, out)
     }
 
@@ -212,7 +212,7 @@ impl<'a> CertReqMsgBuilder<'a> {
     /// Section 4.1, case 1). `out` as for [`sign_out`](Self::sign_out).
     ///
     /// # Errors
-    /// [`CrmfError::InvalidForCreation`] if the template has a subject or lacks the public
+    /// [`CRMFError::InvalidForCreation`] if the template has a subject or lacks the public
     /// key, or the MAC is longer than [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), and
     /// as [`sign_out`](Self::sign_out).
     #[cfg(feature = "mac")]
@@ -221,31 +221,31 @@ impl<'a> CertReqMsgBuilder<'a> {
         mut mac: M,
         signer: S,
         out: &mut [u8],
-    ) -> Result<usize, CrmfError>
+    ) -> Result<usize, CRMFError>
     where
-        M: crate::operator::mac::MacCalculator<'s>,
+        M: crate::operator::mac::MACCalculator<'s>,
         S: ContentSigner,
     {
         use crate::operator::mac::MAX_MAC_LEN;
         out.fill(0);
         let Some(public_key) = &self.cert_req.cert_template.public_key else {
-            return Err(CrmfError::InvalidForCreation(
+            return Err(CRMFError::InvalidForCreation(
                 "a signature over poposkInput needs the public key in the template",
             ));
         };
         if mac.max_mac_len() > MAX_MAC_LEN {
-            return Err(CrmfError::InvalidForCreation("the MAC is longer than MAX_MAC_LEN"));
+            return Err(CRMFError::InvalidForCreation("the MAC is longer than MAX_MAC_LEN"));
         }
         let alg_id = mac.algorithm_identifier();
         let mut value = [0u8; MAX_MAC_LEN];
         // The key's DER is encoded in `out` for the MAC to read, and cleared after.
         let staged = (|| {
             mac.do_update(encode_to_slice(public_key, &mut *out)?);
-            Ok::<_, CrmfError>(mac.do_final_out(&mut value)?)
+            Ok::<_, CRMFError>(mac.do_final_out(&mut value)?)
         })();
         out.fill(0);
         let value = BitString::new(0, value.get(..staged?).unwrap_or_default())?;
         let mac = crate::crmf::pop::PKMACValue { alg_id, value };
-        self.sign_input_out(AuthInfo::PublicKeyMac(mac), signer, out)
+        self.sign_input_out(AuthInfo::PublicKeyMAC(mac), signer, out)
     }
 }
