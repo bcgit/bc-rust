@@ -92,6 +92,12 @@ yourself whether this function would take 6-months-from-now-you more than 10 min
 there comments you could add that would help future you get back up to speed faster about what this code is doing and
 which parts were done for a very specific reason and should not be changed on a whim.
 
+A service the library means to certify is called, never recomposed from its parts. Validation tests a service as a
+whole (ACVP tests HKDF, not "HMAC used as RFC 5869 says"), so a protocol that needs HKDF calls
+`bouncycastle_digest::hkdf` and does not run the extract or the expand loop itself over HMAC, even where the output
+would be the same. Where the service's API lacks the shape a protocol needs, the service's own module gains it, under
+`hazmat` if it gives up a check, so that there is one implementation and it is the validated one.
+
 ## Naming Conventions
 
 All normal rust naming conventions from clippy apply, with one exception:

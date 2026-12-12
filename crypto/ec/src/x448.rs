@@ -125,8 +125,8 @@
 //! | `X448PrivateKey::from_bytes`      | 3064 B |
 //! | `X448PrivateKey::from_bytes_out`  | 2728 B |
 //! | `agree` on the private key        | 2856 B |
-//! | `encaps` on the public key        | 5720 B |
-//! | `decaps` on the private key       | 5224 B |
+//! | `encaps` on the public key        | 7176 B |
+//! | `decaps` on the private key       | 6568 B |
 //!
 //! The first five each run one Montgomery ladder plus the field inversion, which use 1800 B
 //! below the entry point's own frame; the peak is the 2584 B frame that then overwrites that

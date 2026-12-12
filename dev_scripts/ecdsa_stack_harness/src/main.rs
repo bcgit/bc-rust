@@ -47,13 +47,12 @@ use bouncycastle_core::traits::{
     CollisionResistantHash, Hash, PrivateKey, PublicKey, RNG, SignatureSigner, Suspendable,
 };
 use bouncycastle_digest::concatkdf::ConcatKDF;
-use bouncycastle_digest::hmac::HMACParams;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_digest::x963kdf::X963KDF;
 use bouncycastle_ec::curve::{
     Array, Curve, FieldElement, JacobianPoint, ScalarFieldElement, SecretScalar,
 };
-use bouncycastle_ec::dhkem::hazmat::{MAX_NH, labeled_expand, labeled_extract_out, salt_key};
+use bouncycastle_ec::dhkem::hazmat::{MAX_NH, labeled_expand, labeled_extract_out};
 use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEMParams};
 use bouncycastle_ec::dhkem::{DHKEMCurve, derive_key_pair};
 use bouncycastle_ec::eccdh::{ECCDH, MatchedHash};
@@ -944,7 +943,7 @@ fn value(values: &Values, name: &str) -> Vec<u8> {
 /// `eae_prk = LabeledExtract("", "eae_prk", dh)` of the DHKEM with `kem_id`, over `H` (RFC
 /// 9180 Section 4.1): the PRK its shared secret is expanded from, checked against `ss` by that
 /// expansion over `kem_context` before it is searched for.
-fn eae_prk<H: HMACParams>(
+fn eae_prk<H: bouncycastle_digest::hkdf::HKDFParams>(
     kem_id: u16,
     dh: &[&[u8]],
     kem_context: &[&[u8]],
@@ -952,7 +951,7 @@ fn eae_prk<H: HMACParams>(
 ) -> (String, Vec<u8>) {
     let suite_id = [b"KEM".as_slice(), &kem_id.to_be_bytes()].concat();
     let mut prk = [0u8; MAX_NH];
-    let nh = labeled_extract_out::<H>(&suite_id, &salt_key::<H>(&[]), b"eae_prk", dh, &mut prk);
+    let nh = labeled_extract_out::<H>(&suite_id, &[], b"eae_prk", dh, &mut prk);
     let prk_key = KeyMaterial::<MAX_NH>::from_bytes_as_type(&prk[..nh], KeyType::MACKey).unwrap();
     let mut expanded = vec![0u8; ss.len()];
     labeled_expand::<H>(&suite_id, &prk_key, b"shared_secret", kem_context, &mut expanded);
@@ -1143,7 +1142,7 @@ where
 /// DHKEM over X25519 or X448 (RFC 9180 Section 7.1): `Encap`, `Decap`, `AuthEncap` and
 /// `AuthDecap`, searched for the private keys, the RNG's output, each Diffie-Hellman output and
 /// the shared secret, as [`dhkem`] does over the NIST curves.
-fn dhkem_x<SKT, PKT, H: HMACParams, const N: usize, const SS: usize>(
+fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, const SS: usize>(
     scan: &mut Scan,
     name: &str,
     kem_id: u16,
@@ -1267,29 +1266,24 @@ fn labeled<H: PadHash>(scan: &mut Scan, hash: &str) {
     let suite_id = b"HPKE\x00\x10\x00\x01\x00\x01";
     let op = |name: &str| format!("DHKEM hazmat {hash} {name}");
 
-    // The HMAC key of a secret salt, as HPKE's key schedule makes it from the shared secret.
-    let mut key = Box::new(salt_key::<H>(&[]));
-    for i in 0..2 {
-        let salt = bytes_of(&format!("{hash} salt key {i}"), nh);
-        scan.keep();
-        *key = scan.run(|| salt_key::<H>(&salt));
-        let mut values = pad_values::<H>("salt", &salt);
-        values.push(("salt".to_string(), salt));
-        scan.clean(&op("salt_key"), &values);
-    }
-    scan.same(&op("salt_key"), &[], &[]);
-
     let mut prk = Box::new([0u8; MAX_NH]);
     // One buffer for the IKM, overwritten for each run, so that both pass the same address.
     let mut ikm_buf = Box::new([0u8; MAX_NH]);
+    let mut salt_buf = Box::new([0u8; MAX_NH]);
     for i in 0..2 {
         let salt = bytes_of(&format!("{hash} salt {i}"), nh);
         let ikm = bytes_of(&format!("{hash} ikm {i}"), nh);
         ikm_buf[..nh].copy_from_slice(&ikm);
-        *key = salt_key::<H>(&salt);
+        salt_buf[..nh].copy_from_slice(&salt);
         scan.keep();
         let len = scan.run(|| {
-            labeled_extract_out::<H>(suite_id, &key, b"secret", &[&ikm_buf[..nh]], &mut prk)
+            labeled_extract_out::<H>(
+                suite_id,
+                &salt_buf[..nh],
+                b"secret",
+                &[&ikm_buf[..nh]],
+                &mut prk,
+            )
         });
         assert_eq!(len, nh);
         let mut values = pad_values::<H>("salt", &salt);
@@ -1320,7 +1314,7 @@ fn labeled<H: PadHash>(scan: &mut Scan, hash: &str) {
 /// A hash whose HMAC pad states the harness computes: its block length, and its chaining value
 /// after one block, read from its suspended state (after the three-byte version prefix, the
 /// state words in little-endian order, as they lie in memory here).
-trait PadHash: HMACParams {
+trait PadHash: bouncycastle_digest::hkdf::HKDFParams {
     const BLOCK: usize;
     fn chaining_value(block: &[u8]) -> Vec<u8>;
 }

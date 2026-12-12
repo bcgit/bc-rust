@@ -16,7 +16,7 @@ use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorith
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KEMDecapsulator, KEMEncapsulator, RNG};
-use bouncycastle_digest::hmac::HMACParams;
+use bouncycastle_digest::hkdf::HKDFParams;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
@@ -39,7 +39,7 @@ mod sealed {
 /// rest. They are hidden from these docs; the API is the KEM roles on the keys.
 pub trait DHKEMCurve: Curve + sealed::Sealed {
     /// The hash of the DHKEM's KDF (Table 2).
-    type KDFHash: HMACParams;
+    type KDFHash: HKDFParams;
     /// The shared secret, a `KeyMaterial` of Nsecret bytes.
     type SharedSecret: KeyMaterialTrait;
     /// The `kem_id` of Table 2.

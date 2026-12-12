@@ -26,9 +26,8 @@
 //! ([`DeriveKeyPairForm`]): the expand form of X25519 and X448, and the rejection
 //! sampling of the NIST curves.
 //!
-//! The KDF is HKDF over the hash named by [`DHKEMParams::KDFHash`], computed on
-//! [`HMAC`](bouncycastle_digest::hmac::HMAC) as RFC 5869 defines it, so any hash that
-//! [`HMAC`](bouncycastle_digest::hmac::HMAC) supports can be used.
+//! The KDF is [`HKDF`](bouncycastle_digest::hkdf::HKDF) over the hash named by
+//! [`DHKEMParams::KDFHash`], so any hash that HKDF is instantiated over can be used.
 //!
 //! # Usage Examples
 //!
@@ -64,8 +63,8 @@
 //!
 //! [`DHKEM`] is a set of functions over its group, with no state of its own, no lookup tables
 //! and no heap allocation. A call's working memory is on the stack: the DH output (Ndh bytes),
-//! one PRK and one HKDF-Expand block, each sized for the largest hash of RFC 9180 Section 7.2
-//! (64 bytes), and the HMAC states of the extract and the expand. The per-call stack figures
+//! one PRK sized for the largest hash of RFC 9180 Section 7.2 (64 bytes), and what HKDF uses
+//! for the extract and the expand. The per-call stack figures
 //! are in the Memory Usage tables of the groups' modules, `crate::x25519`,
 //! `crate::x448` and `crate::eccdh`.
 //!
@@ -77,9 +76,9 @@
 //! * [`DHKEM::derive_key_pair`] is deterministic: the key pair is only as secret as the
 //!   input keying material.
 //! * The DH output, the PRKs and the derived values live in `Secret`s here and are wiped at the
-//!   end of their lifetime, and the `_out` forms write into the caller's buffers. The salt key,
-//!   each labeled HKDF step and `derive_key_pair` run in a frame of their own whose stack is
-//!   overwritten afterwards, so the HMAC states keyed by a salt or a PRK and the private key's
+//!   end of their lifetime, and the `_out` forms write into the caller's buffers. Each
+//!   labeled HKDF step and `derive_key_pair` run in a frame of their own whose stack is
+//!   overwritten afterwards, so the HKDF states keyed by a salt or a PRK and the private key's
 //!   moves are not left on the dead stack. What is not reached: the by-value `encap_rng`, `decap` and
 //!   `derive_key_pair` move their result out of the frame that built it, and what the group's
 //!   own operations leave is the group's (see its module).

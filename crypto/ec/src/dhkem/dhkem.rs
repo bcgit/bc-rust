@@ -8,7 +8,7 @@ use bouncycastle_core::kem_key::KEMAlgorithm;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, HashAlgParams, RNG};
-use bouncycastle_digest::hmac::HMACParams;
+use bouncycastle_digest::hkdf::HKDFParams;
 use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::marker::PhantomData;
@@ -152,7 +152,7 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
     /// The group's private key.
     type PrivateKey;
     /// The hash of the DHKEM's KDF, which is HKDF over this hash.
-    type KDFHash: HMACParams;
+    type KDFHash: HKDFParams;
     /// The `kem_id` of RFC 9180 Section 7.1, Table 2.
     const KEM_ID: u16;
 
@@ -567,11 +567,10 @@ impl<
         }
     }
 
-    /// `LabeledExtract("", label, ikm)` under the KEM's suite id, into `prk` as a MAC key. Every
+    /// `LabeledExtract("", label, ikm)` under the KEM's suite id, into `prk`. Every
     /// call in a DHKEM has an empty salt.
     fn labeled_extract_into(label: &[u8], ikm: &[&[u8]], prk: &mut KeyMaterial<MAX_NH>) {
-        let salt = labeled::salt_key::<G::KDFHash>(&[]);
-        labeled::labeled_extract_prk_into(&Self::SUITE_ID, &salt, label, ikm, prk);
+        labeled::labeled_extract_prk_into::<G::KDFHash>(&Self::SUITE_ID, &[], label, ikm, prk);
     }
 
     /// `LabeledExpand(prk, label, info, L)` under the KEM's suite id, with `L` as `out.len()`.

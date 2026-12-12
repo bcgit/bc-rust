@@ -135,14 +135,15 @@
 //! | `X25519PrivateKey::from_bytes`      | 1464 B |
 //! | `X25519PrivateKey::from_bytes_out`  | 1256 B |
 //! | `agree` on the private key          | 1400 B |
-//! | `encaps` on the public key          | 4680 B |
-//! | `decaps` on the private key         | 4088 B |
+//! | `encaps` on the public key          | 6072 B |
+//! | `decaps` on the private key         | 5480 B |
 //!
 //! Key generation, decoding a private key, and key agreement each run one Montgomery ladder plus
 //! the field inversion: the chain is the in-place scalar multiplication, the field inversion and
 //! a field multiplication. The `generate_out` figure leaves out the RNG.
-//! The KEM figures additionally run HPKE.DHKEM, and their chain runs through HKDF-SHA256's HMAC
-//! key, whose construction is followed by a 2 KiB stack wipe, the deepest frame. The `encaps` figure includes the DRBG that draws the ephemeral key.
+//! The KEM figures additionally run HPKE.DHKEM, and their chain runs through HKDF-SHA256's
+//! extract, which is followed by HKDF's 4 KiB stack wipe, the deepest frame. The `encaps`
+//! figure includes the DRBG that draws the ephemeral key.
 //!
 //! # 🚨 Security Considerations 🚨
 //!

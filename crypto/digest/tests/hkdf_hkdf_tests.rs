@@ -1128,3 +1128,64 @@ mod hkdf_tests {
         }
     }
 }
+
+/// `hazmat::expand_bytes_out` is HKDF-Expand: `expand_out`'s bytes, with the info in parts.
+#[test]
+fn expand_bytes_out_is_expand_out_with_the_info_in_parts() {
+    use bouncycastle_core::errors::KDFError;
+    use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+    use bouncycastle_digest::hkdf::hazmat::expand_bytes_out;
+    use bouncycastle_digest::hkdf::{HKDF, HKDF_SHA256};
+    use bouncycastle_digest::sha2::SHA256;
+    use bouncycastle_digest::sha3::SHA3_256;
+
+    let prk = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::MACKey).unwrap();
+    for len in [1usize, 31, 32, 33, 64, 100] {
+        let mut expected = KeyMaterial::<100>::new();
+        HKDF_SHA256::expand_out(&prk, b"some info", len, &mut expected).unwrap();
+        let mut okm = [0xFFu8; 100];
+        let parts: [&[u8]; 3] = [b"some", b"", b" info"];
+        assert_eq!(expand_bytes_out::<SHA256>(&prk, &parts, &mut okm[..len]).unwrap(), len);
+        assert_eq!(&okm[..len], expected.ref_to_bytes());
+        assert_eq!(okm[len..], [0xFFu8; 100][len..], "nothing is written past L");
+    }
+    // No parts is an empty info.
+    let mut expected = KeyMaterial::<32>::new();
+    HKDF_SHA256::expand_out(&prk, b"", 32, &mut expected).unwrap();
+    let mut okm = [0u8; 32];
+    expand_bytes_out::<SHA256>(&prk, &[], &mut okm).unwrap();
+    assert_eq!(&okm, expected.ref_to_bytes());
+
+    // The longest output is 255 blocks, and a refusal leaves the buffer zero.
+    let mut long = vec![0xFFu8; 255 * 32 + 1];
+    assert_eq!(expand_bytes_out::<SHA256>(&prk, &[], &mut long[..255 * 32]).unwrap(), 255 * 32);
+    long.fill(0xFF);
+    let refused = expand_bytes_out::<SHA256>(&prk, &[], &mut long);
+    assert!(matches!(refused, Err(KDFError::InvalidLength(_))), "{refused:?}");
+    assert!(long.iter().all(|b| *b == 0));
+    assert!(matches!(
+        expand_bytes_out::<SHA256>(&prk, &[], &mut []),
+        Err(KDFError::InvalidLength(_))
+    ));
+    // An all-zero PRK is no key to HMAC.
+    let zero = KeyMaterial::<32>::from_bytes_as_type(&[0u8; 32], KeyType::MACKey).unwrap();
+    let mut okm = [0xFFu8; 32];
+    let refused = expand_bytes_out::<SHA256>(&zero, &[], &mut okm);
+    assert!(matches!(refused, Err(KDFError::MACError(_))), "{refused:?}");
+    assert_eq!(okm, [0u8; 32]);
+
+    // Over a hash with a large state, and with a PRK longer than its block, which HMAC
+    // hashes first: the same bytes as `expand_out`.
+    let long_prk = KeyMaterial::<200>::from_bytes_as_type(&[0x5A; 200], KeyType::MACKey).unwrap();
+    let mut expected = KeyMaterial::<100>::new();
+    HKDF::<SHA3_256>::expand_out(&long_prk, b"some info", 100, &mut expected).unwrap();
+    let mut okm = [0u8; 100];
+    expand_bytes_out::<SHA3_256>(&long_prk, &[b"some ", b"info"], &mut okm).unwrap();
+    assert_eq!(&okm, expected.ref_to_bytes());
+
+    let short = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 31], KeyType::MACKey).unwrap();
+    let mut okm = [0xFFu8; 32];
+    let refused = expand_bytes_out::<SHA256>(&short, &[], &mut okm);
+    assert!(matches!(refused, Err(KDFError::InvalidLength(_))), "{refused:?}");
+    assert_eq!(okm, [0u8; 32]);
+}

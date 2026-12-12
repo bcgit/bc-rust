@@ -20,7 +20,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{HashAlgParams, RNG};
-use bouncycastle_digest::hmac::HMACParams;
+use bouncycastle_digest::hkdf::HKDFParams;
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_ec::dhkem::hazmat::{self as labeled, MAX_NH};
 use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, HPKE_KEM};
@@ -111,7 +111,7 @@ mod sealed {
 /// A KDF of RFC 9180 Section 7.2, Table 3, named by its hash: HKDF over `SHA256`, `SHA384` or
 /// `SHA512`.
 #[allow(non_camel_case_types)]
-pub trait HPKE_KDF: HMACParams + sealed::Sealed {
+pub trait HPKE_KDF: HKDFParams + sealed::Sealed {
     /// The `kdf_id`.
     const KDF_ID: u16;
 }
@@ -448,22 +448,21 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             (Some(psk), true) => (MODE_AUTH_PSK, psk.psk.ref_to_bytes(), psk.psk_id),
         };
         let nh = <H as HashAlgParams>::OUTPUT_LEN;
-        let no_salt = labeled::salt_key::<H>(&[]);
 
         // psk_id_hash = LabeledExtract("", "psk_id_hash", psk_id)
         let mut psk_id_hash = [0u8; MAX_NH];
-        labeled::labeled_extract_out(
+        labeled::labeled_extract_out::<H>(
             &suite_id,
-            &no_salt,
+            &[],
             LABEL_PSK_ID_HASH,
             &[psk_id],
             &mut psk_id_hash,
         );
         // info_hash = LabeledExtract("", "info_hash", info)
         let mut info_hash = [0u8; MAX_NH];
-        labeled::labeled_extract_out(
+        labeled::labeled_extract_out::<H>(
             &suite_id,
-            &no_salt,
+            &[],
             LABEL_INFO_HASH,
             &[params.info],
             &mut info_hash,
@@ -473,9 +472,9 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
 
         // secret = LabeledExtract(shared_secret, "secret", psk)
         let mut secret = KeyMaterial::<MAX_NH>::new();
-        labeled::labeled_extract_prk_into(
+        labeled::labeled_extract_prk_into::<H>(
             &suite_id,
-            &labeled::salt_key::<H>(shared_secret),
+            shared_secret,
             LABEL_SECRET,
             &[psk],
             &mut secret,
@@ -508,8 +507,9 @@ impl<Dir, H: HPKE_KDF, A: HPKE_AEAD> HPKEContext<Dir, H, A> {
             &mut exp[..nh],
         );
         let mut exporter_secret = KeyMaterial::<MAX_NH>::new();
-        // Fails only for an all-zero value, one HMAC output in 2^(8 * Nh), which Export's HMAC
-        // key would then refuse. Not reachable in practice; a panic is the right report for it.
+        // Fails only for an all-zero value, one HMAC output in 2^(8 * Nh), which Export's HKDF
+        // would then refuse as a PRK. Not reachable in practice; a panic is the right report
+        // for it.
         exporter_secret
             .set_bytes_as_type(&exp[..nh], KeyType::MACKey)
             .expect("an all-zero exporter secret, one HMAC output in 2^(8 * Nh)");

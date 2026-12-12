@@ -261,7 +261,7 @@ use bouncycastle_core::traits::XOF;
 pub const MAX_HMAC_OUTPUT_LEN: usize = 64;
 
 /// How much stack [`wipe_stack_below`] overwrites after each HKDF operation, which runs in a frame
-/// of its own (the `*_in_own_frame` functions, `expand_fill`), in 64-bit words, for a hash whose
+/// of its own (the `*_in_own_frame` functions, `expand_fill_key`, `expand_fill`), in 64-bit words, for a hash whose
 /// state is at most [`SMALL_HASH_STATE_LEN`] bytes (SHA-2, SM3, RIPEMD-160): more than an
 /// operation leaves written below the frame that wipes, with room for a compiler that lays the
 /// frames out less tightly. In the x86-64 release build 384 words clear every such hash with
@@ -282,6 +282,8 @@ const HKDF_LARGE_STATE_WIPED_STACK_WORDS: usize = 1152;
 /// 200-odd. The block length does not order them the same way (SHA3-512's is shorter than
 /// SHA-512's).
 const SMALL_HASH_STATE_LEN: usize = 256;
+
+pub mod hazmat;
 
 /*** Parameters ***/
 
@@ -633,7 +635,7 @@ impl<H: HKDFParams> HKDF<H> {
     ) -> Result<usize, KDFError> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         okm.zeroize();
-        let written = Self::expand_fill(prk.ref_to_bytes(), info, L, okm);
+        let written = Self::expand_fill_key(prk.ref_to_bytes(), &[info], L, okm);
         Self::wipe_below();
         let written = written?;
         // The output is the KDF's, not the PRK's: the [`KDF`] trait's rule with the PRK as the
@@ -646,9 +648,37 @@ impl<H: HKDFParams> HKDF<H> {
         Ok(written)
     }
 
-    /// RFC 5869 Section 2.3 with `prk` as the PRK: checks the lengths and writes the first `L`
-    /// octets of T to the front of `okm`'s buffer, which the caller has zeroized and which is
-    /// left for the caller to type, its length included. Returns `L`.
+    /// [`hazmat::expand_bytes_out`], which documents it.
+    pub(in crate::hkdf) fn expand_bytes_out(
+        prk: &(impl KeyMaterialTrait + ?Sized),
+        info: &[&[u8]],
+        okm: &mut [u8],
+    ) -> Result<usize, KDFError> {
+        // The `_out` rule: nothing stale survives, whichever way this returns.
+        okm.fill(0);
+        // A refusal comes before anything is written, so `okm` is then still zero.
+        let written = Self::expand_fill(prk.ref_to_bytes(), info, okm);
+        Self::wipe_below();
+        written
+    }
+
+    /// RFC 5869 Section 2.3's bound on `L`, "length of output keying material in octets
+    /// (<= 255*HashLen)", and this library's, that it is not zero.
+    #[allow(non_snake_case)] // for L
+    fn check_expand_len(L: usize) -> Result<(), KDFError> {
+        if L == 0 {
+            return Err(KDFError::InvalidLength("HKDF-Expand: a zero-length output is refused"));
+        }
+        if L > 255 * H::OUTPUT_LEN {
+            return Err(KDFError::InvalidLength(
+                "HKDF-Expand cannot produce more than 255*HashLen bytes of output",
+            ));
+        }
+        Ok(())
+    }
+
+    /// [`Self::expand_fill`] into the front of `okm`'s buffer, which the caller has zeroized
+    /// and which is left for the caller to type, its length included. Returns `L`.
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] as [`Self::expand_out`] documents; `okm` is left zeroized.
@@ -657,12 +687,42 @@ impl<H: HKDFParams> HKDF<H> {
     /// caller's frame, where the caller's wipe reaches it.
     #[allow(non_snake_case)] // for L
     #[inline(never)]
-    fn expand_fill(
+    fn expand_fill_key(
         prk: &[u8],
-        info: &[u8],
+        info: &[&[u8]],
         L: usize,
         okm: &mut (impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, KDFError> {
+        Self::check_expand_len(L)?;
+        if L > okm.capacity() {
+            return Err(KDFError::InvalidLength(
+                "Provided KeyMaterial is too small to hold the requested output length.",
+            ));
+        }
+        let mut filled = Ok(0);
+        let reached = do_hazardous_operations(okm, |okm| {
+            filled = Self::expand_fill(prk, info, &mut okm.ref_to_bytes_mut()?[..L]);
+            Ok(())
+        });
+        // A partly written OKM is key material: on any failure, none of it is left behind.
+        if reached.is_err() || filled.is_err() {
+            okm.zeroize();
+        }
+        reached?;
+        filled
+    }
+
+    /// RFC 5869 Section 2.3 with `prk` as the PRK and `info` as the parts it is the
+    /// concatenation of: writes the first `L` octets of T to `out`, `L` being its length, and
+    /// returns `L`. What `out` holds after an error is for the caller to clear.
+    ///
+    /// # Errors
+    /// [`KDFError::InvalidLength`] if `L` is zero or more than 255 * HashLen, or `prk` is shorter
+    /// than HashLen.
+    ///
+    /// Never inlined, for the reason [`Self::expand_fill_key`] gives.
+    #[inline(never)]
+    fn expand_fill(prk: &[u8], info: &[&[u8]], out: &mut [u8]) -> Result<usize, KDFError> {
         // RFC 5869 Section 2.3:
         //    N = ceil(L/HashLen)
         //    T = T(1) | T(2) | T(3) | ... | T(N)
@@ -679,20 +739,7 @@ impl<H: HKDFParams> HKDF<H> {
         //    single octet.)
 
         let hash_len = H::OUTPUT_LEN;
-        if L == 0 {
-            return Err(KDFError::InvalidLength("HKDF-Expand: a zero-length output is refused"));
-        }
-        if L > 255 * hash_len {
-            return Err(KDFError::InvalidLength(
-                "HKDF-Expand cannot produce more than 255*HashLen bytes of output",
-            ));
-        }
-
-        if L > okm.capacity() {
-            return Err(KDFError::InvalidLength(
-                "Provided KeyMaterial is too small to hold the requested output length.",
-            ));
-        }
+        Self::check_expand_len(out.len())?;
 
         // RFC 5869 Section 2.3: "PRK  a pseudorandom key of at least HashLen octets".
         if prk.len() < hash_len {
@@ -701,14 +748,8 @@ impl<H: HKDFParams> HKDF<H> {
             ));
         }
 
-        #[allow(non_snake_case)]
-        let N = L.div_ceil(hash_len) as u8;
-        let mut bytes_written: usize = 0;
-
-        // Could potentially speed this up by unrolling T(0) and T(1)
-
         // The PRK, re-typed as the MAC key it is (see mac_key_copy). One key object for the whole
-        // expansion: the pads are computed once here, before any byte of `okm` is written, and each
+        // expansion: the pads are computed once here, before any byte of `out` is written, and each
         // block's HMAC starts from a clone of them.
         let prk_key = HMACKey::<H>::from_key_material_unwiped(&Self::mac_key_copy(prk)?, false)?;
 
@@ -716,54 +757,25 @@ impl<H: HKDFParams> HKDF<H> {
         #[allow(non_snake_case)]
         let mut T: Secret<[u8; MAX_HMAC_OUTPUT_LEN]> = Secret::new();
         let mut t_len: usize = 0;
-        let mut i = 1u8;
 
-        let filled: Result<(), KDFError> = (|| {
-            do_hazardous_operations(okm, |okm| {
-                let out = okm.ref_to_bytes_mut()?;
-                while i < N {
-                    // The HMAC as its two hazmat halves, generic over the hash: the role impls
-                    // name the tag length as a const, which `H: HMACParams` alone does not give.
-                    let mut hmac = hmac_hazmat::inner_state(&prk_key);
-                    hmac.do_update(&T[..t_len]);
-                    hmac.do_update(info);
-                    hmac.do_update(&[i]);
-
-                    t_len = hmac_hazmat::finish_out(&prk_key, &mut hmac, &mut T[..hash_len]);
-                    debug_assert_eq!(t_len, hash_len); // this will be true for every iteration after T(0) / T(1)
-                    out[bytes_written..bytes_written + t_len].copy_from_slice(&T[..t_len]);
-                    bytes_written += t_len;
-                    i += 1;
-                }
-                Ok(())
-            })?;
-
-            // Part of the output is not taken on the last iteration. "OKM = first L octets of T", so the
-            // last block T(N) is computed in full and only its first `remaining` octets are kept.
-            let remaining = L - bytes_written;
+        // Each chunk of `out` is one T(i); "OKM = first L octets of T", so the last block T(N)
+        // is computed in full and only what is left of `out` is taken from it.
+        for (i, chunk) in out.chunks_mut(hash_len).enumerate() {
+            // The HMAC as its two hazmat halves, generic over the hash: the role impls name the
+            // tag length as a const, which `H: HMACParams` alone does not give.
             let mut hmac = hmac_hazmat::inner_state(&prk_key);
             hmac.do_update(&T[..t_len]);
-            hmac.do_update(info);
-            hmac.do_update(&[i]);
+            for part in info {
+                hmac.do_update(part);
+            }
+            // i < N <= 255, since L <= 255*HashLen.
+            hmac.do_update(&[(i + 1) as u8]);
 
             t_len = hmac_hazmat::finish_out(&prk_key, &mut hmac, &mut T[..hash_len]);
-            debug_assert_eq!(t_len, hash_len);
-
-            do_hazardous_operations(okm, |okm| {
-                let out = okm.ref_to_bytes_mut()?;
-                out[bytes_written..bytes_written + remaining].copy_from_slice(&T[..remaining]);
-                Ok(())
-            })?;
-            bytes_written += remaining;
-            Ok(())
-        })();
-        // A partly written OKM is key material: on any failure above, none of it is left behind.
-        if filled.is_err() {
-            okm.zeroize();
+            chunk.copy_from_slice(&T[..chunk.len()]);
         }
-        filled?;
 
-        Ok(bytes_written)
+        Ok(out.len())
     }
 
     /// Salt is optional, which is indicated by providing an uninitialized KeyMaterial object of length zero,
@@ -823,7 +835,7 @@ impl<H: HKDFParams> HKDF<H> {
         // The PRK is keying material in flight; a stack scratch, zeroized on drop.
         let mut prk: Secret<[u8; MAX_HMAC_OUTPUT_LEN]> = Secret::new();
         let prk_len = hmac_hazmat::finish_out(key, inner, &mut prk[..H::OUTPUT_LEN]);
-        let written = Self::expand_fill(&prk[..prk_len], info, L, okm)?;
+        let written = Self::expand_fill_key(&prk[..prk_len], &[info], L, okm)?;
         let labelled = credit.label_output(written, Self::SEED_LEN, Self::MAX_STRENGTH, okm);
         if labelled.is_err() {
             okm.zeroize();
