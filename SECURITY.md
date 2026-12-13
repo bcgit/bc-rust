@@ -2,7 +2,7 @@
 
 ## Reporting a Vulnerability
 
-If you think that you have found a security vulnerability, please report it to this email address: [feedback-crypto@bouncycastle.org](mailto:feedback-crypto@bouncycastle.org) or [security@crypticforest.ca](mailto:security@crypticforest.ca).
+If you think that you have found a security vulnerability, please report it to this email address: [feedback-crypto@bouncycastle.org](mailto:feedback-crypto@bouncycastle.org).
 
 Describe the issue including all details, for example: 
 * Short summary of the problem
