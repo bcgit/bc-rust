@@ -2,13 +2,13 @@
 //! three values against the two algorithms used on their own, and what is refused.
 
 use bouncycastle_core::agreement_key::AgreementKey;
-use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyMaterialError};
+use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::traits::{Algorithm, KeyPairGenerator, PublicKey};
+use bouncycastle_core::traits::{Algorithm, KeyPairGenerator, PublicKey, RNG};
 use bouncycastle_core_test_framework::kem::TestFrameworkKEM;
 use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_hybrid::x25519mlkem768::{
@@ -172,6 +172,83 @@ fn a_private_key_that_was_never_filled_does_nothing() {
     assert_eq!(sk.pub_key().unwrap(), pk);
     assert_eq!(sk.clone(), sk);
     assert_ne!(sk, empty);
+}
+
+/// An RNG that serves its first `left` draws from a DRBG and fails every draw after them.
+struct FailsAfter {
+    drbg: DefaultRNG,
+    left: usize,
+}
+
+const DRAW_FAILED: RNGError = RNGError::GenericError("FailsAfter: no draws left");
+
+impl FailsAfter {
+    fn new(left: usize) -> Self {
+        FailsAfter { drbg: DefaultRNG::default(), left }
+    }
+
+    fn take(&mut self) -> Result<(), RNGError> {
+        self.left = self.left.checked_sub(1).ok_or(DRAW_FAILED)?;
+        Ok(())
+    }
+}
+
+impl RNG for FailsAfter {
+    fn add_seed_keymaterial(&mut self, seed: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
+        self.drbg.add_seed_keymaterial(seed)
+    }
+    fn next_int(&mut self) -> Result<u32, RNGError> {
+        self.take()?;
+        self.drbg.next_int()
+    }
+    fn next_bytes_out(&mut self, out: &mut [u8]) -> Result<usize, RNGError> {
+        out.fill(0);
+        self.take()?;
+        self.drbg.next_bytes_out(out)
+    }
+    fn fill_keymaterial_out(&mut self, out: &mut dyn KeyMaterialTrait) -> Result<usize, RNGError> {
+        self.take()?;
+        self.drbg.fill_keymaterial_out(out)
+    }
+    fn security_strength(&self) -> SecurityStrength {
+        self.drbg.security_strength()
+    }
+}
+
+/// Each operation draws once for ML-KEM and then once for X25519. An RNG that fails the
+/// second draw is reported as the RNG's failure, not as a key or a share that is wrong,
+/// and nothing is left in the outputs.
+#[test]
+fn an_rng_failure_in_the_x25519_half_is_the_rngs() {
+    let mut sk = keygen().unwrap().1;
+    assert_eq!(
+        X25519MLKEM768PrivateKey::generate_out(&mut FailsAfter::new(1), &mut sk),
+        Err(KEMError::RNGError(DRAW_FAILED))
+    );
+    assert_eq!(sk, X25519MLKEM768PrivateKey::zeroized());
+    assert!(matches!(
+        X25519MLKEM768PrivateKey::generate(&mut FailsAfter::new(1)),
+        Err(KEMError::RNGError(DRAW_FAILED))
+    ));
+    assert!(X25519MLKEM768PrivateKey::generate(&mut FailsAfter::new(2)).is_ok());
+
+    let (pk, _) = keygen().unwrap();
+    let mut ct = [0xFFu8; CT_LEN];
+    let mut ss = KeyMaterial::<SS_LEN>::from_bytes_as_type(&[0xFF; SS_LEN], KeyType::Seed).unwrap();
+    assert_eq!(
+        pk.encaps_out(&mut FailsAfter::new(1), RawSharedSecret, &mut ct, &mut ss),
+        Err(KEMError::RNGError(DRAW_FAILED))
+    );
+    assert_eq!(ct, [0u8; CT_LEN]);
+    assert_eq!(ss.key_type(), KeyType::Zeroized);
+    assert!(matches!(
+        pk.encaps(&mut FailsAfter::new(1), RawSharedSecret),
+        Err(KEMError::RNGError(DRAW_FAILED))
+    ));
+    assert_eq!(
+        pk.encaps_out(&mut FailsAfter::new(2), RawSharedSecret, &mut ct, &mut ss),
+        Ok(CT_LEN)
+    );
 }
 
 /// The type and 40 hexadecimal characters that identify the public key, and nothing else.
