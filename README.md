@@ -21,7 +21,7 @@ cryptography to Rust. The build system is designed so that you can build the ent
 algorithms, or anything in between. It also comes with a command-line interface for all the supported algorithms.
 
 If you are interested in purchasing a support contract or accelerating the development of this package, please contact
-us at [office@bouncycastle.org](mailto:office@bouncycastle.org).
+us at [feedback-crypto@bouncycastle.org](mailto:feedback-crypto@bouncycastle.org).
 
 # Sponsors and Contributors
 
@@ -118,7 +118,7 @@ the following areas:
 * Certification / compliance concerns.
 * Prioritization of roadmap items above.
 
-You can reach us at [office@bouncycastle.org](mailto:office@bouncycastle.org).
+You can reach us at [feedback-crypto@bouncycastle.org](mailto:feedback-crypto@bouncycastle.org).
 
 ## Building
 
