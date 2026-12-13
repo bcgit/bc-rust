@@ -271,367 +271,6 @@ the restructuring, and the review time that costs is the reason not to do it.
 - The same goes for drive-by comment rewrites, reformatting and file moves in code you are only
   passing through.
 
-## Lessons from the Ascon-AEAD128 refactors (October 2026)
-
-A series of PRs took `AsconAead128` from one struct serving both directions through a runtime
-flag, with a parallel inherent API and two newtype wrappers, to `Ascon_AEAD128<Dir>`. What that
-taught, as mechanics to apply next time a cipher type is shaped or reshaped:
-
-- **The direction goes in the type.** `Cipher<Dir>` with `Encrypting` / `Decrypting` and one
-  `impl` block per direction turns wrong-direction calls into compile errors and shrinks the
-  call-order state machine to the phases alone. Reach for `Direction::Select` only when the two
-  directions really are different types (padded CBC); when they share their state, one generic
-  struct under the spec-spelled name (`Ascon_AEAD128<Dir>`, `#[allow(non_camel_case_types)]`)
-  is the whole public type, with no CamelCase twin and no alias to it.
-- **The trait pair is the API.** Do not keep an inherent streaming or one-shot API beside the
-  `AEADCipher*` / `SymmetricCipher*` impls; everything a caller needs is on the traits, and
-  everything that takes a key or draws a nonce, including a supplied nonce
-  (`create_encryptor_nonce`, `encrypt_nonce_out`), is on the key object. The only
-  inherent methods a cipher adds are for what the traits lack, in-place streaming
-  (`do_*_inplace`), and their decrypt form keeps the same tag hold-back as `do_decrypt_out` so
-  the two interleave.
-- **Private helpers must not share a trait method's name.** An inherent `do_encrypt_final` with a
-  different signature from the trait's is what forced the wrapper newtypes; name the core
-  helpers for what they do (`absorb_aad`, `encrypt_bytes`, `finish_tag`, `verify_tag`).
-- **Fold wrapper state into the struct.** A decrypt-only buffer (the held-back tag) is carried on
-  both directions, unused when encrypting, as `GCMWorker` already does; that is cheaper than a second
-  type.
-- **Keyed workers do not suspend, and cipher workers do not clone.** As of #173 no cipher
-  worker is `Clone`, and of the MAC workers only KMAC's are (a copied MAC computation repeats
-  no nonce or keystream). No cipher or MAC worker implements `SuspendableComponent`, and
-  `hazmat::ModeKey` is gone with them; `SuspendableKeyed` itself went with HMAC's and HKDF's
-  impls (a worker cannot be rebuilt without its key, and its state is key-derived material
-  anyway), and the hashes, XOFs and KMAC keep `Suspendable`. A message in progress is paused by
-  holding its worker. A test that needs a worker at a limit the public API cannot reach (GCM at
-  `MAX_DATA_LEN`, the last counter block) is a unit test in the mode's file that sets the
-  private field, not a resume from a patched state.
-- **When public items go, the tests follow the API, and the benches get built.** Integration
-  tests move onto the trait methods rather than the inherent ones surviving for their sake.
-  `cargo test --workspace` does not compile `benches/` or `mem_usage_benches`, so finish with
-  `cargo test --workspace --all-targets --no-run`, and put `compile_fail` doctests on public items
-  only: on a private item they pass vacuously once the import they name is gone. After rewriting
-  a CLI path, run it against a known-answer vector (`--nonce` on `ascon-aead128` reproduces the
-  LWC KAT tag).
-- **A rename stays in the crate it was asked for.** `do_*_update` to `do_*_inplace` was done for
-  Ascon; the CCM type still has its namesake. Note the follow-up rather than widening the
-  change.
-
-## Lessons from the key-object rework (October 2026)
-
-The symmetric cipher and MAC traits lost their constructors and key-taking one-shots; keys took them.
-What that taught, as mechanics for the next trait that sheds a constructor:
-
-- **The trait describes a worker that exists.** `SymmetricCipherEncryptor`, `AEADCipherEncryptor`,
-  `BlockCipherEncryptor`, `StreamCipherEncryptor`, their decrypting halves and `MACGenerator` / `MACVerifier` carry only
-  streaming methods and length helpers. Construction is a key object's (`create_encryptor(rng)`,
-  `create_decryptor(init)`, `create_generator()`), and the one-shots are provided on the role
-  traits in `core::symmetric_key` over those. `KEY_LEN` is on the role and mode traits, never on
-  a worker trait.
-- **Mode types carry the role.** A key is `BlockCipherKey<P, M>` (aliased `AES128Key<M>` and the like); which role pairs it implements is
-  decided by `M`'s mode-trait impls in `core::hazmat::mode` (`SymmetricEncryptMode`,
-  `BlockEncryptMode`, `ECBEncryptMode`, `AEADEncryptMode`, `AEADDeclaredEncryptMode`,
-  `AEADInPlaceEncryptMode`, `MACMode`), and which supplied-init forms it has by the mode's marker
-  there, `NonceInitMode` or `UnpredictableIVMode`.
-  Padding and frame parameters live in the mode type (`CBC<PKCS7>`, `CBC<Blocks>`,
-  `ECB<Blocks>`, `CTR<12>`, `CCM_Packet<12, 16, 64, 1024>`), not on a worker alias.
-- **The key length stops at the key.** `BlockPermutation<BLOCK_LEN>` carries the block methods
-  and `ElectronicCodeBook<KEY_LEN, BLOCK_LEN>` adds only `new`, so a worker and a mode's
-  `Mode<P>` impl bound on the former and never name a key length; the GCM, GMAC and CMAC impls
-  are generic in `bouncycastle_symmetric::modes` for that reason. `KEY_LEN` stays on the mode traits' worker-producing
-  halves as the tie between a key's length and its permutation's, through
-  `P: ElectronicCodeBook<KEY_LEN, ..>`, which is what keeps a key object's role impls to the one
-  length. A mode that must know the block length (`CMAC<BLOCK_LEN>`, `CTR<N, BLOCK_LEN>`) takes
-  it as a parameter, since stable Rust cannot read it off the permutation inside the impl.
-- **Test the key, not the worker pair.** The framework runners are `test_key` over a role pair
-  and the construction suites in `core_test_framework::from_key_material`; a test of "a key of the
-  wrong type is rejected" belongs to the construction suite, once, not to each mode's tests.
-  Known-answer suites pin a nonce through `create_encryptor_nonce` and a CBC or CFB IV through
-  the `hazmat` `create_encryptor_iv`.
-- **Workers borrow the key.** The role and mode traits hand out workers through a generic
-  associated type with a lifetime, `type Encryptor<'k>`, and the `bouncycastle_symmetric::modes` workers hold
-  `&'k` to the mode's key state, so `create_encryptor` copies no schedule and a worker cannot
-  outlive its key. Spell the mode traits' GAT bound `where P: 'k`, not `where Self::KeyState: 'k`:
-  rustc rejects a generic impl whose key state is a struct over `P` (E0276) under the latter. A
-  function handed `key: &'k K` that names the worker is generic over `'k`; one that builds its
-  key locally bounds `for<'k> K::Encryptor<'k>: ..` with `K: 'static`. A test binds the key
-  before the worker, since `key_fn().create_encryptor(..)` borrows a temporary.
-- **A struct cannot hold a worker that borrows a key it also owns:** HKDF runs its extract-phase HMAC as the
-  two halves `HMACKey::inner_state` / `finish_out`, and the MAC factory (since removed) was a
-  key enum that handed out a worker enum.
-- **What has no key-path twin is dropped, and said so.** `new_allow_weak_key` on a cipher-based
-  MAC, a wrong-length `KeyMaterial512` into a fixed-length key, GCM's verify-before-decrypt
-  one-shot override: each went with a line in the commit message rather than a shim.
-  *Superseded for the weak key, December 2026:* every `FromKeyMaterial` key, the cipher-based
-  MAC and key-wrap keys included, has `from_key_material_allow_weak`, and reports the strength
-  it was made with; see "A weaker key is allowed, an overclaim is not".
-
-## Lessons from the signature key rework (November 2026)
-
-The signature traits moved construction from the algorithm type onto the key objects, as the
-cipher and MAC traits had (`local/signer_verifier_init_removal_plan.md`). Mechanics to reuse:
-
-- **Lengths the parameter set fixes do not go on the key type.** `MLDSAPublicKey<P>` stores
-  `P::VecK`, not a byte array, so the encoded lengths are needed only where a `core` trait or a
-  method names a `[u8; N]`. Stable Rust cannot write `[u8; P::PK_LEN]` there, so each such impl
-  or method is generic over `N` and bound through a sealed per-length trait with one impl per
-  parameter set (`P: SignatureLen<SIG_LEN>`); the solver then infers `N` from `P`, and
-  `sk.sign(..)` needs no annotation. One trait per length, not one trait for all of them: an
-  impl's const parameter must appear in the trait reference or the self type, and
-  `PublicKey<PK_LEN>` names only one. Where a whole encoding is needed with no const in
-  scope (`compute_tr`, `PartialEq`), the parameter set supplies the buffer type
-  (`P::PkEncoded`). The alternative, one concrete impl per parameter set, is a macro's worth of
-  copies.
-- **Algorithm-level operations on a key go on the key trait, not as statics on the marker.**
-  `MLDSA65::verify_mu(&pk, Some(&pk.A_hat()), &mu, &sig)` became `pk.verify_mu(&mu, &sig)`: the
-  key trait carries the method, each key type supplies its own cached state (the expanded key's
-  matrix), and the workers hold only the key they were made from.
-- **Two traits with the same method name on one type are ambiguous at every call.** A key that
-  signs both randomized and deterministic variants gets `create_signer` and
-  `create_signer_deterministic`, not two `create_signer`s; the arity does not help.
-- **The algorithm is a trait parameter, the hash a method parameter.** One key encoding serves
-  several algorithms (ML-DSA and HashML-DSA, ECDSA and RFC 6979, PKCS#1 and PSS), so the marker
-  goes on the role trait, not the key type; a pre-hash's hash goes on the method
-  (`create_ph_signer::<SHA512>`), with the strength rule checked at construction.
-  *Superseded, November 2026:* every signature key now names one algorithm. Ed25519ph, Ed448ph
-  and HashML-DSA are keys of their own, borrowing views reached by `as_prehash()` /
-  `as_prehash::<H>()`, so the hash is on the view (`HashMLDSA<P, H>`) and the pre-hash traits
-  keep only the digest-supplied methods, over a marker that names its hash
-  (`PreHashAlgorithm::Hash`).
-- **A test RNG that repeats its seed defeats a "two signatures differ" check.** `FixedSeedRNG`
-  emits its seed cyclically; two 32-byte draws from a 64-byte constant seed are identical, and
-  so are two 64-byte draws (a PSS/SHA-512 salt) from a 64-byte counting seed. Seed it with a
-  counting pattern longer than one draw when the test relies on consecutive draws differing.
-
-## Lessons from the KEM rework (November 2026)
-
-The KEM traits moved onto key objects on feature/kem-rework, with the algorithm's parameters
-(a KDF, for a KEM that derives its secret) as part of the design. Mechanics to reuse, for key
-agreement next:
-
-- **The parameters are the role trait's type parameter; the algorithm is an associated type.**
-  `EncapsulatingKey<Params, CT_LEN, SS_LEN> { type Algorithm: KEMAlgorithm; .. }`, implemented
-  over `()` for ML-KEM and over `core::kdf_params::KDFParams<'p, K>` (a borrowed KDF instance and
-  the fixed info) for a KEM that derives its secret. The argument type then selects the impl, the
-  way `a + b` selects an `Add` impl,
-  so `pk.encaps(&mut rng, ())` and `pk.encaps(&mut rng, hkdf_params)` on one key need no
-  turbofish. The first cut put the algorithm marker on the trait and the parameters behind a
-  `Params<'p>` GAT on it; that forced `EncapsulatingKey::<A, _, _>::encaps(&pk, ..)` at every
-  call on a key serving two algorithms, because an associated-type projection does not select
-  an impl. Two algorithms on one key that take the same parameter type need a wrapper key.
-- **`create_*` takes the parameters, the worker holds them.** `create_encapsulator(&'k self,
-  params: Params)` fixes them as `create_signer(ctx, rng)` fixes a context; a parameter type
-  with a lifetime is an impl-level lifetime (`impl<'p> EncapsulatingKey<KDFParams<'p, K>, ..>`),
-  and the worker GAT borrows only the key (`type Encapsulator<'k>`).
-- **The framework takes the parameters by value with a `Copy` bound.** `test_kem(keygen,
-  params, ..)` with `Params: Copy` reuses them across every construction; `()` and `&K` are
-  `Copy`, and a parameter struct derives it. A mock that implements a role twice over one
-  parameter type puts the variant on its key type.
-- **A fixed-length input becomes the type.** `decaps(&[u8; CT_LEN])` replaced the slice and
-  its `LengthError`; the test for the wrong length went with it, and a vector runner that
-  reads a ciphertext of arbitrary length treats a failed `try_from` as the invalid vector it is.
-- **Lengths come off the key types the ML-DSA way, with slice helpers where no const is in
-  scope.** `MLKEMPublicKey<P>` encodes into a slice (`encode_into`), hashes itself a polynomial
-  at a time and compares field by field, so nothing inside a generic `impl<P>` needs a
-  `[u8; PK_LEN]`; the array forms are the `PublicKey<N>` impls, bound `P: PublicKeyLen<N>`.
-- **A `--jobs N` mutants run owns N scratch trees.** Every `/tmp/cargo-mutants-bc-rust-*.tmp`
-  with a fresh mtime belongs to the live run; deleting any of them kills it.
-
-## Lessons from the MAC rework (November 2026)
-
-`MAC` became `MACGenerator<MAC_LEN>` / `MACVerifier<MAC_LEN>` on feature/mac-rework, with the
-direction in the worker types. Mechanics to reuse:
-
-- **Two traits with a `do_update` each need two types.** A type implementing both makes
-  `w.do_update(..)` ambiguous wherever both traits are in scope, so every MAC worker carries
-  `Dir` (`HMAC<'k, H, Dir>`, `Poly1305<Dir>`) and implements one trait per marker. The
-  markers live in `core::direction` so that crates `bouncycastle-symmetric` does not reach can name them.
-- **A const the parameters already spell as a type reaches a const parameter through an
-  associated-type equality bound.** `HMACKey<H>: MACGenerationKey<N> where
-  H: HMACParams<MACKey = KeyMaterial<N>>`: the solver normalizes `MACKey` and unifies `N`, so
-  `key.mac(msg)` needs no annotation, and `const { assert!(N == H::OUTPUT_LEN) }` in the worker
-  makes a foreign `HMACParams` with the wrong `MACKey` a compile error.
-- **A type alias's default const is not applied in a path expression.** `KMAC128Key::<32>` is
-  needed at `KMAC128Key::from_key_material_with_customization(..)` in expression position;
-  `let key: KMAC128Key = ..`
-  takes the default. Code generic over the hash (HKDF, its tests) uses the hazmat halves
-  `inner_state` / `finish_out` rather than the role, which wants the length as a const.
-- **A run-time-length tag has one home, the CLI.** The `kmac*` CLI commands (which bind
-  their length through KMACXOF's final read, SP 800-185 Sec 4.3.1) are where a length chosen
-  at run time lives; everywhere else it is the key type's. (`MACFactory` was the library's
-  home for one until the factory crate was removed.)
-
-## Lessons from the in-place finals (November 2026)
-
-Issue #173's last steps made workers finishable where they sit, so that a `Box<dyn ..>` worker can
-end its message, and took `Clone` off the cipher workers. QUALITY_AND_STYLE.md has the rule (the
-`finish_ / _into` naming and the "Architecture" paragraph); the mechanics behind it:
-
-- **A by-value final is not in the vtable.** `do_final(self)` cannot be called on `Box<dyn ..>`,
-  and a `self: Box<Self>` twin written as a forward moves the worker out of its box, leaving the
-  heap block unwiped. Each worker trait therefore has a required `&mut self` finishing method
-  (`finish_into`, `finish_encrypt`, `finish_decrypt_into`, `finish_mac_into`,
-  `finish_signature_verify`, ...; `Hash` has a second for a partial last byte); the consuming
-  finals and their `_boxed` twins are provided over it, and an implementor writes only the
-  `finish_` methods.
-- **The token guards against accidents, not against intent.** The `finish_` methods take a
-  `&FinishToken` whose constructor is private to `core`, so only a provided final calls them.
-  Code that owns a worker without being one (a KDF's block loop, `MuBuilder::do_final`,
-  CCM's in-place one-shots, HMAC's hazmat `finish_out`) takes a token from
-  `core::hazmat::finish_token()` and with it the duty to finish once and not use the worker
-  again. Crate-internal keyed helpers take the token as a parameter rather than minting one.
-- **A new worker type owes the `finish_` method, not a final.** A worker that implements only
-  `do_*_final` no longer compiles, the `finish_` method being the required one; convert a
-  branch's workers before it merges a release tip that has the token (`feature/rsa-sig`'s
-  signers and verifiers had to be).
-- **Not-`Clone` is asserted at compile time, per crate.** `crypto/symmetric/tests/aes_worker_not_clone_tests.rs`
-  lists the `bouncycastle_symmetric::modes` workers over the AES permutation and fails to compile if one becomes
-  `Clone`; add a new mode's workers to it. A worker in its own crate is asserted there, by the
-  same test (Ascon) or a doctest (ChaCha20, Poly1305). A wrapper over another worker must be
-  named over a `Clone` inner type, or a derived `Clone`, being conditional, passes unnoticed.
-  Check a new assertion by putting `Clone` back on the type. `TKWWorker` is in that test over TDEA;
-  `HMAC`, `HKDF`, the BLAKE MACs and `HPKEContext` carry `compile_fail` doctests.
-- **`git stash create` fails with an intent-to-add file in the tree;** stage the file before
-  pushing a work-in-progress tree to apollo for a mutants run.
-
-## Lessons from the API consistency pass (November 2026)
-
-A review of the sample programs moved several meanings out of run-time checks and into types, and
-settled some names. QUALITY_AND_STYLE.md has the rules ("What an argument may be is its type",
-the `new` / `with_` prefixes, the `_inplace` count, the AEAD one-shot names); the mechanics behind
-them:
-
-- **A per-algorithm argument type is a GAT on the marker.** `SignatureAlgorithm::Context<'c>` is
-  what every signing and verifying method takes as `ctx`. A key impl over a concrete marker writes
-  the type out (`_ctx: ()`, `ctx: &[u8]`). An impl generic over a sealed family of markers cannot
-  normalise `A::Context<'_>`, so the family's trait carries it as a supertrait bound,
-  `RSASignatureAlgorithm: for<'c> SignatureAlgorithm<Context<'c> = ()>`; generic test or CLI code
-  that passes a literal context says the same in its own bound
-  (`A: PreHashAlgorithm + for<'c> SignatureAlgorithm<Context<'c> = &'c [u8]>`), and code generic
-  over every algorithm takes the context as a parameter, `ctx: A::Context<'_>`.
-- **The signature framework asks the context type for its test values.**
-  `core_test_framework::signature::TestContext` (`none`, `distinct`, `too_long`) is implemented for
-  `()` and `&'static [u8]`, and the suites are bound `A::Context<'static>: TestContext`. A new
-  context type implements it; there is no `CtxBehaviour` to pick.
-- **A test of a refusal goes when the type makes the call unwritable.** The "ECDSA / RSA / Ed25519
-  refuse a context" and "SM2 refuses a missing identity" tests were deleted, not adapted, and so
-  were the "`None` is `Some(&[])`" checks.
-- **A builder step needs the value to be rebuildable.** `HKDF::new().with_salt(..)` and
-  `KDF_Counter::new().with_counter(..)` are builder steps; a KMAC key absorbs its customization
-  with the key and does not keep the key, so its form is a constructor named for what it takes,
-  `from_key_material_with_customization`, and KBKDF feedback mode under the key-control guard,
-  which takes no IV, is `new_key_control_guard`.
-- **Renaming a role method by script also hits helpers that share its name.** The internal
-  `scheme::sign` / `scheme::sign_ph` of the EdDSA modules and the CLI's own `sign_ph` take their
-  arguments in another order; check every `path::name(` the script touched that is not a trait
-  path. A call nested in another rewritten call's arguments is skipped by a single pass.
-- **`cargo check --workspace --all-targets --keep-going`** reports every crate's errors in one
-  run; without `--keep-going` the first failing test crate hides the rest.
-- **A tree-wide `sed` over `*.md` rewrites the release notes.** `*_release_notes.md` is a
-  record of what a release shipped: leave it out of renames.
-- **A file module made private takes its `//!` docs out of rustdoc.** Flattening `ecdsa`, `eccdh`,
-  `sm2` and `rsa` (items re-exported at the primitive's module, files `pub(crate) mod`) left
-  links to `[`rsasve`]`, `[`keys::keygen`]` and the like dangling: `cargo doc --workspace
-  --no-deps` went from 0 warnings to 100. Run it after any visibility change and get it back to
-  0; what a private file's module docs said (RSASVE's key separation and validation sections)
-  has to be moved onto a public item to be read at all. A file module that siblings in the crate
-  name by path is `pub(crate) mod`, not `mod`.
-- **Moving callers from a by-value function to a provided trait method moves them off its
-  stack wipe.** `keygen` in the EC modules and `RSASVE::keygen` run in a frame of their own
-  and wipe it; `KeyPairGenerator::generate`, as provided, is `generate_out` then `pub_key`.
-  Each key's impl overrides `generate` to call the by-value function, and the stack scripts
-  (`check_{sm2,ecdsa,rsa}_stack.sh`) are the check.
-- **A rename by identifier reaches clap variants and parameters.** A CLI subcommand's name is
-  derived from its enum variant unless `#[command(name = ..)]` pins it, and the CLI's generic
-  commands take the key generator as a parameter named `keygen`: look at the diff of `cli/`
-  before trusting a tree-wide substitution.
-- **`cargo fix --allow-dirty --workspace --all-targets --all-features`** removes the imports a
-  rename leaves unused in one pass; it also applies any other machine-applicable lint, so check
-  it touched nothing unrelated.
-- **A doc example imports for itself.** Changing `keygen(&mut rng)` to `K::generate(&mut rng)`
-  in a `//!` block needs the key type and `KeyPairGenerator` imported in that block; `cargo test
-  --doc --no-fail-fast` per crate finds what a `cargo check` cannot.
-- **The stand-alone crates under `dev_scripts/` are not workspace members** either: check each
-  with `cargo check --manifest-path dev_scripts/<harness>/Cargo.toml` after a public API change. The
-  RSA constant-time harness needs a `--cfg` that its `.cargo/config.toml` sets, and cargo reads
-  that file by working directory: check it with `(cd dev_scripts/rsa_ct_harness && cargo check)`.
-- **`local/bc-rust-examples/` is a crate outside the workspace** that depends on the umbrella by path; it
-  is rebuilt (`cargo build --examples` there) after any public API change, since nothing in the
-  workspace compiles it.
-
-## Lessons from the second API consistency pass (November 2026)
-
-A second review of the sample programs changed what several calls return and where some live.
-QUALITY_AND_STYLE.md has the rules (secret returns, `FinalBytes`, `derive_key_out`, the `_nonce`
-and `_iv` suffixes, module depth, no panics on caller-chosen lengths); the mechanics behind them:
-
-- **A role method that is safe for some modes and not others is split by a marker on the mode.**
-  `create_encryptor_nonce` and its one-shots came off `SymmetricEncryptionKey` and
-  `BlockEncryptionKey`: nonce modes have them on `SymmetricNonceEncryptionKey` (prelude), CBC,
-  CFB and CFB8 on `core::hazmat::SymmetricIVEncryptionKey` / `BlockIVEncryptionKey` as `_iv`.
-  The generic key impls (`BlockCipherKey`, `TDESKey`) pick by `M: NonceInitMode` or
-  `M: UnpredictableIVMode`; two blanket impls of one trait would overlap, two traits do not. A
-  new unauthenticated mode owes one marker, and with neither has no supplied-init form.
-- **Generic code over both kinds names the kind.** The suites in
-  `core_test_framework::symmetric_ciphers` take `AsNonce` or `AsIV` as a type argument
-  (`test_key::<.., _, AsIV>`), and the CLI's stream helper has its own pair; the block suite
-  bounds on `BlockIVEncryptionKey`, the seek suite on the nonce trait. A test helper shared by
-  CFB and OFB takes the adapter too.
-- **Moving a method can make a `compile_fail` doctest vacuous.** The two-key TDEA doctests called
-  `create_encryptor_nonce`, which after the split no longer existed on a CBC key, so they failed
-  to compile for the wrong reason and kept passing. After any rename or move, find the
-  `compile_fail` blocks that name the item, and prove each still tests its gate by lifting the
-  gate (`DECRYPT_ONLY = false`) and seeing the doctest fail.
-- **`cargo check --all-targets` does not compile doctests.** Stale doc examples only showed in
-  `cargo test`; run `cargo test --doc -p <crate>` on each touched crate before trusting a clean
-  check.
-- **A script run over `local/bc-rust-examples` is not undone by `git checkout -- .`:** the directory is
-  git-ignored. After restoring the tree to rerun a migration script, review the samples by hand.
-- **A rewrite of `x[..n]` to `x` is wrong when a later binding reuses the name.** The finals
-  migration turned `&last[..n]` into `&last` for an array filled by a `_final_out` call further
-  down; it compiled and appended trailing zeros. End a scripted rewrite at the next rebinding of
-  either name.
-- **`cargo fix` fixes what it finds, not what was asked:** it removed an unrelated `mut` in
-  another crate's tests, and it left some unused names inside grouped imports, which need
-  editing by hand. Diff after it and revert what is out of scope.
-- **Do not edit sources while a background `cargo test --workspace` is still compiling:** the run
-  then covers a mixture. Build side checks in a second `CARGO_TARGET_DIR`.
-- **A public function inherited "the caller sizes it or it panics" hides arithmetic nobody
-  walked.** Making `ecdsa::der::encode` fallible exposed that it counted every INTEGER header as
-  two bytes, wrong from 128 bytes of content; the independent review found it, not the tests.
-  When a panic becomes an error, walk the bounds at each encoding threshold and pin them.
-- **A length moved into the type takes its run-time callers with it.** TupleHash and ParallelHash
-  became `TupleHash128<L>` / `ParallelHash128<L>`. The CLI's fixed-length commands, which take
-  the length as a flag, moved to the XOF types' `do_output_final(n)`, which as the first read is
-  the fixed-length function; the vector tests, whose lengths come from the files, dispatch
-  through a `match n { 32 => at::<P, 32>(..), .. }` helper that panics on a length with no arm.
-  A suspended state still carries its length, and one at another length is now refused; "the
-  cap resumes" tests became "another length is refused". The over-long length is a
-  `compile_fail` doctest, reported after monomorphization, so `cargo check` does not see it.
-  An alias's default const is not applied in a path expression: `<TupleHash128>::ALG_NAME`.
-- **A script that rewrites a parameter pair rewrites the alias that defines it.** Replacing
-  `CCM<12, 8>` with `CCM_8` tree-wide turned `pub type CCM_8 = CCM<12, 8>` into a cycle.
-- **Check a builder's every failure before unifying its error.** `HKDF::with_salt` and
-  `HKDFDescription::with_salt` both refuse an `Unknown` salt, but the engine also refuses a
-  second salt, so both return `KDFError`, with the same variant for the shared refusal, rather
-  than the narrower `KeyMaterialError`. (HKDF's static one-shots still report that refusal as
-  `KDFError::MACError`; unifying them is open.)
-- **Private keys print a type and a 20-byte public-key identifier (`core::key_id`).**
-  `PrivateKey` requires `Debug`. An algorithm with a hash of its own shows the first 20 bytes of
-  it through `fmt_private_key_with_id`: Ed25519 SHA-512, Ed448 SHAKE256 and SM2 SM3 over the
-  public key, ML-KEM and ML-DSA SHAKE128 over the public-key hash they hold, and SLH-DSA
-  SHAKE128 over PK.root (`pqc::key_id`).
-  The others XOR-fold through `fmt_private_key`: ECDSA, ECC CDH, X25519 and X448 the public
-  key, RSA its modulus. ECDSA, ECC CDH and SM2 encryption keys hold only the scalar and compute
-  the public key to print, through the wiped `pub_key()`. The framework check
-  (`key_pair::check_private_key_debug`, run from the signature, KEM and key-agreement key
-  suites) compares two key pairs' identifiers only when the keys differ, because some suites
-  run over one fixed key. A new key type implements `Debug` with one of the two formatters and
-  adds a line to its crate's `private_key_debug_tests.rs`.
-- **Docs moved from a private module keep their old point of view.** "The types here" in
-  TupleHash's docs meant three types in its file and every SHA-3 type in `sha3`'s; doc comments
-  moved onto a trait-impl method still named the removed function's parameters. Reread moved
-  text in its new place.
-
 ## KDF descriptions must stay readable by hardware (November 2026)
 
 `core::kdf_params::KDFParams` borrows a `KDFDescription`, not a KDF instance, so that a key
@@ -644,160 +283,55 @@ only inside the engine it builds, and a parameter with no readable form is a des
 an implementation detail. `crypto/ec/tests/eccdh_token_key_tests.rs` is the check: a key holding no
 material agrees through the same parameters as the software key by reading them.
 
-## Lessons from the CMS recipient work (December 2026)
+## Lessons from earlier work
 
-AuthEnvelopedData, key agreement recipients (ECDH, X25519, X448) and a trait for device-held
-keys went into `pkix`. Mechanics to reuse for the next recipient type or content type:
+Each file under [docs/claude/lessons/](docs/claude/lessons/) records the mechanics one piece of work
+taught: what to reuse, and what went wrong the first time. They are not loaded with this file. **Read
+the one that matches before starting the kind of work it names**, and add a file (and its line here)
+when a piece of work teaches something the next one will need.
 
-- **The sender names its algorithms in the type; the recipient reads them from the message.**
-  `ECDHKeyWrapper<C, H, KEK_LEN>` fixes scheme and key wrap at compile time; the unwrapper
-  takes them from the recipient information and narrows them with an optional policy
-  (`with_policy`). Unsupported is `PKIXError::AlgorithmMismatch`, refused by policy is
-  `NotAcceptedByPolicy`.
-- **A recipient's private key is a trait with the derivation as readable data.**
-  `operator::key_agree::KeyAgreePrivateKey::derive_kek_out` is handed a `KeyAgreeKDF` whose hash,
-  salt and info are plain fields, for the reason given under "KDF descriptions must stay
-  readable by hardware". `core`'s `AgreementKey<KDFParams<..>>` has the same shape with the
-  hash and length in the type; a message chooses them at run time, hence the enum.
-  `tests/cms_key_agree_token_key.rs` is the check. One unwrapper serves every key algorithm,
-  deciding what it accepts from `algorithm()`: add a key type, not an unwrapper.
-- **An impl-level const is allowed when an associated-type equality constrains it:**
-  `impl<C, const Z_LEN: usize> .. where C: Curve<FeBytes = [u8; Z_LEN]>`.
-- **A public value used as an HKDF salt is typed `KeyType::CryptographicRandom`.** HKDF
-  refuses an `Unknown` salt; a ukm from the message credits no entropy either way.
-- **A refusal before decryption still zeroizes the caller's output buffer.**
-- **RFC 5083's "MUST NOT release plaintext before the tag verifies" is about the consumer of
-  the data,** not about decrypting in chunks: a streaming opener may decrypt as it goes and
-  report the tag from its final step.
-- **What the interop tools can and cannot check.** OpenSSL 3.0 rejects AuthEnvelopedData with
-  authAttrs (ours follows RFC 5083), has no X25519 or X448 key agreement in CMS, and defaults
-  ECDH to the `sha1kdf` schemes we refuse. bc-java runs only the HKDF schemes over X25519 and
-  X448; `tests/bc_java/CmsXdhInterop.java` is run as a single source file (`java -cp .. File.java`)
-  and the reverse direction is opt-in through `BC_JAVA_CLASSPATH`. X9.63 over those curves is
-  checked against the Python `cryptography` package's derivation only.
-- **Library-only clippy per feature has no `--all-targets`:** `cargo clippy -p
-  bouncycastle-pkix --no-default-features --features <f>`; the tests and examples need more
-  features than one.
-- **Do not undo a temporary edit with `git checkout -- <file>`** in a tree with uncommitted
-  work in that file; remove the lines.
+- [ascon-aead128-refactors](docs/claude/lessons/ascon-aead128-refactors.md): before shaping or
+  reshaping a cipher type: the direction in the type, the trait pair as the whole API, no inherent
+  twin, workers that neither clone nor suspend.
+- [key-object-rework](docs/claude/lessons/key-object-rework.md): before moving construction or a
+  one-shot off a worker trait and onto a key object, adding a block cipher mode or its marker
+  traits, or writing a worker that borrows its key.
+- [signature-key-rework](docs/claude/lessons/signature-key-rework.md): before touching the signature
+  traits or a signature key type: lengths the parameter set fixes, per-length sealed traits,
+  algorithm markers, a test RNG whose draws must differ.
+- [kem-rework](docs/claude/lessons/kem-rework.md): before touching the KEM or key agreement traits:
+  parameters as the role trait's type parameter, `create_*` taking them, fixed-length inputs as
+  arrays; also the scratch trees a `--jobs N` mutants run owns.
+- [mac-rework](docs/claude/lessons/mac-rework.md): before touching `MACGenerator` / `MACVerifier` or
+  a MAC key: direction markers on workers, a const reached through an associated-type equality,
+  run-time tag lengths.
+- [in-place-finals](docs/claude/lessons/in-place-finals.md): before adding a worker type or a
+  finishing method: the required `finish_` methods, `FinishToken`, the compile-time not-`Clone`
+  assertions; also `git stash create` with an intent-to-add file.
+- [api-consistency-pass](docs/claude/lessons/api-consistency-pass.md): before a rename or signature
+  change across crates, a per-algorithm argument type, or a visibility change: what a scripted
+  rename also hits, and the checks that find it (`--keep-going`, rustdoc, the `dev_scripts` crates,
+  `local/bc-rust-examples`).
+- [api-consistency-pass-2](docs/claude/lessons/api-consistency-pass-2.md): before splitting a role
+  method by mode, moving a length into a type, making a panic an error, changing what a call
+  returns, or giving a private key its `Debug`: also `compile_fail` doctests that go vacuous and
+  what `cargo check` does not compile.
+- [cms-recipients](docs/claude/lessons/cms-recipients.md): before adding a CMS recipient type or
+  content type in `pkix`, or a private-key trait a device must be able to implement; what the
+  interop tools can and cannot check.
+- [cms-streaming](docs/claude/lessons/cms-streaming.md): before working on `pkix::cms`'s streaming
+  readers and writers, or on GCM with its AAD supplied late.
+- [credential-store-and-labelled-kdf](docs/claude/lessons/credential-store-and-labelled-kdf.md):
+  before building a protocol's KDF steps on HKDF, designing a trait to be used as `dyn`, moving
+  impls between traits in `pkix`, or squashing stacked branches.
+- [key-strength](docs/claude/lessons/key-strength.md): before adding a cipher, MAC or key type,
+  deriving a key in a protocol, or reviewing any `set_security_strength`, `do_hazardous_operations`
+  or `from_bytes_as_type` near a key.
 
-## Lessons from the CMS streaming work (December 2026)
-
-`pkix::cms` gained piece-at-a-time writers and readers for signed, enveloped and
-authenticated-enveloped data (`cms/stream.rs` and the three `*_stream.rs` files).
-
-- **The readers are sans-io state machines over `asn1::stream::Tokenizer`.** `step(input, eof)`
-  returns how much it consumed and an event; the header and trailer TLVs are captured raw
-  into caller scratch, wrapped in a SEQUENCE and decoded with a derive struct under
-  `Config::BER`. A new content type is a `State` enum and a match over `(state, Seen)` by
-  depth; `Scanner`, `Opening` and `Segments` are shared.
-- **A worker that borrows its key cannot be handed out with it.** The streaming operator
-  traits return an owned stream key (`stream_key`), and the caller makes the worker from
-  it: two steps at the call site, read to `Header`, then key and worker, then the content.
-- **GCM wants its AAD first; AuthEnvelopedData puts authAttrs last.** The reader gives the
-  attributes to the worker at the end: `GCMWorker::do_decrypt_final_detached_late_aad_out`
-  folds them into GHASH as `hash(A) * H^(blocks of C)` (`Ghash::prepend`). The reader
-  captures `authAttrs` with its `[1]` put back to the SET tag, so the scratch holds the AAD
-  as one slice, and refuses a length not in DER form. bc-java is the cross-check for
-  messages with attributes (`CmsAuthEnvelopedStreamInterop.java`).
-- **Signed content is digested by the caller.** The writer and reader pass content through;
-  `SignerInfo::verify_digest` and `signer_out` take the digest, so a signer without signed
-  attributes, which signs the content itself, has no streaming form.
-- **OpenSSL is the BER cross-check:** `openssl cms -stream` writes indefinite lengths and
-  `-noindef` DER, and it reads ours. It does not read authenticated attributes it did not
-  write.
-
-## Lessons from the credential store and the labelled KDF steps (December 2026)
-
-`pkix` gained `CredentialStore` over `dyn PrivateKeyHandle`, and DHKEM's and HPKE's labelled
-KDF steps moved off a composition over HMAC and onto `digest::hkdf`.
-
-- **A service that will be certified is called, not recomposed.** The library is to be FIPS
-  validated and ACVP tests HKDF as a whole, so a protocol's KDF steps (RFC 9180's
-  `LabeledExtract` / `LabeledExpand`, the TLS 1.3 key schedule) run `HKDF`, and never HMAC's
-  hazmat halves with a private copy of the expand loop, even though the bytes are the same.
-  When the service lacks the shape a protocol needs, extend the service's module
-  (`hkdf::hazmat::expand_bytes_out`: the info in parts, the output as bytes) so that the one
-  implementation does the work. The same goes for any other ACVP-tested service.
-- **What HKDF accepts, for a protocol built on it.** A salt of any type but `Unknown`; an IKM
-  and a PRK of any type; an output typed `Unknown` when no key was credited, which the caller
-  types by the protocol's rule. `do_extract_update_key` must come before any
-  `do_extract_update_bytes`, so a labelled IKM (label first, then the key) goes in as bytes
-  and credits nothing. Expand refuses an `L` of zero and an all-zero PRK.
-- **HKDF's own wipes do not cover its caller's frames.** With the wiped frames taken off the
-  labelled steps, `check_ecdsa_stack.sh` found the salt's pad states and the IKM: the copy of
-  the salt made as a key, and the moves of the `HKDF` instance, are the caller's.
-- **A trait to be used as `dyn` has no GAT and no `impl Trait` return.** `PrivateKeyHandle`
-  signs a whole message (`sign_out`); the borrowed signer is on a second trait,
-  `StreamingPrivateKeyHandle`, and a store lists its aliases to a visitor
-  (`for_each_alias(&mut dyn FnMut(&str))`), which also gives a device store an error to return.
-  The concrete store keeps the typed forms as inherent methods.
-- **Moving an impl loses its `#[cfg]`.** A trait split dropped the feature gates from four
-  impls and only the single-feature builds showed it: run the library-only clippy for every
-  single feature of `pkix`, not only `--all-features`.
-- **An RSA signature's AlgorithmIdentifier does not carry the key size,** so "a key of one size
-  does not sign under another size's identifier" is not a test that can be written; the size
-  is read from the modulus.
-- **A hybrid's claimed strength is what holds whichever half stands:** X25519MLKEM768 is 128
-  bits, X25519's, not ML-KEM-768's category.
-- **Stacked branches squash in order with `git restore --source=<tip> --staged --worktree -- .`**
-  and one commit per branch tip; `git diff --stat HEAD <last tip>` is then empty.
-
-## A weaker key is allowed, an overclaim is not (December 2026)
-
-QUALITY_AND_STYLE.md has the rule ("A key is as strong as the material it was made from"). It came
-from a protocol that derives a 256-bit cipher key from a 128-bit key exchange, which a cipher key's
-constructor refused. The first fix copied the material, relabelled the copy at full strength and
-called the ordinary constructor: the label never left the function, and it was still the overclaim
-the rule forbids. What replaced it, as mechanics:
-
-- **The strength comparison is in each cipher's own validation** (`validate`, `validate_wrapper`,
-  `checked_key`), so the weak path is plumbed per cipher: `KeyExpansion::new_allow_weak` on a
-  permutation and `FromKeyMaterial::from_key_material_allow_weak` on the key. A new cipher owes
-  both, and a line in the construction suite.
-- **A key struct carries a `SecurityStrength` field**, set once at construction, and implements
-  `KeyStrength`. A new key type owes the field and the impl;
-  `core_test_framework::from_key_material` checks the reported strength at every label a key of the
-  length can carry. Strength takes no part in key equality. The field costs a key struct 4 to 16
-  bytes with its padding, so the `size_of` tests and the key-size figures in the modules' docs move
-  with it.
-- **`do_hazardous_operations` is not a way past a strength check.** It exists to type material a
-  protocol has just derived (a KDF's output, by the KDF's own crediting rule); raising a label so
-  that a constructor accepts the key is the thing not to do. In review, a `set_security_strength`
-  that raises is read against where the strength came from.
-- **The same relabelling was already in the tree,** often with a comment saying so: KBKDF's `K_IN`,
-  GCM-SIV's per-nonce key, HPKE's AEAD key, the derived key-encryption keys of `pkix`'s KEM and key
-  agreement recipients, and the CLI's all-zero keys. A comment of the form "the constructor wants X,
-  so the key is given X" is the thing to search for.
-- **Bytes typed as a key are credited their whole length.** `from_bytes_as_type` and
-  `set_bytes_as_type` give a full-entropy type the strength its length carries. A password is not a
-  key of its length: PBKDF2's PRF key, PKCS#12's password and whatever is derived from one are
-  lowered to `SecurityStrength::None` before a key object is made of them, or the object reports a
-  strength no password has.
-- **A mode's key state is built with the key's strength.** `Mode::key_state(perm, strength)` is the
-  one constructor of a mode's state, and a key object passes what its material carried; most modes
-  ignore it. GCM-SIV keeps it, so that the per-nonce key is labelled as the key it came from and
-  expanded through `new_allow_weak`.
-- **`from_key_material_allow_weak` is a required method,** so that a new key type cannot inherit a
-  body that refuses, and `KeyStrength` is a supertrait of `FromKeyMaterial` and
-  `FromAnyKeyMaterial`. `KeyExpansion::new_allow_weak` is provided as `new`, which refuses; a
-  permutation that checks strength overrides it, and `core_test_framework::electronic_code_book`
-  fails if it does not.
-- **A fix of this kind needs a test that reads the label.** The output bytes do not change when a
-  relabel comes back, so the vector suites pass either way: each fixed site has a test of the
-  strength the key or the key object reports, a unit test beside the code where the key is private
-  to it (`pkix`'s operators, HPKE's context, KBKDF).
-- **The FIPS gate on a constructor is tested as the first use in a process.** The strict constructor
-  runs the self-test before it refuses a weak key, so a test that tries the strict form first has
-  already passed the gate; `crypto/fips/tests/first_use_gate_tests.rs` re-runs its own binary once
-  per constructor.
-- **A password-based KDF credits nothing.** PBKDF2 and scrypt type their output `Unknown` with no
-  strength whatever the password was typed as: iterations slow a guess and add no entropy. A caller
-  holding a real key wants HKDF or KBKDF.
-- **Still open:** `pkix`'s operator traits pass content-encryption keys as bytes, so a key's
-  strength is lost at that boundary and the key object claims its length; HKDF's expand types the
-  PRK it is handed as bytes at its length, for an HMAC key that does not leave the call; and the CLI
-  raises an all-zero seed to 256 bits for asymmetric key generation, which has no weak form.
+Two rules from that work hold everywhere and are stated in QUALITY_AND_STYLE.md: a key is as strong as
+the material it was made from (never raise a strength label to pass a check; a weaker key goes through
+`from_key_material_allow_weak` and reports its strength), and a service that will be certified (HKDF
+and the like) is called, not recomposed from its parts.
 
 ## Working from specifications
 
