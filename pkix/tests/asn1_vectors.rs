@@ -245,10 +245,12 @@ fn octet_and_character_strings() {
     invalid::<UTF8String>(h("0C 03 ED A0 80"), ValueError::InvalidCharacterEncoding);
     let bmp = both::<BMPString>(h("1E 04 00 41 20 AC"));
     assert_eq!(bmp.chars().collect::<Result<String, _>>().unwrap(), "A€");
+    assert_eq!(bmp.to_string(), "A€");
     invalid::<BMPString>(h("1E 03 00 41 20"), ValueError::InvalidLength);
     invalid::<BMPString>(h("1E 02 D8 00"), ValueError::InvalidCharacterEncoding);
     let uni = both::<UniversalString>(h("1C 08 00 00 00 41 00 01 F6 00"));
     assert_eq!(uni.chars().collect::<Result<String, _>>().unwrap(), "A\u{1F600}");
+    assert_eq!(uni.to_string(), "A\u{1F600}");
     invalid::<UniversalString>(h("1C 06 00 00 00 41 00 00"), ValueError::InvalidLength);
     invalid::<UniversalString>(h("1C 04 00 11 00 00"), ValueError::InvalidCharacterEncoding);
     invalid::<UniversalString>(h("1C 04 00 00 D8 00"), ValueError::InvalidCharacterEncoding);

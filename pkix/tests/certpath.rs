@@ -226,6 +226,18 @@ fn a_chain_validates_and_is_built() {
     assert!(!owned.is_validated());
     assert!(CertPathValidator::new().validate(&owned, &params).unwrap().cert_path().is_validated());
 
+    // And read from the certificates as DER, in the order given.
+    let read = CertPath::from_ders(&[&chain.ee_der, &chain.ca_der]).unwrap();
+    assert!(!read.is_validated());
+    assert_eq!(read.len(), 2);
+    assert_eq!(read.target(), Some(&certificates[0]));
+    assert_eq!(read.get(1), Some(&certificates[1]));
+    assert!(CertPathValidator::new().validate(&read, &params).unwrap().cert_path().is_validated());
+    assert!(CertPath::from_ders(&[]).unwrap().is_empty());
+    // One that does not decode is the error, wherever it is in the list.
+    let short = &chain.ca_der[..chain.ca_der.len() - 1];
+    assert!(CertPath::from_ders(&[&chain.ee_der, short]).is_err());
+
     // Built from the certificates in any order, the root among them.
     let pool = [certificates[1].clone(), root.clone(), certificates[0].clone()];
     let selector = X509CertSelector::new().with_subject(certificates[0].tbs().subject.clone());

@@ -175,6 +175,45 @@ impl<'a> SignedData<'a> {
         self.signer_infos.iter()
     }
 
+    /// The first signer identified by `sid`, if there is one.
+    ///
+    /// # Errors
+    /// [`CMSError::ASN1`] if a signer before the match does not decode.
+    pub fn find_signer(
+        &self,
+        sid: &SignerIdentifier<'_>,
+    ) -> Result<Option<SignerInfo<'a>>, CMSError> {
+        for signer in self.signers() {
+            let signer = signer?;
+            if signer.sid == *sid {
+                return Ok(Some(signer));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The first signer that names `certificate`, by its issuer and serial number or by its
+    /// subject key identifier, if there is one. That the signer's key is the certificate's
+    /// is for the signature to show.
+    ///
+    /// # Errors
+    /// Those of [`find_signer`](Self::find_signer) and of
+    /// [`SignerIdentifier::from_certificate_key_identifier`].
+    pub fn find_signer_for(
+        &self,
+        certificate: &Certificate<'_>,
+    ) -> Result<Option<SignerInfo<'a>>, CMSError> {
+        let by_name = SignerIdentifier::from_certificate(certificate);
+        let by_key = SignerIdentifier::from_certificate_key_identifier(certificate)?;
+        for signer in self.signers() {
+            let signer = signer?;
+            if signer.sid == by_name || by_key.as_ref().is_some_and(|sid| signer.sid == *sid) {
+                return Ok(Some(signer));
+            }
+        }
+        Ok(None)
+    }
+
     /// The X.509 certificates of the `certificates` field, in order, skipping the other
     /// certificate forms.
     pub fn certificates(&self) -> impl Iterator<Item = Result<Certificate<'a>, CMSError>> + '_ {

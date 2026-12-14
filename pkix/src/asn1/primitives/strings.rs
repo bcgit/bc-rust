@@ -256,6 +256,15 @@ impl<'a> BMPString<'a> {
     }
 }
 
+/// The characters as text.
+impl core::fmt::Display for BMPString<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use core::fmt::Write;
+        // Every unit was checked when the value was made.
+        self.chars().try_for_each(|c| f.write_char(c.unwrap_or(char::REPLACEMENT_CHARACTER)))
+    }
+}
+
 fixed_tag!(BMPString<'_>, Tag::BMP_STRING);
 
 impl<'a> ContentCodec<'a> for BMPString<'a> {
@@ -317,6 +326,15 @@ impl<'a> UniversalString<'a> {
     /// The characters.
     pub fn chars(&self) -> impl Iterator<Item = Result<char, ValueError>> + 'a {
         self.0.as_chunks::<4>().0.iter().map(|u| Self::decode_unit(*u))
+    }
+}
+
+/// The characters as text.
+impl core::fmt::Display for UniversalString<'_> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        use core::fmt::Write;
+        // Every unit was checked when the value was made.
+        self.chars().try_for_each(|c| f.write_char(c.unwrap_or(char::REPLACEMENT_CHARACTER)))
     }
 }
 

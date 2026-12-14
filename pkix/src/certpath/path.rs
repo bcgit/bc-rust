@@ -40,6 +40,20 @@ impl<'p, 'a> CertPath<'p, 'a> {
     }
 
     /// A path and whether it has been validated, which only this module may say.
+    /// A path over the certificates `ders` holds, each one DER, the target first, not
+    /// validated.
+    ///
+    /// # Errors
+    /// Those of [`Certificate::from_der`], for the first that does not decode.
+    #[cfg(feature = "alloc")]
+    pub fn from_ders(ders: &[&'a [u8]]) -> Result<Self, crate::PKIXError> {
+        let mut certificates = alloc::vec::Vec::with_capacity(ders.len());
+        for der in ders {
+            certificates.push(Certificate::from_der(der)?);
+        }
+        Ok(Self::from_vec(certificates))
+    }
+
     pub(in crate::certpath) const fn new_with_validated(
         certs: Certs<'p, 'a>,
         validated: bool,
