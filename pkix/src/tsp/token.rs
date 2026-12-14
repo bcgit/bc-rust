@@ -41,6 +41,20 @@ impl<'a> TimeStampToken<'a> {
         Self::from_content_info(&ContentInfo::from_ber(ber, scratch)?)
     }
 
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, TSPError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+
     /// Reads `info` as a time-stamp token: a signed-data with encapsulated content of type
     /// `id-ct-TSTInfo`, which is the DER of a version 1 [`TSTInfo`], and exactly one signer.
     ///

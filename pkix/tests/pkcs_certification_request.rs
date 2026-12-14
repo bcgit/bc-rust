@@ -165,6 +165,18 @@ fn the_builder_writes_the_request_information_openssl_wrote() {
     let len = build(&mut vec![0u8; attributes_len], &mut by_step).unwrap();
     let by_step = CertificationRequest::from_der(&by_step[..len]).unwrap();
     assert_eq!(by_step.info_raw(), openssl.info_raw());
+    // And into a `Vec` that starts empty.
+    let (mut grown, mut by_vec) = (Vec::new(), [0u8; 512]);
+    let len = CertificationRequestBuilder::new(
+        subject.clone(),
+        ec_subject_public_key_info::<P256>(point).unwrap(),
+    )
+    .with_extension_request_vec_backed(&extensions, &mut grown)
+    .unwrap()
+    .sign_out(KeySigner::new(&sk, &mut DefaultRNG::default()).unwrap(), &mut by_vec)
+    .unwrap();
+    let by_vec = CertificationRequest::from_der(&by_vec[..len]).unwrap();
+    assert_eq!(by_vec.info_raw(), openssl.info_raw());
     assert!(matches!(
         build(&mut vec![0u8; attributes_len - 1], &mut [0u8; 512]),
         Err(PKIXError::ASN1(_))

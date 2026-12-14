@@ -110,6 +110,18 @@ pub fn encode_to_slice<'b, T: Encode + ?Sized>(
     Ok(&*dst)
 }
 
+/// Encodes `value` as DER into a new `Vec` of its length.
+///
+/// # Errors
+///
+/// Whatever `value`'s encoder reports.
+#[cfg(feature = "alloc")]
+pub fn encode_to_vec<T: Encode + ?Sized>(value: &T) -> Result<alloc::vec::Vec<u8>, Error> {
+    let mut out = alloc::vec![0u8; value.encoded_len()?];
+    encode_to_slice(value, &mut out)?;
+    Ok(out)
+}
+
 /// Encodes `value` as DER into a new [`heapless::Vec`] of capacity `N`.
 ///
 /// # Errors

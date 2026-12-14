@@ -61,6 +61,58 @@ impl EncryptedData<'_> {
         Ok(decryptor.decrypt_out(&info.content_encryption_algorithm, content.as_bytes(), out)?)
     }
 
+    /// [`decrypt_out`](Self::decrypt_out) into a buffer sized here, returning the content.
+    ///
+    /// # Errors
+    /// As [`decrypt_out`](Self::decrypt_out).
+    #[cfg(feature = "alloc")]
+    pub fn decrypt(
+        &self,
+        decryptor: &impl PasswordDecryptor,
+    ) -> Result<alloc::vec::Vec<u8>, CMSError> {
+        let info = &self.encrypted_content_info;
+        let content = info.encrypted_content.as_ref().ok_or(CMSError::NoEncryptedContent)?;
+        let mut out = alloc::vec![0u8; content.as_bytes().len()];
+        let len = self.decrypt_out(decryptor, &mut out)?;
+        // What a block cipher wrote past the content, its padding, goes with the rest.
+        out.get_mut(len..).unwrap_or_default().fill(0);
+        out.truncate(len);
+        Ok(out)
+    }
+
+    /// [`encrypt_out`](Self::encrypt_out) into a buffer sized here: the DER `EncryptedData`.
+    ///
+    /// # Errors
+    /// As [`encrypt_out`](Self::encrypt_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encrypt<'s>(
+        content_type: &OID<'_>,
+        content: &[u8],
+        encryptor: impl PasswordEncryptor<'s>,
+    ) -> Result<alloc::vec::Vec<u8>, CMSError> {
+        let capacity = Self::encrypted_len(content_type, content.len(), &encryptor, false)?;
+        crate::operator::written(capacity, |out| {
+            Self::encrypt_out(content_type, content, encryptor, out)
+        })
+    }
+
+    /// [`encrypt_content_info_out`](Self::encrypt_content_info_out) into a buffer sized
+    /// here: the DER `ContentInfo`.
+    ///
+    /// # Errors
+    /// As [`encrypt_content_info_out`](Self::encrypt_content_info_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encrypt_content_info<'s>(
+        content_type: &OID<'_>,
+        content: &[u8],
+        encryptor: impl PasswordEncryptor<'s>,
+    ) -> Result<alloc::vec::Vec<u8>, CMSError> {
+        let capacity = Self::encrypted_len(content_type, content.len(), &encryptor, true)?;
+        crate::operator::written(capacity, |out| {
+            Self::encrypt_content_info_out(content_type, content, encryptor, out)
+        })
+    }
+
     /// Encrypts `content`, of type `content_type`, with `encryptor` and writes the DER
     /// `EncryptedData` into the front of `out`, zeroized first and left so on every error,
     /// returning its length. The version is 0 and there are no unprotected attributes.

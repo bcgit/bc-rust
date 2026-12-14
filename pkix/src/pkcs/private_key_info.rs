@@ -139,7 +139,7 @@ impl PrivateKeyInfo<'_> {
     /// every error, returning its length. `out` is also the working space the plaintext
     /// encoding is laid out in before it is encrypted, so it must be longer than the
     /// result by [`encoded_len`](Self::encoded_len); that part is zeroized again before
-    /// returning.
+    /// returning. [`encrypt_out_len`](Self::encrypt_out_len) is that length.
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] if `out` is too small or a value cannot be encoded, and the
@@ -183,6 +183,40 @@ impl PrivateKeyInfo<'_> {
             Ok(total)
         })
     }
+
+    /// The length of `out` that [`encrypt_out`](Self::encrypt_out) needs under `encryptor`:
+    /// what it writes and the working space beside it.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encrypt_out_len<'s>(
+        &self,
+        encryptor: &impl PasswordEncryptor<'s>,
+    ) -> Result<usize, PKIXError> {
+        let plain_len = Encode::encoded_len(self)?;
+        let encrypted_len = encryptor.encrypted_len(plain_len);
+        let octets_len = crate::asn1::header_len(Tag::OCTET_STRING, false, encrypted_len)
+            .saturating_add(encrypted_len);
+        let content =
+            Encode::encoded_len(&encryptor.algorithm_identifier())?.saturating_add(octets_len);
+        Ok(crate::asn1::header_len(Tag::SEQUENCE, true, content)
+            .saturating_add(content)
+            .saturating_add(plain_len))
+    }
+
+    /// As [`encrypt_out`](Self::encrypt_out), into a buffer sized here: the DER
+    /// [`EncryptedPrivateKeyInfo`].
+    ///
+    /// # Errors
+    /// As [`encrypt_out`](Self::encrypt_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encrypt<'s>(
+        &self,
+        encryptor: impl PasswordEncryptor<'s>,
+    ) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        let capacity = self.encrypt_out_len(&encryptor)?;
+        crate::operator::written(capacity, |out| self.encrypt_out(encryptor, out))
+    }
 }
 
 impl fmt::Debug for PrivateKeyInfo<'_> {
@@ -215,7 +249,17 @@ impl<'a> EncryptedPrivateKeyInfo<'a> {
     /// # Errors
     /// [`PKIXError::ASN1`] for anything the strict DER rules refuse, and trailing bytes.
     pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
-        let mut reader = SliceReader::new(der, &Config::DER);
+        Self::from_ber_with(der, &Config::DER)
+    }
+
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration, as
+    /// [`PrivateKeyInfo::from_ber_with`] is for the key in the clear. The encrypted data
+    /// must still be one string.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` allows.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, PKIXError> {
+        let mut reader = SliceReader::new(ber, config);
         let key = reader.read::<Self>()?;
         reader.finish()?;
         Ok(key)

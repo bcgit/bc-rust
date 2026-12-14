@@ -175,6 +175,7 @@ fn the_version_follows_the_fields() {
     let mut tbs = vec![0u8; crl.tbs_raw().len()];
     crl.tbs().encode_out(&mut tbs).unwrap();
     assert_eq!(tbs, crl.tbs_raw());
+    assert_eq!(crl.tbs().encode().unwrap(), crl.tbs_raw());
 
     // An empty list given to the builder is left out, as Section 5.1.2.6 requires.
     let mut out = [0u8; 512];
@@ -277,6 +278,7 @@ fn what_breaks_the_profile_is_refused() {
     let mut out = vec![0u8; good.len()];
     assert_eq!(rebuilt.encode_out(&mut out).unwrap(), good.len());
     assert_eq!(out, good);
+    assert_eq!(rebuilt.encode().unwrap(), good);
 }
 
 /// A TBSCertList with extensions and no version, and one with an empty list, hand-made:

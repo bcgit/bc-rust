@@ -18,6 +18,7 @@ use crate::operator::{
     ContentVerifierProvider, MAX_DIGEST_LEN, OnePassVerifierProvider, PKIXSignatureAlgorithm,
     digest_as,
 };
+use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
 
 /// A signer for one signature: the bytes to sign are streamed in, the signature value is
@@ -346,7 +347,7 @@ where
     K: DeterministicOneShotSigningKey<A, SIG_LEN>,
 {
     sk: &'k K,
-    message: &'b mut [u8],
+    message: Scratch<'b>,
     /// What has been given, which is more than `message` holds once it has overflowed.
     len: usize,
     _algorithm: PhantomData<A>,
@@ -359,7 +360,14 @@ where
 {
     /// A signer over `sk` that gathers what it signs in `scratch`.
     pub fn new(sk: &'k K, scratch: &'b mut [u8]) -> Self {
-        OneShotKeySigner { sk, message: scratch, len: 0, _algorithm: PhantomData }
+        OneShotKeySigner { sk, message: Scratch::Fixed(scratch), len: 0, _algorithm: PhantomData }
+    }
+
+    /// As [`new`](Self::new), gathering what it signs at the front of a `Vec` that is
+    /// lengthened as it needs: an empty one will do.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(sk: &'k K, scratch: &'b mut alloc::vec::Vec<u8>) -> Self {
+        OneShotKeySigner { sk, message: Scratch::Growing(scratch), len: 0, _algorithm: PhantomData }
     }
 }
 
@@ -389,6 +397,7 @@ where
     }
 
     fn do_update(&mut self, data: &[u8]) {
+        self.message.reserve(self.len, data.len());
         let end = self.len.saturating_add(data.len());
         if let Some(to) = self.message.get_mut(self.len..end) {
             to.copy_from_slice(data);

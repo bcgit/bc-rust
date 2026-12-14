@@ -113,6 +113,8 @@ fn a_template_without_a_subject_is_signed_as_a_sender() {
     let mut der = [0u8; 512];
     let signer = DeterministicKeySigner::new(&sk).unwrap();
     let len = builder.sign_as_sender_out(sender.clone(), signer, &mut der).unwrap();
+    let signer = DeterministicKeySigner::new(&sk).unwrap();
+    assert_eq!(builder.sign_as_sender(sender.clone(), signer).unwrap(), der[..len]);
 
     let request = CertReqMsg::from_der(&der[..len]).unwrap();
     let input = request.pop_signature().unwrap().poposk_input.as_ref().unwrap();
@@ -150,6 +152,12 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
     let signer = DeterministicKeySigner::new(&sk).unwrap();
     let len = builder.sign_with_public_key_mac_out(pbm, signer, &mut der).unwrap();
     let with_pbm = der[..len].to_vec();
+    let mut grown = Vec::new();
+    let pbm =
+        PasswordBasedMACCalculator::<SHA256>::new_vec_backed(&password, &[7; 16], 1000, &mut grown)
+            .unwrap();
+    let signer = DeterministicKeySigner::new(&sk).unwrap();
+    assert_eq!(builder.sign_with_public_key_mac(pbm, signer).unwrap(), with_pbm);
 
     let mut scratch = [0u8; 128];
     let iterations = 1000;
@@ -330,6 +338,7 @@ fn the_other_proofs_are_carried() {
     let mut der = [0u8; 512];
 
     let len = builder.ra_verified_out(&mut der).unwrap();
+    assert_eq!(builder.ra_verified().unwrap(), der[..len]);
     let request = CertReqMsg::from_der(&der[..len]).unwrap();
     assert!(matches!(request.popo, Some(ProofOfPossession::RAVerified(Null))));
     // `[0] NULL`, implicit: A0 would be explicit.
@@ -337,6 +346,7 @@ fn the_other_proofs_are_carried() {
 
     let len = builder.encode_out(None, &mut der).unwrap();
     assert!(CertReqMsg::from_der(&der[..len]).unwrap().popo.is_none());
+    assert_eq!(builder.encode(None).unwrap(), der[..len]);
 
     let later = POPOPrivKey::SubsequentMessage(SubsequentMessage::encrCert);
     let len =
@@ -611,6 +621,8 @@ fn the_template_carries_what_is_asked_for() {
     let one = [CertReqMsg::from_der(&der[..len]).unwrap()];
     let mut messages = [0u8; 64];
     let len = CertReqMessages::from_slice(&one).encode_out(&mut messages).unwrap();
+    assert_eq!(CertReqMessages::from_slice(&one).encode().unwrap(), messages[..len]);
+    assert!(matches!(CertReqMessages::from_slice(&[]).encode(), Err(CRMFError::ASN1(_))));
     assert_eq!(CertReqMessages::from_der(&messages[..len]).unwrap().iter().count(), 1);
     assert!(matches!(CertReqMessages::from_der(&[0x30, 0x00]), Err(CRMFError::ASN1(_))));
     assert!(matches!(

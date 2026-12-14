@@ -169,6 +169,8 @@ pub use types::{
     Any, Containing, DefinedBySet, Explicit, ExplicitTagged, Implicit, ImplicitTagged, SetOrder,
     StaticTags, TagList, Unknown, UnknownIter, WithRaw,
 };
+#[cfg(feature = "alloc")]
+pub use writer::encode_to_vec;
 pub use writer::{Writer, encode_to_slice};
 
 #[cfg(feature = "heapless")]

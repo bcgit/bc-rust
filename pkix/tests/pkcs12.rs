@@ -95,6 +95,7 @@ fn read(der: &[u8], password: &str) -> Result<Contents, PKCS12Error> {
                 contents.encryption.push(info.content_encryption_algorithm.algorithm.to_string());
                 let mut out = vec![0u8; info.encrypted_content.as_ref().unwrap().as_bytes().len()];
                 let len = SafeContents::decrypt_out(&encrypted, &password.decryptor(), &mut out)?;
+                assert_eq!(SafeContents::decrypt(&encrypted, &password.decryptor())?, out[..len]);
                 read_bags(&SafeContents::from_ber(&out[..len], &mut [])?, &password, &mut contents);
             }
             SafeContentsInfo::Other(info) => panic!("unexpected content {info:?}"),
@@ -711,7 +712,19 @@ fn a_key_is_found_by_its_friendly_name() {
         let start = out.iter().position(|b| *b != 0).unwrap();
         assert_eq!(out[start..start + len], key_der[..], "{name}");
         assert!(out[start + len..].iter().all(|b| *b == 0), "{name}");
+
+        // Into a `Vec` made the length the file needs.
+        let mut grown = vec![0xA5u8; 7];
+        let by_vec =
+            pfx.private_key_info_vec_backed(name, &decryptor, der.len(), &mut grown).unwrap();
+        assert_eq!(by_vec.private_key.as_bytes(), key.private_key.as_bytes(), "{name}");
+        assert_eq!(grown.len(), PFX::private_key_info_out_len(der.len()));
     }
+    assert_eq!(PFX::private_key_info_out_len(5), 15);
+    let mut grown = vec![0xA5u8; 7];
+    let missing = pfx.private_key_info_vec_backed("kay", &decryptor, der.len(), &mut grown);
+    assert!(matches!(missing, Err(PKCS12Error::KeyNotFound)));
+    assert!(grown.iter().all(|b| *b == 0), "nothing is left after an error");
     for name in ["kay", "käy ", "", "INNER"] {
         let missing = pfx.private_key_info_out(name, &decryptor, &mut out);
         assert!(matches!(missing, Err(PKCS12Error::KeyNotFound)), "{name:?}");

@@ -143,6 +143,18 @@ impl<'a> TimeStampReq<'a> {
         decode_whole(der)
     }
 
+    /// As [`from_der`](Self::from_der) under the caller's ASN.1 configuration, for a
+    /// request that is not DER.
+    ///
+    /// # Errors
+    /// Those of [`from_der`](Self::from_der), less what `config` allows.
+    pub fn from_ber_with(ber: &'a [u8], config: &Config) -> Result<Self, TSPError> {
+        let mut reader = SliceReader::new(ber, config);
+        let request = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(request)
+    }
+
     /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
     /// length.
     ///
@@ -380,6 +392,20 @@ impl<'a> TimeStampResp<'a> {
         };
         let len = definite_out(ber, scratch, &Config::BER, NO_IMPLICIT_STRINGS, &signed)?;
         read(scratch.get(..len).unwrap_or_default())
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, TSPError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
     }
 
     /// Checks this response against the `request` it answers, as RFC 3161 Section 2.4.2 has

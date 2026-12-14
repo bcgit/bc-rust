@@ -72,6 +72,15 @@ impl<'a> CertReqMessages<'a> {
     pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, CRMFError> {
         encode_whole(self, out)
     }
+
+    /// The DER encoding: [`encode_out`](Self::encode_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// [`CRMFError::ASN1`] if there are no messages or a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, CRMFError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
+    }
 }
 
 /// `CertReqMsg ::= SEQUENCE { certReq CertRequest, popo ProofOfPossession OPTIONAL, regInfo

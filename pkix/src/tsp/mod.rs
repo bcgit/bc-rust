@@ -85,6 +85,8 @@ mod messages;
 pub mod oid;
 mod token;
 
+#[cfg(feature = "alloc")]
+pub use create::time_stamp_resp;
 pub use create::{CertificateHash, SignerDigest, TimeStampTokenBuilder, time_stamp_resp_out};
 pub use error::TSPError;
 pub use ess::{ESSCertID, ESSCertIDv2, IssuerSerial, SigningCertificate, SigningCertificateV2};

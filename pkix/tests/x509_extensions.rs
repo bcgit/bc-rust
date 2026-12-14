@@ -333,6 +333,17 @@ fn built_certificate_extensions_encode_as_openssl_encoded_them() {
             .unwrap(),
         PolicyQualifierInfo::from_user_notice(&notice, &mut notice_scratch).unwrap(),
     ];
+    // The same qualifiers from `Vec`s that start empty.
+    let (mut cps_grown, mut notice_grown) = (Vec::new(), Vec::new());
+    let cps = ia5("http://example.org/cps");
+    let grown = [
+        PolicyQualifierInfo::from_cps_uri_vec_backed(&cps, &mut cps_grown).unwrap(),
+        PolicyQualifierInfo::from_user_notice_vec_backed(&notice, &mut notice_grown).unwrap(),
+    ];
+    for (grown, fixed) in grown.iter().zip(&qualifiers) {
+        assert_eq!(grown.policy_qualifier_id, fixed.policy_qualifier_id);
+        assert_eq!(grown.qualifier.raw(), fixed.qualifier.raw());
+    }
     let policies = [
         PolicyInformation::new(POLICY).with_qualifiers(&qualifiers),
         PolicyInformation::new(x509_oid::ANY_POLICY),

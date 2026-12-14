@@ -97,6 +97,45 @@ where
     let mut back = [0u8; 256];
     let back_len = encrypted.decrypt_out(&PBES2Decryptor::new(&pw), &mut back).unwrap();
     assert_eq!(&back[..back_len], plain);
+
+    // In BER, with its lengths in the long form, it is read under a configuration that
+    // allows that and not as DER.
+    let header = if out[1] < 0x80 { 2 } else { 2 + usize::from(out[1] & 0x7F) };
+    let content_len = u32::try_from(len - header).unwrap().to_be_bytes();
+    let long = [&[0x30, 0x84][..], &content_len, &out[header..len]].concat();
+    assert!(EncryptedPrivateKeyInfo::from_der(&long).is_err());
+    let read = EncryptedPrivateKeyInfo::from_ber_with(&long, &Config::BER).unwrap();
+    let back_len = read.decrypt_out(&PBES2Decryptor::new(&pw), &mut back).unwrap();
+    assert_eq!(&back[..back_len], plain);
+
+    // The length `encrypt_out` needs is what it wrote and the plaintext beside it, and no
+    // less serves; `encrypt` sizes the buffer itself.
+    fn vec_backed<'s, const KEY_LEN: usize>(
+        pw: &Password,
+        rng: &mut DefaultRNG,
+        params: &'s mut Vec<u8>,
+    ) -> PBES2Encryptor<'s, SHA512, KEY_LEN>
+    where
+        bouncycastle_pkix::operator::aes::AESAlgorithm<KEY_LEN>:
+            bouncycastle_pkix::operator::aes::AESKeyLen<KEY_LEN>,
+    {
+        PBES2Encryptor::new_vec_backed(pw, &[7; 16], 1000, rng, params).unwrap()
+    }
+    let (mut a, mut b, mut c) = (Vec::new(), Vec::new(), Vec::new());
+    let first = vec_backed::<KEY_LEN>(&pw, &mut rng, &mut a);
+    let needed = key.encrypt_out_len(&first).unwrap();
+    assert_eq!(needed, len + plain.len());
+    let mut exact = vec![0xAAu8; needed];
+    assert_eq!(key.encrypt_out(first, &mut exact), Ok(len));
+    let mut short = vec![0xAAu8; needed - 1];
+    assert!(key.encrypt_out(vec_backed::<KEY_LEN>(&pw, &mut rng, &mut b), &mut short).is_err());
+    assert!(short.iter().all(|b| *b == 0));
+
+    let der = key.encrypt(vec_backed::<KEY_LEN>(&pw, &mut rng, &mut c)).unwrap();
+    assert_eq!(der.len(), len);
+    let encrypted = EncryptedPrivateKeyInfo::from_der(&der).unwrap();
+    let back_len = encrypted.decrypt_out(&PBES2Decryptor::new(&pw), &mut back).unwrap();
+    assert_eq!(&back[..back_len], plain);
 }
 
 #[test]

@@ -1,11 +1,13 @@
 //! What `TimeStampResp::validate` holds a response to (RFC 3161 Section 2.4.2), one refusal
 //! at a time, over tokens a TSA made here signs.
 
+#[path = "ber_common/mod.rs"]
+mod ber_common;
 #[path = "tsp_common/mod.rs"]
 mod common;
 
 use bouncycastle_digest::sha2::SHA256;
-use bouncycastle_pkix::asn1::{Int, oid};
+use bouncycastle_pkix::asn1::{Config, Int, oid};
 use bouncycastle_pkix::cms::{CMSError, oid as cms_oid};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384};
@@ -230,4 +232,62 @@ fn validation_does_not_stand_in_for_verification() {
     let token = TimeStampResp::from_ber(&response, &mut []).unwrap().validate(&request()).unwrap();
     let provider = KeyVerifierProvider::new(&tsa.pk);
     assert!(matches!(token.verify(&tsa.certificate, &provider), Err(TSPError::Signature(_))));
+}
+
+/// An OCTET STRING in two segments of a constructed one, its content unchanged.
+fn in_segments(octets: &[u8]) -> Vec<u8> {
+    let header = if octets[1] < 0x80 { 2 } else { 2 + usize::from(octets[1] & 0x7F) };
+    let (front, back) = octets[header..].split_at((octets.len() - header) / 2);
+    let piece = |tag: u8, content: &[u8]| {
+        let len = u16::try_from(content.len()).unwrap().to_be_bytes();
+        [&[tag, 0x82, len[0], len[1]][..], content].concat()
+    };
+    piece(0x24, &[piece(0x04, front), piece(0x04, back)].concat())
+}
+
+/// A token whose `TSTInfo` is in segments needs the scratch, and a `Vec` is made the length
+/// for it: the token and a response carrying it read as the DER ones do.
+#[test]
+fn a_token_with_a_string_in_segments_is_read_into_a_vec() {
+    let tsa = tsa();
+    let request = request();
+    let der = token::<SHA256>(&tsa, &answer(), false);
+    // The content of the ContentInfo, the SignedData, its encapContentInfo, the eContent.
+    let segmented = ber_common::replace_member(&der, &[1, 0, 2, 1, 0], &in_segments);
+    assert_ne!(segmented, der);
+    let whole = TimeStampToken::from_ber(&der, &mut []).unwrap();
+
+    assert!(TimeStampToken::from_ber(&segmented, &mut []).is_err());
+    let mut scratch = vec![0xA5u8; 3];
+    let read = TimeStampToken::from_ber_vec_backed(&segmented, &mut scratch).unwrap();
+    assert_eq!(read.tst_info(), whole.tst_info());
+    read.verify_by_certificate(&tsa.certificate).unwrap();
+
+    let response = granted(&segmented);
+    assert!(TimeStampResp::from_ber(&response, &mut []).is_err());
+    let mut scratch = Vec::new();
+    let read = TimeStampResp::from_ber_vec_backed(&response, &mut scratch).unwrap();
+    assert_eq!(read.validate(&request).unwrap().tst_info(), whole.tst_info());
+    // One that needs no scratch is read where it is, the `Vec` made the length all the same.
+    let response = granted(&der);
+    let mut scratch = Vec::new();
+    TimeStampResp::from_ber_vec_backed(&response, &mut scratch)
+        .unwrap()
+        .validate(&request)
+        .unwrap();
+    assert_eq!(scratch.len(), bouncycastle_pkix::asn1::definite_len(response.len()));
+}
+
+/// A request is DER, and one in BER is read under a configuration that allows it.
+#[test]
+fn a_request_in_ber_is_read_under_a_configuration_that_allows_it() {
+    let request = request();
+    let mut der = [0u8; 256];
+    let len = request.encode_out(&mut der).unwrap();
+    let ber = ber_common::ber_of(&der[..len]);
+    assert_ne!(ber, der[..len]);
+    assert!(TimeStampReq::from_der(&ber).is_err());
+    assert_eq!(TimeStampReq::from_ber_with(&ber, &Config::BER).unwrap(), request);
+    assert!(TimeStampReq::from_ber_with(&ber, &Config::DER).is_err());
+    assert_eq!(TimeStampReq::from_ber_with(&der[..len], &Config::DER).unwrap(), request);
 }

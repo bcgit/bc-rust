@@ -86,8 +86,8 @@ where
     AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
 {
     /// An encryptor keyed from `password` with `salt` and `iterations` of PBKDF2, its IV
-    /// from `rng`. The parameters are encoded into `scratch`, which must hold them: the
-    /// salt and about a hundred octets more.
+    /// from `rng`. The parameters are encoded into `scratch`, which must hold them:
+    /// [`params_scratch_len`](crate::operator::mac::params_scratch_len) of the salt's length serves.
     /// `scratch` is borrowed for as long as the encryptor lives, so once a builder has
     /// taken the encryptor the same buffer serves the next: one is enough for a loop.
     ///
@@ -125,6 +125,28 @@ where
         };
         let algorithm = identifier_in(ID_PBES2, &parameters, scratch)?;
         Ok(PBES2Encryptor { algorithm, cipher, _hash: PhantomData })
+    }
+
+    /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
+    /// need: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        rng: &mut dyn RNG,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        Self::new(
+            password,
+            salt,
+            iterations,
+            rng,
+            crate::operator::mac::params_scratch(salt, scratch),
+        )
     }
 }
 
@@ -306,8 +328,8 @@ where
 {
     /// A wrapper keyed from `password` with `salt` and `iterations` of PBKDF2. The salt is
     /// taken as it is, of any length; draw one afresh from an RNG for each recipient. The
-    /// derivation's parameters are encoded into `scratch`, which must hold them: the salt
-    /// and about thirty octets more.
+    /// derivation's parameters are encoded into `scratch`, which must hold them:
+    /// [`params_scratch_len`](crate::operator::mac::params_scratch_len) of the salt's length serves.
     ///
     /// # Errors
     /// [`PKIXError::InvalidForCreation`] for fewer than
@@ -325,6 +347,21 @@ where
         let dk = pbkdf2_key::<H>(password, salt, count, KEK_LEN)?;
         let key_wrap = AESKeyWrap::from_key_material_allow_weak(&typed(&dk)?)?;
         Ok(PBKDF2_AESKeyWrapper { key_derivation, key_wrap, _hash: PhantomData })
+    }
+
+    /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
+    /// need: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        Self::new(password, salt, iterations, crate::operator::mac::params_scratch(salt, scratch))
     }
 }
 
@@ -398,7 +435,7 @@ where
     /// A wrapper keyed from `password` with `salt` and `iterations` of PBKDF2, drawing
     /// from `rng`. The salt is taken as it is, of any length; draw one afresh from an RNG
     /// for each recipient. The derivation's parameters are encoded into `scratch`, which
-    /// must hold them: the salt and about thirty octets more.
+    /// must hold them: [`params_scratch_len`](crate::operator::mac::params_scratch_len) of the salt's length serves.
     ///
     /// # Errors
     /// [`PKIXError::InvalidForCreation`] for fewer than
@@ -426,6 +463,28 @@ where
             rng: RefCell::new(rng),
             _hash: PhantomData,
         })
+    }
+
+    /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
+    /// need: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        rng: &'r mut dyn RNG,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        Self::new(
+            password,
+            salt,
+            iterations,
+            rng,
+            crate::operator::mac::params_scratch(salt, scratch),
+        )
     }
 }
 

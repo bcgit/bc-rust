@@ -206,7 +206,12 @@ fn ber_key_stores_bc_java_made_open_here() {
                 SafeContentsInfo::Encrypted(encrypted) => {
                     let len =
                         SafeContents::decrypt_out(&encrypted, &decryptor, &mut opened).unwrap();
-                    SafeContents::from_ber(&opened[..len], &mut again).unwrap()
+                    let mut grown = vec![0xA5u8; 3];
+                    let by_vec =
+                        SafeContents::from_ber_vec_backed(&opened[..len], &mut grown).unwrap();
+                    let read = SafeContents::from_ber(&opened[..len], &mut again).unwrap();
+                    assert_eq!(by_vec.iter().count(), read.iter().count());
+                    read
                 }
                 SafeContentsInfo::Other(info) => panic!("unexpected content {info:?}"),
             };

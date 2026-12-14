@@ -138,8 +138,9 @@ pub struct PKCS12_PBMAC1<'s, H: MACHash> {
 
 impl<'s, H: MACHash> PKCS12_PBMAC1<'s, H> {
     /// A calculator keyed from `password` with `salt` and `iterations` of PBKDF2. The
-    /// parameters are encoded into `scratch`, which must hold them: the salt and about
-    /// seventy octets more.
+    /// parameters are encoded into `scratch`, which must hold them:
+    /// [`params_scratch_len`](crate::operator::mac::params_scratch_len) of the salt's length
+    /// serves.
     ///
     /// # Errors
     /// [`PKCS12Error::InvalidForCreation`] for an empty salt, and those of
@@ -155,6 +156,21 @@ impl<'s, H: MACHash> PKCS12_PBMAC1<'s, H> {
         }
         let calculator = PBMAC1Calculator::new(password.as_utf8(), salt, iterations, scratch)?;
         Ok(PKCS12_PBMAC1 { calculator, salt, iterations })
+    }
+
+    /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
+    /// need: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &PKCS12Password,
+        salt: &'s [u8],
+        iterations: u32,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKCS12Error> {
+        Self::new(password, salt, iterations, crate::operator::mac::params_scratch(salt, scratch))
     }
 }
 

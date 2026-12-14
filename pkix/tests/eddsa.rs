@@ -211,6 +211,13 @@ where
         .sign(OneShotKeySigner::<A, _, SIG_LEN>::new(sk, &mut gathered))
         .unwrap();
     let certificate = Certificate::from_der(&der).unwrap();
+    // Gathered in a `Vec` that starts empty: the same certificate, EdDSA drawing nothing.
+    let (mut grown, mut spki_grown) = (Vec::new(), vec![0u8; PK::SPKI_SCRATCH_LEN]);
+    let by_vec = builder(pk.to_spki(&mut spki_grown).unwrap())
+        .sign(OneShotKeySigner::<A, _, SIG_LEN>::new_vec_backed(sk, &mut grown))
+        .unwrap();
+    assert_eq!(by_vec, der);
+    assert_eq!(grown, certificate.tbs_raw());
     assert_eq!(certificate.signature_algorithm, AlgorithmIdentifier::new(PK::ALGORITHM));
     assert_eq!(certificate.signature_value.data().len(), SIG_LEN);
     certificate.verify_signature(&EdDSAVerifierProvider::new(pk)).unwrap();

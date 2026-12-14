@@ -258,13 +258,41 @@ impl<'a> PFX<'a> {
         Self::from_ber(ber, scratch)
     }
 
+    /// A length of `out` that serves
+    /// [`private_key_info_out`](Self::private_key_info_out) for a file of `ber_len`
+    /// octets: three times it.
+    pub const fn private_key_info_out_len(ber_len: usize) -> usize {
+        ber_len.saturating_mul(3)
+    }
+
+    /// As [`private_key_info_out`](Self::private_key_info_out), into a `Vec` made the
+    /// length a file of `ber_len` octets needs, the length of what this was read from.
+    /// What the `Vec` held is zeroized before it is lengthened, and clearing it after use
+    /// is the caller's.
+    ///
+    /// # Errors
+    /// As [`private_key_info_out`](Self::private_key_info_out).
+    #[cfg(feature = "alloc")]
+    pub fn private_key_info_vec_backed<'o>(
+        &self,
+        friendly_name: &str,
+        decryptor: &impl PasswordDecryptor,
+        ber_len: usize,
+        out: &'o mut alloc::vec::Vec<u8>,
+    ) -> Result<PrivateKeyInfo<'o>, PKCS12Error> {
+        out.fill(0);
+        out.clear();
+        out.resize(Self::private_key_info_out_len(ber_len), 0);
+        self.private_key_info_out(friendly_name, decryptor, out)
+    }
+
     /// The private key of the entry a user knows as `friendly_name`, from a key bag or a
     /// shrouded one, which `decryptor` opens: the first such entry in the file's order,
     /// in a `SafeContents` that is plain or one `decryptor` opens; a `SafeContents` nested
     /// in a bag is not searched. What the key bag holds is written to `out` and read
-    /// there; three times the file's length serves. `out` is zeroized first and left so
-    /// on every error, on success holds the key alone, and clearing it after use is the
-    /// caller's.
+    /// there; [`private_key_info_out_len`](Self::private_key_info_out_len) serves. `out`
+    /// is zeroized first and left so on every error, on success holds the key alone, and
+    /// clearing it after use is the caller's.
     ///
     /// # Errors
     /// [`PKCS12Error::KeyNotFound`] if no key has the name, those of
@@ -396,7 +424,8 @@ impl<'a> PFX<'a> {
     /// the chain, which [`certpath`](crate::certpath) judges. The certificates are sought
     /// where keys are, so every encrypted `SafeContents` is opened, and one `decryptor`
     /// cannot open fails the search. They are written to `out`, one DER after another,
-    /// which is read there; four times the file's length serves. `out` is zeroized first
+    /// which is read there; [`certificate_chain_out_len`](Self::certificate_chain_out_len)
+    /// serves. `out` is zeroized first
     /// and left so on every error, and on success holds the chain alone.
     ///
     /// # Errors
@@ -425,6 +454,32 @@ impl<'a> PFX<'a> {
                 Err(e)
             }
         }
+    }
+
+    /// A length of `out` that serves
+    /// [`certificate_chain_out`](Self::certificate_chain_out) for a file of `ber_len`
+    /// octets: four times it.
+    pub const fn certificate_chain_out_len(ber_len: usize) -> usize {
+        ber_len.saturating_mul(4)
+    }
+
+    /// As [`certificate_chain_out`](Self::certificate_chain_out), into a `Vec` made the
+    /// length a file of `ber_len` octets needs, the length of what this was read from.
+    /// What the `Vec` held is not kept.
+    ///
+    /// # Errors
+    /// As [`certificate_chain_out`](Self::certificate_chain_out), less the short `out`.
+    #[cfg(feature = "alloc")]
+    pub fn certificate_chain_vec_backed<'o>(
+        &self,
+        friendly_name: &str,
+        decryptor: &impl PasswordDecryptor,
+        ber_len: usize,
+        out: &'o mut alloc::vec::Vec<u8>,
+    ) -> Result<CertificateChain<'o>, PKCS12Error> {
+        out.clear();
+        out.resize(Self::certificate_chain_out_len(ber_len), 0);
+        self.certificate_chain_out(friendly_name, decryptor, out)
     }
 
     /// The most certificates [`certificate_chain_out`](Self::certificate_chain_out) gives.
@@ -795,6 +850,23 @@ impl<'a> SafeContents<'a> {
         read(ber, scratch)
     }
 
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs. What
+    /// the `Vec` held is zeroized before it is lengthened; it then holds what `ber` held,
+    /// which may be a private key, and clearing it after use is the caller's.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKCS12Error> {
+        scratch.fill(0);
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+
     /// Writes the `PrivateKeyInfo` of the first key bag named `name` to the front of
     /// `out`, and returns its length.
     fn key_out(
@@ -897,6 +969,26 @@ impl<'a> SafeContents<'a> {
         }
         let content = info.encrypted_content.as_ref().ok_or(PKCS12Error::TypeMismatch)?;
         Ok(decryptor.decrypt_out(&info.content_encryption_algorithm, content.as_bytes(), out)?)
+    }
+
+    /// [`decrypt_out`](Self::decrypt_out) into a buffer sized here, returning what
+    /// [`from_ber`](Self::from_ber) then reads. It may hold a private key: clearing it
+    /// after use is the caller's.
+    ///
+    /// # Errors
+    /// As [`decrypt_out`](Self::decrypt_out).
+    #[cfg(feature = "alloc")]
+    pub fn decrypt(
+        encrypted: &EncryptedData<'_>,
+        decryptor: &impl PasswordDecryptor,
+    ) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
+        let content = encrypted.encrypted_content_info.encrypted_content.as_ref();
+        let mut out = alloc::vec![0u8; content.map_or(0, |content| content.as_bytes().len())];
+        let len = Self::decrypt_out(encrypted, decryptor, &mut out)?;
+        // What a block cipher wrote past the content, its padding, goes with the rest.
+        out.get_mut(len..).unwrap_or_default().fill(0);
+        out.truncate(len);
+        Ok(out)
     }
 
     /// The bags, in the file's order.

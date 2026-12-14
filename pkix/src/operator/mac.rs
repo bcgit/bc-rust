@@ -372,6 +372,29 @@ pub(crate) const fn with_null(algorithm: OID<'static>) -> AlgorithmIdentifier<'s
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Null(Null)) }
 }
 
+/// A length of `scratch` that serves the password-based operators that encode their
+/// parameters into one, for a salt of `salt_len` octets: [`PasswordBasedMACCalculator`],
+/// [`PBMAC1Calculator`], [`PBES2Encryptor`](crate::operator::pbe::PBES2Encryptor) and the
+/// CMS password recipient wrappers. `[0u8; params_scratch_len(16)]` is an array of it.
+pub const fn params_scratch_len(salt_len: usize) -> usize {
+    // The largest, `PBES2-params`, is 68 octets beside the salt and the headers of the four
+    // values that hold it.
+    salt_len.saturating_add(128)
+}
+
+/// `scratch` made [`params_scratch_len`] long for `salt`, if it is shorter.
+#[cfg(feature = "alloc")]
+pub(crate) fn params_scratch<'s>(
+    salt: &[u8],
+    scratch: &'s mut alloc::vec::Vec<u8>,
+) -> &'s mut [u8] {
+    let len = params_scratch_len(salt.len());
+    if scratch.len() < len {
+        scratch.resize(len, 0);
+    }
+    scratch
+}
+
 /// Encodes `parameters` into `scratch` and returns `algorithm` with them, borrowed from it.
 pub(crate) fn identifier_in<'s>(
     algorithm: OID<'static>,
@@ -423,7 +446,7 @@ pub struct PasswordBasedMACCalculator<'s, H: MACHash> {
 impl<'s, H: MACHash> PasswordBasedMACCalculator<'s, H> {
     /// A calculator keyed from `password` with `salt`, which "SHOULD be at least 8 octets",
     /// and `iterations` applications of the hash. The parameters are encoded into `scratch`,
-    /// which must hold them: the salt and about fifty octets more.
+    /// which must hold them: [`params_scratch_len`] of the salt's length serves.
     ///
     /// # Errors
     /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], and
@@ -452,6 +475,21 @@ impl<'s, H: MACHash> PasswordBasedMACCalculator<'s, H> {
             hmac: hmac_from::<H>(&mut dk)?,
             _hash: PhantomData,
         })
+    }
+
+    /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
+    /// need: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        Self::new(password, salt, iterations, crate::operator::mac::params_scratch(salt, scratch))
     }
 }
 
@@ -484,8 +522,8 @@ pub struct PBMAC1Calculator<'s, H: MACHash> {
 
 impl<'s, H: MACHash> PBMAC1Calculator<'s, H> {
     /// A calculator keyed from `password` with `salt` and `iterations` of PBKDF2. The
-    /// parameters are encoded into `scratch`, which must hold them: the salt and about
-    /// seventy octets more.
+    /// parameters are encoded into `scratch`, which must hold them: [`params_scratch_len`]
+    /// of the salt's length serves.
     ///
     /// # Errors
     /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], zero included,
@@ -514,6 +552,21 @@ impl<'s, H: MACHash> PBMAC1Calculator<'s, H> {
         let algorithm = identifier_in(ID_PBMAC1, &parameters, scratch)?;
         let mut dk = pbkdf2_key::<H>(password, salt, count, len)?;
         Ok(PBMAC1Calculator { algorithm, hmac: hmac_from::<H>(&mut dk)?, _hash: PhantomData })
+    }
+
+    /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
+    /// need: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        password: &Password,
+        salt: &[u8],
+        iterations: u32,
+        scratch: &'s mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        Self::new(password, salt, iterations, crate::operator::mac::params_scratch(salt, scratch))
     }
 }
 

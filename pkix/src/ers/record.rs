@@ -128,6 +128,20 @@ impl<'a> EvidenceRecord<'a> {
         decode_whole(ber, scratch, 4)
     }
 
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, ERSError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+
     /// Writes the encoding into the front of `out`, zeroized first, and returns its
     /// length. It is DER but for what is held as it was encoded, the content of each
     /// time-stamp among it, which is written as it was read.
@@ -176,6 +190,20 @@ impl<'a> ArchiveTimeStamp<'a> {
     /// [`ERSError::ASN1`] for anything the BER rules refuse and trailing bytes.
     pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, ERSError> {
         decode_whole(ber, scratch, 1)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length `ber` needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, ERSError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
     }
 
     /// Writes the encoding into the front of `out`, zeroized first, and returns its

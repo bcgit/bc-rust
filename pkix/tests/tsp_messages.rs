@@ -11,7 +11,7 @@ use bouncycastle_pkix::asn1::{
 use bouncycastle_pkix::operator::oid::{ID_SHA256, ID_SHA384};
 use bouncycastle_pkix::tsp::{
     Accuracy, MessageImprint, PKIFailureInfo, PKIFreeText, PKIStatus, PKIStatusInfo, TSPError,
-    TSTInfo, TimeStampReq, TimeStampResp, time_stamp_resp_out,
+    TSTInfo, TimeStampReq, TimeStampResp, time_stamp_resp, time_stamp_resp_out,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use common::{POLICY, gen_time, hex, seq, tlv};
@@ -312,6 +312,11 @@ fn the_openssl_rejection_is_read_and_rebuilt() {
     let mut out = [0xFFu8; 64];
     let len = time_stamp_resp_out(&status, None, &mut out).unwrap();
     assert_eq!(&out[..len], reply);
+    assert_eq!(time_stamp_resp(&status, None).unwrap(), reply);
+    assert!(matches!(
+        time_stamp_resp(&status, Some(&[0x30, 0x00])),
+        Err(TSPError::InvalidForCreation(_))
+    ));
     assert!(out[len..].iter().all(|&b| b == 0));
 }
 

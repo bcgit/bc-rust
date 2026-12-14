@@ -726,3 +726,44 @@ fn the_work_of_the_der_form_is_bounded_over_a_whole_record() {
     assert_eq!(error.kind(), &bouncycastle_pkix::asn1::ErrorKind::CapacityExceeded);
     assert!(chains > 1);
 }
+
+/// An OCTET STRING in two segments of a constructed one, its content unchanged.
+fn in_segments(octets: &[u8]) -> Vec<u8> {
+    let header = if octets[1] < 0x80 { 2 } else { 2 + usize::from(octets[1] & 0x7F) };
+    let (front, back) = octets[header..].split_at((octets.len() - header) / 2);
+    let piece = |tag: u8, content: &[u8]| {
+        let len = u16::try_from(content.len()).unwrap().to_be_bytes();
+        [&[tag, 0x82, len[0], len[1]][..], content].concat()
+    };
+    piece(0x24, &[piece(0x04, front), piece(0x04, back)].concat())
+}
+
+/// A record whose time-stamp has a string in segments needs the scratch, and a `Vec` is made
+/// the length for it; so an archive time-stamp alone.
+#[test]
+fn a_record_with_a_string_in_segments_is_read_into_a_vec() {
+    let tsa = tsa();
+    let object = [OBJECTS[1]];
+    let der = initial(&tsa);
+    // The record's chains, the first chain, its first archive time-stamp, its timeStamp, the
+    // content of the ContentInfo, the SignedData, its encapContentInfo, the eContent.
+    let path = [usize::MAX, 0, 0, usize::MAX, 1, 0, 2, 1, 0];
+    let segmented = ber_common::replace_member(&der, &path, &in_segments);
+    assert_ne!(segmented, der);
+
+    assert!(EvidenceRecord::from_ber(&segmented, &mut []).is_err());
+    let mut scratch = vec![0xA5u8; 3];
+    let read = EvidenceRecord::from_ber_vec_backed(&segmented, &mut scratch).unwrap();
+    read.verify_data_objects(&object).unwrap();
+    assert_eq!(shape(&read), [1]);
+
+    let mut whole = vec![0u8; der.len()];
+    let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
+    let len = record.last_archive_time_stamp().unwrap().encode_out(&mut whole).unwrap();
+    let segmented =
+        ber_common::replace_member(&whole[..len], &[usize::MAX, 1, 0, 2, 1, 0], &in_segments);
+    assert!(ArchiveTimeStamp::from_ber(&segmented, &mut []).is_err());
+    let mut scratch = Vec::new();
+    ArchiveTimeStamp::from_ber_vec_backed(&segmented, &mut scratch).unwrap();
+    assert_eq!(scratch.len(), bouncycastle_pkix::asn1::definite_len(segmented.len()));
+}

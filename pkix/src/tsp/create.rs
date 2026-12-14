@@ -371,6 +371,20 @@ pub fn time_stamp_resp_out(
     Ok(encode_to_slice(&response, out)?.len())
 }
 
+/// As [`time_stamp_resp_out`], into a buffer sized here.
+///
+/// # Errors
+/// As [`time_stamp_resp_out`], less the buffer's.
+#[cfg(feature = "alloc")]
+pub fn time_stamp_resp(
+    status: &PKIStatusInfo<'_>,
+    token: Option<&[u8]>,
+) -> Result<alloc::vec::Vec<u8>, TSPError> {
+    let response = Response { status, token: token.unwrap_or(&[]) };
+    let capacity = response.encoded_len()?;
+    crate::operator::written(capacity, |out| time_stamp_resp_out(status, token, out))
+}
+
 /// `TimeStampResp` over a token already encoded, encode-only.
 struct Response<'a> {
     status: &'a PKIStatusInfo<'a>,

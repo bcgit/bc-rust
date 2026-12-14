@@ -47,6 +47,23 @@ fn encrypted_data_round_trips() {
     let mut plain = [0xAAu8; 128];
     let n = data.decrypt_out(&PBES2Decryptor::new(&pw), &mut plain).unwrap();
     assert_eq!(&plain[..n], CONTENT);
+    // Into buffers sized by the calls: the content alone, and messages of the same lengths.
+    assert_eq!(data.decrypt(&PBES2Decryptor::new(&pw)).unwrap(), CONTENT);
+    let wrong = password(b"other");
+    assert!(data.decrypt(&PBES2Decryptor::new(&wrong)).map_or(true, |plain| plain != CONTENT));
+    let mut scratch = [0u8; 128];
+    let by_vec = EncryptedData::encrypt(&ID_DATA, CONTENT, encryptor(&pw, &mut scratch)).unwrap();
+    assert_eq!(by_vec.len(), len);
+    let mut reader = SliceReader::new(&by_vec, &Config::DER);
+    let again = reader.read::<EncryptedData<'_>>().unwrap();
+    reader.finish().unwrap();
+    assert_eq!(again.decrypt(&PBES2Decryptor::new(&pw)).unwrap(), CONTENT);
+    let mut scratch = [0u8; 128];
+    let wrapped =
+        EncryptedData::encrypt_content_info(&ID_DATA, CONTENT, encryptor(&pw, &mut scratch))
+            .unwrap();
+    let info = ContentInfo::from_ber(&wrapped, &mut []).unwrap();
+    assert_eq!(info.encrypted_data().unwrap().decrypt(&PBES2Decryptor::new(&pw)).unwrap(), CONTENT);
 
     // Another password, and a limit below the count: nothing is left in the buffer.
     let mut plain = [0xAAu8; 128];

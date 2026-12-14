@@ -98,6 +98,20 @@ impl<'a> CertReqMsgBuilder<'a> {
         Ok(encode_to_slice(&self.message(popo), out)?.len())
     }
 
+    /// As [`encode_out`](Self::encode_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`encode_out`](Self::encode_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encode(
+        &self,
+        popo: Option<ProofOfPossession<'a>>,
+    ) -> Result<alloc::vec::Vec<u8>, CRMFError> {
+        use crate::asn1::Encode;
+        let capacity = self.message(popo.clone()).encoded_len()?;
+        crate::operator::written(capacity, |out| self.encode_out(popo, out))
+    }
+
     /// Writes the request with `raVerified` as its proof, for an RA that has checked
     /// possession itself (RFC 4211 Section 4).
     ///
@@ -105,6 +119,15 @@ impl<'a> CertReqMsgBuilder<'a> {
     /// As [`encode_out`](Self::encode_out).
     pub fn ra_verified_out(&self, out: &mut [u8]) -> Result<usize, CRMFError> {
         self.encode_out(Some(ProofOfPossession::RAVerified(Null)), out)
+    }
+
+    /// As [`ra_verified_out`](Self::ra_verified_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`ra_verified_out`](Self::ra_verified_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn ra_verified(&self) -> Result<alloc::vec::Vec<u8>, CRMFError> {
+        self.encode(Some(ProofOfPossession::RAVerified(Null)))
     }
 
     /// Signs the request with `signer`, over the private key of the template's public key,
@@ -207,6 +230,37 @@ impl<'a> CertReqMsgBuilder<'a> {
         self.sign_input_out(AuthInfo::Sender(sender), signer, out)
     }
 
+    /// As [`sign_as_sender_out`](Self::sign_as_sender_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`sign_as_sender_out`](Self::sign_as_sender_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn sign_as_sender<S: ContentSigner>(
+        &self,
+        sender: GeneralName<'_>,
+        signer: S,
+    ) -> Result<alloc::vec::Vec<u8>, CRMFError> {
+        use crate::asn1::Encode;
+        let capacity = self.input_capacity(sender.encoded_len()?, &signer)?;
+        crate::operator::written(capacity, |out| self.sign_as_sender_out(sender, signer, out))
+    }
+
+    /// A length that serves a request signed over a `poposkInput` whose `authInfo` is of
+    /// `auth_info_len` octets: the input is signed in the buffer and is in the message too.
+    #[cfg(feature = "alloc")]
+    fn input_capacity<S: ContentSigner>(
+        &self,
+        auth_info_len: usize,
+        signer: &S,
+    ) -> Result<usize, CRMFError> {
+        use crate::asn1::Encode;
+        let message = self.message(None).encoded_len()?;
+        // The public key is in the message's template already; 16 covers the input's
+        // headers.
+        let input = message.saturating_add(auth_info_len).saturating_add(16);
+        Ok(crate::operator::signed_capacity(input, signer, message.saturating_add(input))?)
+    }
+
     /// Signs the request with `signer` where the template has the public key and no
     /// subject, and the requester shares a secret with the CA: the signature is over a
     /// `poposkInput` that carries `mac`'s MAC over the DER of the public key (RFC 4211
@@ -248,5 +302,34 @@ impl<'a> CertReqMsgBuilder<'a> {
         let value = BitString::new(0, value.get(..staged?).unwrap_or_default())?;
         let mac = crate::crmf::pop::PKMACValue { alg_id, value };
         self.sign_input_out(AuthInfo::PublicKeyMAC(mac), signer, out)
+    }
+
+    /// As [`sign_with_public_key_mac_out`](Self::sign_with_public_key_mac_out), into a
+    /// buffer sized here.
+    ///
+    /// # Errors
+    /// As [`sign_with_public_key_mac_out`](Self::sign_with_public_key_mac_out), less the
+    /// buffer's.
+    #[cfg(all(feature = "mac", feature = "alloc"))]
+    pub fn sign_with_public_key_mac<'s, M, S>(
+        &self,
+        mac: M,
+        signer: S,
+    ) -> Result<alloc::vec::Vec<u8>, CRMFError>
+    where
+        M: crate::operator::mac::MACCalculator<'s>,
+        S: ContentSigner,
+    {
+        use crate::asn1::Encode;
+        // A `PKMACValue`: the identifier, and the MAC in a BIT STRING.
+        let auth_info = mac
+            .algorithm_identifier()
+            .encoded_len()?
+            .saturating_add(crate::operator::mac::MAX_MAC_LEN)
+            .saturating_add(16);
+        let capacity = self.input_capacity(auth_info, &signer)?;
+        crate::operator::written(capacity, |out| {
+            self.sign_with_public_key_mac_out(mac, signer, out)
+        })
     }
 }

@@ -178,6 +178,15 @@ impl<'a> Certificate<'a> {
     pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
     }
+
+    /// The DER encoding: [`encode_out`](Self::encode_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
+    }
 }
 
 /// `TBSCertificate` (RFC 5280 Section 4.1), the part the CA signs.
@@ -291,6 +300,15 @@ impl<'a> TBSCertificate<'a> {
     /// nothing written, or a value cannot be encoded.
     pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
+    }
+
+    /// The DER encoding: [`encode_out`](Self::encode_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
     }
 }
 
@@ -484,6 +502,47 @@ impl SubjectPublicKeyInfo<'_> {
     /// As [`SubjectPublicKey::from_spki`].
     pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PKIXError> {
         K::from_spki(self)
+    }
+
+    /// The length of the DER encoding, for sizing [`encode_out`](Self::encode_out)'s buffer.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    pub fn encoded_len(&self) -> Result<usize, PKIXError> {
+        encoded_len(self)
+    }
+
+    /// Writes the DER encoding into the front of `out`, zeroized first, and returns its
+    /// length.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if `out` is shorter than [`encoded_len`](Self::encoded_len), with
+    /// nothing written, or a value cannot be encoded.
+    pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        encode_out(self, out)
+    }
+
+    /// The DER encoding: [`encode_out`](Self::encode_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
+    }
+}
+
+impl<'a> SubjectPublicKeyInfo<'a> {
+    /// Decodes a DER `SubjectPublicKeyInfo`, the whole of `der`: a public key as a file
+    /// holds it.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] for anything the strict DER rules refuse and trailing bytes.
+    pub fn from_der(der: &'a [u8]) -> Result<Self, PKIXError> {
+        let mut reader = SliceReader::new(der, &Config::DER);
+        let info = reader.read::<Self>()?;
+        reader.finish()?;
+        Ok(info)
     }
 }
 

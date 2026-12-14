@@ -148,6 +148,15 @@ impl<'a> TBSCertList<'a> {
     pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
     }
+
+    /// The DER encoding: [`encode_out`](Self::encode_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
+    }
 }
 
 impl<'a> CertificateList<'a> {
@@ -248,6 +257,15 @@ impl<'a> CertificateList<'a> {
     /// value cannot be encoded.
     pub fn encode_out(&self, out: &mut [u8]) -> Result<usize, PKIXError> {
         encode_out(self, out)
+    }
+
+    /// The DER encoding: [`encode_out`](Self::encode_out) into a buffer sized here.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, PKIXError> {
+        Ok(crate::asn1::encode_to_vec(self)?)
     }
 
     /// Checks the signature with a verifier from `provider`, which holds the CRL issuer's

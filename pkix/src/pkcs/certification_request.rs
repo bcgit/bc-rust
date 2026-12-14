@@ -293,6 +293,26 @@ impl<'a> CertificationRequestBuilder<'a> {
         Ok(self)
     }
 
+    /// As [`with_extension_request`](Self::with_extension_request), with `scratch` a `Vec`
+    /// made the length the attribute needs: an empty one will do. What it held is
+    /// overwritten.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if a value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn with_extension_request_vec_backed(
+        self,
+        extensions: &Extensions<'_>,
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        // The extensions in a SET, an attribute and a SET: three headers and the type.
+        let len = crate::asn1::Encode::encoded_len(extensions)?.saturating_add(64);
+        if scratch.len() < len {
+            scratch.resize(len, 0);
+        }
+        self.with_extension_request(extensions, scratch)
+    }
+
     /// Signs the request information with `signer`, over the subject's private key, and
     /// writes the DER `CertificationRequest` into the front of `out`, zeroized first and
     /// left so on every error, returning its length. `out` must hold the request plus

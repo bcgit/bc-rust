@@ -128,6 +128,34 @@ impl<'a> PolicyQualifierInfo<'a> {
         })
     }
 
+    /// As [`from_cps_uri`](Self::from_cps_uri), with `scratch` a `Vec` made the length the
+    /// qualifier needs: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if the value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn from_cps_uri_vec_backed(
+        uri: &IA5String<'_>,
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        scratch.resize(crate::asn1::Encode::encoded_len(uri)?, 0);
+        Self::from_cps_uri(uri, scratch)
+    }
+
+    /// As [`from_user_notice`](Self::from_user_notice), with `scratch` a `Vec` made the
+    /// length the qualifier needs: an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if the value cannot be encoded.
+    #[cfg(feature = "alloc")]
+    pub fn from_user_notice_vec_backed(
+        notice: &UserNotice<'_>,
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        scratch.resize(crate::asn1::Encode::encoded_len(notice)?, 0);
+        Self::from_user_notice(notice, scratch)
+    }
+
     /// The URI of a CPS pointer qualifier; `None` for another kind.
     ///
     /// # Errors
