@@ -160,7 +160,7 @@ pub const fn decode_out_len(input_len: usize) -> usize {
 
 /// Return type for errors relating to Base64 encoding and decoding. Implements
 /// [`core::error::Error`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Base64Error {
     /// The [`Base64Decoder::do_update`] method must not be called on a block that contains padding.
     /// If this error is returned, then the provided input has not been processed and the caller must instead
