@@ -470,7 +470,7 @@ impl<'a> EnvelopedData<'a> {
     /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] for a key agreement entry
     /// whose version is not 3 or whose originator key is not whole octets and a password
     /// entry whose version is not 0, and [`RecipientInfo::kem`]'s for a KEM entry;
-    /// [`CMSError::X509`] with `PKIXError::AlgorithmMismatch` for a password entry that
+    /// [`CMSError::PKIX`] with `PKIXError::AlgorithmMismatch` for a password entry that
     /// names no key derivation, and with `SymmetricCipherError::DecryptionFailed`, a wrong
     /// password's error, for one whose key is not a key of the content cipher; and the
     /// unwrapper's, the provider's and the decryptor's errors.

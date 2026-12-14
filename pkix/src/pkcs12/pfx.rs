@@ -587,7 +587,7 @@ impl<'a> PFX<'a> {
     ///
     /// # Errors
     /// [`PKCS12Error::NoMAC`] if there is none, [`PKCS12Error::NotPasswordIntegrity`] if
-    /// the content is not data, and as [`PKCS12Error::Operator`]:
+    /// the content is not data, and as [`PKCS12Error::PKIX`]:
     /// [`PKIXError::MAC`] if the MAC does not verify, which is how a wrong password shows,
     /// [`PKIXError::AlgorithmMismatch`] for an algorithm not served (SHA-512/224 and
     /// SHA-512/256 among them) or a count of zero, and
@@ -956,7 +956,7 @@ impl<'a> SafeContents<'a> {
     /// # Errors
     /// [`PKCS12Error::TypeMismatch`] if the encrypted content is not data or is not in the
     /// file, and those of [`PasswordDecryptor::decrypt_out`], as
-    /// [`PKCS12Error::Operator`].
+    /// [`PKCS12Error::PKIX`].
     pub fn decrypt_out(
         encrypted: &EncryptedData<'_>,
         decryptor: &impl PasswordDecryptor,

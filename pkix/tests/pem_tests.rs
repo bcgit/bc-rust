@@ -65,9 +65,13 @@ fn the_allocating_forms_agree() {
     let der = hex(KEY_DER);
     assert_eq!(pem::encode(label::PRIVATE_KEY, &der).unwrap(), KEY_PEM);
     assert_eq!(pem::parse(KEY_PEM.as_bytes()).unwrap().decode().unwrap(), der);
-    assert!(matches!(pem::encode("CMS ", &der), Err(PEMError::InvalidLabel)));
+    assert_eq!(pem::encode("CMS ", &der), Err(PEMError::InvalidLabel));
     let block = pem::parse(b"-----BEGIN CMS-----\nAAA*\n-----END CMS-----\n").unwrap();
     assert!(matches!(block.decode(), Err(PEMError::Base64(_))));
+    // The base64 error is the cause a chain of errors shows.
+    let error = block.decode().unwrap_err();
+    assert!(core::error::Error::source(&error).is_some());
+    assert!(core::error::Error::source(&PEMError::NoBlock).is_none());
 }
 
 #[test]

@@ -140,7 +140,7 @@ impl<'a> CertReqMsgBuilder<'a> {
     ///
     /// # Errors
     /// [`CRMFError::InvalidForCreation`] if the template lacks the subject or the public
-    /// key, [`CRMFError::Operator`] from the signer, and [`CRMFError::ASN1`] if `out` is too
+    /// key, [`CRMFError::PKIX`] from the signer, and [`CRMFError::ASN1`] if `out` is too
     /// small.
     pub fn sign_out<S: ContentSigner>(
         &self,

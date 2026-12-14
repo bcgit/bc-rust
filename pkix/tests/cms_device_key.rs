@@ -155,11 +155,11 @@ fn the_digest_is_the_signers_at_run_time() {
         let mut out = [0u8; 1024];
         added.and_then(|()| builder.finish_out(&mut out)).unwrap_err()
     };
-    assert_eq!(refused(Digest::Failing), CMSError::X509(PKIXError::AlgorithmMismatch));
+    assert_eq!(refused(Digest::Failing), CMSError::PKIX(PKIXError::AlgorithmMismatch));
     for len in [0, MAX_DIGEST_LEN + 1, 100] {
         assert!(matches!(
             refused(Digest::OfLength(len)),
-            CMSError::X509(PKIXError::InvalidForCreation(_))
+            CMSError::PKIX(PKIXError::InvalidForCreation(_))
         ));
     }
 }

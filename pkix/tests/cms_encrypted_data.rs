@@ -75,7 +75,7 @@ fn encrypted_data_round_trips() {
     let limited = PBES2Decryptor::new(&pw).with_max_iterations(999);
     assert!(matches!(
         data.decrypt_out(&limited, &mut plain),
-        Err(CMSError::X509(PKIXError::NotAcceptedByPolicy))
+        Err(CMSError::PKIX(PKIXError::NotAcceptedByPolicy))
     ));
     assert_eq!(plain, [0u8; 128]);
 }

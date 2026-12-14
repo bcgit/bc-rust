@@ -18,8 +18,8 @@ pub enum TSPError {
     ASN1(Asn1Error),
     /// The token's signed-data was refused by the `cms` module.
     CMS(CMSError),
-    /// The TSA's certificate was refused by the `x509` module.
-    X509(PKIXError),
+    /// The TSA's certificate was refused, or an operator was.
+    PKIX(PKIXError),
     /// A value RFC 3161 does not allow in a message being created; the text says which.
     InvalidForCreation(&'static str),
     /// The response's status is neither `granted` nor `grantedWithMods`; its `failInfo` and
@@ -71,7 +71,7 @@ impl core::fmt::Display for TSPError {
         f.write_str(match self {
             TSPError::ASN1(e) => return write!(f, "ASN.1: {e}"),
             TSPError::CMS(e) => return write!(f, "{e}"),
-            TSPError::X509(e) => return write!(f, "{e}"),
+            TSPError::PKIX(e) => return write!(f, "{e}"),
             TSPError::InvalidForCreation(what) => return write!(f, "cannot be created: {what}"),
             TSPError::NotGranted(status) => return write!(f, "not granted: {status:?}"),
             TSPError::Signature(e) => return write!(f, "signature: {e}"),
@@ -100,7 +100,7 @@ impl core::error::Error for TSPError {
         match self {
             TSPError::ASN1(e) => Some(e),
             TSPError::CMS(e) => Some(e),
-            TSPError::X509(e) => Some(e),
+            TSPError::PKIX(e) => Some(e),
             TSPError::Signature(e) => Some(e),
             _ => None,
         }
@@ -135,7 +135,7 @@ impl From<PKIXError> for TSPError {
         match e {
             PKIXError::ASN1(e) => TSPError::ASN1(e),
             PKIXError::Signature(e) => TSPError::Signature(e),
-            other => TSPError::X509(other),
+            other => TSPError::PKIX(other),
         }
     }
 }

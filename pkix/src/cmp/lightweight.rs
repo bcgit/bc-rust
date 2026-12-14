@@ -408,8 +408,8 @@ pub fn error_body<'a>(error: &CMPError, scratch: &'a mut [u8; 8]) -> Result<PKIB
     let bits = match error {
         CMPError::Validation { fail_info, .. } => *fail_info,
         CMPError::ASN1(_) => PKIFailureInfo::badDataFormat,
-        CMPError::Operator(crate::PKIXError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
-        CMPError::Operator(_) | CMPError::NotProtected => PKIFailureInfo::badMessageCheck,
+        CMPError::PKIX(crate::PKIXError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
+        CMPError::PKIX(_) | CMPError::NotProtected => PKIFailureInfo::badMessageCheck,
         _ => PKIFailureInfo::systemFailure,
     };
     let fail_info = PKIFailureInfo::from_bits(bits, scratch)?;

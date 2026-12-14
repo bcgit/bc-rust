@@ -422,7 +422,7 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     /// the whole-buffer API, [`CMSError::ASN1`] with `InsufficientSize` if the attributes
     /// are not DER and `out` has no room for their DER form after
     /// [`MAX_STREAM_FINAL_LEN`] octets, and
-    /// [`CMSError::X509`] if the tag does not verify. `out` is left zeroized.
+    /// [`CMSError::PKIX`] if the tag does not verify. `out` is left zeroized.
     pub fn finish_out<S: AEADDecryptStream>(
         &self,
         stream: S,

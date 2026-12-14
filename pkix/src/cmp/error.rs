@@ -10,8 +10,8 @@ pub enum CMPError {
     /// The ASN.1 layer refused the encoding, a value broke one of the syntax's constraints,
     /// or an output buffer was too small.
     ASN1(Asn1Error),
-    /// A signer, verifier or MAC operator refused, or the protection did not verify.
-    Operator(PKIXError),
+    /// A signer, verifier or MAC operator refused, or a MAC did not verify.
+    PKIX(PKIXError),
     /// A value RFC 9810 does not allow in a message being created; the text says which.
     InvalidForCreation(&'static str),
     /// The message has no protection, or no `protectionAlg` to check it under.
@@ -31,13 +31,16 @@ pub enum CMPError {
     Waiting,
     /// The random number generator failed.
     RNG(bouncycastle_core::errors::RNGError),
+    /// The signature did not verify, or could not be made.
+    Signature(bouncycastle_core::errors::SignatureError),
 }
 
 impl core::fmt::Display for CMPError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             CMPError::ASN1(e) => write!(f, "ASN.1: {e}"),
-            CMPError::Operator(e) => write!(f, "operator: {e}"),
+            CMPError::PKIX(e) => write!(f, "{e}"),
+            CMPError::Signature(e) => write!(f, "signature: {e}"),
             CMPError::InvalidForCreation(what) => write!(f, "cannot be created: {what}"),
             CMPError::NotProtected => f.write_str("the message is not protected"),
             CMPError::Validation { what, .. } => write!(f, "not valid: {what}"),
@@ -52,7 +55,8 @@ impl core::error::Error for CMPError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             CMPError::ASN1(e) => Some(e),
-            CMPError::Operator(e) => Some(e),
+            CMPError::PKIX(e) => Some(e),
+            CMPError::Signature(e) => Some(e),
             CMPError::RNG(e) => Some(e),
             _ => None,
         }
@@ -72,12 +76,13 @@ impl From<ValueError> for CMPError {
     }
 }
 
-/// An operator's ASN.1 error is the module's; the rest are the operator's.
+/// An operator's ASN.1 and signature errors are the module's; the rest are the operator's.
 impl From<PKIXError> for CMPError {
     fn from(e: PKIXError) -> Self {
         match e {
             PKIXError::ASN1(e) => CMPError::ASN1(e),
-            e => CMPError::Operator(e),
+            PKIXError::Signature(e) => CMPError::Signature(e),
+            e => CMPError::PKIX(e),
         }
     }
 }

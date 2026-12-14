@@ -174,7 +174,7 @@ where
     assert_eq!(open(message, &wrap, &AESInputDecryptorProvider::new()).unwrap(), content);
     // Another key-encryption key does not unwrap the content key.
     let error = open(message, &key_wrap(1), &AESInputDecryptorProvider::new()).unwrap_err();
-    assert!(matches!(error, CMSError::X509(PKIXError::Cipher(_))), "{error:?}");
+    assert!(matches!(error, CMSError::PKIX(PKIXError::Cipher(_))), "{error:?}");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn what_cannot_be_built_or_opened_is_refused() {
     let at = message.windows(11).position(|w| w == cbc).unwrap();
     message[at + 10] = 0x03;
     let error = open(&message, &wrap, &AESInputDecryptorProvider::new()).unwrap_err();
-    assert!(matches!(error, CMSError::X509(PKIXError::AlgorithmMismatch)), "{error:?}");
+    assert!(matches!(error, CMSError::PKIX(PKIXError::AlgorithmMismatch)), "{error:?}");
 
     // A key-encryption algorithm that is not the unwrapper's: id-aes128-wrap made
     // id-aes192-wrap.
@@ -316,7 +316,7 @@ fn what_cannot_be_built_or_opened_is_refused() {
     let at = message.windows(11).position(|w| w == wrap_oid).unwrap();
     message[at + 10] = 0x19;
     let error = open(&message, &wrap, &AESInputDecryptorProvider::new()).unwrap_err();
-    assert!(matches!(error, CMSError::X509(PKIXError::AlgorithmMismatch)), "{error:?}");
+    assert!(matches!(error, CMSError::PKIX(PKIXError::AlgorithmMismatch)), "{error:?}");
 }
 
 /// An originator's certificates and CRLs are read in the order the message has them.

@@ -148,7 +148,7 @@ impl<'a> TimeStampToken<'a> {
     /// taken from the token is given here as [`Certificate::encode_out`] writes it.
     ///
     /// # Errors
-    /// [`TSPError::X509`] or [`TSPError::ASN1`] if the certificate does not decode,
+    /// [`TSPError::PKIX`] or [`TSPError::ASN1`] if the certificate does not decode,
     /// [`TSPError::ExtendedKeyUsage`], [`TSPError::MissingSigningCertificate`],
     /// [`TSPError::SigningCertificateMismatch`], [`TSPError::CertificateHashAlgorithm`],
     /// those of [`signing_certificate`](Self::signing_certificate), and those of
@@ -176,7 +176,7 @@ impl<'a> TimeStampToken<'a> {
     /// # Errors
     /// Those of [`verify`](Self::verify), and of
     /// [`AnyKeyVerifierProvider::from_certificate`](crate::operator::AnyKeyVerifierProvider::from_certificate)
-    /// as [`TSPError::X509`].
+    /// as [`TSPError::PKIX`].
     #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
     pub fn verify_by_certificate(&self, tsa_certificate: &[u8]) -> Result<(), TSPError> {
         let certificate = Certificate::from_der(tsa_certificate)?;

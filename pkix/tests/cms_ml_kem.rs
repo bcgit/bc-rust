@@ -335,7 +335,7 @@ fn enveloped_data_round_trips_at_each_parameter_set() {
     let (_, other) = MLKEM1024PrivateKey::generate(&mut rng).unwrap();
     assert!(matches!(
         open(&message, &KEM_AESKeyUnwrapper::new(&other)),
-        Err(CMSError::X509(PKIXError::Cipher(_)))
+        Err(CMSError::PKIX(PKIXError::Cipher(_)))
     ));
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
     let key_wrap = AESKeyWrap::<16>::from_key_material(&kek).unwrap();
@@ -458,7 +458,7 @@ fn the_unwrapper_follows_the_message() {
         assert_eq!(open(message, &unwrapper).unwrap(), CONTENT);
     }
 
-    let refused = Err(CMSError::X509(PKIXError::NotAcceptedByPolicy));
+    let refused = Err(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
     let kdfs = [operator_oid::ID_ALG_HKDF_WITH_SHA256];
     let by_kdf = KEM_AESKeyUnwrapper::new(&sk).with_policy(KEMUnwrapPolicy::new().kdfs(&kdfs));
     assert_eq!(open(&sha256_128, &by_kdf).unwrap(), CONTENT);
@@ -476,7 +476,7 @@ fn the_unwrapper_follows_the_message() {
     // Another KEM's key, a kekLength that is not the key wrap's, and algorithms it does not
     // have are mismatches; RFC 9936 Appendix C's recipient unwraps.
     let (_, other) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
-    let mismatch = Err(CMSError::X509(PKIXError::AlgorithmMismatch));
+    let mismatch = Err(CMSError::PKIX(PKIXError::AlgorithmMismatch));
     assert_eq!(open(&sha256_128, &KEM_AESKeyUnwrapper::new(&other)), mismatch);
 
     let info = ContentInfo::from_ber(&sha256_128, &mut []).unwrap();

@@ -1,6 +1,6 @@
 //! The object identifiers of RFC 9810, arc by arc, and the errors' text.
 
-use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Error as Asn1Error, ErrorKind};
 use bouncycastle_pkix::cmp::{CMPError, PKIFailureInfo, oid};
@@ -62,8 +62,14 @@ fn errors_say_what_they_are() {
     let error = CMPError::ASN1(asn1.clone());
     assert_eq!(error.to_string(), format!("ASN.1: {asn1}"));
     assert!(error.source().is_some());
-    let error = CMPError::Operator(PKIXError::AlgorithmMismatch);
-    assert_eq!(error.to_string(), format!("operator: {}", PKIXError::AlgorithmMismatch));
+    let error = CMPError::PKIX(PKIXError::AlgorithmMismatch);
+    assert_eq!(error.to_string(), PKIXError::AlgorithmMismatch.to_string());
+    assert!(error.source().is_some());
+    // A signature that fails is the module's, from an operator as from a key.
+    let failed = || SignatureError::SignatureVerificationFailed;
+    let error = CMPError::from(PKIXError::Signature(failed()));
+    assert_eq!(error, CMPError::Signature(failed()));
+    assert_eq!(error.to_string(), format!("signature: {}", failed()));
     assert!(error.source().is_some());
     let error = CMPError::RNG(RNGError::GenericError("x"));
     assert!(error.to_string().starts_with("RNG: "));
@@ -73,6 +79,6 @@ fn errors_say_what_they_are() {
     assert_eq!(CMPError::from(PKIXError::ASN1(asn1.clone())), CMPError::ASN1(asn1));
     assert_eq!(
         CMPError::from(PKIXError::AlgorithmMismatch),
-        CMPError::Operator(PKIXError::AlgorithmMismatch)
+        CMPError::PKIX(PKIXError::AlgorithmMismatch)
     );
 }

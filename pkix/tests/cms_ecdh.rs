@@ -206,7 +206,7 @@ fn openssl_messages_open() {
     let message = der(OPENSSL_SHA1, label::CMS);
     assert_eq!(
         open(&message, &rid, &unwrapper).err(),
-        Some(CMSError::X509(PKIXError::AlgorithmMismatch))
+        Some(CMSError::PKIX(PKIXError::AlgorithmMismatch))
     );
 
     // A policy: the scheme and the key wrap are each held to its list.
@@ -216,7 +216,7 @@ fn openssl_messages_open() {
     let (aes128, aes256) = ([operator_oid::ID_AES128_WRAP], [operator_oid::ID_AES256_WRAP]);
     let with =
         |policy| open(&message, &rid, &KeyAgreeRecipientKeyUnwrapper::new(&sk).with_policy(policy));
-    let refused = Some(CMSError::X509(PKIXError::NotAcceptedByPolicy));
+    let refused = Some(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
     assert_eq!(with(KeyAgreeUnwrapPolicy::default()).unwrap(), CONTENT);
     assert_eq!(
         with(KeyAgreeUnwrapPolicy::new().schemes(&sha256).key_wraps(&aes128)).unwrap(),
@@ -230,7 +230,7 @@ fn openssl_messages_open() {
     let (_, other) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     assert!(matches!(
         open(&message, &rid, &KeyAgreeRecipientKeyUnwrapper::new(&other)),
-        Err(CMSError::X509(PKIXError::Cipher(_)))
+        Err(CMSError::PKIX(PKIXError::Cipher(_)))
     ));
 
     // Authenticated-enveloped-data, SHA-512 and AES-256-GCM.

@@ -200,7 +200,7 @@ impl<'a, H> TimeStampTokenBuilder<'a, H> {
     /// # Errors
     /// [`TSPError::InvalidForCreation`] if the `TSTInfo` is not version 1,
     /// [`TSPError::ExtendedKeyUsage`] if the certificate is not a TSA's
-    /// ([`check_tsa_certificate`]), [`TSPError::X509`] or [`TSPError::ASN1`] if it does not
+    /// ([`check_tsa_certificate`]), [`TSPError::PKIX`] or [`TSPError::ASN1`] if it does not
     /// decode, [`TSPError::ASN1`] if `out` is too small, and the signer's own.
     pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, TSPError>
     where

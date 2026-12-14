@@ -11,7 +11,7 @@ pub enum PKCS12Error {
     ASN1(Asn1Error),
     /// A MAC or encryption operator refused, the MAC did not verify, or a decryption
     /// failed: a wrong password is reported here.
-    Operator(PKIXError),
+    PKIX(PKIXError),
     /// A value that cannot go into a file being created; the text says which.
     InvalidForCreation(&'static str),
     /// `version` is not 3.
@@ -53,7 +53,7 @@ impl From<PKIXError> for PKCS12Error {
     fn from(e: PKIXError) -> Self {
         match e {
             PKIXError::ASN1(e) => PKCS12Error::ASN1(e),
-            e => PKCS12Error::Operator(e),
+            e => PKCS12Error::PKIX(e),
         }
     }
 }
@@ -62,7 +62,7 @@ impl core::fmt::Display for PKCS12Error {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             PKCS12Error::ASN1(e) => write!(f, "ASN.1: {e}"),
-            PKCS12Error::Operator(e) => write!(f, "{e}"),
+            PKCS12Error::PKIX(e) => write!(f, "{e}"),
             PKCS12Error::InvalidForCreation(what) => write!(f, "not valid in a new file: {what}"),
             PKCS12Error::UnsupportedVersion => f.write_str("the PFX version is not 3"),
             PKCS12Error::NotPasswordIntegrity => {
@@ -86,7 +86,7 @@ impl core::error::Error for PKCS12Error {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             PKCS12Error::ASN1(e) => Some(e),
-            PKCS12Error::Operator(e) => Some(e),
+            PKCS12Error::PKIX(e) => Some(e),
             _ => None,
         }
     }

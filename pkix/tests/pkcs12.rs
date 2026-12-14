@@ -31,7 +31,7 @@ fn hex(text: &str) -> Vec<u8> {
 }
 
 fn operator(e: PKIXError) -> PKCS12Error {
-    PKCS12Error::Operator(e)
+    PKCS12Error::PKIX(e)
 }
 
 const MAC_FAILED: PKIXError =
@@ -422,7 +422,7 @@ fn what_cannot_be_written_or_read() {
     let mut params = [0u8; 128];
     assert_eq!(
         PKCS12_PBMAC1::<SHA256>::new(&password, &[1; 8], 0, &mut params).err(),
-        Some(PKCS12Error::Operator(PKIXError::InvalidForCreation(too_few)))
+        Some(PKCS12Error::PKIX(PKIXError::InvalidForCreation(too_few)))
     );
     assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[], 1000, &mut params).is_err());
     assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[1; 8], 99, &mut params).is_err());

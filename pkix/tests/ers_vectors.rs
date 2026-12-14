@@ -88,7 +88,7 @@ fn the_test_tool_records_verify() {
                     ("1Chain2ATS/testRenewal.ers", 1) => {
                         assert_eq!(
                             verified,
-                            Err(TSPError::CMS(CMSError::X509(PKIXError::NotAcceptedByPolicy))),
+                            Err(TSPError::CMS(CMSError::PKIX(PKIXError::NotAcceptedByPolicy))),
                             "{record_name}"
                         );
                         let allowing = AnyKeyVerifierProvider::from_certificate(&certificate)

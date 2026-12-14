@@ -81,7 +81,7 @@ fn a_full_template_is_signed_over_cert_req() {
     let (other, _) = key_pair();
     assert_eq!(
         request.verify_pop_signature(&KeyVerifierProvider::new(&other)),
-        Err(CRMFError::Operator(PKIXError::Signature(SignatureError::SignatureVerificationFailed)))
+        Err(CRMFError::Signature(SignatureError::SignatureVerificationFailed))
     );
     let mut changed = der.clone();
     let at = changed.windows(11).position(|w| w == b"example.org").unwrap();
@@ -89,7 +89,7 @@ fn a_full_template_is_signed_over_cert_req() {
     let request = CertReqMsg::from_der(&changed).unwrap();
     assert_eq!(
         request.verify_pop_signature(&KeyVerifierProvider::new(&pk)),
-        Err(CRMFError::Operator(PKIXError::Signature(SignatureError::SignatureVerificationFailed)))
+        Err(CRMFError::Signature(SignatureError::SignatureVerificationFailed))
     );
 
     // `sign_out` writes the same message, and reports a buffer that is too small zeroized.
@@ -182,7 +182,7 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
                 &provider,
                 &PasswordMACVerifierProvider::new(&other)
             ),
-            Err(CRMFError::Operator(PKIXError::MAC(
+            Err(CRMFError::PKIX(PKIXError::MAC(
                 bouncycastle_core::errors::MACError::VerificationFailed
             )))
         );
@@ -193,9 +193,7 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
                 &KeyVerifierProvider::new(&other_pk),
                 &PasswordMACVerifierProvider::new(&password)
             ),
-            Err(CRMFError::Operator(PKIXError::Signature(
-                SignatureError::SignatureVerificationFailed
-            )))
+            Err(CRMFError::Signature(SignatureError::SignatureVerificationFailed))
         );
     }
 }
@@ -316,7 +314,7 @@ fn an_input_that_does_not_fit_the_template_is_refused() {
     pop.signature = BitString::new(1, &padded).unwrap();
     assert_eq!(
         odd.verify_pop_signature(&provider),
-        Err(CRMFError::Operator(PKIXError::UnusedBitsInSignature))
+        Err(CRMFError::PKIX(PKIXError::UnusedBitsInSignature))
     );
 
     // A request built and not decoded has no signed bytes to verify over.
@@ -325,7 +323,7 @@ fn an_input_that_does_not_fit_the_template_is_refused() {
     pop.poposk_input.as_mut().unwrap().raw = &[];
     assert_eq!(
         built.verify_pop_signature(&provider),
-        Err(CRMFError::Operator(PKIXError::NoSignedBytes))
+        Err(CRMFError::PKIX(PKIXError::NoSignedBytes))
     );
 }
 

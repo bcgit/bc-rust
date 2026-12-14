@@ -14,7 +14,7 @@ pub enum CMSError {
     ASN1(Asn1Error),
     /// A certificate inside the message, or the signature value's conversion, was refused by
     /// the certificate crate.
-    X509(PKIXError),
+    PKIX(PKIXError),
     /// The `ContentInfo` is not signed-data (RFC 5652 Section 5.1).
     NotSignedData,
     /// The `ContentInfo` is not enveloped-data (RFC 5652 Section 6.1).
@@ -78,7 +78,7 @@ impl core::fmt::Display for CMSError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str(match self {
             CMSError::ASN1(e) => return write!(f, "ASN.1: {e}"),
-            CMSError::X509(e) => return write!(f, "{e}"),
+            CMSError::PKIX(e) => return write!(f, "{e}"),
             CMSError::MissingAttribute(name) => return write!(f, "no {name} attribute"),
             CMSError::Signature(e) => return write!(f, "signature: {e}"),
             CMSError::NotSignedData => "not signed-data",
@@ -110,7 +110,7 @@ impl core::error::Error for CMSError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             CMSError::ASN1(e) => Some(e),
-            CMSError::X509(e) => Some(e),
+            CMSError::PKIX(e) => Some(e),
             CMSError::Signature(e) => Some(e),
             _ => None,
         }
@@ -135,7 +135,7 @@ impl From<PKIXError> for CMSError {
         match e {
             PKIXError::Signature(e) => CMSError::Signature(e),
             PKIXError::ASN1(e) => CMSError::ASN1(e),
-            other => CMSError::X509(other),
+            other => CMSError::PKIX(other),
         }
     }
 }

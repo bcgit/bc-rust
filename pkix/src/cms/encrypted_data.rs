@@ -49,7 +49,7 @@ impl EncryptedData<'_> {
     ///
     /// # Errors
     /// [`CMSError::NoEncryptedContent`] if the content is not in the message, and those of
-    /// [`PasswordDecryptor::decrypt_out`], as [`CMSError::X509`].
+    /// [`PasswordDecryptor::decrypt_out`], as [`CMSError::PKIX`].
     pub fn decrypt_out(
         &self,
         decryptor: &impl PasswordDecryptor,
@@ -119,7 +119,7 @@ impl EncryptedData<'_> {
     ///
     /// # Errors
     /// [`CMSError::ASN1`] if `out` is too small, and the encryptor's errors, as
-    /// [`CMSError::X509`].
+    /// [`CMSError::PKIX`].
     pub fn encrypt_out<'s>(
         content_type: &OID<'_>,
         content: &[u8],

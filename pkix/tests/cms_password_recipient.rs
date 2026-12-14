@@ -452,7 +452,7 @@ fn an_authenticated_enveloped_message_opens() {
     let pw = password(b"Secret");
     assert_eq!(
         enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider, &mut out),
-        Err(CMSError::X509(FAILED))
+        Err(CMSError::PKIX(FAILED))
     );
 }
 
@@ -472,7 +472,7 @@ fn the_stream_readers_find_the_password_recipient() {
         assert!(header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider).is_ok());
         assert_eq!(
             header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&wrong), &provider).err(),
-            Some(CMSError::X509(FAILED))
+            Some(CMSError::PKIX(FAILED))
         );
     }
 
@@ -486,7 +486,7 @@ fn the_stream_readers_find_the_password_recipient() {
     assert!(header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider).is_ok());
     assert_eq!(
         header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&wrong), &provider).err(),
-        Some(CMSError::X509(FAILED))
+        Some(CMSError::PKIX(FAILED))
     );
 }
 
@@ -689,9 +689,9 @@ fn messages_decrypt_as_streams() {
         assert_eq!(stream_open_auth(&message, b"secret", feed).unwrap(), CONTENT, "{feed}");
     }
     let wrong = stream_open(&hex(BC_JAVA_TDES_KEK), b"Secret", 7).unwrap_err();
-    assert_eq!(cms_error(wrong), Some(CMSError::X509(FAILED)));
+    assert_eq!(cms_error(wrong), Some(CMSError::PKIX(FAILED)));
     let wrong = stream_open_auth(&hex(BC_JAVA_AUTH_AES_256_KEK), b"Secret", 7).unwrap_err();
-    assert_eq!(cms_error(wrong), Some(CMSError::X509(FAILED)));
+    assert_eq!(cms_error(wrong), Some(CMSError::PKIX(FAILED)));
 }
 
 #[test]
@@ -704,9 +704,9 @@ fn a_wrong_password_and_a_damaged_key_are_refused_alike() {
         let mut damaged = message.clone();
         damaged[at] ^= 1;
         assert_eq!(open(&damaged, b"secret").unwrap_err(), wrong);
-        assert!(matches!(wrong, CMSError::X509(PKIXError::Cipher(_))), "{wrong:?}");
+        assert!(matches!(wrong, CMSError::PKIX(PKIXError::Cipher(_))), "{wrong:?}");
     }
-    assert_eq!(open(&hex(OPENSSL_AES_128), b"Secret"), Err(CMSError::X509(FAILED)));
+    assert_eq!(open(&hex(OPENSSL_AES_128), b"Secret"), Err(CMSError::PKIX(FAILED)));
 }
 
 #[test]
@@ -717,7 +717,7 @@ fn the_iteration_count_is_held_to_the_maximum() {
         let limited = PBKDF2KeyUnwrapper::new(&pw).with_max_iterations(ITERATIONS - 1);
         assert_eq!(
             open_with(&message, &limited),
-            Err(CMSError::X509(PKIXError::NotAcceptedByPolicy))
+            Err(CMSError::PKIX(PKIXError::NotAcceptedByPolicy))
         );
         let limited = PBKDF2KeyUnwrapper::new(&pw).with_max_iterations(ITERATIONS);
         assert_eq!(open_with(&message, &limited).unwrap(), CONTENT);
@@ -1000,7 +1000,7 @@ fn an_entry_with_no_key_derivation_is_refused() {
     let message = hex(KEY_WRAP_SHA1);
     let with = |kdf| with_recipients(&message, &[&pwri(kdf, &wrap, &wrapped)]);
     assert_eq!(open(&with(Some(&kdf)), b"secret").unwrap(), CONTENT);
-    assert_eq!(open(&with(None), b"secret"), Err(CMSError::X509(PKIXError::AlgorithmMismatch)));
+    assert_eq!(open(&with(None), b"secret"), Err(CMSError::PKIX(PKIXError::AlgorithmMismatch)));
 }
 
 /// RFC 3211 Section 2.3.2, step 1a: a count "not valid for the CEK algorithm (eg not 16 or
@@ -1025,8 +1025,8 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     assert_eq!(open_with(&with(16), &unwrapper).unwrap(), CONTENT);
     assert_eq!(stream_key_error(&with(16), &unwrapper), None);
     for count in [5, 15, 17, 24, 28] {
-        assert_eq!(open_with(&with(count), &unwrapper), Err(CMSError::X509(FAILED)), "{count}");
-        assert_eq!(stream_key_error(&with(count), &unwrapper), Some(CMSError::X509(FAILED)));
+        assert_eq!(open_with(&with(count), &unwrapper), Err(CMSError::PKIX(FAILED)), "{count}");
+        assert_eq!(stream_key_error(&with(count), &unwrapper), Some(CMSError::PKIX(FAILED)));
     }
 
     // A key longer than any content cipher's, in a wrapped key long enough to hold it.
@@ -1037,8 +1037,8 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     };
     for count in [48, 64, 65, 80, 92] {
         let message = with_recipients(&message, &[&long_entry(count)]);
-        assert_eq!(open_with(&message, &unwrapper), Err(CMSError::X509(FAILED)), "{count}");
-        assert_eq!(stream_key_error(&message, &unwrapper), Some(CMSError::X509(FAILED)));
+        assert_eq!(open_with(&message, &unwrapper), Err(CMSError::PKIX(FAILED)), "{count}");
+        assert_eq!(stream_key_error(&message, &unwrapper), Some(CMSError::PKIX(FAILED)));
     }
 
     // A content algorithm that is not served is that, whatever the key's length: AES-128
@@ -1046,7 +1046,7 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     let cbc = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x02, 0x04, 0x10];
     let ofb = [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x01, 0x03, 0x04, 0x10];
     let unserved = patched(&message, &cbc, &ofb);
-    let mismatch = || CMSError::X509(PKIXError::AlgorithmMismatch);
+    let mismatch = || CMSError::PKIX(PKIXError::AlgorithmMismatch);
     for count in [16, 24, 64, 65, 92] {
         let message = with_recipients(&unserved, &[&long_entry(count)]);
         assert_eq!(open_with(&message, &unwrapper), Err(mismatch()), "{count}");
@@ -1061,15 +1061,15 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     };
     for count in [65, 92] {
         let message = with_recipients(&message, &[&long_auth_entry(count)]);
-        assert_eq!(open_auth(&message, &unwrapper), Err(CMSError::X509(FAILED)), "{count}");
-        assert_eq!(auth_stream_key_error(&message, &unwrapper), Some(CMSError::X509(FAILED)));
+        assert_eq!(open_auth(&message, &unwrapper), Err(CMSError::PKIX(FAILED)), "{count}");
+        assert_eq!(auth_stream_key_error(&message, &unwrapper), Some(CMSError::PKIX(FAILED)));
     }
     let with = |count| with_recipients(&message, &[&entry(&key, count)]);
     assert_eq!(open_auth(&with(16), &unwrapper).unwrap(), CONTENT);
     assert_eq!(auth_stream_key_error(&with(16), &unwrapper), None);
     for count in [5, 15, 17, 24, 28] {
-        assert_eq!(open_auth(&with(count), &unwrapper), Err(CMSError::X509(FAILED)), "{count}");
-        assert_eq!(auth_stream_key_error(&with(count), &unwrapper), Some(CMSError::X509(FAILED)));
+        assert_eq!(open_auth(&with(count), &unwrapper), Err(CMSError::PKIX(FAILED)), "{count}");
+        assert_eq!(auth_stream_key_error(&with(count), &unwrapper), Some(CMSError::PKIX(FAILED)));
     }
 
     // The AES key wrap's check is of the key and not of its length: AES-192's key wrapped
@@ -1080,8 +1080,8 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     let len = key_wrap.wrap_out(&[0x44; 24], &mut wrapped).unwrap();
     let entry = pwri(Some(&kdf), &seq(&[&oid(ID_AES128_WRAP)]), &wrapped[..len]);
     let message = with_recipients(&hex(KEY_WRAP_SHA1), &[&entry]);
-    assert_eq!(open_with(&message, &unwrapper), Err(CMSError::X509(FAILED)));
-    assert_eq!(stream_key_error(&message, &unwrapper), Some(CMSError::X509(FAILED)));
+    assert_eq!(open_with(&message, &unwrapper), Err(CMSError::PKIX(FAILED)));
+    assert_eq!(stream_key_error(&message, &unwrapper), Some(CMSError::PKIX(FAILED)));
 }
 
 /// [`open`] without its own look at the version.
@@ -1130,7 +1130,7 @@ fn messages_openssl_writes_open() {
             return;
         };
         assert_eq!(open(&message, b"pass phrase").unwrap(), CONTENT, "{cipher}");
-        assert_eq!(open(&message, b"pass-phrase"), Err(CMSError::X509(FAILED)), "{cipher}");
+        assert_eq!(open(&message, b"pass-phrase"), Err(CMSError::PKIX(FAILED)), "{cipher}");
     }
 }
 
@@ -1152,7 +1152,7 @@ fn messages_openssl_streams_decrypt_as_streams() {
                 assert!(read == content, "{form} {cipher} {feed}");
             }
             let wrong = stream_open(&message, b"pass-phrase", 13).unwrap_err();
-            assert_eq!(cms_error(wrong), Some(CMSError::X509(FAILED)), "{form} {cipher}");
+            assert_eq!(cms_error(wrong), Some(CMSError::PKIX(FAILED)), "{form} {cipher}");
         }
     }
 }
@@ -1183,7 +1183,7 @@ fn messages_bc_java_writes_open() {
     for cipher in AES.into_iter().chain([TDES]) {
         let Some(message) = bc_java(&["enveloped", cipher, "pass phrase"]) else { return };
         assert_eq!(open(&message, b"pass phrase").unwrap(), CONTENT, "{cipher}");
-        assert_eq!(open(&message, b"pass-phrase"), Err(CMSError::X509(FAILED)), "{cipher}");
+        assert_eq!(open(&message, b"pass-phrase"), Err(CMSError::PKIX(FAILED)), "{cipher}");
         assert_eq!(stream_open(&message, b"pass phrase", 7).unwrap(), CONTENT, "{cipher}");
 
         let message = bc_java(&["auth", cipher, "pass phrase"]).unwrap();
@@ -1396,7 +1396,7 @@ fn round_trips_with<W: PasswordKeyWrapper>(
             assert_eq!(open_with(&message, &unwrapper).unwrap(), CONTENT, "{at}");
             assert_eq!(stream_open(&message, b"pass phrase", 7).unwrap(), CONTENT, "{at}");
             let refused = open_with(&message, &wrong).unwrap_err();
-            assert!(matches!(refused, CMSError::X509(PKIXError::Cipher(_))), "{at} {refused:?}");
+            assert!(matches!(refused, CMSError::PKIX(PKIXError::Cipher(_))), "{at} {refused:?}");
         }
         let auth_enveloped = [
             (16, write_auth_enveloped::<W, 16>(wrapper, stream)),
@@ -1414,7 +1414,7 @@ fn round_trips_with<W: PasswordKeyWrapper>(
             assert_eq!(open_auth(&message, &unwrapper).unwrap(), CONTENT, "{at}");
             assert_eq!(stream_open_auth(&message, b"pass phrase", 7).unwrap(), CONTENT, "{at}");
             let refused = open_auth(&message, &wrong).unwrap_err();
-            assert!(matches!(refused, CMSError::X509(PKIXError::Cipher(_))), "{at} {refused:?}");
+            assert!(matches!(refused, CMSError::PKIX(PKIXError::Cipher(_))), "{at} {refused:?}");
         }
     }
 }
@@ -1585,7 +1585,7 @@ fn a_pwri_kek_key_is_held_to_its_lengths() {
         let refused = entry_for(&wrapper, &vec![0x42; key_len]).unwrap_err();
         let length =
             SymmetricCipherError::InvalidInputLength("a PWRI-KEK key is of 16 to 255 octets");
-        assert_eq!(refused, CMSError::X509(PKIXError::Cipher(length)), "{key_len}");
+        assert_eq!(refused, CMSError::PKIX(PKIXError::Cipher(length)), "{key_len}");
     }
     for key_len in [16, 255] {
         let key = vec![0x42; key_len];
@@ -1607,7 +1607,7 @@ fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
         let length = SymmetricCipherError::InvalidInputLength(
             "the AES key wrap of a password recipient is of an AES key",
         );
-        assert_eq!(refused, CMSError::X509(PKIXError::Cipher(length)), "{key_len}");
+        assert_eq!(refused, CMSError::PKIX(PKIXError::Cipher(length)), "{key_len}");
     }
     for key_len in [16, 24, 32] {
         let key = vec![0x42; key_len];
@@ -1670,7 +1670,7 @@ fn opened_by(message: &[u8], pw: &[u8]) -> Vec<bool> {
                     true
                 }
                 Err(refused) => {
-                    assert!(matches!(refused, CMSError::X509(PKIXError::Cipher(_))), "{refused:?}");
+                    assert!(matches!(refused, CMSError::PKIX(PKIXError::Cipher(_))), "{refused:?}");
                     false
                 }
             }
@@ -1857,7 +1857,7 @@ impl RNG for FailsAfter {
 fn the_rngs_failure_is_the_wraps() {
     let pw = password(b"secret");
     let failed = RNGError::GenericError("no more draws");
-    let failed = CMSError::X509(PKIXError::Cipher(SymmetricCipherError::RNGError(failed)));
+    let failed = CMSError::PKIX(PKIXError::Cipher(SymmetricCipherError::RNGError(failed)));
     for draws in [0, 1] {
         let (mut rng, mut scratch) = (FailsAfter::new(draws), [0u8; 64]);
         let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(

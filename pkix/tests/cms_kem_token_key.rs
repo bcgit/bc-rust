@@ -260,7 +260,7 @@ fn one_list_of_trait_objects_holds_each_parameter_set() {
             if i == j {
                 assert_eq!(opened.unwrap(), CONTENT);
             } else {
-                assert_eq!(opened, Err(CMSError::X509(PKIXError::AlgorithmMismatch)));
+                assert_eq!(opened, Err(CMSError::PKIX(PKIXError::AlgorithmMismatch)));
             }
         }
     }

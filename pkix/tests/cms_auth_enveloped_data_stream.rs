@@ -196,14 +196,14 @@ fn what_was_changed_is_refused() {
         let mut changed = message.clone();
         let tag = changed.len() - 7;
         changed[tag] ^= 1;
-        assert!(matches!(read(&changed, 64), Err(CMSError::X509(_))));
+        assert!(matches!(read(&changed, 64), Err(CMSError::PKIX(_))));
 
         // A ciphertext octet: the first segment follows the content's [0].
         let mut changed = message.clone();
         let mut at = changed.windows(2).position(|w| w == [0xa0, 0x80]).unwrap() + 2;
         at += changed[at..].windows(2).position(|w| w == [0xa0, 0x80]).unwrap() + 4;
         changed[at] ^= 1;
-        assert!(matches!(read(&changed, 64), Err(CMSError::X509(_))));
+        assert!(matches!(read(&changed, 64), Err(CMSError::PKIX(_))));
 
         // Cut short.
         for cut in [message.len() - 1, message.len() - 8, message.len() / 2] {

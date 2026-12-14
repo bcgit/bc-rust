@@ -222,7 +222,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     let bad = build_file(Some(&data("pkcs8_data", "ml-dsa-44-bad-both")));
     assert!(matches!(
         PFXCredentialStore::from_ber(&bad, &password),
-        Err(PKCS12Error::Operator(PKIXError::Signature(_)))
+        Err(PKCS12Error::PKIX(PKIXError::Signature(_)))
     ));
     let twice = build_file(Some(&data("pkcs8_data", "ec-p384")));
     let store = PFXCredentialStore::from_ber(&twice, &password).unwrap();
@@ -231,7 +231,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     // A wrong password shows at the MAC, and a file that is not one is refused.
     assert!(matches!(
         PFXCredentialStore::from_ber(&file, &wrong),
-        Err(PKCS12Error::Operator(PKIXError::MAC(_)))
+        Err(PKCS12Error::PKIX(PKIXError::MAC(_)))
     ));
     assert!(PFXCredentialStore::from_ber(&file[..file.len() - 1], &password).is_err());
 }

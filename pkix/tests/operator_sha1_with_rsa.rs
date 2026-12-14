@@ -232,7 +232,7 @@ fn a_sha1_cms_signer_verifies_only_under_the_policy() {
         .unwrap();
     let sha1 = keys.sign_sha1();
     let sha256 = keys.sign_sha256();
-    let refused = Err(CMSError::X509(PKIXError::NotAcceptedByPolicy));
+    let refused = Err(CMSError::PKIX(PKIXError::NotAcceptedByPolicy));
 
     for algorithm in [oid::SHA1_WITH_RSA_ENCRYPTION, oid::RSA_ENCRYPTION] {
         let signer = || Handmade::<SHA1>::new(with_null(algorithm.clone()), &sha1);

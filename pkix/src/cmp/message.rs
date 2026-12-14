@@ -160,7 +160,7 @@ impl<'a> PKIMessage<'a> {
     ///
     /// # Errors
     /// [`CMPError::NotProtected`] without `protection` or `protectionAlg`, and
-    /// [`CMPError::Operator`] when the provider does not serve the algorithm, the message
+    /// [`CMPError::PKIX`] when the provider does not serve the algorithm, the message
     /// was built and not decoded, or the signature does not verify.
     pub fn verify_signature<P: ContentVerifierProvider>(
         &self,
@@ -290,7 +290,7 @@ impl<'a> PKIMessageBuilder<'a> {
     /// space.
     ///
     /// # Errors
-    /// [`CMPError::Operator`] from the signer, and [`CMPError::ASN1`] if `out` is too small
+    /// [`CMPError::PKIX`] from the signer, and [`CMPError::ASN1`] if `out` is too small
     /// or a value cannot be encoded.
     pub fn sign_out<S: ContentSigner>(&self, signer: S, out: &mut [u8]) -> Result<usize, CMPError> {
         zeroized_on_error(out, |out| {
@@ -321,7 +321,7 @@ impl<'a> PKIMessageBuilder<'a> {
     ///
     /// # Errors
     /// [`CMPError::InvalidForCreation`] if the MAC is longer than
-    /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CMPError::Operator`] from the
+    /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CMPError::PKIX`] from the
     /// calculator, and [`CMPError::ASN1`] if `out` is too small or a value cannot be
     /// encoded.
     #[cfg(feature = "mac")]

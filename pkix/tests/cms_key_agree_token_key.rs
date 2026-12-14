@@ -207,6 +207,6 @@ fn keys_open_messages_as_trait_objects() {
     let provider = AESInputDecryptorProvider::new();
     assert_eq!(
         enveloped.decrypt_out(&recipient, &unwrapper, &provider, &mut [0u8; 1024]),
-        Err(CMSError::X509(PKIXError::AlgorithmMismatch))
+        Err(CMSError::PKIX(PKIXError::AlgorithmMismatch))
     );
 }

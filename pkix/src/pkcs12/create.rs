@@ -48,7 +48,7 @@ fn with_header(tag: Tag, constructed: bool, content_len: usize) -> usize {
 fn from_cms(e: CMSError) -> PKCS12Error {
     match e {
         CMSError::ASN1(e) => PKCS12Error::ASN1(e),
-        CMSError::X509(e) => e.into(),
+        CMSError::PKIX(e) => e.into(),
         _ => PKCS12Error::InvalidForCreation("the content could not be encrypted"),
     }
 }
@@ -523,7 +523,7 @@ impl<'s> SafeContentsBuilder<'s> {
     /// # Errors
     /// The first step's that failed: [`PKCS12Error::ASN1`] if the scratch is too small or a
     /// value cannot be encoded, [`PKCS12Error::InvalidForCreation`] for a `friendlyName`
-    /// that is not a BMPString, and an encryptor's errors as [`PKCS12Error::Operator`].
+    /// that is not a BMPString, and an encryptor's errors as [`PKCS12Error::PKIX`].
     pub fn finish(mut self) -> Result<&'s [u8], PKCS12Error> {
         if let Some(e) = self.error {
             self.scratch.fill(0);
@@ -677,7 +677,7 @@ impl<'s> PFXBuilder<'s> {
     ///
     /// # Errors
     /// The first step's that failed, [`PKCS12Error::ASN1`] if `out` is too small, and the
-    /// calculator's errors as [`PKCS12Error::Operator`].
+    /// calculator's errors as [`PKCS12Error::PKIX`].
     pub fn build_out<'m>(
         self,
         mac: impl PFX_MACCalculator<'m>,

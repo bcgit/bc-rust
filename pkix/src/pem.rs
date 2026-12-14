@@ -74,7 +74,8 @@ const LINE_CHARS: usize = 64;
 const LINE_OCTETS: usize = 48;
 
 /// What the parser or the encoder refuses.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PEMError {
     /// The text holds no `-----BEGIN` line.
     NoBlock,
@@ -115,7 +116,14 @@ impl core::fmt::Display for PEMError {
     }
 }
 
-impl core::error::Error for PEMError {}
+impl core::error::Error for PEMError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            PEMError::Base64(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 /// One block of a text: its label, and the base64 between its boundaries, not yet decoded.
 #[derive(Clone, Copy)]

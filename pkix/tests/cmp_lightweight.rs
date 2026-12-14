@@ -556,9 +556,9 @@ fn an_error_body_carries_the_failure_bit() {
     let validation = CMPError::Validation { fail_info: PKIFailureInfo::badSenderNonce, what: "" };
     assert_eq!(bits_of(&validation), PKIFailureInfo::badSenderNonce);
     assert_eq!(bits_of(&CMPError::NotProtected), PKIFailureInfo::badMessageCheck);
-    let mismatch = CMPError::Operator(bouncycastle_pkix::PKIXError::AlgorithmMismatch);
+    let mismatch = CMPError::PKIX(bouncycastle_pkix::PKIXError::AlgorithmMismatch);
     assert_eq!(bits_of(&mismatch), PKIFailureInfo::badAlg);
-    let policy = CMPError::Operator(bouncycastle_pkix::PKIXError::NotAcceptedByPolicy);
+    let policy = CMPError::PKIX(bouncycastle_pkix::PKIXError::NotAcceptedByPolicy);
     assert_eq!(bits_of(&policy), PKIFailureInfo::badMessageCheck);
     // A bit the syntax does not name cannot be sent.
     let mut scratch = [0u8; 8];

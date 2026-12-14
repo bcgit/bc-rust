@@ -425,7 +425,7 @@ fn a_policy_narrows_what_is_accepted() {
     signed.verify_signer(&signer, &listed).unwrap();
     assert_eq!(
         signed.verify_signer(&signer, &strict),
-        Err(CMSError::X509(PKIXError::NotAcceptedByPolicy))
+        Err(CMSError::PKIX(PKIXError::NotAcceptedByPolicy))
     );
 
     // A minimum RSA size says nothing about an EC key, and an RSA key meets it or not.

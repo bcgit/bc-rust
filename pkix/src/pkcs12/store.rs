@@ -52,7 +52,7 @@ impl PFXCredentialStore {
     /// # Errors
     /// Those of [`PFX::from_ber`], [`PFX::verify_mac`], which is how a wrong password
     /// shows, [`PFX::private_key_info_out`] and [`PFX::certificate_chain_out`], and as
-    /// [`PKCS12Error::Operator`] what [`AnyPrivateKey::from_private_key_info`] reports of
+    /// [`PKCS12Error::PKIX`] what [`AnyPrivateKey::from_private_key_info`] reports of
     /// a key of a kind it reads that is not a valid one.
     pub fn from_ber(ber: &[u8], password: &PKCS12Password) -> Result<Self, PKCS12Error> {
         // Wiped when dropped: a file with strings in segments is written again here, a key

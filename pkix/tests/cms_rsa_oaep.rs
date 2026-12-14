@@ -258,7 +258,7 @@ fn openssl_messages_open() {
     assert_eq!(open(&mixed, &by_hash).unwrap(), CONTENT);
     assert_eq!(open(&sha1, &by_mgf1).unwrap(), CONTENT);
     for refused in [open(&sha1, &by_hash), open(&sha256, &by_mgf1), open(&mixed, &by_mgf1)] {
-        assert_eq!(refused, Err(CMSError::X509(PKIXError::NotAcceptedByPolicy)));
+        assert_eq!(refused, Err(CMSError::PKIX(PKIXError::NotAcceptedByPolicy)));
     }
 }
 
@@ -366,7 +366,7 @@ fn messages_built_here_open_here_and_with_openssl() {
     damaged[at + 100] ^= 1;
     assert_eq!(
         open(&damaged, &RSA_OAEPKeyUnwrapper::new(&sk)),
-        Err(CMSError::X509(PKIXError::KeyTransport(KeyTransportError::DecryptionFailed)))
+        Err(CMSError::PKIX(PKIXError::KeyTransport(KeyTransportError::DecryptionFailed)))
     );
 
     if Command::new("openssl").arg("version").output().is_err() {

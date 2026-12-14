@@ -139,7 +139,7 @@ fn an_altered_message_is_refused_and_nothing_is_released() {
             let (result, out) = open(&altered);
             assert_eq!(
                 result,
-                Err(CMSError::X509(PKIXError::Cipher(SymmetricCipherError::AEADTagCheckFailed))),
+                Err(CMSError::PKIX(PKIXError::Cipher(SymmetricCipherError::AEADTagCheckFailed))),
                 "{with_attributes} {at}"
             );
             assert!(out.iter().all(|b| *b == 0), "{with_attributes} {at}");

@@ -1,6 +1,7 @@
 //! The object identifiers of RFC 4211 and RFC 9810's registration controls, arc by arc, and
 //! the errors' text.
 
+use bouncycastle_core::errors::SignatureError;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Error as Asn1Error, ErrorKind};
 use bouncycastle_pkix::crmf::{CRMFError, oid};
@@ -45,14 +46,20 @@ fn errors_say_what_they_are() {
     let error = CRMFError::ASN1(asn1.clone());
     assert_eq!(error.to_string(), format!("ASN.1: {asn1}"));
     assert!(error.source().is_some());
-    let error = CRMFError::Operator(PKIXError::AlgorithmMismatch);
-    assert_eq!(error.to_string(), format!("operator: {}", PKIXError::AlgorithmMismatch));
+    let error = CRMFError::PKIX(PKIXError::AlgorithmMismatch);
+    assert_eq!(error.to_string(), PKIXError::AlgorithmMismatch.to_string());
+    assert!(error.source().is_some());
+    // A signature that fails is the module's, from an operator as from a key.
+    let failed = || SignatureError::SignatureVerificationFailed;
+    let error = CRMFError::from(PKIXError::Signature(failed()));
+    assert_eq!(error, CRMFError::Signature(failed()));
+    assert_eq!(error.to_string(), format!("signature: {}", failed()));
     assert!(error.source().is_some());
 
     // An operator's ASN.1 error is the module's.
     assert_eq!(CRMFError::from(PKIXError::ASN1(asn1.clone())), CRMFError::ASN1(asn1));
     assert_eq!(
         CRMFError::from(PKIXError::AlgorithmMismatch),
-        CRMFError::Operator(PKIXError::AlgorithmMismatch)
+        CRMFError::PKIX(PKIXError::AlgorithmMismatch)
     );
 }
