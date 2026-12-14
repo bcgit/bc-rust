@@ -223,7 +223,7 @@ fn signed_data() {
         };
         let mut by_hand = Vec::new();
         let mut out = vec![0u8; 512 + piece + SEGMENT_OVERHEAD + 40 * der.len()];
-        let (len, mut writer) = builder().start_out(&mut out).unwrap();
+        let (len, mut writer) = builder().start_stream_out(&mut out).unwrap();
         by_hand.extend_from_slice(&out[..len]);
         for part in content.chunks(piece) {
             let len = writer.update_out(part, &mut out).unwrap();
@@ -235,7 +235,7 @@ fn signed_data() {
         by_hand.extend_from_slice(&out[..len]);
 
         let mut output = StreamOutput::new(Vec::new());
-        let mut writer = builder().start(&mut output).unwrap();
+        let mut writer = builder().start_stream(&mut output).unwrap();
         for part in content.chunks(piece) {
             output.write_signed_content(&mut writer, part).unwrap();
         }
@@ -244,12 +244,12 @@ fn signed_data() {
         assert_eq!(output.into_inner(), by_hand, "{piece}");
 
         // A message that ends without a signer: the finish writes the certificates.
-        let (len, writer) = builder().start_out(&mut out).unwrap();
+        let (len, writer) = builder().start_stream_out(&mut out).unwrap();
         let mut by_hand = out[..len].to_vec();
         let len = writer.finish_out(&mut out).unwrap();
         by_hand.extend_from_slice(&out[..len]);
         let mut output = StreamOutput::new(Vec::new());
-        let writer = builder().start(&mut output).unwrap();
+        let writer = builder().start_stream(&mut output).unwrap();
         output.finish_signed(writer).unwrap();
         assert_eq!(output.into_inner(), by_hand, "{piece}");
     }

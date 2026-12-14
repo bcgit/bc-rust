@@ -155,6 +155,13 @@ pub struct CertRepMessage<'a> {
     pub response: SequenceOf<'a, CertResponse<'a>>,
 }
 
+impl<'a> CertRepMessage<'a> {
+    /// The responses, with no `caPubs`.
+    pub const fn new(response: SequenceOf<'a, CertResponse<'a>>) -> Self {
+        CertRepMessage { ca_pubs: None, response }
+    }
+}
+
 /// `CertResponse` (RFC 9810 Section 5.3.4).
 #[derive(Asn1, Clone, Debug)]
 pub struct CertResponse<'a> {
@@ -170,6 +177,25 @@ pub struct CertResponse<'a> {
     pub rsp_info: Option<OctetString<'a>>,
 }
 
+impl<'a> CertResponse<'a> {
+    /// The request `cert_req_id` granted, with its certificate in the clear and the status
+    /// `accepted`.
+    pub const fn accepted(cert_req_id: Int<'a>, certificate: Certificate<'a>) -> Self {
+        CertResponse {
+            cert_req_id,
+            status: PKIStatusInfo::accepted(),
+            certified_key_pair: Some(CertifiedKeyPair::certificate(certificate)),
+            rsp_info: None,
+        }
+    }
+
+    /// A response to `cert_req_id` that carries no certificate, with the `status` that says
+    /// why: a rejection, or `waiting`.
+    pub const fn rejected(cert_req_id: Int<'a>, status: PKIStatusInfo<'a>) -> Self {
+        CertResponse { cert_req_id, status, certified_key_pair: None, rsp_info: None }
+    }
+}
+
 /// `CertifiedKeyPair` (RFC 9810 Section 5.3.4).
 #[derive(Asn1, Clone, Debug)]
 pub struct CertifiedKeyPair<'a> {
@@ -181,6 +207,17 @@ pub struct CertifiedKeyPair<'a> {
     /// Where the certificate was published.
     #[asn1(explicit = 1)]
     pub publication_info: Option<PKIPublicationInfo<'a>>,
+}
+
+impl<'a> CertifiedKeyPair<'a> {
+    /// `certificate` in the clear, with no private key and no publication information.
+    pub const fn certificate(certificate: Certificate<'a>) -> Self {
+        CertifiedKeyPair {
+            cert_or_enc_cert: CertOrEncCert::Certificate(certificate),
+            private_key: None,
+            publication_info: None,
+        }
+    }
 }
 
 /// `CertOrEncCert ::= CHOICE { certificate [0] CMPCertificate, encryptedCert [1]
@@ -251,6 +288,14 @@ pub struct RevDetails<'a> {
     pub crl_entry_details: Option<Extensions<'a>>,
 }
 
+impl<'a> RevDetails<'a> {
+    /// A request to revoke the certificate `cert_details` describes, with no CRL entry
+    /// extensions.
+    pub const fn new(cert_details: CertTemplate<'a>) -> Self {
+        RevDetails { cert_details, crl_entry_details: None }
+    }
+}
+
 /// `RevRepContent` (RFC 9810 Section 5.3.10).
 #[derive(Asn1, Clone, Debug)]
 pub struct RevRepContent<'a> {
@@ -263,6 +308,14 @@ pub struct RevRepContent<'a> {
     /// "The resulting CRLs (there may be more than one)."
     #[asn1(explicit = 1, constraint = "SIZE (1..MAX)")]
     pub crls: Option<SequenceOf<'a, CertificateList<'a>>>,
+}
+
+impl<'a> RevRepContent<'a> {
+    /// The statuses, one for each request in its order, with no certificate identifiers and
+    /// no CRLs.
+    pub const fn new(status: SequenceOf<'a, PKIStatusInfo<'a>>) -> Self {
+        RevRepContent { status, rev_certs: None, crls: None }
+    }
 }
 
 /// `CAKeyUpdAnnContent` (RFC 9810 Section 5.3.13), deprecated with `cmp2021`.

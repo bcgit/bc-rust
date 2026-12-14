@@ -91,9 +91,9 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
         .with_encrypted_safe_contents(certs, cert_encryptor);
     if pbmac1 {
         let mac = PKCS12_PBMAC1::<SHA512>::new(&password, &[3; 16], 1000, &mut mac_params).unwrap();
-        pfx.build(mac).unwrap()
+        pfx.finish(mac).unwrap()
     } else {
-        pfx.build(PKCS12_MAC::<SHA256>::new(&password, &[3; 16], 1000).unwrap()).unwrap()
+        pfx.finish(PKCS12_MAC::<SHA256>::new(&password, &[3; 16], 1000).unwrap()).unwrap()
     }
 }
 

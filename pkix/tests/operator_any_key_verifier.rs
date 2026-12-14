@@ -205,7 +205,7 @@ fn openssl_certificates_verify_under_the_issuers_key() {
     assert!(matches!(one_pass(&provider, &issued, &value[1..]), Err(PKIXError::Signature(_))));
     assert!(matches!(one_pass(&other, &issued, value), Err(PKIXError::Signature(_))));
     let ecdsa_sha512 = [x509_oid::ECDSA_WITH_SHA512];
-    let policy = VerifierPolicy::new().signatures(&ecdsa_sha512);
+    let policy = VerifierPolicy::new().with_signatures(&ecdsa_sha512);
     let narrowed =
         AnyKeyVerifierProvider::from_certificate(&ca).unwrap().with_policy(policy).unwrap();
     assert_eq!(one_pass(&narrowed, &issued, value), Err(PKIXError::NotAcceptedByPolicy));
@@ -403,19 +403,21 @@ fn a_policy_narrows_what_is_accepted() {
     // The key's curve, refused when the policy is given.
     let p384_only = [x509_oid::SECP384R1];
     assert!(matches!(
-        provider().with_policy(VerifierPolicy::new().curves(&p384_only)),
+        provider().with_policy(VerifierPolicy::new().with_curves(&p384_only)),
         Err(PKIXError::NotAcceptedByPolicy)
     ));
     let both_curves = [x509_oid::SECP384R1, x509_oid::SECP256R1];
-    let on_curve = provider().with_policy(VerifierPolicy::new().curves(&both_curves)).unwrap();
+    let on_curve = provider().with_policy(VerifierPolicy::new().with_curves(&both_curves)).unwrap();
     ca.verify_signature(&on_curve).unwrap();
 
     // The signature algorithm, refused when a verifier is asked for.
     let sha384_only = [x509_oid::ECDSA_WITH_SHA384, x509_oid::ID_ML_DSA_65];
-    let strict = provider().with_policy(VerifierPolicy::new().signatures(&sha384_only)).unwrap();
+    let strict =
+        provider().with_policy(VerifierPolicy::new().with_signatures(&sha384_only)).unwrap();
     assert_eq!(ca.verify_signature(&strict), Err(PKIXError::NotAcceptedByPolicy));
     let sha256_too = [x509_oid::ECDSA_WITH_SHA384, x509_oid::ECDSA_WITH_SHA256];
-    let listed = provider().with_policy(VerifierPolicy::new().signatures(&sha256_too)).unwrap();
+    let listed =
+        provider().with_policy(VerifierPolicy::new().with_signatures(&sha256_too)).unwrap();
     ca.verify_signature(&listed).unwrap();
 
     // The same through signed-data.
@@ -429,19 +431,21 @@ fn a_policy_narrows_what_is_accepted() {
     );
 
     // A minimum RSA size says nothing about an EC key, and an RSA key meets it or not.
-    ca.verify_signature(&provider().with_policy(VerifierPolicy::new().min_rsa_bits(4096)).unwrap())
-        .unwrap();
+    ca.verify_signature(
+        &provider().with_policy(VerifierPolicy::new().with_min_rsa_bits(4096)).unwrap(),
+    )
+    .unwrap();
     let mut rng = DefaultRNG::default();
     let (pk, _) = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::generate(&mut rng).unwrap();
     let mut key_der = [0u8; SIG_LEN + 20];
     let len = rsa_public_key_out(pk.components(), &mut key_der).unwrap();
     let spki = rsa_subject_public_key_info(&key_der[..len]).unwrap();
     let rsa = || AnyKeyVerifierProvider::from_spki(&spki).unwrap();
-    assert!(rsa().with_policy(VerifierPolicy::new().min_rsa_bits(2048)).is_ok());
+    assert!(rsa().with_policy(VerifierPolicy::new().with_min_rsa_bits(2048)).is_ok());
     assert!(matches!(
-        rsa().with_policy(VerifierPolicy::new().min_rsa_bits(2049)),
+        rsa().with_policy(VerifierPolicy::new().with_min_rsa_bits(2049)),
         Err(PKIXError::NotAcceptedByPolicy)
     ));
     // A list of curves says nothing about an RSA key.
-    assert!(rsa().with_policy(VerifierPolicy::new().curves(&p384_only)).is_ok());
+    assert!(rsa().with_policy(VerifierPolicy::new().with_curves(&p384_only)).is_ok());
 }

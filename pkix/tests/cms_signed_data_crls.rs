@@ -50,7 +50,7 @@ fn crls_are_written_and_read_in_the_order_given() {
     builder.add_signer(&sid, &signer()).unwrap();
     let mut out = vec![0u8; 4096];
     let mut streamed = Vec::new();
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     streamed.extend_from_slice(&out[..len]);
     let len = writer.update_out(CONTENT, &mut out).unwrap();
     streamed.extend_from_slice(&out[..len]);
@@ -108,7 +108,7 @@ fn the_std_output_makes_room_for_the_crls() {
     let mut builder = SignedDataStreamBuilder::<1>::new_bounded().with_crls(&crls);
     builder.add_signer(&sid, &signer()).unwrap();
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start(&mut output).unwrap();
+    let mut writer = builder.start_stream(&mut output).unwrap();
     output.write_signed_content(&mut writer, CONTENT).unwrap();
     output.write_signer(&mut writer, &sid, signer()).unwrap();
     output.finish_signed(writer).unwrap();

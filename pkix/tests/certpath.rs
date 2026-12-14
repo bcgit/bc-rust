@@ -324,7 +324,8 @@ fn refusals() {
 
     // The signature: an algorithm the policy does not list, and a bit changed.
     let ecdsa_only = [oid::ECDSA_WITH_SHA256];
-    let narrow = params.clone().with_verifier_policy(VerifierPolicy::new().signatures(&ecdsa_only));
+    let narrow =
+        params.clone().with_verifier_policy(VerifierPolicy::new().with_signatures(&ecdsa_only));
     assert_eq!(
         refusal(validator.validate(&CertPath::new(&path), &narrow)),
         (CertPathReason::AlgorithmConstrained, 1)

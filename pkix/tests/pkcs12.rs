@@ -216,9 +216,9 @@ fn build(password: &PKCS12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
     let mut mac_params = [0u8; 128];
     if pbmac1 {
         let mac = PKCS12_PBMAC1::<SHA256>::new(password, &[3; 16], 1000, &mut mac_params).unwrap();
-        pfx.build(mac).unwrap()
+        pfx.finish(mac).unwrap()
     } else {
-        pfx.build(PKCS12_MAC::<SHA256>::new(password, &[3; 16], 1000).unwrap()).unwrap()
+        pfx.finish(PKCS12_MAC::<SHA256>::new(password, &[3; 16], 1000).unwrap()).unwrap()
     }
 }
 
@@ -251,7 +251,7 @@ fn one_parameter_buffer_serves_several_shrouded_keys() {
     }
     let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(keys.finish().unwrap())
-        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
+        .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -330,7 +330,7 @@ fn under_mac<H: MACHash>(password: &PKCS12Password) -> Vec<u8> {
         .finish()
         .unwrap();
     let mac = PKCS12_MAC::<H>::new(password, &[5; 20], 2000).unwrap();
-    PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).build(mac).unwrap()
+    PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).finish(mac).unwrap()
 }
 
 /// The MAC of RFC 7292 over each SHA-2 hash verifies here, and with OpenSSL when it is on
@@ -376,7 +376,7 @@ fn the_other_bags_and_an_unprotected_file() {
     let mut out = [0u8; 1400];
     let len = PFXBuilder::new(&mut scratch)
         .with_safe_contents(outer)
-        .build_unprotected_out(&mut out)
+        .finish_unprotected_out(&mut out)
         .unwrap();
     let pfx = PFX::from_ber(&out[..len], &mut []).unwrap();
     let password = PKCS12Password::new("pw").unwrap();
@@ -455,7 +455,7 @@ fn what_cannot_be_written_or_read() {
     let mut pfx_scratch = [0u8; 600];
     let mut out = [0xAAu8; 300];
     let mac = PKCS12_MAC::<SHA256>::new(&password, &[1; 8], 1000).unwrap();
-    let e = PFXBuilder::new(&mut pfx_scratch).with_safe_contents(safe).build_out(mac, &mut out);
+    let e = PFXBuilder::new(&mut pfx_scratch).with_safe_contents(safe).finish_out(mac, &mut out);
     assert!(matches!(e, Err(PKCS12Error::ASN1(_))));
     assert_eq!(out, [0u8; 300]);
 
@@ -533,7 +533,7 @@ fn debug_prints_no_key() {
     let (mut pfx_scratch, mut out) = ([0u8; 500], [0u8; 600]);
     let len = PFXBuilder::new(&mut pfx_scratch)
         .with_safe_contents(safe)
-        .build_unprotected_out(&mut out)
+        .finish_unprotected_out(&mut out)
         .unwrap();
     let pfx = PFX::from_ber(&out[..len], &mut []).unwrap();
     let auth_safe = pfx.authenticated_safe().unwrap();
@@ -697,7 +697,7 @@ fn a_key_is_found_by_its_friendly_name() {
     let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
         .with_encrypted_safe_contents(second, safe)
-        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
+        .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -830,7 +830,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
     let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_encrypted_safe_contents(first, encryptor)
         .with_safe_contents(&joined)
-        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
+        .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -865,7 +865,7 @@ fn a_file_is_built_from_one_that_was_read() {
     let mac = || PKCS12_MAC::<SHA512>::new(&password, &[9; 16], 1000).unwrap();
     let mut scratch = Vec::new();
     let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).with_safe_contents(added);
-    let rebuilt = rebuilt.build(mac()).unwrap();
+    let rebuilt = rebuilt.finish(mac()).unwrap();
 
     let contents = read(&rebuilt, "pw").unwrap();
     assert_eq!(contents.keys, [(hex(KEY), Some("käy".into()), Some(vec![1, 2, 3]))]);
@@ -882,7 +882,7 @@ fn a_file_is_built_from_one_that_was_read() {
     // A fixed scratch too small is reported by the build, and so is a file in the other
     // integrity mode, whose content is not data.
     let mut small = [0u8; 64];
-    let refused = PFXBuilder::new(&mut small).with_pfx(&pfx).build(mac());
+    let refused = PFXBuilder::new(&mut small).with_pfx(&pfx).finish(mac());
     assert!(matches!(refused, Err(PKCS12Error::ASN1(_))), "{refused:?}");
 
     // A file BER wrote, with strings in segments, comes out with every length definite
@@ -893,7 +893,7 @@ fn a_file_is_built_from_one_that_was_read() {
     let pfx = PFX::from_ber_vec_backed(&ber, &mut read_scratch).unwrap();
     let mut scratch = Vec::new();
     let mac = PKCS12_MAC::<SHA256>::new(&password, &[9; 16], 1000).unwrap();
-    let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).build(mac).unwrap();
+    let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).finish(mac).unwrap();
     let again = PFX::from_ber(&rebuilt, &mut []).unwrap();
     again.verify_mac(&password).unwrap();
     assert_eq!(again.authenticated_safe().unwrap().iter().count(), 2);

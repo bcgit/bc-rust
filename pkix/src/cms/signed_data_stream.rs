@@ -111,7 +111,7 @@ impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
         Ok(())
     }
 
-    /// The most [`start_out`](Self::start_out) writes.
+    /// The most [`start_stream_out`](Self::start_stream_out) writes.
     #[cfg(feature = "std")]
     pub(in crate::cms) fn start_len(&self) -> Result<usize, CMSError> {
         use crate::asn1::Encode;
@@ -128,7 +128,7 @@ impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
     ///
     /// # Errors
     /// [`CMSError::ASN1`] with `InsufficientSize`; `out` is left zeroized.
-    pub fn start_out(
+    pub fn start_stream_out(
         self,
         out: &mut [u8],
     ) -> Result<(usize, SignedDataStreamWriter<'a>), CMSError> {
@@ -202,7 +202,7 @@ enum State {
 }
 
 /// Writes the content, the signers and the end of a signed-data message begun by
-/// [`SignedDataStreamBuilder::start_out`].
+/// [`SignedDataStreamBuilder::start_stream_out`].
 ///
 /// With the `digest` feature the writer digests the content it is given under each
 /// signer's algorithm, for [`signer_over_content_out`](Self::signer_over_content_out).

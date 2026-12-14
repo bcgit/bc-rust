@@ -265,7 +265,7 @@ fn signed(content_type: Option<OID<'_>>, key_identifier: bool, stream: bool) -> 
         builder.add_signer(&sid, &signer()).unwrap();
         let mut out = vec![0u8; 4096];
         let mut message = Vec::new();
-        let (len, mut writer) = builder.start_out(&mut out).unwrap();
+        let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
         message.extend_from_slice(&out[..len]);
         let len = writer.update_out(CONTENT, &mut out).unwrap();
         message.extend_from_slice(&out[..len]);

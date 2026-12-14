@@ -153,7 +153,7 @@ impl<W: Write> StreamOutput<W> {
     }
 
     /// As [`write_with`](Self::write_with) for a method that returns something beside the
-    /// length, as a builder's `start_out` or `start_stream_out` returns the writer.
+    /// length, as a builder's `start_stream_out` returns the writer.
     ///
     /// # Errors
     /// `write`'s, and the destination's.
@@ -336,15 +336,15 @@ impl<const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
 
 impl<'a, const MAX_SIGNERS: usize> SignedDataStreamBuilder<'a, MAX_SIGNERS> {
     /// Sends everything before the content to `output`, and returns the writer for the
-    /// rest: [`start_out`](Self::start_out) into a buffer sized here.
+    /// rest: [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
     /// The destination's.
-    pub fn start<W: Write>(
+    pub fn start_stream<W: Write>(
         self,
         output: &mut StreamOutput<W>,
     ) -> io::Result<SignedDataStreamWriter<'a>> {
         let capacity = self.start_len().map_err(other)?;
-        output.start_with(capacity, |out| self.start_out(out))
+        output.start_with(capacity, |out| self.start_stream_out(out))
     }
 }

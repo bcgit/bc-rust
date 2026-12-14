@@ -52,7 +52,7 @@ fn sign(
 
     // The writer does no I/O: the output sends on what each of its steps produces.
     let mut output = StreamOutput::new(message);
-    let mut writer = builder.start(&mut output)?;
+    let mut writer = builder.start_stream(&mut output)?;
 
     // The content, each piece one segment of the message, digested as it passes.
     let mut piece = vec![0u8; PIECE];

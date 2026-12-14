@@ -114,7 +114,7 @@ fn file(
     PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
         .with_encrypted_safe_contents(second, encryptor)
-        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations()).unwrap())
+        .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations()).unwrap())
         .unwrap()
 }
 

@@ -101,7 +101,9 @@ fn the_test_tool_records_verify() {
                         let narrowed = AnyKeyVerifierProvider::from_certificate(&certificate)
                             .unwrap()
                             .with_policy(
-                                VerifierPolicy::new().allow_sha1_with_rsa().signatures(&listed),
+                                VerifierPolicy::new()
+                                    .allow_sha1_with_rsa()
+                                    .with_signatures(&listed),
                             )
                             .unwrap();
                         assert!(token.verify(certificate_der, &narrowed).is_err());

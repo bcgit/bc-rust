@@ -637,3 +637,68 @@ fn a_mac_over_a_message_as_read_is_accepted_only_when_asked_for() {
     let accepting = AcceptAsRead::new(PasswordMACVerifierProvider::new(&password));
     assert!(matches!(message.verify_mac(&accepting), Err(CMPError::PKIX(_))));
 }
+
+/// Each constructor is the value with the fields it does not take absent.
+#[test]
+fn the_constructors_leave_the_optional_fields_absent() {
+    use bouncycastle_pkix::asn1::encode_to_vec;
+    use bouncycastle_pkix::cmp::RevRepContent;
+
+    let certificate = pem_der(TSA_EC_CERTIFICATE);
+    let issued = Certificate::from_der(&certificate).unwrap();
+    let id = || Int::new(&[0x07]).unwrap();
+
+    let pair = CertifiedKeyPair {
+        cert_or_enc_cert: CertOrEncCert::Certificate(issued.clone()),
+        private_key: None,
+        publication_info: None,
+    };
+    let by_hand = encode_to_vec(&pair).unwrap();
+    assert_eq!(encode_to_vec(&CertifiedKeyPair::certificate(issued.clone())).unwrap(), by_hand);
+
+    let accepted = CertResponse {
+        cert_req_id: id(),
+        status: PKIStatusInfo::accepted(),
+        certified_key_pair: Some(pair),
+        rsp_info: None,
+    };
+    let by_hand = encode_to_vec(&accepted).unwrap();
+    let made = CertResponse::accepted(id(), issued.clone());
+    assert_eq!(encode_to_vec(&made).unwrap(), by_hand);
+    assert_eq!(made.status.status, PKIStatus::accepted);
+
+    let mut bits = [0u8; 8];
+    let rejection = PKIStatusInfo::rejection(
+        PKIFailureInfo::from_bits(PKIFailureInfo::badRequest, &mut bits).unwrap(),
+    );
+    let rejection = || rejection.clone();
+    let rejected = CertResponse {
+        cert_req_id: id(),
+        status: rejection(),
+        certified_key_pair: None,
+        rsp_info: None,
+    };
+    let by_hand = encode_to_vec(&rejected).unwrap();
+    let made = CertResponse::rejected(id(), rejection());
+    assert_eq!(encode_to_vec(&made).unwrap(), by_hand);
+    assert!(made.certified_key_pair.is_none());
+    assert_ne!(by_hand, encode_to_vec(&accepted).unwrap());
+
+    let responses = [accepted, rejected];
+    let by_hand = CertRepMessage { ca_pubs: None, response: SequenceOf::from_slice(&responses) };
+    let made = CertRepMessage::new(SequenceOf::from_slice(&responses));
+    assert_eq!(encode_to_vec(&made).unwrap(), encode_to_vec(&by_hand).unwrap());
+    assert_eq!(made.response.len(), 2);
+
+    let template = || CertTemplate::new().with_serial_number(Int::new(&[0x12, 0x34]).unwrap());
+    let by_hand = RevDetails { cert_details: template(), crl_entry_details: None };
+    let made = RevDetails::new(template());
+    assert_eq!(encode_to_vec(&made).unwrap(), encode_to_vec(&by_hand).unwrap());
+
+    let statuses = [PKIStatusInfo::accepted(), rejection()];
+    let by_hand =
+        RevRepContent { status: SequenceOf::from_slice(&statuses), rev_certs: None, crls: None };
+    let made = RevRepContent::new(SequenceOf::from_slice(&statuses));
+    assert_eq!(encode_to_vec(&made).unwrap(), encode_to_vec(&by_hand).unwrap());
+    assert_eq!(made.status.len(), 2);
+}

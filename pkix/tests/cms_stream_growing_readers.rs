@@ -172,7 +172,7 @@ fn signed_data() {
     let mut builder = SignedDataStreamBuilder::new().with_certificates(&certificates);
     builder.add_signer(&sid, &signer()).unwrap();
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start(&mut output).unwrap();
+    let mut writer = builder.start_stream(&mut output).unwrap();
     content.chunks(3000).for_each(|part| output.write_signed_content(&mut writer, part).unwrap());
     output.write_signer(&mut writer, &sid, signer()).unwrap();
     output.finish_signed(writer).unwrap();

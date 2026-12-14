@@ -171,14 +171,14 @@ fn a_sha1_certificate_verifies_only_under_the_policy() {
             refused
         );
         assert_eq!(verify(VerifierPolicy::new()), refused);
-        assert_eq!(verify(VerifierPolicy::new().signatures(&SHA1_WITH_RSA)), refused);
+        assert_eq!(verify(VerifierPolicy::new().with_signatures(&SHA1_WITH_RSA)), refused);
         assert_eq!(
-            verify(VerifierPolicy::new().allow_sha1_with_rsa().signatures(&SHA256_WITH_RSA)),
+            verify(VerifierPolicy::new().allow_sha1_with_rsa().with_signatures(&SHA256_WITH_RSA)),
             refused
         );
         assert_eq!(verify(VerifierPolicy::new().allow_sha1_with_rsa()), Ok(()));
         assert_eq!(
-            verify(VerifierPolicy::new().allow_sha1_with_rsa().signatures(&SHA1_WITH_RSA)),
+            verify(VerifierPolicy::new().allow_sha1_with_rsa().with_signatures(&SHA1_WITH_RSA)),
             Ok(())
         );
 
@@ -228,7 +228,7 @@ fn a_sha1_cms_signer_verifies_only_under_the_policy() {
         .unwrap();
     let narrowed = AnyKeyVerifierProvider::from_spki(&spki)
         .unwrap()
-        .with_policy(VerifierPolicy::new().allow_sha1_with_rsa().signatures(&SHA256_WITH_RSA))
+        .with_policy(VerifierPolicy::new().allow_sha1_with_rsa().with_signatures(&SHA256_WITH_RSA))
         .unwrap();
     let sha1 = keys.sign_sha1();
     let sha256 = keys.sign_sha256();

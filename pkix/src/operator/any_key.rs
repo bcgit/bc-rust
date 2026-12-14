@@ -57,9 +57,9 @@ use crate::x509::{AlgorithmIdentifier, Certificate, SubjectPublicKeyInfo, oid};
 /// use bouncycastle_pkix::x509::oid;
 ///
 /// let policy = VerifierPolicy::new()
-///     .signatures(&[oid::ID_ML_DSA_65, oid::ID_ML_DSA_87, oid::ECDSA_WITH_SHA384])
-///     .curves(&[oid::SECP384R1])
-///     .min_rsa_bits(3072);
+///     .with_signatures(&[oid::ID_ML_DSA_65, oid::ID_ML_DSA_87, oid::ECDSA_WITH_SHA384])
+///     .with_curves(&[oid::SECP384R1])
+///     .with_min_rsa_bits(3072);
 /// # let _ = policy;
 /// ```
 #[derive(Clone, Copy, Debug)]
@@ -87,20 +87,20 @@ impl<'a> VerifierPolicy<'a> {
     /// `algorithm` of the `AlgorithmIdentifier`: `id-RSASSA-PSS` is every RSASSA-PSS, its
     /// hash being a parameter, and a CMS signer under `rsaEncryption` is asked for as the
     /// `sha*WithRSAEncryption` of its digest.
-    pub const fn signatures(mut self, accepted: &'a [OID<'a>]) -> Self {
+    pub const fn with_signatures(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.signatures = Some(accepted);
         self
     }
 
     /// Accepts an EC key only on one of the listed named curves. A key of another kind,
     /// an Ed25519, Ed448 or ML-DSA key among them, is not an EC key and is not narrowed.
-    pub const fn curves(mut self, accepted: &'a [OID<'a>]) -> Self {
+    pub const fn with_curves(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.curves = Some(accepted);
         self
     }
 
     /// Accepts an RSA key only if its modulus is at least `bits` long.
-    pub const fn min_rsa_bits(mut self, bits: usize) -> Self {
+    pub const fn with_min_rsa_bits(mut self, bits: usize) -> Self {
         self.min_rsa_bits = bits;
         self
     }
@@ -111,7 +111,7 @@ impl VerifierPolicy<'_> {
     /// signer whose signature is that algorithm: for a signature made when SHA-1 was in
     /// use, whose age something else vouches for (an old time-stamp under a later one, as
     /// in an evidence record). SHA-1 is not collision resistant, so this is not for
-    /// signatures of unknown date. [`signatures`](Self::signatures), if given, has to list
+    /// signatures of unknown date. [`with_signatures`](Self::with_signatures), if given, has to list
     /// the identifier as well. No other signature takes a SHA-1 digest under it.
     pub const fn allow_sha1_with_rsa(mut self) -> Self {
         self.sha1_with_rsa = true;

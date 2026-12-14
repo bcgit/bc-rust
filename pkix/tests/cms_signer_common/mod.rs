@@ -98,7 +98,7 @@ pub fn streamed_in<S: ContentSigner>(
     builder.add_signer(sid, &signer)?;
     let mut out = vec![0u8; room.max(256)];
     let mut message = Vec::new();
-    let (len, mut writer) = builder.start_out(&mut out)?;
+    let (len, mut writer) = builder.start_stream_out(&mut out)?;
     message.extend_from_slice(&out[..len]);
     let len = writer.update_out(CONTENT, &mut out)?;
     message.extend_from_slice(&out[..len]);

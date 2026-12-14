@@ -678,7 +678,7 @@ impl<'s> PFXBuilder<'s> {
     /// # Errors
     /// The first step's that failed, [`PKCS12Error::ASN1`] if `out` is too small, and the
     /// calculator's errors as [`PKCS12Error::PKIX`].
-    pub fn build_out<'m>(
+    pub fn finish_out<'m>(
         self,
         mac: impl PFX_MACCalculator<'m>,
         out: &mut [u8],
@@ -686,21 +686,21 @@ impl<'s> PFXBuilder<'s> {
         self.write(Some(mac), out)
     }
 
-    /// As [`build_out`](Self::build_out) with no MAC: nothing then vouches for the file's
+    /// As [`finish_out`](Self::finish_out) with no MAC: nothing then vouches for the file's
     /// contents, and [`PFX::verify_mac`](crate::pkcs12::PFX::verify_mac) refuses it.
     ///
     /// # Errors
-    /// Those of [`build_out`](Self::build_out), less the calculator's.
-    pub fn build_unprotected_out(self, out: &mut [u8]) -> Result<usize, PKCS12Error> {
+    /// Those of [`finish_out`](Self::finish_out), less the calculator's.
+    pub fn finish_unprotected_out(self, out: &mut [u8]) -> Result<usize, PKCS12Error> {
         self.write(None::<NoMac>, out)
     }
 
-    /// As [`build_out`](Self::build_out), allocating the result.
+    /// As [`finish_out`](Self::finish_out), allocating the result.
     ///
     /// # Errors
-    /// Those of [`build_out`](Self::build_out), less the small buffer.
+    /// Those of [`finish_out`](Self::finish_out), less the small buffer.
     #[cfg(feature = "alloc")]
-    pub fn build<'m>(
+    pub fn finish<'m>(
         self,
         mac: impl PFX_MACCalculator<'m>,
     ) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
@@ -708,20 +708,20 @@ impl<'s> PFXBuilder<'s> {
             .saturating_add(mac.mac_salt().len())
             .saturating_add(MAX_MAC_LEN);
         let mut out = alloc::vec![0u8; self.len.saturating_add(room).saturating_add(128)];
-        let len = self.build_out(mac, &mut out)?;
+        let len = self.finish_out(mac, &mut out)?;
         out.truncate(len);
         Ok(out)
     }
 
-    /// As [`build_unprotected_out`](Self::build_unprotected_out), allocating the result.
+    /// As [`finish_unprotected_out`](Self::finish_unprotected_out), allocating the result.
     ///
     /// # Errors
-    /// Those of [`build_unprotected_out`](Self::build_unprotected_out), less the small
+    /// Those of [`finish_unprotected_out`](Self::finish_unprotected_out), less the small
     /// buffer.
     #[cfg(feature = "alloc")]
-    pub fn build_unprotected(self) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
+    pub fn finish_unprotected(self) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
         let mut out = alloc::vec![0u8; self.len.saturating_add(128)];
-        let len = self.build_unprotected_out(&mut out)?;
+        let len = self.finish_unprotected_out(&mut out)?;
         out.truncate(len);
         Ok(out)
     }

@@ -63,7 +63,7 @@
 //! let len = PFXBuilder::new(&mut scratch)
 //!     .with_encrypted_safe_contents(certs, encryptor)
 //!     .with_safe_contents(keys)
-//!     .build_out(mac, &mut file)?;
+//!     .finish_out(mac, &mut file)?;
 //!
 //! // Reading: the MAC before anything else, then each SafeContents and its bags.
 //! let pfx = PFX::from_ber(&file[..len], &mut [])?;
@@ -97,11 +97,11 @@
 //!
 //! `examples/pkcs12_mldsa.rs` is the same with a generated key and its certificate. With
 //! the `alloc` feature the builders take a `Vec` for their scratch (`new_vec_backed`) and
-//! [`PFXBuilder::build`] returns one.
+//! [`PFXBuilder::finish`] returns one.
 //!
 //! # Memory Usage
 //!
-//! Nothing allocates unless a `Vec`-backed builder or [`PFXBuilder::build`] is used. Sizes
+//! Nothing allocates unless a `Vec`-backed builder or [`PFXBuilder::finish`] is used. Sizes
 //! on a 64-bit target:
 //!
 //! | Type | Bytes |

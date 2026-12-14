@@ -156,7 +156,7 @@ fn signs_everything(key_der: &[u8], spki_der: &[u8], expected: &AlgorithmIdentif
     builder.add_signer(&sid, &signer).unwrap();
     let mut message = Vec::new();
     let mut out = vec![0u8; 16384 + SEGMENT_OVERHEAD];
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let len = writer.update_out(CONTENT, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);

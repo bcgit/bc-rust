@@ -94,7 +94,7 @@ fn write(
 
     let mut message = Vec::new();
     let mut out = vec![0u8; 2048 + piece + SEGMENT_OVERHEAD];
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let mut hash = SHA256::new();
     for part in content.chunks(piece) {
@@ -297,7 +297,7 @@ fn two_signers_with_two_digests() {
     let (mut h1, mut h2) = (SHA256::new(), SHA384::new());
     let mut message = Vec::new();
     let mut out = vec![0u8; 2048];
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     for part in content.chunks(999) {
         h1.do_update(part);
@@ -492,7 +492,7 @@ fn the_writer_and_the_reader_digest_the_content() {
     let content = content(5000);
     let mut message = Vec::new();
     let mut out = vec![0u8; 2048];
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let content_at = message.len();
     for part in content.chunks(999) {
@@ -583,7 +583,7 @@ fn edwards_curve_signers_stream() {
     let content = content(3000);
     let mut message = Vec::new();
     let mut out = vec![0u8; 2048];
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let content_at = message.len();
     for part in content.chunks(777) {
@@ -631,7 +631,7 @@ fn detached_content_is_digested_when_given() {
     builder.add_signer(&sid, &signer()).unwrap();
     let mut message = Vec::new();
     let mut out = vec![0u8; 1024];
-    let (len, mut writer) = builder.start_out(&mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     content.chunks(500).for_each(|part| writer.digest_content(part));
     let len = writer.signer_over_content_out(&sid, signer(), &mut out).unwrap();

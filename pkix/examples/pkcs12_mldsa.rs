@@ -96,7 +96,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pfx_der = PFXBuilder::new_vec_backed(&mut pfx_scratch)
         .with_encrypted_safe_contents(certs, cert_encryptor)
         .with_safe_contents(keys)
-        .build(mac)?;
+        .finish(mac)?;
     private_key.fill(0);
     println!("a key store of {} octets", pfx_der.len());
     if let Some(path) = std::env::args().nth(1) {
