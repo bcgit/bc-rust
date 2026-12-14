@@ -534,7 +534,7 @@ fn an_empty_salt_is_taken() {
     let material = KeyMaterial::<16>::from_bytes_as_type(&kek, KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
     let mut wrapped = [0u8; 24];
-    key_wrap.wrap_out(&[7; 16], &mut DefaultRNG::default(), &mut wrapped).unwrap();
+    key_wrap.wrap_out(&mut DefaultRNG::default(), &[7; 16], &mut wrapped).unwrap();
     let wrap = seq(&[&oid(ID_AES128_WRAP)]);
     assert_eq!(unwrap(b"secret", &pbkdf2(&[], ITERATIONS, &[]), &wrap, &wrapped).unwrap(), [7; 16]);
     assert_eq!(unwrap(b"secret", &pbkdf2(&SALT, ITERATIONS, &[]), &wrap, &wrapped), Err(FAILED));
@@ -1067,7 +1067,7 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     let material = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK), KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
     let mut wrapped = [0u8; 32];
-    let len = key_wrap.wrap_out(&[0x44; 24], &mut DefaultRNG::default(), &mut wrapped).unwrap();
+    let len = key_wrap.wrap_out(&mut DefaultRNG::default(), &[0x44; 24], &mut wrapped).unwrap();
     let entry = pwri(Some(&kdf), &seq(&[&oid(ID_AES128_WRAP)]), &wrapped[..len]);
     let message = with_recipients(&hex(KEY_WRAP_SHA1), &[&entry]);
     assert_eq!(open_with(&message, &unwrapper), Err(CMSError::PKIX(FAILED)));

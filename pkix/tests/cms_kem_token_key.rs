@@ -452,7 +452,7 @@ fn a_key_that_derives_by_its_own_means() {
 
     let (mut kemct, mut wrapped) = ([0u8; TOY_CT_LEN], [0u8; 40]);
     assert_eq!(
-        wrapper.wrap_out(&[0xC5; 32], &mut rng, &mut kemct, &mut wrapped),
+        wrapper.wrap_out(&mut rng, &[0xC5; 32], &mut kemct, &mut wrapped),
         Ok((TOY_CT_LEN, 40))
     );
     let (kem_id, kdf, wrap) =
@@ -551,7 +551,7 @@ fn refusals_come_before_the_key_is_asked() {
     let key: &dyn KEMPrivateKey = &token;
     let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk);
     let (mut kemct, mut wrapped) = ([0u8; 1088], [0u8; 40]);
-    assert_eq!(wrapper.wrap_out(&[0xC5; 32], &mut rng, &mut kemct, &mut wrapped), Ok((1088, 40)));
+    assert_eq!(wrapper.wrap_out(&mut rng, &[0xC5; 32], &mut kemct, &mut wrapped), Ok((1088, 40)));
 
     let kem = AlgorithmIdentifier::new(oid::ID_ALG_ML_KEM_768);
     let kdf = AlgorithmIdentifier::new(operator_oid::ID_ALG_HKDF_WITH_SHA256);

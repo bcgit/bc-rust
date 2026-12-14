@@ -56,7 +56,7 @@ const MAX_KEY_LEN: usize = 64;
 ///
 /// let wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk);
 /// let mut wrapped = [0u8; 256];
-/// let len = wrapper.wrap_out(&[0x42; 16], &mut rng, &mut wrapped)?;
+/// let len = wrapper.wrap_out(&mut rng, &[0x42; 16], &mut wrapped)?;
 ///
 /// let unwrapper = RSA_OAEPKeyUnwrapper::new(&sk);
 /// let mut key = [0u8; 256];
@@ -93,7 +93,7 @@ where
         K_LEN
     }
 
-    fn wrap_out(&self, key: &[u8], rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError> {
+    fn wrap_out(&self, rng: &mut dyn RNG, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         out.fill(0);
         let ciphertext: &mut [u8; K_LEN] = out
             .get_mut(..K_LEN)

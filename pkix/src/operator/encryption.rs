@@ -250,7 +250,7 @@ pub trait KeyWrapper {
     /// [`PKIXError::Cipher`] or [`PKIXError::KeyTransport`] if the algorithm cannot wrap a
     /// key of that length or `rng` fails, and the first or [`PKIXError::ASN1`] if `out`
     /// is shorter than [`wrapped_len`](Self::wrapped_len).
-    fn wrap_out(&self, key: &[u8], rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError>;
+    fn wrap_out(&self, rng: &mut dyn RNG, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// Recovers a content-encryption key encrypted for this recipient.
@@ -413,8 +413,8 @@ pub trait KEMKeyWrapper {
     /// the KEM's, the KDF's and the key wrap's own.
     fn wrap_out(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         kemct: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError>;
@@ -492,8 +492,8 @@ pub trait KeyAgreeKeyWrapper {
     /// [`PKIXError::Cipher`] if `out` is shorter than [`wrapped_len`](Self::wrapped_len).
     fn wrap_out(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         originator: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError>;

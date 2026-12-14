@@ -542,13 +542,13 @@ fn a_key_held_elsewhere_is_handed_the_functions_the_message_names() {
     let mut out = [0u8; 64];
 
     let wrapper = RSA_OAEPKeyWrapper::<_, SHA256, SHA1>::new(&pk);
-    let len = wrapper.wrap_out(&key, &mut rng, &mut wrapped).unwrap();
+    let len = wrapper.wrap_out(&mut rng, &key, &mut wrapped).unwrap();
     let unwrapper = RSA_OAEPKeyUnwrapper::new(&token);
     let n = unwrapper.unwrap_out(&wrapper.algorithm_identifier(), &wrapped[..len], &mut out);
     assert_eq!(n, Ok(32));
     assert_eq!(out[..32], key);
     let wrapper = RSA_OAEPKeyWrapper::<_, SHA384>::new(&pk);
-    let len = wrapper.wrap_out(&key, &mut rng, &mut wrapped).unwrap();
+    let len = wrapper.wrap_out(&mut rng, &key, &mut wrapped).unwrap();
     let algorithm = wrapper.algorithm_identifier();
     assert_eq!(unwrapper.unwrap_out(&algorithm, &wrapped[..len], &mut out), Ok(32));
     // As a trait object, and a ciphertext that is not one.

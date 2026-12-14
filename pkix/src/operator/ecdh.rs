@@ -187,8 +187,8 @@ where
 
     fn wrap_out(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         originator: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
@@ -205,7 +205,7 @@ where
         )?;
         let mut kek = KeyMaterial::<KEK_LEN>::new();
         KeyAgreeKDF::X963 { hash: H::HASH, shared_info }.derive_out(&z, &mut kek)?;
-        let wrapped_len = aes_key_wrap(kek)?.wrap_out(key, rng, out)?;
+        let wrapped_len = aes_key_wrap(kek)?.wrap_out(rng, key, out)?;
         point.copy_from_slice(&public.encode());
         Ok((PK_LEN, wrapped_len))
     }

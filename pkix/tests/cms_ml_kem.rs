@@ -239,7 +239,7 @@ fn rfc9936_appendix_c_wrapper_writes_the_encrypted_key() {
     assert_eq!(wrapper.wrap_algorithm().algorithm, operator_oid::ID_AES128_WRAP);
     let (mut kemct, mut wrapped) = ([0u8; 4], [0u8; 24]);
     let cek = hex("C5153005588269A0A59F3C01943FDD56");
-    assert_eq!(wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped), Ok((4, 24)));
+    assert_eq!(wrapper.wrap_out(&mut rng, &cek, &mut kemct, &mut wrapped), Ok((4, 24)));
     assert_eq!(&kemct, b"kemc");
     assert_eq!(wrapped.to_vec(), hex("C050E4392F9C14DD0AC2220203F317D701F94F9DD92778F5"));
     // The key-encryption key itself, by the key wrap under it.
@@ -249,23 +249,23 @@ fn rfc9936_appendix_c_wrapper_writes_the_encrypted_key() {
     use bouncycastle_pkix::operator::KeyWrapper;
     AESKeyWrap::<16>::from_key_material(&kek)
         .unwrap()
-        .wrap_out(&cek, &mut rng, &mut again)
+        .wrap_out(&mut rng, &cek, &mut again)
         .unwrap();
     assert_eq!(again, wrapped);
 
     // A buffer too short for the encrypted key, and user keying material too long.
     assert!(matches!(
-        wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped[..23]),
+        wrapper.wrap_out(&mut rng, &cek, &mut kemct, &mut wrapped[..23]),
         Err(PKIXError::ASN1(_))
     ));
     let long = [0u8; MAX_UKM_LEN + 1];
     let wrapper = wrapper.with_ukm(&long);
     assert!(matches!(
-        wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped),
+        wrapper.wrap_out(&mut rng, &cek, &mut kemct, &mut wrapped),
         Err(PKIXError::ASN1(_))
     ));
     let wrapper = wrapper.with_ukm(&long[..MAX_UKM_LEN]);
-    assert_eq!(wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped), Ok((4, 24)));
+    assert_eq!(wrapper.wrap_out(&mut rng, &cek, &mut kemct, &mut wrapped), Ok((4, 24)));
 }
 
 /// An enveloped-data to `pk` under `rid`, with AES-256-CBC content.
@@ -544,7 +544,7 @@ fn a_kek_weaker_than_its_length_wraps_at_its_own_strength() {
     assert_eq!(wrap.security_strength(), SecurityStrength::_192bit);
 
     let (mut by_weak, mut by_full) = ([0u8; 24], [0u8; 24]);
-    wrap.wrap_out(&[0xC5; 16], &mut DefaultRNG::default(), &mut by_weak).unwrap();
-    strict.wrap_out(&[0xC5; 16], &mut DefaultRNG::default(), &mut by_full).unwrap();
+    wrap.wrap_out(&mut DefaultRNG::default(), &[0xC5; 16], &mut by_weak).unwrap();
+    strict.wrap_out(&mut DefaultRNG::default(), &[0xC5; 16], &mut by_full).unwrap();
     assert_eq!(by_weak, by_full);
 }

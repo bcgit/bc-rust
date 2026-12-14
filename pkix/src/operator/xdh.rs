@@ -274,8 +274,8 @@ where
 
     fn wrap_out(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         originator: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
@@ -293,7 +293,7 @@ where
         // The sender's ephemeral key against the recipient's static one is the agreement
         // the recipient runs the other way round.
         ephemeral.derive_kek_out(recipient, &D::kdf(self.ukm, info), &mut kek)?;
-        let wrapped_len = aes_key_wrap(kek)?.wrap_out(key, rng, out)?;
+        let wrapped_len = aes_key_wrap(kek)?.wrap_out(rng, key, out)?;
         slot.copy_from_slice(A::public_key_octets(&public));
         Ok((required, wrapped_len))
     }

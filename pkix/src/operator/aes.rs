@@ -842,7 +842,7 @@ where
         self.kek.wrap_out_len(key_len)
     }
 
-    fn wrap_out(&self, key: &[u8], _rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError> {
+    fn wrap_out(&self, _rng: &mut dyn RNG, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
         Ok(self.kek.wrap_out(key, out)?)
     }
 }

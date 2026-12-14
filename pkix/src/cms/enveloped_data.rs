@@ -794,7 +794,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         let kemct = kemct.get_mut(..ct_len).ok_or(too_small(ct_len))?;
         let wrapped_len = wrapper.wrapped_len(key.len());
         let staging = staged.get_mut(..wrapped_len).ok_or(too_small(wrapped_len))?;
-        let (ct_len, wrapped_len) = wrapper.wrap_out(key, rng, kemct, staging)?;
+        let (ct_len, wrapped_len) = wrapper.wrap_out(rng, key, kemct, staging)?;
         let recipient = Implicit::<4, _>(KemOri {
             ori_type: ID_ORI_KEM,
             ori_value: KEMRecipientInfo {
@@ -830,7 +830,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         let originator = originator.get_mut(..originator_len).ok_or(too_small(originator_len))?;
         let wrapped_len = wrapper.wrapped_len(key.len());
         let staging = staged.get_mut(..wrapped_len).ok_or(too_small(wrapped_len))?;
-        let (originator_len, wrapped_len) = wrapper.wrap_out(key, rng, originator, staging)?;
+        let (originator_len, wrapped_len) = wrapper.wrap_out(rng, key, originator, staging)?;
         let rid = match rid {
             SignerIdentifier::IssuerAndSerialNumber(certificate) => {
                 KeyAgreeRecipientIdentifier::IssuerAndSerialNumber(certificate.clone())
@@ -871,7 +871,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let mut parameters = [0u8; KEY_ENCRYPTION_PARAMETERS_LEN];
         let (key_encryption_algorithm, len) =
-            wrapper.wrap_out(key, rng, &mut parameters, &mut staged)?;
+            wrapper.wrap_out(rng, key, &mut parameters, &mut staged)?;
         let recipient = RecipientInfo::Password(PasswordRecipientInfo {
             // "It MUST always be 0."
             version: 0,
@@ -1179,7 +1179,7 @@ fn wrap<W: KeyWrapper>(
     let staging = staged
         .get_mut(..required)
         .ok_or(Error::new(ErrorKind::InsufficientSize { required }, 0))?;
-    let len = wrapper.wrap_out(key, rng, staging)?;
+    let len = wrapper.wrap_out(rng, key, staging)?;
     Ok((staged, len))
 }
 

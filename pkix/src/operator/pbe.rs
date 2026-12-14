@@ -279,8 +279,8 @@ pub(crate) mod sealed {
         /// the key wrap draws comes from `rng`; one that draws nothing does not use it.
         fn wrap_out<'p>(
             &self,
-            key: &[u8],
             rng: &mut dyn RNG,
+            key: &[u8],
             parameters: &'p mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
             out: &mut [u8],
         ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError>;
@@ -385,8 +385,8 @@ where
 
     fn wrap_out<'p>(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         _parameters: &'p mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
         out: &mut [u8],
     ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError> {
@@ -398,7 +398,7 @@ where
                     "the AES key wrap of a password recipient is of an AES key",
                 )));
             }
-            self.key_wrap.wrap_out(key, rng, out)
+            self.key_wrap.wrap_out(rng, key, out)
         })?;
         // "The keyEncryptionAlgorithm algorithm field MUST be one of the OIDs defined in
         // section 2.3.2 indicating the AES wrap function is used to wrap the AES CEK. The
@@ -502,8 +502,8 @@ where
 
     fn wrap_out<'p>(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         parameters: &'p mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
         out: &mut [u8],
     ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError> {
@@ -1269,7 +1269,7 @@ mod tests {
                 parameters: &mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
                 out: &mut [u8],
             ) -> Result<usize, PKIXError> {
-                self.wrap_out(key, rng, parameters, out).map(|(_, len)| len)
+                self.wrap_out(rng, key, parameters, out).map(|(_, len)| len)
             }
         }
     }

@@ -431,7 +431,7 @@ fn what_the_unwrapper_refuses() {
     let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk);
     let wrapper = wrapper.with_ukm(b"");
     let (mut originator, mut wrapped) = ([0u8; 32], [0u8; 24]);
-    assert_eq!(wrapper.wrap_out(&[7u8; 16], &mut rng, &mut originator, &mut wrapped), Ok((32, 24)));
+    assert_eq!(wrapper.wrap_out(&mut rng, &[7u8; 16], &mut originator, &mut wrapped), Ok((32, 24)));
     let originator_algorithm = wrapper.originator_algorithm();
     let key_encryption_algorithm = wrapper.key_encryption_algorithm();
     let encrypted = KeyAgreeEncryptedKey {

@@ -304,8 +304,8 @@ where
 
     fn wrap_out(
         &self,
-        key: &[u8],
         rng: &mut dyn RNG,
+        key: &[u8],
         kemct: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
@@ -317,7 +317,7 @@ where
         if out.len() < required {
             return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
         }
-        Ok((self.pk.ciphertext_len(), wrap.wrap_out(key, rng, out)?))
+        Ok((self.pk.ciphertext_len(), wrap.wrap_out(rng, key, out)?))
     }
 }
 
@@ -649,7 +649,7 @@ mod tests {
         let wrap = key_wrap::<H, KEK_LEN>(shared_secret, ukm).unwrap();
         let mut out = [0u8; 24];
         let mut rng = bouncycastle_rng::DefaultRNG::default();
-        assert_eq!(wrap.wrap_out(&[0xC5; 16], &mut rng, &mut out), Ok(24));
+        assert_eq!(wrap.wrap_out(&mut rng, &[0xC5; 16], &mut out), Ok(24));
         (out, wrap.security_strength())
     }
 
