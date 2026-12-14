@@ -290,8 +290,8 @@ impl<const T: usize> sealed::Sealed for SHA512tParams<T> {}
 /// Sealed: it cannot be implemented outside this crate, so the only parameter sets that exist are
 /// the NIST-approved ones below.
 ///
-/// `Clone` because [`Hash`] requires it: a hash mid-stream can be forked and finished several
-/// ways from one absorbed prefix.
+/// `Clone` so that the hash types' derived `Clone` holds for every parameter set: a hash
+/// mid-stream can be forked and finished several ways from one absorbed prefix.
 pub trait SHA256InitValue: HashAlgParams + Clone + sealed::Sealed {
     /// The initial hash value H(0), FIPS 180-4 s. 5.3.2 / 5.3.3.
     const H0: [u32; 8];
