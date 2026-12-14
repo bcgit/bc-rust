@@ -100,15 +100,15 @@ fn sign_into<S: ContentSigner>(
 /// identifier is built as a [`TBSCertificate`] and signed with [`sign_tbs_certificate_out`].
 ///
 /// ```
-/// use bouncycastle_pkix::asn1::Int;
 /// use bouncycastle_core::traits::KeyPairGenerator;
 /// use bouncycastle_digest::sha2::SHA256;
 /// use bouncycastle_ec::P256;
 /// use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 /// use bouncycastle_rng::DefaultRNG;
-/// use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 /// use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
-/// use bouncycastle_pkix::x509::{Certificate, CertificateBuilder, NameBuilder, Time, Validity, oid};
+/// use bouncycastle_pkix::x509::{
+///     Certificate, CertificateBuilder, NameBuilder, SubjectPublicKeyInfo, Time, Validity, oid,
+/// };
 ///
 /// let mut rng = DefaultRNG::default();
 /// let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
@@ -117,10 +117,10 @@ fn sign_into<S: ContentSigner>(
 /// let name = NameBuilder::new(&mut name_scratch).with_common_name("Example CA").finish()?;
 ///
 /// let der = CertificateBuilder::self_signed(
-///     Int::new(&[0x01])?,
+///     1u64,
 ///     name,
-///     Validity::new(Time::new(2026, 1, 1, 0, 0, 0)?, Time::new(2036, 1, 1, 0, 0, 0)?),
-///     pk.to_spki(&mut spki_scratch)?,
+///     Validity::new(Time::from_date(2026, 1, 1)?, Time::from_date(2036, 1, 1)?),
+///     SubjectPublicKeyInfo::from_key(&pk, &mut spki_scratch)?,
 /// )
 /// .sign(KeySigner::new(&sk, &mut rng)?)?;
 ///
@@ -131,7 +131,7 @@ fn sign_into<S: ContentSigner>(
 /// ```
 #[derive(Clone, Debug)]
 pub struct CertificateBuilder<'a> {
-    serial_number: Int<'a>,
+    serial_number: SerialNumber<'a>,
     issuer: Name<'a>,
     validity: Validity,
     subject: Name<'a>,
@@ -142,14 +142,14 @@ pub struct CertificateBuilder<'a> {
 impl<'a> CertificateBuilder<'a> {
     /// A certificate of the fields every certificate has, less the signature algorithm.
     pub fn new(
-        serial_number: Int<'a>,
+        serial_number: impl Into<SerialNumber<'a>>,
         issuer: Name<'a>,
         validity: Validity,
         subject: Name<'a>,
         subject_public_key_info: SubjectPublicKeyInfo<'a>,
     ) -> Self {
         CertificateBuilder {
-            serial_number,
+            serial_number: serial_number.into(),
             issuer,
             validity,
             subject,
@@ -161,12 +161,26 @@ impl<'a> CertificateBuilder<'a> {
     /// A certificate whose issuer is its subject, `name`: a root's, to be signed with the key
     /// that `subject_public_key_info` carries.
     pub fn self_signed(
-        serial_number: Int<'a>,
+        serial_number: impl Into<SerialNumber<'a>>,
         name: Name<'a>,
         validity: Validity,
         subject_public_key_info: SubjectPublicKeyInfo<'a>,
     ) -> Self {
         Self::new(serial_number, name.clone(), validity, name, subject_public_key_info)
+    }
+
+    /// A certificate whose issuer is the subject of `issuer`, the certificate of the key it
+    /// is to be signed with: the name as that certificate has it, which is what RFC 5280
+    /// Section 6.1.3 (a)(4) compares.
+    pub fn issued_by(
+        issuer: &Certificate<'a>,
+        serial_number: impl Into<SerialNumber<'a>>,
+        validity: Validity,
+        subject: Name<'a>,
+        subject_public_key_info: SubjectPublicKeyInfo<'a>,
+    ) -> Self {
+        let issuer = issuer.tbs().subject.clone();
+        Self::new(serial_number, issuer, validity, subject, subject_public_key_info)
     }
 
     /// Sets the extensions.
@@ -183,7 +197,7 @@ impl<'a> CertificateBuilder<'a> {
     /// # Errors
     /// As [`sign_tbs_certificate_out`], less [`PKIXError::AlgorithmMismatch`].
     pub fn sign_out<S: ContentSigner>(self, signer: S, out: &mut [u8]) -> Result<usize, PKIXError> {
-        sign_tbs_certificate_out(&self.tbs(&signer), signer, out)
+        sign_tbs_certificate_out(&self.tbs(&signer)?, signer, out)
     }
 
     /// Signs with `signer` and returns the DER `Certificate`: [`sign_out`](Self::sign_out)
@@ -193,24 +207,74 @@ impl<'a> CertificateBuilder<'a> {
     /// As [`sign_out`](Self::sign_out), less the buffer's.
     #[cfg(feature = "alloc")]
     pub fn sign<S: ContentSigner>(self, signer: S) -> Result<alloc::vec::Vec<u8>, PKIXError> {
-        let tbs = self.tbs(&signer);
+        let tbs = self.tbs(&signer)?;
         let capacity = crate::operator::signed_capacity(tbs.encoded_len()?, &signer, 0)?;
         crate::operator::written(capacity, |out| sign_tbs_certificate_out(&tbs, signer, out))
     }
 
     /// The `TBSCertificate` of these fields under `signer`'s algorithm identifier.
-    fn tbs<S: ContentSigner>(self, signer: &S) -> TBSCertificate<'a> {
+    fn tbs<S: ContentSigner>(&self, signer: &S) -> Result<TBSCertificate<'_>, PKIXError> {
         let tbs = TBSCertificate::new(
-            self.serial_number,
+            self.serial_number.as_int()?,
             signer.algorithm_identifier(),
-            self.issuer,
-            self.validity,
-            self.subject,
-            self.subject_public_key_info,
+            self.issuer.clone(),
+            self.validity.clone(),
+            self.subject.clone(),
+            self.subject_public_key_info.clone(),
         );
-        match self.extensions {
-            Some(extensions) => tbs.with_extensions(extensions),
+        Ok(match &self.extensions {
+            Some(extensions) => tbs.with_extensions(extensions.clone()),
             None => tbs,
+        })
+    }
+}
+
+/// A certificate's serial number as a [`CertificateBuilder`] takes it: an [`Int`] over the
+/// caller's octets, or a `u64`, which the builder holds.
+///
+/// Signing refuses one that is not positive, zero among them, or is of more than 20 octets
+/// (RFC 5280 Section 4.1.2.2).
+#[derive(Clone, Debug)]
+pub struct SerialNumber<'a>(Serial<'a>);
+
+#[derive(Clone, Debug)]
+enum Serial<'a> {
+    Borrowed(Int<'a>),
+    /// The value big-endian after an octet of zero.
+    Held([u8; 9]),
+}
+
+impl<'a> From<Int<'a>> for SerialNumber<'a> {
+    fn from(serial_number: Int<'a>) -> Self {
+        SerialNumber(Serial::Borrowed(serial_number))
+    }
+}
+
+impl From<u64> for SerialNumber<'_> {
+    fn from(serial_number: u64) -> Self {
+        let mut held = [0u8; 9];
+        if let Some(value) = held.last_chunk_mut::<8>() {
+            *value = serial_number.to_be_bytes();
+        }
+        SerialNumber(Serial::Held(held))
+    }
+}
+
+impl SerialNumber<'_> {
+    /// The number as an INTEGER's content, a held one in the fewest octets.
+    fn as_int(&self) -> Result<Int<'_>, PKIXError> {
+        match &self.0 {
+            Serial::Borrowed(serial_number) => Ok(serial_number.clone()),
+            Serial::Held(held) => {
+                // A leading zero octet stays only where the next has its top bit set.
+                let mut minimal = held.as_slice();
+                while let [0x00, next, ..] = minimal
+                    && next & 0x80 == 0
+                {
+                    minimal = minimal.get(1..).unwrap_or(minimal);
+                }
+                Ok(Int::new(minimal)?)
+            }
         }
     }
 }

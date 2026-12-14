@@ -437,6 +437,14 @@ impl Time {
         }
     }
 
+    /// Midnight UTC at the start of a date: [`new`](Self::new) with the time `00:00:00`.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new).
+    pub fn from_date(year: u16, month: u8, day: u8) -> Result<Time, PKIXError> {
+        Time::new(year, month, day, 0, 0, 0)
+    }
+
     /// `99991231235959Z`, the `notAfter` of a certificate with no well-defined expiration
     /// date (Section 4.1.2.5).
     pub fn no_well_defined_expiration() -> Time {
@@ -568,6 +576,33 @@ impl<'a> SubjectPublicKeyInfo<'a> {
         let info = reader.read::<Self>()?;
         reader.finish()?;
         Ok(info)
+    }
+}
+
+impl<'a> SubjectPublicKeyInfo<'a> {
+    /// `key` as a `SubjectPublicKeyInfo`, its encoding written into `scratch` and borrowed
+    /// from it; `[0u8; K::SPKI_SCRATCH_LEN]` serves every key of the type.
+    ///
+    /// # Errors
+    /// As [`SubjectPublicKey::to_spki`].
+    pub fn from_key<K: SubjectPublicKey>(
+        key: &K,
+        scratch: &'a mut [u8],
+    ) -> Result<Self, PKIXError> {
+        key.to_spki(scratch)
+    }
+
+    /// [`from_key`](Self::from_key) into a `Vec` that is lengthened to what the key needs:
+    /// an empty one will do. What it held is overwritten.
+    ///
+    /// # Errors
+    /// As [`from_key`](Self::from_key), less the scratch's.
+    #[cfg(feature = "alloc")]
+    pub fn from_key_vec_backed<K: SubjectPublicKey>(
+        key: &K,
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        key.to_spki_vec_backed(scratch)
     }
 }
 

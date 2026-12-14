@@ -196,4 +196,4 @@ pub use policies::{
     PolicyMapping, PolicyMappings, PolicyQualifierInfo, UserNotice,
 };
 pub use server_identity::{DNSName, ServerName};
-pub use signature::{CertificateBuilder, sign_tbs_certificate_out};
+pub use signature::{CertificateBuilder, SerialNumber, sign_tbs_certificate_out};
