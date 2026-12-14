@@ -31,12 +31,15 @@ fn a_randomized_signer_signs_in_one_call() {
     verified(&provider, &reference, &value);
     assert!(value.len() <= reference.max_signature_value_len());
 
-    let mut out = [0u8; 80];
+    let mut out = [0xA5u8; 80];
     let len = KeySigner::new(&sk, &mut rng).unwrap().sign_out(MESSAGE, &mut out).unwrap();
     verified(&provider, &reference, &out[..len]);
-    // A buffer too short for the value is the final call's refusal.
-    let refused = KeySigner::new(&sk, &mut rng).unwrap().sign_out(MESSAGE, &mut [0u8; 8]);
+    assert!(out[len..].iter().all(|b| *b == 0), "what the value does not fill is zero");
+    // A buffer too short for the value is the final call's refusal, and is left zero.
+    let mut short = [0xA5u8; 8];
+    let refused = KeySigner::new(&sk, &mut rng).unwrap().sign_out(MESSAGE, &mut short);
     assert!(refused.is_err());
+    assert_eq!(short, [0u8; 8]);
 }
 
 #[test]
@@ -63,4 +66,7 @@ fn a_one_shot_signer_gives_the_value_its_steps_give() {
     // A message the signer's scratch cannot hold is refused as its steps refuse it.
     let mut small = [0u8; 4];
     assert!(OneShotKeySigner::new(&sk, &mut small).sign(MESSAGE).is_err());
+    let (mut small, mut out) = ([0u8; 4], [0xA5u8; 64]);
+    assert!(OneShotKeySigner::new(&sk, &mut small).sign_out(MESSAGE, &mut out).is_err());
+    assert_eq!(out, [0u8; 64]);
 }

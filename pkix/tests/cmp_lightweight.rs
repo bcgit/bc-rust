@@ -560,6 +560,10 @@ fn an_error_body_carries_the_failure_bit() {
     assert_eq!(bits_of(&mismatch), PKIFailureInfo::badAlg);
     let policy = CMPError::PKIX(bouncycastle_pkix::PKIXError::NotAcceptedByPolicy);
     assert_eq!(bits_of(&policy), PKIFailureInfo::badMessageCheck);
+    // A signature that does not verify is protection that did not, as a MAC's is.
+    let failed = bouncycastle_core::errors::SignatureError::SignatureVerificationFailed;
+    assert_eq!(bits_of(&CMPError::Signature(failed)), PKIFailureInfo::badMessageCheck);
+    assert_eq!(bits_of(&CMPError::Rejected), PKIFailureInfo::systemFailure);
     // A bit the syntax does not name cannot be sent.
     let mut scratch = [0u8; 8];
     let unnamed = CMPError::Validation { fail_info: 1 << 27, what: "" };

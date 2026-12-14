@@ -467,7 +467,8 @@ pub trait KeyAgreeKeyWrapper {
     /// carries it.
     fn originator_algorithm(&self) -> AlgorithmIdentifier<'_>;
 
-    /// The length of the originator's public key.
+    /// The length of the originator's public key. The CMS builders add a recipient with
+    /// one of up to 133 octets, an uncompressed P-521 point.
     fn originator_public_key_len(&self) -> usize;
 
     /// The user keying material, if the derivation is given any.

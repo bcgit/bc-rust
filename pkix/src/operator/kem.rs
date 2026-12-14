@@ -309,6 +309,8 @@ where
         kemct: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
+        kemct.fill(0);
+        out.fill(0);
         let shared_secret = self.pk.encaps_out(rng, kemct)?;
         let wrap = key_wrap::<H, KEK_LEN>(&shared_secret, self.ukm)?;
         let required = wrap.wrapped_len(key.len());

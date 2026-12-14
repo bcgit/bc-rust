@@ -94,6 +94,7 @@ where
     }
 
     fn wrap_out(&self, key: &[u8], rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError> {
+        out.fill(0);
         let ciphertext: &mut [u8; K_LEN] = out
             .get_mut(..K_LEN)
             .and_then(|out| out.try_into().ok())

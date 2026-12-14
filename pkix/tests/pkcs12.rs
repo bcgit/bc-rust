@@ -720,7 +720,7 @@ fn a_key_is_found_by_its_friendly_name() {
         assert_eq!(by_vec.private_key.as_bytes(), key.private_key.as_bytes(), "{name}");
         assert_eq!(grown.len(), PFX::private_key_info_out_len(der.len()));
     }
-    assert_eq!(PFX::private_key_info_out_len(5), 15);
+    assert_eq!(PFX::private_key_info_out_len(5), bouncycastle_pkix::asn1::definite_len(5) + 10);
     let mut grown = vec![0xA5u8; 7];
     let missing = pfx.private_key_info_vec_backed("kay", &decryptor, der.len(), &mut grown);
     assert!(matches!(missing, Err(PKCS12Error::KeyNotFound)));
@@ -902,4 +902,66 @@ fn a_file_is_built_from_one_that_was_read() {
     let mut out = vec![0u8; 3 * rebuilt.len()];
     let found = again.private_key_info_out("bc key", &password.decryptor(), &mut out).unwrap();
     assert_eq!(found.private_key.as_bytes(), key.unwrap().private_key.as_bytes());
+}
+
+/// A key in an encrypted `SafeContents` that has a string in segments is found in a buffer
+/// of the length `private_key_info_out_len` gives, whatever the key's size.
+#[test]
+fn a_large_key_beside_a_string_in_segments_is_found_in_the_stated_length() {
+    fn len(n: usize) -> Vec<u8> {
+        if n < 128 { vec![n as u8] } else { vec![0x82, (n >> 8) as u8, n as u8] }
+    }
+    let password = PKCS12Password::new("pw").unwrap();
+    let mut rng = DefaultRNG::default();
+    for key_len in [100usize, 700, 2400, 4900] {
+        // PrivateKeyInfo { 0, rsaEncryption, OCTET STRING of key_len octets }.
+        let mut body = hex("020100300d06092a864886f70d0101010500");
+        body.push(0x04);
+        body.extend(len(key_len));
+        body.extend(std::iter::repeat_n(0x5A, key_len));
+        let key_der = [&[0x30][..], &len(body.len()), &body].concat();
+        let key = PrivateKeyInfo::from_der(&key_der).unwrap();
+
+        let mut oid_der = [0u8; 32];
+        let oid = bouncycastle_pkix::asn1::OID::from_arcs(&[1, 2, 3, 4], &mut oid_der).unwrap();
+        let secret = [0x04u8, 0x06, 0x04, 0x04, 0xAB, 0xCD, 0xEF, 0x01];
+        let mut safe_scratch = Vec::new();
+        let safe = SafeContentsBuilder::new_vec_backed(&mut safe_scratch)
+            .with_key(&key, &BagAttributes::none().with_friendly_name("k"))
+            .with_secret(oid, &secret, &BagAttributes::none())
+            .finish()
+            .unwrap();
+        // The secret's OCTET STRING becomes a constructed one of one segment.
+        let mut safe = safe.to_vec();
+        let at = safe.windows(secret.len()).position(|w| w == secret).unwrap();
+        safe[at] = 0x24;
+
+        let mut params = [0u8; 160];
+        let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+            password.as_utf8(),
+            &[3; 16],
+            1000,
+            &mut rng,
+            &mut params,
+        )
+        .unwrap();
+        let mut scratch = Vec::new();
+        let file = PFXBuilder::new_vec_backed(&mut scratch)
+            .with_encrypted_safe_contents(&safe, encryptor)
+            .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
+            .unwrap();
+
+        let mut parsed = Vec::new();
+        let pfx = PFX::from_ber_vec_backed(&file, &mut parsed).unwrap();
+        let decryptor = password.decryptor();
+        let mut out = vec![0xA5u8; PFX::private_key_info_out_len(file.len())];
+        let found = pfx.private_key_info_out("k", &decryptor, &mut out).unwrap();
+        assert_eq!(found.private_key.as_bytes().len(), key_len);
+        // The chain's Vec is zeroized before it is lengthened, as the key's is.
+        let mut vec = vec![0xA5u8; 16];
+        let found = pfx.private_key_info_vec_backed("k", &decryptor, file.len(), &mut vec).unwrap();
+        assert_eq!(found.private_key.as_bytes().len(), key_len);
+        let names = pfx.key_friendly_names(&decryptor, &mut out).unwrap();
+        assert_eq!(names, ["k"]);
+    }
 }

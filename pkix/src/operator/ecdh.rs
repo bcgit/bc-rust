@@ -193,6 +193,7 @@ where
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
         originator.fill(0);
+        out.fill(0);
         let point = originator
             .get_mut(..PK_LEN)
             .ok_or(Error::new(ErrorKind::InsufficientSize { required: PK_LEN }, 0))?;

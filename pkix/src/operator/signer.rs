@@ -49,7 +49,8 @@ pub trait ContentSigner {
 
     /// Signs `message`, the whole of what is signed, into the front of `out` and returns
     /// the value's length: [`do_update`](Self::do_update), then
-    /// [`do_final_out`](Self::do_final_out).
+    /// [`do_final_out`](Self::do_final_out). `out` is zeroized first and left so on every
+    /// error.
     ///
     /// # Errors
     /// Those of [`do_final_out`](Self::do_final_out).
@@ -58,13 +59,13 @@ pub trait ContentSigner {
         Self: Sized,
     {
         self.do_update(message);
-        self.do_final_out(out)
+        zeroized_on_error(out, |out| self.do_final_out(out))
     }
 
     /// As [`sign_out`](Self::sign_out), allocating the value.
     ///
     /// # Errors
-    /// [`PKIXError::Signature`] from the key.
+    /// Those of [`sign_out`](Self::sign_out), less the short `out`.
     #[cfg(feature = "alloc")]
     fn sign(mut self, message: &[u8]) -> Result<alloc::vec::Vec<u8>, PKIXError>
     where

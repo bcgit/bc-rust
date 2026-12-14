@@ -62,7 +62,9 @@ impl PFXCredentialStore {
         pfx.verify_mac(password)?;
         let decryptor = password.decryptor();
         // Wiped when dropped: it holds each key in turn.
-        let mut scratch = SecretVec::new(ber.len().saturating_mul(4).saturating_add(64));
+        let scratch_len =
+            PFX::private_key_info_out_len(ber.len()).max(PFX::certificate_chain_out_len(ber.len()));
+        let mut scratch = SecretVec::new(scratch_len);
         let names = pfx.key_friendly_names(&decryptor, &mut scratch)?;
         let mut entries = Vec::with_capacity(names.len());
         for alias in names {

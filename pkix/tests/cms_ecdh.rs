@@ -454,8 +454,24 @@ fn what_the_unwrapper_refuses() {
     ));
     let wrapper = ECDHKeyWrapper::<P256, SHA256, 16>::new(&pk);
     let wrapper = wrapper.with_ukm(&long);
-    let refused = wrapper.wrap_out(&key, &mut rng, &mut [0xAA; 65], &mut wrapped);
+    let mut originator = [0xAA; 65];
+    wrapped.fill(0xAA);
+    let refused = wrapper.wrap_out(&key, &mut rng, &mut originator, &mut wrapped);
     assert!(matches!(refused, Err(PKIXError::ASN1(_))));
+    assert!(originator.iter().chain(wrapped.iter()).all(|b| *b == 0));
+
+    // An originator buffer shorter than the point is refused, and both are left zero; a
+    // longer one has the point at its front and zeros after it.
+    let wrapper = ECDHKeyWrapper::<P256, SHA256, 16>::new(&pk);
+    let mut short = [0xAA; 64];
+    wrapped.fill(0xAA);
+    let refused = wrapper.wrap_out(&key, &mut rng, &mut short, &mut wrapped);
+    assert!(matches!(refused, Err(PKIXError::ASN1(_))));
+    assert!(short.iter().chain(wrapped.iter()).all(|b| *b == 0));
+    let mut long = [0xAA; 80];
+    let (originator_len, _) = wrapper.wrap_out(&key, &mut rng, &mut long, &mut wrapped).unwrap();
+    assert_eq!((originator_len, long[0]), (65, 0x04));
+    assert_eq!(long[65..], [0u8; 15]);
 }
 
 /// A recipient information the message's opener does not take: a version that is not 3,

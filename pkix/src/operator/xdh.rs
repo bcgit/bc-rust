@@ -280,6 +280,7 @@ where
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
         originator.fill(0);
+        out.fill(0);
         let recipient = A::public_key_octets(&self.recipient);
         let required = recipient.len();
         let slot = originator

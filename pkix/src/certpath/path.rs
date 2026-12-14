@@ -39,7 +39,6 @@ impl<'p, 'a> CertPath<'p, 'a> {
         Self::new_with_validated(Certs::Owned(certificates), false)
     }
 
-    /// A path and whether it has been validated, which only this module may say.
     /// A path over the certificates `ders` holds, each one DER, the target first, not
     /// validated.
     ///
@@ -54,6 +53,7 @@ impl<'p, 'a> CertPath<'p, 'a> {
         Ok(Self::from_vec(certificates))
     }
 
+    /// A path and whether it has been validated, which only this module may say.
     pub(in crate::certpath) const fn new_with_validated(
         certs: Certs<'p, 'a>,
         validated: bool,

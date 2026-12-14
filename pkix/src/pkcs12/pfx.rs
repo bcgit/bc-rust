@@ -260,9 +260,10 @@ impl<'a> PFX<'a> {
 
     /// A length of `out` that serves
     /// [`private_key_info_out`](Self::private_key_info_out) for a file of `ber_len`
-    /// octets: three times it.
+    /// octets: room for an encrypted `SafeContents` opened, for one with a string in
+    /// segments written again ([`definite_len`]), and for the key.
     pub const fn private_key_info_out_len(ber_len: usize) -> usize {
-        ber_len.saturating_mul(3)
+        definite_len(ber_len).saturating_add(ber_len.saturating_mul(2))
     }
 
     /// As [`private_key_info_out`](Self::private_key_info_out), into a `Vec` made the
@@ -323,8 +324,9 @@ impl<'a> PFX<'a> {
 
     /// The friendly name of each key bag that has one, in the file's order and each name
     /// once, sought where [`private_key_info_out`](Self::private_key_info_out) seeks a
-    /// key. An encrypted `SafeContents` is opened in `scratch`, of which three times the
-    /// file's length serves, and which is zeroized before and after.
+    /// key. An encrypted `SafeContents` is opened in `scratch`, for which
+    /// [`private_key_info_out_len`](Self::private_key_info_out_len) serves, and which is
+    /// zeroized before and after.
     ///
     /// # Errors
     /// Those of [`authenticated_safe`](Self::authenticated_safe),
@@ -477,6 +479,7 @@ impl<'a> PFX<'a> {
         ber_len: usize,
         out: &'o mut alloc::vec::Vec<u8>,
     ) -> Result<CertificateChain<'o>, PKCS12Error> {
+        out.fill(0);
         out.clear();
         out.resize(Self::certificate_chain_out_len(ber_len), 0);
         self.certificate_chain_out(friendly_name, decryptor, out)
@@ -972,8 +975,8 @@ impl<'a> SafeContents<'a> {
     }
 
     /// [`decrypt_out`](Self::decrypt_out) into a buffer sized here, returning what
-    /// [`from_ber`](Self::from_ber) then reads. It may hold a private key: clearing it
-    /// after use is the caller's.
+    /// [`from_ber`](Self::from_ber) then reads. It may hold a private key, and is wiped
+    /// when dropped.
     ///
     /// # Errors
     /// As [`decrypt_out`](Self::decrypt_out).
@@ -981,12 +984,11 @@ impl<'a> SafeContents<'a> {
     pub fn decrypt(
         encrypted: &EncryptedData<'_>,
         decryptor: &impl PasswordDecryptor,
-    ) -> Result<alloc::vec::Vec<u8>, PKCS12Error> {
+    ) -> Result<bouncycastle_core::key_material::SecretVec, PKCS12Error> {
         let content = encrypted.encrypted_content_info.encrypted_content.as_ref();
-        let mut out = alloc::vec![0u8; content.map_or(0, |content| content.as_bytes().len())];
+        let len = content.map_or(0, |content| content.as_bytes().len());
+        let mut out = bouncycastle_core::key_material::SecretVec::new(len);
         let len = Self::decrypt_out(encrypted, decryptor, &mut out)?;
-        // What a block cipher wrote past the content, its padding, goes with the rest.
-        out.get_mut(len..).unwrap_or_default().fill(0);
         out.truncate(len);
         Ok(out)
     }

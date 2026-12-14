@@ -22,9 +22,11 @@ use crate::cms::stream::{
 impl<'s, E: OutputEncryptor, const MAX_RECIPIENTS: usize>
     EnvelopedDataBuilder<'s, E, MAX_RECIPIENTS>
 {
-    /// The cipher a streamed message's content is encrypted with, under the encryptor's
-    /// key and parameters: taken before [`start_stream_out`](Self::start_stream_out), and
-    /// the one worker made of it.
+    /// The cipher a streamed message's content is encrypted with, under this builder's
+    /// encryptor: take it before [`start_stream_out`](Self::start_stream_out), and make one
+    /// worker of it, for this builder's message alone. The recipients were given this key
+    /// and the header names its parameters, so a message written with another's cannot be
+    /// opened.
     ///
     /// # Errors
     /// Those of [`OutputEncryptor::stream_key`].

@@ -246,9 +246,9 @@ impl<'a> CertReqMsg<'a> {
     /// # Errors
     /// [`CRMFError::NoProofOfPossession`], [`CRMFError::ProofOfPossessionKind`],
     /// [`CRMFError::PoposkInput`], [`CRMFError::PublicKeyMismatch`],
-    /// [`CRMFError::PublicKeyMAC`], and [`CRMFError::PKIX`] when the provider does not
-    /// serve the algorithm, the request was built and not decoded, or the signature does not
-    /// verify.
+    /// [`CRMFError::PublicKeyMAC`], [`CRMFError::PKIX`] when the provider does not serve
+    /// the algorithm or the request was built and not decoded, and
+    /// [`CRMFError::Signature`] when the signature does not verify.
     pub fn verify_pop_signature<P: ContentVerifierProvider>(
         &self,
         provider: &P,

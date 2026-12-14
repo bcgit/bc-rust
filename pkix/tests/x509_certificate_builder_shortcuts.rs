@@ -95,6 +95,7 @@ fn a_serial_number_of_zero_is_refused_at_signing() {
         builder.sign_out(KeySigner::new(&sk, &mut rng).unwrap(), &mut out),
         Err(PKIXError::InvalidForCreation(_))
     ));
+    assert!(out.iter().all(|b| *b == 0));
 }
 
 #[test]
@@ -149,4 +150,22 @@ fn a_certificate_issued_by_another_has_that_ones_subject_as_its_issuer() {
     assert_eq!(ee.tbs().serial_number.as_bytes(), [0x02]);
     assert_eq!(ee.public_key::<Pk>().unwrap(), ee_pk);
     ee.verify_signature(&KeyVerifierProvider::new(&ca_pk)).unwrap();
+
+    // An issuer that is not self-issued gives its subject, not its own issuer, and the
+    // certificate's accessors say which is which.
+    let (mut below_name, mut below_spki) = (Vec::new(), Vec::new());
+    let below_der = CertificateBuilder::issued_by(
+        &ee,
+        3u64,
+        validity(),
+        NameBuilder::new_vec_backed(&mut below_name).with_common_name("below").finish().unwrap(),
+        SubjectPublicKeyInfo::from_key_vec_backed(&ee_pk, &mut below_spki).unwrap(),
+    )
+    .sign(KeySigner::new(&ca_sk, &mut rng).unwrap())
+    .unwrap();
+    let below = Certificate::from_der(&below_der).unwrap();
+    assert_eq!(der_of(below.issuer()), der_of(ee.subject()));
+    assert_ne!(der_of(below.issuer()), der_of(ee.issuer()));
+    assert_eq!(below.subject().to_string(), "CN=below");
+    assert_eq!(below.issuer().to_string(), "CN=leaf");
 }
