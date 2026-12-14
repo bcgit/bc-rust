@@ -1,11 +1,21 @@
 //! The enveloped-data content type, RFC 5652 Section 6: the decoded types, opening an
 //! envelope, and [`EnvelopedDataBuilder`].
 
+#[cfg(feature = "pbe")]
+use core::cell::Cell;
+
+#[cfg(feature = "pbe")]
+use bouncycastle_core::errors::SymmetricCipherError;
+
+#[cfg(feature = "pbe")]
+use crate::PKIXError;
 use crate::asn1::{
     Any, Asn1, BitString, Config, Encode, EncodeValue, Error, ErrorKind, Explicit, FixedTag,
     GeneralizedTime, Implicit, OID, OctetString, SequenceOf, SetOf, SetOfIter, SliceReader, Tag,
     Writer, encode_to_slice,
 };
+#[cfg(feature = "pbe")]
+use crate::operator::pbe::{KEY_ENCRYPTION_PARAMETERS_LEN, PBKDF2KeyUnwrapper, PasswordKeyWrapper};
 use crate::operator::{
     InputDecryptor, InputDecryptorProvider, KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper,
     KeyAgreeEncryptedKey, KeyAgreeKeyUnwrapper, KeyAgreeKeyWrapper, KeyUnwrapper, KeyWrapper,
@@ -16,7 +26,9 @@ use crate::x509::{AlgorithmIdentifier, Certificate, CertificateList};
 
 use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_DATA, ID_ENVELOPED_DATA, ID_ORI_KEM};
-use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
+use crate::cms::recipient::{
+    Recipient, RecipientKeyUnwrapper, password_recipients, recipient_for, recipient_for_kek,
+};
 use crate::cms::signed_data::ORDER_KEPT;
 use crate::cms::signed_data::{
     CertificateChoices, ContentInfo, IssuerAndSerialNumber, RevocationInfoChoice, SignerIdentifier,
@@ -118,9 +130,9 @@ pub struct EncryptedContentInfo<'a> {
 
 /// `RecipientInfo ::= CHOICE { ktri KeyTransRecipientInfo, kari [1] KeyAgreeRecipientInfo,
 /// kekri [2] KEKRecipientInfo, pwri [3] PasswordRecipientinfo, ori [4] OtherRecipientInfo }`
-/// (RFC 5652 Section 6.2). Key transport, key-encryption-key and other recipients are
-/// typed, the last as far as its type and value; the rest are kept as encoded, since "all
-/// implementations MUST gracefully handle unimplemented alternatives".
+/// (RFC 5652 Section 6.2). The other recipient is typed as far as its type and value, and
+/// an alternative that is none of the five is kept as encoded, since "all implementations
+/// MUST gracefully handle unimplemented alternatives".
 #[derive(Asn1, Clone, Debug)]
 #[asn1(extensible)]
 pub enum RecipientInfo<'a> {
@@ -133,6 +145,9 @@ pub enum RecipientInfo<'a> {
     /// the recipient agree on.
     #[asn1(implicit = 1)]
     KeyAgree(KeyAgreeRecipientInfo<'a>),
+    /// `pwri`: the key encrypted under a key-encryption key derived from a password.
+    #[asn1(implicit = 3)]
+    Password(PasswordRecipientInfo<'a>),
     /// `ori`: a key management technique named by an object identifier, of which
     /// [`kem`](Self::kem) reads the KEM recipient.
     #[asn1(implicit = 4)]
@@ -171,6 +186,23 @@ pub struct KEKRecipientInfo<'a> {
     pub version: u8,
     /// Which key-encryption key.
     pub kekid: KEKIdentifier<'a>,
+    /// The key-encryption algorithm.
+    pub key_encryption_algorithm: AlgorithmIdentifier<'a>,
+    /// The encrypted content-encryption key.
+    pub encrypted_key: OctetString<'a>,
+}
+
+/// `PasswordRecipientInfo ::= SEQUENCE { version CMSVersion, keyDerivationAlgorithm [0]
+/// KeyDerivationAlgorithmIdentifier OPTIONAL, keyEncryptionAlgorithm
+/// KeyEncryptionAlgorithmIdentifier, encryptedKey EncryptedKey }` (RFC 5652 Section 6.2.4).
+#[derive(Asn1, Clone, Debug)]
+pub struct PasswordRecipientInfo<'a> {
+    /// "It MUST always be 0."
+    pub version: u8,
+    /// How the key-encryption key is derived from the password. "If this field is absent,
+    /// the key-encryption key is supplied from an external source".
+    #[asn1(implicit = 0)]
+    pub key_derivation_algorithm: Option<AlgorithmIdentifier<'a>>,
     /// The key-encryption algorithm.
     pub key_encryption_algorithm: AlgorithmIdentifier<'a>,
     /// The encrypted content-encryption key.
@@ -373,9 +405,10 @@ impl<'a> RecipientInfo<'a> {
             RecipientInfo::KEK(info) => {
                 Some((&info.key_encryption_algorithm, info.encrypted_key.as_bytes()))
             }
-            RecipientInfo::KeyAgree(_) | RecipientInfo::Other(_) | RecipientInfo::Unknown(_) => {
-                None
-            }
+            RecipientInfo::KeyAgree(_)
+            | RecipientInfo::Password(_)
+            | RecipientInfo::Other(_)
+            | RecipientInfo::Unknown(_) => None,
         }
     }
 }
@@ -389,6 +422,14 @@ impl<'a> EnvelopedData<'a> {
     /// The recipients, in order.
     pub fn recipients(&self) -> SetOfIter<'a, RecipientInfo<'a>> {
         self.recipient_infos.iter()
+    }
+
+    /// The password recipients, in order: nothing in a message tells one from another, so
+    /// a message with several is opened by trying each. Each try costs a PBKDF2 derivation
+    /// of up to the unwrapper's iteration limit, and the message chooses how many entries
+    /// there are.
+    pub fn password_recipients(&self) -> impl Iterator<Item = Result<Recipient<'a>, CMSError>> {
+        password_recipients(self.recipients())
     }
 
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
@@ -427,9 +468,12 @@ impl<'a> EnvelopedData<'a> {
     /// named by a certificate and not sent as a key, and an alternative that is not typed;
     /// [`CMSError::NoEncryptedContent`] when the content is not in the message;
     /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] for a key agreement entry
-    /// whose version is not 3 or whose originator key is not whole octets, and
-    /// [`RecipientInfo::kem`]'s for a KEM entry; and the unwrapper's, the provider's and
-    /// the decryptor's errors.
+    /// whose version is not 3 or whose originator key is not whole octets and a password
+    /// entry whose version is not 0, and [`RecipientInfo::kem`]'s for a KEM entry;
+    /// [`CMSError::X509`] with `PKIXError::AlgorithmMismatch` for a password entry that
+    /// names no key derivation, and with `SymmetricCipherError::DecryptionFailed`, a wrong
+    /// password's error, for one whose key is not a key of the content cipher; and the
+    /// unwrapper's, the provider's and the decryptor's errors.
     pub fn decrypt_out<U, P, Kind>(
         &self,
         recipient: &Recipient<'_>,
@@ -443,8 +487,12 @@ impl<'a> EnvelopedData<'a> {
     {
         zeroized_on_error(out, |out| {
             let ciphertext = self.ciphertext()?;
-            unwrapper
-                .content_key(recipient, |key| self.decrypt_with_key(provider, key, ciphertext, out))
+            let algorithm = &self.encrypted_content_info.content_encryption_algorithm;
+            unwrapper.content_key(
+                recipient,
+                |key| provider.get(algorithm, key).map(|_| ()),
+                |key| self.decrypt_with_key(provider, key, ciphertext, out),
+            )
         })
     }
 
@@ -550,6 +598,49 @@ pub(in crate::cms) fn key_agree_recipient_key<U: KeyAgreeKeyUnwrapper, T>(
     with_key(encrypted.encrypted_key.len(), unwrap, use_key)
 }
 
+/// As [`recipient_key`], for a password recipient.
+#[cfg(feature = "pbe")]
+pub(in crate::cms) fn password_recipient_key<T>(
+    recipient: &RecipientInfo<'_>,
+    unwrapper: &PBKDF2KeyUnwrapper<'_>,
+    content_cipher: impl FnOnce(&[u8]) -> Result<(), PKIXError>,
+    use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+) -> Result<T, CMSError> {
+    let RecipientInfo::Password(info) = recipient else {
+        return Err(CMSError::UnsupportedRecipient);
+    };
+    // "It MUST always be 0."
+    if info.version != 0 {
+        return Err(Error::new(ErrorKind::ConstraintViolated, 0).into());
+    }
+    // "If this field is absent, the key-encryption key is supplied from an external
+    // source", which a password is not.
+    let kdf = info.key_derivation_algorithm.as_ref().ok_or(PKIXError::AlgorithmMismatch)?;
+    let wrapped = info.encrypted_key.as_bytes();
+    // RFC 3211 Section 2.3.2, step 1a: a key whose length is "not valid for the CEK
+    // algorithm (eg not 16 or 24 bytes for triple DES)" means "the KEK was invalid", so a
+    // key the content cipher does not take, or one longer than any key here, is reported
+    // as a wrong password is. A key that long is cut to the longest there is, so that what
+    // the provider says of the content's algorithm does not depend on the key's length.
+    let too_long = Cell::new(false);
+    let unwrap = |staging: &mut [u8]| {
+        let len = unwrapper.unwrap_out(kdf, &info.key_encryption_algorithm, wrapped, staging)?;
+        too_long.set(len > MAX_KEY_LEN);
+        Ok(len.min(MAX_KEY_LEN))
+    };
+    let failed = || Err(PKIXError::Cipher(SymmetricCipherError::DecryptionFailed).into());
+    with_key(wrapped.len(), unwrap, |key| match content_cipher(key) {
+        Err(PKIXError::Cipher(_)) => failed(),
+        taken => {
+            taken?;
+            if too_long.get() {
+                return failed();
+            }
+            use_key(key)
+        }
+    })
+}
+
 fn with_key<T>(
     wrapped_len: usize,
     unwrap: impl FnOnce(&mut [u8]) -> Result<usize, CMSError>,
@@ -582,6 +673,7 @@ pub(in crate::cms) struct Recipients<'s, const MAX_RECIPIENTS: usize> {
     count: usize,
     all_version_0: bool,
     any_ori: bool,
+    any_pwri: bool,
 }
 
 impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
@@ -593,6 +685,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
             count: 0,
             all_version_0: true,
             any_ori: false,
+            any_pwri: false,
         }
     }
 
@@ -670,8 +763,9 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
                 encrypted_key: OctetString::new(staging.get(..wrapped_len).unwrap_or(&[])),
             },
         });
+        self.push(&recipient, false)?;
         self.any_ori = true;
-        self.push(&recipient, false)
+        Ok(())
     }
 
     /// A key agreement recipient (Section 6.2.2) of its own, `wrapper` holding the
@@ -716,6 +810,29 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         self.push(&recipient, false)
     }
 
+    /// A `pwri` recipient (RFC 5652 Section 6.2.4) for the content key `key`.
+    #[cfg(feature = "pbe")]
+    pub(in crate::cms) fn add_password<W: PasswordKeyWrapper>(
+        &mut self,
+        wrapper: &W,
+        key: &[u8],
+    ) -> Result<(), CMSError> {
+        let mut staged = [0u8; MAX_WRAPPED_LEN];
+        let mut parameters = [0u8; KEY_ENCRYPTION_PARAMETERS_LEN];
+        let (key_encryption_algorithm, len) =
+            wrapper.wrap_out(key, &mut parameters, &mut staged)?;
+        let recipient = RecipientInfo::Password(PasswordRecipientInfo {
+            // "It MUST always be 0."
+            version: 0,
+            key_derivation_algorithm: Some(wrapper.key_derivation_algorithm()),
+            key_encryption_algorithm,
+            encrypted_key: OctetString::new(staged.get(..len).unwrap_or(&[])),
+        });
+        self.push(&recipient, true)?;
+        self.any_pwri = true;
+        Ok(())
+    }
+
     fn push<R: Encode>(&mut self, recipient: &R, version_0: bool) -> Result<(), CMSError> {
         if self.count == MAX_RECIPIENTS {
             return Err(Error::new(ErrorKind::CapacityExceeded, 0).into());
@@ -734,11 +851,11 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
 
     /// The version of an `EnvelopedData` with these recipients, no unprotectedAttrs, and an
     /// originatorInfo, if there is one, of X.509 certificates and CRLs alone (RFC 5652
-    /// Section 6.1, there being no pwri recipient): 3 if "any RecipientInfo structures
-    /// include ori", else 0 if "originatorInfo is absent" and "all RecipientInfo structures
-    /// are version 0", else 2.
+    /// Section 6.1): 3 if "(any RecipientInfo structures include pwri) OR (any
+    /// RecipientInfo structures include ori)", else 0 if "originatorInfo is absent" and
+    /// "all RecipientInfo structures are version 0", else 2.
     pub(in crate::cms) fn enveloped_data_version(&self, originator_info: bool) -> u8 {
-        match (self.any_ori, !originator_info && self.all_version_0) {
+        match (self.any_ori || self.any_pwri, !originator_info && self.all_version_0) {
             (true, _) => 3,
             (false, true) => 0,
             (false, false) => 2,
@@ -793,7 +910,8 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
     }
 }
 
-/// Builds an enveloped-data message over `id-data` content: the recipients are added, each
+/// Builds an enveloped-data message over content, `id-data` unless another type is
+/// given: the recipients are added, each
 /// with the [`KeyWrapper`] that encrypts the content-encryption key for it, and
 /// [`finish_out`](Self::finish_out) encrypts the content with the [`OutputEncryptor`] the key came
 /// from. `scratch` holds the recipients' encodings and then the encrypted content.
@@ -802,6 +920,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
 pub struct EnvelopedDataBuilder<'s, const MAX_RECIPIENTS: usize = 8> {
     pub(in crate::cms) recipients: Recipients<'s, MAX_RECIPIENTS>,
     pub(in crate::cms) originator: OriginatorInfoOut<'s>,
+    pub(in crate::cms) content_type: OID<'s>,
 }
 
 impl<'s> EnvelopedDataBuilder<'s> {
@@ -817,6 +936,7 @@ impl<'s> EnvelopedDataBuilder<'s> {
         EnvelopedDataBuilder {
             recipients: Recipients::new(Scratch::Growing(scratch)),
             originator: OriginatorInfoOut::NONE,
+            content_type: ID_DATA,
         }
     }
 }
@@ -828,6 +948,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         EnvelopedDataBuilder {
             recipients: Recipients::new(Scratch::Fixed(scratch)),
             originator: OriginatorInfoOut::NONE,
+            content_type: ID_DATA,
         }
     }
 
@@ -841,6 +962,15 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
     /// CRLs for the `originatorInfo`, written in the order given.
     pub fn with_originator_crls(mut self, crls: &'s [CertificateList<'s>]) -> Self {
         self.originator.crls = crls;
+        self
+    }
+
+    /// Labels the content as `content_type` in place of `id-data`: the content given is
+    /// then the octets of that type's value, for a CMS type the DER of the structure
+    /// itself (a `SignedData`, not the `ContentInfo` around it).
+    /// The version does not depend on it (RFC 5652 Section 6.1).
+    pub fn with_content_type(mut self, content_type: OID<'s>) -> Self {
+        self.content_type = content_type;
         self
     }
 
@@ -905,6 +1035,22 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         self.recipients.add_key_agree(rid, wrapper, encryptor.key())
     }
 
+    /// Adds a recipient that holds a password (RFC 5652 Section 6.2.4), with `wrapper` made
+    /// from the password, a `PBKDF2_PWRI_KEKKeyWrapper` or a `PBKDF2_AESKeyWrapper`, and
+    /// `encryptor` the one [`finish_out`](Self::finish_out) will be given. The message is
+    /// then version 3.
+    ///
+    /// # Errors
+    /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
+    #[cfg(feature = "pbe")]
+    pub fn add_password_recipient<W: PasswordKeyWrapper, E: OutputEncryptor>(
+        &mut self,
+        wrapper: &W,
+        encryptor: &E,
+    ) -> Result<(), CMSError> {
+        self.recipients.add_password(wrapper, encryptor.key())
+    }
+
     /// Encrypts `content` with `encryptor` and writes the DER `ContentInfo` into the front
     /// of `out`, zeroized first and left so on every error, returning its length.
     ///
@@ -918,6 +1064,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         encryptor: E,
         out: &mut [u8],
     ) -> Result<usize, CMSError> {
+        let content_type = self.content_type;
         let originator = self.originator;
         let version = self.recipients.enveloped_data_version(originator.is_present());
         zeroized_on_error(out, |out| {
@@ -937,6 +1084,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
                     originator,
                     recipients,
                     encrypted_content_info: EncryptedContentInfoOut {
+                        content_type: &content_type,
                         algorithm: algorithm.get(..algorithm_len).unwrap_or(&[]),
                         encrypted_content: OctetString::new(
                             ciphertext.get(..written).unwrap_or(&[]),
@@ -965,6 +1113,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         let capacity = self.recipients.used()
             + self.originator.field_len()?
             + encryptor.encrypted_len(content.len())
+            + self.content_type.encoded_len()?
             + 256;
         crate::operator::written(capacity, |out| self.finish_out(content, encryptor, out))
     }
@@ -1003,8 +1152,9 @@ impl EncodeValue for RawSet<'_> {
     }
 }
 
-/// `EncryptedContentInfo` over `id-data` and an already-encoded algorithm, encode-only.
+/// `EncryptedContentInfo` over an already-encoded algorithm, encode-only.
 pub(in crate::cms) struct EncryptedContentInfoOut<'a> {
+    pub(in crate::cms) content_type: &'a OID<'a>,
     pub(in crate::cms) algorithm: &'a [u8],
     pub(in crate::cms) encrypted_content: OctetString<'a>,
 }
@@ -1017,11 +1167,15 @@ impl FixedTag for EncryptedContentInfoOut<'_> {
 impl EncodeValue for EncryptedContentInfoOut<'_> {
     fn value_len(&self) -> Result<usize, Error> {
         let content = Implicit::<0, _>::encoded_len_of(&self.encrypted_content)?;
-        Ok(ID_DATA.encoded_len()?.saturating_add(self.algorithm.len()).saturating_add(content))
+        Ok(self
+            .content_type
+            .encoded_len()?
+            .saturating_add(self.algorithm.len())
+            .saturating_add(content))
     }
 
     fn encode_value(&self, w: &mut Writer<'_>) -> Result<(), Error> {
-        w.write(&ID_DATA)?;
+        w.write(self.content_type)?;
         w.write_bytes(self.algorithm)?;
         Implicit::<0, _>::encode_of(&self.encrypted_content, w)
     }

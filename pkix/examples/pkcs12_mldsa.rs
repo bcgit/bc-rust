@@ -7,8 +7,6 @@
 //! cargo run -p bouncycastle-pkix --example pkcs12_mldsa [file.p12]
 //! ```
 
-use core::num::NonZeroU32;
-
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::SHA256;
@@ -28,7 +26,7 @@ use bouncycastle_pkix::x509::{
 use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
 use bouncycastle_rng::DefaultRNG;
 
-const ITERATIONS: NonZeroU32 = NonZeroU32::new(10_000).unwrap();
+const ITERATIONS: u32 = 10_000;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut rng = DefaultRNG::default();

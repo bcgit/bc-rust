@@ -52,6 +52,10 @@ pub enum CMSError {
     /// A signed attribute the signer must carry is absent (RFC 5652 Section 5.3); the text
     /// names it.
     MissingAttribute(&'static str),
+    /// A builder was given an attribute it does not take from the caller: one it writes
+    /// itself, a second of one type, or one the type's specification keeps out of the set
+    /// it was given for.
+    RefusedAttribute,
     /// The content-type attribute does not match the encapsulated content type (RFC 5652
     /// Section 5.6).
     ContentTypeMismatch,
@@ -62,6 +66,10 @@ pub enum CMSError {
     MessageDigestMismatch,
     /// The signer's signature algorithm is not the one verification was asked to use.
     SignatureAlgorithmMismatch,
+    /// The signer's CMS algorithm protection attribute does not name its digest and
+    /// signature algorithms, or is not one attribute naming a signature algorithm (RFC
+    /// 6211 Sections 2 and 3.1).
+    AlgorithmProtectionMismatch,
     /// The signature did not verify.
     Signature(SignatureError),
 }
@@ -86,10 +94,14 @@ impl core::fmt::Display for CMSError {
             CMSError::ContentNotDetached => "the content is in the message",
             CMSError::NoEncryptedContent => "the encrypted content is not in the message",
             CMSError::AttributeValueCount => "an attribute without exactly one value",
+            CMSError::RefusedAttribute => "an attribute the builder does not take",
             CMSError::ContentTypeMismatch => "the content-type attribute is another type",
             CMSError::DigestAlgorithmMismatch => "the digest algorithm is another",
             CMSError::MessageDigestMismatch => "the message digest is not the content's",
             CMSError::SignatureAlgorithmMismatch => "the signature algorithm is another",
+            CMSError::AlgorithmProtectionMismatch => {
+                "the algorithm protection attribute names other algorithms"
+            }
         })
     }
 }

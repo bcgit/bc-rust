@@ -27,6 +27,8 @@ pub mod key_agree;
 pub mod mac;
 mod named_signature;
 pub mod oid;
+#[cfg(feature = "mac")]
+mod password;
 #[cfg(feature = "pbe")]
 pub mod pbe;
 #[cfg(feature = "rsa")]
@@ -53,6 +55,8 @@ pub use encryption::{
     KeyUnwrapper, KeyWrapper, MAX_STREAM_FINAL_LEN, OutputAEADEncryptor, OutputEncryptor,
     PasswordDecryptor, PasswordEncryptor,
 };
+#[cfg(feature = "mac")]
+pub use password::{MAX_PASSWORD_LEN, Password};
 pub(crate) use signer::digest_written;
 pub use signer::{
     ContentSigner, DeterministicKeySigner, KeySigner, OneShotKeySigner, WithDigest,

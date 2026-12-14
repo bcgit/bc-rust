@@ -28,7 +28,10 @@ keys went into `pkix`. Mechanics to reuse for the next recipient type or content
   ECDH to the `sha1kdf` schemes we refuse. bc-java runs only the HKDF schemes over X25519 and
   X448; `tests/bc_java/CmsXdhInterop.java` is run as a single source file (`java -cp .. File.java`)
   and the reverse direction is opt-in through `BC_JAVA_CLASSPATH`. X9.63 over those curves is
-  checked against the Python `cryptography` package's derivation only.
+  checked against the Python `cryptography` package's derivation only. For a password
+  recipient, OpenSSL 3.0.13 and bc-java 1.88 open `id-alg-PWRI-KEK` (in enveloped-data and, both
+  of them, AES-GCM auth-enveloped-data) and neither the RFC 3565 AES key wrap: OpenSSL reports an
+  unsupported key encryption algorithm and bc-java throws on the absent parameters.
 - **Library-only clippy per feature has no `--all-targets`:** `cargo clippy -p
   bouncycastle-pkix --no-default-features --features <f>`; the tests and examples need more
   features than one.

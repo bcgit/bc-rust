@@ -3,10 +3,8 @@
 //! which runs a source file) is on the path (`tests/bc_java/CmpInterop.java`).
 #![cfg(all(feature = "ecdsa", feature = "mac", feature = "alloc"))]
 
-use core::num::NonZeroU32;
 use std::process::{Command, Output};
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -17,7 +15,7 @@ use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, Ce
 use bouncycastle_pkix::operator::mac::{
     PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
-use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
+use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{GeneralName, NameBuilder, SubjectPublicKeyInfo};
 use bouncycastle_rng::DefaultRNG;
@@ -42,8 +40,8 @@ fn bc_java(args: &[&str]) -> Option<Output> {
     Some(Command::new("java").args(["-cp", &classpath, source]).args(args).output().expect("java"))
 }
 
-fn password() -> KeyMaterial<64> {
-    KeyMaterial::from_bytes_as_type(PASSWORD.as_bytes(), KeyType::MACKey).unwrap()
+fn password() -> Password {
+    Password::from_bytes(PASSWORD.as_bytes()).unwrap()
 }
 
 fn general_name<'s>(scratch: &'s mut [u8], common_name: &str) -> GeneralName<'s> {
@@ -85,7 +83,7 @@ fn messages_protected_here_verify_with_bc_java() {
         PasswordBasedMACCalculator::<SHA256>::new(&password, &[9; 16], 1000, &mut scratch).unwrap();
     let with_pbm = builder.protect_mac(pbm).unwrap();
     let mut scratch = [0u8; 128];
-    let iterations = NonZeroU32::new(1000).unwrap();
+    let iterations = 1000;
     let pbmac1 =
         PBMAC1Calculator::<SHA256>::new(&password, &[9; 16], iterations, &mut scratch).unwrap();
     let with_pbmac1 = builder.protect_mac(pbmac1).unwrap();
@@ -128,7 +126,7 @@ fn messages_protected_by_bc_java_verify_here() {
     let Some(signed) = made("sig") else { return };
     let password = password();
     let mac_provider = PasswordMACVerifierProvider::new(&password);
-    let other = KeyMaterial::<64>::from_bytes_as_type(b"another secret", KeyType::MACKey).unwrap();
+    let other = Password::from_bytes(b"another secret").unwrap();
 
     let public_key: SubjectPublicKeyInfo<'_> = bouncycastle_pkix::asn1::Any::from_der(&signed[0])
         .unwrap()

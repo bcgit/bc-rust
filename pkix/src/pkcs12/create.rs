@@ -92,15 +92,16 @@ impl<'s, H: MACHash> PKCS12_MAC<'s, H> {
     ///
     /// # Errors
     /// [`PKCS12Error::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`] iterations,
+    /// zero included,
     /// or a salt that is empty or longer than [`MAX_SALT_LEN`].
     pub fn new(
         password: &'s PKCS12Password,
         salt: &'s [u8],
-        iterations: NonZeroU32,
+        iterations: u32,
     ) -> Result<Self, PKCS12Error> {
-        if iterations.get() < MIN_ITERATIONS {
-            return Err(PKCS12Error::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
-        }
+        let iterations = NonZeroU32::new(iterations)
+            .filter(|count| count.get() >= MIN_ITERATIONS)
+            .ok_or(PKCS12Error::InvalidForCreation("fewer than MIN_ITERATIONS iterations"))?;
         if salt.is_empty() || salt.len() > MAX_SALT_LEN {
             return Err(PKCS12Error::InvalidForCreation("a salt of this length"));
         }
@@ -146,14 +147,14 @@ impl<'s, H: MACHash> PKCS12_PBMAC1<'s, H> {
     pub fn new(
         password: &PKCS12Password,
         salt: &'s [u8],
-        iterations: NonZeroU32,
+        iterations: u32,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKCS12Error> {
         if salt.is_empty() {
             return Err(PKCS12Error::InvalidForCreation("an empty salt"));
         }
         let calculator = PBMAC1Calculator::new(password.as_utf8(), salt, iterations, scratch)?;
-        Ok(PKCS12_PBMAC1 { calculator, salt, iterations: iterations.get() })
+        Ok(PKCS12_PBMAC1 { calculator, salt, iterations })
     }
 }
 

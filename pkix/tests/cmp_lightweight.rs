@@ -5,7 +5,6 @@
 #[path = "tsp_common/mod.rs"]
 mod common;
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{HashOneShot, KeyPairGenerator};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -22,7 +21,7 @@ use bouncycastle_pkix::cmp::{
 };
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
 use bouncycastle_pkix::operator::mac::{PasswordBasedMACCalculator, PasswordMACVerifierProvider};
-use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
+use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{Certificate, GeneralName, NameBuilder};
 use bouncycastle_rng::DefaultRNG;
@@ -173,8 +172,7 @@ fn an_enrolment_runs_from_request_to_confirmation() {
 fn an_enrolment_under_a_shared_secret_with_implicit_confirmation() {
     let mut rng = DefaultRNG::default();
     let (ee_pk, ee_sk) = key_pair();
-    let secret =
-        KeyMaterial::<64>::from_bytes_as_type(b"one-time secret", KeyType::MACKey).unwrap();
+    let secret = Password::from_bytes(b"one-time secret").unwrap();
     let certificate = pem_der(TSA_EC_CERTIFICATE);
     let (mut ee_name, mut ca_name) = ([0u8; 64], [0u8; 64]);
     let ee_name = general_name(&mut ee_name, "reference 17");

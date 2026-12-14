@@ -5,7 +5,6 @@
 
 use std::process::{Command, Output};
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -15,7 +14,7 @@ use bouncycastle_pkix::crmf::{
     AuthInfo, CRMFError, CertReqMsg, CertReqMsgBuilder, CertTemplate, RegInfoBuilder,
 };
 use bouncycastle_pkix::operator::mac::{PasswordBasedMACCalculator, PasswordMACVerifierProvider};
-use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
+use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{GeneralName, NameBuilder};
 use bouncycastle_rng::DefaultRNG;
@@ -40,8 +39,8 @@ fn bc_java(args: &[&str]) -> Option<Output> {
     Some(Command::new("java").args(["-cp", &classpath, source]).args(args).output().expect("java"))
 }
 
-fn password() -> KeyMaterial<64> {
-    KeyMaterial::from_bytes_as_type(PASSWORD.as_bytes(), KeyType::MACKey).unwrap()
+fn password() -> Password {
+    Password::from_bytes(PASSWORD.as_bytes()).unwrap()
 }
 
 /// bc-java accepts the three signature proofs made here, and refuses one whose signature
@@ -146,7 +145,7 @@ fn requests_made_by_bc_java_verify_here() {
     let public_key = request.cert_template().public_key.as_ref().unwrap();
     let provider = AnyKeyVerifierProvider::from_spki(public_key).unwrap();
     assert_eq!(request.verify_pop_signature(&provider), Err(CRMFError::PublicKeyMAC));
-    let other = KeyMaterial::<64>::from_bytes_as_type(b"another secret", KeyType::MACKey).unwrap();
+    let other = Password::from_bytes(b"another secret").unwrap();
     assert!(
         request
             .verify_pop_signature_with_mac(&provider, &PasswordMACVerifierProvider::new(&other))

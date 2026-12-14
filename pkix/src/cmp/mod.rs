@@ -15,17 +15,17 @@
 //! message under a shared secret, and its check:
 //!
 //! ```
-//! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 //! use bouncycastle_digest::sha2::SHA256;
 //! use bouncycastle_pkix::asn1::SequenceOf;
 //! use bouncycastle_pkix::cmp::lightweight::Transaction;
 //! use bouncycastle_pkix::cmp::{InfoTypeAndValue, PKIBody, PKIMessage, PKIMessageBuilder, Pvno, oid};
 //! use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMACVerifierProvider};
+//! use bouncycastle_pkix::operator::Password;
 //! use bouncycastle_pkix::x509::{GeneralName, NameBuilder};
 //! use bouncycastle_rng::DefaultRNG;
 //!
 //! let mut rng = DefaultRNG::default();
-//! let secret = KeyMaterial::<32>::from_bytes_as_type(b"shared out of band", KeyType::Unknown)?;
+//! let secret = Password::new("shared out of band")?;
 //! let salt = [0x5A; 16]; // drawn from an RNG
 //!
 //! let (mut sender, mut recipient) = ([0u8; 64], [0u8; 8]);
@@ -38,7 +38,7 @@
 //! let ask = [InfoTypeAndValue::new(oid::ID_IT_CA_CERTS)];
 //!
 //! let mut mac_scratch = [0u8; 128];
-//! let iterations = 10_000.try_into()?;
+//! let iterations = 10_000;
 //! let mac = PBMAC1Calculator::<SHA256>::new(&secret, &salt, iterations, &mut mac_scratch)?;
 //! let mut der = [0u8; 512];
 //! let len = PKIMessageBuilder::new(header, PKIBody::genm(SequenceOf::from_slice(&ask)))

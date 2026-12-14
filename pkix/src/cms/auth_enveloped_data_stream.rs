@@ -14,13 +14,17 @@ use crate::operator::{
 use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
 
-use crate::cms::auth_enveloped_data::AuthEnvelopedDataBuilder;
+use crate::cms::auth_enveloped_data::{
+    AuthEnvelopedDataBuilder, MAX_AUTH_ATTRS_LEN, check_auth_attrs_len,
+};
 use crate::cms::create::{Attribute, AttributeSet};
 use crate::cms::enveloped_data::RecipientIdentifier;
 use crate::cms::enveloped_data::{OriginatorInfo, RecipientInfo};
 use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_DATA};
-use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
+use crate::cms::recipient::{
+    Recipient, RecipientKeyUnwrapper, password_recipients, recipient_for, recipient_for_kek,
+};
 use crate::cms::signed_data::SignedAttributes;
 use crate::cms::stream::{
     Opening, Out, Piece, SEGMENT_OVERHEAD, Scanner, Seen, Segments, StreamEvent, StreamStep,
@@ -45,9 +49,18 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
         stream: &mut S,
         out: &mut [u8],
     ) -> Result<(usize, AuthEnvelopedDataStreamWriter), CMSError> {
-        let attributes = self.content_type_attribute;
+        let content_type = self.content_type;
+        let stated = self.content_type_attribute || content_type != ID_DATA;
+        // The attributes under their SET tag: the AAD (Section 2.2), and what the writer
+        // puts after the content.
+        let mut auth_attrs = [0u8; MAX_AUTH_ATTRS_LEN];
+        let mut auth_attrs_len = 0;
         let originator = self.originator;
         let len = zeroized_on_error(out, |out| {
+            if stated {
+                let attributes = [Attribute::ContentType(content_type.clone())];
+                check_auth_attrs_len(&AttributeSet(&attributes))?;
+            }
             self.recipients.finish(0, |recipients, _| {
                 let mut out = Out::new(out);
                 // ContentInfo, its contentType, [0] EXPLICIT, AuthEnvelopedData.
@@ -61,32 +74,34 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
                 // EncryptedContentInfo, as far as encryptedContent [0] IMPLICIT, a
                 // constructed OCTET STRING.
                 out.bytes(&[0x30, 0x80])?;
-                out.value(&ID_DATA)?;
+                out.value(&content_type)?;
                 out.value(&encryptor.algorithm_identifier())?;
                 out.bytes(&[0xa0, 0x80])?;
-                if attributes {
-                    // The AAD is the attributes under their SET tag (Section 2.2).
-                    let mut aad = [0u8; 32];
-                    let attributes = [Attribute::ContentType(ID_DATA)];
-                    let aad = crate::asn1::encode_to_slice(&AttributeSet(&attributes), &mut aad)?;
+                if stated {
+                    let attributes = [Attribute::ContentType(content_type.clone())];
+                    let aad =
+                        crate::asn1::encode_to_slice(&AttributeSet(&attributes), &mut auth_attrs)?;
                     stream.update_aad(aad)?;
+                    auth_attrs_len = aad.len();
                 }
                 Ok(out.len())
             })
         })?;
-        Ok((len, AuthEnvelopedDataStreamWriter { attributes }))
+        Ok((len, AuthEnvelopedDataStreamWriter { auth_attrs, auth_attrs_len }))
     }
 }
 
 /// Writes the content and the end of an authenticated-enveloped-data message begun by
 /// [`AuthEnvelopedDataBuilder::start_stream_out`].
 pub struct AuthEnvelopedDataStreamWriter {
-    attributes: bool,
+    auth_attrs: [u8; MAX_AUTH_ATTRS_LEN],
+    auth_attrs_len: usize,
 }
 
 impl AuthEnvelopedDataStreamWriter {
     /// The most [`finish_out`](Self::finish_out) writes.
-    pub const FINISH_LEN: usize = SEGMENT_OVERHEAD + MAX_STREAM_FINAL_LEN + 32 + MAX_MAC_LEN + 12;
+    pub const FINISH_LEN: usize =
+        SEGMENT_OVERHEAD + MAX_STREAM_FINAL_LEN + MAX_AUTH_ATTRS_LEN + MAX_MAC_LEN + 12;
 
     /// Encrypts `content` with `stream` and writes what that produces, as one segment,
     /// into the front of `out`, which must hold [`SEGMENT_OVERHEAD`] more than
@@ -126,13 +141,10 @@ impl AuthEnvelopedDataStreamWriter {
         })?;
         // encryptedContent, EncryptedContentInfo.
         out.ends(2)?;
-        if self.attributes {
+        if let Some(encoded) = self.auth_attrs.get(1..self.auth_attrs_len) {
             // authAttrs [1] IMPLICIT: the SET under the context tag.
-            let attributes = [Attribute::ContentType(ID_DATA)];
-            let mut encoded = [0u8; 32];
-            let encoded = crate::asn1::encode_to_slice(&AttributeSet(&attributes), &mut encoded)?;
             out.bytes(&[0xa1])?;
-            out.bytes(encoded.get(1..).unwrap_or(&[]))?;
+            out.bytes(encoded)?;
         }
         out.value(&OctetString::new(mac.get(..mac_len).unwrap_or(&[])))?;
         // AuthEnvelopedData, [0], ContentInfo.
@@ -163,6 +175,13 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
     /// The recipients.
     pub fn recipients(&self) -> SetOfIter<'a, RecipientInfo<'a>> {
         self.recipient_infos.iter()
+    }
+
+    /// The password recipients, in order, as
+    /// [`EnvelopedData::password_recipients`](crate::cms::EnvelopedData::password_recipients)
+    /// has them.
+    pub fn password_recipients(&self) -> impl Iterator<Item = Result<Recipient<'a>, CMSError>> {
+        password_recipients(self.recipients())
     }
 
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
@@ -199,7 +218,11 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
         P: InputAEADDecryptorProvider,
     {
         let algorithm = &self.content_encryption_algorithm;
-        unwrapper.content_key(recipient, |key| Ok(provider.stream_key(algorithm, key)?))
+        unwrapper.content_key(
+            recipient,
+            |key| provider.get(algorithm, key).map(|_| ()),
+            |key| Ok(provider.stream_key(algorithm, key)?),
+        )
     }
 }
 

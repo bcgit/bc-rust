@@ -2,9 +2,11 @@
 //! and [`AuthEnvelopedDataBuilder`]. The recipients are those of enveloped-data.
 
 use crate::asn1::{
-    Any, Asn1, Encode, EncodeValue, Error, ErrorKind, FixedTag, Implicit, OctetString, SetOf,
+    Any, Asn1, Encode, EncodeValue, Error, ErrorKind, FixedTag, Implicit, OID, OctetString, SetOf,
     SetOfIter, SliceReader, Tag, Writer, encode_to_slice,
 };
+#[cfg(feature = "pbe")]
+use crate::operator::pbe::PasswordKeyWrapper;
 use crate::operator::{
     InputAEADDecryptor, InputAEADDecryptorProvider, KEMKeyWrapper, KeyAgreeKeyWrapper, KeyWrapper,
     OutputAEADEncryptor, zeroized_on_error,
@@ -20,7 +22,9 @@ use crate::cms::enveloped_data::{
 };
 use crate::cms::error::CMSError;
 use crate::cms::oid::{ID_CONTENT_TYPE, ID_CT_AUTH_ENVELOPED_DATA, ID_DATA};
-use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
+use crate::cms::recipient::{
+    Recipient, RecipientKeyUnwrapper, password_recipients, recipient_for, recipient_for_kek,
+};
 use crate::cms::signed_data::ORDER_KEPT;
 use crate::cms::signed_data::{ContentInfo, SignedAttributes};
 use crate::x509::{Certificate, CertificateList};
@@ -87,6 +91,13 @@ impl<'a> AuthEnvelopedData<'a> {
         self.recipient_infos.iter()
     }
 
+    /// The password recipients, in order, as
+    /// [`EnvelopedData::password_recipients`](crate::cms::EnvelopedData::password_recipients)
+    /// has them.
+    pub fn password_recipients(&self) -> impl Iterator<Item = Result<Recipient<'a>, CMSError>> {
+        password_recipients(self.recipients())
+    }
+
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
     ///
     /// # Errors
@@ -134,8 +145,12 @@ impl<'a> AuthEnvelopedData<'a> {
     {
         zeroized_on_error(out, |out| {
             let ciphertext = self.checked_ciphertext()?;
-            unwrapper
-                .content_key(recipient, |key| self.decrypt_with_key(provider, key, ciphertext, out))
+            let algorithm = &self.auth_encrypted_content_info.content_encryption_algorithm;
+            unwrapper.content_key(
+                recipient,
+                |key| provider.get(algorithm, key).map(|_| ()),
+                |key| self.decrypt_with_key(provider, key, ciphertext, out),
+            )
         })
     }
 
@@ -238,7 +253,19 @@ fn aad_room(attributes: &SignedAttributes<'_>) -> usize {
     len
 }
 
-/// Builds an authenticated-enveloped-data message over `id-data` content: the recipients
+/// The longest authenticated attributes a builder writes: the content-type attribute over
+/// a type of up to 45 content octets.
+pub(in crate::cms) const MAX_AUTH_ATTRS_LEN: usize = 64;
+
+/// Refuses authenticated attributes longer than [`MAX_AUTH_ATTRS_LEN`].
+pub(in crate::cms) fn check_auth_attrs_len(attributes: &AttributeSet<'_>) -> Result<(), CMSError> {
+    if attributes.encoded_len()? > MAX_AUTH_ATTRS_LEN {
+        return Err(Error::new(ErrorKind::ConstraintViolated, 0).into());
+    }
+    Ok(())
+}
+
+/// Builds an authenticated-enveloped-data message: the recipients
 /// are added as to an [`EnvelopedDataBuilder`](crate::cms::EnvelopedDataBuilder), and
 /// [`finish_out`](Self::finish_out) encrypts and authenticates the content with the
 /// [`OutputAEADEncryptor`] the key came from. `scratch` holds the recipients' encodings
@@ -249,6 +276,7 @@ pub struct AuthEnvelopedDataBuilder<'s, const MAX_RECIPIENTS: usize = 8> {
     pub(in crate::cms) recipients: Recipients<'s, MAX_RECIPIENTS>,
     pub(in crate::cms) content_type_attribute: bool,
     pub(in crate::cms) originator: OriginatorInfoOut<'s>,
+    pub(in crate::cms) content_type: OID<'s>,
 }
 
 impl<'s> AuthEnvelopedDataBuilder<'s> {
@@ -265,6 +293,7 @@ impl<'s> AuthEnvelopedDataBuilder<'s> {
             recipients: Recipients::new(Scratch::Growing(scratch)),
             content_type_attribute: false,
             originator: OriginatorInfoOut::NONE,
+            content_type: ID_DATA,
         }
     }
 }
@@ -277,6 +306,7 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
             recipients: Recipients::new(Scratch::Fixed(scratch)),
             content_type_attribute: false,
             originator: OriginatorInfoOut::NONE,
+            content_type: ID_DATA,
         }
     }
 
@@ -293,8 +323,23 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
         self
     }
 
+    /// Labels the content as `content_type` in place of `id-data`: the content given is
+    /// then the octets of that type's value, for a CMS type the DER of the structure
+    /// itself (a `SignedData`, not the `ContentInfo` around it).
+    /// The content-type attribute is then written as the authenticated attributes, with
+    /// that type: "The authAttrs MUST be present if the content type carried in
+    /// EncryptedContentInfo is not id-data" (RFC 5083 Section 2.1).
+    ///
+    /// The type's object identifier may have at most 45 content octets: a longer one is
+    /// refused when the message is written, as `ConstraintViolated`.
+    pub fn with_content_type(mut self, content_type: OID<'s>) -> Self {
+        self.content_type = content_type;
+        self
+    }
+
     /// With the content-type attribute (RFC 5652 Section 11.1) as the authenticated
-    /// attributes, so that the content's type is under the tag.
+    /// attributes, so that the content's type is under the tag: the choice for `id-data`
+    /// content, any other type having it always.
     pub fn with_content_type_attribute(mut self) -> Self {
         self.content_type_attribute = true;
         self
@@ -358,25 +403,45 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
         self.recipients.add_key_agree(rid, wrapper, encryptor.key())
     }
 
+    /// Adds a recipient that holds a password (RFC 5652 Section 6.2.4), with `wrapper` made
+    /// from the password.
+    ///
+    /// # Errors
+    /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
+    #[cfg(feature = "pbe")]
+    pub fn add_password_recipient<W: PasswordKeyWrapper, E: OutputAEADEncryptor>(
+        &mut self,
+        wrapper: &W,
+        encryptor: &E,
+    ) -> Result<(), CMSError> {
+        self.recipients.add_password(wrapper, encryptor.key())
+    }
+
     /// Encrypts and authenticates `content` with `encryptor` and writes the DER
     /// `ContentInfo` into the front of `out`, zeroized first and left so on every error,
     /// returning its length.
     ///
     /// # Errors
     /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] if there is no recipient
-    /// ("There MUST be at least one element"), [`ErrorKind::InsufficientSize`] if the
-    /// scratch or `out` is too small or the tag is longer than is written here, and the
-    /// encryptor's own.
+    /// ("There MUST be at least one element") or the content type is longer than
+    /// [`with_content_type`](Self::with_content_type) allows, [`ErrorKind::InsufficientSize`]
+    /// if the scratch or `out` is too small or the tag is longer than is written here, and
+    /// the encryptor's own.
     pub fn finish_out<E: OutputAEADEncryptor>(
         self,
         content: &[u8],
         encryptor: E,
         out: &mut [u8],
     ) -> Result<usize, CMSError> {
-        let attributes = [Attribute::ContentType(ID_DATA)];
-        let auth_attrs = self.content_type_attribute.then_some(AttributeSet(&attributes));
+        let content_type = self.content_type;
+        let attributes = [Attribute::ContentType(content_type.clone())];
+        let stated = self.content_type_attribute || content_type != ID_DATA;
+        let auth_attrs = stated.then_some(AttributeSet(&attributes));
         let originator = self.originator;
         zeroized_on_error(out, |out| {
+            if let Some(attributes) = &auth_attrs {
+                check_auth_attrs_len(attributes)?;
+            }
             self.recipients.finish(encryptor.encrypted_len(content.len()), |recipients, free| {
                 // The identifier borrows the encryptor, which encrypting consumes: its
                 // encoding is taken first.
@@ -390,7 +455,7 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
                 let mac_len = encryptor.mac_len();
                 let mac = mac.get_mut(..mac_len).ok_or(too_small(mac_len))?;
                 // The AAD is the attributes under their SET tag (RFC 5083 Section 2.2).
-                let mut aad = [0u8; 32];
+                let mut aad = [0u8; MAX_AUTH_ATTRS_LEN];
                 let aad = match &auth_attrs {
                     Some(attributes) => encode_to_slice(attributes, &mut aad)?,
                     None => &[],
@@ -400,6 +465,7 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
                     originator,
                     recipients,
                     auth_encrypted_content_info: EncryptedContentInfoOut {
+                        content_type: &content_type,
                         algorithm: algorithm.get(..algorithm_len).unwrap_or(&[]),
                         encrypted_content: OctetString::new(
                             ciphertext.get(..written).unwrap_or(&[]),
@@ -431,6 +497,7 @@ impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENT
         let capacity = self.recipients.used()
             + self.originator.field_len()?
             + encryptor.encrypted_len(content.len())
+            + 2 * self.content_type.encoded_len()?
             + 256;
         crate::operator::written(capacity, |out| self.finish_out(content, encryptor, out))
     }

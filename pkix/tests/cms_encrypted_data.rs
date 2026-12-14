@@ -2,26 +2,24 @@
 //! `ContentInfo`, and the output buffers.
 #![cfg(feature = "pbe")]
 
-use core::num::NonZeroU32;
-
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, SliceReader};
 use bouncycastle_pkix::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
 use bouncycastle_pkix::cms::{CMSError, ContentInfo, EncryptedData};
+use bouncycastle_pkix::operator::Password;
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2Decryptor, PBES2Encryptor};
 use bouncycastle_rng::DefaultRNG;
 
 const CONTENT: &[u8] = b"content that is encrypted under a password";
 
-fn password(text: &[u8]) -> KeyMaterial<32> {
-    KeyMaterial::from_bytes_as_type(text, KeyType::MACKey).unwrap()
+fn password(text: &[u8]) -> Password {
+    Password::from_bytes(text).unwrap()
 }
 
-fn encryptor<'s>(pw: &KeyMaterial<32>, scratch: &'s mut [u8]) -> PBES2Encryptor<'s, SHA256, 32> {
+fn encryptor<'s>(pw: &Password, scratch: &'s mut [u8]) -> PBES2Encryptor<'s, SHA256, 32> {
     let mut rng = DefaultRNG::default();
-    let iterations = NonZeroU32::new(1000).unwrap();
+    let iterations = 1000;
     PBES2Encryptor::new(pw, &[7; 16], iterations, &mut rng, scratch).unwrap()
 }
 

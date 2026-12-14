@@ -2,14 +2,11 @@
 //! a decryptor refuses.
 #![cfg(feature = "pbe")]
 
-use core::num::NonZeroU32;
-
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{Config, encode_to_slice};
-use bouncycastle_pkix::operator::PasswordEncryptor;
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2_params, PBES2Decryptor, PBES2Encryptor};
+use bouncycastle_pkix::operator::{Password, PasswordEncryptor};
 use bouncycastle_pkix::pem;
 use bouncycastle_pkix::pkcs::{EncryptedPrivateKeyInfo, PrivateKeyInfo};
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
@@ -29,16 +26,12 @@ AIGJYKPTF6yNdCnAJ73GWtateyCCc9dkBleeRxm3OhrKB9kM7KT+64uQIUOrvR0=
 /// `openssl pkcs8 -topk8 -nocrypt -outform DER` of the same key.
 const PLAIN: &str = "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104209b2145b7a0fea90c21c03f7767e4d0df931d2c26b64a23fba95e3512cab7705ba144034200042f9e653e63b65eac28bc7c18d4a98c266e43582cbce865f021c01663572478bd3aec824489bc25baf72238a9fc94a825648a39c4d87e3491509bc7d4b0207c42";
 
-fn password(text: &[u8]) -> KeyMaterial<32> {
-    KeyMaterial::from_bytes_as_type(text, KeyType::MACKey).unwrap()
+fn password(text: &[u8]) -> Password {
+    Password::from_bytes(text).unwrap()
 }
 
 fn plain() -> Vec<u8> {
     (0..PLAIN.len()).step_by(2).map(|i| u8::from_str_radix(&PLAIN[i..i + 2], 16).unwrap()).collect()
-}
-
-fn iterations(n: u32) -> NonZeroU32 {
-    NonZeroU32::new(n).unwrap()
 }
 
 #[test]
@@ -83,14 +76,9 @@ where
     let pw = password(b"correct horse");
     let mut rng = DefaultRNG::default();
     let mut scratch = [0u8; 160];
-    let encryptor = PBES2Encryptor::<SHA512, KEY_LEN>::new(
-        &pw,
-        &[7; 16],
-        iterations(1000),
-        &mut rng,
-        &mut scratch,
-    )
-    .unwrap();
+    let encryptor =
+        PBES2Encryptor::<SHA512, KEY_LEN>::new(&pw, &[7; 16], 1000, &mut rng, &mut scratch)
+            .unwrap();
     assert_eq!(encryptor.encrypted_len(plain.len()), 144);
     let mut out = [0xAAu8; 512];
     let len = key.encrypt_out(encryptor, &mut out).unwrap();
@@ -127,8 +115,7 @@ fn two_encryptions_differ_and_small_buffers_are_refused() {
     let encrypt = |rng: &mut DefaultRNG, out: &mut [u8]| {
         let mut scratch = [0u8; 160];
         let encryptor =
-            PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], iterations(100), rng, &mut scratch)
-                .unwrap();
+            PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], 100, rng, &mut scratch).unwrap();
         key.encrypt_out(encryptor, out)
     };
     let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
@@ -147,16 +134,21 @@ fn two_encryptions_differ_and_small_buffers_are_refused() {
     // A scratch too small for the parameters.
     let mut scratch = [0u8; 40];
     assert!(matches!(
-        PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], iterations(100), &mut rng, &mut scratch),
+        PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], 100, &mut rng, &mut scratch),
         Err(PKIXError::ASN1(_))
     ));
 
     // Fewer than MIN_ITERATIONS (100), which the MAC calculators refuse as well.
     let mut scratch = [0u8; 128];
     assert!(matches!(
-        PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], iterations(99), &mut rng, &mut scratch),
+        PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], 99, &mut rng, &mut scratch),
         Err(PKIXError::InvalidForCreation(_))
     ));
+    // Zero is fewer, and is refused the same way.
+    assert_eq!(
+        PBES2Encryptor::<SHA256, 32>::new(&pw, &[7; 16], 0, &mut rng, &mut scratch).err(),
+        Some(PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"))
+    );
 }
 
 /// The OpenSSL key's algorithm with one change to its parameters.

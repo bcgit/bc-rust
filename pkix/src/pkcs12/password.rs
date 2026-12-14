@@ -2,14 +2,10 @@
 
 use core::fmt;
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_utils::secret::Secret;
 
+use crate::operator::{MAX_PASSWORD_LEN, Password};
 use crate::pkcs12::PKCS12Error;
-
-/// The longest password, in octets of UTF-8.
-pub const MAX_PASSWORD_LEN: usize = 128;
 
 /// Two octets a character and the terminator.
 const BMP_CAPACITY: usize = 2 * MAX_PASSWORD_LEN + 2;
@@ -17,9 +13,7 @@ const BMP_CAPACITY: usize = 2 * MAX_PASSWORD_LEN + 2;
 /// A password for a PKCS #12 file, held in both of the forms its algorithms use and
 /// zeroized when dropped:
 ///
-/// * the UTF-8 octets, for PBES2 and PBMAC1, which are PKCS #5's and take "an octet string
-///   of arbitrary length whose interpretation as a text string is unspecified" (RFC 8018
-///   Section 3);
+/// * the UTF-8 octets, a [`Password`], for PBES2 and PBMAC1, which are PKCS #5's;
 /// * the BMPString with a NULL terminator of RFC 7292 Appendix B.1, for the key derivation
 ///   of Appendix B: the MAC of a file that does not use PBMAC1, and
 ///   `pbeWithSHAAnd3-KeyTripleDES-CBC`. A character outside the Basic Multilingual Plane,
@@ -30,7 +24,7 @@ const BMP_CAPACITY: usize = 2 * MAX_PASSWORD_LEN + 2;
 /// (Appendix A) verify under the first and not the second, and so do the files other
 /// implementations write, so the first is what is used here.
 pub struct PKCS12Password {
-    utf8: KeyMaterial<MAX_PASSWORD_LEN>,
+    utf8: Password,
     bmp: Secret<[u8; BMP_CAPACITY]>,
     /// The length of the second form.
     bmp_len: usize,
@@ -42,10 +36,7 @@ impl PKCS12Password {
     /// # Errors
     /// [`PKCS12Error::PasswordTooLong`] above [`MAX_PASSWORD_LEN`] octets.
     pub fn new(password: &str) -> Result<Self, PKCS12Error> {
-        let mut utf8 = KeyMaterial::from_bytes_as_type(password.as_bytes(), KeyType::MACKey)
-            .map_err(|_| PKCS12Error::PasswordTooLong)?;
-        // A password claims no strength, whatever its length.
-        let _ = utf8.set_security_strength(SecurityStrength::None);
+        let utf8 = Password::new(password).map_err(|_| PKCS12Error::PasswordTooLong)?;
         let mut bmp = Secret::<[u8; BMP_CAPACITY]>::new();
         let mut bmp_len = 0usize;
         // No more UTF-16 code units than octets of UTF-8, so every unit has a slot.
@@ -60,7 +51,7 @@ impl PKCS12Password {
     }
 
     /// The UTF-8 form, as the password of a PBES2 or PBMAC1 operator.
-    pub const fn as_utf8(&self) -> &KeyMaterial<MAX_PASSWORD_LEN> {
+    pub const fn as_utf8(&self) -> &Password {
         &self.utf8
     }
 

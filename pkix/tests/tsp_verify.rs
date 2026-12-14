@@ -380,3 +380,26 @@ fn a_repeated_or_malformed_attribute_is_refused() {
     let with_policies = attribute(&tsp_oid::ID_AA_SIGNING_CERTIFICATE_V2, &with_policies);
     assert_eq!(verified(&tsa, Some(vec![with_policies])), Ok(()));
 }
+
+/// A token is a signed-data, and its signer's CMS algorithm protection attribute (RFC
+/// 6211 Section 3.1) is held to the signer's identifiers as any other's is.
+#[test]
+fn an_algorithm_protection_attribute_is_held_to_the_signer() {
+    let tsa = tsa();
+    let sha256 = seq(&[SHA256::OID_DER]);
+    let ecdsa = |with: &OID<'_>| tlv(0xA1, &common::oid(with)[..]);
+    let protection = |signature: &[u8]| {
+        attribute(
+            &bouncycastle_pkix::cms::oid::ID_AA_CMS_ALGORITHM_PROTECTION,
+            &seq(&[&sha256, signature]),
+        )
+    };
+    let certificate = || signing_certificate_v2(&tsa.certificate);
+    let agrees = protection(&ecdsa(&x509_oid::ECDSA_WITH_SHA256));
+    assert_eq!(verified(&tsa, Some(vec![certificate(), agrees])), Ok(()));
+    let disagrees = protection(&ecdsa(&x509_oid::ECDSA_WITH_SHA384));
+    assert_eq!(
+        verified(&tsa, Some(vec![certificate(), disagrees])),
+        Err(TSPError::CMS(CMSError::AlgorithmProtectionMismatch))
+    );
+}

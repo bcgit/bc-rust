@@ -7,10 +7,7 @@ mod ber_common;
 #[path = "tsp_common/mod.rs"]
 mod common;
 
-use core::num::NonZeroU32;
-
 use bouncycastle_core::errors::{MACError, SignatureError};
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -29,7 +26,7 @@ use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, Ce
 use bouncycastle_pkix::operator::mac::{
     PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
-use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
+use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{Certificate, GeneralName, NameBuilder};
 use bouncycastle_rng::DefaultRNG;
@@ -48,8 +45,8 @@ fn general_name<'s>(scratch: &'s mut [u8], common_name: &str) -> GeneralName<'s>
     )
 }
 
-fn secret(bytes: &[u8]) -> KeyMaterial<64> {
-    KeyMaterial::from_bytes_as_type(bytes, KeyType::MACKey).unwrap()
+fn secret(bytes: &[u8]) -> Password {
+    Password::from_bytes(bytes).unwrap()
 }
 
 /// A signed certificate request message for a fresh key.
@@ -151,7 +148,7 @@ fn a_message_is_protected_by_a_mac() {
         PasswordBasedMACCalculator::<SHA256>::new(&password, &[7; 16], 1000, &mut scratch).unwrap();
     let with_pbm = builder.protect_mac(pbm).unwrap();
     let mut scratch = [0u8; 128];
-    let iterations = NonZeroU32::new(1000).unwrap();
+    let iterations = 1000;
     let pbmac1 =
         PBMAC1Calculator::<SHA256>::new(&password, &[7; 16], iterations, &mut scratch).unwrap();
     let mut out = [0xFFu8; 512];
@@ -505,7 +502,7 @@ fn a_changed_body_and_a_truncated_message_are_refused() {
         header(general_name(&mut sender, "requester"), general_name(&mut recipient, "the CA"));
     let ask = [InfoTypeAndValue::new(oid::ID_IT_CA_CERTS)];
     let mut scratch = [0u8; 128];
-    let iterations = NonZeroU32::new(1000).unwrap();
+    let iterations = 1000;
     let mac =
         PBMAC1Calculator::<SHA256>::new(&password, &[7; 16], iterations, &mut scratch).unwrap();
     let der = PKIMessageBuilder::new(header, PKIBody::genm(SequenceOf::from_slice(&ask)))

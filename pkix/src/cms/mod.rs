@@ -15,9 +15,12 @@
 //!
 //! Enveloped-data (Section 6) is read as [`EnvelopedData`] and opened with
 //! [`EnvelopedData::decrypt_out`], and written by [`EnvelopedDataBuilder`], through the
-//! encryption operators of [`crate::operator`]: key-encryption-key and key transport
-//! recipients are typed, the other alternatives kept as encoded. Enveloped-data
-//! authenticates nothing; see `decrypt_out`.
+//! encryption operators of [`crate::operator`]: key transport, key agreement,
+//! key-encryption-key and password recipients are typed, an `ori` recipient as far as its
+//! type and value, from which the KEM recipient (RFC 9629) is read, and any other
+//! alternative is kept as encoded. A password recipient (Section 6.2.4) is written and
+//! read with the `pbe` feature's operators, shown below. Enveloped-data authenticates
+//! nothing; see `decrypt_out`.
 //!
 //! Encrypted-data (Section 8), content under a key the two sides already share, is
 //! [`EncryptedData`], read and written with the password operators.
@@ -45,6 +48,62 @@
 //!     content,
 //!     &KeyVerifierProvider::new(&pk),
 //! )?;
+//! # Ok::<(), bouncycastle_pkix::cms::CMSError>(())
+//! ```
+//!
+//! Signing with a signing time and the ESS signing-certificate attribute beside the two
+//! attributes every signer has ([`SignedDataBuilder::with_content_type`] gives the content
+//! a type other than `id-data`):
+//!
+//! ```no_run
+//! use bouncycastle_pkix::cms::{SignedDataBuilder, SignerAttributes, SignerIdentifier};
+//! use bouncycastle_pkix::operator::ContentSigner;
+//! use bouncycastle_pkix::x509::{Certificate, Time};
+//!
+//! # fn sign(signer: impl ContentSigner, certificate: &Certificate<'_>) -> Result<usize, bouncycastle_pkix::cms::CMSError> {
+//! # let (mut scratch, mut out) = ([0u8; 4096], [0u8; 4096]);
+//! let attributes = SignerAttributes::new()
+//!     .with_signing_time(Time::new(2026, 12, 14, 9, 0, 0)?)
+//!     .with_signing_certificate(certificate);
+//! let mut builder = SignedDataBuilder::new(b"content", &mut scratch);
+//! let sid = SignerIdentifier::from_certificate(certificate);
+//! builder.add_signer_with_attributes(&sid, signer, &attributes)?;
+//! let len = builder.finish_out(&mut out)?;
+//! # Ok(len) }
+//! ```
+//!
+//! Enveloped-data for a recipient who holds a password, and its opening. The key is under
+//! `id-alg-PWRI-KEK`, which other implementations read; `PBKDF2_AESKeyWrapper` writes the
+//! AES key wrap in its place.
+//!
+//! ```
+//! use bouncycastle_digest::sha2::SHA256;
+//! use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder};
+//! use bouncycastle_pkix::operator::Password;
+//! use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
+//! use bouncycastle_pkix::operator::pbe::{PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper};
+//! use bouncycastle_rng::DefaultRNG;
+//!
+//! let password = Password::new("correct horse battery staple")?;
+//! let salt = [0x5A; 16]; // drawn from an RNG
+//! let mut rng = DefaultRNG::default();
+//! let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng)?;
+//! let (mut parameters, mut scratch, mut message) = ([0u8; 64], [0u8; 512], [0u8; 512]);
+//! let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 32>::new(
+//!     &password, &salt, 10_000, &mut rng, &mut parameters,
+//! )?;
+//! let mut builder = EnvelopedDataBuilder::new(&mut scratch);
+//! builder.add_password_recipient(&wrapper, &encryptor)?;
+//! let len = builder.finish_out(b"content", encryptor, &mut message)?;
+//!
+//! let info = ContentInfo::from_ber(&message[..len], &mut [])?;
+//! let enveloped = info.enveloped_data()?;
+//! let recipient = enveloped.password_recipients().next().expect("a password recipient")?;
+//! let unwrapper = PBKDF2KeyUnwrapper::new(&password);
+//! let provider = AESInputDecryptorProvider::new();
+//! let mut content = [0u8; 512];
+//! let len = enveloped.decrypt_out(&recipient, &unwrapper, &provider, &mut content)?;
+//! assert_eq!(&content[..len], b"content");
 //! # Ok::<(), bouncycastle_pkix::cms::CMSError>(())
 //! ```
 //!
@@ -132,20 +191,23 @@ pub use auth_enveloped_data_stream::{
 };
 #[cfg(feature = "alloc")]
 pub use create::sign_data;
-pub(crate) use create::{EncodedAttribute, sign_into};
-pub use create::{SignedDataBuilder, sign_data_out};
+pub use create::{EncodedAttribute, SignedDataBuilder, SignerAttributes, sign_data_out};
+pub(crate) use create::{Extras, SigningCertificateId, sign_into};
 pub use encrypted_data::EncryptedData;
 pub use enveloped_data::{
     EncryptedContentInfo, EnvelopedData, EnvelopedDataBuilder, KEKIdentifier, KEKRecipientInfo,
     KEMRecipientInfo, KeyAgreeRecipientIdentifier, KeyAgreeRecipientInfo, KeyTransRecipientInfo,
     OriginatorIdentifierOrKey, OriginatorInfo, OriginatorPublicKey, OtherRecipientInfo,
-    RecipientEncryptedKey, RecipientIdentifier, RecipientInfo, RecipientKeyIdentifier,
+    PasswordRecipientInfo, RecipientEncryptedKey, RecipientIdentifier, RecipientInfo,
+    RecipientKeyIdentifier,
 };
 pub use enveloped_data_stream::{
     EnvelopedDataHeader, EnvelopedDataStreamReader, EnvelopedDataStreamWriter,
 };
 pub use error::CMSError;
 pub use pkcs1::RSAEncryptionSigner;
+#[cfg(feature = "pbe")]
+pub use recipient::ByPasswordKeyUnwrapper;
 pub use recipient::{
     ByKEMKeyUnwrapper, ByKeyAgreeKeyUnwrapper, ByKeyUnwrapper, Recipient, RecipientKeyUnwrapper,
 };

@@ -11,7 +11,9 @@ pub use self::ecdsa::ECDSAWithSHA2;
 #[cfg(feature = "mldsa")]
 pub use self::mldsa::MLDSAParameterSet;
 #[cfg(feature = "rsa")]
-pub(crate) use self::rsa::{OAEPFunctions, oaep_identifier, pss_identifier, pss_key_allows};
+pub(crate) use self::rsa::{
+    OAEPFunctions, oaep_identifier, pss_identifier, pss_key_allows, same_pss_parameters,
+};
 #[cfg(feature = "rsa")]
 pub use self::rsa::{RSA_PSSHash, RSA_PSSParameters, RSAWithSHA2};
 
@@ -489,6 +491,48 @@ mod rsa {
         match &algorithm.parameters {
             Some(AlgorithmParameters::Unknown(any)) => any.decode_as(&Config::DER).ok(),
             _ => None,
+        }
+    }
+
+    /// A hash identifier's algorithm, absent meaning SHA-1 and its parameters absent or
+    /// NULL; `None` for other parameters.
+    fn hash_of<'a>(identifier: Option<&AlgorithmIdentifier<'a>>) -> Option<OID<'a>> {
+        match identifier {
+            None => Some(crate::operator::oid::ID_SHA1),
+            Some(identifier) => {
+                matches!(identifier.parameters, None | Some(AlgorithmParameters::Null(_)))
+                    .then(|| identifier.algorithm.clone())
+            }
+        }
+    }
+
+    impl<'a> RsaSsaPssParams<'a> {
+        /// The four fields with the defaults applied: the hash, MGF1's hash, the salt
+        /// length and the trailer field. `None` for what is not MGF1 over a hash named
+        /// with absent or NULL parameters.
+        fn fields(&self) -> Option<(OID<'a>, OID<'a>, usize, u32)> {
+            let mgf1 = match &self.mask_gen_algorithm {
+                None => hash_of(None)?,
+                Some(mgf) if mgf.algorithm == oid::ID_MGF1 => hash_of(Some(&mgf.hash))?,
+                Some(_) => return None,
+            };
+            let trailer = match &self.trailer_field {
+                None => 1,
+                Some(field) => u32::try_from(field).ok()?,
+            };
+            Some((hash_of(self.hash_algorithm.as_ref())?, mgf1, self.salt_len()?, trailer))
+        }
+    }
+
+    /// Whether `a` and `b` carry `RSASSA-PSS-params` that say the same, a field left to
+    /// its default being the same as that default written out.
+    pub(crate) fn same_pss_parameters(
+        a: &AlgorithmIdentifier<'_>,
+        b: &AlgorithmIdentifier<'_>,
+    ) -> bool {
+        match (pss_params(a).and_then(|p| p.fields()), pss_params(b).and_then(|p| p.fields())) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
         }
     }
 

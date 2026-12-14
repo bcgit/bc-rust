@@ -3,7 +3,6 @@
 //! file) is on the path (`tests/bc_java/Pkcs12Interop.java`).
 #![cfg(all(feature = "pbe", feature = "mldsa", feature = "alloc"))]
 
-use core::num::NonZeroU32;
 use std::process::{Command, Output};
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -44,10 +43,6 @@ fn bc_java(args: &[&str]) -> Option<Output> {
     Some(Command::new("java").args(["-cp", &classpath, source]).args(args).output().expect("java"))
 }
 
-fn iterations(n: u32) -> NonZeroU32 {
-    NonZeroU32::new(n).unwrap()
-}
-
 /// A key store with an ML-DSA-65 key, as its seed (RFC 9881 Section 6), and its
 /// certificate.
 fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
@@ -77,22 +72,11 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
     let attributes = BagAttributes::none().with_friendly_name("signer").with_local_key_id(&[7]);
     let (mut key_params, mut cert_params, mut mac_params) = ([0u8; 128], [0u8; 128], [0u8; 128]);
     let utf8 = password.as_utf8();
-    let key_encryptor = PBES2Encryptor::<SHA256, 32>::new(
-        utf8,
-        &[1; 16],
-        iterations(1000),
-        &mut rng,
-        &mut key_params,
-    )
-    .unwrap();
-    let cert_encryptor = PBES2Encryptor::<SHA512, 32>::new(
-        utf8,
-        &[2; 16],
-        iterations(1000),
-        &mut rng,
-        &mut cert_params,
-    )
-    .unwrap();
+    let key_encryptor =
+        PBES2Encryptor::<SHA256, 32>::new(utf8, &[1; 16], 1000, &mut rng, &mut key_params).unwrap();
+    let cert_encryptor =
+        PBES2Encryptor::<SHA512, 32>::new(utf8, &[2; 16], 1000, &mut rng, &mut cert_params)
+            .unwrap();
     let (mut keys, mut certs, mut scratch) = (Vec::new(), Vec::new(), Vec::new());
     let keys = SafeContentsBuilder::new_vec_backed(&mut keys)
         .with_shrouded_key(&key, key_encryptor, &attributes)
@@ -106,13 +90,10 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
         .with_safe_contents(keys)
         .with_encrypted_safe_contents(certs, cert_encryptor);
     if pbmac1 {
-        let mac =
-            PKCS12_PBMAC1::<SHA512>::new(&password, &[3; 16], iterations(1000), &mut mac_params)
-                .unwrap();
+        let mac = PKCS12_PBMAC1::<SHA512>::new(&password, &[3; 16], 1000, &mut mac_params).unwrap();
         pfx.build(mac).unwrap()
     } else {
-        pfx.build(PKCS12_MAC::<SHA256>::new(&password, &[3; 16], iterations(1000)).unwrap())
-            .unwrap()
+        pfx.build(PKCS12_MAC::<SHA256>::new(&password, &[3; 16], 1000).unwrap()).unwrap()
     }
 }
 

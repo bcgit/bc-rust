@@ -50,6 +50,15 @@ pub const ID_AES192_WRAP: OID<'static> = oid!("2.16.840.1.101.3.4.1.25");
 /// `id-aes256-wrap ::= { aes 45 }` (RFC 3565 Section 2.3.2).
 pub const ID_AES256_WRAP: OID<'static> = oid!("2.16.840.1.101.3.4.1.45");
 
+/// `des-EDE3-CBC ::= { iso(1) member-body(2) us(840) rsadsi(113549) encryptionAlgorithm(3)
+/// 7 }` (RFC 8018 Appendix B.2.2), three-key triple-DES in CBC with its IV as the
+/// parameters.
+pub const DES_EDE3_CBC: OID<'static> = oid!("1.2.840.113549.3.7");
+/// `id-alg-PWRI-KEK ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs-9(9)
+/// smime(16) alg(3) 9 }` (RFC 3211 Section 2.2), a password recipient's key wrap with the
+/// key-encryption key's cipher as its parameters.
+pub const ID_ALG_PWRI_KEK: OID<'static> = oid!("1.2.840.113549.1.9.16.3.9");
+
 /// `id-alg-hkdf-with-sha256 ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
 /// pkcs-9(9) smime(16) alg(3) 28 }` (RFC 8619 Section 2); parameters absent, as for the two
 /// below.

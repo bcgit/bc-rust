@@ -16,7 +16,6 @@
 //! with no subject of its own, authenticated by a shared secret:
 //!
 //! ```
-//! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_digest::sha2::SHA256;
 //! use bouncycastle_ec::P256;
@@ -24,13 +23,13 @@
 //! use bouncycastle_pkix::asn1::Int;
 //! use bouncycastle_pkix::crmf::{CertReqMsg, CertReqMsgBuilder, CertTemplate, ControlsBuilder};
 //! use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMACVerifierProvider};
-//! use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
+//! use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider, Password};
 //! use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 //! use bouncycastle_rng::DefaultRNG;
 //!
 //! let mut rng = DefaultRNG::default();
 //! let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng)?;
-//! let secret = KeyMaterial::<32>::from_bytes_as_type(b"shared out of band", KeyType::Unknown)?;
+//! let secret = Password::new("shared out of band")?;
 //! let salt = [0x5A; 16]; // drawn from an RNG
 //!
 //! let mut spki_scratch = [0u8; 128];
@@ -38,7 +37,7 @@
 //! let mut controls_scratch = [0u8; 64];
 //! let controls = ControlsBuilder::new(&mut controls_scratch).with_reg_token("ticket 42").finish()?;
 //! let mut mac_scratch = [0u8; 128];
-//! let iterations = 10_000.try_into()?;
+//! let iterations = 10_000;
 //! let mac = PBMAC1Calculator::<SHA256>::new(&secret, &salt, iterations, &mut mac_scratch)?;
 //!
 //! let mut der = [0u8; 1024];

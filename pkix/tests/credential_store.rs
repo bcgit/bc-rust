@@ -9,7 +9,6 @@
 ))]
 
 use std::cell::RefCell;
-use std::num::NonZeroU32;
 
 use bouncycastle_core::traits::RNG;
 use bouncycastle_digest::sha2::SHA256;
@@ -46,7 +45,7 @@ fn data(dir: &str, name: &str) -> Vec<u8> {
 fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let password = PKCS12Password::new("pw").unwrap();
-    let iterations = NonZeroU32::new(1000).unwrap();
+    let iterations = 1000;
     let (mut params, mut key_params) = ([0u8; 128], [0u8; 128]);
     let key_encryptor = PBES2Encryptor::<SHA256, 32>::new(
         password.as_utf8(),

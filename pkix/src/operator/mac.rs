@@ -37,8 +37,8 @@ use bouncycastle_utils::secret::Secret;
 
 use crate::PKIXError;
 use crate::asn1::{Any, Asn1, Config, Null, OID, OctetString, encode_to_slice, oid};
-use crate::operator::ContentVerifier;
 use crate::operator::oid::{ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
+use crate::operator::{ContentVerifier, Password};
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
 /// `id-PasswordBasedMac ::= { iso(1) member-body(2) usa(840) nt(113533) nsn(7)
@@ -53,6 +53,10 @@ pub const ID_PBMAC1: OID<'static> = oid!("1.2.840.113549.1.5.14");
 /// (RFC 8018 Appendix A.2).
 pub const ID_PBKDF2: OID<'static> = oid!("1.2.840.113549.1.5.12");
 
+/// `id-hmacWithSHA1 ::= { iso(1) member-body(2) us(840) rsadsi(113549) digestAlgorithm(2)
+/// 7 }` (RFC 8018 Appendix B.1.1), the `prf` an absent one stands for in
+/// [`PBKDF2_params`].
+pub const ID_HMAC_WITH_SHA1: OID<'static> = oid!("1.2.840.113549.2.7");
 /// `id-hmacWithSHA224 ::= { iso(1) member-body(2) us(840) rsadsi(113549)
 /// digestAlgorithm(2) 8 }` (RFC 4231 Section 3.1).
 pub const ID_HMAC_WITH_SHA224: OID<'static> = oid!("1.2.840.113549.2.8");
@@ -318,14 +322,14 @@ fn hmac_from<H: MACHash>(dk: &mut KeyMaterial<MAX_MAC_LEN>) -> Result<AnyHMAC, P
 /// is the input to the first iteration"). The result keys HMAC whole, which takes a key of
 /// any length, so RFC 9810's expansion for a longer key does not arise.
 fn password_based_key<H: MACHash>(
-    password: &(impl KeyMaterialTrait + ?Sized),
+    password: &Password,
     salt: &[u8],
     iterations: u32,
 ) -> KeyMaterial<MAX_MAC_LEN> {
     let len = H::OUTPUT_LEN;
     let mut k = Secret::<[u8; MAX_MAC_LEN]>::new();
     let mut first = H::default();
-    first.do_update(password.ref_to_bytes());
+    first.do_update(password.octets().ref_to_bytes());
     first.do_update(salt);
     first.do_final_out(k.get_mut(..len).unwrap_or_default());
     let mut next = Secret::<[u8; MAX_MAC_LEN]>::new();
@@ -343,17 +347,23 @@ fn password_based_key<H: MACHash>(
 
 /// RFC 8018 Section 7.1.1 step 3: `DK = KDF (P, S, c, dkLen)` with PBKDF2 under HMAC over
 /// `H`.
-pub(crate) fn pbkdf2_key<H: MACHash>(
-    password: &(impl KeyMaterialTrait + ?Sized),
+pub(crate) fn pbkdf2_key<H: HMACParams>(
+    password: &Password,
     salt: &[u8],
     iterations: NonZeroU32,
     len: usize,
 ) -> Result<KeyMaterial<MAX_MAC_LEN>, PKIXError> {
     let mut dk = KeyMaterial::<MAX_MAC_LEN>::new();
-    PBKDF2::<H>::derive_key_out(password, salt, iterations, len, &mut dk)?;
-    // A key derived from a password claims no strength, whatever the password was typed as.
-    let _ = dk.set_security_strength(SecurityStrength::None);
+    PBKDF2::<H>::derive_key_out(password.octets(), salt, iterations, len, &mut dk)?;
     Ok(dk)
+}
+
+/// The iteration count a PBKDF2 key is written with: `iterations`, if it is
+/// [`MIN_ITERATIONS`] or more, which zero is not.
+pub(crate) fn creation_iterations(iterations: u32) -> Result<NonZeroU32, PKIXError> {
+    NonZeroU32::new(iterations)
+        .filter(|count| count.get() >= MIN_ITERATIONS)
+        .ok_or(PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"))
 }
 
 /// `algorithm` with NULL parameters, the form RFC 4231 Section 3.1 has for HMAC ("the
@@ -381,15 +391,14 @@ pub(crate) fn identifier_in<'s>(
 /// one-way function and HMAC over `H` as the MAC.
 ///
 /// ```
-/// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 /// use bouncycastle_digest::sha2::SHA256;
 /// use bouncycastle_pkix::operator::mac::{
 ///     MACCalculator, MACVerifierProvider, PasswordBasedMACCalculator,
 ///     PasswordMACVerifierProvider,
 /// };
-/// use bouncycastle_pkix::operator::ContentVerifier;
+/// use bouncycastle_pkix::operator::{ContentVerifier, Password};
 ///
-/// let password = KeyMaterial::<32>::from_bytes_as_type(b"a shared secret", KeyType::Unknown)?;
+/// let password = Password::new("a shared secret")?;
 /// let salt = [0x5A; 16]; // drawn from an RNG
 /// let mut scratch = [0u8; 128];
 /// let mut calculator =
@@ -420,7 +429,7 @@ impl<'s, H: MACHash> PasswordBasedMACCalculator<'s, H> {
     /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], and
     /// [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn new(
-        password: &(impl KeyMaterialTrait + ?Sized),
+        password: &Password,
         salt: &[u8],
         iterations: u32,
         scratch: &'s mut [u8],
@@ -479,25 +488,23 @@ impl<'s, H: MACHash> PBMAC1Calculator<'s, H> {
     /// seventy octets more.
     ///
     /// # Errors
-    /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], which the
-    /// verifier here refuses for either MAC, [`PKIXError::KDF`] if the derivation refuses,
+    /// [`PKIXError::InvalidForCreation`] for fewer than [`MIN_ITERATIONS`], zero included,
+    /// which the verifier here refuses for either MAC, [`PKIXError::KDF`] if the derivation refuses,
     /// and [`PKIXError::ASN1`] if `scratch` is too small.
     pub fn new(
-        password: &(impl KeyMaterialTrait + ?Sized),
+        password: &Password,
         salt: &[u8],
-        iterations: NonZeroU32,
+        iterations: u32,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
-        if iterations.get() < MIN_ITERATIONS {
-            return Err(PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
-        }
+        let count = creation_iterations(iterations)?;
         let len = H::OUTPUT_LEN;
         let parameters = PBMAC1_params {
             key_derivation_func: PBKDF2AlgorithmIdentifier {
                 algorithm: ID_PBKDF2,
                 parameters: PBKDF2_params {
                     salt: PBKDF2Salt::Specified(OctetString::new(salt)),
-                    iteration_count: iterations.get(),
+                    iteration_count: iterations,
                     key_length: Some(len as u32),
                     prf: Some(with_null(H::HMAC_ID)),
                 },
@@ -505,7 +512,7 @@ impl<'s, H: MACHash> PBMAC1Calculator<'s, H> {
             message_auth_scheme: with_null(H::HMAC_ID),
         };
         let algorithm = identifier_in(ID_PBMAC1, &parameters, scratch)?;
-        let mut dk = pbkdf2_key::<H>(password, salt, iterations, len)?;
+        let mut dk = pbkdf2_key::<H>(password, salt, count, len)?;
         Ok(PBMAC1Calculator { algorithm, hmac: hmac_from::<H>(&mut dk)?, _hash: PhantomData })
     }
 }
@@ -590,15 +597,15 @@ impl SHA2 {
 /// SHA-2, and HMAC with SHA-2 as the MAC, which is compared whole. An iteration count below
 /// [`MIN_ITERATIONS`] or above the provider's maximum is refused, and so is a PBMAC1 key
 /// length outside [`MIN_PBMAC1_KEY_LEN`] to [`MAX_MAC_LEN`].
-pub struct PasswordMACVerifierProvider<'k, K: KeyMaterialTrait + ?Sized> {
-    password: &'k K,
+pub struct PasswordMACVerifierProvider<'k> {
+    password: &'k Password,
     max_iterations: u32,
     key_length_required: bool,
 }
 
-impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMACVerifierProvider<'k, K> {
+impl<'k> PasswordMACVerifierProvider<'k> {
     /// A provider over `password`, accepting up to [`DEFAULT_MAX_ITERATIONS`].
-    pub const fn new(password: &'k K) -> Self {
+    pub const fn new(password: &'k Password) -> Self {
         PasswordMACVerifierProvider {
             password,
             max_iterations: DEFAULT_MAX_ITERATIONS,
@@ -675,7 +682,7 @@ impl<'k, K: KeyMaterialTrait + ?Sized> PasswordMACVerifierProvider<'k, K> {
     }
 }
 
-impl<K: KeyMaterialTrait + ?Sized> MACVerifierProvider for PasswordMACVerifierProvider<'_, K> {
+impl MACVerifierProvider for PasswordMACVerifierProvider<'_> {
     type Verifier<'p>
         = HMACVerifier<'p>
     where
@@ -732,16 +739,61 @@ mod tests {
     use super::*;
     use bouncycastle_digest::sha2::SHA256;
 
-    /// A key derived from a password claims no strength, by either derivation, even when the
-    /// password was typed as a key at its length's strength.
+    /// A key derived from a password claims no strength, by either derivation.
     #[test]
     fn password_derived_keys_claim_no_strength() {
-        let password = KeyMaterial::<32>::from_bytes_as_type(&[0x70; 32], KeyType::MACKey).unwrap();
-        assert_eq!(password.security_strength(), SecurityStrength::_256bit);
+        let password = Password::from_bytes(&[0x70; 32]).unwrap();
         let iterations = NonZeroU32::new(2).unwrap();
-        let dk = pbkdf2_key::<SHA256>(&password, &[7; 16], iterations, 32).unwrap();
+        let mut dk = pbkdf2_key::<SHA256>(&password, &[7; 16], iterations, 32).unwrap();
         assert_eq!(dk.security_strength(), SecurityStrength::None);
+        assert_eq!(dk.key_type(), KeyType::Unknown);
+        // PBKDF2 under HMAC with SHA-256, 2 iterations, as OpenSSL 3.0.13 computes it.
+        assert_eq!(
+            dk.ref_to_bytes(),
+            [
+                0xCC, 0x76, 0xAA, 0xC1, 0xDC, 0x6B, 0xCD, 0x9C, 0x62, 0xB3, 0x5E, 0xB3, 0xC0, 0xC9,
+                0xCA, 0x4C, 0x3A, 0x15, 0x4A, 0x09, 0xED, 0x60, 0x6A, 0x65, 0x63, 0x5E, 0x6A, 0xC5,
+                0x45, 0x35, 0xD4, 0x19,
+            ]
+        );
+        // As a MAC key it is typed one, and still claims nothing.
+        hmac_from::<SHA256>(&mut dk).unwrap();
+        assert_eq!(dk.key_type(), KeyType::MACKey);
+        assert_eq!(dk.security_strength(), SecurityStrength::None);
+
         let dk = password_based_key::<SHA256>(&password, &[7; 16], 2);
         assert_eq!(dk.security_strength(), SecurityStrength::None);
+        assert_eq!(dk.key_type(), KeyType::MACKey);
+        // SHA-256 twice over the password and the salt.
+        assert_eq!(
+            dk.ref_to_bytes(),
+            [
+                0xF7, 0x15, 0x2F, 0x8E, 0xC4, 0x7F, 0xD5, 0xD8, 0x98, 0x5D, 0x72, 0xF8, 0x0A, 0xDC,
+                0x32, 0x2D, 0xB2, 0x9C, 0x26, 0x0A, 0xC4, 0xBF, 0xFF, 0x8C, 0xE0, 0x93, 0x35, 0xF6,
+                0xE0, 0xF9, 0xB2, 0x7A,
+            ]
+        );
+    }
+
+    /// PBMAC1's key is PBKDF2's at the hash's length: the MAC is HMAC under that key, as
+    /// OpenSSL 3.0.13 computes the two.
+    #[test]
+    fn a_pbmac1_value_is_hmac_under_the_pbkdf2_key() {
+        let password = Password::from_bytes(&[0x70; 32]).unwrap();
+        let mut scratch = [0u8; 128];
+        let mut calculator =
+            PBMAC1Calculator::<SHA256>::new(&password, &[7; 16], MIN_ITERATIONS, &mut scratch)
+                .unwrap();
+        calculator.do_update(b"to be authenticated");
+        let mut mac = [0u8; MAX_MAC_LEN];
+        assert_eq!(calculator.do_final_out(&mut mac).unwrap(), 32);
+        assert_eq!(
+            mac[..32],
+            [
+                0x4A, 0xDE, 0x6D, 0xEA, 0xCC, 0x77, 0x25, 0x52, 0x1C, 0x03, 0x54, 0x6D, 0x22, 0xEA,
+                0x20, 0x1D, 0xAA, 0x81, 0xAC, 0x0F, 0xAE, 0x64, 0xC3, 0x9E, 0x04, 0xE0, 0x7A, 0xD9,
+                0x9B, 0x31, 0x31, 0x23,
+            ]
+        );
     }
 }

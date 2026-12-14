@@ -1,8 +1,6 @@
 //! A certificate and those that issued it, found in a PKCS #12 file by friendly name.
 #![cfg(all(feature = "pbe", feature = "ecdsa", feature = "alloc"))]
 
-use core::num::NonZeroU32;
-
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -71,8 +69,8 @@ impl Entity {
 
 const KEY: &str = "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b02010104209b2145b7a0fea90c21c03f7767e4d0df931d2c26b64a23fba95e3512cab7705ba144034200042f9e653e63b65eac28bc7c18d4a98c266e43582cbce865f021c01663572478bd3aec824489bc25baf72238a9fc94a825648a39c4d87e3491509bc7d4b0207c42";
 
-fn iterations() -> NonZeroU32 {
-    NonZeroU32::new(1000).unwrap()
+fn iterations() -> u32 {
+    1000
 }
 
 /// A file of `plain` in a `SafeContents` that is not encrypted and `encrypted` in one

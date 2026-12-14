@@ -8,7 +8,6 @@ mod ber_common;
 use core::num::NonZeroU32;
 
 use bouncycastle_core::errors::SignatureError;
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -24,7 +23,7 @@ use bouncycastle_pkix::crmf::{
 use bouncycastle_pkix::operator::mac::{
     MACCalculator, PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
-use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
+use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, GeneralName, Name, NameBuilder, Time};
 use bouncycastle_rng::DefaultRNG;
@@ -40,8 +39,8 @@ fn name<'s>(scratch: &'s mut [u8], common_name: &str) -> Name<'s> {
     NameBuilder::new(scratch).with_common_name(common_name).finish().unwrap()
 }
 
-fn secret(bytes: &[u8]) -> KeyMaterial<64> {
-    KeyMaterial::from_bytes_as_type(bytes, KeyType::MACKey).unwrap()
+fn secret(bytes: &[u8]) -> Password {
+    Password::from_bytes(bytes).unwrap()
 }
 
 fn id(n: u8) -> Int<'static> {
@@ -153,7 +152,7 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
     let with_pbm = der[..len].to_vec();
 
     let mut scratch = [0u8; 128];
-    let iterations = NonZeroU32::new(1000).unwrap();
+    let iterations = 1000;
     let pbmac1 =
         PBMAC1Calculator::<SHA256>::new(&password, &[7; 16], iterations, &mut scratch).unwrap();
     let signer = DeterministicKeySigner::new(&sk).unwrap();

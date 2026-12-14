@@ -30,6 +30,12 @@ pub const ID_ENCRYPTED_DATA: OID<'static> = oid!("1.2.840.113549.1.7.6");
 /// `id-signingTime ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs9(9) 5 }`,
 /// the signing-time attribute, a `Time` (RFC 5652 Section 11.3).
 pub const ID_SIGNING_TIME: OID<'static> = oid!("1.2.840.113549.1.9.5");
+/// `id-countersignature ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs9(9)
+/// 6 }`, the countersignature attribute (RFC 5652 Section 11.4).
+pub const ID_COUNTERSIGNATURE: OID<'static> = oid!("1.2.840.113549.1.9.6");
+/// `id-aa-CMSAlgorithmProtection ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1)
+/// pkcs9(9) 52 }`, the CMS algorithm protection attribute (RFC 6211 Section 2).
+pub const ID_AA_CMS_ALGORITHM_PROTECTION: OID<'static> = oid!("1.2.840.113549.1.9.52");
 /// `id-envelopedData ::= { iso(1) member-body(2) us(840) rsadsi(113549) pkcs(1) pkcs7(7) 3 }`
 /// (RFC 5652 Section 6.1).
 pub const ID_ENVELOPED_DATA: OID<'static> = oid!("1.2.840.113549.1.7.3");

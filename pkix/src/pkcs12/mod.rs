@@ -21,7 +21,6 @@
 //! whole, which is the layout most writers use:
 //!
 //! ```
-//! use core::num::NonZeroU32;
 //! use bouncycastle_digest::sha2::SHA256;
 //! use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 //! use bouncycastle_pkix::pkcs::PrivateKeyInfo;
@@ -36,7 +35,7 @@
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut rng = DefaultRNG::default();
 //! let password = PKCS12Password::new("correct horse battery staple")?;
-//! let iterations = NonZeroU32::new(10_000).unwrap();
+//! let iterations = 10_000;
 //! // An ML-DSA-65 key as its seed (RFC 9881 Section 6), and a stand-in for the DER of
 //! // its certificate. Salts come from an RNG, one for each derivation.
 //! let private_key = [&[0x80, 0x20][..], &[0x55; 32][..]].concat();
@@ -154,12 +153,13 @@ mod pfx;
 #[cfg(all(feature = "alloc", any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
 mod store;
 
+pub use crate::operator::MAX_PASSWORD_LEN;
 pub use create::{
     BagAttributes, PFX_MACCalculator, PFXBuilder, PKCS12_MAC, PKCS12_PBMAC1, SafeContentsBuilder,
 };
 pub use error::PKCS12Error;
 pub use kdf::{MAX_SALT_LEN, pkcs_12PbeParams};
-pub use password::{MAX_PASSWORD_LEN, PKCS12Password};
+pub use password::PKCS12Password;
 pub use pfx::{
     AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DigestInfo, MacData, PFX,
     PKCS12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,

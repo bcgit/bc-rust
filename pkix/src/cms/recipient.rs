@@ -1,9 +1,14 @@
 //! A message's recipient entry as the caller's own, and the one way to recover the
 //! content key from it.
 
+use crate::PKIXError;
 use crate::asn1::SetOfIter;
+#[cfg(feature = "pbe")]
+use crate::operator::pbe::PBKDF2KeyUnwrapper;
 use crate::operator::{KEMKeyUnwrapper, KeyAgreeKeyUnwrapper, KeyUnwrapper};
 
+#[cfg(feature = "pbe")]
+use crate::cms::enveloped_data::password_recipient_key;
 use crate::cms::enveloped_data::{
     KeyAgreeRecipientInfo, RecipientEncryptedKey, RecipientIdentifier, RecipientInfo,
     kem_recipient_key, key_agree_recipient_key, recipient_key,
@@ -14,8 +19,9 @@ use crate::cms::error::CMSError;
 /// key agreement entry, which holds a key for each of several recipients, the one that
 /// is the caller's.
 ///
-/// `recipient_for` and `recipient_for_kek` on a message find it; one walked to by hand is
-/// made with `from`, or [`key_agree`](Self::key_agree) for key agreement.
+/// `recipient_for`, `recipient_for_kek` and `password_recipients` on a message find it;
+/// one walked to by hand is made with `from`, or [`key_agree`](Self::key_agree) for key
+/// agreement.
 #[derive(Clone, Debug)]
 pub struct Recipient<'a> {
     info: RecipientInfo<'a>,
@@ -83,6 +89,18 @@ pub(in crate::cms) fn recipient_for_kek<'a>(
     Err(CMSError::NoRecipient)
 }
 
+/// Those of `infos` that are password recipients, which nothing in the message tells
+/// apart, in order.
+pub(in crate::cms) fn password_recipients<'a>(
+    infos: SetOfIter<'a, RecipientInfo<'a>>,
+) -> impl Iterator<Item = Result<Recipient<'a>, CMSError>> {
+    infos.filter_map(|info| match info {
+        Ok(info @ RecipientInfo::Password(_)) => Some(Ok(info.into())),
+        Ok(_) => None,
+        Err(e) => Some(Err(e.into())),
+    })
+}
+
 /// [`RecipientKeyUnwrapper`]'s kind for a [`KeyUnwrapper`]: key-transport and
 /// key-encryption-key entries.
 #[derive(Debug)]
@@ -96,24 +114,34 @@ pub struct ByKEMKeyUnwrapper;
 #[derive(Debug)]
 pub struct ByKeyAgreeKeyUnwrapper;
 
+/// [`RecipientKeyUnwrapper`]'s kind for a [`PBKDF2KeyUnwrapper`]: password entries.
+#[cfg(feature = "pbe")]
+#[derive(Debug)]
+pub struct ByPasswordKeyUnwrapper;
+
 /// What recovers a content key from a [`Recipient`]: every [`KeyUnwrapper`],
-/// [`KEMKeyUnwrapper`] and [`KeyAgreeKeyUnwrapper`], each for the entries of its kind
-/// and refusing the others as [`CMSError::UnsupportedRecipient`].
+/// [`KEMKeyUnwrapper`] and [`KeyAgreeKeyUnwrapper`], and with the `pbe` feature a
+/// `PBKDF2KeyUnwrapper`, each for the entries of its kind and refusing the others as
+/// [`CMSError::UnsupportedRecipient`].
 ///
-/// `Kind` is inferred for a type that implements one of the three; one that implements
-/// two names it (`decrypt_out::<_, _, ByKEMKeyUnwrapper>`).
+/// `Kind` is inferred for a type that is of one kind; one that implements two of the
+/// traits names it (`decrypt_out::<_, _, ByKEMKeyUnwrapper>`).
 pub trait RecipientKeyUnwrapper<Kind>: sealed::ContentKey<Kind> {}
 
 impl<Kind, U: sealed::ContentKey<Kind>> RecipientKeyUnwrapper<Kind> for U {}
 
 pub(in crate::cms) mod sealed {
     use super::{CMSError, Recipient};
+    use crate::PKIXError;
 
     pub trait ContentKey<Kind> {
         /// Recovers the content key of `recipient` and returns what `use_key` makes of it.
+        /// `content_cipher` is the content cipher's refusal of a key that is not one of
+        /// its own, for a kind of entry whose unwrapping does not settle that.
         fn content_key<T>(
             &self,
             recipient: &Recipient<'_>,
+            content_cipher: impl FnOnce(&[u8]) -> Result<(), PKIXError>,
             use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
         ) -> Result<T, CMSError>;
     }
@@ -123,6 +151,7 @@ impl<U: KeyUnwrapper> sealed::ContentKey<ByKeyUnwrapper> for U {
     fn content_key<T>(
         &self,
         recipient: &Recipient<'_>,
+        _content_cipher: impl FnOnce(&[u8]) -> Result<(), PKIXError>,
         use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
     ) -> Result<T, CMSError> {
         recipient_key(&recipient.info, self, use_key)
@@ -133,6 +162,7 @@ impl<U: KEMKeyUnwrapper> sealed::ContentKey<ByKEMKeyUnwrapper> for U {
     fn content_key<T>(
         &self,
         recipient: &Recipient<'_>,
+        _content_cipher: impl FnOnce(&[u8]) -> Result<(), PKIXError>,
         use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
     ) -> Result<T, CMSError> {
         kem_recipient_key(&recipient.info, self, use_key)
@@ -143,6 +173,7 @@ impl<U: KeyAgreeKeyUnwrapper> sealed::ContentKey<ByKeyAgreeKeyUnwrapper> for U {
     fn content_key<T>(
         &self,
         recipient: &Recipient<'_>,
+        _content_cipher: impl FnOnce(&[u8]) -> Result<(), PKIXError>,
         use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
     ) -> Result<T, CMSError> {
         match (&recipient.info, &recipient.encrypted_key) {
@@ -151,5 +182,17 @@ impl<U: KeyAgreeKeyUnwrapper> sealed::ContentKey<ByKeyAgreeKeyUnwrapper> for U {
             }
             _ => Err(CMSError::UnsupportedRecipient),
         }
+    }
+}
+
+#[cfg(feature = "pbe")]
+impl sealed::ContentKey<ByPasswordKeyUnwrapper> for PBKDF2KeyUnwrapper<'_> {
+    fn content_key<T>(
+        &self,
+        recipient: &Recipient<'_>,
+        content_cipher: impl FnOnce(&[u8]) -> Result<(), PKIXError>,
+        use_key: impl FnOnce(&[u8]) -> Result<T, CMSError>,
+    ) -> Result<T, CMSError> {
+        password_recipient_key(&recipient.info, self, content_cipher, use_key)
     }
 }

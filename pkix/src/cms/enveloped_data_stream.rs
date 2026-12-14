@@ -10,8 +10,10 @@ use crate::x509::AlgorithmIdentifier;
 use crate::cms::enveloped_data::RecipientIdentifier;
 use crate::cms::enveloped_data::{EnvelopedDataBuilder, OriginatorInfo, RecipientInfo};
 use crate::cms::error::CMSError;
-use crate::cms::oid::{ID_DATA, ID_ENVELOPED_DATA};
-use crate::cms::recipient::{Recipient, RecipientKeyUnwrapper, recipient_for, recipient_for_kek};
+use crate::cms::oid::ID_ENVELOPED_DATA;
+use crate::cms::recipient::{
+    Recipient, RecipientKeyUnwrapper, password_recipients, recipient_for, recipient_for_kek,
+};
 use crate::cms::stream::{
     Opening, Out, Piece, SEGMENT_OVERHEAD, Scanner, Seen, Segments, StreamEvent, StreamStep,
     malformed,
@@ -31,6 +33,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         out: &mut [u8],
     ) -> Result<(usize, EnvelopedDataStreamWriter), CMSError> {
         let originator = self.originator;
+        let content_type = self.content_type;
         let version = self.recipients.enveloped_data_version(originator.is_present());
         let len = zeroized_on_error(out, |out| {
             self.recipients.finish(0, |recipients, _| {
@@ -45,7 +48,7 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
                 // EncryptedContentInfo, as far as encryptedContent [0] IMPLICIT, a
                 // constructed OCTET STRING.
                 out.bytes(&[0x30, 0x80])?;
-                out.value(&ID_DATA)?;
+                out.value(&content_type)?;
                 out.value(&encryptor.algorithm_identifier())?;
                 out.bytes(&[0xa0, 0x80])?;
                 Ok(out.len())
@@ -123,6 +126,13 @@ impl<'a> EnvelopedDataHeader<'a> {
         self.recipient_infos.iter()
     }
 
+    /// The password recipients, in order, as
+    /// [`EnvelopedData::password_recipients`](crate::cms::EnvelopedData::password_recipients)
+    /// has them.
+    pub fn password_recipients(&self) -> impl Iterator<Item = Result<Recipient<'a>, CMSError>> {
+        password_recipients(self.recipients())
+    }
+
     /// The entry for the recipient whose certificate `rid` names, whatever its kind.
     ///
     /// # Errors
@@ -157,7 +167,11 @@ impl<'a> EnvelopedDataHeader<'a> {
         P: InputDecryptorProvider,
     {
         let algorithm = &self.content_encryption_algorithm;
-        unwrapper.content_key(recipient, |key| Ok(provider.stream_key(algorithm, key)?))
+        unwrapper.content_key(
+            recipient,
+            |key| provider.get(algorithm, key).map(|_| ()),
+            |key| Ok(provider.stream_key(algorithm, key)?),
+        )
     }
 }
 

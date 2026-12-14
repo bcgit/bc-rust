@@ -2,7 +2,6 @@
 //! builders, and what a reader refuses.
 #![cfg(all(feature = "pbe", feature = "alloc"))]
 
-use core::num::NonZeroU32;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -29,10 +28,6 @@ const CERTIFICATE: &str = include_str!("pkcs12_data/certificate.hex");
 fn hex(text: &str) -> Vec<u8> {
     let text = text.trim();
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
-}
-
-fn iterations(n: u32) -> NonZeroU32 {
-    NonZeroU32::new(n).unwrap()
 }
 
 fn operator(e: PKIXError) -> PKCS12Error {
@@ -193,22 +188,11 @@ fn build(password: &PKCS12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
     let utf8 = password.as_utf8();
 
     let (mut key_params, mut cert_params) = ([0u8; 128], [0u8; 128]);
-    let key_encryptor = PBES2Encryptor::<SHA256, 32>::new(
-        utf8,
-        &[1; 16],
-        iterations(1000),
-        &mut rng,
-        &mut key_params,
-    )
-    .unwrap();
-    let cert_encryptor = PBES2Encryptor::<SHA512, 32>::new(
-        utf8,
-        &[2; 16],
-        iterations(1000),
-        &mut rng,
-        &mut cert_params,
-    )
-    .unwrap();
+    let key_encryptor =
+        PBES2Encryptor::<SHA256, 32>::new(utf8, &[1; 16], 1000, &mut rng, &mut key_params).unwrap();
+    let cert_encryptor =
+        PBES2Encryptor::<SHA512, 32>::new(utf8, &[2; 16], 1000, &mut rng, &mut cert_params)
+            .unwrap();
 
     let (mut keys_vec, mut certs_vec, mut pfx_vec) = (Vec::new(), Vec::new(), Vec::new());
     let (mut keys_buf, mut certs_buf, mut pfx_buf) = ([0u8; 600], [0u8; 600], [0u8; 1500]);
@@ -230,12 +214,52 @@ fn build(password: &PKCS12Password, pbmac1: bool, vec_backed: bool) -> Vec<u8> {
     let pfx = pfx.with_encrypted_safe_contents(certs, cert_encryptor).with_safe_contents(keys);
     let mut mac_params = [0u8; 128];
     if pbmac1 {
-        let mac =
-            PKCS12_PBMAC1::<SHA256>::new(password, &[3; 16], iterations(1000), &mut mac_params)
-                .unwrap();
+        let mac = PKCS12_PBMAC1::<SHA256>::new(password, &[3; 16], 1000, &mut mac_params).unwrap();
         pfx.build(mac).unwrap()
     } else {
-        pfx.build(PKCS12_MAC::<SHA256>::new(password, &[3; 16], iterations(1000)).unwrap()).unwrap()
+        pfx.build(PKCS12_MAC::<SHA256>::new(password, &[3; 16], 1000).unwrap()).unwrap()
+    }
+}
+
+/// An encryptor's parameter buffer is free again once a builder has taken the encryptor.
+#[test]
+fn one_parameter_buffer_serves_several_shrouded_keys() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let mut rng = DefaultRNG::default();
+    let key_der = hex(KEY);
+    let key = PrivateKeyInfo::from_der(&key_der).unwrap();
+    let names = ["first", "second"];
+
+    let (mut contents, mut scratch) = (Vec::new(), Vec::new());
+    let mut params = [0u8; 128];
+    let mut keys = SafeContentsBuilder::new_vec_backed(&mut contents);
+    for (salt, name) in (1u8..).zip(names) {
+        let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+            password.as_utf8(),
+            &[salt; 16],
+            1000,
+            &mut rng,
+            &mut params,
+        )
+        .unwrap();
+        keys = keys.with_shrouded_key(
+            &key,
+            encryptor,
+            &BagAttributes::none().with_friendly_name(name),
+        );
+    }
+    let der = PFXBuilder::new_vec_backed(&mut scratch)
+        .with_safe_contents(keys.finish().unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
+        .unwrap();
+
+    let pfx = PFX::from_ber(&der, &mut []).unwrap();
+    pfx.verify_mac(&password).unwrap();
+    let decryptor = password.decryptor();
+    let mut out = vec![0u8; 2 * der.len()];
+    for name in names {
+        let found = pfx.private_key_info_out(name, &decryptor, &mut out).unwrap();
+        assert_eq!(found.private_key.as_bytes(), key.private_key.as_bytes(), "{name}");
     }
 }
 
@@ -304,7 +328,7 @@ fn under_mac<H: MACHash>(password: &PKCS12Password) -> Vec<u8> {
         .with_certificate(&hex(CERTIFICATE), &BagAttributes::none())
         .finish()
         .unwrap();
-    let mac = PKCS12_MAC::<H>::new(password, &[5; 20], iterations(2000)).unwrap();
+    let mac = PKCS12_MAC::<H>::new(password, &[5; 20], 2000).unwrap();
     PFXBuilder::new_vec_backed(&mut scratch).with_safe_contents(safe).build(mac).unwrap()
 }
 
@@ -385,13 +409,22 @@ fn what_cannot_be_written_or_read() {
     // The calculators' floors.
     for (salt, count) in [(&[1u8; 8][..], 99), (&[][..], 1000), (&[0u8; 257][..], 1000)] {
         assert!(matches!(
-            PKCS12_MAC::<SHA256>::new(&password, salt, iterations(count)),
+            PKCS12_MAC::<SHA256>::new(&password, salt, count),
             Err(PKCS12Error::InvalidForCreation(_))
         ));
     }
+    let too_few = "fewer than MIN_ITERATIONS iterations";
+    assert_eq!(
+        PKCS12_MAC::<SHA256>::new(&password, &[1; 8], 0).err(),
+        Some(PKCS12Error::InvalidForCreation(too_few))
+    );
     let mut params = [0u8; 128];
-    assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[], iterations(1000), &mut params).is_err());
-    assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[1; 8], iterations(99), &mut params).is_err());
+    assert_eq!(
+        PKCS12_PBMAC1::<SHA256>::new(&password, &[1; 8], 0, &mut params).err(),
+        Some(PKCS12Error::Operator(PKIXError::InvalidForCreation(too_few)))
+    );
+    assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[], 1000, &mut params).is_err());
+    assert!(PKCS12_PBMAC1::<SHA256>::new(&password, &[1; 8], 99, &mut params).is_err());
 
     // A friendly name outside the plane, and an empty one.
     let certificate = hex(CERTIFICATE);
@@ -420,7 +453,7 @@ fn what_cannot_be_written_or_read() {
         .unwrap();
     let mut pfx_scratch = [0u8; 600];
     let mut out = [0xAAu8; 300];
-    let mac = PKCS12_MAC::<SHA256>::new(&password, &[1; 8], iterations(1000)).unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[1; 8], 1000).unwrap();
     let e = PFXBuilder::new(&mut pfx_scratch).with_safe_contents(safe).build_out(mac, &mut out);
     assert!(matches!(e, Err(PKCS12Error::ASN1(_))));
     assert_eq!(out, [0u8; 300]);
@@ -643,14 +676,8 @@ fn a_key_is_found_by_its_friendly_name() {
     let mut params = [[0u8; 128]; 3];
     let [a, b, c] = &mut params;
     let mut encryptor = |salt: u8, params| {
-        PBES2Encryptor::<SHA256, 32>::new(
-            password.as_utf8(),
-            &[salt; 16],
-            iterations(1000),
-            &mut rng,
-            params,
-        )
-        .unwrap()
+        PBES2Encryptor::<SHA256, 32>::new(password.as_utf8(), &[salt; 16], 1000, &mut rng, params)
+            .unwrap()
     };
     let (in_plain, in_encrypted, safe) = (encryptor(1, a), encryptor(2, b), encryptor(3, c));
 
@@ -669,7 +696,7 @@ fn a_key_is_found_by_its_friendly_name() {
     let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
         .with_encrypted_safe_contents(second, safe)
-        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations(1000)).unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -750,7 +777,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
     let encryptor = PBES2Encryptor::<SHA256, 32>::new(
         password.as_utf8(),
         &[1; 16],
-        iterations(1000),
+        1000,
         &mut rng,
         &mut params,
     )
@@ -790,7 +817,7 @@ fn a_key_after_an_encrypted_safe_is_left_alone_in_the_output() {
     let der = PFXBuilder::new_vec_backed(&mut scratch)
         .with_encrypted_safe_contents(first, encryptor)
         .with_safe_contents(&joined)
-        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations(1000)).unwrap())
+        .build(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
         .unwrap();
 
     let pfx = PFX::from_ber(&der, &mut []).unwrap();
@@ -822,7 +849,7 @@ fn a_file_is_built_from_one_that_was_read() {
         .with_certificate(&certificate, &attributes)
         .finish()
         .unwrap();
-    let mac = || PKCS12_MAC::<SHA512>::new(&password, &[9; 16], iterations(1000)).unwrap();
+    let mac = || PKCS12_MAC::<SHA512>::new(&password, &[9; 16], 1000).unwrap();
     let mut scratch = Vec::new();
     let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).with_safe_contents(added);
     let rebuilt = rebuilt.build(mac()).unwrap();
@@ -852,7 +879,7 @@ fn a_file_is_built_from_one_that_was_read() {
     let mut read_scratch = Vec::new();
     let pfx = PFX::from_ber_vec_backed(&ber, &mut read_scratch).unwrap();
     let mut scratch = Vec::new();
-    let mac = PKCS12_MAC::<SHA256>::new(&password, &[9; 16], iterations(1000)).unwrap();
+    let mac = PKCS12_MAC::<SHA256>::new(&password, &[9; 16], 1000).unwrap();
     let rebuilt = PFXBuilder::new_vec_backed(&mut scratch).with_pfx(&pfx).build(mac).unwrap();
     let again = PFX::from_ber(&rebuilt, &mut []).unwrap();
     again.verify_mac(&password).unwrap();

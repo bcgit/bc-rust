@@ -12,7 +12,6 @@
 //! openssl asn1parse -inform DER -in /tmp/ir.der
 //! ```
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{KeyPairGenerator, RNG};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
@@ -27,7 +26,7 @@ use bouncycastle_pkix::cmp::{
 };
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
 use bouncycastle_pkix::operator::mac::{PBMAC1Calculator, PasswordMACVerifierProvider};
-use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
+use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner, Password};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
     Certificate, CertificateBuilder, GeneralName, NameBuilder, Time, Validity,
@@ -55,7 +54,7 @@ fn main() -> Fallible<()> {
         ca_pk.to_spki_vec_backed(&mut ca_spki)?,
     )
     .sign(KeySigner::new(&ca_key, &mut rng)?)?;
-    let secret = KeyMaterial::<32>::from_bytes_as_type(b"one-time secret", KeyType::Unknown)?;
+    let secret = Password::from_bytes(b"one-time secret")?;
     const REFERENCE: &str = "reference 17";
 
     // The end entity: a key, a request for it, and the ir.
@@ -82,8 +81,7 @@ fn main() -> Fallible<()> {
     let mut salt = [0u8; 16];
     rng.next_bytes_out(&mut salt)?;
     let mut mac_scratch = [0u8; 128];
-    let mac =
-        PBMAC1Calculator::<SHA256>::new(&secret, &salt, 100_000.try_into()?, &mut mac_scratch)?;
+    let mac = PBMAC1Calculator::<SHA256>::new(&secret, &salt, 100_000, &mut mac_scratch)?;
     let ir = PKIMessageBuilder::new(header, PKIBody::ir(CertReqMessages::from_slice(&requests)))
         .protect_mac(mac)?;
     if let Some(directory) = &directory {
@@ -133,8 +131,7 @@ fn main() -> Fallible<()> {
     let mut salt = [0u8; 16];
     rng.next_bytes_out(&mut salt)?;
     let mut mac_scratch = [0u8; 128];
-    let mac =
-        PBMAC1Calculator::<SHA256>::new(&secret, &salt, 100_000.try_into()?, &mut mac_scratch)?;
+    let mac = PBMAC1Calculator::<SHA256>::new(&secret, &salt, 100_000, &mut mac_scratch)?;
     let ip = PKIMessageBuilder::new(header, body).with_extra_certs(&chain).protect_mac(mac)?;
     if let Some(directory) = &directory {
         std::fs::write(format!("{directory}/ip.der"), &ip)?;

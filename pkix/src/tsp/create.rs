@@ -5,11 +5,10 @@ use core::marker::PhantomData;
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime, Int, OID, OctetString,
-    SequenceOf, Tag, Writer, encode_to_slice, header_len,
+    Encode, EncodeValue, Error, ErrorKind, FixedTag, GeneralizedTime, Int, OID, Tag, Writer,
+    encode_to_slice, header_len,
 };
-use crate::cms::{EncodedAttribute, SignerIdentifier, sign_into};
-use crate::operator::oid::ID_SHA1;
+use crate::cms::{Extras, SignerIdentifier, SigningCertificateId, sign_into};
 use crate::operator::{ContentSigner, zeroized_on_error};
 use crate::x509::{AlgorithmIdentifier, Certificate, Extensions, GeneralName};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
@@ -17,9 +16,8 @@ use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 use crate::PKIXError;
 use crate::operator::{MAX_DIGEST_LEN, digest_identifier, digest_out};
 use crate::tsp::error::TSPError;
-use crate::tsp::ess::{ESSCertID, ESSCertIDv2, SigningCertificate, SigningCertificateV2};
 use crate::tsp::messages::{Accuracy, PKIStatusInfo, TSTInfo, TimeStampReq};
-use crate::tsp::oid::{ID_AA_SIGNING_CERTIFICATE, ID_AA_SIGNING_CERTIFICATE_V2, ID_CT_TST_INFO};
+use crate::tsp::oid::ID_CT_TST_INFO;
 use crate::tsp::token::check_tsa_certificate;
 
 /// Builds a time-stamp token, or the `granted` response that carries it, as the TSA whose
@@ -46,6 +44,8 @@ use crate::tsp::token::check_tsa_certificate;
 /// signing-certificate-v2 (RFC 5816), or signing-certificate when the hash is SHA-1, for
 /// which RFC 5035 Section 2 says that attribute "MUST be used". The identifier is the hash
 /// alone, the issuer and serial number being the signer identifier's.
+/// A signer whose signature algorithm has parameters other than NULL, as RSASSA-PSS has,
+/// carries the CMS algorithm protection attribute (RFC 6211) as well.
 #[derive(Clone, Debug)]
 pub struct TimeStampTokenBuilder<'a, H = SignerDigest> {
     tsa_certificate: &'a [u8],
@@ -320,27 +320,12 @@ where
     // signature" (RFC 2634 Section 5.4.1).
     let mut hash = [0u8; MAX_DIGEST_LEN];
     let hash_len = H::hash_out(&signer, tsa_certificate, &mut hash)?;
-    let cert_hash = OctetString::new(crate::operator::digest_written(&hash, hash_len)?);
+    let cert_hash = crate::operator::digest_written(&hash, hash_len)?;
     let hash_oid = H::algorithm(&signer)?.algorithm;
 
-    // The attribute's value: three nested SEQUENCE headers, an AlgorithmIdentifier of 13
-    // octets for a hash of the SHA-2 or SHA-3 arcs, and a hash of at most 66. A longer
-    // identifier is refused as not fitting.
-    let mut value = [0u8; 96];
-    let (attr_type, value_len) = if hash_oid == ID_SHA1 {
-        let certs = [ESSCertID { cert_hash, issuer_serial: None }];
-        let signing = SigningCertificate { certs: SequenceOf::from_slice(&certs), policies: None };
-        (ID_AA_SIGNING_CERTIFICATE, encode_to_slice(&signing, &mut value)?.len())
-    } else {
-        // SHA-256 is the DEFAULT, which the encoder omits.
-        let hash_algorithm = AlgorithmIdentifier::new(hash_oid);
-        let certs = [ESSCertIDv2 { hash_algorithm, cert_hash, issuer_serial: None }];
-        let signing =
-            SigningCertificateV2 { certs: SequenceOf::from_slice(&certs), policies: None };
-        (ID_AA_SIGNING_CERTIFICATE_V2, encode_to_slice(&signing, &mut value)?.len())
-    };
     let signing_certificate =
-        EncodedAttribute { attr_type, value: value.get(..value_len).unwrap_or(&[]) };
+        SigningCertificateId { hash_algorithm: hash_oid, cert_hash, issuer_serial: None };
+    let extras = Extras::signing_certificate(signing_certificate);
 
     // The content is encoded at the end of `out` and the token made in front of it.
     let content_len = tst_info.encoded_len()?;
@@ -354,7 +339,7 @@ where
     let len = sign_into(
         &ID_CT_TST_INFO,
         content,
-        Some(signing_certificate),
+        extras,
         &sid,
         include_certificate.then_some(&certificate),
         signer,

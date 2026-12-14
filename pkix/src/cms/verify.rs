@@ -1,15 +1,16 @@
 //! Verifying a signer, RFC 5652 Sections 5.4 and 5.6.
 
 use crate::PKIXError;
-use crate::asn1::OID;
+use crate::asn1::{Asn1, Config, OID};
 use crate::operator::oid::ID_SHA1;
 use crate::operator::{ContentVerifier, ContentVerifierProvider, MAX_DIGEST_LEN, digest_as};
-use crate::x509::{AlgorithmIdentifier, oid as x509_oid};
+use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid as x509_oid};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
 use crate::cms::error::CMSError;
+use crate::cms::oid::ID_AA_CMS_ALGORITHM_PROTECTION;
 use crate::cms::pkcs1;
-use crate::cms::signed_data::{SignedData, SignerInfo};
+use crate::cms::signed_data::{SignedAttributes, SignedData, SignerInfo};
 
 impl SignedData<'_> {
     /// Verifies `signer`, one of this message's, over the content the message carries, with
@@ -84,7 +85,9 @@ impl SignerInfo<'_> {
     /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), the encoding they
     /// have. Without signed attributes, the signature is checked over `content`.
     /// `signatureAlgorithm` must be one the provider serves, which reads the value in that
-    /// algorithm's form (RFC 3279's DER for ECDSA, raw for ML-DSA).
+    /// algorithm's form (RFC 3279's DER for ECDSA, raw for ML-DSA). A CMS algorithm
+    /// protection attribute among them (RFC 6211) must name the signer's `digestAlgorithm`
+    /// and `signatureAlgorithm`.
     /// `rsaEncryption` there, which names RSASSA-PKCS1-v1_5 "regardless of the message digest
     /// algorithm employed" (RFC 3370 Section 3.2), is served as the `sha*WithRSAEncryption`
     /// of the signer's `digestAlgorithm`.
@@ -94,7 +97,8 @@ impl SignerInfo<'_> {
     ///
     /// # Errors
     /// [`CMSError::SignatureAlgorithmMismatch`], [`CMSError::ContentTypeMismatch`],
-    /// [`CMSError::DigestAlgorithmMismatch`], [`CMSError::MessageDigestMismatch`], the
+    /// [`CMSError::DigestAlgorithmMismatch`], [`CMSError::MessageDigestMismatch`],
+    /// [`CMSError::AlgorithmProtectionMismatch`], the
     /// attribute errors of [`SignedAttributes`](crate::cms::SignedAttributes), and
     /// [`CMSError::Signature`] when the value is not the algorithm's form or does not verify.
     pub fn verify<H, P>(
@@ -159,6 +163,40 @@ impl SignerInfo<'_> {
         Ok(())
     }
 
+    /// RFC 6211 Section 3.1, for a signer that has the algorithm protection attribute:
+    /// "The SignerInfo.digestAlgorithm field MUST be compared to the digestAlgorithm
+    /// field in the attribute. If the fields are not the same (modulo encoding), then
+    /// signature validation MUST fail", and the same of `signatureAlgorithm`. Section 2
+    /// allows one instance of the attribute, with one value, in which "Exactly one of
+    /// signatureAlgorithm or macAlgorithm SHALL be present": the signature's, for a
+    /// signer.
+    fn check_algorithm_protection(
+        &self,
+        attributes: &SignedAttributes<'_>,
+    ) -> Result<(), CMSError> {
+        let mut found = None;
+        for attribute in attributes.iter() {
+            let attribute = attribute?;
+            if attribute.attr_type == ID_AA_CMS_ALGORITHM_PROTECTION {
+                if found.is_some() {
+                    return Err(CMSError::AlgorithmProtectionMismatch);
+                }
+                found = Some(attribute);
+            }
+        }
+        let Some(attribute) = found else { return Ok(()) };
+        let value = attribute.single_value()?;
+        let protection: CMSAlgorithmProtection<'_> = value.decode_as(&Config::BER)?;
+        let same = match (&protection.signature_algorithm, &protection.mac_algorithm) {
+            (Some(signature_algorithm), None) => {
+                same_algorithm(&protection.digest_algorithm, &self.digest_algorithm)
+                    && same_algorithm(signature_algorithm, &self.signature_algorithm)
+            }
+            _ => false,
+        };
+        if same { Ok(()) } else { Err(CMSError::AlgorithmProtectionMismatch) }
+    }
+
     pub(in crate::cms) fn verify_with<P: ContentVerifierProvider>(
         &self,
         e_content_type: &OID<'_>,
@@ -169,6 +207,9 @@ impl SignerInfo<'_> {
             &mut [u8; MAX_DIGEST_LEN],
         ) -> Result<usize, CMSError>,
     ) -> Result<(), CMSError> {
+        if let Some(attributes) = &self.signed_attrs {
+            self.check_algorithm_protection(attributes)?;
+        }
         let combined = pkcs1::with_digest(&self.signature_algorithm, &self.digest_algorithm)?;
         let algorithm = combined.as_ref().unwrap_or(&self.signature_algorithm);
         let value = self.signature.as_bytes();
@@ -222,4 +263,39 @@ pub(in crate::cms) fn digest_refused(e: PKIXError) -> CMSError {
         PKIXError::AlgorithmMismatch => CMSError::DigestAlgorithmMismatch,
         e => e.into(),
     }
+}
+
+/// `CMSAlgorithmProtection` (RFC 6211 Section 2, in a module of IMPLICIT TAGS), as read.
+#[derive(Asn1)]
+struct CMSAlgorithmProtection<'a> {
+    digest_algorithm: AlgorithmIdentifier<'a>,
+    #[asn1(implicit = 1)]
+    signature_algorithm: Option<AlgorithmIdentifier<'a>>,
+    #[asn1(implicit = 2)]
+    mac_algorithm: Option<AlgorithmIdentifier<'a>>,
+}
+
+/// Whether two identifiers are "the same (modulo encoding)" (RFC 6211 Section 3.1), by
+/// Section 3's rules: the same algorithm with the same parameters, where absent and NULL
+/// parameters are the same (the comparison that section leaves to the implementer), and
+/// where two `RSASSA-PSS-params` are the same whether a field is "defaulted or is
+/// explicitly provided".
+fn same_algorithm(a: &AlgorithmIdentifier<'_>, b: &AlgorithmIdentifier<'_>) -> bool {
+    if a.algorithm != b.algorithm {
+        return false;
+    }
+    let none = |p: &Option<AlgorithmParameters<'_>>| {
+        matches!(p, None | Some(AlgorithmParameters::Null(_)))
+    };
+    if none(&a.parameters) || none(&b.parameters) {
+        return none(&a.parameters) && none(&b.parameters);
+    }
+    if a.parameters == b.parameters {
+        return true;
+    }
+    #[cfg(feature = "rsa")]
+    if a.algorithm == x509_oid::ID_RSASSA_PSS {
+        return crate::operator::algorithms::same_pss_parameters(a, b);
+    }
+    false
 }
