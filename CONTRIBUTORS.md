@@ -21,3 +21,5 @@ Tho following organizations donate developer time to the Bouncy Castle Rust proj
 # People -- direct contributions and pull requests
 
 Daniel Heinrich (Cryptsoft) -- Contributed mldsa_lowmemory implementation
+
+Julian Klawunn -- Reported that pkix's Time::new accepted out-of-range fields, with the fix

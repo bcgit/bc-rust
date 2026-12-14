@@ -383,37 +383,12 @@ impl Time {
         minute: u8,
         second: u8,
     ) -> Result<Time, PKIXError> {
-        // The ASN.1 time types are built from their text so that the calendar checks (month
-        // length, leap years, ranges) are theirs, done once.
-        let mut text = [0u8; 15];
-        let mut at = 0;
-        let mut digits = |value: u32, count: u32| {
-            for i in (0..count).rev() {
-                if let Some(slot) = text.get_mut(at) {
-                    *slot = b'0' + (value / 10u32.pow(i) % 10) as u8;
-                }
-                at += 1;
-            }
-        };
-        let utc = (1950..=2049).contains(&year);
-        if utc {
-            digits(u32::from(year % 100), 2);
-        } else {
-            digits(u32::from(year), 4);
-        }
-        for field in [month, day, hour, minute, second] {
-            digits(u32::from(field), 2);
-        }
-        if let Some(slot) = text.get_mut(at) {
-            *slot = b'Z';
-        }
-        at += 1;
-        let content = text.get(..at).unwrap_or(&[]);
+        // The calendar checks (month length, leap years, ranges) are the ASN.1 time types'.
         let invalid = |_| PKIXError::InvalidForCreation("not a calendar date and time");
-        if utc {
-            UTCTime::decode_content(content, Rules::DER).map(Time::UTCTime).map_err(invalid)
+        if (1950..=2049).contains(&year) {
+            UTCTime::new(year, month, day, hour, minute, second).map(Time::UTCTime).map_err(invalid)
         } else {
-            GeneralizedTime::decode_content(content, Rules::DER)
+            GeneralizedTime::new(year, month, day, hour, minute, second, 0)
                 .map(Time::GeneralTime)
                 .map_err(invalid)
         }
