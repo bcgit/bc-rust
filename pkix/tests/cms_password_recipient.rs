@@ -309,7 +309,7 @@ fn stream_key_error(message: &[u8], unwrapper: &PBKDF2KeyUnwrapper<'_>) -> Optio
     assert!(matches!(reader.step(message, true).unwrap().event, StreamEvent::Header));
     let header = reader.header().unwrap();
     let recipient = header.password_recipients().next().unwrap().unwrap();
-    header.stream_key(&recipient, unwrapper, &AESInputDecryptorProvider::new()).err()
+    header.stream_key(&recipient, unwrapper).err()
 }
 
 /// As [`stream_key_error`], of an authenticated-enveloped-data.
@@ -319,7 +319,7 @@ fn auth_stream_key_error(message: &[u8], unwrapper: &PBKDF2KeyUnwrapper<'_>) -> 
     assert!(matches!(reader.step(message, true).unwrap().event, StreamEvent::Header));
     let header = reader.header().unwrap();
     let recipient = header.password_recipients().next().unwrap().unwrap();
-    header.stream_key(&recipient, unwrapper, &AESInputDecryptorProvider::new()).err()
+    header.stream_key(&recipient, unwrapper).err()
 }
 
 /// The content of an authenticated-enveloped-data `message`, opened as its first password
@@ -463,9 +463,11 @@ fn the_stream_readers_find_the_password_recipient() {
         assert!(matches!(step.event, StreamEvent::Header));
         let header = reader.header().unwrap();
         let recipient = header.password_recipients().next().unwrap().unwrap();
-        assert!(header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider).is_ok());
+        assert!(
+            header.stream_key_with(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider).is_ok()
+        );
         assert_eq!(
-            header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&wrong), &provider).err(),
+            header.stream_key_with(&recipient, &PBKDF2KeyUnwrapper::new(&wrong), &provider).err(),
             Some(CMSError::PKIX(FAILED))
         );
     }
@@ -477,9 +479,9 @@ fn the_stream_readers_find_the_password_recipient() {
     assert!(matches!(step.event, StreamEvent::Header));
     let header = reader.header().unwrap();
     let recipient = header.password_recipients().next().unwrap().unwrap();
-    assert!(header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider).is_ok());
+    assert!(header.stream_key_with(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider).is_ok());
     assert_eq!(
-        header.stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&wrong), &provider).err(),
+        header.stream_key_with(&recipient, &PBKDF2KeyUnwrapper::new(&wrong), &provider).err(),
         Some(CMSError::PKIX(FAILED))
     );
 }
@@ -622,7 +624,7 @@ fn stream_open(message: &[u8], pw: &[u8], feed: usize) -> io::Result<Vec<u8>> {
         let recipient = header.password_recipients().next().unwrap().unwrap();
         let provider = AESInputDecryptorProvider::new();
         header
-            .stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider)
+            .stream_key_with(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider)
             .map_err(io::Error::other)?
     };
     let mut stream = key.decrypt_stream();
@@ -646,7 +648,7 @@ fn stream_open_auth(message: &[u8], pw: &[u8], feed: usize) -> io::Result<Vec<u8
         let recipient = header.password_recipients().next().unwrap().unwrap();
         let provider = AESInputDecryptorProvider::new();
         header
-            .stream_key(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider)
+            .stream_key_with(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider)
             .map_err(io::Error::other)?
     };
     let mut stream = key.decrypt_stream();

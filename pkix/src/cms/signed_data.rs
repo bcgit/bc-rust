@@ -3,10 +3,10 @@
 use crate::asn1::codec::{Header, Identifier};
 use crate::asn1::stream::{EventSource, StepKind, Tokenizer};
 use crate::asn1::{
-    Any, Asn1, Config, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag, ImplicitStrings, Int,
-    NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OID, OctetString, Rules, SetOf, SetOfIter, SliceReader,
-    Tag, Tolerance, Tolerances, ValueCount, ValuesAsRead, Writer, definite_out,
-    has_constructed_strings, is_der_form_of_set, write_der_form_of_set,
+    Any, Asn1, Config, Decode, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag,
+    ImplicitStrings, Int, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OID, OctetString, Rules, SetOf,
+    SetOfIter, SliceReader, Tag, Tolerance, Tolerances, ValueCount, ValuesAsRead, Writer,
+    definite_out, has_constructed_strings, is_der_form_of_set, write_der_form_of_set,
 };
 use crate::x509::{
     AlgorithmIdentifier, Certificate, CertificateList, Name, TBSCertificate, Time, oid as x509_oid,
@@ -60,6 +60,68 @@ fn auth_attributes(path: &[Identifier]) -> bool {
     let zero = Identifier { tag: Tag::context(0), constructed: true };
     let one = Identifier { tag: Tag::context(1), constructed: true };
     path == [sequence, zero, sequence, one]
+}
+
+/// Reads the content of a `ContentInfo` given without one, the whole of `ber`, as
+/// [`ContentInfo::from_ber`] reads a message: `implicit` and `as_read` are given a path
+/// from the content's own SEQUENCE.
+pub(in crate::cms) fn bare_from_ber<'a, T: Decode<'a>>(
+    ber: &'a [u8],
+    scratch: &'a mut [u8],
+    implicit: ImplicitStrings<'_>,
+    as_read: ValuesAsRead<'_>,
+) -> Result<T, CMSError> {
+    fn read<'a, T: Decode<'a>>(ber: &'a [u8]) -> Result<T, CMSError> {
+        let mut reader = SliceReader::new(ber, &ORDER_KEPT);
+        let value = reader.read::<T>()?;
+        reader.finish()?;
+        Ok(value)
+    }
+    scratch.fill(0);
+    if !has_constructed_strings(ber, &Config::BER, implicit)? {
+        return read(ber);
+    }
+    let len = definite_out(ber, scratch, &Config::BER, implicit, as_read)?;
+    read(scratch.get(..len).unwrap_or_default())
+}
+
+/// [`encrypted_content`] from the content's own SEQUENCE.
+pub(in crate::cms) fn bare_encrypted_content(path: &[Identifier]) -> bool {
+    let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+    let zero = Identifier { tag: Tag::context(0), constructed: true };
+    path == [sequence, sequence, zero]
+}
+
+impl<'a> SignedData<'a> {
+    /// Decodes a `SignedData` that is not in a `ContentInfo`, the whole of `ber`, as the
+    /// content of an enveloped-data of type `id-signedData` is. `scratch` is as
+    /// [`ContentInfo::from_ber`] has it.
+    ///
+    /// # Errors
+    /// As [`ContentInfo::from_ber`].
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, CMSError> {
+        fn signed_attributes(path: &[Identifier]) -> bool {
+            let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+            let set = Identifier { tag: Tag::SET, constructed: true };
+            let zero = Identifier { tag: Tag::context(0), constructed: true };
+            path == [sequence, set, sequence, zero]
+        }
+        bare_from_ber(ber, scratch, NO_IMPLICIT_STRINGS, &signed_attributes)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length the value needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, CMSError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
 }
 
 impl<'a> ContentInfo<'a> {

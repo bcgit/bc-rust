@@ -15,7 +15,7 @@ use bouncycastle_pkix::cms::{
     EnvelopedDataStreamWriter, RecipientIdentifier, SEGMENT_OVERHEAD, StreamEvent,
 };
 use bouncycastle_pkix::operator::aes::{
-    AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap, AESMode, AESOutputEncryptor,
+    AESAlgorithm, AESKeyLen, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
     DecryptStream, DecryptStreamKey, EncryptStream, MAX_STREAM_FINAL_LEN,
@@ -102,7 +102,7 @@ fn read(message: &[u8], feed: usize) -> Result<Vec<u8>, CMSError> {
         let named = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(b"kek-1"));
         assert_eq!(header.recipient_for(&named).unwrap_err(), CMSError::NoRecipient);
         let recipient = header.recipient_for_kek(b"kek-1")?;
-        header.stream_key(&recipient, &key_wrap(), &AESInputDecryptorProvider::new())?
+        header.stream_key(&recipient, &key_wrap())?
     };
     let mut stream = key.decrypt_stream();
     let mut plain = Vec::new();

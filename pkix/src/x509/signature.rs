@@ -229,8 +229,8 @@ impl<'a> CertificateBuilder<'a> {
     }
 }
 
-/// A certificate's serial number as a [`CertificateBuilder`] takes it: an [`Int`] over the
-/// caller's octets, or a `u64`, which the builder holds.
+/// A certificate's serial number as a [`CertificateBuilder`] takes it and a CRL is searched
+/// for it: an [`Int`] over the caller's octets, or a `u64`, which is held here.
 ///
 /// Signing refuses one that is not positive, zero among them, or is of more than 20 octets
 /// (RFC 5280 Section 4.1.2.2).
@@ -250,6 +250,12 @@ impl<'a> From<Int<'a>> for SerialNumber<'a> {
     }
 }
 
+impl<'a> From<&Int<'a>> for SerialNumber<'a> {
+    fn from(serial_number: &Int<'a>) -> Self {
+        SerialNumber(Serial::Borrowed(serial_number.clone()))
+    }
+}
+
 impl From<u64> for SerialNumber<'_> {
     fn from(serial_number: u64) -> Self {
         let mut held = [0u8; 9];
@@ -262,7 +268,7 @@ impl From<u64> for SerialNumber<'_> {
 
 impl SerialNumber<'_> {
     /// The number as an INTEGER's content, a held one in the fewest octets.
-    fn as_int(&self) -> Result<Int<'_>, PKIXError> {
+    pub(in crate::x509) fn as_int(&self) -> Result<Int<'_>, PKIXError> {
         match &self.0 {
             Serial::Borrowed(serial_number) => Ok(serial_number.clone()),
             Serial::Held(held) => {

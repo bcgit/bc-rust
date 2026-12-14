@@ -155,7 +155,7 @@ fn a_message_is_protected_by_a_mac() {
     assert!(out[len..].iter().all(|b| *b == 0));
     let with_pbmac1 = out[..len].to_vec();
 
-    let failed = Err(CMPError::PKIX(PKIXError::MAC(MACError::VerificationFailed)));
+    let failed = Err(CMPError::MAC(MACError::VerificationFailed));
     for der in [&with_pbm, &with_pbmac1] {
         let message = PKIMessage::from_der(der).unwrap();
         assert_eq!(message.header().sender_kid, Some(OctetString::new(b"reference number")));
@@ -513,10 +513,7 @@ fn a_changed_body_and_a_truncated_message_are_refused() {
     let mut changed = der.clone();
     changed[at + 9] = 0x10;
     let message = PKIMessage::from_der(&changed).unwrap();
-    assert_eq!(
-        message.verify_mac(&provider),
-        Err(CMPError::PKIX(PKIXError::MAC(MACError::VerificationFailed)))
-    );
+    assert_eq!(message.verify_mac(&provider), Err(CMPError::MAC(MACError::VerificationFailed)));
 
     for len in [0, 1, 4, at, der.len() - 1] {
         assert!(matches!(PKIMessage::from_der(&der[..len]), Err(CMPError::ASN1(_))), "{len}");
@@ -576,7 +573,7 @@ fn a_message_in_ber_is_verified_over_its_der_form() {
         let message = PKIMessage::from_ber_with(&changed, &Config::BER).unwrap();
         let refused = verify(&message, mac);
         if mac {
-            assert!(matches!(refused, Err(CMPError::PKIX(_))));
+            assert!(matches!(refused, Err(CMPError::MAC(_))));
         } else {
             assert!(matches!(refused, Err(CMPError::Signature(_))));
         }
@@ -628,14 +625,14 @@ fn a_mac_over_a_message_as_read_is_accepted_only_when_asked_for() {
 
     let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
     let provider = PasswordMACVerifierProvider::new(&password);
-    assert!(matches!(message.verify_mac(&provider), Err(CMPError::PKIX(_))));
+    assert!(matches!(message.verify_mac(&provider), Err(CMPError::MAC(_))));
     message.verify_mac(&AcceptAsRead::new(PasswordMACVerifierProvider::new(&password))).unwrap();
 
     // Asked for or not, another MAC is refused.
     ber[at] ^= 1;
     let message = PKIMessage::from_ber_with(&ber, &Config::BER).unwrap();
     let accepting = AcceptAsRead::new(PasswordMACVerifierProvider::new(&password));
-    assert!(matches!(message.verify_mac(&accepting), Err(CMPError::PKIX(_))));
+    assert!(matches!(message.verify_mac(&accepting), Err(CMPError::MAC(_))));
 }
 
 /// Each constructor is the value with the fields it does not take absent.

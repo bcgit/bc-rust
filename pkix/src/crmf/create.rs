@@ -268,8 +268,8 @@ impl<'a> CertReqMsgBuilder<'a> {
     ///
     /// # Errors
     /// [`CRMFError::InvalidForCreation`] if the template has a subject or lacks the public
-    /// key, or the MAC is longer than [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), and
-    /// as [`sign_out`](Self::sign_out).
+    /// key, or the MAC is longer than [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN),
+    /// [`CRMFError::MAC`] from the calculator, and as [`sign_out`](Self::sign_out).
     #[cfg(feature = "mac")]
     pub fn sign_with_public_key_mac_out<'s, M, S>(
         &self,

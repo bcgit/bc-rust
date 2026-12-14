@@ -178,7 +178,7 @@ impl<'a> PKIMessage<'a> {
     ///
     /// # Errors
     /// As [`verify_signature`](Self::verify_signature), for the MAC, one that does not
-    /// verify being [`CMPError::PKIX`].
+    /// verify being [`CMPError::MAC`].
     #[cfg(feature = "mac")]
     pub fn verify_mac<M: crate::operator::mac::MACVerifierProvider>(
         &self,
@@ -324,9 +324,9 @@ impl<'a> PKIMessageBuilder<'a> {
     ///
     /// # Errors
     /// [`CMPError::InvalidForCreation`] if the MAC is longer than
-    /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CMPError::PKIX`] from the
-    /// calculator, and [`CMPError::ASN1`] if `out` is too small or a value cannot be
-    /// encoded.
+    /// [`MAX_MAC_LEN`](crate::operator::mac::MAX_MAC_LEN), [`CMPError::PKIX`] or
+    /// [`CMPError::MAC`] from the calculator, and [`CMPError::ASN1`] if `out` is too small
+    /// or a value cannot be encoded.
     #[cfg(feature = "mac")]
     pub fn protect_mac_out<'s, M>(&self, mut mac: M, out: &mut [u8]) -> Result<usize, CMPError>
     where

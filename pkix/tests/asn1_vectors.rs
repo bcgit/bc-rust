@@ -492,3 +492,14 @@ fn any_equality_ignores_position() {
     let ber = decode_from_slice::<Any>(h("05 81 00"), &Config::BER).unwrap();
     assert_ne!(alone, ber);
 }
+
+/// A small INTEGER that borrows nothing is the one its octet reads as.
+#[test]
+fn a_small_integer_is_its_one_octet() {
+    for value in i8::MIN..=i8::MAX {
+        let small = bouncycastle_pkix::asn1::Int::small(value);
+        assert_eq!(small.as_bytes(), value.to_be_bytes());
+        assert_eq!(small, bouncycastle_pkix::asn1::Int::new(&value.to_be_bytes()).unwrap());
+        assert_eq!(i8::try_from(&small), Ok(value));
+    }
+}

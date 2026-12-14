@@ -97,6 +97,13 @@ fn read(der: &[u8], password: &str) -> Result<Contents, PKCS12Error> {
                 let len = SafeContents::decrypt_out(&encrypted, &password.decryptor(), &mut out)?;
                 assert_eq!(SafeContents::decrypt(&encrypted, &password.decryptor())?, out[..len]);
                 read_bags(&SafeContents::from_ber(&out[..len], &mut [])?, &password, &mut contents);
+                // Decrypted and read in one call, it has as many bags.
+                let mut scratch = vec![0xA5u8; 3];
+                let decryptor = password.decryptor();
+                let read = SafeContents::decrypt_vec_backed(&encrypted, &decryptor, &mut scratch)?;
+                let plain = SafeContents::from_ber(&out[..len], &mut [])?;
+                assert_eq!(read.iter().count(), plain.iter().count());
+                assert!(read.iter().count() > 0);
             }
             SafeContentsInfo::Other(info) => panic!("unexpected content {info:?}"),
         }
@@ -715,14 +722,16 @@ fn a_key_is_found_by_its_friendly_name() {
 
         // Into a `Vec` made the length the file needs.
         let mut grown = vec![0xA5u8; 7];
-        let by_vec =
-            pfx.private_key_info_vec_backed(name, &decryptor, der.len(), &mut grown).unwrap();
+        let by_vec = pfx.private_key_info_vec_backed(name, &decryptor, &mut grown).unwrap();
         assert_eq!(by_vec.private_key.as_bytes(), key.private_key.as_bytes(), "{name}");
-        assert_eq!(grown.len(), PFX::private_key_info_out_len(der.len()));
+        assert_eq!(grown.len(), pfx.private_key_info_out_len());
     }
-    assert_eq!(PFX::private_key_info_out_len(5), bouncycastle_pkix::asn1::definite_len(5) + 10);
+    assert_eq!(
+        pfx.private_key_info_out_len(),
+        bouncycastle_pkix::asn1::definite_len(der.len()) + 2 * der.len()
+    );
     let mut grown = vec![0xA5u8; 7];
-    let missing = pfx.private_key_info_vec_backed("kay", &decryptor, der.len(), &mut grown);
+    let missing = pfx.private_key_info_vec_backed("kay", &decryptor, &mut grown);
     assert!(matches!(missing, Err(PKCS12Error::KeyNotFound)));
     assert!(grown.iter().all(|b| *b == 0), "nothing is left after an error");
     for name in ["kay", "käy ", "", "INNER"] {
@@ -954,14 +963,59 @@ fn a_large_key_beside_a_string_in_segments_is_found_in_the_stated_length() {
         let mut parsed = Vec::new();
         let pfx = PFX::from_ber_vec_backed(&file, &mut parsed).unwrap();
         let decryptor = password.decryptor();
-        let mut out = vec![0xA5u8; PFX::private_key_info_out_len(file.len())];
+        let mut out = vec![0xA5u8; pfx.private_key_info_out_len()];
         let found = pfx.private_key_info_out("k", &decryptor, &mut out).unwrap();
         assert_eq!(found.private_key.as_bytes().len(), key_len);
         // The chain's Vec is zeroized before it is lengthened, as the key's is.
         let mut vec = vec![0xA5u8; 16];
-        let found = pfx.private_key_info_vec_backed("k", &decryptor, file.len(), &mut vec).unwrap();
+        let found = pfx.private_key_info_vec_backed("k", &decryptor, &mut vec).unwrap();
         assert_eq!(found.private_key.as_bytes().len(), key_len);
         let names = pfx.key_friendly_names(&decryptor, &mut out).unwrap();
         assert_eq!(names, ["k"]);
+        // The same contents, decrypted and read in one call, the string written whole.
+        let safes = pfx.authenticated_safe().unwrap();
+        let Some(Ok(SafeContentsInfo::Encrypted(encrypted))) = safes.iter().next() else {
+            panic!("not encrypted")
+        };
+        let mut scratch = Vec::new();
+        let read = SafeContents::decrypt_vec_backed(&encrypted, &decryptor, &mut scratch).unwrap();
+        assert_eq!(read.iter().filter(Result::is_ok).count(), 2);
+        let other = PKCS12Password::new("other").unwrap();
+        let wrong = other.decryptor();
+        let mut scratch = vec![0xA5u8; 9];
+        assert!(SafeContents::decrypt_vec_backed(&encrypted, &wrong, &mut scratch).is_err());
+        assert!(scratch.iter().all(|b| *b == 0));
+    }
+
+    // Content that decrypts and is not a `SafeContents` is not left where it was decrypted.
+    let not_bags = [&[0x31u8, 0x40][..], &[0x5A; 0x40]].concat();
+    let mut params = [0u8; 160];
+    let encryptor = PBES2Encryptor::<SHA256, 32>::new(
+        password.as_utf8(),
+        &[3; 16],
+        1000,
+        &mut rng,
+        &mut params,
+    )
+    .unwrap();
+    let mut scratch = Vec::new();
+    let file = PFXBuilder::new_vec_backed(&mut scratch)
+        .with_encrypted_safe_contents(&not_bags, encryptor)
+        .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], 1000).unwrap())
+        .unwrap();
+    let mut parsed = Vec::new();
+    let pfx = PFX::from_ber_vec_backed(&file, &mut parsed).unwrap();
+    let safes = pfx.authenticated_safe().unwrap();
+    let Some(Ok(SafeContentsInfo::Encrypted(encrypted))) = safes.iter().next() else {
+        panic!("not encrypted")
+    };
+    let decryptor = password.decryptor();
+    let mut out = vec![0u8; 256];
+    let len = SafeContents::decrypt_out(&encrypted, &decryptor, &mut out).unwrap();
+    assert_eq!(out[..len], not_bags);
+    {
+        let mut scratch = vec![0xA5u8; 9];
+        assert!(SafeContents::decrypt_vec_backed(&encrypted, &decryptor, &mut scratch).is_err());
+        assert!(!scratch.is_empty() && scratch.iter().all(|b| *b == 0));
     }
 }

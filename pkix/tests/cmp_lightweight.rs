@@ -563,6 +563,8 @@ fn an_error_body_carries_the_failure_bit() {
     // A signature that does not verify is protection that did not, as a MAC's is.
     let failed = bouncycastle_core::errors::SignatureError::SignatureVerificationFailed;
     assert_eq!(bits_of(&CMPError::Signature(failed)), PKIFailureInfo::badMessageCheck);
+    let failed = bouncycastle_core::errors::MACError::VerificationFailed;
+    assert_eq!(bits_of(&CMPError::MAC(failed)), PKIFailureInfo::badMessageCheck);
     assert_eq!(bits_of(&CMPError::Rejected), PKIFailureInfo::systemFailure);
     // A bit the syntax does not name cannot be sent.
     let mut scratch = [0u8; 8];

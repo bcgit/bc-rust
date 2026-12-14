@@ -68,6 +68,32 @@ impl<'a> ContentInfo<'a> {
     }
 }
 
+impl<'a> EnvelopedData<'a> {
+    /// Decodes an `EnvelopedData` that is not in a `ContentInfo`, the whole of `ber`.
+    /// `scratch` is as [`ContentInfo::from_ber`] has it.
+    ///
+    /// # Errors
+    /// As [`ContentInfo::from_ber`].
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, CMSError> {
+        use crate::cms::signed_data::{bare_encrypted_content, bare_from_ber};
+        bare_from_ber(ber, scratch, &bare_encrypted_content, crate::asn1::NO_VALUES_AS_READ)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length the value needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, CMSError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+}
+
 /// `EnvelopedData ::= SEQUENCE { version CMSVersion, originatorInfo [0] IMPLICIT
 /// OriginatorInfo OPTIONAL, recipientInfos RecipientInfos, encryptedContentInfo
 /// EncryptedContentInfo, unprotectedAttrs [1] IMPLICIT UnprotectedAttributes OPTIONAL }` (RFC

@@ -160,6 +160,8 @@ pub struct PFX<'a> {
     /// In password integrity mode, the `AuthenticatedSafe` as
     /// [`authenticated_safe`](Self::authenticated_safe) reads it.
     safes: Option<&'a [u8]>,
+    /// The length of the file this was read from.
+    ber_len: usize,
 }
 
 /// The fields of a [`PFX`] as they are encoded.
@@ -226,7 +228,7 @@ impl<'a> PFX<'a> {
             } else {
                 None
             };
-            Ok(PFX { version, auth_safe, mac_data, safes })
+            Ok(PFX { version, auth_safe, mac_data, safes, ber_len: ber.len() })
         }
         scratch.fill(0);
         // Once to learn whether it reads, when `scratch` can still be cleared, and once
@@ -259,17 +261,16 @@ impl<'a> PFX<'a> {
     }
 
     /// A length of `out` that serves
-    /// [`private_key_info_out`](Self::private_key_info_out) for a file of `ber_len`
-    /// octets: room for an encrypted `SafeContents` opened, for one with a string in
-    /// segments written again ([`definite_len`]), and for the key.
-    pub const fn private_key_info_out_len(ber_len: usize) -> usize {
-        definite_len(ber_len).saturating_add(ber_len.saturating_mul(2))
+    /// [`private_key_info_out`](Self::private_key_info_out), from the length of the file
+    /// this was read from: room for an encrypted `SafeContents` opened, for one with a
+    /// string in segments written again ([`definite_len`]), and for the key.
+    pub const fn private_key_info_out_len(&self) -> usize {
+        definite_len(self.ber_len).saturating_add(self.ber_len.saturating_mul(2))
     }
 
     /// As [`private_key_info_out`](Self::private_key_info_out), into a `Vec` made the
-    /// length a file of `ber_len` octets needs, the length of what this was read from.
-    /// What the `Vec` held is zeroized before it is lengthened, and clearing it after use
-    /// is the caller's.
+    /// length it needs. What the `Vec` held is zeroized before it is lengthened, and
+    /// clearing it after use is the caller's.
     ///
     /// # Errors
     /// As [`private_key_info_out`](Self::private_key_info_out).
@@ -278,12 +279,11 @@ impl<'a> PFX<'a> {
         &self,
         friendly_name: &str,
         decryptor: &impl PasswordDecryptor,
-        ber_len: usize,
         out: &'o mut alloc::vec::Vec<u8>,
     ) -> Result<PrivateKeyInfo<'o>, PKCS12Error> {
         out.fill(0);
         out.clear();
-        out.resize(Self::private_key_info_out_len(ber_len), 0);
+        out.resize(self.private_key_info_out_len(), 0);
         self.private_key_info_out(friendly_name, decryptor, out)
     }
 
@@ -459,15 +459,14 @@ impl<'a> PFX<'a> {
     }
 
     /// A length of `out` that serves
-    /// [`certificate_chain_out`](Self::certificate_chain_out) for a file of `ber_len`
-    /// octets: four times it.
-    pub const fn certificate_chain_out_len(ber_len: usize) -> usize {
-        ber_len.saturating_mul(4)
+    /// [`certificate_chain_out`](Self::certificate_chain_out): four times the length of
+    /// the file this was read from.
+    pub const fn certificate_chain_out_len(&self) -> usize {
+        self.ber_len.saturating_mul(4)
     }
 
     /// As [`certificate_chain_out`](Self::certificate_chain_out), into a `Vec` made the
-    /// length a file of `ber_len` octets needs, the length of what this was read from.
-    /// What the `Vec` held is not kept.
+    /// length it needs. What the `Vec` held is not kept.
     ///
     /// # Errors
     /// As [`certificate_chain_out`](Self::certificate_chain_out), less the short `out`.
@@ -476,12 +475,11 @@ impl<'a> PFX<'a> {
         &self,
         friendly_name: &str,
         decryptor: &impl PasswordDecryptor,
-        ber_len: usize,
         out: &'o mut alloc::vec::Vec<u8>,
     ) -> Result<CertificateChain<'o>, PKCS12Error> {
         out.fill(0);
         out.clear();
-        out.resize(Self::certificate_chain_out_len(ber_len), 0);
+        out.resize(self.certificate_chain_out_len(), 0);
         self.certificate_chain_out(friendly_name, decryptor, out)
     }
 
@@ -972,6 +970,45 @@ impl<'a> SafeContents<'a> {
         }
         let content = info.encrypted_content.as_ref().ok_or(PKCS12Error::TypeMismatch)?;
         Ok(decryptor.decrypt_out(&info.content_encryption_algorithm, content.as_bytes(), out)?)
+    }
+
+    /// Decrypts an encrypted `SafeContents` with `decryptor` and reads it, in `scratch`,
+    /// which is made the length that needs: [`decrypt_out`](Self::decrypt_out), then
+    /// [`from_ber`](Self::from_ber). What the `Vec` held is zeroized before it is
+    /// lengthened; it then holds what was decrypted, which may be a private key, and
+    /// clearing it after use is the caller's.
+    ///
+    /// # Errors
+    /// Those of [`decrypt_out`](Self::decrypt_out) and [`from_ber`](Self::from_ber), less
+    /// the ones for a short buffer; `scratch` is left zeroized.
+    #[cfg(feature = "alloc")]
+    pub fn decrypt_vec_backed(
+        encrypted: &EncryptedData<'_>,
+        decryptor: &impl PasswordDecryptor,
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKCS12Error> {
+        let content = encrypted.encrypted_content_info.encrypted_content.as_ref();
+        let encrypted_len = content.map_or(0, |content| content.as_bytes().len());
+        scratch.fill(0);
+        scratch.clear();
+        scratch.resize(encrypted_len.saturating_add(definite_len(encrypted_len)), 0);
+        let len = match Self::decrypt_out(encrypted, decryptor, scratch) {
+            Ok(len) => len,
+            Err(e) => {
+                scratch.fill(0);
+                return Err(e);
+            }
+        };
+        let opened_len = encrypted_len.min(len);
+        // Once to learn whether it reads, when `scratch` can still be cleared, and once
+        // for the value that borrows it.
+        let (opened, rest) = scratch.split_at_mut(opened_len);
+        if let Err(e) = SafeContents::from_ber(opened, rest) {
+            scratch.fill(0);
+            return Err(e);
+        }
+        let (opened, rest) = scratch.split_at_mut(opened_len);
+        Self::from_ber(opened, rest)
     }
 
     /// [`decrypt_out`](Self::decrypt_out) into a buffer sized here, returning what

@@ -10,7 +10,7 @@ pub enum CMPError {
     /// The ASN.1 layer refused the encoding, a value broke one of the syntax's constraints,
     /// or an output buffer was too small.
     ASN1(Asn1Error),
-    /// A signer, verifier or MAC operator refused, or a MAC did not verify.
+    /// A signer, verifier or MAC operator refused.
     PKIX(PKIXError),
     /// A value RFC 9810 does not allow in a message being created; the text says which.
     InvalidForCreation(&'static str),
@@ -33,6 +33,8 @@ pub enum CMPError {
     RNG(bouncycastle_core::errors::RNGError),
     /// The signature did not verify, or could not be made.
     Signature(bouncycastle_core::errors::SignatureError),
+    /// The MAC did not verify, or could not be made.
+    MAC(bouncycastle_core::errors::MACError),
 }
 
 impl core::fmt::Display for CMPError {
@@ -41,6 +43,7 @@ impl core::fmt::Display for CMPError {
             CMPError::ASN1(e) => write!(f, "ASN.1: {e}"),
             CMPError::PKIX(e) => write!(f, "{e}"),
             CMPError::Signature(e) => write!(f, "signature: {e}"),
+            CMPError::MAC(e) => write!(f, "MAC: {e}"),
             CMPError::InvalidForCreation(what) => write!(f, "cannot be created: {what}"),
             CMPError::NotProtected => f.write_str("the message is not protected"),
             CMPError::Validation { what, .. } => write!(f, "not valid: {what}"),
@@ -57,6 +60,7 @@ impl core::error::Error for CMPError {
             CMPError::ASN1(e) => Some(e),
             CMPError::PKIX(e) => Some(e),
             CMPError::Signature(e) => Some(e),
+            CMPError::MAC(e) => Some(e),
             CMPError::RNG(e) => Some(e),
             _ => None,
         }
@@ -76,12 +80,13 @@ impl From<ValueError> for CMPError {
     }
 }
 
-/// An operator's ASN.1 and signature errors are the module's; the rest are the operator's.
+/// An operator's ASN.1, signature and MAC errors are the module's; the rest are the operator's.
 impl From<PKIXError> for CMPError {
     fn from(e: PKIXError) -> Self {
         match e {
             PKIXError::ASN1(e) => CMPError::ASN1(e),
             PKIXError::Signature(e) => CMPError::Signature(e),
+            PKIXError::MAC(e) => CMPError::MAC(e),
             e => CMPError::PKIX(e),
         }
     }

@@ -11,7 +11,7 @@ pub enum CRMFError {
     /// The ASN.1 layer refused the encoding, a value broke one of the syntax's constraints,
     /// or an output buffer was too small.
     ASN1(Asn1Error),
-    /// A signer, verifier or MAC operator refused, or a MAC did not verify.
+    /// A signer, verifier or MAC operator refused.
     PKIX(PKIXError),
     /// A value RFC 4211 does not allow in a message being created; the text says which.
     InvalidForCreation(&'static str),
@@ -34,6 +34,8 @@ pub enum CRMFError {
     RepeatedControl,
     /// The signature did not verify, or could not be made.
     Signature(bouncycastle_core::errors::SignatureError),
+    /// The MAC did not verify, or could not be made.
+    MAC(bouncycastle_core::errors::MACError),
 }
 
 impl core::fmt::Display for CRMFError {
@@ -42,6 +44,7 @@ impl core::fmt::Display for CRMFError {
             CRMFError::ASN1(e) => write!(f, "ASN.1: {e}"),
             CRMFError::PKIX(e) => write!(f, "{e}"),
             CRMFError::Signature(e) => write!(f, "signature: {e}"),
+            CRMFError::MAC(e) => write!(f, "MAC: {e}"),
             CRMFError::InvalidForCreation(what) => write!(f, "cannot be created: {what}"),
             CRMFError::NoProofOfPossession => f.write_str("no proof of possession"),
             CRMFError::ProofOfPossessionKind => {
@@ -66,6 +69,7 @@ impl core::error::Error for CRMFError {
             CRMFError::ASN1(e) => Some(e),
             CRMFError::PKIX(e) => Some(e),
             CRMFError::Signature(e) => Some(e),
+            CRMFError::MAC(e) => Some(e),
             _ => None,
         }
     }
@@ -84,12 +88,13 @@ impl From<ValueError> for CRMFError {
     }
 }
 
-/// An operator's ASN.1 and signature errors are the module's; the rest are the operator's.
+/// An operator's ASN.1, signature and MAC errors are the module's; the rest are the operator's.
 impl From<PKIXError> for CRMFError {
     fn from(e: PKIXError) -> Self {
         match e {
             PKIXError::ASN1(e) => CRMFError::ASN1(e),
             PKIXError::Signature(e) => CRMFError::Signature(e),
+            PKIXError::MAC(e) => CRMFError::MAC(e),
             e => CRMFError::PKIX(e),
         }
     }

@@ -135,11 +135,11 @@ fn chain_of(der: &[u8], name: &str) -> Result<Vec<Vec<u8>>, PKCS12Error> {
     // Into a `Vec` made the length the file needs: the same chain, or the same refusal.
     let mut grown = vec![0xA5u8; 3];
     let by_vec = pfx
-        .certificate_chain_vec_backed(name, &password.decryptor(), der.len(), &mut grown)
+        .certificate_chain_vec_backed(name, &password.decryptor(), &mut grown)
         .map(|chain| chain.as_bytes().to_vec());
     assert_eq!(by_vec.ok(), result.as_ref().ok().map(|(_, chain)| chain.concat()));
-    assert_eq!(grown.len(), PFX::certificate_chain_out_len(der.len()));
-    assert_eq!(PFX::certificate_chain_out_len(5), 20);
+    assert_eq!(grown.len(), pfx.certificate_chain_out_len());
+    assert_eq!(pfx.certificate_chain_out_len(), 4 * der.len());
     match result {
         Ok((len, chain)) => {
             assert!(out[len..].iter().all(|b| *b == 0), "the chain alone is left");

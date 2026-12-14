@@ -7,6 +7,8 @@
 use crate::asn1::{
     Asn1, Config, OID, OctetString, SetOf, SetOfIter, Tag, WithRaw, decode_from_slice,
 };
+#[cfg(feature = "aes")]
+use crate::operator::aes::AESInputDecryptorProvider;
 use crate::operator::{
     AEADDecryptStream, AEADEncryptStream, AEADEncryptStreamKey, InputAEADDecryptorProvider,
     MAX_STREAM_FINAL_LEN, OutputAEADEncryptor, zeroized_on_error,
@@ -224,7 +226,7 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
     ///
     /// # Errors
     /// As [`AuthEnvelopedData::decrypt_with_out`](crate::cms::AuthEnvelopedData::decrypt_with_out), before the decryption.
-    pub fn stream_key<U, P, Kind>(
+    pub fn stream_key_with<U, P, Kind>(
         &self,
         recipient: &Recipient<'_>,
         unwrapper: &U,
@@ -240,6 +242,23 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
             |key| provider.get(algorithm, key).map(|_| ()),
             |key| Ok(provider.stream_key(algorithm, key)?),
         )
+    }
+
+    /// [`stream_key_with`](Self::stream_key_with) with the content-encryption algorithms
+    /// of [`AESInputDecryptorProvider::new`].
+    ///
+    /// # Errors
+    /// As [`stream_key_with`](Self::stream_key_with).
+    #[cfg(feature = "aes")]
+    pub fn stream_key<U, Kind>(
+        &self,
+        recipient: &Recipient<'_>,
+        unwrapper: &U,
+    ) -> Result<<AESInputDecryptorProvider as InputAEADDecryptorProvider>::StreamKey, CMSError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+    {
+        self.stream_key_with(recipient, unwrapper, &AESInputDecryptorProvider::new())
     }
 }
 
@@ -380,11 +399,11 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
 
     /// The content cipher for the recipient `rid` names, once [`step`](Self::step) has
     /// reported the header: [`AuthEnvelopedDataHeader::recipient_for`] and then
-    /// [`stream_key`](AuthEnvelopedDataHeader::stream_key).
+    /// [`stream_key_with`](AuthEnvelopedDataHeader::stream_key_with).
     ///
     /// # Errors
     /// Those of the two, and of [`header`](Self::header).
-    pub fn stream_key_for<U, P, Kind>(
+    pub fn stream_key_for_with<U, P, Kind>(
         &self,
         rid: &RecipientIdentifier<'_>,
         unwrapper: &U,
@@ -395,15 +414,15 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
         P: InputAEADDecryptorProvider,
     {
         let header = self.header()?;
-        header.stream_key(&header.recipient_for(rid)?, unwrapper, provider)
+        header.stream_key_with(&header.recipient_for(rid)?, unwrapper, provider)
     }
 
-    /// As [`stream_key_for`](Self::stream_key_for), for the recipient who holds the
+    /// As [`stream_key_for_with`](Self::stream_key_for_with), for the recipient who holds the
     /// key-encryption key `key_identifier` names.
     ///
     /// # Errors
-    /// As [`stream_key_for`](Self::stream_key_for).
-    pub fn stream_key_for_kek<U, P, Kind>(
+    /// As [`stream_key_for_with`](Self::stream_key_for_with).
+    pub fn stream_key_for_kek_with<U, P, Kind>(
         &self,
         key_identifier: &[u8],
         unwrapper: &U,
@@ -414,7 +433,41 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
         P: InputAEADDecryptorProvider,
     {
         let header = self.header()?;
-        header.stream_key(&header.recipient_for_kek(key_identifier)?, unwrapper, provider)
+        header.stream_key_with(&header.recipient_for_kek(key_identifier)?, unwrapper, provider)
+    }
+
+    /// [`stream_key_for_with`](Self::stream_key_for_with) with the content-encryption
+    /// algorithms of [`AESInputDecryptorProvider::new`].
+    ///
+    /// # Errors
+    /// As [`stream_key_for_with`](Self::stream_key_for_with).
+    #[cfg(feature = "aes")]
+    pub fn stream_key_for<U, Kind>(
+        &self,
+        rid: &RecipientIdentifier<'_>,
+        unwrapper: &U,
+    ) -> Result<<AESInputDecryptorProvider as InputAEADDecryptorProvider>::StreamKey, CMSError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+    {
+        self.stream_key_for_with(rid, unwrapper, &AESInputDecryptorProvider::new())
+    }
+
+    /// [`stream_key_for_kek_with`](Self::stream_key_for_kek_with) with the
+    /// content-encryption algorithms of [`AESInputDecryptorProvider::new`].
+    ///
+    /// # Errors
+    /// As [`stream_key_for_with`](Self::stream_key_for_with).
+    #[cfg(feature = "aes")]
+    pub fn stream_key_for_kek<U, Kind>(
+        &self,
+        key_identifier: &[u8],
+        unwrapper: &U,
+    ) -> Result<<AESInputDecryptorProvider as InputAEADDecryptorProvider>::StreamKey, CMSError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+    {
+        self.stream_key_for_kek_with(key_identifier, unwrapper, &AESInputDecryptorProvider::new())
     }
 
     fn trailer(&self) -> Result<Trailer<'_>, CMSError> {

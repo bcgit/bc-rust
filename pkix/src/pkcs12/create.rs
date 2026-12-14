@@ -695,7 +695,8 @@ impl<'s> PFXBuilder<'s> {
         self.write(None::<NoMac>, out)
     }
 
-    /// As [`finish_out`](Self::finish_out), allocating the result.
+    /// As [`finish_out`](Self::finish_out), allocating the result: the file is the `Vec`
+    /// returned, and the builder's scratch held only what it was put together from.
     ///
     /// # Errors
     /// Those of [`finish_out`](Self::finish_out), less the small buffer.

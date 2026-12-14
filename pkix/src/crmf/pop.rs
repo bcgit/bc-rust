@@ -271,8 +271,8 @@ impl<'a> CertReqMsg<'a> {
     /// # Errors
     /// As [`verify_pop_signature`](Self::verify_pop_signature), with
     /// [`CRMFError::NoPublicKeyMAC`] in place of [`CRMFError::PublicKeyMAC`], and
-    /// [`CRMFError::PKIX`] when the MAC's algorithm is not served or the MAC does not
-    /// verify.
+    /// [`CRMFError::PKIX`] when the MAC's algorithm is not served and [`CRMFError::MAC`]
+    /// when the MAC does not verify.
     #[cfg(feature = "mac")]
     pub fn verify_pop_signature_with_mac<P, M>(
         &self,

@@ -409,7 +409,7 @@ pub fn error_body<'a>(error: &CMPError, scratch: &'a mut [u8; 8]) -> Result<PKIB
         CMPError::Validation { fail_info, .. } => *fail_info,
         CMPError::ASN1(_) => PKIFailureInfo::badDataFormat,
         CMPError::PKIX(crate::PKIXError::AlgorithmMismatch) => PKIFailureInfo::badAlg,
-        CMPError::PKIX(_) | CMPError::Signature(_) | CMPError::NotProtected => {
+        CMPError::PKIX(_) | CMPError::Signature(_) | CMPError::MAC(_) | CMPError::NotProtected => {
             PKIFailureInfo::badMessageCheck
         }
         _ => PKIFailureInfo::systemFailure,

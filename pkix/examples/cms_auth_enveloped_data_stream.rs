@@ -19,9 +19,7 @@ use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, StreamInput, StreamOutput,
 };
 use bouncycastle_pkix::operator::AEADDecryptStreamKey;
-use bouncycastle_pkix::operator::aes::{
-    AES256_GCMOutputEncryptor, AES256KeyWrap, AESInputDecryptorProvider,
-};
+use bouncycastle_pkix::operator::aes::{AES256_GCMOutputEncryptor, AES256KeyWrap};
 use bouncycastle_rng::DefaultRNG;
 
 /// How much content is handled at a time.
@@ -82,7 +80,7 @@ fn decrypt(
 
     // Up to the content: the header names the recipients and the content cipher.
     input.read_header(&mut reader)?;
-    let key = reader.stream_key_for_kek(key_id, key_wrap, &AESInputDecryptorProvider::new())?;
+    let key = reader.stream_key_for_kek(key_id, key_wrap)?;
     let mut stream = key.decrypt_stream();
 
     // The content, decrypted as it arrives. Nothing here is authenticated yet.

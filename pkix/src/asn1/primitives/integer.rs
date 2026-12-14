@@ -20,6 +20,27 @@ fn check_minimal(bytes: &[u8]) -> Result<(), ValueError> {
     }
 }
 
+/// Every content of one octet, each at the index of its value.
+// `i` is below the array's length, and `get_mut` is not const.
+#[allow(clippy::indexing_slicing)]
+static ONE_OCTET: [u8; 256] = {
+    let mut octets = [0u8; 256];
+    let mut i = 0;
+    while i < octets.len() {
+        octets[i] = i.to_le_bytes()[0];
+        i += 1;
+    }
+    octets
+};
+
+impl Int<'static> {
+    /// `value`, which borrows nothing of the caller's: a request's number, a version.
+    pub const fn small(value: i8) -> Self {
+        let at = value.to_ne_bytes()[0] as usize;
+        Int { bytes: ONE_OCTET.split_at(at).1.split_at(1).0 }
+    }
+}
+
 impl<'a> Int<'a> {
     /// Wraps minimal two's complement `bytes`.
     ///

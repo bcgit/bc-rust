@@ -55,6 +55,39 @@ impl<'a> ContentInfo<'a> {
     }
 }
 
+impl<'a> AuthEnvelopedData<'a> {
+    /// Decodes an `AuthEnvelopedData` that is not in a `ContentInfo`, the whole of `ber`.
+    /// `scratch` is as [`ContentInfo::from_ber`] has it.
+    ///
+    /// # Errors
+    /// As [`ContentInfo::from_ber`].
+    pub fn from_ber(ber: &'a [u8], scratch: &'a mut [u8]) -> Result<Self, CMSError> {
+        use crate::asn1::Tag;
+        use crate::asn1::codec::Identifier;
+        use crate::cms::signed_data::{bare_encrypted_content, bare_from_ber};
+        fn auth_attributes(path: &[Identifier]) -> bool {
+            let sequence = Identifier { tag: Tag::SEQUENCE, constructed: true };
+            let one = Identifier { tag: Tag::context(1), constructed: true };
+            path == [sequence, one]
+        }
+        bare_from_ber(ber, scratch, &bare_encrypted_content, &auth_attributes)
+    }
+
+    /// As [`from_ber`](Self::from_ber), with `scratch` made the length the value needs.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber), less the one for a short `scratch`.
+    #[cfg(feature = "alloc")]
+    pub fn from_ber_vec_backed(
+        ber: &'a [u8],
+        scratch: &'a mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, CMSError> {
+        scratch.clear();
+        scratch.resize(crate::asn1::definite_len(ber.len()), 0);
+        Self::from_ber(ber, scratch)
+    }
+}
+
 /// `AuthEnvelopedData ::= SEQUENCE { version CMSVersion, originatorInfo [0] IMPLICIT
 /// OriginatorInfo OPTIONAL, recipientInfos RecipientInfos, authEncryptedContentInfo
 /// EncryptedContentInfo, authAttrs [1] IMPLICIT AuthAttributes OPTIONAL, mac

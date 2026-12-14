@@ -10,7 +10,7 @@ use bouncycastle_pkix::pkcs12::{PFX, PFXBuilder, PKCS12Password, SafeBag, SafeCo
 #[cfg(target_pointer_width = "64")]
 fn type_sizes() {
     assert_eq!(size_of::<PKCS12Password>(), 416);
-    assert_eq!(size_of::<PFX<'_>>(), 240);
+    assert_eq!(size_of::<PFX<'_>>(), 248);
     assert_eq!(size_of::<SafeBag<'_>>(), 168);
     assert_eq!(size_of::<SafeContentsBuilder<'_>>(), 64);
     assert_eq!(size_of::<PFXBuilder<'_>>(), 64);

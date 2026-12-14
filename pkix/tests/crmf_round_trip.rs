@@ -182,9 +182,7 @@ fn a_template_without_a_subject_is_signed_with_a_public_key_mac() {
                 &provider,
                 &PasswordMACVerifierProvider::new(&other)
             ),
-            Err(CRMFError::PKIX(PKIXError::MAC(
-                bouncycastle_core::errors::MACError::VerificationFailed
-            )))
+            Err(CRMFError::MAC(bouncycastle_core::errors::MACError::VerificationFailed))
         );
         // A good MAC does not stand in for the signature.
         let (other_pk, _) = key_pair();

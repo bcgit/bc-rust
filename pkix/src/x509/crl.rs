@@ -13,6 +13,7 @@ use crate::x509::certificate::{AlgorithmIdentifier, Time, Version};
 use crate::x509::certificate::{encode_out, encoded_len};
 use crate::x509::extensions::Extensions;
 use crate::x509::name::Name;
+use crate::x509::signature::SerialNumber;
 
 /// `CertificateList ::= SEQUENCE { tbsCertList TBSCertList, signatureAlgorithm
 /// AlgorithmIdentifier, signatureValue BIT STRING }` (RFC 5280 Section 5.1): a CRL.
@@ -112,16 +113,19 @@ impl<'a> TBSCertList<'a> {
         entries.into_iter().flatten().map(|entry| entry.map_err(PKIXError::from))
     }
 
-    /// The entry for `serial_number`, if the CRL lists it. Entries are matched by serial
-    /// number alone: on an indirect CRL, whose entries may belong to other issuers (the
-    /// certificate issuer entry extension, Section 5.3.3), that is the caller's to resolve.
+    /// The entry for `serial_number`, an [`Int`] or a `u64`, if the CRL lists it. Entries
+    /// are matched by serial number alone: on an indirect CRL, whose entries may belong to
+    /// other issuers (the certificate issuer entry extension, Section 5.3.3), that is the
+    /// caller's to resolve.
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] if an entry before the match does not decode.
-    pub fn find_revoked(
+    pub fn find_revoked<'s>(
         &self,
-        serial_number: &Int<'_>,
+        serial_number: impl Into<SerialNumber<'s>>,
     ) -> Result<Option<RevokedCertificate<'a>>, PKIXError> {
+        let serial_number = serial_number.into();
+        let serial_number = serial_number.as_int()?;
         for entry in self.revoked_certificates() {
             let entry = entry?;
             if entry.user_certificate.as_bytes() == serial_number.as_bytes() {
@@ -254,9 +258,9 @@ impl<'a> CertificateList<'a> {
     ///
     /// # Errors
     /// Those of [`TBSCertList::find_revoked`].
-    pub fn find_revoked(
+    pub fn find_revoked<'s>(
         &self,
-        serial_number: &Int<'_>,
+        serial_number: impl Into<SerialNumber<'s>>,
     ) -> Result<Option<RevokedCertificate<'a>>, PKIXError> {
         self.tbs().find_revoked(serial_number)
     }
@@ -355,7 +359,7 @@ impl<'a> CertificateList<'a> {
 ///
 /// let crl = CertificateList::from_der(&der)?;
 /// crl.verify_signature(&KeyVerifierProvider::new(&pk))?;
-/// assert!(crl.tbs().find_revoked(&Int::new(&[0x12, 0x34])?)?.is_some());
+/// assert!(crl.tbs().find_revoked(0x1234u64)?.is_some());
 /// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 #[derive(Clone, Debug)]

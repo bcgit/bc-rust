@@ -162,7 +162,7 @@ fn open_stream(message: &[u8], sk: &dyn KEMPrivateKey) -> Vec<u8> {
     let mut input = StreamInput::new(message, 64);
     input.read_header(&mut reader).unwrap();
     let provider = AESInputDecryptorProvider::new();
-    let key = reader.stream_key_for(&rid(), &KEM_AESKeyUnwrapper::new(sk), &provider).unwrap();
+    let key = reader.stream_key_for_with(&rid(), &KEM_AESKeyUnwrapper::new(sk), &provider).unwrap();
     let mut stream = key.decrypt_stream();
     let mut plain = Vec::new();
     while let Some(piece) = input.read_decrypted(&mut reader, &mut stream).unwrap() {
@@ -178,7 +178,7 @@ fn open_auth_stream(message: &[u8], sk: &dyn KEMPrivateKey) -> Vec<u8> {
     let mut input = StreamInput::new(message, 64);
     input.read_header(&mut reader).unwrap();
     let provider = AESInputDecryptorProvider::new();
-    let key = reader.stream_key_for(&rid(), &KEM_AESKeyUnwrapper::new(sk), &provider).unwrap();
+    let key = reader.stream_key_for_with(&rid(), &KEM_AESKeyUnwrapper::new(sk), &provider).unwrap();
     let mut stream = key.decrypt_stream();
     let mut plain = Vec::new();
     while let Some(piece) = input.read_decrypted(&mut reader, &mut stream).unwrap() {

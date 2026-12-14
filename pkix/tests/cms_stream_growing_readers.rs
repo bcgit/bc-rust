@@ -77,13 +77,13 @@ fn enveloped_data() {
             let mut reader = EnvelopedDataStreamReader::new_vec_backed(&mut scratch);
             let mut input = StreamInput::new(&message[..], 4096);
             input.read_header(&mut reader).unwrap();
-            let none = reader.stream_key_for_kek(b"another", &key_wrap(), &provider);
+            let none = reader.stream_key_for_kek_with(b"another", &key_wrap(), &provider);
             assert_eq!(none.err(), Some(CMSError::NoRecipient));
             let key = if by_kem {
                 let unwrapper = KEM_AESKeyUnwrapper::new(&kem_sk);
-                reader.stream_key_for(&kem_rid(), &unwrapper, &provider).unwrap()
+                reader.stream_key_for_with(&kem_rid(), &unwrapper, &provider).unwrap()
             } else {
-                reader.stream_key_for_kek(KEK_ID, &key_wrap(), &provider).unwrap()
+                reader.stream_key_for_kek_with(KEK_ID, &key_wrap(), &provider).unwrap()
             };
             let mut stream = key.decrypt_stream();
             let mut plain = Vec::new();
@@ -122,13 +122,13 @@ fn authenticated_enveloped_data() {
             let mut input = StreamInput::new(&message[..], 4096);
             input.read_header(&mut reader).unwrap();
             let named = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(KEK_ID));
-            let none = reader.stream_key_for(&named, &key_wrap(), &provider);
+            let none = reader.stream_key_for_with(&named, &key_wrap(), &provider);
             assert_eq!(none.err(), Some(CMSError::NoRecipient));
             let key = if by_kem {
                 let unwrapper = KEM_AESKeyUnwrapper::new(&kem_sk);
-                reader.stream_key_for(&kem_rid(), &unwrapper, &provider).unwrap()
+                reader.stream_key_for_with(&kem_rid(), &unwrapper, &provider).unwrap()
             } else {
-                reader.stream_key_for_kek(KEK_ID, &key_wrap(), &provider).unwrap()
+                reader.stream_key_for_kek_with(KEK_ID, &key_wrap(), &provider).unwrap()
             };
             let mut stream = key.decrypt_stream();
             let mut plain = Vec::new();

@@ -17,7 +17,7 @@ use bouncycastle_pkix::cms::{
     StreamInput,
 };
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
+    AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
     AEADDecryptStreamKey, DecryptStreamKey, KeySigner, OutputEncryptor,
@@ -71,13 +71,7 @@ fn authenticated_enveloped_data() {
         let key = {
             let header = reader.header().unwrap();
             let recipient = header.recipients().next().unwrap().unwrap();
-            header
-                .stream_key(
-                    &recipient.clone().into(),
-                    &key_wrap(),
-                    &AESInputDecryptorProvider::new(),
-                )
-                .unwrap()
+            header.stream_key(&recipient.clone().into(), &key_wrap()).unwrap()
         };
         let mut stream = key.decrypt_stream();
         let mut plain = Vec::new();
@@ -129,13 +123,7 @@ fn enveloped_data() {
         let key = {
             let header = reader.header().unwrap();
             let recipient = header.recipients().next().unwrap().unwrap();
-            header
-                .stream_key(
-                    &recipient.clone().into(),
-                    &key_wrap(),
-                    &AESInputDecryptorProvider::new(),
-                )
-                .unwrap()
+            header.stream_key(&recipient.clone().into(), &key_wrap()).unwrap()
         };
         // The content before the header is refused, and nothing of the input is shown.
         let mut early = key.decrypt_stream();

@@ -102,14 +102,16 @@ fn an_openssl_crl_is_read_and_verifies_under_its_ca() {
     let serial = Int::new(&[0x12, 0x34]).unwrap();
     let found = crl.find_revoked(&serial).unwrap().unwrap();
     assert_eq!(found.user_certificate.as_bytes(), &[0x12, 0x34]);
-    assert!(crl.find_revoked(&Int::new(&[0x12, 0x35]).unwrap()).unwrap().is_none());
+    assert!(crl.find_revoked(Int::new(&[0x12, 0x35]).unwrap()).unwrap().is_none());
+    assert!(crl.find_revoked(0x1234u64).unwrap().is_some());
+    assert!(crl.find_revoked(0x1235u64).unwrap().is_none());
     let reason = entries[0].crl_entry_extensions.as_ref().unwrap();
     let reason = reason.get(&oid::ID_CE_CRL_REASONS).unwrap().unwrap();
     assert_eq!(reason.extn_value.as_bytes(), &KEY_COMPROMISE);
 
     let serial = Int::new(&[0x12, 0x34]).unwrap();
     assert!(tbs.find_revoked(&serial).unwrap().is_some());
-    assert!(tbs.find_revoked(&Int::new(&[0x12, 0x35]).unwrap()).unwrap().is_none());
+    assert!(tbs.find_revoked(Int::new(&[0x12, 0x35]).unwrap()).unwrap().is_none());
 
     let extensions = tbs.crl_extensions.as_ref().unwrap();
     assert_eq!(extensions.len(), 2);
@@ -209,7 +211,10 @@ fn the_version_follows_the_fields() {
         .unwrap();
     let crl = CertificateList::from_der(&out[..len]).unwrap();
     assert_eq!((crl.tbs().version, crl.tbs().revoked_certificates().count()), (None, 2));
-    assert!(crl.tbs().find_revoked(&Int::new(&[0x02]).unwrap()).unwrap().is_some());
+    assert!(crl.tbs().find_revoked(Int::new(&[0x02]).unwrap()).unwrap().is_some());
+    assert!(crl.find_revoked(2u64).unwrap().is_some());
+    assert!(crl.find_revoked(3u64).unwrap().is_none());
+    assert!(crl.find_revoked(Int::small(2)).unwrap().is_some());
 
     let reason = [Extension::new(oid::ID_CE_CRL_REASONS, false, &KEY_COMPROMISE)];
     let mut reason_scratch = [0u8; 32];
