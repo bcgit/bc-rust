@@ -46,9 +46,9 @@ pub trait PrivateKeyHandle {
     /// [`PKIXError::Signature`] from a key in memory.
     fn sign_out(
         &self,
+        message: &[u8],
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-        message: &[u8],
         signature: &mut [u8],
     ) -> Result<usize, PKIXError>;
 
@@ -330,7 +330,7 @@ impl ContentSigner for HandleSigner<'_> {
             .message
             .get(..required)
             .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
-        let signed = self.key.sign_out(&self.named.algorithm_identifier(), self.rng, message, out);
+        let signed = self.key.sign_out(message, &self.named.algorithm_identifier(), self.rng, out);
         // The length is the key's word, and a caller slices `out` by it.
         let within = |len: &usize| *len <= out.len() && *len <= self.key.max_signature_len();
         let result = match signed {

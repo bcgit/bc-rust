@@ -86,12 +86,12 @@ fn signs(
         let max = handle.max_signature_len();
         assert!(len <= max);
         let mut whole = vec![0u8; max];
-        let len = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut whole).unwrap();
+        let len = handle.sign_out(MESSAGE, algorithm, &mut rng, &mut whole).unwrap();
         let mut verifier = provider.verifier(algorithm, &whole[..len]).unwrap();
         verifier.do_update(MESSAGE);
         verifier.do_verify_final().unwrap();
         let mut short = vec![0xA5u8; max - 1];
-        let refused = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut short);
+        let refused = handle.sign_out(MESSAGE, algorithm, &mut rng, &mut short);
         assert!(
             matches!(&refused, Err(PKIXError::ASN1(e))
                 if matches!(e.kind(), ErrorKind::InsufficientSize { required } if *required == max)),
@@ -101,7 +101,7 @@ fn signs(
     }
     for algorithm in others {
         let handle: &dyn PrivateKeyHandle = &key;
-        let refused = handle.sign_out(algorithm, &mut rng, MESSAGE, &mut [0u8; 8]);
+        let refused = handle.sign_out(MESSAGE, algorithm, &mut rng, &mut [0u8; 8]);
         assert!(matches!(refused, Err(PKIXError::AlgorithmMismatch)), "{algorithm:?}");
         assert!(
             matches!(

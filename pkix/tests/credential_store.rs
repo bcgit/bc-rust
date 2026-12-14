@@ -110,7 +110,7 @@ fn sign(
     let credential = store.credential(alias)?.expect("the alias is the store's");
     let mut rng = DefaultRNG::default();
     let mut signature = vec![0u8; credential.key().max_signature_len()];
-    let len = credential.key().sign_out(algorithm, &mut rng, MESSAGE, &mut signature)?;
+    let len = credential.key().sign_out(MESSAGE, algorithm, &mut rng, &mut signature)?;
     signature.truncate(len);
     Ok(signature)
 }
@@ -182,7 +182,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     let signature = sign(&store, "ec", &ecdsa()).unwrap();
     // A signature that does not fit says so, and the key's own type signs in pieces.
     let mut short = [0u8; 8];
-    let refused = ec.key().sign_out(&ecdsa(), &mut DefaultRNG::default(), MESSAGE, &mut short);
+    let refused = ec.key().sign_out(MESSAGE, &ecdsa(), &mut DefaultRNG::default(), &mut short);
     let required = ec.key().max_signature_len();
     assert!(
         matches!(&refused, Err(PKIXError::ASN1(e)) if matches!(e.kind(), ErrorKind::InsufficientSize { required: r } if *r == required)),
@@ -195,7 +195,7 @@ fn a_pkcs12_file_is_a_store_of_its_named_signing_keys() {
     }
     let ed_key = store.credential("ed").unwrap().unwrap().key();
     assert_eq!(ed_key.max_signature_len(), 64);
-    let refused = ed_key.sign_out(&ed25519(), &mut DefaultRNG::default(), MESSAGE, &mut [0u8; 63]);
+    let refused = ed_key.sign_out(MESSAGE, &ed25519(), &mut DefaultRNG::default(), &mut [0u8; 63]);
     assert!(matches!(refused, Err(PKIXError::ASN1(_))), "{refused:?}");
     assert!(store.key("x").is_none());
     let mut rng = DefaultRNG::default();
@@ -258,13 +258,13 @@ impl PrivateKeyHandle for TokenKey {
 
     fn sign_out(
         &self,
+        message: &[u8],
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-        message: &[u8],
         signature: &mut [u8],
     ) -> Result<usize, PKIXError> {
         self.asked.borrow_mut().push(algorithm.algorithm.as_bytes().to_vec());
-        self.inside.sign_out(algorithm, rng, message, signature)
+        self.inside.sign_out(message, algorithm, rng, signature)
     }
 }
 

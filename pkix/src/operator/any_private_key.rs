@@ -861,9 +861,9 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
 
     fn sign_out(
         &self,
+        message: &[u8],
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-        message: &[u8],
         signature: &mut [u8],
     ) -> Result<usize, PKIXError> {
         // An Edwards-curve key signs the message where it is; its signer would gather it.

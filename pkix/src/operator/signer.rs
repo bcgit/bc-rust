@@ -47,6 +47,36 @@ pub trait ContentSigner {
     /// [`max_signature_value_len`](Self::max_signature_value_len).
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError>;
 
+    /// Signs `message`, the whole of what is signed, into the front of `out` and returns
+    /// the value's length: [`do_update`](Self::do_update), then
+    /// [`do_final_out`](Self::do_final_out).
+    ///
+    /// # Errors
+    /// Those of [`do_final_out`](Self::do_final_out).
+    fn sign_out(mut self, message: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>
+    where
+        Self: Sized,
+    {
+        self.do_update(message);
+        self.do_final_out(out)
+    }
+
+    /// As [`sign_out`](Self::sign_out), allocating the value.
+    ///
+    /// # Errors
+    /// [`PKIXError::Signature`] from the key.
+    #[cfg(feature = "alloc")]
+    fn sign(mut self, message: &[u8]) -> Result<alloc::vec::Vec<u8>, PKIXError>
+    where
+        Self: Sized,
+    {
+        let mut out = alloc::vec![0u8; self.max_signature_value_len()];
+        self.do_update(message);
+        let len = self.do_final_out(&mut out)?;
+        out.truncate(len);
+        Ok(out)
+    }
+
     /// The digest algorithm's identifier, as a CMS `digestAlgorithm`: with absent or NULL
     /// parameters (RFC 5754 Section 2), since what else names the digest, a time-stamp's
     /// signing certificate attribute among it, names it by its OID alone.

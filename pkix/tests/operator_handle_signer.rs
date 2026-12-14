@@ -387,9 +387,9 @@ impl PrivateKeyHandle for TokenKey {
 
     fn sign_out(
         &self,
+        message: &[u8],
         algorithm: &AlgorithmIdentifier<'_>,
         rng: &mut dyn RNG,
-        message: &[u8],
         signature: &mut [u8],
     ) -> Result<usize, PKIXError> {
         self.asked.set(self.asked.get() + 1);
@@ -398,7 +398,7 @@ impl PrivateKeyHandle for TokenKey {
             signature.fill(0x5A);
             return Err(PKIXError::NotAcceptedByPolicy);
         }
-        Ok(self.inside.sign_out(algorithm, rng, message, signature)? + self.over)
+        Ok(self.inside.sign_out(message, algorithm, rng, signature)? + self.over)
     }
 
     fn signature_algorithm(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
