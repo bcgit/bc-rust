@@ -50,6 +50,16 @@ fn a_certificate_and_its_parts_encode_to_what_they_were_read_from() {
     assert_eq!(certificate.encode().unwrap(), der);
     assert_eq!(certificate.tbs().encode().unwrap(), certificate.tbs_raw());
 
+    // The certificate answers for its signed part.
+    let tbs = certificate.tbs();
+    assert_eq!(certificate.serial_number().as_bytes(), &[0x01]);
+    assert_eq!(certificate.issuer(), &tbs.issuer);
+    assert_eq!(certificate.subject(), &tbs.subject);
+    assert_eq!(certificate.subject().to_string(), "CN=Encoded");
+    assert_eq!(certificate.validity().not_before.fields(), (2026, 12, 1, 0, 0, 0));
+    assert_eq!(certificate.validity().not_after.fields(), (2027, 12, 1, 0, 0, 0));
+    assert_eq!(certificate.subject_public_key_info().public_key::<Pk>().unwrap(), pk);
+
     // The key as a file holds it: written, read back, and the same key.
     let info = &certificate.tbs().subject_public_key_info;
     let spki_der = info.encode().unwrap();

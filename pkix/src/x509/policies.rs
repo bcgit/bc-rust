@@ -42,6 +42,16 @@ impl<'a> CertificatePolicies<'a> {
         self.0.iter()
     }
 
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The policies of a slice, which must not be empty, borrowed from it.
     pub const fn from_slice(policies: &'a [PolicyInformation<'a>]) -> Self {
         CertificatePolicies(SequenceOf::from_slice(policies))
@@ -252,6 +262,16 @@ impl<'a> PolicyMappings<'a> {
     /// The mappings, in order.
     pub fn iter(&self) -> SequenceOfIter<'a, PolicyMapping<'a>> {
         self.0.iter()
+    }
+
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The mappings of a slice, which must not be empty, borrowed from it.

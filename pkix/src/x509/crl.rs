@@ -235,6 +235,32 @@ impl<'a> CertificateList<'a> {
         &self.tbs_cert_list.value
     }
 
+    /// The issuer's name.
+    pub fn issuer(&self) -> &Name<'a> {
+        &self.tbs().issuer
+    }
+
+    /// When the CRL was issued.
+    pub fn this_update(&self) -> &Time {
+        &self.tbs().this_update
+    }
+
+    /// When the next CRL is due by, if the CRL says.
+    pub fn next_update(&self) -> Option<&Time> {
+        self.tbs().next_update.as_ref()
+    }
+
+    /// As [`TBSCertList::find_revoked`].
+    ///
+    /// # Errors
+    /// Those of [`TBSCertList::find_revoked`].
+    pub fn find_revoked(
+        &self,
+        serial_number: &Int<'_>,
+    ) -> Result<Option<RevokedCertificate<'a>>, PKIXError> {
+        self.tbs().find_revoked(serial_number)
+    }
+
     /// The bytes the signature covers, as decoded; empty on a value built with
     /// [`new`](Self::new).
     pub fn tbs_raw(&self) -> &'a [u8] {

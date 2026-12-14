@@ -31,6 +31,16 @@ impl<'a> Controls<'a> {
         self.0.iter()
     }
 
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The value of the control `id`, decoded as a `T`, if the control is there.
     ///
     /// # Errors

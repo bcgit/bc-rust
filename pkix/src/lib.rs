@@ -11,6 +11,13 @@
 //! verifiers and ciphers they are made and checked with. Each module's documentation has its
 //! own usage, with the workspace's signature algorithms bound to their identifiers behind the
 //! `ecdsa`, `mldsa` and `rsa` features.
+//!
+//! A type that is a structure of one of these formats has that structure's fields, public and
+//! under its names: `certificate.signature_algorithm` is the `signatureAlgorithm` of a
+//! `Certificate`. A method is something the fields do not say as they stand: a value read
+//! through to ([`Certificate::subject`](x509::Certificate::subject)), an attribute or an
+//! extension found and decoded, a check. A type with no public fields is one the crate puts
+//! together from several structures, as a `TimeStampToken` is.
 
 #![no_std]
 #![forbid(unsafe_code)]

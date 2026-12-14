@@ -136,6 +136,16 @@ impl<'a> CRLDistributionPoints<'a> {
         self.0.iter()
     }
 
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The distribution points of a slice, which must not be empty, borrowed from it.
     pub const fn from_slice(points: &'a [DistributionPoint<'a>]) -> Self {
         CRLDistributionPoints(SequenceOf::from_slice(points))

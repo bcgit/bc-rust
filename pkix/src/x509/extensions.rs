@@ -786,6 +786,16 @@ impl<'a> ExtendedKeyUsage<'a> {
         self.0.iter()
     }
 
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The purposes of a slice, which must not be empty, borrowed from it.
     pub const fn from_slice(purposes: &'a [OID<'a>]) -> Self {
         ExtendedKeyUsage(SequenceOf::from_slice(purposes))

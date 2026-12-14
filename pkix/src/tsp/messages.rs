@@ -311,6 +311,16 @@ impl<'a> PKIFreeText<'a> {
         self.0.iter()
     }
 
+    /// The number of elements.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are no elements.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The strings of a slice, which must not be empty, borrowed from it.
     pub const fn from_slice(strings: &'a [UTF8String<'a>]) -> Self {
         PKIFreeText(SequenceOf::from_slice(strings))

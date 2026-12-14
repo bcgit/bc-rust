@@ -140,6 +140,31 @@ impl<'a> Certificate<'a> {
         &self.tbs_certificate.value
     }
 
+    /// The serial number.
+    pub fn serial_number(&self) -> &Int<'a> {
+        &self.tbs().serial_number
+    }
+
+    /// The issuer's name.
+    pub fn issuer(&self) -> &Name<'a> {
+        &self.tbs().issuer
+    }
+
+    /// The period the certificate is valid for.
+    pub fn validity(&self) -> &Validity {
+        &self.tbs().validity
+    }
+
+    /// The subject's name.
+    pub fn subject(&self) -> &Name<'a> {
+        &self.tbs().subject
+    }
+
+    /// The subject's public key, as the certificate carries it.
+    pub fn subject_public_key_info(&self) -> &SubjectPublicKeyInfo<'a> {
+        &self.tbs().subject_public_key_info
+    }
+
     /// The extensions, which a version 1 or 2 certificate does not have.
     pub fn extensions(&self) -> Option<&Extensions<'a>> {
         self.tbs().extensions.as_ref()

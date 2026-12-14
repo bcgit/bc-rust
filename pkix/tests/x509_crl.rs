@@ -94,6 +94,15 @@ fn an_openssl_crl_is_read_and_verifies_under_its_ca() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].user_certificate.as_bytes(), &[0x12, 0x34]);
     assert_eq!(entries[0].revocation_date.fields(), (2026, 12, 10, 13, 27, 4));
+
+    // The CRL answers for its signed part.
+    assert_eq!(crl.issuer(), &tbs.issuer);
+    assert_eq!(crl.this_update(), &tbs.this_update);
+    assert_eq!(crl.next_update(), tbs.next_update.as_ref());
+    let serial = Int::new(&[0x12, 0x34]).unwrap();
+    let found = crl.find_revoked(&serial).unwrap().unwrap();
+    assert_eq!(found.user_certificate.as_bytes(), &[0x12, 0x34]);
+    assert!(crl.find_revoked(&Int::new(&[0x12, 0x35]).unwrap()).unwrap().is_none());
     let reason = entries[0].crl_entry_extensions.as_ref().unwrap();
     let reason = reason.get(&oid::ID_CE_CRL_REASONS).unwrap().unwrap();
     assert_eq!(reason.extn_value.as_bytes(), &KEY_COMPROMISE);
@@ -165,6 +174,7 @@ fn the_version_follows_the_fields() {
     let crl = CertificateList::from_der(&out[..len]).unwrap();
     assert_eq!(crl.tbs().version, None);
     assert!(crl.tbs().next_update.is_none());
+    assert!(crl.next_update().is_none());
     assert!(crl.tbs().revoked_certificates.is_none());
     assert_eq!(crl.tbs().revoked_certificates().count(), 0);
     assert!(crl.tbs().crl_extensions.is_none());
