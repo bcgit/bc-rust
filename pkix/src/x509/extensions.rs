@@ -422,6 +422,98 @@ impl<'s> ExtensionsBuilder<'s> {
         self.with_value(ID_CE_SUBJECT_ALT_NAME, critical, names)
     }
 
+    /// With certificatePolicies (Section 4.2.1.4).
+    pub fn with_certificate_policies(
+        self,
+        critical: bool,
+        policies: &CertificatePolicies<'_>,
+    ) -> Self {
+        self.with_value(ID_CE_CERTIFICATE_POLICIES, critical, policies)
+    }
+
+    /// With policyMappings (Section 4.2.1.5), which "SHOULD" be critical.
+    pub fn with_policy_mappings(self, critical: bool, mappings: &PolicyMappings<'_>) -> Self {
+        self.with_value(ID_CE_POLICY_MAPPINGS, critical, mappings)
+    }
+
+    /// With issuerAltName (Sections 4.2.1.7 and 5.2.2), which "SHOULD" be non-critical.
+    pub fn with_issuer_alt_name(self, critical: bool, names: &GeneralNames<'_>) -> Self {
+        self.with_value(ID_CE_ISSUER_ALT_NAME, critical, names)
+    }
+
+    /// With nameConstraints (Section 4.2.1.10), which is critical.
+    pub fn with_name_constraints(self, constraints: &NameConstraints<'_>) -> Self {
+        self.with_value(ID_CE_NAME_CONSTRAINTS, true, constraints)
+    }
+
+    /// With policyConstraints (Section 4.2.1.11), which is critical.
+    pub fn with_policy_constraints(self, constraints: PolicyConstraints) -> Self {
+        self.with_value(ID_CE_POLICY_CONSTRAINTS, true, &constraints)
+    }
+
+    /// With cRLDistributionPoints (Section 4.2.1.13), which "SHOULD" be non-critical.
+    pub fn with_crl_distribution_points(
+        self,
+        critical: bool,
+        points: &CRLDistributionPoints<'_>,
+    ) -> Self {
+        self.with_value(ID_CE_CRL_DISTRIBUTION_POINTS, critical, points)
+    }
+
+    /// With inhibitAnyPolicy (Section 4.2.1.14), the number of further certificates in which
+    /// anyPolicy is still honoured, which is critical.
+    pub fn with_inhibit_any_policy(self, skip_certs: u32) -> Self {
+        self.with_value(ID_CE_INHIBIT_ANY_POLICY, true, &skip_certs)
+    }
+
+    /// With freshestCRL (Sections 4.2.1.15 and 5.2.6), where the delta CRLs are, which is not
+    /// critical.
+    pub fn with_freshest_crl(self, points: &CRLDistributionPoints<'_>) -> Self {
+        self.with_value(ID_CE_FRESHEST_CRL, false, points)
+    }
+
+    /// With authorityInfoAccess (Sections 4.2.2.1 and 5.2.7), which is not critical.
+    pub fn with_authority_info_access(self, access: &AuthorityInfoAccess<'_>) -> Self {
+        self.with_value(ID_PE_AUTHORITY_INFO_ACCESS, false, access)
+    }
+
+    /// With subjectInfoAccess (Section 4.2.2.2), which is not critical.
+    pub fn with_subject_info_access(self, access: &SubjectInfoAccess<'_>) -> Self {
+        self.with_value(ID_PE_SUBJECT_INFO_ACCESS, false, access)
+    }
+
+    /// With cRLNumber, a CRL extension (Section 5.2.3), which is not critical.
+    pub fn with_crl_number(self, number: &CRLNumber<'_>) -> Self {
+        self.with_value(ID_CE_CRL_NUMBER, false, number)
+    }
+
+    /// With deltaCRLIndicator, a CRL extension (Section 5.2.4): the number of the CRL this
+    /// one is a delta to. It is critical.
+    pub fn with_delta_crl_indicator(self, base: &CRLNumber<'_>) -> Self {
+        self.with_value(ID_CE_DELTA_CRL_INDICATOR, true, base)
+    }
+
+    /// With issuingDistributionPoint, a CRL extension (Section 5.2.5), which is critical.
+    pub fn with_issuing_distribution_point(self, point: &IssuingDistributionPoint<'_>) -> Self {
+        self.with_value(ID_CE_ISSUING_DISTRIBUTION_POINT, true, point)
+    }
+
+    /// With reasonCode, a CRL entry extension (Section 5.3.1), which is not critical.
+    pub fn with_reason_code(self, reason: CRLReason) -> Self {
+        self.with_value(ID_CE_CRL_REASONS, false, &reason)
+    }
+
+    /// With invalidityDate, a CRL entry extension (Section 5.3.2), which is not critical.
+    pub fn with_invalidity_date(self, date: &InvalidityDate) -> Self {
+        self.with_value(ID_CE_INVALIDITY_DATE, false, date)
+    }
+
+    /// With certificateIssuer, a CRL entry extension of an indirect CRL (Section 5.3.3),
+    /// which is critical.
+    pub fn with_certificate_issuer(self, issuer: &GeneralNames<'_>) -> Self {
+        self.with_value(ID_CE_CERTIFICATE_ISSUER, true, issuer)
+    }
+
     /// The extensions, borrowed from the scratch.
     ///
     /// # Errors

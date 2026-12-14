@@ -1,11 +1,14 @@
 //! Where a signer's credentials come from when they are found at run time: a [`CredentialStore`] of [`Credential`]s, each a private key, as a
 //! [`PrivateKeyHandle`], and the certificate chain that goes with it.
 
+use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::traits::RNG;
 
 use crate::PKIXError;
-use crate::asn1::{Any, Config, SliceReader};
-use crate::operator::ContentSigner;
+use crate::asn1::{Any, Config, Error, ErrorKind, SliceReader};
+use crate::operator::named_signature::NamedSignature;
+use crate::operator::{ContentSigner, MAX_DIGEST_LEN};
+use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
 
 /// A private key as a store hands it out: what it can do, and nothing of what it is. The
@@ -48,6 +51,311 @@ pub trait PrivateKeyHandle {
         message: &[u8],
         signature: &mut [u8],
     ) -> Result<usize, PKIXError>;
+
+    /// The signature algorithm this key signs under when the caller names none: as
+    /// provided, [`default_signature_algorithm`] for [`algorithm`](Self::algorithm). A key
+    /// that signs under something else, or only under one algorithm, gives its own.
+    ///
+    /// # Errors
+    /// [`PKIXError::UnsupportedKeyAlgorithm`] if there is none for the key.
+    fn signature_algorithm(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+        default_signature_algorithm(&self.algorithm())
+    }
+}
+
+// A `Credential` holds its key as `dyn PrivateKeyHandle`.
+const _: fn(&dyn PrivateKeyHandle) = |_| ();
+
+/// The signature algorithm a key of `key_algorithm`, its `SubjectPublicKeyInfo`'s identifier,
+/// signs under when nothing else chooses one, by the crate's features:
+/// - an EC key on a named curve: ECDSA with the SHA-2 hash of the curve's size, SHA-256 for
+///   P-256, secp256k1 and brainpoolP256r1, SHA-384 for P-384 and brainpoolP384r1, SHA-512
+///   for P-521 and brainpoolP512r1;
+/// - Ed25519, Ed448, ML-DSA-44, -65 and -87, with no parameters: the key's own identifier;
+/// - `rsaEncryption`, and `id-RSASSA-PSS` with no parameters: RSASSA-PSS with SHA-256, MGF1
+///   over SHA-256 and a salt of 32 octets;
+/// - `id-RSASSA-PSS` with parameters: RSASSA-PSS with the hash they name, if that is
+///   SHA-224, SHA-256, SHA-384 or SHA-512, MGF1 is over it too, and the salt they ask for
+///   is no longer than the hash; the signature's salt is of the hash's length (RFC 4055
+///   Section 3.3).
+///
+/// # Errors
+/// [`PKIXError::UnsupportedKeyAlgorithm`] for any other key.
+pub fn default_signature_algorithm(
+    key_algorithm: &AlgorithmIdentifier<'_>,
+) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+    #[cfg(feature = "ecdsa")]
+    if let Some(algorithm) = defaults::ecdsa(key_algorithm) {
+        return Ok(algorithm);
+    }
+    #[cfg(feature = "eddsa")]
+    if let Some(algorithm) = defaults::eddsa(key_algorithm) {
+        return Ok(algorithm);
+    }
+    #[cfg(feature = "mldsa")]
+    if let Some(algorithm) = defaults::mldsa(key_algorithm) {
+        return Ok(algorithm);
+    }
+    #[cfg(feature = "rsa")]
+    if let Some(algorithm) = defaults::rsa(key_algorithm) {
+        return Ok(algorithm);
+    }
+    let _ = key_algorithm;
+    Err(PKIXError::UnsupportedKeyAlgorithm)
+}
+
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+mod defaults {
+    #[cfg(any(feature = "ecdsa", feature = "mldsa"))]
+    use crate::operator::PKIXSignatureAlgorithm;
+    use crate::x509::{AlgorithmIdentifier, oid};
+
+    #[cfg(feature = "ecdsa")]
+    pub(super) fn ecdsa(key: &AlgorithmIdentifier<'_>) -> Option<AlgorithmIdentifier<'static>> {
+        use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
+        use bouncycastle_ec::ecdsa::ECDSA;
+        use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+
+        use crate::x509::AlgorithmParameters;
+        use crate::x509::algorithms::NamedCurve;
+
+        fn id<A: PKIXSignatureAlgorithm<N>, const N: usize>() -> AlgorithmIdentifier<'static> {
+            A::algorithm_identifier()
+        }
+        let Some(AlgorithmParameters::OID(curve)) = &key.parameters else {
+            return None;
+        };
+        if key.algorithm != oid::ID_EC_PUBLIC_KEY {
+            return None;
+        }
+        Some(if *curve == P256::OID {
+            id::<ECDSA<P256, SHA256>, 64>()
+        } else if *curve == Secp256K1::OID {
+            id::<ECDSA<Secp256K1, SHA256>, 64>()
+        } else if *curve == Bp256r1::OID {
+            id::<ECDSA<Bp256r1, SHA256>, 64>()
+        } else if *curve == P384::OID {
+            id::<ECDSA<P384, SHA384>, 96>()
+        } else if *curve == Bp384r1::OID {
+            id::<ECDSA<Bp384r1, SHA384>, 96>()
+        } else if *curve == P521::OID {
+            id::<ECDSA<P521, SHA512>, 132>()
+        } else if *curve == Bp512r1::OID {
+            id::<ECDSA<Bp512r1, SHA512>, 128>()
+        } else {
+            return None;
+        })
+    }
+
+    /// `A`'s identifier if `key` is that identifier whole, for an algorithm whose key and
+    /// signature are identified alike, with no parameters.
+    #[cfg(any(feature = "eddsa", feature = "mldsa"))]
+    fn own<A: PKIXSignatureAlgorithm<N>, const N: usize>(
+        key: &AlgorithmIdentifier<'_>,
+    ) -> Option<AlgorithmIdentifier<'static>> {
+        let algorithm = A::algorithm_identifier();
+        (*key == algorithm).then_some(algorithm)
+    }
+
+    // RFC 8410 Section 3: "For all of the OIDs, the parameters MUST be absent."
+    #[cfg(feature = "eddsa")]
+    pub(super) fn eddsa(key: &AlgorithmIdentifier<'_>) -> Option<AlgorithmIdentifier<'static>> {
+        use bouncycastle_ec::ed448::Ed448;
+        use bouncycastle_ec::ed25519::Ed25519;
+
+        own::<Ed25519, 64>(key).or_else(|| own::<Ed448, 114>(key))
+    }
+
+    // RFC 9881 Section 2: "The contents of the parameters component for each algorithm MUST
+    // be absent."
+    #[cfg(feature = "mldsa")]
+    pub(super) fn mldsa(key: &AlgorithmIdentifier<'_>) -> Option<AlgorithmIdentifier<'static>> {
+        use bouncycastle_pqc::mldsa::{
+            MLDSA44, MLDSA44_SIG_LEN, MLDSA65, MLDSA65_SIG_LEN, MLDSA87, MLDSA87_SIG_LEN,
+        };
+
+        own::<MLDSA44, MLDSA44_SIG_LEN>(key)
+            .or_else(|| own::<MLDSA65, MLDSA65_SIG_LEN>(key))
+            .or_else(|| own::<MLDSA87, MLDSA87_SIG_LEN>(key))
+    }
+
+    #[cfg(feature = "rsa")]
+    pub(super) fn rsa(key: &AlgorithmIdentifier<'_>) -> Option<AlgorithmIdentifier<'static>> {
+        use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
+        use bouncycastle_modexp::rsa::Conventional;
+
+        use crate::operator::algorithms::{pss_identifier, pss_key_allows};
+
+        // RFC 4055 Section 3.3: a key under `rsaEncryption`, or under `id-RSASSA-PSS` with
+        // no parameters, limits nothing ("no parameter validation is needed"), and
+        // `pss_key_allows` takes the second. With parameters, "all parameters in the
+        // signature structure algorithm identifier MUST match the parameters in the key
+        // structure algorithm identifier except the saltLength field", which "MUST be
+        // greater or equal to that in the key parameters field".
+        if key.algorithm == oid::RSA_ENCRYPTION || pss_key_allows::<SHA256, Conventional>(key) {
+            Some(pss_identifier::<SHA256, Conventional>())
+        } else if pss_key_allows::<SHA384, Conventional>(key) {
+            Some(pss_identifier::<SHA384, Conventional>())
+        } else if pss_key_allows::<SHA512, Conventional>(key) {
+            Some(pss_identifier::<SHA512, Conventional>())
+        } else if pss_key_allows::<SHA224, Conventional>(key) {
+            Some(pss_identifier::<SHA224, Conventional>())
+        } else {
+            None
+        }
+    }
+}
+
+/// A [`ContentSigner`] over a [`PrivateKeyHandle`], for a key reached through a
+/// [`Credential`]: what is signed is gathered in the caller's scratch, and the key signs it
+/// whole at the end. The scratch must hold everything the structure signs, a
+/// `TBSCertificate` or a CMS signer's attributes.
+///
+/// The CMS digest is the one the crate pairs with the signature algorithm: ECDSA's and
+/// RSA's own hash, RSASSA-PSS's from its parameters, SHA-512 for Ed25519 and ML-DSA, and
+/// SHAKE256 for Ed448.
+///
+/// ```
+/// # #[cfg(all(feature = "ecdsa", feature = "std"))] {
+/// use bouncycastle_core::traits::KeyPairGenerator;
+/// use bouncycastle_digest::sha2::SHA256;
+/// use bouncycastle_ec::P256;
+/// use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+/// use bouncycastle_pkix::operator::{AnyPrivateKey, ContentSigner, HandleSigner, PrivateKeyHandle};
+/// use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
+/// use bouncycastle_rng::DefaultRNG;
+///
+/// let mut rng = DefaultRNG::default();
+/// let (_, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
+/// let mut info = [0u8; 256];
+/// let key = AnyPrivateKey::from_private_key_info(&sk.to_private_key_info(&mut info).unwrap());
+/// let key: &dyn PrivateKeyHandle = &key.unwrap();
+///
+/// let mut scratch = [0u8; 64];
+/// let algorithm = key.signature_algorithm().unwrap();
+/// let mut signer = HandleSigner::new(key, &algorithm, &mut rng, &mut scratch).unwrap();
+/// signer.do_update(b"to be signed");
+/// let mut value = [0u8; 80];
+/// let len = signer.do_final_out(&mut value).unwrap();
+/// assert_eq!(value[0], 0x30); // a DER Ecdsa-Sig-Value
+/// # let _ = len;
+/// # }
+/// ```
+pub struct HandleSigner<'k> {
+    key: &'k dyn PrivateKeyHandle,
+    named: NamedSignature,
+    rng: &'k mut dyn RNG,
+    message: Scratch<'k>,
+    /// What has been given, which is more than `message` holds once it has overflowed.
+    len: usize,
+}
+
+impl<'k> HandleSigner<'k> {
+    /// A signer over `key` under `algorithm`, a signature algorithm identifier as the
+    /// signer will write it ([`PrivateKeyHandle::signature_algorithm`] is the key's own
+    /// choice), drawing from `rng` what the algorithm needs and gathering what it signs at
+    /// the front of `scratch`. The key is not asked whether it signs under `algorithm`
+    /// until the final call, which is also what reports a scratch too short for what was
+    /// signed: [`ErrorKind::InsufficientSize`] whose `required` is the length of what was
+    /// given to sign, the scratch's and not its `out`'s.
+    ///
+    /// # Errors
+    /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not one of these, each under the
+    /// feature that has it: ECDSA, RSASSA-PKCS1-v1_5 and RSASSA-PSS with SHA-224, SHA-256,
+    /// SHA-384 or SHA-512, Ed25519, Ed448, and ML-DSA-44, -65 and -87. RSASSA-PSS is with
+    /// MGF1 over the message hash and a salt of the hash's length: not with another MGF1
+    /// hash or salt length, and not in its SHAKE forms.
+    pub fn new(
+        key: &'k dyn PrivateKeyHandle,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &'k mut dyn RNG,
+        scratch: &'k mut [u8],
+    ) -> Result<Self, PKIXError> {
+        Self::over(key, algorithm, rng, Scratch::Fixed(scratch))
+    }
+
+    /// As [`new`](Self::new), gathering what it signs at the front of a `Vec` that is
+    /// lengthened as it needs.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new).
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        key: &'k dyn PrivateKeyHandle,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &'k mut dyn RNG,
+        scratch: &'k mut alloc::vec::Vec<u8>,
+    ) -> Result<Self, PKIXError> {
+        Self::over(key, algorithm, rng, Scratch::Growing(scratch))
+    }
+
+    fn over(
+        key: &'k dyn PrivateKeyHandle,
+        algorithm: &AlgorithmIdentifier<'_>,
+        rng: &'k mut dyn RNG,
+        message: Scratch<'k>,
+    ) -> Result<Self, PKIXError> {
+        let named = NamedSignature::of(algorithm).ok_or(PKIXError::AlgorithmMismatch)?;
+        Ok(HandleSigner { key, named, rng, message, len: 0 })
+    }
+}
+
+impl ContentSigner for HandleSigner<'_> {
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        self.named.algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        self.key.max_signature_len()
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.message.reserve(self.len, data.len());
+        let end = self.len.saturating_add(data.len());
+        if let Some(to) = self.message.get_mut(self.len..end) {
+            to.copy_from_slice(data);
+        }
+        self.len = end;
+    }
+
+    /// [`ErrorKind::InsufficientSize`] with what was needed if the scratch did not hold
+    /// what was signed, [`SignatureError::LengthError`] in a [`PKIXError::Signature`] if the
+    /// key reports a signature longer than `out` or than its
+    /// [`max_signature_len`](PrivateKeyHandle::max_signature_len), and otherwise as
+    /// [`PrivateKeyHandle::sign_out`]. `out` is zero after any of them.
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        out.fill(0);
+        let required = self.len;
+        let message = self
+            .message
+            .get(..required)
+            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let signed = self.key.sign_out(&self.named.algorithm_identifier(), self.rng, message, out);
+        // The length is the key's word, and a caller slices `out` by it.
+        let within = |len: &usize| *len <= out.len() && *len <= self.key.max_signature_len();
+        let result = match signed {
+            Ok(len) if within(&len) => return Ok(len),
+            Ok(_) => Err(PKIXError::Signature(SignatureError::LengthError(
+                "the key reported a signature longer than its buffer or its longest",
+            ))),
+            Err(e) => Err(e),
+        };
+        // What a key that failed, or misreported, wrote is not a signature.
+        out.fill(0);
+        result
+    }
+
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+        self.named.digest_algorithm_identifier()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PKIXError> {
+        Ok(self.named.content_digest_out(content, out))
+    }
 }
 
 /// A [`PrivateKeyHandle`] that also signs what it is given in pieces, as a

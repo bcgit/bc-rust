@@ -16,10 +16,10 @@ use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, Config, Int, Null, OctetString, SequenceOf, UTF8String};
 use bouncycastle_pkix::crmf::{
-    AuthInfo, CRMFError, CertId, CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate,
-    Controls, ControlsBuilder, OptionalValidity, PKIArchiveOptions, PKIPublicationInfo, PKMACValue,
-    POPOPrivKey, ProofOfPossession, PublicationAction, PublicationMethod, SinglePubInfo,
-    SubsequentMessage, oid,
+    AuthInfo, CRMFError, CertId, CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertRequest,
+    CertTemplate, ControlsBuilder, OptionalValidity, PKIArchiveOptions, PKIPublicationInfo,
+    PKMACValue, POPOPrivKey, ProofOfPossession, PublicationAction, PublicationMethod,
+    RegInfoBuilder, SinglePubInfo, SubsequentMessage, oid,
 };
 use bouncycastle_pkix::operator::mac::{
     MACCalculator, PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
@@ -390,7 +390,7 @@ fn controls_and_registration_information() {
         .finish()
         .unwrap();
     let mut info_scratch = Vec::new();
-    let reg_info = ControlsBuilder::new_vec_backed(&mut info_scratch)
+    let reg_info = RegInfoBuilder::new_vec_backed(&mut info_scratch)
         .with_utf8_pairs("version?1%")
         .finish()
         .unwrap();
@@ -432,9 +432,117 @@ fn controls_and_registration_information() {
         Err(CRMFError::ASN1(_))
     ));
 
-    let reg_info = Controls(request.reg_info.clone().unwrap());
+    let reg_info = request.reg_info.as_ref().unwrap();
     let pairs: UTF8String<'_> = reg_info.get(&oid::ID_REG_INFO_UTF8_PAIRS).unwrap().unwrap();
     assert_eq!(pairs.as_str(), "version?1%");
+}
+
+/// What `ra_verified_out` wrote for this request when the registration information was made
+/// by a `ControlsBuilder` and held as a bare sequence.
+const WITH_REG_INFO: &str = concat!(
+    "30818d3038020100301aa51830163114301206035504030c0b6578616d706c652e6f72673017301506092b06",
+    "010505070501010c086f6e652d74696d658000304f301706092b06010505070502010c0a76657273696f6e3f",
+    "3125303406092b06010505070502010c276465706172746d656e743f46696e616e636525656d706c6f796565",
+    "4e756d6265723f3130323425",
+);
+
+#[test]
+fn registration_information_is_built_and_read() {
+    let hex = |text: &str| -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    };
+    let mut subject = [0u8; 64];
+    let template = CertTemplate::new().with_subject(name(&mut subject, "example.org"));
+    let (mut controls, mut info) = ([0u8; 64], [0u8; 128]);
+    let controls = ControlsBuilder::new(&mut controls).with_reg_token("one-time").finish().unwrap();
+    // utf8Pairs "can appear multiple times in the regInfo structure" (Section 7.1).
+    let reg_info = RegInfoBuilder::new(&mut info)
+        .with_utf8_pairs("version?1%")
+        .with_utf8_pairs("department?Finance%employeeNumber?1024%")
+        .finish()
+        .unwrap();
+    let mut out = [0u8; 512];
+    let len = CertReqMsgBuilder::new(id(0), template.clone())
+        .with_controls(controls)
+        .with_reg_info(reg_info)
+        .ra_verified_out(&mut out)
+        .unwrap();
+    assert_eq!(out[..len], hex(WITH_REG_INFO));
+
+    let request = CertReqMsg::from_der(&out[..len]).unwrap();
+    let read = request.reg_info.as_ref().unwrap();
+    assert_eq!(read.iter().count(), 2);
+    let pairs: Vec<_> = read.utf8_pairs().map(|pairs| pairs.unwrap()).collect();
+    assert_eq!(pairs[0].as_str(), "version?1%");
+    assert_eq!(pairs[1].as_str(), "department?Finance%employeeNumber?1024%");
+    assert_eq!(pairs.len(), 2);
+    assert!(read.cert_req().unwrap().is_none());
+    assert!(read.get::<Null>(&PRIVATE).unwrap().is_none());
+    // `get` is for a type that is there once.
+    assert_eq!(
+        read.get::<UTF8String<'_>>(&oid::ID_REG_INFO_UTF8_PAIRS),
+        Err(CRMFError::RepeatedControl)
+    );
+
+    // An RA's replacement request, a private type, and one set of pairs among them.
+    const PRIVATE: bouncycastle_pkix::asn1::OID<'static> =
+        bouncycastle_pkix::asn1::oid!("1.3.6.1.4.1.22554.99.1");
+    let replacement =
+        CertRequest { cert_req_id: id(2), cert_template: template.clone(), controls: None };
+    let mut info = Vec::new();
+    let reg_info = RegInfoBuilder::new_vec_backed(&mut info)
+        .with_cert_req(&replacement)
+        .with_value(PRIVATE, &Int::new(&[5]).unwrap())
+        .with_utf8_pairs("version?1%")
+        .finish()
+        .unwrap();
+    let len = CertReqMsgBuilder::new(id(0), template.clone())
+        .with_reg_info(reg_info)
+        .ra_verified_out(&mut out)
+        .unwrap();
+    let request = CertReqMsg::from_der(&out[..len]).unwrap();
+    let read = request.reg_info.as_ref().unwrap();
+    let cert_req = read.cert_req().unwrap().unwrap();
+    assert_eq!(cert_req.cert_req_id, id(2));
+    assert_eq!(cert_req.cert_template.subject, template.subject);
+    assert_eq!(read.get::<Int<'_>>(&PRIVATE).unwrap(), Some(Int::new(&[5]).unwrap()));
+    assert_eq!(read.utf8_pairs().count(), 1);
+    // A value of another type than its identifier's.
+    assert!(matches!(read.get::<UTF8String<'_>>(&PRIVATE), Err(CRMFError::ASN1(_))));
+
+    // "There can only be one instance" of certReq (Section 7.2).
+    let mut info = [0u8; 256];
+    let twice = RegInfoBuilder::new(&mut info)
+        .with_cert_req(&replacement)
+        .with_cert_req(&replacement)
+        .finish()
+        .unwrap();
+    assert_eq!(twice.cert_req().map(|_| ()), Err(CRMFError::RepeatedControl));
+    // Pairs that are not a UTF8String are an error where they lie.
+    let mut info = [0u8; 64];
+    let wrong = RegInfoBuilder::new(&mut info)
+        .with_utf8_pairs("a?b%")
+        .with_value(oid::ID_REG_INFO_UTF8_PAIRS, &Null)
+        .finish()
+        .unwrap();
+    let pairs: Vec<_> = wrong.utf8_pairs().collect();
+    assert!(matches!(pairs[..], [Ok(_), Err(CRMFError::ASN1(_))]));
+
+    // No values: `SIZE (1..MAX)`, from the builder and in a message read.
+    let empty = hex("3009300502010030003000");
+    assert!(matches!(CertReqMsg::from_der(&empty), Err(CRMFError::ASN1(_))));
+    let mut info = [0u8; 64];
+    assert!(matches!(RegInfoBuilder::new(&mut info).finish(), Err(CRMFError::ASN1(_))));
+    let absent = hex("300730050201003000");
+    assert!(CertReqMsg::from_der(&absent).unwrap().reg_info.is_none());
+    // A scratch too small, and the steps after a failure.
+    let mut info = [0u8; 16];
+    let built =
+        RegInfoBuilder::new(&mut info).with_utf8_pairs("version?1%").with_cert_req(&replacement);
+    assert!(matches!(built.finish(), Err(CRMFError::ASN1(_))));
 }
 
 #[test]
@@ -559,4 +667,59 @@ fn a_request_in_ber_is_verified_over_its_der_form() {
             Err(error) => assert!(matches!(error, CRMFError::ASN1(_))),
         }
     }
+}
+
+/// What is decoded of regInfo when a message is read is each entry's outline, so an entry
+/// that is not an `AttributeTypeAndValue` is met when the entries are read.
+#[test]
+fn registration_information_reports_an_entry_or_a_value_that_does_not_decode() {
+    use bouncycastle_pkix::asn1::{ErrorKind, Tag};
+    let hex = |text: &str| -> Vec<u8> {
+        let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+        digits
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect()
+    };
+    let unexpected = |result: Result<(), CRMFError>, expected: Tag, found: Tag| {
+        let Err(CRMFError::ASN1(e)) = &result else { panic!("{result:?}") };
+        assert_eq!(*e.kind(), ErrorKind::UnexpectedTag { expected: Some(expected), found });
+    };
+    const PAIRS_A: &str = "3011 06092b0601050507050201 0c04 613f6225";
+    const PAIRS_C: &str = "3011 06092b0601050507050201 0c04 633f6425";
+
+    // regInfo { utf8Pairs "a?b%", SEQUENCE { INTEGER 0 }, utf8Pairs "c?d%" }: the second
+    // entry has no type. It is an error from the iterator, which ends there, and from
+    // `cert_req`, which reads every entry.
+    let der = hex(&format!("3034 3005020100 3000 302b {PAIRS_A} 3003020100 {PAIRS_C}"));
+    let request = CertReqMsg::from_der(&der).unwrap();
+    let read = request.reg_info.as_ref().unwrap();
+    let mut pairs = read.utf8_pairs();
+    assert_eq!(pairs.next().unwrap().unwrap().as_str(), "a?b%");
+    unexpected(pairs.next().unwrap().map(|_| ()), Tag::OBJECT_IDENTIFIER, Tag::INTEGER);
+    assert!(pairs.next().is_none());
+    unexpected(read.cert_req().map(|_| ()), Tag::OBJECT_IDENTIFIER, Tag::INTEGER);
+    // The same with nothing after it.
+    let der = hex(&format!("3021 3005020100 3000 3018 {PAIRS_A} 3003020100"));
+    let request = CertReqMsg::from_der(&der).unwrap();
+    let read = request.reg_info.as_ref().unwrap();
+    let mut pairs = read.utf8_pairs();
+    assert_eq!(pairs.next().unwrap().unwrap().as_str(), "a?b%");
+    unexpected(pairs.next().unwrap().map(|_| ()), Tag::OBJECT_IDENTIFIER, Tag::INTEGER);
+    assert!(pairs.next().is_none());
+    unexpected(read.cert_req().map(|_| ()), Tag::OBJECT_IDENTIFIER, Tag::INTEGER);
+
+    // regInfo { utf8Pairs "a?b%", utf8Pairs NULL, utf8Pairs "c?d%" }: the second entry's
+    // value is not a UTF8String. The iterator reports it and goes on to the third.
+    let der = hex(&format!(
+        "303e 3005020100 3000 3035 {PAIRS_A} 300d 06092b0601050507050201 0500 {PAIRS_C}"
+    ));
+    let request = CertReqMsg::from_der(&der).unwrap();
+    let read = request.reg_info.as_ref().unwrap();
+    let mut pairs = read.utf8_pairs();
+    assert_eq!(pairs.next().unwrap().unwrap().as_str(), "a?b%");
+    unexpected(pairs.next().unwrap().map(|_| ()), Tag::UTF8_STRING, Tag::NULL);
+    assert_eq!(pairs.next().unwrap().unwrap().as_str(), "c?d%");
+    assert!(pairs.next().is_none());
+    assert!(read.cert_req().unwrap().is_none());
 }

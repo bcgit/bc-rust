@@ -1,13 +1,14 @@
 //! Making a certificate request message.
 
-use crate::asn1::{BitString, Implicit, Int, Null, SequenceOf, WithRaw, encode_to_slice};
+use crate::asn1::{BitString, Implicit, Int, Null, WithRaw, encode_to_slice};
 use crate::operator::{ContentSigner, sign_encoded, zeroized_on_error};
 use crate::x509::GeneralName;
 
 use crate::crmf::controls::Controls;
 use crate::crmf::error::CRMFError;
-use crate::crmf::messages::{AttributeTypeAndValue, CertReqMsg, CertRequest, CertTemplate};
+use crate::crmf::messages::{CertReqMsg, CertRequest, CertTemplate};
 use crate::crmf::pop::{AuthInfo, POPOSigningKey, POPOSigningKeyInput, ProofOfPossession};
+use crate::crmf::reg_info::RegInfo;
 
 /// A certificate request message to be made: the request, and how possession of the private
 /// key is proved, which is the choice of the method that writes it.
@@ -42,7 +43,7 @@ use crate::crmf::pop::{AuthInfo, POPOSigningKey, POPOSigningKeyInput, ProofOfPos
 #[derive(Clone, Debug)]
 pub struct CertReqMsgBuilder<'a> {
     cert_req: CertRequest<'a>,
-    reg_info: Option<SequenceOf<'a, AttributeTypeAndValue<'a>>>,
+    reg_info: Option<RegInfo<'a>>,
 }
 
 impl<'a> CertReqMsgBuilder<'a> {
@@ -61,10 +62,10 @@ impl<'a> CertReqMsgBuilder<'a> {
         self
     }
 
-    /// With registration information, which a
-    /// [`ControlsBuilder`](crate::crmf::ControlsBuilder) also makes.
-    pub fn with_reg_info(mut self, reg_info: Controls<'a>) -> Self {
-        self.reg_info = Some(reg_info.0);
+    /// With registration information, from a
+    /// [`RegInfoBuilder`](crate::crmf::RegInfoBuilder).
+    pub fn with_reg_info(mut self, reg_info: RegInfo<'a>) -> Self {
+        self.reg_info = Some(reg_info);
         self
     }
 

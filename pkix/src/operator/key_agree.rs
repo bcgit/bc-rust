@@ -318,19 +318,19 @@ impl Default for KeyAgreeUnwrapPolicy<'_> {
 /// An originator key, scheme or key wrap that is not one of those is
 /// [`PKIXError::AlgorithmMismatch`]; one the policy does not accept is
 /// [`PKIXError::NotAcceptedByPolicy`].
-pub struct KeyAgreeRecipientKeyUnwrapper<'k, 'p, K> {
+pub struct KeyAgreeRecipientKeyUnwrapper<'k, 'p, K: ?Sized> {
     sk: &'k K,
     policy: KeyAgreeUnwrapPolicy<'p>,
 }
 
-impl<'k, K> KeyAgreeRecipientKeyUnwrapper<'k, 'static, K> {
+impl<'k, K: ?Sized> KeyAgreeRecipientKeyUnwrapper<'k, 'static, K> {
     /// An unwrapper with `sk` that accepts every scheme and key wrap it supports.
     pub fn new(sk: &'k K) -> Self {
         KeyAgreeRecipientKeyUnwrapper { sk, policy: KeyAgreeUnwrapPolicy::new() }
     }
 }
 
-impl<'k, K> KeyAgreeRecipientKeyUnwrapper<'k, '_, K> {
+impl<'k, K: ?Sized> KeyAgreeRecipientKeyUnwrapper<'k, '_, K> {
     /// The unwrapper limited to what `policy` accepts.
     pub fn with_policy<'p>(
         self,
@@ -382,7 +382,7 @@ fn scheme_of(scheme: &OID<'_>) -> Option<Scheme> {
 }
 
 /// The key wrap's length is known.
-fn unwrap_at<K: KeyAgreePrivateKey, const KEK_LEN: usize>(
+fn unwrap_at<K: KeyAgreePrivateKey + ?Sized, const KEK_LEN: usize>(
     sk: &K,
     kdf: &KeyAgreeKDF<'_>,
     encrypted: &KeyAgreeEncryptedKey<'_>,
@@ -398,12 +398,16 @@ where
     key_wrap.unwrap_out(&identifier, encrypted.encrypted_key, out)
 }
 
-impl<K: KeyAgreePrivateKey> KeyAgreeKeyUnwrapper for KeyAgreeRecipientKeyUnwrapper<'_, '_, K> {
+impl<K: KeyAgreePrivateKey + ?Sized> KeyAgreeKeyUnwrapper
+    for KeyAgreeRecipientKeyUnwrapper<'_, '_, K>
+{
     fn unwrap_out(
         &self,
         encrypted: &KeyAgreeEncryptedKey<'_>,
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
+        // Nothing stale is left where a key is looked for, whichever way this returns.
+        out.fill(0);
         let wrap = accepted_key_wrap(encrypted, &self.policy)?;
         let kek_len = if wrap == oid::ID_AES128_WRAP {
             16

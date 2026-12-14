@@ -33,6 +33,7 @@ use crate::PKIXError;
 use crate::operator::DeterministicKeySigner;
 #[cfg(feature = "eddsa")]
 use crate::operator::OneShotKeySigner;
+use crate::operator::named_signature::NamedSignature;
 use crate::operator::{ContentSigner, KeySigner, MAX_DIGEST_LEN, PKIXSignatureAlgorithm};
 use crate::pkcs::PrivateKeyInfo;
 #[cfg(any(feature = "ecdsa", feature = "rsa"))]
@@ -444,7 +445,7 @@ enum Signer<'k> {
 }
 
 /// The [`ContentSigner`] an [`AnyPrivateKey`] hands out.
-pub struct AnyKeySigner<'k>(Signer<'k>);
+pub struct AnyKeySigner<'k>(Signer<'k>, NamedSignature);
 
 impl ContentSigner for AnyKeySigner<'_> {
     fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
@@ -588,38 +589,7 @@ impl ContentSigner for AnyKeySigner<'_> {
     }
 
     fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
-        match &self.0 {
-            #[cfg(feature = "ecdsa")]
-            Signer::P256(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "ecdsa")]
-            Signer::P384(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "ecdsa")]
-            Signer::P521(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "ecdsa")]
-            Signer::Secp256K1(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "ecdsa")]
-            Signer::Bp256r1(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "ecdsa")]
-            Signer::Bp384r1(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "ecdsa")]
-            Signer::Bp512r1(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "eddsa")]
-            Signer::Ed25519(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "eddsa")]
-            Signer::Ed448(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "mldsa")]
-            Signer::MlDsa44(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "mldsa")]
-            Signer::MlDsa65(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "mldsa")]
-            Signer::MlDsa87(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "rsa")]
-            Signer::Rsa2048(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "rsa")]
-            Signer::Rsa3072(signer) => signer.digest_algorithm_identifier(),
-            #[cfg(feature = "rsa")]
-            Signer::Rsa4096(signer) => signer.digest_algorithm_identifier(),
-        }
+        self.1.digest_algorithm_identifier()
     }
 
     fn content_digest_out(
@@ -627,38 +597,7 @@ impl ContentSigner for AnyKeySigner<'_> {
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
     ) -> Result<usize, PKIXError> {
-        match &self.0 {
-            #[cfg(feature = "ecdsa")]
-            Signer::P256(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "ecdsa")]
-            Signer::P384(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "ecdsa")]
-            Signer::P521(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "ecdsa")]
-            Signer::Secp256K1(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "ecdsa")]
-            Signer::Bp256r1(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "ecdsa")]
-            Signer::Bp384r1(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "ecdsa")]
-            Signer::Bp512r1(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "eddsa")]
-            Signer::Ed25519(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "eddsa")]
-            Signer::Ed448(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "mldsa")]
-            Signer::MlDsa44(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "mldsa")]
-            Signer::MlDsa65(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "mldsa")]
-            Signer::MlDsa87(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "rsa")]
-            Signer::Rsa2048(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "rsa")]
-            Signer::Rsa3072(signer) => signer.content_digest_out(content, out),
-            #[cfg(feature = "rsa")]
-            Signer::Rsa4096(signer) => signer.content_digest_out(content, out),
-        }
+        Ok(self.1.content_digest_out(content, out))
     }
 }
 
@@ -830,7 +769,8 @@ impl AnyPrivateKey {
         scratch: &'k mut [u8],
     ) -> Result<AnyKeySigner<'k>, PKIXError> {
         let _ = &scratch;
-        Ok(AnyKeySigner(match &self.keys {
+        let named = NamedSignature::of(algorithm).ok_or(PKIXError::AlgorithmMismatch)?;
+        let signer = match &self.keys {
             #[cfg(feature = "ecdsa")]
             Keys::P256(keys) => Signer::P256(keys.signer(algorithm, rng)?),
             #[cfg(feature = "ecdsa")]
@@ -873,7 +813,8 @@ impl AnyPrivateKey {
             Keys::Rsa4096(keys) => Signer::Rsa4096(keys.signer(algorithm, rng)?),
             #[cfg(any(feature = "eddsa", feature = "mldsa"))]
             _ => return Err(PKIXError::AlgorithmMismatch),
-        }))
+        };
+        Ok(AnyKeySigner(signer, named))
     }
 }
 

@@ -7,6 +7,7 @@
 use core::marker::PhantomData;
 
 use crate::asn1::{Encode, Error, ErrorKind, OID, encode_to_slice};
+use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, SigningKey,
 };
@@ -122,6 +123,29 @@ pub fn digest_out<H: HashOneShot + HashAlgParams>(
 /// assert_eq!(value[0], 0x30); // a DER Ecdsa-Sig-Value
 /// # let _ = len;
 /// ```
+///
+/// A key whose algorithm draws nothing (RSASSA-PKCS1-v1_5) is not one of those: it takes
+/// [`DeterministicKeySigner`]. Nor is a key that signs only a whole message (Ed25519, Ed448),
+/// which takes [`OneShotKeySigner`].
+///
+/// ```compile_fail,E0277
+/// # use bouncycastle_modexp::rsa::RSAPrivateKey;
+/// # use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+/// # use bouncycastle_pkix::operator::{DeterministicKeySigner, KeySigner};
+/// # use bouncycastle_rng::DefaultRNG;
+/// fn signer(sk: &RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, rng: &mut DefaultRNG) {
+///     let _ = KeySigner::new(sk, rng);
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// # use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
+/// # use bouncycastle_pkix::operator::{KeySigner, OneShotKeySigner};
+/// # use bouncycastle_rng::DefaultRNG;
+/// fn signer(sk: &Ed25519PrivateKey, rng: &mut DefaultRNG, scratch: &mut [u8]) {
+///     let _ = KeySigner::<Ed25519, _, 64>::new(sk, rng);
+/// }
+/// ```
 pub struct KeySigner<'k, A, K, const SIG_LEN: usize>
 where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
@@ -204,6 +228,41 @@ where
 /// };
 /// assert_eq!(sign(), sign());
 /// ```
+///
+/// An RSASSA-PKCS1-v1_5 key's signer:
+///
+/// ```
+/// # use bouncycastle_modexp::rsa::RSAPrivateKey;
+/// # use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+/// # use bouncycastle_pkix::operator::{DeterministicKeySigner, KeySigner};
+/// # use bouncycastle_rng::DefaultRNG;
+/// fn signer(sk: &RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, rng: &mut DefaultRNG) {
+///     let _ = DeterministicKeySigner::new(sk);
+/// }
+/// ```
+///
+/// A key whose algorithm draws randomness, RSASSA-PSS with a salt among them, takes
+/// [`KeySigner`], the second of these:
+///
+/// ```compile_fail,E0277
+/// # use bouncycastle_modexp::rsa::RSAPrivateKey;
+/// # use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
+/// # use bouncycastle_pkix::operator::{DeterministicKeySigner, KeySigner};
+/// # use bouncycastle_rng::DefaultRNG;
+/// fn signer(sk: &RSAPrivateKey<RSA2048_PSS_SHA256>, rng: &mut DefaultRNG) {
+///     let _ = DeterministicKeySigner::new(sk);
+/// }
+/// ```
+///
+/// ```
+/// # use bouncycastle_modexp::rsa::RSAPrivateKey;
+/// # use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PSS_SHA256;
+/// # use bouncycastle_pkix::operator::{DeterministicKeySigner, KeySigner};
+/// # use bouncycastle_rng::DefaultRNG;
+/// fn signer(sk: &RSAPrivateKey<RSA2048_PSS_SHA256>, rng: &mut DefaultRNG) {
+///     let _ = KeySigner::new(sk, rng);
+/// }
+/// ```
 pub struct DeterministicKeySigner<'k, A, K, const SIG_LEN: usize>
 where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
@@ -272,6 +331,15 @@ where
 /// context. `scratch` must hold everything the structure signs, a `TBSCertificate` or a
 /// CMS signer's attributes; [`EdDSAVerifierProvider`](crate::operator::eddsa::EdDSAVerifierProvider)
 /// has an example.
+///
+/// ```
+/// # use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
+/// # use bouncycastle_pkix::operator::{KeySigner, OneShotKeySigner};
+/// # use bouncycastle_rng::DefaultRNG;
+/// fn signer(sk: &Ed25519PrivateKey, rng: &mut DefaultRNG, scratch: &mut [u8]) {
+///     let _ = OneShotKeySigner::<Ed25519, _, 64>::new(sk, scratch);
+/// }
+/// ```
 pub struct OneShotKeySigner<'k, 'b, A, K, const SIG_LEN: usize>
 where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
@@ -445,8 +513,10 @@ where
 /// encoding plus [`max_signature_value_len`](ContentSigner::max_signature_value_len) octets.
 ///
 /// # Errors
-/// [`PKIXError::ASN1`] if `out` is too small or `to_sign` cannot be encoded, and those of
-/// [`ContentSigner::do_final_out`].
+/// [`PKIXError::ASN1`] if `out` is too small or `to_sign` cannot be encoded, those of
+/// [`ContentSigner::do_final_out`], and [`SignatureError::LengthError`] in a
+/// [`PKIXError::Signature`] if the signer reports a value longer than the space it was
+/// given.
 pub fn sign_encoded<'o, S: ContentSigner>(
     to_sign: &impl Encode,
     mut signer: S,
@@ -459,7 +529,10 @@ pub fn sign_encoded<'o, S: ContentSigner>(
     let len = encode_to_slice(to_sign, front)?.len();
     signer.do_update(front.get(..len).unwrap_or(&[]));
     let value_len = signer.do_final_out(tail)?;
-    Ok((front, tail.get(..value_len).unwrap_or(&[])))
+    let value = tail.get(..value_len).ok_or(PKIXError::Signature(SignatureError::LengthError(
+        "the signer reported a signature value longer than its buffer",
+    )))?;
+    Ok((front, value))
 }
 
 /// A buffer length that holds `to_sign` signed by `signer`, and what else the structure

@@ -1,3 +1,5 @@
+use core::fmt;
+
 use super::{ContentCodec, fixed_tag};
 use crate::asn1::util::write_slice;
 use crate::asn1::{Error, Rules, Tag, ValueError};
@@ -116,6 +118,29 @@ impl Render {
     }
 }
 
+/// Writes `YYYY-MM-DD HH:MM:SSZ`, RFC 3339 Section 5.6's `date-time` with a space for its `T`,
+/// and a fraction where `nanos` is not zero.
+fn fmt_date_time(
+    f: &mut fmt::Formatter<'_>,
+    (year, month, day): (u16, u8, u8),
+    (hour, minute, second): (u8, u8, u8),
+    nanos: u32,
+) -> fmt::Result {
+    write!(f, "{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}")?;
+    if nanos != 0 {
+        // time-secfrac = "." 1*DIGIT: at least one digit, so no fraction is no "." at all,
+        // and the digits that say something are those up to the last that is not zero.
+        let mut digits = 9usize;
+        let mut fraction = nanos;
+        while fraction.is_multiple_of(10) {
+            fraction /= 10;
+            digits -= 1;
+        }
+        write!(f, ".{fraction:0digits$}")?;
+    }
+    f.write_str("Z")
+}
+
 /// A UTCTime with four-digit years: two-digit years of 50 or more are 19YY, below 50 are
 /// 20YY (RFC 5280 §4.1.2.5.1).
 ///
@@ -210,6 +235,15 @@ impl UTCTime {
         }
         r.push(b'Z');
         r
+    }
+}
+
+/// `2026-12-14 10:30:05Z`: an RFC 3339 timestamp in UTC with the four-digit year, date and
+/// time "separated by (say) a space character" as Section 5.6 allows.
+impl fmt::Display for UTCTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let time = (self.hour, self.minute, self.second);
+        fmt_date_time(f, (self.year, self.month, self.day), time, 0)
     }
 }
 
@@ -359,6 +393,15 @@ impl GeneralizedTime {
         }
         r.push(b'Z');
         r
+    }
+}
+
+/// `2026-12-14 10:30:05Z`, as [`UTCTime`]'s, with the fraction of a second when there is
+/// one, to its last digit that is not zero: `10:30:05.25Z`.
+impl fmt::Display for GeneralizedTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let time = (self.hour, self.minute, self.second);
+        fmt_date_time(f, (self.year, self.month, self.day), time, self.nanos)
     }
 }
 

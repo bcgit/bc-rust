@@ -216,9 +216,9 @@ fn malformed_boundaries_are_refused() {
 #[test]
 fn a_body_that_is_not_base64_is_refused_and_the_output_wiped() {
     for body in [
-        // An RFC 1421 header, which RFC 7468 does not permit.
-        "Proc-Type: 4,ENCRYPTED\n\nAAAA",
         "AAA*",
+        // A colon that is not on the first line is not a header.
+        "AAAA\nProc-Type: 4,ENCRYPTED\n\nAAAA",
         // One symbol of a group.
         "AAAAA",
         // Data after the padding.
@@ -240,6 +240,142 @@ fn a_body_that_is_not_base64_is_refused_and_the_output_wiped() {
     assert!(out.iter().all(|b| *b == 0));
 }
 
+/// What OpenSSL 3.0.13 wrote for `openssl genrsa -traditional -aes128 1024`, cut to its
+/// first and last lines of base64.
+const LEGACY_ENCRYPTED_KEY_PEM: &str = "\
+-----BEGIN RSA PRIVATE KEY-----
+Proc-Type: 4,ENCRYPTED
+DEK-Info: AES-128-CBC,94312B93565206C8B19D30DCFC13CF83
+
+Y7vJXJ+lB3wAMr071d2ElwNL3Lt7kFqJls2MkP22wj5P20g0BrkOZf0M5A8sU/CV
+-----END RSA PRIVATE KEY-----
+";
+
+/// RFC 7468 Section 2: "textual encoding does *not* define or permit headers to be encoded
+/// alongside the data". A block with RFC 1421's is refused as that.
+#[test]
+fn a_block_with_rfc_1421_headers_is_refused_as_one() {
+    let headed = |text: &str| {
+        assert!(matches!(pem::parse(text.as_bytes()), Err(PEMError::LegacyHeaders)), "{text:?}");
+        let mut parser = PEMParser::new(text.as_bytes());
+        assert!(matches!(parser.next(), Some(Err(PEMError::LegacyHeaders))));
+        assert!(parser.next().is_none());
+    };
+    headed(LEGACY_ENCRYPTED_KEY_PEM);
+    headed(&LEGACY_ENCRYPTED_KEY_PEM.replace('\n', "\r\n"));
+    headed(&LEGACY_ENCRYPTED_KEY_PEM.replace('\n', "\r"));
+    // At the end of the text with no end of line.
+    headed(LEGACY_ENCRYPTED_KEY_PEM.trim_end());
+    // After blank lines and blanks, with one header or with nothing else.
+    headed("-----BEGIN CMS-----\n\n \t\nProc-Type: 4,ENCRYPTED\n\nAAAA\n-----END CMS-----\n");
+    headed("-----BEGIN CMS----- \nComment:\n-----END CMS-----\n");
+    headed("-----BEGIN CMS-----\n  X-Header: 1\nAAAA\n-----END CMS-----\n");
+
+    // Blank lines ahead of the base64 are not headers, nor is a colon outside a block.
+    let spaced = KEY_PEM.replace("-----\nMC4", "-----\n\n \nMC4");
+    let text = format!("Subject: the key\n{spaced}");
+    assert_eq!(decode(&pem::parse(text.as_bytes()).unwrap()), hex(KEY_DER));
+    // A block with nothing in it has no first line.
+    assert!(pem::parse(b"-----BEGIN CMS-----\n\n-----END CMS-----\n").is_ok());
+}
+
+/// What the parser gives for `text`: each block's label, or its error's name.
+fn outline(text: &str) -> Vec<String> {
+    // More items than the text has lines would be an iterator that does not advance.
+    let limit = text.len() + 1;
+    let items: Vec<String> = PEMParser::new(text.as_bytes())
+        .take(limit + 1)
+        .map(|item| match item {
+            Ok(block) => block.label().to_string(),
+            Err(e) => format!("{e:?}"),
+        })
+        .collect();
+    assert!(items.len() <= limit, "{text:?}");
+    items
+}
+
+/// RFC 7468 Section 2: "Files MAY contain multiple textual encoding instances." A headed
+/// block that has both its boundaries is reported and the blocks after it are read.
+#[test]
+fn the_blocks_after_one_with_rfc_1421_headers_are_read() {
+    let (legacy, key, certificate) = (LEGACY_ENCRYPTED_KEY_PEM, KEY_PEM, CERTIFICATE_PEM);
+    // A legacy key ahead of its certificate chain, in each line convention.
+    let text = format!("{legacy}{certificate}{certificate}");
+    for eol in ["\n", "\r\n", "\r"] {
+        let text = text.replace('\n', eol);
+        assert_eq!(outline(&text), ["LegacyHeaders", "CERTIFICATE", "CERTIFICATE"], "{eol:?}");
+        let blocks: Vec<_> = PEMParser::new(text.as_bytes()).skip(1).collect();
+        for block in blocks {
+            assert_eq!(decode(&block.unwrap()), hex(CERTIFICATE_DER));
+        }
+        // The first block is the headed one.
+        assert!(matches!(pem::parse(text.as_bytes()), Err(PEMError::LegacyHeaders)));
+    }
+    // Between two blocks, with text around them, and two in a row.
+    let text = format!("{certificate}its key:\n{legacy}\nand another\n{key}");
+    assert_eq!(outline(&text), ["CERTIFICATE", "LegacyHeaders", "PRIVATE KEY"]);
+    let text = format!("{legacy}{legacy}{key}{legacy}");
+    assert_eq!(outline(&text), ["LegacyHeaders", "LegacyHeaders", "PRIVATE KEY", "LegacyHeaders"]);
+    // The last thing in the text, with and without its end of line.
+    let text = format!("{key}{legacy}");
+    assert_eq!(outline(&text), ["PRIVATE KEY", "LegacyHeaders"]);
+    assert_eq!(outline(text.trim_end()), ["PRIVATE KEY", "LegacyHeaders"]);
+
+    // A headed block's boundaries are held to what any block's are, and the parser ends
+    // there: its END line missing, at the end of the text or at another BEGIN line, which
+    // in a headed block as in any other is not part of a body; and its END line's label
+    // another, or no label.
+    let unended = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n\nAAAA\n";
+    assert_eq!(outline(unended), ["MissingEnd"]);
+    assert_eq!(outline("-----BEGIN CMS-----\nProc-Type: 4,ENCRYPTED"), ["MissingEnd"]);
+    assert!(matches!(pem::parse(unended.as_bytes()), Err(PEMError::MissingEnd)));
+    assert_eq!(outline(&format!("{unended}{certificate}")), ["MissingEnd"]);
+    let inside = legacy.replace("\n\n", "\n\n-----BEGIN CERTIFICATE-----\n");
+    assert_eq!(outline(&format!("{inside}{certificate}")), ["MissingEnd"]);
+    let other_end = legacy.replace("END RSA PRIVATE KEY", "END PRIVATE KEY");
+    assert_eq!(outline(&format!("{other_end}{certificate}")), ["LabelMismatch"]);
+    let no_end_label = legacy.replace("-----END RSA PRIVATE KEY-----", "-----END RSA PRIVATE KEY");
+    assert_eq!(outline(&format!("{no_end_label}{certificate}")), ["InvalidLabel"]);
+
+    // Every other error still ends the parser, with blocks after it or not.
+    let mismatched = key.replace("END PRIVATE KEY", "END CMS");
+    assert_eq!(
+        outline(&format!("{legacy}{mismatched}{certificate}")),
+        ["LegacyHeaders", "LabelMismatch"]
+    );
+    assert_eq!(outline(&format!("-----BEGIN CMS----\n{certificate}")), ["InvalidLabel"]);
+}
+
+/// No text makes the parser yield without end: every prefix and suffix of blocks of each
+/// kind, in each line convention, gives no more items than it has octets.
+#[test]
+fn the_parser_ends_on_every_cut_of_a_text() {
+    let text = format!("{LEGACY_ENCRYPTED_KEY_PEM}{KEY_PEM}{LEGACY_ENCRYPTED_KEY_PEM}");
+    for eol in ["\n", "\r\n", "\r"] {
+        let text = text.replace('\n', eol);
+        for cut in 0..=text.len() {
+            outline(&text[..cut]);
+            outline(&text[cut..]);
+        }
+    }
+}
+
+/// What OpenSSL writes now for a legacy encrypted key has the headers; skipped if it is
+/// not installed.
+#[test]
+fn an_openssl_legacy_encrypted_key_is_refused_for_its_headers() {
+    let made = std::process::Command::new("openssl")
+        .args(["genrsa", "-traditional", "-aes128", "-passout", "pass:pw", "1024"])
+        .output();
+    let Ok(made) = made else {
+        eprintln!("openssl not found; skipping the cross-check");
+        return;
+    };
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(made.stdout.starts_with(b"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"));
+    assert!(matches!(pem::parse(&made.stdout), Err(PEMError::LegacyHeaders)));
+}
+
 #[test]
 fn the_encoder_refuses_a_label_outside_the_grammar() {
     for label in [" CMS", "CMS ", "-CMS", "CMS-", "X509  CRL", "A\nB", "caf\u{e9}"] {
@@ -258,6 +394,10 @@ fn errors_display() {
     assert_eq!(PEMError::InvalidLabel.to_string(), "not a PEM boundary or label");
     assert_eq!(PEMError::MissingEnd.to_string(), "PEM block without its END line");
     assert_eq!(PEMError::LabelMismatch.to_string(), "PEM BEGIN and END labels differ");
+    assert_eq!(
+        PEMError::LegacyHeaders.to_string(),
+        "PEM block with RFC 1421 headers, which RFC 7468 does not permit"
+    );
     assert_eq!(
         PEMError::InsufficientSize { required: 7 }.to_string(),
         "output buffer shorter than 7"

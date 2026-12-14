@@ -27,9 +27,12 @@
 //! The parser is line-oriented, between RFC 7468's standard and strict grammars (Section 3):
 //! a boundary is a line of its own, blanks may follow it, lines end in LF, CRLF or CR, and
 //! the base64 lines may be of any length, with whitespace among them. Anything else between
-//! the boundaries is an error, which includes the headers of an RFC 1421 message ("textual
-//! encoding does *not* define or permit headers"), and the labels of the two boundaries
-//! must match. The encoder writes the strict form: 64-character lines ended by LF.
+//! the boundaries is an error, and the labels of the two boundaries must match. The headers
+//! of an RFC 1421 message, which a legacy encrypted key has, are
+//! [`PEMError::LegacyHeaders`]: "textual encoding does *not* define or permit headers to be
+//! encoded alongside the data" (Section 2). "Files MAY contain multiple textual encoding
+//! instances", so the parser goes on to the blocks after such a one. The encoder writes the
+//! strict form: 64-character lines ended by LF.
 //!
 //! The label says what the block is meant to hold and nothing checks that it does; Section
 //! 4's labels are in [`label`].
@@ -82,6 +85,9 @@ pub enum PEMError {
     MissingEnd,
     /// The `-----END` line's label is not the `-----BEGIN` line's.
     LabelMismatch,
+    /// The block has RFC 1421 headers (`Proc-Type:` and the like) before its base64, which
+    /// RFC 7468 does not permit; a legacy encrypted key is such a block.
+    LegacyHeaders,
     /// What lies between the boundaries is not base64.
     Base64(Base64Error),
     /// The output buffer is shorter than `required`.
@@ -98,6 +104,9 @@ impl core::fmt::Display for PEMError {
             PEMError::InvalidLabel => f.write_str("not a PEM boundary or label"),
             PEMError::MissingEnd => f.write_str("PEM block without its END line"),
             PEMError::LabelMismatch => f.write_str("PEM BEGIN and END labels differ"),
+            PEMError::LegacyHeaders => {
+                f.write_str("PEM block with RFC 1421 headers, which RFC 7468 does not permit")
+            }
             PEMError::Base64(e) => write!(f, "PEM body: {e}"),
             PEMError::InsufficientSize { required } => {
                 write!(f, "output buffer shorter than {required}")
@@ -171,8 +180,13 @@ pub fn parse(text: &[u8]) -> Result<PEMBlock<'_>, PEMError> {
     PEMParser::new(text).next().unwrap_or(Err(PEMError::NoBlock))
 }
 
-/// The blocks of a text, in order: an iterator of [`PEMBlock`]s, which ends at the first
-/// error.
+/// The blocks of a text, in order: an iterator of [`PEMBlock`]s. It goes on to the next
+/// block after a [`PEMError::LegacyHeaders`], and ends at any other error.
+///
+/// # Errors
+/// [`PEMError::InvalidLabel`], [`PEMError::MissingEnd`] and [`PEMError::LabelMismatch`] for
+/// a block's boundaries, and [`PEMError::LegacyHeaders`] for a block within its boundaries
+/// whose first line that is not blank has a colon.
 #[derive(Clone, Debug)]
 pub struct PEMParser<'a> {
     rest: &'a [u8],
@@ -249,6 +263,8 @@ impl<'a> Iterator for PEMParser<'a> {
         };
         let block = label.and_then(|label| {
             let body_start = self.rest;
+            let mut at_first_line = true;
+            let mut headed = false;
             loop {
                 let before = self.rest.len();
                 let line = self.next_line().ok_or(PEMError::MissingEnd)?;
@@ -259,13 +275,25 @@ impl<'a> Iterator for PEMParser<'a> {
                     if boundary_label(line, END)? != label {
                         return Err(PEMError::LabelMismatch);
                     }
+                    // The text after a headed block's END line is read as after any other.
+                    if headed {
+                        return Err(PEMError::LegacyHeaders);
+                    }
                     let body_len = body_start.len() - before;
                     let body = body_start.get(..body_len).unwrap_or(&[]);
                     return Ok(PEMBlock { label, body });
                 }
+                // An RFC 1421 header is `name: value` on the first line that is not blank;
+                // base64 has no colon.
+                if at_first_line && !trim_blanks(line).is_empty() {
+                    headed = line.contains(&b':');
+                    at_first_line = false;
+                }
             }
         });
-        if block.is_err() {
+        // A headed block has both its boundaries, so what follows it can be read; after
+        // any other error where the next block begins is not known.
+        if matches!(block, Err(ref e) if !matches!(e, PEMError::LegacyHeaders)) {
             self.rest = &[];
         }
         Some(block)

@@ -6,6 +6,7 @@
 
 use core::cell::Cell;
 
+use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::OneShotSigningKey;
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::{SHA256, SHA384};
@@ -17,16 +18,20 @@ use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignedDataBuilder, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::{
     ContentSigner, KeyVerifierProvider, MAX_DIGEST_LEN, WithDigest, digest_identifier, digest_out,
+    sign_encoded,
 };
-use bouncycastle_pkix::x509::{AlgorithmIdentifier, oid as x509_oid};
+use bouncycastle_pkix::x509::{
+    AlgorithmIdentifier, CRLBuilder, NameBuilder, Time, oid as x509_oid,
+};
 use bouncycastle_rng::DefaultRNG;
 
 /// Stands in for a token: the private key is "inside" and only `sign` is exposed, drawing
 /// the device's own randomness, counting the calls and returning the DER `Ecdsa-Sig-Value`
-/// most devices produce.
+/// most devices produce. It reports `over` more octets than it wrote.
 struct DeviceKey {
     inside: ECDSAPrivateKey<P256, SHA256>,
     calls: Cell<usize>,
+    over: usize,
 }
 
 impl DeviceKey {
@@ -34,7 +39,7 @@ impl DeviceKey {
         self.calls.set(self.calls.get() + 1);
         let mut signature = [0u8; 64];
         self.inside.sign_out(message, (), &mut DefaultRNG::default(), &mut signature).unwrap();
-        der::encode(&signature, &mut out[..der::max_len(32)]).unwrap()
+        der::encode(&signature, &mut out[..der::max_len(32)]).unwrap() + self.over
     }
 }
 
@@ -98,7 +103,7 @@ impl ContentSigner for DeviceSigner<'_> {
 #[test]
 fn a_key_that_only_exposes_sign_makes_a_verifiable_signer() {
     let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
-    let device = DeviceKey { inside: sk, calls: Cell::new(0) };
+    let device = DeviceKey { inside: sk, calls: Cell::new(0), over: 0 };
     let content = b"signed by a key the builder never holds";
     let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0xD0; 20]));
 
@@ -126,7 +131,7 @@ fn a_key_that_only_exposes_sign_makes_a_verifiable_signer() {
 #[test]
 fn the_digest_is_the_signers_at_run_time() {
     let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
-    let device = DeviceKey { inside: sk, calls: Cell::new(0) };
+    let device = DeviceKey { inside: sk, calls: Cell::new(0), over: 0 };
     let content = b"digested as the device is set";
     let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0xD0; 20]));
     let signer = |digest| DeviceSigner { key: &device, digest, message: [0; 512], len: 0 };
@@ -157,4 +162,54 @@ fn the_digest_is_the_signers_at_run_time() {
             CMSError::X509(PKIXError::InvalidForCreation(_))
         ));
     }
+}
+
+/// A signer that reports a value longer than the space it was given has signed nothing
+/// that can be carried: the structure is refused, not built around a value cut to nothing.
+#[test]
+fn a_value_length_past_the_signers_space_is_refused() {
+    let (_, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
+    let content = b"signed, and misreported";
+    let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0xD0; 20]));
+    let longest = der::max_len(32);
+
+    for over in [longest, 1000, usize::MAX - longest] {
+        let device = DeviceKey { inside: sk.clone(), calls: Cell::new(0), over };
+        let signer =
+            || DeviceSigner { key: &device, digest: Digest::SHA256, message: [0; 512], len: 0 };
+        let refused = || {
+            SignatureError::LengthError(
+                "the signer reported a signature value longer than its buffer",
+            )
+        };
+
+        let mut out = [0u8; 256];
+        let signed = sign_encoded(&OctetString::new(content), signer(), &mut out).map(|_| ());
+        assert_eq!(signed, Err(PKIXError::Signature(refused())), "{over}");
+
+        let mut scratch = [0u8; 1024];
+        let mut builder = SignedDataBuilder::<2>::new_bounded(content, &mut scratch);
+        let added = builder.add_signer(&sid, signer());
+        assert_eq!(added, Err(CMSError::Signature(refused())), "{over}");
+
+        let mut name = [0u8; 64];
+        let issuer = NameBuilder::new(&mut name).with_common_name("device CA").finish().unwrap();
+        let crl = CRLBuilder::new(issuer, Time::new(2026, 12, 14, 0, 0, 0).unwrap());
+        let mut out = [0xA5u8; 1024];
+        assert_eq!(
+            crl.sign_out(signer(), &mut out),
+            Err(PKIXError::Signature(refused())),
+            "{over}"
+        );
+        assert_eq!(out, [0u8; 1024]);
+        assert_eq!(device.calls.get(), 3);
+    }
+
+    // What it wrote, reported as it is, is the whole of the value.
+    let device = DeviceKey { inside: sk, calls: Cell::new(0), over: 0 };
+    let signer = DeviceSigner { key: &device, digest: Digest::SHA256, message: [0; 512], len: 0 };
+    let mut out = [0u8; 256];
+    let (_, value) = sign_encoded(&OctetString::new(content), signer, &mut out).unwrap();
+    assert_eq!(value[0], 0x30);
+    assert_eq!(value.len(), usize::from(value[1]) + 2);
 }

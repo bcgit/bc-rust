@@ -9,6 +9,7 @@ use crate::x509::{AlgorithmIdentifier, Extensions, Name, SubjectPublicKeyInfo, T
 use crate::crmf::controls::Controls;
 use crate::crmf::error::CRMFError;
 use crate::crmf::pop::ProofOfPossession;
+use crate::crmf::reg_info::RegInfo;
 
 /// Decodes the whole of `der` as one `T` under strict DER.
 pub(in crate::crmf) fn decode_whole<'a, T: Decode<'a>>(der: &'a [u8]) -> Result<T, CRMFError> {
@@ -88,8 +89,7 @@ pub struct CertReqMsg<'a> {
     /// of the certificate is actually in possession of the corresponding private key".
     pub popo: Option<ProofOfPossession<'a>>,
     /// "Supplementary information relating to the context of the certificate request".
-    #[asn1(constraint = "SIZE (1..MAX)")]
-    pub reg_info: Option<SequenceOf<'a, AttributeTypeAndValue<'a>>>,
+    pub reg_info: Option<RegInfo<'a>>,
 }
 
 impl<'a> CertReqMsg<'a> {

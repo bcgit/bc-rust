@@ -1,11 +1,13 @@
 //! The KEM recipient's key wrapper and unwrapper (RFC 9629) over a KEM key, HKDF and the
 //! AES key wrap: [`KEM_AESKeyWrapper`] encapsulates to a [`KEMPublicKey`], derives the
 //! key-encryption key from the shared secret and wraps the content-encryption key under
-//! it; [`KEM_AESKeyUnwrapper`] decapsulates with a [`KEMPrivateKey`] and reverses that, with
-//! the derivation and key wrap the message names, of those its [`KEMUnwrapPolicy`] accepts.
+//! it; [`KEM_AESKeyUnwrapper`] has a [`KEMPrivateKey`] decapsulate and derive that key, and
+//! unwraps under it, with the derivation and key wrap the message names, of those its
+//! [`KEMUnwrapPolicy`] accepts.
 //!
 //! The two key traits are implemented for ML-KEM-512, -768 and -1024 (RFC 9936) under the
-//! `mlkem` feature; a KEM key held in a device implements [`KEMPrivateKey`] itself. RFC
+//! `mlkem` feature; a KEM key held in a device implements [`KEMPrivateKey`] itself, and is
+//! handed the derivation as a [`KEMKDF`], every parameter readable. RFC
 //! 9936 Section 2.1 requires HKDF with SHA-256, AES-Wrap-128 with ML-KEM-512 and
 //! AES-Wrap-256 with ML-KEM-768 and -1024; the types here do not hold a caller to that
 //! pairing.
@@ -51,19 +53,93 @@ pub trait KEMPublicKey {
     -> Result<Self::SharedSecret, PKIXError>;
 }
 
-/// A private key of a KEM that CMS names by an algorithm identifier.
-pub trait KEMPrivateKey {
-    /// The shared secret.
-    type SharedSecret: KeyMaterialTrait;
+/// The hash of a KEM recipient's key derivation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KEMKDFHash {
+    /// SHA-256.
+    SHA256,
+    /// SHA-384.
+    SHA384,
+    /// SHA-512.
+    SHA512,
+}
 
+/// How a KEM recipient's key-encryption key comes of the shared secret (RFC 9629 Section
+/// 5), with everything the derivation is made from: the length aside, which is the key's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KEMKDF<'a> {
+    /// HKDF (RFC 5869) with no salt: `KEK = HKDF-Expand(HKDF-Extract("", ss), info, L)`.
+    /// "When used with KEMRecipientInfo, the salt parameter is unused; that is, it is the
+    /// zero-length string" (RFC 9936 Section 2.2.1), and so for any KEM: a salt "is carried
+    /// as a parameter to the KeyDerivationAlgorithmIdentifier if present" (RFC 9629 Section
+    /// 5), and the parameters of an HKDF identifier "SHALL be absent" (RFC 8619 Section 2).
+    HKDF {
+        /// The hash.
+        hash: KEMKDFHash,
+        /// The info: the DER of `CMSORIforKEMOtherInfo`.
+        info: &'a [u8],
+    },
+}
+
+fn hkdf_out<H: HKDFParams>(
+    shared_secret: &dyn KeyMaterialTrait,
+    info: &[u8],
+    kek: &mut dyn KeyMaterialTrait,
+) -> Result<(), PKIXError> {
+    let len = kek.capacity();
+    HKDF::<H>::extract_and_expand_out(&KeyMaterial0::new(), shared_secret, info, len, kek)?;
+    Ok(())
+}
+
+impl KEMKDF<'_> {
+    /// Derives `kek`, at its capacity, from `shared_secret`: what a [`KEMPrivateKey`] in
+    /// software does once it has decapsulated. `kek` has the strength the derivation
+    /// credits it, at most the shared secret's.
+    ///
+    /// # Errors
+    /// [`PKIXError::KDF`] if the derivation refuses its input or the length.
+    pub fn derive_out(
+        &self,
+        shared_secret: &dyn KeyMaterialTrait,
+        kek: &mut dyn KeyMaterialTrait,
+    ) -> Result<(), PKIXError> {
+        match *self {
+            KEMKDF::HKDF { hash, info } => match hash {
+                KEMKDFHash::SHA256 => hkdf_out::<SHA256>(shared_secret, info, kek),
+                KEMKDFHash::SHA384 => hkdf_out::<SHA384>(shared_secret, info, kek),
+                KEMKDFHash::SHA512 => hkdf_out::<SHA512>(shared_secret, info, kek),
+            },
+        }
+    }
+}
+
+/// A recipient's private key of a KEM that CMS names by an algorithm identifier, in
+/// software or in a device: it decapsulates and derives the key-encryption key, the
+/// derivation being the caller's to name and the key's to run. The shared secret does not
+/// leave the key.
+pub trait KEMPrivateKey {
     /// The KEM's identifier, as `KEMRecipientInfo.kem` carries it.
     fn kem_algorithm(&self) -> AlgorithmIdentifier<'static>;
 
-    /// The shared secret of `ct`.
+    /// Decapsulates `ct` and derives `kek`, filled to its capacity, from the shared secret
+    /// with `kdf`. A key that does not derive with [`KEMKDF::derive_out`] labels `kek`
+    /// itself, with no more strength than the derivation credits: the least of the KEM's
+    /// and the hash's. `set_bytes_as_type` credits the whole length, so such a key lowers
+    /// the label after it.
+    ///
+    /// A ciphertext of the KEM's length that is not one made for this key is not an error
+    /// where the KEM rejects implicitly, as ML-KEM does: `kek` is then another key, and
+    /// nothing says so.
     ///
     /// # Errors
-    /// [`PKIXError::KEM`] if `ct` is not a ciphertext's length, and the KEM's own.
-    fn decaps(&self, ct: &[u8]) -> Result<Self::SharedSecret, PKIXError>;
+    /// [`PKIXError::KEM`] if `ct` is not a ciphertext's length, and the KEM's and the
+    /// derivation's own; `kek` is then not to be used.
+    fn derive_kek_out(
+        &self,
+        ct: &[u8],
+        kdf: &KEMKDF<'_>,
+        kek: &mut dyn KeyMaterialTrait,
+    ) -> Result<(), PKIXError>;
 }
 
 mod sealed {
@@ -72,20 +148,25 @@ mod sealed {
 
 /// A hash HKDF has a CMS identifier with (RFC 8619): SHA-256, SHA-384 or SHA-512.
 pub trait HKDFHash: HKDFParams + sealed::Sealed {
+    /// The hash.
+    const HASH: KEMKDFHash;
     /// `id-alg-hkdf-with-sha*`.
     const HKDF: OID<'static>;
 }
 
 impl sealed::Sealed for SHA256 {}
 impl HKDFHash for SHA256 {
+    const HASH: KEMKDFHash = KEMKDFHash::SHA256;
     const HKDF: OID<'static> = oid::ID_ALG_HKDF_WITH_SHA256;
 }
 impl sealed::Sealed for SHA384 {}
 impl HKDFHash for SHA384 {
+    const HASH: KEMKDFHash = KEMKDFHash::SHA384;
     const HKDF: OID<'static> = oid::ID_ALG_HKDF_WITH_SHA384;
 }
 impl sealed::Sealed for SHA512 {}
 impl HKDFHash for SHA512 {
+    const HASH: KEMKDFHash = KEMKDFHash::SHA512;
     const HKDF: OID<'static> = oid::ID_ALG_HKDF_WITH_SHA512;
 }
 
@@ -100,9 +181,47 @@ struct CmsOriForKemOtherInfo<'a> {
     ukm: Option<OctetString<'a>>,
 }
 
+/// Room for a `CMSORIforKEMOtherInfo` with the longest user keying material.
+const OTHER_INFO_CAPACITY: usize = 32 + MAX_UKM_LEN;
+
+/// The DER of the `CMSORIforKEMOtherInfo` for the key wrap `wrap` under a `kek_len`-octet
+/// key, with `ukm`, in the front of `encoded`.
+fn other_info<'b>(
+    wrap: OID<'static>,
+    kek_len: u16,
+    ukm: Option<&[u8]>,
+    encoded: &'b mut [u8; OTHER_INFO_CAPACITY],
+) -> Result<&'b [u8], PKIXError> {
+    if ukm.is_some_and(|ukm| ukm.len() > MAX_UKM_LEN) {
+        return Err(Error::new(ErrorKind::InsufficientSize { required: MAX_UKM_LEN }, 0).into());
+    }
+    let info = CmsOriForKemOtherInfo {
+        wrap: AlgorithmIdentifier::new(wrap),
+        kek_length: kek_len,
+        ukm: ukm.map(OctetString::new),
+    };
+    Ok(encode_to_slice(&info, encoded)?)
+}
+
+/// The AES key wrap under a derived key-encryption key.
+fn aes_key_wrap<const KEK_LEN: usize>(
+    kek: &mut KeyMaterial<KEK_LEN>,
+) -> Result<AESKeyWrap<KEK_LEN>, PKIXError>
+where
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
+{
+    // RFC 9936 Section 2.1 pairs ML-KEM-768 with AES-Wrap-256, a key longer than the KEM's
+    // strength (Table 1: "a 256-bit key is typically used because AES-192 is not as commonly
+    // deployed"). The derived key keeps the strength the KDF gave it, and the key wrap takes
+    // it at that. Only its type is set, in a window because a key the KDF typed `Unknown`
+    // is not otherwise retyped.
+    do_hazardous_operations(kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
+        .map_err(KDFError::from)?;
+    AESKeyWrap::from_key_material_allow_weak(kek)
+}
+
 /// The AES key wrap under the key-encryption key of a shared secret: HKDF over `H` with
-/// no salt (RFC 9936 Section 2.2.1), the info RFC 9629 Section 5 gives, and `KEK_LEN`
-/// octets of output.
+/// the info RFC 9629 Section 5 gives, and `KEK_LEN` octets of output.
 fn key_wrap<H: HKDFHash, const KEK_LEN: usize>(
     shared_secret: &impl KeyMaterialTrait,
     ukm: Option<&[u8]>,
@@ -110,32 +229,12 @@ fn key_wrap<H: HKDFHash, const KEK_LEN: usize>(
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    if ukm.is_some_and(|ukm| ukm.len() > MAX_UKM_LEN) {
-        return Err(Error::new(ErrorKind::InsufficientSize { required: MAX_UKM_LEN }, 0).into());
-    }
-    let info = CmsOriForKemOtherInfo {
-        wrap: AlgorithmIdentifier::new(<AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::WRAP),
-        kek_length: KEK_LEN as u16,
-        ukm: ukm.map(OctetString::new),
-    };
-    let mut encoded = [0u8; 32 + MAX_UKM_LEN];
-    let info = encode_to_slice(&info, &mut encoded)?;
+    let wrap = <AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::WRAP;
+    let mut encoded = [0u8; OTHER_INFO_CAPACITY];
+    let info = other_info(wrap, KEK_LEN as u16, ukm, &mut encoded)?;
     let mut kek = KeyMaterial::<KEK_LEN>::new();
-    HKDF::<H>::extract_and_expand_out(
-        &KeyMaterial0::new(),
-        shared_secret,
-        info,
-        KEK_LEN,
-        &mut kek,
-    )?;
-    // RFC 9936 Section 2.1 pairs ML-KEM-768 with AES-Wrap-256, a key longer than the KEM's
-    // strength (Table 1: "a 256-bit key is typically used because AES-192 is not as commonly
-    // deployed"). The derived key keeps the strength the KDF gave it, and the key wrap takes
-    // it at that. Only its type is set, in a window because a key the KDF typed `Unknown`
-    // is not otherwise retyped.
-    do_hazardous_operations(&mut kek, |kek| kek.set_key_type(KeyType::SymmetricCipherKey))
-        .map_err(KDFError::from)?;
-    AESKeyWrap::from_key_material_allow_weak(&kek)
+    KEMKDF::HKDF { hash: H::HASH, info }.derive_out(shared_secret, &mut kek)?;
+    aes_key_wrap(&mut kek)
 }
 
 /// A [`KEMKeyWrapper`] to the KEM public key `K`, with HKDF over `H` and the AES key wrap
@@ -222,31 +321,6 @@ where
     }
 }
 
-/// Recovers the key of `encrypted` with `sk`, as HKDF over `H` and the AES key wrap under a
-/// `KEK_LEN`-octet key, [`PKIXError::AlgorithmMismatch`] if it names anything else.
-fn unwrap_as<K: KEMPrivateKey, H: HKDFHash, const KEK_LEN: usize>(
-    sk: &K,
-    encrypted: &KEMEncryptedKey<'_>,
-    out: &mut [u8],
-) -> Result<usize, PKIXError>
-where
-    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
-{
-    // Each of the three identifiers has no parameters (RFC 9936 Section 3's module, RFC
-    // 8619 Section 2, RFC 3565 Section 2.3.2), which the comparison holds them to.
-    let wrap = AlgorithmIdentifier::new(<AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::WRAP);
-    if *encrypted.kem != sk.kem_algorithm()
-        || *encrypted.kdf != AlgorithmIdentifier::new(H::HKDF)
-        || *encrypted.wrap != wrap
-        || usize::from(encrypted.kek_len) != KEK_LEN
-    {
-        return Err(PKIXError::AlgorithmMismatch);
-    }
-    let shared_secret = sk.decaps(encrypted.kemct)?;
-    let kek = key_wrap::<H, KEK_LEN>(&shared_secret, encrypted.ukm)?;
-    kek.unwrap_out(&wrap, encrypted.encrypted_key, out)
-}
-
 /// Which key derivations and key wraps an [`KEM_AESKeyUnwrapper`] accepts of those it
 /// supports. The default accepts them all.
 ///
@@ -298,54 +372,48 @@ impl Default for KEMUnwrapPolicy<'_> {
 /// that is not one of those, is [`PKIXError::AlgorithmMismatch`]; one the policy does not
 /// accept is [`PKIXError::NotAcceptedByPolicy`].
 #[allow(non_camel_case_types)]
-pub struct KEM_AESKeyUnwrapper<'k, 'p, K> {
+pub struct KEM_AESKeyUnwrapper<'k, 'p, K: ?Sized> {
     sk: &'k K,
     policy: KEMUnwrapPolicy<'p>,
 }
 
-impl<'k, K> KEM_AESKeyUnwrapper<'k, 'static, K> {
+impl<'k, K: ?Sized> KEM_AESKeyUnwrapper<'k, 'static, K> {
     /// An unwrapper with `sk` that accepts every derivation and key wrap it supports.
     pub fn new(sk: &'k K) -> Self {
         KEM_AESKeyUnwrapper { sk, policy: KEMUnwrapPolicy::new() }
     }
 }
 
-impl<'k, K> KEM_AESKeyUnwrapper<'k, '_, K> {
+impl<'k, K: ?Sized> KEM_AESKeyUnwrapper<'k, '_, K> {
     /// The unwrapper limited to what `policy` accepts.
     pub fn with_policy<'p>(self, policy: KEMUnwrapPolicy<'p>) -> KEM_AESKeyUnwrapper<'k, 'p, K> {
         KEM_AESKeyUnwrapper { sk: self.sk, policy }
     }
 }
 
-impl<K: KEMPrivateKey> KEM_AESKeyUnwrapper<'_, '_, K> {
-    /// The key wrap is known; the derivation is the one `encrypted` names.
-    fn unwrap_at<const KEK_LEN: usize>(
-        &self,
-        encrypted: &KEMEncryptedKey<'_>,
-        out: &mut [u8],
-    ) -> Result<usize, PKIXError>
-    where
-        AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
-    {
-        let kdf = &encrypted.kdf.algorithm;
-        if *kdf == oid::ID_ALG_HKDF_WITH_SHA256 {
-            unwrap_as::<K, SHA256, KEK_LEN>(self.sk, encrypted, out)
-        } else if *kdf == oid::ID_ALG_HKDF_WITH_SHA384 {
-            unwrap_as::<K, SHA384, KEK_LEN>(self.sk, encrypted, out)
-        } else if *kdf == oid::ID_ALG_HKDF_WITH_SHA512 {
-            unwrap_as::<K, SHA512, KEK_LEN>(self.sk, encrypted, out)
-        } else {
-            Err(PKIXError::AlgorithmMismatch)
-        }
-    }
+/// The key wrap's length is known, and `encrypted` names it and `kdf`.
+fn unwrap_at<K: KEMPrivateKey + ?Sized, const KEK_LEN: usize>(
+    sk: &K,
+    kdf: &KEMKDF<'_>,
+    encrypted: &KEMEncryptedKey<'_>,
+    out: &mut [u8],
+) -> Result<usize, PKIXError>
+where
+    AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
+{
+    let mut kek = KeyMaterial::<KEK_LEN>::new();
+    sk.derive_kek_out(encrypted.kemct, kdf, &mut kek)?;
+    aes_key_wrap(&mut kek)?.unwrap_out(encrypted.wrap, encrypted.encrypted_key, out)
 }
 
-impl<K: KEMPrivateKey> KEMKeyUnwrapper for KEM_AESKeyUnwrapper<'_, '_, K> {
+impl<K: KEMPrivateKey + ?Sized> KEMKeyUnwrapper for KEM_AESKeyUnwrapper<'_, '_, K> {
     fn unwrap_out(
         &self,
         encrypted: &KEMEncryptedKey<'_>,
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
+        // Nothing stale is left where a key is looked for, whichever way this returns.
+        out.fill(0);
         let accepted = |list: Option<&[OID<'_>]>, algorithm: &OID<'_>| {
             list.is_none_or(|list| list.iter().any(|accepted| accepted == algorithm))
         };
@@ -353,15 +421,40 @@ impl<K: KEMPrivateKey> KEMKeyUnwrapper for KEM_AESKeyUnwrapper<'_, '_, K> {
         if !accepted(self.policy.kdfs, kdf) || !accepted(self.policy.key_wraps, wrap) {
             return Err(PKIXError::NotAcceptedByPolicy);
         }
-        // `unwrap_as` holds `kekLength` and the identifiers' parameters to the algorithms.
-        if *wrap == oid::ID_AES128_WRAP {
-            self.unwrap_at::<16>(encrypted, out)
+        let (wrap, kek_len) = if *wrap == oid::ID_AES128_WRAP {
+            (oid::ID_AES128_WRAP, 16)
         } else if *wrap == oid::ID_AES192_WRAP {
-            self.unwrap_at::<24>(encrypted, out)
+            (oid::ID_AES192_WRAP, 24)
         } else if *wrap == oid::ID_AES256_WRAP {
-            self.unwrap_at::<32>(encrypted, out)
+            (oid::ID_AES256_WRAP, 32)
         } else {
-            Err(PKIXError::AlgorithmMismatch)
+            return Err(PKIXError::AlgorithmMismatch);
+        };
+        let (kdf, hash) = if *kdf == oid::ID_ALG_HKDF_WITH_SHA256 {
+            (oid::ID_ALG_HKDF_WITH_SHA256, KEMKDFHash::SHA256)
+        } else if *kdf == oid::ID_ALG_HKDF_WITH_SHA384 {
+            (oid::ID_ALG_HKDF_WITH_SHA384, KEMKDFHash::SHA384)
+        } else if *kdf == oid::ID_ALG_HKDF_WITH_SHA512 {
+            (oid::ID_ALG_HKDF_WITH_SHA512, KEMKDFHash::SHA512)
+        } else {
+            return Err(PKIXError::AlgorithmMismatch);
+        };
+        // Each of the three identifiers has no parameters (RFC 9936 Appendix A's module, RFC
+        // 8619 Section 2, RFC 3565 Section 2.3.2), which the comparison holds them to.
+        if *encrypted.kem != self.sk.kem_algorithm()
+            || *encrypted.kdf != AlgorithmIdentifier::new(kdf)
+            || *encrypted.wrap != AlgorithmIdentifier::new(wrap.clone())
+            || encrypted.kek_len != kek_len
+        {
+            return Err(PKIXError::AlgorithmMismatch);
+        }
+        let mut encoded = [0u8; OTHER_INFO_CAPACITY];
+        let info = other_info(wrap, kek_len, encrypted.ukm, &mut encoded)?;
+        let kdf = KEMKDF::HKDF { hash, info };
+        match kek_len {
+            16 => unwrap_at::<K, 16>(self.sk, &kdf, encrypted, out),
+            24 => unwrap_at::<K, 24>(self.sk, &kdf, encrypted, out),
+            _ => unwrap_at::<K, 32>(self.sk, &kdf, encrypted, out),
         }
     }
 }
@@ -370,7 +463,7 @@ impl<K: KEMPrivateKey> KEMKeyUnwrapper for KEM_AESKeyUnwrapper<'_, '_, K> {
 mod mlkem {
     use bouncycastle_core::errors::KEMError;
     use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-    use bouncycastle_core::key_material::KeyMaterial;
+    use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
     use bouncycastle_core::traits::RNG;
     use bouncycastle_pqc::mlkem::{
         MLKEM512_CT_LEN, MLKEM512PrivateKey, MLKEM512PublicKey, MLKEM768_CT_LEN,
@@ -378,7 +471,7 @@ mod mlkem {
         MLKEM1024PublicKey,
     };
 
-    use super::{KEMPrivateKey, KEMPublicKey};
+    use super::{KEMKDF, KEMPrivateKey, KEMPublicKey};
     use crate::PKIXError;
     use crate::asn1::{Error, ErrorKind};
     use crate::x509::{AlgorithmIdentifier, oid};
@@ -400,14 +493,18 @@ mod mlkem {
         Ok(shared_secret)
     }
 
-    fn decaps<K: DecapsulatingKey<(), CT_LEN, SS_LEN>, const CT_LEN: usize>(
+    fn derive_kek_out<K: DecapsulatingKey<(), CT_LEN, SS_LEN>, const CT_LEN: usize>(
         sk: &K,
         ct: &[u8],
-    ) -> Result<KeyMaterial<SS_LEN>, PKIXError> {
+        kdf: &KEMKDF<'_>,
+        kek: &mut dyn KeyMaterialTrait,
+    ) -> Result<(), PKIXError> {
         let ct: &[u8; CT_LEN] = ct
             .try_into()
             .map_err(|_| KEMError::DecodingError("not a ciphertext of this parameter set"))?;
-        Ok(sk.decaps(ct, ())?)
+        let mut shared_secret = KeyMaterial::<SS_LEN>::new();
+        sk.decaps_out(ct, (), &mut shared_secret)?;
+        kdf.derive_out(&shared_secret, kek)
     }
 
     impl KEMPublicKey for MLKEM512PublicKey {
@@ -462,32 +559,44 @@ mod mlkem {
     }
 
     impl KEMPrivateKey for MLKEM512PrivateKey {
-        type SharedSecret = KeyMaterial<SS_LEN>;
         fn kem_algorithm(&self) -> AlgorithmIdentifier<'static> {
             AlgorithmIdentifier::new(oid::ID_ALG_ML_KEM_512)
         }
-        fn decaps(&self, ct: &[u8]) -> Result<Self::SharedSecret, PKIXError> {
-            decaps::<_, MLKEM512_CT_LEN>(self, ct)
+        fn derive_kek_out(
+            &self,
+            ct: &[u8],
+            kdf: &KEMKDF<'_>,
+            kek: &mut dyn KeyMaterialTrait,
+        ) -> Result<(), PKIXError> {
+            derive_kek_out::<_, MLKEM512_CT_LEN>(self, ct, kdf, kek)
         }
     }
 
     impl KEMPrivateKey for MLKEM768PrivateKey {
-        type SharedSecret = KeyMaterial<SS_LEN>;
         fn kem_algorithm(&self) -> AlgorithmIdentifier<'static> {
             AlgorithmIdentifier::new(oid::ID_ALG_ML_KEM_768)
         }
-        fn decaps(&self, ct: &[u8]) -> Result<Self::SharedSecret, PKIXError> {
-            decaps::<_, MLKEM768_CT_LEN>(self, ct)
+        fn derive_kek_out(
+            &self,
+            ct: &[u8],
+            kdf: &KEMKDF<'_>,
+            kek: &mut dyn KeyMaterialTrait,
+        ) -> Result<(), PKIXError> {
+            derive_kek_out::<_, MLKEM768_CT_LEN>(self, ct, kdf, kek)
         }
     }
 
     impl KEMPrivateKey for MLKEM1024PrivateKey {
-        type SharedSecret = KeyMaterial<SS_LEN>;
         fn kem_algorithm(&self) -> AlgorithmIdentifier<'static> {
             AlgorithmIdentifier::new(oid::ID_ALG_ML_KEM_1024)
         }
-        fn decaps(&self, ct: &[u8]) -> Result<Self::SharedSecret, PKIXError> {
-            decaps::<_, MLKEM1024_CT_LEN>(self, ct)
+        fn derive_kek_out(
+            &self,
+            ct: &[u8],
+            kdf: &KEMKDF<'_>,
+            kek: &mut dyn KeyMaterialTrait,
+        ) -> Result<(), PKIXError> {
+            derive_kek_out::<_, MLKEM1024_CT_LEN>(self, ct, kdf, kek)
         }
     }
 }
@@ -514,5 +623,78 @@ mod tests {
         let unknown = KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::Unknown).unwrap();
         let wrap = key_wrap::<SHA512, 32>(&unknown, None).unwrap();
         assert_eq!(wrap.security_strength(), SecurityStrength::None);
+    }
+
+    /// A shared secret of `len` octets as a KEM hands it out, at the strength it claims.
+    fn secret(len: usize, key_type: KeyType, strength: SecurityStrength) -> KeyMaterial<64> {
+        let octets: [u8; 64] = core::array::from_fn(|i| 0xA0 ^ i as u8);
+        let mut secret = KeyMaterial::<64>::new();
+        do_hazardous_operations(&mut secret, |ss| {
+            ss.set_bytes_as_type(&octets[..len], key_type)?;
+            ss.set_security_strength(strength)
+        })
+        .unwrap();
+        secret
+    }
+
+    /// What the key wrap under the derived key makes of a fixed key, and the strength it
+    /// reports: the key-encryption key by its effect, and its label.
+    fn wrapped<H: HKDFHash, const KEK_LEN: usize>(
+        shared_secret: &KeyMaterial<64>,
+        ukm: Option<&[u8]>,
+    ) -> ([u8; 24], SecurityStrength)
+    where
+        AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
+    {
+        let wrap = key_wrap::<H, KEK_LEN>(shared_secret, ukm).unwrap();
+        let mut out = [0u8; 24];
+        assert_eq!(wrap.wrap_out(&[0xC5; 16], &mut out), Ok(24));
+        (out, wrap.security_strength())
+    }
+
+    fn hex(text: &str) -> [u8; 24] {
+        core::array::from_fn(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).unwrap())
+    }
+
+    /// The derivation over each hash, key wrap and form of user keying material, from shared
+    /// secrets of 16, 24 and 32 octets: the wrapped key fixes the key-encryption key's
+    /// octets, and the strength is the least of the secret's and HKDF's for the hash, none
+    /// where the secret is shorter than HKDF credits.
+    #[test]
+    fn the_kek_and_its_strength_are_known_answers() {
+        use KeyType::{SharedSecret, Unknown};
+        use SecurityStrength::{_128bit, _192bit, _256bit};
+        let long = [0x3C; MAX_UKM_LEN];
+        assert_eq!(
+            wrapped::<SHA256, 16>(&secret(32, SharedSecret, _128bit), None),
+            (hex("4D5D79F30B26513CA2E614B0A4B4944FA159AEFD80391D8A"), _128bit)
+        );
+        assert_eq!(
+            wrapped::<SHA384, 24>(&secret(32, SharedSecret, _192bit), Some(b"ukm")),
+            (hex("D3FE514125925FB4DD8E76BD7244FA3DA0DB5B59E378A015"), _192bit)
+        );
+        assert_eq!(
+            wrapped::<SHA512, 32>(&secret(32, Unknown, SecurityStrength::None), None),
+            (hex("65EBD9AAB5D34908BE4E563C6AB20388DB080E6344A61A2B"), SecurityStrength::None)
+        );
+        assert_eq!(
+            wrapped::<SHA256, 32>(&secret(16, SharedSecret, _128bit), Some(&long)),
+            (hex("5FA86E244C738C7D00F6FCB0A0600BF21EAE81D098AC8865"), _128bit)
+        );
+        assert_eq!(
+            wrapped::<SHA512, 32>(&secret(24, SharedSecret, _192bit), Some(b"")),
+            (hex("1EB3819FB2523298BF7845620AD819AA899643F5575C2CE6"), SecurityStrength::None)
+        );
+        assert_eq!(
+            wrapped::<SHA384, 16>(&secret(32, SharedSecret, _256bit), None),
+            (hex("B55430BC5F7FCA87247F7EBB54824EE277E81284B2F97205"), _128bit)
+        );
+        let sha256_256 = hex("D9690E2DDF816A506B6B14C4644F6599F42250D7C941EF43");
+        for strength in [_192bit, _256bit] {
+            assert_eq!(
+                wrapped::<SHA256, 32>(&secret(32, SharedSecret, strength), None),
+                (sha256_256, _128bit)
+            );
+        }
     }
 }

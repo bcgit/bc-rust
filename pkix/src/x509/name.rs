@@ -1,18 +1,22 @@
 //! Distinguished names, RFC 5280 Section 4.1.2.4.
 
+use core::fmt::{self, Write};
+
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Any, Asn1, BMPString, Config, Encode, IA5String, OID, PrintableString, SequenceOf,
     SequenceOfIter, SetOf, SetOfIter, SliceReader, Tag, TeletexString, UTF8String, UniversalString,
-    Writer, header_len, sort_der_set_of,
+    Writer, header_len, oid, sort_der_set_of,
 };
 use crate::scratch::Scratch;
 
 use crate::PKIXError;
 use crate::x509::oid::{
-    ID_AT_COMMON_NAME, ID_AT_COUNTRY_NAME, ID_AT_LOCALITY_NAME, ID_AT_ORGANIZATION_NAME,
-    ID_AT_ORGANIZATIONAL_UNIT_NAME, ID_AT_SERIAL_NUMBER, ID_AT_STATE_OR_PROVINCE_NAME,
-    ID_DOMAIN_COMPONENT, ID_EMAIL_ADDRESS,
+    ID_AT_COMMON_NAME, ID_AT_COUNTRY_NAME, ID_AT_DN_QUALIFIER, ID_AT_GENERATION_QUALIFIER,
+    ID_AT_GIVEN_NAME, ID_AT_INITIALS, ID_AT_LOCALITY_NAME, ID_AT_ORGANIZATION_NAME,
+    ID_AT_ORGANIZATIONAL_UNIT_NAME, ID_AT_PSEUDONYM, ID_AT_SERIAL_NUMBER,
+    ID_AT_STATE_OR_PROVINCE_NAME, ID_AT_SURNAME, ID_AT_TITLE, ID_DOMAIN_COMPONENT,
+    ID_EMAIL_ADDRESS,
 };
 
 /// `Name ::= CHOICE { rdnSequence RDNSequence }` with `RDNSequence ::= SEQUENCE OF
@@ -20,6 +24,21 @@ use crate::x509::oid::{
 ///
 /// Built a component at a time with [`NameBuilder`], or from attributes with
 /// [`from_rdns`](Self::from_rdns).
+///
+/// It prints as RFC 4514's string, the last relative distinguished name first:
+///
+/// ```
+/// use bouncycastle_pkix::x509::NameBuilder;
+///
+/// let mut scratch = [0u8; 128];
+/// let name = NameBuilder::new(&mut scratch)
+///     .with_country("AU")
+///     .with_organization("Example, Org")
+///     .with_common_name("Example CA")
+///     .finish()?;
+/// assert_eq!(name.to_string(), r"CN=Example CA,O=Example\, Org,C=AU");
+/// # Ok::<(), bouncycastle_pkix::PKIXError>(())
+/// ```
 #[derive(Asn1, Clone, Debug)]
 #[asn1(transparent)]
 pub struct Name<'a>(pub SequenceOf<'a, RelativeDistinguishedName<'a>>);
@@ -72,6 +91,254 @@ impl<'a> Name<'a> {
         reader.finish()?;
         Ok(name)
     }
+
+    /// The name as its RFC 4514 string, which is what it prints as.
+    #[cfg(feature = "alloc")]
+    pub fn to_rfc4514_string(&self) -> alloc::string::String {
+        alloc::string::ToString::to_string(self)
+    }
+}
+
+/// What [`Name`] prints in place of what does not decode. A string of RFC 4514 has no `<`
+/// that is not escaped, so it is not part of a name.
+const UNDECODABLE: &str = "<undecodable>";
+
+/// `streetAddress (2.5.4.9)`, RFC 4514 Section 3.
+const ID_AT_STREET_ADDRESS: OID<'static> = oid!("2.5.4.9");
+/// `userId (0.9.2342.19200300.100.1.1)`, RFC 4514 Section 3.
+const ID_USER_ID: OID<'static> = oid!("0.9.2342.19200300.100.1.1");
+
+/// The string of RFC 4514 Section 2, UTF-8 with no character escaped that need not be but
+/// the control characters, the line and paragraph separators and the characters that set
+/// the direction of text, each octet of which is a backslash and two hexadecimal digits:
+/// `CN=Example CA,O=Example\, Org,C=AU`.
+///
+/// An attribute has its short name where Section 3 lists one (`CN`, `L`, `ST`, `O`, `OU`,
+/// `C`, `STREET`, `DC`, `UID`) and, as Section 2.3 has a registered short name used for a
+/// type that has one, for `serialNumber`, `dnQualifier`, `title`, `sn`, `givenName`,
+/// `initials`, `generationQualifier`, `pseudonym` and `emailAddress`. Any other is its
+/// dotted type and `#` with its value's encoding in hexadecimal, as is a value that is a
+/// `TeletexString` or not a string. A relative distinguished name or an attribute that
+/// does not decode prints as `<undecodable>`, which also stands for those after it. A
+/// relative distinguished name with no attribute prints as `<undecodable>` alone.
+impl fmt::Display for Name<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Iteration ends at an RDN that does not decode, so one marker is that RDN and the
+        // rest; they are the last, so the marker is written first.
+        let mut decoded = 0usize;
+        let mut failed = false;
+        for rdn in self.iter() {
+            match rdn {
+                Ok(_) => decoded += 1,
+                Err(_) => failed = true,
+            }
+        }
+        if failed {
+            f.write_str(UNDECODABLE)?;
+        }
+        // RFC 4514 Section 2.1: "If the RDNSequence is an empty sequence, the result is the
+        // empty or zero-length string."
+        fmt_rdns_reversed(f, self.iter(), decoded, &mut { failed })
+    }
+}
+
+/// Writes the first `count` RDNs of `rdns`, all of which decode, in the order of RFC 4514
+/// Section 2.1: "starting with the last element of the sequence and moving backwards toward
+/// the first", "separated by a comma (',' U+002C) character". `written` is whether anything
+/// precedes them.
+///
+/// The encoding is read forwards only and nothing is allocated, so the later half is
+/// written from a copy of the iterator moved up to it, then the earlier half: each level
+/// reads its RDNs once, and there are log2(`count`) levels of both work and recursion.
+fn fmt_rdns_reversed<'a>(
+    f: &mut fmt::Formatter<'_>,
+    mut rdns: SequenceOfIter<'a, RelativeDistinguishedName<'a>>,
+    count: usize,
+    written: &mut bool,
+) -> fmt::Result {
+    if count <= 1 {
+        if let (1, Some(Ok(rdn))) = (count, rdns.next()) {
+            if core::mem::replace(written, true) {
+                f.write_str(",")?;
+            }
+            fmt_rdn(f, &rdn)?;
+        }
+        return Ok(());
+    }
+    let earlier = count / 2;
+    let mut later = rdns.clone();
+    for _ in 0..earlier {
+        later.next();
+    }
+    fmt_rdns_reversed(f, later, count - earlier, written)?;
+    fmt_rdns_reversed(f, rdns, earlier, written)
+}
+
+/// RFC 4514 Section 2.2: "the output consists of the string encodings of each
+/// AttributeTypeAndValue (according to Section 2.3), in any order", here the encoded one,
+/// and "the outputs from adjoining AttributeTypeAndValues are separated by a plus sign ('+'
+/// U+002B) character".
+fn fmt_rdn(f: &mut fmt::Formatter<'_>, rdn: &RelativeDistinguishedName<'_>) -> fmt::Result {
+    let mut attributes = rdn.iter().peekable();
+    // An RDN is "SET SIZE (1..MAX)", so one with nothing in it is not one.
+    if attributes.peek().is_none() {
+        return f.write_str(UNDECODABLE);
+    }
+    for (i, attribute) in attributes.enumerate() {
+        if i > 0 {
+            f.write_str("+")?;
+        }
+        match attribute {
+            Ok(attribute) => fmt_attribute(f, &attribute)?,
+            Err(_) => f.write_str(UNDECODABLE)?,
+        }
+    }
+    Ok(())
+}
+
+/// The short names an implementation must recognize, the table of RFC 4514 Section 3, in
+/// its capitals; then, for Section 2.3's "If the AttributeType is defined to have a short
+/// name (descriptor) [RFC4512] and that short name is known to be registered [..] as
+/// identifying the AttributeType, that short name, a <descr>, is used", the other
+/// attribute types RFC 5280 Section 4.1.2.4 has an implementation receive, under the
+/// descriptor RFC 4519 Section 2 gives each. `pseudonym` and `emailAddress` are not in RFC
+/// 4519 and are as OpenSSL prints them.
+fn short_name(r#type: &OID<'_>) -> Option<&'static str> {
+    let names = [
+        (ID_AT_COMMON_NAME, "CN"),
+        (ID_AT_LOCALITY_NAME, "L"),
+        (ID_AT_STATE_OR_PROVINCE_NAME, "ST"),
+        (ID_AT_ORGANIZATION_NAME, "O"),
+        (ID_AT_ORGANIZATIONAL_UNIT_NAME, "OU"),
+        (ID_AT_COUNTRY_NAME, "C"),
+        (ID_AT_STREET_ADDRESS, "STREET"),
+        (ID_DOMAIN_COMPONENT, "DC"),
+        (ID_USER_ID, "UID"),
+        (ID_AT_SERIAL_NUMBER, "serialNumber"),
+        (ID_AT_DN_QUALIFIER, "dnQualifier"),
+        (ID_AT_TITLE, "title"),
+        (ID_AT_SURNAME, "sn"),
+        (ID_AT_GIVEN_NAME, "givenName"),
+        (ID_AT_INITIALS, "initials"),
+        (ID_AT_GENERATION_QUALIFIER, "generationQualifier"),
+        (ID_AT_PSEUDONYM, "pseudonym"),
+        (ID_EMAIL_ADDRESS, "emailAddress"),
+    ];
+    names.iter().find(|(id, _)| id == r#type).map(|(_, name)| *name)
+}
+
+/// RFC 4514 Section 2.3: "the string representation of the AttributeType, followed by an
+/// equals sign ('=' U+003D) character, followed by the string representation of the
+/// AttributeValue", the type as its short name or else "the dotted-decimal encoding".
+fn fmt_attribute(f: &mut fmt::Formatter<'_>, attribute: &AttributeTypeAndValue<'_>) -> fmt::Result {
+    let short = short_name(&attribute.r#type);
+    match short {
+        Some(name) => f.write_str(name)?,
+        None => write!(f, "{}", attribute.r#type)?,
+    }
+    f.write_str("=")?;
+    // Section 2.4: "If the AttributeType is of the dotted-decimal form, the AttributeValue
+    // is represented by an number sign ('#' U+0023) character followed by the hexadecimal
+    // encoding of each of the octets of the BER encoding of the X.500 AttributeValue. This
+    // form is also used when the syntax of the AttributeValue does not have an
+    // LDAP-specific [..] string encoding defined for it".
+    if short.is_none() {
+        return fmt_hex_value(f, &attribute.value);
+    }
+    // Otherwise "the value is converted first to a UTF-8-encoded Unicode string according
+    // to its syntax specification". The two UCS types are read as their characters; a
+    // TeletexString's octets have no reading here, and "this form may also be used in other
+    // cases".
+    let replaced = |c: Result<char, _>| c.unwrap_or(char::REPLACEMENT_CHARACTER);
+    match &attribute.value {
+        AttributeValue::PrintableString(s) => fmt_string_value(f, s.as_str().chars()),
+        AttributeValue::UTF8String(s) => fmt_string_value(f, s.as_str().chars()),
+        AttributeValue::IA5String(s) => fmt_string_value(f, s.as_str().chars()),
+        AttributeValue::BMPString(s) => fmt_string_value(f, s.chars().map(replaced)),
+        AttributeValue::UniversalString(s) => fmt_string_value(f, s.chars().map(replaced)),
+        value @ (AttributeValue::TeletexString(_) | AttributeValue::Unknown(_)) => {
+            fmt_hex_value(f, value)
+        }
+    }
+}
+
+/// `#` and the value's encoding in hexadecimal: as it was read for a value of another type,
+/// and the DER of a string.
+fn fmt_hex_value(f: &mut fmt::Formatter<'_>, value: &AttributeValue<'_>) -> fmt::Result {
+    let (tag, contents) = match value {
+        AttributeValue::TeletexString(s) => (Tag::TELETEX_STRING, s.as_bytes()),
+        AttributeValue::PrintableString(s) => (Tag::PRINTABLE_STRING, s.as_str().as_bytes()),
+        AttributeValue::UniversalString(s) => (Tag::UNIVERSAL_STRING, s.as_bytes()),
+        AttributeValue::UTF8String(s) => (Tag::UTF8_STRING, s.as_str().as_bytes()),
+        AttributeValue::BMPString(s) => (Tag::BMP_STRING, s.as_bytes()),
+        AttributeValue::IA5String(s) => (Tag::IA5_STRING, s.as_str().as_bytes()),
+        AttributeValue::Unknown(any) => {
+            f.write_str("#")?;
+            return fmt_hex(f, any.raw());
+        }
+    };
+    // One identifier octet and at most nine of length.
+    let mut header = [0u8; 10];
+    let mut writer = Writer::new(&mut header);
+    let len = u64::try_from(contents.len()).unwrap_or(u64::MAX);
+    writer.write_header(Identifier { tag, constructed: false }, len).map_err(|_| fmt::Error)?;
+    let header_len = writer.position();
+    f.write_str("#")?;
+    fmt_hex(f, header.get(..header_len).unwrap_or(&[]))?;
+    fmt_hex(f, contents)
+}
+
+fn fmt_hex(f: &mut fmt::Formatter<'_>, octets: &[u8]) -> fmt::Result {
+    octets.iter().try_for_each(|octet| write!(f, "{octet:02x}"))
+}
+
+/// U+2028 and U+2029, the line and paragraph separators, and the characters that mark or
+/// set the direction of text: U+061C, U+200E and U+200F, U+202A to U+202E, U+2066 to
+/// U+2069.
+fn is_separator_or_directional(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2028}' | '\u{2029}'
+            | '\u{061C}' | '\u{200E}' | '\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// The escaping of RFC 4514 Section 2.4.
+fn fmt_string_value(f: &mut fmt::Formatter<'_>, chars: impl Iterator<Item = char>) -> fmt::Result {
+    let mut chars = chars.peekable();
+    let mut first = true;
+    while let Some(c) = chars.next() {
+        let last = chars.peek().is_none();
+        match c {
+            // "a space (' ' U+0020) or number sign ('#' U+0023) occurring at the beginning
+            // of the string", "a space (' ' U+0020) character occurring at the end of the
+            // string"; each "can be prefixed by a backslash".
+            ' ' if first || last => f.write_str("\\ ")?,
+            '#' if first => f.write_str("\\#")?,
+            // "one of the characters '"', '+', ',', ';', '<', '>', or '\'", likewise.
+            '"' | '+' | ',' | ';' | '<' | '>' | '\\' => {
+                f.write_char('\\')?;
+                f.write_char(c)?;
+            }
+            // "the null (U+0000) character", which has only the form of "a backslash and
+            // two hex digits", and, as "other characters may be escaped", the other
+            // control characters, the line and paragraph separators and the characters
+            // that set the direction of text, so that a name is one line read in the order
+            // it is written (Section 4's `Before\0dAfter`). "Each octet of the character
+            // to be escaped is replaced by a backslash and two hex digits".
+            c if c.is_control() || is_separator_or_directional(c) => {
+                let mut utf8 = [0u8; 4];
+                for octet in c.encode_utf8(&mut utf8).bytes() {
+                    write!(f, "\\{octet:02x}")?;
+                }
+            }
+            _ => f.write_char(c)?,
+        }
+        first = false;
+    }
+    Ok(())
 }
 
 /// Builds a [`Name`] a relative distinguished name at a time, in the order they are to

@@ -23,8 +23,8 @@ impl<'a> DNSName<'a> {
     /// `name` as a reference identifier.
     ///
     /// # Errors
-    /// [`PKIXError::InvalidServerName`] if `name` is empty or too long, has an empty or an
-    /// over-long label, a character that is not a letter, a digit or a hyphen, or a label
+    /// [`PKIXError::InvalidServerName`] if `name` is empty or too long, has a wildcard, an
+    /// empty or an over-long label, a character that is not a letter, a digit or a hyphen, or a label
     /// that starts or ends with a hyphen, or ends in a label that is a number, decimal or
     /// `0x` hexadecimal: resolvers and URL parsers read such a name as an IPv4 address in
     /// one of its forms (`192.0.2.7`, `127.1`, `0x7f.0.0.1`, `2130706433`), and "Consistent
@@ -33,6 +33,11 @@ impl<'a> DNSName<'a> {
         let name = name.strip_suffix('.').unwrap_or(name);
         if name.is_empty() || name.len() > MAX_NAME_LEN {
             return Err(PKIXError::InvalidServerName("a DNS name of 1 to 253 characters"));
+        }
+        if name.contains('*') {
+            return Err(PKIXError::InvalidServerName(
+                "a wildcard is for a certificate's names, not the name looked for",
+            ));
         }
         if !name.split('.').all(is_label) {
             return Err(PKIXError::InvalidServerName(

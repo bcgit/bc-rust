@@ -123,8 +123,7 @@ impl<'a> Controls<'a> {
     }
 }
 
-/// Builds a [`Controls`], or the registration information of a request, which has the same
-/// syntax, into the caller's scratch space, one value at a time.
+/// Builds a [`Controls`] into the caller's scratch space, one value at a time.
 ///
 /// The first step that fails is reported by [`finish`](Self::finish), and the steps after it
 /// do nothing.
@@ -138,33 +137,23 @@ impl<'a> Controls<'a> {
 /// # Ok::<(), bouncycastle_pkix::crmf::CRMFError>(())
 /// ```
 #[derive(Debug)]
-pub struct ControlsBuilder<'s> {
-    scratch: Scratch<'s>,
-    /// The octets of `scratch` written, the values from its start.
-    len: usize,
-    error: Option<Error>,
-}
+pub struct ControlsBuilder<'s>(AttributeValuesBuilder<'s>);
 
 impl<'s> ControlsBuilder<'s> {
     /// No controls yet, to be encoded into `scratch`.
     pub fn new(scratch: &'s mut [u8]) -> Self {
-        ControlsBuilder { scratch: Scratch::Fixed(scratch), len: 0, error: None }
+        ControlsBuilder(AttributeValuesBuilder::new(Scratch::Fixed(scratch)))
     }
 
     /// No controls yet, to be encoded into `scratch`, which is lengthened as needed.
     #[cfg(feature = "alloc")]
     pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
-        ControlsBuilder { scratch: Scratch::Growing(scratch), len: 0, error: None }
+        ControlsBuilder(AttributeValuesBuilder::new(Scratch::Growing(scratch)))
     }
 
     /// Adds the control `id` with `value`.
     pub fn with_value<T: Encode>(mut self, id: OID<'_>, value: &T) -> Self {
-        if self.error.is_none() {
-            match self.write(&id, value) {
-                Ok(written) => self.len += written,
-                Err(e) => self.error = Some(e),
-            }
-        }
+        self.0.add(&id, value);
         self
     }
 
@@ -210,12 +199,6 @@ impl<'s> ControlsBuilder<'s> {
         self.with_value(oid::ID_REG_CTRL_RSA_KEY_LEN, &bits.get())
     }
 
-    /// Adds registration information as name and value pairs (Section 7.1), in Appendix A's
-    /// form, which is the caller's to write.
-    pub fn with_utf8_pairs(self, pairs: &str) -> Self {
-        self.with_value(oid::ID_REG_INFO_UTF8_PAIRS, &UTF8String::new(pairs))
-    }
-
     /// The values, borrowed from the scratch space.
     ///
     /// # Errors
@@ -223,9 +206,41 @@ impl<'s> ControlsBuilder<'s> {
     /// [`ErrorKind::InsufficientSize`] for a slice that is too small, and
     /// [`ErrorKind::ConstraintViolated`] if no value was added.
     pub fn finish(self) -> Result<Controls<'s>, CRMFError> {
-        let ControlsBuilder { mut scratch, len, error } = self;
+        Ok(self.0.finish()?)
+    }
+}
+
+/// What [`ControlsBuilder`] and [`RegInfoBuilder`](crate::crmf::RegInfoBuilder) are made of:
+/// a `SEQUENCE SIZE(1..MAX) OF AttributeTypeAndValue` encoded into scratch space one value at
+/// a time, the first failure kept.
+#[derive(Debug)]
+pub(in crate::crmf) struct AttributeValuesBuilder<'s> {
+    scratch: Scratch<'s>,
+    /// The octets of `scratch` written, the values from its start.
+    len: usize,
+    error: Option<Error>,
+}
+
+impl<'s> AttributeValuesBuilder<'s> {
+    pub(in crate::crmf) fn new(scratch: Scratch<'s>) -> Self {
+        AttributeValuesBuilder { scratch, len: 0, error: None }
+    }
+
+    /// Adds `value` under `id`, unless a step has failed.
+    pub(in crate::crmf) fn add<T: Encode>(&mut self, id: &OID<'_>, value: &T) {
+        if self.error.is_none() {
+            match self.write(id, value) {
+                Ok(written) => self.len += written,
+                Err(e) => self.error = Some(e),
+            }
+        }
+    }
+
+    /// The values as a `V`, which is the sequence of them, borrowed from the scratch space.
+    pub(in crate::crmf) fn finish<V: Decode<'s>>(self) -> Result<V, Error> {
+        let AttributeValuesBuilder { mut scratch, len, error } = self;
         if let Some(error) = error {
-            return Err(error.into());
+            return Err(error);
         }
         // The values were written from the start: move them up to make room for the header.
         let header = header_len(Tag::SEQUENCE, true, len);
@@ -233,16 +248,16 @@ impl<'s> ControlsBuilder<'s> {
         let scratch = scratch.into_slice();
         let total = header.saturating_add(len);
         if total > scratch.len() {
-            return Err(Error::new(ErrorKind::InsufficientSize { required: total }, 0).into());
+            return Err(Error::new(ErrorKind::InsufficientSize { required: total }, 0));
         }
         scratch.copy_within(..len, header);
         Writer::new(&mut *scratch)
             .write_header(SEQUENCE, u64::try_from(len).unwrap_or(u64::MAX))?;
         let encoded: &'s [u8] = &*scratch;
         let mut reader = SliceReader::new(encoded.get(..total).unwrap_or(&[]), &Config::DER);
-        let controls = reader.read::<Controls<'s>>()?;
+        let values = reader.read::<V>()?;
         reader.finish()?;
-        Ok(controls)
+        Ok(values)
     }
 
     fn write<T: Encode>(&mut self, id: &OID<'_>, value: &T) -> Result<usize, Error> {

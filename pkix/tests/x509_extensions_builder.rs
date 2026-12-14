@@ -1,10 +1,17 @@
 //! `ExtensionsBuilder` against `Extensions::from_slice` over the per-type `to_extension`s.
 
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{ErrorKind, IA5String, OctetString, SequenceOf, encode_to_slice};
+use bouncycastle_pkix::asn1::{
+    Encode, ErrorKind, GeneralizedTime, IA5String, Int, OID, OctetString, SequenceOf,
+    encode_to_slice,
+};
 use bouncycastle_pkix::x509::{
-    AuthorityKeyIdentifier, BasicConstraints, ExtendedKeyUsage, Extension, Extensions,
-    ExtensionsBuilder, GeneralName, GeneralNames, KeyUsage, oid,
+    AccessDescription, AuthorityInfoAccess, AuthorityKeyIdentifier, BasicConstraints,
+    CRLDistributionPoints, CRLNumber, CRLReason, CertificatePolicies, DistributionPoint,
+    DistributionPointName, ExtendedKeyUsage, Extension, Extensions, ExtensionsBuilder, GeneralName,
+    GeneralNames, GeneralSubtree, GeneralSubtrees, InvalidityDate, IssuingDistributionPoint,
+    KeyUsage, NameConstraints, PolicyConstraints, PolicyInformation, PolicyMapping, PolicyMappings,
+    SubjectInfoAccess, oid,
 };
 
 const CA: BasicConstraints = BasicConstraints::ca_with_path_len(1);
@@ -120,4 +127,216 @@ fn scratch_bounds() {
         .with_basic_constraints(true, CA)
         .finish();
     assert_eq!(kind(result), ErrorKind::ConstraintViolated);
+}
+
+fn der(value: &impl Encode) -> Vec<u8> {
+    let mut out = [0u8; 256];
+    encode_to_slice(value, &mut out).unwrap().to_vec()
+}
+
+/// `step` writes the one extension `id` with `critical` and `value`, octet for octet what
+/// `with_value` writes, `read` gives the DER of what the typed reader reads back, and the
+/// step taken twice is a repeated extension.
+fn step_writes<T: Encode>(
+    step: impl for<'s> Fn(ExtensionsBuilder<'s>) -> ExtensionsBuilder<'s>,
+    id: OID<'static>,
+    critical: bool,
+    value: &T,
+    read: impl Fn(&Extensions<'_>) -> Vec<u8>,
+) {
+    let (mut a, mut b, mut c) = ([0u8; 256], [0u8; 256], [0u8; 512]);
+    let built = step(ExtensionsBuilder::new(&mut a)).finish().unwrap();
+    assert_eq!(built.len(), 1, "{id}");
+    let extension = built.iter().next().unwrap().unwrap();
+    assert_eq!(extension.extn_id, id);
+    assert_eq!(extension.critical, critical, "{id}");
+    assert_eq!(extension.extn_value.as_bytes(), der(value), "{id}");
+    assert_eq!(read(&built), der(value), "{id}");
+    let by_value = ExtensionsBuilder::new(&mut b).with_value(id.clone(), critical, value).finish();
+    assert_eq!(encoded(&built), encoded(&by_value.unwrap()), "{id}");
+    let twice = step(step(ExtensionsBuilder::new(&mut c))).finish();
+    assert_eq!(kind(twice), ErrorKind::ConstraintViolated, "{id}");
+}
+
+/// The steps whose flag RFC 5280 leaves to the CA take it, and write what they are given.
+#[test]
+fn steps_that_take_the_critical_flag() {
+    let policies = [PolicyInformation::new(oid::ANY_POLICY)];
+    let policies = CertificatePolicies::from_slice(&policies);
+    let mappings = [PolicyMapping {
+        issuer_domain_policy: oid::ID_KP_SERVER_AUTH,
+        subject_domain_policy: oid::ID_KP_CLIENT_AUTH,
+    }];
+    let mappings = PolicyMappings::from_slice(&mappings);
+    let names = [GeneralName::DNSName(IA5String::new("ca.example.org").unwrap())];
+    let names = GeneralNames(SequenceOf::from_slice(&names));
+    let points = [DistributionPoint::from_full_name(names.clone())];
+    let points = CRLDistributionPoints::from_slice(&points);
+    for critical in [false, true] {
+        step_writes(
+            |b| b.with_certificate_policies(critical, &policies),
+            oid::ID_CE_CERTIFICATE_POLICIES,
+            critical,
+            &policies,
+            |e| der(&e.certificate_policies().unwrap().unwrap()),
+        );
+        step_writes(
+            |b| b.with_policy_mappings(critical, &mappings),
+            oid::ID_CE_POLICY_MAPPINGS,
+            critical,
+            &mappings,
+            |e| der(&e.policy_mappings().unwrap().unwrap()),
+        );
+        step_writes(
+            |b| b.with_issuer_alt_name(critical, &names),
+            oid::ID_CE_ISSUER_ALT_NAME,
+            critical,
+            &names,
+            |e| der(&e.issuer_alt_name().unwrap().unwrap()),
+        );
+        step_writes(
+            |b| b.with_crl_distribution_points(critical, &points),
+            oid::ID_CE_CRL_DISTRIBUTION_POINTS,
+            critical,
+            &points,
+            |e| der(&e.crl_distribution_points().unwrap().unwrap()),
+        );
+    }
+}
+
+/// The steps whose flag RFC 5280 fixes write it: critical for the certificate extensions
+/// of Sections 4.2.1.10, 4.2.1.11 and 4.2.1.14, not for those of 4.2.1.15, 4.2.2.1 and
+/// 4.2.2.2.
+#[test]
+fn certificate_steps_with_a_fixed_flag() {
+    let subtrees = [GeneralSubtree::new(GeneralName::DNSName(IA5String::new(".org").unwrap()))];
+    let constraints = NameConstraints {
+        permitted_subtrees: Some(GeneralSubtrees::from_slice(&subtrees)),
+        excluded_subtrees: None,
+    };
+    step_writes(
+        |b| b.with_name_constraints(&constraints),
+        oid::ID_CE_NAME_CONSTRAINTS,
+        true,
+        &constraints,
+        |e| der(&e.name_constraints().unwrap().unwrap()),
+    );
+    let policy =
+        PolicyConstraints { require_explicit_policy: Some(2), inhibit_policy_mapping: None };
+    step_writes(
+        |b| b.with_policy_constraints(policy),
+        oid::ID_CE_POLICY_CONSTRAINTS,
+        true,
+        &policy,
+        |e| der(&e.policy_constraints().unwrap().unwrap()),
+    );
+    assert_eq!(
+        ExtensionsBuilder::new(&mut [0u8; 64])
+            .with_policy_constraints(policy)
+            .finish()
+            .unwrap()
+            .policy_constraints()
+            .unwrap(),
+        Some(policy)
+    );
+    step_writes(
+        |b| b.with_inhibit_any_policy(5),
+        oid::ID_CE_INHIBIT_ANY_POLICY,
+        true,
+        &5u32,
+        |e| der(&e.inhibit_any_policy().unwrap().unwrap()),
+    );
+
+    let names = [GeneralName::DNSName(IA5String::new("crl.example.org").unwrap())];
+    let names = GeneralNames(SequenceOf::from_slice(&names));
+    let points = [DistributionPoint::from_full_name(names)];
+    let points = CRLDistributionPoints::from_slice(&points);
+    step_writes(
+        |b| b.with_freshest_crl(&points),
+        oid::ID_CE_FRESHEST_CRL,
+        false,
+        &points,
+        |e| der(&e.freshest_crl().unwrap().unwrap()),
+    );
+    let location = GeneralName::DNSName(IA5String::new("ocsp.example.org").unwrap());
+    let descriptions =
+        [AccessDescription { access_method: oid::ID_AD_OCSP, access_location: location.clone() }];
+    let authority = AuthorityInfoAccess::from_slice(&descriptions);
+    step_writes(
+        |b| b.with_authority_info_access(&authority),
+        oid::ID_PE_AUTHORITY_INFO_ACCESS,
+        false,
+        &authority,
+        |e| der(&e.authority_info_access().unwrap().unwrap()),
+    );
+    let descriptions =
+        [AccessDescription { access_method: oid::ID_AD_CA_REPOSITORY, access_location: location }];
+    let subject = SubjectInfoAccess::from_slice(&descriptions);
+    step_writes(
+        |b| b.with_subject_info_access(&subject),
+        oid::ID_PE_SUBJECT_INFO_ACCESS,
+        false,
+        &subject,
+        |e| der(&e.subject_info_access().unwrap().unwrap()),
+    );
+}
+
+/// And for a CRL and its entries: critical for Sections 5.2.4, 5.2.5 and 5.3.3, not for
+/// 5.2.3, 5.3.1 and 5.3.2.
+#[test]
+fn crl_steps_with_a_fixed_flag() {
+    let number = CRLNumber(Int::new(&[0x12, 0x34]).unwrap());
+    step_writes(
+        |b| b.with_crl_number(&number),
+        oid::ID_CE_CRL_NUMBER,
+        false,
+        &number,
+        |e| der(&e.crl_number().unwrap().unwrap()),
+    );
+    step_writes(
+        |b| b.with_delta_crl_indicator(&number),
+        oid::ID_CE_DELTA_CRL_INDICATOR,
+        true,
+        &number,
+        |e| der(&e.delta_crl_indicator().unwrap().unwrap()),
+    );
+    let names = [GeneralName::DNSName(IA5String::new("crl.example.org").unwrap())];
+    let names = GeneralNames(SequenceOf::from_slice(&names));
+    let mut point = IssuingDistributionPoint::new(DistributionPointName::FullName(names.clone()));
+    point.indirect_crl = true;
+    step_writes(
+        |b| b.with_issuing_distribution_point(&point),
+        oid::ID_CE_ISSUING_DISTRIBUTION_POINT,
+        true,
+        &point,
+        |e| der(&e.issuing_distribution_point().unwrap().unwrap()),
+    );
+    step_writes(
+        |b| b.with_reason_code(CRLReason::KeyCompromise),
+        oid::ID_CE_CRL_REASONS,
+        false,
+        &CRLReason::KeyCompromise,
+        |e| der(&e.reason_code().unwrap().unwrap()),
+    );
+    let read = ExtensionsBuilder::new(&mut [0u8; 32])
+        .with_reason_code(CRLReason::CACompromise)
+        .finish()
+        .unwrap()
+        .reason_code();
+    assert_eq!(read.unwrap(), Some(CRLReason::CACompromise));
+    let date = InvalidityDate(GeneralizedTime::new(2026, 12, 14, 9, 30, 0, 0).unwrap());
+    step_writes(
+        |b| b.with_invalidity_date(&date),
+        oid::ID_CE_INVALIDITY_DATE,
+        false,
+        &date,
+        |e| der(&e.invalidity_date().unwrap().unwrap()),
+    );
+    step_writes(
+        |b| b.with_certificate_issuer(&names),
+        oid::ID_CE_CERTIFICATE_ISSUER,
+        true,
+        &names,
+        |e| der(&e.certificate_issuer().unwrap().unwrap()),
+    );
 }

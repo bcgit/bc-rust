@@ -1,5 +1,7 @@
 //! Identifier octets.
 
+use core::fmt;
+
 use crate::asn1::codec::base128;
 use crate::asn1::util::insufficient;
 use crate::asn1::{Config, Error, ErrorKind, Rules};
@@ -147,6 +149,50 @@ impl Tag {
     /// Equality usable in `const` contexts.
     pub const fn const_eq(&self, other: &Tag) -> bool {
         self.class.rank() == other.class.rank() && self.number == other.number
+    }
+}
+
+/// The tag in ASN.1 notation: a universal tag that is a constant here as the name of its
+/// type, `OCTET STRING`, and any other as X.680 31.2 writes a tag, `[0]`, `[APPLICATION 1]`,
+/// `[PRIVATE 2]`, `[UNIVERSAL 9]`. End-of-contents is not a type, so it is `[UNIVERSAL 0]`.
+impl fmt::Display for Tag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let number = self.number;
+        let class = match self.class {
+            Class::Universal => {
+                // The reserved words of X.680 12.38, and Table 8's names for the strings.
+                let name = match number {
+                    1 => "BOOLEAN",
+                    2 => "INTEGER",
+                    3 => "BIT STRING",
+                    4 => "OCTET STRING",
+                    5 => "NULL",
+                    6 => "OBJECT IDENTIFIER",
+                    10 => "ENUMERATED",
+                    12 => "UTF8String",
+                    13 => "RELATIVE-OID",
+                    16 => "SEQUENCE",
+                    17 => "SET",
+                    18 => "NumericString",
+                    19 => "PrintableString",
+                    20 => "TeletexString",
+                    22 => "IA5String",
+                    23 => "UTCTime",
+                    24 => "GeneralizedTime",
+                    26 => "VisibleString",
+                    28 => "UniversalString",
+                    30 => "BMPString",
+                    _ => return write!(f, "[UNIVERSAL {number}]"),
+                };
+                return f.write_str(name);
+            }
+            Class::Application => "APPLICATION ",
+            // "except when "Class" is "empty", in which case the tag is context-specific
+            // class" (X.680 31.2.4).
+            Class::ContextSpecific => "",
+            Class::Private => "PRIVATE ",
+        };
+        write!(f, "[{class}{number}]")
     }
 }
 

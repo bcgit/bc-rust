@@ -279,6 +279,39 @@ fn a_response_carries_the_certificate_and_extra_certificates() {
     assert_eq!(read.tbs_raw(), issued.tbs_raw());
 }
 
+/// `encode` gives the octets `encode_out` writes and no more, with extra certificates and
+/// without, and its error for a value that cannot be encoded.
+#[test]
+fn an_unprotected_message_is_encoded_into_a_vec() {
+    let certificate = pem_der(TSA_EC_CERTIFICATE);
+    let certificates = [Certificate::from_der(&certificate).unwrap()];
+    let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
+    let header =
+        header(general_name(&mut sender, "the CA"), general_name(&mut recipient, "requester"));
+    let error = ErrorMsgContent::new(PKIStatusInfo::accepted());
+    let plain = PKIMessageBuilder::new(header.clone(), PKIBody::error(error.clone()));
+    let with_certs = plain.clone().with_extra_certs(&certificates);
+    let mut out = [0u8; 2048];
+    for builder in [&plain, &with_certs] {
+        let len = builder.encode_out(&mut out).unwrap();
+        let der = builder.encode().unwrap();
+        assert_eq!(der, out[..len]);
+        let message = PKIMessage::from_der(&der).unwrap();
+        assert!(!message.is_protected());
+        assert!(matches!(message.body(), PKIBody::error(_)));
+    }
+    let der = with_certs.encode().unwrap();
+    let extra = PKIMessage::from_der(&der).unwrap().extra_certs;
+    assert_eq!(extra.unwrap().iter().count(), 1);
+    assert!(plain.encode().unwrap().len() < with_certs.encode().unwrap().len());
+
+    // `CertReqMessages` is `SIZE (1..MAX)`.
+    let empty = PKIMessageBuilder::new(header, PKIBody::ir(CertReqMessages::from_slice(&[])));
+    let refused = empty.encode_out(&mut out).unwrap_err();
+    assert!(matches!(refused, CMPError::ASN1(_)), "{refused:?}");
+    assert_eq!(empty.encode(), Err(refused));
+}
+
 /// A body through an unprotected message and back.
 fn round_trip(body: PKIBody<'_>, check: impl FnOnce(&PKIBody<'_>)) {
     let (mut sender, mut recipient) = ([0u8; 64], [0u8; 64]);
@@ -286,7 +319,9 @@ fn round_trip(body: PKIBody<'_>, check: impl FnOnce(&PKIBody<'_>)) {
         header(general_name(&mut sender, "one side"), general_name(&mut recipient, "the other"));
     let kind = body.kind();
     let mut out = [0u8; 2048];
-    let len = PKIMessageBuilder::new(header, body).encode_out(&mut out).unwrap();
+    let builder = PKIMessageBuilder::new(header, body);
+    let len = builder.encode_out(&mut out).unwrap();
+    assert_eq!(builder.encode().unwrap(), out[..len]);
     let message = PKIMessage::from_der(&out[..len]).unwrap();
     assert_eq!(message.body().kind(), kind);
     // The body's tag is context-specific, constructed, and its kind.

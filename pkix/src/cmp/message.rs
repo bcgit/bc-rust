@@ -259,6 +259,19 @@ impl<'a> PKIMessageBuilder<'a> {
         Ok(encode_to_slice(&self.message(header, None), out)?.len())
     }
 
+    /// As [`encode_out`](Self::encode_out), into a buffer sized here.
+    ///
+    /// # Errors
+    /// As [`encode_out`](Self::encode_out), less the buffer's.
+    #[cfg(feature = "alloc")]
+    pub fn encode(&self) -> Result<alloc::vec::Vec<u8>, CMPError> {
+        use crate::asn1::Encode;
+        let mut header = self.header.clone();
+        header.protection_alg = None;
+        let capacity = self.message(header, None).encoded_len()?;
+        crate::operator::written(capacity, |out| self.encode_out(out))
+    }
+
     /// Signs the header and body with `signer` (RFC 9810 Section 5.1.3.3), whose algorithm
     /// becomes `protectionAlg`, and writes the DER `PKIMessage` into the front of `out`,
     /// zeroized first and left so on every error, returning its length. `out` must hold the

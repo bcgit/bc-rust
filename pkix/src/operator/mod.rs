@@ -25,6 +25,7 @@ pub mod kem;
 pub mod key_agree;
 #[cfg(feature = "mac")]
 pub mod mac;
+mod named_signature;
 pub mod oid;
 #[cfg(feature = "pbe")]
 pub mod pbe;
@@ -40,7 +41,10 @@ pub use algorithm::PKIXSignatureAlgorithm;
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 pub use any_private_key::{AnyKeySigner, AnyPrivateKey};
-pub use credential::{Credential, CredentialStore, PrivateKeyHandle, StreamingPrivateKeyHandle};
+pub use credential::{
+    Credential, CredentialStore, HandleSigner, PrivateKeyHandle, StreamingPrivateKeyHandle,
+    default_signature_algorithm,
+};
 pub use encryption::{
     AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStream, AEADEncryptStreamKey,
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAEADDecryptor,

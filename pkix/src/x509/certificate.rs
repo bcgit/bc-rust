@@ -423,6 +423,16 @@ impl Time {
     }
 }
 
+/// `2026-12-14 10:30:05Z`, as [`UTCTime`]'s and [`GeneralizedTime`]'s.
+impl core::fmt::Display for Time {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Time::UTCTime(t) => core::fmt::Display::fmt(t, f),
+            Time::GeneralTime(t) => core::fmt::Display::fmt(t, f),
+        }
+    }
+}
+
 /// `AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY DEFINED BY
 /// algorithm OPTIONAL }` (RFC 5280 Section 4.1.1.2).
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
@@ -474,5 +484,43 @@ impl SubjectPublicKeyInfo<'_> {
     /// As [`SubjectPublicKey::from_spki`].
     pub fn public_key<K: SubjectPublicKey>(&self) -> Result<K, PKIXError> {
         K::from_spki(self)
+    }
+}
+
+/// The leftmost 160 bits of `H` over `key`.
+#[cfg(feature = "digest")]
+fn leftmost_160_bits<H: bouncycastle_core::traits::HashOneShot>(key: &[u8]) -> [u8; 20] {
+    let mut digest = [0u8; 64];
+    H::hash_out(key, &mut digest);
+    // A hash here is of 20 octets or more.
+    digest.first_chunk::<20>().copied().unwrap_or([0; 20])
+}
+
+/// Key identifiers made from the key, for a subject key identifier extension and the
+/// authority key identifier of what the key signs. Each is a hash of "the value of the BIT
+/// STRING subjectPublicKey (excluding the tag, length, and number of unused bits)": the
+/// octets as they stand, the last with its unused bits, which every key form here has none
+/// of.
+#[cfg(feature = "digest")]
+impl SubjectPublicKeyInfo<'_> {
+    /// The 160-bit SHA-1 hash of the key, RFC 5280 Section 4.2.1.2's method (1). SHA-1 is
+    /// an identifier here, not a security use.
+    pub fn key_identifier(&self) -> [u8; 20] {
+        leftmost_160_bits::<bouncycastle_digest::sha1::SHA1>(self.subject_public_key.data())
+    }
+
+    /// The leftmost 160 bits of the SHA-256 hash of the key, RFC 7093 Section 2's method 1.
+    pub fn key_identifier_sha256(&self) -> [u8; 20] {
+        leftmost_160_bits::<bouncycastle_digest::sha2::SHA256>(self.subject_public_key.data())
+    }
+
+    /// The leftmost 160 bits of the SHA-384 hash of the key, RFC 7093 Section 2's method 2.
+    pub fn key_identifier_sha384(&self) -> [u8; 20] {
+        leftmost_160_bits::<bouncycastle_digest::sha2::SHA384>(self.subject_public_key.data())
+    }
+
+    /// The leftmost 160 bits of the SHA-512 hash of the key, RFC 7093 Section 2's method 3.
+    pub fn key_identifier_sha512(&self) -> [u8; 20] {
+        leftmost_160_bits::<bouncycastle_digest::sha2::SHA512>(self.subject_public_key.data())
     }
 }

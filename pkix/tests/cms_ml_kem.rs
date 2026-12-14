@@ -2,6 +2,7 @@
 //! 9936 Appendix C yields the content-encryption key the appendix states, enveloped-data
 //! messages built here open here, and what must be refused is.
 
+use bouncycastle_core::kem_key::DecapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{KeyPairFromSeed, KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
@@ -16,8 +17,7 @@ use bouncycastle_pkix::operator::aes::{
     AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::kem::{
-    KEM_AESKeyUnwrapper, KEM_AESKeyWrapper, KEMPrivateKey, KEMPublicKey, KEMUnwrapPolicy,
-    MAX_UKM_LEN,
+    KEM_AESKeyUnwrapper, KEM_AESKeyWrapper, KEMPublicKey, KEMUnwrapPolicy, MAX_UKM_LEN,
 };
 use bouncycastle_pkix::operator::{
     KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper, KeySigner, oid as operator_oid,
@@ -163,7 +163,8 @@ fn rfc9936_appendix_c_recipient_unwraps() {
     assert_eq!(&key[..len], hex("C5153005588269A0A59F3C01943FDD56"));
 
     // The appendix's shared secret, from the ciphertext.
-    let shared_secret = sk.decaps(info.kemct.as_bytes()).unwrap();
+    let kemct: &[u8; 768] = info.kemct.as_bytes().try_into().unwrap();
+    let shared_secret = DecapsulatingKey::decaps(&sk, kemct, ()).unwrap();
     assert_eq!(
         bouncycastle_core::key_material::KeyMaterialTrait::ref_to_bytes(&shared_secret),
         hex("7DF12D412AE299A24FDE6D7C3BB8E3194C80AD3C733DCF2775E09FE8BEDB86D8")

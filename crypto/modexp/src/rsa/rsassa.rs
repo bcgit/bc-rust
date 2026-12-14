@@ -67,6 +67,10 @@ pub trait RSASignatureAlgorithm:
 
 /// An RSA signature algorithm whose encoding takes nothing but the hash: RSASSA-PKCS1-v1_5. Its
 /// keys sign through [`DeterministicSigningKey`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an RSA signature algorithm that signs without drawing randomness, so its keys are not `DeterministicSigningKey`s",
+    note = "an algorithm that draws a salt (RSASSA-PSS, unless its parameters have none) has keys that sign through `SigningKey`: `create_signer(ctx, rng)`, and in `bouncycastle-pkix` `KeySigner::new(&key, rng)`"
+)]
 pub trait RSADeterministicSignatureAlgorithm: RSASignatureAlgorithm {
     /// EMSA-PKCS1-v1_5-ENCODE of the message hash.
     ///
@@ -77,6 +81,10 @@ pub trait RSADeterministicSignatureAlgorithm: RSASignatureAlgorithm {
 
 /// An RSA signature algorithm whose encoding takes a salt: RSASSA-PSS under salted parameters.
 /// Its keys sign through [`SigningKey`], the salt drawn from the RNG when the signer is made.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an RSA signature algorithm that draws randomness, so its keys are not `SigningKey`s",
+    note = "RSASSA-PKCS1-v1_5 draws nothing: its keys sign through `DeterministicSigningKey`, `create_signer_deterministic(ctx)`, and in `bouncycastle-pkix` `DeterministicKeySigner::new(&key)`"
+)]
 pub trait RSARandomizedSignatureAlgorithm: RSASignatureAlgorithm {
     /// The salt length in bytes, at most 64 (`MAX_HASH_LEN`, the signer's buffer).
     const SALT_LEN: usize;

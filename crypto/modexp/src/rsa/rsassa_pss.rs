@@ -75,7 +75,8 @@ where
 
 /// What EMSA-PSS is parameterized by beyond its hash `H` (RFC 8017 §9.1): the mask generation
 /// function and the salt length. Implemented by [`Conventional`], [`MGF1`] and [`NoSalt`]; a
-/// caller may implement it for a mask of its own.
+/// caller may implement it for a mask of its own, with [`SaltedPSS`] or [`UnsaltedPSS`] beside
+/// it, which is what gives a key over the parameters its signing trait.
 pub trait PSSParams<H: HashAlgParams> {
     /// `sLen`, the salt length in bytes; at most 64 (`MAX_HASH_LEN`, the signer's buffer).
     const SALT_LEN: usize;
@@ -87,9 +88,19 @@ pub trait PSSParams<H: HashAlgParams> {
 }
 
 /// The parameters whose salt is drawn: a key over them signs through `SigningKey`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `SaltedPSS`, the marker of RSASSA-PSS parameters whose salt is drawn, so a key over it is not a `SigningKey`",
+    note = "a key over parameters with no salt (`NoSalt`, which is `UnsaltedPSS`) signs through `DeterministicSigningKey`: `create_signer_deterministic(ctx)`, and in `bouncycastle-pkix` `DeterministicKeySigner::new(&key)`",
+    note = "a caller's own parameters implement `SaltedPSS` or `UnsaltedPSS` beside `PSSParams`"
+)]
 pub trait SaltedPSS {}
 
 /// The parameters with no salt: a key over them signs through `DeterministicSigningKey`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not `UnsaltedPSS`, the marker of RSASSA-PSS parameters with no salt, so a key over it is not a `DeterministicSigningKey`",
+    note = "a key over parameters whose salt is drawn (`Conventional` and `MGF1`, which are `SaltedPSS`) signs through `SigningKey`: `create_signer(ctx, rng)`, and in `bouncycastle-pkix` `KeySigner::new(&key, rng)`",
+    note = "a caller's own parameters implement `SaltedPSS` or `UnsaltedPSS` beside `PSSParams`"
+)]
 pub trait UnsaltedPSS {}
 
 /// The hash's conventional parameters ([`PSSHash`]): MGF1 over the message hash and a salt one

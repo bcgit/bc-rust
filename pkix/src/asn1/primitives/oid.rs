@@ -52,7 +52,7 @@ const fn validate_components(mut bytes: &[u8]) -> Result<(), ValueError> {
 /// An OBJECT IDENTIFIER, borrowing its validated encoding.
 ///
 /// Equality, ordering and hashing compare encodings, so ordering is not numeric arc order.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct OID<'a> {
     bytes: &'a [u8],
 }
@@ -113,6 +113,13 @@ impl fmt::Display for OID<'_> {
     }
 }
 
+/// The dotted form under the type's name: `OID(1.2.840.113549.1.1.11)`.
+impl fmt::Debug for OID<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "OID({self})")
+    }
+}
+
 fn write_arcs(f: &mut fmt::Formatter<'_>, arcs: Arcs<'_>) -> fmt::Result {
     for (i, arc) in arcs.enumerate() {
         if i > 0 {
@@ -166,7 +173,7 @@ impl<'a> ContentCodec<'a> for OID<'a> {
 }
 
 /// A RELATIVE-OID.
-#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RelativeOID<'a> {
     bytes: &'a [u8],
 }
@@ -199,6 +206,13 @@ impl<'a> RelativeOID<'a> {
 impl fmt::Display for RelativeOID<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_arcs(f, self.arcs())
+    }
+}
+
+/// The dotted form under the type's name: `RelativeOID(8571.2)`.
+impl fmt::Debug for RelativeOID<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "RelativeOID({self})")
     }
 }
 

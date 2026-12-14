@@ -840,6 +840,8 @@ where
         wrapped: &[u8],
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
+        // Nothing stale is left where a key is looked for, whichever way this returns.
+        out.fill(0);
         // "In all cases the parameters field MUST be absent."
         if *algorithm != KeyWrapper::algorithm_identifier(self) {
             return Err(PKIXError::AlgorithmMismatch);

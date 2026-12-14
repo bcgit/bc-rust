@@ -2,13 +2,13 @@
 //! the registration controls RFC 9810 adds): the request a certificate management protocol
 //! carries, on [`crate::asn1`], with its proof of possession.
 //!
-//! A requester fills in a [`CertTemplate`], adds controls from a [`ControlsBuilder`], and
-//! has a [`CertReqMsgBuilder`] write the [`CertReqMsg`] with the proof that fits the key: a
-//! signature for a signing key, in one of the three forms of RFC 4211 Section 4.1, or one
-//! of the [`POPOPrivKey`] forms given whole. A CA or RA reads the message with
-//! [`CertReqMsg::from_der`] and checks a signature proof with
-//! [`CertReqMsg::verify_pop_signature`]. The protocol around the request is what
-//! authenticates the requester.
+//! A requester fills in a [`CertTemplate`], adds controls from a [`ControlsBuilder`] and
+//! registration information from a [`RegInfoBuilder`], and has a [`CertReqMsgBuilder`]
+//! write the [`CertReqMsg`] with the proof that fits the key: a signature for a signing
+//! key, in one of the three forms of RFC 4211 Section 4.1, or one of the [`POPOPrivKey`]
+//! forms given whole. A CA or RA reads the message with [`CertReqMsg::from_der`] and checks
+//! a signature proof with [`CertReqMsg::verify_pop_signature`]. The protocol around the
+//! request is what authenticates the requester.
 //!
 //! # Usage Examples
 //!
@@ -67,6 +67,7 @@
 //! | `CertTemplate` | 544 |
 //! | `ProofOfPossession` | 456 |
 //! | `Controls` | 80 |
+//! | `RegInfo` | 80 |
 //!
 //! A message is decoded in place and borrows from its encoding; a builder holds the request
 //! and encodes into the caller's buffer, which for a signed request also needs the signer's
@@ -101,6 +102,7 @@ mod error;
 mod messages;
 pub mod oid;
 mod pop;
+mod reg_info;
 
 pub use controls::{
     CertId, Controls, ControlsBuilder, EncKeyIdentifier, EncKeyWithID, EncryptedKey,
@@ -116,3 +118,4 @@ pub use pop::{
     AuthInfo, PKMACValue, POPOPrivKey, POPOSigningKey, POPOSigningKeyInput, ProofOfPossession,
     SubsequentMessage,
 };
+pub use reg_info::{RegInfo, RegInfoBuilder};

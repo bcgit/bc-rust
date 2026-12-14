@@ -173,6 +173,37 @@ fn what_is_a_name_to_look_for() {
     }
 }
 
+/// A name refused says why: its length first, then a wildcard, then its labels.
+#[test]
+fn a_refused_name_says_why() {
+    const LENGTH: &str = "a DNS name of 1 to 253 characters";
+    const WILDCARD: &str = "a wildcard is for a certificate's names, not the name looked for";
+    const LABELS: &str = "labels of letters, digits and inner hyphens, 1 to 63 characters each";
+    let long_with_wildcard = "*.".to_owned() + &["a".repeat(63).as_str(); 4].join(".");
+    assert!(long_with_wildcard.len() > 253);
+    for (name, reason) in [
+        ("*.example.com", WILDCARD),
+        ("a.*.example.com", WILDCARD),
+        ("w*.example.com", WILDCARD),
+        ("*", WILDCARD),
+        ("*.", WILDCARD),
+        ("example.*", WILDCARD),
+        // A wildcard is reported ahead of what else is wrong with the labels.
+        ("*.under_score.example.com", WILDCARD),
+        ("under_score.example.com", LABELS),
+        ("-x.example.com", LABELS),
+        (long_with_wildcard.as_str(), LENGTH),
+        ("", LENGTH),
+    ] {
+        assert_eq!(DNSName::new(name), Err(PKIXError::InvalidServerName(reason)), "{name:?}");
+        assert_eq!(
+            ServerName::new(name).map(|_| ()),
+            Err(PKIXError::InvalidServerName(reason)),
+            "{name:?}"
+        );
+    }
+}
+
 /// A certificate with no extensions, with extensions and no subjectAltName, and with one
 /// that does not decode.
 #[test]

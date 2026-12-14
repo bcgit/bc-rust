@@ -15,7 +15,7 @@ use bouncycastle_ec::x25519::{X25519, X25519PrivateKey};
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::OctetString;
 use bouncycastle_pkix::cms::{
-    ContentInfo, EnvelopedDataBuilder, Recipient, RecipientInfo, SignerIdentifier,
+    CMSError, ContentInfo, EnvelopedDataBuilder, Recipient, RecipientInfo, SignerIdentifier,
 };
 use bouncycastle_pkix::operator::KeyAgreeKeyWrapper;
 use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
@@ -29,6 +29,9 @@ use bouncycastle_rng::DefaultRNG;
 
 const CONTENT: &[u8] = b"enveloped for a key that never leaves the token";
 const UKM: &[u8] = b"user keying material";
+
+/// The trait is dyn-compatible; compiling this is the assertion.
+const _: fn(&dyn KeyAgreePrivateKey) = |_| {};
 
 /// What the token was asked for: the derivation, its hash, its salt and its info.
 #[derive(Debug, PartialEq)]
@@ -102,7 +105,7 @@ fn message(wrapper: &impl KeyAgreeKeyWrapper) -> Vec<u8> {
     message
 }
 
-fn open<K: KeyAgreePrivateKey>(message: &[u8], token: &TokenKey<K>) -> Vec<u8> {
+fn open<K: KeyAgreePrivateKey + ?Sized>(message: &[u8], token: &K) -> Vec<u8> {
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
     let info = ContentInfo::from_ber(message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
@@ -173,4 +176,37 @@ fn an_x25519_token_key_opens_a_message() {
     assert!(ends_with_kek_bits(&with_ukm.info, 128));
     assert_eq!(without.salt, None);
     assert!(ends_with_kek_bits(&without.info, 128));
+}
+
+/// One list of trait objects holds keys of different algorithms, a key in the library and
+/// one in a token, and the unwrapper takes each as it is.
+#[test]
+fn keys_open_messages_as_trait_objects() {
+    let mut rng = DefaultRNG::default();
+    let (ec_pk, ec_sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
+    let (x_pk, x_sk) = X25519PrivateKey::generate(&mut rng).unwrap();
+    let token = TokenKey { inside: x_sk.clone(), requests: RefCell::new(Vec::new()) };
+    let ec = ECDHKeyWrapper::<P256, SHA256, 16>::new(&ec_pk, &mut rng).unwrap();
+    let x = XDHKeyWrapper::<X25519, XDH_HKDF<SHA384>, 32>::new(&x_pk, &mut rng).unwrap();
+    let (to_ec, to_x) = (message(&ec), message(&x.with_ukm(UKM)));
+
+    let keys: [(&dyn KeyAgreePrivateKey, &[u8]); 3] =
+        [(&ec_sk, &to_ec), (&x_sk, &to_x), (&token, &to_x)];
+    for (key, message) in keys {
+        assert_eq!(open(message, key), CONTENT);
+    }
+    assert_eq!(token.requests.borrow().len(), 1);
+
+    // A key of another algorithm is refused whichever way it is held.
+    let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
+    let info = ContentInfo::from_ber(&to_ec, &mut []).unwrap();
+    let enveloped = info.enveloped_data().unwrap();
+    let recipient = enveloped.recipient_for(&rid).unwrap();
+    let other: &dyn KeyAgreePrivateKey = &x_sk;
+    let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(other);
+    let provider = AESInputDecryptorProvider::new();
+    assert_eq!(
+        enveloped.decrypt_out(&recipient, &unwrapper, &provider, &mut [0u8; 1024]),
+        Err(CMSError::X509(PKIXError::AlgorithmMismatch))
+    );
 }

@@ -11,7 +11,9 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_pkix::asn1::Int;
-use bouncycastle_pkix::crmf::{AuthInfo, CRMFError, CertReqMsg, CertReqMsgBuilder, CertTemplate};
+use bouncycastle_pkix::crmf::{
+    AuthInfo, CRMFError, CertReqMsg, CertReqMsgBuilder, CertTemplate, RegInfoBuilder,
+};
 use bouncycastle_pkix::operator::mac::{PasswordBasedMACCalculator, PasswordMACVerifierProvider};
 use bouncycastle_pkix::operator::{AnyKeyVerifierProvider, KeySigner};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -57,7 +59,14 @@ fn requests_made_here_verify_with_bc_java() {
     let mut out = [0u8; 1024];
 
     let full = CertTemplate::new().with_subject(subject).with_public_key(public_key.clone());
-    let with_subject = CertReqMsgBuilder::new(id.clone(), full)
+    let mut reg_info = [0u8; 64];
+    let reg_info =
+        RegInfoBuilder::new(&mut reg_info).with_utf8_pairs("version?1%").finish().unwrap();
+    let with_subject = CertReqMsgBuilder::new(id.clone(), full.clone())
+        .sign(KeySigner::new(&sk, &mut rng).unwrap())
+        .unwrap();
+    let with_reg_info = CertReqMsgBuilder::new(id.clone(), full)
+        .with_reg_info(reg_info)
         .sign(KeySigner::new(&sk, &mut rng).unwrap())
         .unwrap();
 
@@ -86,6 +95,7 @@ fn requests_made_here_verify_with_bc_java() {
     };
     let Some(first) = verdict(&with_subject, None) else { return };
     assert_eq!(first, "valid");
+    assert_eq!(verdict(&with_reg_info, None).unwrap(), "valid");
     assert_eq!(verdict(&with_sender, None).unwrap(), "valid");
     assert_eq!(verdict(&with_mac, Some(PASSWORD)).unwrap(), "valid");
     assert_eq!(verdict(&with_mac, Some("another secret")).unwrap(), "invalid");

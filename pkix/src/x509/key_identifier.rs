@@ -1,5 +1,6 @@
 //! The authority key identifier extension (RFC 5280 Sections 4.2.1.1 and 5.2.1). The subject
-//! key identifier (Section 4.2.1.2) is an OCTET STRING and has no type of its own.
+//! key identifier (Section 4.2.1.2) is an OCTET STRING and has no type of its own; one is
+//! made from a key by `SubjectPublicKeyInfo::key_identifier` and its SHA-2 forms.
 
 use crate::PKIXError;
 use crate::asn1::{Asn1, Int, OctetString, encode_to_slice};

@@ -3,7 +3,7 @@
 
 use core::mem::size_of;
 
-use bouncycastle_pkix::crmf::{CertReqMsg, CertTemplate, Controls, ProofOfPossession};
+use bouncycastle_pkix::crmf::{CertReqMsg, CertTemplate, Controls, ProofOfPossession, RegInfo};
 
 #[test]
 #[cfg(target_pointer_width = "64")]
@@ -12,4 +12,5 @@ fn decoded_type_sizes() {
     assert_eq!(size_of::<CertTemplate<'_>>(), 544);
     assert_eq!(size_of::<ProofOfPossession<'_>>(), 456);
     assert_eq!(size_of::<Controls<'_>>(), 80);
+    assert_eq!(size_of::<RegInfo<'_>>(), 80);
 }
