@@ -21,7 +21,7 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// An EdDSA public key as [`EdDSAVerifierProvider`] uses it: [`Ed25519PublicKey`] or
+/// An EdDSA public key as [`OneShotKeyVerifierProvider`] uses it: [`Ed25519PublicKey`] or
 /// [`Ed448PublicKey`].
 pub trait EdDSAPublicKey: sealed::Sealed {
     /// The key's algorithm, which names its signatures too, with no parameters (RFC 8410
@@ -160,8 +160,8 @@ pub fn shake256_512_as(
 ///
 /// ```
 /// use bouncycastle_core::traits::KeyPairGenerator;
-/// use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
-/// use bouncycastle_pkix::operator::eddsa::EdDSAVerifierProvider;
+/// use bouncycastle_ec::ed25519::Ed25519PrivateKey;
+/// use bouncycastle_pkix::operator::eddsa::OneShotKeyVerifierProvider;
 /// use bouncycastle_pkix::operator::{
 ///     ContentSigner, ContentVerifier, ContentVerifierProvider, OneShotKeySigner,
 /// };
@@ -169,14 +169,14 @@ pub fn shake256_512_as(
 ///
 /// let (pk, sk) = Ed25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
 /// let mut message = [0u8; 64];
-/// let mut signer = OneShotKeySigner::<Ed25519, _, 64>::new(&sk, &mut message);
+/// let mut signer = OneShotKeySigner::new(&sk, &mut message);
 /// signer.do_update(b"to be ");
 /// signer.do_update(b"signed");
 /// let algorithm = signer.algorithm_identifier();
 /// let mut value = [0u8; 64];
 /// let len = signer.do_final_out(&mut value).unwrap();
 ///
-/// let provider = EdDSAVerifierProvider::new(&pk);
+/// let provider = OneShotKeyVerifierProvider::new(&pk);
 /// let mut verifier = provider.verifier(&algorithm, &value[..len]).unwrap();
 /// verifier.do_update(b"to be signed");
 /// verifier.do_verify_final().unwrap();
@@ -187,27 +187,27 @@ pub fn shake256_512_as(
 /// ```compile_fail,E0277
 /// use bouncycastle_ec::ed25519::Ed25519PublicKey;
 /// use bouncycastle_pkix::operator::OnePassVerifierProvider;
-/// use bouncycastle_pkix::operator::eddsa::EdDSAVerifierProvider;
+/// use bouncycastle_pkix::operator::eddsa::OneShotKeyVerifierProvider;
 ///
 /// fn one_pass<P: OnePassVerifierProvider>(_: &P) {}
-/// fn of(provider: &EdDSAVerifierProvider<'_, Ed25519PublicKey>) {
+/// fn of(provider: &OneShotKeyVerifierProvider<'_, Ed25519PublicKey>) {
 ///     one_pass(provider);
 /// }
 /// ```
-pub struct EdDSAVerifierProvider<'k, K: EdDSAPublicKey> {
+pub struct OneShotKeyVerifierProvider<'k, K: EdDSAPublicKey> {
     pk: &'k K,
 }
 
-impl<'k, K: EdDSAPublicKey> EdDSAVerifierProvider<'k, K> {
+impl<'k, K: EdDSAPublicKey> OneShotKeyVerifierProvider<'k, K> {
     /// A provider over `pk`.
     pub fn new(pk: &'k K) -> Self {
-        EdDSAVerifierProvider { pk }
+        OneShotKeyVerifierProvider { pk }
     }
 }
 
-impl<'k, K: EdDSAPublicKey> ContentVerifierProvider for EdDSAVerifierProvider<'k, K> {
+impl<'k, K: EdDSAPublicKey> ContentVerifierProvider for OneShotKeyVerifierProvider<'k, K> {
     type Verifier<'p>
-        = EdDSAVerifier<'k, K>
+        = OneShotKeyVerifier<'k, K>
     where
         Self: 'p;
 
@@ -216,7 +216,7 @@ impl<'k, K: EdDSAPublicKey> ContentVerifierProvider for EdDSAVerifierProvider<'k
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'p [u8],
     ) -> Result<Self::Verifier<'p>, PKIXError> {
-        EdDSAVerifier::new(self.pk, algorithm, value)
+        OneShotKeyVerifier::new(self.pk, algorithm, value)
     }
 
     fn content_digest_out(
@@ -229,12 +229,12 @@ impl<'k, K: EdDSAPublicKey> ContentVerifierProvider for EdDSAVerifierProvider<'k
     }
 }
 
-/// The [`ContentVerifier`] an [`EdDSAVerifierProvider`] hands out.
-pub struct EdDSAVerifier<'k, K: EdDSAPublicKey + 'k> {
+/// The [`ContentVerifier`] an [`OneShotKeyVerifierProvider`] hands out.
+pub struct OneShotKeyVerifier<'k, K: EdDSAPublicKey + 'k> {
     verifier: K::Verifier<'k>,
 }
 
-impl<'k, K: EdDSAPublicKey> EdDSAVerifier<'k, K> {
+impl<'k, K: EdDSAPublicKey> OneShotKeyVerifier<'k, K> {
     /// `pk`'s verifier of `value`, when `algorithm` is the key's with no parameters.
     pub(crate) fn new(
         pk: &'k K,
@@ -248,11 +248,11 @@ impl<'k, K: EdDSAPublicKey> EdDSAVerifier<'k, K> {
         let verifier = pk.verifier_for(value).map_err(|_| {
             SignatureError::DecodingError("the signature value is not the algorithm's length")
         })?;
-        Ok(EdDSAVerifier { verifier })
+        Ok(OneShotKeyVerifier { verifier })
     }
 }
 
-impl<K: EdDSAPublicKey> ContentVerifier for EdDSAVerifier<'_, K> {
+impl<K: EdDSAPublicKey> ContentVerifier for OneShotKeyVerifier<'_, K> {
     fn do_update(&mut self, data: &[u8]) {
         K::update(&mut self.verifier, data);
     }

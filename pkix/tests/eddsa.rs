@@ -20,7 +20,7 @@ use bouncycastle_pkix::asn1::{
 };
 use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignedDataBuilder, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::eddsa::{
-    EdDSAPublicKey, EdDSAVerifierProvider, shake256_512_as, shake256_len_512,
+    EdDSAPublicKey, OneShotKeyVerifierProvider, shake256_512_as, shake256_len_512,
 };
 use bouncycastle_pkix::operator::{
     AnyKeyVerifierProvider, ContentSigner, ContentVerifier, ContentVerifierProvider,
@@ -97,7 +97,7 @@ fn the_examples_of_rfc_8410() {
     let der = common::pem_block(RFC_CERTIFICATE, "CERTIFICATE");
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.signature_algorithm, AlgorithmIdentifier::new(x509_oid::ID_ED25519));
-    certificate.verify_signature(&EdDSAVerifierProvider::new(&public)).unwrap();
+    certificate.verify_signature(&OneShotKeyVerifierProvider::new(&public)).unwrap();
 }
 
 /// OpenSSL's key is read with the public key OpenSSL gives for it and written as it was
@@ -123,7 +123,7 @@ where
     let der = data(&format!("{name}-cert"));
     let certificate = Certificate::from_der(&der).unwrap();
     assert_eq!(certificate.tbs().subject_public_key_info, spki_of(&public_der));
-    certificate.verify_signature(&EdDSAVerifierProvider::new(&public)).unwrap();
+    certificate.verify_signature(&OneShotKeyVerifierProvider::new(&public)).unwrap();
     let any = AnyKeyVerifierProvider::from_certificate(&certificate).unwrap();
     certificate.verify_signature(&any).unwrap();
 
@@ -135,7 +135,7 @@ where
     for bad in [bad_signature, bad_tbs] {
         let certificate = Certificate::from_der(&bad).unwrap();
         for result in [
-            certificate.verify_signature(&EdDSAVerifierProvider::new(&public)),
+            certificate.verify_signature(&OneShotKeyVerifierProvider::new(&public)),
             certificate.verify_signature(&any),
         ] {
             let failed = SignatureError::SignatureVerificationFailed;
@@ -220,7 +220,7 @@ where
     assert_eq!(grown, certificate.tbs_raw());
     assert_eq!(certificate.signature_algorithm, AlgorithmIdentifier::new(PK::ALGORITHM));
     assert_eq!(certificate.signature_value.data().len(), SIG_LEN);
-    certificate.verify_signature(&EdDSAVerifierProvider::new(pk)).unwrap();
+    certificate.verify_signature(&OneShotKeyVerifierProvider::new(pk)).unwrap();
     let any = AnyKeyVerifierProvider::from_certificate(&certificate).unwrap();
     certificate.verify_signature(&any).unwrap();
     // Not with the value after what is signed, which the algorithm cannot do.
@@ -253,10 +253,10 @@ where
     let signer = message.signers().next().unwrap().unwrap();
     assert_eq!(signer.digest_algorithm, A::digest_algorithm_identifier().unwrap());
     assert_eq!(signer.signature_algorithm, AlgorithmIdentifier::new(PK::ALGORITHM));
-    message.verify_signer(&signer, &EdDSAVerifierProvider::new(pk)).unwrap();
+    message.verify_signer(&signer, &OneShotKeyVerifierProvider::new(pk)).unwrap();
     message.verify_signer(&signer, &any).unwrap();
     assert_eq!(
-        signer.verify::<SHA256, _>(&oid::ID_DATA, content, &EdDSAVerifierProvider::new(pk)),
+        signer.verify::<SHA256, _>(&oid::ID_DATA, content, &OneShotKeyVerifierProvider::new(pk)),
         Err(CMSError::DigestAlgorithmMismatch)
     );
 
@@ -270,8 +270,8 @@ where
     let message = ContentInfo::from_ber(&out[..len], &mut []).unwrap().signed_data().unwrap();
     let signer = message.signers().next().unwrap().unwrap();
     assert_eq!(signer.digest_algorithm, digest_identifier::<H>().unwrap());
-    signer.verify::<H, _>(&oid::ID_DATA, content, &EdDSAVerifierProvider::new(pk)).unwrap();
-    message.verify_signer(&signer, &EdDSAVerifierProvider::new(pk)).unwrap();
+    signer.verify::<H, _>(&oid::ID_DATA, content, &OneShotKeyVerifierProvider::new(pk)).unwrap();
+    message.verify_signer(&signer, &OneShotKeyVerifierProvider::new(pk)).unwrap();
     message.verify_signer(&signer, &any).unwrap();
 
     let mut bad = out[..len].to_vec();
@@ -304,7 +304,7 @@ fn what_the_signer_writes_and_the_provider_serves() {
     assert_eq!(value, sk.sign_deterministic(b"in two pieces", &[]).unwrap());
     pk.verify(b"in two pieces", &[], &value).unwrap();
 
-    let provider = EdDSAVerifierProvider::new(&pk);
+    let provider = OneShotKeyVerifierProvider::new(&pk);
     let ed448 = AlgorithmIdentifier::new(x509_oid::ID_ED448);
     let mut verifier = provider.verifier(&ed448, &value).unwrap();
     verifier.do_update(b"in two pieces");

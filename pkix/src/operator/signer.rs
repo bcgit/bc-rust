@@ -360,15 +360,15 @@ where
 /// algorithm that cannot take its message in pieces, as Ed25519 and Ed448 cannot: what is
 /// signed is gathered in the caller's `scratch` and signed at the end, with the empty
 /// context. `scratch` must hold everything the structure signs, a `TBSCertificate` or a
-/// CMS signer's attributes; [`EdDSAVerifierProvider`](crate::operator::eddsa::EdDSAVerifierProvider)
+/// CMS signer's attributes; [`OneShotKeyVerifierProvider`](crate::operator::eddsa::OneShotKeyVerifierProvider)
 /// has an example.
 ///
 /// ```
-/// # use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
+/// # use bouncycastle_ec::ed25519::Ed25519PrivateKey;
 /// # use bouncycastle_pkix::operator::{KeySigner, OneShotKeySigner};
 /// # use bouncycastle_rng::DefaultRNG;
 /// fn signer(sk: &Ed25519PrivateKey, rng: &mut DefaultRNG, scratch: &mut [u8]) {
-///     let _ = OneShotKeySigner::<Ed25519, _, 64>::new(sk, scratch);
+///     let _ = OneShotKeySigner::new(sk, scratch);
 /// }
 /// ```
 pub struct OneShotKeySigner<'k, 'b, A, K, const SIG_LEN: usize>

@@ -26,7 +26,7 @@ use bouncycastle_pkix::cms::{
     CMSError, ContentInfo, EncodedAttribute, SignedDataStreamReader, SignerAttributes,
     SignerIdentifier, SignerInfo, StreamEvent, oid as cms_oid, sign_data, sign_data_out,
 };
-use bouncycastle_pkix::operator::eddsa::EdDSAVerifierProvider;
+use bouncycastle_pkix::operator::eddsa::OneShotKeyVerifierProvider;
 use bouncycastle_pkix::operator::{
     ContentSigner, ContentVerifierProvider, DeterministicKeySigner, KeySigner, KeyVerifierProvider,
     OneShotKeySigner, WithDigest,
@@ -176,7 +176,7 @@ fn signers_without_parameters_are_not_protected() {
     signer_of(&sign_data(CONTENT, &sid, None, signer()).unwrap(), &provider, assert_unprotected);
 
     let (pk, sk) = Ed25519PrivateKey::generate(&mut rng).unwrap();
-    let provider = EdDSAVerifierProvider::new(&pk);
+    let provider = OneShotKeyVerifierProvider::new(&pk);
     let (mut gathered, mut again) = ([0u8; 512], [0u8; 512]);
     let signer = OneShotKeySigner::<Ed25519, _, 64>::new(&sk, &mut gathered);
     assert_eq!(signer.algorithm_identifier().parameters, None);

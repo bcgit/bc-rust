@@ -5,7 +5,7 @@ use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_ec::P256;
 use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
 use bouncycastle_ec::ed25519::Ed25519PrivateKey;
-use bouncycastle_pkix::operator::eddsa::EdDSAVerifierProvider;
+use bouncycastle_pkix::operator::eddsa::OneShotKeyVerifierProvider;
 use bouncycastle_pkix::operator::{
     ContentSigner, ContentVerifier, ContentVerifierProvider, KeySigner, KeyVerifierProvider,
     OneShotKeySigner,
@@ -59,7 +59,7 @@ fn a_one_shot_signer_gives_the_value_its_steps_give() {
 
     let mut scratch = [0u8; 32];
     let reference = OneShotKeySigner::new(&sk, &mut scratch);
-    verified(&EdDSAVerifierProvider::new(&pk), &reference, &value);
+    verified(&OneShotKeyVerifierProvider::new(&pk), &reference, &value);
     // A message the signer's scratch cannot hold is refused as its steps refuse it.
     let mut small = [0u8; 4];
     assert!(OneShotKeySigner::new(&sk, &mut small).sign(MESSAGE).is_err());

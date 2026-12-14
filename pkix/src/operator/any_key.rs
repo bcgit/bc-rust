@@ -34,7 +34,7 @@ use bouncycastle_core::traits::SignatureVerifier;
 use crate::PKIXError;
 use crate::asn1::OID;
 #[cfg(feature = "eddsa")]
-use crate::operator::eddsa::EdDSAVerifier;
+use crate::operator::eddsa::OneShotKeyVerifier;
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 use crate::operator::{
     ContentVerifier, ContentVerifierProvider, KeyOnePassVerifier, MAX_DIGEST_LEN, OnePassVerifier,
@@ -526,9 +526,9 @@ pub struct AnyKeyVerifier<'k>(WithValue<'k>);
 enum WithValue<'k> {
     Kept(Verifier<'k>, &'k [u8]),
     #[cfg(feature = "eddsa")]
-    Ed25519(EdDSAVerifier<'k, Ed25519PublicKey>),
+    Ed25519(OneShotKeyVerifier<'k, Ed25519PublicKey>),
     #[cfg(feature = "eddsa")]
-    Ed448(EdDSAVerifier<'k, Ed448PublicKey>),
+    Ed448(OneShotKeyVerifier<'k, Ed448PublicKey>),
 }
 
 impl ContentVerifier for AnyKeyVerifier<'_> {
@@ -890,9 +890,11 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         self.check_policy(algorithm)?;
         Ok(AnyKeyVerifier(match &self.keys {
             #[cfg(feature = "eddsa")]
-            Keys::Ed25519(key) => WithValue::Ed25519(EdDSAVerifier::new(key, algorithm, value)?),
+            Keys::Ed25519(key) => {
+                WithValue::Ed25519(OneShotKeyVerifier::new(key, algorithm, value)?)
+            }
             #[cfg(feature = "eddsa")]
-            Keys::Ed448(key) => WithValue::Ed448(EdDSAVerifier::new(key, algorithm, value)?),
+            Keys::Ed448(key) => WithValue::Ed448(OneShotKeyVerifier::new(key, algorithm, value)?),
             _ => WithValue::Kept(self.late_value_verifier(algorithm)?, value),
         }))
     }

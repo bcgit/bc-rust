@@ -4,6 +4,16 @@
 //! [`ContentVerifier`] for the algorithm a structure names. [`KeySigner`],
 //! [`DeterministicKeySigner`] and [`KeyVerifierProvider`] are the ones over `core`'s keys; a
 //! key held elsewhere (a token, a service) implements the traits itself.
+//!
+//! Which to use:
+//!
+//! - To verify with the key a certificate or a `SubjectPublicKeyInfo` holds, of whichever
+//!   algorithm it is: `AnyKeyVerifierProvider`.
+//! - With a key of a known type: [`KeySigner`] and [`KeyVerifierProvider`], or
+//!   [`DeterministicKeySigner`] to sign without drawing. Ed25519 and Ed448 sign a whole
+//!   message and not a digest of it, so theirs are [`OneShotKeySigner`], which gathers what
+//!   is signed, and `OneShotKeyVerifierProvider`.
+//! - With a key in a store or on a token: [`HandleSigner`] over its [`PrivateKeyHandle`].
 
 #[cfg(feature = "aes")]
 pub mod aes;
@@ -47,6 +57,8 @@ pub use credential::{
     Credential, CredentialStore, HandleSigner, PrivateKeyHandle, StreamingPrivateKeyHandle,
     default_signature_algorithm,
 };
+#[cfg(feature = "eddsa")]
+pub use eddsa::{OneShotKeyVerifier, OneShotKeyVerifierProvider};
 pub use encryption::{
     AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStream, AEADEncryptStreamKey,
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, InputAEADDecryptor,

@@ -563,7 +563,7 @@ fn the_writer_and_the_reader_digest_the_content() {
 fn edwards_curve_signers_stream() {
     use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey};
     use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
-    use bouncycastle_pkix::operator::eddsa::{EdDSAVerifierProvider, shake256_len_512};
+    use bouncycastle_pkix::operator::eddsa::{OneShotKeyVerifierProvider, shake256_len_512};
     use bouncycastle_pkix::operator::{ContentSigner, OneShotKeySigner};
 
     let mut rng = DefaultRNG::default();
@@ -597,7 +597,8 @@ fn edwards_curve_signers_stream() {
     let len = writer.finish_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
 
-    let (p448, p25519) = (EdDSAVerifierProvider::new(&pk448), EdDSAVerifierProvider::new(&pk25519));
+    let (p448, p25519) =
+        (OneShotKeyVerifierProvider::new(&pk448), OneShotKeyVerifierProvider::new(&pk25519));
     let mut scratch = vec![0u8; 4096];
     let reader = read_to_end(&message, None, &mut scratch);
     let trailer = reader.trailer().unwrap();
