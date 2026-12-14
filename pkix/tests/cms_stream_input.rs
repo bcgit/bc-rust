@@ -57,10 +57,10 @@ fn authenticated_enveloped_data() {
     let mut rng = DefaultRNG::default();
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut scratch = vec![0u8; 8192];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
     let mut message = vec![0u8; content.len() + 512];
-    let len = builder.finish_out(&content, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(&content, &mut message).unwrap();
     message.truncate(len);
 
     let read = |message: &[u8], feed, capacity| -> io::Result<Vec<u8>> {
@@ -115,10 +115,10 @@ fn enveloped_data() {
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 8192];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
     let mut message = vec![0u8; 512 + encryptor.encrypted_len(content.len())];
-    let len = builder.finish_out(&content, encryptor, &mut message).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
+    let len = builder.finish_out(&content, &mut message).unwrap();
     message.truncate(len);
 
     for (feed, capacity) in deliveries() {

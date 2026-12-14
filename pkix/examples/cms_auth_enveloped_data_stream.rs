@@ -18,10 +18,10 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_pkix::cms::{
     AuthEnvelopedDataBuilder, AuthEnvelopedDataStreamReader, StreamInput, StreamOutput,
 };
+use bouncycastle_pkix::operator::AEADDecryptStreamKey;
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap,
+    AES256_GCMOutputEncryptor, AES256KeyWrap, AESInputDecryptorProvider,
 };
-use bouncycastle_pkix::operator::{AEADDecryptStreamKey, OutputAEADEncryptor};
 use bouncycastle_rng::DefaultRNG;
 
 /// How much content is handled at a time.
@@ -32,24 +32,24 @@ fn encrypt(
     mut content: impl Read,
     message: impl Write,
     key_id: &[u8],
-    key_wrap: &AESKeyWrap<32>,
+    key_wrap: &AES256KeyWrap,
 ) -> Result<(), Box<dyn Error>> {
     let mut rng = DefaultRNG::default();
     // The content-encryption key and nonce are drawn here, and the key is wrapped for
     // the recipient as it is added.
-    let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng)?;
+    let encryptor = AES256_GCMOutputEncryptor::new(&mut rng)?;
     let mut scratch = Vec::new();
-    let mut builder =
-        AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
-    builder.add_kek_recipient(key_id, key_wrap, &encryptor)?;
+    let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor)
+        .with_content_type_attribute();
+    builder.add_kek_recipient(key_id, key_wrap, &mut rng)?;
 
     // The cipher worker borrows its key, so the key is held here beside the writer.
-    let key = encryptor.stream_key()?;
+    let key = builder.stream_key()?;
 
     // The writer does no I/O: the output sends on what it produces. First everything
     // before the content: recipients, algorithm, and the start of the content.
     let mut output = StreamOutput::new(message);
-    let mut writer = builder.start_stream(&encryptor, &key, &mut output)?;
+    let mut writer = builder.start_stream(&key, &mut output)?;
 
     // The content, each piece encrypted into one segment of the message.
     let mut piece = vec![0u8; PIECE];
@@ -71,7 +71,7 @@ fn decrypt(
     message: impl Read,
     mut plaintext: impl Write,
     key_id: &[u8],
-    key_wrap: &AESKeyWrap<32>,
+    key_wrap: &AES256KeyWrap,
 ) -> Result<(), Box<dyn Error>> {
     // The reader does no I/O: the input reads the message for it, a piece at a time.
     // The scratch grows to hold the recipients and the attributes, not the content; a
@@ -106,7 +106,7 @@ fn run(dir: &Path) -> Result<(), Box<dyn Error>> {
 
     // The key-encryption key both sides hold, and the name the message gives it.
     let kek = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey)?;
-    let key_wrap = AESKeyWrap::<32>::from_key_material(&kek)?;
+    let key_wrap = AES256KeyWrap::from_key_material(&kek)?;
 
     encrypt(File::open(&plain)?, BufWriter::new(File::create(&message)?), b"kek-1", &key_wrap)?;
     println!("{} octets of content", std::fs::metadata(&plain)?.len());

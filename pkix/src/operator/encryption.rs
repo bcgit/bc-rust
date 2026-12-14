@@ -4,6 +4,8 @@
 //! [`InputDecryptorProvider`] hands out the [`InputDecryptor`] for the algorithm the message
 //! names.
 
+use bouncycastle_core::traits::RNG;
+
 use crate::PKIXError;
 use crate::x509::AlgorithmIdentifier;
 
@@ -241,13 +243,14 @@ pub trait KeyWrapper {
     /// The length of the encryption of a `key_len`-octet key.
     fn wrapped_len(&self, key_len: usize) -> usize;
 
-    /// Writes the encrypted `key` into the front of `out` and returns its length.
+    /// Writes the encrypted `key` into the front of `out` and returns its length. What
+    /// the algorithm draws comes from `rng`; one that draws nothing does not use it.
     ///
     /// # Errors
     /// [`PKIXError::Cipher`] or [`PKIXError::KeyTransport`] if the algorithm cannot wrap a
-    /// key of that length, and the first or [`PKIXError::ASN1`] if `out` is shorter than
-    /// [`wrapped_len`](Self::wrapped_len).
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
+    /// key of that length or `rng` fails, and the first or [`PKIXError::ASN1`] if `out`
+    /// is shorter than [`wrapped_len`](Self::wrapped_len).
+    fn wrap_out(&self, key: &[u8], rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError>;
 }
 
 /// Recovers a content-encryption key encrypted for this recipient.
@@ -400,8 +403,9 @@ pub trait KEMKeyWrapper {
     /// The length of the encrypted form of a key of `key_len` octets.
     fn wrapped_len(&self, key_len: usize) -> usize;
 
-    /// Writes the KEM ciphertext into the front of `kemct` and the encrypted `key` into
-    /// the front of `out`, returning the two lengths in that order.
+    /// Encapsulates with `rng`, and writes the KEM ciphertext into the front of `kemct` and
+    /// the encrypted `key` into the front of `out`, returning the two lengths in that
+    /// order.
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] if a buffer is shorter than
@@ -410,6 +414,7 @@ pub trait KEMKeyWrapper {
     fn wrap_out(
         &self,
         key: &[u8],
+        rng: &mut dyn RNG,
         kemct: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError>;
@@ -454,16 +459,16 @@ pub trait KEMKeyUnwrapper {
 }
 
 /// Encrypts a content-encryption key for a key agreement recipient (RFC 5652 Section
-/// 6.2.2): the pairwise key-encryption key comes of the originator's key held here and the
-/// recipient's public key, and wraps the content-encryption key. One wrapper serves one
-/// recipient.
+/// 6.2.2): the pairwise key-encryption key comes of an originator's key generated for the
+/// key being wrapped and the recipient's public key, and wraps the content-encryption key.
+/// One wrapper serves one recipient.
 pub trait KeyAgreeKeyWrapper {
     /// The algorithm of the originator's public key, as `OriginatorPublicKey.algorithm`
     /// carries it.
     fn originator_algorithm(&self) -> AlgorithmIdentifier<'_>;
 
-    /// The originator's public key, the content of `OriginatorPublicKey.publicKey`.
-    fn originator_public_key(&self) -> &[u8];
+    /// The length of the originator's public key.
+    fn originator_public_key_len(&self) -> usize;
 
     /// The user keying material, if the derivation is given any.
     fn ukm(&self) -> Option<&[u8]>;
@@ -474,13 +479,23 @@ pub trait KeyAgreeKeyWrapper {
     /// The length of the encryption of a `key_len`-octet key.
     fn wrapped_len(&self, key_len: usize) -> usize;
 
-    /// Agrees, derives the key-encryption key and writes the encryption of `key` into the
-    /// front of `out`, returning its length.
+    /// Generates the originator's key with `rng`, agrees and derives the key-encryption
+    /// key, and writes the originator's public key, the content of
+    /// `OriginatorPublicKey.publicKey`, into the front of `originator` and the encryption
+    /// of `key` into the front of `out`, returning the two lengths in that order.
     ///
     /// # Errors
-    /// The agreement's, the derivation's and the key wrap's own, and [`PKIXError::Cipher`]
-    /// if `out` is shorter than [`wrapped_len`](Self::wrapped_len).
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
+    /// The key generation's, the agreement's, the derivation's and the key wrap's own,
+    /// [`PKIXError::ASN1`] if `originator` is shorter than
+    /// [`originator_public_key_len`](Self::originator_public_key_len), and
+    /// [`PKIXError::Cipher`] if `out` is shorter than [`wrapped_len`](Self::wrapped_len).
+    fn wrap_out(
+        &self,
+        key: &[u8],
+        rng: &mut dyn RNG,
+        originator: &mut [u8],
+        out: &mut [u8],
+    ) -> Result<(usize, usize), PKIXError>;
 }
 
 /// What a key agreement recipient is given to recover the content-encryption key from: the

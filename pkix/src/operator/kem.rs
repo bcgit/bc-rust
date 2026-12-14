@@ -12,10 +12,9 @@
 //! AES-Wrap-256 with ML-KEM-768 and -1024; the types here do not hold a caller to that
 //! pairing.
 
-use core::cell::RefCell;
 use core::marker::PhantomData;
 
-use bouncycastle_core::errors::{KDFError, KEMError, RNGError};
+use bouncycastle_core::errors::KDFError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::RNG;
@@ -238,21 +237,25 @@ where
 }
 
 /// A [`KEMKeyWrapper`] to the KEM public key `K`, with HKDF over `H` and the AES key wrap
-/// under a `KEK_LEN`-octet key. Each use encapsulates afresh, drawing from the RNG it was
-/// made with.
+/// under a `KEK_LEN`-octet key. Each use encapsulates afresh.
 #[allow(non_camel_case_types)]
-pub struct KEM_AESKeyWrapper<'k, 'r, 'u, K, H, const KEK_LEN: usize> {
+pub struct KEM_AESKeyWrapper<'k, 'u, K, H, const KEK_LEN: usize> {
     pk: &'k K,
-    // A wrapper is used through `&self`, once per recipient, and each use draws.
-    rng: RefCell<&'r mut dyn RNG>,
     ukm: Option<&'u [u8]>,
     _hash: PhantomData<H>,
 }
 
-impl<'k, 'r, 'u, K, H, const KEK_LEN: usize> KEM_AESKeyWrapper<'k, 'r, 'u, K, H, KEK_LEN> {
-    /// A wrapper to `pk`, drawing from `rng`, with no user keying material.
-    pub fn new(pk: &'k K, rng: &'r mut dyn RNG) -> Self {
-        KEM_AESKeyWrapper { pk, rng: RefCell::new(rng), ukm: None, _hash: PhantomData }
+/// [`KEM_AESKeyWrapper`] with the AES key wrap under an AES-128 key.
+#[allow(non_camel_case_types)]
+pub type KEM_AES128KeyWrapper<'k, 'u, K, H> = KEM_AESKeyWrapper<'k, 'u, K, H, 16>;
+/// [`KEM_AESKeyWrapper`] with the AES key wrap under an AES-256 key.
+#[allow(non_camel_case_types)]
+pub type KEM_AES256KeyWrapper<'k, 'u, K, H> = KEM_AESKeyWrapper<'k, 'u, K, H, 32>;
+
+impl<'k, 'u, K, H, const KEK_LEN: usize> KEM_AESKeyWrapper<'k, 'u, K, H, KEK_LEN> {
+    /// A wrapper to `pk`, with no user keying material.
+    pub fn new(pk: &'k K) -> Self {
+        KEM_AESKeyWrapper { pk, ukm: None, _hash: PhantomData }
     }
 
     /// With `ukm` as the user keying material: it is sent in the recipient information and
@@ -264,7 +267,7 @@ impl<'k, 'r, 'u, K, H, const KEK_LEN: usize> KEM_AESKeyWrapper<'k, 'r, 'u, K, H,
     }
 }
 
-impl<K, H, const KEK_LEN: usize> KEMKeyWrapper for KEM_AESKeyWrapper<'_, '_, '_, K, H, KEK_LEN>
+impl<K, H, const KEK_LEN: usize> KEMKeyWrapper for KEM_AESKeyWrapper<'_, '_, K, H, KEK_LEN>
 where
     K: KEMPublicKey,
     H: HKDFHash,
@@ -302,22 +305,17 @@ where
     fn wrap_out(
         &self,
         key: &[u8],
+        rng: &mut dyn RNG,
         kemct: &mut [u8],
         out: &mut [u8],
     ) -> Result<(usize, usize), PKIXError> {
-        let shared_secret = {
-            // Held only for this call, which hands the RNG to nothing that could call back.
-            let mut rng = self.rng.try_borrow_mut().map_err(|_| {
-                KEMError::RNGError(RNGError::GenericError("the wrapper's RNG is in use"))
-            })?;
-            self.pk.encaps_out(&mut **rng, kemct)?
-        };
+        let shared_secret = self.pk.encaps_out(rng, kemct)?;
         let wrap = key_wrap::<H, KEK_LEN>(&shared_secret, self.ukm)?;
         let required = wrap.wrapped_len(key.len());
         if out.len() < required {
             return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
         }
-        Ok((self.pk.ciphertext_len(), wrap.wrap_out(key, out)?))
+        Ok((self.pk.ciphertext_len(), wrap.wrap_out(key, rng, out)?))
     }
 }
 
@@ -648,7 +646,8 @@ mod tests {
     {
         let wrap = key_wrap::<H, KEK_LEN>(shared_secret, ukm).unwrap();
         let mut out = [0u8; 24];
-        assert_eq!(wrap.wrap_out(&[0xC5; 16], &mut out), Ok(24));
+        let mut rng = bouncycastle_rng::DefaultRNG::default();
+        assert_eq!(wrap.wrap_out(&[0xC5; 16], &mut rng, &mut out), Ok(24));
         (out, wrap.security_strength())
     }
 

@@ -13,7 +13,7 @@ use bouncycastle_pkix::cms::{
     SignerIdentifier, sign_data, sign_data_out,
 };
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
+    AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -94,45 +94,44 @@ fn enveloped_and_authenticated_enveloped_data() {
         let mut out = vec![0u8; 8192];
 
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-        let mut builder = EnvelopedDataBuilder::new(&mut a);
-        builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
-        let message = builder.finish(&content, encryptor).unwrap();
+        let mut builder = EnvelopedDataBuilder::new(&mut a, encryptor);
+        builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
+        let message = builder.finish(&content).unwrap();
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-        let mut builder = EnvelopedDataBuilder::new(&mut b);
-        builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
-        assert_eq!(message.len(), builder.finish_out(&content, encryptor, &mut out).unwrap());
+        let mut builder = EnvelopedDataBuilder::new(&mut b, encryptor);
+        builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
+        assert_eq!(message.len(), builder.finish_out(&content, &mut out).unwrap());
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         let recipient = enveloped.recipients().next().unwrap().unwrap();
-        let provider = AESInputDecryptorProvider::new();
-        let opened = enveloped
-            .decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)
-            .unwrap();
+        let opened =
+            enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out).unwrap();
         assert_eq!(out[..opened], content);
         let recipient = recipient.into();
-        assert_eq!(enveloped.decrypt(&recipient, &key_wrap(), &provider).unwrap(), content);
+        assert_eq!(enveloped.decrypt(&recipient, &key_wrap()).unwrap(), content);
 
         let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-        let mut builder = AuthEnvelopedDataBuilder::new(&mut a).with_content_type_attribute();
-        builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
-        let message = builder.finish(&content, encryptor).unwrap();
+        let mut builder =
+            AuthEnvelopedDataBuilder::new(&mut a, encryptor).with_content_type_attribute();
+        builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
+        let message = builder.finish(&content).unwrap();
         let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-        let mut builder = AuthEnvelopedDataBuilder::new(&mut b).with_content_type_attribute();
-        builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
-        assert_eq!(message.len(), builder.finish_out(&content, encryptor, &mut out).unwrap());
+        let mut builder =
+            AuthEnvelopedDataBuilder::new(&mut b, encryptor).with_content_type_attribute();
+        builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
+        assert_eq!(message.len(), builder.finish_out(&content, &mut out).unwrap());
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.auth_enveloped_data().unwrap();
         let recipient = enveloped.recipients().next().unwrap().unwrap();
-        let opened = enveloped
-            .decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)
-            .unwrap();
+        let opened =
+            enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out).unwrap();
         assert_eq!(out[..opened], content);
         let recipient = recipient.into();
-        assert_eq!(enveloped.decrypt(&recipient, &key_wrap(), &provider).unwrap(), content);
+        assert_eq!(enveloped.decrypt(&recipient, &key_wrap()).unwrap(), content);
     }
 
     let mut scratch = [0u8; 64];
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-    let none = EnvelopedDataBuilder::new(&mut scratch).finish(b"content", encryptor);
+    let none = EnvelopedDataBuilder::new(&mut scratch, encryptor).finish(b"content");
     assert!(matches!(none, Err(CMSError::ASN1(_))), "{none:?}");
 }

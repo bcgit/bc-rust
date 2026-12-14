@@ -224,15 +224,15 @@ where
 }
 
 /// The encoding of the AES key wrap's identifier, the scheme's parameters, and its length.
-pub(in crate::operator) fn wrap_identifier<const KEK_LEN: usize>()
--> Result<([u8; WRAP_ID_CAPACITY], usize), PKIXError>
+pub(in crate::operator) fn wrap_identifier<const KEK_LEN: usize>() -> ([u8; WRAP_ID_CAPACITY], usize)
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let mut wrap = [0u8; WRAP_ID_CAPACITY];
     let identifier = AlgorithmIdentifier::new(<AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::WRAP);
-    let wrap_len = encode_to_slice(&identifier, &mut wrap)?.len();
-    Ok((wrap, wrap_len))
+    // Each of the three identifiers is 13 octets, which `wrap` holds, so this encodes.
+    let wrap_len = encode_to_slice(&identifier, &mut wrap).map_or(0, |encoded| encoded.len());
+    (wrap, wrap_len)
 }
 
 /// The key wrap `encrypted` names, once `policy` has accepted it and the scheme.

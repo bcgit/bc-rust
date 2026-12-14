@@ -37,9 +37,6 @@ use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 #[cfg(doc)]
 use crate::operator::key_agree::MAX_UKM_LEN;
 
-/// The longest uncompressed point, P-521's.
-const MAX_POINT_LEN: usize = 133;
-
 mod sealed {
     pub trait Sealed {}
 }
@@ -110,47 +107,33 @@ impl ECDH_KDFHash for SHA512 {
 
 /// A [`KeyAgreeKeyWrapper`] to one recipient's public key on `C`: ephemeral-static ECDH,
 /// the X9.63 KDF over `H` and the AES key wrap under a `KEK_LEN`-octet key, as
-/// `dhSinglePass-stdDH-sha*kdf-scheme`. The ephemeral key is generated when the wrapper is
-/// made, and is for the one recipient.
+/// `dhSinglePass-stdDH-sha*kdf-scheme`. An ephemeral key is generated for each key
+/// wrapped.
 pub struct ECDHKeyWrapper<'u, C: Curve, H, const KEK_LEN: usize> {
-    ephemeral: ECCDHPrivateKey<C>,
     recipient: ECCDHPublicKey<C>,
-    point: [u8; MAX_POINT_LEN],
-    point_len: usize,
     wrap: [u8; WRAP_ID_CAPACITY],
     wrap_len: usize,
     ukm: Option<&'u [u8]>,
     _hash: PhantomData<H>,
 }
 
-impl<C, H, const KEK_LEN: usize, const PK_LEN: usize> ECDHKeyWrapper<'static, C, H, KEK_LEN>
+/// [`ECDHKeyWrapper`] with the AES key wrap under an AES-128 key.
+#[allow(non_camel_case_types)]
+pub type ECDH_AES128KeyWrapper<'u, C, H> = ECDHKeyWrapper<'u, C, H, 16>;
+/// [`ECDHKeyWrapper`] with the AES key wrap under an AES-256 key.
+#[allow(non_camel_case_types)]
+pub type ECDH_AES256KeyWrapper<'u, C, H> = ECDHKeyWrapper<'u, C, H, 32>;
+
+impl<C, H, const KEK_LEN: usize> ECDHKeyWrapper<'static, C, H, KEK_LEN>
 where
-    C: NamedCurve + Curve<PkUncompressed = [u8; PK_LEN]>,
+    C: NamedCurve + Curve,
     H: ECDH_KDFHash,
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    /// A wrapper to `recipient`, with an ephemeral key from `rng` and no user keying
-    /// material.
-    ///
-    /// # Errors
-    /// [`PKIXError::KeyAgreement`] if the key cannot be generated.
-    pub fn new(recipient: &ECCDHPublicKey<C>, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
-        let (public, ephemeral) = ECCDHPrivateKey::<C>::generate(rng)?;
-        let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
-        let mut point = [0u8; MAX_POINT_LEN];
-        let encoded: [u8; PK_LEN] = public.encode();
-        point.get_mut(..PK_LEN).ok_or(too_small(PK_LEN))?.copy_from_slice(&encoded);
-        let (wrap, wrap_len) = wrap_identifier::<KEK_LEN>()?;
-        Ok(ECDHKeyWrapper {
-            ephemeral,
-            recipient: *recipient,
-            point,
-            point_len: PK_LEN,
-            wrap,
-            wrap_len,
-            ukm: None,
-            _hash: PhantomData,
-        })
+    /// A wrapper to `recipient`, with no user keying material.
+    pub fn new(recipient: &ECCDHPublicKey<C>) -> Self {
+        let (wrap, wrap_len) = wrap_identifier::<KEK_LEN>();
+        ECDHKeyWrapper { recipient: *recipient, wrap, wrap_len, ukm: None, _hash: PhantomData }
     }
 }
 
@@ -159,10 +142,7 @@ impl<C: Curve, H, const KEK_LEN: usize> ECDHKeyWrapper<'_, C, H, KEK_LEN> {
     /// "message originators SHOULD include the ukm" (RFC 5753 Section 3.1.1).
     pub fn with_ukm(self, ukm: &[u8]) -> ECDHKeyWrapper<'_, C, H, KEK_LEN> {
         ECDHKeyWrapper {
-            ephemeral: self.ephemeral,
             recipient: self.recipient,
-            point: self.point,
-            point_len: self.point_len,
             wrap: self.wrap,
             wrap_len: self.wrap_len,
             ukm: Some(ukm),
@@ -171,10 +151,10 @@ impl<C: Curve, H, const KEK_LEN: usize> ECDHKeyWrapper<'_, C, H, KEK_LEN> {
     }
 }
 
-impl<C, H, const KEK_LEN: usize, const Z_LEN: usize> KeyAgreeKeyWrapper
+impl<C, H, const KEK_LEN: usize, const Z_LEN: usize, const PK_LEN: usize> KeyAgreeKeyWrapper
     for ECDHKeyWrapper<'_, C, H, KEK_LEN>
 where
-    C: NamedCurve + Curve<FeBytes = [u8; Z_LEN]>,
+    C: NamedCurve + Curve<FeBytes = [u8; Z_LEN], PkUncompressed = [u8; PK_LEN]>,
     H: ECDH_KDFHash,
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
@@ -185,8 +165,8 @@ where
         AlgorithmIdentifier::new(ID_EC_PUBLIC_KEY)
     }
 
-    fn originator_public_key(&self) -> &[u8] {
-        self.point.get(..self.point_len).unwrap_or(&[])
+    fn originator_public_key_len(&self) -> usize {
+        PK_LEN
     }
 
     fn ukm(&self) -> Option<&[u8]> {
@@ -205,14 +185,27 @@ where
         key_len + 8
     }
 
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+    fn wrap_out(
+        &self,
+        key: &[u8],
+        rng: &mut dyn RNG,
+        originator: &mut [u8],
+        out: &mut [u8],
+    ) -> Result<(usize, usize), PKIXError> {
+        originator.fill(0);
+        let point = originator
+            .get_mut(..PK_LEN)
+            .ok_or(Error::new(ErrorKind::InsufficientSize { required: PK_LEN }, 0))?;
         let mut encoded = [0u8; SHARED_INFO_CAPACITY];
         let shared_info = shared_info(KEK_LEN, self.ukm, &mut encoded)?;
+        let (public, ephemeral) = ECCDHPrivateKey::<C>::generate(rng)?;
         let z = AgreementKey::<RawSharedSecret, Z_LEN>::agree(
-            &self.ephemeral, &self.recipient, RawSharedSecret,
+            &ephemeral, &self.recipient, RawSharedSecret,
         )?;
         let mut kek = KeyMaterial::<KEK_LEN>::new();
         KeyAgreeKDF::X963 { hash: H::HASH, shared_info }.derive_out(&z, &mut kek)?;
-        aes_key_wrap(kek)?.wrap_out(key, out)
+        let wrapped_len = aes_key_wrap(kek)?.wrap_out(key, rng, out)?;
+        point.copy_from_slice(&public.encode());
+        Ok((PK_LEN, wrapped_len))
     }
 }

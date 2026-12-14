@@ -14,13 +14,14 @@
 //! the one-signer shortcut.
 //!
 //! Enveloped-data (Section 6) is read as [`EnvelopedData`] and opened with
-//! [`EnvelopedData::decrypt_out`], and written by [`EnvelopedDataBuilder`], through the
+//! [`EnvelopedData::decrypt_with_out`], or with `decrypt_out` over the `aes` feature's
+//! ciphers, and written by [`EnvelopedDataBuilder`], through the
 //! encryption operators of [`crate::operator`]: key transport, key agreement,
 //! key-encryption-key and password recipients are typed, an `ori` recipient as far as its
 //! type and value, from which the KEM recipient (RFC 9629) is read, and any other
 //! alternative is kept as encoded. A password recipient (Section 6.2.4) is written and
 //! read with the `pbe` feature's operators, shown below. Enveloped-data authenticates
-//! nothing; see `decrypt_out`.
+//! nothing; see `decrypt_with_out`.
 //!
 //! Encrypted-data (Section 8), content under a key the two sides already share, is
 //! [`EncryptedData`], read and written with the password operators.
@@ -80,29 +81,28 @@
 //! use bouncycastle_digest::sha2::SHA256;
 //! use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder};
 //! use bouncycastle_pkix::operator::Password;
-//! use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
-//! use bouncycastle_pkix::operator::pbe::{PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper};
+//! use bouncycastle_pkix::operator::aes::{AES256OutputEncryptor, AESMode};
+//! use bouncycastle_pkix::operator::pbe::{PBKDF2_PWRI_KEK_AES256KeyWrapper, PBKDF2KeyUnwrapper};
 //! use bouncycastle_rng::DefaultRNG;
 //!
 //! let password = Password::new("correct horse battery staple")?;
 //! let salt = [0x5A; 16]; // drawn from an RNG
 //! let mut rng = DefaultRNG::default();
-//! let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng)?;
+//! let encryptor = AES256OutputEncryptor::new(AESMode::CBC, &mut rng)?;
 //! let (mut parameters, mut scratch, mut message) = ([0u8; 64], [0u8; 512], [0u8; 512]);
-//! let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 32>::new(
-//!     &password, &salt, 10_000, &mut rng, &mut parameters,
+//! let wrapper = PBKDF2_PWRI_KEK_AES256KeyWrapper::<SHA256>::new(
+//!     &password, &salt, 10_000, &mut parameters,
 //! )?;
-//! let mut builder = EnvelopedDataBuilder::new(&mut scratch);
-//! builder.add_password_recipient(&wrapper, &encryptor)?;
-//! let len = builder.finish_out(b"content", encryptor, &mut message)?;
+//! let mut builder = EnvelopedDataBuilder::new(&mut scratch, encryptor);
+//! builder.add_password_recipient(&wrapper, &mut rng)?;
+//! let len = builder.finish_out(b"content", &mut message)?;
 //!
 //! let info = ContentInfo::from_ber(&message[..len], &mut [])?;
 //! let enveloped = info.enveloped_data()?;
 //! let recipient = enveloped.password_recipients().next().expect("a password recipient")?;
 //! let unwrapper = PBKDF2KeyUnwrapper::new(&password);
-//! let provider = AESInputDecryptorProvider::new();
 //! let mut content = [0u8; 512];
-//! let len = enveloped.decrypt_out(&recipient, &unwrapper, &provider, &mut content)?;
+//! let len = enveloped.decrypt_out(&recipient, &unwrapper, &mut content)?;
 //! assert_eq!(&content[..len], b"content");
 //! # Ok::<(), bouncycastle_pkix::cms::CMSError>(())
 //! ```

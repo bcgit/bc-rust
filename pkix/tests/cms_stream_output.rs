@@ -5,6 +5,7 @@
 
 use std::io::{self, Write};
 
+use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::{Hash, KeyPairGenerator};
 use bouncycastle_digest::sha2::SHA256;
@@ -19,10 +20,7 @@ use bouncycastle_pkix::cms::{
 use bouncycastle_pkix::operator::aes::{
     AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::{
-    AEADEncryptStreamKey, DeterministicKeySigner, EncryptStreamKey, OutputAEADEncryptor,
-    OutputEncryptor,
-};
+use bouncycastle_pkix::operator::{AEADEncryptStreamKey, DeterministicKeySigner, EncryptStreamKey};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{Certificate, CertificateBuilder, NameBuilder, Time, Validity};
 use bouncycastle_rng::DefaultRNG;
@@ -36,21 +34,24 @@ fn key_wrap() -> AESKeyWrap<16> {
     AESKeyWrap::<16>::from_key_material(&kek).unwrap()
 }
 
-fn enveloped<'s>(
-    scratch: &'s mut [u8],
-    encryptor: &AESOutputEncryptor<16>,
-) -> EnvelopedDataBuilder<'s> {
-    let mut builder = EnvelopedDataBuilder::new(scratch);
-    builder.add_kek_recipient(b"kek", &key_wrap(), encryptor).unwrap();
+/// A builder whose encryptor has the same key and IV at every call.
+fn enveloped<'s>(scratch: &'s mut [u8]) -> EnvelopedDataBuilder<'s, AESOutputEncryptor<16>> {
+    let mut rng = FixedSeedRNG::new([0x42u8; 64]);
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
+    let mut builder = EnvelopedDataBuilder::new(scratch, encryptor);
+    builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
     builder
 }
 
+/// A builder whose encryptor has the same key and nonce at every call.
 fn auth_enveloped<'s>(
     scratch: &'s mut [u8],
-    encryptor: &AES_GCMOutputEncryptor<16>,
-) -> AuthEnvelopedDataBuilder<'s> {
-    let mut builder = AuthEnvelopedDataBuilder::new(scratch).with_content_type_attribute();
-    builder.add_kek_recipient(b"kek", &key_wrap(), encryptor).unwrap();
+) -> AuthEnvelopedDataBuilder<'s, AES_GCMOutputEncryptor<16>> {
+    let mut rng = FixedSeedRNG::new([0x42u8; 64]);
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let mut builder =
+        AuthEnvelopedDataBuilder::new(scratch, encryptor).with_content_type_attribute();
+    builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
     builder
 }
 
@@ -81,17 +82,15 @@ impl Write for Limited {
 #[test]
 fn enveloped_data() {
     let content = content();
-    let mut rng = DefaultRNG::default();
-    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-    let key = encryptor.stream_key().unwrap();
     for piece in PIECES {
         let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
 
         let mut by_hand = Vec::new();
         let mut out = vec![0u8; 512 + piece + 16 + SEGMENT_OVERHEAD];
+        let builder = enveloped(&mut a);
+        let key = builder.stream_key().unwrap();
         let mut stream = key.encrypt_stream();
-        let (len, mut writer) =
-            enveloped(&mut a, &encryptor).start_stream_out(&encryptor, &mut out).unwrap();
+        let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
         by_hand.extend_from_slice(&out[..len]);
         for part in content.chunks(piece) {
             let len = writer.update_out(&mut stream, part, &mut out).unwrap();
@@ -102,8 +101,9 @@ fn enveloped_data() {
 
         let mut output =
             StreamOutput::new(Limited { taken: Vec::new(), room: usize::MAX, flushes: 0 });
-        let mut writer =
-            enveloped(&mut b, &encryptor).start_stream(&encryptor, &key, &mut output).unwrap();
+        let builder = enveloped(&mut b);
+        let key = builder.stream_key().unwrap();
+        let mut writer = builder.start_stream(&key, &mut output).unwrap();
         for part in content.chunks(piece) {
             output.write_content(&mut writer, part).unwrap();
         }
@@ -118,17 +118,15 @@ fn enveloped_data() {
 fn authenticated_enveloped_data() {
     let content = content();
     let mut rng = DefaultRNG::default();
-    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-    let key = encryptor.stream_key().unwrap();
     let mut whole = Vec::new();
     for piece in PIECES {
         let (mut a, mut b) = ([0u8; 512], [0u8; 512]);
         let mut by_hand = Vec::new();
         let mut out = vec![0u8; 512 + piece + SEGMENT_OVERHEAD];
+        let builder = auth_enveloped(&mut a);
+        let key = builder.stream_key().unwrap();
         let mut stream = key.encrypt_stream();
-        let (len, mut writer) = auth_enveloped(&mut a, &encryptor)
-            .start_stream_out(&encryptor, &mut stream, &mut out)
-            .unwrap();
+        let (len, mut writer) = builder.start_stream_out(&mut stream, &mut out).unwrap();
         by_hand.extend_from_slice(&out[..len]);
         for part in content.chunks(piece) {
             let len = writer.update_out(&mut stream, part, &mut out).unwrap();
@@ -138,8 +136,9 @@ fn authenticated_enveloped_data() {
         by_hand.extend_from_slice(&out[..len]);
 
         let mut output = StreamOutput::new(Vec::new());
-        let mut writer =
-            auth_enveloped(&mut b, &encryptor).start_stream(&encryptor, &key, &mut output).unwrap();
+        let builder = auth_enveloped(&mut b);
+        let key = builder.stream_key().unwrap();
+        let mut writer = builder.start_stream(&key, &mut output).unwrap();
         for part in content.chunks(piece) {
             output.write_content(&mut writer, part).unwrap();
         }
@@ -152,12 +151,12 @@ fn authenticated_enveloped_data() {
     for room in [0, 100, whole.len() - 1] {
         let mut scratch = [0u8; 512];
         let mut output = StreamOutput::new(Limited { taken: Vec::new(), room, flushes: 0 });
-        let sent = auth_enveloped(&mut scratch, &encryptor)
-            .start_stream(&encryptor, &key, &mut output)
-            .and_then(|mut writer| {
-                output.write_content(&mut writer, &content)?;
-                output.finish(writer)
-            });
+        let builder = auth_enveloped(&mut scratch);
+        let key = builder.stream_key().unwrap();
+        let sent = builder.start_stream(&key, &mut output).and_then(|mut writer| {
+            output.write_content(&mut writer, &content)?;
+            output.finish(writer)
+        });
         assert_eq!(sent.unwrap_err().to_string(), "full", "{room}");
         assert_eq!(output.into_inner().flushes, 0);
     }
@@ -166,18 +165,20 @@ fn authenticated_enveloped_data() {
     // is sent.
     let mut scratch = [0u8; 512];
     let mut output = StreamOutput::new(Vec::new());
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let none = AuthEnvelopedDataBuilder::new(&mut scratch, encryptor);
+    let key = none.stream_key().unwrap();
     let mut stream = key.encrypt_stream();
-    let none = AuthEnvelopedDataBuilder::new(&mut scratch);
     let refused: io::Result<AuthEnvelopedDataStreamWriter> =
-        output.start_with(512, |out| none.start_stream_out(&encryptor, &mut stream, out));
+        output.start_with(512, |out| none.start_stream_out(&mut stream, out));
     let error = refused.err().unwrap();
     assert!(error.get_ref().is_some_and(|e| e.is::<CMSError>()), "{error:?}");
     // A buffer too small for what is written is the writer's refusal too.
     let small: io::Result<EnvelopedDataStreamWriter> = output.start_with(4, |out| {
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-        let mut builder = EnvelopedDataBuilder::new(&mut scratch);
-        builder.add_kek_recipient(b"kek", &key_wrap(), &encryptor).unwrap();
-        builder.start_stream_out(&encryptor, out)
+        let mut builder = EnvelopedDataBuilder::new(&mut scratch, encryptor);
+        builder.add_kek_recipient(b"kek", &key_wrap(), &mut rng).unwrap();
+        builder.start_stream_out(out)
     });
     assert!(small.err().unwrap().get_ref().is_some_and(|e| e.is::<CMSError>()));
     assert!(output.into_inner().is_empty());
@@ -264,28 +265,30 @@ fn start_stream_sizes_its_own_buffer() {
     let (mut a, mut b, mut c) = (vec![0u8; 8192], vec![0u8; 8192], [0u8; 64]);
 
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-    let key = encryptor.stream_key().unwrap();
-    let mut builder = EnvelopedDataBuilder::new(&mut a);
+    let mut builder = EnvelopedDataBuilder::new(&mut a, encryptor);
+    let key = builder.stream_key().unwrap();
     for _ in 0..8 {
-        builder.add_kek_recipient(&id, &key_wrap(), &encryptor).unwrap();
+        builder.add_kek_recipient(&id, &key_wrap(), &mut rng).unwrap();
     }
     let mut output = StreamOutput::new(Vec::new());
-    builder.start_stream(&encryptor, &key, &mut output).unwrap();
+    builder.start_stream(&key, &mut output).unwrap();
     assert!(output.into_inner().len() > 8 * 200);
     let mut output = StreamOutput::new(Vec::new());
-    let none = EnvelopedDataBuilder::new(&mut c).start_stream(&encryptor, &key, &mut output);
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
+    let none = EnvelopedDataBuilder::new(&mut c, encryptor).start_stream(&key, &mut output);
     assert!(none.err().unwrap().get_ref().is_some_and(|e| e.is::<CMSError>()));
 
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-    let key = encryptor.stream_key().unwrap();
-    let mut builder = AuthEnvelopedDataBuilder::new(&mut b);
+    let mut builder = AuthEnvelopedDataBuilder::new(&mut b, encryptor);
+    let key = builder.stream_key().unwrap();
     for _ in 0..8 {
-        builder.add_kek_recipient(&id, &key_wrap(), &encryptor).unwrap();
+        builder.add_kek_recipient(&id, &key_wrap(), &mut rng).unwrap();
     }
     let mut output = StreamOutput::new(Vec::new());
-    builder.start_stream(&encryptor, &key, &mut output).unwrap();
+    builder.start_stream(&key, &mut output).unwrap();
     assert!(output.into_inner().len() > 8 * 200);
     let mut output = StreamOutput::new(Vec::new());
-    let none = AuthEnvelopedDataBuilder::new(&mut c).start_stream(&encryptor, &key, &mut output);
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let none = AuthEnvelopedDataBuilder::new(&mut c, encryptor).start_stream(&key, &mut output);
     assert!(none.err().unwrap().get_ref().is_some_and(|e| e.is::<CMSError>()));
 }

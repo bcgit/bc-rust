@@ -20,8 +20,8 @@ use bouncycastle_modexp::rsa::{RSA2048, RSAKEMPrivateKey, RSAKEMPublicKey};
 use bouncycastle_pkix::asn1::Int;
 use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder, RecipientIdentifier};
 use bouncycastle_pkix::operator::KeySigner;
-use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
-use bouncycastle_pkix::operator::kem::{KEM_AESKeyUnwrapper, KEM_AESKeyWrapper};
+use bouncycastle_pkix::operator::aes::{AES256OutputEncryptor, AESMode};
+use bouncycastle_pkix::operator::kem::{KEM_AES256KeyWrapper, KEM_AESKeyUnwrapper};
 use bouncycastle_pkix::operator::rsa_oaep::{RSA_OAEPKeyUnwrapper, RSA_OAEPKeyWrapper};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
@@ -80,15 +80,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rsa_rid = RecipientIdentifier::from_certificate(&rsa_certificate);
     let kem_rid = RecipientIdentifier::from_certificate(&kem_certificate);
 
-    let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng)?;
+    let encryptor = AES256OutputEncryptor::new(AESMode::CBC, &mut rng)?;
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    // A wrapper draws from the RNG it is made with, and holds it while it lives.
-    let rsa_wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&rsa_pk, &mut rng);
-    builder.add_key_trans_recipient(&rsa_rid, &rsa_wrapper, &encryptor)?;
-    let kem_wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
-    builder.add_kem_recipient(&kem_rid, &kem_wrapper, &encryptor)?;
-    let message = builder.finish(CONTENT, encryptor)?;
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    // Each wrapper draws from the RNG its recipient is added with.
+    let rsa_wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&rsa_pk);
+    builder.add_key_trans_recipient(&rsa_rid, &rsa_wrapper, &mut rng)?;
+    let kem_wrapper = KEM_AES256KeyWrapper::<_, SHA256>::new(&kem_pk);
+    builder.add_kem_recipient(&kem_rid, &kem_wrapper, &mut rng)?;
+    let message = builder.finish(CONTENT)?;
     std::fs::write(path, &message)?;
     println!("wrote {path}: {} bytes", message.len());
 
@@ -103,13 +103,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Each recipient finds the entry that names its certificate and opens the message
     // with its private key: the same two calls whatever the recipient's kind, the
     // key-encryption algorithms being the ones the entry names.
-    let provider = AESInputDecryptorProvider::new();
 
     let recipient = enveloped.recipient_for(&rsa_rid)?;
-    let by_rsa = enveloped.decrypt(&recipient, &RSA_OAEPKeyUnwrapper::new(&rsa_sk), &provider)?;
+    let by_rsa = enveloped.decrypt(&recipient, &RSA_OAEPKeyUnwrapper::new(&rsa_sk))?;
 
     let recipient = enveloped.recipient_for(&kem_rid)?;
-    let by_kem = enveloped.decrypt(&recipient, &KEM_AESKeyUnwrapper::new(&kem_sk), &provider)?;
+    let by_kem = enveloped.decrypt(&recipient, &KEM_AESKeyUnwrapper::new(&kem_sk))?;
     assert_eq!(by_rsa, CONTENT);
     assert_eq!(by_kem, CONTENT);
     println!("opened by each:      {:?}", String::from_utf8_lossy(&by_rsa));

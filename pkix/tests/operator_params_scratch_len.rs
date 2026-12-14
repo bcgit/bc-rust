@@ -60,10 +60,8 @@ fn the_length_serves_each_operator_with_room_for_what_is_not_reached() {
         // The recipient wrappers encode PBKDF2's parameters alone, a part of PBES2's.
         PBKDF2_AESKeyWrapper::<SHA512, 32>::new(&password, &salt, ITERATIONS, &mut scratch)
             .unwrap();
-        PBKDF2_PWRI_KEKKeyWrapper::<SHA512, 32>::new(
-            &password, &salt, ITERATIONS, &mut rng, &mut scratch,
-        )
-        .unwrap();
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA512, 32>::new(&password, &salt, ITERATIONS, &mut scratch)
+            .unwrap();
     }
 }
 
@@ -125,7 +123,7 @@ fn the_vec_backed_forms_make_the_same_operators() {
     assert_eq!(grown.len(), params_scratch_len(16));
     let mut grown = Vec::new();
     PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new_vec_backed(
-        &password, &salt, ITERATIONS, &mut rng, &mut grown,
+        &password, &salt, ITERATIONS, &mut grown,
     )
     .unwrap();
     assert_eq!(grown.len(), params_scratch_len(16));

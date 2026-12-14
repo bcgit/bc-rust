@@ -15,7 +15,7 @@ use bouncycastle_pkix::cms::{
 };
 use bouncycastle_pkix::operator::DeterministicKeySigner;
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
+    AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::x509::{
     BasicConstraints, ExtensionsBuilder, KeyUsage, NameBuilder, oid as x509_oid,
@@ -108,53 +108,53 @@ fn enveloped_and_authenticated_enveloped_data() {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
     let wrap = AESKeyWrap::<16>::from_key_material(&kek).unwrap();
     let ids: Vec<Vec<u8>> = (0..8u8).map(|i| vec![i; 200]).collect();
-    let provider = AESInputDecryptorProvider::new();
 
     for len in [0usize, 1, 16, 100_000] {
         let content = vec![0xC3u8; len];
         let mut fixed = vec![0u8; len + 8192];
 
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-        let mut builder = EnvelopedDataBuilder::new(&mut fixed);
+        let mut builder = EnvelopedDataBuilder::new(&mut fixed, encryptor);
         for id in &ids {
-            builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
+            builder.add_kek_recipient(id, &wrap, &mut rng).unwrap();
         }
-        let expected_len = builder.finish(&content, encryptor).unwrap().len();
+        let expected_len = builder.finish(&content).unwrap().len();
         let mut scratch = Vec::new();
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
-        let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
+        let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
         for id in &ids {
-            builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
+            builder.add_kek_recipient(id, &wrap, &mut rng).unwrap();
         }
-        let message = builder.finish(&content, encryptor).unwrap();
+        let message = builder.finish(&content).unwrap();
         assert_eq!(message.len(), expected_len);
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         for id in &ids {
             let recipient = enveloped.recipient_for_kek(id).unwrap();
-            assert_eq!(enveloped.decrypt(&recipient, &wrap, &provider).unwrap(), content);
+            assert_eq!(enveloped.decrypt(&recipient, &wrap).unwrap(), content);
         }
 
         let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-        let mut builder = AuthEnvelopedDataBuilder::new(&mut fixed).with_content_type_attribute();
+        let mut builder =
+            AuthEnvelopedDataBuilder::new(&mut fixed, encryptor).with_content_type_attribute();
         for id in &ids {
-            builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
+            builder.add_kek_recipient(id, &wrap, &mut rng).unwrap();
         }
-        let expected_len = builder.finish(&content, encryptor).unwrap().len();
+        let expected_len = builder.finish(&content).unwrap().len();
         let mut scratch = vec![0xFF; 3];
         let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-        let mut builder =
-            AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
+        let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor)
+            .with_content_type_attribute();
         for id in &ids {
-            builder.add_kek_recipient(id, &wrap, &encryptor).unwrap();
+            builder.add_kek_recipient(id, &wrap, &mut rng).unwrap();
         }
-        let message = builder.finish(&content, encryptor).unwrap();
+        let message = builder.finish(&content).unwrap();
         assert_eq!(message.len(), expected_len);
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let enveloped = info.auth_enveloped_data().unwrap();
         for id in &ids {
             let recipient = enveloped.recipient_for_kek(id).unwrap();
-            assert_eq!(enveloped.decrypt(&recipient, &wrap, &provider).unwrap(), content);
+            assert_eq!(enveloped.decrypt(&recipient, &wrap).unwrap(), content);
         }
     }
 }

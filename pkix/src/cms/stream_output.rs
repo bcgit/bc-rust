@@ -108,11 +108,11 @@ pub struct EncryptingWriter<Wr, S> {
 /// # use bouncycastle_pkix::cms::{EnvelopedDataBuilder, StreamOutput};
 /// # use bouncycastle_pkix::operator::OutputEncryptor;
 /// # fn send<E: OutputEncryptor>(
-/// #     builder: EnvelopedDataBuilder<'_>, encryptor: E, mut content: impl Read,
+/// #     builder: EnvelopedDataBuilder<'_, E>, mut content: impl Read,
 /// # ) -> std::io::Result<()> {
-/// let key = encryptor.stream_key().map_err(std::io::Error::other)?;
+/// let key = builder.stream_key().map_err(std::io::Error::other)?;
 /// let mut output = StreamOutput::new(std::fs::File::create("enveloped.p7m")?);
-/// let mut writer = builder.start_stream(&encryptor, &key, &mut output)?;
+/// let mut writer = builder.start_stream(&key, &mut output)?;
 /// let mut piece = vec![0u8; 64 * 1024];
 /// loop {
 ///     let read = content.read(&mut piece)?;
@@ -275,18 +275,17 @@ fn other(e: CMSError) -> io::Error {
     io::Error::other(e)
 }
 
-impl<const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
+impl<E: OutputEncryptor, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, E, MAX_RECIPIENTS> {
     /// Sends everything before the encrypted content to `output`, and returns the writer
-    /// for the content, with the one worker of `key`, the encryptor's
-    /// [`stream_key`](OutputEncryptor::stream_key):
+    /// for the content, with the one worker of `key`, this builder's
+    /// [`stream_key`](Self::stream_key):
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
     /// As [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
     /// destination's.
-    pub fn start_stream<'k, E: OutputEncryptor, W: Write>(
+    pub fn start_stream<'k, W: Write>(
         self,
-        encryptor: &E,
         key: &'k E::StreamKey,
         output: &mut StreamOutput<W>,
     ) -> io::Result<
@@ -295,25 +294,26 @@ impl<const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
         let capacity = start_len(
             self.recipients.used(),
             self.originator.field_len(),
-            encryptor.algorithm_identifier().encoded_len(),
+            self.encryptor.algorithm_identifier().encoded_len(),
         )?;
-        let writer = output.start_with(capacity, |out| self.start_stream_out(encryptor, out))?;
+        let writer = output.start_with(capacity, |out| self.start_stream_out(out))?;
         Ok(EncryptingWriter { writer, stream: key.encrypt_stream() })
     }
 }
 
-impl<const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
+impl<E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
+    AuthEnvelopedDataBuilder<'_, E, MAX_RECIPIENTS>
+{
     /// Sends everything before the encrypted content to `output`, and returns the writer
-    /// for the content, with the one worker of `key`, the encryptor's
-    /// [`stream_key`](OutputAEADEncryptor::stream_key):
+    /// for the content, with the one worker of `key`, this builder's
+    /// [`stream_key`](Self::stream_key):
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
     /// As [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
     /// destination's.
-    pub fn start_stream<'k, E: OutputAEADEncryptor, W: Write>(
+    pub fn start_stream<'k, W: Write>(
         self,
-        encryptor: &E,
         key: &'k E::StreamKey,
         output: &mut StreamOutput<W>,
     ) -> io::Result<
@@ -325,11 +325,10 @@ impl<const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'_, MAX_RECIPIENTS> {
         let capacity = start_len(
             self.recipients.used(),
             self.originator.field_len(),
-            encryptor.algorithm_identifier().encoded_len(),
+            self.encryptor.algorithm_identifier().encoded_len(),
         )?;
         let mut stream = key.encrypt_stream();
-        let writer = output
-            .start_with(capacity, |out| self.start_stream_out(encryptor, &mut stream, out))?;
+        let writer = output.start_with(capacity, |out| self.start_stream_out(&mut stream, out))?;
         Ok(EncryptingWriter { writer, stream })
     }
 }

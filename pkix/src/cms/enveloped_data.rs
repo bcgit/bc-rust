@@ -6,6 +6,7 @@ use core::cell::Cell;
 
 #[cfg(feature = "pbe")]
 use bouncycastle_core::errors::SymmetricCipherError;
+use bouncycastle_core::traits::RNG;
 
 #[cfg(feature = "pbe")]
 use crate::PKIXError;
@@ -14,6 +15,8 @@ use crate::asn1::{
     GeneralizedTime, Implicit, OID, OctetString, SequenceOf, SetOf, SetOfIter, SliceReader, Tag,
     Writer, encode_to_slice,
 };
+#[cfg(feature = "aes")]
+use crate::operator::aes::AESInputDecryptorProvider;
 #[cfg(feature = "pbe")]
 use crate::operator::pbe::{KEY_ENCRYPTION_PARAMETERS_LEN, PBKDF2KeyUnwrapper, PasswordKeyWrapper};
 use crate::operator::{
@@ -42,6 +45,10 @@ const MAX_WRAPPED_LEN: usize = 1024;
 
 /// The longest KEM ciphertext a recipient is added with: ML-KEM-1024's is 1568 octets.
 const MAX_KEM_CT_LEN: usize = 2048;
+
+/// The longest originator public key a key agreement recipient is added with: an
+/// uncompressed P-521 point.
+const MAX_ORIGINATOR_KEY_LEN: usize = 133;
 
 impl<'a> ContentInfo<'a> {
     /// The content as enveloped-data.
@@ -474,7 +481,7 @@ impl<'a> EnvelopedData<'a> {
     /// names no key derivation, and with `SymmetricCipherError::DecryptionFailed`, a wrong
     /// password's error, for one whose key is not a key of the content cipher; and the
     /// unwrapper's, the provider's and the decryptor's errors.
-    pub fn decrypt_out<U, P, Kind>(
+    pub fn decrypt_with_out<U, P, Kind>(
         &self,
         recipient: &Recipient<'_>,
         unwrapper: &U,
@@ -496,12 +503,13 @@ impl<'a> EnvelopedData<'a> {
         })
     }
 
-    /// [`decrypt_out`](Self::decrypt_out) into a buffer sized here, returning the content.
+    /// [`decrypt_with_out`](Self::decrypt_with_out) into a buffer sized here, returning the
+    /// content.
     ///
     /// # Errors
-    /// As [`decrypt_out`](Self::decrypt_out).
+    /// As [`decrypt_with_out`](Self::decrypt_with_out).
     #[cfg(feature = "alloc")]
-    pub fn decrypt<U, P, Kind>(
+    pub fn decrypt_with<U, P, Kind>(
         &self,
         recipient: &Recipient<'_>,
         unwrapper: &U,
@@ -512,11 +520,46 @@ impl<'a> EnvelopedData<'a> {
         P: InputDecryptorProvider,
     {
         let mut out = alloc::vec![0u8; self.ciphertext()?.len()];
-        let len = self.decrypt_out(recipient, unwrapper, provider, &mut out)?;
+        let len = self.decrypt_with_out(recipient, unwrapper, provider, &mut out)?;
         // What a block cipher wrote past the content, its padding, goes with the rest.
         out.get_mut(len..).unwrap_or_default().fill(0);
         out.truncate(len);
         Ok(out)
+    }
+
+    /// [`decrypt_with_out`](Self::decrypt_with_out) with the content-encryption algorithms
+    /// of [`AESInputDecryptorProvider::new`].
+    ///
+    /// # Errors
+    /// As [`decrypt_with_out`](Self::decrypt_with_out).
+    #[cfg(feature = "aes")]
+    pub fn decrypt_out<U, Kind>(
+        &self,
+        recipient: &Recipient<'_>,
+        unwrapper: &U,
+        out: &mut [u8],
+    ) -> Result<usize, CMSError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+    {
+        self.decrypt_with_out(recipient, unwrapper, &AESInputDecryptorProvider::new(), out)
+    }
+
+    /// [`decrypt_with`](Self::decrypt_with) with the content-encryption algorithms of
+    /// [`AESInputDecryptorProvider::new`].
+    ///
+    /// # Errors
+    /// As [`decrypt_with_out`](Self::decrypt_with_out).
+    #[cfg(all(feature = "aes", feature = "alloc"))]
+    pub fn decrypt<U, Kind>(
+        &self,
+        recipient: &Recipient<'_>,
+        unwrapper: &U,
+    ) -> Result<alloc::vec::Vec<u8>, CMSError>
+    where
+        U: RecipientKeyUnwrapper<Kind>,
+    {
+        self.decrypt_with(recipient, unwrapper, &AESInputDecryptorProvider::new())
     }
 
     fn ciphertext(&self) -> Result<&'a [u8], CMSError> {
@@ -695,8 +738,9 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         key_identifier: &[u8],
         wrapper: &W,
         key: &[u8],
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
-        let (staged, len) = wrap(wrapper, key)?;
+        let (staged, len) = wrap(wrapper, key, rng)?;
         let recipient = RecipientInfo::KEK(KEKRecipientInfo {
             version: 4,
             kekid: KEKIdentifier {
@@ -716,6 +760,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         key: &[u8],
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
         // "If the RecipientIdentifier is the CHOICE issuerAndSerialNumber, then the version
         // MUST be 0. If the RecipientIdentifier is subjectKeyIdentifier, then the version
@@ -724,7 +769,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
             SignerIdentifier::IssuerAndSerialNumber(_) => 0,
             SignerIdentifier::SubjectKeyIdentifier(_) => 2,
         };
-        let (staged, len) = wrap(wrapper, key)?;
+        let (staged, len) = wrap(wrapper, key, rng)?;
         let recipient = RecipientInfo::KeyTrans(KeyTransRecipientInfo {
             version,
             rid: rid.clone(),
@@ -740,6 +785,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         key: &[u8],
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
         let mut kemct = [0u8; MAX_KEM_CT_LEN];
         let mut staged = [0u8; MAX_WRAPPED_LEN];
@@ -748,7 +794,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         let kemct = kemct.get_mut(..ct_len).ok_or(too_small(ct_len))?;
         let wrapped_len = wrapper.wrapped_len(key.len());
         let staging = staged.get_mut(..wrapped_len).ok_or(too_small(wrapped_len))?;
-        let (ct_len, wrapped_len) = wrapper.wrap_out(key, kemct, staging)?;
+        let (ct_len, wrapped_len) = wrapper.wrap_out(key, rng, kemct, staging)?;
         let recipient = Implicit::<4, _>(KemOri {
             ori_type: ID_ORI_KEM,
             ori_value: KEMRecipientInfo {
@@ -768,19 +814,23 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         Ok(())
     }
 
-    /// A key agreement recipient (Section 6.2.2) of its own, `wrapper` holding the
-    /// originator's key for it.
+    /// A key agreement recipient (Section 6.2.2) of its own, with an originator's key
+    /// `wrapper` generates for it.
     pub(in crate::cms) fn add_key_agree<W: KeyAgreeKeyWrapper>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
         key: &[u8],
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
+        let mut originator = [0u8; MAX_ORIGINATOR_KEY_LEN];
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
+        let originator_len = wrapper.originator_public_key_len();
+        let originator = originator.get_mut(..originator_len).ok_or(too_small(originator_len))?;
         let wrapped_len = wrapper.wrapped_len(key.len());
         let staging = staged.get_mut(..wrapped_len).ok_or(too_small(wrapped_len))?;
-        let wrapped_len = wrapper.wrap_out(key, staging)?;
+        let (originator_len, wrapped_len) = wrapper.wrap_out(key, rng, originator, staging)?;
         let rid = match rid {
             SignerIdentifier::IssuerAndSerialNumber(certificate) => {
                 KeyAgreeRecipientIdentifier::IssuerAndSerialNumber(certificate.clone())
@@ -801,7 +851,7 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
             version: 3,
             originator: OriginatorIdentifierOrKey::OriginatorKey(OriginatorPublicKey {
                 algorithm: wrapper.originator_algorithm(),
-                public_key: BitString::new(0, wrapper.originator_public_key())?,
+                public_key: BitString::new(0, originator.get(..originator_len).unwrap_or(&[]))?,
             }),
             ukm: wrapper.ukm().map(OctetString::new),
             key_encryption_algorithm: wrapper.key_encryption_algorithm(),
@@ -816,11 +866,12 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
         &mut self,
         wrapper: &W,
         key: &[u8],
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
         let mut staged = [0u8; MAX_WRAPPED_LEN];
         let mut parameters = [0u8; KEY_ENCRYPTION_PARAMETERS_LEN];
         let (key_encryption_algorithm, len) =
-            wrapper.wrap_out(key, &mut parameters, &mut staged)?;
+            wrapper.wrap_out(key, rng, &mut parameters, &mut staged)?;
         let recipient = RecipientInfo::Password(PasswordRecipientInfo {
             // "It MUST always be 0."
             version: 0,
@@ -913,27 +964,31 @@ impl<'s, const MAX_RECIPIENTS: usize> Recipients<'s, MAX_RECIPIENTS> {
 /// Builds an enveloped-data message over content, `id-data` unless another type is
 /// given: the recipients are added, each
 /// with the [`KeyWrapper`] that encrypts the content-encryption key for it, and
-/// [`finish_out`](Self::finish_out) encrypts the content with the [`OutputEncryptor`] the key came
-/// from. `scratch` holds the recipients' encodings and then the encrypted content.
+/// [`finish_out`](Self::finish_out) encrypts the content with the [`OutputEncryptor`] the builder
+/// was made with, whose key it is. `scratch` holds the recipients' encodings and then the
+/// encrypted content.
 ///
 /// `MAX_RECIPIENTS` bounds the recipients.
-pub struct EnvelopedDataBuilder<'s, const MAX_RECIPIENTS: usize = 8> {
+pub struct EnvelopedDataBuilder<'s, E, const MAX_RECIPIENTS: usize = 8> {
+    pub(in crate::cms) encryptor: E,
     pub(in crate::cms) recipients: Recipients<'s, MAX_RECIPIENTS>,
     pub(in crate::cms) originator: OriginatorInfoOut<'s>,
     pub(in crate::cms) content_type: OID<'s>,
 }
 
-impl<'s> EnvelopedDataBuilder<'s> {
-    /// A builder for up to 8 recipients, with none yet.
-    pub fn new(scratch: &'s mut [u8]) -> Self {
-        Self::new_bounded(scratch)
+impl<'s, E: OutputEncryptor> EnvelopedDataBuilder<'s, E> {
+    /// A builder for up to 8 recipients, with none yet, of a message whose content
+    /// `encryptor` encrypts.
+    pub fn new(scratch: &'s mut [u8], encryptor: E) -> Self {
+        Self::new_bounded(scratch, encryptor)
     }
 
     /// As [`new`](Self::new), into a `Vec` that is lengthened as the recipients and the
     /// encrypted content need: an empty one will do. What it held is overwritten.
     #[cfg(feature = "alloc")]
-    pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>) -> Self {
+    pub fn new_vec_backed(scratch: &'s mut alloc::vec::Vec<u8>, encryptor: E) -> Self {
         EnvelopedDataBuilder {
+            encryptor,
             recipients: Recipients::new(Scratch::Growing(scratch)),
             originator: OriginatorInfoOut::NONE,
             content_type: ID_DATA,
@@ -941,11 +996,14 @@ impl<'s> EnvelopedDataBuilder<'s> {
     }
 }
 
-impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
+impl<'s, E: OutputEncryptor, const MAX_RECIPIENTS: usize>
+    EnvelopedDataBuilder<'s, E, MAX_RECIPIENTS>
+{
     /// As [`new`](EnvelopedDataBuilder::new), for up to `MAX_RECIPIENTS` recipients:
-    /// `EnvelopedDataBuilder::<2>::new_bounded(scratch)`.
-    pub fn new_bounded(scratch: &'s mut [u8]) -> Self {
+    /// `EnvelopedDataBuilder::<_, 2>::new_bounded(scratch, encryptor)`.
+    pub fn new_bounded(scratch: &'s mut [u8], encryptor: E) -> Self {
         EnvelopedDataBuilder {
+            encryptor,
             recipients: Recipients::new(Scratch::Fixed(scratch)),
             originator: OriginatorInfoOut::NONE,
             content_type: ID_DATA,
@@ -975,95 +1033,89 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
     }
 
     /// Adds a recipient that holds the key-encryption key `key_identifier` names (RFC 5652
-    /// Section 6.2.3), with `wrapper` over that key and `encryptor` the one
-    /// [`finish_out`](Self::finish_out) will be given.
+    /// Section 6.2.3), with `wrapper` over that key. As for every recipient, what the
+    /// wrapper draws comes from `rng`, and a recipient that is refused is not added.
     ///
     /// # Errors
     /// [`CMSError::ASN1`] with [`ErrorKind::CapacityExceeded`] past `MAX_RECIPIENTS` or
-    /// [`ErrorKind::InsufficientSize`] when the scratch is full, and the wrapper's own.
-    pub fn add_kek_recipient<W: KeyWrapper, E: OutputEncryptor>(
+    /// [`ErrorKind::InsufficientSize`] when the scratch is full, and the wrapper's own,
+    /// a failure of `rng` among them.
+    pub fn add_kek_recipient<W: KeyWrapper>(
         &mut self,
         key_identifier: &[u8],
         wrapper: &W,
-        encryptor: &E,
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
-        self.recipients.add_kek(key_identifier, wrapper, encryptor.key())
+        self.recipients.add_kek(key_identifier, wrapper, self.encryptor.key(), rng)
     }
 
     /// Adds a recipient by its certificate (RFC 5652 Section 6.2.1), with `wrapper` over the
-    /// certificate's public key and `encryptor` the one [`finish_out`](Self::finish_out) will be
-    /// given.
+    /// certificate's public key.
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_key_trans_recipient<W: KeyWrapper, E: OutputEncryptor>(
+    pub fn add_key_trans_recipient<W: KeyWrapper>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
-        encryptor: &E,
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
-        self.recipients.add_key_trans(rid, wrapper, encryptor.key())
+        self.recipients.add_key_trans(rid, wrapper, self.encryptor.key(), rng)
     }
 
     /// Adds a KEM recipient by its certificate (RFC 9629 Section 3), with `wrapper` over the
-    /// certificate's KEM public key and `encryptor` the one [`finish_out`](Self::finish_out) will
-    /// be given. The message is then version 3.
+    /// certificate's KEM public key. The message is then version 3.
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_kem_recipient<W: KEMKeyWrapper, E: OutputEncryptor>(
+    pub fn add_kem_recipient<W: KEMKeyWrapper>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
-        encryptor: &E,
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
-        self.recipients.add_kem(rid, wrapper, encryptor.key())
+        self.recipients.add_kem(rid, wrapper, self.encryptor.key(), rng)
     }
 
     /// Adds a key agreement recipient by its certificate (RFC 5652 Section 6.2.2), as a
-    /// `KeyAgreeRecipientInfo` of its own, with `wrapper` holding the originator's key
-    /// for the certificate's key agreement public key.
+    /// `KeyAgreeRecipientInfo` of its own, with `wrapper` over the certificate's key
+    /// agreement public key and an originator's key generated here.
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
-    pub fn add_key_agree_recipient<W: KeyAgreeKeyWrapper, E: OutputEncryptor>(
+    pub fn add_key_agree_recipient<W: KeyAgreeKeyWrapper>(
         &mut self,
         rid: &RecipientIdentifier<'_>,
         wrapper: &W,
-        encryptor: &E,
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
-        self.recipients.add_key_agree(rid, wrapper, encryptor.key())
+        self.recipients.add_key_agree(rid, wrapper, self.encryptor.key(), rng)
     }
 
     /// Adds a recipient that holds a password (RFC 5652 Section 6.2.4), with `wrapper` made
-    /// from the password, a `PBKDF2_PWRI_KEKKeyWrapper` or a `PBKDF2_AESKeyWrapper`, and
-    /// `encryptor` the one [`finish_out`](Self::finish_out) will be given. The message is
-    /// then version 3.
+    /// from the password, a `PBKDF2_PWRI_KEKKeyWrapper` or a `PBKDF2_AESKeyWrapper`. The
+    /// message is then version 3.
     ///
     /// # Errors
     /// Those of [`add_kek_recipient`](Self::add_kek_recipient).
     #[cfg(feature = "pbe")]
-    pub fn add_password_recipient<W: PasswordKeyWrapper, E: OutputEncryptor>(
+    pub fn add_password_recipient<W: PasswordKeyWrapper>(
         &mut self,
         wrapper: &W,
-        encryptor: &E,
+        rng: &mut dyn RNG,
     ) -> Result<(), CMSError> {
-        self.recipients.add_password(wrapper, encryptor.key())
+        self.recipients.add_password(wrapper, self.encryptor.key(), rng)
     }
 
-    /// Encrypts `content` with `encryptor` and writes the DER `ContentInfo` into the front
+    /// Encrypts `content` and writes the DER `ContentInfo` into the front
     /// of `out`, zeroized first and left so on every error, returning its length.
     ///
     /// # Errors
     /// [`CMSError::ASN1`] with [`ErrorKind::ConstraintViolated`] if there is no recipient
     /// ("There MUST be at least one element"), [`ErrorKind::InsufficientSize`] if the
     /// scratch or `out` is too small, and the encryptor's own.
-    pub fn finish_out<E: OutputEncryptor>(
-        self,
-        content: &[u8],
-        encryptor: E,
-        out: &mut [u8],
-    ) -> Result<usize, CMSError> {
+    pub fn finish_out(self, content: &[u8], out: &mut [u8]) -> Result<usize, CMSError> {
+        let encryptor = self.encryptor;
         let content_type = self.content_type;
         let originator = self.originator;
         let version = self.recipients.enveloped_data_version(originator.is_present());
@@ -1096,26 +1148,22 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
         })
     }
 
-    /// Encrypts `content` with `encryptor` and returns the DER `ContentInfo`:
+    /// Encrypts `content` and returns the DER `ContentInfo`:
     /// [`finish_out`](Self::finish_out) into a buffer sized here. The scratch still holds
     /// the encrypted content on the way.
     ///
     /// # Errors
     /// As [`finish_out`](Self::finish_out), less `out`'s.
     #[cfg(feature = "alloc")]
-    pub fn finish<E: OutputEncryptor>(
-        self,
-        content: &[u8],
-        encryptor: E,
-    ) -> Result<alloc::vec::Vec<u8>, CMSError> {
+    pub fn finish(self, content: &[u8]) -> Result<alloc::vec::Vec<u8>, CMSError> {
         // The recipients as they are, the originator's certificates and CRLs, the content
         // encrypted, and the algorithm identifier, attributes, tag and headers around them.
         let capacity = self.recipients.used()
             + self.originator.field_len()?
-            + encryptor.encrypted_len(content.len())
+            + self.encryptor.encrypted_len(content.len())
             + self.content_type.encoded_len()?
             + 256;
-        crate::operator::written(capacity, |out| self.finish_out(content, encryptor, out))
+        crate::operator::written(capacity, |out| self.finish_out(content, out))
     }
 }
 
@@ -1124,13 +1172,14 @@ impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
 fn wrap<W: KeyWrapper>(
     wrapper: &W,
     key: &[u8],
+    rng: &mut dyn RNG,
 ) -> Result<([u8; MAX_WRAPPED_LEN], usize), CMSError> {
     let mut staged = [0u8; MAX_WRAPPED_LEN];
     let required = wrapper.wrapped_len(key.len());
     let staging = staged
         .get_mut(..required)
         .ok_or(Error::new(ErrorKind::InsufficientSize { required }, 0))?;
-    let len = wrapper.wrap_out(key, staging)?;
+    let len = wrapper.wrap_out(key, rng, staging)?;
     Ok((staged, len))
 }
 

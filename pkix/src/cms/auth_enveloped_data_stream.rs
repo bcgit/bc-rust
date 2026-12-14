@@ -34,21 +34,32 @@ use crate::cms::stream::{
 /// The longest tag written or read here.
 const MAX_MAC_LEN: usize = 32;
 
-impl<'s, const MAX_RECIPIENTS: usize> AuthEnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
+impl<'s, E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
+    AuthEnvelopedDataBuilder<'s, E, MAX_RECIPIENTS>
+{
+    /// The cipher a streamed message's content is encrypted with, under the encryptor's
+    /// key and parameters: taken before [`start_stream_out`](Self::start_stream_out), and
+    /// the one worker made of it.
+    ///
+    /// # Errors
+    /// Those of [`OutputAEADEncryptor::stream_key`].
+    pub fn stream_key(&self) -> Result<E::StreamKey, CMSError> {
+        Ok(self.encryptor.stream_key()?)
+    }
+
     /// Writes the start of a BER `ContentInfo`, everything before the encrypted content,
     /// into the front of `out`, and returns its length with the writer for the content.
-    /// `encryptor` is the one the recipients were added with and `stream` the one worker
-    /// of its [`stream_key`](OutputAEADEncryptor::stream_key), which is given the
+    /// `stream` is the one worker of [`stream_key`](Self::stream_key), which is given the
     /// authenticated attributes here.
     ///
     /// # Errors
     /// As [`finish_out`](Self::finish_out); `out` is left zeroized.
-    pub fn start_stream_out<E: OutputAEADEncryptor, S: AEADEncryptStream>(
+    pub fn start_stream_out<S: AEADEncryptStream>(
         self,
-        encryptor: &E,
         stream: &mut S,
         out: &mut [u8],
     ) -> Result<(usize, AuthEnvelopedDataStreamWriter), CMSError> {
+        let encryptor = self.encryptor;
         let content_type = self.content_type;
         let stated = self.content_type_attribute || content_type != ID_DATA;
         // The attributes under their SET tag: the AAD (Section 2.2), and what the writer
@@ -206,7 +217,7 @@ impl<'a> AuthEnvelopedDataHeader<'a> {
     /// decrypts the content as the reader hands it out.
     ///
     /// # Errors
-    /// As [`AuthEnvelopedData::decrypt_out`](crate::cms::AuthEnvelopedData::decrypt_out), before the decryption.
+    /// As [`AuthEnvelopedData::decrypt_with_out`](crate::cms::AuthEnvelopedData::decrypt_with_out), before the decryption.
     pub fn stream_key<U, P, Kind>(
         &self,
         recipient: &Recipient<'_>,

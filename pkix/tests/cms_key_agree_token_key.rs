@@ -18,7 +18,7 @@ use bouncycastle_pkix::cms::{
     CMSError, ContentInfo, EnvelopedDataBuilder, Recipient, RecipientInfo, SignerIdentifier,
 };
 use bouncycastle_pkix::operator::KeyAgreeKeyWrapper;
-use bouncycastle_pkix::operator::aes::{AESInputDecryptorProvider, AESMode, AESOutputEncryptor};
+use bouncycastle_pkix::operator::aes::{AESMode, AESOutputEncryptor};
 use bouncycastle_pkix::operator::ecdh::ECDHKeyWrapper;
 use bouncycastle_pkix::operator::key_agree::{
     KeyAgreeHash, KeyAgreeKDF, KeyAgreePrivateKey, KeyAgreeRecipientKeyUnwrapper,
@@ -97,10 +97,10 @@ fn message(wrapper: &impl KeyAgreeKeyWrapper) -> Vec<u8> {
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 1024];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_key_agree_recipient(&rid, wrapper, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_key_agree_recipient(&rid, wrapper, &mut rng).unwrap();
     let mut message = vec![0u8; 1024];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     message.truncate(len);
     message
 }
@@ -114,13 +114,11 @@ fn open<K: KeyAgreePrivateKey + ?Sized>(message: &[u8], token: &K) -> Vec<u8> {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(token);
     let len = enveloped
         .decrypt_out(
             &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
             &unwrapper,
-            &provider,
             &mut out,
         )
         .unwrap();
@@ -140,7 +138,7 @@ fn ends_with_kek_bits(info: &[u8], bits: u32) -> bool {
 fn an_ec_token_key_opens_a_message() {
     let mut rng = DefaultRNG::default();
     let (pk, sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
-    let wrapper = ECDHKeyWrapper::<P256, SHA384, 32>::new(&pk, &mut rng).unwrap().with_ukm(UKM);
+    let wrapper = ECDHKeyWrapper::<P256, SHA384, 32>::new(&pk).with_ukm(UKM);
     let token = TokenKey { inside: sk, requests: RefCell::new(Vec::new()) };
     assert_eq!(open(&message(&wrapper), &token), CONTENT);
 
@@ -160,9 +158,9 @@ fn an_x25519_token_key_opens_a_message() {
     let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
     let token = TokenKey { inside: sk, requests: RefCell::new(Vec::new()) };
 
-    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk);
     assert_eq!(open(&message(&wrapper.with_ukm(UKM)), &token), CONTENT);
-    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk);
     assert_eq!(open(&message(&wrapper), &token), CONTENT);
 
     let requests = token.requests.borrow();
@@ -186,8 +184,8 @@ fn keys_open_messages_as_trait_objects() {
     let (ec_pk, ec_sk) = ECCDHPrivateKey::<P256>::generate(&mut rng).unwrap();
     let (x_pk, x_sk) = X25519PrivateKey::generate(&mut rng).unwrap();
     let token = TokenKey { inside: x_sk.clone(), requests: RefCell::new(Vec::new()) };
-    let ec = ECDHKeyWrapper::<P256, SHA256, 16>::new(&ec_pk, &mut rng).unwrap();
-    let x = XDHKeyWrapper::<X25519, XDH_HKDF<SHA384>, 32>::new(&x_pk, &mut rng).unwrap();
+    let ec = ECDHKeyWrapper::<P256, SHA256, 16>::new(&ec_pk);
+    let x = XDHKeyWrapper::<X25519, XDH_HKDF<SHA384>, 32>::new(&x_pk);
     let (to_ec, to_x) = (message(&ec), message(&x.with_ukm(UKM)));
 
     let keys: [(&dyn KeyAgreePrivateKey, &[u8]); 3] =
@@ -204,9 +202,8 @@ fn keys_open_messages_as_trait_objects() {
     let recipient = enveloped.recipient_for(&rid).unwrap();
     let other: &dyn KeyAgreePrivateKey = &x_sk;
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(other);
-    let provider = AESInputDecryptorProvider::new();
     assert_eq!(
-        enveloped.decrypt_out(&recipient, &unwrapper, &provider, &mut [0u8; 1024]),
+        enveloped.decrypt_out(&recipient, &unwrapper, &mut [0u8; 1024]),
         Err(CMSError::PKIX(PKIXError::AlgorithmMismatch))
     );
 }

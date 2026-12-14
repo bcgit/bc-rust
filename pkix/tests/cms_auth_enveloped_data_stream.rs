@@ -21,7 +21,6 @@ use bouncycastle_pkix::operator::aes::{
 };
 use bouncycastle_pkix::operator::{
     AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStreamKey, MAX_STREAM_FINAL_LEN,
-    OutputAEADEncryptor,
 };
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_symmetric::aes::AES128Key;
@@ -47,17 +46,17 @@ where
     let mut rng = DefaultRNG::default();
     let encryptor = AES_GCMOutputEncryptor::<KEY_LEN>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     if attributes {
         builder = builder.with_content_type_attribute();
     }
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
 
-    let key = encryptor.stream_key().unwrap();
+    let key = builder.stream_key().unwrap();
     let mut stream = key.encrypt_stream();
     let mut message = Vec::new();
     let mut out = vec![0u8; 512 + piece + SEGMENT_OVERHEAD];
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut stream, &mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut stream, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     for part in content.chunks(piece) {
         let len = writer.update_out(&mut stream, part, &mut out).unwrap();
@@ -353,8 +352,7 @@ fn whole(message: &[u8]) -> Result<Vec<u8>, CMSError> {
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out)?;
     out.truncate(len);
     Ok(out)
 }

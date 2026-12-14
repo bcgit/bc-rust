@@ -83,7 +83,7 @@ fn open(
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0xFFu8; message.len()];
-    let len = enveloped.decrypt_out(&recipient.clone().into(), wrap, provider, &mut out)?;
+    let len = enveloped.decrypt_with_out(&recipient.clone().into(), wrap, provider, &mut out)?;
     out.truncate(len);
     Ok(out)
 }
@@ -135,10 +135,10 @@ where
     let cek = encryptor.key().to_vec();
 
     let mut scratch = vec![0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &wrap, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &wrap, &mut rng).unwrap();
     let mut message = vec![0u8; 512];
-    let len = builder.finish_out(content, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(content, &mut message).unwrap();
     let message = &message[..len];
 
     let info = ContentInfo::from_ber(message, &mut []).unwrap();
@@ -201,10 +201,10 @@ fn a_bare_iv_is_written_on_request() {
         let encryptor =
             AESOutputEncryptor::<16>::new(mode, &mut rng).unwrap().with_bare_iv().unwrap();
         let mut scratch = vec![0u8; 512];
-        let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-        builder.add_kek_recipient(b"kek-1", &wrap, &encryptor).unwrap();
+        let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+        builder.add_kek_recipient(b"kek-1", &wrap, &mut rng).unwrap();
         let mut message = vec![0u8; 512];
-        let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+        let len = builder.finish_out(CONTENT, &mut message).unwrap();
         let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
         let algorithm = &enveloped.encrypted_content_info.content_encryption_algorithm;
@@ -222,14 +222,14 @@ fn two_recipients_are_in_der_order_and_each_opens() {
     let (first, second) = (key_wrap(0), key_wrap(100));
     let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 1024];
-    let mut builder = EnvelopedDataBuilder::<2>::new_bounded(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::<_, 2>::new_bounded(&mut scratch, encryptor);
     // Added out of DER order: the identifiers sort the other way.
-    builder.add_kek_recipient(b"kek-2", &second, &encryptor).unwrap();
-    builder.add_kek_recipient(b"kek-1", &first, &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-2", &second, &mut rng).unwrap();
+    builder.add_kek_recipient(b"kek-1", &first, &mut rng).unwrap();
     // A third does not fit.
-    assert!(builder.add_kek_recipient(b"kek-3", &first, &encryptor).is_err());
+    assert!(builder.add_kek_recipient(b"kek-3", &first, &mut rng).is_err());
     let mut message = vec![0u8; 1024];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
 
     let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
@@ -242,18 +242,14 @@ fn two_recipients_are_in_der_order_and_each_opens() {
         })
         .collect();
     assert_eq!(identifiers, [&b"kek-1"[..], b"kek-2"]);
-    let provider = AESInputDecryptorProvider::new();
     for (recipient, wrap) in recipients.iter().zip([&first, &second]) {
         let mut out = vec![0u8; len];
-        let n =
-            enveloped.decrypt_out(&recipient.clone().into(), wrap, &provider, &mut out).unwrap();
+        let n = enveloped.decrypt_out(&recipient.clone().into(), wrap, &mut out).unwrap();
         assert_eq!(&out[..n], CONTENT);
     }
     // The first recipient's key does not open the second's entry, and the output is wiped.
     let mut out = vec![0xFFu8; len];
-    assert!(
-        enveloped.decrypt_out(&recipients[1].clone().into(), &first, &provider, &mut out).is_err()
-    );
+    assert!(enveloped.decrypt_out(&recipients[1].clone().into(), &first, &mut out).is_err());
     assert!(out.iter().all(|b| *b == 0));
 }
 
@@ -264,11 +260,11 @@ fn a_key_trans_recipient_takes_its_version_from_the_identifier() {
     let wrap = key_wrap(0);
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0x5A; 20]));
-    builder.add_key_trans_recipient(&rid, &wrap, &encryptor).unwrap();
+    builder.add_key_trans_recipient(&rid, &wrap, &mut rng).unwrap();
     let mut message = vec![0u8; 512];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     // "If the RecipientIdentifier is subjectKeyIdentifier, then the version MUST be 2", and
@@ -288,9 +284,9 @@ fn what_cannot_be_built_or_opened_is_refused() {
     // No recipient: "There MUST be at least one element in the collection."
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 512];
-    let builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     let mut out = vec![0xFFu8; 512];
-    assert!(builder.finish_out(CONTENT, encryptor, &mut out).is_err());
+    assert!(builder.finish_out(CONTENT, &mut out).is_err());
     assert!(out.iter().all(|b| *b == 0));
 
     // A corrupted last block is a padding error or other content, never the content.
@@ -326,10 +322,10 @@ fn originator_info_keeps_its_order() {
     let wrap = key_wrap(0);
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &wrap, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &wrap, &mut rng).unwrap();
     let mut built = vec![0u8; 512];
-    let len = builder.finish_out(b"in order", encryptor, &mut built).unwrap();
+    let len = builder.finish_out(b"in order", &mut built).unwrap();
     let (message, elements) = common::with_unsorted_originator_info(&built[..len]);
     let info = ContentInfo::from_ber(&message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
@@ -346,4 +342,49 @@ fn originator_info_keeps_its_order() {
         assert_eq!(read.raw(), given);
     }
     assert_eq!(open(&message, &wrap, &AESInputDecryptorProvider::new()).unwrap(), b"in order");
+}
+
+/// `decrypt_out` and `decrypt` are the `_with` forms over `AESInputDecryptorProvider::new()`,
+/// in what they return and what they refuse, and a `_with` form uses the provider given.
+#[test]
+fn the_plain_forms_open_with_the_aes_provider() {
+    let wrap = key_wrap(0);
+    let provider = AESInputDecryptorProvider::new();
+    for message in [OPENSSL_AES_128_CBC, OPENSSL_AES_128_CFB] {
+        let message = hex(message);
+        let info = ContentInfo::from_ber(&message, &mut []).unwrap();
+        let enveloped = info.enveloped_data().unwrap();
+        let recipient = enveloped.recipients().next().unwrap().unwrap().into();
+        let (mut plain, mut with) = (vec![0xFFu8; message.len()], vec![0xFFu8; message.len()]);
+        let len = enveloped.decrypt_out(&recipient, &wrap, &mut plain).unwrap();
+        assert_eq!(enveloped.decrypt_with_out(&recipient, &wrap, &provider, &mut with), Ok(len));
+        assert_eq!(&plain[..len], CONTENT);
+        assert_eq!(plain[..len], with[..len]);
+        assert_eq!(enveloped.decrypt(&recipient, &wrap).unwrap(), CONTENT);
+        assert_eq!(enveloped.decrypt_with(&recipient, &wrap, &provider).unwrap(), CONTENT);
+
+        let other = key_wrap(1);
+        let mut out = vec![0xFFu8; message.len()];
+        let refused = enveloped.decrypt_with_out(&recipient, &other, &provider, &mut out);
+        let refused = refused.unwrap_err();
+        out.fill(0xFF);
+        assert_eq!(enveloped.decrypt_out(&recipient, &other, &mut out), Err(refused));
+        assert!(out.iter().all(|b| *b == 0));
+        let refused = enveloped.decrypt_with(&recipient, &other, &provider).unwrap_err();
+        assert_eq!(enveloped.decrypt(&recipient, &other), Err(refused));
+    }
+
+    // A message only another provider reads: the plain forms do not open it.
+    let message = hex(OPENSSL_AES_128_CFB8);
+    let info = ContentInfo::from_ber(&message, &mut []).unwrap();
+    let enveloped = info.enveloped_data().unwrap();
+    let recipient = enveloped.recipients().next().unwrap().unwrap().into();
+    let read_as_8 = AESInputDecryptorProvider::bare_iv_as_cfb8();
+    assert_eq!(enveloped.decrypt_with(&recipient, &wrap, &read_as_8).unwrap(), CONTENT);
+    let mut out = vec![0u8; message.len()];
+    let len = enveloped.decrypt_with_out(&recipient, &wrap, &read_as_8, &mut out).unwrap();
+    assert_eq!(&out[..len], CONTENT);
+    assert_ne!(enveloped.decrypt(&recipient, &wrap).unwrap(), CONTENT);
+    let len = enveloped.decrypt_out(&recipient, &wrap, &mut out).unwrap();
+    assert_ne!(&out[..len], CONTENT);
 }

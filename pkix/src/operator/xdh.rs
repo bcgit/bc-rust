@@ -20,7 +20,7 @@ use bouncycastle_ec::x448::{X448, X448PrivateKey, X448PublicKey};
 use bouncycastle_ec::x25519::{X25519, X25519PrivateKey, X25519PublicKey};
 
 use crate::PKIXError;
-use crate::asn1::{Any, OID};
+use crate::asn1::{Any, Error, ErrorKind, OID};
 use crate::operator::aes::{AESAlgorithm, AESKeyLen};
 use crate::operator::key_agree::{
     KeyAgreeHash, KeyAgreeKDF, KeyAgreePrivateKey, SHARED_INFO_CAPACITY, WRAP_ID_CAPACITY,
@@ -199,12 +199,10 @@ impl<H: XDHHash> XDH_KDF for XDH_HKDF<H> {
 
 /// A [`KeyAgreeKeyWrapper`] to one recipient's X25519 or X448 public key (`A`), with the
 /// derivation `D`, [`XDH_X963<H>`](XDH_X963) or [`XDH_HKDF<H>`](XDH_HKDF), and the AES key wrap under a
-/// `KEK_LEN`-octet key. The ephemeral key is generated when the wrapper is made, and is for
-/// the one recipient: "The ephemeral key pair MUST be used for a single CMS-protected
-/// content type, and then it MUST be discarded" (RFC 8418 Section 2).
+/// `KEK_LEN`-octet key. An ephemeral key is generated for each key wrapped: "The ephemeral
+/// key pair MUST be used for a single CMS-protected content type, and then it MUST be
+/// discarded" (RFC 8418 Section 2).
 pub struct XDHKeyWrapper<'u, A: XDHAlgorithm, D, const KEK_LEN: usize> {
-    ephemeral: A::PrivateKey,
-    public: A::PublicKey,
     recipient: A::PublicKey,
     wrap: [u8; WRAP_ID_CAPACITY],
     wrap_len: usize,
@@ -212,27 +210,21 @@ pub struct XDHKeyWrapper<'u, A: XDHAlgorithm, D, const KEK_LEN: usize> {
     _kdf: PhantomData<D>,
 }
 
+/// [`XDHKeyWrapper`] with the AES key wrap under an AES-128 key.
+#[allow(non_camel_case_types)]
+pub type XDH_AES128KeyWrapper<'u, A, D> = XDHKeyWrapper<'u, A, D, 16>;
+/// [`XDHKeyWrapper`] with the AES key wrap under an AES-256 key.
+#[allow(non_camel_case_types)]
+pub type XDH_AES256KeyWrapper<'u, A, D> = XDHKeyWrapper<'u, A, D, 32>;
+
 impl<A: XDHAlgorithm, D: XDH_KDF, const KEK_LEN: usize> XDHKeyWrapper<'static, A, D, KEK_LEN>
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    /// A wrapper to `recipient`, with an ephemeral key from `rng` and no user keying
-    /// material.
-    ///
-    /// # Errors
-    /// [`PKIXError::KeyAgreement`] if the key cannot be generated.
-    pub fn new(recipient: &A::PublicKey, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
-        let (public, ephemeral) = A::generate(rng)?;
-        let (wrap, wrap_len) = wrap_identifier::<KEK_LEN>()?;
-        Ok(XDHKeyWrapper {
-            ephemeral,
-            public,
-            recipient: *recipient,
-            wrap,
-            wrap_len,
-            ukm: None,
-            _kdf: PhantomData,
-        })
+    /// A wrapper to `recipient`, with no user keying material.
+    pub fn new(recipient: &A::PublicKey) -> Self {
+        let (wrap, wrap_len) = wrap_identifier::<KEK_LEN>();
+        XDHKeyWrapper { recipient: *recipient, wrap, wrap_len, ukm: None, _kdf: PhantomData }
     }
 }
 
@@ -242,8 +234,6 @@ impl<A: XDHAlgorithm, D, const KEK_LEN: usize> XDHKeyWrapper<'_, A, D, KEK_LEN> 
     /// unique value" (RFC 8418 Section 2).
     pub fn with_ukm(self, ukm: &[u8]) -> XDHKeyWrapper<'_, A, D, KEK_LEN> {
         XDHKeyWrapper {
-            ephemeral: self.ephemeral,
-            public: self.public,
             recipient: self.recipient,
             wrap: self.wrap,
             wrap_len: self.wrap_len,
@@ -262,8 +252,8 @@ where
         AlgorithmIdentifier::new(A::ALGORITHM)
     }
 
-    fn originator_public_key(&self) -> &[u8] {
-        A::public_key_octets(&self.public)
+    fn originator_public_key_len(&self) -> usize {
+        A::public_key_octets(&self.recipient).len()
     }
 
     fn ukm(&self) -> Option<&[u8]> {
@@ -282,14 +272,28 @@ where
         key_len + 8
     }
 
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+    fn wrap_out(
+        &self,
+        key: &[u8],
+        rng: &mut dyn RNG,
+        originator: &mut [u8],
+        out: &mut [u8],
+    ) -> Result<(usize, usize), PKIXError> {
+        originator.fill(0);
+        let recipient = A::public_key_octets(&self.recipient);
+        let required = recipient.len();
+        let slot = originator
+            .get_mut(..required)
+            .ok_or(Error::new(ErrorKind::InsufficientSize { required }, 0))?;
         let mut encoded = [0u8; SHARED_INFO_CAPACITY];
         let info = shared_info(KEK_LEN, self.ukm, &mut encoded)?;
+        let (public, ephemeral) = A::generate(rng)?;
         let mut kek = KeyMaterial::<KEK_LEN>::new();
         // The sender's ephemeral key against the recipient's static one is the agreement
         // the recipient runs the other way round.
-        let recipient = A::public_key_octets(&self.recipient);
-        self.ephemeral.derive_kek_out(recipient, &D::kdf(self.ukm, info), &mut kek)?;
-        aes_key_wrap(kek)?.wrap_out(key, out)
+        ephemeral.derive_kek_out(recipient, &D::kdf(self.ukm, info), &mut kek)?;
+        let wrapped_len = aes_key_wrap(kek)?.wrap_out(key, rng, out)?;
+        slot.copy_from_slice(A::public_key_octets(&public));
+        Ok((required, wrapped_len))
     }
 }

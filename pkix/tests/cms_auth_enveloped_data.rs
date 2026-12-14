@@ -38,13 +38,13 @@ where
     let mut rng = DefaultRNG::default();
     let encryptor = AES_GCMOutputEncryptor::<KEY_LEN>::new(&mut rng).unwrap();
     let mut scratch = vec![0u8; 256 + content.len()];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     if with_attributes {
         builder = builder.with_content_type_attribute();
     }
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
     let mut message = vec![0u8; 256 + content.len()];
-    let len = builder.finish_out(content, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(content, &mut message).unwrap();
     message.truncate(len);
     message
 }
@@ -56,8 +56,7 @@ fn open(message: &[u8]) -> (Result<usize, CMSError>, Vec<u8>) {
         let info = ContentInfo::from_ber(message, &mut [])?;
         let enveloped = info.auth_enveloped_data()?;
         let recipient = enveloped.recipients().next().unwrap()?;
-        let provider = AESInputDecryptorProvider::new();
-        enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)
+        enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out)
     })();
     (result, out)
 }
@@ -104,10 +103,10 @@ fn messages_round_trip_at_each_key_length() {
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 256];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
     let mut plain = [0u8; 256];
-    let len = builder.finish_out(CONTENT, encryptor, &mut plain).unwrap();
+    let len = builder.finish_out(CONTENT, &mut plain).unwrap();
     let info = ContentInfo::from_ber(&plain[..len], &mut []).unwrap();
     assert_eq!(info.auth_enveloped_data().err(), Some(CMSError::NotAuthEnvelopedData));
 }
@@ -266,27 +265,25 @@ fn the_builder_refuses_what_it_cannot_write() {
     // No recipient.
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 256];
-    let builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     let mut out = [0xAAu8; 256];
-    assert!(matches!(builder.finish_out(CONTENT, encryptor, &mut out), Err(CMSError::ASN1(_))));
+    assert!(matches!(builder.finish_out(CONTENT, &mut out), Err(CMSError::ASN1(_))));
     assert!(out.iter().all(|b| *b == 0));
     // More recipients than the builder holds, a scratch too small for the content, and an
     // output too small for the message.
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
-    assert!(builder.add_kek_recipient(b"kek-2", &key_wrap(), &encryptor).is_err());
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
+    assert!(builder.add_kek_recipient(b"kek-2", &key_wrap(), &mut rng).is_err());
     let mut small = [0u8; 64];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut small);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
-    assert!(matches!(builder.finish_out(CONTENT, encryptor, &mut out), Err(CMSError::ASN1(_))));
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
-    assert!(matches!(
-        builder.finish_out(CONTENT, encryptor, &mut out[..100]),
-        Err(CMSError::ASN1(_))
-    ));
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut small, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
+    assert!(matches!(builder.finish_out(CONTENT, &mut out), Err(CMSError::ASN1(_))));
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
+    assert!(matches!(builder.finish_out(CONTENT, &mut out[..100]), Err(CMSError::ASN1(_))));
 }
 
 /// An originator's certificates and CRLs are read in the order the message has them.
@@ -309,4 +306,41 @@ fn originator_info_keeps_its_order() {
         assert_eq!(read.raw(), given);
     }
     assert_eq!(opened(&message), b"in order");
+}
+
+/// `decrypt_out` and `decrypt` are the `_with` forms over `AESInputDecryptorProvider::new()`,
+/// in what they return and what they refuse.
+#[test]
+fn the_plain_forms_open_with_the_aes_provider() {
+    let provider = AESInputDecryptorProvider::new();
+    for with_attributes in [false, true] {
+        let mut message = build::<16>(CONTENT, with_attributes);
+        for altered in [false, true] {
+            if altered {
+                *message.last_mut().unwrap() ^= 1;
+            }
+            let info = ContentInfo::from_ber(&message, &mut []).unwrap();
+            let enveloped = info.auth_enveloped_data().unwrap();
+            let recipient = enveloped.recipients().next().unwrap().unwrap().into();
+            let (mut plain, mut with) = (vec![0xAAu8; message.len()], vec![0xAAu8; message.len()]);
+            let opened = enveloped.decrypt_out(&recipient, &key_wrap(), &mut plain);
+            assert_eq!(
+                enveloped.decrypt_with_out(&recipient, &key_wrap(), &provider, &mut with),
+                opened
+            );
+            assert_eq!(plain, with);
+            assert_eq!(opened.is_ok(), !altered);
+            assert_eq!(
+                enveloped.decrypt(&recipient, &key_wrap()),
+                enveloped.decrypt_with(&recipient, &key_wrap(), &provider)
+            );
+            match opened {
+                Ok(len) => {
+                    assert_eq!(&plain[..len], CONTENT);
+                    assert_eq!(enveloped.decrypt(&recipient, &key_wrap()).unwrap(), CONTENT);
+                }
+                Err(_) => assert!(plain.iter().all(|b| *b == 0)),
+            }
+        }
+    }
 }

@@ -48,7 +48,7 @@ use bouncycastle_pkix::operator::pbe::{
 };
 use bouncycastle_pkix::operator::{
     AEADDecryptStreamKey, AEADEncryptStreamKey, DecryptStreamKey, EncryptStreamKey, KeyUnwrapper,
-    KeyWrapper, OutputAEADEncryptor, OutputEncryptor, Password,
+    KeyWrapper, OutputEncryptor, Password,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use bouncycastle_rng::DefaultRNG;
@@ -285,10 +285,10 @@ fn auth_enveloped() -> (Vec<u8>, Vec<u8>) {
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap, &encryptor).unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap, &mut DefaultRNG::default()).unwrap();
     let mut message = vec![0u8; 1024];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     message.truncate(len);
 
     let info = ContentInfo::from_ber(&message, &mut []).unwrap();
@@ -331,8 +331,7 @@ fn open_auth(message: &[u8], unwrapper: &PBKDF2KeyUnwrapper<'_>) -> Result<Vec<u
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.password_recipients().next().expect("a password recipient")?;
     let mut out = vec![0xFFu8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len = enveloped.decrypt_out(&recipient, unwrapper, &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient, unwrapper, &mut out)?;
     out.truncate(len);
     Ok(out)
 }
@@ -351,8 +350,7 @@ fn open_with(message: &[u8], unwrapper: &PBKDF2KeyUnwrapper<'_>) -> Result<Vec<u
     let RecipientInfo::Password(password) = recipient.info() else { panic!("a pwri") };
     assert_eq!(password.version, 0);
     let mut out = vec![0xFFu8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len = enveloped.decrypt_out(&recipient, unwrapper, &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient, unwrapper, &mut out)?;
     out.truncate(len);
     Ok(out)
 }
@@ -441,17 +439,14 @@ fn an_authenticated_enveloped_message_opens() {
     // RFC 5083 Section 2.1: "It MUST be set to 0."
     assert_eq!(enveloped.version, 0);
     let recipient = enveloped.password_recipients().next().unwrap().unwrap();
-    let provider = AESInputDecryptorProvider::new();
     let mut out = vec![0u8; message.len()];
     let pw = password(b"secret");
-    let len = enveloped
-        .decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider, &mut out)
-        .unwrap();
+    let len = enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &mut out).unwrap();
     assert_eq!(&out[..len], CONTENT);
 
     let pw = password(b"Secret");
     assert_eq!(
-        enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider, &mut out),
+        enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &mut out),
         Err(CMSError::PKIX(FAILED))
     );
 }
@@ -540,7 +535,7 @@ fn an_empty_salt_is_taken() {
     let material = KeyMaterial::<16>::from_bytes_as_type(&kek, KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
     let mut wrapped = [0u8; 24];
-    key_wrap.wrap_out(&[7; 16], &mut wrapped).unwrap();
+    key_wrap.wrap_out(&[7; 16], &mut DefaultRNG::default(), &mut wrapped).unwrap();
     let wrap = seq(&[&oid(ID_AES128_WRAP)]);
     assert_eq!(unwrap(b"secret", &pbkdf2(&[], ITERATIONS, &[]), &wrap, &wrapped).unwrap(), [7; 16]);
     assert_eq!(unwrap(b"secret", &pbkdf2(&SALT, ITERATIONS, &[]), &wrap, &wrapped), Err(FAILED));
@@ -567,7 +562,6 @@ fn a_password_recipient_beside_a_key_transport_recipient() {
     let other = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(b"ktri-2"));
     let pw = password(b"secret");
     let unwrapper = PBKDF2KeyUnwrapper::new(&pw);
-    let provider = AESInputDecryptorProvider::new();
 
     for recipients in [[&by_password[..], &by_key], [&by_key, &by_password]] {
         let message = with_recipients(&hex(KEY_WRAP_SHA1), &recipients);
@@ -582,7 +576,7 @@ fn a_password_recipient_beside_a_key_transport_recipient() {
         // The password does not open the key-transport entry.
         let mut out = [0u8; 256];
         assert_eq!(
-            enveloped.decrypt_out(&found, &unwrapper, &provider, &mut out),
+            enveloped.decrypt_out(&found, &unwrapper, &mut out),
             Err(CMSError::UnsupportedRecipient)
         );
 
@@ -973,10 +967,9 @@ fn an_entry_is_held_to_its_version_and_its_kind() {
     let recipient = enveloped.password_recipients().next().unwrap().unwrap();
     let material = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK), KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
-    let provider = AESInputDecryptorProvider::new();
     let mut out = [0u8; 256];
     assert_eq!(
-        enveloped.decrypt_out(&recipient, &key_wrap, &provider, &mut out),
+        enveloped.decrypt_out(&recipient, &key_wrap, &mut out),
         Err(CMSError::UnsupportedRecipient)
     );
     assert_eq!(enveloped.recipient_for_kek(b"kek-1").err(), Some(CMSError::NoRecipient));
@@ -984,9 +977,7 @@ fn an_entry_is_held_to_its_version_and_its_kind() {
     // An entry made by hand from the message's is the same entry.
     let by_hand: Recipient<'_> = enveloped.recipients().next().unwrap().unwrap().into();
     let pw = password(b"secret");
-    let len = enveloped
-        .decrypt_out(&by_hand, &PBKDF2KeyUnwrapper::new(&pw), &provider, &mut out)
-        .unwrap();
+    let len = enveloped.decrypt_out(&by_hand, &PBKDF2KeyUnwrapper::new(&pw), &mut out).unwrap();
     assert_eq!(&out[..len], CONTENT);
 }
 
@@ -1077,7 +1068,7 @@ fn a_key_that_is_not_the_content_ciphers_is_refused_as_a_wrong_password_is() {
     let material = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK), KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
     let mut wrapped = [0u8; 32];
-    let len = key_wrap.wrap_out(&[0x44; 24], &mut wrapped).unwrap();
+    let len = key_wrap.wrap_out(&[0x44; 24], &mut DefaultRNG::default(), &mut wrapped).unwrap();
     let entry = pwri(Some(&kdf), &seq(&[&oid(ID_AES128_WRAP)]), &wrapped[..len]);
     let message = with_recipients(&hex(KEY_WRAP_SHA1), &[&entry]);
     assert_eq!(open_with(&message, &unwrapper), Err(CMSError::PKIX(FAILED)));
@@ -1092,9 +1083,7 @@ fn open_never_reading_version(message: &[u8]) -> Result<Vec<u8>, CMSError> {
     let recipient = enveloped.password_recipients().next().unwrap()?;
     let pw = password(b"secret");
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len =
-        enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &mut out)?;
     out.truncate(len);
     Ok(out)
 }
@@ -1194,14 +1183,8 @@ fn messages_bc_java_writes_open() {
         let recipient = enveloped.password_recipients().next().unwrap().unwrap();
         let pw = password(b"pass phrase");
         let mut out = vec![0u8; message.len()];
-        let len = enveloped
-            .decrypt_out(
-                &recipient,
-                &PBKDF2KeyUnwrapper::new(&pw),
-                &AESInputDecryptorProvider::new(),
-                &mut out,
-            )
-            .unwrap();
+        let len =
+            enveloped.decrypt_out(&recipient, &PBKDF2KeyUnwrapper::new(&pw), &mut out).unwrap();
         assert_eq!(&out[..len], CONTENT, "{cipher}");
     }
 }
@@ -1225,17 +1208,17 @@ where
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<CEK_LEN>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_password_recipient(wrapper, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_password_recipient(wrapper, &mut rng).unwrap();
     let mut out = vec![0u8; 1024];
     if !stream {
-        let len = builder.finish_out(CONTENT, encryptor, &mut out).unwrap();
+        let len = builder.finish_out(CONTENT, &mut out).unwrap();
         out.truncate(len);
         return out;
     }
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut out).unwrap();
+    let key = builder.stream_key().unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     let mut message = out[..len].to_vec();
-    let key = encryptor.stream_key().unwrap();
     let mut worker = key.encrypt_stream();
     for part in CONTENT.chunks(7) {
         let len = writer.update_out(&mut worker, part, &mut out).unwrap();
@@ -1258,17 +1241,17 @@ where
     let mut rng = DefaultRNG::default();
     let encryptor = AES_GCMOutputEncryptor::<CEK_LEN>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_password_recipient(wrapper, &encryptor).unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_password_recipient(wrapper, &mut rng).unwrap();
     let mut out = vec![0u8; 1024];
     if !stream {
-        let len = builder.finish_out(CONTENT, encryptor, &mut out).unwrap();
+        let len = builder.finish_out(CONTENT, &mut out).unwrap();
         out.truncate(len);
         return out;
     }
-    let key = encryptor.stream_key().unwrap();
+    let key = builder.stream_key().unwrap();
     let mut worker = key.encrypt_stream();
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut worker, &mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut worker, &mut out).unwrap();
     let mut message = out[..len].to_vec();
     for part in CONTENT.chunks(7) {
         let len = writer.update_out(&mut worker, part, &mut out).unwrap();
@@ -1425,12 +1408,10 @@ where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let pw = password(b"pass phrase");
-    let (mut rng, mut pwri_scratch, mut wrap_scratch) =
-        (DefaultRNG::default(), [0u8; 64], [0u8; 64]);
-    let pwri = PBKDF2_PWRI_KEKKeyWrapper::<H, KEK_LEN>::new(
-        &pw, &SALT, MIN_ITERATIONS, &mut rng, &mut pwri_scratch,
-    )
-    .unwrap();
+    let (mut pwri_scratch, mut wrap_scratch) = ([0u8; 64], [0u8; 64]);
+    let pwri =
+        PBKDF2_PWRI_KEKKeyWrapper::<H, KEK_LEN>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
+            .unwrap();
     round_trips_with(&pwri, Form::PwriKek, &H::HMAC_ID, KEK_LEN);
     let aes_wrap =
         PBKDF2_AESKeyWrapper::<H, KEK_LEN>::new(&pw, &SALT, MIN_ITERATIONS, &mut wrap_scratch)
@@ -1489,19 +1470,20 @@ impl OutputEncryptor for KeyOf {
 fn entry_for<W: PasswordKeyWrapper>(
     wrapper: &W,
     key: &[u8],
+    rng: &mut dyn RNG,
 ) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>), CMSError> {
     let encryptor = KeyOf(key.to_vec());
     let mut scratch = [0u8; 1024];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    if let Err(refused) = builder.add_password_recipient(wrapper, &encryptor) {
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    if let Err(refused) = builder.add_password_recipient(wrapper, rng) {
         // Nothing was added.
         let mut out = [0u8; 1024];
-        let empty = builder.finish_out(CONTENT, encryptor, &mut out).unwrap_err();
+        let empty = builder.finish_out(CONTENT, &mut out).unwrap_err();
         assert!(matches!(&empty, CMSError::ASN1(e) if *e.kind() == ErrorKind::ConstraintViolated));
         return Err(refused);
     }
     let mut out = vec![0u8; 2048];
-    let len = builder.finish_out(CONTENT, encryptor, &mut out).unwrap();
+    let len = builder.finish_out(CONTENT, &mut out).unwrap();
     out.truncate(len);
     Ok(read_recipients(&out, false, |_, recipients| {
         let RecipientInfo::Password(entry) = &recipients[0] else { panic!("a pwri") };
@@ -1536,16 +1518,14 @@ fn a_key_is_wrapped_as_rfc_3211_has_it() {
     let mut drawn = drawn.iter().copied().cycle();
     let pw = password(b"secret");
     let mut scratch = [0u8; 64];
-    let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-        &pw, &SALT, ITERATIONS, &mut rng, &mut scratch,
-    )
-    .unwrap();
+    let wrapper =
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, ITERATIONS, &mut scratch).unwrap();
 
     for (key_len, wrapped_len) in
         [(16, 32), (24, 32), (27, 32), (28, 32), (29, 48), (32, 48), (44, 48), (45, 64), (255, 272)]
     {
         let key: Vec<u8> = (0..key_len).map(|i| (i * 7 + 0x80) as u8).collect();
-        let (kdf, wrap, mut wrapped) = entry_for(&wrapper, &key).unwrap();
+        let (kdf, wrap, mut wrapped) = entry_for(&wrapper, &key, &mut rng).unwrap();
         assert_eq!(kdf, pbkdf2(&SALT, ITERATIONS, &hex("020110300c06082a864886f70d02090500")));
         assert_eq!(wrapped.len(), wrapped_len, "{key_len}");
         // The unwrapper has the key of it.
@@ -1577,19 +1557,18 @@ fn a_key_is_wrapped_as_rfc_3211_has_it() {
 fn a_pwri_kek_key_is_held_to_its_lengths() {
     let pw = password(b"secret");
     let (mut rng, mut scratch) = (DefaultRNG::default(), [0u8; 64]);
-    let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 32>::new(
-        &pw, &SALT, MIN_ITERATIONS, &mut rng, &mut scratch,
-    )
-    .unwrap();
+    let wrapper =
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 32>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch)
+            .unwrap();
     for key_len in [0, 1, 3, 15, 256, 257, 272, 511, 512] {
-        let refused = entry_for(&wrapper, &vec![0x42; key_len]).unwrap_err();
+        let refused = entry_for(&wrapper, &vec![0x42; key_len], &mut rng).unwrap_err();
         let length =
             SymmetricCipherError::InvalidInputLength("a PWRI-KEK key is of 16 to 255 octets");
         assert_eq!(refused, CMSError::PKIX(PKIXError::Cipher(length)), "{key_len}");
     }
     for key_len in [16, 255] {
         let key = vec![0x42; key_len];
-        let (kdf, wrap, wrapped) = entry_for(&wrapper, &key).unwrap();
+        let (kdf, wrap, wrapped) = entry_for(&wrapper, &key, &mut rng).unwrap();
         assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(key), "{key_len}");
     }
 }
@@ -1603,7 +1582,8 @@ fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
     let wrapper =
         PBKDF2_AESKeyWrapper::<SHA256, 32>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch).unwrap();
     for key_len in [0, 8, 15, 17, 20, 40, 48, 64] {
-        let refused = entry_for(&wrapper, &vec![0x42; key_len]).unwrap_err();
+        let refused =
+            entry_for(&wrapper, &vec![0x42; key_len], &mut DefaultRNG::default()).unwrap_err();
         let length = SymmetricCipherError::InvalidInputLength(
             "the AES key wrap of a password recipient is of an AES key",
         );
@@ -1611,7 +1591,7 @@ fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
     }
     for key_len in [16, 24, 32] {
         let key = vec![0x42; key_len];
-        let (kdf, wrap, wrapped) = entry_for(&wrapper, &key).unwrap();
+        let (kdf, wrap, wrapped) = entry_for(&wrapper, &key, &mut DefaultRNG::default()).unwrap();
         assert_eq!(wrapped.len(), key_len + 8);
         assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(key), "{key_len}");
     }
@@ -1623,18 +1603,17 @@ fn an_aes_key_wrap_key_is_held_to_an_aes_keys_lengths() {
 fn two_wraps_of_one_key_differ_and_both_unwrap() {
     let pw = password(b"pass phrase");
     let (mut rng, mut pwri_scratch) = (DefaultRNG::default(), [0u8; 64]);
-    let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-        &pw, &SALT, MIN_ITERATIONS, &mut rng, &mut pwri_scratch,
-    )
-    .unwrap();
+    let wrapper =
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
+            .unwrap();
     let encryptor =
         AESOutputEncryptor::<16>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<2>::new_bounded(&mut scratch);
-    builder.add_password_recipient(&wrapper, &encryptor).unwrap();
-    builder.add_password_recipient(&wrapper, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 2>::new_bounded(&mut scratch, encryptor);
+    builder.add_password_recipient(&wrapper, &mut rng).unwrap();
+    builder.add_password_recipient(&wrapper, &mut rng).unwrap();
     let mut message = vec![0u8; 1024];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     message.truncate(len);
 
     read_recipients(&message, false, |_, recipients| {
@@ -1658,13 +1637,12 @@ fn opened_by(message: &[u8], pw: &[u8]) -> Vec<bool> {
     let pw = password(pw);
     let info = ContentInfo::from_ber(message, &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
-    let provider = AESInputDecryptorProvider::new();
     enveloped
         .password_recipients()
         .map(|recipient| {
             let mut out = vec![0u8; message.len()];
             let unwrapper = PBKDF2KeyUnwrapper::new(&pw);
-            match enveloped.decrypt_out(&recipient.unwrap(), &unwrapper, &provider, &mut out) {
+            match enveloped.decrypt_out(&recipient.unwrap(), &unwrapper, &mut out) {
                 Ok(len) => {
                     assert_eq!(&out[..len], CONTENT);
                     true
@@ -1687,7 +1665,7 @@ fn two_password_recipients_each_open() {
     let (mut rng, mut pwri_scratch, mut wrap_scratch) =
         (DefaultRNG::default(), [0u8; 64], [0u8; 64]);
     let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-        &first, &[1; 16], MIN_ITERATIONS, &mut rng, &mut pwri_scratch,
+        &first, &[1; 16], MIN_ITERATIONS, &mut pwri_scratch,
     )
     .unwrap();
     let aes_wrap =
@@ -1695,11 +1673,11 @@ fn two_password_recipients_each_open() {
     let encryptor =
         AESOutputEncryptor::<32>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<2>::new_bounded(&mut scratch);
-    builder.add_password_recipient(&pwri, &encryptor).unwrap();
-    builder.add_password_recipient(&aes_wrap, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 2>::new_bounded(&mut scratch, encryptor);
+    builder.add_password_recipient(&pwri, &mut rng).unwrap();
+    builder.add_password_recipient(&aes_wrap, &mut rng).unwrap();
     let mut message = vec![0u8; 1024];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     message.truncate(len);
 
     let pwri_at = read_recipients(&message, false, |version, recipients| {
@@ -1739,25 +1717,23 @@ fn a_message_for_a_password_and_a_key_transport_recipient() {
     let (pk, sk) = RSAKEMPrivateKey::<RSA2048>::generate(&mut rng).unwrap();
     let rid = RecipientIdentifier::SubjectKeyIdentifier(OctetString::new(b"ktri-1"));
     let pw = password(b"pass phrase");
-    let provider = AESInputDecryptorProvider::new();
 
     for with_password in [true, false] {
-        let (mut wrap_rng, mut pwri_rng, mut pwri_scratch) =
-            (DefaultRNG::default(), DefaultRNG::default(), [0u8; 64]);
-        let key_trans = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk, &mut wrap_rng);
+        let mut pwri_scratch = [0u8; 64];
+        let key_trans = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk);
         let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-            &pw, &SALT, MIN_ITERATIONS, &mut pwri_rng, &mut pwri_scratch,
+            &pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch,
         )
         .unwrap();
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
         let mut scratch = [0u8; 1024];
-        let mut builder = EnvelopedDataBuilder::<2>::new_bounded(&mut scratch);
-        builder.add_key_trans_recipient(&rid, &key_trans, &encryptor).unwrap();
+        let mut builder = EnvelopedDataBuilder::<_, 2>::new_bounded(&mut scratch, encryptor);
+        builder.add_key_trans_recipient(&rid, &key_trans, &mut rng).unwrap();
         if with_password {
-            builder.add_password_recipient(&pwri, &encryptor).unwrap();
+            builder.add_password_recipient(&pwri, &mut rng).unwrap();
         }
         let mut message = vec![0u8; 2048];
-        let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+        let len = builder.finish_out(CONTENT, &mut message).unwrap();
         message.truncate(len);
 
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
@@ -1767,7 +1743,7 @@ fn a_message_for_a_password_and_a_key_transport_recipient() {
         let by_key = enveloped.recipient_for(&rid).unwrap();
         let mut out = vec![0u8; message.len()];
         let unwrapper = RSA_OAEPKeyUnwrapper::new(&sk);
-        let len = enveloped.decrypt_out(&by_key, &unwrapper, &provider, &mut out).unwrap();
+        let len = enveloped.decrypt_out(&by_key, &unwrapper, &mut out).unwrap();
         assert_eq!(&out[..len], CONTENT);
         if with_password {
             // `open` finds one password recipient and the version 3.
@@ -1786,22 +1762,21 @@ fn a_password_recipient_that_was_not_added_does_not_set_the_version() {
     let material = KeyMaterial::<16>::from_bytes_as_type(&hex(KEK), KeyType::SymmetricCipherKey);
     let key_wrap = AESKeyWrap::<16>::from_key_material(&material.unwrap()).unwrap();
     let pw = password(b"pass phrase");
-    let (mut pwri_rng, mut pwri_scratch) = (DefaultRNG::default(), [0u8; 64]);
-    let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-        &pw, &SALT, MIN_ITERATIONS, &mut pwri_rng, &mut pwri_scratch,
-    )
-    .unwrap();
+    let mut pwri_scratch = [0u8; 64];
+    let pwri =
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
+            .unwrap();
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 1024];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap, &encryptor).unwrap();
-    let refused = builder.add_password_recipient(&pwri, &encryptor);
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap, &mut rng).unwrap();
+    let refused = builder.add_password_recipient(&pwri, &mut rng);
     assert!(
         matches!(&refused, Err(CMSError::ASN1(e)) if *e.kind() == ErrorKind::CapacityExceeded),
         "{refused:?}"
     );
     let mut message = vec![0u8; 2048];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     assert_eq!(enveloped.recipients().count(), 1);
@@ -1850,9 +1825,9 @@ impl RNG for FailsAfter {
     }
 }
 
-/// An `id-alg-PWRI-KEK` wrap draws twice from the wrapper's RNG, the padding and the IV,
-/// and the RNG's failure at either is the error of adding the recipient, which is then
-/// not added. Making the wrapper draws nothing.
+/// An `id-alg-PWRI-KEK` wrap draws twice from the RNG the recipient is added with, the
+/// padding and the IV, and the RNG's failure at either is the error of adding the
+/// recipient, which is then not added.
 #[test]
 fn the_rngs_failure_is_the_wraps() {
     let pw = password(b"secret");
@@ -1860,19 +1835,17 @@ fn the_rngs_failure_is_the_wraps() {
     let failed = CMSError::PKIX(PKIXError::Cipher(SymmetricCipherError::RNGError(failed)));
     for draws in [0, 1] {
         let (mut rng, mut scratch) = (FailsAfter::new(draws), [0u8; 64]);
-        let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-            &pw, &SALT, MIN_ITERATIONS, &mut rng, &mut scratch,
-        )
-        .unwrap();
-        assert_eq!(entry_for(&wrapper, &[0x42; 16]).unwrap_err(), failed, "{draws}");
+        let wrapper =
+            PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch)
+                .unwrap();
+        assert_eq!(entry_for(&wrapper, &[0x42; 16], &mut rng).unwrap_err(), failed, "{draws}");
     }
     let (mut rng, mut scratch) = (FailsAfter::new(2), [0u8; 64]);
-    let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-        &pw, &SALT, MIN_ITERATIONS, &mut rng, &mut scratch,
-    )
-    .unwrap();
-    assert!(entry_for(&wrapper, &[0x42; 16]).is_ok());
-    assert_eq!(entry_for(&wrapper, &[0x42; 16]).unwrap_err(), failed);
+    let wrapper =
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut scratch)
+            .unwrap();
+    assert!(entry_for(&wrapper, &[0x42; 16], &mut rng).is_ok());
+    assert_eq!(entry_for(&wrapper, &[0x42; 16], &mut rng).unwrap_err(), failed);
 }
 
 /// A wrapper is made with [`MIN_ITERATIONS`] or more, zero being fewer, and a scratch that
@@ -1884,9 +1857,8 @@ fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
     let mut scratch = [0u8; 64];
     let too_few = || Some(PKIXError::InvalidForCreation("fewer than MIN_ITERATIONS iterations"));
     for iterations in [0, 1, MIN_ITERATIONS - 1] {
-        let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-            &pw, &SALT, iterations, &mut rng, &mut scratch,
-        );
+        let pwri =
+            PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, iterations, &mut scratch);
         assert_eq!(pwri.err(), too_few(), "{iterations}");
         let aes_wrap =
             PBKDF2_AESKeyWrapper::<SHA256, 16>::new(&pw, &SALT, iterations, &mut scratch);
@@ -1896,9 +1868,8 @@ fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
     let needed = 24 + SALT.len();
     for (len, holds) in [(0, false), (needed - 1, false), (needed, true)] {
         let scratch = &mut scratch[..len];
-        let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-            &pw, &SALT, MIN_ITERATIONS, &mut rng, scratch,
-        );
+        let pwri =
+            PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, scratch);
         assert_eq!(pwri.is_ok(), holds, "{len}");
         assert!(holds || matches!(pwri.err(), Some(PKIXError::ASN1(_))), "{len}");
         let aes_wrap = PBKDF2_AESKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, scratch);
@@ -1912,7 +1883,7 @@ fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
         let wrapper =
             PBKDF2_AESKeyWrapper::<SHA256, 16>::new(&pw, salt, MIN_ITERATIONS, &mut scratch)
                 .unwrap();
-        let (kdf, wrap, wrapped) = entry_for(&wrapper, &[0x42; 16]).unwrap();
+        let (kdf, wrap, wrapped) = entry_for(&wrapper, &[0x42; 16], &mut rng).unwrap();
         assert_eq!(kdf, pbkdf2(salt, MIN_ITERATIONS, &hex("020110300c06082a864886f70d02090500")));
         assert_eq!(unwrap(b"secret", &kdf, &wrap, &wrapped), Ok(vec![0x42; 16]));
     }
@@ -1924,30 +1895,31 @@ fn a_wrapper_is_held_to_its_iterations_and_its_scratch() {
 fn a_builder_is_held_to_its_scratch_and_its_output() {
     let pw = password(b"secret");
     let (mut rng, mut pwri_scratch) = (DefaultRNG::default(), [0u8; 64]);
-    let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-        &pw, &SALT, MIN_ITERATIONS, &mut rng, &mut pwri_scratch,
-    )
-    .unwrap();
+    let wrapper =
+        PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(&pw, &SALT, MIN_ITERATIONS, &mut pwri_scratch)
+            .unwrap();
     let insufficient = |error: CMSError| matches!(&error, CMSError::ASN1(e) if matches!(e.kind(), ErrorKind::InsufficientSize { .. }));
 
     let encryptor =
         AESOutputEncryptor::<16>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 100];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    let refused = builder.add_password_recipient(&wrapper, &encryptor).unwrap_err();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    let refused = builder.add_password_recipient(&wrapper, &mut rng).unwrap_err();
     assert!(insufficient(refused));
 
+    let encryptor =
+        AESOutputEncryptor::<16>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_password_recipient(&wrapper, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_password_recipient(&wrapper, &mut rng).unwrap();
     let mut out = [0xAAu8; 100];
-    assert!(insufficient(builder.finish_out(CONTENT, encryptor, &mut out).unwrap_err()));
+    assert!(insufficient(builder.finish_out(CONTENT, &mut out).unwrap_err()));
     assert_eq!(out, [0u8; 100]);
 
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 100];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    let refused = builder.add_password_recipient(&wrapper, &encryptor).unwrap_err();
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    let refused = builder.add_password_recipient(&wrapper, &mut rng).unwrap_err();
     assert!(insufficient(refused));
 }
 
@@ -1962,12 +1934,10 @@ where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     let pw = password(b"pass phrase");
-    let (mut rng, mut scratch) = (DefaultRNG::default(), [0u8; 64]);
+    let mut scratch = [0u8; 64];
     let salt: [u8; 16] = core::array::from_fn(|i| i as u8 ^ 0xA5);
-    let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<H, KEK_LEN>::new(
-        &pw, &salt, ITERATIONS, &mut rng, &mut scratch,
-    )
-    .unwrap();
+    let wrapper =
+        PBKDF2_PWRI_KEKKeyWrapper::<H, KEK_LEN>::new(&pw, &salt, ITERATIONS, &mut scratch).unwrap();
     if auth {
         write_auth_enveloped::<_, 16>(&wrapper, stream)
     } else {

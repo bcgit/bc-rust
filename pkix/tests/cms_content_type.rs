@@ -22,11 +22,10 @@ use bouncycastle_pkix::cms::{
     SignerIdentifier, oid as cms_oid,
 };
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
+    AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
-    AEADEncryptStreamKey, EncryptStreamKey, KeySigner, KeyVerifierProvider, OutputAEADEncryptor,
-    OutputEncryptor,
+    AEADEncryptStreamKey, EncryptStreamKey, KeySigner, KeyVerifierProvider,
 };
 use bouncycastle_pkix::x509::{CRLBuilder, Certificate, CertificateList, Time};
 use bouncycastle_rng::DefaultRNG;
@@ -52,21 +51,21 @@ fn enveloped(content_type: Option<OID<'_>>, stream: bool) -> Vec<u8> {
     let encryptor =
         AESOutputEncryptor::<16>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     if let Some(content_type) = content_type {
         builder = builder.with_content_type(content_type);
     }
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut DefaultRNG::default()).unwrap();
     let mut out = vec![0u8; 1024];
     if !stream {
-        let len = builder.finish_out(CONTENT, encryptor, &mut out).unwrap();
+        let len = builder.finish_out(CONTENT, &mut out).unwrap();
         out.truncate(len);
         return out;
     }
     let mut message = Vec::new();
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut out).unwrap();
+    let key = builder.stream_key().unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    let key = encryptor.stream_key().unwrap();
     let mut cipher = key.encrypt_stream();
     let len = writer.update_out(&mut cipher, CONTENT, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
@@ -84,24 +83,24 @@ fn auth_enveloped(
 ) -> Result<Vec<u8>, CMSError> {
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     if let Some(content_type) = content_type {
         builder = builder.with_content_type(content_type);
     }
     if attribute {
         builder = builder.with_content_type_attribute();
     }
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut DefaultRNG::default()).unwrap();
     let mut out = vec![0u8; 1024 + 2 * content.len()];
     if !stream {
-        let len = builder.finish_out(content, encryptor, &mut out)?;
+        let len = builder.finish_out(content, &mut out)?;
         out.truncate(len);
         return Ok(out);
     }
-    let key = encryptor.stream_key().unwrap();
+    let key = builder.stream_key().unwrap();
     let mut cipher = key.encrypt_stream();
     let mut message = Vec::new();
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut cipher, &mut out)?;
+    let (len, mut writer) = builder.start_stream_out(&mut cipher, &mut out)?;
     message.extend_from_slice(&out[..len]);
     assert!(out.len() >= content.len() + SEGMENT_OVERHEAD);
     let len = writer.update_out(&mut cipher, content, &mut out).unwrap();
@@ -118,8 +117,7 @@ fn open_auth_enveloped(message: &[u8]) -> Result<Vec<u8>, CMSError> {
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out)?;
     out.truncate(len);
     Ok(out)
 }
@@ -160,10 +158,8 @@ fn enveloped_data_is_labelled_with_the_type() {
             let enveloped = info.enveloped_data().unwrap();
             let recipient = enveloped.recipients().next().unwrap().unwrap();
             let mut out = vec![0u8; message.len()];
-            let provider = AESInputDecryptorProvider::new();
-            let len = enveloped
-                .decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)
-                .unwrap();
+            let len =
+                enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out).unwrap();
             assert_eq!(&out[..len], CONTENT);
             (enveloped.version, enveloped.encrypted_content_info.content_type.as_bytes().to_vec())
         };

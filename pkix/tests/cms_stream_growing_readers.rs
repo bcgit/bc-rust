@@ -20,8 +20,7 @@ use bouncycastle_pkix::operator::aes::{
 };
 use bouncycastle_pkix::operator::kem::{KEM_AESKeyUnwrapper, KEM_AESKeyWrapper};
 use bouncycastle_pkix::operator::{
-    AEADDecryptStreamKey, AnyKeyVerifierProvider, DecryptStreamKey, KeySigner, OutputAEADEncryptor,
-    OutputEncryptor,
+    AEADDecryptStreamKey, AnyKeyVerifierProvider, DecryptStreamKey, KeySigner,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{Certificate, CertificateBuilder, NameBuilder, Time, Validity};
@@ -54,14 +53,14 @@ fn enveloped_data() {
     let mut rng = DefaultRNG::default();
     let (kem_pk, kem_sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk);
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    builder.add_kek_recipient(KEK_ID, &key_wrap(), &encryptor).unwrap();
-    builder.add_kem_recipient(&kem_rid(), &wrapper, &encryptor).unwrap();
-    let key = encryptor.stream_key().unwrap();
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    builder.add_kek_recipient(KEK_ID, &key_wrap(), &mut rng).unwrap();
+    builder.add_kem_recipient(&kem_rid(), &wrapper, &mut rng).unwrap();
+    let key = builder.stream_key().unwrap();
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&encryptor, &key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&key, &mut output).unwrap();
     content.chunks(3000).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     let message = output.into_inner();
@@ -103,15 +102,15 @@ fn authenticated_enveloped_data() {
     let mut rng = DefaultRNG::default();
     let (kem_pk, kem_sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk, &mut rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&kem_pk);
     let mut scratch = Vec::new();
-    let mut builder =
-        AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch).with_content_type_attribute();
-    builder.add_kek_recipient(KEK_ID, &key_wrap(), &encryptor).unwrap();
-    builder.add_kem_recipient(&kem_rid(), &wrapper, &encryptor).unwrap();
-    let key = encryptor.stream_key().unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor)
+        .with_content_type_attribute();
+    builder.add_kek_recipient(KEK_ID, &key_wrap(), &mut rng).unwrap();
+    builder.add_kem_recipient(&kem_rid(), &wrapper, &mut rng).unwrap();
+    let key = builder.stream_key().unwrap();
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&encryptor, &key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&key, &mut output).unwrap();
     content.chunks(3000).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     let message = output.into_inner();

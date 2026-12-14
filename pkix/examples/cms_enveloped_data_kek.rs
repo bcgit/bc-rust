@@ -12,9 +12,7 @@
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_pkix::cms::{ContentInfo, EnvelopedDataBuilder, RecipientInfo};
-use bouncycastle_pkix::operator::aes::{
-    AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
-};
+use bouncycastle_pkix::operator::aes::{AES128KeyWrap, AES128OutputEncryptor, AESMode};
 use bouncycastle_rng::DefaultRNG;
 
 const CONTENT: &[u8] = b"The quick brown fox jumps over the lazy dog.";
@@ -29,19 +27,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The key wrap over the shared key-encryption key.
     let kek = KeyMaterial::<16>::from_bytes_as_type(&KEK, KeyType::SymmetricCipherKey)?;
-    let wrap = AESKeyWrap::<16>::from_key_material(&kek)?;
+    let wrap = AES128KeyWrap::from_key_material(&kek)?;
 
     // --- Creating ---------------------------------------------------------------------
 
     // The content encryptor draws a 128-bit content key and an IV; the key length is the
     // type's, the mode is chosen here.
-    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng)?;
+    let encryptor = AES128OutputEncryptor::new(AESMode::CBC, &mut rng)?;
 
     // One recipient: the content key wrapped under the key-encryption key, named `kek-1`.
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    builder.add_kek_recipient(KEK_ID, &wrap, &encryptor)?;
-    let message = builder.finish(CONTENT, encryptor)?;
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    builder.add_kek_recipient(KEK_ID, &wrap, &mut rng)?;
+    let message = builder.finish(CONTENT)?;
     std::fs::write(path, &message)?;
     println!("wrote {path}: {} bytes", message.len());
 
@@ -54,13 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("content encryption:  {}", algorithm.algorithm);
 
     // The recipient finds its entry by the key identifier, unwraps the content key with its
-    // key-encryption key, and decrypts; the provider reads the cipher, mode and IV from the
-    // message's algorithm identifier.
+    // key-encryption key, and decrypts; the cipher, mode and IV are read from the message's
+    // algorithm identifier.
     let recipient = enveloped.recipient_for_kek(KEK_ID)?;
     if let RecipientInfo::KEK(kek_recipient) = recipient.info() {
         println!("key encryption:      {}", kek_recipient.key_encryption_algorithm.algorithm);
     }
-    let content = enveloped.decrypt(&recipient, &wrap, &AESInputDecryptorProvider::new())?;
+    let content = enveloped.decrypt(&recipient, &wrap)?;
     println!("content:             {:?}", String::from_utf8_lossy(&content));
     assert_eq!(content, CONTENT);
     Ok(())

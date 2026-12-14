@@ -31,7 +31,7 @@ use bouncycastle_pkix::operator::kem::{
 };
 use bouncycastle_pkix::operator::{
     AEADDecryptStreamKey, DecryptStreamKey, KEMEncryptedKey, KEMKeyUnwrapper, KEMKeyWrapper,
-    OutputAEADEncryptor, OutputEncryptor, oid as operator_oid,
+    oid as operator_oid,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, oid};
 use bouncycastle_pkix_derive::oid;
@@ -100,29 +100,29 @@ fn enveloped(wrapper: &impl KEMKeyWrapper) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    builder.add_kem_recipient(&rid(), wrapper, &encryptor).unwrap();
-    builder.finish(CONTENT, encryptor).unwrap()
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    builder.add_kem_recipient(&rid(), wrapper, &mut rng).unwrap();
+    builder.finish(CONTENT).unwrap()
 }
 
 fn auth_enveloped(wrapper: &impl KEMKeyWrapper) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
     let mut scratch = Vec::new();
-    let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    builder.add_kem_recipient(&rid(), wrapper, &encryptor).unwrap();
-    builder.finish(CONTENT, encryptor).unwrap()
+    let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    builder.add_kem_recipient(&rid(), wrapper, &mut rng).unwrap();
+    builder.finish(CONTENT).unwrap()
 }
 
 fn enveloped_stream(wrapper: &impl KEMKeyWrapper) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = Vec::new();
-    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    builder.add_kem_recipient(&rid(), wrapper, &encryptor).unwrap();
-    let key = encryptor.stream_key().unwrap();
+    let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    builder.add_kem_recipient(&rid(), wrapper, &mut rng).unwrap();
+    let key = builder.stream_key().unwrap();
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&encryptor, &key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&key, &mut output).unwrap();
     CONTENT.chunks(7).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     output.into_inner()
@@ -132,11 +132,11 @@ fn auth_enveloped_stream(wrapper: &impl KEMKeyWrapper) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let encryptor = AES_GCMOutputEncryptor::<32>::new(&mut rng).unwrap();
     let mut scratch = Vec::new();
-    let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch);
-    builder.add_kem_recipient(&rid(), wrapper, &encryptor).unwrap();
-    let key = encryptor.stream_key().unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
+    builder.add_kem_recipient(&rid(), wrapper, &mut rng).unwrap();
+    let key = builder.stream_key().unwrap();
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&encryptor, &key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&key, &mut output).unwrap();
     CONTENT.chunks(7).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     output.into_inner()
@@ -146,14 +146,14 @@ fn open(message: &[u8], sk: &dyn KEMPrivateKey) -> Result<Vec<u8>, CMSError> {
     let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipient_for(&rid())?;
-    enveloped.decrypt(&recipient, &KEM_AESKeyUnwrapper::new(sk), &AESInputDecryptorProvider::new())
+    enveloped.decrypt(&recipient, &KEM_AESKeyUnwrapper::new(sk))
 }
 
 fn open_auth(message: &[u8], sk: &dyn KEMPrivateKey) -> Result<Vec<u8>, CMSError> {
     let info = ContentInfo::from_ber(message, &mut [])?;
     let enveloped = info.auth_enveloped_data()?;
     let recipient = enveloped.recipient_for(&rid())?;
-    enveloped.decrypt(&recipient, &KEM_AESKeyUnwrapper::new(sk), &AESInputDecryptorProvider::new())
+    enveloped.decrypt(&recipient, &KEM_AESKeyUnwrapper::new(sk))
 }
 
 fn open_stream(message: &[u8], sk: &dyn KEMPrivateKey) -> Vec<u8> {
@@ -210,11 +210,10 @@ fn a_token_key_opens_each_content_type_whole_and_as_a_stream() {
     let token = TokenKey::new(&sk);
     let key: &dyn KEMPrivateKey = &token;
 
-    let mut wrap_rng = DefaultRNG::default();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk, &mut wrap_rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk);
     assert_eq!(open(&enveloped(&wrapper), key).unwrap(), CONTENT);
     assert_eq!(open_stream(&enveloped_stream(&wrapper), key), CONTENT);
-    let wrapper = KEM_AESKeyWrapper::<_, SHA384, 24>::new(&pk, &mut wrap_rng).with_ukm(UKM);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA384, 24>::new(&pk).with_ukm(UKM);
     assert_eq!(open_auth(&auth_enveloped(&wrapper), key).unwrap(), CONTENT);
     assert_eq!(open_auth_stream(&auth_enveloped_stream(&wrapper), key), CONTENT);
 
@@ -241,14 +240,13 @@ fn a_token_key_opens_each_content_type_whole_and_as_a_stream() {
 #[test]
 fn one_list_of_trait_objects_holds_each_parameter_set() {
     let mut rng = DefaultRNG::default();
-    let mut wrap_rng = DefaultRNG::default();
     let (pk512, sk512) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
     let (pk768, sk768) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let (pk1024, sk1024) = MLKEM1024PrivateKey::generate(&mut rng).unwrap();
     let messages = [
-        enveloped(&KEM_AESKeyWrapper::<_, SHA256, 16>::new(&pk512, &mut wrap_rng)),
-        enveloped(&KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk768, &mut wrap_rng)),
-        enveloped(&KEM_AESKeyWrapper::<_, SHA512, 32>::new(&pk1024, &mut wrap_rng)),
+        enveloped(&KEM_AESKeyWrapper::<_, SHA256, 16>::new(&pk512)),
+        enveloped(&KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk768)),
+        enveloped(&KEM_AESKeyWrapper::<_, SHA512, 32>::new(&pk1024)),
     ];
     let keys: Vec<Box<dyn KEMPrivateKey>> =
         vec![Box::new(sk512), Box::new(sk768), Box::new(sk1024)];
@@ -346,8 +344,7 @@ fn toy_round_trip<H: HKDFHash, const SS_LEN: usize, const KEK_LEN: usize>(
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    let mut rng = DefaultRNG::default();
-    let wrapper = KEM_AESKeyWrapper::<_, H, KEK_LEN>::new(key, &mut rng).with_ukm(UKM);
+    let wrapper = KEM_AESKeyWrapper::<_, H, KEK_LEN>::new(key).with_ukm(UKM);
     let message = enveloped(&wrapper);
     let private: &dyn KEMPrivateKey = key;
     assert_eq!(open(&message, private).unwrap(), CONTENT);
@@ -446,7 +443,7 @@ fn a_key_that_derives_by_its_own_means() {
     let kem = || ToyKey::<32>::new(SecurityStrength::_256bit);
     let mut rng = DefaultRNG::default();
     let sender = kem();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&sender, &mut rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&sender);
 
     // A 256-bit secret under SHA-256 is credited 128 bits.
     let whole = DeviceKey { kem: kem(), fill: Fill::Whole(SecurityStrength::_128bit) };
@@ -454,7 +451,10 @@ fn a_key_that_derives_by_its_own_means() {
     assert_eq!(open(&enveloped(&wrapper), key).unwrap(), CONTENT);
 
     let (mut kemct, mut wrapped) = ([0u8; TOY_CT_LEN], [0u8; 40]);
-    assert_eq!(wrapper.wrap_out(&[0xC5; 32], &mut kemct, &mut wrapped), Ok((TOY_CT_LEN, 40)));
+    assert_eq!(
+        wrapper.wrap_out(&[0xC5; 32], &mut rng, &mut kemct, &mut wrapped),
+        Ok((TOY_CT_LEN, 40))
+    );
     let (kem_id, kdf, wrap) =
         (wrapper.kem_algorithm(), wrapper.kdf_algorithm(), wrapper.wrap_algorithm());
     let encrypted = KEMEncryptedKey {
@@ -549,10 +549,9 @@ fn refusals_come_before_the_key_is_asked() {
     let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let token = TokenKey::new(&sk);
     let key: &dyn KEMPrivateKey = &token;
-    let mut wrap_rng = DefaultRNG::default();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk, &mut wrap_rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk);
     let (mut kemct, mut wrapped) = ([0u8; 1088], [0u8; 40]);
-    assert_eq!(wrapper.wrap_out(&[0xC5; 32], &mut kemct, &mut wrapped), Ok((1088, 40)));
+    assert_eq!(wrapper.wrap_out(&[0xC5; 32], &mut rng, &mut kemct, &mut wrapped), Ok((1088, 40)));
 
     let kem = AlgorithmIdentifier::new(oid::ID_ALG_ML_KEM_768);
     let kdf = AlgorithmIdentifier::new(operator_oid::ID_ALG_HKDF_WITH_SHA256);

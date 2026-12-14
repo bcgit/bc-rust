@@ -15,10 +15,9 @@
 //! caller must keep it that way: nothing that tells a sender why a message was refused may
 //! be reported, logged or timed.
 
-use core::cell::RefCell;
 use core::marker::PhantomData;
 
-use bouncycastle_core::errors::{KeyTransportError, RNGError};
+use bouncycastle_core::errors::KeyTransportError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType, Secret};
 use bouncycastle_core::key_transport_key::{KeyTransportDecryptingKey, KeyTransportEncryptingKey};
 use bouncycastle_core::traits::{AlgorithmOID, RNG};
@@ -41,7 +40,7 @@ const MAX_KEY_LEN: usize = 64;
 
 /// A [`KeyWrapper`] that encrypts a content-encryption key to an RSA public key with
 /// RSAES-OAEP over `H` and MGF1 with `M`, writing `id-RSAES-OAEP` with those parameters.
-/// The seed of each encryption is drawn from the RNG it is made with.
+/// The seed of each encryption is drawn from the RNG the key is wrapped with.
 ///
 /// ```
 /// use bouncycastle_core::traits::KeyPairGenerator;
@@ -55,9 +54,9 @@ const MAX_KEY_LEN: usize = 64;
 /// let mut rng = DefaultRNG::default();
 /// let (pk, sk) = RSAKEMPrivateKey::<RSA2048>::generate(&mut rng).unwrap();
 ///
-/// let wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk, &mut rng);
+/// let wrapper = RSA_OAEPKeyWrapper::<_, SHA256>::new(&pk);
 /// let mut wrapped = [0u8; 256];
-/// let len = wrapper.wrap_out(&[0x42; 16], &mut wrapped)?;
+/// let len = wrapper.wrap_out(&[0x42; 16], &mut rng, &mut wrapped)?;
 ///
 /// let unwrapper = RSA_OAEPKeyUnwrapper::new(&sk);
 /// let mut key = [0u8; 256];
@@ -67,21 +66,19 @@ const MAX_KEY_LEN: usize = 64;
 /// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 #[allow(non_camel_case_types)]
-pub struct RSA_OAEPKeyWrapper<'k, 'r, K: RSASize, H, M = H> {
+pub struct RSA_OAEPKeyWrapper<'k, K: RSASize, H, M = H> {
     pk: &'k RSAKEMPublicKey<K>,
-    // A wrapper is used through `&self`, once per recipient, and each use draws a seed.
-    rng: RefCell<&'r mut dyn RNG>,
     _hashes: PhantomData<(H, M)>,
 }
 
-impl<'k, 'r, K: RSASize, H, M> RSA_OAEPKeyWrapper<'k, 'r, K, H, M> {
-    /// A wrapper to `pk`, drawing from `rng`.
-    pub fn new(pk: &'k RSAKEMPublicKey<K>, rng: &'r mut dyn RNG) -> Self {
-        RSA_OAEPKeyWrapper { pk, rng: RefCell::new(rng), _hashes: PhantomData }
+impl<'k, K: RSASize, H, M> RSA_OAEPKeyWrapper<'k, K, H, M> {
+    /// A wrapper to `pk`.
+    pub fn new(pk: &'k RSAKEMPublicKey<K>) -> Self {
+        RSA_OAEPKeyWrapper { pk, _hashes: PhantomData }
     }
 }
 
-impl<K, H, M, const K_LEN: usize> KeyWrapper for RSA_OAEPKeyWrapper<'_, '_, K, H, M>
+impl<K, H, M, const K_LEN: usize> KeyWrapper for RSA_OAEPKeyWrapper<'_, K, H, M>
 where
     K: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
     H: RSA_PSSHash + OAEPHash,
@@ -96,19 +93,15 @@ where
         K_LEN
     }
 
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+    fn wrap_out(&self, key: &[u8], rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError> {
         let ciphertext: &mut [u8; K_LEN] = out
             .get_mut(..K_LEN)
             .and_then(|out| out.try_into().ok())
             .ok_or(Error::new(ErrorKind::InsufficientSize { required: K_LEN }, 0))?;
         let key = KeyMaterial::<MAX_KEY_LEN>::from_bytes_as_type(key, KeyType::SymmetricCipherKey)
             .map_err(KeyTransportError::KeyMaterialError)?;
-        // Held only for this call, which hands the RNG to nothing that could call back.
-        let mut rng = self.rng.try_borrow_mut().map_err(|_| {
-            KeyTransportError::RNGError(RNGError::GenericError("the wrapper's RNG is in use"))
-        })?;
         let params = OAEPParams::<H, M>::new(&[]);
-        Ok(self.pk.transport_out(&mut **rng, params, &key, ciphertext)?)
+        Ok(self.pk.transport_out(rng, params, &key, ciphertext)?)
     }
 }
 

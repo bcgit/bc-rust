@@ -20,8 +20,7 @@ use bouncycastle_pkix::cms::{
     OriginatorIdentifierOrKey, Recipient, RecipientInfo, SignerIdentifier,
 };
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESMode,
-    AESOutputEncryptor,
+    AES_GCMOutputEncryptor, AESAlgorithm, AESKeyLen, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::key_agree::{KeyAgreeRecipientKeyUnwrapper, KeyAgreeUnwrapPolicy};
 use bouncycastle_pkix::operator::xdh::{XDH_HKDF, XDH_KDF, XDH_X963, XDHAlgorithm, XDHKeyWrapper};
@@ -229,21 +228,21 @@ where
     let (pk, sk) = A::generate(&mut rng).unwrap();
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
     for ukm in [None, Some(&b"user keying material"[..])] {
-        let wrapper = XDHKeyWrapper::<A, D, KEK_LEN>::new(&pk, &mut rng).unwrap();
+        let wrapper = XDHKeyWrapper::<A, D, KEK_LEN>::new(&pk);
         let wrapper = match ukm {
             Some(ukm) => wrapper.with_ukm(ukm),
             None => wrapper,
         };
         assert_eq!(wrapper.originator_algorithm(), AlgorithmIdentifier::new(A::ALGORITHM));
-        assert_eq!(wrapper.originator_public_key().len(), public_key_len);
+        assert_eq!(wrapper.originator_public_key_len(), public_key_len);
         assert_eq!(wrapper.key_encryption_algorithm().algorithm, D::SCHEME);
         assert_eq!(wrapper.wrapped_len(32), 40);
         let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
         let mut scratch = [0u8; 512];
-        let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-        builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
+        let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+        builder.add_key_agree_recipient(&rid, &wrapper, &mut rng).unwrap();
         let mut message = [0u8; 512];
-        let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+        let len = builder.finish_out(CONTENT, &mut message).unwrap();
 
         let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
         let enveloped = info.enveloped_data().unwrap();
@@ -261,13 +260,11 @@ where
         assert_eq!(originator.public_key.data().len(), public_key_len);
         let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
         let mut out = [0u8; 512];
-        let provider = AESInputDecryptorProvider::new();
         let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&sk);
         let len = enveloped
             .decrypt_out(
                 &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
                 &unwrapper,
-                &provider,
                 &mut out,
             )
             .unwrap();
@@ -300,13 +297,13 @@ fn certificates_give_the_keys() {
 
     let rid = SignerIdentifier::from_certificate(&certificate);
     let mut rng = DefaultRNG::default();
-    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk);
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_key_agree_recipient(&rid, &wrapper, &mut rng).unwrap();
     let mut message = [0u8; 512];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.auth_enveloped_data().unwrap();
     let RecipientInfo::KeyAgree(recipient) = enveloped.recipients().next().unwrap().unwrap() else {
@@ -314,12 +311,10 @@ fn certificates_give_the_keys() {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = [0u8; 64];
-    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(&sk);
     let opened: Result<usize, CMSError> = enveloped.decrypt_out(
         &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
         &unwrapper,
-        &provider,
         &mut out,
     );
     assert_eq!(&out[..opened.unwrap()], CONTENT);
@@ -433,15 +428,15 @@ fn what_the_unwrapper_refuses() {
     // An empty ukm is no salt to HKDF, and is still in the SharedInfo.
     let mut rng = DefaultRNG::default();
     let (pk, sk) = X25519PrivateKey::generate(&mut rng).unwrap();
-    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<X25519, XDH_HKDF<SHA256>, 16>::new(&pk);
     let wrapper = wrapper.with_ukm(b"");
-    let mut wrapped = [0u8; 24];
-    assert_eq!(wrapper.wrap_out(&[7u8; 16], &mut wrapped), Ok(24));
+    let (mut originator, mut wrapped) = ([0u8; 32], [0u8; 24]);
+    assert_eq!(wrapper.wrap_out(&[7u8; 16], &mut rng, &mut originator, &mut wrapped), Ok((32, 24)));
     let originator_algorithm = wrapper.originator_algorithm();
     let key_encryption_algorithm = wrapper.key_encryption_algorithm();
     let encrypted = KeyAgreeEncryptedKey {
         originator_algorithm: &originator_algorithm,
-        originator_public_key: wrapper.originator_public_key(),
+        originator_public_key: &originator,
         ukm: Some(b""),
         key_encryption_algorithm: &key_encryption_algorithm,
         encrypted_key: &wrapped,
@@ -516,13 +511,11 @@ fn open_as<A: XDHAlgorithm>(message: &[u8], sk: &A::PrivateKey) -> Vec<u8> {
     };
     let encrypted_key = recipient.encrypted_key_for(&rid).unwrap().unwrap();
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KeyAgreeRecipientKeyUnwrapper::new(sk);
     let len = enveloped
         .decrypt_out(
             &Recipient::key_agree(recipient.clone(), encrypted_key.clone()),
             &unwrapper,
-            &provider,
             &mut out,
         )
         .unwrap();
@@ -560,17 +553,17 @@ where
 {
     let mut rng = DefaultRNG::default();
     let rid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(b"recipient"));
-    let wrapper = XDHKeyWrapper::<A, D, KEK_LEN>::new(pk, &mut rng).unwrap();
+    let wrapper = XDHKeyWrapper::<A, D, KEK_LEN>::new(pk);
     let wrapper = match ukm {
         Some(ukm) => wrapper.with_ukm(ukm),
         None => wrapper,
     };
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_key_agree_recipient(&rid, &wrapper, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_key_agree_recipient(&rid, &wrapper, &mut rng).unwrap();
     let mut message = vec![0u8; 512];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     message.truncate(len);
     message
 }

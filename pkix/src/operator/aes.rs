@@ -159,6 +159,11 @@ pub struct AESOutputEncryptor<const KEY_LEN: usize> {
     params_len: usize,
 }
 
+/// [`AESOutputEncryptor`] with an AES-128 key.
+pub type AES128OutputEncryptor = AESOutputEncryptor<16>;
+/// [`AESOutputEncryptor`] with an AES-256 key.
+pub type AES256OutputEncryptor = AESOutputEncryptor<32>;
+
 impl<const KEY_LEN: usize> AESOutputEncryptor<KEY_LEN>
 where
     AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
@@ -514,6 +519,13 @@ pub struct AES_GCMOutputEncryptor<const KEY_LEN: usize> {
     params_len: usize,
 }
 
+/// [`AES_GCMOutputEncryptor`] with an AES-128 key.
+#[allow(non_camel_case_types)]
+pub type AES128_GCMOutputEncryptor = AES_GCMOutputEncryptor<16>;
+/// [`AES_GCMOutputEncryptor`] with an AES-256 key.
+#[allow(non_camel_case_types)]
+pub type AES256_GCMOutputEncryptor = AES_GCMOutputEncryptor<32>;
+
 impl<const KEY_LEN: usize> AES_GCMOutputEncryptor<KEY_LEN>
 where
     AESAlgorithm<KEY_LEN>: AESKeyLen<KEY_LEN>,
@@ -781,6 +793,11 @@ where
     kek: <AESAlgorithm<KEK_LEN> as AESKeyLen<KEK_LEN>>::Wrap,
 }
 
+/// [`AESKeyWrap`] under an AES-128 key-encryption key.
+pub type AES128KeyWrap = AESKeyWrap<16>;
+/// [`AESKeyWrap`] under an AES-256 key-encryption key.
+pub type AES256KeyWrap = AESKeyWrap<32>;
+
 impl<const KEK_LEN: usize> AESKeyWrap<KEK_LEN>
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
@@ -825,7 +842,7 @@ where
         self.kek.wrap_out_len(key_len)
     }
 
-    fn wrap_out(&self, key: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+    fn wrap_out(&self, key: &[u8], _rng: &mut dyn RNG, out: &mut [u8]) -> Result<usize, PKIXError> {
         Ok(self.kek.wrap_out(key, out)?)
     }
 }

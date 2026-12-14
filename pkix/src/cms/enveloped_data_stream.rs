@@ -19,19 +19,30 @@ use crate::cms::stream::{
     malformed,
 };
 
-impl<'s, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'s, MAX_RECIPIENTS> {
+impl<'s, E: OutputEncryptor, const MAX_RECIPIENTS: usize>
+    EnvelopedDataBuilder<'s, E, MAX_RECIPIENTS>
+{
+    /// The cipher a streamed message's content is encrypted with, under the encryptor's
+    /// key and parameters: taken before [`start_stream_out`](Self::start_stream_out), and
+    /// the one worker made of it.
+    ///
+    /// # Errors
+    /// Those of [`OutputEncryptor::stream_key`].
+    pub fn stream_key(&self) -> Result<E::StreamKey, CMSError> {
+        Ok(self.encryptor.stream_key()?)
+    }
+
     /// Writes the start of a BER `ContentInfo`, everything before the encrypted content,
-    /// into the front of `out`, and returns its length with the writer for the content.
-    /// `encryptor` is the one the recipients were added with; the content is encrypted
-    /// by the one worker of its [`stream_key`](OutputEncryptor::stream_key).
+    /// into the front of `out`, and returns its length with the writer for the content,
+    /// which is encrypted by the one worker of [`stream_key`](Self::stream_key).
     ///
     /// # Errors
     /// As [`finish_out`](Self::finish_out); `out` is left zeroized.
-    pub fn start_stream_out<E: OutputEncryptor>(
+    pub fn start_stream_out(
         self,
-        encryptor: &E,
         out: &mut [u8],
     ) -> Result<(usize, EnvelopedDataStreamWriter), CMSError> {
+        let encryptor = self.encryptor;
         let originator = self.originator;
         let content_type = self.content_type;
         let version = self.recipients.enveloped_data_version(originator.is_present());
@@ -155,7 +166,7 @@ impl<'a> EnvelopedDataHeader<'a> {
     /// decrypts the content as the reader hands it out.
     ///
     /// # Errors
-    /// As [`EnvelopedData::decrypt_out`](crate::cms::EnvelopedData::decrypt_out), before the decryption.
+    /// As [`EnvelopedData::decrypt_with_out`](crate::cms::EnvelopedData::decrypt_with_out), before the decryption.
     pub fn stream_key<U, P, Kind>(
         &self,
         recipient: &Recipient<'_>,

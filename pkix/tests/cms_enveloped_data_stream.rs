@@ -19,7 +19,6 @@ use bouncycastle_pkix::operator::aes::{
 };
 use bouncycastle_pkix::operator::{
     DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, MAX_STREAM_FINAL_LEN,
-    OutputEncryptor,
 };
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_symmetric::aes::AES128Key;
@@ -45,14 +44,14 @@ where
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<KEY_LEN>::new(mode, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
 
     let mut message = Vec::new();
     let mut out = vec![0u8; 512 + piece + SEGMENT_OVERHEAD + 16];
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut out).unwrap();
+    let key = builder.stream_key().unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    let key = encryptor.stream_key().unwrap();
     let mut stream = key.encrypt_stream();
     for part in content.chunks(piece) {
         assert!(out.len() >= SEGMENT_OVERHEAD + stream.update_out_len(part.len()));
@@ -174,10 +173,10 @@ fn a_der_message_is_read_as_a_stream() {
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 8192];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
     let mut message = vec![0u8; 8192];
-    let len = builder.finish_out(&content, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(&content, &mut message).unwrap();
     message.truncate(len);
     for feed in [1, 17, 8192] {
         assert_eq!(read(&message, feed).unwrap(), content);
@@ -227,15 +226,16 @@ fn what_is_not_a_message_is_refused() {
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
     let mut small = [0xffu8; 20];
-    assert!(builder.start_stream_out(&encryptor, &mut small).is_err());
+    assert!(builder.start_stream_out(&mut small).is_err());
     assert_eq!(small, [0u8; 20]);
     let mut scratch = [0u8; 512];
-    let builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
+    let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
+    let builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     let mut out = [0u8; 512];
-    assert!(builder.start_stream_out(&encryptor, &mut out).is_err(), "no recipient");
+    assert!(builder.start_stream_out(&mut out).is_err(), "no recipient");
 }
 
 fn openssl(args: &[&str], input: &[u8]) -> Option<Vec<u8>> {
@@ -291,8 +291,7 @@ fn whole(message: &[u8]) -> Result<Vec<u8>, CMSError> {
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out)?;
     out.truncate(len);
     Ok(out)
 }

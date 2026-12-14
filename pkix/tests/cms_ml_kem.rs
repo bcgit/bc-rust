@@ -13,9 +13,7 @@ use bouncycastle_pkix::asn1::{Config, Int, UTF8String, decode_from_slice};
 use bouncycastle_pkix::cms::{
     CMSError, ContentInfo, EnvelopedDataBuilder, RecipientInfo, SignerIdentifier, oid as cms_oid,
 };
-use bouncycastle_pkix::operator::aes::{
-    AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
-};
+use bouncycastle_pkix::operator::aes::{AESKeyWrap, AESMode, AESOutputEncryptor};
 use bouncycastle_pkix::operator::kem::{
     KEM_AESKeyUnwrapper, KEM_AESKeyWrapper, KEMPublicKey, KEMUnwrapPolicy, MAX_UKM_LEN,
 };
@@ -234,14 +232,14 @@ fn rfc9936_appendix_c_wrapper_writes_the_encrypted_key() {
         }
     }
     let mut rng = DefaultRNG::default();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 16>::new(&Fixed, &mut rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 16>::new(&Fixed);
     assert_eq!(wrapper.kek_len(), 16);
     assert_eq!(wrapper.wrapped_len(16), 24);
     assert_eq!(wrapper.kdf_algorithm().algorithm, operator_oid::ID_ALG_HKDF_WITH_SHA256);
     assert_eq!(wrapper.wrap_algorithm().algorithm, operator_oid::ID_AES128_WRAP);
     let (mut kemct, mut wrapped) = ([0u8; 4], [0u8; 24]);
     let cek = hex("C5153005588269A0A59F3C01943FDD56");
-    assert_eq!(wrapper.wrap_out(&cek, &mut kemct, &mut wrapped), Ok((4, 24)));
+    assert_eq!(wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped), Ok((4, 24)));
     assert_eq!(&kemct, b"kemc");
     assert_eq!(wrapped.to_vec(), hex("C050E4392F9C14DD0AC2220203F317D701F94F9DD92778F5"));
     // The key-encryption key itself, by the key wrap under it.
@@ -249,19 +247,25 @@ fn rfc9936_appendix_c_wrapper_writes_the_encrypted_key() {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&kek, KeyType::SymmetricCipherKey).unwrap();
     let mut again = [0u8; 24];
     use bouncycastle_pkix::operator::KeyWrapper;
-    AESKeyWrap::<16>::from_key_material(&kek).unwrap().wrap_out(&cek, &mut again).unwrap();
+    AESKeyWrap::<16>::from_key_material(&kek)
+        .unwrap()
+        .wrap_out(&cek, &mut rng, &mut again)
+        .unwrap();
     assert_eq!(again, wrapped);
 
     // A buffer too short for the encrypted key, and user keying material too long.
     assert!(matches!(
-        wrapper.wrap_out(&cek, &mut kemct, &mut wrapped[..23]),
+        wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped[..23]),
         Err(PKIXError::ASN1(_))
     ));
     let long = [0u8; MAX_UKM_LEN + 1];
     let wrapper = wrapper.with_ukm(&long);
-    assert!(matches!(wrapper.wrap_out(&cek, &mut kemct, &mut wrapped), Err(PKIXError::ASN1(_))));
+    assert!(matches!(
+        wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped),
+        Err(PKIXError::ASN1(_))
+    ));
     let wrapper = wrapper.with_ukm(&long[..MAX_UKM_LEN]);
-    assert_eq!(wrapper.wrap_out(&cek, &mut kemct, &mut wrapped), Ok((4, 24)));
+    assert_eq!(wrapper.wrap_out(&cek, &mut rng, &mut kemct, &mut wrapped), Ok((4, 24)));
 }
 
 /// An enveloped-data to `pk` under `rid`, with AES-256-CBC content.
@@ -269,10 +273,10 @@ fn envelope<W: KEMKeyWrapper>(rid: &SignerIdentifier<'_>, wrapper: &W) -> Vec<u8
     let mut rng = DefaultRNG::default();
     let encryptor = AESOutputEncryptor::<32>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 4096];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch);
-    builder.add_kem_recipient(rid, wrapper, &encryptor).unwrap();
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+    builder.add_kem_recipient(rid, wrapper, &mut rng).unwrap();
     let mut message = vec![0u8; 4096];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
     message.truncate(len);
     message
 }
@@ -282,8 +286,7 @@ fn open<U: KEMKeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CM
     let enveloped = info.enveloped_data()?;
     let recipient = enveloped.recipients().next().unwrap()?;
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
-    let len = enveloped.decrypt_out(&recipient.clone().into(), unwrapper, &provider, &mut out)?;
+    let len = enveloped.decrypt_out(&recipient.clone().into(), unwrapper, &mut out)?;
     out.truncate(len);
     Ok(out)
 }
@@ -291,21 +294,20 @@ fn open<U: KEMKeyUnwrapper>(message: &[u8], unwrapper: &U) -> Result<Vec<u8>, CM
 #[test]
 fn enveloped_data_round_trips_at_each_parameter_set() {
     let mut rng = DefaultRNG::default();
-    let mut wrap_rng = DefaultRNG::default();
     let rid = SignerIdentifier::SubjectKeyIdentifier(bouncycastle_pkix::asn1::OctetString::new(
         b"recipient key",
     ));
 
     let (pk, sk) = MLKEM512PrivateKey::generate(&mut rng).unwrap();
-    let message = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA256, 16>::new(&pk, &mut wrap_rng));
+    let message = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA256, 16>::new(&pk));
     assert_eq!(open(&message, &KEM_AESKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
 
     let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
-    let message = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA384, 32>::new(&pk, &mut wrap_rng));
+    let message = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA384, 32>::new(&pk));
     assert_eq!(open(&message, &KEM_AESKeyUnwrapper::new(&sk)).unwrap(), CONTENT);
 
     let (pk, sk) = MLKEM1024PrivateKey::generate(&mut rng).unwrap();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA512, 32>::new(&pk, &mut wrap_rng).with_ukm(b"context");
+    let wrapper = KEM_AESKeyWrapper::<_, SHA512, 32>::new(&pk).with_ukm(b"context");
     let message = envelope(&rid, &wrapper);
     let unwrapper = KEM_AESKeyUnwrapper::new(&sk);
     assert_eq!(open(&message, &unwrapper).unwrap(), CONTENT);
@@ -340,9 +342,8 @@ fn enveloped_data_round_trips_at_each_parameter_set() {
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
     let key_wrap = AESKeyWrap::<16>::from_key_material(&kek).unwrap();
     let mut out = vec![0u8; message.len()];
-    let provider = AESInputDecryptorProvider::new();
     assert_eq!(
-        enveloped.decrypt_out(&recipient.clone().into(), &key_wrap, &provider, &mut out),
+        enveloped.decrypt_out(&recipient.clone().into(), &key_wrap, &mut out),
         Err(CMSError::UnsupportedRecipient)
     );
 }
@@ -388,21 +389,19 @@ fn a_certificate_recipient_beside_a_kek_recipient() {
 
     let kek = KeyMaterial::<16>::from_bytes_as_type(&[7; 16], KeyType::SymmetricCipherKey).unwrap();
     let key_wrap = AESKeyWrap::<16>::from_key_material(&kek).unwrap();
-    let mut wrap_rng = DefaultRNG::default();
-    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk, &mut wrap_rng);
+    let wrapper = KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk);
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let mut scratch = vec![0u8; 4096];
-    let mut builder = EnvelopedDataBuilder::<2>::new_bounded(&mut scratch);
+    let mut builder = EnvelopedDataBuilder::<_, 2>::new_bounded(&mut scratch, encryptor);
     let rid = SignerIdentifier::from_certificate(&certificate);
-    builder.add_kem_recipient(&rid, &wrapper, &encryptor).unwrap();
-    builder.add_kek_recipient(b"kek-1", &key_wrap, &encryptor).unwrap();
+    builder.add_kem_recipient(&rid, &wrapper, &mut rng).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap, &mut rng).unwrap();
     let mut message = vec![0u8; 4096];
-    let len = builder.finish_out(CONTENT, encryptor, &mut message).unwrap();
+    let len = builder.finish_out(CONTENT, &mut message).unwrap();
 
     let info = ContentInfo::from_ber(&message[..len], &mut []).unwrap();
     let enveloped = info.enveloped_data().unwrap();
     assert_eq!(enveloped.version, 3);
-    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KEM_AESKeyUnwrapper::new(&recipient_sk);
     let (mut as_kem, mut as_kek) = (0, 0);
     for recipient in enveloped.recipients() {
@@ -411,25 +410,18 @@ fn a_certificate_recipient_beside_a_kek_recipient() {
         match recipient.kem().unwrap() {
             Some(kem) => {
                 assert_eq!(kem.rid, rid);
-                let n = enveloped
-                    .decrypt_out(&recipient.clone().into(), &unwrapper, &provider, &mut out)
-                    .unwrap();
+                let n =
+                    enveloped.decrypt_out(&recipient.clone().into(), &unwrapper, &mut out).unwrap();
                 assert_eq!(&out[..n], CONTENT);
                 as_kem += 1;
             }
             None => {
-                let n = enveloped
-                    .decrypt_out(&recipient.clone().into(), &key_wrap, &provider, &mut out)
-                    .unwrap();
+                let n =
+                    enveloped.decrypt_out(&recipient.clone().into(), &key_wrap, &mut out).unwrap();
                 assert_eq!(&out[..n], CONTENT);
                 // The KEM form of opening takes only a KEM recipient.
                 assert_eq!(
-                    enveloped.decrypt_out(
-                        &recipient.clone().into(),
-                        &unwrapper,
-                        &provider,
-                        &mut out
-                    ),
+                    enveloped.decrypt_out(&recipient.clone().into(), &unwrapper, &mut out),
                     Err(CMSError::UnsupportedRecipient)
                 );
                 as_kek += 1;
@@ -444,16 +436,15 @@ fn a_certificate_recipient_beside_a_kek_recipient() {
 #[test]
 fn the_unwrapper_follows_the_message() {
     let mut rng = DefaultRNG::default();
-    let mut wrap_rng = DefaultRNG::default();
     let rid = SignerIdentifier::SubjectKeyIdentifier(bouncycastle_pkix::asn1::OctetString::new(
         b"recipient key",
     ));
     let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     let unwrapper = KEM_AESKeyUnwrapper::new(&sk);
-    let sha256_128 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA256, 16>::new(&pk, &mut wrap_rng));
-    let sha384_192 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA384, 24>::new(&pk, &mut wrap_rng));
-    let sha512_256 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA512, 32>::new(&pk, &mut wrap_rng));
-    let sha256_256 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk, &mut wrap_rng));
+    let sha256_128 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA256, 16>::new(&pk));
+    let sha384_192 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA384, 24>::new(&pk));
+    let sha512_256 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA512, 32>::new(&pk));
+    let sha256_256 = envelope(&rid, &KEM_AESKeyWrapper::<_, SHA256, 32>::new(&pk));
     for message in [&sha256_128, &sha384_192, &sha512_256, &sha256_256] {
         assert_eq!(open(message, &unwrapper).unwrap(), CONTENT);
     }
@@ -526,10 +517,8 @@ fn rfc9936_appendix_c_message_opens() {
     assert_eq!(content.content_encryption_algorithm.algorithm, operator_oid::ID_AES128_GCM);
     let recipient = enveloped.recipients().next().unwrap().unwrap();
     let mut out = [0u8; 64];
-    let provider = AESInputDecryptorProvider::new();
     let unwrapper = KEM_AESKeyUnwrapper::new(&sk);
-    let len =
-        enveloped.decrypt_out(&recipient.clone().into(), &unwrapper, &provider, &mut out).unwrap();
+    let len = enveloped.decrypt_out(&recipient.clone().into(), &unwrapper, &mut out).unwrap();
     assert_eq!(&out[..len], b"Hello, world!");
 }
 
@@ -555,7 +544,7 @@ fn a_kek_weaker_than_its_length_wraps_at_its_own_strength() {
     assert_eq!(wrap.security_strength(), SecurityStrength::_192bit);
 
     let (mut by_weak, mut by_full) = ([0u8; 24], [0u8; 24]);
-    wrap.wrap_out(&[0xC5; 16], &mut by_weak).unwrap();
-    strict.wrap_out(&[0xC5; 16], &mut by_full).unwrap();
+    wrap.wrap_out(&[0xC5; 16], &mut DefaultRNG::default(), &mut by_weak).unwrap();
+    strict.wrap_out(&[0xC5; 16], &mut DefaultRNG::default(), &mut by_full).unwrap();
     assert_eq!(by_weak, by_full);
 }

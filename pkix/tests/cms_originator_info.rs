@@ -24,11 +24,9 @@ use bouncycastle_pkix::cms::{
     OriginatorInfo, SEGMENT_OVERHEAD, StreamEvent,
 };
 use bouncycastle_pkix::operator::aes::{
-    AES_GCMOutputEncryptor, AESInputDecryptorProvider, AESKeyWrap, AESMode, AESOutputEncryptor,
+    AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::{
-    AEADEncryptStreamKey, EncryptStreamKey, OutputAEADEncryptor, OutputEncryptor,
-};
+use bouncycastle_pkix::operator::{AEADEncryptStreamKey, EncryptStreamKey};
 use bouncycastle_pkix::operator::{KeySigner, PKIXSignatureAlgorithm};
 use bouncycastle_pkix::x509::algorithms::ec_subject_public_key_info;
 use bouncycastle_pkix::x509::{
@@ -110,20 +108,20 @@ fn enveloped(
     let encryptor =
         AESOutputEncryptor::<16>::new(AESMode::CBC, &mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = EnvelopedDataBuilder::<1>::new_bounded(&mut scratch)
+    let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor)
         .with_originator_certificates(certificates)
         .with_originator_crls(crls);
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut DefaultRNG::default()).unwrap();
     let mut out = vec![0u8; 8192];
     if !stream {
-        let len = builder.finish_out(CONTENT, encryptor, &mut out).unwrap();
+        let len = builder.finish_out(CONTENT, &mut out).unwrap();
         out.truncate(len);
         return out;
     }
     let mut message = Vec::new();
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut out).unwrap();
+    let key = builder.stream_key().unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    let key = encryptor.stream_key().unwrap();
     let mut worker = key.encrypt_stream();
     let len = writer.update_out(&mut worker, CONTENT, &mut out).unwrap();
     assert!(len <= CONTENT.len() + SEGMENT_OVERHEAD);
@@ -141,23 +139,23 @@ fn auth_enveloped(
 ) -> Vec<u8> {
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap();
     let mut scratch = [0u8; 512];
-    let mut builder = AuthEnvelopedDataBuilder::<1>::new_bounded(&mut scratch)
+    let mut builder = AuthEnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor)
         .with_originator_certificates(certificates)
         .with_originator_crls(crls);
     if attributes {
         builder = builder.with_content_type_attribute();
     }
-    builder.add_kek_recipient(b"kek-1", &key_wrap(), &encryptor).unwrap();
+    builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut DefaultRNG::default()).unwrap();
     let mut out = vec![0u8; 8192];
     if !stream {
-        let len = builder.finish_out(CONTENT, encryptor, &mut out).unwrap();
+        let len = builder.finish_out(CONTENT, &mut out).unwrap();
         out.truncate(len);
         return out;
     }
     let mut message = Vec::new();
-    let key = encryptor.stream_key().unwrap();
+    let key = builder.stream_key().unwrap();
     let mut worker = key.encrypt_stream();
-    let (len, mut writer) = builder.start_stream_out(&encryptor, &mut worker, &mut out).unwrap();
+    let (len, mut writer) = builder.start_stream_out(&mut worker, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let len = writer.update_out(&mut worker, CONTENT, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
@@ -211,8 +209,6 @@ fn the_originator_is_written_in_the_order_given() {
     let cases: [(&[Certificate<'_>], &[CertificateList<'_>]); 5] =
         [(&both, &crl), (&reversed, &crl), (&reversed, &[]), (&[], &crl), (&[], &[])];
     for (certificates, crls) in cases {
-        let provider = AESInputDecryptorProvider::new();
-
         let message = enveloped(certificates, crls, false);
         let info = ContentInfo::from_ber(&message, &mut []).unwrap();
         let data = info.enveloped_data().unwrap();
@@ -222,8 +218,7 @@ fn the_originator_is_written_in_the_order_given() {
         check(data.originator_info.as_ref(), certificates, crls);
         let recipient = data.recipients().next().unwrap().unwrap();
         let mut out = vec![0u8; message.len()];
-        let len =
-            data.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out).unwrap();
+        let len = data.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out).unwrap();
         assert_eq!(&out[..len], CONTENT);
 
         let message = enveloped(certificates, crls, true);
@@ -240,8 +235,7 @@ fn the_originator_is_written_in_the_order_given() {
         check(data.originator_info.as_ref(), certificates, crls);
         let recipient = data.recipients().next().unwrap().unwrap();
         let mut out = vec![0u8; message.len()];
-        let len =
-            data.decrypt_out(&recipient.clone().into(), &key_wrap(), &provider, &mut out).unwrap();
+        let len = data.decrypt_out(&recipient.clone().into(), &key_wrap(), &mut out).unwrap();
         assert_eq!(&out[..len], CONTENT);
 
         let message = auth_enveloped(certificates, crls, true, true);

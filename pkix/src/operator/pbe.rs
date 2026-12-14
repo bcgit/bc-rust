@@ -20,11 +20,10 @@
 //! to choose: [`PBES2Decryptor`] refuses an iteration count above its limit, which bounds
 //! the work one message can ask for.
 
-use core::cell::RefCell;
 use core::marker::PhantomData;
 use core::num::NonZeroU32;
 
-use bouncycastle_core::errors::{RNGError, SymmetricCipherError};
+use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::symmetric_key::{BlockDecryptionKey, BlockEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{BlockCipherEncryptor, RNG, RNGExt};
@@ -264,6 +263,8 @@ impl<W: sealed::PasswordWrap> PasswordKeyWrapper for W {}
 pub(crate) const KEY_ENCRYPTION_PARAMETERS_LEN: usize = 32;
 
 pub(crate) mod sealed {
+    use bouncycastle_core::traits::RNG;
+
     use super::KEY_ENCRYPTION_PARAMETERS_LEN;
     use crate::PKIXError;
     use crate::x509::AlgorithmIdentifier;
@@ -274,10 +275,12 @@ pub(crate) mod sealed {
 
         /// Writes the encrypted `key` into the front of `out`, zeroized first and left so
         /// on every error, and returns `keyEncryptionAlgorithm` as this key is under it,
-        /// its parameters encoded in `parameters`, with the encrypted key's length.
+        /// its parameters encoded in `parameters`, with the encrypted key's length. What
+        /// the key wrap draws comes from `rng`; one that draws nothing does not use it.
         fn wrap_out<'p>(
             &self,
             key: &[u8],
+            rng: &mut dyn RNG,
             parameters: &'p mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
             out: &mut [u8],
         ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError>;
@@ -321,6 +324,13 @@ where
     key_wrap: AESKeyWrap<KEK_LEN>,
     _hash: PhantomData<H>,
 }
+
+/// [`PBKDF2_AESKeyWrapper`] with the AES key wrap under an AES-128 key.
+#[allow(non_camel_case_types)]
+pub type PBKDF2_AES128KeyWrapper<'s, H> = PBKDF2_AESKeyWrapper<'s, H, 16>;
+/// [`PBKDF2_AESKeyWrapper`] with the AES key wrap under an AES-256 key.
+#[allow(non_camel_case_types)]
+pub type PBKDF2_AES256KeyWrapper<'s, H> = PBKDF2_AESKeyWrapper<'s, H, 32>;
 
 impl<'s, H: MACHash, const KEK_LEN: usize> PBKDF2_AESKeyWrapper<'s, H, KEK_LEN>
 where
@@ -376,6 +386,7 @@ where
     fn wrap_out<'p>(
         &self,
         key: &[u8],
+        rng: &mut dyn RNG,
         _parameters: &'p mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
         out: &mut [u8],
     ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError> {
@@ -387,7 +398,7 @@ where
                     "the AES key wrap of a password recipient is of an AES key",
                 )));
             }
-            self.key_wrap.wrap_out(key, out)
+            self.key_wrap.wrap_out(key, rng, out)
         })?;
         // "The keyEncryptionAlgorithm algorithm field MUST be one of the OIDs defined in
         // section 2.3.2 indicating the AES wrap function is used to wrap the AES CEK. The
@@ -408,7 +419,7 @@ enum PwriAESKey {
 /// over AES in CBC, its `KEK_LEN`-octet key-encryption key PBKDF2's under HMAC over `H`.
 /// This is the form to interoperate with: OpenSSL and bc-java write it and read no other.
 ///
-/// Each key wrapped draws its IV and its padding from the RNG the wrapper was made with.
+/// Each key wrapped draws its IV and its padding from the RNG given with it.
 ///
 /// # 🚨 Security Considerations 🚨
 ///
@@ -417,23 +428,28 @@ enum PwriAESKey {
 /// and authenticates nothing more: about one wrong password in 2^24 yields a key, which is
 /// then not the content's.
 #[allow(non_camel_case_types)]
-pub struct PBKDF2_PWRI_KEKKeyWrapper<'r, 's, H: MACHash, const KEK_LEN: usize>
+pub struct PBKDF2_PWRI_KEKKeyWrapper<'s, H: MACHash, const KEK_LEN: usize>
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
     key_derivation: AlgorithmIdentifier<'s>,
     kek: PwriAESKey,
-    // A wrapper is used through `&self`, once per message, and each use draws.
-    rng: RefCell<&'r mut dyn RNG>,
     _hash: PhantomData<H>,
 }
 
-impl<'r, 's, H: MACHash, const KEK_LEN: usize> PBKDF2_PWRI_KEKKeyWrapper<'r, 's, H, KEK_LEN>
+/// [`PBKDF2_PWRI_KEKKeyWrapper`] with an AES-128 key-encryption key.
+#[allow(non_camel_case_types)]
+pub type PBKDF2_PWRI_KEK_AES128KeyWrapper<'s, H> = PBKDF2_PWRI_KEKKeyWrapper<'s, H, 16>;
+/// [`PBKDF2_PWRI_KEKKeyWrapper`] with an AES-256 key-encryption key.
+#[allow(non_camel_case_types)]
+pub type PBKDF2_PWRI_KEK_AES256KeyWrapper<'s, H> = PBKDF2_PWRI_KEKKeyWrapper<'s, H, 32>;
+
+impl<'s, H: MACHash, const KEK_LEN: usize> PBKDF2_PWRI_KEKKeyWrapper<'s, H, KEK_LEN>
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
-    /// A wrapper keyed from `password` with `salt` and `iterations` of PBKDF2, drawing
-    /// from `rng`. The salt is taken as it is, of any length; draw one afresh from an RNG
+    /// A wrapper keyed from `password` with `salt` and `iterations` of PBKDF2. The salt is
+    /// taken as it is, of any length; draw one afresh from an RNG
     /// for each recipient. The derivation's parameters are encoded into `scratch`, which
     /// must hold them: [`params_scratch_len`](crate::operator::mac::params_scratch_len) of the salt's length serves.
     ///
@@ -446,7 +462,6 @@ where
         password: &Password,
         salt: &[u8],
         iterations: u32,
-        rng: &'r mut dyn RNG,
         scratch: &'s mut [u8],
     ) -> Result<Self, PKIXError> {
         let count = creation_iterations(iterations)?;
@@ -457,12 +472,7 @@ where
             24 => PwriAESKey::AES192(FromKeyMaterial::from_key_material_allow_weak(&typed(&dk)?)?),
             _ => PwriAESKey::AES256(FromKeyMaterial::from_key_material_allow_weak(&typed(&dk)?)?),
         };
-        Ok(PBKDF2_PWRI_KEKKeyWrapper {
-            key_derivation,
-            kek,
-            rng: RefCell::new(rng),
-            _hash: PhantomData,
-        })
+        Ok(PBKDF2_PWRI_KEKKeyWrapper { key_derivation, kek, _hash: PhantomData })
     }
 
     /// [`new`](Self::new) with its parameters in a `Vec` that is lengthened to what they
@@ -475,21 +485,14 @@ where
         password: &Password,
         salt: &[u8],
         iterations: u32,
-        rng: &'r mut dyn RNG,
         scratch: &'s mut alloc::vec::Vec<u8>,
     ) -> Result<Self, PKIXError> {
-        Self::new(
-            password,
-            salt,
-            iterations,
-            rng,
-            crate::operator::mac::params_scratch(salt, scratch),
-        )
+        Self::new(password, salt, iterations, crate::operator::mac::params_scratch(salt, scratch))
     }
 }
 
 impl<H: MACHash, const KEK_LEN: usize> sealed::PasswordWrap
-    for PBKDF2_PWRI_KEKKeyWrapper<'_, '_, H, KEK_LEN>
+    for PBKDF2_PWRI_KEKKeyWrapper<'_, H, KEK_LEN>
 where
     AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
 {
@@ -500,22 +503,15 @@ where
     fn wrap_out<'p>(
         &self,
         key: &[u8],
+        rng: &mut dyn RNG,
         parameters: &'p mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
         out: &mut [u8],
     ) -> Result<(AlgorithmIdentifier<'p>, usize), PKIXError> {
         out.fill(0);
-        let wrapped = {
-            // Held only for this call, which hands the RNG to nothing that could call back.
-            let mut rng = self.rng.try_borrow_mut().map_err(|_| {
-                SymmetricCipherError::RNGError(RNGError::GenericError(
-                    "the wrapper's RNG is in use",
-                ))
-            })?;
-            match &self.kek {
-                PwriAESKey::AES128(kek) => pwri_kek_wrap(kek, &mut **rng, key, out),
-                PwriAESKey::AES192(kek) => pwri_kek_wrap(kek, &mut **rng, key, out),
-                PwriAESKey::AES256(kek) => pwri_kek_wrap(kek, &mut **rng, key, out),
-            }
+        let wrapped = match &self.kek {
+            PwriAESKey::AES128(kek) => pwri_kek_wrap(kek, rng, key, out),
+            PwriAESKey::AES192(kek) => pwri_kek_wrap(kek, rng, key, out),
+            PwriAESKey::AES256(kek) => pwri_kek_wrap(kek, rng, key, out),
         };
         let identified = wrapped.and_then(|(iv, len)| {
             // RFC 3211 Section 2.2: "The AlgorithmIdentifier parameters field for this
@@ -1183,9 +1179,9 @@ mod tests {
         where
             AESAlgorithm<KEK_LEN>: AESKeyLen<KEK_LEN>,
         {
-            let (mut rng, mut scratch) = (DefaultRNG::default(), [0u8; 64]);
+            let mut scratch = [0u8; 64];
             let wrapper = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, KEK_LEN>::new(
-                password, &[7; 16], MIN_ITERATIONS, &mut rng, &mut scratch,
+                password, &[7; 16], MIN_ITERATIONS, &mut scratch,
             )
             .unwrap();
             match &wrapper.kek {
@@ -1227,7 +1223,7 @@ mod tests {
         let (mut rng, mut pwri_scratch, mut wrap_scratch) =
             (DefaultRNG::default(), [0u8; 64], [0u8; 64]);
         let pwri = PBKDF2_PWRI_KEKKeyWrapper::<SHA256, 16>::new(
-            &password, &[7; 16], MIN_ITERATIONS, &mut rng, &mut pwri_scratch,
+            &password, &[7; 16], MIN_ITERATIONS, &mut pwri_scratch,
         )
         .unwrap();
         let aes_wrap = PBKDF2_AESKeyWrapper::<SHA256, 16>::new(
@@ -1245,11 +1241,11 @@ mod tests {
                 let mut out = [0xAAu8; 64];
                 let short = &mut out[..len - 1];
                 assert_eq!(
-                    wrapper.wrap(key, &mut parameters, short),
+                    wrapper.wrap(key, &mut rng, &mut parameters, short),
                     Err(PKIXError::Cipher(SymmetricCipherError::OutputBufferTooSmall(len)))
                 );
                 assert_eq!(short, &[0u8; 64][..len - 1]);
-                assert_eq!(wrapper.wrap(key, &mut parameters, &mut out), Ok(len));
+                assert_eq!(wrapper.wrap(key, &mut rng, &mut parameters, &mut out), Ok(len));
                 assert!(out[len..].iter().all(|b| *b == 0));
                 assert!(out[..len].iter().any(|b| *b != 0));
             }
@@ -1260,6 +1256,7 @@ mod tests {
             fn wrap(
                 &self,
                 key: &[u8],
+                rng: &mut dyn RNG,
                 parameters: &mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
                 out: &mut [u8],
             ) -> Result<usize, PKIXError>;
@@ -1268,10 +1265,11 @@ mod tests {
             fn wrap(
                 &self,
                 key: &[u8],
+                rng: &mut dyn RNG,
                 parameters: &mut [u8; KEY_ENCRYPTION_PARAMETERS_LEN],
                 out: &mut [u8],
             ) -> Result<usize, PKIXError> {
-                self.wrap_out(key, parameters, out).map(|(_, len)| len)
+                self.wrap_out(key, rng, parameters, out).map(|(_, len)| len)
             }
         }
     }
