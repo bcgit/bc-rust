@@ -9,8 +9,10 @@ authenticated-enveloped data (`cms/stream.rs` and the three `*_stream.rs` files)
   `Config::BER`. A new content type is a `State` enum and a match over `(state, Seen)` by
   depth; `Scanner`, `Opening` and `Segments` are shared.
 - **A worker that borrows its key cannot be handed out with it.** The streaming operator
-  traits return an owned stream key (`stream_key`), and the caller makes the worker from
-  it: two steps at the call site, read to `Header`, then key and worker, then the content.
+  traits return an owned stream key (`stream_key`). Reading, the caller makes the worker
+  from it: read to `Header`, then key and worker, then the content. Writing, the builder
+  puts the key in an `Option` the caller holds and returns the worker, so the key is the
+  builder's own.
 - **GCM wants its AAD first; AuthEnvelopedData puts authAttrs last.** The reader gives the
   attributes to the worker at the end: `GCMWorker::do_decrypt_final_detached_late_aad_out`
   folds them into GHASH as `hash(A) * H^(blocks of C)` (`Ghash::prepend`). The reader

@@ -45,7 +45,8 @@ impl<'s, E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
     ///
     /// # Errors
     /// As [`finish_out`](Self::finish_out), and those of
-    /// [`OutputAEADEncryptor::stream_key`]; `out` is left zeroized.
+    /// [`OutputAEADEncryptor::stream_key`]; `out` is left zeroized, and `key` empty unless
+    /// it is the worker that refused the attributes.
     pub fn start_stream_out<'k>(
         self,
         key: &'k mut Option<E::StreamKey>,
@@ -96,9 +97,12 @@ impl<'s, E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
             })
         })?;
         let mut stream = key.insert(stream_key).encrypt_stream();
-        if let Err(e) = stream.update_aad(auth_attrs.get(..auth_attrs_len).unwrap_or(&[])) {
-            out.fill(0);
-            return Err(e.into());
+        if auth_attrs_len != 0 {
+            let aad = auth_attrs.get(..auth_attrs_len).unwrap_or(&[]);
+            if let Err(e) = stream.update_aad(aad) {
+                out.fill(0);
+                return Err(e.into());
+            }
         }
         Ok((len, AuthEnvelopedDataStreamWriter { auth_attrs, auth_attrs_len }, stream))
     }

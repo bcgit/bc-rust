@@ -282,8 +282,8 @@ impl<E: OutputEncryptor, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, E
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
-    /// As [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
-    /// destination's.
+    /// Those of [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
+    /// destination's, after which `key` holds the cipher of a message that was not begun.
     pub fn start_stream<'k, W: Write>(
         self,
         key: &'k mut Option<E::StreamKey>,
@@ -291,6 +291,7 @@ impl<E: OutputEncryptor, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, E
     ) -> io::Result<
         EncryptingWriter<EnvelopedDataStreamWriter, <E::StreamKey as EncryptStreamKey>::Stream<'k>>,
     > {
+        *key = None;
         let capacity = start_len(
             self.recipients.used(),
             self.originator.field_len(),
@@ -311,8 +312,8 @@ impl<E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
-    /// As [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
-    /// destination's.
+    /// Those of [`start_stream_out`](Self::start_stream_out), less the buffer's, and the
+    /// destination's, after which `key` holds the cipher of a message that was not begun.
     pub fn start_stream<'k, W: Write>(
         self,
         key: &'k mut Option<E::StreamKey>,
@@ -323,6 +324,7 @@ impl<E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
             <E::StreamKey as AEADEncryptStreamKey>::Stream<'k>,
         >,
     > {
+        *key = None;
         let capacity = start_len(
             self.recipients.used(),
             self.originator.field_len(),

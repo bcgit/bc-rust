@@ -165,12 +165,23 @@ fn authenticated_enveloped_data() {
     let mut output = StreamOutput::new(Vec::new());
     let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
     let none = AuthEnvelopedDataBuilder::new(&mut scratch, encryptor);
-    let mut key = None;
+    // The place holds another message's cipher, which goes though this one does not start.
+    let other = || {
+        use bouncycastle_pkix::operator::OutputAEADEncryptor as _;
+        AES_GCMOutputEncryptor::<16>::new(&mut DefaultRNG::default()).unwrap().stream_key().ok()
+    };
+    let mut key = other();
     let refused: io::Result<AuthEnvelopedDataStreamWriter> = output.start_with(512, |out| {
         none.start_stream_out(&mut key, out).map(|(len, writer, _)| (len, writer))
     });
     let error = refused.err().unwrap();
     assert!(error.get_ref().is_some_and(|e| e.is::<CMSError>()), "{error:?}");
+    assert!(key.is_none());
+    let mut key = other();
+    let encryptor = AES_GCMOutputEncryptor::<16>::new(&mut rng).unwrap();
+    let none = AuthEnvelopedDataBuilder::new(&mut scratch, encryptor);
+    assert!(none.start_stream(&mut key, &mut output).is_err());
+    assert!(key.is_none());
     // A buffer too small for what is written is the writer's refusal too.
     let small: io::Result<EnvelopedDataStreamWriter> = output.start_with(4, |out| {
         let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
