@@ -262,6 +262,11 @@
 //! # }
 //! ```
 //!
+//! # Cloning mid-stream
+//!
+//! Every hash, XOF and SP 800-185 type here is [`Clone`], and forks mid-stream as shown for
+//! [SHA-2](crate::sha2#cloning-mid-stream).
+//!
 //! # Suspending and resuming execution
 //!
 //! When hashing a large message, it can be advantageous to be able to suspend the operation

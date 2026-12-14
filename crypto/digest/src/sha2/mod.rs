@@ -59,6 +59,28 @@
 //! See [`SHA512t`] for documentation around defining a custom truncation length of SHA512 other
 //! than the [`SHA512_224`] and [`SHA512_256`] defined in FIPS 180-4.
 //!
+//! # Cloning mid-stream
+//!
+//! The hash types here are [`Clone`], so one that has absorbed a common prefix can be forked and
+//! each copy finished over its own suffix:
+//!
+//! ```
+//! use bouncycastle_core::traits::{Hash, HashOneShot};
+//! use bouncycastle_digest::sha2;
+//!
+//! let mut hasher = sha2::SHA256::new();
+//! hasher.do_update(b"a common prefix, ");
+//! let mut fork = hasher.clone();
+//!
+//! hasher.do_update(b"one suffix");
+//! fork.do_update(b"another suffix");
+//!
+//! let first: Vec<u8> = hasher.do_final();
+//! let second: Vec<u8> = fork.do_final();
+//! assert_eq!(first, sha2::SHA256::hash(b"a common prefix, one suffix"));
+//! assert_eq!(second, sha2::SHA256::hash(b"a common prefix, another suffix"));
+//! ```
+//!
 //! # Suspending and resuming execution
 //!
 //! When hashing a large message, it can be advantageous to be able to suspend the operation
