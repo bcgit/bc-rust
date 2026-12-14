@@ -19,9 +19,7 @@ use bouncycastle_pkix::cms::{
 use bouncycastle_pkix::operator::aes::{
     AES_GCMOutputEncryptor, AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap,
 };
-use bouncycastle_pkix::operator::{
-    AEADDecryptStream, AEADDecryptStreamKey, AEADEncryptStreamKey, MAX_STREAM_FINAL_LEN,
-};
+use bouncycastle_pkix::operator::{AEADDecryptStream, AEADDecryptStreamKey, MAX_STREAM_FINAL_LEN};
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_symmetric::aes::AES128Key;
 use bouncycastle_symmetric::modes::KW;
@@ -52,11 +50,10 @@ where
     }
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
 
-    let key = builder.stream_key().unwrap();
-    let mut stream = key.encrypt_stream();
+    let mut key = None;
     let mut message = Vec::new();
     let mut out = vec![0u8; 512 + piece + SEGMENT_OVERHEAD];
-    let (len, mut writer) = builder.start_stream_out(&mut stream, &mut out).unwrap();
+    let (len, mut writer, mut stream) = builder.start_stream_out(&mut key, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     for part in content.chunks(piece) {
         let len = writer.update_out(&mut stream, part, &mut out).unwrap();

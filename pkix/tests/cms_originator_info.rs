@@ -26,7 +26,6 @@ use bouncycastle_pkix::cms::{
 use bouncycastle_pkix::operator::aes::{
     AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::{AEADEncryptStreamKey, EncryptStreamKey};
 use bouncycastle_pkix::operator::{KeySigner, PKIXSignatureAlgorithm};
 use bouncycastle_pkix::x509::algorithms::ec_subject_public_key_info;
 use bouncycastle_pkix::x509::{
@@ -119,10 +118,9 @@ fn enveloped(
         return out;
     }
     let mut message = Vec::new();
-    let key = builder.stream_key().unwrap();
-    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
+    let mut key = None;
+    let (len, mut writer, mut worker) = builder.start_stream_out(&mut key, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    let mut worker = key.encrypt_stream();
     let len = writer.update_out(&mut worker, CONTENT, &mut out).unwrap();
     assert!(len <= CONTENT.len() + SEGMENT_OVERHEAD);
     message.extend_from_slice(&out[..len]);
@@ -153,9 +151,8 @@ fn auth_enveloped(
         return out;
     }
     let mut message = Vec::new();
-    let key = builder.stream_key().unwrap();
-    let mut worker = key.encrypt_stream();
-    let (len, mut writer) = builder.start_stream_out(&mut worker, &mut out).unwrap();
+    let mut key = None;
+    let (len, mut writer, mut worker) = builder.start_stream_out(&mut key, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let len = writer.update_out(&mut worker, CONTENT, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);

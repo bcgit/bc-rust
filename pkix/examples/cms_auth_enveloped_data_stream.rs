@@ -44,12 +44,12 @@ fn encrypt(
     builder.add_kek_recipient(key_id, key_wrap, &mut rng)?;
 
     // The cipher worker borrows its key, so the key is held here beside the writer.
-    let key = builder.stream_key()?;
+    let mut key = None;
 
     // The writer does no I/O: the output sends on what it produces. First everything
     // before the content: recipients, algorithm, and the start of the content.
     let mut output = StreamOutput::new(message);
-    let mut writer = builder.start_stream(&key, &mut output)?;
+    let mut writer = builder.start_stream(&mut key, &mut output)?;
 
     // The content, each piece encrypted into one segment of the message.
     let mut piece = vec![0u8; PIECE];

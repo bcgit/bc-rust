@@ -24,9 +24,7 @@ use bouncycastle_pkix::cms::{
 use bouncycastle_pkix::operator::aes::{
     AES_GCMOutputEncryptor, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
-use bouncycastle_pkix::operator::{
-    AEADEncryptStreamKey, EncryptStreamKey, KeySigner, KeyVerifierProvider,
-};
+use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::x509::{CRLBuilder, Certificate, CertificateList, Time};
 use bouncycastle_rng::DefaultRNG;
 use common::{CONTENT, ec_certificate, ec_key};
@@ -63,10 +61,9 @@ fn enveloped(content_type: Option<OID<'_>>, stream: bool) -> Vec<u8> {
         return out;
     }
     let mut message = Vec::new();
-    let key = builder.stream_key().unwrap();
-    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
+    let mut key = None;
+    let (len, mut writer, mut cipher) = builder.start_stream_out(&mut key, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    let mut cipher = key.encrypt_stream();
     let len = writer.update_out(&mut cipher, CONTENT, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
     let len = writer.finish_out(cipher, &mut out[..EnvelopedDataStreamWriter::FINISH_LEN]).unwrap();
@@ -97,10 +94,9 @@ fn auth_enveloped(
         out.truncate(len);
         return Ok(out);
     }
-    let key = builder.stream_key().unwrap();
-    let mut cipher = key.encrypt_stream();
+    let mut key = None;
     let mut message = Vec::new();
-    let (len, mut writer) = builder.start_stream_out(&mut cipher, &mut out)?;
+    let (len, mut writer, mut cipher) = builder.start_stream_out(&mut key, &mut out)?;
     message.extend_from_slice(&out[..len]);
     assert!(out.len() >= content.len() + SEGMENT_OVERHEAD);
     let len = writer.update_out(&mut cipher, content, &mut out).unwrap();

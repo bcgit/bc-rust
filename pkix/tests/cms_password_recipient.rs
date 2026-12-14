@@ -47,8 +47,7 @@ use bouncycastle_pkix::operator::pbe::{
     PBKDF2_AESKeyWrapper, PBKDF2_PWRI_KEKKeyWrapper, PBKDF2KeyUnwrapper, PasswordKeyWrapper,
 };
 use bouncycastle_pkix::operator::{
-    AEADDecryptStreamKey, AEADEncryptStreamKey, DecryptStreamKey, EncryptStreamKey, KeyUnwrapper,
-    KeyWrapper, OutputEncryptor, Password,
+    AEADDecryptStreamKey, DecryptStreamKey, KeyUnwrapper, KeyWrapper, OutputEncryptor, Password,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use bouncycastle_rng::DefaultRNG;
@@ -1216,10 +1215,9 @@ where
         out.truncate(len);
         return out;
     }
-    let key = builder.stream_key().unwrap();
-    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
+    let mut key = None;
+    let (len, mut writer, mut worker) = builder.start_stream_out(&mut key, &mut out).unwrap();
     let mut message = out[..len].to_vec();
-    let mut worker = key.encrypt_stream();
     for part in CONTENT.chunks(7) {
         let len = writer.update_out(&mut worker, part, &mut out).unwrap();
         message.extend_from_slice(&out[..len]);
@@ -1249,9 +1247,8 @@ where
         out.truncate(len);
         return out;
     }
-    let key = builder.stream_key().unwrap();
-    let mut worker = key.encrypt_stream();
-    let (len, mut writer) = builder.start_stream_out(&mut worker, &mut out).unwrap();
+    let mut key = None;
+    let (len, mut writer, mut worker) = builder.start_stream_out(&mut key, &mut out).unwrap();
     let mut message = out[..len].to_vec();
     for part in CONTENT.chunks(7) {
         let len = writer.update_out(&mut worker, part, &mut out).unwrap();

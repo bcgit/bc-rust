@@ -110,9 +110,10 @@ pub struct EncryptingWriter<Wr, S> {
 /// # fn send<E: OutputEncryptor>(
 /// #     builder: EnvelopedDataBuilder<'_, E>, mut content: impl Read,
 /// # ) -> std::io::Result<()> {
-/// let key = builder.stream_key().map_err(std::io::Error::other)?;
 /// let mut output = StreamOutput::new(std::fs::File::create("enveloped.p7m")?);
-/// let mut writer = builder.start_stream(&key, &mut output)?;
+/// // The worker borrows its cipher, which the builder puts here.
+/// let mut key = None;
+/// let mut writer = builder.start_stream(&mut key, &mut output)?;
 /// let mut piece = vec![0u8; 64 * 1024];
 /// loop {
 ///     let read = content.read(&mut piece)?;
@@ -277,8 +278,7 @@ fn other(e: CMSError) -> io::Error {
 
 impl<E: OutputEncryptor, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, E, MAX_RECIPIENTS> {
     /// Sends everything before the encrypted content to `output`, and returns the writer
-    /// for the content, with the one worker of `key`, this builder's
-    /// [`stream_key`](Self::stream_key):
+    /// for the content with its worker, whose cipher the builder puts in `key`:
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
@@ -286,7 +286,7 @@ impl<E: OutputEncryptor, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, E
     /// destination's.
     pub fn start_stream<'k, W: Write>(
         self,
-        key: &'k E::StreamKey,
+        key: &'k mut Option<E::StreamKey>,
         output: &mut StreamOutput<W>,
     ) -> io::Result<
         EncryptingWriter<EnvelopedDataStreamWriter, <E::StreamKey as EncryptStreamKey>::Stream<'k>>,
@@ -296,8 +296,10 @@ impl<E: OutputEncryptor, const MAX_RECIPIENTS: usize> EnvelopedDataBuilder<'_, E
             self.originator.field_len(),
             self.encryptor.algorithm_identifier().encoded_len(),
         )?;
-        let writer = output.start_with(capacity, |out| self.start_stream_out(out))?;
-        Ok(EncryptingWriter { writer, stream: key.encrypt_stream() })
+        let (writer, stream) = output.start_with(capacity, |out| {
+            self.start_stream_out(key, out).map(|(len, writer, stream)| (len, (writer, stream)))
+        })?;
+        Ok(EncryptingWriter { writer, stream })
     }
 }
 
@@ -305,8 +307,7 @@ impl<E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
     AuthEnvelopedDataBuilder<'_, E, MAX_RECIPIENTS>
 {
     /// Sends everything before the encrypted content to `output`, and returns the writer
-    /// for the content, with the one worker of `key`, this builder's
-    /// [`stream_key`](Self::stream_key):
+    /// for the content with its worker, whose cipher the builder puts in `key`:
     /// [`start_stream_out`](Self::start_stream_out) into a buffer sized here.
     ///
     /// # Errors
@@ -314,7 +315,7 @@ impl<E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
     /// destination's.
     pub fn start_stream<'k, W: Write>(
         self,
-        key: &'k E::StreamKey,
+        key: &'k mut Option<E::StreamKey>,
         output: &mut StreamOutput<W>,
     ) -> io::Result<
         EncryptingWriter<
@@ -327,8 +328,9 @@ impl<E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
             self.originator.field_len(),
             self.encryptor.algorithm_identifier().encoded_len(),
         )?;
-        let mut stream = key.encrypt_stream();
-        let writer = output.start_with(capacity, |out| self.start_stream_out(&mut stream, out))?;
+        let (writer, stream) = output.start_with(capacity, |out| {
+            self.start_stream_out(key, out).map(|(len, writer, stream)| (len, (writer, stream)))
+        })?;
         Ok(EncryptingWriter { writer, stream })
     }
 }

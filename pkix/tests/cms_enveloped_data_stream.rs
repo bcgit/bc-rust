@@ -18,7 +18,7 @@ use bouncycastle_pkix::operator::aes::{
     AESAlgorithm, AESInputDecryptorProvider, AESKeyLen, AESKeyWrap, AESMode, AESOutputEncryptor,
 };
 use bouncycastle_pkix::operator::{
-    DecryptStream, DecryptStreamKey, EncryptStream, EncryptStreamKey, MAX_STREAM_FINAL_LEN,
+    DecryptStream, DecryptStreamKey, EncryptStream, MAX_STREAM_FINAL_LEN,
 };
 use bouncycastle_rng::DefaultRNG;
 use bouncycastle_symmetric::aes::AES128Key;
@@ -49,10 +49,9 @@ where
 
     let mut message = Vec::new();
     let mut out = vec![0u8; 512 + piece + SEGMENT_OVERHEAD + 16];
-    let key = builder.stream_key().unwrap();
-    let (len, mut writer) = builder.start_stream_out(&mut out).unwrap();
+    let mut key = None;
+    let (len, mut writer, mut stream) = builder.start_stream_out(&mut key, &mut out).unwrap();
     message.extend_from_slice(&out[..len]);
-    let mut stream = key.encrypt_stream();
     for part in content.chunks(piece) {
         assert!(out.len() >= SEGMENT_OVERHEAD + stream.update_out_len(part.len()));
         let len = writer.update_out(&mut stream, part, &mut out).unwrap();
@@ -229,13 +228,41 @@ fn what_is_not_a_message_is_refused() {
     let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
     let mut small = [0xffu8; 20];
-    assert!(builder.start_stream_out(&mut small).is_err());
+    // The place holds another message's cipher, which goes whether or not this one starts.
+    use bouncycastle_pkix::operator::OutputEncryptor as _;
+    let mut key = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap().stream_key().ok();
+    assert!(key.is_some());
+    assert!(builder.start_stream_out(&mut key, &mut small).is_err());
     assert_eq!(small, [0u8; 20]);
+    assert!(key.is_none());
     let mut scratch = [0u8; 512];
     let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
     let builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
     let mut out = [0u8; 512];
-    assert!(builder.start_stream_out(&mut out).is_err(), "no recipient");
+    assert!(builder.start_stream_out(&mut None, &mut out).is_err(), "no recipient");
+}
+
+/// A place that held one message's cipher serves the next: each message is encrypted with
+/// its own builder's, and opens.
+#[test]
+fn one_place_serves_one_message_after_another() {
+    let mut rng = DefaultRNG::default();
+    let content = content(100);
+    let mut key = None;
+    for _ in 0..2 {
+        let encryptor = AESOutputEncryptor::<16>::new(AESMode::CBC, &mut rng).unwrap();
+        let mut scratch = [0u8; 512];
+        let mut builder = EnvelopedDataBuilder::<_, 1>::new_bounded(&mut scratch, encryptor);
+        builder.add_kek_recipient(b"kek-1", &key_wrap(), &mut rng).unwrap();
+        let mut out = vec![0u8; 1024];
+        let (len, mut writer, mut stream) = builder.start_stream_out(&mut key, &mut out).unwrap();
+        let mut message = out[..len].to_vec();
+        let len = writer.update_out(&mut stream, &content, &mut out).unwrap();
+        message.extend_from_slice(&out[..len]);
+        let len = writer.finish_out(stream, &mut out).unwrap();
+        message.extend_from_slice(&out[..len]);
+        assert_eq!(read(&message, 64).unwrap(), content);
+    }
 }
 
 fn openssl(args: &[&str], input: &[u8]) -> Option<Vec<u8>> {

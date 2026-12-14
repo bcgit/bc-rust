@@ -120,9 +120,9 @@ fn enveloped_stream(wrapper: &impl KEMKeyWrapper) -> Vec<u8> {
     let mut scratch = Vec::new();
     let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
     builder.add_kem_recipient(&rid(), wrapper, &mut rng).unwrap();
-    let key = builder.stream_key().unwrap();
+    let mut key = None;
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&mut key, &mut output).unwrap();
     CONTENT.chunks(7).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     output.into_inner()
@@ -134,9 +134,9 @@ fn auth_enveloped_stream(wrapper: &impl KEMKeyWrapper) -> Vec<u8> {
     let mut scratch = Vec::new();
     let mut builder = AuthEnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
     builder.add_kem_recipient(&rid(), wrapper, &mut rng).unwrap();
-    let key = builder.stream_key().unwrap();
+    let mut key = None;
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&mut key, &mut output).unwrap();
     CONTENT.chunks(7).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     output.into_inner()

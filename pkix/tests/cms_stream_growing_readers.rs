@@ -58,9 +58,9 @@ fn enveloped_data() {
     let mut builder = EnvelopedDataBuilder::new_vec_backed(&mut scratch, encryptor);
     builder.add_kek_recipient(KEK_ID, &key_wrap(), &mut rng).unwrap();
     builder.add_kem_recipient(&kem_rid(), &wrapper, &mut rng).unwrap();
-    let key = builder.stream_key().unwrap();
+    let mut key = None;
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&mut key, &mut output).unwrap();
     content.chunks(3000).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     let message = output.into_inner();
@@ -108,9 +108,9 @@ fn authenticated_enveloped_data() {
         .with_content_type_attribute();
     builder.add_kek_recipient(KEK_ID, &key_wrap(), &mut rng).unwrap();
     builder.add_kem_recipient(&kem_rid(), &wrapper, &mut rng).unwrap();
-    let key = builder.stream_key().unwrap();
+    let mut key = None;
     let mut output = StreamOutput::new(Vec::new());
-    let mut writer = builder.start_stream(&key, &mut output).unwrap();
+    let mut writer = builder.start_stream(&mut key, &mut output).unwrap();
     content.chunks(3000).for_each(|part| output.write_content(&mut writer, part).unwrap());
     output.finish(writer).unwrap();
     let message = output.into_inner();

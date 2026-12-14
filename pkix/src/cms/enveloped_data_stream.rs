@@ -2,7 +2,8 @@
 
 use crate::asn1::{Asn1, Config, OID, SetOf, SetOfIter, Tag, decode_from_slice};
 use crate::operator::{
-    EncryptStream, InputDecryptorProvider, MAX_STREAM_FINAL_LEN, OutputEncryptor, zeroized_on_error,
+    EncryptStream, EncryptStreamKey, InputDecryptorProvider, MAX_STREAM_FINAL_LEN, OutputEncryptor,
+    zeroized_on_error,
 };
 use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
@@ -22,29 +23,27 @@ use crate::cms::stream::{
 impl<'s, E: OutputEncryptor, const MAX_RECIPIENTS: usize>
     EnvelopedDataBuilder<'s, E, MAX_RECIPIENTS>
 {
-    /// The cipher a streamed message's content is encrypted with, under this builder's
-    /// encryptor: take it before [`start_stream_out`](Self::start_stream_out), and make one
-    /// worker of it, for this builder's message alone. The recipients were given this key
-    /// and the header names its parameters, so a message written with another's cannot be
-    /// opened.
-    ///
-    /// # Errors
-    /// Those of [`OutputEncryptor::stream_key`].
-    pub fn stream_key(&self) -> Result<E::StreamKey, CMSError> {
-        Ok(self.encryptor.stream_key()?)
-    }
-
     /// Writes the start of a BER `ContentInfo`, everything before the encrypted content,
-    /// into the front of `out`, and returns its length with the writer for the content,
-    /// which is encrypted by the one worker of [`stream_key`](Self::stream_key).
+    /// into the front of `out`, and returns its length, the writer for the content and the
+    /// worker that encrypts it. The worker borrows its cipher, which is made of this
+    /// builder's encryptor and put in `key`, replacing what was there: the caller holds
+    /// the place, not a key.
     ///
     /// # Errors
-    /// As [`finish_out`](Self::finish_out); `out` is left zeroized.
-    pub fn start_stream_out(
+    /// As [`finish_out`](Self::finish_out), and those of [`OutputEncryptor::stream_key`];
+    /// `out` is left zeroized and `key` empty.
+    pub fn start_stream_out<'k>(
         self,
+        key: &'k mut Option<E::StreamKey>,
         out: &mut [u8],
-    ) -> Result<(usize, EnvelopedDataStreamWriter), CMSError> {
+    ) -> Result<
+        (usize, EnvelopedDataStreamWriter, <E::StreamKey as EncryptStreamKey>::Stream<'k>),
+        CMSError,
+    > {
+        *key = None;
         let encryptor = self.encryptor;
+        out.fill(0);
+        let stream_key = encryptor.stream_key()?;
         let originator = self.originator;
         let content_type = self.content_type;
         let version = self.recipients.enveloped_data_version(originator.is_present());
@@ -67,7 +66,7 @@ impl<'s, E: OutputEncryptor, const MAX_RECIPIENTS: usize>
                 Ok(out.len())
             })
         })?;
-        Ok((len, EnvelopedDataStreamWriter(())))
+        Ok((len, EnvelopedDataStreamWriter(()), key.insert(stream_key).encrypt_stream()))
     }
 }
 

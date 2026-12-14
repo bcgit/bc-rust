@@ -8,8 +8,8 @@ use crate::asn1::{
     Asn1, Config, OID, OctetString, SetOf, SetOfIter, Tag, WithRaw, decode_from_slice,
 };
 use crate::operator::{
-    AEADDecryptStream, AEADEncryptStream, InputAEADDecryptorProvider, MAX_STREAM_FINAL_LEN,
-    OutputAEADEncryptor, zeroized_on_error,
+    AEADDecryptStream, AEADEncryptStream, AEADEncryptStreamKey, InputAEADDecryptorProvider,
+    MAX_STREAM_FINAL_LEN, OutputAEADEncryptor, zeroized_on_error,
 };
 use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
@@ -37,31 +37,27 @@ const MAX_MAC_LEN: usize = 32;
 impl<'s, E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
     AuthEnvelopedDataBuilder<'s, E, MAX_RECIPIENTS>
 {
-    /// The cipher a streamed message's content is encrypted with, under this builder's
-    /// encryptor: take it before [`start_stream_out`](Self::start_stream_out), and make one
-    /// worker of it, for this builder's message alone. The recipients were given this key
-    /// and the header names its parameters, so a message written with another's cannot be
-    /// opened.
-    ///
-    /// # Errors
-    /// Those of [`OutputAEADEncryptor::stream_key`].
-    pub fn stream_key(&self) -> Result<E::StreamKey, CMSError> {
-        Ok(self.encryptor.stream_key()?)
-    }
-
     /// Writes the start of a BER `ContentInfo`, everything before the encrypted content,
-    /// into the front of `out`, and returns its length with the writer for the content.
-    /// `stream` is the one worker of [`stream_key`](Self::stream_key), which is given the
-    /// authenticated attributes here.
+    /// into the front of `out`, and returns its length, the writer for the content and the
+    /// worker that encrypts it, which has been given the authenticated attributes. The
+    /// worker borrows its cipher, which is made of this builder's encryptor and put in
+    /// `key`, replacing what was there: the caller holds the place, not a key.
     ///
     /// # Errors
-    /// As [`finish_out`](Self::finish_out); `out` is left zeroized.
-    pub fn start_stream_out<S: AEADEncryptStream>(
+    /// As [`finish_out`](Self::finish_out), and those of
+    /// [`OutputAEADEncryptor::stream_key`]; `out` is left zeroized.
+    pub fn start_stream_out<'k>(
         self,
-        stream: &mut S,
+        key: &'k mut Option<E::StreamKey>,
         out: &mut [u8],
-    ) -> Result<(usize, AuthEnvelopedDataStreamWriter), CMSError> {
+    ) -> Result<
+        (usize, AuthEnvelopedDataStreamWriter, <E::StreamKey as AEADEncryptStreamKey>::Stream<'k>),
+        CMSError,
+    > {
+        *key = None;
         let encryptor = self.encryptor;
+        out.fill(0);
+        let stream_key = encryptor.stream_key()?;
         let content_type = self.content_type;
         let stated = self.content_type_attribute || content_type != ID_DATA;
         // The attributes under their SET tag: the AAD (Section 2.2), and what the writer
@@ -94,13 +90,17 @@ impl<'s, E: OutputAEADEncryptor, const MAX_RECIPIENTS: usize>
                     let attributes = [Attribute::ContentType(content_type.clone())];
                     let aad =
                         crate::asn1::encode_to_slice(&AttributeSet(&attributes), &mut auth_attrs)?;
-                    stream.update_aad(aad)?;
                     auth_attrs_len = aad.len();
                 }
                 Ok(out.len())
             })
         })?;
-        Ok((len, AuthEnvelopedDataStreamWriter { auth_attrs, auth_attrs_len }))
+        let mut stream = key.insert(stream_key).encrypt_stream();
+        if let Err(e) = stream.update_aad(auth_attrs.get(..auth_attrs_len).unwrap_or(&[])) {
+            out.fill(0);
+            return Err(e.into());
+        }
+        Ok((len, AuthEnvelopedDataStreamWriter { auth_attrs, auth_attrs_len }, stream))
     }
 }
 
