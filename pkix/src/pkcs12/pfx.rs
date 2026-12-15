@@ -599,6 +599,13 @@ impl<'a> PFX<'a> {
         self.verify_mac_with_max_iterations(password, DEFAULT_MAX_ITERATIONS)
     }
 
+    /// Whether the file has a `macData`, which is optional (RFC 7292 Section 4): without
+    /// one nothing vouches for the contents, and [`verify_mac`](Self::verify_mac) gives
+    /// [`PKCS12Error::NoMAC`].
+    pub const fn has_mac(&self) -> bool {
+        self.mac_data.is_some()
+    }
+
     /// As [`verify_mac`](Self::verify_mac), accepting up to `max_iterations`: the work the
     /// file may ask for.
     ///

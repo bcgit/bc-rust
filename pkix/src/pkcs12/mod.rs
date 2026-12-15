@@ -123,7 +123,8 @@
 //! * **Verify the MAC first.** [`PFX::from_ber`] verifies nothing, and the encryption is
 //!   CBC, which gives no integrity: what a file's bags decrypt to is only as trustworthy as
 //!   [`PFX::verify_mac`] has shown the file to be. A file with no MAC, or one in a mode
-//!   not served, is refused there.
+//!   not served, is refused there. [`PFXCredentialStore::from_ber_allow_no_mac`] opens a
+//!   file with none, which a file whose MAC has been cut off is too.
 //! * **The password is all there is.** Anyone holding the file can test guesses offline at
 //!   the cost its iteration counts set, so a file is as strong as its password. Write
 //!   salts from an RNG and as many iterations as its readers will bear; the calculators

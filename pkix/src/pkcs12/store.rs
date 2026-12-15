@@ -55,14 +55,42 @@ impl PFXCredentialStore {
     /// [`PKCS12Error::PKIX`] what [`AnyPrivateKey::from_private_key_info`] reports of
     /// a key of a kind it reads that is not a valid one.
     pub fn from_ber(ber: &[u8], password: &PKCS12Password) -> Result<Self, PKCS12Error> {
+        Self::read(ber, password, false)
+    }
+
+    /// As [`from_ber`](Self::from_ber), for a file that may have no MAC, which is optional
+    /// (RFC 7292 Section 4): one it has is verified, and with none nothing vouches for
+    /// the contents, which are then as trusted as where the file came from: a file whose
+    /// MAC has been cut off is one with none.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber) but [`PKCS12Error::NoMAC`], and
+    /// [`PKIXError::NotAcceptedByPolicy`] if the parts of a file with no MAC ask for more
+    /// than [`DEFAULT_MAX_TOTAL_ITERATIONS`](crate::pkcs12::DEFAULT_MAX_TOTAL_ITERATIONS)
+    /// between them.
+    pub fn from_ber_allow_no_mac(
+        ber: &[u8],
+        password: &PKCS12Password,
+    ) -> Result<Self, PKCS12Error> {
+        Self::read(ber, password, true)
+    }
+
+    fn read(
+        ber: &[u8],
+        password: &PKCS12Password,
+        allow_no_mac: bool,
+    ) -> Result<Self, PKCS12Error> {
         // Wiped when dropped: a file with strings in segments is written again here, a key
         // bag that is not shrouded with it.
         let mut parsed = SecretVec::new(PFX::ber_scratch_len(ber.len()));
         let pfx = PFX::from_ber(ber, &mut parsed)?;
-        pfx.verify_mac(password)?;
-        // The MAC has vouched for the file under the password, and each part is opened
-        // once for each key: its iterations are bounded one decryption at a time.
-        let decryptor = password.decryptor().with_max_total_iterations(u64::MAX);
+        let mut decryptor = password.decryptor();
+        if pfx.has_mac() || !allow_no_mac {
+            pfx.verify_mac(password)?;
+            // The MAC has vouched for the file under the password, and each part is opened
+            // once for each key: its iterations are bounded one decryption at a time.
+            decryptor = decryptor.with_max_total_iterations(u64::MAX);
+        }
         // Wiped when dropped: it holds each key in turn.
         let scratch_len = pfx.private_key_info_out_len().max(pfx.certificate_chain_out_len());
         let mut scratch = SecretVec::new(scratch_len);

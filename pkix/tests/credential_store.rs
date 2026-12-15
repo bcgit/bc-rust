@@ -43,6 +43,11 @@ fn data(dir: &str, name: &str) -> Vec<u8> {
 /// with no certificate, its X25519 key under "x", its 1024-bit RSA key under "small", its
 /// P-384 key under no name, and `extra`, if there is one, under "ec" as well.
 fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
+    build_file_with(extra, true)
+}
+
+/// The file of `build_file`, with its MAC or with none.
+fn build_file_with(extra: Option<&[u8]>, mac: bool) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
     let password = PKCS12Password::new("pw").unwrap();
     let iterations = 1000;
@@ -94,11 +99,42 @@ fn build_file(extra: Option<&[u8]>) -> Vec<u8> {
         &mut params,
     )
     .unwrap();
-    PFXBuilder::new_vec_backed(&mut scratch)
+    let builder = PFXBuilder::new_vec_backed(&mut scratch)
         .with_safe_contents(first)
-        .with_encrypted_safe_contents(second, encryptor)
-        .finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations).unwrap())
-        .unwrap()
+        .with_encrypted_safe_contents(second, encryptor);
+    if mac {
+        builder.finish(PKCS12_MAC::<SHA256>::new(&password, &[4; 16], iterations).unwrap()).unwrap()
+    } else {
+        builder.finish_unprotected().unwrap()
+    }
+}
+
+/// A file with no MAC is a store only when that is asked for, and one with a MAC has it
+/// verified either way.
+#[test]
+fn a_file_with_no_mac_is_opened_when_that_is_allowed() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let wrong = PKCS12Password::new("wp").unwrap();
+    let (with, without) = (build_file_with(None, true), build_file_with(None, false));
+    assert!(PFX::from_ber(&with, &mut []).unwrap().has_mac());
+    assert!(!PFX::from_ber(&without, &mut []).unwrap().has_mac());
+
+    let refused = PFXCredentialStore::from_ber(&without, &password).unwrap_err();
+    assert_eq!(refused, PKCS12Error::NoMAC);
+    let store = PFXCredentialStore::from_ber_allow_no_mac(&without, &password).unwrap();
+    assert_eq!(aliases(&store), ["ed", "ec"]);
+    verifies(
+        &store.credential("ed").unwrap().unwrap(),
+        &ed25519(),
+        &sign(&store, "ed", &ed25519()).unwrap(),
+    );
+    // The password still opens the parts.
+    assert!(PFXCredentialStore::from_ber_allow_no_mac(&without, &wrong).is_err());
+
+    let store = PFXCredentialStore::from_ber_allow_no_mac(&with, &password).unwrap();
+    assert_eq!(aliases(&store), ["ed", "ec"]);
+    let refused = PFXCredentialStore::from_ber_allow_no_mac(&with, &wrong).unwrap_err();
+    assert!(matches!(refused, PKCS12Error::PKIX(PKIXError::MAC(_))), "{refused:?}");
 }
 
 /// A signature over `MESSAGE` by the key under `alias`, with whatever store it is in.
