@@ -16,8 +16,9 @@ use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncr
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, BlockCipherDecryptor, BlockCipherEncryptor,
     FinalBytes, Hash, KEMDecapsulator, KEMEncapsulator, KeyAgreement, KeyUnwrapper, KeyWrapper,
-    MACGenerator, MACVerifier, RNG, SignatureSigner, SignatureVerifier, StreamCipherDecryptor,
-    StreamCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor, XOF, XOFSqueezer,
+    MACGenerator, MACVerifier, RNG, SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
+    StreamCipherDecryptor, StreamCipherEncryptor, SymmetricCipherDecryptor,
+    SymmetricCipherEncryptor, XOF, XOFSqueezer,
 };
 
 fn symmetric(
@@ -35,7 +36,12 @@ fn aead_in_place(
 fn stream(_: &mut dyn StreamCipherEncryptor<16>, _: &mut dyn StreamCipherDecryptor<16>) {}
 fn block(_: &mut dyn BlockCipherEncryptor<16, 16>, _: &mut dyn BlockCipherDecryptor<16, 16>) {}
 fn mac(_: &mut dyn MACGenerator<32>, _: &mut dyn MACVerifier<32>) {}
-fn signature(_: &mut dyn SignatureSigner<64>, _: &mut dyn SignatureVerifier) {}
+fn signature(
+    _: &mut dyn SignatureSigner<64>,
+    _: &mut dyn SignatureVerifier,
+    _: &mut dyn SignatureFirstVerifier,
+) {
+}
 /// The run-time-length half of key wrap; the const-generic one-shots are `Self: Sized`.
 fn key_wrap(_: &dyn KeyWrapper, _: &dyn KeyUnwrapper) {}
 fn key_stream(_: &mut dyn KeyStream<12, 16>) {}
@@ -87,6 +93,9 @@ fn boxed_signature(
     signer.do_final_out_boxed(&mut sig)?;
     verifier.do_verify_final_boxed(&sig)
 }
+fn boxed_signature_first(verifier: Box<dyn SignatureFirstVerifier>) -> Result<(), SignatureError> {
+    verifier.do_verify_final_boxed()
+}
 fn boxed_hash(hash: Box<dyn Hash>, out: &mut [u8]) -> usize {
     hash.do_final_out_boxed(out)
 }
@@ -103,6 +112,7 @@ fn the_boxed_finals_are_callable_on_a_box() {
         boxed_aead as fn(_, _, _) -> _,
         boxed_mac as fn(_, _) -> _,
         boxed_signature as fn(_, _) -> _,
+        boxed_signature_first as fn(_) -> _,
         boxed_hash as fn(_, _) -> _,
         boxed_hash_partial_bits as fn(_, _) -> _,
     );
@@ -117,7 +127,7 @@ fn the_worker_traits_are_dyn_compatible() {
         stream as fn(_, _),
         block as fn(_, _),
         mac as fn(_, _),
-        signature as fn(_, _),
+        signature as fn(_, _, _),
         key_wrap as fn(_, _),
         key_stream as fn(_),
         kem as fn(_, _),

@@ -12,8 +12,8 @@
 //! test does not know fails it.
 
 use bouncycastle_core::errors::SignatureError;
-use bouncycastle_core::signature_key::OneShotVerifyingKey;
-use bouncycastle_core::traits::PublicKey;
+use bouncycastle_core::signature_key::{OneShotVerifyingKey, SignatureFirstVerifyingKey};
+use bouncycastle_core::traits::{PublicKey, SignatureFirstVerifier};
 use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
 use bouncycastle_ec::ed448::{Ed448PublicKey, SIG_LEN};
 
@@ -121,12 +121,12 @@ fn wycheproof_ed448() {
 /// it has the message in pieces.
 fn verify(pk: &Ed448PublicKey, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
     let whole = pk.verify(msg, ctx, sig);
-    let pieces = pk.create_verifier_for(ctx, sig).and_then(|mut verifier| {
+    let pieces = pk.create_verifier_for(sig, ctx).and_then(|mut verifier| {
         let (front, back) = msg.split_at(msg.len() / 3);
         verifier.do_update(front);
         verifier.do_update(&[]);
         verifier.do_update(back);
-        verifier.do_final()
+        verifier.do_verify_final()
     });
     assert_eq!(whole, pieces);
     whole

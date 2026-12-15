@@ -24,7 +24,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(OID<'static>, &[u32]); 89] = [
+    let expected: [(OID<'static>, &[u32]); 101] = [
         (oid::ID_CE, &[2, 5, 29]),
         (oid::ID_CE_SUBJECT_KEY_IDENTIFIER, &[2, 5, 29, 14]),
         (oid::ID_CE_KEY_USAGE, &[2, 5, 29, 15]),
@@ -80,6 +80,19 @@ fn constants_match_the_rfc_arcs() {
         (oid::ID_ML_DSA_44, &[2, 16, 840, 1, 101, 3, 4, 3, 17]),
         (oid::ID_ML_DSA_65, &[2, 16, 840, 1, 101, 3, 4, 3, 18]),
         (oid::ID_ML_DSA_87, &[2, 16, 840, 1, 101, 3, 4, 3, 19]),
+        // RFC 9909 Section 3
+        (oid::ID_SLH_DSA_SHA2_128S, &[2, 16, 840, 1, 101, 3, 4, 3, 20]),
+        (oid::ID_SLH_DSA_SHA2_128F, &[2, 16, 840, 1, 101, 3, 4, 3, 21]),
+        (oid::ID_SLH_DSA_SHA2_192S, &[2, 16, 840, 1, 101, 3, 4, 3, 22]),
+        (oid::ID_SLH_DSA_SHA2_192F, &[2, 16, 840, 1, 101, 3, 4, 3, 23]),
+        (oid::ID_SLH_DSA_SHA2_256S, &[2, 16, 840, 1, 101, 3, 4, 3, 24]),
+        (oid::ID_SLH_DSA_SHA2_256F, &[2, 16, 840, 1, 101, 3, 4, 3, 25]),
+        (oid::ID_SLH_DSA_SHAKE_128S, &[2, 16, 840, 1, 101, 3, 4, 3, 26]),
+        (oid::ID_SLH_DSA_SHAKE_128F, &[2, 16, 840, 1, 101, 3, 4, 3, 27]),
+        (oid::ID_SLH_DSA_SHAKE_192S, &[2, 16, 840, 1, 101, 3, 4, 3, 28]),
+        (oid::ID_SLH_DSA_SHAKE_192F, &[2, 16, 840, 1, 101, 3, 4, 3, 29]),
+        (oid::ID_SLH_DSA_SHAKE_256S, &[2, 16, 840, 1, 101, 3, 4, 3, 30]),
+        (oid::ID_SLH_DSA_SHAKE_256F, &[2, 16, 840, 1, 101, 3, 4, 3, 31]),
         // RFC 4055 Sections 1.2 and 5
         (oid::RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 1]),
         (oid::SHA224_WITH_RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 14]),

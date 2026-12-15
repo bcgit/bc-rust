@@ -1,5 +1,5 @@
-//! The DER contents of every identifier constant against the arcs RFC 5754, RFC 3565, RFC
-//! 3211, RFC 8018 and
+//! The DER contents of every identifier constant against the arcs RFC 5754, RFC 8702, RFC
+//! 3565, RFC 3211, RFC 8018 and
 //! NIST's AES module give, encoded here from first principles (X.690 Section 8.19).
 
 use bouncycastle_pkix::asn1::OID;
@@ -24,12 +24,14 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(OID<'static>, &[u32]); 33] = [
+    let expected: [(OID<'static>, &[u32]); 34] = [
         (oid::ID_SHA1, &[1, 3, 14, 3, 2, 26]),
         (oid::ID_SHA224, &[2, 16, 840, 1, 101, 3, 4, 2, 4]),
         (oid::ID_SHA256, &[2, 16, 840, 1, 101, 3, 4, 2, 1]),
         (oid::ID_SHA384, &[2, 16, 840, 1, 101, 3, 4, 2, 2]),
         (oid::ID_SHA512, &[2, 16, 840, 1, 101, 3, 4, 2, 3]),
+        // RFC 8702 Section 2
+        (oid::ID_SHAKE128, &[2, 16, 840, 1, 101, 3, 4, 2, 11]),
         (oid::ID_AES128_CBC, &[2, 16, 840, 1, 101, 3, 4, 1, 2]),
         (oid::ID_AES192_CBC, &[2, 16, 840, 1, 101, 3, 4, 1, 22]),
         (oid::ID_AES256_CBC, &[2, 16, 840, 1, 101, 3, 4, 1, 42]),

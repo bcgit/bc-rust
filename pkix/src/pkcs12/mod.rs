@@ -154,7 +154,10 @@ mod kdf;
 pub mod oid;
 mod password;
 mod pfx;
-#[cfg(all(feature = "alloc", any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+#[cfg(all(
+    feature = "alloc",
+    any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")
+))]
 mod store;
 
 pub use crate::operator::MAX_PASSWORD_LEN;
@@ -168,5 +171,8 @@ pub use pfx::{
     AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DEFAULT_MAX_TOTAL_ITERATIONS,
     DigestInfo, MacData, PFX, PKCS12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,
 };
-#[cfg(all(feature = "alloc", any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+#[cfg(all(
+    feature = "alloc",
+    any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")
+))]
 pub use store::PFXCredentialStore;

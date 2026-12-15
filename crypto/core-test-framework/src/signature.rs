@@ -7,11 +7,11 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicPreHashSigningKey, DeterministicSigningKey,
     OneShotSigningKey, OneShotVerifyingKey, PreHashAlgorithm, PreHashSigningKey,
-    PreHashVerifyingKey, SignatureAlgorithm, SigningKey, VerifyingKey,
+    PreHashVerifyingKey, SignatureAlgorithm, SignatureFirstVerifyingKey, SigningKey, VerifyingKey,
 };
 use bouncycastle_core::traits::{
     AlgorithmInfo, CollisionResistantHash, HashOneShot, PrivateKey, PublicKey, RNG,
-    SignatureSigner, SignatureVerifier,
+    SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
 };
 
 const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
@@ -265,6 +265,95 @@ impl TestFrameworkSignature {
     {
         let (pk, sk) = keygen().unwrap();
         self.check_deterministic_one_shots(&pk, &sk, run_full_bitflipping_tests);
+    }
+
+    /// Every member of [`SignatureFirstVerifyingKey`] and of the worker it produces, against
+    /// the key's one-shot verify. `sign` signs a message under a context with the private key
+    /// of `pk`.
+    pub fn test_signature_first_verifier<
+        A: SignatureAlgorithm,
+        PK: SignatureFirstVerifyingKey<A, SIG_LEN>,
+        const SIG_LEN: usize,
+    >(
+        &self,
+        pk: &PK,
+        sign: impl Fn(&[u8], A::Context<'static>) -> [u8; SIG_LEN],
+    ) where
+        A::Context<'static>: TestContext,
+    {
+        let ctx = any_ctx::<A>();
+        let sig = sign(DUMMY_SEED, ctx);
+        pk.verify(DUMMY_SEED, ctx, &sig).unwrap();
+
+        // in one chunk and in many, an empty one among them
+        let mut verifier = pk.create_verifier_for(&sig, ctx).unwrap();
+        assert_eq!(verifier.alg_name(), A::ALG_NAME);
+        verifier.do_update(DUMMY_SEED);
+        verifier.do_verify_final().unwrap();
+
+        let mut verifier = pk.create_verifier_for(&sig, ctx).unwrap();
+        for chunk in DUMMY_SEED.chunks(100) {
+            verifier.do_update(chunk);
+            verifier.do_update(&[]);
+        }
+        verifier.do_verify_final().unwrap();
+
+        // the final of a worker in a box
+        let mut verifier = pk.create_verifier_for(&sig, ctx).unwrap();
+        verifier.do_update(DUMMY_SEED);
+        let verifier: Box<dyn SignatureFirstVerifier + '_> = Box::new(verifier);
+        verifier.do_verify_final_boxed().unwrap();
+
+        // the wrong message, and no message
+        let failed = Err(SignatureError::SignatureVerificationFailed);
+        let mut verifier = pk.create_verifier_for(&sig, ctx).unwrap();
+        verifier.do_update(b"this is the wrong message");
+        assert_eq!(verifier.do_verify_final(), failed);
+        assert_eq!(pk.create_verifier_for(&sig, ctx).unwrap().do_verify_final(), failed);
+
+        // a signature changed at either end or in the middle is refused by the final, or
+        // where the verifier is made, as the one-shot refuses it
+        for at in [0, SIG_LEN / 2, SIG_LEN - 1] {
+            let mut changed = sig;
+            changed[at] ^= 1;
+            let pieces = pk.create_verifier_for(&changed, ctx).and_then(|mut verifier| {
+                verifier.do_update(DUMMY_SEED);
+                verifier.do_verify_final()
+            });
+            assert_eq!(pieces, failed);
+            assert_eq!(pk.verify(DUMMY_SEED, ctx, &changed), failed);
+        }
+
+        // a signature of the wrong length is refused where the verifier is made
+        let mut too_long = vec![1u8; SIG_LEN + 2];
+        too_long[..SIG_LEN].copy_from_slice(&sig);
+        for wrong in [&too_long[..], &sig[..SIG_LEN - 1], &[]] {
+            assert!(matches!(
+                pk.create_verifier_for(wrong, ctx),
+                Err(SignatureError::LengthError(_))
+            ));
+        }
+
+        // and so is a context the algorithm does not take
+        if let Some(long) = <A::Context<'static>>::too_long() {
+            assert!(matches!(
+                pk.create_verifier_for(&sig, long),
+                Err(SignatureError::LengthError(_))
+            ));
+        }
+
+        // a signature under one context does not verify under another
+        if let Some((a, b)) = <A::Context<'static>>::distinct() {
+            let sig = sign(MSG, a);
+            let verify = |ctx| {
+                let mut verifier = pk.create_verifier_for(&sig, ctx).unwrap();
+                verifier.do_update(MSG);
+                verifier.do_verify_final()
+            };
+            verify(a).unwrap();
+            assert_eq!(verify(b), failed);
+            assert_eq!(verify(TestContext::none()), failed);
+        }
     }
 
     /// The hedged one-shots against the one-shot verify.

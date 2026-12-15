@@ -10,7 +10,7 @@
 //! `digest` feature; [`pem`], their textual encoding (RFC 7468); and [`operator`], the signers,
 //! verifiers and ciphers they are made and checked with. Each module's documentation has its
 //! own usage, with the workspace's signature algorithms bound to their identifiers behind the
-//! `ecdsa`, `mldsa` and `rsa` features.
+//! `ecdsa`, `mldsa`, `rsa` and `slhdsa` features.
 //!
 //! A type that is a structure of one of these formats has, as a rule, that structure's fields,
 //! public and under its names: `certificate.signature_algorithm` is the `signatureAlgorithm`
@@ -36,7 +36,7 @@ mod error;
 mod scratch;
 
 pub mod asn1;
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 pub mod certpath;
 pub mod cmp;
 pub mod cms;

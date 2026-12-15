@@ -28,8 +28,11 @@ use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey, SignatureAlgorithm,
+    SignatureFirstVerifyingKey,
 };
-use bouncycastle_core::traits::{Algorithm, AlgorithmOID, KeyPairGenerator, RNG, RNGExt};
+use bouncycastle_core::traits::{
+    Algorithm, AlgorithmOID, FinishToken, KeyPairGenerator, RNG, RNGExt, SignatureFirstVerifier,
+};
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
 use core::marker::PhantomData;
@@ -339,15 +342,21 @@ pub(in crate::slhdsa) fn slh_verify_internal<P: SLHDSAParams>(
     PK: &SLHDSAPublicKey<P>,
 ) -> bool {
     debug_assert_eq!(SIG.len(), P::SIG_LEN);
+    let R = &SIG[..P::n]; // line 5
+    let mut digest = P::Digest::ZEROED;
+    P::Hash::H_msg(R, PK.PK_seed.as_ref(), PK.PK_root.as_ref(), M, digest.as_mut()); // line 8
+    slh_verify_digest::<P>(digest.as_ref(), SIG, PK)
+}
+
+/// Algorithm 20 without line 8: whether `SIG` is a signature under `PK` of the message whose
+/// H_msg, under `SIG`'s 𝑅, is `digest`.
+fn slh_verify_digest<P: SLHDSAParams>(digest: &[u8], SIG: &[u8], PK: &SLHDSAPublicKey<P>) -> bool {
     let PK_seed = PK.PK_seed.as_ref();
     let PK_root = PK.PK_root.as_ref();
     let mut ADRS = ADRS::new(); // line 4
-    // Lines 5-7: 𝑅 ← SIG[0 ∶ 𝑛], SIG_FORS ← SIG[𝑛 ∶ (1 + 𝑘(1 + 𝑎))⋅𝑛], SIG_HT ← the rest.
-    let (R, rest) = SIG.split_at(P::n);
-    let (SIG_FORS, SIG_HT) = rest.split_at(P::SIG_FORS_LEN);
-    let mut digest = P::Digest::ZEROED;
-    P::Hash::H_msg(R, PK_seed, PK_root, M, digest.as_mut()); // line 8
-    let (md, idx_tree, idx_leaf) = split_digest::<P>(digest.as_ref()); // lines 9-13
+    // Lines 6-7: SIG_FORS ← SIG[𝑛 ∶ (1 + 𝑘(1 + 𝑎))⋅𝑛], SIG_HT ← the rest.
+    let (SIG_FORS, SIG_HT) = SIG[P::n..].split_at(P::SIG_FORS_LEN);
+    let (md, idx_tree, idx_leaf) = split_digest::<P>(digest); // lines 9-13
 
     let ctx = P::Hash::new_ctx(PK_seed);
     ADRS.setTreeAddress(idx_tree); // line 14
@@ -442,6 +451,75 @@ impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> OneShotVerifyingKey<SLHDSA<
         let prefix = [0u8, ctx.len() as u8]; // line 4
         if slh_verify_internal::<P>(&[&prefix, ctx, msg], sig, self) {
             // line 5
+            Ok(())
+        } else {
+            Err(SignatureError::SignatureVerificationFailed)
+        }
+    }
+}
+
+/// FIPS 205, Algorithm 24 (slh_verify), with the message taken in pieces: H_msg covers 𝑅,
+/// the first 𝑛 bytes of the signature, before it.
+impl<P: SignatureLen<SIG_LEN>, const SIG_LEN: usize> SignatureFirstVerifyingKey<SLHDSA<P>, SIG_LEN>
+    for SLHDSAPublicKey<P>
+{
+    type SignatureFirstVerifier<'k> = SLHDSAVerifier<'k, P>;
+
+    fn create_verifier_for<'k>(
+        &'k self,
+        sig: &'k [u8],
+        ctx: &[u8],
+    ) -> Result<SLHDSAVerifier<'k, P>, SignatureError> {
+        self.check_filled()?;
+        let ctx = check_ctx(ctx)?; // lines 1-3
+        // Algorithm 20, line 1: a signature of any other length does not verify.
+        if sig.len() != SIG_LEN {
+            return Err(SignatureError::LengthError("signature is not SIG_LEN bytes"));
+        }
+        let R = &sig[..P::n];
+        let mut H_msg = P::Hash::H_msg_begin(R, self.PK_seed.as_ref(), self.PK_root.as_ref());
+        // Algorithm 24, line 4: 𝑀′ ← toByte(0, 1) ∥ toByte(|𝑐𝑡𝑥|, 1) ∥ 𝑐𝑡𝑥 ∥ 𝑀.
+        P::Hash::H_msg_absorb(&mut H_msg, &[0u8, ctx.len() as u8]);
+        P::Hash::H_msg_absorb(&mut H_msg, ctx);
+        Ok(SLHDSAVerifier { pk: self, sig, H_msg })
+    }
+}
+
+/// A verification of one pure SLH-DSA signature in progress (FIPS 205, Algorithm 24): the
+/// worker of the key's [`SignatureFirstVerifyingKey`] role. It borrows the key and the
+/// signature.
+///
+/// A worker is not `Clone`:
+///
+/// ```compile_fail,E0599
+/// use bouncycastle_pqc::slhdsa::{SLHDSA_SHA2_128fParams, SLHDSAVerifier};
+///
+/// fn copy(verifier: SLHDSAVerifier<'_, SLHDSA_SHA2_128fParams>) {
+///     let _ = verifier.clone();
+/// }
+/// ```
+pub struct SLHDSAVerifier<'k, P: SLHDSAParams> {
+    pk: &'k SLHDSAPublicKey<P>,
+    sig: &'k [u8],
+    /// H_msg of Algorithm 20, line 8, after 𝑅 ∥ PK.seed ∥ PK.root and what of 𝑀′ has been given.
+    H_msg: <P::Hash as HashSuite>::HMsg,
+}
+
+impl<P: SLHDSAParams> Algorithm for SLHDSAVerifier<'_, P> {
+    const ALG_NAME: &'static str = SLHDSA::<P>::ALG_NAME;
+    const MAX_SECURITY_STRENGTH: SecurityStrength = SLHDSA::<P>::MAX_SECURITY_STRENGTH;
+}
+
+impl<P: SLHDSAParams> SignatureFirstVerifier for SLHDSAVerifier<'_, P> {
+    fn do_update(&mut self, msg_chunk: &[u8]) {
+        P::Hash::H_msg_absorb(&mut self.H_msg, msg_chunk);
+    }
+
+    fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        let mut digest = P::Digest::ZEROED;
+        let R = &self.sig[..P::n];
+        P::Hash::H_msg_finish(&mut self.H_msg, R, self.pk.PK_seed.as_ref(), digest.as_mut());
+        if slh_verify_digest::<P>(digest.as_ref(), self.sig, self.pk) {
             Ok(())
         } else {
             Err(SignatureError::SignatureVerificationFailed)

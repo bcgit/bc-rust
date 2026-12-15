@@ -8,11 +8,12 @@ use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
-    SignatureAlgorithm, VerifyingKey, sign_out_with_signer, verify_with_verifier,
+    SignatureAlgorithm, SignatureFirstVerifyingKey, VerifyingKey, sign_out_with_signer,
+    verify_with_verifier,
 };
 use bouncycastle_core::traits::{
-    Algorithm, AlgorithmOID, FinishToken, Hash, PrivateKey, PublicKey, RNG, SignatureSigner,
-    SignatureVerifier, XOFOneShot,
+    Algorithm, AlgorithmOID, FinishToken, Hash, PrivateKey, PublicKey, RNG, SignatureFirstVerifier,
+    SignatureSigner, SignatureVerifier, XOFOneShot,
 };
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -470,19 +471,16 @@ impl OneShotVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
     }
 }
 
-impl Ed448PublicKey {
-    /// A verifier of `sig` under `ctx`, which takes the message in pieces: what
-    /// [`OneShotVerifyingKey::verify`] cannot do, since the hash covers part of the
-    /// signature before the message.
-    ///
-    /// # Errors
-    /// [`SignatureError::LengthError`] if `ctx` is longer than [`CONTEXT_MAX_LEN`] or `sig`
-    /// is not [`SIG_LEN`] octets.
-    pub fn create_verifier_for(
-        &self,
+/// Ed448 verification with the message taken in pieces: the hash covers part of the
+/// signature before the message, so the signature is given first.
+impl SignatureFirstVerifyingKey<Ed448, SIG_LEN> for Ed448PublicKey {
+    type SignatureFirstVerifier<'k> = Ed448Verifier<'k>;
+
+    fn create_verifier_for<'k>(
+        &'k self,
+        sig: &'k [u8],
         ctx: &[u8],
-        sig: &[u8],
-    ) -> Result<Ed448Verifier<'_>, SignatureError> {
+    ) -> Result<Ed448Verifier<'k>, SignatureError> {
         // The context first, as the one-shot has it.
         scheme::check_context(ctx)?;
         let sig = *signature_octets(sig)?;
@@ -491,25 +489,34 @@ impl Ed448PublicKey {
 }
 
 /// An Ed448 verification of one signature in progress (RFC 8032 Section 5.2.7), by the
-/// cofactored equation. Made by [`Ed448PublicKey::create_verifier_for`]; it borrows the key.
+/// cofactored equation: the worker of the key's [`SignatureFirstVerifyingKey`] role. It
+/// borrows the key.
+///
+/// A worker is not `Clone`:
+///
+/// ```compile_fail,E0599
+/// fn copy(verifier: bouncycastle_ec::ed448::Ed448Verifier<'_>) {
+///     let _ = verifier.clone();
+/// }
+/// ```
 pub struct Ed448Verifier<'k> {
     pk: &'k Ed448PublicKey,
     sig: [u8; SIG_LEN],
     hash: SHAKE256,
 }
 
-impl Ed448Verifier<'_> {
-    /// Takes the next piece of the message.
-    pub fn do_update(&mut self, msg_chunk: &[u8]) {
+impl Algorithm for Ed448Verifier<'_> {
+    const ALG_NAME: &'static str = Ed448::ALG_NAME;
+    const MAX_SECURITY_STRENGTH: SecurityStrength = Ed448::MAX_SECURITY_STRENGTH;
+}
+
+impl SignatureFirstVerifier for Ed448Verifier<'_> {
+    fn do_update(&mut self, msg_chunk: &[u8]) {
         self.hash.do_update(msg_chunk);
     }
 
-    /// Checks the signature over the message given.
-    ///
-    /// # Errors
-    /// [`SignatureError::SignatureVerificationFailed`] if it does not verify.
-    pub fn do_final(self) -> Result<(), SignatureError> {
-        scheme::verify_finish(&self.sig, &self.pk.point, self.hash)
+    fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        scheme::verify_finish(&self.sig, &self.pk.point, &mut self.hash)
     }
 }
 

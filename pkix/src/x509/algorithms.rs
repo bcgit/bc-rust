@@ -1,6 +1,7 @@
 //! The `SubjectPublicKeyInfo` forms of the public keys of the workspace's signature
-//! algorithms: EC keys on the seven curves (feature `ecdsa`), ML-DSA keys (feature `mldsa`)
-//! and RSA keys, under `rsaEncryption` or `id-RSASSA-PSS` (feature `rsa`). The algorithms'
+//! algorithms: EC keys on the seven curves (feature `ecdsa`), ML-DSA keys (feature `mldsa`),
+//! RSA keys, under `rsaEncryption` or `id-RSASSA-PSS` (feature `rsa`), and SLH-DSA keys
+//! (feature `slhdsa`). The algorithms'
 //! identifiers are bound in [`crate::operator::algorithms`].
 
 use crate::PKIXError;
@@ -10,7 +11,8 @@ use crate::x509::certificate::SubjectPublicKeyInfo;
 /// identifier and its parameters must be the key type's, and the BIT STRING its encoding.
 /// [`SubjectPublicKeyInfo::public_key`] is the call.
 ///
-/// Implemented for the ML-DSA keys (feature `mldsa`), `ECDSAPublicKey<C, H>` on a
+/// Implemented for the ML-DSA keys (feature `mldsa`), the SLH-DSA keys (feature `slhdsa`),
+/// `ECDSAPublicKey<C, H>` on a
 /// [`NamedCurve`] (feature `ecdsa`; the hash is the caller's choice, a
 /// `SubjectPublicKeyInfo` naming none) and the RSA keys (feature `rsa`): a PKCS #1 v1.5
 /// key from `rsaEncryption`, an RSASSA-PSS key from that or from `id-RSASSA-PSS` with
@@ -56,7 +58,7 @@ pub trait SubjectPublicKey: Sized {
 }
 
 /// The key's encoding at the front of `scratch`.
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "mlkem"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "mlkem", feature = "slhdsa"))]
 fn encoded_into<'s, K, const PK_LEN: usize>(
     key: &K,
     scratch: &'s mut [u8],
@@ -73,7 +75,7 @@ where
 }
 
 /// The key octets of `spki`, which a key in whole octets has no unused bits after.
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "mlkem"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "mlkem", feature = "slhdsa"))]
 fn key_octets<'a>(spki: &SubjectPublicKeyInfo<'a>) -> Result<&'a [u8], PKIXError> {
     if spki.subject_public_key.unused_bits() != 0 {
         return Err(PKIXError::Signature(
@@ -800,6 +802,54 @@ mod rsa {
             let components = RSAPublicComponents::<K>::new(self.n(), self.e()).map_err(invalid)?;
             let len = rsa_public_key_out(&components, scratch)?;
             rsa_subject_public_key_info(scratch.get(..len).unwrap_or(&[]))
+        }
+    }
+}
+
+#[cfg(feature = "slhdsa")]
+mod slhdsa {
+    use bouncycastle_core::errors::KeyDecodingError;
+    use bouncycastle_core::traits::PublicKey;
+    use bouncycastle_pqc::slhdsa::{PublicKeyLen, SLHDSAPublicKey};
+
+    use crate::PKIXError;
+    use crate::asn1::BitString;
+    use crate::operator::algorithms::SLHDSAParameterSet;
+    use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
+    use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
+
+    /// The parameter set's identifier, whose "parameters field ... MUST be absent", and the
+    /// key "the raw octet string encoding of the public key", "PK.seed || PK.root" (RFC 9909
+    /// Section 5).
+    impl<P, const PK_LEN: usize> SubjectPublicKey for SLHDSAPublicKey<P>
+    where
+        P: SLHDSAParameterSet<PkEncoded = [u8; PK_LEN]> + PublicKeyLen<PK_LEN>,
+    {
+        const SPKI_SCRATCH_LEN: usize = PK_LEN;
+
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
+            if spki.algorithm != AlgorithmIdentifier::new(P::ALGORITHM) {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            let octets = key_octets(spki)?;
+            let key = <Self as PublicKey<PK_LEN>>::from_bytes(octets)?;
+            // A PK.root of zeros is how the key's type holds no key.
+            if octets.get(PK_LEN / 2..).is_some_and(|root| root.iter().all(|&b| b == 0)) {
+                return Err(PKIXError::Signature(
+                    KeyDecodingError("the public key's root is all zeros").into(),
+                ));
+            }
+            Ok(key)
+        }
+
+        fn to_spki<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
+            Ok(SubjectPublicKeyInfo {
+                algorithm: AlgorithmIdentifier::new(P::ALGORITHM),
+                subject_public_key: BitString::new(0, encoded_into::<_, PK_LEN>(self, scratch)?)?,
+            })
         }
     }
 }

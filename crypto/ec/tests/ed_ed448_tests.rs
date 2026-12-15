@@ -7,9 +7,11 @@ use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
-    SignatureAlgorithm, VerifyingKey,
+    SignatureAlgorithm, SignatureFirstVerifyingKey, VerifyingKey,
 };
-use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
+use bouncycastle_core::traits::{
+    Hash, PrivateKey, PublicKey, SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
+};
 use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_ec::ed448::{
@@ -53,12 +55,12 @@ fn sign(sk: &Ed448PrivateKey, msg: &[u8], ctx: &[u8]) -> [u8; SIG_LEN] {
 /// it has the message in pieces.
 fn verify(pk: &Ed448PublicKey, msg: &[u8], ctx: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
     let whole = pk.verify(msg, ctx, sig);
-    let pieces = pk.create_verifier_for(ctx, sig).and_then(|mut verifier| {
+    let pieces = pk.create_verifier_for(sig, ctx).and_then(|mut verifier| {
         let (front, back) = msg.split_at(msg.len() / 3);
         verifier.do_update(front);
         verifier.do_update(&[]);
         verifier.do_update(back);
-        verifier.do_final()
+        verifier.do_verify_final()
     });
     assert_eq!(whole, pieces);
     whole
@@ -93,6 +95,16 @@ const BOTH: [(&str, Sign, Verify); 2] = [("Ed448", sign, verify), ("Ed448ph", si
 fn ed448_core_framework() {
     TestFrameworkSignature::new()
         .test_deterministic_one_shot_signature::<Ed448, _, _, SIG_LEN>(key_pair, true);
+}
+
+/// Given the signature first, it takes the message in pieces.
+#[test]
+fn ed448_signature_first_framework() {
+    let (pk, sk) = key_pair().unwrap();
+    TestFrameworkSignature::new()
+        .test_signature_first_verifier::<Ed448, _, SIG_LEN>(&pk, |msg, ctx| {
+            sk.sign_deterministic(msg, ctx).unwrap()
+        });
 }
 
 /// Ed448ph, on the views of the keys, streams and binds its context.

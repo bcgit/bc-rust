@@ -7,9 +7,11 @@ use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
-    SignatureAlgorithm, VerifyingKey,
+    SignatureAlgorithm, SignatureFirstVerifyingKey, VerifyingKey,
 };
-use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey, SignatureSigner, SignatureVerifier};
+use bouncycastle_core::traits::{
+    Hash, PrivateKey, PublicKey, SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
+};
 use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_ec::ed25519::{
@@ -51,12 +53,12 @@ fn sign(sk: &Ed25519PrivateKey, msg: &[u8]) -> [u8; SIG_LEN] {
 /// it has the message in pieces.
 fn verify(pk: &Ed25519PublicKey, msg: &[u8], sig: &[u8]) -> Result<(), SignatureError> {
     let whole = pk.verify(msg, (), sig);
-    let pieces = pk.create_verifier_for(sig).and_then(|mut verifier| {
+    let pieces = pk.create_verifier_for(sig, ()).and_then(|mut verifier| {
         let (front, back) = msg.split_at(msg.len() / 3);
         verifier.do_update(front);
         verifier.do_update(&[]);
         verifier.do_update(back);
-        verifier.do_final()
+        verifier.do_verify_final()
     });
     assert_eq!(whole, pieces);
     whole
@@ -84,6 +86,16 @@ fn is_length_error<T>(result: Result<T, SignatureError>) -> bool {
 fn ed25519_core_framework() {
     TestFrameworkSignature::new()
         .test_deterministic_one_shot_signature::<Ed25519, _, _, SIG_LEN>(key_pair, true);
+}
+
+/// Given the signature first, it takes the message in pieces.
+#[test]
+fn ed25519_signature_first_framework() {
+    let (pk, sk) = key_pair().unwrap();
+    TestFrameworkSignature::new()
+        .test_signature_first_verifier::<Ed25519, _, SIG_LEN>(&pk, |msg, ctx| {
+            sk.sign_deterministic(msg, ctx).unwrap()
+        });
 }
 
 /// Ed25519ph, on the views of the keys, streams and binds its context; the framework's long

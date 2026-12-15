@@ -25,7 +25,8 @@
 //! [`OneShotSigningKey`], [`DeterministicOneShotSigningKey`] and [`OneShotVerifyingKey`]. Each
 //! is a supertrait of the streaming role, so every key that streams has it, and a scheme that
 //! cannot take its message in pieces implements it alone: `K: OneShotVerifyingKey<A, N>` is the
-//! bound for any verifying key with the whole message in hand.
+//! bound for any verifying key with the whole message in hand. Where such a scheme can still
+//! verify in pieces once it has the signature, its key is a [`SignatureFirstVerifyingKey`].
 //!
 //! ```text
 //! let mut signer = sk.create_signer(b"ctx", &mut rng)?;         // SigningKey<MLDSA44, _>
@@ -59,7 +60,7 @@
 use crate::errors::SignatureError;
 use crate::traits::{
     Algorithm, AlgorithmOID, CollisionResistantHash, FinishToken, HashAlgParams, HashOneShot, RNG,
-    SignatureSigner, SignatureVerifier,
+    SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
 };
 
 /// Marker for one signature algorithm, hash included: ML-DSA-44, ECDSA over P-256 with SHA-256,
@@ -249,6 +250,29 @@ pub trait VerifyingKey<A: SignatureAlgorithm, const SIG_LEN: usize>:
         &'k self,
         ctx: A::Context<'_>,
     ) -> Result<Self::Verifier<'k>, SignatureError>;
+}
+
+/// A key that verifies a signature made with `A` it is given before the message, which is then
+/// taken as it arrives: the streaming role of a scheme that needs the signature before it can
+/// read the message, and so has no [`VerifyingKey`].
+pub trait SignatureFirstVerifyingKey<A: SignatureAlgorithm, const SIG_LEN: usize>:
+    OneShotVerifyingKey<A, SIG_LEN>
+{
+    /// The streaming verifier this key produces, borrowing the key and the signature for `'k`.
+    type SignatureFirstVerifier<'k>: SignatureFirstVerifier
+    where
+        Self: 'k;
+
+    /// Begins a verification of `sig`.
+    ///
+    /// # Errors
+    /// [`SignatureError::LengthError`] if `sig` is not `SIG_LEN` bytes or `ctx` is longer than
+    /// the algorithm allows.
+    fn create_verifier_for<'k>(
+        &'k self,
+        sig: &'k [u8],
+        ctx: A::Context<'_>,
+    ) -> Result<Self::SignatureFirstVerifier<'k>, SignatureError>;
 }
 
 /// A key that verifies a signature made with `A` over a whole message: the role every verifying

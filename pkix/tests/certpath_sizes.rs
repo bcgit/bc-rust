@@ -1,6 +1,6 @@
 //! The sizes of the path validation types, pinned for the module docs' Memory Usage section
 //! (a 64-bit target).
-#![cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#![cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 
 use core::mem::size_of;
 

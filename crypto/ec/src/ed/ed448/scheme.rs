@@ -332,7 +332,7 @@ fn verify_core(
     check_context(context)?;
     let mut hash = k_hash_start(sig, A, F, context);
     hash.do_update(PH_M);
-    verify_finish(sig, A, hash)
+    verify_finish(sig, A, &mut hash)
 }
 
 /// Step 2 of RFC 8032 Section 5.2.7 as far as the message: "Compute SHAKE256(dom4(F, C) ||
@@ -355,7 +355,7 @@ fn k_hash_start(sig: &[u8; SIG_LEN], A: &PublicPoint, F: u8, context: &[u8]) -> 
 pub(in crate::ed) fn verify_finish(
     sig: &[u8; SIG_LEN],
     A: &PublicPoint,
-    mut hash: SHAKE256,
+    hash: &mut SHAKE256,
 ) -> Result<(), SignatureError> {
     // Step 1: "first split the signature into two 57-octet halves. Decode the first half as
     // a point R, and the second half as an integer S, in the range 0 <= s < L. [..] If any
@@ -367,7 +367,7 @@ pub(in crate::ed) fn verify_finish(
 
     // Step 2: "interpret the 114-octet digest as a little-endian integer k."
     let mut k_digest = [0_u8; DIGEST_LEN];
-    squeeze_digest(&mut hash, &mut k_digest);
+    squeeze_digest(hash, &mut k_digest);
     let mut k_octets = [0_u8; SCALAR_LEN];
     scalar::reduce_912(&k_digest, &mut k_octets);
     let mut k = [0_u64; 7];

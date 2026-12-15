@@ -1,11 +1,12 @@
 //! Ed25519 and Ed448 signatures as a certificate or a CMS structure carries them (RFC 8410,
 //! RFC 8419): the verifier provider over a public key. EdDSA's hash covers part of the
-//! signature before the message, so its verifier is not `core`'s streaming one but the
-//! key's own, made from the signature value; a signer is a
+//! signature before the message, so its verifier is `core`'s signature-first one, made from
+//! the signature value; a signer is a
 //! [`OneShotKeySigner`](crate::operator::OneShotKeySigner).
 
 use bouncycastle_core::errors::SignatureError;
-use bouncycastle_core::traits::HashOneShot;
+use bouncycastle_core::signature_key::SignatureFirstVerifyingKey;
+use bouncycastle_core::traits::{HashOneShot, SignatureFirstVerifier};
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_ec::ed448::{Ed448PublicKey, Ed448Verifier};
@@ -37,7 +38,10 @@ pub trait EdDSAPublicKey: sealed::Sealed {
     ///
     /// # Errors
     /// [`SignatureError::LengthError`] if `signature` is not the algorithm's length.
-    fn verifier_for<'k>(&'k self, signature: &[u8]) -> Result<Self::Verifier<'k>, SignatureError>;
+    fn verifier_for<'k>(
+        &'k self,
+        signature: &'k [u8],
+    ) -> Result<Self::Verifier<'k>, SignatureError>;
 
     /// Gives `verifier` the next signed bytes.
     fn update(verifier: &mut Self::Verifier<'_>, data: &[u8]);
@@ -67,8 +71,11 @@ impl EdDSAPublicKey for Ed25519PublicKey {
     const ALGORITHM: OID<'static> = oid::ID_ED25519;
     type Verifier<'k> = Ed25519Verifier<'k>;
 
-    fn verifier_for<'k>(&'k self, signature: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
-        self.create_verifier_for(signature)
+    fn verifier_for<'k>(
+        &'k self,
+        signature: &'k [u8],
+    ) -> Result<Self::Verifier<'k>, SignatureError> {
+        self.create_verifier_for(signature, ())
     }
 
     fn update(verifier: &mut Self::Verifier<'_>, data: &[u8]) {
@@ -76,7 +83,7 @@ impl EdDSAPublicKey for Ed25519PublicKey {
     }
 
     fn finish(verifier: Self::Verifier<'_>) -> Result<(), SignatureError> {
-        verifier.do_final()
+        verifier.do_verify_final()
     }
 
     fn content_digest_out(
@@ -95,8 +102,11 @@ impl EdDSAPublicKey for Ed448PublicKey {
     const ALGORITHM: OID<'static> = oid::ID_ED448;
     type Verifier<'k> = Ed448Verifier<'k>;
 
-    fn verifier_for<'k>(&'k self, signature: &[u8]) -> Result<Self::Verifier<'k>, SignatureError> {
-        self.create_verifier_for(&[], signature)
+    fn verifier_for<'k>(
+        &'k self,
+        signature: &'k [u8],
+    ) -> Result<Self::Verifier<'k>, SignatureError> {
+        self.create_verifier_for(signature, &[])
     }
 
     fn update(verifier: &mut Self::Verifier<'_>, data: &[u8]) {
@@ -104,7 +114,7 @@ impl EdDSAPublicKey for Ed448PublicKey {
     }
 
     fn finish(verifier: Self::Verifier<'_>) -> Result<(), SignatureError> {
-        verifier.do_final()
+        verifier.do_verify_final()
     }
 
     fn content_digest_out(
@@ -207,7 +217,7 @@ impl<'k, K: EdDSAPublicKey> OneShotKeyVerifierProvider<'k, K> {
 
 impl<'k, K: EdDSAPublicKey> ContentVerifierProvider for OneShotKeyVerifierProvider<'k, K> {
     type Verifier<'p>
-        = OneShotKeyVerifier<'k, K>
+        = OneShotKeyVerifier<'p, K>
     where
         Self: 'p;
 
@@ -239,7 +249,7 @@ impl<'k, K: EdDSAPublicKey> OneShotKeyVerifier<'k, K> {
     pub(crate) fn new(
         pk: &'k K,
         algorithm: &AlgorithmIdentifier<'_>,
-        value: &[u8],
+        value: &'k [u8],
     ) -> Result<Self, PKIXError> {
         if *algorithm != AlgorithmIdentifier::new(K::ALGORITHM) {
             return Err(PKIXError::AlgorithmMismatch);

@@ -8,11 +8,12 @@ use bouncycastle_core::key_id::{KEY_ID_LEN, fmt_private_key_with_id};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotVerifyingKey,
-    SignatureAlgorithm, VerifyingKey, sign_out_with_signer, verify_with_verifier,
+    SignatureAlgorithm, SignatureFirstVerifyingKey, VerifyingKey, sign_out_with_signer,
+    verify_with_verifier,
 };
 use bouncycastle_core::traits::{
     Algorithm, AlgorithmOID, FinishToken, Hash, HashOneShot, PrivateKey, PublicKey, RNG,
-    SignatureSigner, SignatureVerifier,
+    SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
 };
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_utils::ct::ct_eq_bytes;
@@ -449,40 +450,50 @@ impl OneShotVerifyingKey<Ed25519, SIG_LEN> for Ed25519PublicKey {
     }
 }
 
-impl Ed25519PublicKey {
-    /// A verifier of `sig`, which takes the message in pieces: what
-    /// [`OneShotVerifyingKey::verify`] cannot do, since the hash covers part of the
-    /// signature before the message.
-    ///
-    /// # Errors
-    /// [`SignatureError::LengthError`] if `sig` is not [`SIG_LEN`] octets.
-    pub fn create_verifier_for(&self, sig: &[u8]) -> Result<Ed25519Verifier<'_>, SignatureError> {
+/// Ed25519 verification with the message taken in pieces: the hash covers part of the
+/// signature before the message, so the signature is given first.
+impl SignatureFirstVerifyingKey<Ed25519, SIG_LEN> for Ed25519PublicKey {
+    type SignatureFirstVerifier<'k> = Ed25519Verifier<'k>;
+
+    fn create_verifier_for<'k>(
+        &'k self,
+        sig: &'k [u8],
+        _ctx: (),
+    ) -> Result<Ed25519Verifier<'k>, SignatureError> {
         let sig = *signature_octets(sig)?;
         Ok(Ed25519Verifier { pk: self, hash: scheme::verify_start(&sig, &self.point), sig })
     }
 }
 
 /// An Ed25519 verification of one signature in progress (RFC 8032 Section 5.1.7), by the
-/// cofactored equation. Made by [`Ed25519PublicKey::create_verifier_for`]; it borrows the
-/// key.
+/// cofactored equation: the worker of the key's [`SignatureFirstVerifyingKey`] role. It
+/// borrows the key.
+///
+/// A worker is not `Clone`:
+///
+/// ```compile_fail,E0599
+/// fn copy(verifier: bouncycastle_ec::ed25519::Ed25519Verifier<'_>) {
+///     let _ = verifier.clone();
+/// }
+/// ```
 pub struct Ed25519Verifier<'k> {
     pk: &'k Ed25519PublicKey,
     sig: [u8; SIG_LEN],
     hash: SHA512,
 }
 
-impl Ed25519Verifier<'_> {
-    /// Takes the next piece of the message.
-    pub fn do_update(&mut self, msg_chunk: &[u8]) {
+impl Algorithm for Ed25519Verifier<'_> {
+    const ALG_NAME: &'static str = Ed25519::ALG_NAME;
+    const MAX_SECURITY_STRENGTH: SecurityStrength = Ed25519::MAX_SECURITY_STRENGTH;
+}
+
+impl SignatureFirstVerifier for Ed25519Verifier<'_> {
+    fn do_update(&mut self, msg_chunk: &[u8]) {
         self.hash.do_update(msg_chunk);
     }
 
-    /// Checks the signature over the message given.
-    ///
-    /// # Errors
-    /// [`SignatureError::SignatureVerificationFailed`] if it does not verify.
-    pub fn do_final(self) -> Result<(), SignatureError> {
-        scheme::verify_finish(&self.sig, &self.pk.point, self.hash)
+    fn finish_signature_verify(&mut self, _token: &FinishToken) -> Result<(), SignatureError> {
+        scheme::verify_finish(&self.sig, &self.pk.point, &mut self.hash)
     }
 }
 

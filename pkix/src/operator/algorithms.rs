@@ -1,9 +1,10 @@
 //! The workspace's signature algorithms bound to their identifiers: ECDSA with SHA-2 over the
 //! seven curves (feature `ecdsa`), Ed25519 and Ed448 (feature `eddsa`), ML-DSA (feature
-//! `mldsa`), and RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS (feature `rsa`). The `SubjectPublicKeyInfo` forms of their public keys are
+//! `mldsa`), RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS (feature `rsa`), and pure SLH-DSA
+//! (feature `slhdsa`). The `SubjectPublicKeyInfo` forms of their public keys are
 //! in [`crate::x509::algorithms`].
 
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 use crate::asn1::{Error, ErrorKind};
 
 #[cfg(feature = "ecdsa")]
@@ -16,19 +17,21 @@ pub(crate) use self::rsa::{
 };
 #[cfg(feature = "rsa")]
 pub use self::rsa::{RSA_PSSHash, RSA_PSSParameters, RSAWithSHA2};
+#[cfg(feature = "slhdsa")]
+pub use self::slhdsa::SLHDSAParameterSet;
 
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 fn insufficient(required: usize) -> crate::PKIXError {
     Error::new(ErrorKind::InsufficientSize { required }, 0).into()
 }
 
-#[cfg(any(feature = "ecdsa", feature = "mldsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "slhdsa"))]
 mod sealed {
     pub trait Sealed {}
 }
 
 /// A signature value that is the key's signature as it stands.
-#[cfg(any(feature = "eddsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "eddsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 fn raw_out<const SIG_LEN: usize>(
     signature: &[u8; SIG_LEN],
     out: &mut [u8],
@@ -38,7 +41,7 @@ fn raw_out<const SIG_LEN: usize>(
     Ok(SIG_LEN)
 }
 
-#[cfg(any(feature = "eddsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "eddsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 fn raw_from<const SIG_LEN: usize>(
     value: &[u8],
     out: &mut [u8; SIG_LEN],
@@ -818,6 +821,193 @@ mod rsa {
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
 
         fn no_context<'c>() -> Self::Context<'c> {}
+
+        fn signature_value_out(
+            signature: &[u8; SIG_LEN],
+            out: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            raw_out(signature, out)
+        }
+
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
+            raw_from(value, out)
+        }
+    }
+}
+
+#[cfg(feature = "slhdsa")]
+mod slhdsa {
+    use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
+    use bouncycastle_digest::sha2::{SHA256, SHA512};
+    use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
+    use bouncycastle_pqc::slhdsa::{
+        SLHDSA, SLHDSA_SHA2_128f_PK_LEN, SLHDSA_SHA2_128f_SK_LEN, SLHDSA_SHA2_128fParams,
+        SLHDSA_SHA2_128s_PK_LEN, SLHDSA_SHA2_128s_SK_LEN, SLHDSA_SHA2_128sParams,
+        SLHDSA_SHA2_192f_PK_LEN, SLHDSA_SHA2_192f_SK_LEN, SLHDSA_SHA2_192fParams,
+        SLHDSA_SHA2_192s_PK_LEN, SLHDSA_SHA2_192s_SK_LEN, SLHDSA_SHA2_192sParams,
+        SLHDSA_SHA2_256f_PK_LEN, SLHDSA_SHA2_256f_SK_LEN, SLHDSA_SHA2_256fParams,
+        SLHDSA_SHA2_256s_PK_LEN, SLHDSA_SHA2_256s_SK_LEN, SLHDSA_SHA2_256sParams,
+        SLHDSA_SHAKE_128f_PK_LEN, SLHDSA_SHAKE_128f_SK_LEN, SLHDSA_SHAKE_128fParams,
+        SLHDSA_SHAKE_128s_PK_LEN, SLHDSA_SHAKE_128s_SK_LEN, SLHDSA_SHAKE_128sParams,
+        SLHDSA_SHAKE_192f_PK_LEN, SLHDSA_SHAKE_192f_SK_LEN, SLHDSA_SHAKE_192fParams,
+        SLHDSA_SHAKE_192s_PK_LEN, SLHDSA_SHAKE_192s_SK_LEN, SLHDSA_SHAKE_192sParams,
+        SLHDSA_SHAKE_256f_PK_LEN, SLHDSA_SHAKE_256f_SK_LEN, SLHDSA_SHAKE_256fParams,
+        SLHDSA_SHAKE_256s_PK_LEN, SLHDSA_SHAKE_256s_SK_LEN, SLHDSA_SHAKE_256sParams, SLHDSAParams,
+        SignatureLen,
+    };
+
+    use super::{raw_from, raw_out, sealed};
+    use crate::PKIXError;
+    use crate::asn1::OID;
+    use crate::operator::PKIXSignatureAlgorithm;
+    use crate::x509::oid;
+
+    /// One of the twelve SLH-DSA parameter sets, as a certificate and a CMS signer name it
+    /// in the pure form (RFC 9909, RFC 9814): its identifier, which names the signature
+    /// algorithm, the public key and the private key alike, and the digest a CMS signer
+    /// pairs with it.
+    pub trait SLHDSAParameterSet: SLHDSAParams + sealed::Sealed {
+        /// The digest RFC 9814 Section 4 lists for the set, "the same hash function that is
+        /// used in the SLH-DSA tree": SHA-256 or SHA-512, SHAKE128 with a 256-bit output or
+        /// SHAKE256 with a 512-bit output.
+        type ContentDigest: HashOneShot + HashAlgParams + AlgorithmOID;
+
+        /// The public key's encoding, `[u8; PK_LEN]`.
+        type PkEncoded;
+
+        /// The private key's encoding, `[u8; SK_LEN]`.
+        type SkEncoded;
+
+        /// The signature, `[u8; SIG_LEN]`.
+        type SigEncoded;
+
+        /// `id-slh-dsa-*`.
+        const ALGORITHM: OID<'static>;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHA2_128sParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHA2_128sParams {
+        type ContentDigest = SHA256;
+        type PkEncoded = [u8; SLHDSA_SHA2_128s_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHA2_128s_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHA2_128sParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHA2_128S;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHA2_128fParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHA2_128fParams {
+        type ContentDigest = SHA256;
+        type PkEncoded = [u8; SLHDSA_SHA2_128f_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHA2_128f_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHA2_128fParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHA2_128F;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHA2_192sParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHA2_192sParams {
+        type ContentDigest = SHA512;
+        type PkEncoded = [u8; SLHDSA_SHA2_192s_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHA2_192s_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHA2_192sParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHA2_192S;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHA2_192fParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHA2_192fParams {
+        type ContentDigest = SHA512;
+        type PkEncoded = [u8; SLHDSA_SHA2_192f_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHA2_192f_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHA2_192fParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHA2_192F;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHA2_256sParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHA2_256sParams {
+        type ContentDigest = SHA512;
+        type PkEncoded = [u8; SLHDSA_SHA2_256s_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHA2_256s_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHA2_256sParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHA2_256S;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHA2_256fParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHA2_256fParams {
+        type ContentDigest = SHA512;
+        type PkEncoded = [u8; SLHDSA_SHA2_256f_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHA2_256f_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHA2_256fParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHA2_256F;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHAKE_128sParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHAKE_128sParams {
+        type ContentDigest = SHAKE128;
+        type PkEncoded = [u8; SLHDSA_SHAKE_128s_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHAKE_128s_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHAKE_128sParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHAKE_128S;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHAKE_128fParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHAKE_128fParams {
+        type ContentDigest = SHAKE128;
+        type PkEncoded = [u8; SLHDSA_SHAKE_128f_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHAKE_128f_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHAKE_128fParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHAKE_128F;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHAKE_192sParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHAKE_192sParams {
+        type ContentDigest = SHAKE256;
+        type PkEncoded = [u8; SLHDSA_SHAKE_192s_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHAKE_192s_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHAKE_192sParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHAKE_192S;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHAKE_192fParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHAKE_192fParams {
+        type ContentDigest = SHAKE256;
+        type PkEncoded = [u8; SLHDSA_SHAKE_192f_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHAKE_192f_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHAKE_192fParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHAKE_192F;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHAKE_256sParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHAKE_256sParams {
+        type ContentDigest = SHAKE256;
+        type PkEncoded = [u8; SLHDSA_SHAKE_256s_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHAKE_256s_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHAKE_256sParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHAKE_256S;
+    }
+
+    impl sealed::Sealed for SLHDSA_SHAKE_256fParams {}
+    impl SLHDSAParameterSet for SLHDSA_SHAKE_256fParams {
+        type ContentDigest = SHAKE256;
+        type PkEncoded = [u8; SLHDSA_SHAKE_256f_PK_LEN];
+        type SkEncoded = [u8; SLHDSA_SHAKE_256f_SK_LEN];
+        type SigEncoded = [u8; SLHDSA_SHAKE_256fParams::SIG_LEN];
+        const ALGORITHM: OID<'static> = oid::ID_SLH_DSA_SHAKE_256F;
+    }
+
+    /// The parameter set's identifier with no parameters (RFC 9909 Section 4: "When used to
+    /// identify signature algorithms, the parameters MUST be absent"), the value the raw
+    /// signature, "R || SIG_FORS || SIG_HT", and the context empty (Section 1: "This document
+    /// only specifies the use of the empty context string").
+    impl<P, const SIG_LEN: usize> PKIXSignatureAlgorithm<SIG_LEN> for SLHDSA<P>
+    where
+        P: SLHDSAParameterSet + SignatureLen<SIG_LEN>,
+    {
+        type Digest = P::ContentDigest;
+        const ALGORITHM: OID<'static> = P::ALGORITHM;
+        const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
+
+        fn no_context<'c>() -> Self::Context<'c> {
+            &[]
+        }
 
         fn signature_value_out(
             signature: &[u8; SIG_LEN],

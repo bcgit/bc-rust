@@ -32,7 +32,9 @@
 //!
 //! ## Ed448
 //!
-//! Ed448 takes the whole message, through the one-shot roles, under an optional context:
+//! Ed448 takes the whole message, through the one-shot roles, under an optional context; a
+//! verifier given the signature first (`SignatureFirstVerifyingKey`) takes the message in
+//! pieces:
 //!
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;

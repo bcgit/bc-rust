@@ -278,7 +278,7 @@ fn verify_core(
     check_context(context)?;
     let mut hash = k_hash_start(sig, A, context);
     hash.do_update(PH_M);
-    verify_finish(sig, A, hash)
+    verify_finish(sig, A, &mut hash)
 }
 
 /// Step 2 of RFC 8032 Section 5.1.7 as far as the message: "Compute SHA512(dom2(F, C) || R
@@ -301,7 +301,7 @@ fn k_hash_start(sig: &[u8; SIG_LEN], A: &PublicPoint, context: Option<&[u8]>) ->
 pub(in crate::ed) fn verify_finish(
     sig: &[u8; SIG_LEN],
     A: &PublicPoint,
-    hash: SHA512,
+    hash: &mut SHA512,
 ) -> Result<(), SignatureError> {
     // Step 1: "first split the signature into two 32-octet halves. Decode the first half as
     // a point R, and the second half as an integer S, in the range 0 <= s < L. [..] If any
@@ -313,7 +313,7 @@ pub(in crate::ed) fn verify_finish(
 
     // Step 2: "interpret the 64-octet digest as a little-endian integer k."
     let mut k_digest = [0_u8; 64];
-    hash.do_final_out(&mut k_digest);
+    hash.finish_into(&finish_token(), &mut k_digest);
     let mut k_octets = [0_u8; 32];
     scalar::reduce_512(&k_digest, &mut k_octets);
     let mut k = [0_u64; 4];

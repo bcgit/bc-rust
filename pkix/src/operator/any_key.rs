@@ -1,5 +1,12 @@
 //! A verifier provider whose key type is read from a `SubjectPublicKeyInfo` at run time.
 
+// With SLH-DSA keys alone there is one kind of key, no verifier that takes its value at
+// the end and no signer over a digest, so what serves the other families is unused.
+#![cfg_attr(
+    not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")),
+    allow(dead_code, irrefutable_let_patterns, unreachable_code, unused_imports, unused_variables)
+)]
+
 #[cfg(feature = "rsa")]
 use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
@@ -36,6 +43,8 @@ use crate::asn1::OID;
 #[cfg(feature = "eddsa")]
 use crate::operator::eddsa::OneShotKeyVerifier;
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
+#[cfg(feature = "slhdsa")]
+use crate::operator::slhdsa::{AnySLHDSAPublicKey, AnySLHDSAVerifier};
 use crate::operator::{
     ContentVerifier, ContentVerifierProvider, KeyOnePassVerifier, MAX_DIGEST_LEN, OnePassVerifier,
     OnePassVerifierProvider, digest_as,
@@ -93,7 +102,8 @@ impl<'a> VerifierPolicy<'a> {
     }
 
     /// Accepts an EC key only on one of the listed named curves. A key of another kind,
-    /// an Ed25519, Ed448 or ML-DSA key among them, is not an EC key and is not narrowed.
+    /// an Ed25519, Ed448, ML-DSA or SLH-DSA key among them, is not an EC key and is not
+    /// narrowed.
     pub const fn with_curves(mut self, accepted: &'a [OID<'a>]) -> Self {
         self.curves = Some(accepted);
         self
@@ -485,6 +495,8 @@ enum Keys {
     Rsa3072(RsaKeys<RSA3072>),
     #[cfg(feature = "rsa")]
     Rsa4096(RsaKeys<RSA4096>),
+    #[cfg(feature = "slhdsa")]
+    SlhDsa(AnySLHDSAPublicKey),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -515,6 +527,9 @@ enum Verifier<'k> {
     Rsa3072(RsaVerifier<'k, RSA3072, 384>),
     #[cfg(feature = "rsa")]
     Rsa4096(RsaVerifier<'k, RSA4096, 512>),
+    // No key served has a verifier that takes its value at the end.
+    #[cfg(not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+    Never(core::convert::Infallible, core::marker::PhantomData<&'k ()>),
 }
 
 /// The [`ContentVerifier`] an [`AnyKeyVerifierProvider`] hands out.
@@ -529,6 +544,8 @@ enum WithValue<'k> {
     Ed25519(OneShotKeyVerifier<'k, Ed25519PublicKey>),
     #[cfg(feature = "eddsa")]
     Ed448(OneShotKeyVerifier<'k, Ed448PublicKey>),
+    #[cfg(feature = "slhdsa")]
+    SlhDsa(AnySLHDSAVerifier<'k>),
 }
 
 impl ContentVerifier for AnyKeyVerifier<'_> {
@@ -539,6 +556,8 @@ impl ContentVerifier for AnyKeyVerifier<'_> {
             WithValue::Ed25519(verifier) => verifier.do_update(data),
             #[cfg(feature = "eddsa")]
             WithValue::Ed448(verifier) => verifier.do_update(data),
+            #[cfg(feature = "slhdsa")]
+            WithValue::SlhDsa(verifier) => verifier.do_update(data),
         }
     }
 
@@ -551,6 +570,8 @@ impl ContentVerifier for AnyKeyVerifier<'_> {
             WithValue::Ed25519(verifier) => verifier.do_verify_final(),
             #[cfg(feature = "eddsa")]
             WithValue::Ed448(verifier) => verifier.do_verify_final(),
+            #[cfg(feature = "slhdsa")]
+            WithValue::SlhDsa(verifier) => verifier.do_verify_final(),
         }
     }
 }
@@ -587,6 +608,8 @@ impl AnyKeyOnePassVerifier<'_> {
             Verifier::Rsa3072(verifier) => verifier.do_update(data),
             #[cfg(feature = "rsa")]
             Verifier::Rsa4096(verifier) => verifier.do_update(data),
+            #[cfg(not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+            Verifier::Never(never, _) => match *never {},
         }
     }
 }
@@ -624,6 +647,8 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
             Verifier::Rsa3072(verifier) => verifier.do_verify_final(value),
             #[cfg(feature = "rsa")]
             Verifier::Rsa4096(verifier) => verifier.do_verify_final(value),
+            #[cfg(not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+            Verifier::Never(never, _) => match never {},
         }
     }
 }
@@ -634,8 +659,8 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// [`KeyVerifierProvider`](crate::operator::KeyVerifierProvider), which links only that algorithm.
 ///
 /// A [`VerifierPolicy`] given through [`with_policy`](Self::with_policy) narrows what is
-/// accepted. What is served follows the crate's `ecdsa`, `eddsa`, `mldsa` and `rsa` features: a
-/// family whose feature is off is not linked, and its keys are unsupported.
+/// accepted. What is served follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa` and `slhdsa`
+/// features: a family whose feature is off is not linked, and its keys are unsupported.
 ///
 /// # Keys
 /// - EC keys on the seven named curves, verifying `ecdsa-with-SHA224`, `-SHA256`, `-SHA384`
@@ -647,6 +672,8 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 ///   with MGF1 over the message hash and a salt of the hash's length, over the same four
 ///   hashes; an `id-RSASSA-PSS` key verifies only what its parameters allow.
 ///   With [`VerifierPolicy::allow_sha1_with_rsa`], `sha-1WithRSAEncryption` as well.
+/// - SLH-DSA keys of the twelve parameter sets, in the pure form, which it serves as a
+///   [`ContentVerifierProvider`] only: their verifier is made from the signature.
 ///
 /// # Content digests
 /// A CMS signer may name SHA-224, SHA-256, SHA-384 or SHA-512 with an EC or RSA key, and
@@ -657,7 +684,11 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// meet the security requirements of their choice of ML-DSA parameter set"). With an Ed25519
 /// key it may name SHA-512, and with an Ed448 key SHAKE256 at 512 bits, as
 /// [`shake256_512_as`](crate::operator::eddsa::shake256_512_as) reads it (RFC 8419 Section
-/// 2.3).
+/// 2.3). With an SLH-DSA key it may name SHA-256, SHA-384, SHA-512, SHAKE128 (a 256-bit
+/// output) or SHAKE256 (a 512-bit output), whichever of them is "at least twice the size of
+/// the hash function used in the SLH-DSA tree" (RFC 9814 Section 4): any for the 128-bit
+/// sets, SHA-384, SHA-512 and SHAKE256 for the 192-bit sets, SHA-512 and SHAKE256 for the
+/// 256-bit sets.
 ///
 /// ```
 /// use bouncycastle_core::traits::KeyPairGenerator;
@@ -731,6 +762,10 @@ impl AnyKeyVerifierProvider<'static> {
             if *algorithm == oid::ID_ML_DSA_87 {
                 return Ok(Self::of(Keys::MlDsa87(spki.public_key()?)));
             }
+        }
+        #[cfg(feature = "slhdsa")]
+        if let Some(key) = AnySLHDSAPublicKey::from_spki(spki) {
+            return Ok(Self::of(Keys::SlhDsa(key?)));
         }
         #[cfg(feature = "rsa")]
         if *algorithm == oid::RSA_ENCRYPTION || *algorithm == oid::ID_RSASSA_PSS {
@@ -895,6 +930,9 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
             }
             #[cfg(feature = "eddsa")]
             Keys::Ed448(key) => WithValue::Ed448(OneShotKeyVerifier::new(key, algorithm, value)?),
+            #[cfg(feature = "slhdsa")]
+            Keys::SlhDsa(key) => WithValue::SlhDsa(key.verifier(algorithm, value)?),
+            #[allow(unreachable_patterns)]
             _ => WithValue::Kept(self.late_value_verifier(algorithm)?, value),
         }))
     }
@@ -907,6 +945,10 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         content: &[u8],
         out: &mut [u8; MAX_DIGEST_LEN],
     ) -> Result<usize, PKIXError> {
+        #[cfg(feature = "slhdsa")]
+        if let Keys::SlhDsa(key) = &self.keys {
+            return key.content_digest_out(digest_algorithm, content, out);
+        }
         let named = &digest_algorithm.algorithm;
         if !self.content_digests().contains(named) {
             return Err(PKIXError::AlgorithmMismatch);
@@ -931,8 +973,8 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
     }
 }
 
-/// For every key but an Ed25519 or an Ed448 key, whose verifier needs the signature before
-/// what is signed: for one of those, [`PKIXError::AlgorithmMismatch`].
+/// For every key but an Ed25519, an Ed448 or an SLH-DSA key, whose verifier needs the
+/// signature before what is signed: for one of those, [`PKIXError::AlgorithmMismatch`].
 impl OnePassVerifierProvider for AnyKeyVerifierProvider<'_> {
     type OnePassVerifier<'p>
         = AnyKeyOnePassVerifier<'p>
@@ -969,6 +1011,8 @@ impl AnyKeyVerifierProvider<'_> {
         Ok(match &self.keys {
             #[cfg(feature = "eddsa")]
             Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PKIXError::AlgorithmMismatch),
+            #[cfg(feature = "slhdsa")]
+            Keys::SlhDsa(_) => return Err(PKIXError::AlgorithmMismatch),
             #[cfg(feature = "ecdsa")]
             Keys::P256(keys) => Verifier::P256(keys.verifier(algorithm)?),
             #[cfg(feature = "ecdsa")]

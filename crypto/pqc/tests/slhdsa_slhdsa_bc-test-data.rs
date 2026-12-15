@@ -37,8 +37,9 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hex;
 use bouncycastle_core::signature_key::{
     OneShotSigningKey, OneShotVerifyingKey, PreHash, PreHashVerifyingKey,
+    SignatureFirstVerifyingKey,
 };
-use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey};
+use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, SignatureFirstVerifier};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
@@ -372,6 +373,17 @@ fn rsp_pure<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: usize>(
         Some(ctx) => {
             pk.verify(&msg, &ctx, &sm).unwrap_or_else(|e| panic!("count {count}: {e:?}"));
             let refused = pk.verify(&msg, &ctx, &bad);
+            assert_eq!(refused, Err(SignatureError::SignatureVerificationFailed), "count {count}");
+            // The verifier made from the signature, given the message in two pieces.
+            let in_pieces = |sig: &[u8]| {
+                let mut verifier = pk.create_verifier_for(sig, &ctx).unwrap();
+                let (head, tail) = msg.split_at(msg.len() / 2);
+                verifier.do_update(head);
+                verifier.do_update(tail);
+                verifier.do_verify_final()
+            };
+            in_pieces(&sm).unwrap_or_else(|e| panic!("count {count}: {e:?}"));
+            let refused = in_pieces(&bad);
             assert_eq!(refused, Err(SignatureError::SignatureVerificationFailed), "count {count}");
             redo.sign.then(|| sk.sign(&msg, &ctx, &mut rng).unwrap())
         }

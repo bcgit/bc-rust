@@ -3,7 +3,7 @@
 //! 5.3 typed
 //! and every other extension available as its raw DER. Signing and verifying go through `core`'s signature
 //! roles, generic over the key ([`signature`]), with the workspace's algorithms bound to their
-//! identifiers in [`algorithms`] behind the `ecdsa`, `mldsa` and `rsa` features.
+//! identifiers in [`algorithms`] behind the `ecdsa`, `mldsa`, `rsa` and `slhdsa` features.
 //! Certificate revocation lists (Section 5) are [`CertificateList`], built with [`CRLBuilder`];
 //! checking a certificate against one is the caller's.
 //!
@@ -161,7 +161,13 @@ mod info_access;
 mod key_identifier;
 mod name;
 mod name_constraints;
-#[cfg(any(feature = "pbe", feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(
+    feature = "pbe",
+    feature = "ecdsa",
+    feature = "mldsa",
+    feature = "rsa",
+    feature = "slhdsa"
+))]
 pub(crate) mod name_match;
 pub mod oid;
 mod policies;

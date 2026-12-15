@@ -18,16 +18,28 @@ use bouncycastle_modexp::rsa::{Conventional, RSA2048, RSASSA_PKCS1_v1_5, RSASSA_
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_SIG_LEN, MLDSA65, MLDSA65_SIG_LEN, MLDSA87, MLDSA87_SIG_LEN,
 };
+#[cfg(feature = "slhdsa")]
+use bouncycastle_pqc::slhdsa::{
+    SLHDSA_SHA2_128f, SLHDSA_SHA2_128f_SIG_LEN, SLHDSA_SHA2_128s, SLHDSA_SHA2_128s_SIG_LEN,
+    SLHDSA_SHA2_192f, SLHDSA_SHA2_192f_SIG_LEN, SLHDSA_SHA2_192s, SLHDSA_SHA2_192s_SIG_LEN,
+    SLHDSA_SHA2_256f, SLHDSA_SHA2_256f_SIG_LEN, SLHDSA_SHA2_256s, SLHDSA_SHA2_256s_SIG_LEN,
+    SLHDSA_SHAKE_128f, SLHDSA_SHAKE_128f_SIG_LEN, SLHDSA_SHAKE_128s, SLHDSA_SHAKE_128s_SIG_LEN,
+    SLHDSA_SHAKE_192f, SLHDSA_SHAKE_192f_SIG_LEN, SLHDSA_SHAKE_192s, SLHDSA_SHAKE_192s_SIG_LEN,
+    SLHDSA_SHAKE_256f, SLHDSA_SHAKE_256f_SIG_LEN, SLHDSA_SHAKE_256s, SLHDSA_SHAKE_256s_SIG_LEN,
+};
 
 use crate::PKIXError;
 use crate::operator::MAX_DIGEST_LEN;
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 use crate::operator::{PKIXSignatureAlgorithm, digest_out};
 use crate::x509::AlgorithmIdentifier;
 
 /// A signature algorithm one of the crate's bindings writes, found by its identifier.
 // With no signature feature there is no binding to find, and so nothing that makes one.
-#[cfg_attr(not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa")),
+    allow(dead_code)
+)]
 #[derive(Clone, Copy)]
 pub(crate) struct NamedSignature {
     algorithm_identifier: fn() -> AlgorithmIdentifier<'static>,
@@ -37,7 +49,7 @@ pub(crate) struct NamedSignature {
 
 impl NamedSignature {
     /// `A`, if `algorithm` is what a signer under it writes as its own.
-    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
     fn is<A: PKIXSignatureAlgorithm<SIG_LEN>, const SIG_LEN: usize>(
         algorithm: &AlgorithmIdentifier<'_>,
     ) -> Option<Self> {
@@ -53,8 +65,9 @@ impl NamedSignature {
     ///
     /// An identifier does not depend on the curve or on the size of the modulus, so one of
     /// each stands for all: ECDSA with SHA-224, SHA-256, SHA-384 and SHA-512, Ed25519, Ed448,
-    /// ML-DSA-44, -65 and -87, and RSASSA-PKCS1-v1_5 and RSASSA-PSS (MGF1 over the message
-    /// hash, a salt of its length) with the same four hashes.
+    /// ML-DSA-44, -65 and -87, RSASSA-PKCS1-v1_5 and RSASSA-PSS (MGF1 over the message
+    /// hash, a salt of its length) with the same four hashes, and the twelve SLH-DSA
+    /// parameter sets.
     pub(crate) fn of(algorithm: &AlgorithmIdentifier<'_>) -> Option<Self> {
         #[cfg(feature = "rsa")]
         type Pkcs1<H> = RSASSA_PKCS1_v1_5<RSA2048, H>;
@@ -76,6 +89,20 @@ impl NamedSignature {
             .or_else(|| Self::is::<MLDSA44, MLDSA44_SIG_LEN>(algorithm))
             .or_else(|| Self::is::<MLDSA65, MLDSA65_SIG_LEN>(algorithm))
             .or_else(|| Self::is::<MLDSA87, MLDSA87_SIG_LEN>(algorithm));
+        #[cfg(feature = "slhdsa")]
+        let named = named
+            .or_else(|| Self::is::<SLHDSA_SHA2_128s, SLHDSA_SHA2_128s_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHA2_128f, SLHDSA_SHA2_128f_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHA2_192s, SLHDSA_SHA2_192s_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHA2_192f, SLHDSA_SHA2_192f_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHA2_256s, SLHDSA_SHA2_256s_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHA2_256f, SLHDSA_SHA2_256f_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHAKE_128s, SLHDSA_SHAKE_128s_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHAKE_128f, SLHDSA_SHAKE_128f_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHAKE_192s, SLHDSA_SHAKE_192s_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHAKE_192f, SLHDSA_SHAKE_192f_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHAKE_256s, SLHDSA_SHAKE_256s_SIG_LEN>(algorithm))
+            .or_else(|| Self::is::<SLHDSA_SHAKE_256f, SLHDSA_SHAKE_256f_SIG_LEN>(algorithm));
         #[cfg(feature = "rsa")]
         let named = named
             .or_else(|| Self::is::<Pkcs1<SHA224>, 256>(algorithm))
@@ -86,7 +113,12 @@ impl NamedSignature {
             .or_else(|| Self::is::<Pss<SHA256>, 256>(algorithm))
             .or_else(|| Self::is::<Pss<SHA384>, 256>(algorithm))
             .or_else(|| Self::is::<Pss<SHA512>, 256>(algorithm));
-        #[cfg(not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
+        #[cfg(not(any(
+            feature = "ecdsa",
+            feature = "mldsa",
+            feature = "rsa",
+            feature = "slhdsa"
+        )))]
         let _ = algorithm;
         named
     }

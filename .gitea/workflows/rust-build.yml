@@ -58,7 +58,7 @@ jobs:
       # all off: an item used under one feature and defined under another fails here.
       - name: Check bouncycastle-pkix with each feature alone
         run: |
-          for feature in aes digest std heapless ecdh ecdsa eddsa mac pbe mldsa kem mlkem rsa; do
+          for feature in aes digest std heapless ecdh ecdsa eddsa mac pbe mldsa kem mlkem rsa slhdsa; do
             cargo check -p bouncycastle-pkix --no-default-features --features "$feature"
           done
 

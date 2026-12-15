@@ -287,7 +287,7 @@ impl<'a, T> SequenceOf<'a, T> {
 
     /// The octets of the encoded elements, for a collection that was decoded, and none
     /// for one that was built.
-    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
     pub(crate) fn encoded_len(&self) -> usize {
         self.encoded().map_or(0, |reader| reader.remaining().len())
     }

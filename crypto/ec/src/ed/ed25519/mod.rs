@@ -32,7 +32,8 @@
 //!
 //! ## Ed25519
 //!
-//! Ed25519 takes the whole message, through the one-shot roles:
+//! Ed25519 takes the whole message, through the one-shot roles; a verifier given the
+//! signature first (`SignatureFirstVerifyingKey`) takes the message in pieces:
 //!
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;

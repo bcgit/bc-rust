@@ -154,7 +154,7 @@ impl<'a> TimeStampToken<'a> {
     /// those of [`signing_certificate`](Self::signing_certificate), and those of
     /// [`SignedData::verify_signer`], its [`CMSError::Signature`] as
     /// [`TSPError::Signature`].
-    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
     pub fn verify<P>(&self, tsa_certificate: &[u8], provider: &P) -> Result<(), TSPError>
     where
         P: ContentVerifierProvider,
@@ -177,7 +177,7 @@ impl<'a> TimeStampToken<'a> {
     /// Those of [`verify`](Self::verify), and of
     /// [`AnyKeyVerifierProvider::from_certificate`](crate::operator::AnyKeyVerifierProvider::from_certificate)
     /// as [`TSPError::PKIX`].
-    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
     pub fn verify_by_certificate(&self, tsa_certificate: &[u8]) -> Result<(), TSPError> {
         let certificate = Certificate::from_der(tsa_certificate)?;
         let provider = crate::operator::AnyKeyVerifierProvider::from_certificate(&certificate)?;

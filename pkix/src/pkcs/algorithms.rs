@@ -1,8 +1,8 @@
 //! The `PrivateKeyInfo` forms of the workspace's private keys: ML-DSA keys (feature `mldsa`,
 //! RFC 9881 Section 6), ML-KEM keys (feature `mlkem`, RFC 9935 Section 6), EC keys for ECDSA
 //! and ECDH (feature `ecdsa`, RFC 5915), X25519 and X448 keys (feature `ecdh`) and Ed25519
-//! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7), and, to read, RSA keys (feature
-//! `rsa`, RFC 8017 Appendix A.1.2).
+//! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7), SLH-DSA keys (feature `slhdsa`,
+//! RFC 9909 Section 7), and, to read, RSA keys (feature `rsa`, RFC 8017 Appendix A.1.2).
 
 use crate::PKIXError;
 use crate::pkcs::PrivateKeyInfo;
@@ -15,8 +15,8 @@ use crate::pkcs::PrivateKeyInfo;
 /// Implemented for the ML-DSA keys (feature `mldsa`), the ML-KEM keys (feature `mlkem`),
 /// `ECDSAPrivateKey<C, H>` and `ECCDHPrivateKey<C>` on a
 /// [`NamedCurve`](crate::x509::algorithms::NamedCurve) (feature `ecdsa`), the X25519 and X448
-/// keys (feature `ecdh`), the Ed25519 and Ed448 keys (feature `eddsa`) and `RSAPrivateKey<A>`
-/// (feature `rsa`). The first two are read from any of the three forms their RFCs give,
+/// keys (feature `ecdh`), the Ed25519 and Ed448 keys (feature `eddsa`), the SLH-DSA keys
+/// (feature `slhdsa`) and `RSAPrivateKey<A>` (feature `rsa`). The first two are read from any of the three forms their RFCs give,
 /// `seed`, `expandedKey` and `both`.
 pub trait PKCS8PrivateKey: Sized {
     /// The key in `info`.
@@ -987,6 +987,78 @@ mod rsa {
     {
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(Self::from_components(rsa_private_components_from_info(info)?))
+        }
+    }
+}
+
+#[cfg(feature = "slhdsa")]
+mod slhdsa {
+    use bouncycastle_core::errors::KeyDecodingError;
+    use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey};
+    use bouncycastle_pqc::slhdsa::{PrivateKeyLen, SLHDSAPrivateKey};
+
+    use crate::PKIXError;
+    use crate::asn1::{Error, ErrorKind};
+    use crate::operator::algorithms::SLHDSAParameterSet;
+    use crate::pkcs::PrivateKeyInfo;
+    use crate::pkcs::algorithms::{ExportablePrivateKey, PKCS8PrivateKey};
+    use crate::x509::AlgorithmIdentifier;
+
+    /// RFC 9909 Section 7: under the parameter set's identifier with no parameters, "the
+    /// privateKey OCTET STRING contains the raw octet string encoding of the private key",
+    /// "SK.seed || SK.prf || PK.seed || PK.root", with nothing wrapped around it. A public
+    /// key in `info` must be the one the private key carries. The key is checked for its
+    /// length and for a PK.root that is not all zeros: that PK.root belongs to SK.seed and
+    /// PK.seed is `SLHDSATrait::keypair_consistency_check`'s to say.
+    impl<P, const SK_LEN: usize> PKCS8PrivateKey for SLHDSAPrivateKey<P>
+    where
+        P: SLHDSAParameterSet<SkEncoded = [u8; SK_LEN]> + PrivateKeyLen<SK_LEN>,
+    {
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
+            if info.private_key_algorithm != AlgorithmIdentifier::new(P::ALGORITHM) {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            let octets = info.private_key.as_bytes();
+            let key = <Self as PrivateKey<SK_LEN>>::from_bytes(octets)
+                .map_err(|e| PKIXError::Signature(e.into()))?;
+            // A PK.root of zeros, the last of the four parts, is how the key's type holds no
+            // key.
+            if octets.get(SK_LEN / 4 * 3..).is_some_and(|root| root.iter().all(|&b| b == 0)) {
+                return Err(PKIXError::Signature(
+                    KeyDecodingError("the private key's root is all zeros").into(),
+                ));
+            }
+            if let Some(public) = &info.public_key {
+                // PK.seed || PK.root is the second half of the private key's four parts.
+                let carried = octets.get(SK_LEN / 2..).unwrap_or(&[]);
+                if public.unused_bits() != 0 || public.data() != carried {
+                    return Err(PKIXError::Signature(
+                        KeyDecodingError("the public key is not the private key's").into(),
+                    ));
+                }
+            }
+            Ok(key)
+        }
+    }
+
+    /// Written without the public key, which the private key's octets already hold.
+    impl<P, const SK_LEN: usize> ExportablePrivateKey for SLHDSAPrivateKey<P>
+    where
+        P: SLHDSAParameterSet<SkEncoded = [u8; SK_LEN]> + PrivateKeyLen<SK_LEN>,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = SK_LEN;
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
+            scratch.fill(0);
+            let short = || Error::new(ErrorKind::InsufficientSize { required: SK_LEN }, 0);
+            let key = scratch.first_chunk_mut::<SK_LEN>().ok_or_else(short)?;
+            self.pub_key()
+                .map_err(|_| PKIXError::InvalidForCreation("the key was never filled"))?;
+            self.encode_out(key);
+            Ok(PrivateKeyInfo::new(AlgorithmIdentifier::new(P::ALGORITHM), key))
         }
     }
 }

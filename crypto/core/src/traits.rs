@@ -1518,6 +1518,42 @@ pub trait SignatureVerifier: AlgorithmInfo {
     ) -> Result<(), SignatureError>;
 }
 
+/// A verification in progress of a signature given before the message: the streaming worker of
+/// [`SignatureFirstVerifyingKey`](crate::signature_key::SignatureFirstVerifyingKey), for a
+/// scheme whose hash covers part of the signature ahead of the message, where a
+/// [`SignatureVerifier`] is given the signature last.
+pub trait SignatureFirstVerifier: AlgorithmInfo {
+    /// Absorbs the next chunk of the message. May be called any number of times with chunks of
+    /// any size; a sequence of calls is equivalent to one call over the concatenation.
+    fn do_update(&mut self, msg_chunk: &[u8]);
+
+    /// Checks the signature the worker was made for against the message absorbed. Consumes the
+    /// worker.
+    ///
+    /// # Errors
+    /// [`SignatureError::SignatureVerificationFailed`] if the signature does not verify.
+    fn do_verify_final(mut self) -> Result<(), SignatureError>
+    where
+        Self: Sized,
+    {
+        self.finish_signature_verify(&FinishToken::new())
+    }
+
+    /// [`do_verify_final`](Self::do_verify_final) for a worker held as
+    /// `Box<dyn SignatureFirstVerifier>`. The box is consumed, and nothing is moved out of it.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    fn do_verify_final_boxed(mut self: Box<Self>) -> Result<(), SignatureError> {
+        self.finish_signature_verify(&FinishToken::new())
+    }
+
+    /// Checks the signature where the worker sits: the one finishing method an implementor
+    /// writes, with [`do_verify_final`](Self::do_verify_final)'s contract. Callable only by
+    /// the provided finals; see [`FinishToken`].
+    fn finish_signature_verify(&mut self, token: &FinishToken) -> Result<(), SignatureError>;
+}
+
 /// The decryption half of a stream cipher's streaming API; see [`StreamCipherEncryptor`], whose
 /// notes on in-place operation, arbitrary lengths and the `Result` all apply here too.
 pub trait StreamCipherDecryptor<const INIT_DATA_LEN: usize>:

@@ -71,7 +71,8 @@ const _: fn(&dyn PrivateKeyHandle) = |_| ();
 /// - an EC key on a named curve: ECDSA with the SHA-2 hash of the curve's size, SHA-256 for
 ///   P-256, secp256k1 and brainpoolP256r1, SHA-384 for P-384 and brainpoolP384r1, SHA-512
 ///   for P-521 and brainpoolP512r1;
-/// - Ed25519, Ed448, ML-DSA-44, -65 and -87, with no parameters: the key's own identifier;
+/// - Ed25519, Ed448, ML-DSA-44, -65 and -87 and the twelve SLH-DSA parameter sets, with no
+///   parameters: the key's own identifier;
 /// - `rsaEncryption`, and `id-RSASSA-PSS` with no parameters: RSASSA-PSS with SHA-256, MGF1
 ///   over SHA-256 and a salt of 32 octets;
 /// - `id-RSASSA-PSS` with parameters: RSASSA-PSS with the hash they name, if that is
@@ -100,13 +101,17 @@ pub fn default_signature_algorithm(
     if let Some(algorithm) = defaults::rsa(key_algorithm) {
         return Ok(algorithm);
     }
+    #[cfg(feature = "slhdsa")]
+    if let Some(algorithm) = defaults::slhdsa(key_algorithm) {
+        return Ok(algorithm);
+    }
     let _ = key_algorithm;
     Err(PKIXError::UnsupportedKeyAlgorithm)
 }
 
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 mod defaults {
-    #[cfg(any(feature = "ecdsa", feature = "mldsa"))]
+    #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "slhdsa"))]
     use crate::operator::PKIXSignatureAlgorithm;
     use crate::x509::AlgorithmIdentifier;
     #[cfg(any(feature = "ecdsa", feature = "rsa"))]
@@ -151,7 +156,7 @@ mod defaults {
 
     /// `A`'s identifier if `key` is that identifier whole, for an algorithm whose key and
     /// signature are identified alike, with no parameters.
-    #[cfg(any(feature = "eddsa", feature = "mldsa"))]
+    #[cfg(any(feature = "eddsa", feature = "mldsa", feature = "slhdsa"))]
     fn own<A: PKIXSignatureAlgorithm<N>, const N: usize>(
         key: &AlgorithmIdentifier<'_>,
     ) -> Option<AlgorithmIdentifier<'static>> {
@@ -179,6 +184,34 @@ mod defaults {
         own::<MLDSA44, MLDSA44_SIG_LEN>(key)
             .or_else(|| own::<MLDSA65, MLDSA65_SIG_LEN>(key))
             .or_else(|| own::<MLDSA87, MLDSA87_SIG_LEN>(key))
+    }
+
+    // RFC 9909 Section 5: "The parameters field of the AlgorithmIdentifier for the SLH-DSA
+    // public key MUST be absent."
+    #[cfg(feature = "slhdsa")]
+    pub(super) fn slhdsa(key: &AlgorithmIdentifier<'_>) -> Option<AlgorithmIdentifier<'static>> {
+        use bouncycastle_pqc::slhdsa::{
+            SLHDSA_SHA2_128f, SLHDSA_SHA2_128f_SIG_LEN, SLHDSA_SHA2_128s, SLHDSA_SHA2_128s_SIG_LEN,
+            SLHDSA_SHA2_192f, SLHDSA_SHA2_192f_SIG_LEN, SLHDSA_SHA2_192s, SLHDSA_SHA2_192s_SIG_LEN,
+            SLHDSA_SHA2_256f, SLHDSA_SHA2_256f_SIG_LEN, SLHDSA_SHA2_256s, SLHDSA_SHA2_256s_SIG_LEN,
+            SLHDSA_SHAKE_128f, SLHDSA_SHAKE_128f_SIG_LEN, SLHDSA_SHAKE_128s,
+            SLHDSA_SHAKE_128s_SIG_LEN, SLHDSA_SHAKE_192f, SLHDSA_SHAKE_192f_SIG_LEN,
+            SLHDSA_SHAKE_192s, SLHDSA_SHAKE_192s_SIG_LEN, SLHDSA_SHAKE_256f,
+            SLHDSA_SHAKE_256f_SIG_LEN, SLHDSA_SHAKE_256s, SLHDSA_SHAKE_256s_SIG_LEN,
+        };
+
+        own::<SLHDSA_SHA2_128s, SLHDSA_SHA2_128s_SIG_LEN>(key)
+            .or_else(|| own::<SLHDSA_SHA2_128f, SLHDSA_SHA2_128f_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHA2_192s, SLHDSA_SHA2_192s_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHA2_192f, SLHDSA_SHA2_192f_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHA2_256s, SLHDSA_SHA2_256s_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHA2_256f, SLHDSA_SHA2_256f_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHAKE_128s, SLHDSA_SHAKE_128s_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHAKE_128f, SLHDSA_SHAKE_128f_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHAKE_192s, SLHDSA_SHAKE_192s_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHAKE_192f, SLHDSA_SHAKE_192f_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHAKE_256s, SLHDSA_SHAKE_256s_SIG_LEN>(key))
+            .or_else(|| own::<SLHDSA_SHAKE_256f, SLHDSA_SHAKE_256f_SIG_LEN>(key))
     }
 
     #[cfg(feature = "rsa")]
@@ -214,8 +247,8 @@ mod defaults {
 /// `TBSCertificate` or a CMS signer's attributes.
 ///
 /// The CMS digest is the one the crate pairs with the signature algorithm: ECDSA's and
-/// RSA's own hash, RSASSA-PSS's from its parameters, SHA-512 for Ed25519 and ML-DSA, and
-/// SHAKE256 for Ed448.
+/// RSA's own hash, RSASSA-PSS's from its parameters, SHA-512 for Ed25519 and ML-DSA,
+/// SHAKE256 for Ed448, and for SLH-DSA the parameter set's of RFC 9814 Section 4.
 ///
 /// ```
 /// # #[cfg(all(feature = "ecdsa", feature = "std"))] {
@@ -264,7 +297,8 @@ impl<'k> HandleSigner<'k> {
     /// # Errors
     /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not one of these, each under the
     /// feature that has it: ECDSA, RSASSA-PKCS1-v1_5 and RSASSA-PSS with SHA-224, SHA-256,
-    /// SHA-384 or SHA-512, Ed25519, Ed448, and ML-DSA-44, -65 and -87. RSASSA-PSS is with
+    /// SHA-384 or SHA-512, Ed25519, Ed448, ML-DSA-44, -65 and -87, and the twelve SLH-DSA
+    /// parameter sets. RSASSA-PSS is with
     /// MGF1 over the message hash and a salt of the hash's length: not with another MGF1
     /// hash or salt length, and not in its SHAKE forms.
     pub fn new(
@@ -372,7 +406,7 @@ pub trait StreamingPrivateKeyHandle: PrivateKeyHandle {
     /// will write it, drawing from `rng` what the algorithm needs.
     ///
     /// `scratch` is where a key whose signature is over the whole of what is signed and
-    /// not a digest of it (Ed25519, Ed448) gathers that; a signer reports from its final
+    /// not a digest of it (Ed25519, Ed448, SLH-DSA) gathers that; a signer reports from its final
     /// call what it needed if that was more. A key that digests as it goes does not use
     /// it, and it may be empty for one.
     ///

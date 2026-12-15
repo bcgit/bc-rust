@@ -13,15 +13,17 @@
 //!   [`DeterministicKeySigner`] to sign without drawing. Ed25519 and Ed448 sign a whole
 //!   message and not a digest of it, so theirs are [`OneShotKeySigner`], which gathers what
 //!   is signed, and `OneShotKeyVerifierProvider`.
+//!   SLH-DSA signs a whole message too, drawing as it does: [`RandomizedOneShotKeySigner`],
+//!   or [`OneShotKeySigner`] for its deterministic variant, and `SLHDSAKeyVerifierProvider`.
 //! - With a key in a store or on a token: [`HandleSigner`] over its [`PrivateKeyHandle`].
 
 #[cfg(feature = "aes")]
 pub mod aes;
 mod algorithm;
 pub mod algorithms;
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 mod any_key;
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 mod any_private_key;
 mod credential;
 #[cfg(feature = "ecdh")]
@@ -44,14 +46,16 @@ pub mod pbe;
 #[cfg(feature = "rsa")]
 pub mod rsa_oaep;
 mod signer;
+#[cfg(feature = "slhdsa")]
+pub mod slhdsa;
 mod verifier;
 #[cfg(feature = "ecdh")]
 pub mod xdh;
 
 pub use algorithm::PKIXSignatureAlgorithm;
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
-#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
+#[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 pub use any_private_key::{AnyKeySigner, AnyPrivateKey};
 pub use credential::{
     Credential, CredentialStore, HandleSigner, PrivateKeyHandle, StreamingPrivateKeyHandle,
@@ -71,8 +75,8 @@ pub use encryption::{
 pub use password::{MAX_PASSWORD_LEN, Password};
 pub(crate) use signer::digest_written;
 pub use signer::{
-    ContentSigner, DeterministicKeySigner, KeySigner, OneShotKeySigner, WithDigest,
-    digest_identifier, digest_out, sign_encoded, zeroized_on_error,
+    ContentSigner, DeterministicKeySigner, KeySigner, OneShotKeySigner, RandomizedOneShotKeySigner,
+    WithDigest, digest_identifier, digest_out, sign_encoded, zeroized_on_error,
 };
 #[cfg(feature = "alloc")]
 pub(crate) use signer::{signed_capacity, written};

@@ -1,6 +1,13 @@
 //! A private key read from a `PrivateKeyInfo` whose type is known only when it is read, and
 //! its signer under an algorithm chosen at run time.
 
+// With SLH-DSA keys alone there is one kind of key, no verifier that takes its value at
+// the end and no signer over a digest, so what serves the other families is unused.
+#![cfg_attr(
+    not(any(feature = "ecdsa", feature = "mldsa", feature = "rsa")),
+    allow(dead_code, irrefutable_let_patterns, unreachable_code, unused_imports, unused_variables)
+)]
+
 #[cfg(feature = "ecdsa")]
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 #[cfg(all(feature = "rsa", not(feature = "ecdsa")))]
@@ -34,7 +41,11 @@ use crate::operator::DeterministicKeySigner;
 #[cfg(feature = "eddsa")]
 use crate::operator::OneShotKeySigner;
 use crate::operator::named_signature::NamedSignature;
+#[cfg(feature = "slhdsa")]
+use crate::operator::slhdsa::AnySLHDSAPrivateKey;
 use crate::operator::{ContentSigner, KeySigner, MAX_DIGEST_LEN, PKIXSignatureAlgorithm};
+#[cfg(feature = "slhdsa")]
+use crate::operator::{HandleSigner, PrivateKeyHandle};
 use crate::pkcs::PrivateKeyInfo;
 #[cfg(any(feature = "ecdsa", feature = "rsa"))]
 use crate::x509::AlgorithmParameters;
@@ -408,6 +419,8 @@ enum Keys {
     Rsa3072(RsaKeys<RSA3072>),
     #[cfg(feature = "rsa")]
     Rsa4096(RsaKeys<RSA4096>),
+    #[cfg(feature = "slhdsa")]
+    SlhDsa(AnySLHDSAPrivateKey),
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -442,6 +455,8 @@ enum Signer<'k> {
     Rsa3072(RsaSigner<'k, RSA3072, 384>),
     #[cfg(feature = "rsa")]
     Rsa4096(RsaSigner<'k, RSA4096, 512>),
+    #[cfg(feature = "slhdsa")]
+    SlhDsa(HandleSigner<'k>),
 }
 
 /// The [`ContentSigner`] an [`AnyPrivateKey`] hands out.
@@ -480,6 +495,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Rsa3072(signer) => signer.algorithm_identifier(),
             #[cfg(feature = "rsa")]
             Signer::Rsa4096(signer) => signer.algorithm_identifier(),
+            #[cfg(feature = "slhdsa")]
+            Signer::SlhDsa(signer) => signer.algorithm_identifier(),
         }
     }
 
@@ -515,6 +532,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Rsa3072(signer) => signer.max_signature_value_len(),
             #[cfg(feature = "rsa")]
             Signer::Rsa4096(signer) => signer.max_signature_value_len(),
+            #[cfg(feature = "slhdsa")]
+            Signer::SlhDsa(signer) => signer.max_signature_value_len(),
         }
     }
 
@@ -550,6 +569,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Rsa3072(signer) => signer.do_update(data),
             #[cfg(feature = "rsa")]
             Signer::Rsa4096(signer) => signer.do_update(data),
+            #[cfg(feature = "slhdsa")]
+            Signer::SlhDsa(signer) => signer.do_update(data),
         }
     }
 
@@ -585,6 +606,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Rsa3072(signer) => signer.do_final_out(out),
             #[cfg(feature = "rsa")]
             Signer::Rsa4096(signer) => signer.do_final_out(out),
+            #[cfg(feature = "slhdsa")]
+            Signer::SlhDsa(signer) => signer.do_final_out(out),
         }
     }
 
@@ -606,7 +629,7 @@ impl ContentSigner for AnyKeySigner<'_> {
 /// whose key comes out of a PKCS #12 file, say. A caller that does know names the key type
 /// ([`PrivateKeyInfo::key`]) and uses [`KeySigner`], which links only that algorithm.
 ///
-/// What is read follows the crate's `ecdsa`, `eddsa`, `mldsa` and `rsa` features:
+/// What is read follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa` and `slhdsa` features:
 /// - EC keys on P-256, P-384, P-521, secp256k1 and the brainpool r1 curves of 256, 384 and
 ///   512 bits, which sign ECDSA with SHA-224, SHA-256, SHA-384 or SHA-512.
 /// - Ed25519 and Ed448 keys.
@@ -614,6 +637,7 @@ impl ContentSigner for AnyKeySigner<'_> {
 /// - `rsaEncryption` keys of 2048, 3072 and 4096 bits, which sign RSASSA-PKCS1-v1_5 or
 ///   RSASSA-PSS (MGF1 over the message hash, a salt of its length) with one of the same
 ///   four hashes.
+/// - SLH-DSA keys of the twelve parameter sets, which sign in the pure, hedged form.
 ///
 /// # 🚨 Security Considerations 🚨
 /// A key type of the workspace names its algorithm, and a signer borrows its key, so an EC
@@ -682,6 +706,10 @@ impl AnyPrivateKey {
                 return Ok(AnyPrivateKey { keys: Keys::MlDsa87(info.key()?) });
             }
         }
+        #[cfg(feature = "slhdsa")]
+        if let Some(key) = AnySLHDSAPrivateKey::from_private_key_info(info) {
+            return Ok(AnyPrivateKey { keys: Keys::SlhDsa(key?) });
+        }
         #[cfg(feature = "rsa")]
         if *algorithm == oid::RSA_ENCRYPTION {
             use crate::pkcs::algorithms::{
@@ -747,15 +775,17 @@ impl AnyPrivateKey {
                 algorithm: oid::RSA_ENCRYPTION,
                 parameters: Some(AlgorithmParameters::Null(crate::asn1::Null)),
             },
+            #[cfg(feature = "slhdsa")]
+            Keys::SlhDsa(key) => key.algorithm(),
         }
     }
 
     /// The key's signer under `algorithm`, a signature algorithm identifier as the signer
     /// will write it, drawing from `rng` what the algorithm needs.
     ///
-    /// `scratch` is for an Ed25519 or an Ed448 key, whose signature is over the whole of
-    /// what is signed and not a digest of it: the signer gathers it there, and reports
-    /// what it needed from its final call if that was more
+    /// `scratch` is for an Ed25519, an Ed448 or an SLH-DSA key, whose signature is over the
+    /// whole of what is signed and not a digest of it: the signer gathers it there, and
+    /// reports what it needed from its final call if that was more
     /// ([`OneShotKeySigner`](crate::operator::OneShotKeySigner)). No other key uses it,
     /// and it may be empty for one.
     ///
@@ -811,7 +841,11 @@ impl AnyPrivateKey {
             Keys::Rsa3072(keys) => Signer::Rsa3072(keys.signer(algorithm, rng)?),
             #[cfg(feature = "rsa")]
             Keys::Rsa4096(keys) => Signer::Rsa4096(keys.signer(algorithm, rng)?),
-            #[cfg(any(feature = "eddsa", feature = "mldsa"))]
+            #[cfg(feature = "slhdsa")]
+            Keys::SlhDsa(key) if *algorithm == key.algorithm() => {
+                Signer::SlhDsa(HandleSigner::new(key, algorithm, rng, scratch)?)
+            }
+            #[cfg(any(feature = "eddsa", feature = "mldsa", feature = "slhdsa"))]
             _ => return Err(PKIXError::AlgorithmMismatch),
         };
         Ok(AnyKeySigner(signer, named))
@@ -856,6 +890,8 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
             Keys::Rsa3072(_) => 384,
             #[cfg(feature = "rsa")]
             Keys::Rsa4096(_) => 512,
+            #[cfg(feature = "slhdsa")]
+            Keys::SlhDsa(key) => key.max_signature_len(),
         }
     }
 
@@ -884,6 +920,11 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
                 Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PKIXError::AlgorithmMismatch),
                 _ => {}
             }
+        }
+        // An SLH-DSA key likewise, and into `signature` itself.
+        #[cfg(feature = "slhdsa")]
+        if let Keys::SlhDsa(key) = &self.keys {
+            return key.sign_out(message, algorithm, rng, signature);
         }
         let mut signer = self.signer(algorithm, rng, &mut [])?;
         signer.do_update(message);
@@ -940,6 +981,8 @@ impl core::fmt::Debug for AnyPrivateKey {
             Keys::Rsa3072(keys) => keys.pkcs1_sha256.fmt(f),
             #[cfg(feature = "rsa")]
             Keys::Rsa4096(keys) => keys.pkcs1_sha256.fmt(f),
+            #[cfg(feature = "slhdsa")]
+            Keys::SlhDsa(key) => key.fmt(f),
         }
     }
 }

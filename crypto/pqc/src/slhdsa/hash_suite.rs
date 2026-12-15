@@ -10,7 +10,8 @@
 //! T_ℓ takes its ℓ⋅𝑛-byte message in pieces (`T_l_begin` / `T_l_absorb` / `T_l_finish`), so that
 //! WOTS+ and FORS hash their 𝑙𝑒𝑛 or 𝑘 public values as they compute them, and PRF_msg and H_msg
 //! take the message as a list of parts, so that M′ = prefix ∥ ctx ∥ M is never assembled in one
-//! buffer.
+//! buffer. H_msg also takes it in pieces (`H_msg_begin` / `H_msg_absorb` / `H_msg_finish`), for a
+//! verifier that has the signature before the message.
 //!
 //! Every output buffer is 𝑛 bytes (𝑚 for H_msg): the length of `out` is the truncation length.
 //! The hash states that absorb a secret (SK.seed into PRF, SK.prf into PRF_msg, secret chain values
@@ -46,6 +47,8 @@ pub trait HashSuite: sealed::Sealed {
     type Ctx;
     /// A T_ℓ computation in progress.
     type Tl;
+    /// An H_msg computation in progress.
+    type HMsg;
 
     /// Absorbs the PK.seed prefix that F, H, PRF and T_ℓ share.
     fn new_ctx(PK_seed: &[u8]) -> Self::Ctx;
@@ -67,9 +70,22 @@ pub trait HashSuite: sealed::Sealed {
     /// PRF_msg(SK.prf, 𝑜𝑝𝑡_𝑟𝑎𝑛𝑑, 𝑀), 𝑀 being the concatenation of `M`, truncated to
     /// `out.len()` = 𝑛 bytes.
     fn PRF_msg(SK_prf: &[u8], opt_rand: &[u8], M: &[&[u8]], out: &mut [u8]);
+    /// Starts H_msg(𝑅, PK.seed, PK.root, 𝑀); 𝑀 follows through [`HashSuite::H_msg_absorb`].
+    fn H_msg_begin(R: &[u8], PK_seed: &[u8], PK_root: &[u8]) -> Self::HMsg;
+    /// Absorbs the next piece of 𝑀.
+    fn H_msg_absorb(h_msg: &mut Self::HMsg, M: &[u8]);
+    /// Ends H_msg, of `out.len()` = 𝑚 bytes. `R` and `PK_seed` are those it was begun with.
+    fn H_msg_finish(h_msg: &mut Self::HMsg, R: &[u8], PK_seed: &[u8], out: &mut [u8]);
+
     /// H_msg(𝑅, PK.seed, PK.root, 𝑀), 𝑀 being the concatenation of `M`, of `out.len()` = 𝑚
     /// bytes.
-    fn H_msg(R: &[u8], PK_seed: &[u8], PK_root: &[u8], M: &[&[u8]], out: &mut [u8]);
+    fn H_msg(R: &[u8], PK_seed: &[u8], PK_root: &[u8], M: &[&[u8]], out: &mut [u8]) {
+        let mut h_msg = Self::H_msg_begin(R, PK_seed, PK_root);
+        for part in M {
+            Self::H_msg_absorb(&mut h_msg, part);
+        }
+        Self::H_msg_finish(&mut h_msg, R, PK_seed, out);
+    }
 }
 
 /* -------------------------------------------------------------------------------------------- */
@@ -95,6 +111,7 @@ impl Shake {
 impl HashSuite for Shake {
     type Ctx = SHAKE256;
     type Tl = SHAKE256;
+    type HMsg = SHAKE256;
 
     fn new_ctx(PK_seed: &[u8]) -> SHAKE256 {
         let mut shake = SHAKE256::new();
@@ -144,15 +161,20 @@ impl HashSuite for Shake {
     }
 
     /// H_msg(𝑅, PK.seed, PK.root, 𝑀) = SHAKE256(𝑅 ∥ PK.seed ∥ PK.root ∥ 𝑀, 8𝑚)
-    fn H_msg(R: &[u8], PK_seed: &[u8], PK_root: &[u8], M: &[&[u8]], out: &mut [u8]) {
+    fn H_msg_begin(R: &[u8], PK_seed: &[u8], PK_root: &[u8]) -> SHAKE256 {
         let mut shake = SHAKE256::new();
         shake.do_update(R);
         shake.do_update(PK_seed);
         shake.do_update(PK_root);
-        for part in M {
-            shake.do_update(part);
-        }
-        shake.finish_xof_into(&finish_token(), out);
+        shake
+    }
+
+    fn H_msg_absorb(h_msg: &mut SHAKE256, M: &[u8]) {
+        h_msg.do_update(M);
+    }
+
+    fn H_msg_finish(h_msg: &mut SHAKE256, _R: &[u8], _PK_seed: &[u8], out: &mut [u8]) {
+        h_msg.finish_xof_into(&finish_token(), out);
     }
 }
 
@@ -224,11 +246,20 @@ fn sha2_prf_msg<D, const MAC_LEN: usize>(
 }
 
 /// H_msg(𝑅, PK.seed, PK.root, 𝑀) = MGF1-D(𝑅 ∥ PK.seed ∥ D(𝑅 ∥ PK.seed ∥ PK.root ∥ 𝑀), 𝑚).
-fn sha2_h_msg<D: HashOneShot + HashAlgParams>(
+/// The inner hash, begun: D after 𝑅 ∥ PK.seed ∥ PK.root.
+fn sha2_h_msg_begin<D: HashOneShot + HashAlgParams>(R: &[u8], PK_seed: &[u8], PK_root: &[u8]) -> D {
+    let mut hash = D::default();
+    hash.do_update(R);
+    hash.do_update(PK_seed);
+    hash.do_update(PK_root);
+    hash
+}
+
+/// The inner hash ended, and MGF1 over 𝑅 ∥ PK.seed ∥ its output.
+fn sha2_h_msg_finish<D: HashOneShot + HashAlgParams>(
+    hash: &mut D,
     R: &[u8],
     PK_seed: &[u8],
-    PK_root: &[u8],
-    M: &[&[u8]],
     out: &mut [u8],
 ) {
     let n = R.len();
@@ -238,15 +269,8 @@ fn sha2_h_msg<D: HashOneShot + HashAlgParams>(
     let mut mgf_seed = Secret::<[u8; 2 * MAX_N + MAX_SHA2_OUTPUT_LEN]>::new();
     mgf_seed[..n].copy_from_slice(R);
     mgf_seed[n..2 * n].copy_from_slice(PK_seed);
-    let mut hash = D::default();
-    hash.do_update(R);
-    hash.do_update(PK_seed);
-    hash.do_update(PK_root);
-    for part in M {
-        hash.do_update(part);
-    }
     let seed_len = 2 * n + D::OUTPUT_LEN;
-    hash.do_final_out(&mut mgf_seed[2 * n..seed_len]);
+    hash.finish_into(&finish_token(), &mut mgf_seed[2 * n..seed_len]);
     mgf1::<D>(&mgf_seed[..seed_len], out);
 }
 
@@ -261,6 +285,7 @@ impl sealed::Sealed for Sha2Cat1 {}
 impl HashSuite for Sha2Cat1 {
     type Ctx = SHA256;
     type Tl = SHA256;
+    type HMsg = SHA256;
 
     fn new_ctx(PK_seed: &[u8]) -> SHA256 {
         sha2_ctx::<SHA256>(PK_seed)
@@ -301,8 +326,16 @@ impl HashSuite for Sha2Cat1 {
 
     /// H_msg(𝑅, PK.seed, PK.root, 𝑀) =
     /// MGF1-SHA-256(𝑅 ∥ PK.seed ∥ SHA-256(𝑅 ∥ PK.seed ∥ PK.root ∥ 𝑀), 𝑚)
-    fn H_msg(R: &[u8], PK_seed: &[u8], PK_root: &[u8], M: &[&[u8]], out: &mut [u8]) {
-        sha2_h_msg::<SHA256>(R, PK_seed, PK_root, M, out);
+    fn H_msg_begin(R: &[u8], PK_seed: &[u8], PK_root: &[u8]) -> SHA256 {
+        sha2_h_msg_begin(R, PK_seed, PK_root)
+    }
+
+    fn H_msg_absorb(h_msg: &mut SHA256, M: &[u8]) {
+        h_msg.do_update(M);
+    }
+
+    fn H_msg_finish(h_msg: &mut SHA256, R: &[u8], PK_seed: &[u8], out: &mut [u8]) {
+        sha2_h_msg_finish(h_msg, R, PK_seed, out);
     }
 }
 
@@ -326,6 +359,7 @@ pub struct Sha2Cat3_5Ctx {
 impl HashSuite for Sha2Cat3_5 {
     type Ctx = Sha2Cat3_5Ctx;
     type Tl = SHA512;
+    type HMsg = SHA512;
 
     fn new_ctx(PK_seed: &[u8]) -> Sha2Cat3_5Ctx {
         Sha2Cat3_5Ctx { sha256: sha2_ctx::<SHA256>(PK_seed), sha512: sha2_ctx::<SHA512>(PK_seed) }
@@ -366,8 +400,16 @@ impl HashSuite for Sha2Cat3_5 {
 
     /// H_msg(𝑅, PK.seed, PK.root, 𝑀) =
     /// MGF1-SHA-512(𝑅 ∥ PK.seed ∥ SHA-512(𝑅 ∥ PK.seed ∥ PK.root ∥ 𝑀), 𝑚)
-    fn H_msg(R: &[u8], PK_seed: &[u8], PK_root: &[u8], M: &[&[u8]], out: &mut [u8]) {
-        sha2_h_msg::<SHA512>(R, PK_seed, PK_root, M, out);
+    fn H_msg_begin(R: &[u8], PK_seed: &[u8], PK_root: &[u8]) -> SHA512 {
+        sha2_h_msg_begin(R, PK_seed, PK_root)
+    }
+
+    fn H_msg_absorb(h_msg: &mut SHA512, M: &[u8]) {
+        h_msg.do_update(M);
+    }
+
+    fn H_msg_finish(h_msg: &mut SHA512, R: &[u8], PK_seed: &[u8], out: &mut [u8]) {
+        sha2_h_msg_finish(h_msg, R, PK_seed, out);
     }
 }
 

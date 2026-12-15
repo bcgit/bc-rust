@@ -9,7 +9,7 @@ use core::marker::PhantomData;
 use crate::asn1::{Encode, Error, ErrorKind, OID, encode_to_slice};
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{
-    DeterministicOneShotSigningKey, DeterministicSigningKey, SigningKey,
+    DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey, SigningKey,
 };
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, RNG, SignatureSigner};
 
@@ -437,15 +437,116 @@ where
     }
 
     /// [`ErrorKind::InsufficientSize`] with what was needed if the scratch did not hold
-    /// what was signed.
+    /// what was signed, or with the longest value's length if `out` is shorter than that,
+    /// which is asked before signing.
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
         let required = self.len;
         let message = self
             .message
             .get(..required)
             .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let required = A::MAX_SIGNATURE_VALUE_LEN;
+        if out.len() < required {
+            return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
+        }
         let mut signature = [0u8; SIG_LEN];
         self.sk.sign_deterministic_out(message, A::no_context(), &mut signature)?;
+        A::signature_value_out(&signature, out)
+    }
+}
+
+/// A [`ContentSigner`] over a key that signs a whole message and draws from an RNG as it
+/// does, for an algorithm that cannot take its message in pieces, as SLH-DSA cannot: as
+/// [`OneShotKeySigner`], with the RNG. `scratch` must hold everything the structure signs;
+/// [`SLHDSAKeyVerifierProvider`](crate::operator::slhdsa::SLHDSAKeyVerifierProvider) has an
+/// example.
+pub struct RandomizedOneShotKeySigner<'k, 'b, A, K, const SIG_LEN: usize>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+    K: OneShotSigningKey<A, SIG_LEN>,
+{
+    sk: &'k K,
+    rng: &'b mut dyn RNG,
+    message: Scratch<'b>,
+    /// What has been given, which is more than `message` holds once it has overflowed.
+    len: usize,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, 'b, A, K, const SIG_LEN: usize> RandomizedOneShotKeySigner<'k, 'b, A, K, SIG_LEN>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+    K: OneShotSigningKey<A, SIG_LEN>,
+{
+    /// A signer over `sk` that gathers what it signs in `scratch` and draws from `rng`
+    /// when it signs.
+    pub fn new(sk: &'k K, rng: &'b mut dyn RNG, scratch: &'b mut [u8]) -> Self {
+        let message = Scratch::Fixed(scratch);
+        RandomizedOneShotKeySigner { sk, rng, message, len: 0, _algorithm: PhantomData }
+    }
+
+    /// As [`new`](Self::new), gathering what it signs at the front of a `Vec` that is
+    /// lengthened as it needs: an empty one will do.
+    #[cfg(feature = "alloc")]
+    pub fn new_vec_backed(
+        sk: &'k K,
+        rng: &'b mut dyn RNG,
+        scratch: &'b mut alloc::vec::Vec<u8>,
+    ) -> Self {
+        let message = Scratch::Growing(scratch);
+        RandomizedOneShotKeySigner { sk, rng, message, len: 0, _algorithm: PhantomData }
+    }
+}
+
+impl<A, K, const SIG_LEN: usize> ContentSigner for RandomizedOneShotKeySigner<'_, '_, A, K, SIG_LEN>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+    K: OneShotSigningKey<A, SIG_LEN>,
+{
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+        A::digest_algorithm_identifier()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PKIXError> {
+        Ok(digest_out::<A::Digest>(content, out))
+    }
+
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        A::algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        A::MAX_SIGNATURE_VALUE_LEN
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.message.reserve(self.len, data.len());
+        let end = self.len.saturating_add(data.len());
+        if let Some(to) = self.message.get_mut(self.len..end) {
+            to.copy_from_slice(data);
+        }
+        self.len = end;
+    }
+
+    /// [`ErrorKind::InsufficientSize`] with what was needed if the scratch did not hold
+    /// what was signed, or with the longest value's length if `out` is shorter than that,
+    /// which is asked before signing.
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        let required = self.len;
+        let message = self
+            .message
+            .get(..required)
+            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+        let required = A::MAX_SIGNATURE_VALUE_LEN;
+        if out.len() < required {
+            return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
+        }
+        let mut signature = [0u8; SIG_LEN];
+        self.sk.sign_out(message, A::no_context(), self.rng, &mut signature)?;
         A::signature_value_out(&signature, out)
     }
 }

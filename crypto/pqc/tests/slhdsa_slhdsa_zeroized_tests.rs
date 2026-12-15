@@ -7,8 +7,8 @@ use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicPreHashSigningKey, DeterministicSigningKey,
-    OneShotSigningKey, OneShotVerifyingKey, PreHashSigningKey, PreHashVerifyingKey, SigningKey,
-    VerifyingKey,
+    OneShotSigningKey, OneShotVerifyingKey, PreHashSigningKey, PreHashVerifyingKey,
+    SignatureFirstVerifyingKey, SigningKey, VerifyingKey,
 };
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
@@ -77,6 +77,7 @@ fn check_pk_refused(pk: &PK) {
     sk.as_prehash::<SHA256>().sign_ph_deterministic_out(&[0u8; 32], &[], &mut ph_sig).unwrap();
 
     assert!(refused(pk.verify(b"m", &[], &sig)));
+    assert!(refused(pk.create_verifier_for(&sig, &[])));
     let ph = pk.as_prehash::<SHA256>();
     assert!(refused(ph.create_verifier(&[])));
     assert!(refused(ph.verify(b"m", &[], &sig)));

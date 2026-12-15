@@ -46,8 +46,11 @@
 //! ```
 //!
 //! Keys are encoded with `bouncycastle_core::traits::{PublicKey, PrivateKey}`, and a pair can be
-//! checked with [`SLHDSATrait::keypair_consistency_check`]. The pre-hash form is on the
-//! [`hash_slhdsa`] page.
+//! checked with [`SLHDSATrait::keypair_consistency_check`]. A verifier that has the signature
+//! before the message takes the message in pieces, the public key being a
+//! [`SignatureFirstVerifyingKey`](bouncycastle_core::signature_key::SignatureFirstVerifyingKey);
+//! signing reads the message twice and cannot. The pre-hash form is on the [`hash_slhdsa`]
+//! page.
 //!
 //! # Memory Usage
 //!
@@ -152,7 +155,7 @@ pub use hash_slhdsa::{
 };
 pub use hash_slhdsa::{HashSLHDSASigner, HashSLHDSAVerifier};
 pub use params::{PrivateKeyLen, PublicKeyLen, SignatureLen};
-pub use slhdsa::{SLHDSA, SLHDSATrait};
+pub use slhdsa::{SLHDSA, SLHDSATrait, SLHDSAVerifier};
 pub use slhdsa::{
     SLHDSA_SHA2_128f, SLHDSA_SHA2_128s, SLHDSA_SHA2_192f, SLHDSA_SHA2_192s, SLHDSA_SHA2_256f,
     SLHDSA_SHA2_256s, SLHDSA_SHAKE_128f, SLHDSA_SHAKE_128s, SLHDSA_SHAKE_192f, SLHDSA_SHAKE_192s,

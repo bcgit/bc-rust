@@ -1,7 +1,8 @@
 //! Pure SLH-DSA (FIPS 205, Algorithms 22 and 24) through the framework's one-shot suites, and
 //! what is particular to it: 𝑀′'s domain separator and context, and the key-pair check.
 //!
-//! SLH-DSA cannot stream, so its keys implement the one-shot roles alone. The suites run over the
+//! SLH-DSA signing cannot stream, so its keys implement the one-shot roles alone, and the public
+//! key adds a verifier made from the signature. The suites run over the
 //! six fast `f` sets, since the role code is generic over the set; every set's signing and
 //! verifying is pinned by the vectors in `slhdsa_slhdsa_bc-test-data.rs`. Wycheproof has no
 //! SLH-DSA vectors at the commit the workflows pin, so there is no Wycheproof suite.
@@ -10,8 +11,11 @@ use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, OneShotSigningKey, OneShotVerifyingKey,
+    SignatureFirstVerifyingKey,
 };
-use bouncycastle_core::traits::{Algorithm, AlgorithmOID, KeyPairGenerator};
+use bouncycastle_core::traits::{
+    Algorithm, AlgorithmOID, KeyPairGenerator, SignatureFirstVerifier,
+};
 use bouncycastle_core_test_framework::signature::TestFrameworkSignature;
 use bouncycastle_pqc::slhdsa::hazmat::{InternalSigningKey, InternalVerifyingKey};
 use bouncycastle_pqc::slhdsa::*;
@@ -28,6 +32,10 @@ mod core_framework_one_shots {
                 let keygen = || <$A>::keygen(&mut DefaultRNG::default());
                 tf.test_one_shot_signature::<$A, _, _, $SIG_LEN>(keygen, false);
                 tf.test_deterministic_one_shot_signature::<$A, _, _, $SIG_LEN>(keygen, false);
+                let (pk, sk) = keygen().unwrap();
+                tf.test_signature_first_verifier::<$A, _, $SIG_LEN>(&pk, |msg, ctx| {
+                    sk.sign_deterministic(msg, ctx).unwrap()
+                });
             }
         )*};
     }
@@ -97,6 +105,71 @@ fn test_signature_length_is_checked() {
         let mut bad = sig.to_vec();
         bad.resize(len, 0);
         assert!(matches!(pk.verify(b"m", &[], &bad), Err(SignatureError::LengthError(_))));
+    }
+}
+
+/// The verifier made from the signature agrees with the one-shot, however the message is cut, on
+/// each hash instantiation: SHAKE, SHA2 for category 1 and SHA2 for categories 3 and 5.
+mod verifier_for {
+    use super::*;
+    macro_rules! tests {
+        ($($t:ident: $A:ty;)*) => {$(
+            #[test]
+            fn $t() {
+                let (pk, sk) = <$A>::keygen(&mut DefaultRNG::default()).unwrap();
+                let msg: Vec<u8> = (0u8..=200).collect();
+                let sig = sk.sign_deterministic(&msg, b"ctx").unwrap();
+                pk.verify(&msg, b"ctx", &sig).unwrap();
+                for cut in [0, 1, 64, 128, 200, 201] {
+                    let mut verifier = pk.create_verifier_for(&sig, b"ctx").unwrap();
+                    verifier.do_update(&msg[..cut]);
+                    verifier.do_update(&msg[cut..]);
+                    verifier.do_verify_final().unwrap();
+                }
+                let failed = Err(SignatureError::SignatureVerificationFailed);
+                // Another message, a message cut short, another context, another signature.
+                let mut verifier = pk.create_verifier_for(&sig, b"ctx").unwrap();
+                verifier.do_update(&msg[1..]);
+                assert_eq!(verifier.do_verify_final(), failed);
+                let mut verifier = pk.create_verifier_for(&sig, b"ctx").unwrap();
+                verifier.do_update(&msg[..200]);
+                assert_eq!(verifier.do_verify_final(), failed);
+                let mut verifier = pk.create_verifier_for(&sig, b"cty").unwrap();
+                verifier.do_update(&msg);
+                assert_eq!(verifier.do_verify_final(), failed);
+                for at in [0, sig.len() / 2, sig.len() - 1] {
+                    let mut bad = sig;
+                    bad[at] ^= 1;
+                    let mut verifier = pk.create_verifier_for(&bad, b"ctx").unwrap();
+                    verifier.do_update(&msg);
+                    assert_eq!(verifier.do_verify_final(), failed);
+                }
+            }
+        )*};
+    }
+    tests! {
+        sha2_128f: SLHDSA_SHA2_128f;
+        sha2_192f: SLHDSA_SHA2_192f;
+        shake_128f: SLHDSA_SHAKE_128f;
+    }
+}
+
+/// The verifier is refused what the one-shot refuses: a context over 255 bytes and a signature
+/// of another length.
+#[test]
+fn test_verifier_for_checks_context_and_length() {
+    let (pk, sk) = keypair();
+    let sig = sk.sign_deterministic(b"m", &[0x5Au8; 255]).unwrap();
+    let mut verifier = pk.create_verifier_for(&sig, &[0x5Au8; 255]).unwrap();
+    verifier.do_update(b"m");
+    verifier.do_verify_final().unwrap();
+    let long = pk.create_verifier_for(&sig, &[0x5Au8; 256]);
+    assert!(matches!(long, Err(SignatureError::LengthError(_))));
+    for len in [0, SLHDSA_SHA2_128f_SIG_LEN - 1, SLHDSA_SHA2_128f_SIG_LEN + 1] {
+        let mut bad = sig.to_vec();
+        bad.resize(len, 0);
+        let refused = pk.create_verifier_for(&bad, &[]);
+        assert!(matches!(refused, Err(SignatureError::LengthError(_))));
     }
 }
 
