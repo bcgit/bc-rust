@@ -312,21 +312,42 @@ where
 /// is not NIST's syntax and does not say: OpenSSL does so for both segment sizes. Such an
 /// identifier is taken as 128-bit segments by [`new`](Self::new), as Bouncy Castle Java
 /// takes it, and as 8-bit segments by [`bare_iv_as_cfb8`](Self::bare_iv_as_cfb8).
+///
+/// As the [`InputAEADDecryptorProvider`] for AES-GCM it takes the tag's length from
+/// `aes-ICVlen`, which nothing in the message authenticates, so a tag can be cut down to the
+/// shortest the provider accepts by whoever carries the message: 12 octets, RFC 5084's
+/// default, unless [`with_min_gcm_tag_len`](Self::with_min_gcm_tag_len) asks for more.
 pub struct AESInputDecryptorProvider {
     bare_iv_cfb: AESMode,
+    min_gcm_tag_len: usize,
 }
 
 impl AESInputDecryptorProvider {
     /// The provider, reading `id-aes*-CFB` with a bare IV as 128-bit segments.
     pub const fn new() -> Self {
-        AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB }
+        AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB, min_gcm_tag_len: MIN_GCM_TAG_LEN }
     }
 
     /// The provider, reading `id-aes*-CFB` with a bare IV as 8-bit segments.
     pub const fn bare_iv_as_cfb8() -> Self {
-        AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB8 }
+        AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB8, min_gcm_tag_len: MIN_GCM_TAG_LEN }
+    }
+
+    /// The provider refusing an AES-GCM tag of fewer than `octets`, as
+    /// [`PKIXError::AlgorithmMismatch`]: 16 for a recipient whose senders write the whole
+    /// tag. SP 800-38D Section 5.2.1.2 has "A single, fixed value for t from among the
+    /// supported choices shall be associated with each key", and it is the sender that
+    /// chose it. Fewer than 12 is 12, and more than 16 refuses every message.
+    #[must_use]
+    pub const fn with_min_gcm_tag_len(mut self, octets: usize) -> Self {
+        self.min_gcm_tag_len = if octets > MIN_GCM_TAG_LEN { octets } else { MIN_GCM_TAG_LEN };
+        self
     }
 }
+
+/// The shortest tag `AES-GCM-ICVlen ::= INTEGER (12 | 13 | 14 | 15 | 16)` has (RFC 5084
+/// Section 3.2).
+const MIN_GCM_TAG_LEN: usize = 12;
 
 impl Default for AESInputDecryptorProvider {
     fn default() -> Self {
@@ -626,8 +647,8 @@ pub struct AES_GCMInputDecryptor<'k> {
 }
 
 /// AES-GCM at the three key lengths, with a 12-octet nonce, the one length the GCM here
-/// takes, and a tag of 12 to 16 octets. A nonce of another length is
-/// [`PKIXError::AlgorithmMismatch`].
+/// takes, and a tag of the provider's least length to 16 octets. A nonce or a tag of another
+/// length is [`PKIXError::AlgorithmMismatch`].
 impl InputAEADDecryptorProvider for AESInputDecryptorProvider {
     type Decryptor<'k> = AES_GCMInputDecryptor<'k>;
 
@@ -656,7 +677,7 @@ impl InputAEADDecryptorProvider for AESInputDecryptorProvider {
         let nonce: [u8; GCM_NONCE_LEN] =
             parameters.aes_nonce.as_bytes().try_into().map_err(|_| PKIXError::AlgorithmMismatch)?;
         let tag_len = usize::from(parameters.aes_icv_len);
-        if !(12..=16).contains(&tag_len) {
+        if !(self.min_gcm_tag_len..=GCM_TAG_LEN).contains(&tag_len) {
             return Err(PKIXError::AlgorithmMismatch);
         }
         if key.len() != key_len {
