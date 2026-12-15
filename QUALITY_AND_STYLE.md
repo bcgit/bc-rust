@@ -241,10 +241,6 @@ have, the algorithm names the type, and a value that could only be ignored or re
   a named alias for the next most common, so that the common cases have no numbers to order: `AES128Key<CCM>`,
   `AES128Key<CCM_8>`, and `CCM<13, 8>` only where a protocol asks for it.
 
-The signing methods take the message, then the context, then the RNG, then an output buffer: `sign(msg, ctx, rng)`,
-`sign_out(msg, ctx, rng, out)`, `create_signer(ctx, rng)`, `sign_mu(mu, rng)`. (The cipher, MAC and KEM key roles take
-the RNG first: `encrypt(rng, ..)`, `encaps(rng, params)`.)
-
 A primitive's public items are reached at its module, and the files under it are private layout:
 `bouncycastle_ec::ecdsa::ECDSAPrivateKey`, `bouncycastle_modexp::rsa::RSAPrivateKey`,
 `bouncycastle_digest::sha3::KMAC128Key`, not `ecdsa::keys::..`, `rsa::keys::..` or `sha3::kmac::..`; and a primitive
