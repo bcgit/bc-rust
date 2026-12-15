@@ -17,7 +17,7 @@ use bouncycastle_pkix::cmp::lightweight::{
 use bouncycastle_pkix::cmp::{
     CMPError, CertOrEncCert, CertRepMessage, CertResponse, CertifiedKeyPair, ErrorMsgContent,
     PKIBody, PKIFailureInfo, PKIHeader, PKIMessage, PKIMessageBuilder, PKIStatus, PKIStatusInfo,
-    Pvno,
+    PollRep, Pvno,
 };
 use bouncycastle_pkix::crmf::{CertReqMessages, CertReqMsg, CertReqMsgBuilder, CertTemplate};
 use bouncycastle_pkix::operator::mac::{PasswordBasedMACCalculator, PasswordMACVerifierProvider};
@@ -304,7 +304,28 @@ fn a_transaction_refuses_what_section_3_5_lists() {
         &mut bits,
     )
     .unwrap();
-    assert_eq!(unprotected(error), Ok(()));
+    assert_eq!(unprotected(error.clone()), Ok(()));
+    // Protected, the message's nonce is the one the next header returns; without
+    // protection the message leaves the transaction as it was.
+    let returned = |ee: &Transaction| {
+        let header = ee.header(Pvno::cmp2000, a.clone(), b.clone());
+        header.recip_nonce.map(|nonce| nonce.as_bytes().to_vec())
+    };
+    let mut protected = ee.clone();
+    with_message(answer(), error.clone(), |m| assert_eq!(protected.accept(m), Ok(())));
+    assert_eq!(returned(&protected), Some(vec![0x77; 16]));
+    let mut open = ee.clone();
+    let mut out = [0u8; 512];
+    let len = PKIMessageBuilder::new(answer(), error).encode_out(&mut out).unwrap();
+    assert_eq!(open.accept(&PKIMessage::from_der(&out[..len]).unwrap()), Ok(()));
+    assert_eq!(returned(&open), None);
+    // An error message that delays the response is not one of those (Section 4.4:
+    // "protection REQUIRED").
+    let info = PKIStatusInfo { status: PKIStatus::waiting, status_string: None, fail_info: None };
+    assert_eq!(
+        fail_info(unprotected(PKIBody::error(ErrorMsgContent::new(info)))),
+        PKIFailureInfo::badMessageCheck
+    );
 
     // The first request: the same header checks, and an identifier that fits.
     let first = |header: PKIHeader<'_>| {
@@ -496,6 +517,41 @@ fn a_delayed_response_answers_the_request_nonce() {
     assert_eq!(answer(&first_poll, waiting(), &mut ee), Ok(()));
     ee.renew_nonce_for_poll(&mut rng).unwrap();
     let second_poll = nonce_of(&ee);
+    // The request's nonce is for the final response: the first response again, a pollRep
+    // and a certificate response that waits are each refused under it, and leave it kept.
+    let poll_reps =
+        [PollRep { cert_req_id: Int::small(0), check_after: Int::small(1), reason: None }];
+    let waits = [CertResponse {
+        cert_req_id: Int::small(0),
+        status: PKIStatusInfo { status: PKIStatus::waiting, status_string: None, fail_info: None },
+        certified_key_pair: None,
+        rsp_info: None,
+    }];
+    // One response of two that waits.
+    let granted =
+        PKIStatusInfo { status: PKIStatus::accepted, status_string: None, fail_info: None };
+    let mixed = [
+        CertResponse {
+            cert_req_id: Int::small(1),
+            status: granted,
+            certified_key_pair: None,
+            rsp_info: None,
+        },
+        waits[0].clone(),
+    ];
+    let delaying = [
+        waiting(),
+        PKIBody::pollRep(SequenceOf::from_slice(&poll_reps)),
+        PKIBody::ip(CertRepMessage { ca_pubs: None, response: SequenceOf::from_slice(&waits) }),
+        PKIBody::cp(CertRepMessage { ca_pubs: None, response: SequenceOf::from_slice(&mixed) }),
+    ];
+    for body in delaying {
+        assert_eq!(
+            fail_info(answer(&request_nonce, body.clone(), &mut ee)),
+            PKIFailureInfo::badRecipientNonce
+        );
+        assert_eq!(answer(&second_poll, body, &mut ee.clone()), Ok(()));
+    }
     assert_eq!(
         fail_info(answer(&first_poll, waiting(), &mut ee)),
         PKIFailureInfo::badRecipientNonce
@@ -508,6 +564,34 @@ fn a_delayed_response_answers_the_request_nonce() {
         PKIFailureInfo::badRecipientNonce
     );
     assert_eq!(answer(&second_poll, PKIBody::pkiconf(Null), &mut ee), Ok(()));
+
+    // A final response under the last poll's nonce spends the request's nonce as well, so
+    // a later delay in the operation keeps the nonce of the request it delays.
+    let mut other = Transaction::start(&mut rng).unwrap();
+    let other_id = other.transaction_id().to_vec();
+    let answer_other = |recip: &[u8], body: PKIBody<'_>, ee: &mut Transaction| {
+        let header = PKIHeader::new(Pvno::cmp2000, b.clone(), a.clone())
+            .with_transaction_id(&other_id)
+            .with_sender_nonce(&[0x55; 16])
+            .with_recip_nonce(recip);
+        let mut result = None;
+        with_message(header, body, |m| result = Some(ee.accept(m)));
+        result.unwrap()
+    };
+    let request = nonce_of(&other);
+    assert_eq!(answer_other(&request, waiting(), &mut other), Ok(()));
+    other.renew_nonce_for_poll(&mut rng).unwrap();
+    let poll = nonce_of(&other);
+    assert_eq!(answer_other(&poll, PKIBody::pkiconf(Null), &mut other), Ok(()));
+    assert_eq!(
+        fail_info(answer_other(&request, PKIBody::pkiconf(Null), &mut other)),
+        PKIFailureInfo::badRecipientNonce
+    );
+    other.renew_nonce(&mut rng).unwrap();
+    let confirmation = nonce_of(&other);
+    assert_eq!(answer_other(&confirmation, waiting(), &mut other), Ok(()));
+    other.renew_nonce_for_poll(&mut rng).unwrap();
+    assert_eq!(answer_other(&confirmation, PKIBody::pkiconf(Null), &mut other), Ok(()));
 
     // Without a poll, a renewed nonce forgets the old one.
     ee.renew_nonce(&mut rng).unwrap();

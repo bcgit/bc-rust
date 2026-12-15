@@ -75,11 +75,27 @@ fn check_header(message: &PKIMessage<'_>) -> Result<PeerValue, CMPError> {
     let nonce = PeerValue::new(nonce)
         .ok_or(refused(PKIFailureInfo::badSenderNonce, "the senderNonce is too long"))?;
     // "Messages without protection MUST be rejected except for error messages as described
-    // in Section 3.6.4."
-    if !message.is_protected() && !matches!(message.body(), PKIBody::error(_)) {
+    // in Section 3.6.4.", whose status "MUST have the value "rejection"". A response with
+    // status "waiting" is Section 4.4's, which has "protection REQUIRED".
+    let negative = matches!(message.body(), PKIBody::error(_)) && !delays(message.body());
+    if !message.is_protected() && !negative {
         return Err(refused(PKIFailureInfo::badMessageCheck, "no protection"));
     }
     Ok(nonce)
+}
+
+/// Whether `body` says the response is not there yet (Section 4.4): a status of `waiting`
+/// in an error message or in a response to a certificate request, or a `pollRep`.
+fn delays(body: &PKIBody<'_>) -> bool {
+    match body {
+        PKIBody::pollRep(_) => true,
+        PKIBody::error(error) => error.pki_status_info.status == PKIStatus::waiting,
+        PKIBody::ip(reply) | PKIBody::cp(reply) | PKIBody::kup(reply) => reply
+            .response
+            .iter()
+            .any(|response| response.is_ok_and(|r| r.status.status == PKIStatus::waiting)),
+        _ => false,
+    }
 }
 
 /// The identifier and nonces of one PKI management operation (RFC 9483 Section 3.1), on
@@ -177,10 +193,12 @@ impl Transaction {
     /// Checks a message received in this operation against RFC 9483 Section 3.5, after its
     /// protection has verified: the version, that the transaction identifier is this
     /// operation's, the sender's nonce, that `recipNonce` is the `senderNonce` of this
-    /// side's last message or of the request kept by
-    /// [`renew_nonce_for_poll`](Self::renew_nonce_for_poll), and that the message is
-    /// protected unless it is an error message. Its `senderNonce` is kept for the next
-    /// header. A message that is refused changes nothing.
+    /// side's last message or, for a message that does not delay the response again, of the
+    /// request kept by [`renew_nonce_for_poll`](Self::renew_nonce_for_poll), and that the
+    /// message is protected unless it is an error message that reports a failure. Its
+    /// `senderNonce` is kept for the next header. A message that is refused changes
+    /// nothing, and nor does an error message without protection, which anyone may have
+    /// sent.
     ///
     /// # Errors
     /// [`CMPError::Validation`] with the failure bit the profile names.
@@ -195,13 +213,22 @@ impl Transaction {
         // message ... (failInfo bit: badRecipientNonce)"
         // "... or equal the senderNonce of the most recent request message for which the
         // response was delayed, in case of delayed delivery as specified in Section 4.4."
+        // That nonce is for "checking the recipNonce of the final response": a message
+        // that delays again answers the poll before it.
         let recip_nonce = header.recip_nonce.as_ref().map(OctetString::as_bytes);
         let delayed = self.delayed_nonce.as_ref().map(|nonce| &nonce[..]);
-        if recip_nonce == Some(&self.sender_nonce[..]) {
-        } else if recip_nonce.is_some() && recip_nonce == delayed {
-            self.delayed_nonce = None;
-        } else {
+        let delays = delays(message.body());
+        let answers_last = recip_nonce == Some(&self.sender_nonce[..]);
+        let answers_delayed = !delays && recip_nonce.is_some() && recip_nonce == delayed;
+        if !answers_last && !answers_delayed {
             return Err(refused(PKIFailureInfo::badRecipientNonce, "the recipNonce is another"));
+        }
+        if !message.is_protected() {
+            return Ok(());
+        }
+        // The final response has come, under either nonce.
+        if !delays {
+            self.delayed_nonce = None;
         }
         self.peer_nonce = Some(peer_nonce);
         Ok(())
