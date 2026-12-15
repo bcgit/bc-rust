@@ -1,6 +1,7 @@
 //! The RFC 5280 extensions of Sections 4.2.1, 4.2.2 and 5.2 and the `GeneralName` forms: a
 //! certificate and a CRL OpenSSL 3.0 wrote with every one of them are read, the same values
 //! built here encode to the same octets, and what the profile forbids is refused.
+#![cfg(feature = "alloc")]
 
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{

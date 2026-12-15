@@ -1,5 +1,6 @@
 //! The `Vec` forms of encoding: `asn1::encode_to_vec`, a certificate's and its signed
 //! part's `encode`, and a `SubjectPublicKeyInfo` read from DER and written back.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;

@@ -2,6 +2,7 @@
 //! ECDSA P-256 certificates issued by CAs whose keys are not in the set, an RSA one, and a
 //! self-signed ECDSA brainpoolP384r1 one, which verifies. Every one decodes and re-encodes to
 //! its input.
+#![cfg(feature = "ecdsa")]
 
 #[path = "x509_common/mod.rs"]
 mod common;

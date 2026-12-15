@@ -1,7 +1,7 @@
 //! Interoperation with bc-java's `org.bouncycastle.tsp.ers`, both ways, when
 //! `BC_JAVA_CLASSPATH` names its provider, util and pkix jars and `java` (11 or later,
 //! which runs a source file) is on the path (`tests/bc_java/ErsInterop.java`).
-#![cfg(feature = "ecdsa")]
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 #[path = "ber_common/mod.rs"]
 mod ber_common;

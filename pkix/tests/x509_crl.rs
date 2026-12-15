@@ -2,6 +2,7 @@
 //! -gencrl`, one certificate revoked with `-crl_reason keyCompromise`) is read and verified
 //! under its CA's certificate, the builder writes the same TBSCertList, and what must be
 //! refused is.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;

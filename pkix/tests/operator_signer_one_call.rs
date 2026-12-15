@@ -1,4 +1,5 @@
 //! A `ContentSigner` signs a whole message in one call, as its update and final do.
+#![cfg(all(feature = "alloc", feature = "eddsa"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;

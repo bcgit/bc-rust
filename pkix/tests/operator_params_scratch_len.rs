@@ -1,5 +1,6 @@
 //! `params_scratch_len` serves every password-based operator that encodes its parameters
 //! into a scratch, and their `new_vec_backed` forms make the same operators.
+#![cfg(all(feature = "alloc", feature = "pbe"))]
 
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::operator::mac::{

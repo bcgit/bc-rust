@@ -3,6 +3,7 @@
 //! Responses OpenSSL 3.0.13 made are embedded and read here, each against its query. The
 //! other direction, and a live exchange, need the `openssl` program: those tests run it when
 //! it is installed and are skipped, with a note, when it is not.
+#![cfg(all(feature = "ecdsa", feature = "rsa"))]
 
 #[path = "tsp_common/mod.rs"]
 mod common;

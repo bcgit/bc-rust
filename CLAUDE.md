@@ -387,7 +387,9 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
   --no-default-features`, and again with `--features alloc`, for each `#![no_std]` library crate
   under `crypto/` and for `pkix` (host target, so it catches a use of `std`, or of `alloc` outside
-  the feature, but not a bare-metal link), `pkix` again with each of its features alone,
+  the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s unit and integration tests with no
+  feature and with `alloc` alone (each test file and example names the features it uses, in its
+  `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests (the vector suites need bc-test-data, which that job does not check out); then
@@ -417,7 +419,8 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
 - `no-std.yml`: the bare-metal build check on **nightly** with `rust-src`: `cargo check -Zbuild-std=core
   --target thumbv6m-none-eabi --no-default-features` on the nine library crates, `pkix` and the umbrella, which
   fails on a use of `std` or of an allocator, since `-Zbuild-std=core` builds no `alloc`, and on a path to
-  `getrandom`, which has no backend for that target.
+  `getrandom`, which has no backend for that target; then `pkix` again with its algorithm features on, which the
+  first build leaves out.
 - `oaep-ct.yml`: `dev_scripts/check_oaep_ct.sh` with valgrind and **nightly** `rust-src`: runs
   `dev_scripts/oaep_ct_harness` (the EME-OAEP decode, included by path) under memcheck with the encoded
   message undefined, with a variable-time control, and greps its thumbv6m and riscv32i assembly for a

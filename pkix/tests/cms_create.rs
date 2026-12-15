@@ -1,5 +1,6 @@
 //! Messages made by `sign_data_out` parse back and verify, with the signer named either way and
 //! with or without its certificate; their shape matches the RFC 9882 examples'.
+#![cfg(all(feature = "ecdsa", feature = "mldsa"))]
 
 #[path = "cms_common/mod.rs"]
 mod common;

@@ -1,6 +1,6 @@
 //! `EncryptedPrivateKeyInfo` under PBES2: a key OpenSSL encrypted, the round trip, and what
 //! a decryptor refuses.
-#![cfg(feature = "pbe")]
+#![cfg(all(feature = "alloc", feature = "pbe"))]
 
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::PKIXError;

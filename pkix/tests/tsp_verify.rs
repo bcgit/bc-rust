@@ -2,6 +2,7 @@
 //! key usage of RFC 3161 Section 2.3, the signature, and the signing-certificate attributes
 //! of RFC 2634 Section 5.4 and RFC 5035, one refusal at a time. The tokens no TSA would
 //! issue are put together a TLV at a time.
+#![cfg(feature = "ecdsa")]
 
 #[path = "tsp_common/mod.rs"]
 mod common;

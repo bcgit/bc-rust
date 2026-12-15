@@ -1,6 +1,6 @@
 //! PKCS #12: RFC 9579's test vectors, files OpenSSL wrote, the round trip through the
 //! builders, and what a reader refuses.
-#![cfg(all(feature = "pbe", feature = "alloc"))]
+#![cfg(all(feature = "alloc", feature = "pbe"))]
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -604,6 +604,25 @@ fn pbes2_parameters_that_are_not_der_are_read() {
     let (mut expected, mut out) = ([0u8; 2048], [0u8; 2048]);
     let len = decryptor.decrypt_out(algorithm, ciphertext, &mut expected).unwrap();
     assert_eq!(decryptor.decrypt_out(&in_ber, ciphertext, &mut out), Ok(len));
+    assert_eq!(out, expected);
+    // The salt as a constructed string of one segment, which only the DER form reads:
+    // PBES2-params { { id-PBKDF2, { salt, ... } }, ... }, every length here in one octet.
+    let der = parameters.raw();
+    assert_eq!((der[2], der[4], der[5], der[15], der[17]), (0x30, 0x06, 9, 0x30, 0x04));
+    assert!(der[1] < 0x7E);
+    let mut constructed = der.to_vec();
+    constructed.splice(17..17, [0x24, der[18] + 2]);
+    for length in [1, 3, 16] {
+        constructed[length] += 2;
+    }
+    let with_segments = AlgorithmIdentifier {
+        algorithm: algorithm.algorithm.clone(),
+        parameters: Some(AlgorithmParameters::Unknown(
+            decode_from_slice(&constructed, &Config::BER).unwrap(),
+        )),
+    };
+    out.fill(0xAA);
+    assert_eq!(decryptor.decrypt_out(&with_segments, ciphertext, &mut out), Ok(len));
     assert_eq!(out, expected);
     // The iterations are counted, and the limit on them holds, as for DER.
     let limited = password.decryptor().with_max_iterations(2047);

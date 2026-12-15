@@ -3,6 +3,7 @@
 //! the CA's subjectPublicKeyInfo, which encodes back to the bytes it was read from; a
 //! certificate signed here verifies, here and under OpenSSL (when installed); and the
 //! refusals of the identifier and key forms.
+#![cfg(feature = "rsa")]
 
 #[path = "x509_common/mod.rs"]
 mod common;

@@ -6,6 +6,7 @@
 //! for the HKDF schemes: messages it built open here, and with `BC_JAVA_CLASSPATH` set to
 //! its provider, util and pkix jars it opens the ones built here
 //! (`tests/bc_java/CmsXdhInterop.java`).
+#![cfg(feature = "ecdh")]
 
 use std::process::Command;
 

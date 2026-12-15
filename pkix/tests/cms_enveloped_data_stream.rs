@@ -2,7 +2,7 @@
 //! lengths that cross every boundary, against the whole-buffer API, and against OpenSSL in
 //! both directions when it is installed.
 
-#![cfg(feature = "aes")]
+#![cfg(all(feature = "alloc", feature = "aes"))]
 
 use std::io::Write;
 use std::process::{Command, Stdio};

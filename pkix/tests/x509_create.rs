@@ -1,4 +1,5 @@
 //! Building certificates from values and reading them back.
+#![cfg(feature = "alloc")]
 
 #[path = "x509_common/mod.rs"]
 mod common;

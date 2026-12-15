@@ -3,6 +3,7 @@
 //! (RFC 5754 Section 3.2), and RSASSA-PSS with SHA-256, under `id-RSASSA-PSS` with its
 //! parameters (RFC 4056 Section 3: "signatureAlgorithm MUST contain id-RSASSA-PSS"), each
 //! verified, and refused over other content.
+#![cfg(feature = "rsa")]
 
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::{SHA256, SHA512};

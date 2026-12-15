@@ -2,6 +2,7 @@
 //! key-encryption-key recipient: messages built here open here, with and without
 //! authenticated attributes, and anything altered is refused with nothing released.
 //! `cms_rsa_oaep.rs` has the OpenSSL cross-checks and `cms_ml_kem.rs` RFC 9936's message.
+#![cfg(all(feature = "alloc", feature = "aes"))]
 
 #[path = "cms_common/mod.rs"]
 mod common;

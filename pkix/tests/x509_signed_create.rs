@@ -1,6 +1,7 @@
 //! Certificates signed with the workspace's keys: an ML-DSA-65 self-signed CA, an ECDSA P-256
 //! end entity it issues, an ECDSA P-256 self-signed certificate that OpenSSL (when installed)
 //! also reads and verifies, and the refusals of signing and verifying.
+#![cfg(all(feature = "ecdsa", feature = "mldsa"))]
 
 #[path = "x509_common/mod.rs"]
 mod common;

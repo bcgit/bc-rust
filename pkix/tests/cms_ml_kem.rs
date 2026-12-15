@@ -1,6 +1,7 @@
 //! CMS KEM recipients (RFC 9629) with ML-KEM (RFC 9936): the recipient information of RFC
 //! 9936 Appendix C yields the content-encryption key the appendix states, enveloped-data
 //! messages built here open here, and what must be refused is.
+#![cfg(all(feature = "ecdsa", feature = "mlkem"))]
 
 use bouncycastle_core::kem_key::DecapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};

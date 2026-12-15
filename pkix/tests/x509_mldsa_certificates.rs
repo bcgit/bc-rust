@@ -2,6 +2,7 @@
 //! parameter set): each decodes, verifies its self-signature with the key from its own
 //! subjectPublicKeyInfo, rebuilds from its parts to the same bytes, and fails to verify once
 //! a byte of the signature or of the signed part is changed.
+#![cfg(feature = "mldsa")]
 
 #[path = "x509_common/mod.rs"]
 mod common;

@@ -3,6 +3,7 @@
 //! Responses bc-java 1.88-SNAPSHOT made to `QUERY_1` as the fixtures' P-256 TSA are embedded
 //! and read here; with `BC_JAVA_CLASSPATH` set to its jars, responses made here are
 //! validated by it (`tests/bc_java/TspInterop.java`).
+#![cfg(feature = "ecdsa")]
 
 #[path = "tsp_common/mod.rs"]
 mod common;

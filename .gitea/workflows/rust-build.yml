@@ -67,6 +67,13 @@ jobs:
           cargo test -p bouncycastle-core --no-default-features
           cargo test -p bouncycastle-core --no-default-features --features alloc
 
+      # With its features off pkix has code of its own (the paths under `cfg(not(feature =
+      # "alloc"))`) that no other build runs. Its doc examples use the features and are not run.
+      - name: Test bouncycastle-pkix without default features
+        run: |
+          cargo test -p bouncycastle-pkix --no-default-features --lib --tests
+          cargo test -p bouncycastle-pkix --no-default-features --features alloc --lib --tests
+
       # bouncycastle-fips is a workspace member, so every workspace build and test turns on the
       # algorithm crates' `fips` features (see "Feature unification" in its crate docs), and the
       # workspace test run covers the self-tests and the gates. This step covers what that run

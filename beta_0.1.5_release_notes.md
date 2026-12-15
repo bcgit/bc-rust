@@ -148,7 +148,7 @@ Every change in this release, in the order it landed.
   encaps and decaps; with criterion benches and a stack harness in `mem_usage_benches`.
 * Ed25519 and Ed25519ph -- `bouncycastle-ed::ed25519`, the EdDSA signatures of RFC 8032 Section 5.1 (FIPS 186-5
   Section 7) on the signature roles: `Ed25519PrivateKey` and `Ed25519PublicKey` are keys of `Ed25519` (one-shot
-  roles only, no context), and `as_prehash()` on either gives the `Ed25519ph` key (streaming and one-shot, with a
+  roles, and verification in pieces given the signature first; no context), and `as_prehash()` on either gives the `Ed25519ph` key (streaming and one-shot, with a
   context).
   Verification is cofactored, and a decoded public key is validated in full, so one outside the prime-order subgroup
   is refused. `keygen` and `keygen_out` draw the key from the caller's RNG; checked against RFC 8032 Sections 7.1
@@ -159,7 +159,7 @@ Every change in this release, in the order it landed.
   `SignatureError::ComputationFault`, for a computed point that fails its own check.
 * Ed448 and Ed448ph -- `bouncycastle-ed::ed448`, the EdDSA signatures of RFC 8032 Section 5.2 (FIPS 186-5 Section 7)
   on the signature roles, in the shape of Ed25519's: `Ed448PrivateKey` and `Ed448PublicKey` are keys of `Ed448`
-  (one-shot roles only), and `as_prehash()` on either gives the `Ed448ph` key (streaming and one-shot). Both take a
+  (one-shot roles, and verification in pieces given the signature first), and `as_prehash()` on either gives the `Ed448ph` key (streaming and one-shot). Both take a
   context of up to 255 octets, which is where Ed448 differs from Ed25519. Verification is cofactored, a decoded
   public key is validated in full, and the one private key whose public key would be the neutral element is
   refused. Classed at 192 bits, `SecurityStrength` having no 224-bit level. Checked against RFC 8032 Sections 7.4
@@ -531,5 +531,8 @@ Every change in this release, in the order it landed.
 * `bouncycastle_core::traits::KeyPairGenerator`, implemented on every private key type that can be generated (ECDSA, ECC CDH, SM2 signing and encryption, Ed25519, Ed448, X25519, X448, RSA signature and key-establishment, ML-KEM and ML-DSA in both forms): `zeroized()`, `generate_out(rng, &mut sk)`, `pub_key()` and the provided `generate(rng)`, so `Ed25519PrivateKey::generate(&mut rng)` gives `(pk, sk)` for any algorithm. The EC keys' `pk()` and `derive_pk()` are renamed `pub_key()`, and the ECDSA and ECC CDH `DerivePublicKey` traits are removed; ML-KEM's borrowing `pk()` and ML-DSA's `derive_pk()` stay beside it.
 * A `prelude` module in `bouncycastle-core` and each family crate (`digest`, `symmetric`, `ec`, `pqc`, `modexp`, `hybrid`, `rng`, and so `bouncycastle::<family>::prelude`): `use bouncycastle_<family>::prelude::*;` brings every trait whose methods a caller calls into scope, imported as `_`, in place of the per-role trait imports.
 * RSA keys from the forms they are held in: `from_be` (public) and `from_be_crt` take big-endian integers of any length, with or without leading zeros, as PKCS#1, X.509 and JWK carry them; `from_primes` and `from_be_primes` build a private key from `p`, `q` and `e`, deriving `dP`, `dQ` and `qInv`. Each is on the components, the signature key types and the key-establishment key types.
-* SLH-DSA -- `bouncycastle_pqc::slhdsa`, FIPS 205's twelve parameter sets, pure and HashSLH-DSA, hedged and deterministic, on the one-shot signature roles (HashSLH-DSA also streaming), with the internal functions under `hazmat`, and keys generated through `KeyPairGenerator`; the `slhdsa-*` and `hash-slhdsa-*` CLI commands.
+* SLH-DSA -- `bouncycastle_pqc::slhdsa`, FIPS 205's twelve parameter sets, pure and HashSLH-DSA, hedged and deterministic, on the one-shot signature roles (HashSLH-DSA also streaming, and pure SLH-DSA verification in pieces given the signature first), with the internal functions under `hazmat`, and keys generated through `KeyPairGenerator`; the `slhdsa-*` and `hash-slhdsa-*` CLI commands.
 * `AnyStrength` is `bouncycastle_core::hazmat::AnyStrength`, still re-exported by the `mldsa`, `mldsa_lowmemory` and `slhdsa` `hazmat` modules (`mldsa_common::hazmat` is gone), and `weaker_of` is `SecurityStrength::weaker_of`; the `mldsa*` and `slhdsa-*` CLI commands refuse a flag given to an action that does not read it.
+* `RNG::add_seed_keymaterial` is removed from the trait: no library code called it, and only the Hash_DRBG did anything with it. A DRBG is reseeded through `SP800_90A_DRBG::reseed`; an RNG over a device implements `next_bytes_out`, `fill_keymaterial_out`, `next_int` and `security_strength` and nothing else.
+* `bouncycastle_core::signature_key::SignatureFirstVerifyingKey`, with its worker trait `traits::SignatureFirstVerifier`: `pk.create_verifier_for(sig, ctx)` gives a verifier that takes the message in pieces, for the schemes whose verification reads the signature before the message. Implemented by the SLH-DSA, Ed25519 and Ed448 public keys (the EdDSA keys' inherent `create_verifier_for` is gone), in the preludes, and run through `core-test-framework`'s `test_signature_first_verifier`.
+* `bouncycastle_pqc::mldsa::MLDSAMuSigningKey` and `MLDSAMuSigner`: an ML-DSA key held in a device that signs the 64-byte message representative (FIPS 204's external mu) takes the streaming and one-shot signing roles through the library's worker, the device drawing `rnd` (Section 5.4).

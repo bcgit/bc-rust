@@ -1,5 +1,6 @@
 //! What `TimeStampResp::validate` holds a response to (RFC 3161 Section 2.4.2), one refusal
 //! at a time, over tokens a TSA made here signs.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 #[path = "ber_common/mod.rs"]
 mod ber_common;

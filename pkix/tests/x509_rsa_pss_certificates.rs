@@ -4,6 +4,7 @@
 //! `RSASSA-PSS-params` written here are the DER RFC 4055 gives, assembled in the test from
 //! its arcs; certificates signed here verify, here and under OpenSSL (when installed); and
 //! the encodings a verifier must take, and must not, are taken and refused.
+#![cfg(feature = "rsa")]
 
 #[path = "x509_common/mod.rs"]
 mod common;

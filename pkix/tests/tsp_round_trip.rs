@@ -1,6 +1,7 @@
 //! A requester and a TSA made here, end to end: the request, the token under each form of
 //! the signing-certificate attribute, the response, its validation and the token's
 //! verification.
+#![cfg(all(feature = "alloc", feature = "ecdsa", feature = "mldsa"))]
 
 #[path = "tsp_common/mod.rs"]
 mod common;

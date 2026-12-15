@@ -2,6 +2,7 @@
 //! "with a single ML-DSA signer, with signed attributes included"): each decodes, its signer
 //! verifies with the key from the matching certificate, re-encodes to its input, and fails to
 //! verify once the content, an attribute or the signature is changed.
+#![cfg(feature = "mldsa")]
 
 #[path = "cms_common/mod.rs"]
 mod common;

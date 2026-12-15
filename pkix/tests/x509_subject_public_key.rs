@@ -1,6 +1,7 @@
 //! `SubjectPublicKeyInfo::public_key`: each key type is read from its own form and refuses
 //! another algorithm's, another parameter set's or curve's, parameters that do not belong,
 //! and a key not in whole octets.
+#![cfg(all(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::{SHA256, SHA384};

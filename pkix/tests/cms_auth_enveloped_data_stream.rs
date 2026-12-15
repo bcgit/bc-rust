@@ -4,7 +4,7 @@
 //! `BC_JAVA_CLASSPATH` set to its provider, util and pkix jars it reads the ones written
 //! here (`tests/bc_java/CmsAuthEnvelopedStreamInterop.java`).
 
-#![cfg(feature = "aes")]
+#![cfg(all(feature = "alloc", feature = "aes"))]
 
 use std::io::Write;
 use std::process::{Command, Stdio};

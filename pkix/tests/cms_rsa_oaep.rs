@@ -5,6 +5,7 @@
 //! The OpenSSL messages are from `openssl cms -encrypt -binary -recip rsa.pem -keyopt
 //! rsa_padding_mode:oaep` over [`CONTENT`], with `-keyopt rsa_oaep_md:..` and
 //! `rsa_mgf1_md:..` as each constant says.
+#![cfg(all(feature = "aes", feature = "rsa"))]
 
 use std::process::Command;
 

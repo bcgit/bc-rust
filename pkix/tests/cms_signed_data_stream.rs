@@ -2,7 +2,7 @@
 //! outside the message, two signers, what is refused, and OpenSSL in both directions when
 //! it is installed.
 
-#![cfg(feature = "ecdsa")]
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use std::io::Write;
 use std::process::{Command, Stdio};

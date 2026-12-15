@@ -2,6 +2,7 @@
 //! signed with an ECDSA P-256 key and SHA-256, one carrying its content and one not, with
 //! the key read from the certificate in the message and the digest taken from the key's
 //! algorithm.
+#![cfg(feature = "ecdsa")]
 
 use bouncycastle_digest::sha2::{SHA256, SHA384};
 use bouncycastle_ec::P256;

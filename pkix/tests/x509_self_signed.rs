@@ -1,4 +1,5 @@
 //! `CertificateBuilder::self_signed`.
+#![cfg(feature = "ecdsa")]
 
 /// `CertificateBuilder::self_signed` is `new` with the name in both places.
 #[test]

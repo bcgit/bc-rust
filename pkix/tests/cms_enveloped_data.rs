@@ -5,6 +5,7 @@
 //! The OpenSSL messages are from
 //! `openssl cms -encrypt -binary -outform DER -<cipher> -secretkey 000102..0f -secretkeyid
 //! 6b656b2d31` over [`CONTENT`].
+#![cfg(all(feature = "alloc", feature = "aes"))]
 
 #[path = "cms_common/mod.rs"]
 mod common;

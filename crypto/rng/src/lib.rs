@@ -206,9 +206,14 @@ pub trait SP800_90A_DRBG {
         security_strength: SecurityStrength,
     ) -> Result<(), RNGError>;
 
-    /// Reseeds the DRBG with the provided seed.
-    /// TODO: this needs to be redesigned to take some sort of EntropySource object that will work well
-    // with DRBGs that require frequent reseeding.
+    /// Reseeds the DRBG from `seed`, fresh entropy input, with `additional_input` (SP 800-90A
+    /// Rev. 1 Section 9.2), and starts its reseed counter again.
+    ///
+    /// # Errors
+    /// [`RNGError::Uninitialized`] if the DRBG is not instantiated;
+    /// [`RNGError::GenericError`] if `additional_input` is longer than the DRBG takes;
+    /// [`RNGError::KeyMaterialError`] if the seed is not [`KeyType::Seed`], is shorter than
+    /// the DRBG's strength or is longer than the DRBG takes.
     fn reseed<K: KeyMaterialTrait + ?Sized>(
         &mut self,
         seed: &K,

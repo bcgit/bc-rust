@@ -1,4 +1,5 @@
 //! A signer of a signed-data is found by its identifier, or by the certificate it names.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;

@@ -1,14 +1,15 @@
 //! CMS encrypted-data (RFC 5652 Section 8) under a password: the round trip, bare and in a
 //! `ContentInfo`, and the output buffers.
-#![cfg(feature = "pbe")]
+#![cfg(all(feature = "alloc", feature = "pbe"))]
 
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{Config, SliceReader};
+use bouncycastle_pkix::asn1::{Any, Config, SliceReader, decode_from_slice};
 use bouncycastle_pkix::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
 use bouncycastle_pkix::cms::{CMSError, ContentInfo, EncryptedData};
-use bouncycastle_pkix::operator::Password;
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2Decryptor, PBES2Encryptor};
+use bouncycastle_pkix::operator::{Password, PasswordDecryptor};
+use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use bouncycastle_rng::DefaultRNG;
 
 const CONTENT: &[u8] = b"content that is encrypted under a password";
@@ -47,6 +48,26 @@ fn encrypted_data_round_trips() {
     let mut plain = [0xAAu8; 128];
     let n = data.decrypt_out(&PBES2Decryptor::new(&pw), &mut plain).unwrap();
     assert_eq!(&plain[..n], CONTENT);
+
+    // The parameters in BER, their length in the long form, are read as they are in DER.
+    let Some(AlgorithmParameters::Unknown(parameters)) =
+        &info.content_encryption_algorithm.parameters
+    else {
+        panic!("PBES2 parameters")
+    };
+    let der = parameters.raw();
+    assert!(der[1] < 0x80);
+    let ber = [&[der[0], 0x81][..], &der[1..]].concat();
+    let algorithm = AlgorithmIdentifier {
+        algorithm: ID_PBES2,
+        parameters: Some(AlgorithmParameters::Unknown(
+            decode_from_slice::<Any<'_>>(&ber, &Config::BER).unwrap(),
+        )),
+    };
+    let ciphertext = info.encrypted_content.as_ref().unwrap().as_bytes();
+    let mut again = [0u8; 128];
+    let n = PBES2Decryptor::new(&pw).decrypt_out(&algorithm, ciphertext, &mut again).unwrap();
+    assert_eq!(&again[..n], CONTENT);
     // Into buffers sized by the calls: the content alone, and messages of the same lengths.
     assert_eq!(data.decrypt(&PBES2Decryptor::new(&pw)).unwrap(), CONTENT);
     let wrong = password(b"other");

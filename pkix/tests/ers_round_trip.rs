@@ -1,6 +1,6 @@
 //! An archive made here, end to end: data objects and groups under one time-stamp, an
 //! evidence record for each, both renewals, and what verification refuses.
-#![cfg(feature = "ecdsa")]
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 #[path = "ber_common/mod.rs"]
 mod ber_common;

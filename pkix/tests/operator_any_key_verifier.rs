@@ -1,6 +1,7 @@
 //! `AnyKeyVerifierProvider`: the key's type is read from the certificate at run time, and
 //! the provider then verifies what a typed provider over that key would, over certificates
 //! and CMS messages from OpenSSL 3.0 (ECDSA P-256) and ones made here (ML-DSA, RSA).
+#![cfg(all(feature = "ecdsa", feature = "mldsa", feature = "rsa"))]
 
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};

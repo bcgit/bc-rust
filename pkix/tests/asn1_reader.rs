@@ -1,3 +1,4 @@
+#![cfg(feature = "alloc")]
 #[path = "asn1_common/mod.rs"]
 mod common;
 

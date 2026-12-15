@@ -12,7 +12,7 @@
 //!
 //! The live checks run with `openssl` on the path, and with `BC_JAVA_CLASSPATH` naming
 //! bc-java's provider, util and pkix jars and `java` (11 or later) on the path.
-#![cfg(all(feature = "pbe", feature = "std"))]
+#![cfg(all(feature = "std", feature = "pbe"))]
 
 #[path = "cms_common/mod.rs"]
 mod common;
@@ -191,8 +191,8 @@ fn password(text: &[u8]) -> Password {
     Password::from_bytes(text).unwrap()
 }
 
-fn identifier(der: &[u8]) -> AlgorithmIdentifier<'_> {
-    decode_from_slice(der, &Config::DER).unwrap()
+fn identifier(ber: &[u8]) -> AlgorithmIdentifier<'_> {
+    decode_from_slice(ber, &Config::BER).unwrap()
 }
 
 /// A PBKDF2 identifier over `salt` and `iterations`, then `rest` of its parameters.
@@ -846,6 +846,9 @@ fn pbkdf2_parameters_that_do_not_decode_are_refused() {
     let salt = tlv(0x04, &SALT);
     let count = tlv(0x02, &[0x08, 0x00]);
     assert_eq!(unwrap(b"secret", &parameters(&[&salt, &count]), &wrap, &wrapped).unwrap(), [7; 16]);
+    // In BER, the salt's length in the long form: read as the same parameters in DER.
+    let long = [&[0x04, 0x81][..], &salt[1..]].concat();
+    assert_eq!(unwrap(b"secret", &parameters(&[&long, &count]), &wrap, &wrapped).unwrap(), [7; 16]);
     let refused = |fields: &[&[u8]], what: &str| {
         let result = unwrap(b"secret", &parameters(fields), &wrap, &wrapped);
         assert!(matches!(result, Err(PKIXError::ASN1(_))), "{what}: {result:?}");

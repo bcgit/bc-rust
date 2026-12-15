@@ -1,6 +1,7 @@
 //! The request, response and `TSTInfo` encodings (RFC 3161 Sections 2.4.1 and 2.4.2): the
 //! requests OpenSSL wrote are rebuilt octet for octet, values round trip, and what the
 //! syntax does not allow is refused.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 #[path = "tsp_common/mod.rs"]
 mod common;

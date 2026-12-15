@@ -5,6 +5,7 @@
     feature = "ecdsa",
     feature = "eddsa",
     feature = "ecdh",
+    feature = "mldsa",
     feature = "std"
 ))]
 

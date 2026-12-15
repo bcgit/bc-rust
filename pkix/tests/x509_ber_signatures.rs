@@ -1,5 +1,6 @@
 //! A certificate or CRL that arrives in BER verifies over its DER form, which is what its
 //! signature is computed upon, and failing that over its encoding as it is.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;

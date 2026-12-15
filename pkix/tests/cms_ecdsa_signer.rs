@@ -1,6 +1,7 @@
 //! Signed-data messages built by hand around ECDSA P-256 signatures made here: one signer
 //! with signed attributes (the signature over the attributes under the SET tag, RFC 5652
 //! Section 5.4) and one without (the signature over the content).
+#![cfg(feature = "ecdsa")]
 
 #[path = "cms_common/mod.rs"]
 mod common;

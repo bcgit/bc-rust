@@ -2,6 +2,7 @@
 //! 5753 Section 3.1): OpenSSL 3.0's messages to a P-256 certificate open here, OpenSSL
 //! opens the ones built here, messages round-trip on other curves, hashes and key wraps,
 //! and what the unwrapper does not support or its policy does not accept is refused.
+#![cfg(feature = "ecdh")]
 
 use std::process::Command;
 

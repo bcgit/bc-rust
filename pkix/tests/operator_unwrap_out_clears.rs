@@ -1,4 +1,5 @@
 //! A key unwrapper that fails leaves nothing in the buffer it was to write the key to.
+#![cfg(feature = "ecdh")]
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::KeyPairGenerator;

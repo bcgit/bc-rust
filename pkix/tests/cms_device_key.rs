@@ -3,6 +3,7 @@
 //! out in the DER form the device returns, with no `SigningKey` role, no signature length in
 //! the type and no conversion through the key's raw form. The builder sees only the trait,
 //! so a hardware key signs a message like a software one.
+#![cfg(feature = "ecdsa")]
 
 use core::cell::Cell;
 

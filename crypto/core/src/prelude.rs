@@ -18,7 +18,8 @@ pub use crate::key_transport_key::{
 pub use crate::signature_key::{
     DeterministicOneShotSigningKey as _, DeterministicPreHashSigningKey as _,
     DeterministicSigningKey as _, OneShotSigningKey as _, OneShotVerifyingKey as _,
-    PreHashSigningKey as _, PreHashVerifyingKey as _, SigningKey as _, VerifyingKey as _,
+    PreHashSigningKey as _, PreHashVerifyingKey as _, SignatureFirstVerifyingKey as _,
+    SigningKey as _, VerifyingKey as _,
 };
 pub use crate::symmetric_key::{
     AEADDeclaredDecryptionKey as _, AEADDeclaredEncryptionKey as _, AEADDecryptionKey as _,
@@ -35,8 +36,8 @@ pub use crate::traits::{
     HashAlgParams as _, HashOneShot as _, KDF as _, KEMDecapsulator as _, KEMEncapsulator as _,
     KeyAgreement as _, KeyPairFromSeed as _, KeyPairGenerator as _, KeyUnwrapper as _,
     KeyWrapper as _, MACGenerator as _, MACVerifier as _, PrivateKey as _, PublicKey as _,
-    RNG as _, RNGExt as _, SeekableStreamCipher as _, SignatureSigner as _, SignatureVerifier as _,
-    StreamCipherDecryptor as _, StreamCipherEncryptor as _, Suspendable as _,
-    SymmetricCipherDecryptor as _, SymmetricCipherEncryptor as _, XOF as _, XOFOneShot as _,
-    XOFSqueezer as _,
+    RNG as _, RNGExt as _, SeekableStreamCipher as _, SignatureFirstVerifier as _,
+    SignatureSigner as _, SignatureVerifier as _, StreamCipherDecryptor as _,
+    StreamCipherEncryptor as _, Suspendable as _, SymmetricCipherDecryptor as _,
+    SymmetricCipherEncryptor as _, XOF as _, XOFOneShot as _, XOFSqueezer as _,
 };

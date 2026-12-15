@@ -77,6 +77,72 @@ bouncycastle-pkix-derive.workspace = true
 proptest = "1"
 criterion.workspace = true
 
+# Each example names the features it uses, so that a build with some of them off leaves it
+# out.
+[[example]]
+name = "certpath_build_and_validate"
+required-features = ["std", "mldsa"]
+
+[[example]]
+name = "cmp_enrolment"
+required-features = ["std", "ecdsa", "mac"]
+
+[[example]]
+name = "cms_auth_enveloped_data"
+required-features = ["std", "aes"]
+
+[[example]]
+name = "cms_auth_enveloped_data_stream"
+required-features = ["std", "aes"]
+
+[[example]]
+name = "cms_enveloped_data_certificate_recipients"
+required-features = ["std", "ecdsa", "mlkem", "rsa"]
+
+[[example]]
+name = "cms_enveloped_data_kek"
+required-features = ["std", "aes"]
+
+[[example]]
+name = "cms_enveloped_data_key_agree"
+required-features = ["std", "ecdh"]
+
+[[example]]
+name = "cms_signed_data_one_shot"
+required-features = ["std", "rsa"]
+
+[[example]]
+name = "cms_signed_data_round_trip"
+required-features = ["std", "ecdsa", "mldsa"]
+
+[[example]]
+name = "cms_signed_data_stream"
+required-features = ["std", "ecdsa"]
+
+[[example]]
+name = "ers_round_trip"
+required-features = ["std", "ecdsa"]
+
+[[example]]
+name = "pkcs12_mldsa"
+required-features = ["std", "mldsa", "pbe"]
+
+[[example]]
+name = "tsp_round_trip"
+required-features = ["std", "ecdsa"]
+
+[[example]]
+name = "x509_certificate_chain"
+required-features = ["std", "mldsa", "rsa"]
+
+[[example]]
+name = "x509_certificate_pem"
+required-features = ["std", "ecdsa"]
+
+[[example]]
+name = "x509_verify_by_oid"
+required-features = ["std", "ecdsa"]
+
 [[bench]]
 name = "asn1_benches"
 harness = false

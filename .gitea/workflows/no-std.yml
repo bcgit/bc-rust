@@ -35,3 +35,8 @@ jobs:
             cargo +nightly check -Zbuild-std=core --target thumbv6m-none-eabi --no-default-features -p "bouncycastle-$crate"
           done
           cargo +nightly check -Zbuild-std=core --target thumbv6m-none-eabi --no-default-features -p bouncycastle
+
+      # The build above has every algorithm feature of pkix off, and so leaves out certpath,
+      # ers, pkcs12 and the operators: this one has them on, still with no std and no alloc.
+      - name: Check bouncycastle-pkix with its algorithm features on Cortex-M0
+        run: cargo +nightly check -Zbuild-std=core --target thumbv6m-none-eabi --no-default-features --features aes,digest,ecdh,ecdsa,eddsa,kem,mac,mldsa,mlkem,pbe,rsa,slhdsa -p bouncycastle-pkix

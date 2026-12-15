@@ -1,6 +1,6 @@
 //! A CMS content read without the `ContentInfo` around it, as it is when it is the content
 //! of another message.
-#![cfg(all(feature = "ecdsa", feature = "aes"))]
+#![cfg(all(feature = "std", feature = "aes", feature = "ecdsa"))]
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::traits::KeyPairGenerator;

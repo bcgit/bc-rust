@@ -1437,7 +1437,8 @@ impl PasswordDecryptor for PKCS12Decryptor<'_> {
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
         if algorithm.algorithm == ID_PBES2 {
-            // A file may be BER, its PBES2 parameters with it, and they are read as DER.
+            // A file may be BER, its PBES2 parameters with it: a string in segments is read
+            // from the DER form.
             let mut der = [0u8; PBES2_DER_FORM_LEN];
             let in_der_form = der_form_of_parameters(algorithm, &mut der);
             let algorithm = in_der_form.as_ref().unwrap_or(algorithm);

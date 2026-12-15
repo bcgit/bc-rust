@@ -1,5 +1,6 @@
 //! The shorter ways into a `CertificateBuilder`: a date for a time, a `u64` for a serial
 //! number, a key for a `SubjectPublicKeyInfo`, and the issuer's certificate for its name.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;

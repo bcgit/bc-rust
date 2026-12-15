@@ -2,7 +2,7 @@
 //! "over the complete DER encoding of the SignedAttrs value" (RFC 5652 Section 5.4), so it
 //! is their DER form that is verified, and the encoding they have only for a provider that
 //! accepts it.
-#![cfg(feature = "ecdsa")]
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_digest::sha2::SHA256;

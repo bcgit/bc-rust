@@ -169,7 +169,10 @@ where
 /// A [`PasswordDecryptor`] for PBES2 with the parameters the structure names: PBKDF2 under
 /// HMAC with SHA-2, a specified salt, and AES in CBC at any of its key lengths. An
 /// iteration count above the decryptor's maximum is refused, and so is a `keyLength` that
-/// is not the cipher's.
+/// is not the cipher's. A count as low as one is read, since what was encrypted so can
+/// be opened no other way:
+/// [`MIN_ITERATIONS`](crate::operator::mac::MIN_ITERATIONS) is the least that is written,
+/// and the least a MAC is verified with.
 pub struct PBES2Decryptor<'k> {
     password: &'k Password,
     max_iterations: u32,
@@ -204,7 +207,8 @@ impl<'k> PBES2Decryptor<'k> {
         let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
             return Err(PKIXError::AlgorithmMismatch);
         };
-        let parameters = parameters.decode_as::<PBES2_params<'_>>(&Config::DER)?;
+        // Under BER, as the MAC verifiers read theirs: a file that is BER has them so.
+        let parameters = parameters.decode_as::<PBES2_params<'_>>(&Config::BER)?;
         if parameters.key_derivation_func.algorithm != ID_PBKDF2 {
             return Err(PKIXError::AlgorithmMismatch);
         }
@@ -799,7 +803,7 @@ impl<'k> PBKDF2KeyUnwrapper<'k> {
         let Some(AlgorithmParameters::Unknown(parameters)) = &kdf.parameters else {
             return Err(PKIXError::AlgorithmMismatch);
         };
-        let parameters = parameters.decode_as::<PBKDF2_params<'a>>(&Config::DER)?;
+        let parameters = parameters.decode_as::<PBKDF2_params<'a>>(&Config::BER)?;
         // The count is 1 or more as it was decoded ("iterationCount INTEGER (1..MAX)").
         let iterations = NonZeroU32::new(parameters.iteration_count)
             .filter(|count| count.get() <= self.max_iterations)

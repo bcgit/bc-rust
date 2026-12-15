@@ -2,6 +2,7 @@
 //! (`openssl req -new -key <P-256 key>`, the first with `-addext subjectAltName=..` and
 //! `-addext keyUsage=critical,digitalSignature`) are read and verified, the builder writes the
 //! same request information, and what must be refused is.
+#![cfg(all(feature = "alloc", feature = "ecdsa"))]
 
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::SHA256;
