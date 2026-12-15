@@ -35,8 +35,9 @@ pub enum CMSError {
     /// A stream reader or writer kept no digest of the content under the signer's digest
     /// algorithm: it is none of the hashes kept, or one more than are kept at once.
     NoContentDigest,
-    /// The signer has no signed attributes, so its signature is over the content itself
-    /// and cannot be verified from the content's digest.
+    /// The signer has no signed attributes: its signature is over the content itself and
+    /// cannot be verified from the content's digest, or the content is not `id-data`, which
+    /// a signature must have them for (RFC 5652 Section 5.3).
     NoSignedAttributes,
     /// The signed-data does not carry its content: the signature is external (RFC 5652
     /// Section 5.2), and the content comes from the caller.
@@ -52,6 +53,9 @@ pub enum CMSError {
     /// A signed attribute the signer must carry is absent (RFC 5652 Section 5.3); the text
     /// names it.
     MissingAttribute(&'static str),
+    /// A signed attribute that may be there once is there again (RFC 5652 Sections 11.1 to
+    /// 11.3); the text names it.
+    RepeatedAttribute(&'static str),
     /// A builder was given an attribute it does not take from the caller: one it writes
     /// itself, a second of one type, or one the type's specification keeps out of the set
     /// it was given for.
@@ -80,6 +84,9 @@ impl core::fmt::Display for CMSError {
             CMSError::ASN1(e) => return write!(f, "ASN.1: {e}"),
             CMSError::PKIX(e) => return write!(f, "{e}"),
             CMSError::MissingAttribute(name) => return write!(f, "no {name} attribute"),
+            CMSError::RepeatedAttribute(name) => {
+                return write!(f, "more than one {name} attribute");
+            }
             CMSError::Signature(e) => return write!(f, "signature: {e}"),
             CMSError::NotSignedData => "not signed-data",
             CMSError::NotEnvelopedData => "not enveloped-data",

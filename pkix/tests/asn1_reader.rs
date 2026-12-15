@@ -326,6 +326,35 @@ fn explicit_implicit_and_choice_style_dispatch() {
     assert_eq!(e.kind(), &ErrorKind::WrongUniversalForm);
 }
 
+// X.690 8.10.1, 8.12.1 and 8.14.4: a sequence-of or set-of value is constructed, under an
+// implicit tag as under its own.
+#[test]
+fn an_implicitly_tagged_collection_in_the_primitive_form_is_refused() {
+    for config in [&Config::DER, &Config::BER] {
+        let constructed = h("A1 03 02 01 05");
+        assert_eq!(dec::<Implicit<1, SetOf<Any>>>(constructed, config).unwrap().0.len(), 1);
+        assert_eq!(dec::<Implicit<1, SequenceOf<Any>>>(constructed, config).unwrap().0.len(), 1);
+        assert_eq!(dec::<Implicit<1, Vec<u8>>>(constructed, config).unwrap().0, [5]);
+
+        let primitive = h("81 03 02 01 05");
+        let kind = ErrorKind::WrongUniversalForm;
+        assert_eq!(dec::<Implicit<1, SetOf<Any>>>(primitive, config).unwrap_err().kind(), &kind);
+        assert_eq!(
+            dec::<Implicit<1, SequenceOf<Any>>>(primitive, config).unwrap_err().kind(),
+            &kind
+        );
+        assert_eq!(dec::<Implicit<1, Vec<u8>>>(primitive, config).unwrap_err().kind(), &kind);
+        #[cfg(feature = "heapless")]
+        {
+            type Two = Implicit<1, heapless::Vec<u8, 2>>;
+            assert_eq!(dec::<Two>(constructed, config).unwrap().0.as_slice(), [5]);
+            assert_eq!(dec::<Two>(primitive, config).unwrap_err().kind(), &kind);
+        }
+        let empty = h("81 00");
+        assert_eq!(dec::<Implicit<1, SetOf<Any>>>(empty, config).unwrap_err().kind(), &kind);
+    }
+}
+
 #[test]
 fn with_raw_and_read_with_raw() {
     let bytes = leak(hex("30 06 02 01 05 04 01 AA"));

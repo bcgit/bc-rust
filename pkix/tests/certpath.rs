@@ -761,6 +761,18 @@ fn name_constraints_are_not_stepped_around() {
         (uri("https://www.example.com./"), uri(".example.com"), false, false),
         (uri("https://www.example.com\\@other.test/"), uri("www.example.com"), false, false),
         (uri("https://www.exa mple.com/"), uri("www.example.com"), false, false),
+        // No authority (RFC 3986 Section 3: it follows the scheme's colon as "//"), whatever
+        // comes later in the path or the query: refused.
+        (uri("https:/evil.test/path://www.example.com/"), uri(".example.com"), false, false),
+        (uri("urn:evil://www.example.com"), uri(".example.com"), false, false),
+        (uri("mailto:a@evil.test?x=://www.example.com/"), uri(".example.com"), false, false),
+        (uri("://www.example.com/"), uri(".example.com"), false, false),
+        (uri("1https://www.example.com/"), uri(".example.com"), false, false),
+        (uri("ht tps://www.example.com/"), uri(".example.com"), false, false),
+        (uri("//www.example.com/"), uri(".example.com"), false, false),
+        // The host is the authority's, not one named after it.
+        (uri("https://evil.test/?u=://www.example.com/"), uri(".example.com"), true, false),
+        (uri("a+b-c.1://www.example.com//x://evil.test/"), uri(".example.com"), false, true),
         // The wildcard: every name it stands for is in the subtree, some are, none is.
         (dns("*.example.com"), dns("example.com"), false, true),
         (dns("*.example.com"), dns("www.example.com"), false, false),

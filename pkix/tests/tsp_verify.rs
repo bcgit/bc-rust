@@ -210,8 +210,9 @@ fn a_signing_certificate_attribute_is_required() {
     let tsa = tsa();
     // Only content-type and message-digest.
     assert_eq!(verified(&tsa, Some(vec![])), Err(TSPError::MissingSigningCertificate));
-    // No signed attributes: the signature is over the TSTInfo, and verifies.
-    assert_eq!(verified(&tsa, None), Err(TSPError::MissingSigningCertificate));
+    // No signed attributes, which content that is not id-data must have (RFC 5652 Section
+    // 5.3).
+    assert_eq!(verified(&tsa, None), Err(TSPError::CMS(CMSError::NoSignedAttributes)));
     // An attribute that lists no certificate.
     assert_eq!(verified(&tsa, Some(vec![v2(&[])])), Err(TSPError::MissingSigningCertificate));
     assert_eq!(verified(&tsa, Some(vec![v1(&[])])), Err(TSPError::MissingSigningCertificate));

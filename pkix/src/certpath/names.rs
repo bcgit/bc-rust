@@ -120,9 +120,17 @@ fn rfc822_within(address: &str, constraint: &str) -> Result<bool, CertPathReason
 /// host name is specified as an IP address)" is to be rejected when a constraint applies.
 /// So is one whose host is not plainly a host name ([`is_host`]), or whose authority has a
 /// character that parsers of URIs are known to disagree about.
+///
+/// The authority is what RFC 3986 Section 3 makes it: `URI = scheme ":" hier-part ..`, with
+/// `hier-part = "//" authority path-abempty` the one form that has an authority, and
+/// (Section 3.1) `scheme = ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )`. A `//` later in the
+/// URI is in its path, its query or its fragment.
 fn uri_host(uri: &str) -> Result<&str, CertPathReason> {
-    let authority =
-        uri.split_once("://").map(|(_, rest)| rest).ok_or(CertPathReason::InvalidName)?;
+    let (scheme, rest) = uri.split_once(':').ok_or(CertPathReason::InvalidName)?;
+    let is_scheme = scheme.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+        && scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+    let authority = rest.strip_prefix("//").filter(|_| is_scheme);
+    let authority = authority.ok_or(CertPathReason::InvalidName)?;
     let authority = authority.split(['/', '?', '#']).next().unwrap_or("");
     let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
     let host = host.split_once(':').map_or(host, |(host, _)| host);

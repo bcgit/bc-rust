@@ -9,6 +9,16 @@ use crate::asn1::{
     SizeConstrainable, SliceReader, Tag, Tolerance, Writer,
 };
 
+/// X.690 8.10.1 and 8.12.1: "The encoding of a sequence-of value shall be constructed", and
+/// of a set-of value; 8.14.4 keeps that under an implicit tag.
+fn constructed(header: &Header<'_>) -> Result<(), Error> {
+    if header.constructed() {
+        Ok(())
+    } else {
+        Err(Error::new(ErrorKind::WrongUniversalForm, header.offset()))
+    }
+}
+
 fn count_elements<'a>(
     contents: &mut SliceReader<'a>,
     mut each: impl FnMut(&mut SliceReader<'a>, &'a [u8], u64) -> Result<(), Error>,
@@ -266,8 +276,19 @@ collection!(
     "A SET OF.\n\nDecoding validates every element's TLV structure up front and, under DER, that the elements are in ascending order of their encodings ([`ErrorKind::SetOfNotSorted`] unless `Tolerance::UnsortedSetOf` is enabled for the field). It never sorts or re-encodes.\n\nEncoding fails with [`ErrorKind::SetOfNotSorted`] unless the elements are in DER order; see [`sort_der_set_of`]."
 );
 
+impl<'a, T> SequenceOf<'a, T> {
+    /// A reader over the encoded elements, for a collection that was decoded.
+    pub(crate) fn encoded(&self) -> Option<SliceReader<'a>> {
+        match &self.inner {
+            Inner::Encoded { reader, .. } => Some(reader.clone()),
+            Inner::Items(_) => None,
+        }
+    }
+}
+
 impl<'a, T: Decode<'a>> DecodeValue<'a> for SequenceOf<'a, T> {
-    fn decode_value(_: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+    fn decode_value(header: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+        constructed(header)?;
         let reader = contents.clone();
         let len = count_elements(contents, |_, _, _| Ok(()))?;
         Ok(SequenceOf { inner: Inner::Encoded { reader, len } })
@@ -275,7 +296,8 @@ impl<'a, T: Decode<'a>> DecodeValue<'a> for SequenceOf<'a, T> {
 }
 
 impl<'a, T: Decode<'a>> DecodeValue<'a> for SetOf<'a, T> {
-    fn decode_value(_: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+    fn decode_value(header: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+        constructed(header)?;
         let reader = contents.clone();
         let mut previous: Option<&'a [u8]> = None;
         let len = count_elements(contents, |contents, raw, at| {
@@ -364,7 +386,11 @@ mod alloc_impls {
     }
 
     impl<'a, T: Decode<'a>> DecodeValue<'a> for Vec<T> {
-        fn decode_value(_: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+        fn decode_value(
+            header: &Header<'a>,
+            contents: &mut SliceReader<'a>,
+        ) -> Result<Self, Error> {
+            constructed(header)?;
             let mut items = Vec::new();
             while !contents.is_empty() {
                 items.push(contents.read::<T>()?);
@@ -400,7 +426,11 @@ mod heapless_impls {
     }
 
     impl<'a, T: Decode<'a>, const N: usize> DecodeValue<'a> for heapless::Vec<T, N> {
-        fn decode_value(_: &Header<'a>, contents: &mut SliceReader<'a>) -> Result<Self, Error> {
+        fn decode_value(
+            header: &Header<'a>,
+            contents: &mut SliceReader<'a>,
+        ) -> Result<Self, Error> {
+            constructed(header)?;
             let mut items = heapless::Vec::new();
             while !contents.is_empty() {
                 let at = contents.offset();

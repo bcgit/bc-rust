@@ -529,7 +529,7 @@ impl<'a> SignedAttributes<'a> {
         self.contents
     }
 
-    /// The attribute of type `id`, if present.
+    /// The first attribute of type `id`, if present.
     ///
     /// # Errors
     /// [`CMSError::ASN1`] if an attribute before it does not decode.
@@ -543,14 +543,37 @@ impl<'a> SignedAttributes<'a> {
         Ok(None)
     }
 
+    /// The attribute of type `id`, which the set may hold once: Sections 11.1 to 11.3 each
+    /// have that the attributes "MUST NOT include multiple instances" of theirs, or "MUST
+    /// include only one instance".
+    pub(in crate::cms) fn only(
+        &self,
+        id: &OID<'_>,
+        name: &'static str,
+    ) -> Result<Option<Attribute<'a>>, CMSError> {
+        let mut found = None;
+        for attribute in self.iter() {
+            let attribute = attribute?;
+            if attribute.attr_type == *id {
+                if found.is_some() {
+                    return Err(CMSError::RepeatedAttribute(name));
+                }
+                found = Some(attribute);
+            }
+        }
+        Ok(found)
+    }
+
     /// The content-type attribute's value (Section 11.1).
     ///
     /// # Errors
-    /// [`CMSError::MissingAttribute`] if absent, [`CMSError::AttributeValueCount`] if it has
+    /// [`CMSError::MissingAttribute`] if absent, [`CMSError::RepeatedAttribute`] if there
+    /// is a second, [`CMSError::AttributeValueCount`] if it has
     /// other than one value, [`CMSError::ASN1`] if the value is not an OBJECT IDENTIFIER.
     pub fn content_type(&self) -> Result<OID<'a>, CMSError> {
-        let attribute =
-            self.get(&ID_CONTENT_TYPE)?.ok_or(CMSError::MissingAttribute("content-type"))?;
+        let attribute = self
+            .only(&ID_CONTENT_TYPE, "content-type")?
+            .ok_or(CMSError::MissingAttribute("content-type"))?;
         decode_value(&attribute.single_value()?, self.is_der_form())
     }
 
@@ -558,10 +581,11 @@ impl<'a> SignedAttributes<'a> {
     /// at which the signer "(purportedly) performed the signing process".
     ///
     /// # Errors
+    /// [`CMSError::RepeatedAttribute`] if there is a second,
     /// [`CMSError::AttributeValueCount`] if it has other than one value, [`CMSError::ASN1`]
     /// if the value is not a `Time`.
     pub fn signing_time(&self) -> Result<Option<Time>, CMSError> {
-        match self.get(&ID_SIGNING_TIME)? {
+        match self.only(&ID_SIGNING_TIME, "signing-time")? {
             Some(attribute) => {
                 Ok(Some(decode_value(&attribute.single_value()?, self.is_der_form())?))
             }
@@ -572,11 +596,13 @@ impl<'a> SignedAttributes<'a> {
     /// The message-digest attribute's value (Section 11.2).
     ///
     /// # Errors
-    /// [`CMSError::MissingAttribute`] if absent, [`CMSError::AttributeValueCount`] if it has
+    /// [`CMSError::MissingAttribute`] if absent, [`CMSError::RepeatedAttribute`] if there
+    /// is a second, [`CMSError::AttributeValueCount`] if it has
     /// other than one value, [`CMSError::ASN1`] if the value is not an OCTET STRING.
     pub fn message_digest(&self) -> Result<OctetString<'a>, CMSError> {
-        let attribute =
-            self.get(&ID_MESSAGE_DIGEST)?.ok_or(CMSError::MissingAttribute("message-digest"))?;
+        let attribute = self
+            .only(&ID_MESSAGE_DIGEST, "message-digest")?
+            .ok_or(CMSError::MissingAttribute("message-digest"))?;
         decode_value(&attribute.single_value()?, self.is_der_form())
     }
 

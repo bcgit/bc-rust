@@ -4,7 +4,7 @@
 
 use crate::asn1::codec::Identifier;
 use crate::asn1::{
-    Asn1, Config, Decode, Encode, ErrorKind, Int, NamedBits, OID, OctetString, SequenceOf,
+    Any, Asn1, Config, Decode, Encode, ErrorKind, Int, NamedBits, OID, OctetString, SequenceOf,
     SequenceOfIter, SliceReader, Tag, Writer, encode_to_slice, header_len,
 };
 use crate::scratch::Scratch;
@@ -28,25 +28,76 @@ use crate::x509::oid::{
 };
 use crate::x509::policies::{CertificatePolicies, PolicyConstraints, PolicyMappings};
 
-/// `Extensions ::= SEQUENCE SIZE (1..MAX) OF Extension` (RFC 5280 Section 4.1.2.9).
+/// The most elements an [`Extensions`] or a
+/// [`CertificatePolicies`](crate::x509::CertificatePolicies) value is read or written with:
+/// the bound on the check that none repeats.
+pub const MAX_EXTENSIONS: usize = 128;
+
+/// `Extensions ::= SEQUENCE SIZE (1..MAX) OF Extension` (RFC 5280 Section 4.1.2.9), of at
+/// most [`MAX_EXTENSIONS`].
 ///
 /// "A certificate MUST NOT include more than one instance of a particular extension" (Section
-/// 4.2): a repeated `extnID` is refused on decode and encode as
+/// 4.2): a repeated `extnID`, or more extensions than the bound, is refused on decode and
+/// encode as
 /// [`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated).
 #[derive(Asn1, Clone, Debug)]
 #[asn1(transparent, constraint = "SIZE (1..MAX)", validate = no_repeated_extension)]
 pub struct Extensions<'a>(pub SequenceOf<'a, Extension<'a>>);
 
-// An element that does not decode is left to surface, with its own error, when it is read;
-// only a repeated identifier fails here.
 fn no_repeated_extension(extensions: &Extensions<'_>) -> bool {
-    for (i, a) in extensions.iter().enumerate() {
-        let Ok(a) = a else { return true };
-        for b in extensions.iter().skip(i + 1) {
-            let Ok(b) = b else { return true };
-            if a.extn_id == b.extn_id {
-                return false;
-            }
+    match extensions.0.encoded() {
+        Some(elements) => no_repeated_id(leading_ids(elements)),
+        None => no_repeated_id(extensions.iter().map(|e| e.ok().map(|e| e.extn_id))),
+    }
+}
+
+/// The identifier each of `elements` starts with, a SEQUENCE whose first component is an
+/// OBJECT IDENTIFIER; `None` for an element with no such start, which is left to surface,
+/// with its own error, when it is read as what it should be. Nothing after the identifier
+/// is read.
+pub(in crate::x509) fn leading_ids<'a>(
+    mut elements: SliceReader<'a>,
+) -> impl Iterator<Item = Option<OID<'a>>> + Clone {
+    core::iter::from_fn(move || {
+        if elements.is_empty() {
+            return None;
+        }
+        let Ok((raw, ())) = elements.read_with_raw(|r| r.read::<Any<'a>>().map(drop)) else {
+            elements = SliceReader::new(&[], elements.config());
+            return None;
+        };
+        let id = SliceReader::new(raw, elements.config()).read_tlv_with(
+            Some(Tag::SEQUENCE),
+            |header, contents| {
+                let components = contents.read_contents()?;
+                if !header.constructed() {
+                    return Err(crate::asn1::Error::new(
+                        ErrorKind::WrongUniversalForm,
+                        header.offset(),
+                    ));
+                }
+                SliceReader::new(components, contents.config()).read::<OID<'a>>()
+            },
+        );
+        Some(id.ok())
+    })
+}
+
+/// Whether no two of `ids` are equal and there are at most [`MAX_EXTENSIONS`] elements, one
+/// with no identifier counted. The bound is what keeps comparing every pair cheap.
+pub(in crate::x509) fn no_repeated_id<'a>(
+    mut ids: impl Iterator<Item = Option<OID<'a>>> + Clone,
+) -> bool {
+    let mut count = 0usize;
+    while let Some(id) = ids.next() {
+        count += 1;
+        if count > MAX_EXTENSIONS {
+            return false;
+        }
+        let Some(id) = id else { continue };
+        let rest = ids.clone().take(MAX_EXTENSIONS);
+        if rest.flatten().any(|other| other == id) {
+            return false;
         }
     }
     true

@@ -7,33 +7,27 @@ use crate::asn1::{
     Any, Asn1, BMPString, Config, Decode, IA5String, Int, OID, SequenceOf, SequenceOfIter,
     SliceReader, UTF8String, VisibleString, encode_to_slice,
 };
-use crate::x509::extensions::Extension;
+use crate::x509::extensions::{Extension, leading_ids, no_repeated_id};
 use crate::x509::oid::{
     ID_CE_CERTIFICATE_POLICIES, ID_CE_POLICY_CONSTRAINTS, ID_CE_POLICY_MAPPINGS, ID_QT_CPS,
     ID_QT_UNOTICE,
 };
 
 /// `CertificatePolicies ::= SEQUENCE SIZE (1..MAX) OF PolicyInformation` (RFC 5280 Section
-/// 4.2.1.4).
+/// 4.2.1.4), of at most [`MAX_EXTENSIONS`](crate::x509::MAX_EXTENSIONS).
 ///
 /// "A certificate policy OID MUST NOT appear more than once in a certificate policies
-/// extension": a repeated `policyIdentifier` is refused on decode and encode.
+/// extension": a repeated `policyIdentifier`, or more policies than the bound, is refused on
+/// decode and encode.
 #[derive(Asn1, Clone, Debug)]
 #[asn1(transparent, constraint = "SIZE (1..MAX)", validate = no_repeated_policy)]
 pub struct CertificatePolicies<'a>(pub SequenceOf<'a, PolicyInformation<'a>>);
 
-// An element that does not decode is left to surface, with its own error, when it is read.
 fn no_repeated_policy(policies: &CertificatePolicies<'_>) -> bool {
-    for (i, a) in policies.iter().enumerate() {
-        let Ok(a) = a else { return true };
-        for b in policies.iter().skip(i + 1) {
-            let Ok(b) = b else { return true };
-            if a.policy_identifier == b.policy_identifier {
-                return false;
-            }
-        }
+    match policies.0.encoded() {
+        Some(elements) => no_repeated_id(leading_ids(elements)),
+        None => no_repeated_id(policies.iter().map(|p| p.ok().map(|p| p.policy_identifier))),
     }
-    true
 }
 
 impl<'a> CertificatePolicies<'a> {

@@ -181,7 +181,7 @@ pub use distribution_point::{
 };
 pub use extensions::{
     BasicConstraints, CRLNumber, ExtendedKeyUsage, Extension, Extensions, ExtensionsBuilder,
-    KeyUsage,
+    KeyUsage, MAX_EXTENSIONS,
 };
 pub use general_name::{AnotherName, DirectoryString, EDIPartyName, GeneralName, GeneralNames};
 pub use info_access::{AccessDescription, AuthorityInfoAccess, SubjectInfoAccess};

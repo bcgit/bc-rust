@@ -8,7 +8,7 @@ use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid as x509_oid};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
 use crate::cms::error::CMSError;
-use crate::cms::oid::ID_AA_CMS_ALGORITHM_PROTECTION;
+use crate::cms::oid::{ID_AA_CMS_ALGORITHM_PROTECTION, ID_DATA, ID_SIGNING_TIME};
 use crate::cms::pkcs1;
 use crate::cms::signed_data::{SignedAttributes, SignedData, SignerInfo};
 
@@ -83,7 +83,8 @@ impl SignerInfo<'_> {
     /// (Section 5.4): their DER form if the message has them in another encoding, and
     /// failing that, for a provider that
     /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), the encoding they
-    /// have. Without signed attributes, the signature is checked over `content`.
+    /// have. Without signed attributes, which only `id-data` content may be (Section 5.3), the
+    /// signature is checked over `content`.
     /// `signatureAlgorithm` must be one the provider serves, which reads the value in that
     /// algorithm's form (RFC 3279's DER for ECDSA, raw for ML-DSA). A CMS algorithm
     /// protection attribute among them (RFC 6211) must name the signer's `digestAlgorithm`
@@ -98,7 +99,8 @@ impl SignerInfo<'_> {
     /// # Errors
     /// [`CMSError::SignatureAlgorithmMismatch`], [`CMSError::ContentTypeMismatch`],
     /// [`CMSError::DigestAlgorithmMismatch`], [`CMSError::MessageDigestMismatch`],
-    /// [`CMSError::AlgorithmProtectionMismatch`], the
+    /// [`CMSError::AlgorithmProtectionMismatch`], [`CMSError::NoSignedAttributes`] for a
+    /// signer without them over content that is not `id-data`, the
     /// attribute errors of [`SignedAttributes`](crate::cms::SignedAttributes), and
     /// [`CMSError::Signature`] when the value is not the algorithm's form or does not verify.
     pub fn verify<H, P>(
@@ -219,6 +221,11 @@ impl SignerInfo<'_> {
         })?;
 
         let Some(attributes) = &self.signed_attrs else {
+            // Section 5.3: signedAttrs "MUST be present if the content type of the
+            // EncapsulatedContentInfo value being signed is not id-data".
+            if *e_content_type != ID_DATA {
+                return Err(CMSError::NoSignedAttributes);
+            }
             // Section 5.4: with no signed attributes, the content itself is what is signed.
             verifier.do_update(content);
             verifier.do_verify_final()?;
@@ -237,6 +244,9 @@ impl SignerInfo<'_> {
         if attributes.message_digest()?.as_bytes() != digest.get(..digest_len).unwrap_or(&[]) {
             return Err(CMSError::MessageDigestMismatch);
         }
+        // Section 11.3: the attributes "MUST NOT include multiple instances of the
+        // signing-time attribute".
+        attributes.only(&ID_SIGNING_TIME, "signing-time")?;
         // Section 5.4: the signature covers the DER encoding of the attributes under the
         // SET tag, which the verifier is streamed, so no buffer is needed.
         let over_der = attributes
