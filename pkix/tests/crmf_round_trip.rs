@@ -23,7 +23,9 @@ use bouncycastle_pkix::crmf::{
 use bouncycastle_pkix::operator::mac::{
     MACCalculator, PBMAC1Calculator, PasswordBasedMACCalculator, PasswordMACVerifierProvider,
 };
-use bouncycastle_pkix::operator::{DeterministicKeySigner, KeyVerifierProvider, Password};
+use bouncycastle_pkix::operator::{
+    ContentVerifier, ContentVerifierProvider, DeterministicKeySigner, KeyVerifierProvider, Password,
+};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, GeneralName, Name, NameBuilder, Time};
 use bouncycastle_rng::DefaultRNG;
@@ -123,6 +125,19 @@ fn a_template_without_a_subject_is_signed_as_a_sender() {
     // The bytes signed are the input's with the SEQUENCE tag, and the message has `[0]`.
     assert_eq!(input.raw[0], 0xA0);
     request.verify_pop_signature(&KeyVerifierProvider::new(&pk)).unwrap();
+    // That is the whole encoding, as bc-java signs it, and not its contents alone.
+    let pop = request.pop_signature().unwrap();
+    let verify = |signed: &[u8]| {
+        let provider = KeyVerifierProvider::new(&pk);
+        let mut verifier =
+            provider.verifier(&pop.algorithm_identifier, pop.signature.data()).unwrap();
+        verifier.do_update(signed);
+        verifier.do_verify_final()
+    };
+    assert!(input.raw[1] < 0x80);
+    verify(&[&[0x30][..], &input.raw[1..]].concat()).unwrap();
+    assert!(verify(&input.raw[2..]).is_err());
+    assert!(verify(input.raw).is_err());
 
     // The signature is not one over certReq: with the input taken out it does not verify,
     // and the rule about the input refuses it first.

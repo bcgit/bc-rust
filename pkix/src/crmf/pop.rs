@@ -38,7 +38,9 @@ pub struct POPOSigningKey<'a> {
     /// "The data to be signed, when present", with its bytes when decoded: "MUST be present
     /// when the certificate template does not contain both the public key value and a
     /// subject name value".
-    /// The `[0]` replaces the SEQUENCE tag, in the bytes too.
+    /// The `[0]` replaces the SEQUENCE tag, in the bytes too. What is signed is the
+    /// encoding under the SEQUENCE tag, with its length: RFC 9810 Section 5.2.8.2's "the
+    /// "value" OCTETs of the POPOSigningKeyInput DER" is read as that, as bc-java reads it.
     pub poposk_input: Option<WithRaw<'a, Implicit<0, POPOSigningKeyInput<'a>>>>,
     /// The signature algorithm.
     pub algorithm_identifier: AlgorithmIdentifier<'a>,
