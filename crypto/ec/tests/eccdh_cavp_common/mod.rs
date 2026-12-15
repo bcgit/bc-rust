@@ -1,8 +1,9 @@
 //! Parser for the legacy NIST CAVP `.txt` record format of `KAS_ECC_CDH_PrimitiveTest.txt` in
 //! `bc-test-data/crypto/cavp/`, read through the framework's loader. A
 //! missing `bc-test-data` checkout is a test **failure**, not a skip: these records are the only
-//! external check of ECC CDH's `Z` against NIST's own values. Clone `bc-test-data` next to this
-//! repository (and symlink it at `/tmp/bc-test-data` for `cargo mutants`; see `CLAUDE.md`).
+//! external check of ECC CDH's `Z` against NIST's own values. It is found as the test framework's
+//! `test_data_loaders` describes (for `cargo mutants`, symlink it at `/tmp/bc-test-data` or set
+//! `BC_TEST_DATA_DIR`; see `CLAUDE.md`).
 
 #![allow(dead_code)]
 
@@ -12,9 +13,7 @@ use std::collections::BTreeMap;
 /// The contents of `filename` from `bc-test-data/crypto/cavp/`, through the framework's loader;
 /// panics if the checkout or the file is missing.
 pub fn get_test_data(filename: &str) -> String {
-    bc_test_data("crypto/cavp", filename).unwrap_or_else(|| {
-        panic!("bc-test-data not found beside this repository; the ECC CDH CAVP suites require it rather than skipping")
-    })
+    bc_test_data("crypto/cavp", filename)
 }
 
 /// One `Key = value`-line record, plus the `[...]` section header it fell under.

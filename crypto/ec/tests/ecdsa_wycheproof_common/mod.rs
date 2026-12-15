@@ -1,9 +1,8 @@
 //! The Wycheproof ECDSA runner, once over the curve and the hash: the project wycheproof repo
-//! (https://github.com/C2SP/wycheproof) must be cloned at `../wycheproof` relative to the root of
-//! this git project, as `bouncycastle-pqc`'s `tests/mldsa_mldsa_wycheproof.rs` expects too. Each per-curve
-//! file names the `(hash, file)` pairs it runs: the `_p1363_` files carry raw `r || s`, the
-//! `ecdsa` module's native encoding, and the plain files DER `SEQUENCE { r, s }` (RFC 3279 Section
-//! 2.2.3), decoded with `bouncycastle_ec::ecdsa::der::decode` first.
+//! (https://github.com/C2SP/wycheproof) is found as the test framework's `test_data_loaders`
+//! describes. Each per-curve file names the `(hash, file)` pairs it runs: the `_p1363_` files carry
+//! raw `r || s`, the `ecdsa` module's native encoding, and the plain files DER `SEQUENCE { r, s }`
+//! (RFC 3279 Section 2.2.3), decoded with `bouncycastle_ec::ecdsa::der::decode` first.
 //!
 //! These are verify-only sets (`EcdsaP1363Verify` / `EcdsaVerify`): their value is the
 //! malleability, invalid-encoding (malformed DER too: extra bytes, non-minimal lengths, wrong
@@ -23,33 +22,20 @@
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
+use bouncycastle_core_test_framework::test_data_loaders::{wycheproof, wycheproof_number_of_tests};
 use bouncycastle_ec::ecdsa::ECDSA;
 use bouncycastle_ec::ecdsa::ECDSACurve;
 use bouncycastle_ec::ecdsa::ECDSAHash;
 use bouncycastle_ec::ecdsa::ECDSAPublicKey;
 use bouncycastle_ec::ecdsa::der;
 use serde_json::Value;
-use std::fs;
-use std::path::Path;
 
-const TEST_DATA_PATH_RELATIVE: &str = "../../../wycheproof/testvectors_v1";
-const TEST_DATA_PATH: &str = "../wycheproof/testvectors_v1";
-
-/// Panics, failing the test, if the wycheproof clone is missing: these suites are the only
+/// Panics, failing the test, if the file is missing: these suites are the only
 /// adversarial check on ECDSA verification, and a green run that never read them would
 /// be indistinguishable from one that did. (For `cargo mutants`, symlink the clone at
-/// `/tmp/wycheproof`; its copied tree resolves the relative path there.)
+/// `/tmp/wycheproof` or set `BC_WYCHEPROOF_DIR`.)
 fn get_test_data(filename: &str) -> String {
-    for dir in [TEST_DATA_PATH_RELATIVE, TEST_DATA_PATH] {
-        let path = format!("{dir}/{filename}");
-        if Path::new(&path).exists() {
-            return fs::read_to_string(path).unwrap();
-        }
-    }
-    panic!(
-        "wycheproof not found (looked for {filename} in {TEST_DATA_PATH_RELATIVE:?} and \
-         {TEST_DATA_PATH:?}); these suites require it rather than skipping"
-    );
+    wycheproof(filename)
 }
 
 /// Whether the file's signatures are raw `r || s` or DER.
@@ -120,6 +106,7 @@ where
         }
     }
 
+    assert_eq!(num_tests, wycheproof_number_of_tests(&doc, file), "{file}: numberOfTests");
     println!("{file}: {num_tests} test cases passed ({num_valid} valid, {num_invalid} invalid).");
     num_tests
 }

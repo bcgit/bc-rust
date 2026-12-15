@@ -1,7 +1,6 @@
 //! Test against the project wycheproof repo available at:
 //!     https://github.com/C2SP/wycheproof
-//! Requires that the wycheproof repository is cloned and available for testing at "../wycheproof"
-//! relative to the root of this git project.
+//! Requires the wycheproof repository, found as the test framework's `test_data_loaders` describes.
 //!
 //! This test file exercises the following test sets:
 //!
@@ -32,7 +31,9 @@ use bouncycastle_core::kem_key::DecapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::PublicKey;
-use bouncycastle_core_test_framework::test_data_loaders::{Value, wycheproof_json};
+use bouncycastle_core_test_framework::test_data_loaders::{
+    Value, wycheproof_json, wycheproof_number_of_tests,
+};
 use bouncycastle_pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey;
 use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
 use bouncycastle_pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey;
@@ -44,9 +45,10 @@ use bouncycastle_pqc::mlkem_lowmemory::{
 
 #[test]
 fn mlkem_512_encaps_test() {
-    let Some(json) = wycheproof_json("mlkem_512_encaps_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_512_encaps_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_512_encaps_test.json");
     let test_cases = MLKEMEncapsTestCase::parse(json, ParameterSet::Mlkem512);
+    assert_eq!(test_cases.len(), expected, "mlkem_512_encaps_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -58,9 +60,10 @@ fn mlkem_512_encaps_test() {
 
 #[test]
 fn mlkem_512_keygen_seed_test() {
-    let Some(json) = wycheproof_json("mlkem_512_keygen_seed_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_512_keygen_seed_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_512_keygen_seed_test.json");
     let test_cases = MLKEMKeygenSeedTestCase::parse(json, ParameterSet::Mlkem512);
+    assert_eq!(test_cases.len(), expected, "mlkem_512_keygen_seed_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -72,9 +75,10 @@ fn mlkem_512_keygen_seed_test() {
 
 #[test]
 fn mlkem_512_test() {
-    let Some(json) = wycheproof_json("mlkem_512_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_512_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_512_test.json");
     let test_cases = MLKEMTestCase::parse(json, ParameterSet::Mlkem512);
+    assert_eq!(test_cases.len(), expected, "mlkem_512_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -86,9 +90,10 @@ fn mlkem_512_test() {
 
 #[test]
 fn mlkem_768_encaps_test() {
-    let Some(json) = wycheproof_json("mlkem_768_encaps_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_768_encaps_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_768_encaps_test.json");
     let test_cases = MLKEMEncapsTestCase::parse(json, ParameterSet::Mlkem768);
+    assert_eq!(test_cases.len(), expected, "mlkem_768_encaps_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -100,9 +105,10 @@ fn mlkem_768_encaps_test() {
 
 #[test]
 fn mlkem_768_keygen_seed_test() {
-    let Some(json) = wycheproof_json("mlkem_768_keygen_seed_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_768_keygen_seed_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_768_keygen_seed_test.json");
     let test_cases = MLKEMKeygenSeedTestCase::parse(json, ParameterSet::Mlkem768);
+    assert_eq!(test_cases.len(), expected, "mlkem_768_keygen_seed_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -114,9 +120,10 @@ fn mlkem_768_keygen_seed_test() {
 
 #[test]
 fn mlkem_768_test() {
-    let Some(json) = wycheproof_json("mlkem_768_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_768_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_768_test.json");
     let test_cases = MLKEMTestCase::parse(json, ParameterSet::Mlkem768);
+    assert_eq!(test_cases.len(), expected, "mlkem_768_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -128,9 +135,10 @@ fn mlkem_768_test() {
 
 #[test]
 fn mlkem_1024_encaps_test() {
-    let Some(json) = wycheproof_json("mlkem_1024_encaps_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_1024_encaps_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_1024_encaps_test.json");
     let test_cases = MLKEMEncapsTestCase::parse(json, ParameterSet::Mlkem1024);
+    assert_eq!(test_cases.len(), expected, "mlkem_1024_encaps_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -142,9 +150,10 @@ fn mlkem_1024_encaps_test() {
 
 #[test]
 fn mlkem_1024_keygen_seed_test() {
-    let Some(json) = wycheproof_json("mlkem_1024_keygen_seed_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_1024_keygen_seed_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_1024_keygen_seed_test.json");
     let test_cases = MLKEMKeygenSeedTestCase::parse(json, ParameterSet::Mlkem1024);
+    assert_eq!(test_cases.len(), expected, "mlkem_1024_keygen_seed_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -156,9 +165,10 @@ fn mlkem_1024_keygen_seed_test() {
 
 #[test]
 fn mlkem_1024_test() {
-    let Some(json) = wycheproof_json("mlkem_1024_test.json") else { return };
-
+    let json = wycheproof_json("mlkem_1024_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mlkem_1024_test.json");
     let test_cases = MLKEMTestCase::parse(json, ParameterSet::Mlkem1024);
+    assert_eq!(test_cases.len(), expected, "mlkem_1024_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {

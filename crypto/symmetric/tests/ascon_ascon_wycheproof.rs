@@ -1,10 +1,8 @@
 //! Known-answer tests against Project Wycheproof's
 //! `testvectors_v1/ascon_sp800_232_aead128_test.json` (Ascon-AEAD128, NIST SP 800-232).
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the test prints a warning and passes, matching the convention used by the other vector
-//! suites in this crate.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes; absent, the test fails.
 //!
 //! A `valid` case must encrypt to exactly `ct || tag` and decrypt back to `msg`. An `invalid` case
 //! must be rejected with `AEADTagCheckFailed`, leaving the output buffer zeroized.
@@ -44,7 +42,7 @@ fn aead_key(bytes: &[u8]) -> AsconAEAD128Key {
 
 #[test]
 fn wycheproof_ascon_aead128() {
-    let Some(doc) = wycheproof_json("ascon_sp800_232_aead128_test.json") else { return };
+    let doc = wycheproof_json("ascon_sp800_232_aead128_test.json");
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some("ASCON-AEAD128"));
 

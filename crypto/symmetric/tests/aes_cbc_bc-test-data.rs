@@ -1,9 +1,7 @@
 //! Known-answer tests against the NIST ACVP `ACVP-AES-CBC` vectors from the `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is absent the test prints a warning and passes,
-//! matching the other vector suites in this crate and the ML-KEM and ML-DSA ones -- `cargo test`
-//! must stay green for someone who has only cloned this repository.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the test fails.
 //!
 //! These are the counterpart to `aes_ecb_bc-test-data.rs`, which consumes the
 //! `ACVP-AES-ECB` file to test the raw permutation. CBC is a mode, so its vectors belong here.
@@ -157,12 +155,8 @@ fn to_blocks(bytes: &[u8]) -> Vec<[u8; BLOCK_LEN]> {
 
 #[test]
 fn acvp_aes_cbc_known_answer_tests() {
-    let (Some(req), Some(rsp)) = (
-        bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE),
-        bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE),
-    ) else {
-        return;
-    };
+    let req = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     // The response file carries only the answer, against a tcId. Index it.
     let mut answers: BTreeMap<u64, Value> = BTreeMap::new();
@@ -251,7 +245,7 @@ fn acvp_aes_cbc_known_answer_tests() {
     );
 
     // Guard against a silently-empty or partial run.
-    assert!(checked > 2000, "expected the full ACVP AFT set, only checked {checked}");
-    assert!(multi_block >= 60, "expected the multi-block cases, found {multi_block}");
+    assert_eq!(checked, 2150, "the full ACVP AFT set");
+    assert_eq!(multi_block, 60, "the multi-block cases");
     assert_eq!(per_kind.len(), 6, "expected all three key lengths in both directions");
 }

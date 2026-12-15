@@ -7,8 +7,7 @@
 //! does not support prediction resistance. The other hashes' sections are skipped: SHA-256 and
 //! SHA-512 are the two the crate implements.
 //!
-//! A missing `bc-test-data` checkout skips these with the loader's warning, as the other crates'
-//! CAVP suites do.
+//! A missing `bc-test-data` checkout fails these tests.
 
 use bouncycastle_core::hex::decode as hex_decode;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
@@ -105,9 +104,7 @@ fn run<D: SP800_90A_DRBG + NewUninitialized>(r: &Record, strength: SecurityStren
 }
 
 fn check_file(dir: &str) {
-    let Some(contents) = bc_test_data(&format!("crypto/cavp/drbg/{dir}"), "Hash_DRBG.rsp") else {
-        return;
-    };
+    let contents = bc_test_data(&format!("crypto/cavp/drbg/{dir}"), "Hash_DRBG.rsp");
     let records = parse(&contents);
     let (mut sha256, mut sha512) = (0, 0);
     for (hash, r) in &records {
@@ -124,7 +121,7 @@ fn check_file(dir: &str) {
         assert_eq!(got, r.returned_bits, "{dir} {hash} COUNT {}", r.count);
     }
     println!("{dir}: {sha256} SHA-256 and {sha512} SHA-512 Hash_DRBG vectors passed");
-    assert!(sha256 >= 100 && sha512 >= 100, "{dir}: the SHA-256 and SHA-512 sections were read");
+    assert_eq!((sha256, sha512), (240, 240), "{dir}: the SHA-256 and SHA-512 sections");
 }
 
 #[test]

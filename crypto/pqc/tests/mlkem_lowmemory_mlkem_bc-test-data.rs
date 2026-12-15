@@ -1,8 +1,8 @@
 //! Known-answer tests for ML-KEM-512/768/1024 against `ML-KEM-keyGen.txt`.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data", under `pqc/crypto/mlkem/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/mlkem/`. If it is not
+//! present the tests fail.
 //!
 //! `ML-KEM-encapDecap.txt` is not run: its decapsulation cases give the expanded private key `dk`,
 //! and this module's private keys hold only the 64-byte seed, which the file does not carry.
@@ -29,9 +29,10 @@ const TEST_DATA_DIR: &str = "pqc/crypto/mlkem";
 #[test]
 #[allow(non_snake_case)]
 fn ML_KEM_keyGen() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-KEM-keyGen.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-KEM-keyGen.txt");
 
     let test_cases = KeyGenTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 75, "ML-KEM-keyGen.txt: expected 75 cases");
 
     for test_case in test_cases {
         test_case.run();
@@ -81,16 +82,21 @@ impl KeyGenTestCase {
     fn parse(data: String) -> Vec<KeyGenTestCase> {
         let mut test_cases = Vec::<KeyGenTestCase>::new();
         let mut test_case = KeyGenTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -108,6 +114,10 @@ impl KeyGenTestCase {
                 "dk" => test_case.dk = value.to_string(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases

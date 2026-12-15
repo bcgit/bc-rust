@@ -16,20 +16,20 @@ use bouncycastle_pkix::x509::{
     AlgorithmIdentifier, AlgorithmParameters, Certificate, Version, oid,
 };
 
-fn round_trip(name: &str) -> Option<Vec<u8>> {
-    let der = common::c509_der(name)?;
+fn round_trip(name: &str) -> Vec<u8> {
+    let der = common::c509_der(name);
     let cert = Certificate::from_der(&der).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     assert_eq!(cert.tbs().version, Version::V3);
     let mut out = vec![0u8; der.len()];
     assert_eq!(cert.encode_out(&mut out).unwrap(), der.len(), "{name}");
     assert_eq!(out, der, "{name}");
-    Some(der)
+    der
 }
 
 #[test]
 fn p256_certificates_decode() {
     for name in ["a1", "a2", "a3"] {
-        let Some(der) = round_trip(name) else { return };
+        let der = round_trip(name);
         let cert = Certificate::from_der(&der).unwrap();
         assert_eq!(cert.signature_algorithm, AlgorithmIdentifier::new(oid::ECDSA_WITH_SHA256));
         let spki = &cert.tbs().subject_public_key_info;
@@ -45,7 +45,7 @@ fn p256_certificates_decode() {
 
 #[test]
 fn a2_subject_carries_a_serial_number_attribute() {
-    let Some(der) = round_trip("a2") else { return };
+    let der = round_trip("a2");
     let cert = Certificate::from_der(&der).unwrap();
     let types: Vec<_> = cert
         .tbs()
@@ -70,7 +70,7 @@ fn a2_subject_carries_a_serial_number_attribute() {
 
 #[test]
 fn a4_rsa_certificate_decodes() {
-    let Some(der) = round_trip("a4") else { return };
+    let der = round_trip("a4");
     let cert = Certificate::from_der(&der).unwrap();
     assert_eq!(
         cert.signature_algorithm.parameters,
@@ -80,7 +80,7 @@ fn a4_rsa_certificate_decodes() {
 
 #[test]
 fn a5_self_signed_brainpool_p384r1_verifies() {
-    let Some(der) = round_trip("a5") else { return };
+    let der = round_trip("a5");
     let cert = Certificate::from_der(&der).unwrap();
     assert_eq!(cert.signature_algorithm, AlgorithmIdentifier::new(oid::ECDSA_WITH_SHA384));
     let spki = &cert.tbs().subject_public_key_info;

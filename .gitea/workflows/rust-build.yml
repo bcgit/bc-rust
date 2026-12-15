@@ -19,13 +19,57 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # Without bc-test-data the SP 800-108 KDF suites of bouncycastle-symmetric fail rather than
-      # skip, and the DRBG CAVP suite of bouncycastle-rng skips. This links the runner's read-only
-      # copy as rust-test.yml does, which says why the check is on the directory the loaders read.
-      - name: Symlink bc-test-data alongside the checkout
+      # The test steps below run vector suites, which fail without their data. As in
+      # rust-test.yml, which says why it is read out of the runner's clone at the pinned commit.
+      # Keep BC_TEST_DATA_COMMIT in step with rust-test.yml's and the `ref` in the two
+      # .github/workflows files.
+      - name: Extract the pinned bc-test-data
+        env:
+          BC_TEST_DATA_COMMIT: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
         run: |
-          test -d /bc-test-data/crypto || { echo "/bc-test-data/crypto not found"; exit 1; }
-          ln -sfnT /bc-test-data ../bc-test-data
+          dir=$(mktemp -d)
+          # Named before it is filled, so that the last step removes it if this one fails.
+          echo "BC_TEST_DATA_DIR=$dir" >> "$GITHUB_ENV"
+          bd() { git -c safe.directory=/bc-test-data -C /bc-test-data "$@"; }
+          bd rev-parse --git-dir >/dev/null || {
+            echo "/bc-test-data is not a git clone, so the pinned commit cannot be read from it"; exit 1;
+          }
+          bd cat-file -e "$BC_TEST_DATA_COMMIT^{commit}" || {
+            echo "/bc-test-data does not hold commit $BC_TEST_DATA_COMMIT; fetch it on the runner"; exit 1;
+          }
+          # Everything but pqc, which is 5 GB, and of pqc the three sets the suites read: a suite
+          # over another set names it here and in the other job.
+          paths=$(bd ls-tree --name-only "$BC_TEST_DATA_COMMIT" | grep -vx pqc)
+          tarball=$(mktemp)
+          trap 'rm -f "$tarball"' EXIT
+          # shellcheck disable=SC2086
+          bd archive --format=tar -o "$tarball" "$BC_TEST_DATA_COMMIT" $paths \
+            pqc/crypto/mldsa pqc/crypto/mlkem pqc/crypto/slhdsa
+          tar -xf "$tarball" -C "$dir"
+          test -d "$dir/crypto/cavp" || { echo "no crypto/cavp in $BC_TEST_DATA_COMMIT"; exit 1; }
+
+      # As in rust-test.yml, which says why the vectors are read out of the runner's clone at the
+      # pinned commit. Keep WYCHEPROOF_COMMIT in step with rust-test.yml's and the `ref` in the
+      # two .github/workflows files.
+      - name: Extract the pinned Wycheproof vectors
+        env:
+          WYCHEPROOF_COMMIT: 65ca494727a52944c204441c860b039e6786b99b
+        run: |
+          wy() { git -c safe.directory=/wycheproof -C /wycheproof "$@"; }
+          wy rev-parse --git-dir >/dev/null || {
+            echo "/wycheproof is not a git clone, so the pinned commit cannot be read from it"; exit 1;
+          }
+          wy cat-file -e "$WYCHEPROOF_COMMIT^{commit}" || {
+            echo "/wycheproof does not hold commit $WYCHEPROOF_COMMIT; fetch it on the runner"; exit 1;
+          }
+          dir=$(mktemp -d)
+          # Named before it is filled, so that the last step removes it if this one fails.
+          echo "BC_WYCHEPROOF_DIR=$dir" >> "$GITHUB_ENV"
+          tarball=$(mktemp)
+          trap 'rm -f "$tarball"' EXIT
+          wy archive --format=tar -o "$tarball" "$WYCHEPROOF_COMMIT" testvectors_v1
+          tar -xf "$tarball" -C "$dir"
+          test -d "$dir/testvectors_v1" || { echo "no testvectors_v1 in $WYCHEPROOF_COMMIT"; exit 1; }
 
       - name: Install Rust toolchain
         run: |
@@ -99,6 +143,13 @@ jobs:
         run: |
           cargo test -p bouncycastle-digest --no-default-features --no-run
           cargo test -p bouncycastle-digest --no-default-features --lib --test scrypt_scrypt_caller_memory_tests
+
+      # mktemp's directory is outside the job's workspace, so nothing else removes it.
+      - name: Remove the extracted vectors
+        if: always()
+        run: |
+          if [ -n "${BC_WYCHEPROOF_DIR:-}" ]; then rm -rf "${BC_WYCHEPROOF_DIR:?}"; fi
+          if [ -n "${BC_TEST_DATA_DIR:-}" ]; then rm -rf "${BC_TEST_DATA_DIR:?}"; fi
 
   # No other job builds on the minimum Rust the manifest promises, so code that needs a later
   # release (an inferred const argument, say) would otherwise pass. The version is read from

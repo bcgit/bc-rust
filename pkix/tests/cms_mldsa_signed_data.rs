@@ -26,7 +26,7 @@ where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
     PK: VerifyingKey<A, SIG_LEN> + PublicKey<PK_LEN>,
 {
-    let Some((der, cert_der)) = common::mldsa_vector(n) else { return };
+    let (der, cert_der) = common::mldsa_vector(n);
     let info = ContentInfo::from_ber(&der, &mut []).unwrap();
     assert_eq!(info.content_type, oid::ID_SIGNED_DATA);
     let signed = info.signed_data().unwrap();
@@ -141,14 +141,14 @@ fn ml_dsa_87() {
 /// A key of another algorithm is refused before any cryptography runs.
 #[test]
 fn the_signature_algorithm_must_match_the_key() {
-    let Some((der, cert_der)) = common::mldsa_vector(65) else { return };
+    let (der, cert_der) = common::mldsa_vector(65);
     let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
     let signer = signed.signers().next().unwrap().unwrap();
     let certificate = Certificate::from_der(&cert_der).unwrap();
     let spki = &certificate.tbs().subject_public_key_info;
     // The ML-DSA-65 key bytes do not make an ML-DSA-44 key; a 44 key from the 44 vector does.
     assert!(MLDSA44PublicKey::from_bytes(spki.subject_public_key.data()).is_err());
-    let Some((_, cert44)) = common::mldsa_vector(44) else { return };
+    let (_, cert44) = common::mldsa_vector(44);
     let cert44 = Certificate::from_der(&cert44).unwrap();
     let pk44 = MLDSA44PublicKey::from_bytes(
         cert44.tbs().subject_public_key_info.subject_public_key.data(),
@@ -168,7 +168,7 @@ fn the_signature_algorithm_must_match_the_key() {
 /// its issuer and serial number and by its subject key identifier.
 #[test]
 fn the_signers_certificate_is_found_in_the_certificate_set() {
-    let Some((der, cert_der)) = common::mldsa_vector(65) else { return };
+    let (der, cert_der) = common::mldsa_vector(65);
     let original = ContentInfo::from_ber(&der, &mut []).unwrap();
     let signed = original.signed_data().unwrap();
     // Rebuild the SignedData with `[0] IMPLICIT CertificateSet` holding the certificate.

@@ -19,21 +19,46 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      # The runner mounts its synced copies read-only at /bc-test-data and /wycheproof, so the
-      # data is not transferred per build. The vector suites print a warning and pass when their
-      # data is missing, and Docker mounts an empty directory for a missing host path, so check
-      # for the directory the loaders read rather than the mount point.
-      - name: Symlink bc-test-data alongside the checkout
+      # The runner mounts its synced clones read-only at /bc-test-data and /wycheproof, so the
+      # data is not transferred per build. The suites assert the number of vectors each file
+      # holds, so bc-test-data is read at a fixed commit, as GitHub's workflow checks it out: a
+      # mount cannot be checked out, but a clone holds every commit it has fetched, and the
+      # pinned one is read out of it, wherever its HEAD is. Keep BC_TEST_DATA_COMMIT in step with
+      # rust-build.yml's and the `ref` in the two .github/workflows files; the runner's clone
+      # needs a fetch only when the pin moves past what it holds.
+      - name: Extract the pinned bc-test-data alongside the checkout
+        env:
+          BC_TEST_DATA_COMMIT: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
         run: |
-          test -d /bc-test-data/crypto || { echo "/bc-test-data/crypto not found"; exit 1; }
-          ln -sfnT /bc-test-data ../bc-test-data
+          # A link left by an earlier job is removed, not followed.
+          rm -rf ../bc-test-data
+          mkdir ../bc-test-data
+          dir=$(cd ../bc-test-data && pwd)
+          bd() { git -c safe.directory=/bc-test-data -C /bc-test-data "$@"; }
+          bd rev-parse --git-dir >/dev/null || {
+            echo "/bc-test-data is not a git clone, so the pinned commit cannot be read from it"; exit 1;
+          }
+          bd cat-file -e "$BC_TEST_DATA_COMMIT^{commit}" || {
+            echo "/bc-test-data does not hold commit $BC_TEST_DATA_COMMIT; fetch it on the runner"; exit 1;
+          }
+          # Everything but pqc, which is 5 GB, and of pqc the three sets the suites read: a suite
+          # over another set names it here and in the other job.
+          paths=$(bd ls-tree --name-only "$BC_TEST_DATA_COMMIT" | grep -vx pqc)
+          tarball=$(mktemp)
+          trap 'rm -f "$tarball"' EXIT
+          # shellcheck disable=SC2086
+          bd archive --format=tar -o "$tarball" "$BC_TEST_DATA_COMMIT" $paths \
+            pqc/crypto/mldsa pqc/crypto/mlkem pqc/crypto/slhdsa
+          tar -xf "$tarball" -C "$dir"
+          test -d "$dir/crypto/cavp" || { echo "no crypto/cavp in $BC_TEST_DATA_COMMIT"; exit 1; }
+          echo "BC_TEST_DATA_DIR=$dir" >> "$GITHUB_ENV"
 
       # GitHub's workflow checks Wycheproof out at a fixed commit, so that a change upstream does
       # not fail an unrelated pull request. The mount cannot be checked out, but a clone holds
       # every commit it has fetched: the vectors of the pinned commit are read out of the
-      # runner's clone, wherever its HEAD is. Keep WYCHEPROOF_COMMIT in step with the `ref` in
-      # .github/workflows/rust-test.yml; the runner's clone needs a fetch only when the pin moves
-      # past what it holds.
+      # runner's clone, wherever its HEAD is. Keep WYCHEPROOF_COMMIT in step with rust-build.yml's
+      # and the `ref` in the two .github/workflows files; the runner's clone needs a fetch only
+      # when the pin moves past what it holds.
       - name: Extract the pinned Wycheproof vectors alongside the checkout
         env:
           WYCHEPROOF_COMMIT: 65ca494727a52944c204441c860b039e6786b99b
@@ -52,10 +77,12 @@ jobs:
           # The loaders read testvectors_v1 only. Through a file, so that a failed archive is
           # this step's failure and not hidden by a pipe.
           tarball=$(mktemp)
+          trap 'rm -f "$tarball"' EXIT
           wy archive --format=tar -o "$tarball" "$WYCHEPROOF_COMMIT" testvectors_v1
           tar -xf "$tarball" -C ../wycheproof
-          rm -f "$tarball"
           test -d ../wycheproof/testvectors_v1 || { echo "no testvectors_v1 in $WYCHEPROOF_COMMIT"; exit 1; }
+          # By variable, as the build job names them, rather than by the search from each crate.
+          echo "BC_WYCHEPROOF_DIR=$(cd ../wycheproof && pwd)" >> "$GITHUB_ENV"
 
       - name: Install Rust toolchain
         run: |
@@ -69,3 +96,8 @@ jobs:
 
       - name: Run tests
         run: cargo test --all
+
+      # Beside the workspace, so nothing else removes them.
+      - name: Remove the extracted vectors
+        if: always()
+        run: rm -rf ../bc-test-data ../wycheproof

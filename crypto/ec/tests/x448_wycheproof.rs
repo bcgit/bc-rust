@@ -1,9 +1,7 @@
 //! Known-answer tests against Project Wycheproof's `testvectors_v1/x448_test.json`.
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the test prints a warning and passes, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the file is absent the test fails.
 //!
 //! Every case is run. A `valid` or `acceptable` case has an expected shared secret and is
 //! checked for exact output: the `acceptable` ones are twist, low-order and non-canonical
@@ -38,7 +36,7 @@ const ACCEPTABLE_FLAGS: [&str; 5] =
 #[test]
 fn wycheproof_x448() {
     let filename = "x448_test.json";
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some("XDH"), "{filename}");
 

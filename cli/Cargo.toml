@@ -13,6 +13,9 @@ clap = { version = "4.5.51", features = ["derive"] }
 bouncycastle = { workspace = true, features = ["std"] }
 bouncycastle-utils.workspace = true
 
+[dev-dependencies]
+bouncycastle-core-test-framework.workspace = true # for the test-data loaders
+
 [[bin]]
 name = "bc-rust"
 path = "src/main.rs"

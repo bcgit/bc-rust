@@ -2,10 +2,8 @@
 //! `testvectors_v1/hkdf_sha{256,384,512}_test.json`. (`hkdf_sha1_test.json` has no counterpart
 //! here.)
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the tests print a warning and pass, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the files are absent the tests fail.
 //!
 //! A `valid` case must produce exactly `okm`. The only `invalid` cases ask for one byte more than
 //! RFC 5869 Sec 2.3's limit of 255 * HashLen, which must be refused with `KDFError::InvalidLength`.
@@ -23,7 +21,7 @@ const MAX_OKM_LEN: usize = 255 * 64;
 
 /// Runs every case in one `hkdf_*_test.json` file through `HKDF<H>`.
 fn run<H: HKDFParams>(filename: &str, algorithm: &str) {
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some(algorithm), "{filename}");
 

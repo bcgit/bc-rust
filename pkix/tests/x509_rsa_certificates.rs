@@ -39,13 +39,13 @@ fn with_null(algorithm: bouncycastle_pkix::asn1::OID<'static>) -> AlgorithmIdent
     AlgorithmIdentifier { algorithm, parameters: Some(AlgorithmParameters::Null(Null)) }
 }
 
-fn certificate_der(file: &str) -> Option<Vec<u8>> {
-    Some(common::pem_block(&common::tls_credentials_pem(file)?, "CERTIFICATE"))
+fn certificate_der(file: &str) -> Vec<u8> {
+    common::pem_block(&common::tls_credentials_pem(file), "CERTIFICATE")
 }
 
 #[test]
 fn the_test_ca_verifies_itself_and_what_it_issued() {
-    let Some(ca_der) = certificate_der("x509-ca-rsa.pem") else { return };
+    let ca_der = certificate_der("x509-ca-rsa.pem");
     let ca = Certificate::from_der(&ca_der).unwrap();
     assert_eq!(ca.signature_algorithm, with_null(oid::SHA256_WITH_RSA_ENCRYPTION));
     let spki = &ca.tbs().subject_public_key_info;
@@ -63,7 +63,7 @@ fn the_test_ca_verifies_itself_and_what_it_issued() {
     let provider = KeyVerifierProvider::new(&pk);
     ca.verify_signature(&provider).unwrap();
     for file in ["x509-server-rsa-sign.pem", "x509-client-rsa.pem"] {
-        let der = certificate_der(file).unwrap();
+        let der = certificate_der(file);
         let cert = Certificate::from_der(&der).unwrap();
         assert_eq!(cert.signature_value.data().len(), SIG_LEN, "{file}");
         cert.verify_signature(&provider).unwrap_or_else(|e| panic!("{file}: {e:?}"));

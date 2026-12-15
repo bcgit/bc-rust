@@ -1,8 +1,7 @@
 //! NIST SHA3VS and FIPS 202 example vectors for SHAKE128/256.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the other `*_bc-test-data.rs`
-//! suites). If it is not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes. If it is not present the tests fail.
 //!
 //! Two vector sets are used:
 //!
@@ -131,10 +130,27 @@ shake_bits_in_place!(shake256_bits_in_place, SHAKE256);
 /// The function under test: the message, its length in bits, the output length in bits.
 type ShakeBits = fn(&[u8], usize, usize) -> Vec<u8>;
 
+/// The cases `crypto/sha3/<orientation>/<filename>` holds, and how many of them are of a
+/// length (of the message, or of the output in a variable-output file) that is not a whole
+/// number of bytes.
+fn expected_cases(orientation: &str, filename: &str) -> (usize, usize) {
+    match (orientation, filename) {
+        ("bit-oriented", "SHAKE128ShortMsg.rsp") => (2689, 2352),
+        ("bit-oriented", "SHAKE256ShortMsg.rsp") => (2177, 1904),
+        ("byte-oriented", "SHAKE128ShortMsg.rsp") => (337, 0),
+        ("byte-oriented", "SHAKE256ShortMsg.rsp") => (273, 0),
+        ("bit-oriented", "SHAKE128VariableOut.rsp") => (937, 823),
+        ("bit-oriented", "SHAKE256VariableOut.rsp") => (995, 869),
+        ("byte-oriented", "SHAKE128VariableOut.rsp") => (1126, 0),
+        ("byte-oriented", "SHAKE256VariableOut.rsp") => (1246, 0),
+        ("bit-oriented", name) if name.ends_with("LongMsg.rsp") => (100, 88),
+        ("byte-oriented", name) if name.ends_with("LongMsg.rsp") => (100, 0),
+        _ => panic!("{orientation}/{filename}: a file with no known count"),
+    }
+}
+
 fn run_shake_msg_file(shake: ShakeBits, orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha3/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha3/{orientation}"), filename);
     let out_bits = content
         .lines()
         .filter_map(kv)
@@ -142,7 +158,8 @@ fn run_shake_msg_file(shake: ShakeBits, orientation: &str, filename: &str) {
         .map(|(_, v)| parse_num(v))
         .expect("missing [Outputlen = N] header");
     let cases = parse_msg_file(&content);
-    assert!(!cases.is_empty(), "{orientation}/{filename}: no test cases parsed");
+    let (expected, expected_partial) = expected_cases(orientation, filename);
+    assert_eq!(cases.len(), expected, "{orientation}/{filename}: the cases");
     let mut partial_cases = 0;
     for c in &cases {
         partial_cases += usize::from(c.len_bits % 8 != 0);
@@ -154,9 +171,7 @@ fn run_shake_msg_file(shake: ShakeBits, orientation: &str, filename: &str) {
             c.len_bits
         );
     }
-    if orientation == "bit-oriented" {
-        assert!(partial_cases > 0, "{orientation}/{filename}: expected bit-length cases");
-    }
+    assert_eq!(partial_cases, expected_partial, "{orientation}/{filename}: the bit-length cases");
     println!("{orientation}/{filename}: {} cases ({partial_cases} bit-length)", cases.len());
 }
 
@@ -167,9 +182,7 @@ struct VarOutCase {
 }
 
 fn run_shake_variable_out_file(shake: ShakeBits, orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha3/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha3/{orientation}"), filename);
     let mut cases = vec![];
     let (mut out_bits, mut msg) = (None, None);
     for line in content.lines() {
@@ -185,7 +198,8 @@ fn run_shake_variable_out_file(shake: ShakeBits, orientation: &str, filename: &s
             _ => {}
         }
     }
-    assert!(!cases.is_empty(), "{orientation}/{filename}: no test cases parsed");
+    let (expected, expected_partial) = expected_cases(orientation, filename);
+    assert_eq!(cases.len(), expected, "{orientation}/{filename}: the cases");
     let mut partial_cases = 0;
     for (i, c) in cases.iter().enumerate() {
         partial_cases += usize::from(c.out_bits % 8 != 0);
@@ -197,9 +211,7 @@ fn run_shake_variable_out_file(shake: ShakeBits, orientation: &str, filename: &s
             c.out_bits
         );
     }
-    if orientation == "bit-oriented" {
-        assert!(partial_cases > 0, "{orientation}/{filename}: expected bit-length outputs");
-    }
+    assert_eq!(partial_cases, expected_partial, "{orientation}/{filename}: the bit-length outputs");
     println!(
         "{orientation}/{filename}: {} cases ({partial_cases} bit-length outputs)",
         cases.len()
@@ -208,9 +220,7 @@ fn run_shake_variable_out_file(shake: ShakeBits, orientation: &str, filename: &s
 
 /// SHA3VS s. 6.2.3 Monte Carlo test for SHAKE.
 fn run_shake_monte_file<X: XOFOneShot>(orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha3/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha3/{orientation}"), filename);
     let (mut min_bits, mut max_bits, mut msg) = (None, None, None);
     let mut expected: Vec<(usize, Vec<u8>)> = vec![];
     let mut out_len = None;
@@ -448,8 +458,10 @@ fn parse_binary(block: &[u8]) -> u8 {
 
 #[test]
 fn run_kats() {
-    let Some(content) = bc_test_data("crypto", "SHAKETestVectors.txt") else { return };
-    run_test_vectors(parse_test_vectors(&content));
+    let content = bc_test_data("crypto", "SHAKETestVectors.txt");
+    let test_vectors = parse_test_vectors(&content);
+    assert_eq!(test_vectors.len(), 12, "expected 12 sample values");
+    run_test_vectors(test_vectors);
 }
 
 fn run_test_vectors(test_vectors: Vec<TestCase>) {

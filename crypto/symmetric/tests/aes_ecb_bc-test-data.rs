@@ -1,9 +1,7 @@
 //! Known-answer tests against the NIST ACVP `ACVP-AES-ECB` vectors from the `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is absent the tests print a warning and pass,
-//! matching the convention used by the ML-KEM and ML-DSA test suites -- `cargo test` must stay
-//! green for someone who has only cloned this repository.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the tests fail.
 //!
 //! # Why ECB, and where the other ACVP AES files are used
 //!
@@ -186,7 +184,7 @@ fn run_pairwise(
 
 #[test]
 fn acvp_aes_ecb_known_answer_tests() {
-    let Some(parsed) = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE) else { return };
+    let parsed = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     // The ACVP file is an array: element 0 is the version header, element 1 the vector set.
     let groups = parsed
@@ -258,6 +256,6 @@ fn acvp_aes_ecb_known_answer_tests() {
 
     // Guard against a silently-empty run: the published vector set has thousands of AFT cases
     // across all three key lengths.
-    assert!(checked > 1000, "expected the full ACVP AFT set, only checked {checked}");
-    assert!(by_key_len.iter().all(|&n| n > 0), "every key length should be covered");
+    assert_eq!(checked, 2138, "the full ACVP AFT set");
+    assert_eq!(by_key_len, [588, 720, 830], "the cases of each key length");
 }

@@ -1,7 +1,7 @@
 //! Known-answer tests against the NIST CAVP sample files for TKW, `TKW_AE.txt` and `TKW_AD.txt`
 //! from `kwtestvectors.zip` ("Key Wrap Validation System" sample vectors, CAVS 17.4), read from
 //! `bc-test-data/crypto/aes_tdes_vectors/TDES` through the framework's `bc_test_data` loader;
-//! without `bc-test-data` beside this repository the tests print a warning and pass.
+//! without `bc-test-data` the tests fail.
 //!
 //! Each file carries five `[PLAINTEXT LENGTH = n]` sections of 100 trials, for 64, 96, 128, 160
 //! and 2048 bits. `TKW_AE` gives `K`, `P` and `C`; `TKW_AD` gives `K`, `C` and either `P` or
@@ -67,11 +67,11 @@ fn parse(text: &str) -> Vec<Case> {
     cases
 }
 
-fn load(file: &str) -> Option<Vec<Case>> {
-    let cases = parse(&bc_test_data(CAVP_DIR, file)?);
+fn load(file: &str) -> Vec<Case> {
+    let cases = parse(&bc_test_data(CAVP_DIR, file));
     assert_eq!(cases.len(), 500, "{file}: five sections of 100 trials");
     println!("{file}: {} cases found under bc-test-data/{CAVP_DIR}", cases.len());
-    Some(cases)
+    cases
 }
 
 fn kek(case: &Case) -> TDES3Key<TKW> {
@@ -85,7 +85,7 @@ fn kek(case: &Case) -> TDES3Key<TKW> {
 
 #[test]
 fn tkw_ae() {
-    let Some(cases) = load("TKW_AE.txt") else { return };
+    let cases = load("TKW_AE.txt");
     for case in &cases {
         let where_ = format!("[{}] COUNT = {}", case.section, case.count);
         let plaintext = case.plaintext.as_ref().expect("an AE case has a plaintext");
@@ -97,7 +97,7 @@ fn tkw_ae() {
 
 #[test]
 fn tkw_ad() {
-    let Some(cases) = load("TKW_AD.txt") else { return };
+    let cases = load("TKW_AD.txt");
     let mut forgeries = 0;
     for case in &cases {
         let where_ = format!("[{}] COUNT = {}", case.section, case.count);

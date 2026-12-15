@@ -1,27 +1,13 @@
-//! Test data from `bc-test-data`, cloned beside the repository (and reached as
-//! `/tmp/bc-test-data` under `cargo mutants`; see CLAUDE.md), and a DER assembler for the
-//! hand-made messages.
+//! Test data from `bc-test-data`, found by the test framework's `test_data_loaders`, and a DER
+//! assembler for the hand-made messages.
 #![allow(dead_code)]
 
-use std::path::PathBuf;
-use std::sync::Once;
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data_root;
 
-const BC_TEST_DATA_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bc-test-data");
-
-static WARNED: Once = Once::new();
-
-/// The text of `bc-test-data/<rel>`, or `None` (after a one-time warning) if bc-test-data is
-/// not cloned beside this repository.
-pub fn bc_test_data(rel: &str) -> Option<String> {
-    let root = PathBuf::from(BC_TEST_DATA_ROOT);
-    if !root.is_dir() {
-        WARNED.call_once(|| {
-            eprintln!("warning: bc-test-data not found at {BC_TEST_DATA_ROOT}; skipping");
-        });
-        return None;
-    }
-    let path = root.join(rel);
-    Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+/// The text of `bc-test-data/<rel>`; panics if bc-test-data or the file is not there.
+pub fn bc_test_data(rel: &str) -> String {
+    let path = bc_test_data_root().join(rel);
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// The bytes of the first `-----BEGIN <label>-----` block of a PEM text.
@@ -36,10 +22,10 @@ pub fn pem_block(text: &str, label: &str) -> Vec<u8> {
 
 /// The DER of `bc-test-data/pkix/cms/mldsa/SignedData_ML-DSA-<n>.pem` and of the matching
 /// certificate in `bc-test-data/pkix/cert/mldsa/ML-DSA-<n>.pem`.
-pub fn mldsa_vector(n: u8) -> Option<(Vec<u8>, Vec<u8>)> {
-    let message = bc_test_data(&format!("pkix/cms/mldsa/SignedData_ML-DSA-{n}.pem"))?;
-    let certificate = bc_test_data(&format!("pkix/cert/mldsa/ML-DSA-{n}.pem"))?;
-    Some((pem_block(&message, "CMS"), pem_block(&certificate, "CERTIFICATE")))
+pub fn mldsa_vector(n: u8) -> (Vec<u8>, Vec<u8>) {
+    let message = bc_test_data(&format!("pkix/cms/mldsa/SignedData_ML-DSA-{n}.pem"));
+    let certificate = bc_test_data(&format!("pkix/cert/mldsa/ML-DSA-{n}.pem"));
+    (pem_block(&message, "CMS"), pem_block(&certificate, "CERTIFICATE"))
 }
 
 /// One DER TLV with a definite length, for contents under 65 536 bytes.

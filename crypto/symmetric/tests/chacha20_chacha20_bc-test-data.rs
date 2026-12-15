@@ -12,7 +12,7 @@ use bouncycastle_symmetric::stream::hazmat::stream_cipher_over;
 
 #[test]
 fn rfc8439_blocks_encryption_and_one_time_keys() {
-    let Some(document) = bc_test_data_json("crypto/rfc8439", "chacha20.json") else { return };
+    let document = bc_test_data_json("crypto/rfc8439", "chacha20.json");
     let cases = document["tests"].as_array().unwrap();
     assert_eq!(cases.len(), 12);
     for case in cases {

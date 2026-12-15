@@ -5,12 +5,14 @@
 //! taken from the text of `PKITS.pdf`.
 #![cfg(all(feature = "rsa", feature = "std"))]
 
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data_root;
 use bouncycastle_pkix::asn1::OID;
 use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathValidator, PKIXBuilderParameters,
     PKIXParameters, TrustAnchor, X509CertSelector,
 };
 use bouncycastle_pkix::x509::{Certificate, CertificateList, Time};
+use std::path::PathBuf;
 
 struct Case {
     id: &'static str,
@@ -36,12 +38,17 @@ const NOT_SERVED: &[(&str, &str)] = &[
     ("4.1.5", "DSA signatures, with parameters inherited from the issuer's key"),
 ];
 
-const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bc-test-data/PKITS/2011");
+/// bc-test-data's PKITS directory; panics if bc-test-data or the directory is not there.
+fn pkits_dir() -> PathBuf {
+    let dir = bc_test_data_root().join("PKITS/2011");
+    assert!(dir.is_dir(), "bc-test-data has no PKITS test suite at {}", dir.display());
+    dir
+}
 
 fn read(kind: &str, name: &str) -> Vec<u8> {
     let extension = if kind == "certs" { "crt" } else { "crl" };
-    let path = format!("{DATA}/{kind}/{name}.{extension}");
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    let path = pkits_dir().join(format!("{kind}/{name}.{extension}"));
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 fn policy(n: u8) -> OID<'static> {
@@ -132,10 +139,7 @@ fn date() -> Time {
 
 #[test]
 fn every_case_has_the_expected_result() {
-    if !std::path::Path::new(DATA).is_dir() {
-        eprintln!("warning: bc-test-data not found at {DATA}; skipping");
-        return;
-    }
+    pkits_dir();
     let mut wrong = Vec::new();
     for case in CASES {
         let not_served = NOT_SERVED.iter().any(|(id, _)| *id == case.id);

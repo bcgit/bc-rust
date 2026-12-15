@@ -328,7 +328,7 @@ const OPENSSL_SUBJECTS: [(&str, &str); 4] = [
 #[test]
 fn the_subjects_of_certificates_are_what_openssl_prints() {
     for (file, expected) in OPENSSL_SUBJECTS {
-        let Some(der) = common::pkits_cert(file) else { return };
+        let der = common::pkits_cert(file);
         let certificate = Certificate::from_der(&der).unwrap();
         assert_eq!(certificate.tbs().subject.to_string(), expected, "{file}");
     }
@@ -361,7 +361,7 @@ const OPENSSL_SUBJECTS_OUTSIDE_THE_TABLE: [(&str, &str); 3] = [
 #[test]
 fn the_subjects_with_types_outside_the_table_are_what_openssl_prints_but_for_two_names() {
     for (file, openssl) in OPENSSL_SUBJECTS_OUTSIDE_THE_TABLE {
-        let Some(der) = common::pkits_cert(file) else { return };
+        let der = common::pkits_cert(file);
         let certificate = Certificate::from_der(&der).unwrap();
         let expected = openssl.replace(",SN=", ",sn=").replace(",GN=", ",givenName=");
         assert_eq!(certificate.tbs().subject.to_string(), expected, "{file}");

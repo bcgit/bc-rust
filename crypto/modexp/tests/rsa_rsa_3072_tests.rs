@@ -19,6 +19,7 @@ use bouncycastle_core::traits::SignatureSigner;
 use bouncycastle_core_test_framework::signature::{
     TestFrameworkSignature, TestFrameworkSignatureKeys,
 };
+use bouncycastle_core_test_framework::test_data_loaders::wycheproof;
 use bouncycastle_modexp::rsa::RSA3072;
 use bouncycastle_modexp::rsa::rsa_3072::{
     PK_LEN, RSA3072_PKCS1_v1_5_SHA256, RSA3072_PKCS1_v1_5_SHA384, RSA3072_PKCS1_v1_5_SHA512,
@@ -29,8 +30,6 @@ use bouncycastle_modexp::rsa::{
 };
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
-use std::fs;
-use std::path::Path;
 
 /// Signs through the streaming trait path with a fixed salt (`set_salt`) -- the
 /// deterministic PSS mode, for tests against a known salt. Returns `do_sign_final`'s `Result`.
@@ -44,20 +43,8 @@ macro_rules! sign_with_salt {
     }};
 }
 
-const TEST_DATA_PATH_RELATIVE: &str = "../../../wycheproof/testvectors_v1";
-const TEST_DATA_PATH: &str = "../wycheproof/testvectors_v1";
-
 fn get_test_data(filename: &str) -> String {
-    for dir in [TEST_DATA_PATH_RELATIVE, TEST_DATA_PATH] {
-        let path = format!("{dir}/{filename}");
-        if Path::new(&path).exists() {
-            return fs::read_to_string(path).unwrap();
-        }
-    }
-    panic!(
-        "wycheproof not found (looked for {filename} in {TEST_DATA_PATH_RELATIVE:?} and \
-         {TEST_DATA_PATH:?}); this suite requires it rather than skipping"
-    );
+    wycheproof(filename)
 }
 
 fn limbs_from_hex<const L: usize>(hex: &str) -> [u64; L] {

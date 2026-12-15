@@ -27,7 +27,7 @@ where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
     PK: VerifyingKey<A, SIG_LEN> + PublicKey<PK_LEN>,
 {
-    let Some(pem) = common::mldsa_pem(file) else { return };
+    let pem = common::mldsa_pem(file);
     let der = common::pem_block(&pem, "CERTIFICATE");
     let cert = Certificate::from_der(&der).unwrap();
     assert_eq!(cert.signature_algorithm, AlgorithmIdentifier::new(expected.clone()));
@@ -106,7 +106,7 @@ fn ml_dsa_87() {
 /// A key of another algorithm is refused before any cryptography runs.
 #[test]
 fn the_algorithm_must_match_the_key() {
-    let Some(pem) = common::mldsa_pem("ML-DSA-65.pem") else { return };
+    let pem = common::mldsa_pem("ML-DSA-65.pem");
     let der = common::pem_block(&pem, "CERTIFICATE");
     let cert = Certificate::from_der(&der).unwrap();
     let (pk44, _) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();

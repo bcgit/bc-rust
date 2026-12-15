@@ -24,6 +24,7 @@
 //!   suites below use as their fixed keys.
 
 use bouncycastle_core::traits::KeyPairGenerator;
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data_json;
 
 use bouncycastle_core::errors::{KEMError, KeyDecodingError, RNGError};
 use bouncycastle_core::hazmat::FixedSeedRNG;
@@ -39,23 +40,9 @@ use bouncycastle_modexp::rsa::rsa_4096::RSA4096KEMPrivateKey;
 use bouncycastle_modexp::rsa::rsa_8192::RSA8192KEMPrivateKey;
 use bouncycastle_rng::DefaultRNG;
 use serde_json::Value;
-use std::fs;
-use std::path::Path;
-
-const TEST_DATA_PATH_RELATIVE: &str = "../../../bc-test-data/crypto/rsa";
-const TEST_DATA_PATH: &str = "../bc-test-data/crypto/rsa";
 
 fn get_test_data(filename: &str) -> Value {
-    for dir in [TEST_DATA_PATH_RELATIVE, TEST_DATA_PATH] {
-        let path = format!("{dir}/{filename}");
-        if Path::new(&path).exists() {
-            return serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        }
-    }
-    panic!(
-        "bc-test-data not found (looked for {filename} in {TEST_DATA_PATH_RELATIVE:?} and \
-         {TEST_DATA_PATH:?}); this suite requires it rather than skipping"
-    );
+    bc_test_data_json("crypto/rsa", filename)
 }
 
 /// A big-endian hex integer as exactly `LEN` bytes, left-padded with zeros. ACVP drops leading

@@ -1,9 +1,8 @@
 //! Known-answer tests against the NIST ACVP `ACVP-AES-KW` and `ACVP-AES-KWP` vectors from the
 //! `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is absent the tests print a warning and pass,
-//! matching the convention of the other ACVP suites.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the tests fail.
 //!
 //! The response file carries the answer against a `tcId` and the request file carries the inputs
 //! and the group metadata (`direction`, `keyLen`, `payloadLen`, `kwCipher`), so both are read and
@@ -131,7 +130,7 @@ fn run_case<K, const KEK_LEN: usize>(
 }
 
 /// Walks one ACVP set under the mode `M`, dispatching each group to the key type for its length.
-fn run_set<M>(algorithm: &str, request_file: &str, response_file: &str) -> Option<Stats>
+fn run_set<M>(algorithm: &str, request_file: &str, response_file: &str) -> Stats
 where
     M: Mode<bouncycastle_symmetric::aes::hazmat::AES128Internal>
         + Mode<bouncycastle_symmetric::aes::hazmat::AES192Internal>
@@ -140,8 +139,8 @@ where
     AES192Key<M>: KeyWrappingKey<24> + KeyUnwrappingKey<24>,
     AES256Key<M>: KeyWrappingKey<32> + KeyUnwrappingKey<32>,
 {
-    let req = bc_test_data_json(TEST_DATA_DIR, request_file)?;
-    let rsp = bc_test_data_json(TEST_DATA_DIR, response_file)?;
+    let req = bc_test_data_json(TEST_DATA_DIR, request_file);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, response_file);
     let request = &req[1];
     let response = &rsp[1];
     assert_eq!(request["algorithm"].as_str(), Some(algorithm), "wrong vector file");
@@ -203,14 +202,12 @@ where
             }
         }
     }
-    Some(stats)
+    stats
 }
 
 #[test]
 fn acvp_aes_kw() {
-    let Some(stats) = run_set::<KW>("ACVP-AES-KW", KW_REQUEST_FILE, KW_RESPONSE_FILE) else {
-        return;
-    };
+    let stats = run_set::<KW>("ACVP-AES-KW", KW_REQUEST_FILE, KW_RESPONSE_FILE);
     println!(
         "ACVP-AES-KW: {} wrap, {} unwrap, {} rejected forgeries, {} skipped",
         stats.encrypt, stats.decrypt, stats.forgeries, stats.skipped
@@ -223,9 +220,7 @@ fn acvp_aes_kw() {
 
 #[test]
 fn acvp_aes_kwp() {
-    let Some(stats) = run_set::<KWP>("ACVP-AES-KWP", KWP_REQUEST_FILE, KWP_RESPONSE_FILE) else {
-        return;
-    };
+    let stats = run_set::<KWP>("ACVP-AES-KWP", KWP_REQUEST_FILE, KWP_RESPONSE_FILE);
     println!(
         "ACVP-AES-KWP: {} wrap, {} unwrap, {} rejected forgeries, {} skipped",
         stats.encrypt, stats.decrypt, stats.forgeries, stats.skipped

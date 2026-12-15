@@ -11,7 +11,7 @@ use bouncycastle_pkix::x509::{Certificate, KeyUsage, Version, oid};
 
 #[test]
 fn every_pkits_certificate_decodes_and_round_trips() {
-    let Some(certs) = common::pkits_certs() else { return };
+    let certs = common::pkits_certs();
     assert_eq!(certs.len(), 405);
     let (mut with_bc, mut ca, mut path_len, mut bc_critical) = (0, 0, 0, 0);
     let (mut with_ku, mut ku_critical, mut key_cert_sign) = (0, 0, 0);

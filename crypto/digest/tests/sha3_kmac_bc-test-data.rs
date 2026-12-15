@@ -1,8 +1,8 @@
 //! NIST SP 800-185 sample values for KMAC128/256 and KMACXOF128/256.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the sha2/sha3 crates), under
-//! `crypto/sp800-185/`. If it is not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `crypto/sp800-185/`. If it is not
+//! present the tests fail.
 
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
@@ -63,8 +63,11 @@ fn parse_rsp_file(content: &str) -> Vec<Vector> {
     out
 }
 
-fn read_vectors(filename: &str) -> Option<Vec<Vector>> {
-    Some(parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename)?))
+/// The `COUNT` blocks of `filename`, which holds SP 800-185's six sample values.
+fn read_vectors(filename: &str) -> Vec<Vector> {
+    let vectors = parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename));
+    assert_eq!(vectors.len(), 6, "{filename}: expected 6 sample values");
+    vectors
 }
 
 /// Every published sample key is 32 bytes, which carries a 256-bit strength and so satisfies both
@@ -118,8 +121,7 @@ fn kmac256_at(key: &KeyMaterial<32>, s: &[u8], msg: &[u8], n: usize) -> Vec<u8> 
 /// and verification against it.
 #[test]
 fn nist_sp800_185_kmac_sample_values() {
-    let Some(vectors) = read_vectors("KMAC.rsp") else { return };
-    assert!(!vectors.is_empty());
+    let vectors = read_vectors("KMAC.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         assert!(v.output_len.is_multiple_of(8), "COUNT {i}: byte-aligned outputs only");
@@ -162,8 +164,7 @@ fn nist_sp800_185_kmac_sample_values() {
 /// KMACXOF (Sec 4.3.1): `right_encode(0)` in place of the length, then arbitrary output.
 #[test]
 fn nist_sp800_185_kmacxof_sample_values() {
-    let Some(vectors) = read_vectors("KMACXOF.rsp") else { return };
-    assert!(!vectors.is_empty());
+    let vectors = read_vectors("KMACXOF.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         let want = v.output_len / 8;
@@ -200,9 +201,7 @@ fn nist_sp800_185_kmacxof_sample_values() {
 /// length by mistake.
 #[test]
 fn kmacxof_is_not_kmac_truncated() {
-    let (Some(fixed), Some(xof)) = (read_vectors("KMAC.rsp"), read_vectors("KMACXOF.rsp")) else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("KMAC.rsp"), read_vectors("KMACXOF.rsp"));
     assert_eq!(fixed.len(), xof.len(), "the two sample files pair up");
 
     for (i, (f, x)) in fixed.iter().zip(xof.iter()).enumerate() {
@@ -229,9 +228,7 @@ fn kmacxof_is_not_kmac_truncated() {
 /// message, customization and length, and the fixed-length file is what `do_final` has to match.
 #[test]
 fn do_final_binds_the_length_when_nothing_has_been_read() {
-    let (Some(fixed), Some(xof)) = (read_vectors("KMAC.rsp"), read_vectors("KMACXOF.rsp")) else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("KMAC.rsp"), read_vectors("KMACXOF.rsp"));
     assert_eq!(fixed.len(), xof.len(), "the two sample files pair up");
 
     for (i, (f, x)) in fixed.iter().zip(xof.iter()).enumerate() {
@@ -333,7 +330,7 @@ fn check_do_final_binds_length<P: SHAKEParams>(
 /// from a published sample value, so this checks conformance and a NIST vector at once.
 #[test]
 fn test_framework_xof() {
-    let Some(vectors) = read_vectors("KMACXOF.rsp") else { return };
+    let vectors = read_vectors("KMACXOF.rsp");
     let v = vectors.first().expect("at least one sample");
     let key = key_material(&v.key);
 

@@ -18,7 +18,7 @@
 //! payloads up to 1 KiB. The one-block cases, which every variant encrypts as plain CBC, are
 //! counted.
 //!
-//! Requires `bc-test-data` beside this repository; see
+//! Requires `bc-test-data`; see
 //! `bouncycastle_core_test_framework::test_data_loaders`.
 
 use bouncycastle_core::hazmat::{FixedSeedRNG, SymmetricIVEncryptionKey};
@@ -181,14 +181,10 @@ struct Counts {
     per_kind: BTreeMap<String, usize>,
 }
 
-/// Runs every octet-length case of one request/response pair, or returns `None` if bc-test-data
-/// is not there.
-fn run_file(dir: &str, req_file: &str, rsp_file: &str, variant: Variant) -> Option<Counts> {
-    let (Some(req), Some(rsp)) =
-        (bc_test_data_json(dir, req_file), bc_test_data_json(dir, rsp_file))
-    else {
-        return None;
-    };
+/// Runs every octet-length case of one request/response pair.
+fn run_file(dir: &str, req_file: &str, rsp_file: &str, variant: Variant) -> Counts {
+    let req = bc_test_data_json(dir, req_file);
+    let rsp = bc_test_data_json(dir, rsp_file);
 
     let mut answers: BTreeMap<u64, &Value> = BTreeMap::new();
     for group in test_groups(&rsp) {
@@ -249,16 +245,14 @@ fn run_file(dir: &str, req_file: &str, rsp_file: &str, variant: Variant) -> Opti
         }
     }
     println!("{dir}/{req_file}: {counts:?}");
-    Some(counts)
+    counts
 }
 
 /// The vsId 42 set: every key length in both directions, one-block cases, whole-block cases and
 /// partial last blocks, up to 8192 bytes. `expected` is the file's (checked, one-block,
 /// whole-block, partial-last-block) counts, which guard against a silently partial run.
 fn run_vsid42(variant: Variant, req_file: &str, rsp_file: &str, expected: [usize; 4]) {
-    let Some(counts) = run_file("crypto/aes_tdes_vectors/CBC", req_file, rsp_file, variant) else {
-        return;
-    };
+    let counts = run_file("crypto/aes_tdes_vectors/CBC", req_file, rsp_file, variant);
     assert_eq!(
         [counts.checked, counts.one_block, counts.multi_block, counts.partial_last_block],
         expected,
@@ -269,9 +263,7 @@ fn run_vsid42(variant: Variant, req_file: &str, rsp_file: &str, expected: [usize
 
 /// The second set: 24- and 40-byte payloads, every key length in both directions.
 fn run_second_set(variant: Variant, req_file: &str, rsp_file: &str) {
-    let Some(counts) = run_file("crypto/aes_tdes_vectors/AES", req_file, rsp_file, variant) else {
-        return;
-    };
+    let counts = run_file("crypto/aes_tdes_vectors/AES", req_file, rsp_file, variant);
     assert_eq!(counts.checked, 2228, "expected the full set");
     assert_eq!(counts.skipped_bit_lengths, 0, "the set has only octet lengths");
     assert_eq!(counts.per_kind.len(), 6, "expected all three key lengths in both directions");

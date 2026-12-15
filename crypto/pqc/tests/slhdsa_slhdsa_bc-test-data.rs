@@ -26,9 +26,9 @@
 //! cargo test --profile mutants -p bouncycastle-pqc --test slhdsa_slhdsa_bc-test-data -- --ignored
 //! ```
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must
-//! be cloned alongside this repo at "../bc-test-data", under `pqc/crypto/slhdsa/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/slhdsa/`. If it is not
+//! present the tests fail.
 
 #![allow(non_snake_case)]
 
@@ -170,7 +170,7 @@ where
 /// Runs the first `limit` records of `filename` for `parameter_set` through `run`, and checks
 /// that the file has `expected` of them, so that a parse that finds nothing does not pass.
 fn run_file(filename: &str, parameter_set: &str, expected: usize, limit: usize, run: fn(&Record)) {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, filename) else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, filename);
     let records: Vec<Record> = parse(&contents)
         .into_iter()
         .filter(|record| field(record, "parameterSet") == parameter_set)
@@ -250,7 +250,7 @@ mod small_sets {
 /* The acvp/ per-set files: the same internal interface, the set in the file name. */
 
 fn run_set_file(filename: &str, parameter_set: &str, expected: usize, run: fn(&str, &Record)) {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, &format!("acvp/{filename}")) else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, &format!("acvp/{filename}"));
     let records = parse(&contents);
     for record in &records {
         run(parameter_set, record);
@@ -448,7 +448,7 @@ fn rsp_pre_hash<P, H, const PK_LEN: usize, const SK_LEN: usize, const SIG_LEN: u
 /// first record of each kind of context (`none`, `zero_length`, a context) has its keys
 /// regenerated, and where `resign` is re-signed; the file must have `kinds` of them.
 fn run_rsp(filename: &str, kinds: usize, resign: bool, run: fn(&Record, usize, Redo)) {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, filename) else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, filename);
     let records: Vec<Record> =
         parse(&contents).into_iter().filter(|r| r.contains_key("sm")).collect();
     let mut kinds_seen = Vec::new();

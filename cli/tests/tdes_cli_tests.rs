@@ -6,14 +6,13 @@
 //! the decrypt-only two-key commands, and the known-answer vectors in both directions.
 //!
 //! The vectors are `COUNT = 0` of each NIST CAVP Multi-block Message Test file the crate's own
-//! suite uses (`TECBMMT3`, `TCBCMMT3`, `TCFB64MMT3`, `TCFB8MMT3`, `TOFBMMT3` `[ENCRYPT]`, and the two-key
-//! `[DECRYPT]` files), read from `../bc-test-data` at test time; without it those tests print a
-//! warning and pass, as the crate's suite does. The CBC vectors are unpadded, so under the
-//! commands' PKCS7 framing the ciphertext is followed by one block of padding, computed here from
-//! the engine.
+//! suite uses (`TECBMMT3`, `TCBCMMT3`, `TCFB64MMT3`, `TCFB8MMT3`, `TOFBMMT3` `[ENCRYPT]`, and the
+//! two-key `[DECRYPT]` files), read from bc-test-data at test time; without it those tests fail, as
+//! the crate's suite does. The CBC vectors are unpadded, so under the commands' PKCS7 framing the
+//! ciphertext is followed by one block of padding, computed here from the engine.
 
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use std::io::{ErrorKind, Write};
-use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// The path to the binary under test, resolved by cargo.
@@ -104,26 +103,16 @@ struct Vector {
     ciphertext: String,
 }
 
-/// The text of a TDES CAVP response file, or `None` (with a warning) when `bc-test-data` is not
-/// cloned beside this repository. When it is and the file is missing, this panics rather than
-/// letting the test pass vacuously, as the framework's `bc_test_data` loader does.
-fn cavp_file(file: &str) -> Option<String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bc-test-data");
-    if !root.is_dir() {
-        println!(
-            "WARNING: bc-test-data not found at {}; the CAVP vector tests are skipped",
-            root.display()
-        );
-        return None;
-    }
-    let path = root.join("crypto/aes_tdes_vectors/TDES").join(file);
-    Some(std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+/// The text of a TDES CAVP response file; panics, as the framework's `bc_test_data` loader does,
+/// if `bc-test-data` or the file is missing.
+fn cavp_file(file: &str) -> String {
+    bc_test_data("crypto/aes_tdes_vectors/TDES", file)
 }
 
-/// `COUNT = 0` of `[section]` in `file`, or `None` without the data. The key is `KEY1 || KEY2`
-/// for a two-key file (whose `KEY3 = KEY1`) and `KEY1 || KEY2 || KEY3` otherwise.
-fn vector(file: &str, section: &str) -> Option<Vector> {
-    let text = cavp_file(file)?;
+/// `COUNT = 0` of `[section]` in `file`. The key is `KEY1 || KEY2` for a two-key file (whose
+/// `KEY3 = KEY1`) and `KEY1 || KEY2 || KEY3` otherwise.
+fn vector(file: &str, section: &str) -> Vector {
+    let text = cavp_file(file);
     let body = text.split(&format!("[{section}]")).nth(1).expect("the section");
     let case = body.split("COUNT = 0").nth(1).expect("COUNT = 0");
     let case = case.split("COUNT = 1").next().expect("one case");
@@ -141,12 +130,7 @@ fn vector(file: &str, section: &str) -> Option<Vector> {
     } else {
         k1 + &k2 + &k3
     };
-    Some(Vector {
-        key,
-        iv: field("IV"),
-        plaintext: field("PLAINTEXT"),
-        ciphertext: field("CIPHERTEXT"),
-    })
+    Vector { key, iv: field("IV"), plaintext: field("PLAINTEXT"), ciphertext: field("CIPHERTEXT") }
 }
 
 /// The CBC ciphertext block that a full block of PKCS7 padding (eight `0x08` bytes) encrypts to
@@ -182,7 +166,7 @@ fn last_block(ct: &str) -> &str {
 /// it back, and `decrypt` with the IV in band gives the same answer.
 #[test]
 fn tdes_cbc_matches_the_cavp_vector() {
-    let Some(v) = vector("TCBCMMT3.rsp", "ENCRYPT") else { return };
+    let v = vector("TCBCMMT3.rsp", "ENCRYPT");
     let want = format!("{}{}", v.ciphertext, pkcs7_block(&v.key, last_block(&v.ciphertext)));
 
     let out = run_ok(
@@ -208,7 +192,7 @@ fn tdes_stream_modes_match_the_cavp_vectors() {
         ("tdes-cfb8", "TCFB8MMT3.rsp"),
         ("tdes-ofb", "TOFBMMT3.rsp"),
     ] {
-        let Some(v) = vector(file, "ENCRYPT") else { return };
+        let v = vector(file, "ENCRYPT");
         let out =
             run_ok(&[cmd, "-d", "encrypt", "--key", &v.key, "--iv", &v.iv], &unhex(&v.plaintext));
         assert_eq!(tohex(&out), v.ciphertext, "{cmd} encrypt --iv");
@@ -220,7 +204,7 @@ fn tdes_stream_modes_match_the_cavp_vectors() {
 /// `tdes-ecb` reproduces TECBMMT3 in both directions; there is no IV and no padding.
 #[test]
 fn tdes_ecb_matches_the_cavp_vector() {
-    let Some(v) = vector("TECBMMT3.rsp", "ENCRYPT") else { return };
+    let v = vector("TECBMMT3.rsp", "ENCRYPT");
     let out = run_ok(&["tdes-ecb", "-d", "encrypt", "--key", &v.key], &unhex(&v.plaintext));
     assert_eq!(tohex(&out), v.ciphertext, "encrypt");
     let back = run_ok(&["tdes-ecb", "-d", "decrypt", "--key", &v.key], &out);
@@ -231,7 +215,7 @@ fn tdes_ecb_matches_the_cavp_vector() {
 /// block appended, CFB64, CFB8 and OFB exactly, ECB without an IV.
 #[test]
 fn tdes2_commands_decrypt_the_cavp_vectors() {
-    let Some(v) = vector("TCBCMMT2.rsp", "DECRYPT") else { return };
+    let v = vector("TCBCMMT2.rsp", "DECRYPT");
     let padded = format!("{}{}", v.ciphertext, pkcs7_block(&v.key, last_block(&v.ciphertext)));
     let out =
         run_ok(&["tdes2-cbc", "-d", "decrypt", "--key", &v.key, "--iv", &v.iv], &unhex(&padded));
@@ -247,13 +231,13 @@ fn tdes2_commands_decrypt_the_cavp_vectors() {
         ("tdes2-cfb8", "TCFB8MMT2.rsp"),
         ("tdes2-ofb", "TOFBMMT2.rsp"),
     ] {
-        let Some(v) = vector(file, "DECRYPT") else { return };
+        let v = vector(file, "DECRYPT");
         let out =
             run_ok(&[cmd, "-d", "decrypt", "--key", &v.key, "--iv", &v.iv], &unhex(&v.ciphertext));
         assert_eq!(tohex(&out), v.plaintext, "{cmd} decrypt --iv");
     }
 
-    let Some(v) = vector("TECBMMT2.rsp", "DECRYPT") else { return };
+    let v = vector("TECBMMT2.rsp", "DECRYPT");
     let out = run_ok(&["tdes2-ecb", "-d", "decrypt", "--key", &v.key], &unhex(&v.ciphertext));
     assert_eq!(tohex(&out), v.plaintext, "tdes2-ecb decrypt");
 }

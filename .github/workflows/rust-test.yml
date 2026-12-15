@@ -14,6 +14,10 @@ jobs:
   test:
     name: Tests
     runs-on: ubuntu-latest
+    # The test-data loaders read these; a vector suite whose data is missing fails.
+    env:
+      BC_TEST_DATA_DIR: ${{ github.workspace }}/.ci-data/bc-test-data
+      BC_WYCHEPROOF_DIR: ${{ github.workspace }}/.ci-data/wycheproof
 
     steps:
       - name: Check out repository
@@ -24,19 +28,18 @@ jobs:
         with:
           repository: bcgit/bc-test-data
           path: .ci-data/bc-test-data
+          # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
+          # holds. Move it on purpose, in the same four files.
+          ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
 
       - name: Check out wycheproof
         uses: actions/checkout@v4
         with:
           repository: C2SP/wycheproof
-          # Pinned so that a change upstream does not fail an unrelated PR; bump on purpose.
+          # Pinned so that a change upstream does not fail an unrelated PR; bump on purpose, in
+          # this file, .github/workflows/rust-build.yml and the two .gitea/workflows copies.
           ref: 65ca494727a52944c204441c860b039e6786b99b
           path: .ci-data/wycheproof
-
-      - name: Symlink test data alongside the checkout
-        run: |
-          ln -s "$GITHUB_WORKSPACE/.ci-data/bc-test-data" ../bc-test-data
-          ln -s "$GITHUB_WORKSPACE/.ci-data/wycheproof" ../wycheproof
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable

@@ -11,9 +11,7 @@ use bouncycastle_core_test_framework::test_data_loaders::wycheproof_json;
 
 #[test]
 fn wycheproof_chacha20_poly1305() {
-    let Some(doc) = wycheproof_json("chacha20_poly1305_test.json") else {
-        return;
-    };
+    let doc = wycheproof_json("chacha20_poly1305_test.json");
     assert_eq!(doc["algorithm"], "CHACHA20-POLY1305");
     let mut valid = 0;
     let mut invalid = 0;

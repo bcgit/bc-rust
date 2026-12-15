@@ -1,9 +1,9 @@
 //! Known-answer tests for ML-DSA-44/65/87 and HashML-DSA-44/65/87 against `ML-DSA-keyGen.txt`,
 //! `ML-DSA-sigGen.txt`, `ML-DSA-sigVer.txt` and `mldsa{44,65,87}{,sha512}.rsp`.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data", under `pqc/crypto/mldsa/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/mldsa/`. If it is not
+//! present the tests fail.
 
 #![allow(dead_code)]
 
@@ -33,9 +33,10 @@ const TEST_DATA_DIR: &str = "pqc/crypto/mldsa";
 #[test]
 #[allow(non_snake_case)]
 fn ML_DSA_keyGen() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-DSA-keyGen.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-DSA-keyGen.txt");
 
     let test_cases = KeyGenTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 75, "ML-DSA-keyGen.txt: expected 75 cases");
 
     for test_case in test_cases {
         test_case.run();
@@ -83,16 +84,21 @@ impl KeyGenTestCase {
     fn parse(data: String) -> Vec<KeyGenTestCase> {
         let mut test_cases = Vec::<KeyGenTestCase>::new();
         let mut test_case = KeyGenTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -109,6 +115,10 @@ impl KeyGenTestCase {
                 "sk" => test_case.sk = value.to_string(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases
@@ -163,9 +173,10 @@ impl KeyGenTestCase {
 #[test]
 #[allow(non_snake_case)]
 fn ML_DSA_sigGen() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigGen.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigGen.txt");
 
     let test_cases = SigGenTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 60, "ML-DSA-sigGen.txt: expected 60 cases");
 
     let num_tests = test_cases.len();
     for test_case in test_cases {
@@ -220,16 +231,21 @@ impl SigGenTestCase {
     fn parse(data: String) -> Vec<SigGenTestCase> {
         let mut test_cases = Vec::<SigGenTestCase>::new();
         let mut test_case = SigGenTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -248,6 +264,10 @@ impl SigGenTestCase {
                 "signature" => test_case.signature = value.to_string(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases
@@ -324,9 +344,10 @@ impl SigGenTestCase {
 #[test]
 #[allow(non_snake_case)]
 fn ML_DSA_sigVer() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigVer.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigVer.txt");
 
     let test_cases = SigVerTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 45, "ML-DSA-sigVer.txt: expected 45 cases");
 
     for test_case in test_cases {
         test_case.run();
@@ -376,16 +397,21 @@ impl SigVerTestCase {
     fn parse(data: String) -> Vec<SigVerTestCase> {
         let mut test_cases = Vec::<SigVerTestCase>::new();
         let mut test_case = SigVerTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -403,6 +429,10 @@ impl SigVerTestCase {
                 "testPassed" => test_case.test_passed = value.parse().unwrap(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases
@@ -503,49 +533,55 @@ impl SigVerTestCase {
 #[allow(non_snake_case)]
 fn ML_DSA_rsp() {
     // MLDsa44
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa44.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa44.rsp");
 
     let test_cases = MldsaRspTestCase::<false>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa44.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa44");
     }
 
     // MLDsa65
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa65.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa65.rsp");
 
     let test_cases = MldsaRspTestCase::<false>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa65.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa65");
     }
 
     // MLDsa87
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa87.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa87.rsp");
 
     let test_cases = MldsaRspTestCase::<false>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa87.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa87");
     }
 
     // MLDsa44sha512
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa44sha512.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa44sha512.rsp");
 
     let test_cases = MldsaRspTestCase::<true>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa44sha512.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa44");
     }
 
     // MLDsa65sha512
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa65sha512.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa65sha512.rsp");
 
     let test_cases = MldsaRspTestCase::<true>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa65sha512.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa65");
     }
 
     // MLDsa87sha512
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa87sha512.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa87sha512.rsp");
 
     let test_cases = MldsaRspTestCase::<true>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa87sha512.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa87");
     }
@@ -593,16 +629,21 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
     fn parse(data: String) -> Vec<MldsaRspTestCase<IS_HASH_MLDSA>> {
         let mut test_cases = Vec::new();
         let mut test_case = MldsaRspTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: the files do not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "count" => test_case.count = value.parse().unwrap(),
@@ -627,6 +668,9 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
             }
         }
 
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
+        }
         test_cases
     }
 

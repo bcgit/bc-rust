@@ -2,10 +2,8 @@
 //! HMAC this library instantiates: SHA-224/256/384/512, SHA-512/224, SHA-512/256,
 //! SHA3-224/256/384/512 and SM3. (`hmac_sha1_test.json` has no counterpart here.)
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the tests print a warning and pass, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the files are absent the tests fail.
 //!
 //! Each file has a full-length-tag group and a truncated-tag group (half the output length). A
 //! full-length tag is checked through the key's `verify`. A truncated tag is the prefix of the
@@ -28,7 +26,7 @@ fn run<const N: usize, H>(filename: &str, algorithm: &str)
 where
     H: HMACParams<MACKey = KeyMaterial<N>>,
 {
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some(algorithm), "{filename}");
 

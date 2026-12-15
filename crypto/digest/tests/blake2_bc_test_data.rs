@@ -1,7 +1,5 @@
-//! Test against the bc-test-data repo.
-//! Requires that the bc-test-data repository is cloned and available for testing at
-//! "../bc-test-data" relative to the root of this git project (or "../../../bc-test-data" relative
-//! to this crate). When the repo is absent these tests print a warning and are skipped.
+//! Test against the bc-test-data repo. Requires the bc-test-data repository, found as the test
+//! framework's `test_data_loaders` describes. When the repo is absent these tests fail.
 //!
 //! `bc-test-data/crypto/Blake2KAT.txt` holds records of five lines: `<alg>`, `<input hex>`,
 //! `<key hex, may be empty>`, `<digest hex>`, `#`. The blake2b and blake2s records (512 of each:
@@ -16,43 +14,13 @@ mod bc_test_data {
         FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey,
     };
     use bouncycastle_core::traits::{HashOneShot, MACVerifier};
+    use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
     use bouncycastle_digest::blake2::{
         BLAKE2b_512, BLAKE2b_512_MACKey, BLAKE2s_256, BLAKE2s_256_MACKey,
     };
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Once;
 
-    const TEST_DATA_PATH_RELATIVE: &str = "../../../bc-test-data/crypto";
-    const TEST_DATA_PATH: &str = "../bc-test-data/crypto";
-
-    static TEST_DATA_CHECK: Once = Once::new();
-
-    fn get_test_data(filename: &str) -> Result<String, ()> {
-        let found: u8 = if Path::new(TEST_DATA_PATH_RELATIVE).exists() {
-            1
-        } else if Path::new(TEST_DATA_PATH).exists() {
-            2
-        } else {
-            3
-        };
-
-        // just print once
-        TEST_DATA_CHECK.call_once(|| match found {
-            1 => println!("bc-test-data found at: {:?}", TEST_DATA_PATH_RELATIVE),
-            2 => println!("bc-test-data found at: {:?}", TEST_DATA_PATH),
-            _ => println!("WARNING: bc-test-data directory not found; tests will be skipped"),
-        });
-
-        let contents = if Path::new(TEST_DATA_PATH_RELATIVE).exists() {
-            fs::read_to_string(TEST_DATA_PATH_RELATIVE.to_string() + "/" + filename).unwrap()
-        } else if Path::new(TEST_DATA_PATH).exists() {
-            fs::read_to_string(TEST_DATA_PATH.to_string() + "/" + filename).unwrap()
-        } else {
-            return Err(());
-        };
-
-        Ok(contents)
+    fn get_test_data(filename: &str) -> String {
+        bc_test_data("crypto", filename)
     }
 
     /// One Blake2KAT.txt record.
@@ -128,10 +96,7 @@ mod bc_test_data {
 
     #[test]
     fn blake2_kat() {
-        let contents = match get_test_data("Blake2KAT.txt") {
-            Ok(c) => c,
-            Err(()) => return,
-        };
+        let contents = get_test_data("Blake2KAT.txt");
         let records = parse(&contents);
 
         let (mut b, mut s) = (0, 0);

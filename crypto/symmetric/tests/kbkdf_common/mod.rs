@@ -37,9 +37,7 @@ pub fn hex_value(v: &Value) -> Vec<u8> {
 /// `filename` of the ACVP vector set `set` (in `bc-test-data/crypto/acvp`), which the suites
 /// require rather than skip.
 pub fn acvp_json(set: &str, filename: &str) -> Value {
-    bc_test_data_json(&format!("crypto/acvp/{set}"), filename).unwrap_or_else(|| {
-        panic!("bc-test-data not found beside this repository; the {set} ACVP suite requires it rather than skipping")
-    })
+    bc_test_data_json(&format!("crypto/acvp/{set}"), filename)
 }
 
 pub struct Record {
@@ -68,9 +66,7 @@ impl Record {
 
 /// The file, which the suites require rather than skip.
 pub fn load(filename: &str) -> Vec<Record> {
-    let content = bc_test_data("crypto/cavp", filename).unwrap_or_else(|| {
-        panic!("bc-test-data not found beside this repository; the SP 800-108 CAVP suites require it rather than skipping")
-    });
+    let content = bc_test_data("crypto/cavp", filename);
     parse(&content)
 }
 

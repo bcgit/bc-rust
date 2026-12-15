@@ -35,8 +35,8 @@ struct SplitKeyCase {
     threshold: NonZeroU8,
 }
 
-fn load(filename: &str) -> Option<SplitKeyCase> {
-    let xml = bc_test_data("crypto/split", filename)?;
+fn load(filename: &str) -> SplitKeyCase {
+    let xml = bc_test_data("crypto/split", filename);
     let keys: Vec<Vec<u8>> = elements(&xml, "SymmetricKey")
         .iter()
         .map(|key| hex::decode(value_of(key, "KeyMaterial")).unwrap())
@@ -56,11 +56,11 @@ fn load(filename: &str) -> Option<SplitKeyCase> {
     }
     assert_eq!(shares.len(), 4, "{filename}");
     let threshold = NonZeroU8::new(threshold.unwrap()).unwrap();
-    Some(SplitKeyCase { key: keys[0].clone(), shares, threshold })
+    SplitKeyCase { key: keys[0].clone(), shares, threshold }
 }
 
 fn check(filename: &str) {
-    let Some(case) = load(filename) else { return };
+    let case = load(filename);
     assert_eq!(case.threshold.get(), 2);
     for (i, a) in case.shares.iter().enumerate() {
         for b in case.shares.iter().skip(i + 1) {

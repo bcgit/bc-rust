@@ -1,8 +1,8 @@
 //! NIST SP 800-185 sample values for ParallelHash128/256 and ParallelHashXOF128/256.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the sha2/sha3 crates), under
-//! `crypto/sp800-185/`. If it is not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `crypto/sp800-185/`. If it is not
+//! present the tests fail.
 
 use bouncycastle_core::errors::HashError;
 use bouncycastle_core::hazmat::finish_token;
@@ -65,8 +65,11 @@ fn parse_rsp_file(content: &str) -> Vec<Vector> {
     out
 }
 
-fn read_vectors(filename: &str) -> Option<Vec<Vector>> {
-    Some(parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename)?))
+/// The `COUNT` blocks of `filename`, which holds SP 800-185's six sample values.
+fn read_vectors(filename: &str) -> Vec<Vector> {
+    let vectors = parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename));
+    assert_eq!(vectors.len(), 6, "{filename}: expected 6 sample values");
+    vectors
 }
 
 /// The fixed-length function at a length chosen at run time, for the lengths these tests ask
@@ -88,8 +91,7 @@ fn parallelhash_at<P: SHAKEParams>(b: NonZeroUsize, s: &[u8], n: usize, msg: &[u
 /// ParallelHash (Sec 6.3): the output length is bound into the input.
 #[test]
 fn nist_sp800_185_parallelhash_sample_values() {
-    let Some(vectors) = read_vectors("ParallelHash.rsp") else { return };
-    assert!(!vectors.is_empty());
+    let vectors = read_vectors("ParallelHash.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         let want = v.output_len / 8;
@@ -110,8 +112,7 @@ fn nist_sp800_185_parallelhash_sample_values() {
 /// ParallelHashXOF (Sec 6.3.1): `right_encode(0)` in place of the length.
 #[test]
 fn nist_sp800_185_parallelhashxof_sample_values() {
-    let Some(vectors) = read_vectors("ParallelHashXOF.rsp") else { return };
-    assert!(!vectors.is_empty());
+    let vectors = read_vectors("ParallelHashXOF.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         let want = v.output_len / 8;
@@ -155,11 +156,7 @@ fn nist_sp800_185_parallelhashxof_sample_values() {
 /// customization and lengths, so the fixed-length file is what `do_final` has to match.
 #[test]
 fn do_final_binds_the_length_when_nothing_has_been_read() {
-    let (Some(fixed), Some(xof)) =
-        (read_vectors("ParallelHash.rsp"), read_vectors("ParallelHashXOF.rsp"))
-    else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("ParallelHash.rsp"), read_vectors("ParallelHashXOF.rsp"));
     assert_eq!(fixed.len(), xof.len(), "the two sample files pair up");
 
     for (i, (f, x)) in fixed.iter().zip(xof.iter()).enumerate() {
@@ -245,11 +242,7 @@ fn check_do_final_binds_length<P: SHAKEParams>(
 /// The two are different functions on identical inputs.
 #[test]
 fn parallelhashxof_is_not_parallelhash_truncated() {
-    let (Some(fixed), Some(xof)) =
-        (read_vectors("ParallelHash.rsp"), read_vectors("ParallelHashXOF.rsp"))
-    else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("ParallelHash.rsp"), read_vectors("ParallelHashXOF.rsp"));
     assert_eq!(fixed.len(), xof.len());
     for (i, (f, x)) in fixed.iter().zip(xof.iter()).enumerate() {
         assert_eq!(f.msg, x.msg, "COUNT {i}: the sample pairs share a message");
@@ -367,7 +360,7 @@ fn check_xof_view<X: XOF>(
 
 #[test]
 fn hash_trait_view_agrees_with_the_sample_values() {
-    let Some(vectors) = read_vectors("ParallelHash.rsp") else { return };
+    let vectors = read_vectors("ParallelHash.rsp");
     for (i, v) in vectors.iter().enumerate() {
         // The samples are at each strength's default length.
         assert_eq!(v.output_len / 8, if v.strength == 128 { 32 } else { 64 });
@@ -395,11 +388,7 @@ fn hash_trait_view_agrees_with_the_sample_values() {
 
 #[test]
 fn xof_trait_view_agrees_with_the_sample_values() {
-    let (Some(fixed), Some(xof)) =
-        (read_vectors("ParallelHash.rsp"), read_vectors("ParallelHashXOF.rsp"))
-    else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("ParallelHash.rsp"), read_vectors("ParallelHashXOF.rsp"));
     assert_eq!(fixed.len(), xof.len(), "the two sample files pair up");
 
     for (i, (f, v)) in fixed.iter().zip(xof.iter()).enumerate() {

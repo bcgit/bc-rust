@@ -1,9 +1,7 @@
 //! Known-answer tests against Project Wycheproof's `testvectors_v1/aes_gmac_test.json`.
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the test prints a warning and passes, matching the convention used by the other vector
-//! suites in this crate.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes; absent, the test fails.
 //!
 //! GMAC is GCM with an empty plaintext (SP 800-38D Sec 5.2): the vector's `msg` is the AAD, and the
 //! tag is the whole output. Cases run through the same helpers as `aes_gmac_bc-test-data.rs`, and
@@ -25,7 +23,7 @@ use gmac_helpers::run_key_object_case;
 
 #[test]
 fn wycheproof_aes_gmac() {
-    let Some(doc) = wycheproof_json("aes_gmac_test.json") else { return };
+    let doc = wycheproof_json("aes_gmac_test.json");
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some("AES-GMAC"));
 

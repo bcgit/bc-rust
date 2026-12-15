@@ -1,7 +1,6 @@
 //! Test against the project wycheproof repo available at:
 //!     https://github.com/C2SP/wycheproof
-//! Requires that the wycheproof repository is cloned and available for testing at "../wycheproof"
-//! relative to the root of this git project.
+//! Requires the wycheproof repository, found as the test framework's `test_data_loaders` describes.
 //!
 //! This test file exercises the following test sets:
 //!
@@ -31,7 +30,9 @@ use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType}
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::signature_key::OneShotVerifyingKey;
 use bouncycastle_core::traits::PublicKey;
-use bouncycastle_core_test_framework::test_data_loaders::{Value, wycheproof_json};
+use bouncycastle_core_test_framework::test_data_loaders::{
+    Value, wycheproof_json, wycheproof_number_of_tests,
+};
 use bouncycastle_pqc::mldsa_lowmemory::MLDSA44SeedPrivateKey;
 use bouncycastle_pqc::mldsa_lowmemory::MLDSA65SeedPrivateKey;
 use bouncycastle_pqc::mldsa_lowmemory::MLDSA87SeedPrivateKey;
@@ -41,8 +42,10 @@ use bouncycastle_pqc::mldsa_lowmemory::{
 
 #[test]
 fn mldsa_44_sign_seed_test() {
-    let Some(json) = wycheproof_json("mldsa_44_sign_seed_test.json") else { return };
+    let json = wycheproof_json("mldsa_44_sign_seed_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mldsa_44_sign_seed_test.json");
     let test_cases = MLDSASignSeedTestCase::parse(json, ParameterSet::Mldsa44);
+    assert_eq!(test_cases.len(), expected, "mldsa_44_sign_seed_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -54,8 +57,10 @@ fn mldsa_44_sign_seed_test() {
 
 #[test]
 fn mldsa_44_verify_test() {
-    let Some(json) = wycheproof_json("mldsa_44_verify_test.json") else { return };
+    let json = wycheproof_json("mldsa_44_verify_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mldsa_44_verify_test.json");
     let test_cases = MLDSAVerifyTestCase::parse(json, ParameterSet::Mldsa44);
+    assert_eq!(test_cases.len(), expected, "mldsa_44_verify_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -67,8 +72,10 @@ fn mldsa_44_verify_test() {
 
 #[test]
 fn mldsa_65_sign_seed_test() {
-    let Some(json) = wycheproof_json("mldsa_65_sign_seed_test.json") else { return };
+    let json = wycheproof_json("mldsa_65_sign_seed_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mldsa_65_sign_seed_test.json");
     let test_cases = MLDSASignSeedTestCase::parse(json, ParameterSet::Mldsa65);
+    assert_eq!(test_cases.len(), expected, "mldsa_65_sign_seed_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -80,8 +87,10 @@ fn mldsa_65_sign_seed_test() {
 
 #[test]
 fn mldsa_65_verify_test() {
-    let Some(json) = wycheproof_json("mldsa_65_verify_test.json") else { return };
+    let json = wycheproof_json("mldsa_65_verify_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mldsa_65_verify_test.json");
     let test_cases = MLDSAVerifyTestCase::parse(json, ParameterSet::Mldsa65);
+    assert_eq!(test_cases.len(), expected, "mldsa_65_verify_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -93,8 +102,10 @@ fn mldsa_65_verify_test() {
 
 #[test]
 fn mldsa_87_sign_seed_test() {
-    let Some(json) = wycheproof_json("mldsa_87_sign_seed_test.json") else { return };
+    let json = wycheproof_json("mldsa_87_sign_seed_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mldsa_87_sign_seed_test.json");
     let test_cases = MLDSASignSeedTestCase::parse(json, ParameterSet::Mldsa87);
+    assert_eq!(test_cases.len(), expected, "mldsa_87_sign_seed_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {
@@ -106,8 +117,10 @@ fn mldsa_87_sign_seed_test() {
 
 #[test]
 fn mldsa_87_verify_test() {
-    let Some(json) = wycheproof_json("mldsa_87_verify_test.json") else { return };
+    let json = wycheproof_json("mldsa_87_verify_test.json");
+    let expected = wycheproof_number_of_tests(&json, "mldsa_87_verify_test.json");
     let test_cases = MLDSAVerifyTestCase::parse(json, ParameterSet::Mldsa87);
+    assert_eq!(test_cases.len(), expected, "mldsa_87_verify_test.json: numberOfTests");
 
     let num_test_cases = test_cases.len();
     for test_case in test_cases {

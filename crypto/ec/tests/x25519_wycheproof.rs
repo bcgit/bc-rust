@@ -1,9 +1,7 @@
 //! Known-answer tests against Project Wycheproof's `testvectors_v1/x25519_test.json`.
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the tests print a warning and pass, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the file is absent the tests fail.
 //!
 //! Every case is either `valid` or `acceptable`, and every case has an expected shared secret, so
 //! each one is checked for exact output. The `acceptable` cases are low-order, twist and
@@ -24,7 +22,7 @@ use bouncycastle_ec::x25519::{PK_LEN, SK_LEN, X25519PrivateKey, X25519PublicKey}
 #[test]
 fn wycheproof_x25519() {
     let filename = "x25519_test.json";
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some("XDH"), "{filename}");
 

@@ -9,16 +9,15 @@
 //! family's subcommand refuses it. Verification is all a known answer can reach from the command
 //! line: the `.rsp` signatures are hedged, from an `optrand` the CLI does not take.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must
-//! be cloned alongside this repo at "../bc-test-data". If it is not present the tests print a
-//! warning and pass vacuously. The rest of the commands' behaviour is in `test_slhdsa.sh`.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes. If it is not present the tests fail. The
+//! rest of the commands' behaviour is in `test_slhdsa.sh`.
 
 mod common;
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use common::{run_err, run_ok, unhex};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
-const TEST_DATA_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bc-test-data");
 
 /// A fresh scratch file path holding `bytes`.
 fn temp_file(name: &str, bytes: &[u8]) -> String {
@@ -32,14 +31,9 @@ fn temp_file(name: &str, bytes: &[u8]) -> String {
 
 /// The first record of `pqc/crypto/slhdsa/<file>` whose context is a context (not `none`, the
 /// internal interface, nor `zero_length`), as scratch files of its `pk`, `sm` and `context` and
-/// its `msg`; `None`, after a warning, if bc-test-data is not there.
-fn first_record_with_context(file: &str) -> Option<(String, String, String, Vec<u8>)> {
-    if !Path::new(TEST_DATA_DIR).is_dir() {
-        eprintln!("WARNING: bc-test-data not found at {TEST_DATA_DIR}; skipping {file}");
-        return None;
-    }
-    let path = format!("{TEST_DATA_DIR}/pqc/crypto/slhdsa/{file}");
-    let contents = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+/// its `msg`.
+fn first_record_with_context(file: &str) -> (String, String, String, Vec<u8>) {
+    let contents = bc_test_data("pqc/crypto/slhdsa", file);
     for block in contents.split("\n\n") {
         let value = |key: &str| {
             block.lines().filter_map(|line| line.split_once(" = ")).find(|(k, _)| k.trim() == key)
@@ -53,12 +47,12 @@ fn first_record_with_context(file: &str) -> Option<(String, String, String, Vec<
             let (_, v) = value(key).unwrap_or_else(|| panic!("{file}: a record has no {key}"));
             unhex(v.trim())
         };
-        return Some((
+        return (
             temp_file("pk", &field("pk")),
             temp_file("sig", &field("sm")),
             temp_file("ctx", &unhex(context)),
             field("msg"),
-        ));
+        );
     }
     panic!("{file}: no record with a context");
 }
@@ -66,7 +60,7 @@ fn first_record_with_context(file: &str) -> Option<(String, String, String, Vec<
 /// `command verify` accepts the record of `file`, and `sibling verify`, the subcommand of the
 /// other hash family at the same size, refuses the same signature as invalid.
 fn verifies_its_own_vector(command: &str, sibling: &str, file: &str) {
-    let Some((pk, sig, ctx, msg)) = first_record_with_context(file) else { return };
+    let (pk, sig, ctx, msg) = first_record_with_context(file);
     let args = |command| [command, "verify", "--pkfile", &pk, "--sigfile", &sig, "--ctxfile", &ctx];
     let out = run_ok(&args(command), &msg);
     assert_eq!(String::from_utf8_lossy(&out).trim(), "Signature is valid.", "{command}");
@@ -113,9 +107,7 @@ tests! {
 /// verify under another `--hash`, so the test above does pin the default.
 #[test]
 fn another_hash_does_not_verify() {
-    let Some((pk, sig, ctx, msg)) = first_record_with_context("sha2-256f-sha512.rsp") else {
-        return;
-    };
+    let (pk, sig, ctx, msg) = first_record_with_context("sha2-256f-sha512.rsp");
     let args = |hash| {
         [
             "hash-slhdsa-sha2-256f", "verify", "--pkfile", &pk, "--sigfile", &sig, "--ctxfile",

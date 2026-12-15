@@ -6,11 +6,11 @@
 //! alignment rule, and that the two-key command unwraps only.
 //!
 //! The known answers are `COUNT = 0` of the 64- and 128-bit sections of the NIST CAVP `TKW_AE.txt`
-//! sample file, and the first `FAIL` of `TKW_AD.txt`, read from `../bc-test-data` at test time;
-//! without it those tests print a warning and pass, as the crate's suite does.
+//! sample file, and the first `FAIL` of `TKW_AD.txt`, read from bc-test-data at test time; without
+//! it those tests fail, as the crate's suite does.
 
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use std::io::{ErrorKind, Write};
-use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// The path to the binary under test, resolved by cargo.
@@ -70,27 +70,17 @@ fn tohex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The text of a CAVP sample file, or `None` (with a warning) when `bc-test-data` is not cloned
-/// beside this repository.
-fn cavp_file(file: &str) -> Option<String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bc-test-data");
-    let path = root.join("crypto/aes_tdes_vectors/TDES").join(file);
-    if !root.exists() {
-        println!(
-            "WARNING: bc-test-data not found at {}; the CAVP tests are skipped",
-            root.display()
-        );
-        return None;
-    }
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+/// The text of a CAVP sample file; panics if `bc-test-data` or the file is missing.
+fn cavp_file(file: &str) -> String {
+    let text = bc_test_data("crypto/aes_tdes_vectors/TDES", file);
     // The CAVS files have CRLF line ends.
-    Some(text.replace('\r', ""))
+    text.replace('\r', "")
 }
 
 /// `(K, P, C)` of `COUNT = 0` in the `[PLAINTEXT LENGTH = bits]` section of `file`; `P` is empty
 /// for a `FAIL` case.
-fn case(file: &str, bits: u32, count: u32) -> Option<(String, String, String)> {
-    let text = cavp_file(file)?;
+fn case(file: &str, bits: u32, count: u32) -> (String, String, String) {
+    let text = cavp_file(file);
     let section = text.split(&format!("[PLAINTEXT LENGTH = {bits}]")).nth(1).expect("the section");
     let body = section.split(&format!("COUNT = {count}\n")).nth(1).expect("the case");
     let body = body.split("COUNT = ").next().unwrap();
@@ -101,13 +91,13 @@ fn case(file: &str, bits: u32, count: u32) -> Option<(String, String, String)> {
             .unwrap_or_default()
             .to_lowercase()
     };
-    Some((field("K"), field("P"), field("C")))
+    (field("K"), field("P"), field("C"))
 }
 
 #[test]
 fn tdes_tkw_matches_the_cavp_vectors_in_both_directions() {
     for bits in [64, 128] {
-        let Some((k, p, c)) = case("TKW_AE.txt", bits, 0) else { return };
+        let (k, p, c) = case("TKW_AE.txt", bits, 0);
         let wrapped = run_ok(&["tdes-tkw", "-d", "encrypt", "--key", &k], &unhex(&p));
         assert_eq!(tohex(&wrapped), c, "{bits}-bit wrap");
         let hex = run_ok(&["tdes-tkw", "-d", "encrypt", "--key", &k, "-x"], &unhex(&p));
@@ -119,7 +109,7 @@ fn tdes_tkw_matches_the_cavp_vectors_in_both_directions() {
 
 #[test]
 fn tdes_tkw_rejects_a_cavp_forgery() {
-    let Some(text) = cavp_file("TKW_AD.txt") else { return };
+    let text = cavp_file("TKW_AD.txt");
     // The first FAIL: its K and C are the two `NAME = value` lines just above it.
     let before = text.split("\nFAIL").next().expect("a FAIL line");
     let mut lines = before.lines().rev().map(str::trim);

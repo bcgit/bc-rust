@@ -13,12 +13,13 @@ custom_mutants_output/
 *~
 
 # Claude Code: ignore personal/local state, but share team tooling
-# (skills, slash commands and subagents). settings.json stays local, so personal permission
+# (skills, slash commands, subagents and guides). settings.json stays local, so personal permission
 # allowlists cannot ride along in a PR.
 .claude/*
 !.claude/skills/
 !.claude/commands/
 !.claude/agents/
+!.claude/guides/
 .claude/settings.local.json
 .claude 2/
 dev_scripts/aes_ct_harness/Cargo.lock

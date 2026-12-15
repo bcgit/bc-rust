@@ -12,9 +12,7 @@ use bouncycastle_digest::x963kdf::{
 };
 
 fn get_test_data(filename: &str) -> String {
-    bc_test_data("crypto/cavp", filename).unwrap_or_else(|| {
-        panic!("bc-test-data not found beside this repository; the X9.63 KDF CAVP suite requires it rather than skipping")
-    })
+    bc_test_data("crypto/cavp", filename)
 }
 
 struct Record {

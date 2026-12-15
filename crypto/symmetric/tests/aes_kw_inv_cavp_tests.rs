@@ -7,12 +7,12 @@
 //! The twelve AES `*_inv.txt` files of `kwtestvectors.zip` from the CAVP Key Wrap page ("Key Wrap
 //! Validation System" sample vectors, CAVS 17.4), read from
 //! `bc-test-data/crypto/aes_tdes_vectors/AES` through the framework's `bc_test_data` loader;
-//! without `bc-test-data` beside this repository the vector tests print a warning and pass. The
-//! zip's `Readme.txt`: "for KW-AE, 'inv' at end of file name indicates AES inverse cipher
-//! transformation used" and "for KW-AD, 'inv' at end of file name indicates AES forward cipher
-//! transformation used (i.e., authenticated decryption of ciphertext that has been *encrypted
-//! using AES inverse cipher function*)" -- in Sec 5.1 terms, the inverse cipher is the designated
-//! cipher function `CIPH_K` in every `*_inv` file, which is what `KW_INV` and `KWP_INV` implement.
+//! without `bc-test-data` the vector tests fail. The zip's `Readme.txt`: "for
+//! KW-AE, 'inv' at end of file name indicates AES inverse cipher transformation used" and "for
+//! KW-AD, 'inv' at end of file name indicates AES forward cipher transformation used (i.e.,
+//! authenticated decryption of ciphertext that has been *encrypted using AES inverse cipher
+//! function*)" -- in Sec 5.1 terms, the inverse cipher is the designated cipher function `CIPH_K`
+//! in every `*_inv` file, which is what `KW_INV` and `KWP_INV` implement.
 //!
 //! Each file carries five `[PLAINTEXT LENGTH = n]` sections of 100 trials: 128, 192, 256, 320
 //! and 4096 bits for KW; 8, 64, 72, 248 and 4096 bits for KWP, so including the one-semiblock
@@ -93,11 +93,11 @@ fn parse(text: &str) -> Vec<Case> {
     cases
 }
 
-fn load(file: &str) -> Option<Vec<Case>> {
-    let cases = parse(&bc_test_data(CAVP_DIR, file)?);
+fn load(file: &str) -> Vec<Case> {
+    let cases = parse(&bc_test_data(CAVP_DIR, file));
     assert_eq!(cases.len(), 500, "{file}: five sections of 100 trials");
     println!("{file}: {} cases found under bc-test-data/{CAVP_DIR}", cases.len());
-    Some(cases)
+    cases
 }
 
 /// `[PLAINTEXT LENGTH = n] COUNT = c` of `file`, for an assertion's message.
@@ -140,7 +140,7 @@ fn run_ae<K, const N: usize>(file: &str, kek: impl Fn(&Case) -> K)
 where
     K: KeyWrappingKey<N> + KeyUnwrappingKey<N>,
 {
-    let Some(cases) = load(file) else { return };
+    let cases = load(file);
     for case in &cases {
         let where_ = at(file, case);
         let kek = kek(case);
@@ -164,7 +164,7 @@ fn run_ad<K, const N: usize>(file: &str, kek: impl Fn(&Case) -> K)
 where
     K: KeyUnwrappingKey<N>,
 {
-    let Some(cases) = load(file) else { return };
+    let cases = load(file);
     let mut forgeries = 0;
     for case in &cases {
         let where_ = at(file, case);
@@ -222,7 +222,7 @@ fn kwp_ad_inverse_cipher() {
 /// The fixed-length one-shots agree with the run-time ones on a CAVP case.
 #[test]
 fn the_fixed_length_one_shots_match_cavp() {
-    let Some(cases) = load("KW_AE_128_inv.txt") else { return };
+    let cases = load("KW_AE_128_inv.txt");
     let case = cases.iter().find(|c| c.len_bits == 128).expect("a 128-bit case");
     let kw = kek::<AES128Internal, KW_INV, 16>(case);
     let p = case.plaintext.as_ref().unwrap();
@@ -232,7 +232,7 @@ fn the_fixed_length_one_shots_match_cavp() {
     assert_eq!(kw.unwrap_key::<16, 24>(&wrapped).unwrap()[..], p[..]);
 
     // KWP's single-block case (Algorithm 5 step 5), 8 bits of key data.
-    let Some(cases) = load("KWP_AE_256_inv.txt") else { return };
+    let cases = load("KWP_AE_256_inv.txt");
     let case = cases.iter().find(|c| c.len_bits == 8).expect("an 8-bit case");
     let kwp = kek::<AES256Internal, KWP_INV, 32>(case);
     let p = case.plaintext.as_ref().unwrap();
@@ -258,16 +258,16 @@ fn the_forward_and_inverse_keys_reject_each_others_ciphertexts() {
         );
         assert!(out.iter().all(|&b| b == 0), "{}: scrubbed", at(file, case));
     }
-    let Some(cases) = load("KW_AE_128_inv.txt") else { return };
+    let cases = load("KW_AE_128_inv.txt");
     for case in &cases {
         rejects("KW_AE_128_inv.txt", &kek::<AES128Internal, KW, 16>(case), case);
     }
-    let Some(cases) = load("KWP_AE_256_inv.txt") else { return };
+    let cases = load("KWP_AE_256_inv.txt");
     for case in &cases {
         rejects("KWP_AE_256_inv.txt", &kek::<AES256Internal, KWP, 32>(case), case);
     }
     // A forward-cipher wrapping of the same data does not unwrap under the inverse cipher.
-    let Some(cases) = load("KW_AE_192_inv.txt") else { return };
+    let cases = load("KW_AE_192_inv.txt");
     for case in &cases {
         let where_ = at("KW_AE_192_inv.txt", case);
         let p = case.plaintext.as_ref().unwrap();

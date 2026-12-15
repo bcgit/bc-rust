@@ -95,8 +95,8 @@ struct Entry {
 
 /// The entries of `hpke.txt`: each starts at a `count = N` line; the encryptions and the exports
 /// are runs of `name = hex` lines closed by `<`, between `...START` and `...STOP`.
-fn hpke_vectors() -> Option<Vec<Entry>> {
-    let text = bc_test_data("crypto", "hpke.txt")?;
+fn hpke_vectors() -> Vec<Entry> {
+    let text = bc_test_data("crypto", "hpke.txt");
     let mut entries: Vec<Entry> = Vec::new();
     let mut item: HashMap<&str, Vec<u8>> = HashMap::new();
     let mut in_section = false;
@@ -131,7 +131,7 @@ fn hpke_vectors() -> Option<Vec<Entry>> {
             }
         }
     }
-    Some(entries)
+    entries
 }
 
 /// A recipient's context from `setup` exports the entry's values; returns how many.
@@ -171,7 +171,7 @@ fn check_encryptions<H: HPKE_KDF, A: HPKECipher>(
 /// entries, encryptions and exports checked.
 fn run_vectors<SK, PK, const N_SK: usize, const N_ENC: usize, const N_SECRET: usize>(
     kem_id: &str,
-) -> Option<(usize, usize, usize)>
+) -> (usize, usize, usize)
 where
     SK: PrivateKey<N_SK>
         + HPKERecipient<N_ENC, N_SECRET>
@@ -179,7 +179,7 @@ where
     PK: PublicKey<N_ENC>,
 {
     let (mut entries, mut encryptions, mut exports) = (0, 0, 0);
-    for entry in hpke_vectors()?.iter().filter(|e| e.fields["kem_id"] == kem_id) {
+    for entry in hpke_vectors().iter().filter(|e| e.fields["kem_id"] == kem_id) {
         let get = |name: &str| h(&entry.fields[name]);
         // Table 1: 0 Base, 1 PSK, 2 Auth, 3 AuthPSK.
         let mode = entry.fields["mode"].as_str();
@@ -230,7 +230,7 @@ where
         }
         entries += 1;
     }
-    Some((entries, encryptions, exports))
+    (entries, encryptions, exports)
 }
 
 // Each KEM has 32 entries: four modes, two KDFs, four AEADs. Twenty-four of them encrypt, 257
@@ -239,34 +239,28 @@ const EXPECTED: (usize, usize, usize) = (32, 24 * 257, 32 * 3);
 
 #[test]
 fn rfc_9180_vectors_x25519() {
-    match run_vectors::<X25519PrivateKey, X25519PublicKey, 32, 32, 32>("32") {
-        Some(counts) => assert_eq!(counts, EXPECTED),
-        None => eprintln!("bc-test-data/crypto/hpke.txt not found; skipping"),
-    }
+    assert_eq!(run_vectors::<X25519PrivateKey, X25519PublicKey, 32, 32, 32>("32"), EXPECTED);
 }
 
 #[test]
 fn rfc_9180_vectors_x448() {
-    match run_vectors::<X448PrivateKey, X448PublicKey, 56, 56, 64>("33") {
-        Some(counts) => assert_eq!(counts, EXPECTED),
-        None => eprintln!("bc-test-data/crypto/hpke.txt not found; skipping"),
-    }
+    assert_eq!(run_vectors::<X448PrivateKey, X448PublicKey, 56, 56, 64>("33"), EXPECTED);
 }
 
 #[test]
 fn rfc_9180_vectors_p256() {
-    match run_vectors::<ECCDHPrivateKey<P256>, ECCDHPublicKey<P256>, 32, 65, 32>("16") {
-        Some(counts) => assert_eq!(counts, EXPECTED),
-        None => eprintln!("bc-test-data/crypto/hpke.txt not found; skipping"),
-    }
+    assert_eq!(
+        run_vectors::<ECCDHPrivateKey<P256>, ECCDHPublicKey<P256>, 32, 65, 32>("16"),
+        EXPECTED
+    );
 }
 
 #[test]
 fn rfc_9180_vectors_p521() {
-    match run_vectors::<ECCDHPrivateKey<P521>, ECCDHPublicKey<P521>, 66, 133, 64>("18") {
-        Some(counts) => assert_eq!(counts, EXPECTED),
-        None => eprintln!("bc-test-data/crypto/hpke.txt not found; skipping"),
-    }
+    assert_eq!(
+        run_vectors::<ECCDHPrivateKey<P521>, ECCDHPublicKey<P521>, 66, 133, 64>("18"),
+        EXPECTED
+    );
 }
 
 /// RFC 9180 Appendix A.1.1, printed in this file: runs without bc-test-data.

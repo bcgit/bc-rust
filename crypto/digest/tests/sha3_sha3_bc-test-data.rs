@@ -1,8 +1,7 @@
 //! NIST SHA3VS and FIPS 202 example vectors for SHA3-224/256/384/512.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the other `*_bc-test-data.rs`
-//! suites). If it is not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes. If it is not present the tests fail.
 //!
 //! Two vector sets are used:
 //!
@@ -87,12 +86,29 @@ fn sha3_bits<H: HashOneShot>(msg: &[u8], len_bits: usize) -> Vec<u8> {
     }
 }
 
+/// The cases `crypto/sha3/<orientation>/<filename>` holds, and how many of them are of a
+/// length that is not a whole number of bytes.
+fn expected_cases(orientation: &str, filename: &str) -> (usize, usize) {
+    match (orientation, filename) {
+        ("bit-oriented", "SHA3_224ShortMsg.rsp") => (1153, 1008),
+        ("byte-oriented", "SHA3_224ShortMsg.rsp") => (145, 0),
+        ("bit-oriented", "SHA3_256ShortMsg.rsp") => (1089, 952),
+        ("byte-oriented", "SHA3_256ShortMsg.rsp") => (137, 0),
+        ("bit-oriented", "SHA3_384ShortMsg.rsp") => (833, 728),
+        ("byte-oriented", "SHA3_384ShortMsg.rsp") => (105, 0),
+        ("bit-oriented", "SHA3_512ShortMsg.rsp") => (577, 504),
+        ("byte-oriented", "SHA3_512ShortMsg.rsp") => (73, 0),
+        ("bit-oriented", name) if name.ends_with("LongMsg.rsp") => (100, 88),
+        ("byte-oriented", name) if name.ends_with("LongMsg.rsp") => (100, 0),
+        _ => panic!("{orientation}/{filename}: a file with no known count"),
+    }
+}
+
 fn run_sha3_msg_file<H: HashOneShot>(orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha3/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha3/{orientation}"), filename);
     let cases = parse_msg_file(&content);
-    assert!(!cases.is_empty(), "{orientation}/{filename}: no test cases parsed");
+    let (expected, expected_partial) = expected_cases(orientation, filename);
+    assert_eq!(cases.len(), expected, "{orientation}/{filename}: the cases");
     let mut partial_cases = 0;
     for c in &cases {
         partial_cases += usize::from(c.len_bits % 8 != 0);
@@ -103,17 +119,13 @@ fn run_sha3_msg_file<H: HashOneShot>(orientation: &str, filename: &str) {
             c.len_bits
         );
     }
-    if orientation == "bit-oriented" {
-        assert!(partial_cases > 0, "{orientation}/{filename}: expected bit-length cases");
-    }
+    assert_eq!(partial_cases, expected_partial, "{orientation}/{filename}: the bit-length cases");
     println!("{orientation}/{filename}: {} cases ({partial_cases} bit-length)", cases.len());
 }
 
 /// SHA3VS s. 6.2.2 Monte Carlo test for the fixed-length SHA3 functions.
 fn run_sha3_monte_file<H: HashOneShot>(orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha3/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha3/{orientation}"), filename);
     let mut seed = None;
     let mut mds = vec![];
     for line in content.lines() {
@@ -280,8 +292,10 @@ fn parse_binary(block: &[u8]) -> u8 {
 
 #[test]
 fn run_kats() {
-    let Some(content) = bc_test_data("crypto", "SHA3TestVectors.txt") else { return };
-    run_test_vectors(parse_test_vectors(&content));
+    let content = bc_test_data("crypto", "SHA3TestVectors.txt");
+    let test_vectors = parse_test_vectors(&content);
+    assert_eq!(test_vectors.len(), 24, "expected 24 sample values");
+    run_test_vectors(test_vectors);
 }
 
 fn run_test_vectors(test_vectors: Vec<TestCase>) {

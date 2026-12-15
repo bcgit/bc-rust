@@ -3,9 +3,8 @@
 //! identical between the two: GMAC is just the `payloadLen = 0` slice of the same ACVP AES-GCM
 //! protocol (SP 800-38D Sec 5.2: GMAC is GCM restricted to `P = ""`).
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is absent, callers print a warning and skip,
-//! matching the convention the other ACVP suites in this crate use.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the loaders panic and the callers' tests fail.
 
 #![allow(dead_code)]
 

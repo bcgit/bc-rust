@@ -1,15 +1,14 @@
 //! Known-answer tests for ML-DSA-44/65/87 and HashML-DSA-44/65/87 against `ML-DSA-keyGen.txt`,
-//! `ML-DSA-sigVer.txt` and `mldsa{44,65,87}{,sha512}.rsp`. `ML-DSA-sigGen.txt` is not run; see
-//! `ML_DSA_sigGen` below.
+//! `ML-DSA-sigVer.txt` and `mldsa{44,65,87}{,sha512}.rsp`. `ML-DSA-sigGen.txt` is not run; the
+//! note above `ML_DSA_sigVer` says why.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data", under `pqc/crypto/mldsa/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/mldsa/`. If it is not
+//! present the tests fail.
 
 #![allow(dead_code)]
 
 use bouncycastle_core::errors::SignatureError;
-use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait, KeyType};
@@ -22,10 +21,9 @@ use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_digest::sha2::SHA512;
 use bouncycastle_digest::sha3::SHAKE256;
 use bouncycastle_pqc::mldsa_lowmemory::{
-    MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PublicKey, MLDSA44SeedPrivateKey, MLDSA65,
-    MLDSA65_PK_LEN, MLDSA65_SK_LEN, MLDSA65PublicKey, MLDSA65SeedPrivateKey, MLDSA87,
-    MLDSA87_PK_LEN, MLDSA87_SK_LEN, MLDSA87PublicKey, MLDSA87SeedPrivateKey, MLDSAPrivateKeyTrait,
-    MLDSAPublicKeyTrait, MLDSATrait, MuBuilder,
+    MLDSA44, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PublicKey, MLDSA65, MLDSA65_PK_LEN,
+    MLDSA65_SK_LEN, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SK_LEN, MLDSA87PublicKey,
+    MLDSAPrivateKeyTrait, MLDSAPublicKeyTrait, MLDSATrait, MuBuilder,
 };
 use bouncycastle_pqc::mldsa_lowmemory::{
     MLDSA44_FULL_SK_LEN, MLDSA65_FULL_SK_LEN, MLDSA87_FULL_SK_LEN,
@@ -36,9 +34,10 @@ const TEST_DATA_DIR: &str = "pqc/crypto/mldsa";
 #[test]
 #[allow(non_snake_case)]
 fn ML_DSA_keyGen() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-DSA-keyGen.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-DSA-keyGen.txt");
 
     let test_cases = KeyGenTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 75, "ML-DSA-keyGen.txt: expected 75 cases");
 
     for test_case in test_cases {
         test_case.run();
@@ -86,16 +85,21 @@ impl KeyGenTestCase {
     fn parse(data: String) -> Vec<KeyGenTestCase> {
         let mut test_cases = Vec::<KeyGenTestCase>::new();
         let mut test_case = KeyGenTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -112,6 +116,10 @@ impl KeyGenTestCase {
                 "sk" => test_case.sk = value.to_string(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases
@@ -163,178 +171,19 @@ impl KeyGenTestCase {
     }
 }
 
-// DISABLED: `ML-DSA-sigGen.txt` gives each signing key only as the expanded private key, and this
-// module's private keys can only be built from the 32-byte seed (`from_bytes` returns
-// `KeyDecodingError("Invalid seed length")`). The signatures themselves are checked by the full
-// `mldsa` module's copy of this test.
-// #[test]
-#[allow(non_snake_case)]
-fn ML_DSA_sigGen() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigGen.txt") else { return };
-    let test_cases = SigGenTestCase::parse(contents);
+// `ML-DSA-sigGen.txt` is not run here: it gives each signing key only as the expanded private
+// key, and this module's private keys are built from the 32-byte seed. The `mldsa` module's copy
+// of the test checks the signatures.
 
-    let num_tests = test_cases.len();
-    for test_case in test_cases {
-        test_case.run();
-    }
-
-    println!("SUCCESS! ML-DSA-sigGen test cases passed: {}!", num_tests);
-}
-
-#[derive(Clone)]
-struct SigGenTestCase {
-    vs_id: u32,
-    algorithm: String,
-    mode: String,
-    revision: String,
-    is_sample: bool,
-    tg_id: u32,
-    test_type: String,
-    parameter_set: String,
-    deterministic: bool,
-    tc_id: u32,
-    sk: String,
-    message: String,
-    rnd: String,
-    signature: String,
-}
-
-impl SigGenTestCase {
-    fn new() -> Self {
-        Self {
-            vs_id: 0,
-            algorithm: String::new(),
-            mode: String::new(),
-            revision: String::new(),
-            is_sample: false,
-            tg_id: 0,
-            test_type: String::new(),
-            parameter_set: String::new(),
-            deterministic: false,
-            tc_id: 0,
-            sk: String::new(),
-            message: String::new(),
-            rnd: String::new(),
-            signature: String::new(),
-        }
-    }
-
-    fn is_full(&self) -> bool {
-        !self.algorithm.is_empty()
-    }
-
-    fn parse(data: String) -> Vec<SigGenTestCase> {
-        let mut test_cases = Vec::<SigGenTestCase>::new();
-        let mut test_case = SigGenTestCase::new();
-        for line in data.lines() {
-            let (tag, value) = match line.split_once(" = ") {
-                Some(pair) => pair,
-                None => {
-                    if test_case.is_full() {
-                        test_cases.push(test_case.clone());
-                    }
-                    continue;
-                }
-            };
-
-            match tag {
-                "vsId" => test_case.vs_id = value.parse().unwrap(),
-                "algorithm" => test_case.algorithm = value.to_string(),
-                "mode" => test_case.mode = value.to_string(),
-                "revision" => test_case.revision = value.to_string(),
-                "isSample" => test_case.is_sample = value.parse().unwrap(),
-                "tgId" => test_case.tg_id = value.parse().unwrap(),
-                "testType" => test_case.test_type = value.to_string(),
-                "parameterSet" => test_case.parameter_set = value.to_string(),
-                "deterministic" => test_case.deterministic = value.parse().unwrap(),
-                "tcId" => test_case.tc_id = value.parse().unwrap(),
-                "sk" => test_case.sk = value.to_string(),
-                "message" => test_case.message = value.to_string(),
-                "rnd" => test_case.rnd = value.to_string(),
-                "signature" => test_case.signature = value.to_string(),
-                val => panic!("Invalid tag: {}", val),
-            }
-        }
-
-        test_cases
-    }
-
-    fn run(&self) {
-        assert_eq!(self.mode, "sigGen");
-
-        match self.parameter_set.as_str() {
-            "ML-DSA-44" => {
-                let sk =
-                    MLDSA44SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
-
-                // The vector is for the internal interface, so mu is built without the ctx framing.
-                let mut mb = BustedMuBuilder::do_init(sk.tr()).unwrap();
-                mb.do_update(&hex::decode(&self.message).unwrap());
-                let mu = mb.do_final();
-
-                let sig = if self.deterministic {
-                    sk.sign_mu_deterministic(&mu).unwrap()
-                } else {
-                    sk.sign_mu(&mu, &mut FixedSeedRNG::new(&hex::decode(&self.rnd).unwrap()))
-                        .unwrap()
-                };
-                assert_eq!(
-                    &sig,
-                    &*hex::decode(&self.signature).unwrap(),
-                    "ML-DSA-sigGen params: {}, vsId: {}, tgId: {}, tcId: {}",
-                    self.parameter_set,
-                    self.vs_id,
-                    self.tg_id,
-                    self.tc_id
-                );
-            }
-            "ML-DSA-65" => {
-                let sk =
-                    MLDSA65SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
-
-                // The vector is for the internal interface, so mu is built without the ctx framing.
-                let mut mb = BustedMuBuilder::do_init(sk.tr()).unwrap();
-                mb.do_update(&hex::decode(&self.message).unwrap());
-                let mu = mb.do_final();
-
-                let sig = if self.deterministic {
-                    sk.sign_mu_deterministic(&mu).unwrap()
-                } else {
-                    sk.sign_mu(&mu, &mut FixedSeedRNG::new(&hex::decode(&self.rnd).unwrap()))
-                        .unwrap()
-                };
-                assert_eq!(&sig, &*hex::decode(&self.signature).unwrap());
-            }
-            "ML-DSA-87" => {
-                let sk =
-                    MLDSA87SeedPrivateKey::from_bytes(&hex::decode(&self.sk).unwrap()).unwrap();
-
-                // The vector is for the internal interface, so mu is built without the ctx framing.
-                let mut mb = BustedMuBuilder::do_init(sk.tr()).unwrap();
-                mb.do_update(&hex::decode(&self.message).unwrap());
-                let mu = mb.do_final();
-
-                let sig = if self.deterministic {
-                    sk.sign_mu_deterministic(&mu).unwrap()
-                } else {
-                    sk.sign_mu(&mu, &mut FixedSeedRNG::new(&hex::decode(&self.rnd).unwrap()))
-                        .unwrap()
-                };
-                assert_eq!(&sig, &*hex::decode(&self.signature).unwrap());
-            }
-            val => panic!("Invalid parameter set: {}", val),
-        }
-    }
-}
-
-/// The sigVer vectors, like the sigGen ones, sign the message itself (ML-DSA's internal interface),
-/// so each is checked against a mu built by `BustedMuBuilder` rather than through `verify`, which
-/// would add the context prefix.
+/// The sigVer vectors sign the message itself (ML-DSA's internal interface), so each is checked
+/// against a mu built by `BustedMuBuilder` rather than through `verify`, which would add the
+/// context prefix.
 #[test]
 #[allow(non_snake_case)]
 fn ML_DSA_sigVer() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigVer.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-DSA-sigVer.txt");
     let test_cases = SigVerTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 45, "ML-DSA-sigVer.txt: expected 45 cases");
 
     for test_case in test_cases {
         test_case.run();
@@ -384,16 +233,21 @@ impl SigVerTestCase {
     fn parse(data: String) -> Vec<SigVerTestCase> {
         let mut test_cases = Vec::<SigVerTestCase>::new();
         let mut test_case = SigVerTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -411,6 +265,10 @@ impl SigVerTestCase {
                 "testPassed" => test_case.test_passed = value.parse().unwrap(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases
@@ -511,43 +369,49 @@ impl SigVerTestCase {
 #[allow(non_snake_case)]
 fn ML_DSA_rsp() {
     // MLDsa44
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa44.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa44.rsp");
     let test_cases = MldsaRspTestCase::<false>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa44.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa44");
     }
 
     // MLDsa65
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa65.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa65.rsp");
     let test_cases = MldsaRspTestCase::<false>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa65.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa65");
     }
 
     // MLDsa87
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa87.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa87.rsp");
     let test_cases = MldsaRspTestCase::<false>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa87.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa87");
     }
 
     // MLDsa44
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa44sha512.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa44sha512.rsp");
     let test_cases = MldsaRspTestCase::<true>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa44sha512.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa44");
     }
 
     // MLDsa65
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa65sha512.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa65sha512.rsp");
     let test_cases = MldsaRspTestCase::<true>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa65sha512.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa65");
     }
 
     // MLDsa87
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "mldsa87sha512.rsp") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "mldsa87sha512.rsp");
     let test_cases = MldsaRspTestCase::<true>::parse(contents);
+    assert_eq!(test_cases.len(), 150, "mldsa87sha512.rsp: expected 150 cases");
     for test_case in test_cases {
         test_case.run("MLDsa87");
     }
@@ -595,16 +459,21 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
     fn parse(data: String) -> Vec<MldsaRspTestCase<IS_HASH_MLDSA>> {
         let mut test_cases = Vec::new();
         let mut test_case = MldsaRspTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: the files do not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "count" => test_case.count = value.parse().unwrap(),
@@ -629,6 +498,9 @@ impl<const IS_HASH_MLDSA: bool> MldsaRspTestCase<IS_HASH_MLDSA> {
             }
         }
 
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
+        }
         test_cases
     }
 

@@ -159,9 +159,7 @@ where
 
 #[test]
 fn bc_fips_cbc_cs_interop() {
-    let Some(file) = bc_test_data_json(TEST_DATA_DIR, TEST_DATA_FILE) else {
-        return;
-    };
+    let file = bc_test_data_json(TEST_DATA_DIR, TEST_DATA_FILE);
     let groups = file.get("testGroups").and_then(Value::as_array).expect("testGroups");
     let (mut checked, mut refused) = (0usize, 0usize);
     let mut key_lens = Vec::new();

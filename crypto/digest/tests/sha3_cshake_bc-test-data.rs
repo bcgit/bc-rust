@@ -1,8 +1,8 @@
 //! NIST SP 800-185 sample values for cSHAKE128/256.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the sha2/sha3 crates), under
-//! `crypto/sp800-185/`. If it is not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `crypto/sp800-185/`. If it is not
+//! present the tests fail.
 
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
@@ -59,15 +59,15 @@ fn parse_rsp_file(content: &str) -> Vec<Vector> {
     out
 }
 
-fn read_vectors(filename: &str) -> Option<Vec<Vector>> {
-    Some(parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename)?))
+fn read_vectors(filename: &str) -> Vec<Vector> {
+    parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename))
 }
 
 /// Every published cSHAKE sample value, at both strengths.
 #[test]
 fn nist_sp800_185_sample_values() {
-    let Some(vectors) = read_vectors("cSHAKE.rsp") else { return };
-    assert!(!vectors.is_empty(), "the vector file must not be empty");
+    let vectors = read_vectors("cSHAKE.rsp");
+    assert_eq!(vectors.len(), 4, "the sample values of cSHAKE.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         assert!(v.output_len.is_multiple_of(8), "COUNT {i}: byte-aligned outputs only");
@@ -99,7 +99,7 @@ fn nist_sp800_185_sample_values() {
 /// expected output -- conformance and a NIST vector in one.
 #[test]
 fn test_framework_xof() {
-    let Some(vectors) = read_vectors("cSHAKE.rsp") else { return };
+    let vectors = read_vectors("cSHAKE.rsp");
     let v = vectors.first().expect("at least one sample");
     // The partial-byte input path is cSHAKE's own (it inherits SHAKE's), so leave it enabled.
     TestFrameworkXOF::new().test_xof(

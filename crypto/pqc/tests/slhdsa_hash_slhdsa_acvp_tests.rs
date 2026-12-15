@@ -16,9 +16,9 @@
 //! cargo test --profile mutants -p bouncycastle-pqc --test slhdsa_hash_slhdsa_acvp_tests -- --ignored
 //! ```
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must
-//! be cloned alongside this repo at "../bc-test-data", under `pqc/crypto/slhdsa/acvp/`. If it is
-//! not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/slhdsa/acvp/`. If it is
+//! not present the tests fail.
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
@@ -320,7 +320,7 @@ where
 
 /// Runs `run` over the records of `file` for `parameter_set`, checking the count and the tally.
 fn run_file(file: &str, parameter_set: &str, count: usize, run: fn(&Record, &mut Tally)) {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, file) else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, file);
     let records: Vec<Record> =
         parse(&contents).into_iter().filter(|r| r.str("parameterSet") == parameter_set).collect();
     assert_eq!(records.len(), count, "{file}, {parameter_set}: record count");

@@ -1,5 +1,6 @@
-//! Project Wycheproof's `aes_xts_test.json` through `XTS_AES_128_Key` and `XTS_AES_256_Key`. Requires the
-//! Wycheproof repository at `../wycheproof`; absent, the test warns and passes.
+//! Project Wycheproof's `aes_xts_test.json` through `XTS_AES_128_Key` and `XTS_AES_256_Key`.
+//! Requires the Wycheproof repository, found as the test framework's `test_data_loaders` describes;
+//! absent, the test fails.
 //!
 //! Every case is a valid encryption of a pseudorandom message of 16 to 136 bytes, which between
 //! them cover each ciphertext-stealing tail length; each is checked in both directions. The file
@@ -46,9 +47,7 @@ where
 
 #[test]
 fn wycheproof_aes_xts() {
-    let Some(file) = wycheproof_json("aes_xts_test.json") else {
-        return;
-    };
+    let file = wycheproof_json("aes_xts_test.json");
     let (mut ran_128, mut ran_256, mut skipped_192) = (0usize, 0usize, 0usize);
     for group in file["testGroups"].as_array().expect("testGroups") {
         let key_size = group["keySize"].as_u64().expect("keySize");

@@ -5,9 +5,9 @@
 //! after a check that the bare hash is refused. A pairing FIPS 204 Section 5.4 allows runs both
 //! ways, so the wrapper is also held to the known answers where it is not needed.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data", under `pqc/crypto/mldsa/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/mldsa/`. If it is not
+//! present the tests fail.
 
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
@@ -253,7 +253,7 @@ where
 #[allow(non_snake_case)]
 fn ML_DSA_sigGen_preHash() {
     let file = "ML-DSA-sigGen-preHash.txt";
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, file) else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, file);
     let records = parse(&contents);
     assert_eq!(records.len(), 90, "{file} has 90 records");
 
@@ -356,7 +356,7 @@ where
 #[allow(non_snake_case)]
 fn ML_DSA_sigVer_preHash() {
     let file = "ML-DSA-sigVer-preHash.txt";
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, file) else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, file);
     let records = parse(&contents);
     assert_eq!(records.len(), 45, "{file} has 45 records");
     assert_eq!(records.iter().filter(|rec| rec.flag("testPassed")).count(), 9);

@@ -1,7 +1,6 @@
 //! The Project Wycheproof sets through the key, one key length per call: a cipher crate calls a
-//! runner once per key length it has and sums the counts. Each runner returns `None` when the
-//! Wycheproof checkout is absent (`core-test-framework`'s loader warns and the test passes), so a
-//! caller writes `let Some(counts) = ... else { return };`.
+//! runner once per key length it has and sums the counts. A runner panics, naming the file, when
+//! its vectors are absent.
 //!
 //! Only the cases of the call's key length are run; the others are left to the other calls, and
 //! a case no call can take -- an `InvalidKeySize` CMAC key -- is counted through
@@ -196,8 +195,8 @@ fn cbc_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
 pub fn cbc_pkcs7<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
     file: &str,
     algorithm: &str,
-) -> Option<CBCCounts> {
-    let doc = wycheproof_json(file)?;
+) -> CBCCounts {
+    let doc = wycheproof_json(file);
     check_algorithm(&doc, algorithm);
     let mut counts = CBCCounts::default();
     for group in groups(&doc) {
@@ -235,7 +234,7 @@ pub fn cbc_pkcs7<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
          empty-ciphertext cases run",
         counts.valid, counts.bad_padding, counts.no_final_block
     );
-    Some(counts)
+    counts
 }
 
 /// One CCM case at a fully-instantiated `(KEY_LEN, NONCE_LEN, TAG_LEN)`, through the key's
@@ -350,8 +349,8 @@ fn ccm_dispatch<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
 /// adversarial: most of its nonce and tag sizes are outside A.1's sets, so most of it has no
 /// instantiation and is counted as unsupported; the cases within them must encrypt, decrypt or
 /// fail the tag check as the file says.
-pub fn ccm<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str) -> Option<Counts> {
-    let doc = wycheproof_json(file)?;
+pub fn ccm<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str) -> Counts {
+    let doc = wycheproof_json(file);
     let mut counts = Counts::default();
     for group in groups(&doc) {
         for test in tests(group) {
@@ -385,7 +384,7 @@ pub fn ccm<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str) -> Option<
         counts.invalid,
         counts.unsupported
     );
-    Some(counts)
+    counts
 }
 
 /// One GCM case through the key's detached pair at the 96-bit nonce and 128-bit tag. A valid
@@ -460,11 +459,8 @@ fn gcm_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
 /// nonce at 96 bits and every group in these files uses a 128-bit tag, so a case with any other
 /// IV length -- most of the file, which probes exactly that boundary -- has no instantiation and
 /// is counted as unsupported.
-pub fn gcm<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
-    file: &str,
-    algorithm: &str,
-) -> Option<Counts> {
-    let doc = wycheproof_json(file)?;
+pub fn gcm<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str, algorithm: &str) -> Counts {
+    let doc = wycheproof_json(file);
     check_algorithm(&doc, algorithm);
     let mut counts = Counts::default();
     for group in groups(&doc) {
@@ -498,7 +494,7 @@ pub fn gcm<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
         counts.invalid,
         counts.unsupported
     );
-    Some(counts)
+    counts
 }
 
 /// One GCM-SIV case through the key's in-place one-shots, the only ones it has. A valid case
@@ -558,11 +554,11 @@ fn gcm_siv_case<P, const KEY_LEN: usize>(
 /// RFC 8452 Section 6 fixes the nonce at 12 bytes and the tag at 16, and the key type takes
 /// nothing else, so an `invalid` case with any other size is refused by its type and counted as
 /// unsupported; a `valid` one would be a vector the RFC does not define, and fails.
-pub fn gcm_siv<P, const KEY_LEN: usize>(file: &str) -> Option<Counts>
+pub fn gcm_siv<P, const KEY_LEN: usize>(file: &str) -> Counts
 where
     P: Permutation<KEY_LEN> + GCMSIVPermutation,
 {
-    let doc = wycheproof_json(file)?;
+    let doc = wycheproof_json(file);
     check_algorithm(&doc, "AES-GCM-SIV");
     let mut counts = Counts::default();
     for group in groups(&doc) {
@@ -617,7 +613,7 @@ where
         counts.invalid,
         counts.unsupported
     );
-    Some(counts)
+    counts
 }
 
 /// GCM over AAD alone is GMAC, so a `*_gcm_test.json` file's valid empty-message cases with a
@@ -625,8 +621,8 @@ where
 /// `BlockCipherKey<P, GMAC>`'s generator under the vector's IV. Returns the cases run.
 pub fn gmac_from_empty_gcm_cases<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
     file: &str,
-) -> Option<usize> {
-    let doc = wycheproof_json(file)?;
+) -> usize {
+    let doc = wycheproof_json(file);
     let mut run = 0usize;
     for group in groups(&doc) {
         for test in tests(group) {
@@ -654,7 +650,7 @@ pub fn gmac_from_empty_gcm_cases<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
         }
     }
     println!("Wycheproof {file} at {KEY_LEN} bytes: {run} empty-message cases run as GMAC");
-    Some(run)
+    run
 }
 
 /// One CMAC case through the key's one-shots and its workers: every group is a 128-bit tag,
@@ -685,8 +681,8 @@ fn cmac_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
 /// A `*_cmac_test.json` set through `BlockCipherKey<P, CMAC>` at one key length; every group is
 /// a 128-bit tag. `unsupported` stays zero: the file's `InvalidKeySize` cases have no key length
 /// to run at, and [`cases_with_other_key_lengths`] counts them.
-pub fn cmac<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str) -> Option<Counts> {
-    let doc = wycheproof_json(file)?;
+pub fn cmac<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str) -> Counts {
+    let doc = wycheproof_json(file);
     let mut counts = Counts::default();
     for group in groups(&doc) {
         assert_eq!(group["tagSize"].as_u64(), Some(128));
@@ -707,13 +703,13 @@ pub fn cmac<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(file: &str) -> Option
         "Wycheproof {file} at {KEY_LEN} bytes: {} valid, {} invalid tags",
         counts.valid, counts.invalid
     );
-    Some(counts)
+    counts
 }
 
 /// The cases of `file` whose key length is none of `supported`, each asserted `invalid`: the
 /// `InvalidKeySize` cases, which no key type takes since the length is in the type.
-pub fn cases_with_other_key_lengths(file: &str, supported: &[usize]) -> Option<usize> {
-    let doc = wycheproof_json(file)?;
+pub fn cases_with_other_key_lengths(file: &str, supported: &[usize]) -> usize {
+    let doc = wycheproof_json(file);
     let mut count = 0usize;
     for group in groups(&doc) {
         for test in tests(group) {
@@ -726,7 +722,7 @@ pub fn cases_with_other_key_lengths(file: &str, supported: &[usize]) -> Option<u
             count += 1;
         }
     }
-    Some(count)
+    count
 }
 
 /// One key-wrap case: a `valid` case must wrap to the given ciphertext and unwrap back; an
@@ -764,13 +760,13 @@ where
 /// one key length. The `ShortKey` cases, an 8-byte key wrapped as the one block RFC 3394 allows
 /// and SP 800-38F does not, are `acceptable`: this library follows SP 800-38F and rejects them,
 /// which the suite permits. Returns the cases run.
-pub fn key_wrap<P, M, const KEY_LEN: usize>(file: &str) -> Option<usize>
+pub fn key_wrap<P, M, const KEY_LEN: usize>(file: &str) -> usize
 where
     P: Permutation<KEY_LEN>,
     M: Mode<P>,
     BlockCipherKey<P, M>: KeyWrappingKey<KEY_LEN> + KeyUnwrappingKey<KEY_LEN>,
 {
-    let doc = wycheproof_json(file)?;
+    let doc = wycheproof_json(file);
     let mut count = 0usize;
     for group in groups(&doc) {
         for test in tests(group) {
@@ -786,5 +782,5 @@ where
         }
     }
     println!("Wycheproof {file} at {KEY_LEN} bytes: {count} cases");
-    Some(count)
+    count
 }

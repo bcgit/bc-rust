@@ -1,9 +1,7 @@
 //! Known-answer tests against the NIST ACVP `ACVP-AES-CTR` vectors from the `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is absent the test prints a warning and passes,
-//! matching the convention used by the other ACVP suites -- `cargo test` must stay green for
-//! someone who has only cloned this repository.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the test fails.
 //!
 //! # Only the zero-counter cases apply, and that is most of them
 //!
@@ -142,12 +140,8 @@ fn run_case_for_key_len(
 
 #[test]
 fn acvp_aes_ctr_known_answer_tests() {
-    let (Some(req), Some(rsp)) = (
-        bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE),
-        bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE),
-    ) else {
-        return;
-    };
+    let req = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     // The response file carries only the answer, against a tcId. Index it.
     let mut answers: BTreeMap<u64, Value> = BTreeMap::new();
@@ -245,7 +239,7 @@ fn acvp_aes_ctr_known_answer_tests() {
     );
 
     // Guard against a silently-empty or partial run.
-    assert!(checked > 1800, "expected the zero-counter ACVP AFT cases, only checked {checked}");
+    assert_eq!(checked, 1853, "the zero-counter ACVP AFT cases");
     assert_eq!(
         checked + skipped_nonzero_counter,
         2138,

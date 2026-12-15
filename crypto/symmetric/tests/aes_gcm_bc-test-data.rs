@@ -1,8 +1,7 @@
 //! Known-answer tests against the NIST ACVP and CAVP AES-GCM vectors from the `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is absent the test prints a warning and passes,
-//! matching the convention used by the other ACVP suites in this crate.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the test fails.
 //!
 //! # ACVP
 //!
@@ -41,12 +40,8 @@ const RESPONSE_FILE: &str = "ACVP-AES-GCM.4014542.rsp.json";
 
 #[test]
 fn acvp_aes_gcm_known_answer_tests() {
-    let (Some(req), Some(rsp)) = (
-        bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE),
-        bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE),
-    ) else {
-        return;
-    };
+    let req = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     // The response file carries only the answer, against a tcId. Index it.
     let mut answers: BTreeMap<u64, Value> = BTreeMap::new();
@@ -202,7 +197,7 @@ fn parse_cavp_file(content: &str) -> Vec<CavpCase> {
 
 /// Runs every case in one CAVP file that `GCMWorker` can express, and counts the rest as not supported.
 fn run_cavp_file(filename: &str) {
-    let Some(content) = bc_test_data(CAVP_DIR, filename) else { return };
+    let content = bc_test_data(CAVP_DIR, filename);
     let cases = parse_cavp_file(&content);
     let encrypt = filename.starts_with("gcmEncrypt");
 

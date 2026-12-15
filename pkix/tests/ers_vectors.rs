@@ -4,7 +4,7 @@
 //! object is not in the repository and which are checked for consistency alone.
 #![cfg(feature = "rsa")]
 
-use std::path::PathBuf;
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data_root;
 
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::cms::CMSError;
@@ -17,15 +17,10 @@ use bouncycastle_pkix::x509::oid as x509_oid;
 const TOOL: &str = "20170316_Testdaten/Testdaten_ERS-Testool/rfc4998";
 const BSI: &str = "20170316_Testdaten/BSI TR-ESOR C.2 TestData";
 
-/// `bc-test-data/tsp/<rel>`, or `None` if bc-test-data is not cloned beside the repository.
-fn read(rel: &str) -> Option<Vec<u8>> {
-    let root = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../bc-test-data/tsp"));
-    if !root.is_dir() {
-        eprintln!("warning: bc-test-data not found at {}; skipping", root.display());
-        return None;
-    }
-    let path = root.join(rel);
-    Some(std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+/// `bc-test-data/tsp/<rel>`; panics if bc-test-data or the file is not there.
+fn read(rel: &str) -> Vec<u8> {
+    let path = bc_test_data_root().join("tsp").join(rel);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// The number of archive time-stamps in each chain.
@@ -50,7 +45,7 @@ fn the_test_tool_records_verify() {
             true => format!("{TOOL}/{rel}"),
             false => rel.to_string(),
         };
-        let (Some(der), Some(data)) = (read(&at(record)), read(&at(data))) else { return };
+        let (der, data) = (read(&at(record)), read(&at(data)));
         let record_name = record;
         let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
         assert_eq!(record.version, 1, "{record_name}");
@@ -119,7 +114,7 @@ fn the_test_tool_records_verify() {
 /// chain, among the record's `digestAlgorithms`, and the last one.
 #[test]
 fn the_test_tool_records_name_their_algorithms() {
-    let Some(der) = read(&format!("{TOOL}/2Chains3ATS/BIN_ER.ers")) else { return };
+    let der = read(&format!("{TOOL}/2Chains3ATS/BIN_ER.ers"));
     let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let named: Vec<_> =
         record.digest_algorithms.iter().map(|algorithm| algorithm.unwrap().algorithm).collect();
@@ -150,15 +145,13 @@ fn the_bsi_records_are_told_apart() {
         ("ER_NOK_SEQ.ers", &[2, 1], Err(ERSError::RootHashMismatch)),
     ];
     for (name, chains, expected) in cases {
-        let Some(der) = read(&format!("{BSI}/{name}")) else { return };
+        let der = read(&format!("{BSI}/{name}"));
         let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
         assert_eq!(shape(&record), chains, "{name}");
         assert_eq!(record.verify_data_objects::<&[u8]>(&[]), expected, "{name}");
     }
     // The third chain is under SHA-384, and the data the records cover is not `BIN.bin`.
-    let (Some(der), Some(data)) = (read(&format!("{BSI}/ER_OK_SEQ.ers")), read("BIN.bin")) else {
-        return;
-    };
+    let (der, data) = (read(&format!("{BSI}/ER_OK_SEQ.ers")), read("BIN.bin"));
     let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let last = record.last_archive_time_stamp().unwrap();
     assert_eq!(last.hashtree_digest_algorithm().unwrap().algorithm, ID_SHA384);
@@ -169,7 +162,7 @@ fn the_bsi_records_are_told_apart() {
 /// time-stamp is not a signed-data is refused when the time-stamp is read.
 #[test]
 fn a_damaged_record_is_refused() {
-    let Some(der) = read("BIN_ER.ers") else { return };
+    let der = read("BIN_ER.ers");
     assert!(matches!(
         EvidenceRecord::from_ber(&der[..der.len() - 1], &mut []),
         Err(ERSError::ASN1(_))
@@ -206,7 +199,7 @@ fn tlv(tag: u8, contents: &[u8]) -> Vec<u8> {
 /// finding that its root is not the time-stamped one.
 #[test]
 fn a_long_list_needs_alloc() {
-    let Some(der) = read(&format!("{TOOL}/1Chain1ATS/BIN_ER.ers")) else { return };
+    let der = read(&format!("{TOOL}/1Chain1ATS/BIN_ER.ers"));
     let record = EvidenceRecord::from_ber(&der, &mut []).unwrap();
     let stamped = record.last_archive_time_stamp().unwrap();
     let algorithm = stamped.hashtree_digest_algorithm().unwrap().algorithm;

@@ -21,6 +21,9 @@ previous session's reading of them.
   commit message or PR description for this repo without checking it first. It links onward to
   [SECURITY.md](SECURITY.md) for anything security-sensitive and [ISSUES_STYLE_GUIDE.md](ISSUES_STYLE_GUIDE.md) for
   issue and sub-issue structure.
+- **[.claude/guides/testing.md](.claude/guides/testing.md) — read before writing or running a test that reads
+  bc-test-data or Wycheproof.** A test whose data is missing, or found and empty, fails; it says where the data is
+  found, that Wycheproof comes only from the Wycheproof checkout, and that a suite asserts its vector count.
 - **[INTRODUCTION.md](INTRODUCTION.md) — read for design intent**, when a change touches public API shape or you need
   the reasoning behind a convention rather than the convention itself.
 
@@ -86,7 +89,7 @@ rustup run 1.100.0 cargo clippy --workspace --all-targets --all-features -- -D w
 `cargo mutants` examines only the root `bouncycastle` package, whose single `src/lib.rs` yields no
 mutants, so it prints "No mutants found under the active filters" and exits **0**. See
 [the mutation-testing mechanics](#notes-on-testing) for scoping a run to one file, for crates whose
-tests live elsewhere, and for the test-data symlink.
+tests live elsewhere, and for pointing the run at the test data.
 
 Clippy is kept at zero warnings, and CI denies them. Things to know about it here:
 
@@ -371,7 +374,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
   - **Always pass `-p <crate>`.** Without it only the root package is examined, which has no mutants, and the run "passes" vacuously — see [Common commands](#common-commands).
   - **`-f`/`--file` does nothing while the checked-in config is in play**, because its `examine_globs` wins over the CLI filter: `cargo mutants -p bouncycastle-digest -f '**/kmac.rs'` still examines every mutant in the crate. To scope a run to the files you changed, copy `.cargo/mutants.toml` somewhere outside the repo, delete its `examine_globs` block, and pass `--config <copy>`; `-f` then filters as documented. (`--config /dev/null` also works but throws away `skip_calls`, `error_values`, `cap_lints` and the timeout multipliers with it.)
   - **Add `--test-workspace true` when a crate's mutants are killed by another crate's tests.** The `core` traits are the case that matters: their default method bodies are exercised from the primitive crates (`digest`, `rng` and others), so a `-p bouncycastle-core` run alone reports them all as missed.
-  - **Symlink the test data into `/tmp`.** `cargo mutants` copies the tree to `$TMPDIR/cargo-mutants-<dir>-XXXX.tmp/`, `/tmp` on Linux, so the `../../../bc-test-data/...` paths the vector suites use resolve to `/tmp/bc-test-data`. Without `ln -s <path-to>/bc-test-data /tmp/bc-test-data` those tests print their "not found" warning, pass vacuously, and every mutant they would have killed is reported as missed. On macOS `$TMPDIR` is `/var/folders/…/T/`, which the symlink does not reach: run `TMPDIR=/tmp cargo mutants ..`. Use `--jobs 3` and an explicit `--timeout`; note that a mutant which makes a squeeze return no bytes hangs a fill loop for real, so some timeouts are kills rather than false alarms.
+  - **Point the run at the test data**, as [the testing guide](.claude/guides/testing.md) says: the copy under `$TMPDIR` is away from the clones, and every vector test fails in the baseline run without them. Use `--jobs 3` and an explicit `--timeout`; note that a mutant which makes a squeeze return no bytes hangs a fill loop for real, so some timeouts are kills rather than false alarms.
   - **A family crate is one package.** `-p bouncycastle-pqc` examines every primitive module in it, so a change to one primitive is scoped by file, with the `--config` copy and `-f` described above.
   - **Builds use the `mutants` cargo profile** (`profile = "mutants"` in the config, defined in the root `Cargo.toml`): release optimisation without LTO, with incremental codegen. Measured on the low-memory ML-DSA code when it was a crate of its own (now `pqc::mldsa_lowmemory`), a mutant rebuilds in under a second and the suite runs in about 4 s, against 160 s per run unoptimised and an 80 s thin-LTO rebuild per mutant under `release`. Do not pass `--profile dev` or `--profile release` to "speed things up"; both are slower here.
 - Integration tests in `tests/` are preferred over in-file `#[cfg(test)] mod tests` blocks — see "Unit tests vs integration tests" in QUALITY_AND_STYLE.md for the reasoning and the exceptions. A unit test is justified for high-risk code that has known-answer values and cannot be reached through the public API; when you write one, all of its helpers go inside that `mod tests`.
@@ -392,15 +395,18 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
-  caller-memory tests (the vector suites need bc-test-data, which that job does not check out); then
+  caller-memory tests; then
   `cargo test -p bouncycastle-symmetric` without `fips` (the workspace runs have it on), and `bouncycastle-core` with
-  `fips` and `bouncycastle-fips` without std. A second job, `msrv`, runs `cargo check --workspace --all-targets
+  `fips` and `bouncycastle-fips` without std, with bc-test-data and Wycheproof checked out as in `rust-test.yml`,
+  since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
   --all-features` on the `rust-version` of the root `Cargo.toml`.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
-  checked out beside the repository. Wycheproof is pinned to a commit (`ref:` in the workflow), so
+  checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
+  `BC_WYCHEPROOF_DIR`. Each is pinned to a commit (its `ref:` in the workflow), so
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
-  flags and result classes it knows needs the clone it was written against. Keep the local
-  `../wycheproof` at the same commit, and move the pin on purpose.
+  flags and result classes it knows, and asserts the number of vectors a file holds, needs the
+  clone it was written against. Keep the local checkouts at the same commits, and move a pin on
+  purpose, with the counts it changes.
 - `rust-style.yml`: `cargo fmt --all --check` on **nightly** rustfmt, so format before every commit.
 - `rust-clippy.yml`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` on a
   pinned stable toolchain; see [Common commands](#common-commands).
@@ -500,9 +506,11 @@ with `rustup` in a shell step; valgrind is installed with or without `sudo`, whi
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml` and `symmetric-stack.yml` run on
 x86-64 only, there being no arm64 runner; and the test job takes its vectors from the runner's read-only
 `/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
-bc-test-data the same way. Wycheproof's are read out
-of the mounted clone at the pinned commit (`git archive`), wherever the clone's `HEAD` is, so the
-runner's clone needs a fetch only when the pin moves past what it holds. The pin is therefore
-written twice, as `ref:` in `.github/workflows/rust-test.yml` and as `WYCHEPROOF_COMMIT` in
-`.gitea/workflows/rust-test.yml`: change both together. A change to one platform's workflow
+both the same way, each naming them by the two variables. The vectors are read out
+of each mounted clone at its pinned commit (`git archive`), wherever the clone's `HEAD` is, so a
+runner's clone needs a fetch only when a pin moves past what it holds; of bc-test-data's `pqc`
+only the `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
+there. Each pin is therefore
+written four times, as `ref:` in `.github/workflows/rust-test.yml` and `rust-build.yml` and as
+`WYCHEPROOF_COMMIT` or `BC_TEST_DATA_COMMIT` in the two `.gitea/workflows` copies: change them together. A change to one platform's workflow
 usually wants the same change in the other's.

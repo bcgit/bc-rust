@@ -14,10 +14,31 @@ jobs:
   build:
     name: Build
     runs-on: ubuntu-latest
+    # The test steps below run vector suites, which fail without their data.
+    env:
+      BC_TEST_DATA_DIR: ${{ github.workspace }}/.ci-data/bc-test-data
+      BC_WYCHEPROOF_DIR: ${{ github.workspace }}/.ci-data/wycheproof
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
+      - name: Check out bc-test-data
+        uses: actions/checkout@v4
+        with:
+          repository: bcgit/bc-test-data
+          path: .ci-data/bc-test-data
+          # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
+          # holds. Move it on purpose, in the same four files.
+          ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
+
+      - name: Check out wycheproof
+        uses: actions/checkout@v4
+        with:
+          repository: C2SP/wycheproof
+          # The pin of rust-test.yml; keep the two (and the .gitea/workflows copies) the same.
+          ref: 65ca494727a52944c204441c860b039e6786b99b
+          path: .ci-data/wycheproof
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -72,7 +93,6 @@ jobs:
 
       # Without `std` the DRBG is seeded by the caller: nothing here draws from the OS.
       - name: Test bouncycastle-rng without std
-        # The CAVP suite needs bc-test-data, which this job does not check out, and skips.
         run: |
           cargo test -p bouncycastle-rng --no-default-features
           cargo test -p bouncycastle-rng --no-default-features --features alloc
@@ -80,8 +100,8 @@ jobs:
       # scrypt without `alloc` is its caller-supplied-memory configuration, and it once did not
       # compile.
       - name: Test bouncycastle-digest without std
-        # The vector suites need bc-test-data, which this job does not check out.
-        # Every target is built first, so that one that stops compiling without std is seen.
+        # Every target is built first, so that one that stops compiling without std is seen; the
+        # vector suites run in rust-test.yml.
         run: |
           cargo test -p bouncycastle-digest --no-default-features --no-run
           cargo test -p bouncycastle-digest --no-default-features --lib --test scrypt_scrypt_caller_memory_tests

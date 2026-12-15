@@ -1,9 +1,8 @@
 //! Known-answer tests against the NIST ACVP `ACVP-AES-OFB` vectors from the `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project; see `aes_cfb_bc-test-data.rs`, whose structure this
-//! file follows, for what happens when it is absent and how the request and response files are
-//! joined on `tcId`.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the test fails. See `aes_cfb_bc-test-data.rs`, whose structure this file follows, for how the
+//! request and response files are joined on `tcId`.
 //!
 //! # Coverage
 //!
@@ -120,12 +119,8 @@ fn run_case_for_key_len(
 
 #[test]
 fn acvp_aes_ofb_known_answer_tests() {
-    let (Some(req), Some(rsp)) = (
-        bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE),
-        bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE),
-    ) else {
-        return;
-    };
+    let req = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     // The response file carries only the answer, against a tcId. Index it.
     let mut answers: BTreeMap<u64, Value> = BTreeMap::new();
@@ -219,7 +214,7 @@ fn acvp_aes_ofb_known_answer_tests() {
     );
 
     // Guard against a silently-empty or partial run.
-    assert!(checked > 2000, "expected the full ACVP AFT set, only checked {checked}");
-    assert!(multi_block >= 50, "expected the multi-block cases, found {multi_block}");
+    assert_eq!(checked, 2138, "the full ACVP AFT set");
+    assert_eq!(multi_block, 54, "the multi-block cases");
     assert_eq!(per_kind.len(), 6, "expected all three key lengths in both directions");
 }

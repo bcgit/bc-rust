@@ -273,9 +273,9 @@ where
     }
 }
 
-/// Every group of a Wycheproof file, by modulus size; `None` if Wycheproof is not checked out.
-fn run_file(filename: &str) -> Option<Counts> {
-    let file = wycheproof_json(filename)?;
+/// Every group of a Wycheproof file, by modulus size.
+fn run_file(filename: &str) -> Counts {
+    let file = wycheproof_json(filename);
     let mut total = (0, 0, 0);
     for group in file["testGroups"].as_array().unwrap() {
         let (valid, invalid, skipped) = match group["keySize"].as_u64().unwrap() {
@@ -288,7 +288,7 @@ fn run_file(filename: &str) -> Option<Counts> {
         };
         total = (total.0 + valid, total.1 + invalid, total.2 + skipped);
     }
-    Some(total)
+    total
 }
 
 /// The per-suite files: `(file stem, valid, invalid)`.
@@ -320,10 +320,7 @@ const SUITE_FILES: [(&str, usize, usize); 21] = [
 fn wycheproof_suite_files() {
     for (stem, valid, invalid) in SUITE_FILES {
         let filename = format!("rsa_oaep_{stem}_test.json");
-        match run_file(&filename) {
-            Some(counts) => assert_eq!(counts, (valid, invalid, 0), "{filename}"),
-            None => return,
-        }
+        assert_eq!(run_file(&filename), (valid, invalid, 0), "{filename}");
     }
 }
 
@@ -331,9 +328,7 @@ fn wycheproof_suite_files() {
 /// cases are at sizes with no private key type here.
 #[test]
 fn wycheproof_misc_file() {
-    if let Some(counts) = run_file("rsa_oaep_misc_test.json") {
-        assert_eq!(counts, (255, 0, 140));
-    }
+    assert_eq!(run_file("rsa_oaep_misc_test.json"), (255, 0, 140));
 }
 
 type Pk = RSAKEMPublicKey<RSA2048>;

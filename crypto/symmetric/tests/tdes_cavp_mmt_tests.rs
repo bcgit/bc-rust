@@ -5,11 +5,10 @@
 //! ANSI X9.52, which SP 800-38A Appendix E says it does not provide an analogue of, and are not
 //! used.
 //!
-//! The files are read through the test framework's `bc_test_data` loader: `bc-test-data` cloned
-//! beside this repository, with the response files from NIST's `tdesmmt.zip` (CAVS 18.0) under
-//! `crypto/aes_tdes_vectors/TDES/`. If the repository is absent the tests print a warning and
-//! pass, as the AES ACVP and ML-KEM / ML-DSA suites do; if it is present and a file is missing,
-//! the loader panics rather than letting that file's test pass vacuously.
+//! The files are read through the test framework's `bc_test_data` loader: `bc-test-data`, with
+//! the response files from NIST's `tdesmmt.zip` (CAVS 18.0) under
+//! `crypto/aes_tdes_vectors/TDES/`. If the repository or a file is absent, the loader panics
+//! and the test fails.
 //!
 //! Every case is checked in **both** directions regardless of the section it came from:
 //! encrypting `PLAINTEXT` must give `CIPHERTEXT` and decrypting `CIPHERTEXT` must give
@@ -104,13 +103,13 @@ fn parse_rsp(text: &str) -> Vec<MmtCase> {
     cases
 }
 
-/// Loads a response file, or `None` when the data is absent.
+/// Loads a response file.
 ///
 /// The three-key files carry ten `[ENCRYPT]` and ten `[DECRYPT]` cases. The two-key files carry
 /// ten `[DECRYPT]` cases and **no `[ENCRYPT]` section at all**: CAVP tests two-key TDEA in the
 /// decrypt direction only, which is the same policy as [`TDES2Key`].
-fn load(file: &str) -> Option<Vec<MmtCase>> {
-    let text = bc_test_data(CAVP_DIR, file)?;
+fn load(file: &str) -> Vec<MmtCase> {
+    let text = bc_test_data(CAVP_DIR, file);
     let cases = parse_rsp(&text);
     let encrypt = cases.iter().filter(|c| c.section == "ENCRYPT").count();
     let decrypt = cases.iter().filter(|c| c.section == "DECRYPT").count();
@@ -118,7 +117,7 @@ fn load(file: &str) -> Option<Vec<MmtCase>> {
     assert_eq!(decrypt, 10, "{file}: ten decrypt cases");
     assert_eq!(encrypt, if file.ends_with("MMT2.rsp") { 0 } else { 10 }, "{file}: encrypt cases");
     println!("{file}: {} cases found under bc-test-data/{CAVP_DIR}", cases.len());
-    Some(cases)
+    cases
 }
 
 fn material3(case: &MmtCase) -> KeyMaterial<KEY_LEN> {
@@ -196,7 +195,7 @@ fn check_ecb<P: BlockPermutation<BLOCK_LEN>>(file: &str, case: &MmtCase, perm: &
 
 #[test]
 fn tecbmmt3() {
-    let Some(cases) = load("TECBMMT3.rsp") else { return };
+    let cases = load("TECBMMT3.rsp");
     for case in &cases {
         let tdes = TDESInternal::new(&material3(case)).expect("a valid CAVP key bundle");
         check_ecb("TECBMMT3", case, &tdes);
@@ -205,7 +204,7 @@ fn tecbmmt3() {
 
 #[test]
 fn tecbmmt2() {
-    let Some(cases) = load("TECBMMT2.rsp") else { return };
+    let cases = load("TECBMMT2.rsp");
     for case in &cases {
         let tdes = TDES2Internal::new(&material2(case)).expect("a valid CAVP two-key bundle");
         check_ecb("TECBMMT2", case, &tdes);
@@ -214,7 +213,7 @@ fn tecbmmt2() {
 
 #[test]
 fn tcbcmmt3() {
-    let Some(cases) = load("TCBCMMT3.rsp") else { return };
+    let cases = load("TCBCMMT3.rsp");
 
     for case in &cases {
         let key = key3::<CBC<Blocks>>(case);
@@ -234,7 +233,7 @@ fn tcbcmmt3() {
 
 #[test]
 fn tcbcmmt2_decrypts() {
-    let Some(cases) = load("TCBCMMT2.rsp") else { return };
+    let cases = load("TCBCMMT2.rsp");
 
     for case in &cases {
         let name = label("TCBCMMT2", case);
@@ -298,7 +297,7 @@ where
 
 #[test]
 fn tcfb64mmt3() {
-    let Some(cases) = load("TCFB64MMT3.rsp") else { return };
+    let cases = load("TCFB64MMT3.rsp");
     for case in &cases {
         check_stream3_case::<AsIV, _>(&label("TCFB64MMT3", case), &key3::<CFB>(case), case);
     }
@@ -306,7 +305,7 @@ fn tcfb64mmt3() {
 
 #[test]
 fn tcfb8mmt3() {
-    let Some(cases) = load("TCFB8MMT3.rsp") else { return };
+    let cases = load("TCFB8MMT3.rsp");
     for case in &cases {
         check_stream3_case::<AsIV, _>(&label("TCFB8MMT3", case), &key3::<CFB8>(case), case);
     }
@@ -314,7 +313,7 @@ fn tcfb8mmt3() {
 
 #[test]
 fn tcfb64mmt2_decrypts() {
-    let Some(cases) = load("TCFB64MMT2.rsp") else { return };
+    let cases = load("TCFB64MMT2.rsp");
     for case in &cases {
         check_stream2_case(&label("TCFB64MMT2", case), &key2::<CFB>(case), case);
     }
@@ -322,7 +321,7 @@ fn tcfb64mmt2_decrypts() {
 
 #[test]
 fn tcfb8mmt2_decrypts() {
-    let Some(cases) = load("TCFB8MMT2.rsp") else { return };
+    let cases = load("TCFB8MMT2.rsp");
     for case in &cases {
         check_stream2_case(&label("TCFB8MMT2", case), &key2::<CFB8>(case), case);
     }
@@ -330,7 +329,7 @@ fn tcfb8mmt2_decrypts() {
 
 #[test]
 fn tofbmmt3() {
-    let Some(cases) = load("TOFBMMT3.rsp") else { return };
+    let cases = load("TOFBMMT3.rsp");
     for case in &cases {
         check_stream3_case::<AsNonce, _>(&label("TOFBMMT3", case), &key3::<OFB>(case), case);
     }
@@ -338,7 +337,7 @@ fn tofbmmt3() {
 
 #[test]
 fn tofbmmt2_decrypts() {
-    let Some(cases) = load("TOFBMMT2.rsp") else { return };
+    let cases = load("TOFBMMT2.rsp");
     for case in &cases {
         check_stream2_case(&label("TOFBMMT2", case), &key2::<OFB>(case), case);
     }
@@ -362,7 +361,7 @@ fn the_vector_files_have_the_expected_shape() {
         ("TOFBMMT2.rsp", BLOCK_LEN, true),
     ];
     for (file, unit, two_key) in files {
-        let Some(cases) = load(file) else { return };
+        let cases = load(file);
         for case in &cases {
             for k in [&case.key1, &case.key2, &case.key3] {
                 assert_eq!(k.len(), 8, "{file}: key length");

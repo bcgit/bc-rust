@@ -1,8 +1,7 @@
 //! Known-answer tests against the NIST ACVP `CMAC-AES` vectors from the `bc-test-data` repo.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is missing, the test prints a warning and
-//! passes without checking anything.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the test fails.
 //!
 //! The set includes 8- and 56-bit tags, so every case is computed as the full tag and compared
 //! on its first `macLen` bits; the full-length cases also go through the key's `verify`.
@@ -44,8 +43,8 @@ fn aes_cmac_verify(key: &[u8], msg: &[u8], tag: &[u8; 16]) -> bool {
 
 #[test]
 fn acvp_cmac_aes() {
-    let Some(req) = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE) else { return };
-    let Some(rsp) = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE) else { return };
+    let req = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     let mut answers: BTreeMap<u64, Value> = BTreeMap::new();
     for group in rsp[1]["testGroups"].as_array().unwrap() {

@@ -1,37 +1,24 @@
-//! Test data from `bc-test-data`, cloned beside the repository (and reached as
-//! `/tmp/bc-test-data` under `cargo mutants`; see CLAUDE.md), and a DER assembler for the
-//! hand-made encodings.
+//! Test data from `bc-test-data`, found by the test framework's `test_data_loaders`, and a DER
+//! assembler for the hand-made encodings.
 #![allow(dead_code)]
 
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data_root;
 use std::path::PathBuf;
-use std::sync::Once;
 
-const BC_TEST_DATA_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../bc-test-data");
-
-static WARNED: Once = Once::new();
-
-/// The path of `bc-test-data/<rel>`, or `None` (after a one-time warning) if bc-test-data
-/// is not cloned beside this repository.
-pub fn bc_test_data(rel: &str) -> Option<PathBuf> {
-    let root = PathBuf::from(BC_TEST_DATA_ROOT);
-    if !root.is_dir() {
-        WARNED.call_once(|| {
-            eprintln!("warning: bc-test-data not found at {BC_TEST_DATA_ROOT}; skipping");
-        });
-        return None;
-    }
-    Some(root.join(rel))
+/// The path of `bc-test-data/<rel>`; panics if bc-test-data is not found.
+pub fn bc_test_data(rel: &str) -> PathBuf {
+    bc_test_data_root().join(rel)
 }
 
-/// The bytes of `bc-test-data/<rel>`; panics if bc-test-data is present but the file is not.
-pub fn bc_test_data_bytes(rel: &str) -> Option<Vec<u8>> {
-    let path = bc_test_data(rel)?;
-    Some(std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
+/// The bytes of `bc-test-data/<rel>`; panics if bc-test-data or the file is not there.
+pub fn bc_test_data_bytes(rel: &str) -> Vec<u8> {
+    let path = bc_test_data(rel);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
 /// Every `.crt` under `bc-test-data/PKITS/certs`, by name, sorted.
-pub fn pkits_certs() -> Option<Vec<(String, Vec<u8>)>> {
-    let dir = bc_test_data("PKITS/certs")?;
+pub fn pkits_certs() -> Vec<(String, Vec<u8>)> {
+    let dir = bc_test_data("PKITS/certs");
     let mut certs: Vec<(String, Vec<u8>)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .map(|entry| entry.expect("directory entry").path())
@@ -43,11 +30,11 @@ pub fn pkits_certs() -> Option<Vec<(String, Vec<u8>)>> {
         })
         .collect();
     certs.sort();
-    Some(certs)
+    certs
 }
 
 /// One `bc-test-data/PKITS/certs/<name>`.
-pub fn pkits_cert(name: &str) -> Option<Vec<u8>> {
+pub fn pkits_cert(name: &str) -> Vec<u8> {
     bc_test_data_bytes(&format!("PKITS/certs/{name}"))
 }
 
@@ -87,19 +74,16 @@ pub fn pem_block(text: &str, label: &str) -> Vec<u8> {
 }
 
 /// The text of `bc-test-data/pkix/cert/mldsa/<name>`.
-pub fn mldsa_pem(name: &str) -> Option<String> {
-    bc_test_data_bytes(&format!("pkix/cert/mldsa/{name}"))
-        .map(|bytes| String::from_utf8(bytes).expect("UTF-8 PEM"))
+pub fn mldsa_pem(name: &str) -> String {
+    String::from_utf8(bc_test_data_bytes(&format!("pkix/cert/mldsa/{name}"))).expect("UTF-8 PEM")
 }
 
 /// The text of `bc-test-data/tls/credentials/<name>`.
-pub fn tls_credentials_pem(name: &str) -> Option<String> {
-    bc_test_data_bytes(&format!("tls/credentials/{name}"))
-        .map(|bytes| String::from_utf8(bytes).expect("UTF-8 PEM"))
+pub fn tls_credentials_pem(name: &str) -> String {
+    String::from_utf8(bc_test_data_bytes(&format!("tls/credentials/{name}"))).expect("UTF-8 PEM")
 }
 
 /// The DER of `bc-test-data/c509/<name>_x509.hex`.
-pub fn c509_der(name: &str) -> Option<Vec<u8>> {
-    bc_test_data_bytes(&format!("c509/{name}_x509.hex"))
-        .map(|bytes| hex(&String::from_utf8(bytes).expect("hex text")))
+pub fn c509_der(name: &str) -> Vec<u8> {
+    hex(&String::from_utf8(bc_test_data_bytes(&format!("c509/{name}_x509.hex"))).expect("hex text"))
 }

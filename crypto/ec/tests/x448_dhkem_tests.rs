@@ -6,8 +6,8 @@
 //! authenticated modes) and `enc` and `shared_secret`, `Encap`'s in modes 0 and 1 and
 //! `AuthEncap`'s in modes 2 and 3. An X448 private key is 56 random bytes, so the vector's
 //! `skEm` from the RNG reproduces the sender's side too. If the file is absent that test
-//! prints a warning and passes; one entry of each kind is carried in this file, copied by a
-//! script, so that a known answer always runs.
+//! fails; one entry of each kind is also carried in this file, copied by a script, so that a
+//! known answer runs without it.
 
 use bouncycastle_core::traits::KeyPairGenerator;
 
@@ -42,8 +42,8 @@ type Entry = HashMap<String, String>;
 /// The entries of `hpke.txt`: each starts at a `count = N` line and holds `name = hex` lines
 /// (the per-message sections reuse names this file does not read, so only the first value of a
 /// name is kept).
-fn hpke_vectors() -> Option<Vec<Entry>> {
-    let text = bc_test_data("crypto", "hpke.txt")?;
+fn hpke_vectors() -> Vec<Entry> {
+    let text = bc_test_data("crypto", "hpke.txt");
     let mut entries = Vec::new();
     for line in text.lines() {
         let Some((name, value)) = line.split_once(" = ") else { continue };
@@ -53,7 +53,7 @@ fn hpke_vectors() -> Option<Vec<Entry>> {
         let entry: &mut Entry = entries.last_mut().expect("a count line first");
         entry.entry(name.to_string()).or_insert_with(|| value.trim().to_string());
     }
-    Some(entries)
+    entries
 }
 
 /// The `kem_id` 33 entry `count = 32` of `hpke.txt` (mode 0).
@@ -305,10 +305,7 @@ fn check_entry(entry: &Entry) -> usize {
 /// Every `kem_id` 33 entry of `hpke.txt`.
 #[test]
 fn x448_matches_the_rfc_9180_vectors() {
-    let Some(entries) = hpke_vectors() else {
-        eprintln!("bc-test-data/crypto/hpke.txt not found; skipping");
-        return;
-    };
+    let entries = hpke_vectors();
     let (mut base, mut auth, mut derived) = (0, 0, 0);
     for entry in entries.iter().filter(|e| e["kem_id"] == "33") {
         derived += check_entry(entry);

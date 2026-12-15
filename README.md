@@ -153,6 +153,20 @@ cargo build -p bouncycastle-digest
 
 ... or any other cargo magic that you wish :)
 
+## Testing
+
+`cargo test --workspace` reads its vectors from two other repositories, and a test whose data is
+missing fails. Clone them beside this one, or anywhere and name them in `BC_TEST_DATA_DIR` and
+`BC_WYCHEPROOF_DIR` (absolute paths):
+
+```
+git clone https://github.com/bcgit/bc-test-data.git
+git clone https://github.com/C2SP/wycheproof.git
+```
+
+Each is read at the commit `.github/workflows/rust-test.yml` names as its `ref:`, so check those
+out.
+
 ## Legal
 
 This software is distributed under a license based on the MIT X Consortium license. To view the

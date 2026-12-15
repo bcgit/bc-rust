@@ -1,5 +1,5 @@
-//! Runner for the Wycheproof ECDH test sets (`../wycheproof/testvectors_v1/ecdh_*.json`, the
-//! path convention of `bouncycastle_ec::ecdsa`'s suites), generic over a curve's key types. A missing
+//! Runner for the Wycheproof ECDH test sets (`testvectors_v1/ecdh_*.json`, read through the test
+//! framework's loader), generic over a curve's key types. A missing
 //! clone fails the test rather than skipping: these are the adversarial checks on the decoder
 //! (off-curve, wrong-curve and malformed points) and the multiplier's edge cases.
 //!
@@ -26,9 +26,7 @@ use bouncycastle_core_test_framework::test_data_loaders::{Value, wycheproof_json
 /// The contents of `filename` from `wycheproof/testvectors_v1/`, through the framework's
 /// loader; panics if the checkout or the file is missing.
 fn get_test_data(filename: &str) -> Value {
-    wycheproof_json(filename).unwrap_or_else(|| {
-        panic!("wycheproof not found beside this repository; the ECDH Wycheproof suites require it rather than skipping")
-    })
+    wycheproof_json(filename)
 }
 
 /// One DER TLV at the front of `bytes`: `(tag, content, rest)`, with the length minimal as DER

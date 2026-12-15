@@ -3,9 +3,8 @@
 //! `CMAC-TDES.4014546` (keying option 2, two-key, verify only), both through the generic
 //! `bouncycastle_symmetric::BlockCipherKey`, the one key with a MAC role over TDEA.
 //!
-//! Requires `bc-test-data` to be cloned alongside this repository, i.e. at `../bc-test-data`
-//! relative to the root of this git project. If it is missing, the test prints a warning and
-//! passes without checking anything.
+//! Requires `bc-test-data`, found as the test framework's `test_data_loaders` describes; absent,
+//! the test fails.
 //!
 //! The sets include 8-, 24- and 48-bit tags. A three-key case is computed as the full tag and
 //! compared on its first `macLen` bits, with the full-length ones also going through the key's
@@ -49,8 +48,8 @@ fn answers(rsp: &Value) -> BTreeMap<u64, Value> {
 
 #[test]
 fn acvp_cmac_tdes_three_key() {
-    let Some(req) = bc_test_data_json(TEST_DATA_DIR, THREE_KEY.0) else { return };
-    let Some(rsp) = bc_test_data_json(TEST_DATA_DIR, THREE_KEY.1) else { return };
+    let req = bc_test_data_json(TEST_DATA_DIR, THREE_KEY.0);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, THREE_KEY.1);
     let answers = answers(&rsp);
 
     let (mut generated, mut verified, mut rejected) = (0usize, 0usize, 0usize);
@@ -95,8 +94,8 @@ fn acvp_cmac_tdes_three_key() {
 
 #[test]
 fn acvp_cmac_tdes_two_key_verifies() {
-    let Some(req) = bc_test_data_json(TEST_DATA_DIR, TWO_KEY.0) else { return };
-    let Some(rsp) = bc_test_data_json(TEST_DATA_DIR, TWO_KEY.1) else { return };
+    let req = bc_test_data_json(TEST_DATA_DIR, TWO_KEY.0);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, TWO_KEY.1);
     let answers = answers(&rsp);
 
     let (mut verified, mut rejected, mut truncated) = (0usize, 0usize, 0usize);

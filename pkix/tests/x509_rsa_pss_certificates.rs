@@ -134,8 +134,8 @@ fn the_parameters_written_are_the_der_of_rfc_4055() {
     );
 }
 
-fn certificate_der(file: &str) -> Option<Vec<u8>> {
-    Some(common::pem_block(&common::tls_credentials_pem(file)?, "CERTIFICATE"))
+fn certificate_der(file: &str) -> Vec<u8> {
+    common::pem_block(&common::tls_credentials_pem(file), "CERTIFICATE")
 }
 
 fn check_chain<H>(bits: &str, hash_oid: &[u8], salt_len: u8)
@@ -144,7 +144,7 @@ where
     RSAPublicKey<Pss<H>>: VerifyingKey<Pss<H>, SIG_LEN>,
     Pss<H>: PKIXSignatureAlgorithm<SIG_LEN>,
 {
-    let Some(ca_der) = certificate_der(&format!("x509-ca-rsa_pss_{bits}.pem")) else { return };
+    let ca_der = certificate_der(&format!("x509-ca-rsa_pss_{bits}.pem"));
     let ca = Certificate::from_der(&ca_der).unwrap();
     // The CA writes its hash identifiers without NULL, which a verifier takes as well.
     let expected = params(Some(hash_oid), Some(hash_oid), Some(salt_len), None, &[]);
@@ -157,7 +157,7 @@ where
     ca.verify_signature(&provider).unwrap();
     for role in ["server", "client"] {
         let file = format!("x509-{role}-rsa_pss_{bits}.pem");
-        let der = certificate_der(&file).unwrap();
+        let der = certificate_der(&file);
         let cert = Certificate::from_der(&der).unwrap();
         cert.verify_signature(&provider).unwrap_or_else(|e| panic!("{file}: {e:?}"));
 
@@ -188,7 +188,7 @@ fn the_pss_test_cas_verify_themselves_and_what_they_issued() {
 /// greater or equal to that in the key parameters field".
 #[test]
 fn a_key_with_parameters_is_the_key_of_those_parameters_only() {
-    let Some(ca_der) = certificate_der("x509-ca-rsa_pss_256.pem") else { return };
+    let ca_der = certificate_der("x509-ca-rsa_pss_256.pem");
     let ca = Certificate::from_der(&ca_der).unwrap();
     // SHA-256, MGF1 with SHA-256, a salt of at least 32.
     let spki = &ca.tbs().subject_public_key_info;

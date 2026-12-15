@@ -1,9 +1,9 @@
 //! Known-answer tests for ML-KEM-512/768/1024 against `ML-KEM-keyGen.txt` and
 //! `ML-KEM-encapDecap.txt`.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data", under `pqc/crypto/mlkem/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `pqc/crypto/mlkem/`. If it is not
+//! present the tests fail.
 
 use bouncycastle_core::traits::KeyPairFromSeed;
 
@@ -26,9 +26,10 @@ const TEST_DATA_DIR: &str = "pqc/crypto/mlkem";
 #[test]
 #[allow(non_snake_case)]
 fn ML_KEM_keyGen() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-KEM-keyGen.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-KEM-keyGen.txt");
 
     let test_cases = KeyGenTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 75, "ML-KEM-keyGen.txt: expected 75 cases");
 
     for test_case in test_cases {
         test_case.run();
@@ -78,16 +79,21 @@ impl KeyGenTestCase {
     fn parse(data: String) -> Vec<KeyGenTestCase> {
         let mut test_cases = Vec::<KeyGenTestCase>::new();
         let mut test_case = KeyGenTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -105,6 +111,10 @@ impl KeyGenTestCase {
                 "dk" => test_case.dk = value.to_string(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases
@@ -162,9 +172,10 @@ impl KeyGenTestCase {
 #[test]
 #[allow(non_snake_case)]
 fn ML_KEM_encapDecap() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "ML-KEM-encapDecap.txt") else { return };
+    let contents = bc_test_data(TEST_DATA_DIR, "ML-KEM-encapDecap.txt");
 
     let test_cases = EncapDecapTestCase::parse(contents);
+    assert_eq!(test_cases.len(), 105, "ML-KEM-encapDecap.txt: expected 105 cases");
 
     let num_tests = test_cases.len();
     for test_case in test_cases {
@@ -221,16 +232,21 @@ impl EncapDecapTestCase {
     fn parse(data: String) -> Vec<EncapDecapTestCase> {
         let mut test_cases = Vec::<EncapDecapTestCase>::new();
         let mut test_case = EncapDecapTestCase::new();
+        // Whether `test_case` holds a record not yet pushed: a file need not end with a blank
+        // line.
+        let mut pending = false;
         for line in data.lines() {
             let (tag, value) = match line.split_once(" = ") {
                 Some(pair) => pair,
                 None => {
-                    if test_case.is_full() {
+                    if pending && test_case.is_full() {
                         test_cases.push(test_case.clone());
                     }
+                    pending = false;
                     continue;
                 }
             };
+            pending = true;
 
             match tag {
                 "vsId" => test_case.vs_id = value.parse().unwrap(),
@@ -250,6 +266,10 @@ impl EncapDecapTestCase {
                 "k" => test_case.k = value.to_string(),
                 val => panic!("Invalid tag: {}", val),
             }
+        }
+
+        if pending && test_case.is_full() {
+            test_cases.push(test_case);
         }
 
         test_cases

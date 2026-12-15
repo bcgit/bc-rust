@@ -53,7 +53,7 @@ fn summary(cert: &Certificate<'_>) -> Summary {
 
 #[test]
 fn trust_anchor_root_certificate() {
-    let Some(der) = common::pkits_cert("TrustAnchorRootCertificate.crt") else { return };
+    let der = common::pkits_cert("TrustAnchorRootCertificate.crt");
     let cert = Certificate::from_der(&der).unwrap();
     let tbs = cert.tbs();
     assert_eq!(tbs.version, Version::V3);
@@ -85,7 +85,7 @@ fn trust_anchor_root_certificate() {
 
 #[test]
 fn path_len_constraint_0_ca_certificate() {
-    let Some(der) = common::pkits_cert("pathLenConstraint0CACert.crt") else { return };
+    let der = common::pkits_cert("pathLenConstraint0CACert.crt");
     let cert = Certificate::from_der(&der).unwrap();
     let tbs = cert.tbs();
     assert_eq!(attributes(&tbs.issuer), dn("US", "Test Certificates", "Trust Anchor"));
@@ -101,7 +101,7 @@ fn path_len_constraint_0_ca_certificate() {
 
 #[test]
 fn valid_certificate_path_test1_end_entity() {
-    let Some(der) = common::pkits_cert("ValidCertificatePathTest1EE.crt") else { return };
+    let der = common::pkits_cert("ValidCertificatePathTest1EE.crt");
     let cert = Certificate::from_der(&der).unwrap();
     let tbs = cert.tbs();
     assert_eq!(attributes(&tbs.issuer), dn("US", "Test Certificates", "Good CA"));
@@ -120,9 +120,7 @@ fn valid_certificate_path_test1_end_entity() {
 
 #[test]
 fn generalized_time_not_before() {
-    let Some(der) = common::pkits_cert("ValidGeneralizedTimenotBeforeDateTest4EE.crt") else {
-        return;
-    };
+    let der = common::pkits_cert("ValidGeneralizedTimenotBeforeDateTest4EE.crt");
     let cert = Certificate::from_der(&der).unwrap();
     let validity = &cert.tbs().validity;
     assert!(matches!(validity.not_before, Time::GeneralTime(_)));

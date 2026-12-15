@@ -4,12 +4,11 @@
 //! `aes` and `pqc` crates' own `*_bc-test-data.rs` files parse. Each test binary that
 //! includes this module uses a subset of it.
 //!
-//! Unlike those other suites, a missing `bc-test-data` checkout is a test **failure** here, not a
-//! warning and a vacuous pass: these files are the only external check on ECDSA signing
-//! and verification against NIST's own values, and a green run that never read them would be
-//! indistinguishable from one that did. Clone `bc-test-data` next to this repository (and symlink
-//! it at `/tmp/bc-test-data` for `cargo mutants`, whose copied tree resolves the relative path
-//! there -- see `CLAUDE.md`).
+//! A missing `bc-test-data` checkout is a test **failure**: these files are the only external
+//! check on ECDSA signing and verification against NIST's own values, and a green run that never
+//! read them would be indistinguishable from one that did. It is found as the test framework's
+//! `test_data_loaders` describes (for `cargo mutants`, symlink it at `/tmp/bc-test-data` or set
+//! `BC_TEST_DATA_DIR`; see `CLAUDE.md`).
 
 #![allow(dead_code)]
 
@@ -17,28 +16,14 @@ use bouncycastle_core::errors::RNGError;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
+use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
-
-const TEST_DATA_PATH_RELATIVE: &str = "../../../bc-test-data/crypto/cavp";
-const TEST_DATA_PATH: &str = "../bc-test-data/crypto/cavp";
 
 /// Returns the contents of `filename` from `bc-test-data/crypto/cavp/`. Panics, failing the test,
 /// if the repo is not checked out or the file is missing -- see the module docs for why this suite
 /// does not skip.
 pub fn get_test_data(filename: &str) -> String {
-    let dir = [TEST_DATA_PATH_RELATIVE, TEST_DATA_PATH]
-        .into_iter()
-        .find(|d| Path::new(d).exists())
-        .unwrap_or_else(|| {
-            panic!(
-                "bc-test-data not found (looked in {TEST_DATA_PATH_RELATIVE:?} and \
-                 {TEST_DATA_PATH:?}); the ECDSA CAVP suites require it rather than skipping"
-            )
-        });
-    fs::read_to_string(format!("{dir}/{filename}"))
-        .unwrap_or_else(|e| panic!("failed to read CAVP vector file {dir}/{filename}: {e}"))
+    bc_test_data("crypto/cavp", filename)
 }
 
 /// An [`RNG`] that hands out one fixed big-endian value, zero-padded on the left to whatever width
@@ -221,7 +206,7 @@ where
         .into_iter()
         .filter(|r| r.section == section && r.fields.contains_key("Result"))
         .collect();
-    assert!(!records.is_empty(), "no {section} SigVer records found");
+    assert_eq!(records.len(), 15, "the {section} SigVer records");
 
     for record in &records {
         let msg = hex_bytes(&record.fields, "Msg");
@@ -268,7 +253,7 @@ where
         .into_iter()
         .filter(|r| r.section == section && r.fields.contains_key("k"))
         .collect();
-    assert!(!records.is_empty(), "no {section} SigGen records with k found");
+    assert_eq!(records.len(), 15, "the {section} SigGen records with k");
 
     for record in &records {
         let msg = hex_bytes(&record.fields, "Msg");
@@ -307,7 +292,7 @@ where
         .into_iter()
         .filter(|r| r.section == section && r.fields.contains_key("Result"))
         .collect();
-    assert!(!records.is_empty(), "no {section} PKV records found");
+    assert_eq!(records.len(), 12, "the {section} PKV records");
     for record in &records {
         // `hex_field` keeps an oversized coordinate oversized (see its docs), so the decoder's
         // own length check is what rejects the "out of range" vectors.
@@ -342,7 +327,7 @@ where
         .into_iter()
         .filter(|r| r.section == section && r.fields.contains_key("d"))
         .collect();
-    assert!(!records.is_empty(), "no {section} KeyPair records found");
+    assert_eq!(records.len(), 10, "the {section} KeyPair records");
 
     let msg = b"CAVP KeyPair (d, Q) consistency check";
     for record in &records {

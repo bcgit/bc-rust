@@ -1,9 +1,7 @@
 //! Known-answer tests against Project Wycheproof's `testvectors_v1/ed448_test.json`.
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the test prints a warning and passes, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the file is absent the test fails.
 //!
 //! Every group and every case is run, as Ed448 with the empty context, which is all the file
 //! has: a `valid` case must verify and an `invalid` one must not. Unlike the Ed25519 file,
@@ -34,7 +32,7 @@ const FLAGS: &[(&str, bool)] = &[
 #[test]
 fn wycheproof_ed448() {
     let filename = "ed448_test.json";
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some("EDDSA"), "{filename}");
 

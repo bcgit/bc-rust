@@ -49,8 +49,8 @@ use std::collections::HashMap;
 /// The entries of `hpke.txt`: each starts at a `count = N` line and holds `name = hex` lines
 /// (the per-message `encryptions` and `exports` sections reuse names this file does not read, so
 /// only the first value of a name is kept).
-fn hpke_vectors() -> Option<Vec<HashMap<String, String>>> {
-    let text = bc_test_data("crypto", "hpke.txt")?;
+fn hpke_vectors() -> Vec<HashMap<String, String>> {
+    let text = bc_test_data("crypto", "hpke.txt");
     let mut entries = Vec::new();
     for line in text.lines() {
         let Some((name, value)) = line.split_once(" = ") else { continue };
@@ -60,7 +60,7 @@ fn hpke_vectors() -> Option<Vec<HashMap<String, String>>> {
         let entry: &mut HashMap<String, String> = entries.last_mut().expect("a count line first");
         entry.entry(name.to_string()).or_insert_with(|| value.trim().to_string());
     }
-    Some(entries)
+    entries
 }
 
 fn seed(bytes: &[u8]) -> KeyMaterial<128> {
@@ -71,14 +71,14 @@ fn seed(bytes: &[u8]) -> KeyMaterial<128> {
 /// `DeriveKeyPair` and how many `Decap` vectors were checked.
 fn run_vectors<C, const N_PK: usize, const N_SK: usize, const N_SECRET: usize>(
     kem_id: &str,
-) -> Option<(usize, usize)>
+) -> (usize, usize)
 where
     C: DHKEMCurve<SharedSecret = KeyMaterial<N_SECRET>>
         + Curve<PkUncompressed = [u8; N_PK], ScalarBytes = [u8; N_SK]>,
 {
     let mut derived = 0;
     let mut decapped = 0;
-    for entry in hpke_vectors()?.iter().filter(|e| e["kem_id"] == kem_id) {
+    for entry in hpke_vectors().iter().filter(|e| e["kem_id"] == kem_id) {
         let count = &entry["count"];
         let get = |name: &str| hex::decode(&entry[name]).expect("hex");
 
@@ -118,14 +118,12 @@ where
             decapped += 1;
         }
     }
-    Some((derived, decapped))
+    (derived, decapped)
 }
 
 #[test]
 fn p256_matches_the_rfc_9180_vectors() {
-    let Some((derived, decapped)) = run_vectors::<P256, 65, 32, 32>("16") else {
-        return;
-    };
+    let (derived, decapped) = run_vectors::<P256, 65, 32, 32>("16");
     // 32 entries: 16 in the unauthenticated modes with two ikm each, 16 authenticated with three.
     assert_eq!((derived, decapped), (80, 32));
 }
@@ -133,9 +131,7 @@ fn p256_matches_the_rfc_9180_vectors() {
 /// Nsk = 66 against Nh = 64: every `DeriveKeyPair` here runs the two-block `LabeledExpand`.
 #[test]
 fn p521_matches_the_rfc_9180_vectors() {
-    let Some((derived, decapped)) = run_vectors::<P521, 133, 66, 64>("18") else {
-        return;
-    };
+    let (derived, decapped) = run_vectors::<P521, 133, 66, 64>("18");
     assert_eq!((derived, decapped), (80, 32));
 }
 

@@ -1,9 +1,9 @@
 //! NIST SP 800-232 known-answer test (KAT) vectors for Ascon-AEAD128, Ascon-Hash256, Ascon-XOF128
 //! and Ascon-CXOF128.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data", under `crypto/ascon/<variant>/`. If it is not
-//! present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `crypto/ascon/<variant>/`. If it is
+//! not present the tests fail.
 //!
 //! These full sweeps (1025–1089 cases each) complement the small embedded vector sets in the
 //! per-primitive test files.
@@ -107,13 +107,10 @@ fn aead_key(key: &[u8; 16]) -> AsconAEAD128Key {
 
 #[test]
 fn ascon_aead128_kat() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "asconaead128/LWC_AEAD_KAT_128_128.txt")
-    else {
-        return;
-    };
+    let contents = bc_test_data(TEST_DATA_DIR, "asconaead128/LWC_AEAD_KAT_128_128.txt");
 
     let cases = parse_kat(&contents);
-    assert!(!cases.is_empty(), "no AEAD cases parsed");
+    assert_eq!(cases.len(), 1089, "the AEAD cases");
 
     for case in &cases {
         let key = aead_key(&to_16(&decode_hex(field(case, &["Key", "K"])), "key"));
@@ -181,12 +178,10 @@ fn ascon_aead128_kat() {
 
 #[test]
 fn ascon_hash256_kat() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "asconhash256/LWC_HASH_KAT_256.txt") else {
-        return;
-    };
+    let contents = bc_test_data(TEST_DATA_DIR, "asconhash256/LWC_HASH_KAT_256.txt");
 
     let cases = parse_kat(&contents);
-    assert!(!cases.is_empty(), "no Hash256 cases parsed");
+    assert_eq!(cases.len(), 1025, "the Hash256 cases");
 
     for case in &cases {
         let msg = decode_hex(field(case, &["Msg"]));
@@ -205,12 +200,10 @@ fn ascon_hash256_kat() {
 
 #[test]
 fn ascon_xof128_kat() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "asconxof128/LWC_XOF_KAT_128_512.txt") else {
-        return;
-    };
+    let contents = bc_test_data(TEST_DATA_DIR, "asconxof128/LWC_XOF_KAT_128_512.txt");
 
     let cases = parse_kat(&contents);
-    assert!(!cases.is_empty(), "no XOF128 cases parsed");
+    assert_eq!(cases.len(), 1025, "the XOF128 cases");
 
     for case in &cases {
         let msg = decode_hex(field(case, &["Msg"]));
@@ -226,13 +219,10 @@ fn ascon_xof128_kat() {
 
 #[test]
 fn ascon_cxof128_kat() {
-    let Some(contents) = bc_test_data(TEST_DATA_DIR, "asconcxof128/LWC_CXOF_KAT_128_512.txt")
-    else {
-        return;
-    };
+    let contents = bc_test_data(TEST_DATA_DIR, "asconcxof128/LWC_CXOF_KAT_128_512.txt");
 
     let cases = parse_kat(&contents);
-    assert!(!cases.is_empty(), "no CXOF128 cases parsed");
+    assert_eq!(cases.len(), 1089, "the CXOF128 cases");
 
     for case in &cases {
         let msg = decode_hex(field(case, &["Msg"]));

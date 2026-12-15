@@ -1,10 +1,8 @@
 //! Known-answer tests against Project Wycheproof's
 //! `testvectors_v1/kmac{128,256}_no_customization_test.json`.
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the tests print a warning and pass, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the files are absent the tests fail.
 //!
 //! Every case uses an empty customization string and asks for the group's `tagSize` as the output
 //! length. KMAC binds that length into its input (SP 800-185 Sec 4.3), so each group runs through
@@ -75,7 +73,7 @@ where
 /// The file's groups: a `tagSize` of 128, 256 or 512 bits, each through the key type of that
 /// length.
 fn run(filename: &str, algorithm: &str, strength: usize) {
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some(algorithm), "{filename}");
 

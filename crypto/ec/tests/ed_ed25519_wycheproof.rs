@@ -1,9 +1,7 @@
 //! Known-answer tests against Project Wycheproof's `testvectors_v1/ed25519_test.json`.
 //!
-//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof) to be cloned alongside
-//! this repository, i.e. at `../wycheproof` relative to the root of this git project. If it is
-//! absent the test prints a warning and passes, matching the convention used by the other vector
-//! suites.
+//! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
+//! framework's `test_data_loaders` describes. If the file is absent the test fails.
 //!
 //! Every group and every case is run: a `valid` case must verify and every other case must
 //! not. Ed25519 here validates a public key in full when it is decoded, so a case whose key is
@@ -21,7 +19,7 @@ use bouncycastle_ec::ed25519::{Ed25519PublicKey, SIG_LEN};
 #[test]
 fn wycheproof_ed25519() {
     let filename = "ed25519_test.json";
-    let Some(doc) = wycheproof_json(filename) else { return };
+    let doc = wycheproof_json(filename);
 
     assert_eq!(doc.get("algorithm").and_then(Value::as_str), Some("EDDSA"), "{filename}");
 

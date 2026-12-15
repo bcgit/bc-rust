@@ -1,8 +1,8 @@
 //! XTS-AES-128 and XTS-AES-256 against NIST's ACVP sample vector sets `ACVP-AES-XTS-1.0` and
 //! `ACVP-AES-XTS-2.0`: `prompt.json` and `expectedResults.json` in
 //! `bc-test-data/crypto/acvp/ACVP-AES-XTS-{1.0,2.0}/`, as published in NIST's ACVP-Server
-//! repository (`gen-val/json-files`, commit `975de31e`). Requires bc-test-data at
-//! `../bc-test-data`; absent, the tests warn and pass.
+//! repository (`gen-val/json-files`, commit `975de31e`). Requires bc-test-data, found as the test
+//! framework's `test_data_loaders` describes; absent, the tests fail.
 //!
 //! Every case that is one data unit of a whole number of bytes is run, in both directions
 //! whichever one it was generated for. The rest are counted and skipped: an ACVP data unit can be
@@ -49,10 +49,10 @@ where
 
 /// Runs every whole-byte, single-data-unit case of one revision's vector set, and returns how
 /// many ran under each key size and how many were skipped.
-fn run(revision: &str) -> Option<(usize, usize, usize)> {
+fn run(revision: &str) -> (usize, usize, usize) {
     let dir = format!("crypto/acvp/ACVP-AES-XTS-{revision}");
-    let prompt = bc_test_data_json(&dir, "prompt.json")?;
-    let expected = bc_test_data_json(&dir, "expectedResults.json")?;
+    let prompt = bc_test_data_json(&dir, "prompt.json");
+    let expected = bc_test_data_json(&dir, "expectedResults.json");
     let results: HashMap<u64, &Value> = expected["testGroups"]
         .as_array()
         .expect("testGroups")
@@ -112,21 +112,17 @@ fn run(revision: &str) -> Option<(usize, usize, usize)> {
         "ACVP-AES-XTS-{revision}: {ran_128} XTS-AES-128 and {ran_256} XTS-AES-256 cases, \
          {skipped} skipped (not whole bytes, or not one data unit)"
     );
-    Some((ran_128, ran_256, skipped))
+    (ran_128, ran_256, skipped)
 }
 
 #[test]
 fn acvp_aes_xts_1_0() {
-    let Some(counts) = run("1.0") else {
-        return;
-    };
+    let counts = run("1.0");
     assert_eq!(counts, (130, 130, 140));
 }
 
 #[test]
 fn acvp_aes_xts_2_0() {
-    let Some(counts) = run("2.0") else {
-        return;
-    };
+    let counts = run("2.0");
     assert_eq!(counts, (42, 30, 728));
 }

@@ -24,12 +24,8 @@ const RESPONSE_FILE: &str = "ACVP-AES-GMAC.4014543.rsp.json";
 
 #[test]
 fn acvp_aes_gmac_known_answer_tests() {
-    let (Some(req), Some(rsp)) = (
-        bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE),
-        bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE),
-    ) else {
-        return;
-    };
+    let req = bc_test_data_json(TEST_DATA_DIR, REQUEST_FILE);
+    let rsp = bc_test_data_json(TEST_DATA_DIR, RESPONSE_FILE);
 
     let mut answers: BTreeMap<u64, Value> = BTreeMap::new();
     for group in rsp[1]["testGroups"].as_array().expect("response testGroups") {

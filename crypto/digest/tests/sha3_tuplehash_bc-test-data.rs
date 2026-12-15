@@ -1,8 +1,8 @@
 //! NIST SP 800-185 sample values for TupleHash128/256 and TupleHashXOF128/256.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the sha2/sha3 crates), under
-//! `crypto/sp800-185/`. If it is not present the tests print a warning and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under `crypto/sp800-185/`. If it is not
+//! present the tests fail.
 
 use bouncycastle_core::hazmat::finish_token;
 use bouncycastle_core::hex;
@@ -61,8 +61,11 @@ fn parse_rsp_file(content: &str) -> Vec<Vector> {
     out
 }
 
-fn read_vectors(filename: &str) -> Option<Vec<Vector>> {
-    Some(parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename)?))
+/// The `COUNT` blocks of `filename`, which holds SP 800-185's six sample values.
+fn read_vectors(filename: &str) -> Vec<Vector> {
+    let vectors = parse_rsp_file(&bc_test_data(TEST_DATA_DIR, filename));
+    assert_eq!(vectors.len(), 6, "{filename}: expected 6 sample values");
+    vectors
 }
 
 fn as_slices(tuple: &[Vec<u8>]) -> Vec<&[u8]> {
@@ -88,8 +91,7 @@ fn tuplehash_at<P: SHAKEParams>(s: &[u8], n: usize, tuple: &[&[u8]]) -> Vec<u8> 
 /// TupleHash (Sec 5.3): the output length is bound into the input.
 #[test]
 fn nist_sp800_185_tuplehash_sample_values() {
-    let Some(vectors) = read_vectors("TupleHash.rsp") else { return };
-    assert!(!vectors.is_empty());
+    let vectors = read_vectors("TupleHash.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         let want = v.output_len / 8;
@@ -114,8 +116,7 @@ fn nist_sp800_185_tuplehash_sample_values() {
 /// TupleHashXOF (Sec 5.3.1): `right_encode(0)` in place of the length.
 #[test]
 fn nist_sp800_185_tuplehashxof_sample_values() {
-    let Some(vectors) = read_vectors("TupleHashXOF.rsp") else { return };
-    assert!(!vectors.is_empty());
+    let vectors = read_vectors("TupleHashXOF.rsp");
 
     for (i, v) in vectors.iter().enumerate() {
         let want = v.output_len / 8;
@@ -157,11 +158,7 @@ fn nist_sp800_185_tuplehashxof_sample_values() {
 /// the fixed-length file is what `do_final` has to match, byte for byte.
 #[test]
 fn do_final_binds_the_length_when_nothing_has_been_read() {
-    let (Some(fixed), Some(xof)) =
-        (read_vectors("TupleHash.rsp"), read_vectors("TupleHashXOF.rsp"))
-    else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("TupleHash.rsp"), read_vectors("TupleHashXOF.rsp"));
     assert_eq!(fixed.len(), xof.len(), "the two sample files pair up");
 
     for (i, (f, x)) in fixed.iter().zip(xof.iter()).enumerate() {
@@ -250,11 +247,7 @@ fn check_do_final_binds_length<P: SHAKEParams>(
 /// The two are different functions on identical inputs, as for KMAC.
 #[test]
 fn tuplehashxof_is_not_tuplehash_truncated() {
-    let (Some(fixed), Some(xof)) =
-        (read_vectors("TupleHash.rsp"), read_vectors("TupleHashXOF.rsp"))
-    else {
-        return;
-    };
+    let (fixed, xof) = (read_vectors("TupleHash.rsp"), read_vectors("TupleHashXOF.rsp"));
     assert_eq!(fixed.len(), xof.len());
     for (i, (f, x)) in fixed.iter().zip(xof.iter()).enumerate() {
         assert_eq!(f.tuple, x.tuple, "COUNT {i}: the sample pairs share a tuple");
@@ -292,7 +285,7 @@ fn streaming_and_out_forms_agree_with_the_sample_values() {
         assert_eq!(&out[..n], expected, "{ctx}: hash_tuple_out, oversized buffer");
         assert_eq!(&out[n..], &[0u8; 7], "{ctx}: bytes past the output length are zeroized");
     }
-    let Some(vectors) = read_vectors("TupleHash.rsp") else { return };
+    let vectors = read_vectors("TupleHash.rsp");
     for (i, v) in vectors.iter().enumerate() {
         // The samples are at each strength's default length.
         assert_eq!(v.output_len / 8, if v.strength == 128 { 32 } else { 64 });

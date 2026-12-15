@@ -1,9 +1,8 @@
 //! NIST CAVP SHAVS test vectors for SHA-224, SHA-256, SHA-384, SHA-512, SHA-512/224 and SHA-512/256.
 //!
-//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), which must be
-//! cloned alongside this repo at "../bc-test-data" (same convention as the mldsa/mlkem/sha3 crates),
-//! under `crypto/sha2/{bit-oriented,byte-oriented}/`. If it is not present, the tests print a warning
-//! and pass vacuously.
+//! Vectors are read from the bc-test-data repo (https://github.com/bcgit/bc-test-data), found as
+//! the test framework's `test_data_loaders` describes, under
+//! `crypto/sha2/{bit-oriented,byte-oriented}/`. If it is not present, the tests fail.
 //!
 //! Three SHAVS test types are exercised (SHAVS s. 6):
 //!
@@ -69,11 +68,15 @@ fn hash_bits<H: HashOneShot>(msg: &[u8], len_bits: usize) -> Vec<u8> {
 }
 
 fn run_msg_file<H: HashOneShot>(orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha2/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha2/{orientation}"), filename);
     let cases = parse_msg_file(&content);
-    assert!(!cases.is_empty(), "{orientation}/{filename}: no test cases parsed");
+    // A CAVP file has as many messages as the block has bits, or bytes, and the short-message
+    // file the empty one as well.
+    let block_bytes =
+        if filename.starts_with("SHA384") || filename.starts_with("SHA512") { 128 } else { 64 };
+    let lengths = if orientation == "bit-oriented" { 8 * block_bytes } else { block_bytes };
+    let expected = lengths + usize::from(filename.contains("ShortMsg"));
+    assert_eq!(cases.len(), expected, "{orientation}/{filename}: the cases");
     let mut partial_cases = 0;
     for c in &cases {
         if c.len_bits % 8 != 0 {
@@ -100,7 +103,11 @@ fn run_msg_file<H: HashOneShot>(orientation: &str, filename: &str) {
         }
     }
     if orientation == "bit-oriented" {
-        assert!(partial_cases > 0, "{orientation}/{filename}: expected bit-length cases");
+        assert_eq!(
+            partial_cases,
+            7 * block_bytes,
+            "{orientation}/{filename}: the bit-length cases"
+        );
     }
     println!("{orientation}/{filename}: {} cases ({partial_cases} bit-length)", cases.len());
 }
@@ -127,9 +134,7 @@ fn parse_monte_file(content: &str) -> MonteFile {
 
 /// SHAVS s. 6.4 Monte Carlo test.
 fn run_monte_file<H: HashOneShot>(orientation: &str, filename: &str) {
-    let Some(content) = bc_test_data(&format!("crypto/sha2/{orientation}"), filename) else {
-        return;
-    };
+    let content = bc_test_data(&format!("crypto/sha2/{orientation}"), filename);
     let MonteFile { mut seed, mds } = parse_monte_file(&content);
     assert_eq!(mds.len(), 100, "{orientation}/{filename}: expected 100 COUNTs");
     for (count, expected) in mds.iter().enumerate() {

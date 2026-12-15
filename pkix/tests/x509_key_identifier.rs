@@ -135,7 +135,7 @@ fn openssl_certificates_carry_the_sha1_identifier() {
 
 #[test]
 fn pkits_certificates_carry_the_sha1_identifier() {
-    let Some(certs) = common::pkits_certs() else { return };
+    let certs = common::pkits_certs();
     let (mut with_identifier, mut matched) = (0, 0);
     for (_, der) in &certs {
         if let Some(matches) = matches_its_certificate(der) {

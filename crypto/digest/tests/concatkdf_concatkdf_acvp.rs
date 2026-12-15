@@ -19,9 +19,7 @@ use bouncycastle_digest::concatkdf::{
 use std::collections::HashMap;
 
 fn get_test_data(filename: &str) -> Value {
-    bc_test_data_json("crypto/acvp/KDA-OneStep-Sp800-56Cr2", filename).unwrap_or_else(|| {
-        panic!("bc-test-data not found beside this repository; the concatenation KDF ACVP suite requires it rather than skipping")
-    })
+    bc_test_data_json("crypto/acvp/KDA-OneStep-Sp800-56Cr2", filename)
 }
 
 fn hex(v: &Value) -> Vec<u8> {

@@ -6,7 +6,7 @@ use bouncycastle_symmetric::poly1305::hazmat::key_from_bytes;
 
 #[test]
 fn rfc8439_poly1305_including_reduction_edge_cases() {
-    let Some(document) = bc_test_data_json("crypto/rfc8439", "poly1305.json") else { return };
+    let document = bc_test_data_json("crypto/rfc8439", "poly1305.json");
     let cases = document["tests"].as_array().unwrap();
     assert_eq!(cases.len(), 12);
     for case in cases {

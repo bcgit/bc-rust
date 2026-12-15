@@ -10,9 +10,9 @@ use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
 #[path = "x509_common/mod.rs"]
 mod common;
 
-fn key_der(name: &str) -> Option<Vec<u8>> {
-    let pem = common::tls_credentials_pem(name)?;
-    Some(common::pem_block(&pem, "PRIVATE KEY"))
+fn key_der(name: &str) -> Vec<u8> {
+    let pem = common::tls_credentials_pem(name);
+    common::pem_block(&pem, "PRIVATE KEY")
 }
 
 #[test]
@@ -24,10 +24,7 @@ fn the_test_credentials_decode_and_encode_back() {
         ("x509-ca-key-ed25519.pem", bouncycastle_pkix::asn1::oid!("1.3.101.112"), false),
     ];
     for (name, algorithm, null_parameters) in cases {
-        let Some(der) = key_der(name) else {
-            eprintln!("bc-test-data not found, skipping {name}");
-            continue;
-        };
+        let der = key_der(name);
         let key = PrivateKeyInfo::from_der(&der).unwrap();
         assert_eq!(key.version, 0, "{name}");
         assert_eq!(key.private_key_algorithm.algorithm, algorithm, "{name}");

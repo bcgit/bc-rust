@@ -72,7 +72,8 @@ For minor updates, you can instead choose to create an issue with short snippets
 * For contributions touching multiple files try and split up the pull request, smaller changes are easier to review and
   test, as well as being less likely to run into merge issues.
 * Create test cases for your change; it may be a simple addition to an existing test. If you do not know how to do
-  this, ask us and we will help you.
+  this, ask us and we will help you. The test suites need bc-test-data and Wycheproof: see "Testing" in the
+  [README](README.md).
 * If you run into any merge issues, check out this [git tutorial](https://github.com/skills/resolve-merge-conflicts) to
   help you resolve merge conflicts and other issues.
 
