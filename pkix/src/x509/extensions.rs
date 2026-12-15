@@ -751,10 +751,16 @@ impl BasicConstraints {
 /// decipherOnly(8) }` (RFC 5280 Section 4.2.1.3).
 ///
 /// A named bit list: under DER the encoding carries no trailing zero bits, so a decoded value
-/// may be shorter than nine bits, and a missing bit reads as clear.
+/// may be shorter than nine bits, and a missing bit reads as clear. "When the keyUsage
+/// extension appears in a certificate, at least one of the bits MUST be set to 1": one with
+/// none is refused on decode and encode.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
-#[asn1(transparent)]
+#[asn1(transparent, validate = some_bit)]
 pub struct KeyUsage<'a>(pub NamedBits<'a>);
+
+fn some_bit(usage: &KeyUsage<'_>) -> bool {
+    mask_of(&usage.0) != 0
+}
 
 #[allow(non_upper_case_globals)]
 impl<'a> KeyUsage<'a> {
@@ -801,10 +807,14 @@ impl<'a> KeyUsage<'a> {
     /// KeyUsage::cRLSign`), in DER's shortest form, borrowed from `scratch`.
     ///
     /// # Errors
-    /// [`PKIXError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set.
+    /// [`PKIXError::InvalidForCreation`] if a bit outside [`ALL`](Self::ALL) is set, or
+    /// none is.
     pub fn from_bits(bits: u16, scratch: &'a mut [u8; 2]) -> Result<KeyUsage<'a>, PKIXError> {
         if bits & !Self::ALL != 0 {
             return Err(PKIXError::InvalidForCreation("KeyUsage has nine named bits"));
+        }
+        if bits == 0 {
+            return Err(PKIXError::InvalidForCreation("KeyUsage has a bit set"));
         }
         Ok(KeyUsage(named_bits_of(bits, scratch)?))
     }

@@ -264,7 +264,8 @@ impl<'s> EnvelopedDataStreamReader<'s> {
     /// # Errors
     /// [`CMSError::NotEnvelopedData`] for another content type, [`CMSError::ASN1`] for a
     /// message that is not an enveloped-data one, is cut short, or has a header longer
-    /// than the scratch (`InsufficientSize`).
+    /// than the scratch (`InsufficientSize`). Every step after a
+    /// refusal is refused, as an [`CMSError::ASN1`].
     pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         let (opening, state, header) = (&mut self.opening, &mut self.state, &mut self.header);
         self.scanner.step(input, eof, |scanner, seen, raw| {

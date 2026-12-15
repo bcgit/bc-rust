@@ -694,3 +694,83 @@ fn a_stream_is_read_whole() {
         );
     }
 }
+
+/// The trailer is in the reader before the message's last end-of-contents octets are: a
+/// message cut inside them has not ended, and nothing of its trailer is given or verified
+/// until it has. A reader that has refused a message refuses every step after.
+#[test]
+fn nothing_is_verified_before_the_end_or_read_after_a_refusal() {
+    let mut rng = DefaultRNG::default();
+    let (pk, sk) = ECDSAPrivateKey::<P256, SHA256>::generate(&mut rng).unwrap();
+    let der = certificate(&pk, &sk);
+    let certificate = Certificate::from_der(&der).unwrap();
+    let message = write(&content(500), 100, false, &certificate, &sk);
+    let provider = KeyVerifierProvider::new(&pk);
+    let truncated = |result: Result<(), CMSError>| match result {
+        Err(CMSError::ASN1(error)) => assert_eq!(error.kind(), &ErrorKind::Truncated),
+        other => panic!("{other:?}"),
+    };
+
+    let mut whole_scratch = vec![0u8; 4096];
+    let whole = read_to_end(&message, None, &mut whole_scratch);
+    let trailer = whole.trailer().unwrap();
+    let signer = trailer.signers().next().unwrap().unwrap();
+    whole.verify_signer(&signer, &provider).unwrap();
+
+    for cut in [message.len() - 1, message.len() - 3] {
+        let mut scratch = vec![0u8; 4096];
+        let mut reader = SignedDataStreamReader::new(&mut scratch);
+        let mut at = 0;
+        loop {
+            let step = reader.step(&message[at..cut], false).unwrap();
+            at += step.consumed;
+            assert_ne!(step.event, StreamEvent::End);
+            if matches!(step.event, StreamEvent::NeedMore { .. }) && at + 2 > cut {
+                break;
+            }
+        }
+        truncated(reader.trailer().map(|_| ()));
+        truncated(reader.verify_signer(&signer, &provider));
+        // The rest arrives.
+        loop {
+            let step = reader.step(&message[at..], true).unwrap();
+            at += step.consumed;
+            if step.event == StreamEvent::End {
+                break;
+            }
+        }
+        reader.verify_signer(&signer, &provider).unwrap();
+        assert_eq!(reader.trailer().unwrap().signers().count(), 1);
+    }
+
+    // Another content type, a header that does not decode and a trailer longer than the
+    // scratch: the step after the refusal is refused, and does not go on from where the
+    // first stopped.
+    let mut version = message.clone();
+    assert_eq!(version[17..20], [0x02, 0x01, 0x01]);
+    version[17] = 0x04;
+    let mut other = message.clone();
+    let at = other.windows(2).position(|w| w == [0x07, 0x02]).unwrap();
+    other[at + 1] = 0x03;
+    for (message, scratch_len) in [(&other, 4096), (&version, 4096), (&message, 256)] {
+        let mut scratch = vec![0u8; scratch_len];
+        let mut reader = SignedDataStreamReader::new(&mut scratch);
+        let mut at = 0;
+        let refused = loop {
+            match reader.step(&message[at..], true) {
+                Ok(step) => at += step.consumed,
+                Err(e) => break e,
+            }
+        };
+        for from in [at, at + 1, 0] {
+            let again = reader.step(&message[from..], true).unwrap_err();
+            match &refused {
+                CMSError::ASN1(_) => assert_eq!(again, refused),
+                _ => {
+                    let CMSError::ASN1(error) = again else { panic!("{again:?}") };
+                    assert_eq!(error.kind(), &ErrorKind::ConstraintViolated);
+                }
+            }
+        }
+    }
+}

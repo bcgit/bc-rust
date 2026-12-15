@@ -3,7 +3,7 @@
 #![cfg(all(feature = "mldsa", feature = "std"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
-use bouncycastle_pkix::asn1::{IA5String, Int, OID, OctetString, SequenceOf, UTF8String};
+use bouncycastle_pkix::asn1::{Any, IA5String, Int, OID, OctetString, SequenceOf, UTF8String};
 use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator, MAX_COMPARISONS,
     PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector,
@@ -14,8 +14,8 @@ use bouncycastle_pkix::x509::{
     AttributeTypeAndValue, BasicConstraints, CRLBuilder, CRLReason, Certificate,
     CertificateBuilder, CertificateList, CertificatePolicies, Extension, ExtensionsBuilder,
     GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees, KeyUsage, NameBuilder,
-    NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings, RevokedCertificate, Time,
-    Validity, oid,
+    NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings, PolicyQualifierInfo,
+    RevokedCertificate, Time, Validity, oid,
 };
 use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA44PublicKey};
 use bouncycastle_rng::DefaultRNG;
@@ -863,6 +863,46 @@ fn a_certificate_that_is_not_der() {
     let accepting =
         params.clone().with_verifier_policy(VerifierPolicy::new().accept_signed_as_read());
     validator.validate(&CertPath::new(&path), &accepting).unwrap();
+}
+
+/// A critical certificatePolicies is one whose qualifiers are read as well (RFC 5280
+/// Section 4.2.1.4): a qualifier that is neither a CPS pointer nor a user notice refuses
+/// the certificate, as an unrecognized critical extension does, and one that is not
+/// critical does not.
+#[test]
+fn a_critical_policies_extension_has_qualifiers_that_are_read() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let validate = |critical: bool, qualifier: PolicyQualifierInfo<'_>| {
+        let qualifiers = [qualifier];
+        let held = [PolicyInformation::new(oid::ANY_POLICY).with_qualifiers(&qualifiers)];
+        let policies = CertificatePolicies::from_slice(&held);
+        let der = root.issue(&ee, 2, extend(|e| e.with_certificate_policies(critical, &policies)));
+        let path = [Certificate::from_der(&der).unwrap()];
+        let anchors = [TrustAnchor::from_certificate(&root_cert)];
+        let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let other = |id: OID<'static>, octets: &'static [u8]| PolicyQualifierInfo {
+        policy_qualifier_id: id,
+        qualifier: Any::from_der(octets).unwrap(),
+    };
+    let cps = || other(oid::ID_QT_CPS, b"\x16\x17https://example.com/cps");
+    let unknown = || other(oid::ID_AT_COMMON_NAME, &[0x05, 0x00]);
+    // A CPS pointer that is no IA5String.
+    let malformed = || other(oid::ID_QT_CPS, &[0x05, 0x00]);
+
+    for critical in [true, false] {
+        assert_eq!(validate(critical, cps()), Ok(()));
+    }
+    assert_eq!(validate(false, unknown()), Ok(()));
+    let refused = validate(true, unknown()).unwrap_err();
+    assert_eq!(refused.reason(), &CertPathReason::UnrecognizedCriticalExtension);
+    assert_eq!(refused.index(), Some(0));
+    assert_eq!(validate(false, malformed()), Ok(()));
+    let refused = validate(true, malformed()).unwrap_err();
+    assert!(matches!(refused.reason(), CertPathReason::Malformed(_)), "{refused}");
 }
 
 /// The names of a certificate are compared with the subtrees of every name constraints

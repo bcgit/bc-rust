@@ -177,6 +177,8 @@ pub(in crate::cms) struct Scanner<'s> {
     base: usize,
     capturing: Option<usize>,
     done: bool,
+    /// What a step failed with: every step after it fails so.
+    failed: Option<Error>,
 }
 
 impl<'s> Scanner<'s> {
@@ -188,6 +190,7 @@ impl<'s> Scanner<'s> {
             base: WRAPPER_LEN,
             capturing: None,
             done: false,
+            failed: None,
         }
     }
 
@@ -239,6 +242,18 @@ impl<'s> Scanner<'s> {
         self.done = true;
     }
 
+    /// That the message is complete, for what is read of it only then.
+    ///
+    /// # Errors
+    /// [`ErrorKind::Truncated`], at the octet the message has been read to.
+    pub(in crate::cms) fn ended(&self) -> Result<(), CMSError> {
+        if self.done {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::Truncated, self.position()).into())
+        }
+    }
+
     /// What has been captured, in order.
     pub(in crate::cms) fn captured(&self) -> &[u8] {
         self.scratch.get(self.base..self.len).unwrap_or(&[])
@@ -276,7 +291,36 @@ impl<'s> Scanner<'s> {
     /// Advances over `input` until `on` returns an event for the caller, the input runs
     /// out, or the message ends. `on` is given each thing seen, with the scanner and the
     /// octets it was read from.
+    ///
+    /// # Errors
+    /// The tokenizer's and those of `on`. After one, every call fails: with the same ASN.1
+    /// error, or with [`ErrorKind::ConstraintViolated`] where the first was another kind.
     pub(in crate::cms) fn step<'a>(
+        &mut self,
+        input: &'a [u8],
+        eof: bool,
+        on: impl FnMut(&mut Self, Seen<'a>, &'a [u8]) -> Result<Option<StreamEvent<'a>>, CMSError>,
+    ) -> Result<StreamStep<'a>, CMSError> {
+        if let Some(error) = &self.failed {
+            return Err(error.clone().into());
+        }
+        let result = self.advance(input, eof, on);
+        if let Err(error) = &result {
+            self.refuse(error);
+        }
+        result
+    }
+
+    /// Makes `error`, which a reader met in what a step gave it, the failure every later
+    /// step has.
+    pub(in crate::cms) fn refuse(&mut self, error: &CMSError) {
+        self.failed = Some(match error {
+            CMSError::ASN1(error) => error.clone(),
+            _ => Error::new(ErrorKind::ConstraintViolated, self.position()),
+        });
+    }
+
+    fn advance<'a>(
         &mut self,
         input: &'a [u8],
         eof: bool,

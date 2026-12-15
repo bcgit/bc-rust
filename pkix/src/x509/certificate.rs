@@ -402,13 +402,22 @@ impl Validity {
 }
 
 /// `Time ::= CHOICE { utcTime UTCTime, generalTime GeneralizedTime }` (RFC 5280 Section
-/// 4.1.2.5), both in UTC to the second.
+/// 4.1.2.5), both in UTC to the second: "GeneralizedTime values MUST NOT include fractional
+/// seconds" (Section 4.1.2.5.2), and one with a fraction that is not zero is refused on decode and encode.
 #[derive(Asn1, Clone, Debug, PartialEq, Eq)]
+#[asn1(validate = whole_seconds)]
 pub enum Time {
     /// `YYMMDDHHMMSSZ`, for dates through 2049 (Section 4.1.2.5.1).
     UTCTime(UTCTime),
     /// `YYYYMMDDHHMMSSZ`, for dates in 2050 or later (Section 4.1.2.5.2).
     GeneralTime(GeneralizedTime),
+}
+
+fn whole_seconds(time: &Time) -> bool {
+    match time {
+        Time::UTCTime(_) => true,
+        Time::GeneralTime(time) => time.nanos() == 0,
+    }
 }
 
 impl Time {

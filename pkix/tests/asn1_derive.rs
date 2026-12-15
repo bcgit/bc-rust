@@ -569,6 +569,46 @@ fn type_level_validate_hook() {
     assert_eq!(enc(&Validated { count: 3 }).unwrap(), hex("30 03 02 01 03"));
 }
 
+fn small_or_true(choice: &ValidatedChoice) -> bool {
+    !matches!(choice, ValidatedChoice::Number(n) if *n > 9)
+}
+
+fn not_false(choice: &ValidatedChoice) -> Result<(), ErrorKind> {
+    match choice {
+        ValidatedChoice::Flag(false) => Err(ErrorKind::DepthExceeded),
+        _ => Ok(()),
+    }
+}
+
+#[derive(Asn1, Debug, PartialEq)]
+#[asn1(validate = small_or_true, check = not_false)]
+enum ValidatedChoice {
+    Number(u8),
+    Flag(bool),
+}
+
+#[derive(Asn1, Debug, PartialEq)]
+struct InSequence {
+    before: Null,
+    choice: ValidatedChoice,
+}
+
+/// A CHOICE runs its type's hooks as a struct does, on decode, at the value's offset, and
+/// on encode.
+#[test]
+fn type_level_hooks_on_a_choice() {
+    let read = |octets: &str| dec::<InSequence>(h(octets), &Config::DER).map(|pair| pair.choice);
+    assert_eq!(read("30 05 05 00 02 01 09").unwrap(), ValidatedChoice::Number(9));
+    assert_eq!(read("30 05 05 00 01 01 FF").unwrap(), ValidatedChoice::Flag(true));
+    assert_eq!(kind(read("30 05 05 00 02 01 0A")), (ErrorKind::ConstraintViolated, 4));
+    assert_eq!(kind(read("30 05 05 00 01 01 00")), (ErrorKind::DepthExceeded, 4));
+    assert_eq!(enc(&ValidatedChoice::Number(9)).unwrap(), hex("02 01 09"));
+    let refused = enc(&ValidatedChoice::Number(10)).unwrap_err();
+    assert_eq!(refused.kind(), &ErrorKind::ConstraintViolated);
+    let refused = enc(&ValidatedChoice::Flag(false)).unwrap_err();
+    assert_eq!(refused.kind(), &ErrorKind::DepthExceeded);
+}
+
 #[test]
 fn oid_macro() {
     const SHA256_RSA: OID<'static> = oid!("1.2.840.113549.1.1.11");

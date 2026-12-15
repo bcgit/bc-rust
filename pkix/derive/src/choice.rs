@@ -156,15 +156,29 @@ pub fn expand(
         quote!( #name::#variant(__asn1_v) => #call, )
     });
 
+    let validate_decode = crate::hooks(
+        attrs.validate.as_ref(),
+        attrs.check.as_ref(),
+        &quote!(&__asn1_self),
+        &quote!(__asn1_offset),
+    );
+    let validate_encode =
+        crate::hooks(attrs.validate.as_ref(), attrs.check.as_ref(), &quote!(self), &quote!(0));
+
     Ok(quote! {
         #distinct
 
         impl #decode_impl #lib::Decode<#lt> for #name #decode_ty #decode_where {
             fn decode(r: &mut #lib::SliceReader<#lt>) -> ::core::result::Result<Self, #lib::Error> {
-                let __asn1_tag = r.peek_tag()?.ok_or(#truncated)?;
-                #( #decode_arms )*
-                #unknown_decode
-                #fallthrough
+                let __asn1_offset = r.offset();
+                let __asn1_self = (|| -> ::core::result::Result<Self, #lib::Error> {
+                    let __asn1_tag = r.peek_tag()?.ok_or(#truncated)?;
+                    #( #decode_arms )*
+                    #unknown_decode
+                    #fallthrough
+                })()?;
+                #validate_decode
+                Ok(__asn1_self)
             }
         }
 
@@ -181,10 +195,12 @@ pub fn expand(
 
         impl #plain_impl #lib::Encode for #name #plain_ty #plain_where {
             fn encoded_len(&self) -> ::core::result::Result<usize, #lib::Error> {
+                #validate_encode
                 match self { #( #len_arms )* }
             }
 
             fn encode(&self, w: &mut #lib::Writer<'_>) -> ::core::result::Result<(), #lib::Error> {
+                #validate_encode
                 match self { #( #write_arms )* }
             }
         }

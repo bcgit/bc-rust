@@ -332,7 +332,8 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     /// # Errors
     /// [`CMSError::NotAuthEnvelopedData`] for another content type, [`CMSError::ASN1`]
     /// for a message that is not an authenticated-enveloped-data one, is cut short, or
-    /// has a header and attributes longer than the scratch (`InsufficientSize`).
+    /// has a header and attributes longer than the scratch (`InsufficientSize`). Every step after a
+    /// refusal is refused, as an [`CMSError::ASN1`].
     pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         let (opening, state) = (&mut self.opening, &mut self.state);
         let (header, trailer) = (&mut self.header, &mut self.trailer);
@@ -471,13 +472,15 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     }
 
     fn trailer(&self) -> Result<Trailer<'_>, CMSError> {
+        self.scanner.ended()?;
         Ok(decode_from_slice(self.scanner.sealed(self.trailer), &Config::BER)?)
     }
 
     /// The authenticated attributes, once [`step`](Self::step) has reported the end.
     ///
     /// # Errors
-    /// [`CMSError::ASN1`] if what follows the content is not attributes and a tag.
+    /// [`CMSError::ASN1`] if what follows the content is not attributes and a tag, and with
+    /// `Truncated` before the end.
     pub fn auth_attrs(&self) -> Result<Option<SignedAttributes<'_>>, CMSError> {
         Ok(self.trailer()?.auth_attrs.map(|attributes| attributes.value))
     }
@@ -489,7 +492,8 @@ impl<'s> AuthEnvelopedDataStreamReader<'s> {
     ///
     /// # Errors
     /// [`CMSError::ContentTypeMismatch`] and [`CMSError::NoAuthenticatedAttributes`] as
-    /// the whole-buffer API, [`CMSError::ASN1`] with `InsufficientSize` if the attributes
+    /// the whole-buffer API, [`CMSError::ASN1`] with `Truncated` before the end and with
+    /// `InsufficientSize` if the attributes
     /// are not DER and `out` has no room for their DER form after
     /// [`MAX_STREAM_FINAL_LEN`] octets, and
     /// [`CMSError::PKIX`] if the tag does not verify. `out` is left zeroized.

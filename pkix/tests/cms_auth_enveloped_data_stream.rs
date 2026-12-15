@@ -368,3 +368,45 @@ fn a_stream_is_read_whole() {
         assert_eq!(whole(&message).unwrap(), content, "{len}");
     }
 }
+
+/// The tag is in the reader before the message's last end-of-contents octets are: a
+/// message cut inside them has not ended, and its tag is not checked.
+#[test]
+fn the_tag_is_not_checked_before_the_end() {
+    let content = content(300);
+    let message = write::<16>(&content, 100, true);
+    for cut in [message.len() - 1, message.len() - 3] {
+        let mut scratch = [0u8; 512];
+        let mut reader = AuthEnvelopedDataStreamReader::new(&mut scratch);
+        let at = drive(&mut reader, &message, 4096, 0, true, |_| Ok(())).unwrap();
+        let key = {
+            let header = reader.header().unwrap();
+            let recipient = header.recipient_for_kek(b"kek-1").unwrap();
+            header.stream_key(&recipient, &key_wrap()).unwrap()
+        };
+        let mut stream = key.decrypt_stream();
+        let mut out = Vec::new();
+        let mut at = at;
+        loop {
+            let step = reader.step(&message[at..cut], false).unwrap();
+            at += step.consumed;
+            match step.event {
+                StreamEvent::Content(piece) => {
+                    out.resize(stream.update_out_len(piece.len()), 0);
+                    stream.update_out(piece, &mut out).unwrap();
+                }
+                StreamEvent::NeedMore { .. } if at + 2 > cut => break,
+                StreamEvent::End => panic!("the message has not ended"),
+                _ => {}
+            }
+        }
+        let truncated = |error: CMSError| match error {
+            CMSError::ASN1(error) => assert_eq!(error.kind(), &ErrorKind::Truncated),
+            other => panic!("{other:?}"),
+        };
+        truncated(reader.auth_attrs().map(|_| ()).unwrap_err());
+        let mut last = [0xAAu8; MAX_STREAM_FINAL_LEN];
+        truncated(reader.finish_out(stream, &mut last).unwrap_err());
+        assert_eq!(last, [0u8; MAX_STREAM_FINAL_LEN]);
+    }
+}

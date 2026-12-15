@@ -4,7 +4,10 @@
 mod common;
 
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::{BitString, Int, PrintableString, UTF8String};
+use bouncycastle_pkix::asn1::{
+    BitString, Config, ErrorKind, GeneralizedTime, Int, NamedBits, PrintableString, UTF8String,
+    decode_from_slice, encode_to_vec,
+};
 use bouncycastle_pkix::x509::{
     AlgorithmIdentifier, AttributeTypeAndValue, AttributeValue, BasicConstraints, Certificate,
     Extensions, KeyUsage, Name, SubjectPublicKeyInfo, TBSCertificate, Time, Validity, Version, oid,
@@ -215,7 +218,18 @@ fn key_usage_masks_round_trip_in_shortest_der() {
     assert_eq!(named, [0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01, 0x8000]);
     assert_eq!(named.iter().fold(0, |all, bit| all | bit), KeyUsage::ALL);
 
-    for selection in 0..(1u16 << named.len()) {
+    // "at least one of the bits MUST be set to 1": none is refused, made or read.
+    assert!(matches!(KeyUsage::from_bits(0, &mut [0u8; 2]), Err(PKIXError::InvalidForCreation(_))));
+    for empty in [&[0x03, 0x01, 0x00][..], &[0x03, 0x02, 0x07, 0x00]] {
+        let read = decode_from_slice::<KeyUsage<'_>>(empty, &Config::BER);
+        assert_eq!(read.unwrap_err().kind(), &ErrorKind::ConstraintViolated);
+    }
+    let one: KeyUsage<'_> = decode_from_slice(&[0x03, 0x02, 0x07, 0x80], &Config::DER).unwrap();
+    assert_eq!(encode_to_vec(&one).unwrap(), [0x03, 0x02, 0x07, 0x80]);
+    let none = KeyUsage(NamedBits::new(0, &[]).unwrap());
+    assert_eq!(encode_to_vec(&none).unwrap_err().kind(), &ErrorKind::ConstraintViolated);
+
+    for selection in 1..(1u16 << named.len()) {
         let mask = (0..named.len())
             .filter(|i| selection & (1 << i) != 0)
             .fold(0, |mask, i| mask | named[i]);
@@ -237,7 +251,6 @@ fn key_usage_masks_round_trip_in_shortest_der() {
         // to the last asserted bit.
         let [first, second] = mask.to_le_bytes();
         let (expected, unused): (&[u8], u32) = match (first, second) {
-            (0, 0) => (&[], 0),
             (_, 0) => (&[first], first.trailing_zeros()),
             _ => (&[first, second], 7),
         };
@@ -315,4 +328,15 @@ fn times_take_the_form_the_year_requires() {
     let forever = Time::no_well_defined_expiration();
     assert_eq!(forever.fields(), (9999, 12, 31, 23, 59, 59));
     assert!(matches!(forever, Time::GeneralTime(_)));
+
+    // "GeneralizedTime values MUST NOT include fractional seconds": refused, read or
+    // written, where the same time to the second is not.
+    let whole = [&[0x18, 0x0F][..], b"20500101000000Z"].concat();
+    let read: Time = decode_from_slice(&whole, &Config::DER).unwrap();
+    assert_eq!(encode_to_vec(&read).unwrap(), whole);
+    let fraction = [&[0x18, 0x11][..], b"20500101000000.5Z"].concat();
+    let refused = decode_from_slice::<Time>(&fraction, &Config::DER).unwrap_err();
+    assert_eq!(refused.kind(), &ErrorKind::ConstraintViolated);
+    let made = Time::GeneralTime(GeneralizedTime::new(2050, 1, 1, 0, 0, 0, 500_000_000).unwrap());
+    assert_eq!(encode_to_vec(&made).unwrap_err().kind(), &ErrorKind::ConstraintViolated);
 }

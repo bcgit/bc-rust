@@ -1,10 +1,30 @@
 //! The `valid_policy_tree` of RFC 5280 Section 6.1.
 
+use crate::PKIXError;
 use crate::asn1::{OID, SequenceOf};
 use crate::certpath::error::CertPathReason;
 use crate::certpath::validator::Comparisons;
 use crate::x509::oid::ANY_POLICY;
 use crate::x509::{CertificatePolicies, PolicyMappings, PolicyQualifierInfo};
+
+/// Whether every qualifier of `policies` is a CPS pointer or a user notice, the two this
+/// profile defines.
+///
+/// # Errors
+/// What the extension's decoding gives if a policy or one of those qualifiers is malformed.
+pub(in crate::certpath) fn qualifiers_are_read(
+    policies: &CertificatePolicies<'_>,
+) -> Result<bool, PKIXError> {
+    for policy in policies.iter() {
+        for qualifier in policy?.qualifiers() {
+            let qualifier = qualifier?;
+            if qualifier.cps_uri()?.is_none() && qualifier.user_notice()?.is_none() {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
 
 /// The nodes a [`PolicyTree`] holds. A path whose policies need more is refused
 /// ([`CertPathReason::PolicyTreeTooLarge`]): certificates can be written so that the tree

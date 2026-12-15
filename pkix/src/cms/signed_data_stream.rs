@@ -532,7 +532,8 @@ impl<'s> SignedDataStreamReader<'s> {
     /// # Errors
     /// [`CMSError::NotSignedData`] for another content type, [`CMSError::ASN1`] for a
     /// message that is not a signed-data one, is cut short, or has a header and trailer
-    /// longer than the scratch (`InsufficientSize`).
+    /// longer than the scratch (`InsufficientSize`). Every step after a
+    /// refusal is refused, as an [`CMSError::ASN1`].
     pub fn step<'a>(&mut self, input: &'a [u8], eof: bool) -> Result<StreamStep<'a>, CMSError> {
         let (opening, state) = (&mut self.opening, &mut self.state);
         let (header, trailer) = (&mut self.header, &mut self.trailer);
@@ -581,16 +582,26 @@ impl<'s> SignedDataStreamReader<'s> {
         #[cfg(feature = "digest")]
         match step.event {
             StreamEvent::Header => {
-                let header: SignedDataHeader<'_> =
-                    decode_from_slice(self.scanner.sealed(self.header), &Config::BER)?;
-                for algorithm in header.digest_algorithms.iter() {
-                    self.digests.add(&algorithm?.algorithm);
+                if let Err(error) = self.digest_algorithms() {
+                    self.scanner.refuse(&error);
+                    return Err(error);
                 }
             }
             StreamEvent::Content(content) => self.digests.do_update(content),
             _ => {}
         }
         Ok(step)
+    }
+
+    /// Readies a digest for each algorithm the header names.
+    #[cfg(feature = "digest")]
+    fn digest_algorithms(&mut self) -> Result<(), CMSError> {
+        let header: SignedDataHeader<'_> =
+            decode_from_slice(self.scanner.sealed(self.header), &Config::BER)?;
+        for algorithm in header.digest_algorithms.iter() {
+            self.digests.add(&algorithm?.algorithm);
+        }
+        Ok(())
     }
 
     /// Digests `content` held outside the message: a detached message's, of which
@@ -607,6 +618,7 @@ impl<'s> SignedDataStreamReader<'s> {
     /// accept for its key.
     ///
     /// # Errors
+    /// [`CMSError::ASN1`] with `Truncated` before the end;
     /// [`CMSError::NoContentDigest`] if the reader kept no digest under the signer's
     /// algorithm, for which [`SignerInfo::verify_digest`] takes one the caller computed;
     /// [`CMSError::NoSignedAttributes`] for a signer whose signature is over the content
@@ -617,6 +629,7 @@ impl<'s> SignedDataStreamReader<'s> {
         signer: &SignerInfo<'_>,
         provider: &P,
     ) -> Result<(), CMSError> {
+        self.scanner.ended()?;
         let header = self.header()?;
         let mut kept = [0u8; MAX_DIGEST_LEN];
         let len = self
@@ -648,8 +661,10 @@ impl<'s> SignedDataStreamReader<'s> {
     /// The trailer, once [`step`](Self::step) has reported the end.
     ///
     /// # Errors
-    /// [`CMSError::ASN1`] if what follows the content is not a signed-data message's.
+    /// [`CMSError::ASN1`] if what follows the content is not a signed-data message's, and
+    /// with `Truncated` before the end.
     pub fn trailer(&self) -> Result<SignedDataTrailer<'_>, CMSError> {
+        self.scanner.ended()?;
         Ok(decode_from_slice(self.scanner.sealed(self.trailer), &Config::BER)?)
     }
 }

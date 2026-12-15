@@ -7,7 +7,7 @@ use crate::certpath::error::{CertPathError, CertPathReason, reason_of};
 use crate::certpath::names::{check_certificate, names_match};
 use crate::certpath::params::{PKIXParameters, TrustAnchor};
 use crate::certpath::path::CertPath;
-use crate::certpath::policy::PolicyTree;
+use crate::certpath::policy::{PolicyTree, qualifiers_are_read};
 use crate::certpath::revocation::{self, Chain};
 use crate::operator::AnyKeyVerifierProvider;
 use crate::x509::oid::{
@@ -291,6 +291,15 @@ pub(in crate::certpath) fn validate<'s, 'a>(
             unrecognized |= extension.critical
                 && !RECOGNIZED.contains(&extension.extn_id)
                 && !params.recognized_critical_extensions.contains(&extension.extn_id);
+            // Section 4.2.1.4: "If this extension is critical, the path validation software
+            // MUST be able to interpret this extension (including the optional qualifier),
+            // or MUST reject the certificate."
+            if extension.critical
+                && extension.extn_id == ID_CE_CERTIFICATE_POLICIES
+                && let Some(policies) = &policies
+            {
+                unrecognized |= !qualifiers_are_read(policies).map_err(malformed)?;
+            }
         }
 
         if i == n {
