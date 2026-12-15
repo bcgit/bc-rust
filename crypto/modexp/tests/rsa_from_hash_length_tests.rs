@@ -78,9 +78,6 @@ const WRONG_HASH_LENS: [usize; 5] = [0, 20, 31, 33, 64];
 struct Counting(usize);
 
 impl RNG for Counting {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("not seedable"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("not used"))
     }

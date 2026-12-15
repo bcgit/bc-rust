@@ -65,14 +65,6 @@ fn the_reported_strength_is_256_bits_until_set() {
     assert_eq!(rng.security_strength(), SecurityStrength::_128bit);
 }
 
-/// Reseeding is ignored: the stream is fixed by construction.
-#[test]
-fn added_seed_material_changes_nothing() {
-    let mut rng = FixedSeedRNG::new(SEED);
-    rng.add_seed_keymaterial(&KeyMaterial256::from_bytes(&[0xFFu8; 32]).unwrap()).unwrap();
-    assert_eq!(draw(&mut rng), SEED);
-}
-
 #[test]
 #[should_panic]
 fn an_empty_seed_panics_on_the_first_draw() {

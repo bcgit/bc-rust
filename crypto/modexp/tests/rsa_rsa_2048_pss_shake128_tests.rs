@@ -217,12 +217,6 @@ fn pss_shake128_trait_conformance_suite() {
 /// `SigningKey::sign` takes its salt from the caller's RNG and nowhere else.
 struct FixedRng;
 impl RNG for FixedRng {
-    fn add_seed_keymaterial(
-        &mut self,
-        _additional_seed: &dyn bouncycastle_core::key_material::KeyMaterialTrait,
-    ) -> Result<(), bouncycastle_core::errors::RNGError> {
-        Ok(())
-    }
     fn next_int(&mut self) -> Result<u32, bouncycastle_core::errors::RNGError> {
         Ok(0x42424242)
     }

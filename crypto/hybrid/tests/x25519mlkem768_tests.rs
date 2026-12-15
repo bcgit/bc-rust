@@ -194,9 +194,6 @@ impl FailsAfter {
 }
 
 impl RNG for FailsAfter {
-    fn add_seed_keymaterial(&mut self, seed: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        self.drbg.add_seed_keymaterial(seed)
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         self.take()?;
         self.drbg.next_int()

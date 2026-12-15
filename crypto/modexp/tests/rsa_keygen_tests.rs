@@ -334,12 +334,6 @@ struct ConstantRng {
     strength: SecurityStrength,
 }
 impl RNG for ConstantRng {
-    fn add_seed_keymaterial(
-        &mut self,
-        _additional_seed: &dyn bouncycastle_core::key_material::KeyMaterialTrait,
-    ) -> Result<(), RNGError> {
-        Ok(())
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Ok(u32::from_ne_bytes([self.fill; 4]))
     }
@@ -400,12 +394,6 @@ struct LimbStreamRng {
     draws: usize,
 }
 impl RNG for LimbStreamRng {
-    fn add_seed_keymaterial(
-        &mut self,
-        _additional_seed: &dyn bouncycastle_core::key_material::KeyMaterialTrait,
-    ) -> Result<(), RNGError> {
-        Ok(())
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         unimplemented!()
     }

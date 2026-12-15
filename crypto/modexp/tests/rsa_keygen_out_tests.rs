@@ -30,9 +30,6 @@ use bouncycastle_rng::DefaultRNG;
 struct WritesHalf;
 
 impl RNG for WritesHalf {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("not seedable"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("not used"))
     }

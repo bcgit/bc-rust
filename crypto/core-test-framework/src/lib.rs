@@ -45,9 +45,6 @@ use bouncycastle_core::traits::RNG;
 pub struct FailingRNG;
 
 impl RNG for FailingRNG {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("FailingRNG: every draw fails"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("FailingRNG: every draw fails"))
     }
@@ -69,9 +66,6 @@ impl RNG for FailingRNG {
 pub struct ShortRNG;
 
 impl RNG for ShortRNG {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Ok(())
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Ok(0x5a5a_5a5a)
     }

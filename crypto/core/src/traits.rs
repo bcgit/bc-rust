@@ -1361,16 +1361,6 @@ pub trait KeyPairFromSeed<const SEED_LEN: usize>: KeyPairGenerator {
 // `Default` is not a supertrait: it would make `RNG` not dyn-compatible, and `&mut dyn RNG` is
 // how RNG instances are handed around.
 pub trait RNG {
-    // TODO: add back once we figure out streaming interaction with entropy sources.
-    // fn add_seed_bytes(&mut self, additional_seed: &[u8]) -> Result<(), RNGError>;
-
-    /// Provide additional key material to be mixed in to the existing RNG instance.
-    /// The exact behaviour will be implementation-specific, but this is intended for injecting
-    /// additional entropy, not as the primary method of seeding the RNG.
-    fn add_seed_keymaterial(
-        &mut self,
-        additional_seed: &dyn KeyMaterialTrait,
-    ) -> Result<(), RNGError>;
     /// Returns the next random 32-bit integer.
     fn next_int(&mut self) -> Result<u32, RNGError>;
 

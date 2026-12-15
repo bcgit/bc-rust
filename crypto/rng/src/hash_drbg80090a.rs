@@ -510,20 +510,6 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
 }
 
 impl<H: HashDRBG80090AParams> RNG for HashDRBG80090A<H> {
-    // TODO: add this back once we figure out how to handle a streaming-style reseed.
-    // fn add_seed_bytes(&mut self, additional_seed: &[u8]) -> Result<(), RNGError> {
-    //     if !self.admin_info.instantiated { return Err(RNGError::Uninitialized) }
-    //
-    //     todo!()
-    // }
-
-    fn add_seed_keymaterial(
-        &mut self,
-        additional_seed: &dyn KeyMaterialTrait,
-    ) -> Result<(), RNGError> {
-        self.reseed(additional_seed, "add_seed_keymaterial".as_bytes())
-    }
-
     fn next_int(&mut self) -> Result<u32, RNGError> {
         let mut out = [0u8; 4];
         self.generate_out("next_int".as_bytes(), &mut out)?;

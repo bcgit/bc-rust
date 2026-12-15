@@ -415,8 +415,8 @@ mod tests {
         let mut rng = HashDRBG_SHA256::new_from_os();
         let seed = KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[..32], KeyType::Seed).unwrap();
 
-        /* test add_seed_keymaterial */
-        rng.add_seed_keymaterial(&seed).unwrap();
+        /* test reseed */
+        rng.reseed(&seed, &[]).unwrap();
 
         /* test next_int */
         let out1: u32 = rng.next_int().unwrap();
@@ -490,7 +490,7 @@ mod tests {
         );
     }
 
-    /// `add_seed_keymaterial` is the full reseed of Section 10.1.1.3: two instances from one seed
+    /// `reseed` is the full reseed of Section 10.1.1.3: two instances from one seed
     /// agree until one is reseeded, and disagree from then on.
     #[test]
     fn reseeding_changes_the_stream() {
@@ -510,7 +510,7 @@ mod tests {
         };
         assert_eq!(draw(&mut a), draw(&mut b));
         let fresh = KeyMaterial256::from_bytes_as_type(&DUMMY_SEED[32..64], KeyType::Seed).unwrap();
-        b.add_seed_keymaterial(&fresh).unwrap();
+        b.reseed(&fresh, &[]).unwrap();
         assert_ne!(draw(&mut a), draw(&mut b));
     }
 }

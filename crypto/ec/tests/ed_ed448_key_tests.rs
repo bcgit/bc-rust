@@ -249,12 +249,6 @@ fn a_failed_keygen_leaves_the_key_unfilled() {
     /// Strong enough, and fails to deliver.
     struct Dry;
     impl bouncycastle_core::traits::RNG for Dry {
-        fn add_seed_keymaterial(
-            &mut self,
-            _: &dyn bouncycastle_core::key_material::KeyMaterialTrait,
-        ) -> Result<(), RNGError> {
-            Ok(())
-        }
         fn next_int(&mut self) -> Result<u32, RNGError> {
             Err(RNGError::GenericError("dry"))
         }

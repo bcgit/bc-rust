@@ -396,9 +396,6 @@ fn a_clone_is_the_same_key() {
 struct HalfWrittenRNG;
 
 impl bouncycastle_core::traits::RNG for HalfWrittenRNG {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("HalfWrittenRNG"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("HalfWrittenRNG"))
     }

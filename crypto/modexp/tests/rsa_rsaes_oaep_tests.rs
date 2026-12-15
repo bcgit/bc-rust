@@ -518,9 +518,6 @@ fn the_rng_must_offer_the_algorithms_strength() {
 struct FailsOnSecondDraw(usize);
 
 impl RNG for FailsOnSecondDraw {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("not seedable"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("not used"))
     }

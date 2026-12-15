@@ -346,9 +346,6 @@ fn encaps_and_decaps_agree_on_every_curve() {
 struct StrongButFailing;
 
 impl RNG for StrongButFailing {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("every draw fails"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("every draw fails"))
     }

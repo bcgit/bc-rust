@@ -22,9 +22,6 @@ struct FailsAfter {
 }
 
 impl RNG for FailsAfter {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Ok(())
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("FailsAfter: next_int"))
     }

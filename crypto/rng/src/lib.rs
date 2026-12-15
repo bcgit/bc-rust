@@ -151,11 +151,11 @@ pub const MIN_NONCE_LEN: usize = 8;
 /// error.
 ///
 /// Reseeding is the caller's: after `reseed_interval` (2^48) requests every generating method,
-/// the [`bouncycastle_core::traits::RNG`] ones included, returns [`RNGError::ReseedRequired`] until [`Self::reseed`] or
-/// [`bouncycastle_core::traits::RNG::add_seed_keymaterial`] has run (Section 9.3.1 steps 7-8, with the "go back" loop left
-/// to the application). Both are the full reseed of Section 10.1.1.3, so the seed they take must
-/// carry at least the instance's security strength, as at instantiation; there is no automatic
-/// reseed from the OS.
+/// the [`bouncycastle_core::traits::RNG`] ones included, returns [`RNGError::ReseedRequired`] until [`Self::reseed`]
+/// has run (Section 9.3.1 steps 7-8, with the "go back" loop left to the application). It is
+/// the full reseed of Section 10.1.1.3, so the seed it takes must carry at least the
+/// instance's security strength, as at instantiation; there is no automatic reseed from the
+/// OS.
 #[allow(non_camel_case_types)]
 pub trait SP800_90A_DRBG {
     /// The input KeyMaterial must be of type [`KeyType::Seed`].

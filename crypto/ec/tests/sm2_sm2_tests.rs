@@ -304,12 +304,6 @@ fn private_key_rejects_values_outside_1_to_n_minus_2() {
 fn keygen_is_deterministic_given_a_deterministic_rng() {
     struct FixedRng;
     impl RNG for FixedRng {
-        fn add_seed_keymaterial(
-            &mut self,
-            _additional_seed: &dyn KeyMaterialTrait,
-        ) -> Result<(), bouncycastle_core::errors::RNGError> {
-            Ok(())
-        }
         fn next_int(&mut self) -> Result<u32, bouncycastle_core::errors::RNGError> {
             Ok(0x42424242)
         }
@@ -344,12 +338,6 @@ fn keygen_is_deterministic_given_a_deterministic_rng() {
 fn keygen_rejects_an_rng_below_the_required_strength() {
     struct WeakRng;
     impl RNG for WeakRng {
-        fn add_seed_keymaterial(
-            &mut self,
-            _additional_seed: &dyn KeyMaterialTrait,
-        ) -> Result<(), bouncycastle_core::errors::RNGError> {
-            Ok(())
-        }
         fn next_int(&mut self) -> Result<u32, bouncycastle_core::errors::RNGError> {
             Ok(0)
         }
@@ -455,12 +443,6 @@ fn identity_longer_than_entla_can_encode_is_rejected() {
 struct ShortRng;
 
 impl RNG for ShortRng {
-    fn add_seed_keymaterial(
-        &mut self,
-        _additional_seed: &dyn KeyMaterialTrait,
-    ) -> Result<(), RNGError> {
-        Ok(())
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Ok(0x5a5a5a5a)
     }

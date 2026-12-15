@@ -49,12 +49,6 @@ fn request_der(digest: &[u8], nonce: &[u8], cert_req: bool) -> Vec<u8> {
 fn a_request_encodes_and_draws_its_nonce() {
     struct Failing;
     impl bouncycastle_core::traits::RNG for Failing {
-        fn add_seed_keymaterial(
-            &mut self,
-            _: &dyn bouncycastle_core::key_material::KeyMaterialTrait,
-        ) -> Result<(), RNGError> {
-            Err(RNGError::Uninitialized)
-        }
         fn next_int(&mut self) -> Result<u32, RNGError> {
             Err(RNGError::Uninitialized)
         }

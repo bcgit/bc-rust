@@ -199,9 +199,6 @@ struct CountingRNG<'a> {
 }
 
 impl RNG for CountingRNG<'_> {
-    fn add_seed_keymaterial(&mut self, seed: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        self.inner.add_seed_keymaterial(seed)
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         self.drawn += 4;
         self.inner.next_int()

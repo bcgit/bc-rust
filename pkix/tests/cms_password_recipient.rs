@@ -1800,10 +1800,6 @@ impl FailsAfter {
 }
 
 impl RNG for FailsAfter {
-    fn add_seed_keymaterial(&mut self, seed: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        self.rng.add_seed_keymaterial(seed)
-    }
-
     fn next_int(&mut self) -> Result<u32, RNGError> {
         self.draw()?;
         self.rng.next_int()

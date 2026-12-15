@@ -54,10 +54,6 @@ const NONCE: [u8; NONCE_LEN] = [0x07; NONCE_LEN];
 struct FixedNonce;
 
 impl RNG for FixedNonce {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Ok(())
-    }
-
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Ok(0)
     }

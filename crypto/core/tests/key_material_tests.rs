@@ -251,9 +251,6 @@ mod test_key_material {
 
         struct ShortRNG;
         impl RNG for ShortRNG {
-            fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-                Ok(())
-            }
             fn next_int(&mut self) -> Result<u32, RNGError> {
                 Ok(0x5a5a_5a5a)
             }

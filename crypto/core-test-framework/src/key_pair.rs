@@ -21,9 +21,6 @@ impl Default for TestFrameworkKeyPairGenerator {
 struct FullStrengthFailingRng;
 
 impl RNG for FullStrengthFailingRng {
-    fn add_seed_keymaterial(&mut self, _: &dyn KeyMaterialTrait) -> Result<(), RNGError> {
-        Err(RNGError::GenericError("failing RNG"))
-    }
     fn next_int(&mut self) -> Result<u32, RNGError> {
         Err(RNGError::GenericError("failing RNG"))
     }
