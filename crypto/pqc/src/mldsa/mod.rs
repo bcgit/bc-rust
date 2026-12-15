@@ -232,6 +232,9 @@
 //!
 //! ```
 //!
+//! A private key that is in a device and signs only a mu is an [`MLDSAMuSigningKey`], and
+//! [`MLDSAMuSigner`] is its streaming signer.
+//!
 //! ## Ctx and Rnd params
 //! Various functions in this module let the user set the signing context value (`ctx`) and the signing nonce (`rnd`).
 //! Let's talk about them both:
@@ -539,6 +542,7 @@ use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::signature_key::{SigningKey, VerifyingKey};
 
 mod aux_functions;
+mod external_mu;
 pub mod hash_mldsa;
 pub mod hazmat;
 mod matrix;
@@ -578,6 +582,7 @@ pub use mldsa::{MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44_SK_LEN};
 pub use mldsa::{MLDSA65_PK_LEN, MLDSA65_SIG_LEN, MLDSA65_SK_LEN};
 pub use mldsa::{MLDSA87_PK_LEN, MLDSA87_SIG_LEN, MLDSA87_SK_LEN};
 
+pub use external_mu::{MLDSAMuSigner, MLDSAMuSigningKey};
 pub use mldsa::SUSPENDED_MU_BUILDER_STATE_LEN;
 pub use mldsa::{MLDSASigner, MLDSAVerifier};
 
