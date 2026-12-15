@@ -22,8 +22,9 @@ pub const SEGMENT_OVERHEAD: usize = 6;
 /// included.
 const DEPTH: usize = 16;
 
-/// Where room for a SEQUENCE header is left in the scratch.
-const WRAPPER_LEN: usize = 4;
+/// The room left in the scratch for a SEQUENCE header: the identifier octet and the length
+/// octets of contents up to 2^32 - 1.
+const WRAPPER_LEN: usize = 6;
 
 pub(in crate::cms) fn insufficient(required: usize) -> CMSError {
     Error::new(ErrorKind::InsufficientSize { required }, 0).into()

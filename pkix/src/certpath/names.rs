@@ -3,6 +3,7 @@
 
 use crate::asn1::IA5String;
 use crate::certpath::error::CertPathReason;
+use crate::certpath::validator::Comparisons;
 pub(in crate::certpath) use crate::x509::name_match::{names_match, rdns_match, starts_with};
 use crate::x509::oid::ID_EMAIL_ADDRESS;
 use crate::x509::{Certificate, GeneralName, Name, NameConstraints, RelativeDistinguishedName};
@@ -198,15 +199,52 @@ fn within(
     }))
 }
 
+/// The octets one comparison is counted for besides itself.
+const OCTETS_A_COMPARISON: usize = 64;
+
+/// What [`within`] is to `comparisons`: one, with one more for each
+/// [`OCTETS_A_COMPARISON`] of two names whose text is read through, and for two directory
+/// names the attributes that are compared, each of a relative distinguished name with
+/// each of the one it is set against.
+fn comparisons_of(name: &GeneralName<'_>, base: &GeneralName<'_>) -> usize {
+    let text = |a: &IA5String<'_>, b: &IA5String<'_>| {
+        1 + a.as_str().len().saturating_add(b.as_str().len()) / OCTETS_A_COMPARISON
+    };
+    match (name, base) {
+        (GeneralName::DNSName(a), GeneralName::DNSName(b))
+        | (GeneralName::RFC822Name(a), GeneralName::RFC822Name(b))
+        | (GeneralName::UniformResourceIdentifier(a), GeneralName::UniformResourceIdentifier(b)) => {
+            text(a, b)
+        }
+        (GeneralName::DirectoryName(name), GeneralName::DirectoryName(base)) => {
+            name.iter().zip(base.iter()).fold(1usize, |sum, pair| {
+                let attributes = match pair {
+                    (Ok(a), Ok(b)) => a.len().saturating_mul(b.len()),
+                    _ => 0,
+                };
+                sum.saturating_add(attributes)
+            })
+        }
+        _ => 1,
+    }
+}
+
 /// One name of a certificate against one name constraints extension: outside every
 /// excluded subtree, and within a permitted subtree if any is of the name's form.
 fn check_name(
     name: &GeneralName<'_>,
     constraints: &NameConstraints<'_>,
+    comparisons: &mut Comparisons,
 ) -> Result<(), CertPathReason> {
+    // Every subtree is read for each name, whatever its form.
+    let lists = [&constraints.excluded_subtrees, &constraints.permitted_subtrees];
+    let octets =
+        lists.into_iter().flatten().map(|subtrees| subtrees.0.encoded_len()).sum::<usize>();
+    comparisons.spend(octets / OCTETS_A_COMPARISON)?;
     if let Some(excluded) = &constraints.excluded_subtrees {
         for subtree in excluded.iter() {
             let subtree = subtree.map_err(|e| CertPathReason::Malformed(e.into()))?;
+            comparisons.spend(comparisons_of(name, &subtree.base))?;
             if let Some(inside) = within(name, &subtree.base, true)? {
                 // "the minimum MUST be zero, and maximum MUST be absent", and other values
                 // are not processed.
@@ -220,6 +258,7 @@ fn check_name(
         let mut constrained = false;
         for subtree in permitted.iter() {
             let subtree = subtree.map_err(|e| CertPathReason::Malformed(e.into()))?;
+            comparisons.spend(comparisons_of(name, &subtree.base))?;
             if let Some(inside) = within(name, &subtree.base, false)? {
                 if subtree.minimum != 0 || subtree.maximum.is_some() {
                     return Err(CertPathReason::InvalidName);
@@ -263,11 +302,12 @@ fn constrains_rfc822(constraints: &NameConstraints<'_>) -> Result<bool, CertPath
 pub(in crate::certpath) fn check_certificate(
     certificate: &Certificate<'_>,
     constraints: &NameConstraints<'_>,
+    comparisons: &mut Comparisons,
 ) -> Result<(), CertPathReason> {
     let malformed = |e: crate::PKIXError| CertPathReason::Malformed(e);
     let subject = &certificate.tbs().subject;
     if !subject.is_empty() {
-        check_name(&GeneralName::DirectoryName(subject.clone()), constraints)?;
+        check_name(&GeneralName::DirectoryName(subject.clone()), constraints, comparisons)?;
     }
     let alt_names = match certificate.extensions() {
         Some(extensions) => extensions.subject_alt_name().map_err(malformed)?,
@@ -277,7 +317,7 @@ pub(in crate::certpath) fn check_certificate(
     for name in alt_names.iter().flat_map(|names| names.iter()) {
         let name = name.map_err(|e| malformed(e.into()))?;
         has_address |= matches!(name, GeneralName::RFC822Name(_));
-        check_name(&name, constraints)?;
+        check_name(&name, constraints, comparisons)?;
     }
     if has_address || !constrains_rfc822(constraints)? {
         return Ok(());
@@ -291,7 +331,7 @@ pub(in crate::certpath) fn check_certificate(
             // An address in a string type that is not IA5String is compared as its text.
             let address = attribute.value.as_str().and_then(|text| IA5String::new(text).ok());
             let Some(address) = address else { return Err(CertPathReason::InvalidName) };
-            check_name(&GeneralName::RFC822Name(address), constraints)?;
+            check_name(&GeneralName::RFC822Name(address), constraints, comparisons)?;
         }
     }
     Ok(())

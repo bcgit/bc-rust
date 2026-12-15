@@ -1,5 +1,6 @@
 //! The structures of RFC 7292 and what a reader does with them.
 
+use core::cell::Cell;
 use core::num::NonZeroU32;
 
 use bouncycastle_digest::sha1::SHA1;
@@ -12,7 +13,7 @@ use crate::asn1::codec::Identifier;
 use crate::asn1::{
     Any, Asn1, BMPString, Config, ImplicitStrings, NO_IMPLICIT_STRINGS, NO_VALUES_AS_READ, OID,
     OctetString, SequenceOf, SetOf, SliceReader, Tag, Tolerance, Tolerances, definite_len,
-    has_constructed_strings, reencode, wrap_out,
+    has_constructed_strings, is_der_form, reencode, wrap_out, write_der_form,
 };
 use crate::cms::oid::{ID_DATA, ID_ENCRYPTED_DATA};
 use crate::cms::{Attribute, ContentInfo, EncryptedData};
@@ -1311,20 +1312,55 @@ impl core::fmt::Debug for BagValue<'_> {
 pub struct PKCS12Decryptor<'p> {
     password: &'p PKCS12Password,
     max_iterations: u32,
+    /// What is left of the iterations of all its decryptions.
+    total_iterations: Cell<u64>,
 }
 
+/// The most iterations a [`PKCS12Decryptor`] makes over all it decrypts unless told
+/// otherwise: a file may have any number of parts encrypted under the password, each
+/// with a count of its own, and a reader opens a part once for each thing looked for in
+/// it.
+pub const DEFAULT_MAX_TOTAL_ITERATIONS: u64 = 64 * DEFAULT_MAX_ITERATIONS as u64;
+
 impl PKCS12Password {
-    /// A decryptor under this password, accepting up to [`DEFAULT_MAX_ITERATIONS`].
+    /// A decryptor under this password, accepting up to [`DEFAULT_MAX_ITERATIONS`] in
+    /// one decryption and [`DEFAULT_MAX_TOTAL_ITERATIONS`] over all of them.
     pub const fn decryptor(&self) -> PKCS12Decryptor<'_> {
-        PKCS12Decryptor { password: self, max_iterations: DEFAULT_MAX_ITERATIONS }
+        PKCS12Decryptor {
+            password: self,
+            max_iterations: DEFAULT_MAX_ITERATIONS,
+            total_iterations: Cell::new(DEFAULT_MAX_TOTAL_ITERATIONS),
+        }
     }
 }
 
 impl PKCS12Decryptor<'_> {
-    /// Accepts up to `max_iterations`: the work a file may ask of this decryptor.
+    /// Accepts up to `max_iterations` in one decryption: the work one encrypted part of a
+    /// file may ask of this decryptor.
     pub const fn with_max_iterations(mut self, max_iterations: u32) -> Self {
         self.max_iterations = max_iterations;
         self
+    }
+
+    /// Accepts up to `max_total_iterations` over every decryption from here on: the work
+    /// the files read with this decryptor may ask of it.
+    pub const fn with_max_total_iterations(mut self, max_total_iterations: u64) -> Self {
+        self.total_iterations = Cell::new(max_total_iterations);
+        self
+    }
+
+    /// Takes a decryption of `iterations` out of the total.
+    ///
+    /// # Errors
+    /// [`PKIXError::NotAcceptedByPolicy`] for more than one decryption may have, or than
+    /// are left.
+    fn spend(&self, iterations: u32) -> Result<(), PKIXError> {
+        if iterations > self.max_iterations {
+            return Err(PKIXError::NotAcceptedByPolicy);
+        }
+        let left = self.total_iterations.get().checked_sub(u64::from(iterations));
+        self.total_iterations.set(left.ok_or(PKIXError::NotAcceptedByPolicy)?);
+        Ok(())
     }
 
     fn decrypt_3des(
@@ -1337,14 +1373,48 @@ impl PKCS12Decryptor<'_> {
             return Err(PKIXError::AlgorithmMismatch);
         };
         let parameters = parameters.decode_as::<pkcs_12PbeParams<'_>>(&READ)?;
-        if parameters.iterations > self.max_iterations {
-            return Err(PKIXError::NotAcceptedByPolicy);
-        }
+        self.spend(parameters.iterations)?;
         let iterations =
             NonZeroU32::new(parameters.iterations).ok_or(PKIXError::AlgorithmMismatch)?;
         let salt = parameters.salt.as_bytes();
         kdf::decrypt_3des_out(self.password.bmp(), salt, iterations, ciphertext, out)
     }
+}
+
+/// The longest PBES2 parameters that are not DER a [`PKCS12Decryptor`] reads: those of
+/// PBKDF2 with a salt of some hundred octets.
+const PBES2_DER_FORM_LEN: usize = 512;
+
+/// `id-PBES2` with the parameters of `algorithm` in the DER form, written to `out`: `None`
+/// if they are
+/// in it already, are not a value under BER or are longer than `out`, when they are read
+/// as they are.
+fn der_form_of_parameters<'o>(
+    algorithm: &AlgorithmIdentifier<'_>,
+    out: &'o mut [u8; PBES2_DER_FORM_LEN],
+) -> Option<AlgorithmIdentifier<'o>> {
+    let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else {
+        return None;
+    };
+    if is_der_form(parameters.raw(), &READ) {
+        return None;
+    }
+    let mut len = 0usize;
+    let mut fits = true;
+    write_der_form(parameters.raw(), &READ, &mut |piece| {
+        let end = len.saturating_add(piece.len());
+        match out.get_mut(len..end) {
+            Some(to) => to.copy_from_slice(piece),
+            None => fits = false,
+        }
+        len = end;
+    })
+    .ok()?;
+    let parameters = Any::from_der(out.get(..len).filter(|_| fits)?).ok()?;
+    Some(AlgorithmIdentifier {
+        algorithm: ID_PBES2,
+        parameters: Some(AlgorithmParameters::Unknown(parameters)),
+    })
 }
 
 impl PasswordDecryptor for PKCS12Decryptor<'_> {
@@ -1355,6 +1425,15 @@ impl PasswordDecryptor for PKCS12Decryptor<'_> {
         out: &mut [u8],
     ) -> Result<usize, PKIXError> {
         if algorithm.algorithm == ID_PBES2 {
+            // A file may be BER, its PBES2 parameters with it, and they are read as DER.
+            let mut der = [0u8; PBES2_DER_FORM_LEN];
+            let in_der_form = der_form_of_parameters(algorithm, &mut der);
+            let algorithm = in_der_form.as_ref().unwrap_or(algorithm);
+            let spent = PBES2Decryptor::iterations(algorithm).and_then(|n| self.spend(n));
+            if let Err(e) = spent {
+                out.fill(0);
+                return Err(e);
+            }
             PBES2Decryptor::new(self.password.as_utf8())
                 .with_max_iterations(self.max_iterations)
                 .decrypt_out(algorithm, ciphertext, out)

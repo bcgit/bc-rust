@@ -18,6 +18,32 @@ use crate::x509::oid::{
 };
 use crate::x509::{Certificate, KeyUsage, SubjectPublicKeyInfo, Version};
 
+/// The comparisons one validation makes of a name with a subtree of a name constraints
+/// extension and of a policy with a policy mapping, after which the path is refused
+/// ([`CertPathReason::TooManyComparisons`]): two certificates can be written to ask for
+/// the product of their lengths. A comparison counts for what is read to make it: one more
+/// for each 64 octets of the two names and of the subtrees gone through, and a directory
+/// name for the attributes compared.
+pub const MAX_COMPARISONS: usize = 1 << 18;
+
+/// What is left of [`MAX_COMPARISONS`] in one validation.
+pub(in crate::certpath) struct Comparisons(usize);
+
+impl Comparisons {
+    pub(in crate::certpath) const fn new() -> Self {
+        Comparisons(MAX_COMPARISONS)
+    }
+
+    /// Takes `count` comparisons.
+    ///
+    /// # Errors
+    /// [`CertPathReason::TooManyComparisons`] when fewer are left.
+    pub(in crate::certpath) fn spend(&mut self, count: usize) -> Result<(), CertPathReason> {
+        self.0 = self.0.checked_sub(count).ok_or(CertPathReason::TooManyComparisons)?;
+        Ok(())
+    }
+}
+
 /// The extensions the algorithm processes, or that say nothing a path's validity depends
 /// on: a certificate with any other marked critical is refused unless the caller lists it
 /// ([`PKIXParameters::with_recognized_critical_extensions`]).
@@ -187,6 +213,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
     let mut working_issuer_name = trust_anchor.ca_name();
     let mut max_path_length = unset - 1;
     let mut previous_mappings = None;
+    let mut comparisons = Comparisons::new();
     let signer_builds = Cell::new(revocation::MAX_SIGNER_BUILDS);
 
     for i in 1..=n {
@@ -220,7 +247,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
         // (b) and (c)
         if !self_issued || i == n {
             if let Some(constraints) = trust_anchor.name_constraints() {
-                check_certificate(certificate, constraints).map_err(fail)?;
+                check_certificate(certificate, constraints, &mut comparisons).map_err(fail)?;
             }
             for above in (index + 1..n).rev() {
                 let constraints = match cert_path.get(above).and_then(Certificate::extensions) {
@@ -230,7 +257,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
                     None => None,
                 };
                 if let Some(constraints) = constraints {
-                    check_certificate(certificate, &constraints).map_err(fail)?;
+                    check_certificate(certificate, &constraints, &mut comparisons).map_err(fail)?;
                 }
             }
         }
@@ -243,7 +270,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
         policy_tree = match (policy_tree, &policies) {
             (Some(mut tree), Some(policies)) => {
                 let any_policy = inhibit_any_policy > 0 || (i < n && self_issued);
-                tree.process(i, policies, previous_mappings.as_ref(), any_policy)
+                tree.process(i, policies, previous_mappings.as_ref(), any_policy, &mut comparisons)
                     .map_err(fail)?
                     .then_some(tree)
             }

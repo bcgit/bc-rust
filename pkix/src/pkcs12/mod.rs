@@ -133,7 +133,10 @@
 //!   reader refuses one above
 //!   [`DEFAULT_MAX_ITERATIONS`](crate::operator::mac::DEFAULT_MAX_ITERATIONS) unless told
 //!   another limit ([`PFX::verify_mac_with_max_iterations`],
-//!   [`PKCS12Decryptor::with_max_iterations`]).
+//!   [`PKCS12Decryptor::with_max_iterations`]), and a decryptor refuses to go past
+//!   [`DEFAULT_MAX_TOTAL_ITERATIONS`] over all it opens
+//!   ([`PKCS12Decryptor::with_max_total_iterations`]), since a file may have any number
+//!   of encrypted parts.
 //! * **What is read for older files is weaker than what is written.** HMAC with SHA-1
 //!   and triple-DES are accepted from a file and never written. Certificates and
 //!   attributes outside an encrypted `SafeContents`, and every bag's type and attributes
@@ -161,8 +164,8 @@ pub use error::PKCS12Error;
 pub use kdf::{MAX_SALT_LEN, pkcs_12PbeParams};
 pub use password::PKCS12Password;
 pub use pfx::{
-    AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DigestInfo, MacData, PFX,
-    PKCS12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,
+    AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DEFAULT_MAX_TOTAL_ITERATIONS,
+    DigestInfo, MacData, PFX, PKCS12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,
 };
 #[cfg(all(feature = "alloc", any(feature = "ecdsa", feature = "mldsa", feature = "rsa")))]
 pub use store::PFXCredentialStore;

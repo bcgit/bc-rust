@@ -144,7 +144,9 @@
 //!   constraints or on the certificate.
 //! - **Validation costs a signature verification per certificate and per CRL tried**, on
 //!   input an attacker may choose, and every CRL of a certificate's issuer is tried. The
-//!   policy tree is bounded ([`MAX_POLICY_NODES`]). The builder validates at most 64
+//!   policy tree is bounded ([`MAX_POLICY_NODES`]), and so are the comparisons of names
+//!   with the subtrees of name constraints and of policies with policy mappings
+//!   ([`MAX_COMPARISONS`]), each validation having its own. The builder validates at most 64
 //!   candidate paths and tries at most 1024 certificates as the next of a path, and a
 //!   validation builds at most 8 paths for CRL signers that are not in its own, each
 //!   under those same bounds. The length of a path given to the validator and the number
@@ -167,4 +169,6 @@ pub use error::{CertPathError, CertPathReason};
 pub use params::{PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector};
 pub use path::CertPath;
 pub use policy::{MAX_POLICY_NODES, PolicyNode, PolicyTree};
-pub use validator::{CertPathValidator, PKIXCertPathBuilderResult, PKIXCertPathValidatorResult};
+pub use validator::{
+    CertPathValidator, MAX_COMPARISONS, PKIXCertPathBuilderResult, PKIXCertPathValidatorResult,
+};

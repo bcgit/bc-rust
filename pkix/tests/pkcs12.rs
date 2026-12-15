@@ -7,16 +7,19 @@ use std::process::{Command, Stdio};
 
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512};
 use bouncycastle_pkix::PKIXError;
-use bouncycastle_pkix::asn1::ErrorKind;
+use bouncycastle_pkix::asn1::{Config, ErrorKind, decode_from_slice};
+use bouncycastle_pkix::operator::PasswordDecryptor;
 use bouncycastle_pkix::operator::mac::{ID_PBMAC1, MACHash};
 use bouncycastle_pkix::operator::oid::{ID_SHA1, ID_SHA256, ID_SHA512};
 use bouncycastle_pkix::operator::pbe::{ID_PBES2, PBES2Encryptor};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::oid::ID_PBE_WITH_SHA_AND_3_KEY_TRIPLE_DES_CBC;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_MAC, PKCS12_PBMAC1, PKCS12Error,
-    PKCS12Password, SafeContents, SafeContentsBuilder, SafeContentsInfo,
+    BagAttributes, BagValue, DEFAULT_MAX_TOTAL_ITERATIONS, PFX, PFXBuilder, PKCS12_MAC,
+    PKCS12_PBMAC1, PKCS12Error, PKCS12Password, SafeContents, SafeContentsBuilder,
+    SafeContentsInfo,
 };
+use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters};
 use bouncycastle_rng::DefaultRNG;
 
 /// `openssl pkcs8 -topk8 -nocrypt -outform DER` of the P-256 key in the OpenSSL files.
@@ -494,6 +497,121 @@ fn what_cannot_be_written_or_read() {
             }
         }
     }
+}
+
+/// A file may have any number of parts encrypted under its password, and a reader opens a
+/// part for each thing it looks for: a decryptor does so many iterations over all of them
+/// and refuses the decryption that would pass it, under PBES2 and under triple-DES.
+#[test]
+fn a_decryptor_bounds_the_iterations_of_all_it_decrypts() {
+    assert_eq!(DEFAULT_MAX_TOTAL_ITERATIONS, 64_000_000);
+    let password = PKCS12Password::new("pw").unwrap();
+    let files: [&[u8]; 2] = [
+        include_bytes!("pkcs12_data/openssl_default.p12"),
+        include_bytes!("pkcs12_data/openssl_legacy.p12"),
+    ];
+    for der in files {
+        let pfx = PFX::from_ber(der, &mut []).unwrap();
+        let encrypted = pfx
+            .authenticated_safe()
+            .unwrap()
+            .iter()
+            .find_map(|info| match info.unwrap() {
+                SafeContentsInfo::Encrypted(encrypted) => Some(encrypted),
+                _ => None,
+            })
+            .unwrap();
+        // Each is of 2048 iterations.
+        for (total, opened) in [(2 * 2048, 2), (2 * 2048 - 1, 1), (2047, 0)] {
+            let decryptor = password.decryptor().with_max_total_iterations(total);
+            let mut out = [0xAAu8; 2048];
+            for _ in 0..opened {
+                SafeContents::decrypt_out(&encrypted, &decryptor, &mut out).unwrap();
+            }
+            out.fill(0xAA);
+            assert_eq!(
+                SafeContents::decrypt_out(&encrypted, &decryptor, &mut out).unwrap_err(),
+                operator(PKIXError::NotAcceptedByPolicy),
+                "{total}"
+            );
+            assert_eq!(out, [0u8; 2048]);
+        }
+    }
+}
+
+/// The first value in `der` with every constructed value in it in the indefinite form.
+fn indefinite(der: &[u8]) -> Vec<u8> {
+    let (header, contents) = match der[1] {
+        short if short < 0x80 => (2, usize::from(short)),
+        long => {
+            let octets = usize::from(long & 0x7F);
+            (2 + octets, der[2..2 + octets].iter().fold(0, |len, o| len << 8 | usize::from(*o)))
+        }
+    };
+    if der[0] & 0x20 == 0 {
+        return der[..header + contents].to_vec();
+    }
+    let mut out = vec![der[0], 0x80];
+    let mut inner = &der[header..header + contents];
+    while !inner.is_empty() {
+        out.extend(indefinite(inner));
+        inner = &inner[one_len(inner)..];
+    }
+    out.extend([0, 0]);
+    out
+}
+
+/// The length of the first value in `der`.
+fn one_len(der: &[u8]) -> usize {
+    match der[1] {
+        short if short < 0x80 => 2 + usize::from(short),
+        long => {
+            let octets = usize::from(long & 0x7F);
+            2 + octets + der[2..2 + octets].iter().fold(0, |len, o| len << 8 | usize::from(*o))
+        }
+    }
+}
+
+/// A PKCS #12 file may be BER (RFC 7292 Section 4), and its MAC's parameters are read so:
+/// PBES2 parameters that are not DER open what they encrypt as the same ones in DER do.
+#[test]
+fn pbes2_parameters_that_are_not_der_are_read() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let der = include_bytes!("pkcs12_data/openssl_default.p12");
+    let pfx = PFX::from_ber(der, &mut []).unwrap();
+    let encrypted = pfx
+        .authenticated_safe()
+        .unwrap()
+        .iter()
+        .find_map(|info| match info.unwrap() {
+            SafeContentsInfo::Encrypted(encrypted) => Some(encrypted),
+            _ => None,
+        })
+        .unwrap();
+    let info = &encrypted.encrypted_content_info;
+    let ciphertext = info.encrypted_content.as_ref().unwrap().as_bytes();
+    let algorithm = &info.content_encryption_algorithm;
+    let Some(AlgorithmParameters::Unknown(parameters)) = &algorithm.parameters else { panic!() };
+    let ber = indefinite(parameters.raw());
+    assert_ne!(ber, parameters.raw());
+    let in_ber = AlgorithmIdentifier {
+        algorithm: algorithm.algorithm.clone(),
+        parameters: Some(AlgorithmParameters::Unknown(
+            decode_from_slice(&ber, &Config::BER).unwrap(),
+        )),
+    };
+    let decryptor = password.decryptor();
+    let (mut expected, mut out) = ([0u8; 2048], [0u8; 2048]);
+    let len = decryptor.decrypt_out(algorithm, ciphertext, &mut expected).unwrap();
+    assert_eq!(decryptor.decrypt_out(&in_ber, ciphertext, &mut out), Ok(len));
+    assert_eq!(out, expected);
+    // The iterations are counted, and the limit on them holds, as for DER.
+    let limited = password.decryptor().with_max_iterations(2047);
+    assert_eq!(
+        limited.decrypt_out(&in_ber, ciphertext, &mut out),
+        Err(PKIXError::NotAcceptedByPolicy)
+    );
+    assert_eq!(out, [0u8; 2048]);
 }
 
 /// The builder writes a bag's two attributes in DER's order whichever is the shorter, and

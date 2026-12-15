@@ -2,6 +2,7 @@
 
 use crate::asn1::{OID, SequenceOf};
 use crate::certpath::error::CertPathReason;
+use crate::certpath::validator::Comparisons;
 use crate::x509::oid::ANY_POLICY;
 use crate::x509::{CertificatePolicies, PolicyMappings, PolicyQualifierInfo};
 
@@ -133,22 +134,29 @@ impl<'a> PolicyTree<'a> {
     }
 
     /// Whether `policy` is in the expected policy set of the node at `index`, whose depth
-    /// is that of the certificate `mappings` is from.
+    /// is that of the certificate `mappings` is from. Each mapping read is one of
+    /// `comparisons`.
     fn expects(
         &self,
         index: usize,
         policy: &OID<'_>,
         mappings: Option<&PolicyMappings<'a>>,
-    ) -> bool {
-        let Some(node) = self.node(index) else { return false };
+        comparisons: &mut Comparisons,
+    ) -> Result<bool, CertPathReason> {
+        let Some(node) = self.node(index) else { return Ok(false) };
         if !node.mapped {
-            return node.valid_policy == *policy;
+            return Ok(node.valid_policy == *policy);
         }
-        mappings.is_some_and(|mappings| {
-            mappings.iter().flatten().any(|m| {
+        for mapping in mappings.into_iter().flat_map(PolicyMappings::iter) {
+            comparisons.spend(1)?;
+            let expected = mapping.is_ok_and(|m| {
                 m.issuer_domain_policy == node.valid_policy && m.subject_domain_policy == *policy
-            })
-        })
+            });
+            if expected {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Removes the nodes left without a parent, then, Section 6.1.3 (d) (3): "If there is
@@ -199,6 +207,7 @@ impl<'a> PolicyTree<'a> {
         policies: &CertificatePolicies<'a>,
         previous_mappings: Option<&PolicyMappings<'a>>,
         any_policy: bool,
+        comparisons: &mut Comparisons,
     ) -> Result<bool, CertPathReason> {
         let malformed = |e: crate::asn1::Error| CertPathReason::Malformed(e.into());
         let parents = self.len;
@@ -213,7 +222,14 @@ impl<'a> PolicyTree<'a> {
             let mut matched = false;
             for parent in 0..parents {
                 let at_depth = self.node(parent).is_some_and(|n| n.depth + 1 == depth);
-                if at_depth && self.expects(parent, &policy.policy_identifier, previous_mappings) {
+                if at_depth
+                    && self.expects(
+                        parent,
+                        &policy.policy_identifier,
+                        previous_mappings,
+                        comparisons,
+                    )?
+                {
                     matched = true;
                     self.add(
                         parent,
@@ -253,6 +269,7 @@ impl<'a> PolicyTree<'a> {
                 let issuer = node.valid_policy.clone();
                 for mapping in previous_mappings.into_iter().flat_map(PolicyMappings::iter) {
                     let mapping = mapping.map_err(malformed)?;
+                    comparisons.spend(1)?;
                     let expected = mapping.subject_domain_policy;
                     if mapping.issuer_domain_policy == issuer
                         && !self.has_child(parent, Some(&expected))

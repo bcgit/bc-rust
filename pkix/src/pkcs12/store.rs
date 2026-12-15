@@ -60,7 +60,9 @@ impl PFXCredentialStore {
         let mut parsed = SecretVec::new(PFX::ber_scratch_len(ber.len()));
         let pfx = PFX::from_ber(ber, &mut parsed)?;
         pfx.verify_mac(password)?;
-        let decryptor = password.decryptor();
+        // The MAC has vouched for the file under the password, and each part is opened
+        // once for each key: its iterations are bounded one decryption at a time.
+        let decryptor = password.decryptor().with_max_total_iterations(u64::MAX);
         // Wiped when dropped: it holds each key in turn.
         let scratch_len = pfx.private_key_info_out_len().max(pfx.certificate_chain_out_len());
         let mut scratch = SecretVec::new(scratch_len);

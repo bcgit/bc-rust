@@ -3,17 +3,19 @@
 #![cfg(all(feature = "mldsa", feature = "std"))]
 
 use bouncycastle_core::traits::KeyPairGenerator;
-use bouncycastle_pkix::asn1::{IA5String, Int, OID, OctetString, SequenceOf};
+use bouncycastle_pkix::asn1::{IA5String, Int, OID, OctetString, SequenceOf, UTF8String};
 use bouncycastle_pkix::certpath::{
-    CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator,
+    CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator, MAX_COMPARISONS,
     PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector,
 };
 use bouncycastle_pkix::operator::{ContentSigner, KeySigner, VerifierPolicy};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
-    BasicConstraints, CRLBuilder, CRLReason, Certificate, CertificateBuilder, CertificateList,
-    Extension, ExtensionsBuilder, GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees,
-    KeyUsage, NameBuilder, NameConstraints, RevokedCertificate, Time, Validity, oid,
+    AttributeTypeAndValue, BasicConstraints, CRLBuilder, CRLReason, Certificate,
+    CertificateBuilder, CertificateList, CertificatePolicies, Extension, ExtensionsBuilder,
+    GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees, KeyUsage, NameBuilder,
+    NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings, RevokedCertificate, Time,
+    Validity, oid,
 };
 use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA44PublicKey};
 use bouncycastle_rng::DefaultRNG;
@@ -23,6 +25,9 @@ struct Entity {
     name: &'static str,
     /// An `emailAddress` for the subject of its certificates.
     email: Option<&'static str>,
+    /// How many `organizationalUnitName` attributes a second relative distinguished name
+    /// of the subject has; none has no such name.
+    units: usize,
     pk: MLDSA44PublicKey,
     sk: MLDSA44PrivateKey,
 }
@@ -30,7 +35,7 @@ struct Entity {
 impl Entity {
     fn new(name: &'static str) -> Self {
         let (pk, sk) = MLDSA44PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
-        Entity { name, email: None, pk, sk }
+        Entity { name, email: None, units: 0, pk, sk }
     }
 
     /// A certificate this entity issues to `subject`, valid for 2026 to 2036 unless
@@ -60,8 +65,9 @@ impl Entity {
         let name = match subject.email {
             Some(address) => name.with_email_address(address),
             None => name,
-        }
-        .finish();
+        };
+        let units: Vec<String> = (0..subject.units).map(|i| format!("unit {i:04}")).collect();
+        let name = with_units(name, &units).finish();
         // An empty list is not an extensions field: the certificate then has none.
         let extensions =
             extend(ExtensionsBuilder::new_vec_backed(&mut extensions_scratch)).finish().ok();
@@ -111,6 +117,23 @@ impl Entity {
             .sign(KeySigner::new(&self.sk, &mut rng).unwrap())
             .unwrap()
     }
+}
+
+/// `name` with a relative distinguished name of an `organizationalUnitName` for each of
+/// `units`, if there are any.
+fn with_units<'s>(name: NameBuilder<'s>, units: &[String]) -> NameBuilder<'s> {
+    let attributes: Vec<_> = units
+        .iter()
+        .map(|unit| {
+            let value = UTF8String::new(unit);
+            AttributeTypeAndValue::new(oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, value)
+        })
+        .collect();
+    if attributes.is_empty() { name } else { name.with_rdns(&attributes) }
+}
+
+fn dns(name: &str) -> GeneralName<'_> {
+    GeneralName::DNSName(IA5String::new(name).unwrap())
 }
 
 fn year(year: u16) -> Time {
@@ -167,7 +190,8 @@ fn refusal<T: core::fmt::Debug>(result: Result<T, CertPathError>) -> (CertPathRe
     (reason, index)
 }
 
-const REASONS: [CertPathReason; 13] = [
+const REASONS: [CertPathReason; 14] = [
+    CertPathReason::TooManyComparisons,
     CertPathReason::NoPath,
     CertPathReason::DuplicateCertificate,
     CertPathReason::TargetConstraints,
@@ -355,6 +379,7 @@ fn refusals() {
     let renamed = Entity {
         name: "Another CA",
         email: None,
+        units: 0,
         pk: chain.ca.pk.clone(),
         sk: chain.ca.sk.clone(),
     };
@@ -838,4 +863,182 @@ fn a_certificate_that_is_not_der() {
     let accepting =
         params.clone().with_verifier_policy(VerifierPolicy::new().accept_signed_as_read());
     validator.validate(&CertPath::new(&path), &accepting).unwrap();
+}
+
+/// The names of a certificate are compared with the subtrees of every name constraints
+/// extension above it, and its policies with the policy mappings of the certificate before
+/// it, which two certificates can make the product of their lengths: a validation makes
+/// `MAX_COMPARISONS` of them and then refuses the path.
+#[test]
+fn the_comparisons_of_a_validation_are_bounded() {
+    assert_eq!(MAX_COMPARISONS, 1 << 18);
+    let (root, mut ee) = (Entity::new("Root"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let validate = |der: &[u8], constraints: NameConstraints<'_>| {
+        let path = [Certificate::from_der(der).unwrap()];
+        let anchors =
+            [TrustAnchor::from_certificate(&root_cert).with_name_constraints(constraints)];
+        let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+
+    // DNS names against excluded subtrees none of them is in, and against permitted
+    // subtrees: 512 by 512 is the whole of the comparisons, and one name more is too many.
+    for (count, excluded, expected) in [
+        (512usize, true, None),
+        (513, true, Some(CertPathReason::TooManyComparisons)),
+        (512, false, None),
+        (513, false, Some(CertPathReason::TooManyComparisons)),
+    ] {
+        let hosts: Vec<String> = (0..count).map(|i| format!("h{i}.example.com")).collect();
+        // The last permitted subtree is the one the names are in.
+        let mut bases: Vec<String> = (0..512).map(|i| format!("x{i}.example.org")).collect();
+        if !excluded {
+            bases[511] = "example.com".into();
+        }
+        // The subject is of another form than the subtrees, and so is one comparison for
+        // each of them: the alternative names have the rest.
+        let names: Vec<_> = hosts.iter().skip(1).map(|host| dns(host)).collect();
+        let alt = extend(|e| e.with_subject_alt_name(false, &GeneralNames::from_slice(&names)));
+        let der = root.issue(&ee, 2, alt);
+        let subtrees: Vec<_> = bases.iter().map(|base| GeneralSubtree::new(dns(base))).collect();
+        let subtrees = Some(GeneralSubtrees::from_slice(&subtrees));
+        let constraints = if excluded {
+            NameConstraints { permitted_subtrees: None, excluded_subtrees: subtrees }
+        } else {
+            NameConstraints { permitted_subtrees: subtrees, excluded_subtrees: None }
+        };
+        let result = validate(&der, constraints);
+        match expected {
+            None => assert_eq!(result, Ok(()), "{count}"),
+            Some(reason) => assert_eq!(refusal(result), (reason, 0), "{count}, {excluded}"),
+        }
+    }
+
+    // A long name counts for its length each time it is read: one of 6399 octets and a
+    // subtree of 17 are 101 comparisons, and the subject is one more for each subtree.
+    for (subtrees, expected) in
+        [(2570usize, None), (2571, Some(CertPathReason::TooManyComparisons))]
+    {
+        let host = format!("{}example.com", "a.".repeat(3194));
+        let bases: Vec<String> = (0..subtrees).map(|i| format!("x{i:04}.example.org")).collect();
+        let names = [dns(&host)];
+        let alt = extend(|e| e.with_subject_alt_name(false, &GeneralNames::from_slice(&names)));
+        let der = root.issue(&ee, 2, alt);
+        let subtrees: Vec<_> = bases.iter().map(|base| GeneralSubtree::new(dns(base))).collect();
+        let constraints = NameConstraints {
+            permitted_subtrees: None,
+            excluded_subtrees: Some(GeneralSubtrees::from_slice(&subtrees)),
+        };
+        let result = validate(&der, constraints);
+        match expected {
+            None => assert_eq!(result, Ok(()), "{}", bases.len()),
+            Some(reason) => assert_eq!(refusal(result), (reason, 0), "{}", bases.len()),
+        }
+    }
+
+    // The subtrees of a certificate are read for each name under it, whatever their
+    // form: one long subtree and many short names of another form.
+    let constrained = Entity::new("CA");
+    let texts: Vec<String> = (0..2000).map(|i| format!("unit {i:04}")).collect();
+    let mut scratch = Vec::new();
+    let base = NameBuilder::new_vec_backed(&mut scratch).with_common_name("EE");
+    let base = [GeneralSubtree::new(GeneralName::DirectoryName(
+        with_units(base, &texts).finish().unwrap(),
+    ))];
+    let ca_der = root.issue(
+        &constrained,
+        2,
+        extend(|e| {
+            ca(e).with_name_constraints(&NameConstraints {
+                permitted_subtrees: None,
+                excluded_subtrees: Some(GeneralSubtrees::from_slice(&base)),
+            })
+        }),
+    );
+    for (count, expected) in [(100usize, None), (1000, Some(CertPathReason::TooManyComparisons))] {
+        let hosts: Vec<String> = (0..count).map(|i| format!("h{i}.example.com")).collect();
+        let names: Vec<_> = hosts.iter().map(|host| dns(host)).collect();
+        let alt = extend(|e| e.with_subject_alt_name(false, &GeneralNames::from_slice(&names)));
+        let ee_der = constrained.issue(&ee, 3, alt);
+        let path =
+            [Certificate::from_der(&ee_der).unwrap(), Certificate::from_der(&ca_der).unwrap()];
+        let anchors = [TrustAnchor::from_certificate(&root_cert)];
+        let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+        let result = CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ());
+        match expected {
+            None => assert_eq!(result, Ok(()), "{count}"),
+            Some(reason) => assert_eq!(refusal(result), (reason, 0), "{count}"),
+        }
+    }
+
+    // A directory name is the comparisons of its attributes: one relative distinguished
+    // name of 511 attributes against the same is 511 by 511 and the three that go before,
+    // and of 512 is too many.
+    for (units, expected) in
+        [(511usize, CertPathReason::InvalidName), (512, CertPathReason::TooManyComparisons)]
+    {
+        ee.units = units;
+        let der = root.issue(&ee, 2, none);
+        let texts: Vec<String> = (0..units).map(|i| format!("unit {i:04}")).collect();
+        let mut scratch = Vec::new();
+        let base = NameBuilder::new_vec_backed(&mut scratch).with_common_name("EE");
+        let base = [GeneralSubtree::new(GeneralName::DirectoryName(
+            with_units(base, &texts).finish().unwrap(),
+        ))];
+        let constraints = NameConstraints {
+            permitted_subtrees: None,
+            excluded_subtrees: Some(GeneralSubtrees::from_slice(&base)),
+        };
+        assert_eq!(refusal(validate(&der, constraints)), (expected, 0), "{units}");
+    }
+    ee.units = 0;
+
+    // Sixty policies of a CA, each mapped, among mappings of policies it does not have:
+    // each policy of the certificate under it is looked for in all of the mappings, once
+    // for each of the sixty.
+    let ids: Vec<[u8; 4]> = (0..400usize)
+        .map(|n| {
+            [0x2A, 0x03, 0x80 | u8::try_from((n + 128) >> 7).unwrap(), ((n + 128) & 0x7F) as u8]
+        })
+        .collect();
+    let id = |n: usize| OID::new(&ids[n]).unwrap();
+    let intermediate = Entity::new("CA");
+    for (mappings, expected) in [(72usize, None), (73, Some(CertPathReason::TooManyComparisons))] {
+        let held: Vec<_> = (0..60).map(|n| PolicyInformation::new(id(n))).collect();
+        let mapped: Vec<_> = (0..mappings)
+            .map(|n| PolicyMapping {
+                issuer_domain_policy: id(n),
+                subject_domain_policy: id(200 + n),
+            })
+            .collect();
+        let ca_der = root.issue(
+            &intermediate,
+            2,
+            extend(|e| {
+                ca(e)
+                    .with_certificate_policies(false, &CertificatePolicies::from_slice(&held))
+                    .with_policy_mappings(false, &PolicyMappings::from_slice(&mapped))
+            }),
+        );
+        // Sixty policies the mappings do not lead to: 60 by 60 by the mappings.
+        let asked: Vec<_> = (0..60).map(|n| PolicyInformation::new(id(300 + n))).collect();
+        let ee_der = intermediate.issue(
+            &ee,
+            3,
+            extend(|e| {
+                e.with_certificate_policies(false, &CertificatePolicies::from_slice(&asked))
+            }),
+        );
+        let path =
+            [Certificate::from_der(&ee_der).unwrap(), Certificate::from_der(&ca_der).unwrap()];
+        let anchors = [TrustAnchor::from_certificate(&root_cert)];
+        let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+        let result = CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ());
+        match expected {
+            None => assert_eq!(result, Ok(()), "{mappings}"),
+            Some(reason) => assert_eq!(refusal(result), (reason, 0), "{mappings}"),
+        }
+    }
 }

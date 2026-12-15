@@ -73,6 +73,10 @@ pub enum CertPathReason {
     InvalidPolicy,
     /// The policies of the path need more nodes than the policy tree holds.
     PolicyTreeTooLarge,
+    /// The names, name constraints and policy mappings of the path ask for more
+    /// comparisons than a validation makes
+    /// ([`MAX_COMPARISONS`](crate::certpath::MAX_COMPARISONS)).
+    TooManyComparisons,
     /// A certificate that issued another is not a CA certificate (Section 6.1.4 (k)).
     NotCACert,
     /// More certificates follow a CA certificate than its, or an earlier, path length
@@ -113,6 +117,9 @@ impl core::fmt::Display for CertPathError {
             CertPathReason::InvalidName => f.write_str("a name breaks a name constraint"),
             CertPathReason::InvalidPolicy => f.write_str("no valid certificate policy"),
             CertPathReason::PolicyTreeTooLarge => f.write_str("the policy tree is too large"),
+            CertPathReason::TooManyComparisons => {
+                f.write_str("the names and policy mappings ask for too many comparisons")
+            }
             CertPathReason::NotCACert => f.write_str("not a CA certificate"),
             CertPathReason::PathTooLong => f.write_str("a path length constraint is exceeded"),
             CertPathReason::InvalidKeyUsage => f.write_str("keyCertSign is not asserted"),

@@ -95,12 +95,16 @@ pub(in crate::ers) fn hash(algorithm: &OID<'_>, pieces: &[&[u8]]) -> Result<Hash
 /// Gives `digest` the DER form of `encoding`, one value as it was read: what is hashed of
 /// a part of a record is its DER encoding, whatever encoding the record came in.
 ///
+/// Each call is out of `work`: the octets of `encoding`, and the DER form's of one that is
+/// not DER.
+///
 /// A digest this fails for has been given a part of the form, and is not to be used.
 pub(in crate::ers) fn update_der_form(
     digest: &mut AnyDigest,
     encoding: &[u8],
     work: &DerFormWork,
 ) -> Result<(), ERSError> {
+    work.spend_octets(encoding.len())?;
     if is_der_form(encoding, &Config::BER) {
         digest.do_update(encoding);
         return Ok(());
@@ -110,6 +114,7 @@ pub(in crate::ers) fn update_der_form(
 
 /// The length of what [`update_der_form`] gives a digest.
 pub(in crate::ers) fn der_form_len(encoding: &[u8], work: &DerFormWork) -> Result<u64, ERSError> {
+    work.spend_octets(encoding.len())?;
     if is_der_form(encoding, &Config::BER) {
         return Ok(encoding.len() as u64);
     }

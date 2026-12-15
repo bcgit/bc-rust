@@ -231,6 +231,18 @@ impl Work {
     pub(crate) fn for_len(len: usize) -> Self {
         Work(Cell::new(work_for(len)))
     }
+
+    /// Takes the work of reading `len` octets, a unit each: for a caller that reads a part
+    /// more than once.
+    ///
+    /// # Errors
+    /// [`ErrorKind::CapacityExceeded`] when there is not that much left.
+    #[cfg(feature = "digest")]
+    pub(crate) fn spend_octets(&self, len: usize) -> Result<(), Error> {
+        let left = self.0.get().checked_sub(saturating_to_u64(len));
+        self.0.set(left.ok_or(Error::new(ErrorKind::CapacityExceeded, 0))?);
+        Ok(())
+    }
 }
 
 /// The length of the DER form of `ber`, one value under BER, out of `work`.

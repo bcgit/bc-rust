@@ -767,3 +767,48 @@ fn a_record_with_a_string_in_segments_is_read_into_a_vec() {
     ArchiveTimeStamp::from_ber_vec_backed(&segmented, &mut scratch).unwrap();
     assert_eq!(scratch.len(), bouncycastle_pkix::asn1::definite_len(segmented.len()));
 }
+
+/// The record of `initial` with its one chain `count` times over, in DER or with each
+/// chain's length in four octets, which is not.
+fn with_chains(tsa: &Tsa, count: usize, der: bool) -> Vec<u8> {
+    let first = initial(tsa);
+    let read = EvidenceRecord::from_ber(&first, &mut []).unwrap();
+    let chain = read.archive_time_stamp_chains().next().unwrap().unwrap().raw;
+    assert_eq!(chain[..2], [0x30, 0x82]);
+    let long = [&[0x30, 0x84, 0, 0][..], &chain[2..]].concat();
+    let chain = if der { chain } else { &long };
+    let algorithms = seq(&[&seq(&[&tlv(0x06, ID_SHA256.as_bytes())])]);
+    // A SEQUENCE of any length the tests reach.
+    let sequence = |contents: Vec<u8>| {
+        let len = u32::try_from(contents.len()).unwrap().to_be_bytes();
+        let skip = len.iter().take_while(|octet| **octet == 0).count();
+        let mut out = vec![0x30, 0x80 | u8::try_from(4 - skip).unwrap()];
+        out.extend_from_slice(&len[skip..]);
+        out.extend(contents);
+        out
+    };
+    let chains = sequence(chain.repeat(count));
+    sequence([&tlv(0x02, &[1])[..], &algorithms, &chains].concat())
+}
+
+/// Each chain is hashed with every chain before it (RFC 4998 Section 5.2, step 3), which
+/// is work in the square of their number: a record is verified while that is within what
+/// its length allows, and refused after, in time that grows with its length.
+#[test]
+fn the_work_of_hashing_the_chains_is_bounded_over_a_whole_record() {
+    let tsa = tsa();
+    let none: [&[u8]; 0] = [];
+    let verify = |count: usize, der: bool| {
+        let record = with_chains(&tsa, count, der);
+        EvidenceRecord::from_ber(&record, &mut []).unwrap().verify_data_objects(&none)
+    };
+    // Chains that are not DER are read again to write their DER form, and fewer fit.
+    for (der, fit) in [(true, 64), (false, 32)] {
+        assert_eq!(verify(1, der), Ok(()));
+        assert_eq!(verify(fit, der), Ok(()));
+        for count in [128, 2000] {
+            let ERSError::ASN1(error) = verify(count, der).unwrap_err() else { panic!("{count}") };
+            assert_eq!(error.kind(), &bouncycastle_pkix::asn1::ErrorKind::CapacityExceeded);
+        }
+    }
+}

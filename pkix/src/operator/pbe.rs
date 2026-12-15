@@ -188,12 +188,16 @@ impl<'k> PBES2Decryptor<'k> {
         self
     }
 
-    fn decrypt(
-        &self,
-        algorithm: &AlgorithmIdentifier<'_>,
-        ciphertext: &[u8],
-        out: &mut [u8],
-    ) -> Result<usize, PKIXError> {
+    /// The iteration count `algorithm` asks of [`decrypt_out`](Self::decrypt_out), for a
+    /// caller that bounds the counts of several.
+    ///
+    /// # Errors
+    /// [`PKIXError::AlgorithmMismatch`] and [`PKIXError::ASN1`], as decryption reports them.
+    pub(crate) fn iterations(algorithm: &AlgorithmIdentifier<'_>) -> Result<u32, PKIXError> {
+        Ok(Self::parameters(algorithm)?.key_derivation_func.parameters.iteration_count)
+    }
+
+    fn parameters<'a>(algorithm: &AlgorithmIdentifier<'a>) -> Result<PBES2_params<'a>, PKIXError> {
         if algorithm.algorithm != ID_PBES2 {
             return Err(PKIXError::AlgorithmMismatch);
         }
@@ -201,10 +205,20 @@ impl<'k> PBES2Decryptor<'k> {
             return Err(PKIXError::AlgorithmMismatch);
         };
         let parameters = parameters.decode_as::<PBES2_params<'_>>(&Config::DER)?;
-        let kdf = &parameters.key_derivation_func;
-        if kdf.algorithm != ID_PBKDF2 {
+        if parameters.key_derivation_func.algorithm != ID_PBKDF2 {
             return Err(PKIXError::AlgorithmMismatch);
         }
+        Ok(parameters)
+    }
+
+    fn decrypt(
+        &self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        ciphertext: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError> {
+        let parameters = Self::parameters(algorithm)?;
+        let kdf = &parameters.key_derivation_func;
         let PBKDF2Salt::Specified(salt) = &kdf.parameters.salt else {
             return Err(PKIXError::AlgorithmMismatch);
         };

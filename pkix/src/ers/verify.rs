@@ -175,6 +175,11 @@ impl EvidenceRecord<'_> {
     /// - [`ERSError::RootHashMismatch`] if a time-stamp is not over its hash tree's root.
     /// - [`ERSError::TimeStampOrder`] if a time-stamp is earlier than the one before it.
     /// - [`ERSError::DataObjectUnreadable`] from an object.
+    /// - [`ERSError::ASN1`] with
+    ///   [`ErrorKind::CapacityExceeded`](crate::asn1::ErrorKind::CapacityExceeded) for a
+    ///   record that asks for more work than its length allows: each chain is hashed with
+    ///   every chain before it, which about 64 chains of one length stay within, and fewer
+    ///   that are not DER.
     pub fn verify_data_objects<D: DataObject>(&self, objects: &[D]) -> Result<(), ERSError> {
         self.verify(objects, false)
     }

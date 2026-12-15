@@ -8,7 +8,7 @@ mod common;
 
 use bouncycastle_pkix::cms::{
     ContentInfo, RevocationInfoChoice, SignedDataBuilder, SignedDataStreamBuilder,
-    SignedDataStreamWriter, SignerIdentifier, StreamOutput,
+    SignedDataStreamReader, SignedDataStreamWriter, SignerIdentifier, StreamInput, StreamOutput,
 };
 use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::x509::{CRLBuilder, Certificate, CertificateList, Time};
@@ -120,4 +120,43 @@ fn the_std_output_makes_room_for_the_crls() {
     assert_eq!(signed.crls().count(), 12);
     let signer = signed.signers().next().unwrap().unwrap();
     signed.verify_signer(&signer, &KeyVerifierProvider::new(&pk)).unwrap();
+}
+
+/// A stream reader keeps what follows the content as one SEQUENCE, whose header is longer
+/// for 64 KiB and over: CRLs of that much are read, and the signer verifies.
+#[test]
+fn a_stream_reader_reads_crls_of_64_kib_and_over() {
+    let (pk, sk) = ec_key();
+    let signer = || KeySigner::new(&sk, &mut DefaultRNG::default()).unwrap();
+    let certificate_der = ec_certificate(&pk, &sk);
+    let certificate = Certificate::from_der(&certificate_der).unwrap();
+    let this_update = Time::new(2026, 12, 1, 0, 0, 0).unwrap();
+    let der =
+        CRLBuilder::new(certificate.tbs().subject.clone(), this_update).sign(signer()).unwrap();
+    let count = (1 << 16) / der.len() + 1;
+    let crls = vec![CertificateList::from_der(&der).unwrap(); count];
+    let sid = SignerIdentifier::from_certificate(&certificate);
+
+    let mut builder = SignedDataStreamBuilder::<1>::new_bounded().with_crls(&crls);
+    builder.add_signer(&sid, &signer()).unwrap();
+    let mut output = StreamOutput::new(Vec::new());
+    let mut writer = builder.start_stream(&mut output).unwrap();
+    output.write_signed_content(&mut writer, CONTENT).unwrap();
+    output.write_signer(&mut writer, &sid, signer()).unwrap();
+    output.finish_signed(writer).unwrap();
+    let message = output.into_inner();
+
+    let mut scratch = Vec::new();
+    let mut reader = SignedDataStreamReader::new_vec_backed(&mut scratch);
+    let mut input = StreamInput::new(&message[..], 1024);
+    input.read_header(&mut reader).unwrap();
+    let mut read = Vec::new();
+    while let Some(piece) = input.read_content(&mut reader).unwrap() {
+        read.extend_from_slice(piece);
+    }
+    assert_eq!(read, CONTENT);
+    let trailer = reader.trailer().unwrap();
+    assert_eq!(trailer.crls.as_ref().unwrap().iter().count(), count);
+    let signer = trailer.signers().next().unwrap().unwrap();
+    reader.verify_signer(&signer, &KeyVerifierProvider::new(&pk)).unwrap();
 }
