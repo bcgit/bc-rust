@@ -108,7 +108,9 @@ pub fn default_signature_algorithm(
 mod defaults {
     #[cfg(any(feature = "ecdsa", feature = "mldsa"))]
     use crate::operator::PKIXSignatureAlgorithm;
-    use crate::x509::{AlgorithmIdentifier, oid};
+    use crate::x509::AlgorithmIdentifier;
+    #[cfg(any(feature = "ecdsa", feature = "rsa"))]
+    use crate::x509::oid;
 
     #[cfg(feature = "ecdsa")]
     pub(super) fn ecdsa(key: &AlgorithmIdentifier<'_>) -> Option<AlgorithmIdentifier<'static>> {

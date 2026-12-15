@@ -386,8 +386,9 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
   --no-default-features`, and again with `--features alloc`, for each `#![no_std]` library crate
-  (host target, so it catches a use of `std`, or of `alloc` outside the feature, but not a
-  bare-metal link), `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
+  under `crypto/` and for `pkix` (host target, so it catches a use of `std`, or of `alloc` outside
+  the feature, but not a bare-metal link), `pkix` again with each of its features alone,
+  `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests (the vector suites need bc-test-data, which that job does not check out); then
   `cargo test -p bouncycastle-symmetric` without `fips` (the workspace runs have it on), and `bouncycastle-core` with
@@ -414,7 +415,7 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
   helpers) are not probed, and a `nat` function built for size is allowed its loop's branches
   by count. A new straight-line `Condition` method or `nat` function owes a probe there.
 - `no-std.yml`: the bare-metal build check on **nightly** with `rust-src`: `cargo check -Zbuild-std=core
-  --target thumbv6m-none-eabi --no-default-features` on the nine library crates and the umbrella, which
+  --target thumbv6m-none-eabi --no-default-features` on the nine library crates, `pkix` and the umbrella, which
   fails on a use of `std` or of an allocator, since `-Zbuild-std=core` builds no `alloc`, and on a path to
   `getrandom`, which has no backend for that target.
 - `oaep-ct.yml`: `dev_scripts/check_oaep_ct.sh` with valgrind and **nightly** `rust-src`: runs

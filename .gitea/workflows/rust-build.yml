@@ -47,11 +47,19 @@ jobs:
       # one, where it does not.
       - name: Check the library crates without std
         run: |
-          for crate in utils core digest symmetric ec pqc modexp hybrid rng; do
+          for crate in utils core digest symmetric ec pqc modexp hybrid rng pkix; do
             cargo check -p "bouncycastle-$crate" --no-default-features
           done
-          for crate in core digest symmetric ec pqc modexp hybrid rng; do
+          for crate in core digest symmetric ec pqc modexp hybrid rng pkix; do
             cargo check -p "bouncycastle-$crate" --no-default-features --features alloc
+          done
+
+      # pkix's features each gate part of the crate, and the builds above have them all on or
+      # all off: an item used under one feature and defined under another fails here.
+      - name: Check bouncycastle-pkix with each feature alone
+        run: |
+          for feature in aes digest std heapless ecdh ecdsa eddsa mac pbe mldsa kem mlkem rsa; do
+            cargo check -p bouncycastle-pkix --no-default-features --features "$feature"
           done
 
       - name: Test bouncycastle-core without std
