@@ -8,7 +8,7 @@ use bouncycastle_core::key_material::SecretVec;
 
 use crate::PKIXError;
 use crate::operator::{AnyPrivateKey, Credential, CredentialStore};
-use crate::pkcs12::{PFX, PKCS12Error, PKCS12Password};
+use crate::pkcs12::{PFX, PKCS12Error, PKCS12Password, STORE_MAX_TOTAL_ITERATIONS};
 
 struct Entry {
     alias: String,
@@ -53,9 +53,25 @@ impl PFXCredentialStore {
     /// Those of [`PFX::from_ber`], [`PFX::verify_mac`], which is how a wrong password
     /// shows, [`PFX::private_key_info_out`] and [`PFX::certificate_chain_out`], and as
     /// [`PKCS12Error::PKIX`] what [`AnyPrivateKey::from_private_key_info`] reports of
-    /// a key of a kind it reads that is not a valid one.
+    /// a key of a kind it reads that is not a valid one, and
+    /// [`PKIXError::NotAcceptedByPolicy`] if the parts ask for more than
+    /// [`STORE_MAX_TOTAL_ITERATIONS`] between them.
     pub fn from_ber(ber: &[u8], password: &PKCS12Password) -> Result<Self, PKCS12Error> {
-        Self::read(ber, password, false)
+        Self::read(ber, password, false, STORE_MAX_TOTAL_ITERATIONS)
+    }
+
+    /// As [`from_ber`](Self::from_ber), making up to `max_total_iterations` over the
+    /// parts in place of [`STORE_MAX_TOTAL_ITERATIONS`]: for a file of more keys, or of
+    /// higher counts, than that allows.
+    ///
+    /// # Errors
+    /// Those of [`from_ber`](Self::from_ber).
+    pub fn from_ber_with_max_total_iterations(
+        ber: &[u8],
+        password: &PKCS12Password,
+        max_total_iterations: u64,
+    ) -> Result<Self, PKCS12Error> {
+        Self::read(ber, password, false, max_total_iterations)
     }
 
     /// As [`from_ber`](Self::from_ber), for a file that may have no MAC, which is optional
@@ -72,13 +88,14 @@ impl PFXCredentialStore {
         ber: &[u8],
         password: &PKCS12Password,
     ) -> Result<Self, PKCS12Error> {
-        Self::read(ber, password, true)
+        Self::read(ber, password, true, STORE_MAX_TOTAL_ITERATIONS)
     }
 
     fn read(
         ber: &[u8],
         password: &PKCS12Password,
         allow_no_mac: bool,
+        max_total_iterations: u64,
     ) -> Result<Self, PKCS12Error> {
         // Wiped when dropped: a file with strings in segments is written again here, a key
         // bag that is not shrouded with it.
@@ -88,8 +105,8 @@ impl PFXCredentialStore {
         if pfx.has_mac() || !allow_no_mac {
             pfx.verify_mac(password)?;
             // The MAC has vouched for the file under the password, and each part is opened
-            // once for each key: its iterations are bounded one decryption at a time.
-            decryptor = decryptor.with_max_total_iterations(u64::MAX);
+            // once for each key.
+            decryptor = decryptor.with_max_total_iterations(max_total_iterations);
         }
         // Wiped when dropped: it holds each key in turn.
         let scratch_len = pfx.private_key_info_out_len().max(pfx.certificate_chain_out_len());

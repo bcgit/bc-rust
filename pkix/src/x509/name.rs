@@ -23,7 +23,9 @@ use crate::x509::oid::{
 /// RelativeDistinguishedName` (RFC 5280 Section 4.1.2.4): a distinguished name, as decoded.
 ///
 /// Built a component at a time with [`NameBuilder`], or from attributes with
-/// [`from_rdns`](Self::from_rdns).
+/// [`from_rdns`](Self::from_rdns). One of more than [`MAX_RDNS`] relative distinguished
+/// names is refused on decode and encode as
+/// [`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated).
 ///
 /// It prints as RFC 4514's string, the last relative distinguished name first:
 ///
@@ -40,8 +42,35 @@ use crate::x509::oid::{
 /// # Ok::<(), bouncycastle_pkix::PKIXError>(())
 /// ```
 #[derive(Asn1, Clone, Debug)]
-#[asn1(transparent)]
+#[asn1(transparent, validate = rdns_within_bound)]
 pub struct Name<'a>(pub SequenceOf<'a, RelativeDistinguishedName<'a>>);
+
+/// The most relative distinguished names a [`Name`] is read or written with: with
+/// [`MAX_RDN_ATTRIBUTES`], the bound on what comparing two names takes.
+pub const MAX_RDNS: usize = 32;
+
+/// Whether there are at most [`MAX_RDNS`] relative distinguished names and none has more
+/// than [`MAX_RDN_ATTRIBUTES`]. One that does not read as a set is left to surface, with
+/// its own error, when it is read.
+fn rdns_within_bound(name: &Name<'_>) -> bool {
+    if name.0.len() > MAX_RDNS {
+        return false;
+    }
+    match name.0.encoded() {
+        Some(mut rdns) => {
+            while !rdns.is_empty() {
+                match rdns.read::<SetOf<'_, Any<'_>>>() {
+                    Ok(rdn) if rdn.len() > MAX_RDN_ATTRIBUTES => return false,
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            true
+        }
+        // Built from items, each of which is held to its bound as it is written.
+        None => true,
+    }
+}
 
 impl<'a> Name<'a> {
     /// The relative distinguished names, in order.
@@ -66,7 +95,9 @@ impl<'a> Name<'a> {
     /// [`PKIXError::ASN1`] if `scratch` is too small
     /// ([`ErrorKind::InsufficientSize`](bouncycastle_pkix::asn1::ErrorKind::InsufficientSize)), an
     /// RDN is empty or its attributes are not in DER order
-    /// ([`ErrorKind::SetOfNotSorted`](bouncycastle_pkix::asn1::ErrorKind::SetOfNotSorted)).
+    /// ([`ErrorKind::SetOfNotSorted`](bouncycastle_pkix::asn1::ErrorKind::SetOfNotSorted)),
+    /// or there are more than [`MAX_RDNS`] or one has more than [`MAX_RDN_ATTRIBUTES`]
+    /// ([`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated)).
     pub fn from_rdns<'s>(
         rdns: &[&[AttributeTypeAndValue<'_>]],
         scratch: &'s mut [u8],
@@ -384,14 +415,14 @@ impl<'s> NameBuilder<'s> {
     }
 
     /// With one relative distinguished name of several attributes, a multi-valued RDN, in
-    /// DER order ([`sort_attributes`]).
+    /// DER order ([`sort_attributes`]), of at most [`MAX_RDN_ATTRIBUTES`].
     pub fn with_rdns(mut self, attributes: &[AttributeTypeAndValue<'_>]) -> Self {
         if self.error.is_some() {
             return self;
         }
-        if attributes.is_empty() {
+        if attributes.is_empty() || attributes.len() > MAX_RDN_ATTRIBUTES {
             self.error = Some(PKIXError::InvalidForCreation(
-                "a relative distinguished name has an attribute",
+                "a relative distinguished name has from 1 to MAX_RDN_ATTRIBUTES attributes",
             ));
             return self;
         }
@@ -552,11 +583,22 @@ impl PartialEq for Name<'_> {
 
 impl Eq for Name<'_> {}
 
+/// The most attributes a [`RelativeDistinguishedName`] is read or written with: the bound
+/// on comparing two of them (Section 7.1), which takes each attribute of one to each of the
+/// other.
+pub const MAX_RDN_ATTRIBUTES: usize = 16;
+
 /// `RelativeDistinguishedName ::= SET SIZE (1..MAX) OF AttributeTypeAndValue` (RFC 5280
-/// Section 4.1.2.4).
+/// Section 4.1.2.4), of at most [`MAX_RDN_ATTRIBUTES`]: one with more is refused on decode
+/// and encode as
+/// [`ErrorKind::ConstraintViolated`](bouncycastle_pkix::asn1::ErrorKind::ConstraintViolated).
 #[derive(Asn1, Clone, Debug)]
-#[asn1(transparent, constraint = "SIZE (1..MAX)")]
+#[asn1(transparent, constraint = "SIZE (1..MAX)", validate = within_attribute_bound)]
 pub struct RelativeDistinguishedName<'a>(pub SetOf<'a, AttributeTypeAndValue<'a>>);
+
+fn within_attribute_bound(rdn: &RelativeDistinguishedName<'_>) -> bool {
+    rdn.0.len() <= MAX_RDN_ATTRIBUTES
+}
 
 impl<'a> RelativeDistinguishedName<'a> {
     /// The attributes, in their encoded order.

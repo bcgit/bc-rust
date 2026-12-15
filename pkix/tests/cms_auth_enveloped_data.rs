@@ -188,14 +188,17 @@ fn the_provider_reads_gcm_parameters() {
     // A recipient's own least tag length: nothing shorter, the default length included, and
     // the provider's other reading of CFB kept with it.
     for (least, provider) in [
-        (14, AESInputDecryptorProvider::new().with_min_gcm_tag_len(14)),
-        (16, AESInputDecryptorProvider::bare_iv_as_cfb8().with_min_gcm_tag_len(16)),
-        (12, AESInputDecryptorProvider::new().with_min_gcm_tag_len(11)),
-        (12, AESInputDecryptorProvider::new().with_min_gcm_tag_len(0)),
-        (17, AESInputDecryptorProvider::new().with_min_gcm_tag_len(17)),
+        (12, AESInputDecryptorProvider::new().with_min_gcm_tag_len(12).unwrap()),
+        (14, AESInputDecryptorProvider::new().with_min_gcm_tag_len(14).unwrap()),
+        (16, AESInputDecryptorProvider::bare_iv_as_cfb8().with_min_gcm_tag_len(16).unwrap()),
         // The last call is the one kept.
-        (13, AESInputDecryptorProvider::new().with_min_gcm_tag_len(16).with_min_gcm_tag_len(13)),
-        (12, AESInputDecryptorProvider::new().with_min_gcm_tag_len(16).with_min_gcm_tag_len(12)),
+        (
+            13,
+            AESInputDecryptorProvider::new()
+                .with_min_gcm_tag_len(16)
+                .and_then(|provider| provider.with_min_gcm_tag_len(13))
+                .unwrap(),
+        ),
     ] {
         let get = |params: &[u8]| {
             let algorithm = AlgorithmIdentifier {
@@ -209,12 +212,19 @@ fn the_provider_reads_gcm_parameters() {
             one_shot
         };
         let expected =
-            |icv_len| if icv_len >= least { Ok(()) } else { Err(PKIXError::AlgorithmMismatch) };
+            |icv_len| if icv_len >= least { Ok(()) } else { Err(PKIXError::NotAcceptedByPolicy) };
         assert_eq!(get(&params(&[])), expected(12), "{least}");
         for icv_len in 13..=16 {
             assert_eq!(get(&params(&[0x02, 0x01, icv_len])), expected(icv_len), "{least}");
         }
         assert_eq!(get(&params(&[0x02, 0x01, 17])), Err(PKIXError::AlgorithmMismatch));
+    }
+    // A least length is one `aes-ICVlen` can state.
+    for octets in [0, 8, 11, 17, usize::MAX] {
+        assert!(matches!(
+            AESInputDecryptorProvider::new().with_min_gcm_tag_len(octets),
+            Err(PKIXError::InvalidForCreation(_))
+        ));
     }
     // A nonce of another length, parameters of another shape, another algorithm.
     assert_eq!(get(oid::ID_AES128_GCM, &[0x30, 0x03, 0x04, 0x01, 0x00]), mismatch);
@@ -283,13 +293,13 @@ fn a_twelve_octet_tag_is_taken() {
     wrong[11] ^= 1;
     assert!(open(&twelve, &aad, &wrong[..12]).is_err());
     // A recipient that asks for the whole tag does not take the message so rewritten.
-    let whole = AESInputDecryptorProvider::new().with_min_gcm_tag_len(16);
+    let whole = AESInputDecryptorProvider::new().with_min_gcm_tag_len(16).unwrap();
     let cut = AlgorithmIdentifier {
         algorithm: oid::ID_AES128_GCM,
         parameters: Some(AlgorithmParameters::Unknown(Any::from_der(&twelve).unwrap())),
     };
     let refused = InputAEADDecryptorProvider::get(&whole, &cut, &key).map(drop);
-    assert_eq!(refused, Err(PKIXError::AlgorithmMismatch));
+    assert_eq!(refused, Err(PKIXError::NotAcceptedByPolicy));
     let sent = AlgorithmIdentifier {
         algorithm: oid::ID_AES128_GCM,
         parameters: Some(AlgorithmParameters::Unknown(Any::from_der(&params).unwrap())),

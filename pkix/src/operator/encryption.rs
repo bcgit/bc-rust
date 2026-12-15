@@ -346,8 +346,9 @@ pub trait InputAEADDecryptorProvider {
     ///
     /// # Errors
     /// [`PKIXError::AlgorithmMismatch`] if `algorithm` is not one this provider serves or
-    /// its parameters are not the algorithm's, and [`PKIXError::Cipher`] if `key` is not a
-    /// key of it.
+    /// its parameters are not the algorithm's, [`PKIXError::NotAcceptedByPolicy`] if they
+    /// are ones the provider was told to refuse, and [`PKIXError::Cipher`] if `key` is not
+    /// a key of it.
     fn get<'k>(
         &'k self,
         algorithm: &AlgorithmIdentifier<'_>,

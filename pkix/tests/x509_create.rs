@@ -340,3 +340,85 @@ fn times_take_the_form_the_year_requires() {
     let made = Time::GeneralTime(GeneralizedTime::new(2050, 1, 1, 0, 0, 0, 500_000_000).unwrap());
     assert_eq!(encode_to_vec(&made).unwrap_err().kind(), &ErrorKind::ConstraintViolated);
 }
+
+/// A relative distinguished name has at most [`MAX_RDN_ATTRIBUTES`] and a name at most
+/// [`MAX_RDNS`] of them: more are not written, and are not read.
+#[test]
+fn a_name_and_its_relative_distinguished_names_are_bounded() {
+    use bouncycastle_pkix::asn1::{Config, ErrorKind, decode_from_slice};
+    use bouncycastle_pkix::x509::{
+        MAX_RDN_ATTRIBUTES, MAX_RDNS, NameBuilder, RelativeDistinguishedName,
+    };
+
+    assert_eq!(MAX_RDN_ATTRIBUTES, 16);
+    let texts: Vec<String> = (0..17).map(|i| format!("unit {i:02}")).collect();
+    let units: Vec<_> =
+        texts.iter().map(|t| attribute(oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, t)).collect();
+    let mut scratch = vec![0u8; 1024];
+    let name = Name::from_rdns(&[&units[..16]], &mut scratch).unwrap();
+    assert_eq!(name.iter().next().unwrap().unwrap().len(), 16);
+    let mut built = Vec::new();
+    assert!(NameBuilder::new_vec_backed(&mut built).with_rdns(&units[..16]).finish().is_ok());
+
+    let mut built = Vec::new();
+    assert!(matches!(
+        NameBuilder::new_vec_backed(&mut built).with_rdns(&units).finish(),
+        Err(PKIXError::InvalidForCreation(_))
+    ));
+    let mut scratch = vec![0u8; 1024];
+    let Err(PKIXError::ASN1(error)) = Name::from_rdns(&[&units], &mut scratch) else {
+        panic!("seventeen attributes")
+    };
+    assert_eq!(*error.kind(), ErrorKind::ConstraintViolated);
+
+    // As read.
+    let name_of = |count: usize| {
+        let attributes: Vec<u8> = (0..count)
+            .flat_map(|i| {
+                let text = format!("unit {i:02}");
+                [&[0x30, 0x0E, 0x06, 0x03, 0x55, 0x04, 0x0B, 0x0C, 0x07][..], text.as_bytes()]
+                    .concat()
+            })
+            .collect();
+        let length = |n: usize| [0x82, (n >> 8) as u8, n as u8];
+        let set = [&[0x31][..], &length(attributes.len()), &attributes].concat();
+        [&[0x30][..], &length(set.len()), &set].concat()
+    };
+    let read = |der: &[u8]| decode_from_slice::<Name<'_>>(der, &Config::DER).map(drop);
+    assert_eq!(read(&name_of(16)), Ok(()));
+    assert_eq!(read(&name_of(17)).unwrap_err().kind(), &ErrorKind::ConstraintViolated);
+
+    // A relative distinguished name on its own, and one behind another that does not
+    // read, which a name leaves to surface: neither is handed out with seventeen.
+    let rdn_of = |count: usize| name_of(count)[4..].to_vec();
+    let bare = |der: &[u8]| {
+        decode_from_slice::<RelativeDistinguishedName<'_>>(der, &Config::DER).map(|rdn| rdn.len())
+    };
+    assert_eq!(bare(&rdn_of(16)), Ok(16));
+    assert_eq!(bare(&rdn_of(17)).unwrap_err().kind(), &ErrorKind::ConstraintViolated);
+    let content = [&[0x30, 0x00][..], &rdn_of(17)].concat();
+    let behind = [&[0x30, 0x82, (content.len() >> 8) as u8, content.len() as u8][..], &content];
+    let behind = behind.concat();
+    let name = decode_from_slice::<Name<'_>>(&behind, &Config::DER).unwrap();
+    assert!(name.iter().all(|rdn| rdn.is_err()));
+
+    // And a name at most `MAX_RDNS` of them.
+    assert_eq!(MAX_RDNS, 32);
+    let unit = [attribute(oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, "unit")];
+    let mut scratch = vec![0u8; 1024];
+    assert_eq!(Name::from_rdns(&[&unit[..]; 32], &mut scratch).unwrap().len(), 32);
+    let Err(PKIXError::ASN1(error)) = Name::from_rdns(&[&unit[..]; 33], &mut scratch) else {
+        panic!("thirty-three relative distinguished names")
+    };
+    assert_eq!(*error.kind(), ErrorKind::ConstraintViolated);
+    for (count, fits) in [(32usize, true), (33, false)] {
+        let mut scratch = Vec::new();
+        let built = (0..count)
+            .fold(NameBuilder::new_vec_backed(&mut scratch), |name, _| {
+                name.with_organizational_unit("unit")
+            })
+            .finish();
+        assert_eq!(built.is_ok(), fits, "{count}");
+        assert!(fits || matches!(built, Err(PKIXError::ASN1(_))));
+    }
+}

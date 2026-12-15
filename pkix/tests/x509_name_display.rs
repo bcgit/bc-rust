@@ -7,11 +7,13 @@ mod common;
 use std::process::Command;
 
 use bouncycastle_pkix::asn1::{
-    Any, BMPString, Config, IA5String, OID, PrintableString, TeletexString, UTF8String,
-    UniversalString, decode_from_slice, encode_to_slice, oid as asn1_oid,
+    Any, BMPString, Config, ErrorKind, IA5String, OID, PrintableString, SequenceOf, SetOf,
+    TeletexString, UTF8String, UniversalString, decode_from_slice, encode_to_slice,
+    oid as asn1_oid,
 };
 use bouncycastle_pkix::x509::{
-    AttributeTypeAndValue, AttributeValue, Certificate, Name, NameBuilder, oid,
+    AttributeTypeAndValue, AttributeValue, Certificate, MAX_RDNS, Name, NameBuilder,
+    RelativeDistinguishedName, oid,
 };
 use common::{seq, tlv};
 
@@ -474,17 +476,22 @@ fn an_rdn_with_no_attribute_is_the_marker() {
     assert_eq!(print(&[empty]), "<undecodable>");
 }
 
-/// A name of 100,000 relative distinguished names prints, each once and the last first,
-/// on a thread with a small stack.
+/// The longest name, of [`MAX_RDNS`] relative distinguished names, prints, each once and
+/// the last first, on a thread with a small stack, and one of more is not read.
 #[test]
 fn a_name_of_very_many_rdns_prints_in_bounded_stack() {
-    const COUNT: usize = 100_000;
+    const COUNT: usize = MAX_RDNS;
     let rdn = set(&[&cn_attribute("a")]);
     let mut content = rdn.repeat(COUNT - 1);
     content.extend_from_slice(&set(&[&cn_attribute("z")]));
-    // A megabyte, so a length of three octets.
-    let len = u32::try_from(content.len()).unwrap().to_be_bytes();
-    let der = [&[0x30, 0x83][..], &len[1..], &content].concat();
+    let name = |content: &[u8]| {
+        let len = u16::try_from(content.len()).unwrap().to_be_bytes();
+        [&[0x30, 0x82][..], &len, content].concat()
+    };
+    let longer = name(&[&rdn[..], &content].concat());
+    let refused = decode_from_slice::<Name<'_>>(&longer, &Config::DER).unwrap_err();
+    assert_eq!(*refused.kind(), ErrorKind::ConstraintViolated);
+    let der = name(&content);
     let printed = std::thread::Builder::new()
         .stack_size(64 * 1024)
         .spawn(move || decode_from_slice::<Name<'_>>(&der, &Config::DER).unwrap().to_string())
@@ -494,4 +501,27 @@ fn a_name_of_very_many_rdns_prints_in_bounded_stack() {
     assert!(printed.starts_with("CN=z,CN=a,"));
     assert_eq!(printed.len(), 5 * COUNT - 1);
     assert_eq!(printed.matches("CN=a").count(), COUNT - 1);
+
+    // A name put together from its parts is not held to the bound until it is written, and
+    // prints the same way at any length.
+    const MANY: usize = 100_000;
+    let printed = std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            let attribute = |text| AttributeTypeAndValue {
+                r#type: oid::ID_AT_COMMON_NAME,
+                value: AttributeValue::UTF8String(UTF8String::new(text)),
+            };
+            let (a, z) = ([attribute("a")], [attribute("z")]);
+            let rdn = |attributes| RelativeDistinguishedName(SetOf::from_slice(attributes));
+            let mut rdns = vec![rdn(&a); MANY - 1];
+            rdns.push(rdn(&z));
+            Name(SequenceOf::from_slice(&rdns)).to_string()
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(printed.starts_with("CN=z,CN=a,"));
+    assert_eq!(printed.len(), 5 * MANY - 1);
+    assert_eq!(printed.matches("CN=a").count(), MANY - 1);
 }

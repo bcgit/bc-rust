@@ -193,8 +193,8 @@ pub use general_name::{AnotherName, DirectoryString, EDIPartyName, GeneralName, 
 pub use info_access::{AccessDescription, AuthorityInfoAccess, SubjectInfoAccess};
 pub use key_identifier::AuthorityKeyIdentifier;
 pub use name::{
-    AttributeTypeAndValue, AttributeValue, Name, NameBuilder, RelativeDistinguishedName,
-    sort_attributes,
+    AttributeTypeAndValue, AttributeValue, MAX_RDN_ATTRIBUTES, MAX_RDNS, Name, NameBuilder,
+    RelativeDistinguishedName, sort_attributes,
 };
 pub use name_constraints::{GeneralSubtree, GeneralSubtrees, NameConstraints};
 pub use policies::{

@@ -8,7 +8,7 @@ use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid as x509_oid};
 use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
 
 use crate::cms::error::CMSError;
-use crate::cms::oid::{ID_AA_CMS_ALGORITHM_PROTECTION, ID_DATA, ID_SIGNING_TIME};
+use crate::cms::oid::{ID_AA_CMS_ALGORITHM_PROTECTION, ID_DATA};
 use crate::cms::pkcs1;
 use crate::cms::signed_data::{SignedAttributes, SignedData, SignerInfo};
 
@@ -245,8 +245,9 @@ impl SignerInfo<'_> {
             return Err(CMSError::MessageDigestMismatch);
         }
         // Section 11.3: the attributes "MUST NOT include multiple instances of the
-        // signing-time attribute".
-        attributes.only(&ID_SIGNING_TIME, "signing-time")?;
+        // signing-time attribute", and "A signing-time attribute MUST have a single
+        // attribute value", a `Time`.
+        attributes.signing_time()?;
         // Section 5.4: the signature covers the DER encoding of the attributes under the
         // SET tag, which the verifier is streamed, so no buffer is needed.
         let over_der = attributes

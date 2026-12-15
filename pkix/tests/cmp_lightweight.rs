@@ -338,6 +338,21 @@ fn a_transaction_refuses_what_section_3_5_lists() {
     let request =
         || PKIHeader::new(Pvno::cmp2000, a.clone(), b.clone()).with_sender_nonce(&[2; 16]);
     assert_eq!(first(request().with_transaction_id(&[3; 16])), Ok(()));
+    // A request is protected: the error message that may go without starts nothing.
+    let mut bits = [0u8; 8];
+    let error = error_body(
+        &CMPError::Validation { fail_info: PKIFailureInfo::badPOP, what: "the proof" },
+        &mut bits,
+    )
+    .unwrap();
+    for body in [PKIBody::pkiconf(Null), error] {
+        let mut out = [0u8; 512];
+        let header = request().with_transaction_id(&[3; 16]);
+        let len = PKIMessageBuilder::new(header, body).encode_out(&mut out).unwrap();
+        let message = PKIMessage::from_der(&out[..len]).unwrap();
+        let started = Transaction::accept_request(&message, &mut DefaultRNG::default());
+        assert_eq!(fail_info(started.map(|_| ())), PKIFailureInfo::badMessageCheck);
+    }
     assert_eq!(fail_info(first(request())), PKIFailureInfo::badDataFormat);
     assert_eq!(
         fail_info(first(request().with_transaction_id(&[3; 65]))),

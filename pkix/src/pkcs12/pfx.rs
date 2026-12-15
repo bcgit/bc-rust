@@ -1329,6 +1329,11 @@ pub struct PKCS12Decryptor<'p> {
 /// it.
 pub const DEFAULT_MAX_TOTAL_ITERATIONS: u64 = 64 * DEFAULT_MAX_ITERATIONS as u64;
 
+/// The most iterations a [`PFXCredentialStore`](crate::pkcs12::PFXCredentialStore) makes
+/// in opening a file whose MAC has verified: sixteen times
+/// [`DEFAULT_MAX_TOTAL_ITERATIONS`], the store opening each part once for each key.
+pub const STORE_MAX_TOTAL_ITERATIONS: u64 = 16 * DEFAULT_MAX_TOTAL_ITERATIONS;
+
 impl PKCS12Password {
     /// A decryptor under this password, accepting up to [`DEFAULT_MAX_ITERATIONS`] in
     /// one decryption and [`DEFAULT_MAX_TOTAL_ITERATIONS`] over all of them.

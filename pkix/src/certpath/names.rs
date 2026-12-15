@@ -204,7 +204,8 @@ const OCTETS_A_COMPARISON: usize = 64;
 
 /// What [`within`] is to `comparisons`: one, with one more for each
 /// [`OCTETS_A_COMPARISON`] of two names whose text is read through, and for two directory
-/// names the attributes that are compared, each of a relative distinguished name with
+/// names, whose octets count once for each attribute of their widest relative distinguished
+/// name, also the attributes that are compared, each of a relative distinguished name with
 /// each of the one it is set against.
 fn comparisons_of(name: &GeneralName<'_>, base: &GeneralName<'_>) -> usize {
     let text = |a: &IA5String<'_>, b: &IA5String<'_>| {
@@ -217,13 +218,24 @@ fn comparisons_of(name: &GeneralName<'_>, base: &GeneralName<'_>) -> usize {
             text(a, b)
         }
         (GeneralName::DirectoryName(name), GeneralName::DirectoryName(base)) => {
-            name.iter().zip(base.iter()).fold(1usize, |sum, pair| {
-                let attributes = match pair {
-                    (Ok(a), Ok(b)) => a.len().saturating_mul(b.len()),
-                    _ => 0,
-                };
-                sum.saturating_add(attributes)
-            })
+            // Each attribute of a relative distinguished name is read once for each of
+            // the one it is set against: the octets count once for each attribute of the
+            // widest.
+            let (attributes, widest) = name.iter().zip(base.iter()).fold(
+                (0usize, 1usize),
+                |(sum, widest), pair| match pair {
+                    (Ok(a), Ok(b)) => (
+                        sum.saturating_add(a.len().saturating_mul(b.len())),
+                        widest.max(a.len()).max(b.len()),
+                    ),
+                    _ => (sum, widest),
+                },
+            );
+            let octets = name.0.encoded_len().saturating_add(base.0.encoded_len());
+            (octets / OCTETS_A_COMPARISON)
+                .saturating_mul(widest)
+                .saturating_add(attributes)
+                .saturating_add(1)
         }
         _ => 1,
     }

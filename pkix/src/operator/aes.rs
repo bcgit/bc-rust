@@ -333,15 +333,21 @@ impl AESInputDecryptorProvider {
         AESInputDecryptorProvider { bare_iv_cfb: AESMode::CFB8, min_gcm_tag_len: MIN_GCM_TAG_LEN }
     }
 
-    /// The provider refusing an AES-GCM tag of fewer than `octets`, as
-    /// [`PKIXError::AlgorithmMismatch`]: 16 for a recipient whose senders write the whole
+    /// The provider refusing an AES-GCM tag of fewer than `octets`, 12 to 16, as
+    /// [`PKIXError::NotAcceptedByPolicy`]: 16 for a recipient whose senders write the whole
     /// tag. SP 800-38D Section 5.2.1.2 has "A single, fixed value for t from among the
     /// supported choices shall be associated with each key", and it is the sender that
-    /// chose it. Fewer than 12 is 12, and more than 16 refuses every message.
-    #[must_use]
-    pub const fn with_min_gcm_tag_len(mut self, octets: usize) -> Self {
-        self.min_gcm_tag_len = if octets > MIN_GCM_TAG_LEN { octets } else { MIN_GCM_TAG_LEN };
-        self
+    /// chose it.
+    ///
+    /// # Errors
+    /// [`PKIXError::InvalidForCreation`] if `octets` is not one of 12 to 16, the lengths
+    /// `aes-ICVlen` is read with.
+    pub const fn with_min_gcm_tag_len(mut self, octets: usize) -> Result<Self, PKIXError> {
+        if octets < MIN_GCM_TAG_LEN || octets > GCM_TAG_LEN {
+            return Err(PKIXError::InvalidForCreation("a least GCM tag length is 12 to 16 octets"));
+        }
+        self.min_gcm_tag_len = octets;
+        Ok(self)
     }
 }
 
@@ -647,8 +653,9 @@ pub struct AES_GCMInputDecryptor<'k> {
 }
 
 /// AES-GCM at the three key lengths, with a 12-octet nonce, the one length the GCM here
-/// takes, and a tag of the provider's least length to 16 octets. A nonce or a tag of another
-/// length is [`PKIXError::AlgorithmMismatch`].
+/// takes, and a tag of 12 to 16 octets. A nonce or a tag of another length is
+/// [`PKIXError::AlgorithmMismatch`], and a tag shorter than the provider's least
+/// [`PKIXError::NotAcceptedByPolicy`].
 impl InputAEADDecryptorProvider for AESInputDecryptorProvider {
     type Decryptor<'k> = AES_GCMInputDecryptor<'k>;
 
@@ -677,8 +684,11 @@ impl InputAEADDecryptorProvider for AESInputDecryptorProvider {
         let nonce: [u8; GCM_NONCE_LEN] =
             parameters.aes_nonce.as_bytes().try_into().map_err(|_| PKIXError::AlgorithmMismatch)?;
         let tag_len = usize::from(parameters.aes_icv_len);
-        if !(self.min_gcm_tag_len..=GCM_TAG_LEN).contains(&tag_len) {
+        if !(MIN_GCM_TAG_LEN..=GCM_TAG_LEN).contains(&tag_len) {
             return Err(PKIXError::AlgorithmMismatch);
+        }
+        if tag_len < self.min_gcm_tag_len {
+            return Err(PKIXError::NotAcceptedByPolicy);
         }
         if key.len() != key_len {
             return Err(PKIXError::Cipher(SymmetricCipherError::GenericError(

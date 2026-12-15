@@ -25,8 +25,8 @@ use bouncycastle_pkix::operator::{
 };
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs12::{
-    BagAttributes, PFX, PFXBuilder, PFXCredentialStore, PKCS12_MAC, PKCS12Error, PKCS12Password,
-    SafeContentsBuilder,
+    BagAttributes, DEFAULT_MAX_TOTAL_ITERATIONS, PFX, PFXBuilder, PFXCredentialStore, PKCS12_MAC,
+    PKCS12Error, PKCS12Password, STORE_MAX_TOTAL_ITERATIONS, SafeContentsBuilder,
 };
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate, oid};
 use bouncycastle_rng::DefaultRNG;
@@ -135,6 +135,24 @@ fn a_file_with_no_mac_is_opened_when_that_is_allowed() {
     assert_eq!(aliases(&store), ["ed", "ec"]);
     let refused = PFXCredentialStore::from_ber_allow_no_mac(&with, &wrong).unwrap_err();
     assert!(matches!(refused, PKCS12Error::PKIX(PKIXError::MAC(_))), "{refused:?}");
+}
+
+/// The store makes no more iterations over a file's parts than it is allowed, the file's
+/// MAC having verified.
+#[test]
+fn a_store_is_bounded_in_the_iterations_it_makes() {
+    let password = PKCS12Password::new("pw").unwrap();
+    let file = build_file_with(None, true);
+    let open = |max| PFXCredentialStore::from_ber_with_max_total_iterations(&file, &password, max);
+    assert_eq!(aliases(&open(STORE_MAX_TOTAL_ITERATIONS).unwrap()), ["ed", "ec"]);
+    // One part of the file is encrypted, under 1,000 iterations, and is opened more than
+    // once.
+    assert_eq!(aliases(&open(1_000_000).unwrap()), ["ed", "ec"]);
+    for max in [0, 999, 1_000] {
+        let refused = open(max).unwrap_err();
+        assert_eq!(refused, PKCS12Error::PKIX(PKIXError::NotAcceptedByPolicy), "{max}");
+    }
+    assert_eq!(STORE_MAX_TOTAL_ITERATIONS, 16 * DEFAULT_MAX_TOTAL_ITERATIONS);
 }
 
 /// A signature over `MESSAGE` by the key under `alias`, with whatever store it is in.

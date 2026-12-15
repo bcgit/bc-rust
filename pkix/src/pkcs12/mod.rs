@@ -169,7 +169,8 @@ pub use kdf::{MAX_SALT_LEN, pkcs_12PbeParams};
 pub use password::PKCS12Password;
 pub use pfx::{
     AuthenticatedSafe, BagValue, CRLBag, CertBag, CertificateChain, DEFAULT_MAX_TOTAL_ITERATIONS,
-    DigestInfo, MacData, PFX, PKCS12Decryptor, SafeBag, SafeContents, SafeContentsInfo, SecretBag,
+    DigestInfo, MacData, PFX, PKCS12Decryptor, STORE_MAX_TOTAL_ITERATIONS, SafeBag, SafeContents,
+    SafeContentsInfo, SecretBag,
 };
 #[cfg(all(
     feature = "alloc",

@@ -13,9 +13,9 @@ use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
     AttributeTypeAndValue, BasicConstraints, CRLBuilder, CRLReason, Certificate,
     CertificateBuilder, CertificateList, CertificatePolicies, Extension, ExtensionsBuilder,
-    GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees, KeyUsage, NameBuilder,
-    NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings, PolicyQualifierInfo,
-    RevokedCertificate, Time, Validity, oid,
+    GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees, KeyUsage, MAX_RDN_ATTRIBUTES,
+    NameBuilder, NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings,
+    PolicyQualifierInfo, RevokedCertificate, Time, Validity, oid,
 };
 use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA44PublicKey};
 use bouncycastle_rng::DefaultRNG;
@@ -119,8 +119,8 @@ impl Entity {
     }
 }
 
-/// `name` with a relative distinguished name of an `organizationalUnitName` for each of
-/// `units`, if there are any.
+/// `name` with an `organizationalUnitName` for each of `units`, sixteen to a relative
+/// distinguished name.
 fn with_units<'s>(name: NameBuilder<'s>, units: &[String]) -> NameBuilder<'s> {
     let attributes: Vec<_> = units
         .iter()
@@ -129,7 +129,7 @@ fn with_units<'s>(name: NameBuilder<'s>, units: &[String]) -> NameBuilder<'s> {
             AttributeTypeAndValue::new(oid::ID_AT_ORGANIZATIONAL_UNIT_NAME, value)
         })
         .collect();
-    if attributes.is_empty() { name } else { name.with_rdns(&attributes) }
+    attributes.chunks(MAX_RDN_ATTRIBUTES).fold(name, |name, rdn| name.with_rdns(rdn))
 }
 
 fn dns(name: &str) -> GeneralName<'_> {
@@ -981,7 +981,7 @@ fn the_comparisons_of_a_validation_are_bounded() {
     // The subtrees of a certificate are read for each name under it, whatever their
     // form: one long subtree and many short names of another form.
     let constrained = Entity::new("CA");
-    let texts: Vec<String> = (0..2000).map(|i| format!("unit {i:04}")).collect();
+    let texts: Vec<String> = (0..496).map(|i| format!("unit {i:04}")).collect();
     let mut scratch = Vec::new();
     let base = NameBuilder::new_vec_backed(&mut scratch).with_common_name("EE");
     let base = [GeneralSubtree::new(GeneralName::DirectoryName(
@@ -997,7 +997,7 @@ fn the_comparisons_of_a_validation_are_bounded() {
             })
         }),
     );
-    for (count, expected) in [(100usize, None), (1000, Some(CertPathReason::TooManyComparisons))] {
+    for (count, expected) in [(1844usize, None), (1845, Some(CertPathReason::TooManyComparisons))] {
         let hosts: Vec<String> = (0..count).map(|i| format!("h{i}.example.com")).collect();
         let names: Vec<_> = hosts.iter().map(|host| dns(host)).collect();
         let alt = extend(|e| e.with_subject_alt_name(false, &GeneralNames::from_slice(&names)));
@@ -1013,27 +1013,61 @@ fn the_comparisons_of_a_validation_are_bounded() {
         }
     }
 
-    // A directory name is the comparisons of its attributes: one relative distinguished
-    // name of 511 attributes against the same is 511 by 511 and the three that go before,
-    // and of 512 is too many.
-    for (units, expected) in
-        [(511usize, CertPathReason::InvalidName), (512, CertPathReason::TooManyComparisons)]
-    {
-        ee.units = units;
-        let der = root.issue(&ee, 2, none);
-        let texts: Vec<String> = (0..units).map(|i| format!("unit {i:04}")).collect();
-        let mut scratch = Vec::new();
-        let base = NameBuilder::new_vec_backed(&mut scratch).with_common_name("EE");
-        let base = [GeneralSubtree::new(GeneralName::DirectoryName(
-            with_units(base, &texts).finish().unwrap(),
-        ))];
+    // A directory name is the comparisons of its attributes: the longest, of a common
+    // name and 31 relative distinguished names of 16 attributes, against a subtree of the
+    // same shape is 31 times 16 by 16, 283 for the octets sixteen times over and two more:
+    // 12,466, so 21 such subtrees are within the bound and 22 are not.
+    ee.units = 496;
+    let der = root.issue(&ee, 2, none);
+    ee.units = 0;
+    let texts: Vec<String> = (0..496).map(|i| format!("unit {i:04}")).collect();
+    for (count, expected) in [(21usize, None), (22, Some(CertPathReason::TooManyComparisons))] {
+        let mut scratches: Vec<Vec<u8>> = (0..count).map(|_| Vec::new()).collect();
+        let subtrees: Vec<_> = scratches
+            .iter_mut()
+            .map(|scratch| {
+                let base = NameBuilder::new_vec_backed(scratch).with_common_name("XX");
+                GeneralSubtree::new(GeneralName::DirectoryName(
+                    with_units(base, &texts).finish().unwrap(),
+                ))
+            })
+            .collect();
         let constraints = NameConstraints {
             permitted_subtrees: None,
-            excluded_subtrees: Some(GeneralSubtrees::from_slice(&base)),
+            excluded_subtrees: Some(GeneralSubtrees::from_slice(&subtrees)),
         };
-        assert_eq!(refusal(validate(&der, constraints)), (expected, 0), "{units}");
+        let result = validate(&der, constraints);
+        match expected {
+            None => assert_eq!(result, Ok(()), "{count}"),
+            Some(reason) => assert_eq!(refusal(result), (reason, 0), "{count}"),
+        }
     }
-    ee.units = 0;
+
+    // A directory name counts for its octets too: one value of 16 KiB against a subtree
+    // is 258 comparisons, so 1,016 subtrees are within the bound and 1,017 are not.
+    let long: &'static str = Box::leak(format!("{}y", " ".repeat(1 << 14)).into_boxed_str());
+    let der = root.issue(&Entity::new(long), 2, none);
+    for (count, expected) in [(1016usize, None), (1017, Some(CertPathReason::TooManyComparisons))] {
+        let mut scratches: Vec<Vec<u8>> = (0..count).map(|_| Vec::new()).collect();
+        let subtrees: Vec<_> = scratches
+            .iter_mut()
+            .enumerate()
+            .map(|(i, scratch)| {
+                let name =
+                    NameBuilder::new_vec_backed(scratch).with_common_name(&format!("x{i:05}"));
+                GeneralSubtree::new(GeneralName::DirectoryName(name.finish().unwrap()))
+            })
+            .collect();
+        let constraints = NameConstraints {
+            permitted_subtrees: None,
+            excluded_subtrees: Some(GeneralSubtrees::from_slice(&subtrees)),
+        };
+        let result = validate(&der, constraints);
+        match expected {
+            None => assert_eq!(result, Ok(()), "{count}"),
+            Some(reason) => assert_eq!(refusal(result), (reason, 0), "{count}"),
+        }
+    }
 
     // Sixty policies of a CA, each mapped, among mappings of policies it does not have:
     // each policy of the certificate under it is looked for in all of the mappings, once

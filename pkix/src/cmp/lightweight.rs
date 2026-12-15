@@ -144,8 +144,10 @@ impl Transaction {
 
     /// The operation that `request` starts, for the side that answers it: checks the
     /// request as [`accept`](Self::accept) does, less the `recipNonce`, which a first
-    /// message has none to match, and draws this side's first nonce from `rng`. Whether
-    /// the transaction identifier is already in use is the caller's to know.
+    /// message has none to match, and draws this side's first nonce from `rng`. A request
+    /// is protected: the error message that may go without is an answer, and starts
+    /// nothing. Whether the transaction identifier is already in use is the caller's to
+    /// know.
     ///
     /// # Errors
     /// [`CMPError::Validation`] for a rule of RFC 9483 Section 3.5 the request breaks, or
@@ -153,6 +155,9 @@ impl Transaction {
     /// if `rng` fails.
     pub fn accept_request(request: &PKIMessage<'_>, rng: &mut dyn RNG) -> Result<Self, CMPError> {
         let peer_nonce = check_header(request)?;
+        if !request.is_protected() {
+            return Err(refused(PKIFailureInfo::badMessageCheck, "no protection"));
+        }
         let id = request.header().transaction_id.as_ref().map(OctetString::as_bytes);
         let transaction_id = PeerValue::new(id.unwrap_or_default())
             .ok_or(refused(PKIFailureInfo::badDataFormat, "the transactionID is too long"))?;

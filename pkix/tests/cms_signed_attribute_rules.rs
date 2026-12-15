@@ -111,6 +111,18 @@ fn a_second_signing_time_is_refused() {
     let two = message(&tsa, cms_oid::ID_DATA, Some(two));
     assert_eq!(signing_time(&two), Err(repeated()));
     assert_eq!(verified(&tsa, &two), [Err(repeated()), Err(repeated())]);
+
+    // "A signing-time attribute MUST have a single attribute value", a Time.
+    let values = [tlv(0x17, b"261215093000Z"), tlv(0x17, b"261215093001Z")].concat();
+    let two_values = vec![attribute(&cms_oid::ID_SIGNING_TIME, &values)];
+    let two_values = message(&tsa, cms_oid::ID_DATA, Some(two_values));
+    let count = || CMSError::AttributeValueCount;
+    assert_eq!(signing_time(&two_values), Err(count()));
+    assert_eq!(verified(&tsa, &two_values), [Err(count()), Err(count())]);
+    let no_time = vec![attribute(&cms_oid::ID_SIGNING_TIME, &tlv(0x04, b"261215093000Z"))];
+    let no_time = message(&tsa, cms_oid::ID_DATA, Some(no_time));
+    assert!(matches!(signing_time(&no_time), Err(CMSError::ASN1(_))));
+    assert!(matches!(verified(&tsa, &no_time), [Err(CMSError::ASN1(_)), Err(CMSError::ASN1(_))]));
 }
 
 #[test]
