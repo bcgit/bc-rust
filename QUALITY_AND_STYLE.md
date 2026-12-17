@@ -185,7 +185,8 @@ subsequent calls can be made to this object (as opposed to the usual pattern of 
 very little) object state to track and return errors about.
 
 Any struct that holds sensitive data must keep it in a `bouncycastle_utils::secret::Secret<T>` field (or in a
-`KeyMaterial`, which is built on it, or in a `SecretVec` where the length is known only at run time), so that it is
+`KeyMaterial`, which is built on it, or in a `KeyMaterialVec` or `SecretVec` where the length is known only at run
+time), so that it is
 zeroized on drop and redacted from `Debug` and `Display`.
 
 Every private key type implements `Debug`, which `core::traits::PrivateKey` requires, and it is always
@@ -211,8 +212,9 @@ in its `lib.rs` and neither the crate nor the sub-module ever `pub use`s anythin
 bypass the notice.
 
 What a one-shot returns that is secret, it returns in a container that wipes itself: a `KeyMaterial<N>` where the
-library can say what the bytes are (a derived key, a shared secret), a `Secret<[u8; N]>` or, for a length known only
-at run time, a `SecretVec` where it cannot (an unwrapped or transported key). Not a `Vec<u8>` or a bare array, and a
+library can say what the bytes are (a derived key, a shared secret), a `Secret<[u8; N]>` where it cannot (an
+unwrapped or transported key), and for a length known only at run time a `KeyMaterialVec` or a `SecretVec` on the
+same division. Not a `Vec<u8>` or a bare array, and a
 derivation takes the keying material it derives from as `KeyMaterialTrait`, not as `&[u8]`. Plaintext is not a
 secret in this sense.
 

@@ -31,6 +31,10 @@ criterion.workspace = true
 
 # scrypt's allocating-path tests; `scrypt_scrypt_caller_memory_tests` runs with and without `alloc`.
 [[test]]
+name = "hkdf_key_material_vec_tests"
+required-features = ["alloc"]
+
+[[test]]
 name = "scrypt_scrypt_tests"
 required-features = ["alloc"]
 

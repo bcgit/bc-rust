@@ -51,6 +51,10 @@ name = "final_bytes_tests"
 required-features = ["alloc"]
 
 [[test]]
+name = "key_material_vec_tests"
+required-features = ["alloc"]
+
+[[test]]
 name = "secret_vec_tests"
 required-features = ["alloc"]
 

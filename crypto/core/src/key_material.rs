@@ -82,7 +82,8 @@ pub type KeyMaterial256 = KeyMaterial<32>;
 pub type KeyMaterial512 = KeyMaterial<64>;
 
 /// A helper class used across the bc-rust.test library to hold bytes-like key material.
-/// See [`KeyMaterial`] for for details, such as constructors.
+/// See [`KeyMaterial`] for for details, such as constructors, and `KeyMaterialVec` for the
+/// implementor whose buffer is on the heap.
 #[allow(private_bounds)]
 pub trait KeyMaterialTrait: KeyMaterialInternalTrait {
     /// Loads the provided data into a new KeyMaterial of the specified type.
@@ -148,7 +149,8 @@ pub trait KeyMaterialTrait: KeyMaterialInternalTrait {
     fn ref_to_bytes_mut(&mut self) -> Result<&mut [u8], KeyMaterialError>;
 
     /// The size of the internal buffer; ie the largest key that this instance can hold.
-    /// Equivalent to the <KEY_LEN> constant param this object was created with.
+    /// For a [`KeyMaterial`], the <KEY_LEN> constant param; for a `KeyMaterialVec`, the capacity
+    /// it was made with.
     fn capacity(&self) -> usize;
 
     /// Length of the key material in bytes.
@@ -840,6 +842,375 @@ impl fmt::Debug for SecretVec {
 impl fmt::Display for SecretVec {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("<redacted>")
+    }
+}
+
+/// [`KeyMaterial`] with its buffer on the heap, for a key whose length is known only at run
+/// time: the output of a KDF asked for as many bytes as a message is long, say. It implements
+/// [`KeyMaterialTrait`] under the rules [`KeyMaterial`] follows, so it goes wherever a
+/// `&dyn KeyMaterialTrait` does.
+///
+/// The capacity is fixed when it is made and the buffer is never reallocated, so there is one
+/// copy of the key, zeroized when it is dropped.
+///
+/// Only available with the `alloc` feature.
+#[cfg(feature = "alloc")]
+pub struct KeyMaterialVec {
+    /// As long as the capacity; the key is its first `key_len` bytes.
+    buf: SecretVec,
+    key_len: Secret<usize>,
+    key_type: KeyType,
+    security_strength: SecurityStrength,
+    allow_hazardous_operations: bool,
+}
+
+/// A clone never carries an open hazardous-operations window, as for [`KeyMaterial`].
+#[cfg(feature = "alloc")]
+impl Clone for KeyMaterialVec {
+    fn clone(&self) -> Self {
+        let mut buf = SecretVec::new(self.buf.len());
+        buf.copy_from_slice(&self.buf);
+        Self {
+            buf,
+            key_len: self.key_len.clone(),
+            key_type: self.key_type,
+            security_strength: self.security_strength,
+            allow_hazardous_operations: false,
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl KeyMaterialVec {
+    /// An empty instance (key_len = 0, key_type = Zeroized) that can hold `capacity` bytes.
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            buf: SecretVec::new(capacity),
+            key_len: Secret::new(),
+            key_type: KeyType::Zeroized,
+            security_strength: SecurityStrength::None,
+            allow_hazardous_operations: false,
+        }
+    }
+
+    /// `len` random bytes from `rng`, tagged [`KeyType::CryptographicRandom`]; as
+    /// [`Self::from_rng_as_type`].
+    pub fn from_rng(rng: &mut (impl RNG + ?Sized), len: usize) -> Result<Self, KeyMaterialError> {
+        Self::from_rng_as_type(rng, len, KeyType::CryptographicRandom)
+    }
+
+    /// `len` random bytes from `rng`, tagged `key_type` at the lesser of the RNG's strength and
+    /// what `len` bytes can carry, as [`KeyMaterial::from_rng_as_type`]; a `len` of 0 comes back
+    /// [`KeyType::Zeroized`] without consulting the RNG.
+    ///
+    /// # Errors
+    /// [`KeyMaterialError::GenericError`] if the RNG fails or writes fewer than `len` bytes. The
+    /// bytes are one request, so a `len` above what the RNG gives in one (2^16 bytes for an
+    /// SP 800-90A DRBG) is such a failure.
+    pub fn from_rng_as_type(
+        rng: &mut (impl RNG + ?Sized),
+        len: usize,
+        key_type: KeyType,
+    ) -> Result<Self, KeyMaterialError> {
+        let mut key = Self::new(len);
+        if len == 0 {
+            return Ok(key);
+        }
+
+        do_hazardous_operations(&mut key, |key| {
+            rng.next_bytes_exact_out(key.ref_to_bytes_mut()?)
+                .map_err(|_| KeyMaterialError::GenericError("RNG failed."))?;
+            key.set_key_len(len)?;
+            key.set_key_type(key_type)?;
+            // Mutants note: at equal strengths both arms of the min give the same value, so
+            // `<` -> `<=` in `min` is an equivalent mutant.
+            key.set_security_strength(*min(
+                &rng.security_strength(),
+                &SecurityStrength::from_bytes(len),
+            ))
+        })?;
+        Ok(key)
+    }
+
+    /// `source` as a key of type [`KeyType::Unknown`], or [`KeyType::Zeroized`] if it is all
+    /// zero, with a capacity of its length.
+    pub fn from_bytes(source: &[u8]) -> Self {
+        Self::from_bytes_as_type(source, KeyType::Unknown)
+    }
+
+    /// `source` as a key of `key_type`, with a capacity of its length, typed and given its
+    /// strength as [`KeyMaterial::from_bytes_as_type`] does: an all-zero `source` is
+    /// [`KeyType::Zeroized`].
+    pub fn from_bytes_as_type(source: &[u8], key_type: KeyType) -> Self {
+        let mut key = Self::new(source.len());
+        key.buf.copy_from_slice(source);
+        *key.key_len = source.len();
+        key.key_type = if ct::ct_eq_zero_bytes(source) { KeyType::Zeroized } else { key_type };
+        // As `set_bytes_as_type`: a SharedSecret's producer states its strength, and every
+        // other typed key is worth its length.
+        if key.key_type > KeyType::Unknown && key.key_type != KeyType::SharedSecret {
+            key.security_strength = SecurityStrength::from_bits(source.len() * 8);
+        }
+        key
+    }
+
+    /// A copy of `other`, with its type and strength and a capacity of its length.
+    pub fn from_key(other: &(impl KeyMaterialTrait + ?Sized)) -> Self {
+        let mut key = Self::new(other.key_len());
+        key.buf.copy_from_slice(other.ref_to_bytes());
+        *key.key_len = other.key_len();
+        key.key_type = other.key_type();
+        key.security_strength = other.security_strength();
+        key
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl KeyMaterialTrait for KeyMaterialVec {
+    fn set_bytes_as_type(
+        &mut self,
+        source: &[u8],
+        key_type: KeyType,
+    ) -> Result<(), KeyMaterialError> {
+        let allowed_hazardous_operations = self.allow_hazardous_operations;
+
+        if source.len() > self.capacity() {
+            return Err(KeyMaterialError::InputDataLongerThanKeyCapacity);
+        }
+
+        let new_key_type = if !allowed_hazardous_operations && ct::ct_eq_zero_bytes(source) {
+            KeyType::Zeroized
+        } else {
+            key_type
+        };
+
+        self.buf[..source.len()].copy_from_slice(source);
+        *self.key_len = source.len();
+        self.key_type = new_key_type;
+
+        do_hazardous_operations(self, |s| {
+            // As for `KeyMaterial`: a SharedSecret's producer states its strength, and every
+            // other typed key is worth its length.
+            if new_key_type <= KeyType::Unknown || new_key_type == KeyType::SharedSecret {
+                s.set_security_strength(SecurityStrength::None)?;
+            } else {
+                s.set_security_strength(SecurityStrength::from_bits(source.len() * 8))?;
+            }
+            Ok(())
+        })?;
+
+        if new_key_type == KeyType::Zeroized {
+            Err(KeyMaterialError::ActingOnZeroizedKey)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn ref_to_bytes(&self) -> &[u8] {
+        &self.buf[..*self.key_len]
+    }
+
+    fn ref_to_bytes_mut(&mut self) -> Result<&mut [u8], KeyMaterialError> {
+        if !self.allow_hazardous_operations {
+            return Err(KeyMaterialError::HazardousOperationNotPermitted);
+        }
+        Ok(&mut self.buf)
+    }
+
+    fn capacity(&self) -> usize {
+        self.buf.len()
+    }
+
+    fn key_len(&self) -> usize {
+        *self.key_len
+    }
+
+    fn set_key_len(&mut self, key_len: usize) -> Result<(), KeyMaterialError> {
+        if key_len > self.capacity() {
+            return Err(KeyMaterialError::InvalidLength);
+        }
+
+        if key_len <= *self.key_len {
+            // Truncation is always allowed.
+            self.security_strength =
+                *min(&self.security_strength, &SecurityStrength::from_bits(key_len * 8));
+
+            if key_len == 0 {
+                self.key_type = KeyType::Zeroized;
+            }
+
+            *self.key_len = key_len;
+
+            Ok(())
+        } else {
+            if !self.allow_hazardous_operations {
+                return Err(KeyMaterialError::HazardousOperationNotPermitted);
+            }
+            *self.key_len = key_len;
+            Ok(())
+        }
+    }
+
+    fn key_type(&self) -> KeyType {
+        self.key_type
+    }
+
+    fn set_key_type(&mut self, key_type: KeyType) -> Result<(), KeyMaterialError> {
+        if !self.allow_hazardous_operations {
+            match self.key_type {
+                KeyType::Zeroized => return Err(KeyMaterialError::ActingOnZeroizedKey),
+                // CryptographicRandom can be safely converted to anything.
+                KeyType::CryptographicRandom => {}
+                current if current != key_type => {
+                    return Err(KeyMaterialError::HazardousOperationNotPermitted);
+                }
+                _ => { /* No change */ }
+            }
+        }
+
+        self.key_type = key_type;
+        if key_type <= KeyType::Unknown || key_type == KeyType::SharedSecret {
+            self.security_strength = SecurityStrength::None;
+        }
+        Ok(())
+    }
+
+    fn security_strength(&self) -> SecurityStrength {
+        self.security_strength
+    }
+
+    fn set_security_strength(
+        &mut self,
+        strength: SecurityStrength,
+    ) -> Result<(), KeyMaterialError> {
+        if strength > self.security_strength && !self.allow_hazardous_operations {
+            return Err(KeyMaterialError::HazardousOperationNotPermitted);
+        };
+
+        if self.key_type <= KeyType::Unknown && strength > SecurityStrength::None {
+            return Err(KeyMaterialError::SecurityStrength(
+                "BytesLowEntropy keys cannot have a security strength other than None.",
+            ));
+        }
+
+        // The same refusals, with the same messages, as `KeyMaterial`'s.
+        let (least_len, refusal) = match strength {
+            SecurityStrength::None => (0, ""),
+            SecurityStrength::_112bit => {
+                (14, "Security strength cannot be higher than key length.")
+            }
+            SecurityStrength::_128bit => {
+                (16, "Security strength cannot be larger than key length.")
+            }
+            SecurityStrength::_192bit => {
+                (24, "Security strength cannot be larger than key length.")
+            }
+            SecurityStrength::_256bit => {
+                (32, "Security strength cannot be larger than key length.")
+            }
+        };
+        if self.key_len() < least_len {
+            return Err(KeyMaterialError::SecurityStrength(refusal));
+        }
+
+        self.security_strength = strength;
+
+        Ok(())
+    }
+
+    fn is_full_entropy(&self) -> bool {
+        match self.key_type {
+            KeyType::CryptographicRandom
+            | KeyType::Seed
+            | KeyType::MACKey
+            | KeyType::SymmetricCipherKey
+            | KeyType::SharedSecret => true,
+            KeyType::Zeroized | KeyType::Unknown => false,
+        }
+    }
+
+    fn zeroize(&mut self) {
+        self.buf.zeroize();
+        self.key_len.zeroize();
+        self.key_type = KeyType::Zeroized;
+        self.security_strength = SecurityStrength::None;
+    }
+
+    fn equals(&self, other: &dyn KeyMaterialTrait) -> bool {
+        if self.key_len() != other.key_len() {
+            return false;
+        }
+        ct::ct_eq_bytes(self.ref_to_bytes(), other.ref_to_bytes())
+    }
+
+    fn truncate(self, into: &mut dyn KeyMaterialTrait) {
+        into.zeroize();
+
+        let bytes_to_copy = *min(&*self.key_len, &into.capacity());
+
+        do_hazardous_operations(into, |into| {
+            into.ref_to_bytes_mut()?[..bytes_to_copy]
+                .copy_from_slice(&self.ref_to_bytes()[..bytes_to_copy]);
+
+            into.set_key_len(bytes_to_copy)?;
+            into.set_key_type(self.key_type)?;
+            into.set_security_strength(*min(
+                &self.security_strength(),
+                &SecurityStrength::from_bytes(bytes_to_copy),
+            ))?;
+
+            Ok(())
+        })
+        // Infallible, as `KeyMaterial::truncate` is: the strength is capped at what
+        // `bytes_to_copy` bytes carry, and a Zeroized or Unknown source has strength None.
+        .expect("truncate's metadata is consistent by construction");
+    }
+}
+
+/// Constant-time in the key bytes, and blind to type and strength, as for [`KeyMaterial`].
+#[cfg(feature = "alloc")]
+impl PartialEq for KeyMaterialVec {
+    fn eq(&self, other: &Self) -> bool {
+        self.equals(other)
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl Eq for KeyMaterialVec {}
+
+/// Prints the metadata and never the key.
+#[cfg(feature = "alloc")]
+impl fmt::Display for KeyMaterialVec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self, f)
+    }
+}
+
+/// Prints the metadata and never the key.
+#[cfg(feature = "alloc")]
+impl fmt::Debug for KeyMaterialVec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "KeyMaterialVec<{}>{{ len: {}, key_type: {:?}, security_strength: {:?} }}",
+            self.capacity(),
+            *self.key_len,
+            self.key_type,
+            self.security_strength
+        )
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl KeyMaterialInternalTrait for KeyMaterialVec {
+    fn allows_hazardous_operations(&self) -> bool {
+        self.allow_hazardous_operations
+    }
+    fn allow_hazardous_operations(&mut self) {
+        self.allow_hazardous_operations = true;
+    }
+    fn drop_hazardous_operations(&mut self) {
+        self.allow_hazardous_operations = false;
     }
 }
 
