@@ -433,8 +433,9 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
   multiply, divide or unexpected call.
 - `rsa-ct-stack.yml`: two checks of `crypto/modexp`'s `rsa` module, on the runner's stable toolchain. `dev_scripts/check_rsa_ct.sh`
   with valgrind runs `dev_scripts/rsa_ct_harness` (the Montgomery setup over a secret modulus, the checked
-  CRT and a key constructor's congruences; the last two through the module's `ct_harness`, which exists
-  only under `--cfg bouncycastle_rsa_ct_harness`) under memcheck with the key undefined, with controls that must
+  CRT, a key constructor's congruences and the check of a private exponent `d` against the key; the last three
+  through the module's `ct_harness`, which exists only under `--cfg bouncycastle_rsa_ct_harness`) under
+  memcheck with the key undefined, with controls that must
   be reported. `dev_scripts/check_rsa_stack.sh` runs `dev_scripts/rsa_stack_harness`, which paints the stack, runs
   each private-key operation and searches what it used for the key and what was derived from it. The second is
   sized by measurement for an x86-64 release build, so a new compiler that lays frames out deeper fails it: that

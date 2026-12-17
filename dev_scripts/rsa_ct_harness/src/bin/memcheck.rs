@@ -11,9 +11,12 @@
 //!   context          `MontgomeryContext::for_secret_modulus` over an undefined modulus
 //!   crt              `RSA2048::crt_exp` with p, q, dP, dQ and qInv undefined
 //!   import           `RSA2048::crt_congruences` with p, q, dP, dQ and qInv undefined
+//!   exponent         `RSA2048::private_exponent_congruences` with the key's components and d
+//!                    undefined
 //!   control-context  `for_public_modulus`, which is variable time, over the same modulus
 //!   control-crt      `crt`, then a branch on its result, which is computed from the key
 //!   control-import   `import`, then a branch on its verdicts
+//!   control-exponent `exponent`, then a branch on its verdict
 use bouncycastle_modexp::rsa::RSA2048;
 use bouncycastle_modexp::rsa::ct_harness::{PrivateKeyEngine, token};
 use bouncycastle_modexp::rsa::RSAPrivateComponents;
@@ -118,6 +121,23 @@ fn undefined_key() -> RSAPrivateComponents<RSA2048> {
     sk
 }
 
+/// The key's private exponent, undefined, as limbs: computed from the key while it is still
+/// defined, by `private_exponent_be_out`, which is not constant time and is not under test.
+fn undefined_exponent() -> [u64; 32] {
+    let sk =
+        RSAPrivateComponents::<RSA2048>::from_crt_components(&P, &Q, &D_P, &D_Q, &Q_INV, 65537)
+            .unwrap();
+    let mut be = [0u8; 256];
+    sk.private_exponent_be_out(&mut be).unwrap();
+    let mut d = [0u64; 32];
+    for (limb, bytes) in d.iter_mut().zip(be.rchunks_exact(8)) {
+        *limb = u64::from_be_bytes(bytes.try_into().unwrap());
+    }
+    // SAFETY: `d` is 256 bytes of `u64`.
+    unsafe { make_undefined(d.as_mut_ptr().cast(), 256) };
+    d
+}
+
 fn input() -> [u64; 32] {
     let mut x = [0u64; 32];
     x[0] = 0x0123_4567_89ab_cdef;
@@ -164,8 +184,30 @@ fn main() {
                 black_box(());
             }
         }
+        "exponent" => {
+            let sk = undefined_key();
+            let d = undefined_exponent();
+            // The verdict is not turned into a `bool`, as `import`'s are not.
+            let _ = black_box(RSA2048::private_exponent_congruences(
+                black_box(&sk),
+                black_box(&d),
+                token(),
+            ));
+        }
+        "control-exponent" => {
+            let sk = undefined_key();
+            let d = undefined_exponent();
+            if RSA2048::private_exponent_congruences(black_box(&sk), black_box(&d), token())
+                .to_bool()
+            {
+                black_box(());
+            }
+        }
         _ => {
-            panic!("usage: memcheck context|crt|import|control-context|control-crt|control-import")
+            panic!(
+                "usage: memcheck context|crt|import|exponent|control-context|control-crt|\
+                 control-import|control-exponent"
+            )
         }
     }
 }

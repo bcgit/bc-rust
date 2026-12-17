@@ -417,6 +417,16 @@ macro_rules! scan_size {
             black_box(&kept);
             scan.clean("clone (key)", &secrets);
 
+            // The private exponent an encoding carries beside the components, computed and
+            // checked: d is a secret as well.
+            let mut d: Box<[u8; K_LEN]> = Box::new([0u8; K_LEN]);
+            scan.run(|| components.private_exponent_be_out(&mut *d)).unwrap();
+            let mut with_d = secrets.clone();
+            push_integer(&mut with_d, "d", &limbs_of(&*d));
+            scan.clean("private_exponent_be_out", &with_d);
+            scan.run(|| components.check_private_exponent_be(&*d)).unwrap();
+            scan.clean("check_private_exponent_be", &with_d);
+
             // Signing. The representative that was signed is the signature under the public
             // key, and the CRT over it must give the signature back.
             let mut sig: Box<[u8; K_LEN]> = Box::new([0u8; K_LEN]);

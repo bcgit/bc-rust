@@ -120,6 +120,48 @@ fn inverts_e_mod_prime_minus_1<const HALF: usize>(
     ok
 }
 
+/// RFC 8017 §3.2's condition on the private exponent `d` of the first representation, for a
+/// key pair held in the second: "a positive integer less than n satisfying e * d == 1 (mod
+/// \lambda(n))". `\lambda(n)` is `LCM(p - 1, q - 1)`, so the congruence holds exactly when
+/// `e * d == 1` modulo `p - 1` and modulo `q - 1`, which need no LCM: `d` is reduced modulo each
+/// and the residue checked as [`crt_congruences`] checks `dP` and `dQ`. No `d` of zero satisfies
+/// them, `p - 1` being more than 1, so that is "positive" checked too.
+///
+/// `p` and `q` are odd, which the caller has checked. Constant time in the key and in `d`, as
+/// [`crt_congruences`] is: the residues come from bit-serial reductions, every comparison is over
+/// every limb, and the verdicts are combined without a branch.
+pub(in crate::rsa) fn private_exponent_congruences<const HALF: usize, const HALF2: usize>(
+    p: &[u64; HALF],
+    q: &[u64; HALF],
+    n: &[u64; HALF2],
+    e: u64,
+    d: &[u64; HALF2],
+) -> Condition<u64> {
+    const { assert!(HALF2 == 2 * HALF, "the double width HALF2 must be 2 * HALF") };
+    let (mut d_minus_n, borrow) = nat::sub(d, n);
+    let below_n = Condition::<u64>::from_lsb(borrow);
+    zeroize_in_place(&mut d_minus_n);
+    below_n
+        & wide_inverts_e_mod_prime_minus_1::<HALF, HALF2>(d, e, p)
+        & wide_inverts_e_mod_prime_minus_1::<HALF, HALF2>(d, e, q)
+}
+
+/// Whether `e * d == 1 (mod (prime - 1))` for a `d` twice the width of the odd `prime`.
+fn wide_inverts_e_mod_prime_minus_1<const HALF: usize, const HALF2: usize>(
+    d: &[u64; HALF2],
+    e: u64,
+    prime: &[u64; HALF],
+) -> Condition<u64> {
+    // `prime` is odd, so clearing its lowest bit subtracts 1.
+    let mut prime_minus_1 = *prime;
+    prime_minus_1[0] &= !1;
+    let mut residue = reduce_wide::<HALF2, HALF>(d, &prime_minus_1);
+    let ok = inverts_e_mod_prime_minus_1(&residue, e, prime);
+    zeroize_in_place(&mut prime_minus_1);
+    zeroize_in_place(&mut residue);
+    ok
+}
+
 /// Whether `x == 1`, over every limb.
 fn is_one<const N: usize>(x: &[u64; N]) -> Condition<u64> {
     let mut diff = x[0] ^ 1;

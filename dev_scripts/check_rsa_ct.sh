@@ -14,11 +14,14 @@
 #   of the output, which is all of RSASP1 and RSADP below the range check of their input.
 # - import: the size's `crt_congruences` at RSA-2048 with p, q, dP, dQ and qInv undefined:
 #   the three congruences a private key's constructor and decoder check of its components.
+# - exponent: the size's `private_exponent_congruences` at RSA-2048 with the five components
+#   and d undefined: `RSAPrivateComponents::check_private_exponent_be`'s check that a d an
+#   encoding carries belongs to the key.
 #
-# All three must be clean. The three controls must be reported, so that a memcheck that reports
+# All four must be clean. The four controls must be reported, so that a memcheck that reports
 # nothing is noticed: the variable-time `for_public_modulus` over the same undefined modulus, a
 # branch on what `crt_exp` returns, which shows that the key it ran over was undefined, and a
-# branch on the congruences' verdicts.
+# branch on the congruences' verdicts and on the exponent's.
 #
 # Not covered: key generation and `RSAPrivateComponents::validate`, which are not constant time
 # and do not claim to be; the range and parity checks a constructor makes of its components
@@ -39,13 +42,14 @@ if ! command -v valgrind >/dev/null; then
 fi
 rm -rf target
 RUSTFLAGS="--cfg bouncycastle_rsa_ct_harness" cargo build --release --bin memcheck
-for mode in context crt import control-context control-crt control-import; do
+for mode in context crt import exponent control-context control-crt control-import control-exponent; do
     rc=0
     valgrind -q --malloc-fill=0x00 --error-exitcode=9 target/release/memcheck "$mode" >"target/memcheck-$mode.log" 2>&1 || rc=$?
     case "$mode:$rc" in
         control-context:9) echo "ok   memcheck control-context: the variable-time setup is reported" ;;
         control-crt:9)     echo "ok   memcheck control-crt: the branch on the result is reported" ;;
         control-import:9)  echo "ok   memcheck control-import: the branch on the verdicts is reported" ;;
+        control-exponent:9) echo "ok   memcheck control-exponent: the branch on the verdict is reported" ;;
         control-*)         echo "FAIL memcheck $mode: exit $rc, nothing was reported where something must be, so a clean run proves nothing"
                            status=1 ;;
         *:0) echo "ok   memcheck $mode: nothing depends on the key" ;;

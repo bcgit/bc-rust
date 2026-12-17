@@ -601,6 +601,78 @@ impl<K: RSASigningSize> RSAPrivateComponents<K> {
         }
         K::validate_key_pair(self, rng, crate::rsa::size::sealed::EngineToken::new())
     }
+
+    /// The private exponent `d = e^-1 mod LCM(p - 1, q - 1)` of FIPS 186-5 Appendix A.1.1
+    /// criterion 3(b), as `K::K_LEN` big-endian bytes into `out`, which is zeroized first and left
+    /// so on an error. Returns `K::K_LEN`.
+    ///
+    /// The key is the CRT components, and nothing here signs with `d`; this is for an encoding
+    /// that carries it beside them, such as RFC 8017 Appendix A.1.2's `RSAPrivateKey`. Of the
+    /// private exponents that invert `e`, it is the one below the LCM, which is what FIPS 186-5
+    /// key generation produces and SP 800-56B Rev. 2 validation expects.
+    ///
+    /// # Errors
+    /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    ///
+    /// Not constant time in the key, as key generation is not: it divides by `GCD(p - 1, q - 1)`
+    /// and reduces modulo `e` with ordinary integer arithmetic. The stack it used is wiped, but
+    /// `out` holds a secret: give it a buffer that wipes itself, a
+    /// [`Secret`](bouncycastle_utils::secret::Secret).
+    pub fn private_exponent_be_out(&self, out: &mut K::Modulus) -> Result<usize, SignatureError> {
+        out.as_mut().fill(0);
+        if !self.is_filled() {
+            return Err(KeyMaterialError::ActingOnZeroizedKey.into());
+        }
+        let result =
+            K::private_exponent_be(self, out, crate::rsa::size::sealed::EngineToken::new());
+        if result.is_err() {
+            out.as_mut().fill(0);
+        }
+        result.map(|()| K::K_LEN)
+    }
+
+    /// Checks that `d`, `K::K_LEN` big-endian bytes, is a private exponent of this key pair:
+    /// RFC 8017 §3.2's "positive integer less than n satisfying e * d == 1 (mod \lambda(n))",
+    /// `\lambda(n)` being `LCM(p - 1, q - 1)`. That is any of the `d` an encoding that carries
+    /// one beside the CRT components may hold (RFC 8017 Appendix A.1.2's `RSAPrivateKey`), not
+    /// only [`Self::private_exponent_be_out`]'s, the least: a key generator may have computed
+    /// it modulo `(p - 1) * (q - 1)` instead.
+    ///
+    /// # Errors
+    /// [`SignatureError::DecodingError`] if `d` is not one;
+    /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    ///
+    /// Constant time in the key and in `d`, unlike [`Self::private_exponent_be_out`]: `d` is
+    /// reduced modulo `p - 1` and `q - 1` bit-serially, as the constructor reduces to check `dP`
+    /// and `dQ`, and the stack the check used is wiped.
+    pub fn check_private_exponent_be(&self, d: &K::Modulus) -> Result<(), SignatureError> {
+        if !self.is_filled() {
+            return Err(KeyMaterialError::ActingOnZeroizedKey.into());
+        }
+        // The constructor's wipe: the check runs the constructor's arithmetic, `reduce_wide`
+        // and `mul_u64_mod` at the same widths.
+        let _wipe =
+            WipeStackBelowScaledOnDrop::<K::Limbs, KEY_STACK_PER_LIMB, KEY_STACK_FIXED>::new();
+        if self.is_private_exponent_in_own_frame(d) {
+            Ok(())
+        } else {
+            Err(SignatureError::DecodingError("d is not a private exponent of the key pair"))
+        }
+    }
+
+    /// The verdict of [`Self::check_private_exponent_be`]. Never inlined, so that the copy of
+    /// `d` and the residues it leaves lie below its caller's frame, where the wipe reaches them.
+    #[inline(never)]
+    fn is_private_exponent_in_own_frame(&self, d: &K::Modulus) -> bool {
+        let mut limbs = Secret::<K::Limbs>::new();
+        *limbs = K::limbs_from_be_bytes(d);
+        K::private_exponent_congruences(self, &limbs, crate::rsa::size::sealed::EngineToken::new())
+            .to_bool()
+    }
 }
 
 impl<K: RSASize> RSAPrivateComponents<K> {

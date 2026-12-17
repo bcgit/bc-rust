@@ -24,6 +24,7 @@
 //! uses; and the `MontgomeryContext` built over each candidate is the constant-time construction
 //! `rsa_core::rsasp1` builds over the secret primes on every signature.
 
+use crate::rsa::codec::be_bytes_from_limbs;
 use crate::rsa::keys::{RSAPrivateComponents, RSAPublicComponents};
 use crate::rsa::modexp::{MontgomeryContext, check_widths, mod_pow, mul_mod, reduce_wide};
 use crate::rsa::size::{RSASigningSize, RSASize};
@@ -613,13 +614,15 @@ fn primes_too_close<const N: usize>(p: &[u64; N], q: &[u64; N]) -> bool {
     too_close
 }
 
-/// FIPS 186-5 Appendix A.1.1 criterion 3(a) on the `d` of criterion 3(b): whether
-/// `d = e^-1 mod LCM(p - 1, q - 1)` exceeds `2^(nlen/2)`, `nlen/2` being `64 * HALF`. `e` has an
-/// inverse modulo `p - 1` and modulo `q - 1`, which is the caller's to have established.
-fn private_exponent_exceeds_half<const HALF: usize, const HALF2: usize>(
+/// FIPS 186-5 Appendix A.1.1 criterion 3(b)'s private exponent, `d = e^-1 mod LCM(p - 1,
+/// q - 1)`, from `p - 1` and `q - 1`, into `d`; false, with `d` untouched, if `e` has no inverse
+/// modulo the LCM. The LCM is `(p - 1) * ((q - 1) / GCD(p - 1, q - 1))`, which fits the
+/// `HALF2` limbs of a modulus.
+fn private_exponent_from_primes_minus_1<const HALF: usize, const HALF2: usize>(
     p_minus_1: &[u64; HALF],
     q_minus_1: &[u64; HALF],
     e: u64,
+    d: &mut [u64; HALF2],
 ) -> bool {
     let mut lcm = Secret::<[u64; HALF2]>::new();
     {
@@ -629,10 +632,27 @@ fn private_exponent_exceeds_half<const HALF: usize, const HALF2: usize>(
         zeroize_in_place(&mut g);
         zeroize_in_place(&mut q_minus_1_over_g);
     }
-    let mut d = Secret::<[u64; HALF2]>::new();
     match inverse_of_e_mod(&lcm, e) {
-        Some(inverse) => *d = inverse,
-        None => return false,
+        Some(mut inverse) => {
+            *d = inverse;
+            zeroize_in_place(&mut inverse);
+            true
+        }
+        None => false,
+    }
+}
+
+/// FIPS 186-5 Appendix A.1.1 criterion 3(a) on the `d` of criterion 3(b): whether
+/// `d = e^-1 mod LCM(p - 1, q - 1)` exceeds `2^(nlen/2)`, `nlen/2` being `64 * HALF`. `e` has an
+/// inverse modulo `p - 1` and modulo `q - 1`, which is the caller's to have established.
+fn private_exponent_exceeds_half<const HALF: usize, const HALF2: usize>(
+    p_minus_1: &[u64; HALF],
+    q_minus_1: &[u64; HALF],
+    e: u64,
+) -> bool {
+    let mut d = Secret::<[u64; HALF2]>::new();
+    if !private_exponent_from_primes_minus_1::<HALF, HALF2>(p_minus_1, q_minus_1, e, &mut d) {
+        return false;
     }
     let d_high = &d[HALF..];
     let d_low = &d[..HALF];
@@ -737,6 +757,57 @@ where
         return Err(SignatureError::DecodingError("the private exponent is not above 2^(nBits/2)"));
     }
     // Step 7: the CRT components, by the key's constructor.
+    Ok(())
+}
+
+/// The private exponent of the key pair `sk` holds, `d = e^-1 mod LCM(p - 1, q - 1)` (FIPS 186-5
+/// Appendix A.1.1 criterion 3(b)), as `BYTES` big-endian bytes into `out`, for an encoding that
+/// carries `d` beside the CRT components (RFC 8017 Appendix A.1.2's `RSAPrivateKey`). `out` is
+/// left zero on an error. `HALF2` is `2 * HALF` and `BYTES` is `8 * HALF2`.
+///
+/// Not constant time in the key, as key generation is not: the same GCD and division run over
+/// `p - 1` and `q - 1`.
+pub(in crate::rsa) fn private_exponent_be<
+    K,
+    const HALF: usize,
+    const HALF2: usize,
+    const BYTES: usize,
+>(
+    sk: &RSAPrivateComponents<K>,
+    out: &mut [u8; BYTES],
+) -> Result<(), SignatureError>
+where
+    K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
+{
+    let verdict = private_exponent_be_in_own_frame::<K, HALF, HALF2, BYTES>(sk, out);
+    // Key generation's wipe: this is criterion 3's computation over the primes, which key
+    // generation makes too.
+    wipe_stack_below_scaled::<[u64; HALF2], KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED>();
+    verdict
+}
+
+/// The work of [`private_exponent_be`]. Never inlined, so that what it leaves lies below its
+/// caller's frame, where `wipe_stack_below_scaled` reaches it.
+#[inline(never)]
+fn private_exponent_be_in_own_frame<K, const HALF: usize, const HALF2: usize, const BYTES: usize>(
+    sk: &RSAPrivateComponents<K>,
+    out: &mut [u8; BYTES],
+) -> Result<(), SignatureError>
+where
+    K: RSASigningSize + RSASize<HalfLimbs = [u64; HALF], Limbs = [u64; HALF2]>,
+{
+    let mut p_minus_1 = Secret::<[u64; HALF]>::new();
+    *p_minus_1 = sub_u64(sk.p(), 1);
+    let mut q_minus_1 = Secret::<[u64; HALF]>::new();
+    *q_minus_1 = sub_u64(sk.q(), 1);
+    let mut d = Secret::<[u64; HALF2]>::new();
+    // `e` has its inverses modulo `p - 1` and `q - 1`, dP and dQ, which the key's constructor
+    // checked (RFC 8017 §3.2's congruences), and so one modulo their LCM.
+    if !private_exponent_from_primes_minus_1::<HALF, HALF2>(&p_minus_1, &q_minus_1, sk.e(), &mut d)
+    {
+        return Err(SignatureError::DecodingError("e has no inverse modulo LCM(p - 1, q - 1)"));
+    }
+    *out = be_bytes_from_limbs::<HALF2, BYTES>(&d);
     Ok(())
 }
 

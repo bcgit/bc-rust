@@ -1,7 +1,9 @@
 //! The modulus size as a type; described on [`RSASize`].
 
 use crate::rsa::codec::{be_bytes_from_limbs, limbs_from_be_bytes};
-use crate::rsa::keygen::{crt_from_primes, keygen_as, keygen_from_rng, validate_key_pair};
+use crate::rsa::keygen::{
+    crt_from_primes, keygen_as, keygen_from_rng, private_exponent_be, validate_key_pair,
+};
 use crate::rsa::keys::{
     RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, modulus_strength,
 };
@@ -479,6 +481,22 @@ impl sealed::PrivateKeyEngine for RSA2048 {
         validate_key_pair::<Self, 16, 32, 33>(sk, rng)
     }
 
+    fn private_exponent_be(
+        sk: &RSAPrivateComponents<Self>,
+        out: &mut Self::Modulus,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        private_exponent_be::<Self, 16, 32, 256>(sk, out)
+    }
+
+    fn private_exponent_congruences(
+        sk: &RSAPrivateComponents<Self>,
+        d: &Self::Limbs,
+        _: sealed::EngineToken,
+    ) -> Condition<u64> {
+        rsa_core::private_exponent_congruences::<16, 32>(sk.p(), sk.q(), sk.n(), sk.e(), d)
+    }
+
     fn crt_from_primes(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -600,6 +618,22 @@ impl sealed::PrivateKeyEngine for RSA3072 {
         _: sealed::EngineToken,
     ) -> Result<(), SignatureError> {
         validate_key_pair::<Self, 24, 48, 49>(sk, rng)
+    }
+
+    fn private_exponent_be(
+        sk: &RSAPrivateComponents<Self>,
+        out: &mut Self::Modulus,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        private_exponent_be::<Self, 24, 48, 384>(sk, out)
+    }
+
+    fn private_exponent_congruences(
+        sk: &RSAPrivateComponents<Self>,
+        d: &Self::Limbs,
+        _: sealed::EngineToken,
+    ) -> Condition<u64> {
+        rsa_core::private_exponent_congruences::<24, 48>(sk.p(), sk.q(), sk.n(), sk.e(), d)
     }
 
     fn crt_from_primes(
@@ -725,6 +759,22 @@ impl sealed::PrivateKeyEngine for RSA4096 {
         validate_key_pair::<Self, 32, 64, 65>(sk, rng)
     }
 
+    fn private_exponent_be(
+        sk: &RSAPrivateComponents<Self>,
+        out: &mut Self::Modulus,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        private_exponent_be::<Self, 32, 64, 512>(sk, out)
+    }
+
+    fn private_exponent_congruences(
+        sk: &RSAPrivateComponents<Self>,
+        d: &Self::Limbs,
+        _: sealed::EngineToken,
+    ) -> Condition<u64> {
+        rsa_core::private_exponent_congruences::<32, 64>(sk.p(), sk.q(), sk.n(), sk.e(), d)
+    }
+
     fn crt_from_primes(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -848,6 +898,22 @@ impl sealed::PrivateKeyEngine for RSA8192 {
         validate_key_pair::<Self, 64, 128, 129>(sk, rng)
     }
 
+    fn private_exponent_be(
+        sk: &RSAPrivateComponents<Self>,
+        out: &mut Self::Modulus,
+        _: sealed::EngineToken,
+    ) -> Result<(), SignatureError> {
+        private_exponent_be::<Self, 64, 128, 1024>(sk, out)
+    }
+
+    fn private_exponent_congruences(
+        sk: &RSAPrivateComponents<Self>,
+        d: &Self::Limbs,
+        _: sealed::EngineToken,
+    ) -> Condition<u64> {
+        rsa_core::private_exponent_congruences::<64, 128>(sk.p(), sk.q(), sk.n(), sk.e(), d)
+    }
+
     fn crt_from_primes(
         p: &Self::HalfLimbs,
         q: &Self::HalfLimbs,
@@ -934,6 +1000,23 @@ pub(in crate::rsa) mod sealed {
             rng: &mut dyn RNG,
             token: EngineToken,
         ) -> Result<(), SignatureError>;
+        /// `d = e^-1 mod LCM(p - 1, q - 1)` of the key pair `sk` holds, big-endian into `out`;
+        /// [`RSAPrivateComponents::private_exponent_be_out`] is the way to it. Not constant time
+        /// in the key, as key generation is not.
+        fn private_exponent_be(
+            sk: &RSAPrivateComponents<Self>,
+            out: &mut Self::Modulus,
+            token: EngineToken,
+        ) -> Result<(), SignatureError>;
+        /// Whether `d` is a private exponent of the key pair `sk` holds, RFC 8017 §3.2: `0 < d <
+        /// n` and `e * d == 1 (mod LCM(p - 1, q - 1))`;
+        /// [`RSAPrivateComponents::check_private_exponent_be`] is the way to it. Constant time
+        /// in the key and in `d`.
+        fn private_exponent_congruences(
+            sk: &RSAPrivateComponents<Self>,
+            d: &Self::Limbs,
+            token: EngineToken,
+        ) -> Condition<u64>;
         /// `dP`, `dQ` and `qInv` of the key pair with the odd primes `p` and `q` and the public
         /// exponent `e`; `Err(DecodingError)` if `e` has no inverse modulo `p - 1` or `q - 1`.
         /// Not constant time in the primes, as key generation is not.
