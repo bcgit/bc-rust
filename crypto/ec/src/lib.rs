@@ -239,6 +239,7 @@ pub mod ecdsa;
 pub(crate) mod ed;
 pub mod hazmat;
 pub mod inverse_vartime;
+mod point_format;
 pub mod prelude;
 mod rng_draw;
 pub mod sm2;
@@ -247,3 +248,4 @@ pub mod x448;
 
 pub use curves::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 pub use ed::{ed448, ed25519};
+pub use point_format::PointFormat;

@@ -5,8 +5,10 @@
 
 use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
 use bouncycastle_digest::sha2::{SHA256, SHA384};
-use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
-use bouncycastle_ec::{P256, P384};
+use bouncycastle_ec::curve::Curve;
+use bouncycastle_ec::eccdh::ECCDHPublicKey;
+use bouncycastle_ec::ecdsa::{ECDSACurve, ECDSAPrivateKey, ECDSAPublicKey};
+use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, PointFormat, Secp256K1};
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, SIG_LEN};
 use bouncycastle_modexp::rsa::{
     Conventional, RSA2048, RSA3072, RSAPrivateKey, RSAPublicKey, RSASSA_PKCS1_v1_5, RSASSA_PSS,
@@ -14,10 +16,10 @@ use bouncycastle_modexp::rsa::{
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{BitString, Null};
 use bouncycastle_pkix::x509::algorithms::{
-    ec_subject_public_key_info, ml_dsa_subject_public_key_info, rsa_pss_subject_public_key_info,
-    rsa_public_key_out, rsa_subject_public_key_info,
+    NamedCurve, SubjectPublicKey, ec_subject_public_key_info, ml_dsa_subject_public_key_info,
+    rsa_pss_subject_public_key_info, rsa_public_key_out, rsa_subject_public_key_info,
 };
-use bouncycastle_pkix::x509::{AlgorithmParameters, oid};
+use bouncycastle_pkix::x509::{AlgorithmParameters, SubjectPublicKeyInfo, oid};
 use bouncycastle_pqc::mldsa::{
     MLDSA44PublicKey, MLDSA65, MLDSA65_SIG_LEN, MLDSA65PrivateKey, MLDSA65PublicKey,
     MLDSA87PublicKey,
@@ -119,4 +121,90 @@ fn an_rsa_key_is_read_as_the_scheme_its_identifier_allows() {
         limited.public_key::<RSAPublicKey<RSASSA_PSS<RSA2048, SHA384, Conventional>>>(),
         Err(PKIXError::AlgorithmMismatch)
     );
+}
+
+/// OpenSSL 3's `ec -pubout -conv_form compressed` and `uncompressed` of one key on `C`: each
+/// is read as the same key, and the key is written as either by what it prefers.
+fn an_ec_key_in_both_forms<C, const PK_LEN: usize>(curve: &str)
+where
+    C: NamedCurve + ECDSACurve + Curve<PkUncompressed = [u8; PK_LEN]>,
+{
+    let file = |form: &str| {
+        let path = format!("{}/tests/spki_data/{curve}-{form}.der", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+    };
+    let (compressed_der, uncompressed_der) = (file("compressed"), file("uncompressed"));
+    let written = |spki: &SubjectPublicKeyInfo<'_>| {
+        let mut der = vec![0u8; spki.encoded_len().unwrap()];
+        spki.encode_out(&mut der).unwrap();
+        der
+    };
+
+    let from_compressed: ECDSAPublicKey<C, SHA256> =
+        SubjectPublicKeyInfo::from_der(&compressed_der).unwrap().public_key().unwrap();
+    let ecdsa: ECDSAPublicKey<C, SHA256> =
+        SubjectPublicKeyInfo::from_der(&uncompressed_der).unwrap().public_key().unwrap();
+    assert_eq!(from_compressed, ecdsa);
+    let eccdh: ECCDHPublicKey<C> =
+        SubjectPublicKeyInfo::from_der(&compressed_der).unwrap().public_key().unwrap();
+
+    // Uncompressed until told otherwise, whichever form the key was read from.
+    let mut scratch = [0xA5u8; PK_LEN];
+    assert_eq!(written(&from_compressed.to_spki(&mut scratch).unwrap()), uncompressed_der);
+    assert_eq!(written(&eccdh.to_spki(&mut scratch).unwrap()), uncompressed_der);
+
+    let ecdsa = ecdsa.with_point_format(PointFormat::Compressed);
+    let eccdh = eccdh.with_point_format(PointFormat::Compressed);
+    assert_eq!(written(&ecdsa.to_spki(&mut scratch).unwrap()), compressed_der);
+    assert_eq!(written(&eccdh.to_spki(&mut scratch).unwrap()), compressed_der);
+    // In a scratch of the compressed point's length, and not in one an octet shorter.
+    let len = C::PK_COMPRESSED_LEN;
+    assert_eq!(written(&ecdsa.to_spki(&mut scratch[..len]).unwrap()), compressed_der);
+    assert!(ecdsa.to_spki(&mut scratch[..len - 1]).is_err());
+    assert!(eccdh.to_spki(&mut scratch[..len - 1]).is_err());
+
+    let ecdsa = ecdsa.with_point_format(PointFormat::Uncompressed);
+    assert_eq!(written(&ecdsa.to_spki(&mut scratch).unwrap()), uncompressed_der);
+    assert!(ecdsa.to_spki(&mut scratch[..PK_LEN - 1]).is_err());
+}
+
+#[test]
+fn an_ec_key_is_written_compressed_or_uncompressed_as_it_prefers() {
+    an_ec_key_in_both_forms::<P256, 65>("p256");
+    an_ec_key_in_both_forms::<P384, 97>("p384");
+    an_ec_key_in_both_forms::<P521, 133>("p521");
+}
+
+/// A generated key on `C`, written compressed and read back, and its key identifier, which
+/// is the written point's.
+fn a_compressed_key_round_trips<C, const PK_LEN: usize>()
+where
+    C: NamedCurve + ECDSACurve + Curve<PkUncompressed = [u8; PK_LEN]>,
+{
+    let (pk, _) = ECDSAPrivateKey::<C, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
+    let compressed = pk.with_point_format(PointFormat::Compressed);
+    let (mut a, mut b) = ([0u8; PK_LEN], [0u8; PK_LEN]);
+    let short = compressed.to_spki(&mut a).unwrap();
+    let full = pk.to_spki(&mut b).unwrap();
+    assert_eq!(short.subject_public_key.data(), compressed.encode_compressed().as_ref());
+    assert_eq!(full.subject_public_key.data(), pk.encode().as_ref());
+    assert_eq!(short.algorithm, full.algorithm);
+    assert_eq!(short.public_key::<ECDSAPublicKey<C, SHA256>>().unwrap(), pk);
+    assert_eq!(short.public_key::<ECCDHPublicKey<C>>().unwrap().encode(), pk.encode());
+    assert_ne!(short.key_identifier(), full.key_identifier());
+    // The vec-backed form writes what the key prefers as well.
+    let mut grown = Vec::new();
+    let spki = compressed.to_spki_vec_backed(&mut grown).unwrap();
+    assert_eq!(spki.subject_public_key.data(), compressed.encode_compressed().as_ref());
+}
+
+#[test]
+fn a_compressed_key_round_trips_on_every_named_curve() {
+    a_compressed_key_round_trips::<P256, 65>();
+    a_compressed_key_round_trips::<P384, 97>();
+    a_compressed_key_round_trips::<P521, 133>();
+    a_compressed_key_round_trips::<Secp256K1, 65>();
+    a_compressed_key_round_trips::<Bp256r1, 65>();
+    a_compressed_key_round_trips::<Bp384r1, 97>();
+    a_compressed_key_round_trips::<Bp512r1, 129>();
 }

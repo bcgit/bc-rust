@@ -135,14 +135,14 @@
 //!
 //! | Key Object               | PK size on disk | PK size in memory | SK size on disk | SK size in memory |
 //! |--------------------------|-----------------|-------------------|-----------------|-------------------|
-//! | ECC CDH P-256            | 65              | 64                | 32              | 32                |
-//! | ECC CDH P-384            | 97              | 96                | 48              | 48                |
-//! | ECC CDH P-521            | 133             | 144               | 66              | 72                |
-//! | ECC CDH secp256k1        | 65              | 64                | 32              | 32                |
-//! | ECC CDH brainpoolP256r1  | 65              | 64                | 32              | 32                |
-//! | ECC CDH brainpoolP384r1  | 97              | 96                | 48              | 48                |
-//! | ECC CDH brainpoolP512r1  | 129             | 128               | 64              | 64                |
-//! | ECC CDH curveSM2         | 65              | 64                | 32              | 32                |
+//! | ECC CDH P-256            | 65              | 72                | 32              | 32                |
+//! | ECC CDH P-384            | 97              | 104               | 48              | 48                |
+//! | ECC CDH P-521            | 133             | 152               | 66              | 72                |
+//! | ECC CDH secp256k1        | 65              | 72                | 32              | 32                |
+//! | ECC CDH brainpoolP256r1  | 65              | 72                | 32              | 32                |
+//! | ECC CDH brainpoolP384r1  | 97              | 104               | 48              | 48                |
+//! | ECC CDH brainpoolP512r1  | 129             | 136               | 64              | 64                |
+//! | ECC CDH curveSM2         | 65              | 72                | 32              | 32                |
 //!
 //! Peak stack usage of each operation, in bytes, as the deepest frame chain from the
 //! `mem_usage_benches` harness's `measure` wrapper down (its own frame, which holds what the

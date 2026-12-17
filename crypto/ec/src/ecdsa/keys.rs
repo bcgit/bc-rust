@@ -1,5 +1,6 @@
 //! The ECDSA key types; the docs are on [`ECDSAPrivateKey`].
 
+use crate::PointFormat;
 use crate::curve::{
     DECODE_STACK_FIXED, DECODE_STACK_PER_LIMB, ENCODE_STACK_FIXED, ENCODE_STACK_PER_LIMB,
     KEYGEN_STACK_FIXED, KEYGEN_STACK_PER_LIMB, SecretScalar, keygen_scalar_into,
@@ -64,7 +65,7 @@ impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     pub fn pub_key(&self) -> Result<ECDSAPublicKey<C, H>, SignatureError> {
         self.check_filled()?;
         let (x, y) = public_point_wiped::<C>(&self.d);
-        Ok(ECDSAPublicKey { x, y, _hash: PhantomData })
+        Ok(ECDSAPublicKey { x, y, format: PointFormat::Uncompressed, _hash: PhantomData })
     }
 
     /// The wrapped scalar, for this module's own signers to compute with.
@@ -149,17 +150,41 @@ where
 /// An ECDSA public key for `ECDSA<C, H>`: FIPS 186-5 Section 6.2's `Q = [d]G`, stored as
 /// affine coordinates. Encoded as SEC 1 Section 2.3.3's uncompressed `04 || X || Y`,
 /// `C::PK_UNCOMPRESSED_LEN` bytes, the same under every hash; the compressed form is also
-/// accepted on decode.
+/// accepted on decode, and is what [`encode_compressed`](Self::encode_compressed) gives. The
+/// key carries which of the two it prefers to be written as ([`PointFormat`]), which is no
+/// part of the key: two keys that differ only in it are equal.
 pub struct ECDSAPublicKey<C: ECDSACurve, H: ECDSAHash> {
     pub(in crate::ecdsa) x: C::Fe,
     pub(in crate::ecdsa) y: C::Fe,
+    format: PointFormat,
     _hash: PhantomData<H>,
 }
 
 impl<C: ECDSACurve, H: ECDSAHash> ECDSAPublicKey<C, H> {
     /// The same key under another hash, for verifying what was signed with it.
     pub fn with_hash<H2: ECDSAHash>(self) -> ECDSAPublicKey<C, H2> {
-        ECDSAPublicKey { x: self.x, y: self.y, _hash: PhantomData }
+        ECDSAPublicKey { x: self.x, y: self.y, format: self.format, _hash: PhantomData }
+    }
+
+    /// The form the key prefers its point to be written in, by an encoding that has the
+    /// choice: [`PointFormat::Uncompressed`] unless
+    /// a copy made by [`with_point_format`](Self::with_point_format) says otherwise.
+    pub fn point_format(&self) -> PointFormat {
+        self.format
+    }
+
+    /// A copy of the key that prefers its point to be written in `format`, this one left as
+    /// it was. The copy differs in nothing else: not in the key, its own encoding, or what it
+    /// is equal to. What is derived from the written key does change with it: a key
+    /// identifier is a hash of the point as written, so an authority key identifier is taken
+    /// from the issuer's certificate and not from its key written again.
+    pub fn with_point_format(&self, format: PointFormat) -> Self {
+        Self { format, ..*self }
+    }
+
+    /// The key as SEC 1 Section 2.3.3's compressed point, `C::PK_COMPRESSED_LEN` bytes.
+    pub fn encode_compressed(&self) -> C::PkCompressed {
+        C::encode_compressed(&self.x, &self.y)
     }
 }
 
@@ -184,7 +209,7 @@ where
         let (x, y) = C::decode(bytes).ok_or(KeyDecodingError(
             "invalid or out-of-range SEC 1 point encoding for the curve",
         ))?;
-        Ok(Self { x, y, _hash: PhantomData })
+        Ok(Self { x, y, format: PointFormat::Uncompressed, _hash: PhantomData })
     }
 }
 

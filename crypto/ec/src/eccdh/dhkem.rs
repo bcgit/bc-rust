@@ -328,10 +328,10 @@ where
     /// refuses such a key.
     fn pk(sk: &ECCDHPrivateKey<C>) -> ECCDHPublicKey<C> {
         if !sk.is_filled() {
-            return ECCDHPublicKey { x: C::Fe::ZERO, y: C::Fe::ZERO };
+            return ECCDHPublicKey::at(C::Fe::ZERO, C::Fe::ZERO);
         }
         let (x, y) = public_point_wiped::<C>(sk.scalar());
-        ECCDHPublicKey { x, y }
+        ECCDHPublicKey::at(x, y)
     }
 
     /// Section 4.1: the DH output is "the x-coordinate of the resulting elliptic curve point",
@@ -373,7 +373,7 @@ where
         }
         let (x, y) = C::decode(pkm)
             .ok_or(KEMError::DecodingError("invalid or out-of-range point for the curve"))?;
-        Ok(ECCDHPublicKey { x, y })
+        Ok(ECCDHPublicKey::at(x, y))
     }
 }
 
@@ -542,7 +542,7 @@ where
     ) -> Result<ECDHKEMDecapsulator<'k, C>, KEMError> {
         self.check_filled()?;
         let (x, y) = public_point_wiped::<C>(self.scalar());
-        Ok(ECDHKEMDecapsulator { sk: self, pk: ECCDHPublicKey { x, y } })
+        Ok(ECDHKEMDecapsulator { sk: self, pk: ECCDHPublicKey::at(x, y) })
     }
 }
 
@@ -594,6 +594,6 @@ where
         self.check_filled()?;
         // pk(skR), which AuthDecap binds into the secret.
         let (x, y) = public_point_wiped::<C>(self.scalar());
-        C::auth_decap_out(enc, self, &ECCDHPublicKey { x, y }, pk_s, ss)
+        C::auth_decap_out(enc, self, &ECCDHPublicKey::at(x, y), pk_s, ss)
     }
 }

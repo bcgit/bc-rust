@@ -105,7 +105,7 @@ mod ecdsa {
     use bouncycastle_ec::curve::Curve;
     use bouncycastle_ec::eccdh::ECCDHPublicKey;
     use bouncycastle_ec::ecdsa::{ECDSACurve, ECDSAHash, ECDSAPublicKey};
-    use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
+    use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, PointFormat, Secp256K1};
 
     use crate::PKIXError;
     use crate::asn1::{BitString, OID};
@@ -163,9 +163,8 @@ mod ecdsa {
     }
 
     /// The `SubjectPublicKeyInfo` of an EC public key on `C`: `id-ecPublicKey` with the
-    /// `namedCurve` as its parameters, and `point`, the key's SEC 1 encoding (what
-    /// `ECDSAPublicKey::encode` gives, uncompressed), as the key (RFC 5480 Sections 2.1.1
-    /// and 2.2).
+    /// `namedCurve` as its parameters, and `point`, the key's SEC 1 point, compressed or
+    /// uncompressed, as the key (RFC 5480 Sections 2.1.1 and 2.2).
     ///
     /// # Errors
     /// [`PKIXError::ASN1`] if `point` is empty.
@@ -181,8 +180,23 @@ mod ecdsa {
         })
     }
 
+    /// The compressed point at the front of `scratch`.
+    fn compressed_into<C: Curve>(
+        point: C::PkCompressed,
+        scratch: &mut [u8],
+    ) -> Result<&[u8], PKIXError> {
+        let point = point.as_ref();
+        let Some(out) = scratch.get_mut(..point.len()) else {
+            let kind = crate::asn1::ErrorKind::InsufficientSize { required: point.len() };
+            return Err(crate::asn1::Error::new(kind, 0).into());
+        };
+        out.copy_from_slice(point);
+        Ok(out)
+    }
+
     /// `id-ecPublicKey` with `C` as the `namedCurve` (RFC 5480 Section 2.1.1: "implicitCurve
-    /// and specifiedCurve MUST NOT be used in PKIX"), and the key a SEC 1 point on it.
+    /// and specifiedCurve MUST NOT be used in PKIX"), and the key a SEC 1 point on it, in
+    /// the form the key prefers ([`PointFormat`]): uncompressed unless it was told otherwise.
     impl<C, H, const PK_LEN: usize> SubjectPublicKey for ECDSAPublicKey<C, H>
     where
         C: NamedCurve + ECDSACurve + Curve<PkUncompressed = [u8; PK_LEN]>,
@@ -203,7 +217,11 @@ mod ecdsa {
             &self,
             scratch: &'s mut [u8],
         ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
-            ec_subject_public_key_info::<C>(encoded_into(self, scratch)?)
+            let point = match self.point_format() {
+                PointFormat::Uncompressed => encoded_into(self, scratch)?,
+                PointFormat::Compressed => compressed_into::<C>(self.encode_compressed(), scratch)?,
+            };
+            ec_subject_public_key_info::<C>(point)
         }
     }
 
@@ -228,7 +246,11 @@ mod ecdsa {
             &self,
             scratch: &'s mut [u8],
         ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
-            ec_subject_public_key_info::<C>(encoded_into(self, scratch)?)
+            let point = match self.point_format() {
+                PointFormat::Uncompressed => encoded_into(self, scratch)?,
+                PointFormat::Compressed => compressed_into::<C>(self.encode_compressed(), scratch)?,
+            };
+            ec_subject_public_key_info::<C>(point)
         }
     }
 }

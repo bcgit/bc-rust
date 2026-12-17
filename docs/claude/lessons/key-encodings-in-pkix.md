@@ -37,3 +37,6 @@ that taught, as mechanics:
   worse default. The preference is on the key, in `pqc`, as BC Java has it, so that code generic
   over `ExportablePrivateKey` honours it; the ASN.1 that expresses it is `pkix`'s. All three
   forms are read.
+- **An EC public key's point is written as the key prefers too** (`PointFormat` in `ec`,
+  uncompressed by default, whichever form the key was read from), in a `SubjectPublicKeyInfo`.
+  The public key inside an `ECPrivateKey` stays uncompressed.

@@ -185,13 +185,13 @@
 //!
 //! | Key Object            | PK size on disk | PK size in memory | SK size on disk | SK size in memory |
 //! |------------------------|-----------------|--------------------|------------------|--------------------|
-//! | ECDSA P-256            | 65              | 64                 | 32               | 32                 |
-//! | ECDSA P-384            | 97              | 96                 | 48               | 48                 |
-//! | ECDSA P-521            | 133             | 144                | 66               | 72                 |
-//! | ECDSA secp256k1        | 65              | 64                 | 32               | 32                 |
-//! | ECDSA brainpoolP256r1  | 65              | 64                 | 32               | 32                 |
-//! | ECDSA brainpoolP384r1  | 97              | 96                 | 48               | 48                 |
-//! | ECDSA brainpoolP512r1  | 129             | 128                | 64               | 64                 |
+//! | ECDSA P-256            | 65              | 72                 | 32               | 32                 |
+//! | ECDSA P-384            | 97              | 104                | 48               | 48                 |
+//! | ECDSA P-521            | 133             | 152                | 66               | 72                 |
+//! | ECDSA secp256k1        | 65              | 72                 | 32               | 32                 |
+//! | ECDSA brainpoolP256r1  | 65              | 72                 | 32               | 32                 |
+//! | ECDSA brainpoolP384r1  | 97              | 104                | 48               | 48                 |
+//! | ECDSA brainpoolP512r1  | 129             | 136                | 64               | 64                 |
 //!
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`; the
 //! "on disk" sizes are the curve's `PK_UNCOMPRESSED_LEN`/`SCALAR_LEN`. P-521's odd numbers come from its 521-bit
