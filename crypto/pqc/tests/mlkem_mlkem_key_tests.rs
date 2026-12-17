@@ -19,6 +19,39 @@ mod mlkem_key_tests {
     };
     use bouncycastle_rng::DefaultRNG;
 
+    /// The expanded keys through the same suite as the keys they are made from.
+    #[test]
+    fn core_framework_tests_expanded_keys() {
+        use bouncycastle_core_test_framework::kem::TestFrameworkKEMKeys;
+        use bouncycastle_pqc::mlkem::{
+            MLKEM768PrivateKeyExpanded, MLKEM768PublicKeyExpanded, MLKEM1024PrivateKeyExpanded,
+            MLKEM1024PublicKeyExpanded,
+        };
+
+        let tf = TestFrameworkKEMKeys::new();
+
+        tf.test_keys::<MLKEM512PublicKeyExpanded, MLKEM512PrivateKeyExpanded, MLKEM512_PK_LEN, MLKEM512_SK_LEN>(
+            || {
+                let (pk, sk) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default())?;
+                Ok(((&pk).into(), (&sk).into()))
+            },
+        );
+
+        tf.test_keys::<MLKEM768PublicKeyExpanded, MLKEM768PrivateKeyExpanded, MLKEM768_PK_LEN, MLKEM768_SK_LEN>(
+            || {
+                let (pk, sk) = MLKEM768PrivateKey::generate(&mut DefaultRNG::default())?;
+                Ok(((&pk).into(), (&sk).into()))
+            },
+        );
+
+        tf.test_keys::<MLKEM1024PublicKeyExpanded, MLKEM1024PrivateKeyExpanded, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN>(
+            || {
+                let (pk, sk) = MLKEM1024PrivateKey::generate(&mut DefaultRNG::default())?;
+                Ok(((&pk).into(), (&sk).into()))
+            },
+        );
+    }
+
     #[test]
     fn core_framework_tests() {
         use bouncycastle_core_test_framework::kem::TestFrameworkKEMKeys;
