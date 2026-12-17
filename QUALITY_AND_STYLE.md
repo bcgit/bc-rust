@@ -37,14 +37,19 @@ meant to be held as `dyn` -- the hash, XOF, cipher, MAC, KEM and signature worke
 `&mut dyn`.
 
 A key in a `crypto/*` crate encodes as raw bytes of a fixed length, through `core`'s `PrivateKey<N>` and `PublicKey<N>`.
-Every ASN.1 structure is `pkix`'s: a certificate's or a message's, and also the ones that go inside a
-`PrivateKeyInfo`'s `privateKey` or a `SubjectPublicKeyInfo`'s key (`ECPrivateKey`, `RSAPrivateKey`, `RSAPublicKey`),
-which `pkix` builds from the key's raw encoding and components. So is every binding of an algorithm to a protocol (CMS,
-X.509, CMP), each behind a feature. A `crypto/*` crate has no DER reader or writer and no protocol layer; the one
-exception is a structure that is the algorithm's own output (`ec::ecdsa::der`, ECDSA's `Ecdsa-Sig-Value`). A key made of
-other keys follows the same rule: its raw encoding is its components' raw encodings one after another, and where a
-specification gives it another serialization (RFC 10073's composite keys, which hold an `RSAPrivateKey` or an
-`ECPrivateKey`), that serialization is `pkix`'s, and the key's docs say that its own encoding is not the specification's.
+Every ASN.1 structure is `pkix`'s: a certificate's or a message's, and also the ones that go inside a `PrivateKeyInfo`'s
+`privateKey` or a `SubjectPublicKeyInfo`'s key (`ECPrivateKey`, `RSAPrivateKey`, `RSAPublicKey`), which `pkix` builds
+from the key's raw encoding and components. So is every binding of an algorithm to a protocol (CMS, X.509, CMP), each
+behind a feature. A `crypto/*` crate has no DER reader or writer and no protocol layer; the one exception is a structure
+that is the algorithm's own output (`ec::ecdsa::der`, ECDSA's `Ecdsa-Sig-Value`). What a key may carry is a choice
+between representations its algorithm defines: an ML-DSA or ML-KEM private key has a seed and an expanded key, and holds
+which of them, or both, it prefers to be written as (`PreferredKeyFormat`, `both` unless it is told otherwise), which
+`pkix` reads when it writes the key; the key's own encoding does not change with it. A key made of other keys follows
+the same rule: its raw encoding is its components' raw encodings one after another. The exception is an ML-DSA
+component, which is its seed, as RFC 10073 carries it, the expanded key being unable to give the seed back; an ML-KEM
+component of a composite KEM is to be its seed likewise. Where a specification gives the key another serialization (RFC
+10073's composite keys, which hold an `RSAPrivateKey` or an `ECPrivateKey`), that serialization is `pkix`'s, and the
+key's docs say that its own encoding is not the specification's.
 
 The library in general is meant to serve both embedded systems as well as workstations and servers. In a no std, no
 alloc build everything that is not a static lives on the stack, which warrants particular attention to memory hygiene. A Claude

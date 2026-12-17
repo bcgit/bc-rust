@@ -5,22 +5,20 @@
 
 use std::process::{Command, Output};
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
 use bouncycastle_pkix::asn1::Int;
 use bouncycastle_pkix::operator::KeySigner;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
+use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
 use bouncycastle_pkix::pkcs12::{
     BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_MAC, PKCS12_PBMAC1, PKCS12Error,
     PKCS12Password, SafeContents, SafeContentsBuilder, SafeContentsInfo,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
-use bouncycastle_pkix::x509::oid::ID_ML_DSA_65;
-use bouncycastle_pkix::x509::{
-    AlgorithmIdentifier, CertificateBuilder, NameBuilder, Time, Validity,
-};
-use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
+use bouncycastle_pkix::x509::{CertificateBuilder, NameBuilder, Time, Validity};
+use bouncycastle_pqc::mldsa::{MLDSA65, MLDSA65PrivateKey, MLDSATrait};
 use bouncycastle_rng::DefaultRNG;
 
 const PASSWORD: &str = "pässwörd";
@@ -43,7 +41,7 @@ fn bc_java(args: &[&str]) -> Option<Output> {
     Some(Command::new("java").args(["-cp", &classpath, source]).args(args).output().expect("java"))
 }
 
-/// A key store with an ML-DSA-65 key, as its seed (RFC 9881 Section 6), and its
+/// A key store with an ML-DSA-65 key, as its seed and expanded key (RFC 9881 Section 6), and its
 /// certificate.
 fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
     let mut rng = DefaultRNG::default();
@@ -63,10 +61,8 @@ fn ml_dsa_store(pbmac1: bool) -> Vec<u8> {
     )
     .sign(KeySigner::new(&sk, &mut rng).unwrap())
     .unwrap();
-    let mut private_key = [0u8; 34];
-    private_key[..2].copy_from_slice(&[0x80, 0x20]);
-    private_key[2..].copy_from_slice(seed.ref_to_bytes());
-    let key = PrivateKeyInfo::new(AlgorithmIdentifier::new(ID_ML_DSA_65), &private_key);
+    let mut private_key = vec![0u8; MLDSA65PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
+    let key = sk.to_private_key_info(&mut private_key).unwrap();
 
     let password = PKCS12Password::new(PASSWORD).unwrap();
     let attributes = BagAttributes::none().with_friendly_name("signer").with_local_key_id(&[7]);

@@ -30,3 +30,10 @@ that taught, as mechanics:
   stripping on writing was exercised.
 - **Code taken out of someone's open pull request lands as its own commit under their name**, ahead
   of the work built on it, and their pull request then drops its copy.
+- **ML-DSA and ML-KEM keys are written in the form the key prefers,** which is `both`, the seed
+  and the expanded key, until `set_preferred_format` says `SeedOnly` or `ExpandedKey`, and the
+  expanded key where the key holds no seed. RFC 9881 and RFC 9935 recommend the seed alone;
+  there are readers that take only an expanded key, and a file some of them cannot read is the
+  worse default. The preference is on the key, in `pqc`, as BC Java has it, so that code generic
+  over `ExportablePrivateKey` honours it; the ASN.1 that expresses it is `pkix`'s. All three
+  forms are read.

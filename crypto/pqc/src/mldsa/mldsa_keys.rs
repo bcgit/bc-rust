@@ -1,3 +1,4 @@
+use crate::PreferredKeyFormat;
 use crate::key_id::fmt_private_key;
 use crate::mldsa::aux_functions::{expandA, expandS, power_2_round_vec};
 use crate::mldsa::matrix::{MatrixTrait, VectorTrait};
@@ -434,6 +435,8 @@ pub struct MLDSAPrivateKey<P: MLDSAParams> {
     t0_hat: P::VecK,
     // note: KeyMaterial is inherently Secret
     seed: Option<KeyMaterial<32>>,
+    // What the key prefers while it holds a seed; see `preferred_format`.
+    preferred_format: PreferredKeyFormat,
 }
 
 /// See the note on [`MLDSAPublicKey`]'s `Clone` for why this is not derived.
@@ -447,6 +450,7 @@ impl<P: MLDSAParams> Clone for MLDSAPrivateKey<P> {
             s2_hat: self.s2_hat.clone(),
             t0_hat: self.t0_hat,
             seed: self.seed.clone(),
+            preferred_format: self.preferred_format,
         }
     }
 }
@@ -475,6 +479,7 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
             s2_hat: Secret::new(),
             t0_hat: P::VecK::new(),
             seed: None,
+            preferred_format: PreferredKeyFormat::Both,
         }
     }
 
@@ -494,6 +499,7 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
         self.s2_hat.zeroize();
         self.t0_hat = P::VecK::new();
         self.seed = None;
+        self.preferred_format = PreferredKeyFormat::Both;
     }
 
     /// FIPS 204 Algorithm 6 (ML-DSA.KeyGen_internal) from `seed`, which the caller has checked:
@@ -558,6 +564,7 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
         self.s2_hat.ntt();
         self.t0_hat.ntt();
         self.seed = Some(seed.clone());
+        self.preferred_format = PreferredKeyFormat::Both;
 
         // 11: return (𝑝𝑘, 𝑠𝑘)
     }
@@ -632,6 +639,35 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
         out
     }
 
+    /// The form the key prefers to be written in, by an encoding that has the choice:
+    /// [`PreferredKeyFormat::Both`] for a key that holds its seed, unless
+    /// [`set_preferred_format`](Self::set_preferred_format) has said otherwise, and
+    /// [`PreferredKeyFormat::ExpandedKey`] for one that does not.
+    pub fn preferred_format(&self) -> PreferredKeyFormat {
+        match self.seed {
+            Some(_) => self.preferred_format,
+            None => PreferredKeyFormat::ExpandedKey,
+        }
+    }
+
+    /// Sets the form the key prefers to be written in. It changes nothing else: not the key,
+    /// its own encoding, or what it is equal to. A newly generated key prefers
+    /// [`PreferredKeyFormat::Both`] again.
+    ///
+    /// # Errors
+    /// [`SignatureError::EncodingError`] for a form with the seed in it, of a key that holds
+    /// no seed: the key cannot be written that way.
+    pub fn set_preferred_format(
+        &mut self,
+        format: PreferredKeyFormat,
+    ) -> Result<(), SignatureError> {
+        if self.seed.is_none() && format != PreferredKeyFormat::ExpandedKey {
+            return Err(SignatureError::EncodingError("the key holds no seed"));
+        }
+        self.preferred_format = format;
+        Ok(())
+    }
+
     /// Algorithm 25 skDecode(𝑠𝑘)
     /// Reverses the procedure skEncode.
     /// Input: Private key 𝑠𝑘 ∈ 𝔹32+32+64+32⋅((ℓ+𝑘)⋅bitlen (2𝜂)+𝑑𝑘).
@@ -655,6 +691,7 @@ impl<P: MLDSAParams> MLDSAPrivateKey<P> {
             s2_hat: Secret::new(),
             t0_hat: P::VecK::new(),
             seed: None,
+            preferred_format: PreferredKeyFormat::Both,
         };
         key.K.copy_from_slice(&sk[32..64]);
         let mut off = 128;

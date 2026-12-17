@@ -39,6 +39,7 @@
 #![forbid(unsafe_code)]
 #![forbid(missing_docs)]
 
+mod key_format;
 mod key_id;
 pub mod mldsa;
 pub mod mldsa_common;
@@ -48,3 +49,5 @@ pub mod mlkem_common;
 pub mod mlkem_lowmemory;
 pub mod prelude;
 pub mod slhdsa;
+
+pub use key_format::PreferredKeyFormat;

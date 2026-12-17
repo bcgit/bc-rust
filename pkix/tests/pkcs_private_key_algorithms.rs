@@ -10,9 +10,33 @@ use bouncycastle_pkix::asn1::{BitString, ErrorKind, Null};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
+use bouncycastle_pqc::PreferredKeyFormat;
 use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA65PrivateKey, MLDSA87PrivateKey};
 use bouncycastle_pqc::mlkem::{MLKEM512PrivateKey, MLKEM768PrivateKey, MLKEM1024PrivateKey};
 use bouncycastle_rng::DefaultRNG;
+
+/// The preference of an ML-DSA or an ML-KEM key, whose setters differ in their error.
+trait Preferring: ExportablePrivateKey + Clone {
+    fn preferred(&self) -> PreferredKeyFormat;
+    fn prefer(&mut self, format: PreferredKeyFormat) -> Result<(), ()>;
+}
+
+macro_rules! preferring {
+    ($($key:ty),*) => {$(
+        impl Preferring for $key {
+            fn preferred(&self) -> PreferredKeyFormat {
+                self.preferred_format()
+            }
+            fn prefer(&mut self, format: PreferredKeyFormat) -> Result<(), ()> {
+                self.set_preferred_format(format).map_err(|_| ())
+            }
+        }
+    )*};
+}
+preferring!(
+    MLDSA44PrivateKey, MLDSA65PrivateKey, MLDSA87PrivateKey, MLKEM512PrivateKey,
+    MLKEM768PrivateKey, MLKEM1024PrivateKey
+);
 
 fn data(name: &str) -> Vec<u8> {
     let path = format!("{}/tests/pkcs8_data/{name}.der", env!("CARGO_MANIFEST_DIR"));
@@ -35,12 +59,12 @@ fn info_of(kem: bool, private_key: &[u8]) -> PrivateKeyInfo<'_> {
     PrivateKeyInfo::new(AlgorithmIdentifier::new(algorithm), private_key)
 }
 
-/// The three forms of one example are one key. The key from the seed or from both is
-/// written as the seed form, and the key from the expanded form as that, each the octets
-/// it was read from.
+/// The three forms of one example are one key. The key from the seed or from both, which
+/// holds its seed, is written as the `both` form, and the key from the expanded form as
+/// that: each the octets of the RFC's example.
 fn the_examples_of<K, const SK_LEN: usize>(set: &str)
 where
-    K: ExportablePrivateKey + PrivateKey<SK_LEN> + PartialEq + core::fmt::Debug,
+    K: Preferring + PrivateKey<SK_LEN> + PartialEq + core::fmt::Debug,
 {
     let [seed_der, expanded_der, both_der] =
         ["seed", "expanded", "both"].map(|form| data(&format!("{set}-{form}")));
@@ -54,19 +78,61 @@ where
 
     let mut scratch = vec![0xA5u8; K::PRIVATE_KEY_INFO_SCRATCH_LEN];
     for (key, read) in
-        [(&from_seed, &seed_der), (&from_both, &seed_der), (&from_expanded, &expanded_der)]
+        [(&from_seed, &both_der), (&from_both, &both_der), (&from_expanded, &expanded_der)]
     {
         let info = key.to_private_key_info(&mut scratch).unwrap();
         let mut der = vec![0u8; info.encoded_len().unwrap()];
         info.encode_out(&mut der).unwrap();
         assert_eq!(&der, read);
     }
-    assert_eq!(K::PRIVATE_KEY_INFO_SCRATCH_LEN, expanded_info.private_key.as_bytes().len());
+    // Each form the key can be told to prefer: the octets of the RFC's examples. A key read
+    // from an expanded key has no seed, prefers the expanded key and is written as it.
+    assert_eq!(from_seed.preferred(), PreferredKeyFormat::Both);
+    assert_eq!(from_both.preferred(), PreferredKeyFormat::Both);
+    assert_eq!(from_expanded.preferred(), PreferredKeyFormat::ExpandedKey);
+    for key in [&from_seed, &from_both] {
+        for (form, read) in [
+            (PreferredKeyFormat::SeedOnly, &seed_der),
+            (PreferredKeyFormat::ExpandedKey, &expanded_der),
+            (PreferredKeyFormat::Both, &both_der),
+        ] {
+            let mut key = key.clone();
+            key.prefer(form).unwrap();
+            assert_eq!(key.preferred(), form);
+            scratch.fill(0xA5);
+            let info = key.to_private_key_info(&mut scratch).unwrap();
+            let len = info.private_key.as_bytes().len();
+            let mut der = vec![0u8; info.encoded_len().unwrap()];
+            info.encode_out(&mut der).unwrap();
+            assert_eq!(&der, read, "{form:?}");
+            assert!(scratch[len..].iter().all(|b| *b == 0), "{form:?}");
+            // In a scratch of its own length, and not in one an octet shorter, which is
+            // left cleared.
+            scratch.fill(0xA5);
+            assert!(key.to_private_key_info(&mut scratch[..len]).is_ok());
+            scratch.fill(0xA5);
+            let e = key.to_private_key_info(&mut scratch[..len - 1]).map(|_| ()).unwrap_err();
+            let PKIXError::ASN1(e) = e else { panic!("{e:?}") };
+            assert_eq!(e.kind(), &ErrorKind::InsufficientSize { required: len }, "{form:?}");
+            assert!(scratch[..len - 1].iter().all(|b| *b == 0), "{form:?}");
+            // The preference is no part of the key.
+            assert_eq!(&key, &from_seed);
+        }
+    }
+    // A key with no seed takes no form that has one, and keeps the one it had.
+    let mut no_seed = from_expanded.clone();
+    assert!(no_seed.prefer(PreferredKeyFormat::SeedOnly).is_err());
+    assert!(no_seed.prefer(PreferredKeyFormat::Both).is_err());
+    no_seed.prefer(PreferredKeyFormat::ExpandedKey).unwrap();
+    assert_eq!(no_seed.preferred(), PreferredKeyFormat::ExpandedKey);
+
+    let both_info = PrivateKeyInfo::from_der(&both_der).unwrap();
+    assert_eq!(K::PRIVATE_KEY_INFO_SCRATCH_LEN, both_info.private_key.as_bytes().len());
 
     // A scratch one octet short of the form written.
     for (key, len) in [
-        (&from_seed, seed_info.private_key.as_bytes().len()),
-        (&from_expanded, K::PRIVATE_KEY_INFO_SCRATCH_LEN),
+        (&from_seed, K::PRIVATE_KEY_INFO_SCRATCH_LEN),
+        (&from_expanded, expanded_info.private_key.as_bytes().len()),
     ] {
         let e = key.to_private_key_info(&mut scratch[..len - 1]).map(|_| ()).unwrap_err();
         let PKIXError::ASN1(e) = e else { panic!("{e:?}") };
@@ -167,20 +233,23 @@ fn what_is_refused() {
     assert_eq!(unfilled.to_private_key_info(&mut scratch).map(|_| ()).unwrap_err(), never);
 }
 
-/// A generated key holds its seed, is written as it and reads back as itself.
+/// A generated key holds its seed, is written as `both` and reads back as itself.
 #[test]
 fn generated_keys_round_trip() {
     let mut rng = DefaultRNG::default();
     let (_, sk) = MLDSA65PrivateKey::generate(&mut rng).unwrap();
-    let mut scratch = [0u8; 34];
+    let mut scratch = [0u8; MLDSA65PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
     let info = sk.to_private_key_info(&mut scratch).unwrap();
-    assert_eq!(info.private_key.as_bytes().len(), 34);
+    // SEQUENCE { OCTET STRING of 32, OCTET STRING of 4032 }.
+    assert_eq!(info.private_key.as_bytes().len(), 4 + 34 + 4 + 4032);
+    assert_eq!(info.private_key.as_bytes()[..6], [0x30, 0x82, 0x0F, 0xE6, 0x04, 0x20]);
     assert!(info.key::<MLDSA65PrivateKey>().unwrap() == sk);
 
     let (_, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
-    let mut scratch = [0u8; 66];
+    let mut scratch = [0u8; MLKEM768PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
     let info = sk.to_private_key_info(&mut scratch).unwrap();
     assert_eq!(info.private_key_algorithm.algorithm, oid::ID_ALG_ML_KEM_768);
+    assert_eq!(info.private_key.as_bytes().len(), 4 + 66 + 4 + 2400);
     assert!(info.key::<MLKEM768PrivateKey>().unwrap() == sk);
 }
 
@@ -294,17 +363,18 @@ fn forms_that_are_refused() {
 /// nothing at all after a refusal.
 #[test]
 fn the_scratch_is_cleared_first() {
-    let der = data("ml-dsa-44-seed");
+    let der = data("ml-dsa-44-expanded");
     let key: MLDSA44PrivateKey = PrivateKeyInfo::from_der(&der).unwrap().key().unwrap();
     let mut scratch = vec![0xA5u8; MLDSA44PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
     let written = key.to_private_key_info(&mut scratch).unwrap().private_key.as_bytes().len();
-    assert_eq!(written, 34);
+    assert_eq!(written, 2564);
+    assert_eq!(scratch.len(), 2564 + 38);
     assert!(scratch[written..].iter().all(|b| *b == 0));
 
     scratch.fill(0xA5);
     assert!(MLDSA44PrivateKey::zeroized().to_private_key_info(&mut scratch).is_err());
     assert!(scratch.iter().all(|b| *b == 0));
     scratch.fill(0xA5);
-    assert!(key.to_private_key_info(&mut scratch[..33]).is_err());
-    assert!(scratch[..33].iter().all(|b| *b == 0));
+    assert!(key.to_private_key_info(&mut scratch[..written - 1]).is_err());
+    assert!(scratch[..written - 1].iter().all(|b| *b == 0));
 }

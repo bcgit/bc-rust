@@ -1,3 +1,4 @@
+use crate::PreferredKeyFormat;
 use crate::key_id::fmt_private_key;
 use crate::mlkem::aux_functions::expandA;
 use crate::mlkem::matrix::MatrixTrait;
@@ -391,6 +392,8 @@ pub struct MLKEMPrivateKey<P: MLKEMParams> {
     pk_hash: [u8; 32],
     z: Secret<[u8; 32]>,
     seed_d: Option<Secret<[u8; 32]>>,
+    // What the key prefers while it holds a seed; see `preferred_format`.
+    preferred_format: PreferredKeyFormat,
 }
 
 impl<P: MLKEMParams> MLKEMPrivateKey<P> {
@@ -415,6 +418,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
             pk_hash: [0u8; 32],
             z: Secret::new(),
             seed_d: None,
+            preferred_format: PreferredKeyFormat::Both,
         }
     }
 
@@ -432,6 +436,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         self.pk_hash = [0u8; 32];
         self.z.zeroize();
         self.seed_d = None;
+        self.preferred_format = PreferredKeyFormat::Both;
     }
 
     /// FIPS 203 Algorithm 16 (ML-KEM.KeyGen_internal) from `seed`, (𝑑 ‖ 𝑧), which the caller has
@@ -449,6 +454,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         self.pk_hash = self.ek.compute_hash();
         self.z.copy_from_slice(z);
         self.seed_d.insert(Secret::new()).copy_from_slice(d);
+        self.preferred_format = PreferredKeyFormat::Both;
 
         // 4: return (ek, dk) ▷ ek is the copy dk holds
     }
@@ -463,11 +469,38 @@ impl<P: MLKEMParams> Clone for MLKEMPrivateKey<P> {
             pk_hash: self.pk_hash,
             z: self.z.clone(),
             seed_d: self.seed_d.clone(),
+            preferred_format: self.preferred_format,
         }
     }
 }
 
 impl<P: MLKEMParams> MLKEMPrivateKey<P> {
+    /// The form the key prefers to be written in, by an encoding that has the choice:
+    /// [`PreferredKeyFormat::Both`] for a key that holds its seed, unless
+    /// [`set_preferred_format`](Self::set_preferred_format) has said otherwise, and
+    /// [`PreferredKeyFormat::ExpandedKey`] for one that does not.
+    pub fn preferred_format(&self) -> PreferredKeyFormat {
+        match self.seed_d {
+            Some(_) => self.preferred_format,
+            None => PreferredKeyFormat::ExpandedKey,
+        }
+    }
+
+    /// Sets the form the key prefers to be written in. It changes nothing else: not the key,
+    /// its own encoding, or what it is equal to. A newly generated key prefers
+    /// [`PreferredKeyFormat::Both`] again.
+    ///
+    /// # Errors
+    /// [`KEMError::EncodingError`] for a form with the seed in it, of a key that holds no
+    /// seed: the key cannot be written that way.
+    pub fn set_preferred_format(&mut self, format: PreferredKeyFormat) -> Result<(), KEMError> {
+        if self.seed_d.is_none() && format != PreferredKeyFormat::ExpandedKey {
+            return Err(KEMError::EncodingError("the key holds no seed"));
+        }
+        self.preferred_format = format;
+        Ok(())
+    }
+
     /// As described on Algorithm 16 line
     ///   3: dk ← (dkPKE ‖ ek ‖ H(ek) ‖ 𝑧)
     fn sk_encode_out<const SK_LEN: usize>(&self, out: &mut [u8; SK_LEN]) -> usize {
@@ -665,7 +698,7 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMPrivateKey<P> {
         z: Secret<[u8; 32]>,
         seed_d: Option<Secret<[u8; 32]>>,
     ) -> Self {
-        Self { s_hat, ek, pk_hash, z, seed_d }
+        Self { s_hat, ek, pk_hash, z, seed_d, preferred_format: PreferredKeyFormat::Both }
     }
 
     fn s_hat(&self) -> &P::VecK {

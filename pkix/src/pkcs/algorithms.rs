@@ -41,8 +41,11 @@ pub trait PKCS8PrivateKey: Sized {
 /// key material and what the form needs of it. A key held in a device is not one.
 ///
 /// An EC key is written with its curve and its public key. An ML-DSA or ML-KEM key is
-/// written as the seed where the key holds one, "the seed format is RECOMMENDED", and as
-/// the expanded key where it does not. An RSA key is written as a two-prime `RSAPrivateKey`
+/// written in the form it prefers (`preferred_format` on the key), which is `both`, the
+/// seed and the expanded key, unless the key was told otherwise, and the expanded key for
+/// a key that holds no seed. RFC 9881 and RFC 9935 recommend the seed alone, "as it is the
+/// most compact representation", and there are readers that take only an expanded key;
+/// `set_preferred_format` chooses either. An RSA key is written as a two-prime `RSAPrivateKey`
 /// under `rsaEncryption`, with the private exponent it computes for the purpose.
 pub trait ExportablePrivateKey: PKCS8PrivateKey {
     /// A length of `scratch` that serves [`to_private_key_info`](Self::to_private_key_info)
@@ -76,6 +79,8 @@ mod seeded {
     use bouncycastle_core::traits::{KeyPairFromSeed, PrivateKey, PublicKey};
     use bouncycastle_utils::ct::{ct_eq_bytes, ct_eq_zero_bytes};
     use bouncycastle_utils::secret::Secret;
+
+    use bouncycastle_pqc::PreferredKeyFormat;
 
     use crate::PKIXError;
     use crate::asn1::{Asn1, Config, Error, ErrorKind, OID, OctetString, SliceReader};
@@ -200,12 +205,24 @@ mod seeded {
         sk_len + 4
     }
 
-    /// `key` as the `seed` form if `seed` is given, and as the `expandedKey` form if not;
+    /// The length of the `both` form of a key of `SK_LEN` octets with a seed of `seed_len`:
+    /// the SEQUENCE's header and the expanded key's are four octets and the seed's two, for
+    /// the lengths these keys have.
+    ///
+    /// # Panics
+    /// For any other length, so it is only ever evaluated at compile time.
+    pub(super) const fn both_len(seed_len: usize, sk_len: usize) -> usize {
+        assert!(seed_len < 0x80 && 2 + seed_len + expanded_len(sk_len) <= 0xFFFF);
+        4 + 2 + seed_len + expanded_len(sk_len)
+    }
+
+    /// `key` in `form`, the form it prefers, or as its expanded key if it holds no `seed`;
     /// `filled` is whether it is a key at all.
     pub(super) fn key_to_info<'s, K, const SK_LEN: usize>(
         key: &K,
         filled: bool,
         seed: Option<&[u8]>,
+        form: PreferredKeyFormat,
         algorithm: OID<'static>,
         scratch: &'s mut [u8],
     ) -> Result<PrivateKeyInfo<'s>, PKIXError>
@@ -217,8 +234,8 @@ mod seeded {
             return Err(PKIXError::InvalidForCreation("a key that was never filled"));
         }
         let too_small = |required| Error::new(ErrorKind::InsufficientSize { required }, 0);
-        let private_key: &[u8] = match seed {
-            Some(seed) => {
+        let private_key: &[u8] = match (form, seed) {
+            (PreferredKeyFormat::SeedOnly, Some(seed)) => {
                 // seed [0] OCTET STRING, with the one length octet of a seed shorter than
                 // 128 octets.
                 let seed_len = u8::try_from(seed.len()).ok().filter(|len| *len < 0x80);
@@ -231,7 +248,33 @@ mod seeded {
                 body.copy_from_slice(seed);
                 out
             }
-            None => {
+            (PreferredKeyFormat::Both, Some(seed)) => {
+                // both SEQUENCE { seed OCTET STRING, expandedKey OCTET STRING }, with the
+                // one length octet of a seed shorter than 128 octets and the two of a
+                // content of 256 octets or more.
+                let seed_len = u8::try_from(seed.len()).ok().filter(|len| *len < 0x80);
+                let seed_len =
+                    seed_len.ok_or(PKIXError::InvalidForCreation("the seed's length"))?;
+                let expanded = const { expanded_len(SK_LEN) };
+                let content = seed.len().saturating_add(2).saturating_add(expanded);
+                let content_len = u16::try_from(content)
+                    .map_err(|_| PKIXError::InvalidForCreation("the key's length"))?;
+                let len = content.saturating_add(4);
+                let out = scratch.get_mut(..len).ok_or_else(|| too_small(len))?;
+                let (header, rest) = out.split_at_mut(4);
+                let [high, low] = content_len.to_be_bytes();
+                header.copy_from_slice(&[0x30, 0x82, high, low]);
+                let (seed_out, rest) = rest.split_at_mut(seed.len().saturating_add(2));
+                let (header, body) = seed_out.split_at_mut(2);
+                header.copy_from_slice(&[0x04, seed_len]);
+                body.copy_from_slice(seed);
+                let (header, body) = rest.split_at_mut(4);
+                header.copy_from_slice(&[0x04, 0x82, (SK_LEN >> 8) as u8, SK_LEN as u8]);
+                let body: &mut [u8; SK_LEN] = body.try_into().map_err(|_| too_small(len))?;
+                key.encode_out(body);
+                out
+            }
+            (PreferredKeyFormat::ExpandedKey, _) | (_, None) => {
                 let len = const { expanded_len(SK_LEN) };
                 let out = scratch.get_mut(..len).ok_or_else(|| too_small(len))?;
                 let (header, body) = out.split_at_mut(4);
@@ -249,13 +292,14 @@ mod seeded {
 mod mldsa {
     use bouncycastle_core::key_material::KeyMaterialTrait;
     use bouncycastle_pqc::mldsa::{
-        MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA65_PK_LEN, MLDSA65_SK_LEN,
-        MLDSA65PrivateKey, MLDSA87_PK_LEN, MLDSA87_SK_LEN, MLDSA87PrivateKey, MLDSAPrivateKeyTrait,
+        MLDSA_SEED_LEN, MLDSA44_PK_LEN, MLDSA44_SK_LEN, MLDSA44PrivateKey, MLDSA65_PK_LEN,
+        MLDSA65_SK_LEN, MLDSA65PrivateKey, MLDSA87_PK_LEN, MLDSA87_SK_LEN, MLDSA87PrivateKey,
+        MLDSAPrivateKeyTrait,
     };
 
     use crate::PKIXError;
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::seeded::{expanded_len, key_from_info, key_to_info};
+    use crate::pkcs::algorithms::seeded::{both_len, key_from_info, key_to_info};
     use crate::pkcs::algorithms::{ExportablePrivateKey, PKCS8PrivateKey};
     use crate::x509::oid;
 
@@ -268,7 +312,7 @@ mod mldsa {
     }
 
     impl ExportablePrivateKey for MLDSA44PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA44_SK_LEN);
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = both_len(MLDSA_SEED_LEN, MLDSA44_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -279,6 +323,7 @@ mod mldsa {
                 self,
                 self.tr() != &[0; 64],
                 seed,
+                self.preferred_format(),
                 oid::ID_ML_DSA_44,
                 scratch,
             )
@@ -294,7 +339,7 @@ mod mldsa {
     }
 
     impl ExportablePrivateKey for MLDSA65PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA65_SK_LEN);
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = both_len(MLDSA_SEED_LEN, MLDSA65_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -305,6 +350,7 @@ mod mldsa {
                 self,
                 self.tr() != &[0; 64],
                 seed,
+                self.preferred_format(),
                 oid::ID_ML_DSA_65,
                 scratch,
             )
@@ -320,7 +366,7 @@ mod mldsa {
     }
 
     impl ExportablePrivateKey for MLDSA87PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLDSA87_SK_LEN);
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = both_len(MLDSA_SEED_LEN, MLDSA87_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -331,6 +377,7 @@ mod mldsa {
                 self,
                 self.tr() != &[0; 64],
                 seed,
+                self.preferred_format(),
                 oid::ID_ML_DSA_87,
                 scratch,
             )
@@ -342,14 +389,14 @@ mod mldsa {
 mod mlkem {
     use bouncycastle_core::key_material::KeyMaterialTrait;
     use bouncycastle_pqc::mlkem::{
-        MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKey, MLKEM768_PK_LEN, MLKEM768_SK_LEN,
-        MLKEM768PrivateKey, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN, MLKEM1024PrivateKey,
-        MLKEMPrivateKeyTrait,
+        MLKEM_SEED_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKey, MLKEM768_PK_LEN,
+        MLKEM768_SK_LEN, MLKEM768PrivateKey, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN,
+        MLKEM1024PrivateKey, MLKEMPrivateKeyTrait,
     };
 
     use crate::PKIXError;
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::seeded::{expanded_len, key_from_info, key_to_info};
+    use crate::pkcs::algorithms::seeded::{both_len, key_from_info, key_to_info};
     use crate::pkcs::algorithms::{ExportablePrivateKey, PKCS8PrivateKey};
     use crate::x509::oid;
 
@@ -364,7 +411,7 @@ mod mlkem {
     }
 
     impl ExportablePrivateKey for MLKEM512PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM512_SK_LEN);
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = both_len(MLKEM_SEED_LEN, MLKEM512_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -376,6 +423,7 @@ mod mlkem {
                 self,
                 self.pk().is_ok(),
                 seed,
+                self.preferred_format(),
                 oid::ID_ALG_ML_KEM_512,
                 scratch,
             )
@@ -393,7 +441,7 @@ mod mlkem {
     }
 
     impl ExportablePrivateKey for MLKEM768PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM768_SK_LEN);
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = both_len(MLKEM_SEED_LEN, MLKEM768_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -405,6 +453,7 @@ mod mlkem {
                 self,
                 self.pk().is_ok(),
                 seed,
+                self.preferred_format(),
                 oid::ID_ALG_ML_KEM_768,
                 scratch,
             )
@@ -422,7 +471,7 @@ mod mlkem {
     }
 
     impl ExportablePrivateKey for MLKEM1024PrivateKey {
-        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = expanded_len(MLKEM1024_SK_LEN);
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = both_len(MLKEM_SEED_LEN, MLKEM1024_SK_LEN);
 
         fn to_private_key_info<'s>(
             &self,
@@ -434,6 +483,7 @@ mod mlkem {
                 self,
                 self.pk().is_ok(),
                 seed,
+                self.preferred_format(),
                 oid::ID_ALG_ML_KEM_1024,
                 scratch,
             )

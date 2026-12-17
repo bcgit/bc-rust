@@ -7,23 +7,22 @@
 //! cargo run -p bouncycastle-pkix --example pkcs12_mldsa [file.p12]
 //! ```
 
-use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle_core::traits::RNG;
+use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::traits::{KeyPairGenerator, RNG};
 use bouncycastle_digest::sha2::SHA256;
 use bouncycastle_pkix::asn1::Int;
 use bouncycastle_pkix::operator::pbe::PBES2Encryptor;
 use bouncycastle_pkix::operator::{KeySigner, KeyVerifierProvider};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
+use bouncycastle_pkix::pkcs::algorithms::ExportablePrivateKey;
 use bouncycastle_pkix::pkcs12::{
     BagAttributes, BagValue, PFX, PFXBuilder, PKCS12_PBMAC1, PKCS12Password, SafeContents,
     SafeContentsBuilder, SafeContentsInfo,
 };
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::oid::ID_ML_DSA_65;
-use bouncycastle_pkix::x509::{
-    AlgorithmIdentifier, Certificate, CertificateBuilder, NameBuilder, Time, Validity,
-};
-use bouncycastle_pqc::mldsa::{MLDSA65, MLDSATrait};
+use bouncycastle_pkix::x509::{Certificate, CertificateBuilder, NameBuilder, Time, Validity};
+use bouncycastle_pqc::mldsa::{MLDSA65, MLDSA65PrivateKey, MLDSATrait};
 use bouncycastle_rng::DefaultRNG;
 
 const ITERATIONS: u32 = 10_000;
@@ -31,7 +30,7 @@ const ITERATIONS: u32 = 10_000;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut rng = DefaultRNG::default();
 
-    // The key pair, from a seed: the seed is the form of the private key that is stored.
+    // The key pair, from a seed, which the key keeps.
     let seed = KeyMaterial::<32>::from_rng_as_type(&mut rng, 32, KeyType::Seed)?;
     let (pk, sk) = MLDSA65::keygen_from_seed(&seed)?;
 
@@ -48,11 +47,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .sign(KeySigner::new(&sk, &mut rng)?)?;
 
-    // The PrivateKeyInfo: RFC 9881 Section 6's `seed [0] OCTET STRING (SIZE (32))`.
-    let mut private_key = [0u8; 34];
-    private_key[..2].copy_from_slice(&[0x80, 0x20]);
-    private_key[2..].copy_from_slice(seed.ref_to_bytes());
-    let key_info = PrivateKeyInfo::new(AlgorithmIdentifier::new(ID_ML_DSA_65), &private_key);
+    // The PrivateKeyInfo: RFC 9881 Section 6's `both`, the seed and the expanded key.
+    let mut private_key = vec![0u8; MLDSA65PrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN];
+    let key_info = sk.to_private_key_info(&mut private_key)?;
 
     // Salts for the three derivations, and the password.
     let mut salts = [[0u8; 16]; 3];
@@ -127,9 +124,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let len = encrypted.decrypt_out(&decryptor, &mut work)?;
                     let key_info = PrivateKeyInfo::from_der(&work[..len])?;
                     assert_eq!(key_info.private_key_algorithm.algorithm, ID_ML_DSA_65);
-                    let seed = &key_info.private_key.as_bytes()[2..];
-                    let seed = KeyMaterial::<32>::from_bytes_as_type(seed, KeyType::Seed)?;
-                    found_key = Some(MLDSA65::keygen_from_seed(&seed)?);
+                    found_key = Some(key_info.key::<MLDSA65PrivateKey>()?);
                 }
                 BagValue::Cert(cert) => {
                     found_certificate = Some(cert.x509_certificate_der()?.to_vec())
@@ -141,7 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     work.fill(0);
 
     // The key that came out is the one the certificate is for.
-    let (found_pk, _found_sk) = found_key.ok_or("no key in the store")?;
+    let found_pk = found_key.ok_or("no key in the store")?.pub_key()?;
     let found_certificate = found_certificate.ok_or("no certificate in the store")?;
     Certificate::from_der(&found_certificate)?
         .verify_signature(&KeyVerifierProvider::new(&found_pk))?;

@@ -437,9 +437,9 @@
 //!
 //! | Key Object | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-DSA-44  | 1312            | 4128              | 2560            | 12464             |
-//! | ML-DSA-65  | 1952            | 6176              | 4032            | 17584             |
-//! | ML-DSA-87  | 2592            | 8224              | 4896            | 23728             |
+//! | ML-DSA-44  | 1312            | 4128              | 2560            | 12472             |
+//! | ML-DSA-65  | 1952            | 6176              | 4032            | 17592             |
+//! | ML-DSA-87  | 2592            | 8224              | 4896            | 23736             |
 //!
 //! The expanded key objects, which pre-expand the public matrix A for faster repeated sign() and
 //! verify() operations, borrow the key above and add the matrix; their in-memory size is that

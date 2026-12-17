@@ -67,9 +67,9 @@
 //!
 //! | Key Object | PK size on disk | PK size in memory | SK Size on disk | SK size in memory |
 //! |------------|-----------------|-------------------|-----------------|-------------------|
-//! | ML-DSA-44  | 1312 (1312)     | 1312 (4128)       | 32 (2560)       | 240 (12464)       |
-//! | ML-DSA-65  | 1952 (1952)     | 1952 (6176)       | 32 (4032)       | 240 (17584)       |
-//! | ML-DSA-87  | 2592 (2592)     | 2592 (8224)       | 32 (4896)       | 240 (23728)       |
+//! | ML-DSA-44  | 1312 (1312)     | 1312 (4128)       | 32 (2560)       | 240 (12472)       |
+//! | ML-DSA-65  | 1952 (1952)     | 1952 (6176)       | 32 (4032)       | 240 (17592)       |
+//! | ML-DSA-87  | 2592 (2592)     | 2592 (8224)       | 32 (4896)       | 240 (23736)       |
 //!
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //! Values in parentheses are the usual sizes in our un-optimized implementation in the [`pqc::mldsa`](crate::mldsa) module.
