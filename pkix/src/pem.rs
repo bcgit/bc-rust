@@ -1,8 +1,8 @@
 //! The textual encoding of RFC 7468, "PEM": a parser ([`PEMParser`], [`parse`]) and an
 //! encoder ([`encode_out`]).
 //!
-//! A text holds any number of blocks, each between a `-----BEGIN <label>-----` line and its
-//! `-----END <label>-----` line; text outside the blocks is ignored. The parser finds the
+//! A text holds any number of blocks, each between a `-----BEGIN <label>-----` boundary and
+//! its `-----END <label>-----` boundary; text outside the blocks is ignored. The parser finds the
 //! blocks without decoding them, so a caller picks one by its label and decodes it into a
 //! buffer of its own. Nothing allocates unless the `alloc` feature's [`encode`] and
 //! [`PEMBlock::decode`] are used.
@@ -24,11 +24,17 @@
 //!
 //! # What is accepted
 //!
-//! The parser is line-oriented, between RFC 7468's standard and strict grammars (Section 3):
-//! a boundary is a line of its own, blanks may follow it, lines end in LF, CRLF or CR, and
-//! the base64 lines may be of any length, with whitespace among them. Anything else between
-//! the boundaries is an error, and the labels of the two boundaries must match. The headers
-//! of an RFC 1421 message, which a legacy encrypted key has, are
+//! The parser follows RFC 7468's lax grammar (Section 3, Figure 2), in which a block needs
+//! no line breaks, so that one carried in a JSON string with its line breaks removed or made
+//! spaces is read: the base64 and the `-----END <label>-----` boundary follow
+//! `-----BEGIN <label>-----` on its line or on later ones, lines end in LF, CRLF or CR, and
+//! the base64 may have blanks and line ends anywhere in it. It is narrower than that grammar
+//! in three ways. A BEGIN boundary is the first thing on its line, or follows the block
+//! before it; after an END boundary come only blanks and then the end of the line or the
+//! next BEGIN; and VT and FF are not whitespace. The labels of the two boundaries must match,
+//! and what lies between them is checked when it is decoded, where a string whose escapes
+//! were never decoded, a backslash and an `n` for a line break, fails as not base64. The
+//! headers of an RFC 1421 message, which a legacy encrypted key has, are
 //! [`PEMError::LegacyHeaders`]: "textual encoding does *not* define or permit headers to be
 //! encoded alongside the data" (Section 2). "Files MAY contain multiple textual encoding
 //! instances", so the parser goes on to the blocks after such a one. The encoder writes the
@@ -77,14 +83,15 @@ const LINE_OCTETS: usize = 48;
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PEMError {
-    /// The text holds no `-----BEGIN` line.
+    /// The text holds no `-----BEGIN` boundary at the start of a line.
     NoBlock,
-    /// A boundary line is not `-----BEGIN <label>-----` or `-----END <label>-----` with a
-    /// label of RFC 7468's grammar, or a label given to the encoder is not one.
+    /// A boundary is not `-----BEGIN <label>-----` or `-----END <label>-----` with a label of
+    /// RFC 7468's grammar, something other than blanks follows an `-----END` boundary on its
+    /// line, or a label given to the encoder is not one.
     InvalidLabel,
-    /// The text ends, or another block begins, before the block's `-----END` line.
+    /// The text ends, or another block begins, before the block's `-----END` boundary.
     MissingEnd,
-    /// The `-----END` line's label is not the `-----BEGIN` line's.
+    /// The `-----END` boundary's label is not the `-----BEGIN` boundary's.
     LabelMismatch,
     /// The block has RFC 1421 headers (`Proc-Type:` and the like) before its base64, which
     /// RFC 7468 does not permit; a legacy encrypted key is such a block.
@@ -103,7 +110,7 @@ impl core::fmt::Display for PEMError {
         match self {
             PEMError::NoBlock => f.write_str("no PEM block"),
             PEMError::InvalidLabel => f.write_str("not a PEM boundary or label"),
-            PEMError::MissingEnd => f.write_str("PEM block without its END line"),
+            PEMError::MissingEnd => f.write_str("PEM block without its END boundary"),
             PEMError::LabelMismatch => f.write_str("PEM BEGIN and END labels differ"),
             PEMError::LegacyHeaders => {
                 f.write_str("PEM block with RFC 1421 headers, which RFC 7468 does not permit")
@@ -140,7 +147,7 @@ impl core::fmt::Debug for PEMBlock<'_> {
 }
 
 impl<'a> PEMBlock<'a> {
-    /// The label of the `-----BEGIN` line.
+    /// The label of the `-----BEGIN` boundary.
     pub fn label(&self) -> &'a str {
         self.label
     }
@@ -223,24 +230,67 @@ impl<'a> PEMParser<'a> {
         self.rest = after;
         Some(line)
     }
+
+    /// The block whose BEGIN boundary the text starts with, leaving the text after its END
+    /// boundary.
+    fn block(&mut self) -> Result<PEMBlock<'a>, PEMError> {
+        let (label, after) = boundary(self.rest, BEGIN)?;
+        // Base64 has no hyphen, so the body runs to the next boundary, which is to be this
+        // block's END.
+        let body_len = find(after, END).ok_or(PEMError::MissingEnd)?;
+        let (body, end) = after.split_at_checked(body_len).ok_or(PEMError::MissingEnd)?;
+        if find(body, BEGIN).is_some() {
+            return Err(PEMError::MissingEnd);
+        }
+        let (end_label, after) = boundary(end, END)?;
+        let blanks = after.iter().position(|b| !matches!(b, b' ' | b'\t')).unwrap_or(after.len());
+        let after = after.get(blanks..).unwrap_or(&[]);
+        let next = after.first();
+        if !(matches!(next, None | Some(b'\r' | b'\n')) || after.starts_with(BEGIN)) {
+            return Err(PEMError::InvalidLabel);
+        }
+        if end_label != label {
+            return Err(PEMError::LabelMismatch);
+        }
+        // The text after a headed block's END boundary is read as after any other.
+        self.rest = after;
+        // An RFC 1421 header is `name: value` on the first line that is not blank; base64
+        // has no colon.
+        let mut lines = body.split(|b| matches!(b, b'\r' | b'\n'));
+        if lines.find(|line| !is_blank(line)).is_some_and(|line| line.contains(&b':')) {
+            return Err(PEMError::LegacyHeaders);
+        }
+        Ok(PEMBlock { label, body })
+    }
 }
 
-/// `line` without the blanks RFC 7468's `*WSP` allows after a boundary.
-fn trim_blanks(line: &[u8]) -> &[u8] {
-    let end = line.iter().rposition(|b| !matches!(b, b' ' | b'\t')).map_or(0, |last| last + 1);
-    line.get(..end).unwrap_or(&[])
+/// Whether `line` is empty or all blanks.
+fn is_blank(line: &[u8]) -> bool {
+    line.iter().all(|b| matches!(b, b' ' | b'\t'))
 }
 
-/// The label of a boundary line that starts with `prefix`.
-fn boundary_label<'a>(line: &'a [u8], prefix: &[u8]) -> Result<&'a str, PEMError> {
-    let label = trim_blanks(line)
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_suffix(DASHES))
-        .ok_or(PEMError::InvalidLabel)?;
+/// Where `needle` first occurs in `text`.
+fn find(text: &[u8], needle: &[u8]) -> Option<usize> {
+    text.windows(needle.len()).position(|window| window == needle)
+}
+
+/// The label of the boundary that `text` starts with, `prefix` being its opening, and the
+/// text after the boundary.
+fn boundary<'a>(text: &'a [u8], prefix: &[u8]) -> Result<(&'a str, &'a [u8]), PEMError> {
+    let labelled = text.strip_prefix(prefix).ok_or(PEMError::InvalidLabel)?;
+    // A label has no two hyphens together, so the first five end it.
+    let label_len = find(labelled, DASHES).ok_or(PEMError::InvalidLabel)?;
+    let (label, closing) = labelled.split_at_checked(label_len).ok_or(PEMError::InvalidLabel)?;
+    let after = closing.get(DASHES.len()..).unwrap_or(&[]);
+    // A sixth hyphen is not the boundary's, unless it opens the next one.
+    if after.starts_with(b"-") && !after.starts_with(BEGIN) && !after.starts_with(END) {
+        return Err(PEMError::InvalidLabel);
+    }
     if !is_label(label) {
         return Err(PEMError::InvalidLabel);
     }
-    core::str::from_utf8(label).map_err(|_| PEMError::InvalidLabel)
+    let label = core::str::from_utf8(label).map_err(|_| PEMError::InvalidLabel)?;
+    Ok((label, after))
 }
 
 /// `label = [ labelchar *( ["-" / SP] labelchar ) ]`, with `labelchar = %x21-2C / %x2E-7E`
@@ -263,42 +313,11 @@ impl<'a> Iterator for PEMParser<'a> {
     type Item = Result<PEMBlock<'a>, PEMError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        let label = loop {
-            let line = self.next_line()?;
-            if line.starts_with(BEGIN) {
-                break boundary_label(line, BEGIN);
-            }
-        };
-        let block = label.and_then(|label| {
-            let body_start = self.rest;
-            let mut at_first_line = true;
-            let mut headed = false;
-            loop {
-                let before = self.rest.len();
-                let line = self.next_line().ok_or(PEMError::MissingEnd)?;
-                if line.starts_with(BEGIN) {
-                    return Err(PEMError::MissingEnd);
-                }
-                if line.starts_with(END) {
-                    if boundary_label(line, END)? != label {
-                        return Err(PEMError::LabelMismatch);
-                    }
-                    // The text after a headed block's END line is read as after any other.
-                    if headed {
-                        return Err(PEMError::LegacyHeaders);
-                    }
-                    let body_len = body_start.len() - before;
-                    let body = body_start.get(..body_len).unwrap_or(&[]);
-                    return Ok(PEMBlock { label, body });
-                }
-                // An RFC 1421 header is `name: value` on the first line that is not blank;
-                // base64 has no colon.
-                if at_first_line && !trim_blanks(line).is_empty() {
-                    headed = line.contains(&b':');
-                    at_first_line = false;
-                }
-            }
-        });
+        // A BEGIN boundary starts a line, or follows the last block's END boundary.
+        while !self.rest.starts_with(BEGIN) {
+            self.next_line()?;
+        }
+        let block = self.block();
         // A headed block has both its boundaries, so what follows it can be read; after
         // any other error where the next block begins is not known.
         if matches!(block, Err(ref e) if !matches!(e, PEMError::LegacyHeaders)) {

@@ -184,12 +184,11 @@ fn malformed_boundaries_are_refused() {
         refused("-----BEGIN CMS-----\nAAAA\n-----END PKCS7-----\n"),
         PEMError::LabelMismatch
     ));
-    // Four dashes, six dashes, text after the boundary, and labels outside the grammar: a
-    // space or hyphen at either end, two together, a control character.
+    // Four dashes, six dashes, and labels outside the grammar: a space or hyphen at either
+    // end, two together, a control character.
     for line in [
         "-----BEGIN CMS----",
         "-----BEGIN CMS------",
-        "-----BEGIN CMS----- x",
         "-----BEGIN  CMS-----",
         "-----BEGIN CMS -----",
         "-----BEGIN X509  CRL-----",
@@ -205,6 +204,16 @@ fn malformed_boundaries_are_refused() {
         refused("-----BEGIN CMS-----\nAAAA\n-----END CMS----\n"),
         PEMError::InvalidLabel
     ));
+    // Six dashes, and text after the END boundary on its line.
+    for end in
+        ["-----END CMS------", "-----END CMS----- x", "-----END CMS-----x", "-----END CMS-----\t-"]
+    {
+        let text = format!("-----BEGIN CMS-----\nAAAA\n{end}\n");
+        assert!(matches!(refused(&text), PEMError::InvalidLabel), "{end:?}");
+        // Ahead of the labels' not matching.
+        let text = format!("-----BEGIN PKCS7-----\nAAAA\n{end}\n");
+        assert!(matches!(refused(&text), PEMError::InvalidLabel), "{end:?}");
+    }
     // A single hyphen or space inside a label is within it.
     let block = pem::parse(b"-----BEGIN A-B C-----\n-----END A-B C-----\n").unwrap();
     assert_eq!(block.label(), "A-B C");
@@ -368,13 +377,17 @@ fn the_parser_ends_on_every_cut_of_a_text() {
 /// not installed.
 #[test]
 fn an_openssl_legacy_encrypted_key_is_refused_for_its_headers() {
-    let made = std::process::Command::new("openssl")
-        .args(["genrsa", "-traditional", "-aes128", "-passout", "pass:pw", "1024"])
-        .output();
-    let Ok(made) = made else {
+    let genrsa = |args: &[&str]| std::process::Command::new("openssl").args(args).output();
+    let Ok(mut made) =
+        genrsa(&["genrsa", "-traditional", "-aes128", "-passout", "pass:password", "1024"])
+    else {
         eprintln!("openssl not found; skipping the cross-check");
         return;
     };
+    // OpenSSL 1.1 has no `-traditional`: the legacy form is the one its genrsa writes.
+    if !made.status.success() {
+        made = genrsa(&["genrsa", "-aes128", "-passout", "pass:password", "1024"]).unwrap();
+    }
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     assert!(made.stdout.starts_with(b"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"));
     assert!(matches!(pem::parse(&made.stdout), Err(PEMError::LegacyHeaders)));
@@ -396,7 +409,7 @@ fn the_encoder_refuses_a_label_outside_the_grammar() {
 fn errors_display() {
     assert_eq!(PEMError::NoBlock.to_string(), "no PEM block");
     assert_eq!(PEMError::InvalidLabel.to_string(), "not a PEM boundary or label");
-    assert_eq!(PEMError::MissingEnd.to_string(), "PEM block without its END line");
+    assert_eq!(PEMError::MissingEnd.to_string(), "PEM block without its END boundary");
     assert_eq!(PEMError::LabelMismatch.to_string(), "PEM BEGIN and END labels differ");
     assert_eq!(
         PEMError::LegacyHeaders.to_string(),
@@ -409,4 +422,137 @@ fn errors_display() {
     let block = pem::parse(b"-----BEGIN CMS-----\nAAA*\n-----END CMS-----\n").unwrap();
     let error = block.decode_out(&mut [0u8; 8]).unwrap_err();
     assert!(error.to_string().starts_with("PEM body: "));
+}
+
+/// RFC 7468 Section 3, Figure 2: `laxtextualmsg = *W preeb laxbase64text posteb *W`, a block
+/// with no line breaks, or with other whitespace where they were.
+#[test]
+fn blocks_without_line_breaks_are_read() {
+    let (key, certificate) = (KEY_PEM.trim_end(), CERTIFICATE_PEM.trim_end());
+    for with in ["", " ", "\t", "  "] {
+        let text = key.replace('\n', with);
+        for text in
+            [text.clone(), format!("{text}\n"), format!("{text} \t\r\n"), format!("text\n{text}")]
+        {
+            let block = pem::parse(text.as_bytes()).unwrap();
+            assert_eq!(block.label(), label::PRIVATE_KEY);
+            assert_eq!(decode(&block), hex(KEY_DER), "{text:?}");
+            assert_eq!(outline(&text), ["PRIVATE KEY"], "{text:?}");
+        }
+        // Several, one after another on the line.
+        let text =
+            [certificate, key, certificate].map(|block| block.replace('\n', with)).join(with);
+        assert_eq!(outline(&text), ["CERTIFICATE", "PRIVATE KEY", "CERTIFICATE"], "{with:?}");
+        let blocks: Vec<_> = PEMParser::new(text.as_bytes()).map(|block| block.unwrap()).collect();
+        assert_eq!(decode(&blocks[0]), hex(CERTIFICATE_DER));
+        assert_eq!(decode(&blocks[1]), hex(KEY_DER));
+        assert_eq!(decode(&blocks[2]), hex(CERTIFICATE_DER));
+    }
+    // The line breaks in part: the base64 begun on the BEGIN line, or ended on the END's.
+    for text in [
+        "-----BEGIN PRIVATE KEY-----MC4CAQAwBQYDK2VwBCIE\nIJ1aFqYbj0+I+vlk/AKldHKXrNW0jtWq+lbaNAy9w4hm\n-----END PRIVATE KEY-----\n",
+        "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIE\nIJ1aFqYbj0+I+vlk/AKldHKXrNW0jtWq+lbaNAy9w4hm-----END PRIVATE KEY-----\n",
+    ] {
+        assert_eq!(decode(&pem::parse(text.as_bytes()).unwrap()), hex(KEY_DER), "{text:?}");
+    }
+    // No data, and a block after one of no data.
+    let block = pem::parse(b"-----BEGIN ----------END -----").unwrap();
+    assert_eq!((block.label(), decode(&block).len()), ("", 0));
+    assert_eq!(
+        outline("-----BEGIN A----------END A----------BEGIN B----------END B-----"),
+        ["A", "B"]
+    );
+}
+
+#[test]
+fn malformed_blocks_without_line_breaks_are_refused() {
+    // A sixth dash that does not open a boundary; another block begun before the END; the
+    // END missing, of another label, or followed by text.
+    assert_eq!(outline("-----BEGIN CMS------AAAA-----END CMS-----"), ["InvalidLabel"]);
+    assert_eq!(outline("-----BEGIN CMS------END CMS-----"), ["InvalidLabel"]);
+    assert_eq!(
+        outline("-----BEGIN CMS-----AAAA-----BEGIN CMS-----AAAA-----END CMS-----"),
+        ["MissingEnd"]
+    );
+    assert_eq!(outline("-----BEGIN CMS-----AAAA"), ["MissingEnd"]);
+    assert_eq!(outline("-----BEGIN CMS-----AAAA-----END "), ["InvalidLabel"]);
+    assert_eq!(outline("-----BEGIN CMS-----AAAA-----END PKCS7-----"), ["LabelMismatch"]);
+    assert_eq!(outline("-----BEGIN CMS-----AAAA-----END CMS-----AAAA"), ["InvalidLabel"]);
+    assert_eq!(
+        outline("-----BEGIN CMS-----AAAA-----END CMS------BEGIN CMS-----"),
+        ["InvalidLabel"]
+    );
+    // Dashes after a boundary that open no boundary, and a second END.
+    assert_eq!(outline("-----BEGIN CMS-----------END CMS-----"), ["InvalidLabel"]);
+    assert_eq!(outline("-----BEGIN A-----AAAA-----END A----------END A-----"), ["InvalidLabel"]);
+    // Dashes in a body that are no boundary are the body's.
+    let block = pem::parse(b"-----BEGIN A-----\nAA-----\n-----END A-----").unwrap();
+    assert!(matches!(block.decode_out(&mut [0u8; 16]), Err(PEMError::Base64(_))));
+    // VT and FF are not blanks.
+    assert_eq!(outline("-----BEGIN A-----AAAA-----END A-----\u{b}"), ["InvalidLabel"]);
+    assert_eq!(outline("-----BEGIN A-----AAAA-----END A-----\u{c}"), ["InvalidLabel"]);
+    // A BEGIN that neither starts a line nor follows an END boundary is text.
+    assert_eq!(outline("\t-----BEGIN CMS-----AAAA-----END CMS-----"), Vec::<String>::new());
+    assert_eq!(outline("x-----BEGIN CMS-----AAAA-----END CMS-----"), Vec::<String>::new());
+
+    // What follows the BEGIN boundary on its line is the body, base64 or not; and escapes
+    // that were not decoded are not line breaks.
+    for text in [
+        "-----BEGIN CMS----- x\nAAAA\n-----END CMS-----\n",
+        "-----BEGIN CMS-----\\nAAAA\\n-----END CMS-----",
+    ] {
+        let block = pem::parse(text.as_bytes()).unwrap();
+        let mut out = [0xFFu8; 16];
+        assert!(matches!(block.decode_out(&mut out), Err(PEMError::Base64(_))), "{text:?}");
+    }
+    assert_eq!(outline("-----BEGIN CMS-----\\nAAAA\\n-----END CMS-----\\n"), ["InvalidLabel"]);
+}
+
+/// A headed block is found by its first line, wherever its END boundary is.
+#[test]
+fn headed_blocks_and_blocks_without_line_breaks() {
+    let (legacy, key) = (LEGACY_ENCRYPTED_KEY_PEM.trim_end(), KEY_PEM.replace('\n', ""));
+    assert_eq!(
+        outline(&format!("{legacy}{key}{legacy}")),
+        ["LegacyHeaders", "PRIVATE KEY", "LegacyHeaders"]
+    );
+    assert_eq!(outline(&format!("{legacy} \t{key}")), ["LegacyHeaders", "PRIVATE KEY"]);
+    // A colon after the first line that is not blank is in the body.
+    assert_eq!(outline("-----BEGIN CMS-----\n \nAAAA\nx: y\n-----END CMS-----"), ["CMS"]);
+    assert_eq!(outline("-----BEGIN CMS-----\n \nx: y\nAAAA\n-----END CMS-----"), ["LegacyHeaders"]);
+    assert_eq!(outline("-----BEGIN CMS-----x: y-----END CMS-----"), ["LegacyHeaders"]);
+    // A line of one character is not a blank one.
+    assert_eq!(outline("-----BEGIN CMS-----\n:\nAAAA\n-----END CMS-----"), ["LegacyHeaders"]);
+    assert_eq!(outline("-----BEGIN CMS-----\n \t\n :\nAAAA\n-----END CMS-----"), ["LegacyHeaders"]);
+
+    // A line of many blocks, headed ones among them, is read through.
+    let many = format!("{key}-----BEGIN A-----a: b-----END A-----").repeat(500);
+    assert_eq!(PEMParser::new(many.as_bytes()).filter(|block| block.is_ok()).count(), 500);
+    assert_eq!(PEMParser::new(many.as_bytes()).count(), 1000);
+
+    // Every cut of blocks on one line ends the parser.
+    let text = format!("{key}{legacy}{key} {key}");
+    for cut in 0..=text.len() {
+        outline(&text[..cut]);
+        outline(&text[cut..]);
+    }
+}
+
+/// The parser's work is linear in the text: a line of many blocks is not rescanned for each
+/// of them. The bound is some hundred times what a single pass takes unoptimised, and a
+/// rescan per block takes longer than it by as much again.
+#[test]
+fn a_long_line_of_blocks_is_read_in_one_pass() {
+    for (block, read) in [
+        ("-----BEGIN A-----AAAA-----END A-----", true),
+        ("-----BEGIN A-----a: b-----END A-----", false),
+    ] {
+        let text = block.repeat(50_000);
+        let start = std::time::Instant::now();
+        let blocks = PEMParser::new(text.as_bytes());
+        assert_eq!(blocks.filter(|block| block.is_ok() == read).count(), 50_000);
+        let taken = start.elapsed();
+        println!("{} octets in {taken:?}", text.len());
+        assert!(taken < std::time::Duration::from_secs(5), "{taken:?}");
+    }
 }
