@@ -477,7 +477,7 @@ impl<P: MLKEMParams> Clone for MLKEMPrivateKey<P> {
 impl<P: MLKEMParams> MLKEMPrivateKey<P> {
     /// The form the key prefers to be written in, by an encoding that has the choice:
     /// [`PreferredKeyFormat::Both`] for a key that holds its seed, unless
-    /// [`set_preferred_format`](Self::set_preferred_format) has said otherwise, and
+    /// a copy made by [`with_preferred_format`](Self::with_preferred_format) says otherwise, and
     /// [`PreferredKeyFormat::ExpandedKey`] for one that does not.
     pub fn preferred_format(&self) -> PreferredKeyFormat {
         match self.seed_d {
@@ -486,19 +486,19 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         }
     }
 
-    /// Sets the form the key prefers to be written in. It changes nothing else: not the key,
-    /// its own encoding, or what it is equal to. A newly generated key prefers
-    /// [`PreferredKeyFormat::Both`] again.
+    /// A copy of the key that prefers to be written in `format`, this one left as it was. The
+    /// copy differs in nothing else: not in the key, its own encoding, or what it is equal to.
     ///
     /// # Errors
     /// [`KEMError::EncodingError`] for a form with the seed in it, of a key that holds no
     /// seed: the key cannot be written that way.
-    pub fn set_preferred_format(&mut self, format: PreferredKeyFormat) -> Result<(), KEMError> {
+    pub fn with_preferred_format(&self, format: PreferredKeyFormat) -> Result<Self, KEMError> {
         if self.seed_d.is_none() && format != PreferredKeyFormat::ExpandedKey {
             return Err(KEMError::EncodingError("the key holds no seed"));
         }
-        self.preferred_format = format;
-        Ok(())
+        let mut key = self.clone();
+        key.preferred_format = format;
+        Ok(key)
     }
 
     /// As described on Algorithm 16 line

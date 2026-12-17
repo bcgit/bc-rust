@@ -15,10 +15,10 @@ use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA65PrivateKey, MLDSA87Priva
 use bouncycastle_pqc::mlkem::{MLKEM512PrivateKey, MLKEM768PrivateKey, MLKEM1024PrivateKey};
 use bouncycastle_rng::DefaultRNG;
 
-/// The preference of an ML-DSA or an ML-KEM key, whose setters differ in their error.
+/// The preference of an ML-DSA or an ML-KEM key, which differ in the error of a refusal.
 trait Preferring: ExportablePrivateKey + Clone {
     fn preferred(&self) -> PreferredKeyFormat;
-    fn prefer(&mut self, format: PreferredKeyFormat) -> Result<(), ()>;
+    fn preferring(&self, format: PreferredKeyFormat) -> Result<Self, ()>;
 }
 
 macro_rules! preferring {
@@ -27,8 +27,8 @@ macro_rules! preferring {
             fn preferred(&self) -> PreferredKeyFormat {
                 self.preferred_format()
             }
-            fn prefer(&mut self, format: PreferredKeyFormat) -> Result<(), ()> {
-                self.set_preferred_format(format).map_err(|_| ())
+            fn preferring(&self, format: PreferredKeyFormat) -> Result<Self, ()> {
+                self.with_preferred_format(format).map_err(|_| ())
             }
         }
     )*};
@@ -96,8 +96,7 @@ where
             (PreferredKeyFormat::ExpandedKey, &expanded_der),
             (PreferredKeyFormat::Both, &both_der),
         ] {
-            let mut key = key.clone();
-            key.prefer(form).unwrap();
+            let key = key.preferring(form).unwrap();
             assert_eq!(key.preferred(), form);
             scratch.fill(0xA5);
             let info = key.to_private_key_info(&mut scratch).unwrap();
@@ -119,11 +118,10 @@ where
             assert_eq!(&key, &from_seed);
         }
     }
-    // A key with no seed takes no form that has one, and keeps the one it had.
-    let mut no_seed = from_expanded.clone();
-    assert!(no_seed.prefer(PreferredKeyFormat::SeedOnly).is_err());
-    assert!(no_seed.prefer(PreferredKeyFormat::Both).is_err());
-    no_seed.prefer(PreferredKeyFormat::ExpandedKey).unwrap();
+    // A key with no seed takes no form that has one.
+    assert!(from_expanded.preferring(PreferredKeyFormat::SeedOnly).is_err());
+    assert!(from_expanded.preferring(PreferredKeyFormat::Both).is_err());
+    let no_seed = from_expanded.preferring(PreferredKeyFormat::ExpandedKey).unwrap();
     assert_eq!(no_seed.preferred(), PreferredKeyFormat::ExpandedKey);
 
     let both_info = PrivateKeyInfo::from_der(&both_der).unwrap();

@@ -45,8 +45,9 @@ pub trait PKCS8PrivateKey: Sized {
 /// seed and the expanded key, unless the key was told otherwise, and the expanded key for
 /// a key that holds no seed. RFC 9881 and RFC 9935 recommend the seed alone, "as it is the
 /// most compact representation", and there are readers that take only an expanded key;
-/// `set_preferred_format` chooses either. An RSA key is written as a two-prime `RSAPrivateKey`
-/// under `rsaEncryption`, with the private exponent it computes for the purpose.
+/// `with_preferred_format` gives a key that prefers either. An RSA key is written as a
+/// two-prime `RSAPrivateKey` under `rsaEncryption`, with the private exponent it computes
+/// for the purpose.
 pub trait ExportablePrivateKey: PKCS8PrivateKey {
     /// A length of `scratch` that serves [`to_private_key_info`](Self::to_private_key_info)
     /// for every key of the type.
