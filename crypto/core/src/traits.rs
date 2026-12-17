@@ -1479,6 +1479,69 @@ pub trait SignatureSigner<const SIG_LEN: usize>: AlgorithmInfo {
     ) -> Result<usize, SignatureError>;
 }
 
+/// The signing half of a signature in progress, for an algorithm whose signatures vary in
+/// length: the streaming worker a signing key hands out through
+/// [`VariableLengthSigningKey`](crate::signature_key::VariableLengthSigningKey). It is
+/// [`SignatureSigner`] with the greatest length a signature has in place of the length, and a
+/// final that says how many bytes it wrote, and no final that returns the signature by value.
+/// The two traits share their method names, so a worker implements one of them.
+pub trait VariableLengthSignatureSigner<const MAX_SIG_LEN: usize>: AlgorithmInfo {
+    /// Absorbs the next chunk of the message. May be called any number of times with chunks of
+    /// any size; a sequence of calls is equivalent to one call over the concatenation.
+    fn do_update(&mut self, msg_chunk: &[u8]);
+
+    /// Produces the signature at the front of `output`, which is zeroized first, and returns
+    /// its length, at most `MAX_SIG_LEN`. The signature is those bytes alone: what follows
+    /// them in `output` is zero and is not to be stored, sent or verified with it. Consumes
+    /// the worker.
+    ///
+    /// # Errors
+    /// As [`SignatureSigner::do_final`]. `output` is zero afterwards.
+    fn do_final_out(mut self, output: &mut [u8; MAX_SIG_LEN]) -> Result<usize, SignatureError>
+    where
+        Self: Sized,
+    {
+        let result = self.finish_signature_into(&FinishToken::new(), output);
+        zero_on_error(output, result)
+    }
+
+    /// [`do_final_out`](Self::do_final_out) for a worker held as
+    /// `Box<dyn VariableLengthSignatureSigner>`. The box is consumed, and nothing is moved out
+    /// of it: the worker is wiped where it sits.
+    ///
+    /// Only available with the `alloc` feature.
+    #[cfg(feature = "alloc")]
+    fn do_final_out_boxed(
+        mut self: Box<Self>,
+        output: &mut [u8; MAX_SIG_LEN],
+    ) -> Result<usize, SignatureError> {
+        let result = self.finish_signature_into(&FinishToken::new(), output);
+        zero_on_error(output, result)
+    }
+
+    /// Produces the signature into `output` where the worker sits: the one finishing method an
+    /// implementor writes, with [`do_final_out`](Self::do_final_out)'s contract, the zeroizing
+    /// of `output` first included; the provided finals zeroize it after an error. Callable
+    /// only by the provided finals; see [`FinishToken`].
+    fn finish_signature_into(
+        &mut self,
+        token: &FinishToken,
+        output: &mut [u8; MAX_SIG_LEN],
+    ) -> Result<usize, SignatureError>;
+}
+
+/// `result`, with `output` zeroized if it is an error: what a variable-length signing call
+/// owes its caller, whatever the algorithm's final left there.
+pub(crate) fn zero_on_error<const N: usize>(
+    output: &mut [u8; N],
+    result: Result<usize, SignatureError>,
+) -> Result<usize, SignatureError> {
+    if result.is_err() {
+        output.fill(0);
+    }
+    result
+}
+
 /// The verifying half of a signature in progress: the streaming worker a verifying key hands out
 /// through [`VerifyingKey`](crate::signature_key::VerifyingKey). It is a separate trait from
 /// [`SignatureSigner`] so that a key, or a policy, can allow verification without signing.

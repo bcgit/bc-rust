@@ -12,7 +12,9 @@ use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, Signat
 
 use crate::PKIXError;
 use crate::asn1::{Config, ImplicitSets, OID, is_der_form_with, write_der_form_with};
-use crate::operator::{InputAEADDecryptorProvider, PKIXSignatureAlgorithm};
+use crate::operator::{
+    InputAEADDecryptorProvider, PKIXSignatureAlgorithm, PKIXVariableLengthSignatureAlgorithm,
+};
 use crate::x509::{AlgorithmIdentifier, AlgorithmParameters};
 
 /// A verifier of one signature value, which it was made with: the signed bytes are streamed
@@ -384,6 +386,145 @@ where
         A::signature_from_value(self.value, &mut signature)?;
         self.verifier.do_verify_final(&signature)?;
         Ok(())
+    }
+}
+
+/// A [`ContentVerifierProvider`] over a `core` verifying key under an algorithm whose
+/// signatures vary in length: as [`KeyVerifierProvider`], with the value verified as the
+/// signature, at the length it has.
+pub struct VariableLengthKeyVerifierProvider<'k, A, K, const MAX_SIG_LEN: usize>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    pk: &'k K,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> VariableLengthKeyVerifierProvider<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    /// A provider over `pk`.
+    pub fn new(pk: &'k K) -> Self {
+        VariableLengthKeyVerifierProvider { pk, _algorithm: PhantomData }
+    }
+
+    /// The key's verifier with no context, when `algorithm` identifies `A`.
+    fn worker(&self, algorithm: &AlgorithmIdentifier<'_>) -> Result<K::Verifier<'k>, PKIXError> {
+        if !A::is_identified_by(algorithm) {
+            return Err(PKIXError::AlgorithmMismatch);
+        }
+        Ok(self.pk.create_verifier(A::no_context())?)
+    }
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> ContentVerifierProvider
+    for VariableLengthKeyVerifierProvider<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    type Verifier<'p>
+        = VariableLengthKeyVerifier<'p, A, K, MAX_SIG_LEN>
+    where
+        Self: 'p;
+
+    fn verifier<'p>(
+        &'p self,
+        algorithm: &AlgorithmIdentifier<'_>,
+        value: &'p [u8],
+    ) -> Result<Self::Verifier<'p>, PKIXError> {
+        Ok(VariableLengthKeyVerifier {
+            verifier: self.worker(algorithm)?,
+            value,
+            _algorithm: PhantomData,
+        })
+    }
+
+    fn content_digest_out(
+        &self,
+        digest_algorithm: &AlgorithmIdentifier<'_>,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PKIXError> {
+        digest_as::<A::Digest>(digest_algorithm, content, out)
+    }
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> OnePassVerifierProvider
+    for VariableLengthKeyVerifierProvider<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    type OnePassVerifier<'p>
+        = VariableLengthKeyOnePassVerifier<'p, A, K, MAX_SIG_LEN>
+    where
+        Self: 'p;
+
+    fn one_pass_verifier<'p>(
+        &'p self,
+        algorithm: &AlgorithmIdentifier<'_>,
+    ) -> Result<Self::OnePassVerifier<'p>, PKIXError> {
+        Ok(VariableLengthKeyOnePassVerifier {
+            verifier: self.worker(algorithm)?,
+            _algorithm: PhantomData,
+        })
+    }
+}
+
+/// The [`ContentVerifier`] a [`VariableLengthKeyVerifierProvider`] hands out: the key's
+/// verifier worker, and the value it was made for.
+pub struct VariableLengthKeyVerifier<'k, A, K, const MAX_SIG_LEN: usize>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    verifier: K::Verifier<'k>,
+    value: &'k [u8],
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> ContentVerifier
+    for VariableLengthKeyVerifier<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    fn do_update(&mut self, data: &[u8]) {
+        self.verifier.do_update(data);
+    }
+
+    fn do_verify_final(self) -> Result<(), PKIXError> {
+        Ok(self.verifier.do_verify_final(self.value)?)
+    }
+}
+
+/// The [`OnePassVerifier`] a [`VariableLengthKeyVerifierProvider`] hands out: the key's
+/// verifier worker.
+pub struct VariableLengthKeyOnePassVerifier<'k, A, K, const MAX_SIG_LEN: usize>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    verifier: K::Verifier<'k>,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> OnePassVerifier
+    for VariableLengthKeyOnePassVerifier<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VerifyingKey<A, MAX_SIG_LEN> + 'k,
+{
+    fn do_update(&mut self, data: &[u8]) {
+        self.verifier.do_update(data);
+    }
+
+    fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
+        Ok(self.verifier.do_verify_final(value)?)
     }
 }
 

@@ -18,7 +18,7 @@ use bouncycastle_core::traits::{
     FinalBytes, Hash, KEMDecapsulator, KEMEncapsulator, KeyAgreement, KeyUnwrapper, KeyWrapper,
     MACGenerator, MACVerifier, RNG, SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
     StreamCipherDecryptor, StreamCipherEncryptor, SymmetricCipherDecryptor,
-    SymmetricCipherEncryptor, XOF, XOFSqueezer,
+    SymmetricCipherEncryptor, VariableLengthSignatureSigner, XOF, XOFSqueezer,
 };
 
 fn symmetric(
@@ -42,6 +42,7 @@ fn signature(
     _: &mut dyn SignatureFirstVerifier,
 ) {
 }
+fn variable_length_signature(_: &mut dyn VariableLengthSignatureSigner<72>) {}
 /// The run-time-length half of key wrap; the const-generic one-shots are `Self: Sized`.
 fn key_wrap(_: &dyn KeyWrapper, _: &dyn KeyUnwrapper) {}
 fn key_stream(_: &mut dyn KeyStream<12, 16>) {}
@@ -93,6 +94,11 @@ fn boxed_signature(
     signer.do_final_out_boxed(&mut sig)?;
     verifier.do_verify_final_boxed(&sig)
 }
+fn boxed_variable_length_signature(
+    signer: Box<dyn VariableLengthSignatureSigner<72>>,
+) -> Result<usize, SignatureError> {
+    signer.do_final_out_boxed(&mut [0u8; 72])
+}
 fn boxed_signature_first(verifier: Box<dyn SignatureFirstVerifier>) -> Result<(), SignatureError> {
     verifier.do_verify_final_boxed()
 }
@@ -112,6 +118,7 @@ fn the_boxed_finals_are_callable_on_a_box() {
         boxed_aead as fn(_, _, _) -> _,
         boxed_mac as fn(_, _) -> _,
         boxed_signature as fn(_, _) -> _,
+        boxed_variable_length_signature as fn(_) -> _,
         boxed_signature_first as fn(_) -> _,
         boxed_hash as fn(_, _) -> _,
         boxed_hash_partial_bits as fn(_, _) -> _,
@@ -128,6 +135,7 @@ fn the_worker_traits_are_dyn_compatible() {
         block as fn(_, _),
         mac as fn(_, _),
         signature as fn(_, _, _),
+        variable_length_signature as fn(_),
         key_wrap as fn(_, _),
         key_stream as fn(_),
         kem as fn(_, _),

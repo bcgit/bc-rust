@@ -19,7 +19,8 @@ pub use crate::signature_key::{
     DeterministicOneShotSigningKey as _, DeterministicPreHashSigningKey as _,
     DeterministicSigningKey as _, OneShotSigningKey as _, OneShotVerifyingKey as _,
     PreHashSigningKey as _, PreHashVerifyingKey as _, SignatureFirstVerifyingKey as _,
-    SigningKey as _, VerifyingKey as _,
+    SigningKey as _, VariableLengthOneShotSigningKey as _, VariableLengthSigningKey as _,
+    VerifyingKey as _,
 };
 pub use crate::symmetric_key::{
     AEADDeclaredDecryptionKey as _, AEADDeclaredEncryptionKey as _, AEADDecryptionKey as _,
@@ -39,5 +40,6 @@ pub use crate::traits::{
     RNG as _, RNGExt as _, SeekableStreamCipher as _, SignatureFirstVerifier as _,
     SignatureSigner as _, SignatureVerifier as _, StreamCipherDecryptor as _,
     StreamCipherEncryptor as _, Suspendable as _, SymmetricCipherDecryptor as _,
-    SymmetricCipherEncryptor as _, XOF as _, XOFOneShot as _, XOFSqueezer as _,
+    SymmetricCipherEncryptor as _, VariableLengthSignatureSigner as _, XOF as _, XOFOneShot as _,
+    XOFSqueezer as _,
 };

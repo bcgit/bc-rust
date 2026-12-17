@@ -10,13 +10,16 @@ use crate::asn1::{Encode, Error, ErrorKind, OID, encode_to_slice};
 use bouncycastle_core::errors::SignatureError;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicSigningKey, OneShotSigningKey, SigningKey,
+    VariableLengthSigningKey,
 };
-use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot, RNG, SignatureSigner};
+use bouncycastle_core::traits::{
+    AlgorithmOID, HashAlgParams, HashOneShot, RNG, SignatureSigner, VariableLengthSignatureSigner,
+};
 
 use crate::PKIXError;
 use crate::operator::{
     ContentVerifierProvider, MAX_DIGEST_LEN, OnePassVerifierProvider, PKIXSignatureAlgorithm,
-    digest_as,
+    PKIXVariableLengthSignatureAlgorithm, digest_as,
 };
 use crate::scratch::Scratch;
 use crate::x509::AlgorithmIdentifier;
@@ -548,6 +551,77 @@ where
         let mut signature = [0u8; SIG_LEN];
         self.sk.sign_out(message, A::no_context(), self.rng, &mut signature)?;
         A::signature_value_out(&signature, out)
+    }
+}
+
+/// A [`ContentSigner`] over a `core` signing key whose signatures vary in length: as
+/// [`KeySigner`], with the signature written as the value, at the length the key gave it.
+/// [`VariableLengthKeyVerifierProvider`](crate::operator::VariableLengthKeyVerifierProvider)
+/// verifies it.
+pub struct VariableLengthKeySigner<'k, A, K, const MAX_SIG_LEN: usize>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VariableLengthSigningKey<A, MAX_SIG_LEN> + 'k,
+{
+    signer: K::VariableLengthSigner<'k>,
+    _algorithm: PhantomData<A>,
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> VariableLengthKeySigner<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VariableLengthSigningKey<A, MAX_SIG_LEN> + 'k,
+{
+    /// A signer over `sk`, drawing from `rng` whatever the algorithm needs, with
+    /// [`no_context`](PKIXVariableLengthSignatureAlgorithm::no_context).
+    ///
+    /// # Errors
+    /// [`PKIXError::Signature`] if the key refuses to make a signer.
+    pub fn new(sk: &'k K, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
+        let signer = sk.create_variable_length_signer(A::no_context(), rng)?;
+        Ok(VariableLengthKeySigner { signer, _algorithm: PhantomData })
+    }
+}
+
+impl<'k, A, K, const MAX_SIG_LEN: usize> ContentSigner
+    for VariableLengthKeySigner<'k, A, K, MAX_SIG_LEN>
+where
+    A: PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN>,
+    K: VariableLengthSigningKey<A, MAX_SIG_LEN> + 'k,
+{
+    fn digest_algorithm_identifier(&self) -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+        A::digest_algorithm_identifier()
+    }
+
+    fn content_digest_out(
+        &self,
+        content: &[u8],
+        out: &mut [u8; MAX_DIGEST_LEN],
+    ) -> Result<usize, PKIXError> {
+        Ok(digest_out::<A::Digest>(content, out))
+    }
+
+    fn algorithm_identifier(&self) -> AlgorithmIdentifier<'static> {
+        A::algorithm_identifier()
+    }
+
+    fn max_signature_value_len(&self) -> usize {
+        MAX_SIG_LEN
+    }
+
+    fn do_update(&mut self, data: &[u8]) {
+        self.signer.do_update(data);
+    }
+
+    /// [`ErrorKind::InsufficientSize`] with `MAX_SIG_LEN` if `out` is shorter than that, which
+    /// is asked before signing. `out` is zeroized first, and is zero after an error.
+    fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
+        out.fill(0);
+        let to = out
+            .get_mut(..MAX_SIG_LEN)
+            .and_then(|to| <&mut [u8; MAX_SIG_LEN]>::try_from(to).ok())
+            .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required: MAX_SIG_LEN }, 0))?;
+        Ok(self.signer.do_final_out(to)?)
     }
 }
 

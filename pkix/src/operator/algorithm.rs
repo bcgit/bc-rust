@@ -70,3 +70,41 @@ pub trait PKIXSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
         *algorithm == Self::algorithm_identifier()
     }
 }
+
+/// A signature algorithm whose signatures vary in length, as a certificate names it: its
+/// `AlgorithmIdentifier` and the digest a CMS signer pairs with it. The `signatureValue` is
+/// the signature as the key writes it, of at most `MAX_SIG_LEN` bytes, so there is nothing to
+/// convert; an algorithm whose value has a form of its own is a [`PKIXSignatureAlgorithm`].
+pub trait PKIXVariableLengthSignatureAlgorithm<const MAX_SIG_LEN: usize>:
+    SignatureAlgorithm
+{
+    /// The digest a CMS signer computes over the content by default.
+    type Digest: HashOneShot + HashAlgParams + AlgorithmOID;
+
+    /// The algorithm's identifier.
+    const ALGORITHM: OID<'static>;
+
+    /// The context a certificate or CMS signature is made with: none.
+    fn no_context<'c>() -> Self::Context<'c>;
+
+    /// The `AlgorithmIdentifier` a signer writes: as provided, the OID with no parameters.
+    fn algorithm_identifier() -> AlgorithmIdentifier<'static> {
+        AlgorithmIdentifier::new(Self::ALGORITHM)
+    }
+
+    /// What a CMS signer under this algorithm names as its digest algorithm:
+    /// [`Digest`](Self::Digest)'s identifier with absent parameters, unless the algorithm's
+    /// conventions give another.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if the digest's OID is not a valid object identifier.
+    fn digest_algorithm_identifier() -> Result<AlgorithmIdentifier<'static>, PKIXError> {
+        crate::operator::digest_identifier::<Self::Digest>()
+    }
+
+    /// Whether `algorithm` names this algorithm to a verifier: as provided, only
+    /// [`algorithm_identifier`](Self::algorithm_identifier) does.
+    fn is_identified_by(algorithm: &AlgorithmIdentifier<'_>) -> bool {
+        *algorithm == Self::algorithm_identifier()
+    }
+}

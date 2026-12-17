@@ -7,11 +7,12 @@ use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::signature_key::{
     DeterministicOneShotSigningKey, DeterministicPreHashSigningKey, DeterministicSigningKey,
     OneShotSigningKey, OneShotVerifyingKey, PreHashAlgorithm, PreHashSigningKey,
-    PreHashVerifyingKey, SignatureAlgorithm, SignatureFirstVerifyingKey, SigningKey, VerifyingKey,
+    PreHashVerifyingKey, SignatureAlgorithm, SignatureFirstVerifyingKey, SigningKey,
+    VariableLengthSigningKey, VerifyingKey,
 };
 use bouncycastle_core::traits::{
     AlgorithmInfo, CollisionResistantHash, HashOneShot, PrivateKey, PublicKey, RNG,
-    SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
+    SignatureFirstVerifier, SignatureSigner, SignatureVerifier, VariableLengthSignatureSigner,
 };
 
 const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
@@ -174,6 +175,182 @@ impl TestFrameworkSignature {
             ));
         }
         self.check_streaming_verifier(&pk, &sig);
+    }
+
+    /// Every member of [`VariableLengthSigningKey`], of the worker it produces and of the
+    /// one-shot role that comes with it, against [`VerifyingKey`] over the same greatest
+    /// length, for one algorithm `A` over the key pair `keygen` returns. The randomness comes
+    /// from a [`FixedSeedRNG`] whose seed is a prime number of bytes long, so that the draws of
+    /// the signatures made here differ whatever number of bytes each takes.
+    ///
+    /// `lengths_vary` says whether the algorithm's signatures do differ in length: the suite
+    /// then requires that some of the 64 it makes of whole messages are shorter than
+    /// `MAX_SIG_LEN`, and otherwise that each is `MAX_SIG_LEN` bytes, as for a key that also
+    /// has the fixed-length role.
+    pub fn test_variable_length_signature<
+        A: SignatureAlgorithm,
+        PK: VerifyingKey<A, MAX_SIG_LEN>,
+        SK: VariableLengthSigningKey<A, MAX_SIG_LEN>,
+        const MAX_SIG_LEN: usize,
+    >(
+        &self,
+        keygen: fn() -> Result<(PK, SK), SignatureError>,
+        lengths_vary: bool,
+    ) where
+        A::Context<'static>: TestContext,
+    {
+        let mut rng = FixedSeedRNG::new(core::array::from_fn::<u8, 251, _>(|i| i as u8));
+        let (pk, sk) = keygen().unwrap();
+
+        // What a signing call owes: a length the buffer holds, and nothing after it.
+        let check = |out: &[u8; MAX_SIG_LEN], len: usize| {
+            assert!((1..=MAX_SIG_LEN).contains(&len), "a signature of {len} bytes");
+            assert!(out[len..].iter().all(|b| *b == 0), "bytes after the signature");
+            assert!(lengths_vary || len == MAX_SIG_LEN, "a signature shorter than the one length");
+        };
+
+        // one-shot round trips, the buffer's old contents gone; the lengths seen on the way
+        let mut shorter = 0usize;
+        let mut previous = ([0u8; MAX_SIG_LEN], 0usize);
+        for _ in 0..64 {
+            let mut out = [0xA5u8; MAX_SIG_LEN];
+            let len = sk.sign_variable_length_out(MSG, no_ctx::<A>(), &mut rng, &mut out).unwrap();
+            check(&out, len);
+            pk.verify(MSG, no_ctx::<A>(), &out[..len]).unwrap();
+            if len < MAX_SIG_LEN {
+                shorter += 1;
+                // The zeros after a signature are no part of it.
+                assert!(pk.verify(MSG, no_ctx::<A>(), &out[..len + 1]).is_err());
+                assert!(pk.verify(MSG, no_ctx::<A>(), &out).is_err());
+            }
+            assert!(pk.verify(MSG, no_ctx::<A>(), &out[..len - 1]).is_err());
+            assert_ne!((out, len), previous, "two signatures must differ");
+            previous = (out, len);
+        }
+        assert_eq!(shorter > 0, lengths_vary, "{shorter} of 64 signatures were shorter");
+        let (sig, sig_len) = previous;
+        let sig = &sig[..sig_len];
+
+        // a long message
+        let mut out = [0xA5u8; MAX_SIG_LEN];
+        let len =
+            sk.sign_variable_length_out(DUMMY_SEED, no_ctx::<A>(), &mut rng, &mut out).unwrap();
+        check(&out, len);
+        pk.verify(DUMMY_SEED, no_ctx::<A>(), &out[..len]).unwrap();
+
+        // a signature is one message's, whole, and is no longer than the greatest length
+        assert!(matches!(
+            pk.verify(b"this is the wrong message", no_ctx::<A>(), sig),
+            Err(SignatureError::SignatureVerificationFailed)
+        ));
+        let mut flipped = sig.to_vec();
+        for bit in 0..sig_len * 8 {
+            flipped[bit / 8] ^= 1 << (bit % 8);
+            assert!(pk.verify(MSG, no_ctx::<A>(), &flipped).is_err(), "bit {bit} flipped");
+            flipped[bit / 8] ^= 1 << (bit % 8);
+        }
+        let mut too_long = vec![0u8; MAX_SIG_LEN + 1];
+        too_long[..sig_len].copy_from_slice(sig);
+        assert!(matches!(
+            pk.verify(MSG, no_ctx::<A>(), &too_long),
+            Err(SignatureError::LengthError(_))
+        ));
+
+        // nothing stale is left when the RNG fails, or writes fewer bytes than it was asked for
+        let mut out = [0xA5u8; MAX_SIG_LEN];
+        assert!(matches!(
+            sk.sign_variable_length_out(MSG, no_ctx::<A>(), &mut FailingRNG, &mut out),
+            Err(SignatureError::RNGError(_))
+        ));
+        assert_eq!(out, [0u8; MAX_SIG_LEN]);
+        let mut out = [0xA5u8; MAX_SIG_LEN];
+        assert!(matches!(
+            sk.sign_variable_length_out(MSG, no_ctx::<A>(), &mut ShortRNG, &mut out),
+            Err(SignatureError::RNGError(_))
+        ));
+        assert_eq!(out, [0u8; MAX_SIG_LEN]);
+
+        // a context is bound into the signature, and one too long is refused
+        if let Some((a, b)) = <A::Context<'static>>::distinct() {
+            let mut out = [0u8; MAX_SIG_LEN];
+            let len = sk.sign_variable_length_out(MSG, a, &mut rng, &mut out).unwrap();
+            pk.verify(MSG, a, &out[..len]).unwrap();
+            for other in [b, no_ctx::<A>()] {
+                assert!(matches!(
+                    pk.verify(MSG, other, &out[..len]),
+                    Err(SignatureError::SignatureVerificationFailed)
+                ));
+            }
+        }
+        if let Some(long) = <A::Context<'static>>::too_long() {
+            let mut out = [0xA5u8; MAX_SIG_LEN];
+            assert!(matches!(
+                sk.sign_variable_length_out(MSG, long, &mut rng, &mut out),
+                Err(SignatureError::LengthError(_))
+            ));
+            assert_eq!(out, [0u8; MAX_SIG_LEN]);
+            assert!(matches!(
+                sk.create_variable_length_signer(long, &mut rng),
+                Err(SignatureError::LengthError(_))
+            ));
+        }
+
+        // the streaming signer, in one chunk and in many; the worker names its algorithm
+        let ctx = any_ctx::<A>();
+        let mut signer = sk.create_variable_length_signer(ctx, &mut rng).unwrap();
+        assert_eq!(signer.alg_name(), A::ALG_NAME);
+        assert_eq!(signer.max_security_strength(), A::MAX_SECURITY_STRENGTH);
+        signer.do_update(DUMMY_SEED);
+        let mut one_chunk = [0xA5u8; MAX_SIG_LEN];
+        let len = signer.do_final_out(&mut one_chunk).unwrap();
+        check(&one_chunk, len);
+        pk.verify(DUMMY_SEED, ctx, &one_chunk[..len]).unwrap();
+
+        let mut signer = sk.create_variable_length_signer(ctx, &mut rng).unwrap();
+        for chunk in DUMMY_SEED.chunks(100) {
+            signer.do_update(chunk);
+        }
+        let mut out = [0xA5u8; MAX_SIG_LEN];
+        let len = signer.do_final_out(&mut out).unwrap();
+        check(&out, len);
+        assert_ne!(out, one_chunk, "two signatures must differ");
+
+        // ... against the streaming verifier, which names its algorithm too
+        let verifier = |msg: &[u8]| {
+            let mut verifier = pk.create_verifier(ctx).unwrap();
+            assert_eq!(verifier.alg_name(), A::ALG_NAME);
+            for chunk in msg.chunks(64) {
+                verifier.do_update(chunk);
+            }
+            verifier
+        };
+        verifier(DUMMY_SEED).do_verify_final(&out[..len]).unwrap();
+        assert!(matches!(
+            verifier(MSG).do_verify_final(&out[..len]),
+            Err(SignatureError::SignatureVerificationFailed)
+        ));
+        assert!(verifier(DUMMY_SEED).do_verify_final(&out[..len - 1]).is_err());
+
+        // the worker can be held as a trait object, and as a box finished through `_boxed`
+        let mut signer = sk.create_variable_length_signer(no_ctx::<A>(), &mut rng).unwrap();
+        let dyn_signer: &mut dyn VariableLengthSignatureSigner<MAX_SIG_LEN> = &mut signer;
+        assert_eq!(dyn_signer.alg_name(), A::ALG_NAME);
+        dyn_signer.do_update(MSG);
+        let mut out = [0xA5u8; MAX_SIG_LEN];
+        let len = signer.do_final_out(&mut out).unwrap();
+        check(&out, len);
+        pk.verify(MSG, no_ctx::<A>(), &out[..len]).unwrap();
+
+        let mut boxed: Box<dyn VariableLengthSignatureSigner<MAX_SIG_LEN> + '_> =
+            Box::new(sk.create_variable_length_signer(no_ctx::<A>(), &mut rng).unwrap());
+        boxed.do_update(MSG);
+        let mut out = [0xA5u8; MAX_SIG_LEN];
+        let len = boxed.do_final_out_boxed(&mut out).unwrap();
+        check(&out, len);
+        let mut verifier: Box<dyn SignatureVerifier + '_> =
+            Box::new(pk.create_verifier(no_ctx::<A>()).unwrap());
+        verifier.do_update(MSG);
+        verifier.do_verify_final_boxed(&out[..len]).unwrap();
     }
 
     /// Every member of [`DeterministicSigningKey`] and [`VerifyingKey`], of the workers they

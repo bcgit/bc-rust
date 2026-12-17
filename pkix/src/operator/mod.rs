@@ -15,6 +15,8 @@
 //!   is signed, and `OneShotKeyVerifierProvider`.
 //!   SLH-DSA signs a whole message too, drawing as it does: [`RandomizedOneShotKeySigner`],
 //!   or [`OneShotKeySigner`] for its deterministic variant, and `SLHDSAKeyVerifierProvider`.
+//!   A key whose signatures vary in length signs through [`VariableLengthKeySigner`] and
+//!   verifies through [`VariableLengthKeyVerifierProvider`].
 //! - With a key in a store or on a token: [`HandleSigner`] over its [`PrivateKeyHandle`].
 
 #[cfg(feature = "aes")]
@@ -52,7 +54,7 @@ mod verifier;
 #[cfg(feature = "ecdh")]
 pub mod xdh;
 
-pub use algorithm::PKIXSignatureAlgorithm;
+pub use algorithm::{PKIXSignatureAlgorithm, PKIXVariableLengthSignatureAlgorithm};
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 pub use any_key::{AnyKeyOnePassVerifier, AnyKeyVerifier, AnyKeyVerifierProvider, VerifierPolicy};
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
@@ -76,12 +78,15 @@ pub use password::{MAX_PASSWORD_LEN, Password};
 pub(crate) use signer::digest_written;
 pub use signer::{
     ContentSigner, DeterministicKeySigner, KeySigner, OneShotKeySigner, RandomizedOneShotKeySigner,
-    WithDigest, digest_identifier, digest_out, sign_encoded, zeroized_on_error,
+    VariableLengthKeySigner, WithDigest, digest_identifier, digest_out, sign_encoded,
+    zeroized_on_error,
 };
 #[cfg(feature = "alloc")]
 pub(crate) use signer::{signed_capacity, written};
 pub use verifier::{
     AcceptAsRead, ContentVerifier, ContentVerifierProvider, KeyOnePassVerifier, KeyVerifier,
-    KeyVerifierProvider, MAX_DIGEST_LEN, OnePassVerifier, OnePassVerifierProvider, digest_as,
+    KeyVerifierProvider, MAX_DIGEST_LEN, OnePassVerifier, OnePassVerifierProvider,
+    VariableLengthKeyOnePassVerifier, VariableLengthKeyVerifier, VariableLengthKeyVerifierProvider,
+    digest_as,
 };
 pub(crate) use verifier::{verify_pieces, verify_signed};

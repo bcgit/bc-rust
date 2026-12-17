@@ -28,6 +28,15 @@
 //! bound for any verifying key with the whole message in hand. Where such a scheme can still
 //! verify in pieces once it has the signature, its key is a [`SignatureFirstVerifyingKey`].
 //!
+//! An algorithm whose signatures vary in length (one that carries a DER `Ecdsa-Sig-Value`) has
+//! no `SIG_LEN` to sign into, and its key signs through [`VariableLengthSigningKey`] and
+//! [`VariableLengthOneShotSigningKey`] instead: the same roles over the greatest length a
+//! signature has, writing into an array of that length and returning how much of it is the
+//! signature. A key whose signatures do have one length may implement both sets, with a
+//! worker type for each, for code that is generic over either. Verifying has one set: a
+//! signature is verified from a slice, and the `SIG_LEN` of such a key's verifying role is
+//! that greatest length.
+//!
 //! ```text
 //! let mut signer = sk.create_signer(b"ctx", &mut rng)?;         // SigningKey<MLDSA44, _>
 //! signer.do_update(msg);
@@ -60,7 +69,8 @@
 use crate::errors::SignatureError;
 use crate::traits::{
     Algorithm, AlgorithmOID, CollisionResistantHash, FinishToken, HashAlgParams, HashOneShot, RNG,
-    SignatureFirstVerifier, SignatureSigner, SignatureVerifier,
+    SignatureFirstVerifier, SignatureSigner, SignatureVerifier, VariableLengthSignatureSigner,
+    zero_on_error,
 };
 
 /// Marker for one signature algorithm, hash included: ML-DSA-44, ECDSA over P-256 with SHA-256,
@@ -285,8 +295,80 @@ pub trait OneShotVerifyingKey<A: SignatureAlgorithm, const SIG_LEN: usize> {
     /// # Errors
     /// [`SignatureError::SignatureVerificationFailed`] if the signature does not verify;
     /// [`SignatureError::LengthError`] if `sig` is not `SIG_LEN` bytes or `ctx` is longer than
-    /// the algorithm allows.
+    /// the algorithm allows. Where the algorithm's signatures vary in length, `SIG_LEN` is the
+    /// greatest of them and only a longer `sig` is the `LengthError`; one that is not a
+    /// signature's encoding is an error of the algorithm's.
     fn verify(&self, msg: &[u8], ctx: A::Context<'_>, sig: &[u8]) -> Result<(), SignatureError>;
+}
+
+/// A key that signs with an algorithm that draws randomness for each signature and whose
+/// signatures vary in length, taking the message as it arrives: [`SigningKey`] over the
+/// greatest length a signature has. The one-shot is the supertrait's.
+pub trait VariableLengthSigningKey<A: SignatureAlgorithm, const MAX_SIG_LEN: usize>:
+    VariableLengthOneShotSigningKey<A, MAX_SIG_LEN>
+{
+    /// The streaming signer this key produces, borrowing the key for `'k`.
+    type VariableLengthSigner<'k>: VariableLengthSignatureSigner<MAX_SIG_LEN>
+    where
+        Self: 'k;
+
+    /// Begins a signature, drawing from `rng` whatever the algorithm needs up front.
+    ///
+    /// # Errors
+    /// As [`SigningKey::create_signer`].
+    fn create_variable_length_signer<'k>(
+        &'k self,
+        ctx: A::Context<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Self::VariableLengthSigner<'k>, SignatureError>;
+}
+
+/// A key that signs a whole message with an algorithm that draws randomness for each signature
+/// and whose signatures vary in length: [`OneShotSigningKey`] over the greatest length a
+/// signature has.
+///
+/// It is a supertrait of [`VariableLengthSigningKey`]: a key that streams implements it over
+/// its own signer with [`sign_variable_length_out_with_signer`]. A key whose signatures all
+/// have `MAX_SIG_LEN` bytes may implement it beside [`OneShotSigningKey`], and then returns
+/// `MAX_SIG_LEN` every time.
+pub trait VariableLengthOneShotSigningKey<A: SignatureAlgorithm, const MAX_SIG_LEN: usize> {
+    /// Signs `msg` into the front of `output`, which is zeroized first, and returns the
+    /// signature's length, at most `MAX_SIG_LEN`. The signature is those bytes alone: what
+    /// follows them in `output` is zero and is not to be stored, sent or verified with it.
+    ///
+    /// # Errors
+    /// As [`OneShotSigningKey::sign_out`]. `output` is zero afterwards.
+    fn sign_variable_length_out(
+        &self,
+        msg: &[u8],
+        ctx: A::Context<'_>,
+        rng: &mut dyn RNG,
+        output: &mut [u8; MAX_SIG_LEN],
+    ) -> Result<usize, SignatureError>;
+}
+
+/// Signs `msg` through `signer` into the front of `output`: the body of
+/// [`VariableLengthOneShotSigningKey::sign_variable_length_out`] for a key with a streaming
+/// signer, which passes the result of its `create_variable_length_signer` straight in. The
+/// signer must be one nothing has been fed to. Returns the signature's length.
+///
+/// `output` is zeroized before anything else and after an error, so it is zero on every one.
+///
+/// # Errors
+/// The error in `signer`, or that of the signer's final.
+pub fn sign_variable_length_out_with_signer<S, const MAX_SIG_LEN: usize>(
+    signer: Result<S, SignatureError>,
+    msg: &[u8],
+    output: &mut [u8; MAX_SIG_LEN],
+) -> Result<usize, SignatureError>
+where
+    S: VariableLengthSignatureSigner<MAX_SIG_LEN>,
+{
+    output.fill(0);
+    let mut signer = signer?;
+    signer.do_update(msg);
+    let result = signer.finish_signature_into(&FinishToken::new(), output);
+    zero_on_error(output, result)
 }
 
 /// Signs `msg` through `signer` into `output`: the body of [`OneShotSigningKey::sign_out`] and

@@ -34,3 +34,16 @@ cipher and MAC traits had (`local/signer_verifier_init_removal_plan.md`). Mechan
   emits its seed cyclically; two 32-byte draws from a 64-byte constant seed are identical, and
   so are two 64-byte draws (a PSS/SHA-512 salt) from a 64-byte counting seed. Seed it with a
   counting pattern longer than one draw when the test relies on consecutive draws differing.
+- **A signature whose length varies has roles of its own (December 2026).** `SIG_LEN` in the
+  fixed roles means every byte of the array is signature, and generic code (pkix's
+  `signature_value_out`) relies on it, so a longest-length array with padding is not a way to
+  fit one in. `VariableLengthSigningKey`, `VariableLengthOneShotSigningKey` and the worker
+  `VariableLengthSignatureSigner` take `MAX_SIG_LEN`, write into an array of it and return the
+  count; there is no by-value final, and the provided finals zeroize the array after an error.
+  The key traits' method names differ from the fixed roles' so that a key with one length can
+  implement both; the two worker traits share theirs, so that key needs a worker type for
+  each. In `core` verifying is unchanged, having always taken a slice; `pkix`'s fixed-length
+  verifiers hand the worker a whole `[u8; SIG_LEN]`, so its side is a pair of its own,
+  `VariableLengthKeySigner` and `VariableLengthKeyVerifierProvider` over
+  `PKIXVariableLengthSignatureAlgorithm`. The suite seeds its `FixedSeedRNG` with 251 bytes:
+  a 256-byte seed gives a signer that draws 64 bytes four distinct signatures, not 64.
