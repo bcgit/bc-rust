@@ -2,7 +2,7 @@
 //! RFC 9881 Section 6), ML-KEM keys (feature `mlkem`, RFC 9935 Section 6), EC keys for ECDSA
 //! and ECDH (feature `ecdsa`, RFC 5915), X25519 and X448 keys (feature `ecdh`) and Ed25519
 //! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7), SLH-DSA keys (feature `slhdsa`,
-//! RFC 9909 Section 7), and, to read, RSA keys (feature `rsa`, RFC 8017 Appendix A.1.2).
+//! RFC 9909 Section 7), and RSA keys (feature `rsa`, RFC 8017 Appendix A.1.2).
 
 use crate::PKIXError;
 use crate::pkcs::PrivateKeyInfo;
@@ -38,12 +38,12 @@ pub trait PKCS8PrivateKey: Sized {
 }
 
 /// A private key type that can also be written as a `PrivateKeyInfo`: one that holds its
-/// key material and what the form needs of it. A key held in a device is not one, and an RSA
-/// key, which keeps no private exponent, is read and not written.
+/// key material and what the form needs of it. A key held in a device is not one.
 ///
 /// An EC key is written with its curve and its public key. An ML-DSA or ML-KEM key is
 /// written as the seed where the key holds one, "the seed format is RECOMMENDED", and as
-/// the expanded key where it does not.
+/// the expanded key where it does not. An RSA key is written as a two-prime `RSAPrivateKey`
+/// under `rsaEncryption`, with the private exponent it computes for the purpose.
 pub trait ExportablePrivateKey: PKCS8PrivateKey {
     /// A length of `scratch` that serves [`to_private_key_info`](Self::to_private_key_info)
     /// for every key of the type.
@@ -866,17 +866,20 @@ pub use rsa::rsa_private_components_from_info;
 
 #[cfg(feature = "rsa")]
 mod rsa {
-    use bouncycastle_core::errors::SignatureError;
+    use bouncycastle_core::errors::{KeyMaterialError, SignatureError};
+    use bouncycastle_core::traits::PrivateKey;
     use bouncycastle_modexp::rsa::{
         RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSASignatureAlgorithm,
-        RSASigningSize,
+        RSASigningSize, RSASize,
     };
+    use bouncycastle_utils::secret::Secret;
 
     use crate::PKIXError;
-    use crate::asn1::{Any, Asn1, Config, Int, decode_from_slice};
+    use crate::asn1::{Any, Asn1, Config, Error, ErrorKind, Int, Null};
+    use crate::asn1::{decode_from_slice, encode_to_slice};
     use crate::pkcs::PrivateKeyInfo;
-    use crate::pkcs::algorithms::PKCS8PrivateKey;
-    use crate::x509::{AlgorithmParameters, oid};
+    use crate::pkcs::algorithms::{ExportablePrivateKey, PKCS8PrivateKey};
+    use crate::x509::{AlgorithmIdentifier, AlgorithmParameters, oid};
 
     /// `RSAPrivateKey` (RFC 8017 Appendix A.1.2). No `Debug`: it is the key.
     #[derive(Asn1)]
@@ -909,14 +912,16 @@ mod rsa {
     /// Appendix A.1.2) and validated as
     /// [`RSAPrivateComponents::from_crt_components`] validates them. The modulus must be
     /// the primes' product, and a public key in `info` must be the key's. The
-    /// `privateExponent` is not read: the key works by the CRT values and keeps no `d`.
+    /// `privateExponent` must be a private exponent of the key, as
+    /// [`RSAPrivateComponents::check_private_exponent_be`] checks one, and is not kept: the
+    /// key works by the CRT values.
     /// An `id-RSASSA-PSS` key (RFC 4055) is refused.
     ///
     /// # Errors
     /// [`PKIXError::AlgorithmMismatch`] if the algorithm is not `rsaEncryption` with NULL
     /// parameters, [`PKIXError::ASN1`] if the private key is not an `RSAPrivateKey`, and
     /// [`PKIXError::Signature`] if it is a multi-prime key, its values are not a key of
-    /// `K`'s size, or its modulus or public key is another key's.
+    /// `K`'s size, or its modulus, private exponent or public key is another key's.
     pub fn rsa_private_components_from_info<K: RSASigningSize>(
         info: &PrivateKeyInfo<'_>,
     ) -> Result<RSAPrivateComponents<K>, PKIXError> {
@@ -950,6 +955,12 @@ mod rsa {
             Ok::<(), PKIXError>(())
         };
         is_the_keys(&key.modulus, &key.public_exponent)?;
+        let not_the_keys = || malformed("the private exponent is not the private key's");
+        let exponent = key.private_exponent.unsigned_bytes()?;
+        let mut d = Secret::<K::Modulus>::new();
+        let leading = d.as_ref().len().checked_sub(exponent.len()).ok_or_else(not_the_keys)?;
+        d.as_mut().get_mut(leading..).ok_or_else(not_the_keys)?.copy_from_slice(exponent);
+        components.check_private_exponent_be(&d).map_err(|_| not_the_keys())?;
         if let Some(bits) = &info.public_key {
             if bits.unused_bits() != 0 {
                 return Err(malformed("the public key has unused bits"));
@@ -978,8 +989,7 @@ mod rsa {
     }
 
     /// Read from an `rsaEncryption` key as [`rsa_private_components_from_info`] reads it,
-    /// under whichever scheme `A` is: the key's algorithm identifier does not say. Not
-    /// written: the key keeps no private exponent to write.
+    /// under whichever scheme `A` is: the key's algorithm identifier does not say.
     impl<A> PKCS8PrivateKey for RSAPrivateKey<A>
     where
         A: RSASignatureAlgorithm,
@@ -988,6 +998,135 @@ mod rsa {
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
             Ok(Self::from_components(rsa_private_components_from_info(info)?))
         }
+    }
+
+    /// The octets of the eight integers of an `RSAPrivateKey` after its version, each with
+    /// an octet before it for the `0x00` a leading one bit asks for: the modulus, the public
+    /// exponent, the private exponent and five values of half the modulus length.
+    const fn integers_len(k_len: usize) -> usize {
+        2 * (k_len + 1) + (8 + 1) + 5 * (k_len / 2 + 1)
+    }
+
+    /// The scratch an `RSAPrivateKey` is written in: its integers twice, as they are laid
+    /// out and as they are encoded, at most 37 octets of headers (a SEQUENCE header of 4,
+    /// the version's 3, and 4 an integer but the public exponent, whose is 2), and the
+    /// key's own encoding.
+    const fn scratch_len(k_len: usize, sk_len: usize) -> usize {
+        2 * integers_len(k_len) + 37 + sk_len
+    }
+
+    /// The minimal two's complement form of the unsigned integer after the first octet of
+    /// `slot`, which is zero.
+    fn minimal(slot: &[u8]) -> Result<Int<'_>, PKIXError> {
+        let last = slot.len().saturating_sub(1);
+        let first = slot.iter().position(|octet| *octet != 0).unwrap_or(last);
+        let negative = slot.get(first).is_some_and(|octet| octet & 0x80 != 0);
+        let from = if negative { first.saturating_sub(1) } else { first };
+        Ok(Int::new(slot.get(from..).unwrap_or_default())?)
+    }
+
+    const UNFILLED: PKIXError = PKIXError::InvalidForCreation("the key was never filled");
+
+    /// Written as a two-prime `RSAPrivateKey` (RFC 8017 Appendix A.1.2) under
+    /// `rsaEncryption` with NULL parameters, whichever scheme `A` is, and with no public
+    /// key beside it. The key keeps no private exponent: the one written is
+    /// [`RSAPrivateComponents::private_exponent_be_out`]'s, the inverse of `e` modulo
+    /// `LCM(p - 1, q - 1)`, so a key read with another of its private exponents is not
+    /// written back octet for octet.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    /// Computing the exponent is not constant time in the key, as generating the key is
+    /// not.
+    impl<A, const K_LEN: usize, const SK_LEN: usize> ExportablePrivateKey for RSAPrivateKey<A>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN], PrivateKeyEncoded = [u8; SK_LEN]>,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize = scratch_len(K_LEN, SK_LEN);
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
+            scratch.fill(0);
+            let required = Self::PRIVATE_KEY_INFO_SCRATCH_LEN;
+            let short = || Error::new(ErrorKind::InsufficientSize { required }, 0);
+            let work_len = integers_len(K_LEN) + SK_LEN;
+            let split = scratch.len().checked_sub(work_len).ok_or_else(short)?;
+            let (out, work) = scratch.split_at_mut(split);
+            let written = write_rsa_private_key(self, out, work).map_err(|e| match e {
+                PKIXError::ASN1(_) => short().into(),
+                e => e,
+            });
+            // The components' working copies go whatever happened.
+            work.fill(0);
+            let len = match written {
+                Ok(len) => len,
+                Err(e) => {
+                    out.fill(0);
+                    return Err(e);
+                }
+            };
+            let algorithm = AlgorithmIdentifier {
+                algorithm: oid::RSA_ENCRYPTION,
+                parameters: Some(AlgorithmParameters::Null(Null)),
+            };
+            Ok(PrivateKeyInfo::new(algorithm, scratch.get(..len).unwrap_or_default()))
+        }
+    }
+
+    /// The `RSAPrivateKey` of `key` into `out`, and its length. `work` is
+    /// `integers_len(K_LEN) + SK_LEN` octets of zero, and is left holding the key.
+    fn write_rsa_private_key<A, const K_LEN: usize, const SK_LEN: usize>(
+        key: &RSAPrivateKey<A>,
+        out: &mut [u8],
+        work: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN], PrivateKeyEncoded = [u8; SK_LEN]>,
+    {
+        let short = || PKIXError::ASN1(Error::new(ErrorKind::InsufficientSize { required: 0 }, 0));
+        let half = K_LEN / 2;
+        let (integers, raw) = work.split_at_mut_checked(integers_len(K_LEN)).ok_or_else(short)?;
+        let raw = <&mut [u8; SK_LEN]>::try_from(raw).map_err(|_| short())?;
+
+        // n, e, d, then p, q, dP, dQ and qInv, each after one octet of zero.
+        let (n, rest) = integers.split_at_mut_checked(K_LEN + 1).ok_or_else(short)?;
+        let (e, rest) = rest.split_at_mut_checked(8 + 1).ok_or_else(short)?;
+        let (d, crt) = rest.split_at_mut_checked(K_LEN + 1).ok_or_else(short)?;
+
+        let d_out = d.get_mut(1..).and_then(|d| <&mut [u8; K_LEN]>::try_from(d).ok());
+        key.components().private_exponent_be_out(d_out.ok_or_else(short)?).map_err(
+            |e| match e {
+                SignatureError::KeyMaterialError(KeyMaterialError::ActingOnZeroizedKey) => UNFILLED,
+                e => PKIXError::Signature(e),
+            },
+        )?;
+        let modulus = <A::Size as RSASize>::be_bytes_from_limbs(key.n());
+        n.get_mut(1..).ok_or_else(short)?.copy_from_slice(&modulus);
+        e.get_mut(1..).ok_or_else(short)?.copy_from_slice(&key.e().to_be_bytes());
+        // The key's encoding is p || q || dP || dQ || qInv || e.
+        key.encode_out(raw);
+        for (slot, component) in crt.chunks_exact_mut(half + 1).zip(raw.chunks_exact(half)) {
+            slot.get_mut(1..).ok_or_else(short)?.copy_from_slice(component);
+        }
+
+        let mut crt = crt.chunks_exact(half + 1);
+        let mut next = || crt.next().ok_or_else(short).and_then(minimal);
+        let encoded = RsaPrivateKey {
+            version: 0,
+            modulus: minimal(n)?,
+            public_exponent: minimal(e)?,
+            private_exponent: minimal(d)?,
+            prime1: next()?,
+            prime2: next()?,
+            exponent1: next()?,
+            exponent2: next()?,
+            coefficient: next()?,
+            other_prime_infos: None,
+        };
+        Ok(encode_to_slice(&encoded, out)?.len())
     }
 }
 

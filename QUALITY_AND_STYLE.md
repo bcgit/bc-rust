@@ -36,6 +36,16 @@ meant to be held as `dyn` -- the hash, XOF, cipher, MAC, KEM and signature worke
 `where Self: Sized` on any receiver-less or provided by-value method, so the streaming core stays dispatchable through
 `&mut dyn`.
 
+A key in a `crypto/*` crate encodes as raw bytes of a fixed length, through `core`'s `PrivateKey<N>` and `PublicKey<N>`.
+Every ASN.1 structure is `pkix`'s: a certificate's or a message's, and also the ones that go inside a
+`PrivateKeyInfo`'s `privateKey` or a `SubjectPublicKeyInfo`'s key (`ECPrivateKey`, `RSAPrivateKey`, `RSAPublicKey`),
+which `pkix` builds from the key's raw encoding and components. So is every binding of an algorithm to a protocol (CMS,
+X.509, CMP), each behind a feature. A `crypto/*` crate has no DER reader or writer and no protocol layer; the one
+exception is a structure that is the algorithm's own output (`ec::ecdsa::der`, ECDSA's `Ecdsa-Sig-Value`). A key made of
+other keys follows the same rule: its raw encoding is its components' raw encodings one after another, and where a
+specification gives it another serialization (RFC 10073's composite keys, which hold an `RSAPrivateKey` or an
+`ECPrivateKey`), that serialization is `pkix`'s, and the key's docs say that its own encoding is not the specification's.
+
 The library in general is meant to serve both embedded systems as well as workstations and servers. In a no std, no
 alloc build everything that is not a static lives on the stack, which warrants particular attention to memory hygiene. A Claude
 skill is available in `.claude/skills/memory-hygiene-in-rust` to assist with this. Note that "memory hygiene" (good

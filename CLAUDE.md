@@ -148,6 +148,13 @@ every test passes with them on. The crates without `fips`, as most users build t
 - `crypto/cipher-test-framework` holds the suites every block cipher crate runs over `BlockCipherKey<P, M>`: the keys under every mode through the core suites, the padded and stream-mode wiring checks, and the Wycheproof runners, each generic over the permutation and run at one key length per call. It is a sibling of `core-test-framework` rather than part of it because it names `bouncycastle-symmetric`'s types (`BlockCipherKey`, `modes`, `padding`), and that crate's own tests depend on the core framework. A new block cipher's `mode_key_tests.rs`, `padded_alias_tests.rs`, `stream_mode_alias_tests.rs` and `*_wycheproof.rs` are calls into it; what stays in the crate is the cipher's own known answers, aliases and sizes.
 - There is no factory crate: `bouncycastle-factory` (string-name enums such as `HashFactory` and `MACFactory`) was removed in November 2026, unused inside the workspace. Algorithms are named by type.
 
+`pkix` is where encodings and protocols live, and QUALITY_AND_STYLE.md's Architecture section has the rule: a key in
+`crypto/*` encodes as raw bytes, and every ASN.1 structure and protocol binding is `pkix`'s. The patterns to follow are
+`pkix/src/pkcs/algorithms.rs` (a key type's `PrivateKeyInfo`, read by `PKCS8PrivateKey` and written by
+`ExportablePrivateKey`) and `pkix/src/operator/slhdsa.rs` (an algorithm's signing and verifying in CMS and X.509,
+behind a feature). `pkix` depends on the `crypto/*` crates and none of them can depend on it, so code under `crypto/`
+that finds itself needing a DER reader is in the wrong crate.
+
 Trait/CLI is the standard layering: a new algorithm typically requires (a) the primitive crate, (b) implementing the relevant `core` trait, (c) a CLI subcommand in `cli/src/*_cmd.rs` registered in `cli/src/main.rs`.
 
 ### Sub-crate layout convention
@@ -330,6 +337,9 @@ when a piece of work teaches something the next one will need.
 - [key-strength](docs/claude/lessons/key-strength.md): before adding a cipher, MAC or key type,
   deriving a key in a protocol, or reviewing any `set_security_strength`, `do_hazardous_operations`
   or `from_bytes_as_type` near a key.
+- [key-encodings-in-pkix](docs/claude/lessons/key-encodings-in-pkix.md): before giving a key type
+  a `PrivateKeyInfo` form, adding a key made of other keys, or reviewing a change that puts DER or
+  a protocol layer under `crypto/`.
 
 Two rules from that work hold everywhere and are stated in QUALITY_AND_STYLE.md: a key is as strong as
 the material it was made from (never raise a strength label to pass a check; a weaker key goes through
