@@ -397,8 +397,10 @@ pub struct MLKEMPrivateKey<P: MLKEMParams> {
 }
 
 impl<P: MLKEMParams> MLKEMPrivateKey<P> {
-    /// The all-zero key: the key [`MLKEMTrait::keygen_out`] and
-    /// [`MLKEMTrait::keygen_from_seed_out`] write into, so that 𝐬̂ and the seeds are written
+    /// The all-zero key: the key
+    /// [`generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out)
+    /// and [`from_seed_out`](bouncycastle_core::traits::KeyPairFromSeed::from_seed_out)
+    /// write into, so that 𝐬̂ and the seeds are written
     /// where they will live and never moved. It is not a generated key, and until one of them
     /// fills it, decapsulation with it is refused ([`KeyMaterialError::ActingOnZeroizedKey`]).
     /// The refusal is decapsulation's, not `create_decapsulator`'s.

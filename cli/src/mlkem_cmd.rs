@@ -20,7 +20,7 @@ use bouncycastle::core::hazmat::do_hazardous_operations;
 use bouncycastle::core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
-use bouncycastle::core::traits::{PrivateKey, PublicKey, RNG};
+use bouncycastle::core::traits::{KeyPairFromSeed, KeyPairGenerator, PrivateKey, PublicKey, RNG};
 use bouncycastle::digest::hkdf::{HKDFDescription, HKDFParams};
 use bouncycastle::pqc::mlkem::{
     MLKEM512, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM512PrivateKey,
@@ -95,8 +95,8 @@ pub(crate) const MLKEM512_SET: ParameterSet<
     32,
 > = ParameterSet {
     name: "ML-KEM-512",
-    keygen: MLKEM512::keygen,
-    keygen_from_seed: MLKEM512::keygen_from_seed,
+    keygen: MLKEM512PrivateKey::generate,
+    keygen_from_seed: MLKEM512PrivateKey::from_seed,
     keypair_consistency_check: MLKEM512::keypair_consistency_check,
     pk_of: |sk| sk.pk().cloned(),
     encaps: |pk, rng| pk.encaps(rng, ()),
@@ -112,8 +112,8 @@ pub(crate) const MLKEM768_SET: ParameterSet<
     32,
 > = ParameterSet {
     name: "ML-KEM-768",
-    keygen: MLKEM768::keygen,
-    keygen_from_seed: MLKEM768::keygen_from_seed,
+    keygen: MLKEM768PrivateKey::generate,
+    keygen_from_seed: MLKEM768PrivateKey::from_seed,
     keypair_consistency_check: MLKEM768::keypair_consistency_check,
     pk_of: |sk| sk.pk().cloned(),
     encaps: |pk, rng| pk.encaps(rng, ()),
@@ -129,8 +129,8 @@ pub(crate) const MLKEM1024_SET: ParameterSet<
     32,
 > = ParameterSet {
     name: "ML-KEM-1024",
-    keygen: MLKEM1024::keygen,
-    keygen_from_seed: MLKEM1024::keygen_from_seed,
+    keygen: MLKEM1024PrivateKey::generate,
+    keygen_from_seed: MLKEM1024PrivateKey::from_seed,
     keypair_consistency_check: MLKEM1024::keypair_consistency_check,
     pk_of: |sk| sk.pk().cloned(),
     encaps: |pk, rng| pk.encaps(rng, ()),

@@ -48,7 +48,7 @@
 //! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768};
 //!
 //! let (pk, sk) = MLKEM768PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //! ```
@@ -61,7 +61,7 @@
 //! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 //! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_core::key_material::{KeyMaterial512, KeyType, KeyMaterialTrait};
-//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768};
 //! use bouncycastle_core::hex as hex;
 //!
 //! let seed = KeyMaterial512::from_bytes_as_type(
@@ -78,7 +78,7 @@
 //!
 //! ```rust
 //! use bouncycastle_core::traits::KeyPairGenerator;
-//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEM768PrivateKey, MLKEMPrivateKeyTrait, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEM768PrivateKey, MLKEMPrivateKeyTrait};
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //!
 //! let mut sk = MLKEM768PrivateKey::zeroized();
@@ -139,7 +139,7 @@
 //! use bouncycastle_pqc::mlkem::MLKEM512PrivateKey;
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem::{KDFParams, KeyLen, MLKEM512, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{KDFParams, KeyLen, MLKEM512};
 //! use bouncycastle_core::kem_key::{EncapsulatingKey, DecapsulatingKey};
 //! use bouncycastle_core::key_material::KeyMaterial;
 //! use bouncycastle_digest::hkdf::HKDFDescription;
@@ -190,7 +190,7 @@
 //! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768};
 //! use bouncycastle_pqc::mlkem::{MLKEM768PublicKeyExpanded, MLKEM768PrivateKeyExpanded};
 //! use bouncycastle_core::kem_key::{EncapsulatingKey, DecapsulatingKey};
 //! use bouncycastle_core::errors::KEMError;
@@ -217,7 +217,7 @@
 //! ## decaps_from_seed
 //!
 //! This mode is intended for users who want the simplicity of storing only the seed form of the private key.
-//! This is merely a convenience function that calls [`MLKEMTrait::keygen_from_seed`] before performing a decapsulation.
+//! This is merely a convenience function that calls [`KeyPairFromSeed::from_seed`](bouncycastle_core::traits::KeyPairFromSeed::from_seed) before performing a decapsulation.
 //!
 //! Example usage:
 //!
@@ -225,7 +225,7 @@
 //! use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 //! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768};
 //! use bouncycastle_core::kem_key::EncapsulatingKey;
 //! use bouncycastle_core::errors::KEMError;
 //! use bouncycastle_core::key_material::{KeyMaterial512, KeyType};
@@ -266,7 +266,7 @@
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_pqc::mlkem::hazmat::EncapsWithRandomness;
-//! use bouncycastle_pqc::mlkem::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem::{MLKEM768};
 //! use bouncycastle_core::kem_key::DecapsulatingKey;
 //! use bouncycastle_core::errors::KEMError;
 //! use bouncycastle_core::key_material::KeyMaterialTrait;
@@ -319,7 +319,7 @@
 //! | Operation | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 //! |-----------|------------|------------|-------------|
 //! | KeyGen    | 21,816 | 29,768 | 39,288 |
-//! | KeyGen, `keygen_out` | 11,736 | 16,232 | 21,736 |
+//! | KeyGen, `generate_out` | 11,736 | 16,232 | 21,736 |
 //! | Encaps    | 12,072 | 17,032 | 23,128 |
 //! | Decaps    | 13,080 | 18,520 | 25,288 |
 //! | Encaps, expanded key | 17,400 | 26,440 | 37,320 |
@@ -327,10 +327,10 @@
 //! | Encaps, HKDF | 16,376 | 21,448 | 29,000 |
 //! | Decaps, HKDF | 13,504 | 18,840 | 25,448 |
 //!
-//! [`MLKEMTrait::keygen_out`] writes into a private key the caller holds, so no copy of it is left
+//! [`KeyPairGenerator::generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out) writes into a private key the caller holds, so no copy of it is left
 //! behind by a move.
 //! Both KeyGen rows run the generation in a frame of its own and leave the keys in storage the
-//! caller holds: `keygen_out` writes into it, and the by-value form's result is moved into it, moves of
+//! caller holds: `generate_out` writes into it, and the by-value form's result is moved into it, moves of
 //! the keys the `_out` form does not make.
 //! The expanded-key rows include building the expanded key. The HKDF rows
 //! derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
@@ -345,13 +345,13 @@
 //! # 🚨 Security Considerations 🚨
 //!
 //! Everything at the module root is considered secure to use, with one caution: a private key
-//! made by [`MLKEMPrivateKey::zeroized`] and not yet filled by `keygen_out` holds the all-zero
+//! made by [`MLKEMPrivateKey::zeroized`] and not yet filled by `generate_out` holds the all-zero
 //! public key, which must not be published. The one
 //! [hazmat](bouncycastle_core::hazmat) item is [`hazmat::EncapsWithRandomness`], which takes the
 //! encapsulation randomness from the caller, so the ciphertext is only as strong as the randomness
 //! provided. Beyond that, the obvious points about handling your private keys properly apply: if
 //! you post your private key to github, or you generate production keys from a weak seed, that use
-//! is unsupported. If using [`MLKEM::keygen_from_seed`], it is your responsibility to ensure that
+//! is unsupported. If using [`KeyPairFromSeed::from_seed`](bouncycastle_core::traits::KeyPairFromSeed::from_seed), it is your responsibility to ensure that
 //! the seed is cryptographically random and unpredictable.
 //!
 //! A note about cryptographic side-channel attacks: considerable effort has been expended to attempt

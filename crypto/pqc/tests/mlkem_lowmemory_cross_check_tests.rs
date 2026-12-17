@@ -6,23 +6,24 @@
 
 use bouncycastle_core::kem_key::DecapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
+use bouncycastle_core::traits::KeyPairFromSeed;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::DUMMY_SEED;
 use bouncycastle_pqc::mlkem as full;
 use bouncycastle_pqc::mlkem_lowmemory as low;
 #[allow(unused_imports)]
-use full::{MLKEMPublicKeyTrait as _, MLKEMTrait as _};
+use full::MLKEMPublicKeyTrait as _;
 #[allow(unused_imports)]
-use low::{MLKEMPrivateKeyTrait as _, MLKEMPublicKeyTrait as _, MLKEMTrait as _};
+use low::{MLKEMPrivateKeyTrait as _, MLKEMPublicKeyTrait as _};
 
 macro_rules! cross_check {
-    ($name:ident, $set:ident) => {
+    ($name:ident, $sk:ident, $seed_sk:ident) => {
         #[test]
         fn $name() {
             let seed =
                 KeyMaterial512::from_bytes_as_type(&DUMMY_SEED[..64], KeyType::Seed).unwrap();
-            let (pk_full, sk_full) = full::$set::keygen_from_seed(&seed).unwrap();
-            let (pk_low, sk_low) = low::$set::keygen_from_seed(&seed).unwrap();
+            let (pk_full, sk_full) = full::$sk::from_seed(&seed).unwrap();
+            let (pk_low, sk_low) = low::$seed_sk::from_seed(&seed).unwrap();
 
             assert_eq!(pk_full.encode().as_slice(), pk_low.encode().as_slice(), "ek");
             assert_eq!(
@@ -61,6 +62,6 @@ macro_rules! cross_check {
     };
 }
 
-cross_check!(mlkem512_agrees_with_pqc_mlkem, MLKEM512);
-cross_check!(mlkem768_agrees_with_pqc_mlkem, MLKEM768);
-cross_check!(mlkem1024_agrees_with_pqc_mlkem, MLKEM1024);
+cross_check!(mlkem512_agrees_with_pqc_mlkem, MLKEM512PrivateKey, MLKEM512SeedPrivateKey);
+cross_check!(mlkem768_agrees_with_pqc_mlkem, MLKEM768PrivateKey, MLKEM768SeedPrivateKey);
+cross_check!(mlkem1024_agrees_with_pqc_mlkem, MLKEM1024PrivateKey, MLKEM1024SeedPrivateKey);

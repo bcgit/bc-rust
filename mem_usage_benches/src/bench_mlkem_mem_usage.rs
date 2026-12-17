@@ -32,9 +32,9 @@
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle::core::traits::PublicKey;
+use bouncycastle::core::traits::{KeyPairFromSeed, KeyPairGenerator};
 use bouncycastle::digest::hkdf::HKDFDescription;
 use bouncycastle::digest::sha2::{SHA256, SHA512};
-use bouncycastle::pqc::mlkem::MLKEMTrait;
 use bouncycastle::pqc::mlkem::{
     KDFParams, KeyLen, MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN,
     MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEMPrivateKeyTrait,
@@ -629,16 +629,18 @@ fn bench_mlkem512_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `keygen_out` writes into, so that the two
+    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
     // forms are measured alike.
     let mut keys = None;
-    measure(|| keys = Some(MLKEM512::keygen_from_seed(&seed).unwrap()));
+    measure(|| {
+        keys = Some(bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed).unwrap())
+    });
     let (pk, _sk) = keys.unwrap();
     println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem512_lowmemory_keygen() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM512;
 
     eprintln!("MLKEM512_lowmemory/KeyGen");
 
@@ -654,10 +656,14 @@ fn bench_mlkem512_lowmemory_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `keygen_out` writes into, so that the two
+    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
     // forms are measured alike.
     let mut keys = None;
-    measure(|| keys = Some(MLKEM512::keygen_from_seed(&seed).unwrap()));
+    measure(|| {
+        keys = Some(
+            bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed).unwrap(),
+        )
+    });
     let (pk, _sk) = keys.unwrap();
     println!("{:x?}", pk.encode());
 }
@@ -679,16 +685,18 @@ fn bench_mlkem768_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `keygen_out` writes into, so that the two
+    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
     // forms are measured alike.
     let mut keys = None;
-    measure(|| keys = Some(MLKEM768::keygen_from_seed(&seed).unwrap()));
+    measure(|| {
+        keys = Some(bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap())
+    });
     let (pk, _sk) = keys.unwrap();
     println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem768_lowmemory_keygen() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM768;
 
     eprintln!("MLKEM768_lowmemory/KeyGen");
 
@@ -704,10 +712,14 @@ fn bench_mlkem768_lowmemory_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `keygen_out` writes into, so that the two
+    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
     // forms are measured alike.
     let mut keys = None;
-    measure(|| keys = Some(MLKEM768::keygen_from_seed(&seed).unwrap()));
+    measure(|| {
+        keys = Some(
+            bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap(),
+        )
+    });
     let (pk, _sk) = keys.unwrap();
     println!("{:x?}", pk.encode());
 }
@@ -729,16 +741,18 @@ fn bench_mlkem1024_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `keygen_out` writes into, so that the two
+    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
     // forms are measured alike.
     let mut keys = None;
-    measure(|| keys = Some(MLKEM1024::keygen_from_seed(&seed).unwrap()));
+    measure(|| {
+        keys = Some(bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed).unwrap())
+    });
     let (pk, _sk) = keys.unwrap();
     println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem1024_lowmemory_keygen() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM1024;
 
     eprintln!("MLKEM1024_lowmemory/KeyGen");
 
@@ -754,10 +768,14 @@ fn bench_mlkem1024_lowmemory_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `keygen_out` writes into, so that the two
+    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
     // forms are measured alike.
     let mut keys = None;
-    measure(|| keys = Some(MLKEM1024::keygen_from_seed(&seed).unwrap()));
+    measure(|| {
+        keys = Some(
+            bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap(),
+        )
+    });
     let (pk, _sk) = keys.unwrap();
     println!("{:x?}", pk.encode());
 }
@@ -770,7 +788,7 @@ fn load_mlkem512_pk() -> bouncycastle::pqc::mlkem::MLKEM512PublicKey {
 }
 
 fn bench_mlkem512_encaps() {
-    use bouncycastle::pqc::mlkem::{MLKEM512, MLKEM512PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::{MLKEM512, MLKEM512PublicKey};
 
     eprintln!("MLKEM512/Encaps");
 
@@ -780,7 +798,7 @@ fn bench_mlkem512_encaps() {
     //     KeyType::Seed,
     // ).unwrap();
 
-    // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -857,7 +875,7 @@ fn load_mlkem512_lowmemory_pk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM512P
 }
 
 fn bench_mlkem512_lowmemory_encaps() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEM512PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEM512PublicKey};
 
     eprintln!("MLKEM512_lowmemory/Encaps");
 
@@ -867,7 +885,7 @@ fn bench_mlkem512_lowmemory_encaps() {
     //     KeyType::Seed,
     // ).unwrap();
 
-    // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -888,7 +906,7 @@ fn load_mlkem768_pk() -> bouncycastle::pqc::mlkem::MLKEM768PublicKey {
 }
 
 fn bench_mlkem768_encaps() {
-    use bouncycastle::pqc::mlkem::{MLKEM768, MLKEM768PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::{MLKEM768, MLKEM768PublicKey};
 
     eprintln!("MLKEM768/Encaps");
 
@@ -898,7 +916,7 @@ fn bench_mlkem768_encaps() {
     //     KeyType::Seed,
     // ).unwrap();
     //
-    // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -1000,7 +1018,7 @@ fn load_mlkem768_lowmemory_pk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM768P
 }
 
 fn bench_mlkem768_lowmemory_encaps() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEM768PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEM768PublicKey};
 
     eprintln!("MLKEM768_lowmemory/Encaps");
 
@@ -1010,7 +1028,7 @@ fn bench_mlkem768_lowmemory_encaps() {
     //     KeyType::Seed,
     // ).unwrap();
     //
-    // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -1031,7 +1049,7 @@ fn load_mlkem1024_pk() -> bouncycastle::pqc::mlkem::MLKEM1024PublicKey {
 }
 
 fn bench_mlkem1024_encaps() {
-    use bouncycastle::pqc::mlkem::{MLKEM1024, MLKEM1024PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::{MLKEM1024, MLKEM1024PublicKey};
 
     eprintln!("MLKEM1024/Encaps");
 
@@ -1041,7 +1059,7 @@ fn bench_mlkem1024_encaps() {
     //     KeyType::Seed,
     // ).unwrap();
     //
-    // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -1169,7 +1187,7 @@ fn load_mlkem1024_lowmemory_pk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM102
 }
 
 fn bench_mlkem1024_lowmemory_encaps() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEM1024PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEM1024PublicKey};
 
     eprintln!("MLKEM1024_lowmemory/Encaps");
 
@@ -1179,7 +1197,7 @@ fn bench_mlkem1024_lowmemory_encaps() {
     //     KeyType::Seed,
     // ).unwrap();
     //
-    // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -1313,14 +1331,14 @@ fn load_mlkem512_sk() -> bouncycastle::pqc::mlkem::MLKEM512PrivateKey {
 }
 
 fn bench_mlkem512_decaps() {
-    use bouncycastle::pqc::mlkem::{MLKEM512, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::MLKEM512;
 
     eprintln!("MLKEM512/Decaps");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // The seed is the bytes 0x00 to 0x1F, twice.
     // let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
-    // let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    // let (pk, sk) = bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -1338,7 +1356,7 @@ fn bench_mlkem512_decaps() {
 /// encoding in this crate. See [`load_mlkem512_sk`] for why this is `#[inline(never)]`.
 #[inline(never)]
 fn load_mlkem512_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM512;
 
     let seed = KeyMaterial512::from_bytes_as_type(
         &[
@@ -1352,17 +1370,18 @@ fn load_mlkem512_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM512S
     )
     .unwrap();
 
-    let (_pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    let (_pk, sk) =
+        bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
     sk
 }
 
 fn bench_mlkem512_lowmemory_decaps() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM512;
 
     eprintln!("MLKEM512_lowmemory/Decaps");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
-    // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -1595,14 +1614,14 @@ fn load_mlkem768_sk() -> bouncycastle::pqc::mlkem::MLKEM768PrivateKey {
 }
 
 fn bench_mlkem768_decaps() {
-    use bouncycastle::pqc::mlkem::{MLKEM768, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::MLKEM768;
 
     eprintln!("MLKEM768/Decaps");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // The seed is the bytes 0x00 to 0x1F, twice.
     // let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
-    // let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    // let (pk, sk) = bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -1620,7 +1639,7 @@ fn bench_mlkem768_decaps() {
 /// [`load_mlkem512_lowmemory_sk`] for why this is `#[inline(never)]`.
 #[inline(never)]
 fn load_mlkem768_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM768;
 
     let seed = KeyMaterial512::from_bytes_as_type(
         &[
@@ -1634,17 +1653,18 @@ fn load_mlkem768_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM768S
     )
     .unwrap();
 
-    let (_pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    let (_pk, sk) =
+        bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
     sk
 }
 
 fn bench_mlkem768_lowmemory_decaps() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM768;
 
     eprintln!("MLKEM768_lowmemory/Decaps");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
-    // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -1946,14 +1966,14 @@ fn load_mlkem1024_sk() -> bouncycastle::pqc::mlkem::MLKEM1024PrivateKey {
 }
 
 fn bench_mlkem1024_decaps() {
-    use bouncycastle::pqc::mlkem::{MLKEM1024, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::MLKEM1024;
 
     eprintln!("MLKEM1024/Decaps");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
     // The seed is the bytes 0x00 to 0x1F, twice.
     // let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
-    // let (pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    // let (pk, sk) = bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -1971,7 +1991,7 @@ fn bench_mlkem1024_decaps() {
 /// [`load_mlkem512_lowmemory_sk`] for why this is `#[inline(never)]`.
 #[inline(never)]
 fn load_mlkem1024_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM1024;
 
     let seed = KeyMaterial512::from_bytes_as_type(
         &[
@@ -1985,17 +2005,18 @@ fn load_mlkem1024_lowmemory_sk() -> bouncycastle::pqc::mlkem_lowmemory::MLKEM102
     )
     .unwrap();
 
-    let (_pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    let (_pk, sk) =
+        bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
     sk
 }
 
 fn bench_mlkem1024_lowmemory_decaps() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::MLKEM1024;
 
     eprintln!("MLKEM1024_lowmemory/Decaps");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
-    // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -2134,7 +2155,9 @@ fn bench_mlkem512_keygen_out() {
     .unwrap();
 
     let mut sk = bouncycastle::pqc::mlkem::MLKEM512PrivateKey::zeroized();
-    measure(|| MLKEM512::keygen_from_seed_out(&seed, &mut sk).unwrap());
+    measure(|| {
+        bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed_out(&seed, &mut sk).unwrap()
+    });
     println!("{:x?}", sk.pk().unwrap().encode());
 }
 
@@ -2156,7 +2179,9 @@ fn bench_mlkem768_keygen_out() {
     .unwrap();
 
     let mut sk = bouncycastle::pqc::mlkem::MLKEM768PrivateKey::zeroized();
-    measure(|| MLKEM768::keygen_from_seed_out(&seed, &mut sk).unwrap());
+    measure(|| {
+        bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed_out(&seed, &mut sk).unwrap()
+    });
     println!("{:x?}", sk.pk().unwrap().encode());
 }
 
@@ -2178,12 +2203,14 @@ fn bench_mlkem1024_keygen_out() {
     .unwrap();
 
     let mut sk = bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::zeroized();
-    measure(|| MLKEM1024::keygen_from_seed_out(&seed, &mut sk).unwrap());
+    measure(|| {
+        bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed_out(&seed, &mut sk).unwrap()
+    });
     println!("{:x?}", sk.pk().unwrap().encode());
 }
 
 fn bench_mlkem512_lowmemory_keygen_out() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMPrivateKeyTrait, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMPrivateKeyTrait};
 
     eprintln!("MLKEM512_lowmemory/KeyGenOut");
 
@@ -2200,13 +2227,16 @@ fn bench_mlkem512_lowmemory_keygen_out() {
     .unwrap();
 
     let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::zeroized();
-    measure(|| MLKEM512::keygen_from_seed_out(&seed, &mut sk).unwrap());
+    measure(|| {
+        bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed_out(&seed, &mut sk)
+            .unwrap()
+    });
     // H(ek): the public key itself would be derived again.
     println!("{:x?}", sk.pk_hash());
 }
 
 fn bench_mlkem768_lowmemory_keygen_out() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMPrivateKeyTrait, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMPrivateKeyTrait};
 
     eprintln!("MLKEM768_lowmemory/KeyGenOut");
 
@@ -2223,13 +2253,16 @@ fn bench_mlkem768_lowmemory_keygen_out() {
     .unwrap();
 
     let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::zeroized();
-    measure(|| MLKEM768::keygen_from_seed_out(&seed, &mut sk).unwrap());
+    measure(|| {
+        bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed_out(&seed, &mut sk)
+            .unwrap()
+    });
     // H(ek): the public key itself would be derived again.
     println!("{:x?}", sk.pk_hash());
 }
 
 fn bench_mlkem1024_lowmemory_keygen_out() {
-    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMPrivateKeyTrait, MLKEMTrait};
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMPrivateKeyTrait};
 
     eprintln!("MLKEM1024_lowmemory/KeyGenOut");
 
@@ -2246,14 +2279,17 @@ fn bench_mlkem1024_lowmemory_keygen_out() {
     .unwrap();
 
     let mut sk = bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::zeroized();
-    measure(|| MLKEM1024::keygen_from_seed_out(&seed, &mut sk).unwrap());
+    measure(|| {
+        bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed_out(&seed, &mut sk)
+            .unwrap()
+    });
     // H(ek): the public key itself would be derived again.
     println!("{:x?}", sk.pk_hash());
 }
 
 /// Encapsulation with the expanded key, including building it from the key loaded beforehand.
 fn bench_mlkem512_encaps_expanded_pk() {
-    use bouncycastle::pqc::mlkem::{MLKEM512, MLKEM512PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::{MLKEM512, MLKEM512PublicKey};
 
     eprintln!("MLKEM512/Encaps, expanded key");
 
@@ -2263,7 +2299,7 @@ fn bench_mlkem512_encaps_expanded_pk() {
     //     KeyType::Seed,
     // ).unwrap();
 
-    // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -2279,12 +2315,12 @@ fn bench_mlkem512_encaps_expanded_pk() {
 
 /// Decapsulation with the expanded key, including building it from the key loaded beforehand.
 fn bench_mlkem512_decaps_expanded_sk() {
-    use bouncycastle::pqc::mlkem::{MLKEM512, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::MLKEM512;
 
     eprintln!("MLKEM512/Decaps, expanded key");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
-    // let (pk, _sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -2300,7 +2336,7 @@ fn bench_mlkem512_decaps_expanded_sk() {
 
 /// Encapsulation with the expanded key, including building it from the key loaded beforehand.
 fn bench_mlkem768_encaps_expanded_pk() {
-    use bouncycastle::pqc::mlkem::{MLKEM768, MLKEM768PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::{MLKEM768, MLKEM768PublicKey};
 
     eprintln!("MLKEM768/Encaps, expanded key");
 
@@ -2310,7 +2346,7 @@ fn bench_mlkem768_encaps_expanded_pk() {
     //     KeyType::Seed,
     // ).unwrap();
     //
-    // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -2326,12 +2362,12 @@ fn bench_mlkem768_encaps_expanded_pk() {
 
 /// Decapsulation with the expanded key, including building it from the key loaded beforehand.
 fn bench_mlkem768_decaps_expanded_sk() {
-    use bouncycastle::pqc::mlkem::{MLKEM768, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::MLKEM768;
 
     eprintln!("MLKEM768/Decaps, expanded key");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
-    // let (pk, _sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));
@@ -2347,7 +2383,7 @@ fn bench_mlkem768_decaps_expanded_sk() {
 
 /// Encapsulation with the expanded key, including building it from the key loaded beforehand.
 fn bench_mlkem1024_encaps_expanded_pk() {
-    use bouncycastle::pqc::mlkem::{MLKEM1024, MLKEM1024PublicKey, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::{MLKEM1024, MLKEM1024PublicKey};
 
     eprintln!("MLKEM1024/Encaps, expanded key");
 
@@ -2357,7 +2393,7 @@ fn bench_mlkem1024_encaps_expanded_pk() {
     //     KeyType::Seed,
     // ).unwrap();
     //
-    // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed).unwrap();
     // use bouncycastle_core::hex as hex;
     // eprintln!("pk:\n{}", &hex::encode(pk.encode()));
 
@@ -2373,12 +2409,12 @@ fn bench_mlkem1024_encaps_expanded_pk() {
 
 /// Decapsulation with the expanded key, including building it from the key loaded beforehand.
 fn bench_mlkem1024_decaps_expanded_sk() {
-    use bouncycastle::pqc::mlkem::{MLKEM1024, MLKEMTrait};
+    use bouncycastle::pqc::mlkem::MLKEM1024;
 
     eprintln!("MLKEM1024/Decaps, expanded key");
 
     /* One-time setup of the KAT -- commented out so that keygen is not captured in the bench */
-    // let (pk, _sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+    // let (pk, _sk) = bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed).unwrap();
     // let (ct, _ss) = pk.encaps_with_randomness([1u8; 32]);
     // use bouncycastle_core::hex as hex;
     // eprintln!("ct:\n{}", &hex::encode(ct));

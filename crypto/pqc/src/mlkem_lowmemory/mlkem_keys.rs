@@ -250,8 +250,10 @@ impl<P: MLKEMParams> Clone for MLKEMSeedPrivateKey<P> {
 }
 
 impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
-    /// The all-zero key: the key [`MLKEMTrait::keygen_out`](crate::mlkem_lowmemory::MLKEMTrait::keygen_out) and
-    /// [`MLKEMTrait::keygen_from_seed_out`](crate::mlkem_lowmemory::MLKEMTrait::keygen_from_seed_out) write into, so that the seeds are written where they
+    /// The all-zero key: the key
+    /// [`generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out)
+    /// and [`from_seed_out`](bouncycastle_core::traits::KeyPairFromSeed::from_seed_out)
+    /// write into, so that the seeds are written where they
     /// will live and never moved. It is not a generated key: until one of them fills it,
     /// decapsulation with it and its [`pk()`](MLKEMPrivateKeyTrait::pk) are refused
     /// ([`KeyMaterialError::ActingOnZeroizedKey`]), and its seed and encodings are all zero.
@@ -287,7 +289,8 @@ impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
     }
 
     /// FIPS 203 Algorithm 16 (ML-KEM.KeyGen_internal) from `seed` into this key, cleared first
-    /// and left so on an error; see [`MLKEMTrait::keygen_from_seed_out`](crate::mlkem_lowmemory::MLKEMTrait::keygen_from_seed_out).
+    /// and left so on an error; it is
+    /// [`from_seed_out`](bouncycastle_core::traits::KeyPairFromSeed::from_seed_out).
     pub(in crate::mlkem_lowmemory) fn fill_out(
         &mut self,
         seed: &KeyMaterial<64>,

@@ -2,10 +2,11 @@
 
 use bouncycastle_core::errors::{KEMError, SignatureError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::traits::KeyPairFromSeed;
 use bouncycastle_core::traits::PrivateKey;
 use bouncycastle_pqc::PreferredKeyFormat;
 use bouncycastle_pqc::mldsa::{MLDSA65, MLDSA65PrivateKey, MLDSATrait};
-use bouncycastle_pqc::mlkem::{MLKEM768, MLKEM768PrivateKey, MLKEMTrait};
+use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
 use bouncycastle_rng::DefaultRNG;
 
 const FORMS: [PreferredKeyFormat; 3] =
@@ -56,7 +57,7 @@ fn an_mldsa_key_prefers_both_until_told_and_the_expanded_key_without_a_seed() {
 fn an_mlkem_key_prefers_both_until_told_and_the_expanded_key_without_a_seed() {
     let mut rng = DefaultRNG::default();
     let seed = KeyMaterial::<64>::from_rng_as_type(&mut rng, 64, KeyType::Seed).unwrap();
-    let (_, generated) = MLKEM768::keygen_from_seed(&seed).unwrap();
+    let (_, generated) = MLKEM768PrivateKey::from_seed(&seed).unwrap();
     assert_eq!(generated.preferred_format(), PreferredKeyFormat::Both);
     assert_eq!(MLKEM768PrivateKey::zeroized().preferred_format(), PreferredKeyFormat::ExpandedKey);
 
@@ -81,6 +82,6 @@ fn an_mlkem_key_prefers_both_until_told_and_the_expanded_key_without_a_seed() {
     assert_eq!(same, decoded);
 
     let mut reused = generated.with_preferred_format(PreferredKeyFormat::SeedOnly).unwrap();
-    MLKEM768::keygen_from_seed_out(&seed, &mut reused).unwrap();
+    MLKEM768PrivateKey::from_seed_out(&seed, &mut reused).unwrap();
     assert_eq!(reused.preferred_format(), PreferredKeyFormat::Both);
 }

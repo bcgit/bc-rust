@@ -14,14 +14,15 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
+use bouncycastle_core::traits::KeyPairFromSeed;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_pqc::mlkem_lowmemory::{
-    MLKEM512, MLKEM512_PK_LEN, MLKEM768, MLKEM768_PK_LEN, MLKEM1024, MLKEM1024_PK_LEN,
-    MLKEMPrivateKeyTrait, MLKEMTrait,
+    MLKEM512_FULL_SK_LEN, MLKEM768_FULL_SK_LEN, MLKEM1024_FULL_SK_LEN,
 };
 use bouncycastle_pqc::mlkem_lowmemory::{
-    MLKEM512_FULL_SK_LEN, MLKEM768_FULL_SK_LEN, MLKEM1024_FULL_SK_LEN,
+    MLKEM512_PK_LEN, MLKEM512SeedPrivateKey, MLKEM768_PK_LEN, MLKEM768SeedPrivateKey,
+    MLKEM1024_PK_LEN, MLKEM1024SeedPrivateKey, MLKEMPrivateKeyTrait,
 };
 
 const TEST_DATA_DIR: &str = "pqc/crypto/mlkem";
@@ -141,7 +142,7 @@ impl KeyGenTestCase {
 
         match self.parameter_set.as_str() {
             "ML-KEM-512" => {
-                let (pk, sk) = MLKEM512::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLKEM512SeedPrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLKEM512_PK_LEN] =
                     hex::decode(&self.ek).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -150,7 +151,7 @@ impl KeyGenTestCase {
                 assert_eq!(sk.encode_full_sk(), sk_sized);
             }
             "ML-KEM-768" => {
-                let (pk, sk) = MLKEM768::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLKEM768SeedPrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLKEM768_PK_LEN] =
                     hex::decode(&self.ek).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);
@@ -159,7 +160,7 @@ impl KeyGenTestCase {
                 assert_eq!(sk.encode_full_sk(), sk_sized);
             }
             "ML-KEM-1024" => {
-                let (pk, sk) = MLKEM1024::keygen_from_seed(&seed).unwrap();
+                let (pk, sk) = MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap();
                 let pk_sized: [u8; MLKEM1024_PK_LEN] =
                     hex::decode(&self.ek).unwrap().try_into().unwrap();
                 assert_eq!(pk.encode(), pk_sized);

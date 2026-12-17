@@ -97,8 +97,8 @@ impl<P: MLKEMParams> AlgorithmOID for MLKEM<P> {
 impl<P: MLKEMParams> KEMAlgorithm for MLKEM<P> {}
 
 /// The ML-KEM algorithm marker for one parameter set: [`MLKEM512`], [`MLKEM768`], [`MLKEM1024`].
-/// It carries the metadata ([`Algorithm`], [`AlgorithmOID`]) and, through [`MLKEMTrait`], key
-/// generation; encapsulation and decapsulation are methods of the keys ([`EncapsulatingKey`],
+/// It carries the metadata ([`Algorithm`], [`AlgorithmOID`]); key generation is the private
+/// key's, and encapsulation and decapsulation are methods of the keys ([`EncapsulatingKey`],
 /// [`DecapsulatingKey`]), with the marker as the algorithm they name.
 pub struct MLKEM<P: MLKEMParams> {
     _phantom: PhantomData<P>,
@@ -462,18 +462,6 @@ impl<P: MLKEMParams> MLKEM<P> {
 }
 
 impl<P: MLKEMParams> MLKEMTrait<P> for MLKEM<P> {
-    /// Imports a secret key from a seed.
-    fn keygen_from_seed(
-        seed: &KeyMaterial<64>,
-    ) -> Result<(MLKEMPublicKey<P>, MLKEMSeedPrivateKey<P>), KEMError> {
-        Self::keygen_internal(seed)
-    }
-    fn keygen_from_seed_out(
-        seed: &KeyMaterial<64>,
-        sk: &mut MLKEMSeedPrivateKey<P>,
-    ) -> Result<(), KEMError> {
-        sk.fill_out(seed)
-    }
     /// Imports a secret key from both a seed and an encoded_sk.
     ///
     /// This is a convenience function to expand the key from seed and compare it against
@@ -512,44 +500,9 @@ impl<P: MLKEMParams> MLKEMTrait<P> for MLKEM<P> {
     }
 }
 
-/// Trait for all three of the ML-KEM parameter sets.
+/// What an ML-KEM algorithm marker offers beyond the key traits, for all three parameter sets.
+/// Key generation is the private key's: `KeyPairGenerator` and `KeyPairFromSeed`.
 pub trait MLKEMTrait<P: MLKEMParams>: Sized {
-    /// Key generation from the caller's RNG, which must offer at least the parameter set's
-    /// security strength.
-    // Should still be ok in FIPS mode, provided that you're using the FIPS-approved RNG.
-    fn keygen(rng: &mut dyn RNG) -> Result<(MLKEMPublicKey<P>, MLKEMSeedPrivateKey<P>), KEMError> {
-        // Source the seed from the provided RNG
-        if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
-            Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
-        }
-        let mut seed = KeyMaterial::<64>::new();
-        rng.fill_keymaterial_out(&mut seed)?;
-        Self::keygen_from_seed(&seed)
-    }
-    /// [`keygen`](Self::keygen) into a private key the caller holds: each field is computed in
-    /// `sk` itself, so no copy of it is staged on the way and none is left behind by a move,
-    /// which wipes nothing. Start from [`MLKEMSeedPrivateKey::zeroized`]; the public key is
-    /// [`sk.pk()`](MLKEMPrivateKeyTrait::pk), derived again from the seed. `sk` is cleared first
-    /// and left so on every error.
-    fn keygen_out(rng: &mut dyn RNG, sk: &mut MLKEMSeedPrivateKey<P>) -> Result<(), KEMError> {
-        sk.clear();
-        if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
-            Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
-        }
-        let mut seed = KeyMaterial::<64>::new();
-        rng.fill_keymaterial_out(&mut seed)?;
-        Self::keygen_from_seed_out(&seed, sk)
-    }
-    /// Imports a secret key from a seed.
-    fn keygen_from_seed(
-        seed: &KeyMaterial<64>,
-    ) -> Result<(MLKEMPublicKey<P>, MLKEMSeedPrivateKey<P>), KEMError>;
-    /// [`keygen_from_seed`](Self::keygen_from_seed) into a private key the caller holds; see
-    /// [`keygen_out`](Self::keygen_out).
-    fn keygen_from_seed_out(
-        seed: &KeyMaterial<64>,
-        sk: &mut MLKEMSeedPrivateKey<P>,
-    ) -> Result<(), KEMError>;
     /// Imports a secret key from both a seed and its FIPS 203 encoding.
     ///
     /// Expands the key from the seed and compares its Algorithm 16 encoding
@@ -675,15 +628,14 @@ impl<P: MLKEMParams + CiphertextLen<CT_LEN>, const CT_LEN: usize>
     }
 }
 
-/// Generation is [`MLKEMTrait::keygen_out`]; the public key is derived again from the seed.
 impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairFromSeed<64> for MLKEMSeedPrivateKey<P> {
     /// FIPS 203 ML-KEM.KeyGen_internal from the 64-byte seed `d || z`.
     fn from_seed_out(seed: &KeyMaterial<64>, sk: &mut Self) -> Result<(), KEMError> {
-        MLKEM::<P>::keygen_from_seed_out(seed, sk)
+        sk.fill_out(seed)
     }
 
     fn from_seed(seed: &KeyMaterial<64>) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
-        MLKEM::<P>::keygen_from_seed(seed)
+        MLKEM::<P>::keygen_internal(seed)
     }
 }
 
@@ -695,8 +647,17 @@ impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMSeedPr
         Self::zeroized()
     }
 
+    /// The RNG must offer at least the parameter set's security strength. The public key is
+    /// [`pub_key`](bouncycastle_core::traits::KeyPairGenerator::pub_key), derived again from the
+    /// seed.
     fn generate_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KEMError> {
-        MLKEM::<P>::keygen_out(rng, sk)
+        sk.clear();
+        if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
+            Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
+        }
+        let mut seed = KeyMaterial::<64>::new();
+        rng.fill_keymaterial_out(&mut seed)?;
+        sk.fill_out(&seed)
     }
 
     fn pub_key(&self) -> Result<MLKEMPublicKey<P>, KEMError> {
@@ -705,6 +666,11 @@ impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMSeedPr
 
     // One key generation: the provided form would derive the public key in a second.
     fn generate(rng: &mut dyn RNG) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
-        MLKEM::<P>::keygen(rng)
+        if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
+            Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
+        }
+        let mut seed = KeyMaterial::<64>::new();
+        rng.fill_keymaterial_out(&mut seed)?;
+        MLKEM::<P>::keygen_internal(&seed)
     }
 }

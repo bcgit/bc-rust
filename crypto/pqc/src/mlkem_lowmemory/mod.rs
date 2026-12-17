@@ -97,9 +97,9 @@
 //! | MLKEM512_lowmemory/KeyGen  | 9.9 (21.8)             | 39.8 (40.3)       |
 //! | MLKEM768_lowmemory/KeyGen  | 11.8 (29.8)            | 24.5 (31.2)       |
 //! | MLKEM1024_lowmemory/KeyGen | 13.7 (39.3)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `keygen_out`  | 8.0 (11.7) |                   |
-//! | MLKEM768_lowmemory/KeyGen, `keygen_out`  | 8.0 (16.2) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `keygen_out` | 8.7 (21.7) |                   |
+//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 8.0 (11.7) |                   |
+//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 8.0 (16.2) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 8.7 (21.7) |                   |
 //! | MLKEM512_lowmemory/Encaps  | 9.6 (12.1)             | 35.8 (48.8)       |
 //! | MLKEM768_lowmemory/Encaps  | 10.9 (17.0)            | 21.1 (28.8)       |
 //! | MLKEM1024_lowmemory/Encaps | 12.7 (23.1)            | 14.4 (19.7)       |
@@ -122,7 +122,7 @@
 //! bench alone;
 //! throughput figures come from the modules' criterion benches on 2026-11-24, on a developer desktop
 //! shared with other work, where a figure moves by up to 15% between runs.
-//! The `keygen_out` rows generate into a key the caller holds, which leaves no copy of it behind.
+//! The `generate_out` rows generate into a key the caller holds, which leaves no copy of it behind.
 //! Both KeyGen forms run in a frame of their own and leave the keys in storage the caller holds,
 //! the by-value form's result being moved there, so the two compare like with like.
 //! Actual values vary with build configuration and target architecture.
@@ -175,7 +175,7 @@
 //! use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768};
 //!
 //! let (pk, sk) = MLKEM768SeedPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
 //! ```
@@ -188,7 +188,7 @@
 //! use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
 //! use bouncycastle_core::traits::KeyPairFromSeed;
 //! use bouncycastle_core::key_material::{KeyMaterial512, KeyType, KeyMaterialTrait};
-//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768};
 //! use bouncycastle_core::hex as hex;
 //!
 //! let seed = KeyMaterial512::from_bytes_as_type(
@@ -214,7 +214,7 @@
 //! use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768};
 //! use bouncycastle_core::kem_key::{EncapsulatingKey, DecapsulatingKey};
 //! use bouncycastle_core::errors::KEMError;
 //!
@@ -254,7 +254,7 @@
 //! use bouncycastle_pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey;
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
-//! use bouncycastle_pqc::mlkem_lowmemory::{KDFParams, KeyLen, MLKEM512, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem_lowmemory::{KDFParams, KeyLen, MLKEM512};
 //! use bouncycastle_core::kem_key::{EncapsulatingKey, DecapsulatingKey};
 //! use bouncycastle_core::key_material::KeyMaterial;
 //! use bouncycastle_digest::hkdf::HKDFDescription;
@@ -288,7 +288,7 @@
 //! use bouncycastle_core::traits::KeyPairGenerator;
 //! use bouncycastle_rng::HashDRBG_SHA512;
 //! use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEM768SeedPrivateKeyExpanded, MLKEMTrait};
+//! use bouncycastle_pqc::mlkem_lowmemory::{MLKEM768, MLKEM768SeedPrivateKeyExpanded};
 //!
 //! let mut rng = HashDRBG_SHA512::new_from_os();
 //! let (pk, sk) = MLKEM768SeedPrivateKey::generate(&mut rng).unwrap();
@@ -304,12 +304,12 @@
 //! This module intends to expose only APIs that are secure to use.
 //! There are, however, a few exceptions worth mentioning.
 //!
-//! If using [`MLKEMTrait::keygen_from_seed`], it is the caller's responsibility to ensure that the seed is
+//! If using [`KeyPairFromSeed::from_seed`](bouncycastle_core::traits::KeyPairFromSeed::from_seed), it is the caller's responsibility to ensure that the seed is
 //! cryptographically random and unpredictable at a security strength that matches the ML-KEM parameter set.
 //!
 //! A private key here *is* its 64-byte seed. `PrivateKey::from_bytes` therefore takes any 64 bytes
 //! as a seed at the parameter set's strength, with no check possible on where they came from, so an
-//! all-zero or otherwise weak file loads as a key; [`MLKEMTrait::keygen_from_seed`] on typed
+//! all-zero or otherwise weak file loads as a key; [`KeyPairFromSeed::from_seed`](bouncycastle_core::traits::KeyPairFromSeed::from_seed) on typed
 //! [`KeyMaterial`](bouncycastle_core::key_material::KeyMaterial) is the path that enforces key type
 //! and strength.
 //!

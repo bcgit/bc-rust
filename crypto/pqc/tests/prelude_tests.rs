@@ -3,8 +3,8 @@
 
 use bouncycastle_pqc::mldsa::MLDSA65;
 use bouncycastle_pqc::mldsa_lowmemory::MLDSA65 as MLDSA65LowMemory;
-use bouncycastle_pqc::mlkem::MLKEM768;
-use bouncycastle_pqc::mlkem_lowmemory::MLKEM768 as MLKEM768LowMemory;
+use bouncycastle_pqc::mlkem::MLKEM768PrivateKey;
+use bouncycastle_pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey;
 use bouncycastle_pqc::prelude::*;
 use bouncycastle_pqc::slhdsa::SLHDSA_SHA2_128f;
 use bouncycastle_rng::HashDRBG_SHA512;
@@ -12,7 +12,7 @@ use bouncycastle_rng::HashDRBG_SHA512;
 #[test]
 fn mlkem() {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, sk) = MLKEM768::keygen(&mut rng).unwrap();
+    let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
     assert!(*sk.pk().unwrap() == pk);
 
     let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
@@ -25,7 +25,7 @@ fn mlkem() {
 #[test]
 fn mlkem_lowmemory() {
     let mut rng = HashDRBG_SHA512::new_from_os();
-    let (pk, sk) = MLKEM768LowMemory::keygen(&mut rng).unwrap();
+    let (pk, sk) = MLKEM768SeedPrivateKey::generate(&mut rng).unwrap();
     let (ct, ss) = pk.encaps(&mut rng, ()).unwrap();
     assert_eq!(sk.decaps(&ct, ()).unwrap(), ss);
 }

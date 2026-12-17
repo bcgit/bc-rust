@@ -587,7 +587,7 @@ mod mlkem_tests {
         .try_into()
         .unwrap();
 
-        // The seed as fed directly to keygen_from_seed.
+        // The seed as fed directly to from_seed.
         let seed = KeyMaterial512::from_bytes_as_type(&seed_bytes, KeyType::Seed).unwrap();
 
         // ML-KEM-512

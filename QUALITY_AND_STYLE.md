@@ -267,8 +267,8 @@ the `rsa::rsa_2048` size modules, every `hazmat`).
 A key pair comes from its private key type: `K::generate(rng)` and `K::generate_out(rng, &mut sk)`
 (`core::traits::KeyPairGenerator`), and `K::from_seed(&seed)` where the specification defines the expansion
 (`KeyPairFromSeed`: ML-KEM, ML-DSA, X25519, X448). Outside `hazmat` there is no free `keygen` function and no generator of keys on a curve or
-size marker. The ML-KEM, ML-DSA and SLH-DSA algorithm markers keep `keygen*`, for the forms that also fill a public key the
-caller holds, and `RSASize::keygen` gives the components a key is made of.
+size marker. The ML-DSA and SLH-DSA algorithm markers keep `keygen*`, for the forms that also fill a public key the
+caller holds (a KEM private key holds its public key, so its marker has none), and `RSASize::keygen` gives the components a key is made of.
 
 A one-shot is a static function where the type has no parameters (`SHA256::hash(m)` through `HashOneShot`,
 `SHAKE128::xof(m, n)` through `XOFOneShot`) and a method on the instance where the instance carries them

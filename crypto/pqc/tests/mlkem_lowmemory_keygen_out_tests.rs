@@ -1,4 +1,4 @@
-//! `keygen_out` / `keygen_from_seed_out` of the low-memory module, the all-zero private key they
+//! `generate_out` / `from_seed_out` of the low-memory module, the all-zero private key they
 //! write into, and the refusal of a key that was never filled.
 
 use bouncycastle_core::errors::{KEMError, KeyMaterialError, RNGError};
@@ -7,6 +7,7 @@ use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::PrivateKey;
+use bouncycastle_core::traits::{KeyPairFromSeed, KeyPairGenerator};
 use bouncycastle_core_test_framework::FailingRNG;
 use bouncycastle_pqc::mlkem_lowmemory::{
     MLKEM512, MLKEM512_CT_LEN, MLKEM512SeedPrivateKey, MLKEM512SeedPrivateKeyExpanded, MLKEM768,
@@ -37,9 +38,9 @@ macro_rules! keygen_out_tests {
 
             #[test]
             fn from_seed_out_matches_from_seed() {
-                let (pk, sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
+                let (pk, sk) = $sk::from_seed(&seed(1)).unwrap();
                 let mut sk_out = $sk::zeroized();
-                $alg::keygen_from_seed_out(&seed(1), &mut sk_out).unwrap();
+                $sk::from_seed_out(&seed(1), &mut sk_out).unwrap();
                 assert_eq!(sk_out.pk().unwrap(), pk);
                 assert!(sk_out == sk);
                 assert_eq!(sk_out.encode(), sk.encode());
@@ -49,9 +50,9 @@ macro_rules! keygen_out_tests {
 
             #[test]
             fn keygen_out_matches_keygen_and_decapsulates() {
-                let (pk, sk) = $alg::keygen(&mut rng()).unwrap();
+                let (pk, sk) = $sk::generate(&mut rng()).unwrap();
                 let mut sk_out = $sk::zeroized();
-                $alg::keygen_out(&mut rng(), &mut sk_out).unwrap();
+                $sk::generate_out(&mut rng(), &mut sk_out).unwrap();
                 assert_eq!(sk_out.pk().unwrap(), pk);
                 assert_eq!(sk_out.encode(), sk.encode());
 
@@ -63,9 +64,9 @@ macro_rules! keygen_out_tests {
             /// A key that already holds one key holds exactly the new one afterwards.
             #[test]
             fn refilling_replaces_every_field() {
-                let (pk2, sk2) = $alg::keygen_from_seed(&seed(2)).unwrap();
-                let (_pk, mut sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
-                $alg::keygen_from_seed_out(&seed(2), &mut sk).unwrap();
+                let (pk2, sk2) = $sk::from_seed(&seed(2)).unwrap();
+                let (_pk, mut sk) = $sk::from_seed(&seed(1)).unwrap();
+                $sk::from_seed_out(&seed(2), &mut sk).unwrap();
                 assert_eq!(sk.pk().unwrap(), pk2);
                 assert!(sk == sk2);
                 assert_eq!(sk.pk_hash(), sk2.pk_hash());
@@ -74,31 +75,28 @@ macro_rules! keygen_out_tests {
             #[test]
             fn an_error_leaves_the_key_zeroized() {
                 // A seed of the wrong type.
-                let (_pk, mut sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
+                let (_pk, mut sk) = $sk::from_seed(&seed(1)).unwrap();
                 let bad =
                     KeyMaterial::<64>::from_bytes_as_type(&[7u8; 64], KeyType::MACKey).unwrap();
-                assert!(matches!(
-                    $alg::keygen_from_seed_out(&bad, &mut sk),
-                    Err(KEMError::KeyGenError(_))
-                ));
+                assert!(matches!($sk::from_seed_out(&bad, &mut sk), Err(KEMError::KeyGenError(_))));
                 assert_eq!(sk.encode(), [0u8; 64]);
                 assert_eq!(sk.pk().err(), Some(ZEROIZED));
                 assert_eq!(sk.decaps(&[0u8; $ct_len], ()).err(), Some(ZEROIZED));
 
                 // An RNG weaker than the parameter set.
-                let (_pk, mut sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
+                let (_pk, mut sk) = $sk::from_seed(&seed(1)).unwrap();
                 let mut weak = rng();
                 weak.set_security_strength(SecurityStrength::_112bit);
                 assert_eq!(
-                    $alg::keygen_out(&mut weak, &mut sk).err(),
+                    $sk::generate_out(&mut weak, &mut sk).err(),
                     Some(KEMError::RNGError(RNGError::SecurityStrengthInsufficientForAlgorithm))
                 );
                 assert_eq!(sk.pk().err(), Some(ZEROIZED));
 
                 // The draw itself failing.
-                let (_pk, mut sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
+                let (_pk, mut sk) = $sk::from_seed(&seed(1)).unwrap();
                 assert!(matches!(
-                    $alg::keygen_out(&mut FailingRNG, &mut sk),
+                    $sk::generate_out(&mut FailingRNG, &mut sk),
                     Err(KEMError::RNGError(_))
                 ));
                 assert_eq!(sk.pk().err(), Some(ZEROIZED));
@@ -108,7 +106,7 @@ macro_rules! keygen_out_tests {
             /// encodes as zeros; the consistency check refuses it.
             #[test]
             fn an_unfilled_key_is_refused() {
-                let (pk, _sk) = $alg::keygen_from_seed(&seed(1)).unwrap();
+                let (pk, _sk) = $sk::from_seed(&seed(1)).unwrap();
                 let sk = $sk::zeroized();
                 let exp = $sk_exp::from(&sk);
                 assert_eq!(sk.pk().err(), Some(ZEROIZED));
