@@ -17,7 +17,7 @@ use core::ops::{Index, IndexMut};
 /// It is the responsibility of the caller to wrap sensitive instances in `Secret<Polynomial>`.
 ///
 /// `coeffs` is public because the two ML-DSA modules build their vector types and key encodings
-/// on it; outside them a `Polynomial` is an opaque handle.
+/// on it.
 #[derive(Clone, Copy)]
 pub struct Polynomial {
     /// The 256 coefficients, 𝑤0 … 𝑤255.
@@ -402,6 +402,7 @@ pub const ZETAS: [i32; N] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mldsa_common::params::{MLDSA44Params, MLDSA65Params};
 
     #[test]
     fn test_conditional_add_q() {
@@ -459,6 +460,59 @@ mod tests {
             assert!(r.abs() < q, "montgomery_reduce({a}) = {r} out of range");
             // r * 2^32 ≡ a  (mod q)
             assert_eq!((r as i64 * MONT - a).rem_euclid(q as i64), 0, "montgomery_reduce({a})");
+        }
+    }
+
+    /// `check_norm` as FIPS 204 reads it: true when any |coefficient| >= bound.
+    fn check_norm_by_comparison(p: &Polynomial, bound: i32) -> bool {
+        (0..256).any(|i| p[i].abs() >= bound)
+    }
+
+    #[test]
+    fn check_norm_matches_the_comparison_at_every_index_and_edge() {
+        let bounds = [
+            MLDSA44Params::gamma1_minus_beta,
+            MLDSA44Params::gamma2_minus_beta,
+            MLDSA44Params::gamma2,
+            MLDSA65Params::gamma1_minus_beta,
+            MLDSA65Params::gamma2_minus_beta,
+            MLDSA65Params::gamma2,
+            1,
+        ];
+        for bound in bounds {
+            for i in 0..256 {
+                for v in [bound - 1, bound, bound + 1, -(bound - 1), -bound, -(bound + 1), 0] {
+                    let mut p = Polynomial::new();
+                    p[i] = v;
+                    assert_eq!(
+                        p.check_norm(bound),
+                        check_norm_by_comparison(&p, bound),
+                        "bound {bound} index {i} value {v}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn check_norm_matches_the_comparison_on_mixed_polynomials() {
+        // A small LCG so the test needs no RNG crate; values spread over (-q, q).
+        let mut x: u32 = 0x2545_F491;
+        let mut next = || {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x % (2 * q as u32)) as i32 - q
+        };
+        let bound = MLDSA44Params::gamma1_minus_beta;
+        for _ in 0..200 {
+            let mut p = Polynomial::new();
+            for i in 0..256 {
+                // Mostly in range, so that both outcomes occur.
+                p[i] = next() % bound;
+            }
+            if next() & 1 == 0 {
+                p[(next().unsigned_abs() % 256) as usize] = next();
+            }
+            assert_eq!(p.check_norm(bound), check_norm_by_comparison(&p, bound));
         }
     }
 }

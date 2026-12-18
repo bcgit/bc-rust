@@ -1,7 +1,10 @@
 //! The arithmetic, encodings and parameters that `pqc::mlkem` and
 //! `pqc::mlkem_lowmemory` share.
 //!
-//! This is not an API for callers, and every item in it is `#[doc(hidden)]`. The two ML-KEM modules
+//! This is not an API for callers: what is public in it is `#[doc(hidden)]`, and the arithmetic
+//! is private to the crate.
+//!
+//! The two ML-KEM modules
 //! differ in how they hold a private key and in how they schedule FIPS 203's algorithms, but they
 //! agree on the ring arithmetic, the samplers, the byte encodings, the compression and the
 //! parameter tables; this module holds that one copy, and the markers and workers of ML-KEM with
@@ -10,22 +13,19 @@
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! Nothing here checks the lengths it is handed beyond debug assertions, and nothing here is a
-//! complete KEM operation. The security considerations of ML-KEM are documented on the two modules
-//! that build on this one.
+//! Nothing here is a complete KEM operation. The security considerations of ML-KEM are documented
+//! on the two modules that build on this one.
 
 // Names follow FIPS 203, where for example 'K' and 'k', or 'A' and 'a', are different things.
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
-#[doc(hidden)]
-pub mod aux_functions;
+pub(crate) mod aux_functions;
 #[doc(hidden)]
 pub mod kdf;
 #[doc(hidden)]
 pub mod params;
-#[doc(hidden)]
-pub mod polynomial;
+pub(crate) mod polynomial;
 
 use bouncycastle_digest::sha3::{SHA3_256, SHA3_512, SHAKE256};
 

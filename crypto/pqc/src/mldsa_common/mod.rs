@@ -1,29 +1,29 @@
 //! The arithmetic, encodings and parameters that `pqc::mldsa` and
 //! `pqc::mldsa_lowmemory` share.
 //!
-//! This is not an API for callers, and every item in it is `#[doc(hidden)]`. The two ML-DSA modules
+//! This is not an API for callers: what is public in it is `#[doc(hidden)]`, and the arithmetic
+//! is private to the crate.
+//!
+//! The two ML-DSA modules
 //! differ in how they hold a private key and in how they schedule FIPS 204's algorithms, but they
 //! agree on the ring arithmetic, the samplers, the bit packing, the rounding and the parameter
 //! tables; this module holds that one copy. Use one of those two modules.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
-//! Nothing here checks the lengths it is handed beyond debug assertions, and nothing here is a
-//! complete signature operation. The security considerations of ML-DSA are documented on the two
-//! modules that build on this one.
+//! Nothing here is a complete signature operation. The security considerations of ML-DSA are
+//! documented on the two modules that build on this one.
 
 // Names follow FIPS 204, where for example 'K' and 'k', or 'A' and 'a', are different things.
 #![allow(non_snake_case)]
 #![allow(non_upper_case_globals)]
 
-#[doc(hidden)]
-pub mod aux_functions;
+pub(crate) mod aux_functions;
 #[doc(hidden)]
 pub mod mu_builder;
 #[doc(hidden)]
 pub mod params;
-#[doc(hidden)]
-pub mod polynomial;
+pub(crate) mod polynomial;
 
 use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
 

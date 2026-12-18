@@ -14,7 +14,7 @@ use core::ops::{Index, IndexMut};
 /// It is the responsibility of the caller to wrap sensitive instances in `Secret<..>`.
 ///
 /// `coeffs` is public because the two ML-KEM modules build their vector types and key encodings
-/// on it; outside them a `Polynomial` is an opaque handle.
+/// on it.
 #[derive(Clone, Copy)]
 pub struct Polynomial {
     /// The 256 coefficients.
@@ -81,6 +81,8 @@ impl Polynomial {
     /// in `pke_decrypt_out`) and no reduction is repeated here.
     ///
     /// Into `msg`, which the caller holds: the message is secret.
+    // By reference: the polynomial is secret here, and by value it would be copied to the stack.
+    #[allow(clippy::wrong_self_convention)]
     pub fn to_msg_out(&self, msg: &mut [u8; 32]) {
         const LOWER: i32 = q as i32 >> 2; // ⌊q/4⌋     = 832
         const UPPER: i32 = q as i32 - LOWER; // q - ⌊q/2⌋ = 2497
