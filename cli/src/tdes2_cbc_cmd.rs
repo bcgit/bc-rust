@@ -7,6 +7,7 @@
 //! [`crate::tdes_cbc_cmd`] and [`crate::helpers::block_mode_helpers`]. The key is the 16-byte
 //! `KEY1 || KEY2`.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{
     DecryptOnlyAction, decrypt_stream, load_iv, load_key_object,
 };
@@ -22,11 +23,11 @@ pub(crate) fn tdes2_cbc_cmd(
     iv: &Option<String>,
     iv_file: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let DecryptOnlyAction::Decrypt = action;
-    let key = load_key_object::<TDES2Key<CBC<PKCS7>>, KEY_LEN_2KEY>(key, key_file, "two-key TDES");
+    let key = load_key_object::<TDES2Key<CBC<PKCS7>>, KEY_LEN_2KEY>(key, key_file, "two-key TDES")?;
     decrypt_stream::<_, BLOCK_LEN, BLOCK_LEN>(
-        load_iv::<BLOCK_LEN>(iv, iv_file),
+        load_iv::<BLOCK_LEN>(iv, iv_file)?,
         |iv| key.create_decryptor(iv),
         output_hex,
         None,

@@ -13,6 +13,7 @@
 //! ciphertext nor the IV is authenticated. Do not decrypt data you have not authenticated
 //! separately.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{
     CipherDirection, decrypt_stream, encrypt_stream, load_iv, load_key_object, start_encryptor,
 };
@@ -34,16 +35,17 @@ pub(crate) fn cbc_cs_cmd<P, V, const KEY_LEN: usize>(
     iv_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + CBCCSNames + Clone,
     V: CSVariant<P>,
 {
     run::<_, KEY_LEN>(
         action,
-        &load_key_object::<BlockCipherKey<P, CBC_CS<V>>, KEY_LEN>(key, key_file, alg),
-        load_iv::<BLOCK_LEN>(iv, iv_file),
+        &load_key_object::<BlockCipherKey<P, CBC_CS<V>>, KEY_LEN>(key, key_file, alg)?,
+        load_iv::<BLOCK_LEN>(iv, iv_file)?,
         output_hex,
-    );
+    )
 }
 
 /// Dispatches to the shared streaming loops, whose final buffer is the mode's two blocks.
@@ -52,7 +54,8 @@ fn run<K, const KEY_LEN: usize>(
     key: &K,
     iv: Option<[u8; BLOCK_LEN]>,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: SymmetricIVEncryptionKey<KEY_LEN, BLOCK_LEN, CBC_CS_FINAL_LEN>
         + SymmetricDecryptionKey<KEY_LEN, BLOCK_LEN, CBC_CS_FINAL_LEN>,
 {
@@ -62,7 +65,7 @@ fn run<K, const KEY_LEN: usize>(
                 iv,
                 |rng| key.create_encryptor(rng),
                 |iv| key.create_encryptor_iv(iv),
-            );
+            )?;
             encrypt_stream::<_, BLOCK_LEN, CBC_CS_FINAL_LEN>(
                 enc,
                 generated_iv.as_ref(),

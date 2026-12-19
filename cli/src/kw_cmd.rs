@@ -46,14 +46,15 @@
 //!     | bc-rust aes128-kw -d encrypt --key 000102030405060708090a0b0c0d0e0f -x
 //! ```
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{CipherDirection, InputLimit, load_key_object};
-use crate::helpers::{finish_stdout, read_secret_stdin_all, wipe, write_secret_bytes_or_hex};
+use crate::helpers::{flush_stdout, read_secret_stdin_all, write_secret_bytes_or_hex};
 use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::ElectronicCodeBook;
+use bouncycastle::core::key_material::SecretVec;
 use bouncycastle::core::symmetric_key::{KeyUnwrappingKey, KeyWrappingKey};
 use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::{KW, KWNames, KWP};
-use std::process::exit;
 
 /// KW under a `KEY_LEN`-byte key-encryption key for the permutation `P`; `alg` names the cipher
 /// and key length, "AES-128" and the like, and the messages add the algorithm.
@@ -63,17 +64,18 @@ pub(crate) fn kw_cmd<P, const KEY_LEN: usize>(
     key_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, 16> + KWNames + Clone,
 {
     let alg = format!("{alg}-KW");
     run::<_, KEY_LEN>(
         direction,
-        load_key_object::<BlockCipherKey<P, KW>, KEY_LEN>(key, key_file, &alg),
+        load_key_object::<BlockCipherKey<P, KW>, KEY_LEN>(key, key_file, &alg)?,
         None,
         output_hex,
         &alg,
-    );
+    )
 }
 
 /// KWP, as [`kw_cmd`].
@@ -83,17 +85,18 @@ pub(crate) fn kwp_cmd<P, const KEY_LEN: usize>(
     key_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, 16> + KWNames + Clone,
 {
     let alg = format!("{alg}-KWP");
     run::<_, KEY_LEN>(
         direction,
-        load_key_object::<BlockCipherKey<P, KWP>, KEY_LEN>(key, key_file, &alg),
+        load_key_object::<BlockCipherKey<P, KWP>, KEY_LEN>(key, key_file, &alg)?,
         None,
         output_hex,
         &alg,
-    );
+    )
 }
 
 /// Reads all of stdin, wraps or unwraps it under `kek`, and writes the result. `alg` names the
@@ -104,7 +107,8 @@ pub(crate) fn run<K, const KEK_LEN: usize>(
     limit: Option<&InputLimit>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     K: KeyWrappingKey<KEK_LEN> + KeyUnwrappingKey<KEK_LEN>,
 {
     match direction {
@@ -133,9 +137,9 @@ pub(crate) fn run<K, const KEK_LEN: usize>(
 /// wrapping command whose standard bounds what one key may protect, is checked against the whole
 /// input before `op` runs.
 ///
-/// One side of either direction is a key in the clear, so the input and the output are both
-/// wiped before the function returns or exits, and `kek` is dropped once `op` has run, before
-/// anything is written or reported. A failed read of stdin still exits with `kek` alive.
+/// One side of either direction is a key in the clear, so the input and the output are held in
+/// buffers wiped on drop, and `kek` and the input are dropped once `op` has run, before anything
+/// is written or reported.
 pub(crate) fn run_with<K>(
     kek: K,
     out_len: impl FnOnce(&K, usize) -> usize,
@@ -143,47 +147,37 @@ pub(crate) fn run_with<K>(
     limit: Option<&InputLimit>,
     output_hex: bool,
     alg: &str,
-) {
-    let mut input = read_secret_stdin_all();
+) -> Result<(), CliError> {
+    let input = read_secret_stdin_all()?;
     let input_len = input.len();
     if let Some(limit) = limit
         && input_len as u64 > limit.max_bytes
     {
-        wipe(&mut input);
-        drop(kek);
-        eprintln!("Error: {}", limit.message);
-        exit(-1);
+        return Err(CliError::Error(limit.message.to_string()));
     }
 
-    let mut output = vec![0u8; out_len(&kek, input_len)];
+    let mut output = SecretVec::new(out_len(&kek, input_len));
     let result = op(&kek, &input, &mut output);
-    // `exit` runs no destructors.
     drop(kek);
-    wipe(&mut input);
+    drop(input);
     let written = match result {
         Ok(written) => write_secret_bytes_or_hex(&output[..written], output_hex),
         Err(_) => Ok(()),
     };
-    wipe(&mut output);
-    finish_stdout(written);
+    drop(output);
+    written?;
+    flush_stdout()?;
 
     match result {
-        Ok(_) => {}
-        Err(SymmetricCipherError::DecryptionFailed) => {
-            eprintln!(
-                "Error: {alg} unwrap failed: the input is not an authentic {alg} ciphertext under \
-                 this key (it was tampered with, wrapped under a different key, or produced by a \
-                 different algorithm)."
-            );
-            exit(-1);
-        }
+        Ok(_) => Ok(()),
+        Err(SymmetricCipherError::DecryptionFailed) => Err(CliError::Error(format!(
+            "{alg} unwrap failed: the input is not an authentic {alg} ciphertext under \
+             this key (it was tampered with, wrapped under a different key, or produced by a \
+             different algorithm)."
+        ))),
         Err(SymmetricCipherError::InvalidInputLength(why)) => {
-            eprintln!("Error: {alg}: input of {input_len} bytes rejected: {why}.");
-            exit(-1);
+            Err(CliError::Error(format!("{alg}: input of {input_len} bytes rejected: {why}.")))
         }
-        Err(e) => {
-            eprintln!("Error: {alg} failed: {e:?}");
-            exit(-1);
-        }
+        Err(e) => Err(CliError::Error(format!("{alg} failed: {e:?}"))),
     }
 }

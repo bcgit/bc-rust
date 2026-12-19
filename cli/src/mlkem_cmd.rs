@@ -9,11 +9,12 @@
 //! Private keys and seeds are read through the zeroized secret path; public keys and
 //! ciphertexts through the plain one. All of them are raw bytes, or hex with `--hex-input`.
 
+use crate::error::CliError;
 use crate::helpers::{
-    SecretBytes, WriteError, decode_hex_arg, finish_stdout, load_secret, parse_seed,
-    read_input_file, read_input_file_or_stdin, read_required_file, read_secret_file_or_stdin,
-    seed_error, try_write_bytes_or_hex, try_write_bytes_or_hex_to_file, try_write_stdout,
-    write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
+    SecretBytes, SeedError, decode_hex_arg, flush_stdout, load_secret, parse_seed, read_input_file,
+    read_input_file_or_stdin, read_required_file, read_secret_file_or_stdin, seed_error,
+    write_bytes_or_hex, write_bytes_or_hex_to_file, write_private_key, write_secret_bytes_or_hex,
+    write_stdout,
 };
 use bouncycastle::core::errors::KEMError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
@@ -31,7 +32,6 @@ use bouncycastle::pqc::mlkem::{
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use std::marker::PhantomData;
-use std::process::exit;
 
 /// The ML-KEM seed is `d || z`, 64 bytes (FIPS 203 Algorithm 19).
 const SEED_LEN: usize = 64;
@@ -151,76 +151,66 @@ pub(crate) fn mlkem_cmd<
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
-    // `exit` runs no destructors, so each arm drops its secrets before a write's result, or
-    // a check's, can end the process.
+) -> Result<(), CliError> {
     match action {
         MLKEMAction::Keygen => {
             let written = {
-                let (_pk, sk) = (set.keygen)(&mut HashDRBG_SHA512::new_from_os())
-                    .unwrap_or_else(|e| keygen_error(e));
+                let (_pk, sk) =
+                    (set.keygen)(&mut HashDRBG_SHA512::new_from_os()).map_err(keygen_error)?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         MLKEMAction::KeygenFromSeed => {
             let written = {
-                let input = read_secret_file_or_stdin(skfile);
-                let seed = parse_seed::<SEED_LEN>(input.ref_to_bytes())
-                    .unwrap_or_else(|e| seed_error::<SEED_LEN>(e));
-                let (_pk, sk) = (set.keygen_from_seed)(&seed).unwrap_or_else(|e| keygen_error(e));
+                let input = read_secret_file_or_stdin(skfile)?;
+                let seed =
+                    parse_seed::<SEED_LEN>(input.ref_to_bytes()).map_err(seed_error::<SEED_LEN>)?;
+                let (_pk, sk) = (set.keygen_from_seed)(&seed).map_err(keygen_error)?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         MLKEMAction::PkFromSk => {
             let pk = {
-                let sk = parse_sk(set, read_secret_file_or_stdin(skfile).ref_to_bytes());
+                let sk = parse_sk(set, read_secret_file_or_stdin(skfile)?.ref_to_bytes())?;
                 (set.pk_of)(&sk)
             }
-            .unwrap_or_else(|e| {
-                eprintln!("Error: {e:?}");
-                exit(-1)
-            });
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            .map_err(|e| CliError::Error(format!("{e:?}")))?;
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         MLKEMAction::CheckConsistency => {
-            let pk = parse_pk(set, &read_required_file(pkfile, "pkfile"));
+            let pk = parse_pk(set, &read_required_file(pkfile, "pkfile")?)?;
             let matches = {
-                let sk = parse_sk(set, read_secret_file_or_stdin(skfile).ref_to_bytes());
+                let sk = parse_sk(set, read_secret_file_or_stdin(skfile)?.ref_to_bytes())?;
                 (set.keypair_consistency_check)(&pk, &sk).is_ok()
             };
             if matches {
-                crate::helpers::println_stdout("SUCCESS: pk and sk match.");
+                crate::helpers::println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("Error: the public and private keys do not match.");
-                exit(-1);
+                Err(CliError::Error("the public and private keys do not match.".to_string()))
             }
         }
         MLKEMAction::Encaps => {
-            let pk = parse_pk(set, &read_input_file_or_stdin(pkfile));
-            let (ct, ss) =
-                (set.encaps)(&pk, &mut HashDRBG_SHA512::new_from_os()).unwrap_or_else(|e| {
-                    eprintln!("Error: encapsulation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = write_encaps_output(&ss, &ct, ctfile, output_hex);
+            let pk = parse_pk(set, &read_input_file_or_stdin(pkfile)?)?;
+            let (ct, ss) = (set.encaps)(&pk, &mut HashDRBG_SHA512::new_from_os())
+                .map_err(|e| CliError::Error(format!("encapsulation failed: {e:?}")))?;
+            write_encaps_output(&ss, &ct, ctfile, output_hex)?;
             drop(ss);
-            finish_stdout(written);
+            flush_stdout()
         }
         MLKEMAction::Decaps => {
-            let ct = read_ciphertext::<CT_LEN>(ctfile, set.name);
+            let ct = read_ciphertext::<CT_LEN>(ctfile, set.name)?;
             let ss = {
-                let sk = parse_sk(set, read_secret_file_or_stdin(skfile).ref_to_bytes());
+                let sk = parse_sk(set, read_secret_file_or_stdin(skfile)?.ref_to_bytes())?;
                 (set.decaps)(&sk, &ct)
             };
-            let ss = ss.unwrap_or_else(|e| {
-                eprintln!("Error: decapsulation failed: {e:?}");
-                exit(-1);
-            });
-            let written = write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex);
+            let ss = ss.map_err(|e| CliError::Error(format!("decapsulation failed: {e:?}")))?;
+            write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)?;
             drop(ss);
-            finish_stdout(written);
+            flush_stdout()
         }
     }
 }
@@ -264,7 +254,8 @@ pub(crate) fn mlkem_hkdf_cmd<
     additional_input: &Option<String>,
     additional_input_file: &Option<String>,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     PK: PublicKey<PK_LEN>
         + for<'p> EncapsulatingKey<KDFParams<'p, HKDFDescription<'p, H>, SS_LEN>, CT_LEN, SS_LEN>,
     SK: PrivateKey<SK_LEN>
@@ -277,54 +268,45 @@ pub(crate) fn mlkem_hkdf_cmd<
     // overstate the derived key's strength beyond the ML-KEM secret's.
     let mut salt = match (salt_file, salt) {
         (None, None) => SecretBytes::new(),
-        _ => load_secret(salt, salt_file, "salt"),
+        _ => load_secret(salt, salt_file, "salt")?,
     };
     if salt.key_len() > 0 {
         do_hazardous_operations(&mut salt, |salt| salt.set_key_type(KeyType::CryptographicRandom))
-            .unwrap_or_else(|e| {
-                eprintln!("Error: couldn't load the salt: {e:?}");
-                exit(-1);
-            });
+            .map_err(|e| CliError::Error(format!("couldn't load the salt: {e:?}")))?;
     }
     // RFC 5869 Section 2.3: info is "optional context and application specific information (can
     // be a zero-length string)", so neither flag is required.
     let info = match (additional_input_file, additional_input) {
-        (Some(file), _) => read_input_file(file),
-        (None, Some(hex_str)) => decode_hex_arg(hex_str, "additional-input"),
+        (Some(file), _) => read_input_file(file)?,
+        (None, Some(hex_str)) => decode_hex_arg(hex_str, "additional-input")?,
         (None, None) => Vec::new(),
     };
-    let hkdf = HKDFDescription::<H>::new().with_salt(&salt).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't load the salt: {e:?}");
-        exit(-1);
-    });
+    let hkdf = HKDFDescription::<H>::new()
+        .with_salt(&salt)
+        .map_err(|e| CliError::Error(format!("couldn't load the salt: {e:?}")))?;
     let params = KDFParams::new(&hkdf, &info, KeyLen);
 
     match action {
         MLKEMHkdfAction::Encaps => {
-            let pk = parse_pk(set, &read_input_file_or_stdin(pkfile));
-            let (ct, ss) =
-                pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap_or_else(|e| {
-                    eprintln!("Error: encapsulation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = write_encaps_output(&ss, &ct, ctfile, output_hex);
+            let pk = parse_pk(set, &read_input_file_or_stdin(pkfile)?)?;
+            let (ct, ss) = pk
+                .encaps(&mut HashDRBG_SHA512::new_from_os(), params)
+                .map_err(|e| CliError::Error(format!("encapsulation failed: {e:?}")))?;
+            write_encaps_output(&ss, &ct, ctfile, output_hex)?;
             drop(ss);
-            finish_stdout(written);
+            flush_stdout()
         }
         MLKEMHkdfAction::Decaps => {
-            let ct = read_ciphertext::<CT_LEN>(ctfile, set.name);
-            // `exit` runs no destructors, so the key is dropped before the result is looked at.
+            let ct = read_ciphertext::<CT_LEN>(ctfile, set.name)?;
+            // The key is dropped before the result is looked at.
             let ss = {
-                let sk = parse_sk(set, read_secret_file_or_stdin(skfile).ref_to_bytes());
+                let sk = parse_sk(set, read_secret_file_or_stdin(skfile)?.ref_to_bytes())?;
                 sk.decaps(&ct, params)
             };
-            let ss = ss.unwrap_or_else(|e| {
-                eprintln!("Error: decapsulation failed: {e:?}");
-                exit(-1);
-            });
-            let written = write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex);
+            let ss = ss.map_err(|e| CliError::Error(format!("decapsulation failed: {e:?}")))?;
+            write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)?;
             drop(ss);
-            finish_stdout(written);
+            flush_stdout()
         }
     }
 }
@@ -337,16 +319,14 @@ fn write_encaps_output<const SS_LEN: usize, const CT_LEN: usize>(
     ct: &[u8; CT_LEN],
     ctfile: &Option<String>,
     output_hex: bool,
-) -> Result<(), WriteError> {
+) -> Result<(), CliError> {
     if let Some(ctfile) = ctfile {
-        try_write_bytes_or_hex_to_file(ct, ctfile, output_hex).and_then(|()| {
-            write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex).map_err(WriteError::from)
-        })
+        write_bytes_or_hex_to_file(ct, ctfile, output_hex)?;
+        write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)
     } else {
-        try_write_bytes_or_hex(ct, true)
-            .and_then(|()| try_write_stdout(b"\n"))
-            .and_then(|()| write_secret_bytes_or_hex(ss.ref_to_bytes(), true))
-            .map_err(WriteError::from)
+        write_bytes_or_hex(ct, true)?;
+        write_stdout(b"\n")?;
+        write_secret_bytes_or_hex(ss.ref_to_bytes(), true)
     }
 }
 
@@ -354,17 +334,18 @@ fn write_encaps_output<const SS_LEN: usize, const CT_LEN: usize>(
 pub(crate) fn read_ciphertext<const CT_LEN: usize>(
     ctfile: &Option<String>,
     name: &str,
-) -> [u8; CT_LEN] {
-    let ct = read_input_file_or_stdin(ctfile);
-    <[u8; CT_LEN]>::try_from(ct.as_slice()).unwrap_or_else(|_| {
-        eprintln!("Error: the ciphertext is {} bytes; an {name} ciphertext is {CT_LEN}.", ct.len());
-        exit(-1);
+) -> Result<[u8; CT_LEN], CliError> {
+    let ct = read_input_file_or_stdin(ctfile)?;
+    <[u8; CT_LEN]>::try_from(ct.as_slice()).map_err(|_| {
+        CliError::Error(format!(
+            "the ciphertext is {} bytes; an {name} ciphertext is {CT_LEN}.",
+            ct.len()
+        ))
     })
 }
 
-fn keygen_error(e: KEMError) -> ! {
-    eprintln!("Error: key generation failed: {e:?}");
-    exit(-1);
+fn keygen_error(e: KEMError) -> CliError {
+    CliError::Error(format!("key generation failed: {e:?}"))
 }
 
 /// A private key from its bytes: a full key, or a seed.
@@ -378,22 +359,26 @@ fn parse_sk<
 >(
     set: &ParameterSet<PK, SK, PK_LEN, SK_LEN, CT_LEN, SS_LEN>,
     bytes: &[u8],
-) -> SK {
+) -> Result<SK, CliError> {
     if bytes.len() == SK_LEN
         && let Ok(sk) = SK::from_bytes(bytes)
     {
-        return sk;
+        return Ok(sk);
     }
-    if let Ok(seed) = parse_seed::<SEED_LEN>(bytes)
-        && let Ok((_pk, sk)) = (set.keygen_from_seed)(&seed)
-    {
-        return sk;
+    match parse_seed::<SEED_LEN>(bytes) {
+        Ok(seed) => {
+            if let Ok((_pk, sk)) = (set.keygen_from_seed)(&seed) {
+                return Ok(sk);
+            }
+        }
+        // Not seed-length: the input is neither, and is reported as such below.
+        Err(SeedError::Length { .. }) => {}
+        Err(SeedError::Other(e)) => return Err(e),
     }
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} private key or seed (raw bytes; hex needs --hex-input).",
+    Err(CliError::Error(format!(
+        "couldn't parse the input as a valid {} private key or seed (raw bytes; hex needs --hex-input).",
         set.name
-    );
-    exit(-1);
+    )))
 }
 
 /// A public key from its bytes.
@@ -407,15 +392,14 @@ fn parse_pk<
 >(
     set: &ParameterSet<PK, SK, PK_LEN, SK_LEN, CT_LEN, SS_LEN>,
     bytes: &[u8],
-) -> PK {
+) -> Result<PK, CliError> {
     if bytes.len() == PK_LEN
         && let Ok(pk) = PK::from_bytes(bytes)
     {
-        return pk;
+        return Ok(pk);
     }
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} public key (raw bytes; hex needs --hex-input).",
+    Err(CliError::Error(format!(
+        "couldn't parse the input as a valid {} public key (raw bytes; hex needs --hex-input).",
         set.name
-    );
-    exit(-1);
+    )))
 }

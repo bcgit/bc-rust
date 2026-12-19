@@ -17,8 +17,6 @@
 //! `encrypt`, or `ciphertext || tag` in both directions when `--nonce` supplies it. The tag is
 //! 16 bytes. The AAD flags are [`crate::helpers::aead_cipher_helpers::load_aad`]'s.
 
-use std::process::exit;
-
 use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::symmetric_key::{
     AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
@@ -26,6 +24,7 @@ use bouncycastle::core::symmetric_key::{
 use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle::symmetric::modes::{GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN};
 
+use crate::error::CliError;
 use crate::helpers;
 use crate::helpers::aead_cipher_helpers::load_aad;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_key_object, load_nonce};
@@ -43,23 +42,23 @@ pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
     aad_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     K: FromKeyMaterial<KEY_LEN>
         + AEADInPlaceEncryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>
         + AEADInPlaceDecryptionKey<KEY_LEN, GCM_SIV_NONCE_LEN, GCM_SIV_TAG_LEN>,
 {
     // Everything but the key is read first, and each operation runs in a block that drops the
-    // key before its result is looked at: `exit` runs no destructors, so a failure that ends
-    // the process must not find the key schedule still in memory.
-    let nonce = load_nonce::<GCM_SIV_NONCE_LEN>(nonce, nonce_file);
-    let aad = load_aad(aad, aad_file);
+    // key before its result is looked at, so the key schedule is held only for the operation.
+    let nonce = load_nonce::<GCM_SIV_NONCE_LEN>(nonce, nonce_file)?;
+    let aad = load_aad(aad, aad_file)?;
     // See the module docs on why this is not a streaming command.
-    let mut input = helpers::read_stdin_all();
+    let mut input = helpers::read_stdin_all()?;
 
     match action {
         CipherDirection::Encrypt => {
             let result = {
-                let key: K = load_key_object::<_, KEY_LEN>(key, key_file, alg);
+                let key: K = load_key_object::<_, KEY_LEN>(key, key_file, alg)?;
                 match nonce {
                     Some(nonce) => key
                         .encrypt_detached_inplace_nonce(&nonce, &aad, &mut input)
@@ -73,16 +72,14 @@ pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
                         .map(|(nonce, _, tag)| (Some(nonce), tag)),
                 }
             };
-            let (drawn_nonce, tag) = result.unwrap_or_else(|e| {
-                eprintln!("Error: {alg}-GCM-SIV encryption failed: {e:?}");
-                exit(-1)
-            });
+            let (drawn_nonce, tag) = result
+                .map_err(|e| CliError::Error(format!("{alg}-GCM-SIV encryption failed: {e:?}")))?;
             // A drawn nonce goes out ahead of the ciphertext, so `decrypt` can pick it up.
             if let Some(nonce) = drawn_nonce {
-                helpers::write_bytes_or_hex(&nonce, output_hex);
+                helpers::write_bytes_or_hex(&nonce, output_hex)?;
             }
-            helpers::write_bytes_or_hex(&input, output_hex);
-            helpers::write_bytes_or_hex(&tag, output_hex);
+            helpers::write_bytes_or_hex(&input, output_hex)?;
+            helpers::write_bytes_or_hex(&tag, output_hex)?;
         }
         CipherDirection::Decrypt => {
             // Without `--nonce` the leading bytes are the nonce `encrypt` wrote.
@@ -91,44 +88,40 @@ pub(crate) fn gcm_siv_cmd<K, const KEY_LEN: usize>(
                 None => match input.split_first_chunk_mut::<GCM_SIV_NONCE_LEN>() {
                     Some((nonce, rest)) => (*nonce, rest),
                     None => {
-                        eprintln!(
-                            "Error: input too short to contain the {GCM_SIV_NONCE_LEN}-byte nonce \
+                        return Err(CliError::Error(format!(
+                            "input too short to contain the {GCM_SIV_NONCE_LEN}-byte nonce \
                              that `encrypt` writes first. If the nonce is held separately, pass \
                              it with --nonce."
-                        );
-                        exit(-1)
+                        )));
                     }
                 },
             };
             let Some((data, tag)) = rest.split_last_chunk_mut::<GCM_SIV_TAG_LEN>() else {
-                eprintln!(
-                    "Error: ciphertext is {} bytes, shorter than the {GCM_SIV_TAG_LEN}-byte tag \
+                return Err(CliError::Error(format!(
+                    "ciphertext is {} bytes, shorter than the {GCM_SIV_TAG_LEN}-byte tag \
                      it must end with.",
                     rest.len()
-                );
-                exit(-1)
+                )));
             };
             let result = {
-                let key: K = load_key_object::<_, KEY_LEN>(key, key_file, alg);
+                let key: K = load_key_object::<_, KEY_LEN>(key, key_file, alg)?;
                 key.decrypt_detached_inplace(&nonce, &aad, data, tag)
             };
             match result {
-                Ok(_) => helpers::write_bytes_or_hex(data, output_hex),
+                Ok(_) => helpers::write_bytes_or_hex(data, output_hex)?,
                 Err(SymmetricCipherError::AEADTagCheckFailed) => {
-                    eprintln!(
-                        "Error: {alg}-GCM-SIV authentication failed; the input is not authentic."
-                    );
-                    exit(-1)
+                    return Err(CliError::Error(format!(
+                        "{alg}-GCM-SIV authentication failed; the input is not authentic."
+                    )));
                 }
                 Err(e) => {
-                    eprintln!("Error: {alg}-GCM-SIV decryption failed: {e:?}");
-                    exit(-1)
+                    return Err(CliError::Error(format!("{alg}-GCM-SIV decryption failed: {e:?}")));
                 }
             }
         }
     }
     if output_hex {
-        helpers::write_stdout(b"\n");
+        helpers::write_stdout(b"\n")?;
     }
-    helpers::flush_stdout();
+    helpers::flush_stdout()
 }

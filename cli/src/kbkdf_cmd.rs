@@ -3,6 +3,7 @@
 //! (`--ikm`), the fixed input data or Context (`--additional-input`), `--len` and the output
 //! are the `concatkdf-*` commands'.
 
+use crate::error::CliError;
 use crate::helpers::{SecretBytes, decode_hex_arg, decode_hex_secret, read_secret_file};
 use crate::kdf_cmd::kdf_cmd;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -14,7 +15,6 @@ use bouncycastle::symmetric::kbkdf::{
     PRF_HMAC,
 };
 use clap::ValueEnum;
-use std::process::exit;
 
 /// The PRF of an iterated mode (SP 800-108r1 Section 3).
 #[derive(ValueEnum, Clone, Copy, Debug)]
@@ -72,14 +72,13 @@ pub(crate) struct KdfInputs<'a> {
     pub(crate) output_hex: bool,
 }
 
-fn usage_error(message: &str) -> ! {
-    eprintln!("Error: {message}");
-    exit(-1);
+fn usage_error(message: &str) -> CliError {
+    CliError::Error(message.to_string())
 }
 
-fn counter_size(bits: u32) -> CounterSize {
+fn counter_size(bits: u32) -> Result<CounterSize, CliError> {
     CounterSize::from_bits(bits)
-        .unwrap_or_else(|| usage_error("`--counter-bits` must be 8, 16, 24 or 32."))
+        .ok_or_else(|| usage_error("`--counter-bits` must be 8, 16, 24 or 32."))
 }
 
 /// The optional counter of the feedback and double-pipeline modes: a position needs a counter,
@@ -87,12 +86,12 @@ fn counter_size(bits: u32) -> CounterSize {
 fn iteration_counter(
     counter_bits: Option<u32>,
     counter_position: Option<IterationCounterPositionArg>,
-) -> Option<(CounterSize, IterationCounterPosition)> {
+) -> Result<Option<(CounterSize, IterationCounterPosition)>, CliError> {
     let Some(bits) = counter_bits else {
         if counter_position.is_some() {
-            usage_error("`--counter-position` needs `--counter-bits`.");
+            return Err(usage_error("`--counter-position` needs `--counter-bits`."));
         }
-        return None;
+        return Ok(None);
     };
     let position = match counter_position {
         Some(IterationCounterPositionArg::BeforeIteration) => {
@@ -103,10 +102,10 @@ fn iteration_counter(
         }
         Some(IterationCounterPositionArg::AfterFixed) => IterationCounterPosition::AfterFixedInput,
     };
-    Some((counter_size(bits), position))
+    Ok(Some((counter_size(bits)?, position)))
 }
 
-fn run(kdf: &dyn bouncycastle::core::traits::KDF, inputs: &KdfInputs) {
+fn run(kdf: &dyn bouncycastle::core::traits::KDF, inputs: &KdfInputs) -> Result<(), CliError> {
     kdf_cmd(
         kdf,
         inputs.ikm,
@@ -115,7 +114,7 @@ fn run(kdf: &dyn bouncycastle::core::traits::KDF, inputs: &KdfInputs) {
         inputs.additional_input_file,
         inputs.len,
         inputs.output_hex,
-    );
+    )
 }
 
 /// An iterated mode with its parameters, as the flags gave them.
@@ -135,12 +134,12 @@ enum Mode<'a> {
     },
 }
 
-fn run_mode<P: PRF>(mode: &Mode, inputs: &KdfInputs) {
+fn run_mode<P: PRF>(mode: &Mode, inputs: &KdfInputs) -> Result<(), CliError> {
     match *mode {
         Mode::Counter { r, position, key_control_guard } => {
             let kdf = KDF_Counter::<P>::new().with_counter(r, position);
             let kdf = if key_control_guard { kdf.with_key_control_guard() } else { kdf };
-            run(&kdf, inputs);
+            run(&kdf, inputs)
         }
         Mode::Feedback { iv, counter } => {
             let kdf = match (iv, counter) {
@@ -151,22 +150,24 @@ fn run_mode<P: PRF>(mode: &Mode, inputs: &KdfInputs) {
                 (None, Some((r, position))) => {
                     KDF_Feedback::<P>::new_key_control_guard(r, position)
                 }
-                (None, None) => usage_error("`--key-control-guard` needs `--counter-bits`."),
+                (None, None) => {
+                    return Err(usage_error("`--key-control-guard` needs `--counter-bits`."));
+                }
             };
-            run(&kdf, inputs);
+            run(&kdf, inputs)
         }
         Mode::DoublePipeline { counter } => {
             let kdf = match counter {
                 Some((r, position)) => KDF_DoublePipeline::<P>::new().with_counter(r, position),
                 None => KDF_DoublePipeline::<P>::new(),
             };
-            run(&kdf, inputs);
+            run(&kdf, inputs)
         }
     }
 }
 
 /// Runs `mode` over the PRF `prf` names.
-fn run_prf(prf: KbkdfPrf, mode: &Mode, inputs: &KdfInputs) {
+fn run_prf(prf: KbkdfPrf, mode: &Mode, inputs: &KdfInputs) -> Result<(), CliError> {
     match prf {
         KbkdfPrf::HmacSha224 => run_mode::<PRF_HMAC<SHA224>>(mode, inputs),
         KbkdfPrf::HmacSha256 => run_mode::<PRF_HMAC<SHA256>>(mode, inputs),
@@ -189,18 +190,20 @@ pub(crate) fn kbkdf_counter_cmd(
     counter_offset: Option<usize>,
     key_control_guard: bool,
     inputs: &KdfInputs,
-) {
-    let r = counter_size(counter_bits);
+) -> Result<(), CliError> {
+    let r = counter_size(counter_bits)?;
     let position = match (counter_position, counter_offset) {
         (CounterPositionArg::Before, None) => CounterPosition::BeforeFixedInput,
         (CounterPositionArg::After, None) => CounterPosition::AfterFixedInput,
         (CounterPositionArg::In, Some(offset)) => CounterPosition::InFixedInput(offset),
         (CounterPositionArg::In, None) => {
-            usage_error("`--counter-position in-fixed` needs `--counter-offset`.")
+            return Err(usage_error("`--counter-position in-fixed` needs `--counter-offset`."));
         }
-        (_, Some(_)) => usage_error("`--counter-offset` needs `--counter-position in-fixed`."),
+        (_, Some(_)) => {
+            return Err(usage_error("`--counter-offset` needs `--counter-position in-fixed`."));
+        }
     };
-    run_prf(prf, &Mode::Counter { r, position, key_control_guard }, inputs);
+    run_prf(prf, &Mode::Counter { r, position, key_control_guard }, inputs)
 }
 
 pub(crate) fn kbkdf_feedback_cmd(
@@ -211,25 +214,25 @@ pub(crate) fn kbkdf_feedback_cmd(
     counter_position: Option<IterationCounterPositionArg>,
     key_control_guard: bool,
     inputs: &KdfInputs,
-) {
-    let counter = iteration_counter(counter_bits, counter_position);
+) -> Result<(), CliError> {
+    let counter = iteration_counter(counter_bits, counter_position)?;
     if key_control_guard && (iv.is_some() || iv_file.is_some()) {
-        usage_error(
+        return Err(usage_error(
             "`--key-control-guard` derives the IV and cannot be used with `--iv` or `--iv-file`.",
-        );
+        ));
     }
     if key_control_guard && counter.is_none() {
-        usage_error("`--key-control-guard` needs `--counter-bits`.");
+        return Err(usage_error("`--key-control-guard` needs `--counter-bits`."));
     }
     // Section 4: the IV "can be either public or secret", so it is held in the wiped container
     // the key is, from the file when one is named.
     let iv_bytes = match (iv_file, iv) {
-        (Some(file), _) => read_secret_file(file),
-        (None, Some(hex_str)) => decode_hex_secret(hex_str, "iv"),
+        (Some(file), _) => read_secret_file(file)?,
+        (None, Some(hex_str)) => decode_hex_secret(hex_str, "iv")?,
         (None, None) => SecretBytes::new(),
     };
     let iv = if key_control_guard { None } else { Some(iv_bytes.ref_to_bytes()) };
-    run_prf(prf, &Mode::Feedback { iv, counter }, inputs);
+    run_prf(prf, &Mode::Feedback { iv, counter }, inputs)
 }
 
 pub(crate) fn kbkdf_double_pipeline_cmd(
@@ -237,9 +240,9 @@ pub(crate) fn kbkdf_double_pipeline_cmd(
     counter_bits: Option<u32>,
     counter_position: Option<IterationCounterPositionArg>,
     inputs: &KdfInputs,
-) {
-    let counter = iteration_counter(counter_bits, counter_position);
-    run_prf(prf, &Mode::DoublePipeline { counter }, inputs);
+) -> Result<(), CliError> {
+    let counter = iteration_counter(counter_bits, counter_position)?;
+    run_prf(prf, &Mode::DoublePipeline { counter }, inputs)
 }
 
 /// The two KMAC functions of Section 4.4.
@@ -253,11 +256,13 @@ pub(crate) fn kbkdf_kmac_cmd(
     label: &Option<String>,
     label_hex: &Option<String>,
     inputs: &KdfInputs,
-) {
+) -> Result<(), CliError> {
     let label = match (label, label_hex) {
-        (Some(_), Some(_)) => usage_error("`--label` and `--label-hex` cannot both be given."),
+        (Some(_), Some(_)) => {
+            return Err(usage_error("`--label` and `--label-hex` cannot both be given."));
+        }
         (Some(text), None) => text.as_bytes().to_vec(),
-        (None, Some(hex_str)) => decode_hex_arg(hex_str, "label-hex"),
+        (None, Some(hex_str)) => decode_hex_arg(hex_str, "label-hex")?,
         (None, None) => Vec::new(),
     };
     match variant {

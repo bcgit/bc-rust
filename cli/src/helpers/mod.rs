@@ -15,11 +15,14 @@
 //!   buffer that is zeroized when dropped, and never through a `Vec`; a secret longer than
 //!   [`MAX_SECRET_LEN`] is refused.
 //! - A read or write failure, a malformed value and a wrong length are reported on stderr with
-//!   an `Error:` line and exit status 255; a panic is never the answer to input.
+//!   an `Error:` line and exit status 255; a panic is never the answer to input. Every function
+//!   here returns its failure as a [`CliError`] for the command to pass up to `main`, so that
+//!   whatever the command holds is dropped before the process ends.
 
+use crate::error::CliError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
 use bouncycastle::core::hex;
-use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType, SecretVec};
 use bouncycastle::core::security_strength::SecurityStrength;
 use bouncycastle::core::traits::{Hash, PrivateKey, XOF, XOFSqueezer};
 use bouncycastle_utils::secret::{Secret, zeroize_in_place};
@@ -27,7 +30,6 @@ use std::fs::File;
 use std::io;
 use std::io::{Read, Write};
 use std::ops::RangeInclusive;
-use std::process::exit;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod aead_cipher_helpers;
@@ -64,67 +66,61 @@ pub(crate) fn hex_input() -> bool {
 
 /// A file's bytes exactly as they are, regardless of `--hex-input`: for the data a command
 /// authenticates or hashes rather than a value it decodes.
-pub(crate) fn read_file(filename: &str) -> Vec<u8> {
-    std::fs::read(filename).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't read file '{filename}': {e}");
-        exit(-1);
-    })
+pub(crate) fn read_file(filename: &str) -> Result<Vec<u8>, CliError> {
+    std::fs::read(filename)
+        .map_err(|e| CliError::Error(format!("couldn't read file '{filename}': {e}")))
 }
 
 /// A file's value: its raw bytes, or its hex decoding under `--hex-input`.
-pub(crate) fn read_input_file(filename: &str) -> Vec<u8> {
-    let bytes = read_file(filename);
+pub(crate) fn read_input_file(filename: &str) -> Result<Vec<u8>, CliError> {
+    let bytes = read_file(filename)?;
     if !hex_input() {
-        return bytes;
+        return Ok(bytes);
     }
-    hex::decode(&bytes).unwrap_or_else(|e| {
-        eprintln!("Error: file '{filename}' is not valid hex (given --hex-input): {e:?}");
-        exit(-1);
+    hex::decode(&bytes).map_err(|e| {
+        CliError::Error(format!("file '{filename}' is not valid hex (given --hex-input): {e:?}"))
     })
 }
 
 /// Stdin's value, as [`read_input_file`] for a file.
-pub(crate) fn read_input_stdin() -> Vec<u8> {
-    let bytes = read_stdin_all();
+pub(crate) fn read_input_stdin() -> Result<Vec<u8>, CliError> {
+    let bytes = read_stdin_all()?;
     if !hex_input() {
-        return bytes;
+        return Ok(bytes);
     }
-    hex::decode(&bytes).unwrap_or_else(|e| {
-        eprintln!("Error: stdin is not valid hex (given --hex-input): {e:?}");
-        exit(-1);
-    })
+    hex::decode(&bytes)
+        .map_err(|e| CliError::Error(format!("stdin is not valid hex (given --hex-input): {e:?}")))
 }
 
-/// The file `--<flag>` names, where the action cannot do without one; ends the process if it
-/// was not given.
-pub(crate) fn required_file<'a>(file: &'a Option<String>, flag: &str) -> &'a str {
-    match file {
-        Some(file) => file,
-        None => {
-            eprintln!("Error: no {flag} provided.");
-            exit(-1);
-        }
-    }
+/// The file `--<flag>` names, where the action cannot do without one; an error if it was not
+/// given.
+pub(crate) fn required_file<'a>(file: &'a Option<String>, flag: &str) -> Result<&'a str, CliError> {
+    file.as_deref().ok_or_else(|| CliError::Error(format!("no {flag} provided.")))
 }
 
 /// `--pkfile` and the like where the command cannot fall back to stdin.
-pub(crate) fn read_required_file(file: &Option<String>, flag: &str) -> Vec<u8> {
-    read_input_file(required_file(file, flag))
+pub(crate) fn read_required_file(file: &Option<String>, flag: &str) -> Result<Vec<u8>, CliError> {
+    read_input_file(required_file(file, flag)?)
 }
 
 /// `--ctxfile`'s bytes, or the empty context, a signature scheme's default, without one.
-pub(crate) fn read_ctx(ctxfile: &Option<String>) -> Vec<u8> {
-    ctxfile.as_ref().map(|f| read_input_file(f)).unwrap_or_default()
+pub(crate) fn read_ctx(ctxfile: &Option<String>) -> Result<Vec<u8>, CliError> {
+    ctxfile.as_ref().map_or(Ok(Vec::new()), |f| read_input_file(f))
 }
 
-/// Ends the process if `flag` was given to an action that does not read it, `applies` saying
-/// whether this one does and `actions` naming those that do: accepting it would suggest it had
-/// been used.
-pub(crate) fn refuse_unused_flag(flag: &str, given: bool, applies: bool, actions: &str) {
+/// An error if `flag` was given to an action that does not read it, `applies` saying whether
+/// this one does and `actions` naming those that do: accepting it would suggest it had been
+/// used.
+pub(crate) fn refuse_unused_flag(
+    flag: &str,
+    given: bool,
+    applies: bool,
+    actions: &str,
+) -> Result<(), CliError> {
     if given && !applies {
-        eprintln!("Error: --{flag} applies to {actions} only.");
-        exit(-1);
+        return Err(CliError::Error(format!("--{flag} applies to {actions} only.")));
     }
+    Ok(())
 }
 
 /// The pre-hash of HashML-DSA (FIPS 204 Section 5.4) and HashSLH-DSA (FIPS 205 Section 10.2):
@@ -139,7 +135,7 @@ pub(crate) enum PreHashAlg {
 }
 
 /// The value from the file when one is named, else from stdin.
-pub(crate) fn read_input_file_or_stdin(filename: &Option<String>) -> Vec<u8> {
+pub(crate) fn read_input_file_or_stdin(filename: &Option<String>) -> Result<Vec<u8>, CliError> {
     match filename {
         Some(filename) => read_input_file(filename),
         None => read_input_stdin(),
@@ -147,27 +143,34 @@ pub(crate) fn read_input_file_or_stdin(filename: &Option<String>) -> Vec<u8> {
 }
 
 /// Decodes an inline hex argument, naming the flag in the error.
-pub(crate) fn decode_hex_arg(value: &str, flag: &str) -> Vec<u8> {
-    hex::decode(value).unwrap_or_else(|_| {
-        eprintln!("Error: `--{flag}` must be hex.");
-        exit(-1);
-    })
+pub(crate) fn decode_hex_arg(value: &str, flag: &str) -> Result<Vec<u8>, CliError> {
+    hex::decode(value).map_err(|_| CliError::Error(format!("`--{flag}` must be hex.")))
 }
 
 // ---- secret input ----------------------------------------------------------------------------
 
 /// Reads `source` to its end into a fresh `KeyMaterial<N>`, refusing more than `N` bytes
 /// ([`MAX_SECRET_LEN`] for a [`SecretBytes`]). `what` names the source for the messages.
-fn read_secret_from<const N: usize>(source: &mut impl Read, what: &str) -> KeyMaterial<N> {
+fn read_secret_from<const N: usize>(
+    source: &mut impl Read,
+    what: &str,
+) -> Result<KeyMaterial<N>, CliError> {
     let mut secret = KeyMaterial::<N>::new();
     let mut len = 0usize;
+    // Why the read stopped short of the end of the input: the closure can return only a
+    // `KeyMaterialError`, so it leaves its own failure here. The bytes read before it are in
+    // `secret`, which is wiped, its whole buffer, when the return below drops it.
+    let mut failure = None;
     let result = do_hazardous_operations(&mut secret, |secret| {
         let buf = secret.ref_to_bytes_mut()?;
         loop {
-            let n = source.read(&mut buf[len..]).unwrap_or_else(|e| {
-                eprintln!("Error: couldn't read {what}: {e}");
-                exit(-1);
-            });
+            let n = match source.read(&mut buf[len..]) {
+                Ok(n) => n,
+                Err(e) => {
+                    failure = Some(CliError::Error(format!("couldn't read {what}: {e}")));
+                    return Ok(());
+                }
+            };
             if n == 0 {
                 break;
             }
@@ -177,8 +180,10 @@ fn read_secret_from<const N: usize>(source: &mut impl Read, what: &str) -> KeyMa
                 // indistinguishable from end of input, so probe explicitly.)
                 let mut probe = [0u8; 1];
                 if source.read(&mut probe).unwrap_or(0) != 0 {
-                    eprintln!("Error: {what} is longer than the {N} bytes a secret may be.");
-                    exit(-1);
+                    failure = Some(CliError::Error(format!(
+                        "{what} is longer than the {N} bytes a secret may be."
+                    )));
+                    return Ok(());
                 }
                 break;
             }
@@ -186,25 +191,37 @@ fn read_secret_from<const N: usize>(source: &mut impl Read, what: &str) -> KeyMa
         secret.set_key_len(len)?;
         secret.set_key_type(KeyType::Unknown)
     });
-    secret_tagging_error(result, what);
-    secret
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    secret_tagging_error(result, what)?;
+    Ok(secret)
 }
 
 /// The hex decoding of `text`, into a fresh `KeyMaterial<N>`: the decoder writes straight into
 /// the zeroized buffer, so the plaintext of the secret is never in a `Vec`.
-fn decode_secret_hex<const N: usize>(text: &[u8], what: &str) -> KeyMaterial<N> {
+fn decode_secret_hex<const N: usize>(text: &[u8], what: &str) -> Result<KeyMaterial<N>, CliError> {
     let mut secret = KeyMaterial::<N>::new();
+    // As in `read_secret_from`: a decoder that stops part-way may have written into `secret`,
+    // which the return below drops, and so wipes.
+    let mut failure = None;
     let result = do_hazardous_operations(&mut secret, |secret| {
         let out = secret.ref_to_bytes_mut()?;
-        let len = hex::decode_out(text, out).unwrap_or_else(|e| {
-            eprintln!("Error: {what} is not valid hex: {e:?}");
-            exit(-1);
-        });
+        let len = match hex::decode_out(text, out) {
+            Ok(len) => len,
+            Err(e) => {
+                failure = Some(CliError::Error(format!("{what} is not valid hex: {e:?}")));
+                return Ok(());
+            }
+        };
         secret.set_key_len(len)?;
         secret.set_key_type(KeyType::Unknown)
     });
-    secret_tagging_error(result, what);
-    secret
+    if let Some(e) = failure {
+        return Err(e);
+    }
+    secret_tagging_error(result, what)?;
+    Ok(secret)
 }
 
 /// `set_key_len` and `set_key_type` refuse nothing a reader can cause except an all-zero value,
@@ -212,47 +229,47 @@ fn decode_secret_hex<const N: usize>(text: &[u8], what: &str) -> KeyMaterial<N> 
 fn secret_tagging_error(
     result: Result<(), bouncycastle::core::errors::KeyMaterialError>,
     what: &str,
-) {
+) -> Result<(), CliError> {
     use bouncycastle::core::errors::KeyMaterialError;
     match result {
-        Ok(()) | Err(KeyMaterialError::ActingOnZeroizedKey) => {}
-        Err(e) => {
-            eprintln!("Error: couldn't hold {what} as key material: {e:?}");
-            exit(-1);
-        }
+        Ok(()) | Err(KeyMaterialError::ActingOnZeroizedKey) => Ok(()),
+        Err(e) => Err(CliError::Error(format!("couldn't hold {what} as key material: {e:?}"))),
     }
 }
 
 /// A secret from a file: its raw bytes, or its hex decoding under `--hex-input`.
-pub(crate) fn read_secret_file(filename: &str) -> SecretBytes {
-    let mut file = File::open(filename).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't open file '{filename}': {e}");
-        exit(-1);
-    });
+pub(crate) fn read_secret_file(filename: &str) -> Result<SecretBytes, CliError> {
+    let mut file = File::open(filename)
+        .map_err(|e| CliError::Error(format!("couldn't open file '{filename}': {e}")))?;
     let what = format!("file '{filename}'");
-    let raw = read_secret_from(&mut file, &what);
+    let raw = read_secret_from(&mut file, &what)?;
     if !hex_input() {
-        return raw;
+        return Ok(raw);
     }
     decode_secret_hex(raw.ref_to_bytes(), &what)
 }
 
 /// `--skfile` where the command cannot take the key from stdin, which carries the message.
-pub(crate) fn read_required_secret(file: &Option<String>, flag: &str) -> SecretBytes {
-    read_secret_file(required_file(file, flag))
+pub(crate) fn read_required_secret(
+    file: &Option<String>,
+    flag: &str,
+) -> Result<SecretBytes, CliError> {
+    read_secret_file(required_file(file, flag)?)
 }
 
 /// A secret from stdin, as [`read_secret_file`] for a file.
-pub(crate) fn read_secret_stdin() -> SecretBytes {
-    let raw = read_secret_from(&mut io::stdin(), "stdin");
+pub(crate) fn read_secret_stdin() -> Result<SecretBytes, CliError> {
+    let raw = read_secret_from(&mut io::stdin(), "stdin")?;
     if !hex_input() {
-        return raw;
+        return Ok(raw);
     }
     decode_secret_hex(raw.ref_to_bytes(), "stdin")
 }
 
 /// The secret from the file when one is named, else from stdin.
-pub(crate) fn read_secret_file_or_stdin(filename: &Option<String>) -> SecretBytes {
+pub(crate) fn read_secret_file_or_stdin(
+    filename: &Option<String>,
+) -> Result<SecretBytes, CliError> {
     match filename {
         Some(filename) => read_secret_file(filename),
         None => read_secret_stdin(),
@@ -264,27 +281,25 @@ pub(crate) fn read_secret_file_or_stdin(filename: &Option<String>) -> SecretByte
 /// and decoded into another.
 pub(crate) fn read_large_secret_file_or_stdin<const N: usize>(
     filename: &Option<String>,
-) -> KeyMaterial<N> {
+) -> Result<KeyMaterial<N>, CliError> {
     let (raw, what) = match filename {
         Some(filename) => {
-            let mut file = File::open(filename).unwrap_or_else(|e| {
-                eprintln!("Error: couldn't open file '{filename}': {e}");
-                exit(-1);
-            });
+            let mut file = File::open(filename)
+                .map_err(|e| CliError::Error(format!("couldn't open file '{filename}': {e}")))?;
             let what = format!("file '{filename}'");
-            (read_secret_from::<N>(&mut file, &what), what)
+            (read_secret_from::<N>(&mut file, &what)?, what)
         }
-        None => (read_secret_from::<N>(&mut io::stdin(), "stdin"), "stdin".to_string()),
+        None => (read_secret_from::<N>(&mut io::stdin(), "stdin")?, "stdin".to_string()),
     };
     if !hex_input() {
-        return raw;
+        return Ok(raw);
     }
     decode_secret_hex::<N>(raw.ref_to_bytes(), &what)
 }
 
 /// A secret given inline, in hex. The command line is visible to other users and kept in shell
 /// history, which the help texts say; this only decodes what was given.
-pub(crate) fn decode_hex_secret(value: &str, flag: &str) -> SecretBytes {
+pub(crate) fn decode_hex_secret(value: &str, flag: &str) -> Result<SecretBytes, CliError> {
     decode_secret_hex(value.as_bytes(), &format!("`--{flag}`"))
 }
 
@@ -294,13 +309,12 @@ pub(crate) fn load_secret(
     inline: &Option<String>,
     file: &Option<String>,
     flag: &str,
-) -> SecretBytes {
+) -> Result<SecretBytes, CliError> {
     match (file, inline) {
         (Some(file), _) => read_secret_file(file),
         (None, Some(value)) => decode_hex_secret(value, flag),
         (None, None) => {
-            eprintln!("Error: either `--{flag}` or `--{flag}-file` must be supplied.");
-            exit(-1);
+            Err(CliError::Error(format!("either `--{flag}` or `--{flag}-file` must be supplied.")))
         }
     }
 }
@@ -338,165 +352,105 @@ pub(crate) fn load_mac_key(
     key: &Option<String>,
     key_file: &Option<String>,
     len: Option<(&str, RangeInclusive<usize>)>,
-) -> SecretBytes {
-    let mut key = load_secret(key, key_file, "key");
+) -> Result<SecretBytes, CliError> {
+    let mut key = load_secret(key, key_file, "key")?;
     if let Some((alg_name, range)) = len {
         let got = key.key_len();
         if !range.contains(&got) {
             let (min_len, max_len) = (range.start(), range.end());
-            if min_len == max_len {
-                eprintln!("Error: {alg_name} requires a {min_len}-byte key; got {got} bytes.");
+            return Err(CliError::Error(if min_len == max_len {
+                format!("{alg_name} requires a {min_len}-byte key; got {got} bytes.")
             } else {
-                eprintln!(
-                    "Error: {alg_name} requires a key of {min_len} to {max_len} bytes; got {got} bytes."
-                );
-            }
-            exit(-1);
+                format!(
+                    "{alg_name} requires a key of {min_len} to {max_len} bytes; got {got} bytes."
+                )
+            }));
         }
     }
     warn_if_zeroized_key(&key);
-    do_hazardous_operations(&mut key, |key| key.set_key_type(KeyType::MACKey)).unwrap_or_else(
-        |e| {
-            eprintln!("Error: couldn't load the key: {e:?}");
-            exit(-1);
-        },
-    );
-    key
+    do_hazardous_operations(&mut key, |key| key.set_key_type(KeyType::MACKey))
+        .map_err(|e| CliError::Error(format!("couldn't load the key: {e:?}")))?;
+    Ok(key)
 }
 
 // ---- stdin as data ---------------------------------------------------------------------------
 
 /// One read from stdin into `buf`; a read error is reported, not a panic. Returns 0 at the end.
-pub(crate) fn read_stdin_chunk(buf: &mut [u8]) -> usize {
-    io::stdin().read(buf).unwrap_or_else(|e| {
-        eprintln!("Error: failed to read from stdin: {e}");
-        exit(-1);
-    })
+pub(crate) fn read_stdin_chunk(buf: &mut [u8]) -> Result<usize, CliError> {
+    io::stdin().read(buf).map_err(|e| CliError::Error(format!("failed to read from stdin: {e}")))
 }
 
 /// Feeds stdin to `sink` in pieces of at most [`CHUNK_LEN`] bytes, so a long input is never
 /// held in memory.
-pub(crate) fn stream_stdin(mut sink: impl FnMut(&[u8])) {
+pub(crate) fn stream_stdin(mut sink: impl FnMut(&[u8])) -> Result<(), CliError> {
     let mut buf = [0u8; CHUNK_LEN];
     loop {
-        let n = read_stdin_chunk(&mut buf);
+        let n = read_stdin_chunk(&mut buf)?;
         if n == 0 {
-            return;
+            return Ok(());
         }
         sink(&buf[..n]);
     }
 }
 
 /// All of stdin, where the whole input must be held anyway.
-pub(crate) fn read_stdin_all() -> Vec<u8> {
+pub(crate) fn read_stdin_all() -> Result<Vec<u8>, CliError> {
     let mut out = Vec::new();
-    stream_stdin(|chunk| out.extend_from_slice(chunk));
-    out
+    stream_stdin(|chunk| out.extend_from_slice(chunk))?;
+    Ok(out)
 }
 
 // ---- output ----------------------------------------------------------------------------------
 
-/// Writes `bytes` to stdout, exiting quietly if the reader has gone away.
+/// Writes `bytes` to stdout. A failure is returned for the command to pass up, so that what it
+/// holds is dropped before the process ends.
 ///
 /// A closed stdout -- `bc-rust ... | head -c 16` -- is the reader's choice, not a failure of ours,
 /// and Unix tools die silently of SIGPIPE in that case. Rust ignores SIGPIPE and reports the
 /// condition as an `io::Error` of kind `BrokenPipe` instead, which `print!`, `println!` and an
 /// `.unwrap()` on a write all turn into a panic. So every write to stdout in this binary goes
-/// through here or [`flush_stdout`], and a broken pipe is a quiet exit with status 0: the reader
-/// got what it asked for. Any other write failure is reported and is an error.
-///
-/// `exit` runs no destructors, so a caller holding a secret writes with [`try_write_stdout`]
-/// instead, drops its secrets, and then passes the result to [`finish_stdout`].
+/// through here or [`flush_stdout`], and a broken pipe is [`CliError::BrokenPipe`], a quiet exit
+/// with status 0: the reader got what it asked for. Any other write failure is reported and is
+/// an error.
 ///
 /// Stdout is std's line-buffered writer, with a 1 KiB buffer: a write shorter than that with no
 /// newline is held in the buffer and reaches the file descriptor only on a later write, a flush
 /// or the flush std makes at exit, which ignores errors. So a command ends its secret output
-/// with [`finish_stdout`], whose flush reports the failure the write did not. What passes
-/// through the buffer, a short secret included, is left in it: std frees it at exit without
-/// wiping it.
-pub(crate) fn write_stdout(bytes: &[u8]) {
-    exit_if_write_failed(try_write_stdout(bytes));
-}
-
-/// [`write_stdout`] that returns the failure rather than exiting on it.
-pub(crate) fn try_write_stdout(bytes: &[u8]) -> io::Result<()> {
-    io::stdout().write_all(bytes)
-}
-
-/// A write that failed: to stdout, or to the named file.
-pub(crate) enum WriteError {
-    Stdout(io::Error),
-    File(String, io::Error),
-}
-
-impl From<io::Error> for WriteError {
-    fn from(e: io::Error) -> Self {
-        WriteError::Stdout(e)
-    }
-}
-
-/// Exits as [`write_stdout`] or [`write_bytes_or_hex_to_file`] does if `result` is a failed
-/// write, and otherwise returns: for a caller that has dropped or wiped its secrets since the
-/// write.
-pub(crate) fn exit_if_write_failed(result: Result<(), impl Into<WriteError>>) {
-    match result.map_err(Into::into) {
-        Ok(()) => {}
-        Err(WriteError::Stdout(e)) => exit_on_write_error(e),
-        Err(WriteError::File(filename, e)) => exit_on_file_write_error(&filename, e),
-    }
+/// with [`flush_stdout`], which reports the failure the write did not. What passes through the
+/// buffer, a short secret included, is left in it: std frees it at exit without wiping it.
+pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), CliError> {
+    io::stdout().write_all(bytes).map_err(stdout_error)
 }
 
 /// Flushes stdout; see [`write_stdout`] for the broken-pipe behaviour.
-pub(crate) fn flush_stdout() {
-    exit_if_write_failed(io::stdout().flush());
-}
-
-/// The end of a command's output: if `result` is a failed write, exits as
-/// [`exit_if_write_failed`] does; otherwise flushes stdout, so that output std still holds in
-/// its buffer is written now, and a failed flush exits as a failed write does. For a caller that
-/// has dropped or wiped its secrets since the write; see [`write_stdout`].
-pub(crate) fn finish_stdout(result: Result<(), impl Into<WriteError>>) {
-    exit_if_write_failed(result);
-    flush_stdout();
+pub(crate) fn flush_stdout() -> Result<(), CliError> {
+    io::stdout().flush().map_err(stdout_error)
 }
 
 /// `println!` without the panic: `text` and a newline, through [`write_stdout`].
-pub(crate) fn println_stdout(text: &str) {
-    write_stdout(text.as_bytes());
-    write_stdout(b"\n");
+pub(crate) fn println_stdout(text: &str) -> Result<(), CliError> {
+    write_stdout(text.as_bytes())?;
+    write_stdout(b"\n")
 }
 
-fn exit_on_write_error(e: io::Error) -> ! {
+/// A failed write to stdout, as [`write_stdout`] describes.
+fn stdout_error(e: io::Error) -> CliError {
     if e.kind() == io::ErrorKind::BrokenPipe {
-        exit(0);
+        return CliError::BrokenPipe;
     }
-    eprintln!("Error: failed to write to stdout: {e}");
-    exit(-1);
+    CliError::Error(format!("failed to write to stdout: {e}"))
 }
 
-pub(crate) fn write_bytes_or_hex(bytes: &[u8], output_hex: bool) {
-    exit_if_write_failed(try_write_bytes_or_hex(bytes, output_hex));
-}
-
-/// [`write_bytes_or_hex`] that returns the failure rather than exiting on it, for public bytes
-/// written while a secret is held; see [`write_stdout`].
-pub(crate) fn try_write_bytes_or_hex(bytes: &[u8], output_hex: bool) -> io::Result<()> {
-    if output_hex {
-        try_write_stdout(hex::encode(bytes).as_bytes())
-    } else {
-        try_write_stdout(bytes)
-    }
+pub(crate) fn write_bytes_or_hex(bytes: &[u8], output_hex: bool) -> Result<(), CliError> {
+    if output_hex { write_stdout(hex::encode(bytes).as_bytes()) } else { write_stdout(bytes) }
 }
 
 /// [`write_bytes_or_hex`] for a secret (a private key, a shared secret): the hex form is built
 /// in a stack buffer that is wiped, a chunk at a time, rather than in a heap `String` that is
 /// freed as it stands, and each digit is computed, not looked up by the secret nibble.
-///
-/// A failed write is returned, not acted on, and the hex buffer is wiped before it is: the
-/// caller drops its secrets and then hands the result to [`exit_if_write_failed`].
-pub(crate) fn write_secret_bytes_or_hex(bytes: &[u8], output_hex: bool) -> io::Result<()> {
+pub(crate) fn write_secret_bytes_or_hex(bytes: &[u8], output_hex: bool) -> Result<(), CliError> {
     if !output_hex {
-        return try_write_stdout(bytes);
+        return write_stdout(bytes);
     }
     let mut hex = Secret::<[u8; 2 * CHUNK_LEN]>::new();
     for chunk in bytes.chunks(CHUNK_LEN) {
@@ -504,58 +458,52 @@ pub(crate) fn write_secret_bytes_or_hex(bytes: &[u8], output_hex: bool) -> io::R
             hex[2 * i] = hex_digit(b >> 4);
             hex[2 * i + 1] = hex_digit(b & 0x0f);
         }
-        try_write_stdout(&hex[..2 * chunk.len()])?;
+        write_stdout(&hex[..2 * chunk.len()])?;
     }
     Ok(())
 }
 
 /// A private key's encoding to stdout, raw or as hex: it is encoded into a wiped buffer, not
-/// returned by value, and written by [`write_secret_bytes_or_hex`], whose result this returns
-/// once the buffer is wiped.
+/// returned by value, and written by [`write_secret_bytes_or_hex`].
 pub(crate) fn write_private_key<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(
     sk: &SK,
     output_hex: bool,
-) -> io::Result<()> {
+) -> Result<(), CliError> {
     let mut bytes = Secret::<[u8; SK_LEN]>::new();
     let len = sk.encode_out(&mut bytes);
     write_secret_bytes_or_hex(&bytes[..len], output_hex)
 }
 
 /// Overwrites `bytes` with zeros through volatile writes, for a secret held in a `Vec`, which
-/// is not wiped when it is freed. `exit` runs no destructors, so call this before one.
+/// is not wiped when it is freed.
 pub(crate) fn wipe(bytes: &mut [u8]) {
     for b in bytes {
         zeroize_in_place(b);
     }
 }
 
-/// All of stdin, as raw bytes, for a secret of any length: each buffer the input outgrows is
-/// wiped before it is freed, which a `Vec`'s own growth does not do. The caller wipes the
-/// result.
-pub(crate) fn read_secret_stdin_all() -> Vec<u8> {
+/// All of stdin, as raw bytes, for a secret of any length, in a buffer wiped when it is dropped.
+/// A `SecretVec` is never reallocated, so the input moves to one twice the size when it fills
+/// one, and the buffer it outgrew is wiped as it is dropped.
+pub(crate) fn read_secret_stdin_all() -> Result<SecretVec, CliError> {
     let mut stdin = io::stdin().lock();
-    let mut buf = vec![0u8; 4 * CHUNK_LEN];
+    let mut buf = SecretVec::new(4 * CHUNK_LEN);
     let mut len = 0;
     loop {
         if len == buf.len() {
-            let mut bigger = vec![0u8; 2 * len];
+            let mut bigger = SecretVec::new(2 * len);
             bigger[..len].copy_from_slice(&buf);
-            wipe(&mut buf);
             buf = bigger;
         }
         match stdin.read(&mut buf[len..]) {
             Ok(0) => break,
             Ok(n) => len += n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-            Err(e) => {
-                wipe(&mut buf);
-                eprintln!("Error: couldn't read stdin: {e}");
-                exit(-1);
-            }
+            Err(e) => return Err(CliError::Error(format!("couldn't read stdin: {e}"))),
         }
     }
     buf.truncate(len);
-    buf
+    Ok(buf)
 }
 
 /// The lower-case hex digit of the nibble `n`, with no branch or table on its value: '0'..'9'
@@ -565,17 +513,11 @@ fn hex_digit(n: u8) -> u8 {
 }
 
 /// Writes `bytes`, raw or as hex, to a new file `filename`; a failure names the path.
-pub(crate) fn write_bytes_or_hex_to_file(bytes: &[u8], filename: &str, output_hex: bool) {
-    exit_if_write_failed(try_write_bytes_or_hex_to_file(bytes, filename, output_hex));
-}
-
-/// [`write_bytes_or_hex_to_file`] that returns the failure rather than exiting on it, for a
-/// caller holding a secret; see [`write_stdout`].
-pub(crate) fn try_write_bytes_or_hex_to_file(
+pub(crate) fn write_bytes_or_hex_to_file(
     bytes: &[u8],
     filename: &str,
     output_hex: bool,
-) -> Result<(), WriteError> {
+) -> Result<(), CliError> {
     File::create(filename)
         .and_then(|mut file| {
             if output_hex {
@@ -584,19 +526,18 @@ pub(crate) fn try_write_bytes_or_hex_to_file(
                 file.write_all(bytes)
             }
         })
-        .map_err(|e| WriteError::File(filename.to_owned(), e))
-}
-
-fn exit_on_file_write_error(filename: &str, e: io::Error) -> ! {
-    eprintln!("Error: couldn't write file '{filename}': {e}");
-    exit(-1);
+        .map_err(|e| CliError::Error(format!("couldn't write file '{filename}': {e}")))
 }
 
 // ---- seeds -----------------------------------------------------------------------------------
 
-/// Why a seed was refused: its length, which is the only thing checked.
-pub(crate) struct SeedError {
-    pub(crate) got: usize,
+/// Why a seed was refused.
+pub(crate) enum SeedError {
+    /// Its length, which is the only thing checked, and the one refusal a caller with another
+    /// reading of the bytes (a private key that may also be a seed) passes over.
+    Length { got: usize },
+    /// The seed could not be held or tagged as key material.
+    Other(CliError),
 }
 
 /// A `SEED_LEN`-byte seed from its bytes, which the caller has already read (raw, or decoded
@@ -611,13 +552,14 @@ pub(crate) fn parse_seed<const SEED_LEN: usize>(
 ) -> Result<KeyMaterial<SEED_LEN>, SeedError> {
     let bytes = if bytes.len() == SEED_LEN + 1 { strip_trailing_newline(bytes) } else { bytes };
     if bytes.len() != SEED_LEN {
-        return Err(SeedError { got: bytes.len() });
+        return Err(SeedError::Length { got: bytes.len() });
     }
-    let mut seed = KeyMaterial::<SEED_LEN>::from_bytes_as_type(bytes, KeyType::Seed)
-        .unwrap_or_else(|e| {
-            eprintln!("Error: couldn't hold the seed as key material: {e:?}");
-            exit(-1);
-        });
+    let mut seed =
+        KeyMaterial::<SEED_LEN>::from_bytes_as_type(bytes, KeyType::Seed).map_err(|e| {
+            SeedError::Other(CliError::Error(format!(
+                "couldn't hold the seed as key material: {e:?}"
+            )))
+        })?;
     if seed.key_type() == KeyType::Zeroized || seed.security_strength() < SecurityStrength::_256bit
     {
         eprintln!(
@@ -627,40 +569,42 @@ pub(crate) fn parse_seed<const SEED_LEN: usize>(
             seed.set_key_type(KeyType::Seed)?;
             seed.set_security_strength(SecurityStrength::_256bit)
         })
-        .unwrap_or_else(|e| {
-            eprintln!("Error: couldn't tag the seed: {e:?}");
-            exit(-1);
-        });
+        .map_err(|e| SeedError::Other(CliError::Error(format!("couldn't tag the seed: {e:?}"))))?;
     }
     Ok(seed)
 }
 
-/// Reports a refused seed and exits.
-pub(crate) fn seed_error<const SEED_LEN: usize>(e: SeedError) -> ! {
-    eprintln!(
-        "Error: the seed must be {SEED_LEN} bytes (raw, or hex with --hex-input), got {} bytes.",
-        e.got
-    );
-    exit(-1);
+/// The report for a refused seed.
+pub(crate) fn seed_error<const SEED_LEN: usize>(e: SeedError) -> CliError {
+    match e {
+        SeedError::Length { got } => CliError::Error(format!(
+            "the seed must be {SEED_LEN} bytes (raw, or hex with --hex-input), got {got} bytes."
+        )),
+        SeedError::Other(e) => e,
+    }
 }
 
 // ---- streaming loops -------------------------------------------------------------------------
 
 /// Streams stdin through a [`Hash`] and writes the digest to stdout (hex or binary), followed by
 /// a newline. Used by the SHA-2, SHA-3, SM3, RIPEMD and Ascon-Hash256 subcommands.
-pub(crate) fn stream_hash(mut hasher: impl Hash, output_hex: bool) {
-    stream_stdin(|chunk| hasher.do_update(chunk));
+pub(crate) fn stream_hash(mut hasher: impl Hash, output_hex: bool) -> Result<(), CliError> {
+    stream_stdin(|chunk| hasher.do_update(chunk))?;
     let out = hasher.do_final();
-    write_bytes_or_hex(&out, output_hex);
-    write_stdout(b"\n");
+    write_bytes_or_hex(&out, output_hex)?;
+    write_stdout(b"\n")
 }
 
 /// Streams stdin through an [`XOF`] and squeezes `output_len` bytes to stdout (hex or binary),
 /// followed by a newline. Used by the SHAKE, cSHAKE, the SP 800-185 XOFs and Ascon-XOF128/CXOF128
 /// subcommands.
-pub(crate) fn stream_xof(mut xof: impl XOF, output_len: usize, output_hex: bool) {
-    stream_stdin(|chunk| xof.do_update(chunk));
-    squeeze_to_stdout(xof.into_squeezer(), output_len, output_hex);
+pub(crate) fn stream_xof(
+    mut xof: impl XOF,
+    output_len: usize,
+    output_hex: bool,
+) -> Result<(), CliError> {
+    stream_stdin(|chunk| xof.do_update(chunk))?;
+    squeeze_to_stdout(xof.into_squeezer(), output_len, output_hex)
 }
 
 /// Writes `output_len` bytes of `squeezer` to stdout in [`CHUNK_LEN`] pieces, followed by a
@@ -670,21 +614,87 @@ pub(crate) fn squeeze_to_stdout(
     mut squeezer: impl XOFSqueezer,
     output_len: usize,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let mut buf = [0u8; CHUNK_LEN];
     let mut left = output_len;
     while left > 0 {
         let n = left.min(CHUNK_LEN);
         squeezer.do_output_out(&mut buf[..n]);
-        write_bytes_or_hex(&buf[..n], output_hex);
+        write_bytes_or_hex(&buf[..n], output_hex)?;
         left -= n;
     }
-    write_stdout(b"\n");
+    write_stdout(b"\n")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::hex_digit;
+    use super::{MAX_SECRET_LEN, decode_secret_hex, hex_digit, read_secret_from};
+    use crate::error::CliError;
+    use bouncycastle::core::key_material::KeyMaterialTrait;
+    use std::io::{self, Read};
+
+    /// Gives `prefix`, then fails every read with `error`, as a file on a failing disk or a pipe
+    /// whose writer died would.
+    struct FailsAfter<'a> {
+        prefix: &'a [u8],
+        error: io::ErrorKind,
+    }
+
+    impl Read for FailsAfter<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.prefix.is_empty() {
+                return Err(io::Error::new(self.error, "the source failed"));
+            }
+            let n = self.prefix.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.prefix[..n]);
+            self.prefix = &self.prefix[n..];
+            Ok(n)
+        }
+    }
+
+    fn message(result: Result<impl Sized, CliError>) -> String {
+        match result {
+            Err(CliError::Error(message)) => message,
+            Err(_) => panic!("not an `Error`"),
+            Ok(_) => panic!("succeeded"),
+        }
+    }
+
+    // Each failure is returned to the caller, with the partly filled buffer dropped on the way,
+    // rather than ending the process: a test harness whose process had ended would report no
+    // result at all.
+
+    #[test]
+    fn a_read_that_fails_part_way_is_returned() {
+        let mut source = FailsAfter { prefix: &[0x5a; 100], error: io::ErrorKind::Other };
+        assert_eq!(
+            message(read_secret_from::<MAX_SECRET_LEN>(&mut source, "the source")),
+            "couldn't read the source: the source failed"
+        );
+    }
+
+    #[test]
+    fn a_secret_one_byte_over_the_limit_is_returned_as_an_error() {
+        let long = vec![0x5a; MAX_SECRET_LEN + 1];
+        assert_eq!(
+            message(read_secret_from::<MAX_SECRET_LEN>(&mut &long[..], "the source")),
+            format!("the source is longer than the {MAX_SECRET_LEN} bytes a secret may be.")
+        );
+        let full = &long[..MAX_SECRET_LEN];
+        match read_secret_from::<MAX_SECRET_LEN>(&mut &full[..], "the source") {
+            Ok(secret) => assert_eq!(secret.key_len(), MAX_SECRET_LEN),
+            Err(_) => panic!("a secret at the limit is refused"),
+        }
+    }
+
+    #[test]
+    fn hex_that_fails_part_way_is_returned_as_an_error() {
+        // The decoder has written the first bytes into the buffer when it meets the bad digit.
+        assert_eq!(
+            message(decode_secret_hex::<MAX_SECRET_LEN>(b"00112233zz", "the value")),
+            "the value is not valid hex: InvalidHexCharacter(8)"
+        );
+    }
 
     #[test]
     fn hex_digit_is_the_lower_case_digit_of_every_nibble() {

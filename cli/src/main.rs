@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+// No command ends the process: one that fails returns its error to `main`, which drops what
+// the command held, secrets included, on the way out. `std::process::exit` runs no destructors.
+#![deny(clippy::exit)]
 
 mod ascon_cmd;
 mod blake2_cmd;
@@ -17,6 +20,7 @@ mod ecdsa_cmd;
 mod ed25519_cmd;
 mod ed448_cmd;
 mod encoders_cmd;
+mod error;
 mod frodokem_cmd;
 mod gcm_cmd;
 mod gcm_siv_cmd;
@@ -66,6 +70,7 @@ use crate::eccdh_cmd::ECCDHAction;
 use crate::ecdsa_cmd::ECDSAAction;
 use crate::ed448_cmd::{Ed448Action, Ed448Variant};
 use crate::ed25519_cmd::{Ed25519Action, Ed25519Variant};
+use crate::error::CliError;
 use crate::helpers::PreHashAlg;
 use crate::hkdf_cmd::HKDFVariant;
 use crate::kbkdf_cmd::{
@@ -9457,16 +9462,21 @@ enum Subcommands {
 }
 
 fn main() {
-    std::thread::Builder::new()
+    let result = std::thread::Builder::new()
         .name("bc-rust-main".to_string())
         .stack_size(32 * 1024 * 1024)
         .spawn(run)
         .expect("failed to start CLI thread")
         .join()
         .expect("CLI thread panicked");
+    // The one exit: `run` has returned, so everything it held, every secret included, has been
+    // dropped by now.
+    if let Err(e) = result {
+        std::process::exit(e.report());
+    }
 }
 
-fn run() {
+fn run() -> Result<(), CliError> {
     let cli = Cli::parse();
     helpers::set_hex_input(cli.hex_input);
 
@@ -9474,22 +9484,22 @@ fn run() {
         Some(Subcommands::AES128_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<AES128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CBC_CS1 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES128Internal, CS1, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CBC_CS2 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES128Internal, CS2, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CBC_CS3 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES128Internal, CS3, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CCM {
             direction,
@@ -9504,30 +9514,30 @@ fn run() {
         }) => {
             ccm_cmd::ccm_cmd::<AES128Internal, 16>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<AES128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<AES128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<AES128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<AES128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_ECB { direction, key, key_file, x }) => {
-            ecb_cmd::ecb_cmd::<AES128Internal, 16>(direction, key, key_file, *x, "AES-128");
+            ecb_cmd::ecb_cmd::<AES128Internal, 16>(direction, key, key_file, *x, "AES-128")?;
         }
         Some(Subcommands::AES128_GCM {
             direction,
@@ -9541,7 +9551,7 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<AES128Internal, 16>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES128_GCM_SIV {
             direction,
@@ -9555,27 +9565,27 @@ fn run() {
         }) => {
             gcm_siv_cmd::gcm_siv_cmd::<AES_GCM_SIV_128_Key, 16>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *x, "AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<AES192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CBC_CS1 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES192Internal, CS1, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CBC_CS2 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES192Internal, CS2, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CBC_CS3 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES192Internal, CS3, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CCM {
             direction,
@@ -9590,30 +9600,30 @@ fn run() {
         }) => {
             ccm_cmd::ccm_cmd::<AES192Internal, 24>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<AES192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<AES192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<AES192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<AES192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES192_ECB { direction, key, key_file, x }) => {
-            ecb_cmd::ecb_cmd::<AES192Internal, 24>(direction, key, key_file, *x, "AES-192");
+            ecb_cmd::ecb_cmd::<AES192Internal, 24>(direction, key, key_file, *x, "AES-192")?;
         }
         Some(Subcommands::AES192_GCM {
             direction,
@@ -9627,27 +9637,27 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<AES192Internal, 24>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "AES-192",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<AES256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CBC_CS1 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES256Internal, CS1, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CBC_CS2 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES256Internal, CS2, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CBC_CS3 { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cs_cmd::cbc_cs_cmd::<AES256Internal, CS3, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CCM {
             direction,
@@ -9662,30 +9672,30 @@ fn run() {
         }) => {
             ccm_cmd::ccm_cmd::<AES256Internal, 32>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<AES256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<AES256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<AES256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<AES256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_ECB { direction, key, key_file, x }) => {
-            ecb_cmd::ecb_cmd::<AES256Internal, 32>(direction, key, key_file, *x, "AES-256");
+            ecb_cmd::ecb_cmd::<AES256Internal, 32>(direction, key, key_file, *x, "AES-256")?;
         }
         Some(Subcommands::AES256_GCM {
             direction,
@@ -9699,7 +9709,7 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<AES256Internal, 32>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AES256_GCM_SIV {
             direction,
@@ -9713,7 +9723,7 @@ fn run() {
         }) => {
             gcm_siv_cmd::gcm_siv_cmd::<AES_GCM_SIV_256_Key, 32>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *x, "AES-256",
-            );
+            )?;
         }
         Some(Subcommands::AsconAEAD128 {
             key,
@@ -9726,32 +9736,32 @@ fn run() {
             x,
         }) => {
             let decrypt = matches!(direction, CipherDirection::Decrypt);
-            ascon_cmd::aead128_cmd(key, key_file, nonce, nonce_file, aad, aad_file, decrypt, *x);
+            ascon_cmd::aead128_cmd(key, key_file, nonce, nonce_file, aad, aad_file, decrypt, *x)?;
         }
         Some(Subcommands::AsconCXOF128 { length, customization, customization_hex, x }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            ascon_cmd::cxof128_cmd(&s, *length, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            ascon_cmd::cxof128_cmd(&s, *length, *x)?;
         }
         Some(Subcommands::AsconHash256 { x }) => {
-            ascon_cmd::hash256_cmd(*x);
+            ascon_cmd::hash256_cmd(*x)?;
         }
         Some(Subcommands::AsconXOF128 { length, x }) => {
-            ascon_cmd::xof128_cmd(*length, *x);
+            ascon_cmd::xof128_cmd(*length, *x)?;
         }
         Some(Subcommands::Base64Decode) => {
-            encoders_cmd::base64_decode_cmd();
+            encoders_cmd::base64_decode_cmd()?;
         }
         Some(Subcommands::Base64Encode) => {
-            encoders_cmd::base64_encode_cmd();
+            encoders_cmd::base64_encode_cmd()?;
         }
         Some(Subcommands::ECDSA_P256 { action, skfile, pkfile, sigfile, x, deterministic }) => {
-            ecdsa_cmd::ecdsa_p256_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_p256_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECDSA_P384 { action, skfile, pkfile, sigfile, x, deterministic }) => {
-            ecdsa_cmd::ecdsa_p384_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_p384_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECDSA_P521 { action, skfile, pkfile, sigfile, x, deterministic }) => {
-            ecdsa_cmd::ecdsa_p521_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_p521_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECDSA_SECP256K1 {
             action,
@@ -9761,40 +9771,40 @@ fn run() {
             x,
             deterministic,
         }) => {
-            ecdsa_cmd::ecdsa_secp256k1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_secp256k1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECDSA_BP256R1 { action, skfile, pkfile, sigfile, x, deterministic }) => {
-            ecdsa_cmd::ecdsa_bp256r1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_bp256r1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECDSA_BP384R1 { action, skfile, pkfile, sigfile, x, deterministic }) => {
-            ecdsa_cmd::ecdsa_bp384r1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_bp384r1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECDSA_BP512R1 { action, skfile, pkfile, sigfile, x, deterministic }) => {
-            ecdsa_cmd::ecdsa_bp512r1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic);
+            ecdsa_cmd::ecdsa_bp512r1_cmd(action, skfile, pkfile, sigfile, *x, *deterministic)?;
         }
         Some(Subcommands::ECCDH_P256 { action, skfile, pkfile, ctfile, x }) => {
-            eccdh_cmd::eccdh_p256_cmd(action, skfile, pkfile, ctfile, *x);
+            eccdh_cmd::eccdh_p256_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::ECCDH_P384 { action, skfile, pkfile, ctfile, x }) => {
-            eccdh_cmd::eccdh_p384_cmd(action, skfile, pkfile, ctfile, *x);
+            eccdh_cmd::eccdh_p384_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::ECCDH_P521 { action, skfile, pkfile, ctfile, x }) => {
-            eccdh_cmd::eccdh_p521_cmd(action, skfile, pkfile, ctfile, *x);
+            eccdh_cmd::eccdh_p521_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::ECCDH_SECP256K1 { action, skfile, pkfile, x }) => {
-            eccdh_cmd::eccdh_secp256k1_cmd(action, skfile, pkfile, *x);
+            eccdh_cmd::eccdh_secp256k1_cmd(action, skfile, pkfile, *x)?;
         }
         Some(Subcommands::ECCDH_BP256R1 { action, skfile, pkfile, x }) => {
-            eccdh_cmd::eccdh_bp256r1_cmd(action, skfile, pkfile, *x);
+            eccdh_cmd::eccdh_bp256r1_cmd(action, skfile, pkfile, *x)?;
         }
         Some(Subcommands::ECCDH_BP384R1 { action, skfile, pkfile, x }) => {
-            eccdh_cmd::eccdh_bp384r1_cmd(action, skfile, pkfile, *x);
+            eccdh_cmd::eccdh_bp384r1_cmd(action, skfile, pkfile, *x)?;
         }
         Some(Subcommands::ECCDH_BP512R1 { action, skfile, pkfile, x }) => {
-            eccdh_cmd::eccdh_bp512r1_cmd(action, skfile, pkfile, *x);
+            eccdh_cmd::eccdh_bp512r1_cmd(action, skfile, pkfile, *x)?;
         }
         Some(Subcommands::CHACHA20 { direction, key, key_file, iv, iv_file, x }) => {
-            chacha20_cmd::chacha20_cmd(direction, key, key_file, iv, iv_file, *x);
+            chacha20_cmd::chacha20_cmd(direction, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::CHACHA20_POLY1305 {
             direction,
@@ -9808,26 +9818,26 @@ fn run() {
         }) => {
             chacha20_poly1305_cmd::chacha20_poly1305_cmd(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x,
-            );
+            )?;
         }
         Some(Subcommands::BLAKE2b_512 { x }) => {
-            blake2_cmd::blake2_cmd(BLAKE2Variant::BLAKE2b_512, *x);
+            blake2_cmd::blake2_cmd(BLAKE2Variant::BLAKE2b_512, *x)?;
         }
         Some(Subcommands::BLAKE2s_256 { x }) => {
-            blake2_cmd::blake2_cmd(BLAKE2Variant::BLAKE2s_256, *x);
+            blake2_cmd::blake2_cmd(BLAKE2Variant::BLAKE2s_256, *x)?;
         }
         Some(Subcommands::BLAKE2b_512_MAC { key, key_file, verify, x }) => {
-            blake2_cmd::blake2_mac_cmd(BLAKE2Variant::BLAKE2b_512, key, key_file, verify, *x)
+            blake2_cmd::blake2_mac_cmd(BLAKE2Variant::BLAKE2b_512, key, key_file, verify, *x)?
         }
         Some(Subcommands::BLAKE2s_256_MAC { key, key_file, verify, x }) => {
-            blake2_cmd::blake2_mac_cmd(BLAKE2Variant::BLAKE2s_256, key, key_file, verify, *x)
+            blake2_cmd::blake2_mac_cmd(BLAKE2Variant::BLAKE2s_256, key, key_file, verify, *x)?
         }
-        Some(Subcommands::BLAKE3 { length, x }) => blake3_cmd::blake3_cmd(*length, *x),
+        Some(Subcommands::BLAKE3 { length, x }) => blake3_cmd::blake3_cmd(*length, *x)?,
         Some(Subcommands::BLAKE3_KeyedHash { key, key_file, verify, length, x }) => {
-            blake3_cmd::blake3_keyed_hash_cmd(key, key_file, verify, *length, *x)
+            blake3_cmd::blake3_keyed_hash_cmd(key, key_file, verify, *length, *x)?
         }
         Some(Subcommands::BLAKE3_DeriveKey { context, length, x }) => {
-            blake3_cmd::blake3_derive_key_cmd(context, *length, *x)
+            blake3_cmd::blake3_derive_key_cmd(context, *length, *x)?
         }
         Some(Subcommands::HashMLDSA44 {
             action,
@@ -9851,7 +9861,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashMLDSA65 {
             action,
@@ -9875,7 +9885,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashMLDSA87 {
             action,
@@ -9899,7 +9909,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHA2_128s {
             action,
@@ -9921,7 +9931,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHA2_128f {
             action,
@@ -9943,7 +9953,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHA2_192s {
             action,
@@ -9965,7 +9975,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHA2_192f {
             action,
@@ -9987,7 +9997,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHA2_256s {
             action,
@@ -10009,7 +10019,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHA2_256f {
             action,
@@ -10031,7 +10041,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHAKE_128s {
             action,
@@ -10053,7 +10063,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHAKE_128f {
             action,
@@ -10075,7 +10085,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHAKE_192s {
             action,
@@ -10097,7 +10107,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHAKE_192f {
             action,
@@ -10119,7 +10129,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHAKE_256s {
             action,
@@ -10141,7 +10151,7 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HashSLHDSA_SHAKE_256f {
             action,
@@ -10163,16 +10173,16 @@ fn run() {
                 *allow_weak_hash,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::HexDecode) => {
-            encoders_cmd::hex_decode_cmd();
+            encoders_cmd::hex_decode_cmd()?;
         }
         Some(Subcommands::HexEncode) => {
-            encoders_cmd::hex_encode_cmd();
+            encoders_cmd::hex_encode_cmd()?;
         }
         Some(Subcommands::PBKDF2 { prf, password_file, salt, salt_file, iterations, len, x }) => {
-            pbkdf2_cmd::pbkdf2_cmd(*prf, password_file, salt, salt_file, *iterations, *len, *x);
+            pbkdf2_cmd::pbkdf2_cmd(*prf, password_file, salt, salt_file, *iterations, *len, *x)?;
         }
         Some(Subcommands::Scrypt {
             log2_n,
@@ -10187,7 +10197,7 @@ fn run() {
         }) => {
             scrypt_cmd::scrypt_cmd(
                 *log2_n, *r, *p, *max_memory, password_file, salt, salt_file, *len, *x,
-            );
+            )?;
         }
         Some(Subcommands::ConcatKDF_SHA256 {
             ikm,
@@ -10205,7 +10215,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::ConcatKDF_SHA384 {
             ikm,
@@ -10223,7 +10233,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::ConcatKDF_SHA512 {
             ikm,
@@ -10241,7 +10251,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::ConcatKDF_SHA3_256 {
             ikm,
@@ -10259,7 +10269,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::ConcatKDF_SHA3_384 {
             ikm,
@@ -10277,7 +10287,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::ConcatKDF_SHA3_512 {
             ikm,
@@ -10295,7 +10305,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::X963KDF_SHA256 {
             ikm,
@@ -10313,7 +10323,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::X963KDF_SHA384 {
             ikm,
@@ -10331,7 +10341,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::X963KDF_SHA512 {
             ikm,
@@ -10349,7 +10359,7 @@ fn run() {
                 additional_input_file,
                 *len,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::KBKDF_Counter {
             prf,
@@ -10377,7 +10387,7 @@ fn run() {
                 len: *len,
                 output_hex: *x,
             },
-        ),
+        )?,
         Some(Subcommands::KBKDF_Feedback {
             prf,
             iv,
@@ -10406,7 +10416,7 @@ fn run() {
                 len: *len,
                 output_hex: *x,
             },
-        ),
+        )?,
         Some(Subcommands::KBKDF_DoublePipeline {
             prf,
             counter_bits,
@@ -10429,7 +10439,7 @@ fn run() {
                 len: *len,
                 output_hex: *x,
             },
-        ),
+        )?,
         Some(Subcommands::KBKDF_KMAC128 {
             label,
             label_hex,
@@ -10451,7 +10461,7 @@ fn run() {
                 len: *len,
                 output_hex: *x,
             },
-        ),
+        )?,
         Some(Subcommands::KBKDF_KMAC256 {
             label,
             label_hex,
@@ -10473,7 +10483,7 @@ fn run() {
                 len: *len,
                 output_hex: *x,
             },
-        ),
+        )?,
         Some(Subcommands::HKDF_SHA256 {
             salt,
             salt_file,
@@ -10495,7 +10505,7 @@ fn run() {
             *secret_salt,
             *len,
             *x,
-        ),
+        )?,
         Some(Subcommands::HKDF_SHA384 {
             salt,
             salt_file,
@@ -10517,7 +10527,7 @@ fn run() {
             *secret_salt,
             *len,
             *x,
-        ),
+        )?,
         Some(Subcommands::HKDF_SHA512 {
             salt,
             salt_file,
@@ -10539,7 +10549,7 @@ fn run() {
             *secret_salt,
             *len,
             *x,
-        ),
+        )?,
         Some(Subcommands::HKDF_SM3 {
             salt,
             salt_file,
@@ -10561,7 +10571,7 @@ fn run() {
             *secret_salt,
             *len,
             *x,
-        ),
+        )?,
         Some(Subcommands::HKDF_RIPEMD160 {
             salt,
             salt_file,
@@ -10583,27 +10593,27 @@ fn run() {
             *secret_salt,
             *len,
             *x,
-        ),
+        )?,
         Some(Subcommands::HMAC_SHA256 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA256, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA256, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA512 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA512, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA512, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA512_224 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA512_224, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA512_224, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA512_256 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA512_256, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA512_256, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SM3 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SM3, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SM3, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_RIPEMD160 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::RIPEMD160, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::RIPEMD160, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA1 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA1, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA1, key, key_file, verify, *x)?
         }
         Some(Subcommands::KMAC128 {
             length,
@@ -10614,8 +10624,8 @@ fn run() {
             verify,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            mac_cmd::kmac_cmd(Strength::Bits128, *length, &s, key, key_file, verify, *x)
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            mac_cmd::kmac_cmd(Strength::Bits128, *length, &s, key, key_file, verify, *x)?
         }
         Some(Subcommands::KMAC256 {
             length,
@@ -10626,8 +10636,8 @@ fn run() {
             verify,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            mac_cmd::kmac_cmd(Strength::Bits256, *length, &s, key, key_file, verify, *x)
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            mac_cmd::kmac_cmd(Strength::Bits256, *length, &s, key, key_file, verify, *x)?
         }
         Some(Subcommands::MLDSA44 {
             action,
@@ -10649,7 +10659,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::MLDSA65 {
             action,
@@ -10671,7 +10681,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::MLDSA87 {
             action,
@@ -10693,7 +10703,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHA2_128s {
             action,
@@ -10713,7 +10723,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHA2_128f {
             action,
@@ -10733,7 +10743,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHA2_192s {
             action,
@@ -10753,7 +10763,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHA2_192f {
             action,
@@ -10773,7 +10783,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHA2_256s {
             action,
@@ -10793,7 +10803,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHA2_256f {
             action,
@@ -10813,7 +10823,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHAKE_128s {
             action,
@@ -10833,7 +10843,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHAKE_128f {
             action,
@@ -10853,7 +10863,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHAKE_192s {
             action,
@@ -10873,7 +10883,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHAKE_192f {
             action,
@@ -10893,7 +10903,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHAKE_256s {
             action,
@@ -10913,7 +10923,7 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::SLHDSA_SHAKE_256f {
             action,
@@ -10933,83 +10943,89 @@ fn run() {
                 false,
                 *deterministic,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::AES128_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<AES128Internal, 16>(direction, key, key_file, *x, "AES-128");
+            kw_cmd::kw_cmd::<AES128Internal, 16>(direction, key, key_file, *x, "AES-128")?;
         }
         Some(Subcommands::AES192_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<AES192Internal, 24>(direction, key, key_file, *x, "AES-192");
+            kw_cmd::kw_cmd::<AES192Internal, 24>(direction, key, key_file, *x, "AES-192")?;
         }
         Some(Subcommands::AES256_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<AES256Internal, 32>(direction, key, key_file, *x, "AES-256");
+            kw_cmd::kw_cmd::<AES256Internal, 32>(direction, key, key_file, *x, "AES-256")?;
         }
         Some(Subcommands::AES128_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<AES128Internal, 16>(direction, key, key_file, *x, "AES-128");
+            kw_cmd::kwp_cmd::<AES128Internal, 16>(direction, key, key_file, *x, "AES-128")?;
         }
         Some(Subcommands::AES192_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<AES192Internal, 24>(direction, key, key_file, *x, "AES-192");
+            kw_cmd::kwp_cmd::<AES192Internal, 24>(direction, key, key_file, *x, "AES-192")?;
         }
         Some(Subcommands::AES256_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<AES256Internal, 32>(direction, key, key_file, *x, "AES-256");
+            kw_cmd::kwp_cmd::<AES256Internal, 32>(direction, key, key_file, *x, "AES-256")?;
         }
         Some(Subcommands::AES128_XTS { direction, key, key_file, tweak, data_unit_len, x }) => {
             xts_cmd::xts_cmd::<AES128Internal, 32>(
                 direction, key, key_file, tweak, *data_unit_len, *x, "XTS-AES-128",
-            );
+            )?;
         }
         Some(Subcommands::AES256_XTS { direction, key, key_file, tweak, data_unit_len, x }) => {
             xts_cmd::xts_cmd::<AES256Internal, 64>(
                 direction, key, key_file, tweak, *data_unit_len, *x, "XTS-AES-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<Camellia128Internal, 16>(direction, key, key_file, *x, "Camellia-128");
+            kw_cmd::kw_cmd::<Camellia128Internal, 16>(
+                direction, key, key_file, *x, "Camellia-128",
+            )?;
         }
         Some(Subcommands::CAMELLIA192_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<Camellia192Internal, 24>(direction, key, key_file, *x, "Camellia-192");
+            kw_cmd::kw_cmd::<Camellia192Internal, 24>(
+                direction, key, key_file, *x, "Camellia-192",
+            )?;
         }
         Some(Subcommands::CAMELLIA256_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<Camellia256Internal, 32>(direction, key, key_file, *x, "Camellia-256");
+            kw_cmd::kw_cmd::<Camellia256Internal, 32>(
+                direction, key, key_file, *x, "Camellia-256",
+            )?;
         }
         Some(Subcommands::ARIA128_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<ARIA128Internal, 16>(direction, key, key_file, *x, "ARIA-128");
+            kw_cmd::kw_cmd::<ARIA128Internal, 16>(direction, key, key_file, *x, "ARIA-128")?;
         }
         Some(Subcommands::ARIA192_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<ARIA192Internal, 24>(direction, key, key_file, *x, "ARIA-192");
+            kw_cmd::kw_cmd::<ARIA192Internal, 24>(direction, key, key_file, *x, "ARIA-192")?;
         }
         Some(Subcommands::ARIA256_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<ARIA256Internal, 32>(direction, key, key_file, *x, "ARIA-256");
+            kw_cmd::kw_cmd::<ARIA256Internal, 32>(direction, key, key_file, *x, "ARIA-256")?;
         }
         Some(Subcommands::ARIA128_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<ARIA128Internal, 16>(direction, key, key_file, *x, "ARIA-128");
+            kw_cmd::kwp_cmd::<ARIA128Internal, 16>(direction, key, key_file, *x, "ARIA-128")?;
         }
         Some(Subcommands::ARIA192_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<ARIA192Internal, 24>(direction, key, key_file, *x, "ARIA-192");
+            kw_cmd::kwp_cmd::<ARIA192Internal, 24>(direction, key, key_file, *x, "ARIA-192")?;
         }
         Some(Subcommands::ARIA256_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<ARIA256Internal, 32>(direction, key, key_file, *x, "ARIA-256");
+            kw_cmd::kwp_cmd::<ARIA256Internal, 32>(direction, key, key_file, *x, "ARIA-256")?;
         }
         Some(Subcommands::SM4_KW { direction, key, key_file, x }) => {
-            kw_cmd::kw_cmd::<SM4Internal, 16>(direction, key, key_file, *x, "SM4");
+            kw_cmd::kw_cmd::<SM4Internal, 16>(direction, key, key_file, *x, "SM4")?;
         }
         Some(Subcommands::SM4_KWP { direction, key, key_file, x }) => {
-            kw_cmd::kwp_cmd::<SM4Internal, 16>(direction, key, key_file, *x, "SM4");
+            kw_cmd::kwp_cmd::<SM4Internal, 16>(direction, key, key_file, *x, "SM4")?;
         }
         Some(Subcommands::TDES_TKW { direction, key, key_file, x }) => {
-            tdes_tkw_cmd::tdes_tkw_cmd(direction, key, key_file, *x);
+            tdes_tkw_cmd::tdes_tkw_cmd(direction, key, key_file, *x)?;
         }
         Some(Subcommands::TDES2_TKW { action, key, key_file, x }) => {
-            tdes_tkw_cmd::tdes2_tkw_cmd(action, key, key_file, *x);
+            tdes_tkw_cmd::tdes2_tkw_cmd(action, key, key_file, *x)?;
         }
         Some(Subcommands::MLKEM512 { action, skfile, pkfile, ctfile, x }) => {
-            mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM512_SET, action, skfile, pkfile, ctfile, *x);
+            mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM512_SET, action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::MLKEM768 { action, skfile, pkfile, ctfile, x }) => {
-            mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM768_SET, action, skfile, pkfile, ctfile, *x);
+            mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM768_SET, action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::MLKEM1024 { action, skfile, pkfile, ctfile, x }) => {
-            mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM1024_SET, action, skfile, pkfile, ctfile, *x);
+            mlkem_cmd::mlkem_cmd(&mlkem_cmd::MLKEM1024_SET, action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::MLKEM512_HKDF_SHA256 {
             action,
@@ -11041,7 +11057,7 @@ fn run() {
                 additional_input,
                 additional_input_file,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::MLKEM768_HKDF_SHA512 {
             action,
@@ -11073,7 +11089,7 @@ fn run() {
                 additional_input,
                 additional_input_file,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::MLKEM1024_HKDF_SHA512 {
             action,
@@ -11105,7 +11121,7 @@ fn run() {
                 additional_input,
                 additional_input_file,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::FrodoKEM976_SHAKE { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11115,7 +11131,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::FrodoKEM976_AES { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11125,7 +11141,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::FrodoKEM1344_SHAKE { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11135,7 +11151,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::FrodoKEM1344_AES { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11145,7 +11161,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::eFrodoKEM976_SHAKE { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11155,7 +11171,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::eFrodoKEM976_AES { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11165,7 +11181,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::eFrodoKEM1344_SHAKE { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11175,7 +11191,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::eFrodoKEM1344_AES { action, skfile, pkfile, ctfile, x }) => {
             frodokem_cmd::frodokem_cmd(
@@ -11185,7 +11201,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 *x,
-            );
+            )?;
         }
         Some(Subcommands::PARALLELHASH128 {
             length,
@@ -11194,8 +11210,8 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::parallelhash_cmd(Strength::Bits128, *length, *block_size, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::parallelhash_cmd(Strength::Bits128, *length, *block_size, &s, *x)?;
         }
         Some(Subcommands::PARALLELHASH256 {
             length,
@@ -11204,62 +11220,62 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::parallelhash_cmd(Strength::Bits256, *length, *block_size, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::parallelhash_cmd(Strength::Bits256, *length, *block_size, &s, *x)?;
         }
         Some(Subcommands::RNG { len, hash, seed_file, x }) => {
-            rng_cmd::rng_cmd(*len, *hash, seed_file, *x)
+            rng_cmd::rng_cmd(*len, *hash, seed_file, *x)?
         }
         Some(Subcommands::POLY1305 { key, key_file, verify, x }) => {
-            mac_cmd::poly1305_cmd(key, key_file, verify, *x)
+            mac_cmd::poly1305_cmd(key, key_file, verify, *x)?
         }
         Some(Subcommands::SHA3_224 { x }) => {
-            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_224, *x);
+            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_224, *x)?;
         }
         Some(Subcommands::SHA3_256 { x }) => {
-            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_256, *x);
+            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_256, *x)?;
         }
         Some(Subcommands::SHA3_384 { x }) => {
-            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_384, *x);
+            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_384, *x)?;
         }
         Some(Subcommands::SHA3_512 { x }) => {
-            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_512, *x);
+            sha3_cmd::sha3_cmd(SHA3Variant::SHA3_512, *x)?;
         }
         Some(Subcommands::SHA224 { x }) => {
-            sha2_cmd::sha2_cmd(SHA2Variant::SHA224, *x);
+            sha2_cmd::sha2_cmd(SHA2Variant::SHA224, *x)?;
         }
         Some(Subcommands::SHA256 { x }) => {
-            sha2_cmd::sha2_cmd(SHA2Variant::SHA256, *x);
+            sha2_cmd::sha2_cmd(SHA2Variant::SHA256, *x)?;
         }
         Some(Subcommands::SHA384 { x }) => {
-            sha2_cmd::sha2_cmd(SHA2Variant::SHA384, *x);
+            sha2_cmd::sha2_cmd(SHA2Variant::SHA384, *x)?;
         }
         Some(Subcommands::SHA512 { x }) => {
-            sha2_cmd::sha2_cmd(SHA2Variant::SHA512, *x);
+            sha2_cmd::sha2_cmd(SHA2Variant::SHA512, *x)?;
         }
         Some(Subcommands::SHA512_224 { x }) => {
-            sha2_cmd::sha2_cmd(SHA2Variant::SHA512_224, *x);
+            sha2_cmd::sha2_cmd(SHA2Variant::SHA512_224, *x)?;
         }
         Some(Subcommands::SHA512_256 { x }) => {
-            sha2_cmd::sha2_cmd(SHA2Variant::SHA512_256, *x);
+            sha2_cmd::sha2_cmd(SHA2Variant::SHA512_256, *x)?;
         }
         Some(Subcommands::SHAKE128 { length, x }) => {
-            sha3_cmd::shake_cmd(Strength::Bits128, *length, *x);
+            sha3_cmd::shake_cmd(Strength::Bits128, *length, *x)?;
         }
         Some(Subcommands::SHAKE256 { length, x }) => {
-            sha3_cmd::shake_cmd(Strength::Bits256, *length, *x);
+            sha3_cmd::shake_cmd(Strength::Bits256, *length, *x)?;
         }
         Some(Subcommands::RSASVE_2048 { action, skfile, pkfile, ctfile, x }) => {
-            rsasve_cmd::rsasve_2048_cmd(action, skfile, pkfile, ctfile, *x);
+            rsasve_cmd::rsasve_2048_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::RSASVE_3072 { action, skfile, pkfile, ctfile, x }) => {
-            rsasve_cmd::rsasve_3072_cmd(action, skfile, pkfile, ctfile, *x);
+            rsasve_cmd::rsasve_3072_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::RSASVE_4096 { action, skfile, pkfile, ctfile, x }) => {
-            rsasve_cmd::rsasve_4096_cmd(action, skfile, pkfile, ctfile, *x);
+            rsasve_cmd::rsasve_4096_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::RSASVE_8192 { action, skfile, pkfile, ctfile, x }) => {
-            rsasve_cmd::rsasve_8192_cmd(action, skfile, pkfile, ctfile, *x);
+            rsasve_cmd::rsasve_8192_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::RSA_OAEP_2048 {
             action,
@@ -11280,7 +11296,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 output_hex: *x,
-            });
+            })?;
         }
         Some(Subcommands::RSA_OAEP_3072 {
             action,
@@ -11301,7 +11317,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 output_hex: *x,
-            });
+            })?;
         }
         Some(Subcommands::RSA_OAEP_4096 {
             action,
@@ -11322,7 +11338,7 @@ fn run() {
                 pkfile,
                 ctfile,
                 output_hex: *x,
-            });
+            })?;
         }
         Some(Subcommands::RSA_OAEP_8192 {
             action,
@@ -11343,64 +11359,64 @@ fn run() {
                 pkfile,
                 ctfile,
                 output_hex: *x,
-            });
+            })?;
         }
         Some(Subcommands::RSA_1024 { scheme, hash, pkfile, sigfile }) => {
-            rsa_cmd::rsa_1024_cmd(scheme, hash, pkfile, sigfile);
+            rsa_cmd::rsa_1024_cmd(scheme, hash, pkfile, sigfile)?;
         }
         Some(Subcommands::RSA_1536 { scheme, hash, pkfile, sigfile }) => {
-            rsa_cmd::rsa_1536_cmd(scheme, hash, pkfile, sigfile);
+            rsa_cmd::rsa_1536_cmd(scheme, hash, pkfile, sigfile)?;
         }
         Some(Subcommands::RSA_2048 { action, scheme, hash, skfile, pkfile, sigfile, x }) => {
-            rsa_cmd::rsa_2048_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x);
+            rsa_cmd::rsa_2048_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::RSA_3072 { action, scheme, hash, skfile, pkfile, sigfile, x }) => {
-            rsa_cmd::rsa_3072_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x);
+            rsa_cmd::rsa_3072_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::RSA_4096 { action, scheme, hash, skfile, pkfile, sigfile, x }) => {
-            rsa_cmd::rsa_4096_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x);
+            rsa_cmd::rsa_4096_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::RSA_8192 { action, scheme, hash, skfile, pkfile, sigfile, x }) => {
-            rsa_cmd::rsa_8192_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x);
+            rsa_cmd::rsa_8192_cmd(action, scheme, hash, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::SM2 { action, idfile, skfile, pkfile, sigfile, x }) => {
-            sm2_cmd::sm2_cmd(action, idfile, skfile, pkfile, sigfile, *x);
+            sm2_cmd::sm2_cmd(action, idfile, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::SM2_ENCRYPTION { action, skfile, pkfile, c1c2c3, x }) => {
-            sm2_encryption_cmd::sm2_encryption_cmd(action, skfile, pkfile, *c1c2c3, *x);
+            sm2_encryption_cmd::sm2_encryption_cmd(action, skfile, pkfile, *c1c2c3, *x)?;
         }
         Some(Subcommands::RIPEMD128 { x }) => {
-            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD128, *x);
+            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD128, *x)?;
         }
         Some(Subcommands::RIPEMD160 { x }) => {
-            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD160, *x);
+            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD160, *x)?;
         }
         Some(Subcommands::RIPEMD256 { x }) => {
-            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD256, *x);
+            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD256, *x)?;
         }
         Some(Subcommands::RIPEMD320 { x }) => {
-            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD320, *x);
+            ripemd_cmd::ripemd_cmd(RIPEMDVariant::RIPEMD320, *x)?;
         }
         Some(Subcommands::SHA1 { x }) => {
-            sha1_cmd::sha1_cmd(*x);
+            sha1_cmd::sha1_cmd(*x)?;
         }
         Some(Subcommands::SM3 { x }) => {
-            sm3_cmd::sm3_cmd(*x);
+            sm3_cmd::sm3_cmd(*x)?;
         }
         Some(Subcommands::CAMELLIA128_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_CCM {
             direction,
@@ -11416,17 +11432,17 @@ fn run() {
             ccm_cmd::ccm_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x,
                 "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_CCM {
             direction,
@@ -11442,17 +11458,17 @@ fn run() {
             ccm_cmd::ccm_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x,
                 "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_CCM {
             direction,
@@ -11468,37 +11484,37 @@ fn run() {
             ccm_cmd::ccm_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x,
                 "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA128_GCM {
             direction,
@@ -11512,12 +11528,12 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<Camellia128Internal, 16>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "Camellia-128",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA192_GCM {
             direction,
@@ -11531,12 +11547,12 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<Camellia192Internal, 24>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "Camellia-192",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::CAMELLIA256_GCM {
             direction,
@@ -11550,22 +11566,22 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<Camellia256Internal, 32>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "Camellia-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_CBC { direction, key, key_file, iv, iv_file, x }) => {
             cbc_cmd::cbc_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_CCM {
             direction,
@@ -11581,17 +11597,17 @@ fn run() {
             ccm_cmd::ccm_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x,
                 "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_CCM {
             direction,
@@ -11607,17 +11623,17 @@ fn run() {
             ccm_cmd::ccm_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x,
                 "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_CCM {
             direction,
@@ -11633,37 +11649,37 @@ fn run() {
             ccm_cmd::ccm_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x,
                 "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_CFB { direction, key, key_file, iv, iv_file, x }) => {
             cfb_cmd::cfb_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_OFB { direction, key, key_file, iv, iv_file, x }) => {
             ofb_cmd::ofb_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
             cfb8_cmd::cfb8_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA128_GCM {
             direction,
@@ -11677,12 +11693,12 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<ARIA128Internal, 16>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "ARIA-128",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA192_GCM {
             direction,
@@ -11696,12 +11712,12 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<ARIA192Internal, 24>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "ARIA-192",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_CTR { direction, key, key_file, iv, iv_file, x }) => {
             ctr_cmd::ctr_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, iv, iv_file, *x, "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::ARIA256_GCM {
             direction,
@@ -11715,10 +11731,10 @@ fn run() {
         }) => {
             gcm_cmd::gcm_cmd::<ARIA256Internal, 32>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "ARIA-256",
-            );
+            )?;
         }
         Some(Subcommands::SM4_CBC { direction, key, key_file, iv, iv_file, x }) => {
-            cbc_cmd::cbc_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4");
+            cbc_cmd::cbc_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4")?;
         }
         Some(Subcommands::SM4_CCM {
             direction,
@@ -11733,66 +11749,68 @@ fn run() {
         }) => {
             ccm_cmd::ccm_cmd::<SM4Internal, 16>(
                 direction, key, key_file, nonce, nonce_file, aad, aad_file, *tag_len, *x, "SM4",
-            );
+            )?;
         }
         Some(Subcommands::SM4_CFB { direction, key, key_file, iv, iv_file, x }) => {
-            cfb_cmd::cfb_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4");
+            cfb_cmd::cfb_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4")?;
         }
         Some(Subcommands::SM4_OFB { direction, key, key_file, iv, iv_file, x }) => {
-            ofb_cmd::ofb_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4");
+            ofb_cmd::ofb_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4")?;
         }
         Some(Subcommands::SM4_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
-            cfb8_cmd::cfb8_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4");
+            cfb8_cmd::cfb8_cmd::<SM4Internal, 16>(
+                direction, key, key_file, iv, iv_file, *x, "SM4",
+            )?;
         }
         Some(Subcommands::SM4_CTR { direction, key, key_file, iv, iv_file, x }) => {
-            ctr_cmd::ctr_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4");
+            ctr_cmd::ctr_cmd::<SM4Internal, 16>(direction, key, key_file, iv, iv_file, *x, "SM4")?;
         }
         Some(Subcommands::SM4_GCM { direction, key, key_file, iv, iv_file, aad, aad_file, x }) => {
             gcm_cmd::gcm_cmd::<SM4Internal, 16>(
                 direction, key, key_file, iv, iv_file, aad, aad_file, *x, "SM4",
-            );
+            )?;
         }
         Some(Subcommands::TDES_CBC { direction, key, key_file, iv, iv_file, x }) => {
-            tdes_cbc_cmd::tdes_cbc_cmd(direction, key, key_file, iv, iv_file, *x);
+            tdes_cbc_cmd::tdes_cbc_cmd(direction, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES_CFB { direction, key, key_file, iv, iv_file, x }) => {
-            tdes_cfb_cmd::tdes_cfb_cmd(direction, key, key_file, iv, iv_file, *x);
+            tdes_cfb_cmd::tdes_cfb_cmd(direction, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES_OFB { direction, key, key_file, iv, iv_file, x }) => {
-            tdes_ofb_cmd::tdes_ofb_cmd(direction, key, key_file, iv, iv_file, *x);
+            tdes_ofb_cmd::tdes_ofb_cmd(direction, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES_CFB8 { direction, key, key_file, iv, iv_file, x }) => {
-            tdes_cfb8_cmd::tdes_cfb8_cmd(direction, key, key_file, iv, iv_file, *x);
+            tdes_cfb8_cmd::tdes_cfb8_cmd(direction, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES_CTR { direction, key, key_file, iv, iv_file, x }) => {
-            tdes_ctr_cmd::tdes_ctr_cmd(direction, key, key_file, iv, iv_file, *x);
+            tdes_ctr_cmd::tdes_ctr_cmd(direction, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES_ECB { direction, key, key_file, x }) => {
-            tdes_ecb_cmd::tdes_ecb_cmd(direction, key, key_file, *x);
+            tdes_ecb_cmd::tdes_ecb_cmd(direction, key, key_file, *x)?;
         }
         Some(Subcommands::TDES2_CBC { action, key, key_file, iv, iv_file, x }) => {
-            tdes2_cbc_cmd::tdes2_cbc_cmd(action, key, key_file, iv, iv_file, *x);
+            tdes2_cbc_cmd::tdes2_cbc_cmd(action, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES2_CFB { action, key, key_file, iv, iv_file, x }) => {
-            tdes2_cfb_cmd::tdes2_cfb_cmd(action, key, key_file, iv, iv_file, *x);
+            tdes2_cfb_cmd::tdes2_cfb_cmd(action, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES2_OFB { action, key, key_file, iv, iv_file, x }) => {
-            tdes2_ofb_cmd::tdes2_ofb_cmd(action, key, key_file, iv, iv_file, *x);
+            tdes2_ofb_cmd::tdes2_ofb_cmd(action, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES2_CFB8 { action, key, key_file, iv, iv_file, x }) => {
-            tdes2_cfb8_cmd::tdes2_cfb8_cmd(action, key, key_file, iv, iv_file, *x);
+            tdes2_cfb8_cmd::tdes2_cfb8_cmd(action, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES2_CTR { action, key, key_file, iv, iv_file, x }) => {
-            tdes2_ctr_cmd::tdes2_ctr_cmd(action, key, key_file, iv, iv_file, *x);
+            tdes2_ctr_cmd::tdes2_ctr_cmd(action, key, key_file, iv, iv_file, *x)?;
         }
         Some(Subcommands::TDES2_ECB { action, key, key_file, x }) => {
-            tdes2_ecb_cmd::tdes2_ecb_cmd(action, key, key_file, *x);
+            tdes2_ecb_cmd::tdes2_ecb_cmd(action, key, key_file, *x)?;
         }
         Some(Subcommands::TSS1_011B { action, threshold, files, x }) => {
-            tss1_cmd::tss1_cmd::<Poly011B>(action, *threshold, files, *x);
+            tss1_cmd::tss1_cmd::<Poly011B>(action, *threshold, files, *x)?;
         }
         Some(Subcommands::TSS1_011D { action, threshold, files, x }) => {
-            tss1_cmd::tss1_cmd::<Poly011D>(action, *threshold, files, *x);
+            tss1_cmd::tss1_cmd::<Poly011D>(action, *threshold, files, *x)?;
         }
         Some(Subcommands::TUPLEHASH128 {
             length,
@@ -11801,8 +11819,8 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::tuplehash_cmd(Strength::Bits128, *length, elements, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::tuplehash_cmd(Strength::Bits128, *length, elements, &s, *x)?;
         }
         Some(Subcommands::TUPLEHASH256 {
             length,
@@ -11811,26 +11829,26 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::tuplehash_cmd(Strength::Bits256, *length, elements, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::tuplehash_cmd(Strength::Bits256, *length, elements, &s, *x)?;
         }
         Some(Subcommands::AES128_CMAC { key, key_file, verify, x }) => {
-            mac_cmd::aes128_cmac_cmd(key, key_file, verify, *x)
+            mac_cmd::aes128_cmac_cmd(key, key_file, verify, *x)?
         }
         Some(Subcommands::AES128_GMAC { key, key_file, iv, iv_file, verify, x }) => {
-            mac_cmd::aes128_gmac_cmd(key, key_file, iv, iv_file, verify, *x)
+            mac_cmd::aes128_gmac_cmd(key, key_file, iv, iv_file, verify, *x)?
         }
         Some(Subcommands::AES192_CMAC { key, key_file, verify, x }) => {
-            mac_cmd::aes192_cmac_cmd(key, key_file, verify, *x)
+            mac_cmd::aes192_cmac_cmd(key, key_file, verify, *x)?
         }
         Some(Subcommands::AES192_GMAC { key, key_file, iv, iv_file, verify, x }) => {
-            mac_cmd::aes192_gmac_cmd(key, key_file, iv, iv_file, verify, *x)
+            mac_cmd::aes192_gmac_cmd(key, key_file, iv, iv_file, verify, *x)?
         }
         Some(Subcommands::AES256_CMAC { key, key_file, verify, x }) => {
-            mac_cmd::aes256_cmac_cmd(key, key_file, verify, *x)
+            mac_cmd::aes256_cmac_cmd(key, key_file, verify, *x)?
         }
         Some(Subcommands::AES256_GMAC { key, key_file, iv, iv_file, verify, x }) => {
-            mac_cmd::aes256_gmac_cmd(key, key_file, iv, iv_file, verify, *x)
+            mac_cmd::aes256_gmac_cmd(key, key_file, iv, iv_file, verify, *x)?
         }
         Some(Subcommands::CSHAKE128 {
             length,
@@ -11840,8 +11858,8 @@ fn run() {
             x,
         }) => {
             let n = function_name.as_deref().unwrap_or("").as_bytes();
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::cshake_cmd(Strength::Bits128, *length, n, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::cshake_cmd(Strength::Bits128, *length, n, &s, *x)?;
         }
         Some(Subcommands::KMACXOF128 {
             length,
@@ -11851,8 +11869,8 @@ fn run() {
             key_file,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            mac_cmd::kmacxof_cmd(Strength::Bits128, *length, &s, key, key_file, *x)
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            mac_cmd::kmacxof_cmd(Strength::Bits128, *length, &s, key, key_file, *x)?
         }
         Some(Subcommands::TUPLEHASHXOF128 {
             length,
@@ -11861,8 +11879,8 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::tuplehashxof_cmd(Strength::Bits128, *length, elements, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::tuplehashxof_cmd(Strength::Bits128, *length, elements, &s, *x)?;
         }
         Some(Subcommands::PARALLELHASHXOF128 {
             length,
@@ -11871,8 +11889,8 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::parallelhashxof_cmd(Strength::Bits128, *length, *block_size, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::parallelhashxof_cmd(Strength::Bits128, *length, *block_size, &s, *x)?;
         }
         Some(Subcommands::CSHAKE256 {
             length,
@@ -11882,8 +11900,8 @@ fn run() {
             x,
         }) => {
             let n = function_name.as_deref().unwrap_or("").as_bytes();
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::cshake_cmd(Strength::Bits256, *length, n, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::cshake_cmd(Strength::Bits256, *length, n, &s, *x)?;
         }
         Some(Subcommands::KMACXOF256 {
             length,
@@ -11893,8 +11911,8 @@ fn run() {
             key_file,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            mac_cmd::kmacxof_cmd(Strength::Bits256, *length, &s, key, key_file, *x)
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            mac_cmd::kmacxof_cmd(Strength::Bits256, *length, &s, key, key_file, *x)?
         }
         Some(Subcommands::TUPLEHASHXOF256 {
             length,
@@ -11903,8 +11921,8 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::tuplehashxof_cmd(Strength::Bits256, *length, elements, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::tuplehashxof_cmd(Strength::Bits256, *length, elements, &s, *x)?;
         }
         Some(Subcommands::PARALLELHASHXOF256 {
             length,
@@ -11913,50 +11931,51 @@ fn run() {
             customization_hex,
             x,
         }) => {
-            let s = sha3_cmd::load_customization(customization, customization_hex);
-            sha3_cmd::parallelhashxof_cmd(Strength::Bits256, *length, *block_size, &s, *x);
+            let s = sha3_cmd::load_customization(customization, customization_hex)?;
+            sha3_cmd::parallelhashxof_cmd(Strength::Bits256, *length, *block_size, &s, *x)?;
         }
         Some(Subcommands::HMAC_SHA224 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA224, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA224, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA384 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA384, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA384, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA3_224 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA3_224, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA3_224, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA3_256 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA3_256, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA3_256, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA3_384 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA3_384, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA3_384, key, key_file, verify, *x)?
         }
         Some(Subcommands::HMAC_SHA3_512 { key, key_file, verify, x }) => {
-            mac_cmd::mac_cmd(HMACVariant::SHA3_512, key, key_file, verify, *x)
+            mac_cmd::mac_cmd(HMACVariant::SHA3_512, key, key_file, verify, *x)?
         }
         Some(Subcommands::Ed25519 { action, skfile, pkfile, sigfile, x }) => {
-            ed25519_cmd::ed25519_cmd(&Ed25519Variant::Pure, action, skfile, pkfile, sigfile, *x);
+            ed25519_cmd::ed25519_cmd(&Ed25519Variant::Pure, action, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::Ed25519ph { action, ctxfile, skfile, pkfile, sigfile, x }) => {
             let variant = Ed25519Variant::Prehash { ctxfile };
-            ed25519_cmd::ed25519_cmd(&variant, action, skfile, pkfile, sigfile, *x);
+            ed25519_cmd::ed25519_cmd(&variant, action, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::Ed448 { action, ctxfile, skfile, pkfile, sigfile, x }) => {
             let variant = Ed448Variant::Pure;
-            ed448_cmd::ed448_cmd(&variant, action, ctxfile, skfile, pkfile, sigfile, *x);
+            ed448_cmd::ed448_cmd(&variant, action, ctxfile, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::Ed448ph { action, ctxfile, skfile, pkfile, sigfile, x }) => {
             let variant = Ed448Variant::Prehash;
-            ed448_cmd::ed448_cmd(&variant, action, ctxfile, skfile, pkfile, sigfile, *x);
+            ed448_cmd::ed448_cmd(&variant, action, ctxfile, skfile, pkfile, sigfile, *x)?;
         }
         Some(Subcommands::X25519 { action, skfile, pkfile, ctfile, x }) => {
-            x25519_cmd::x25519_cmd(action, skfile, pkfile, ctfile, *x);
+            x25519_cmd::x25519_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         Some(Subcommands::X448 { action, skfile, pkfile, ctfile, x }) => {
-            x448_cmd::x448_cmd(action, skfile, pkfile, ctfile, *x);
+            x448_cmd::x448_cmd(action, skfile, pkfile, ctfile, *x)?;
         }
         None => {
             eprintln!("No command provided. See -h")
         }
     }
+    Ok(())
 }

@@ -39,10 +39,10 @@ use bouncycastle::modexp::rsa::RSASSA_PKCS1_v1_5;
 
 use bouncycastle::modexp::rsa::RSASSA_PSS;
 
+use crate::error::CliError;
 use crate::helpers::{
-    WriteError, finish_stdout, flush_stdout, println_stdout, read_required_file,
-    read_required_secret, stream_stdin, try_write_bytes_or_hex_to_file, write_bytes_or_hex,
-    write_private_key,
+    flush_stdout, println_stdout, read_required_file, read_required_secret, stream_stdin,
+    write_bytes_or_hex, write_bytes_or_hex_to_file, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -59,7 +59,6 @@ use bouncycastle::modexp::rsa::{
 use bouncycastle::modexp::rsa::{RSAPrivateKey, RSAPublicKey};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RSAAction {
@@ -94,9 +93,8 @@ pub(crate) enum RSAHash {
     Shake256,
 }
 
-fn unsupported(scheme: &RSAScheme, hash: &RSAHash, alg_name: &str) -> ! {
-    eprintln!("Error: {scheme:?}/{hash:?} is not supported for {alg_name}.");
-    exit(-1);
+fn unsupported(scheme: &RSAScheme, hash: &RSAHash, alg_name: &str) -> CliError {
+    CliError::Error(format!("{scheme:?}/{hash:?} is not supported for {alg_name}."))
 }
 
 /// The private key in `--skfile`. See `RSAPrivateComponents`'s `# Encoding` docs for the
@@ -105,38 +103,32 @@ fn unsupported(scheme: &RSAScheme, hash: &RSAHash, alg_name: &str) -> ! {
 fn load_sk<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(
     skfile: &Option<String>,
     alg_name: &str,
-) -> SK {
-    // `exit` runs no destructors: the key file's bytes go out of scope, and so are wiped,
-    // before a failure exits.
+) -> Result<SK, CliError> {
+    // The key file's bytes go out of scope, and so are wiped, before the result is looked at.
     let parsed = {
-        let bytes = read_required_secret(skfile, "skfile");
+        let bytes = read_required_secret(skfile, "skfile")?;
         SK::from_bytes(bytes.ref_to_bytes())
     };
-    match parsed {
-        Ok(sk) => sk,
-        Err(_) => {
-            eprintln!(
-                "Error: couldn't parse the input as a valid {alg_name} private key (must be \
-                 exactly {SK_LEN} bytes)."
-            );
-            exit(-1);
-        }
-    }
+    parsed.map_err(|_| {
+        CliError::Error(format!(
+            "couldn't parse the input as a valid {alg_name} private key (must be \
+             exactly {SK_LEN} bytes)."
+        ))
+    })
 }
 
 /// See `RSAPublicComponents`'s `# Encoding` docs for the expected layout; a wrong-length file
 /// is one of the `DecodingError`s `PublicKey::from_bytes` reports.
-fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(bytes: &[u8], alg_name: &str) -> PK {
-    match PK::from_bytes(bytes) {
-        Ok(pk) => pk,
-        Err(_) => {
-            eprintln!(
-                "Error: couldn't parse the input as a valid {alg_name} public key (must be exactly \
-                 {PK_LEN} bytes)."
-            );
-            exit(-1);
-        }
-    }
+fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(
+    bytes: &[u8],
+    alg_name: &str,
+) -> Result<PK, CliError> {
+    PK::from_bytes(bytes).map_err(|_| {
+        CliError::Error(format!(
+            "couldn't parse the input as a valid {alg_name} public key (must be exactly \
+             {PK_LEN} bytes)."
+        ))
+    })
 }
 
 /// Verifies stdin against `--pkfile`/`--sigfile` through `PK`'s streaming `VerifyingKey`
@@ -148,21 +140,21 @@ fn do_verify<A: RSASignatureAlgorithm, const PK_LEN: usize, const SIG_LEN: usize
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
 {
-    let pk = parse_pk::<RSAPublicKey<A>, PK_LEN>(&read_required_file(pkfile, "pkfile"), alg_name);
-    let sig = read_required_file(sigfile, "sigfile");
+    let pk = parse_pk::<RSAPublicKey<A>, PK_LEN>(&read_required_file(pkfile, "pkfile")?, alg_name)?;
+    let sig = read_required_file(sigfile, "sigfile")?;
 
     // `create_verifier` refuses nothing, so this unwrap cannot fire.
     let mut verifier = VerifyingKey::<A, SIG_LEN>::create_verifier(&pk, ()).unwrap();
-    stream_stdin(|chunk| verifier.do_update(chunk));
+    stream_stdin(|chunk| verifier.do_update(chunk))?;
 
     if verifier.do_verify_final(&sig).is_ok() {
-        println_stdout("Signature is valid.");
+        println_stdout("Signature is valid.")
     } else {
-        eprintln!("Signature is invalid.");
-        exit(-1);
+        Err(CliError::Verbatim("Signature is invalid.".to_string()))
     }
 }
 
@@ -176,26 +168,23 @@ fn rsa_keygen_cmd<A: RSASignatureAlgorithm, const PK_LEN: usize, const SK_LEN: u
     pkfile: &Option<String>,
     output_hex: bool,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     RSAPublicKey<A>: PublicKey<PK_LEN>,
     RSAPrivateKey<A>: PrivateKey<SK_LEN>,
 {
     let Some(pkfile) = pkfile else {
-        eprintln!(
-            "Error: {alg_name} keygen needs --pkfile to receive the public key (this command \
+        return Err(CliError::Error(format!(
+            "{alg_name} keygen needs --pkfile to receive the public key (this command \
              cannot derive it from the private key file later)."
-        );
-        exit(-1);
+        )));
     };
-    let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap_or_else(|e| {
-        eprintln!("Error: {alg_name} key generation failed: {e:?}");
-        exit(-1);
-    });
-    let written = try_write_bytes_or_hex_to_file(&pk.encode(), pkfile, output_hex)
-        .and_then(|()| write_private_key(&sk, output_hex).map_err(WriteError::from));
-    // `exit` runs no destructors, so the key is dropped before a failed write exits.
+    let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())
+        .map_err(|e| CliError::Error(format!("{alg_name} key generation failed: {e:?}")))?;
+    write_bytes_or_hex_to_file(&pk.encode(), pkfile, output_hex)?;
+    write_private_key(&sk, output_hex)?;
     drop(sk);
-    finish_stdout(written);
+    flush_stdout()
 }
 
 /// One RSASSA-PSS pairing: `keygen` and `verify` as for every scheme; `sign` draws the salt from
@@ -214,7 +203,8 @@ fn rsa_pss_cmd<
     sigfile: &Option<String>,
     output_hex: bool,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
     RSAPrivateKey<A>: PrivateKey<SK_LEN> + SigningKey<A, SIG_LEN>,
 {
@@ -223,9 +213,9 @@ fn rsa_pss_cmd<
             rsa_keygen_cmd::<A, PK_LEN, SK_LEN>(keygen, pkfile, output_hex, alg_name)
         }
         RSAAction::Sign => {
-            // `exit` runs no destructors, so the key is dropped before the result is looked at.
+            // The key is dropped before the result is looked at.
             let sig = {
-                let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name);
+                let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name)?;
                 // A loaded key, and an RNG that delivers: neither refusal of `create_signer`
                 // applies, so this unwrap cannot fire.
                 let mut signer = SigningKey::<A, SIG_LEN>::create_signer(
@@ -234,16 +224,13 @@ fn rsa_pss_cmd<
                     &mut HashDRBG_SHA512::new_from_os(),
                 )
                 .unwrap();
-                stream_stdin(|chunk| signer.do_update(chunk));
+                stream_stdin(|chunk| signer.do_update(chunk))?;
                 signer.do_final()
             };
-            let sig = sig.unwrap_or_else(|_| {
-                eprintln!("Error: signing failed.");
-                exit(-1);
-            });
-            write_bytes_or_hex(&sig, output_hex);
+            let sig = sig.map_err(|_| CliError::Error("signing failed.".to_string()))?;
+            write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         RSAAction::Verify => do_verify::<A, PK_LEN, SIG_LEN>(pkfile, sigfile, alg_name),
     }
@@ -265,7 +252,8 @@ fn rsa_pkcs1_cmd<
     sigfile: &Option<String>,
     output_hex: bool,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     RSAPublicKey<A>: PublicKey<PK_LEN> + VerifyingKey<A, SIG_LEN>,
     RSAPrivateKey<A>: PrivateKey<SK_LEN> + DeterministicSigningKey<A, SIG_LEN>,
 {
@@ -274,23 +262,20 @@ fn rsa_pkcs1_cmd<
             rsa_keygen_cmd::<A, PK_LEN, SK_LEN>(keygen, pkfile, output_hex, alg_name)
         }
         RSAAction::Sign => {
-            // `exit` runs no destructors, so the key is dropped before the result is looked at.
+            // The key is dropped before the result is looked at.
             let sig = {
-                let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name);
+                let sk = load_sk::<RSAPrivateKey<A>, SK_LEN>(skfile, alg_name)?;
                 // A loaded key, and an unfilled one is all `create_signer_deterministic` refuses.
                 let mut signer =
                     DeterministicSigningKey::<A, SIG_LEN>::create_signer_deterministic(&sk, ())
                         .unwrap();
-                stream_stdin(|chunk| signer.do_update(chunk));
+                stream_stdin(|chunk| signer.do_update(chunk))?;
                 signer.do_final()
             };
-            let sig = sig.unwrap_or_else(|_| {
-                eprintln!("Error: signing failed.");
-                exit(-1);
-            });
-            write_bytes_or_hex(&sig, output_hex);
+            let sig = sig.map_err(|_| CliError::Error("signing failed.".to_string()))?;
+            write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         RSAAction::Verify => do_verify::<A, PK_LEN, SIG_LEN>(pkfile, sigfile, alg_name),
     }
@@ -301,7 +286,7 @@ pub(crate) fn rsa_1024_cmd(
     hash: &RSAHash,
     pkfile: &Option<String>,
     sigfile: &Option<String>,
-) {
+) -> Result<(), CliError> {
     use rsa_1024::{PK_LEN, RSA1024_PKCS1_v1_5_SHA256, RSA1024_PKCS1_v1_5_SHA384, SIG_LEN};
     match (scheme, hash) {
         (RSAScheme::Pkcs1v15, RSAHash::Sha256) => {
@@ -318,7 +303,7 @@ pub(crate) fn rsa_1024_cmd(
                 "RSA-1024/PKCS#1v1.5/SHA-384",
             )
         }
-        (scheme, hash) => unsupported(scheme, hash, "RSA-1024"),
+        (scheme, hash) => Err(unsupported(scheme, hash, "RSA-1024")),
     }
 }
 
@@ -327,7 +312,7 @@ pub(crate) fn rsa_1536_cmd(
     hash: &RSAHash,
     pkfile: &Option<String>,
     sigfile: &Option<String>,
-) {
+) -> Result<(), CliError> {
     use rsa_1536::{
         PK_LEN, RSA1536_PKCS1_v1_5_SHA256, RSA1536_PKCS1_v1_5_SHA384, RSA1536_PKCS1_v1_5_SHA512,
         SIG_LEN,
@@ -354,7 +339,7 @@ pub(crate) fn rsa_1536_cmd(
                 "RSA-1536/PKCS#1v1.5/SHA-512",
             )
         }
-        (scheme, hash) => unsupported(scheme, hash, "RSA-1536"),
+        (scheme, hash) => Err(unsupported(scheme, hash, "RSA-1536")),
     }
 }
 
@@ -368,7 +353,7 @@ pub(crate) fn rsa_2048_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_2048::{
         PK_LEN, RSA2048_PKCS1_v1_5_SHA256, RSA2048_PKCS1_v1_5_SHA384, RSA2048_PKCS1_v1_5_SHA512,
         RSA2048_PSS_SHA256, RSA2048_PSS_SHA384, RSA2048_PSS_SHA512, RSA2048_PSS_SHAKE128, SIG_LEN,
@@ -452,7 +437,7 @@ pub(crate) fn rsa_2048_cmd(
                 "RSA-2048/PSS-SHAKE128",
             )
         }
-        (scheme, hash) => unsupported(scheme, hash, "RSA-2048"),
+        (scheme, hash) => Err(unsupported(scheme, hash, "RSA-2048")),
     }
 }
 
@@ -466,7 +451,7 @@ pub(crate) fn rsa_3072_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_3072::{
         PK_LEN, RSA3072_PKCS1_v1_5_SHA256, RSA3072_PKCS1_v1_5_SHA384, RSA3072_PKCS1_v1_5_SHA512,
         RSA3072_PSS_SHA256, RSA3072_PSS_SHA384, RSA3072_PSS_SHA512, RSA3072_PSS_SHAKE128, SIG_LEN,
@@ -550,7 +535,7 @@ pub(crate) fn rsa_3072_cmd(
                 "RSA-3072/PSS-SHAKE128",
             )
         }
-        (scheme, hash) => unsupported(scheme, hash, "RSA-3072"),
+        (scheme, hash) => Err(unsupported(scheme, hash, "RSA-3072")),
     }
 }
 
@@ -564,7 +549,7 @@ pub(crate) fn rsa_4096_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_4096::{
         PK_LEN, RSA4096_PKCS1_v1_5_SHA256, RSA4096_PKCS1_v1_5_SHA384, RSA4096_PKCS1_v1_5_SHA512,
         RSA4096_PSS_SHA256, RSA4096_PSS_SHA384, RSA4096_PSS_SHA512, RSA4096_PSS_SHAKE256, SIG_LEN,
@@ -648,7 +633,7 @@ pub(crate) fn rsa_4096_cmd(
                 "RSA-4096/PSS-SHAKE256",
             )
         }
-        (scheme, hash) => unsupported(scheme, hash, "RSA-4096"),
+        (scheme, hash) => Err(unsupported(scheme, hash, "RSA-4096")),
     }
 }
 
@@ -662,7 +647,7 @@ pub(crate) fn rsa_8192_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_8192::{
         PK_LEN, RSA8192_PKCS1_v1_5_SHA256, RSA8192_PKCS1_v1_5_SHA384, RSA8192_PKCS1_v1_5_SHA512,
         RSA8192_PSS_SHA256, RSA8192_PSS_SHA384, RSA8192_PSS_SHA512, SIG_LEN, SK_LEN,
@@ -734,6 +719,6 @@ pub(crate) fn rsa_8192_cmd(
                 "RSA-8192/PSS/SHA-512",
             )
         }
-        (scheme, hash) => unsupported(scheme, hash, "RSA-8192"),
+        (scheme, hash) => Err(unsupported(scheme, hash, "RSA-8192")),
     }
 }

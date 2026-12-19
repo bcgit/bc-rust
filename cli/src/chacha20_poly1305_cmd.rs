@@ -10,6 +10,7 @@
 //! A supplied nonce must never repeat under one key: the two messages would share both the
 //! keystream and the one-time Poly1305 key (RFC 8439 Sec 4).
 
+use crate::error::CliError;
 use crate::helpers::aead_cipher_helpers::{decrypt_aead, encrypt_aead, load_aad};
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use bouncycastle::symmetric::chacha20_poly1305_aead::{
@@ -26,10 +27,10 @@ pub(crate) fn chacha20_poly1305_cmd(
     aad: &Option<String>,
     aad_file: &Option<String>,
     output_hex: bool,
-) {
-    let key = load_key_object::<ChaCha20Poly1305Key, KEY_LEN>(key, key_file, "ChaCha20-Poly1305");
-    let nonce = load_iv::<NONCE_LEN>(iv, iv_file);
-    let aad = load_aad(aad, aad_file);
+) -> Result<(), CliError> {
+    let key = load_key_object::<ChaCha20Poly1305Key, KEY_LEN>(key, key_file, "ChaCha20-Poly1305")?;
+    let nonce = load_iv::<NONCE_LEN>(iv, iv_file)?;
+    let aad = load_aad(aad, aad_file)?;
     match action {
         CipherDirection::Encrypt => {
             encrypt_aead::<_, KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN>(&key, nonce, &aad, output_hex)

@@ -16,8 +16,9 @@
 //! does NOT cover: its `ctx` is mandatory (it carries the signer's identity `IDA`), so it needs
 //! its own command function and its own `--idfile` flag.
 
+use crate::error::CliError;
 use crate::helpers::{
-    finish_stdout, flush_stdout, println_stdout, read_required_file, read_required_secret,
+    flush_stdout, println_stdout, read_required_file, read_required_secret,
     read_secret_file_or_stdin, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
@@ -37,7 +38,6 @@ use bouncycastle::ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle::ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug)]
 pub(crate) enum ECDSAAction {
@@ -74,85 +74,81 @@ pub(crate) fn ecdsa_cmd<
     output_hex: bool,
     deterministic: bool,
     alg_name: &str,
-) {
+) -> Result<(), CliError> {
     match action {
         ECDSAAction::Keygen => {
             let (_pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap();
-            let written = write_private_key(&sk, output_hex);
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+            write_private_key(&sk, output_hex)?;
             drop(sk);
-            finish_stdout(written);
+            flush_stdout()
         }
         ECDSAAction::PkFromSk => {
-            // `exit` runs no destructors, so the key is dropped before the write, which ends
-            // the process on a failure.
+            // The key is dropped before the public key is written.
             let pk = {
                 let sk = parse_sk::<SK, SK_LEN>(
-                    read_secret_file_or_stdin(skfile).ref_to_bytes(),
+                    read_secret_file_or_stdin(skfile)?.ref_to_bytes(),
                     alg_name,
-                );
+                )?;
                 sk.pub_key().expect("a decoded key is filled")
             };
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         ECDSAAction::CheckConsistency => {
-            let pk_bytes = read_required_file(pkfile, "pkfile");
-            let pk = parse_pk::<PK, PK_LEN>(&pk_bytes, alg_name);
+            let pk_bytes = read_required_file(pkfile, "pkfile")?;
+            let pk = parse_pk::<PK, PK_LEN>(&pk_bytes, alg_name)?;
 
-            // As above: the key is dropped before either branch can exit.
+            // As above: the key is dropped before the result is reported.
             let matches = {
                 let sk = parse_sk::<SK, SK_LEN>(
-                    read_secret_file_or_stdin(skfile).ref_to_bytes(),
+                    read_secret_file_or_stdin(skfile)?.ref_to_bytes(),
                     alg_name,
-                );
+                )?;
                 sk.pub_key().expect("a decoded key is filled") == pk
             };
             if matches {
-                println_stdout("SUCCESS: pk and sk match.");
+                println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("FAILURE: pk and sk do not match.");
-                exit(-1);
+                Err(CliError::Verbatim("FAILURE: pk and sk do not match.".to_string()))
             }
         }
         ECDSAAction::Sign => {
             // The key is dropped before the signature is written; see `PkFromSk`.
             let sig = {
                 let sk = parse_sk::<SK, SK_LEN>(
-                    read_required_secret(skfile, "skfile").ref_to_bytes(),
+                    read_required_secret(skfile, "skfile")?.ref_to_bytes(),
                     alg_name,
-                );
+                )?;
 
                 // stream the message from stdin; ECDSA has no context string
                 if deterministic {
                     let mut signer = sk.create_signer_deterministic(()).unwrap();
-                    stream_stdin(|chunk| signer.do_update(chunk));
+                    stream_stdin(|chunk| signer.do_update(chunk))?;
                     signer.do_final().unwrap()
                 } else {
                     let mut signer =
                         sk.create_signer((), &mut HashDRBG_SHA512::new_from_os()).unwrap();
-                    stream_stdin(|chunk| signer.do_update(chunk));
+                    stream_stdin(|chunk| signer.do_update(chunk))?;
                     signer.do_final().unwrap()
                 }
             };
 
-            write_bytes_or_hex(&sig, output_hex);
+            write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         ECDSAAction::Verify => {
-            let pk_bytes = read_required_file(pkfile, "pkfile");
-            let pk = parse_pk::<PK, PK_LEN>(&pk_bytes, alg_name);
-            let sig = read_required_file(sigfile, "sigfile");
+            let pk_bytes = read_required_file(pkfile, "pkfile")?;
+            let pk = parse_pk::<PK, PK_LEN>(&pk_bytes, alg_name)?;
+            let sig = read_required_file(sigfile, "sigfile")?;
 
             // stream the message from stdin
             let mut verifier = pk.create_verifier(()).unwrap();
-            stream_stdin(|chunk| verifier.do_update(chunk));
+            stream_stdin(|chunk| verifier.do_update(chunk))?;
 
             if verifier.do_verify_final(&sig).is_ok() {
-                println_stdout("Signature is valid.");
+                println_stdout("Signature is valid.")
             } else {
-                eprintln!("Signature is invalid.");
-                exit(-1);
+                Err(CliError::Verbatim("Signature is invalid.".to_string()))
             }
         }
     }
@@ -160,25 +156,23 @@ pub(crate) fn ecdsa_cmd<
 
 /// The key from its encoding; the bytes are what the file held, or its hex decoded under
 /// `--hex-input`, with nothing guessed from their shape.
-fn parse_sk<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(bytes: &[u8], alg_name: &str) -> SK {
-    match SK::from_bytes(bytes) {
-        Ok(sk) => sk,
-        Err(_) => {
-            eprintln!("Error: couldn't parse the input as a valid {alg_name} private key.");
-            exit(-1);
-        }
-    }
+fn parse_sk<SK: PrivateKey<SK_LEN>, const SK_LEN: usize>(
+    bytes: &[u8],
+    alg_name: &str,
+) -> Result<SK, CliError> {
+    SK::from_bytes(bytes).map_err(|_| {
+        CliError::Error(format!("couldn't parse the input as a valid {alg_name} private key."))
+    })
 }
 
 /// See [`parse_sk`].
-fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(bytes: &[u8], alg_name: &str) -> PK {
-    match PK::from_bytes(bytes) {
-        Ok(pk) => pk,
-        Err(_) => {
-            eprintln!("Error: couldn't parse the input as a valid {alg_name} public key.");
-            exit(-1);
-        }
-    }
+fn parse_pk<PK: PublicKey<PK_LEN>, const PK_LEN: usize>(
+    bytes: &[u8],
+    alg_name: &str,
+) -> Result<PK, CliError> {
+    PK::from_bytes(bytes).map_err(|_| {
+        CliError::Error(format!("couldn't parse the input as a valid {alg_name} public key."))
+    })
 }
 
 pub(crate) fn ecdsa_p256_cmd(
@@ -188,7 +182,7 @@ pub(crate) fn ecdsa_p256_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSAP256,
         ECDSAPublicKey<P256, SHA256>,
@@ -215,7 +209,7 @@ pub(crate) fn ecdsa_p384_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSAP384,
         ECDSAPublicKey<P384, SHA384>,
@@ -242,7 +236,7 @@ pub(crate) fn ecdsa_p521_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSAP521,
         ECDSAPublicKey<P521, SHA512>,
@@ -269,7 +263,7 @@ pub(crate) fn ecdsa_secp256k1_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSASecp256K1,
         ECDSAPublicKey<Secp256K1, SHA256>,
@@ -296,7 +290,7 @@ pub(crate) fn ecdsa_bp256r1_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSABp256r1,
         ECDSAPublicKey<Bp256r1, SHA256>,
@@ -323,7 +317,7 @@ pub(crate) fn ecdsa_bp384r1_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSABp384r1,
         ECDSAPublicKey<Bp384r1, SHA384>,
@@ -350,7 +344,7 @@ pub(crate) fn ecdsa_bp512r1_cmd(
     sigfile: &Option<String>,
     output_hex: bool,
     deterministic: bool,
-) {
+) -> Result<(), CliError> {
     ecdsa_cmd::<
         ECDSABp512r1,
         ECDSAPublicKey<Bp512r1, SHA512>,

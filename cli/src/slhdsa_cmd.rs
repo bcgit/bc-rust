@@ -12,10 +12,11 @@
 // The parameter-set constants keep FIPS 205's lowercase `s` and `f`, as the library's names do.
 #![allow(non_upper_case_globals)]
 
+use crate::error::CliError;
 use crate::helpers::{
-    CHUNK_LEN, PreHashAlg, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_ctx,
-    read_required_file, read_required_secret, read_secret_file_or_stdin, read_stdin_all,
-    refuse_unused_flag, required_file, stream_stdin, write_bytes_or_hex, write_private_key,
+    CHUNK_LEN, PreHashAlg, SecretBytes, flush_stdout, println_stdout, read_ctx, read_required_file,
+    read_required_secret, read_secret_file_or_stdin, read_stdin_all, refuse_unused_flag,
+    required_file, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -35,7 +36,6 @@ use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use core::marker::PhantomData;
 use std::io::Read;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug, PartialEq)]
 pub(crate) enum SLHDSAAction {
@@ -154,29 +154,28 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
     allow_weak_hash: bool,
     deterministic: bool,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     P: PublicKeyLen<PK_LEN> + PrivateKeyLen<SK_LEN> + SignatureLen<SIG_LEN>,
 {
     use SLHDSAAction::*;
     let on = |actions: &[SLHDSAAction]| actions.iter().any(|a| a == action);
-    refuse_unused_flag("ctxfile", files.ctx.is_some(), on(&[Sign, Verify]), "sign and verify");
+    refuse_unused_flag("ctxfile", files.ctx.is_some(), on(&[Sign, Verify]), "sign and verify")?;
     refuse_unused_flag(
         "skfile",
         files.sk.is_some(),
         on(&[PkFromSk, CheckConsistency, Sign]),
         "pk-from-sk, check-consistency and sign",
-    );
+    )?;
     refuse_unused_flag(
         "pkfile",
         files.pk.is_some(),
         on(&[CheckConsistency, Verify]),
         "check-consistency and verify",
-    );
-    refuse_unused_flag("sigfile", files.sig.is_some(), on(&[Verify]), "verify");
-    refuse_unused_flag("deterministic", deterministic, on(&[Sign]), "sign");
-    refuse_unused_flag("allow-weak-hash", allow_weak_hash, on(&[Sign, Verify]), "sign and verify");
-    // `exit` runs no destructors, so the key-handling arms drop their secrets before a
-    // write's result, or a check's, can end the process.
+    )?;
+    refuse_unused_flag("sigfile", files.sig.is_some(), on(&[Verify]), "verify")?;
+    refuse_unused_flag("deterministic", deterministic, on(&[Sign]), "sign")?;
+    refuse_unused_flag("allow-weak-hash", allow_weak_hash, on(&[Sign, Verify]), "sign and verify")?;
     match action {
         SLHDSAAction::Keygen => {
             let written = {
@@ -184,46 +183,41 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
                 let mut pk = SLHDSAPublicKey::<P>::zeroized();
                 let mut sk = SLHDSAPrivateKey::<P>::zeroized();
                 SLHDSA::<P>::keygen_out(&mut HashDRBG_SHA512::new_from_os(), &mut pk, &mut sk)
-                    .unwrap_or_else(|e| {
-                        eprintln!("Error: key generation failed: {e:?}");
-                        exit(-1);
-                    });
+                    .map_err(|e| CliError::Error(format!("key generation failed: {e:?}")))?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()?;
         }
         SLHDSAAction::PkFromSk => {
-            let sk = parse_sk::<P, SK_LEN>(&read_secret_file_or_stdin(files.sk));
+            let sk = parse_sk::<P, SK_LEN>(&read_secret_file_or_stdin(files.sk)?);
             // A key whose PK.root is all zero is refused, as it is for signing.
-            let pk = sk.and_then(|sk| sk.pub_key().ok()).unwrap_or_else(|| bad_sk::<P, SK_LEN>());
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            let pk = sk.and_then(|sk| sk.pub_key().ok()).ok_or_else(bad_sk::<P, SK_LEN>)?;
+            write_bytes_or_hex(&pk.encode(), output_hex)?;
         }
         SLHDSAAction::CheckConsistency => {
-            let pk = parse_pk::<P, PK_LEN>(&read_required_file(files.pk, "pkfile"));
+            let pk = parse_pk::<P, PK_LEN>(&read_required_file(files.pk, "pkfile")?)?;
             let matches = {
-                let sk = parse_sk::<P, SK_LEN>(&read_secret_file_or_stdin(files.sk));
-                let sk = sk.unwrap_or_else(|| bad_sk::<P, SK_LEN>());
+                let sk = parse_sk::<P, SK_LEN>(&read_secret_file_or_stdin(files.sk)?);
+                let sk = sk.ok_or_else(bad_sk::<P, SK_LEN>)?;
                 SLHDSA::<P>::keypair_consistency_check(&pk, &sk).is_ok()
             };
             if matches {
-                println_stdout("SUCCESS: pk and sk match.");
+                println_stdout("SUCCESS: pk and sk match.")?;
             } else {
-                eprintln!("Error: the public and private keys do not match.");
-                exit(-1);
+                return Err(CliError::Error("the public and private keys do not match.".into()));
             }
         }
         SLHDSAAction::Sign => {
-            // The helpers that read a file or all of stdin end the process themselves on a
-            // failure, so what they read is read first, while there is no key to leave unwiped.
             // A missing --skfile is reported before stdin is read to its end for nothing.
-            required_file(files.sk, "skfile");
-            let ctx = read_ctx(files.ctx);
-            let msg = if prehash.is_none() { read_stdin_all() } else { Vec::new() };
+            required_file(files.sk, "skfile")?;
+            let ctx = read_ctx(files.ctx)?;
+            let msg = if prehash.is_none() { read_stdin_all()? } else { Vec::new() };
             // Up to 49,856 bytes, so on the heap, and written in place by the `_out` signers.
             let mut sig = Box::new([0u8; SIG_LEN]);
             let signed = {
-                let sk = parse_sk::<P, SK_LEN>(&read_required_secret(files.sk, "skfile"));
-                let sk = sk.unwrap_or_else(|| bad_sk::<P, SK_LEN>());
+                let sk = parse_sk::<P, SK_LEN>(&read_required_secret(files.sk, "skfile")?);
+                let sk = sk.ok_or_else(bad_sk::<P, SK_LEN>)?;
                 let mut rng = HashDRBG_SHA512::new_from_os();
                 let ctx = ctx.as_slice();
                 match prehash {
@@ -273,78 +267,71 @@ pub(crate) fn slhdsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_
                     }
                 }
             };
-            if let Err(e) = signed {
-                match e {
-                    SignFailure::Stdin(e) => eprintln!("Error: failed to read from stdin: {e}"),
-                    SignFailure::Signature(e) => eprintln!("Error: signing failed: {e:?}"),
-                }
-                exit(-1);
-            }
-            write_bytes_or_hex(&*sig, output_hex);
-            flush_stdout();
+            signed.map_err(|e| match e {
+                SignFailure::Stdin(e) => CliError::Error(format!("failed to read from stdin: {e}")),
+                SignFailure::Signature(e) => CliError::Error(format!("signing failed: {e:?}")),
+            })?;
+            write_bytes_or_hex(&*sig, output_hex)?;
+            flush_stdout()?;
         }
         SLHDSAAction::Verify => {
-            let pk = parse_pk::<P, PK_LEN>(&read_required_file(files.pk, "pkfile"));
-            let ctx = read_ctx(files.ctx);
+            let pk = parse_pk::<P, PK_LEN>(&read_required_file(files.pk, "pkfile")?)?;
+            let ctx = read_ctx(files.ctx)?;
             let ctx = ctx.as_slice();
-            let sig = read_required_file(files.sig, "sigfile");
+            let sig = read_required_file(files.sig, "sigfile")?;
             let verified = match prehash {
-                None => pk.verify(&read_stdin_all(), ctx, &sig),
+                None => pk.verify(&read_stdin_all()?, ctx, &sig),
                 Some(hash) => match (hash, allow_weak_hash) {
-                    (PreHashAlg::Sha256, false) => verify_ph::<P, SHA256, SIG_LEN>(&pk, ctx, &sig),
+                    (PreHashAlg::Sha256, false) => verify_ph::<P, SHA256, SIG_LEN>(&pk, ctx, &sig)?,
                     (PreHashAlg::Sha256, true) => {
-                        verify_ph::<P, AnyStrength<SHA256>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, AnyStrength<SHA256>, SIG_LEN>(&pk, ctx, &sig)?
                     }
-                    (PreHashAlg::Sha512, false) => verify_ph::<P, SHA512, SIG_LEN>(&pk, ctx, &sig),
+                    (PreHashAlg::Sha512, false) => verify_ph::<P, SHA512, SIG_LEN>(&pk, ctx, &sig)?,
                     (PreHashAlg::Sha512, true) => {
-                        verify_ph::<P, AnyStrength<SHA512>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, AnyStrength<SHA512>, SIG_LEN>(&pk, ctx, &sig)?
                     }
                     (PreHashAlg::Shake128, false) => {
-                        verify_ph::<P, SHAKE128, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, SHAKE128, SIG_LEN>(&pk, ctx, &sig)?
                     }
                     (PreHashAlg::Shake128, true) => {
-                        verify_ph::<P, AnyStrength<SHAKE128>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, AnyStrength<SHAKE128>, SIG_LEN>(&pk, ctx, &sig)?
                     }
                     (PreHashAlg::Shake256, false) => {
-                        verify_ph::<P, SHAKE256, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, SHAKE256, SIG_LEN>(&pk, ctx, &sig)?
                     }
                     (PreHashAlg::Shake256, true) => {
-                        verify_ph::<P, AnyStrength<SHAKE256>, SIG_LEN>(&pk, ctx, &sig)
+                        verify_ph::<P, AnyStrength<SHAKE256>, SIG_LEN>(&pk, ctx, &sig)?
                     }
                 },
             };
             match verified {
                 Ok(()) => println_stdout("Signature is valid."),
-                Err(SignatureError::SignatureVerificationFailed) => invalid(),
+                Err(SignatureError::SignatureVerificationFailed) => Err(invalid()),
                 // A signature of the wrong length is a signature that does not verify. The only
                 // other `LengthError` the verifiers give here is for a context over 255 bytes.
                 Err(SignatureError::LengthError(_)) if sig.len() != SIG_LEN && ctx.len() <= 255 => {
-                    invalid()
+                    Err(invalid())
                 }
                 // A context over 255 bytes, or a pre-hash weaker than the set: the caller's
                 // mistake, not a bad signature.
-                Err(e) => {
-                    eprintln!("Error: couldn't verify: {e:?}");
-                    exit(-1);
-                }
-            }
+                Err(e) => Err(CliError::Error(format!("couldn't verify: {e:?}"))),
+            }?;
         }
     }
+    Ok(())
 }
 
-fn invalid() -> ! {
-    eprintln!("Error: the signature is invalid.");
-    exit(-1);
+fn invalid() -> CliError {
+    CliError::Error("the signature is invalid.".into())
 }
 
-/// Why no signature was made. Returned, not exited on, so that the caller's key is dropped first.
+/// Why no signature was made.
 enum SignFailure {
     Stdin(std::io::Error),
     Signature(SignatureError),
 }
 
-/// Signs stdin with the pre-hash `H`, hedged or deterministic, into `out`. Nothing here ends the
-/// process, the private key being alive throughout.
+/// Signs stdin with the pre-hash `H`, hedged or deterministic, into `out`.
 fn sign_ph<P, H, const SIG_LEN: usize>(
     sk: &SLHDSAPrivateKey<P>,
     rng: &mut dyn RNG,
@@ -366,8 +353,7 @@ where
     }
 }
 
-/// Streams stdin into `signer` and finishes it into `out`. A read error is returned, so that the
-/// signer and its key are dropped before the process ends.
+/// Streams stdin into `signer` and finishes it into `out`.
 fn sign_stream<const SIG_LEN: usize>(
     mut signer: impl SignatureSigner<SIG_LEN>,
     out: &mut [u8; SIG_LEN],
@@ -388,41 +374,43 @@ fn verify_ph<P, H, const SIG_LEN: usize>(
     pk: &SLHDSAPublicKey<P>,
     ctx: &[u8],
     sig: &[u8],
-) -> Result<(), SignatureError>
+) -> Result<Result<(), SignatureError>, CliError>
 where
     P: SignatureLen<SIG_LEN>,
     H: PreHash,
 {
-    let mut verifier = pk.as_prehash::<H>().create_verifier(ctx)?;
-    stream_stdin(|chunk| verifier.do_update(chunk));
-    verifier.do_verify_final(sig)
+    let mut verifier = match pk.as_prehash::<H>().create_verifier(ctx) {
+        Ok(verifier) => verifier,
+        Err(e) => return Ok(Err(e)),
+    };
+    stream_stdin(|chunk| verifier.do_update(chunk))?;
+    Ok(verifier.do_verify_final(sig))
 }
 
 /// A private key from its encoding, SK.seed ∥ SK.prf ∥ PK.seed ∥ PK.root (FIPS 205 Figure 15),
-/// or `None`. It does not end the process itself: the caller drops `bytes`, which may be a key in
-/// the wrong form, before calling [`bad_sk`].
+/// or `None`, which the caller reports with [`bad_sk`].
 fn parse_sk<P: PrivateKeyLen<SK_LEN>, const SK_LEN: usize>(
     bytes: &SecretBytes,
 ) -> Option<SLHDSAPrivateKey<P>> {
     SLHDSAPrivateKey::<P>::from_bytes(bytes.ref_to_bytes()).ok()
 }
 
-/// Ends the process for a private key [`parse_sk`] refused.
-fn bad_sk<P: SLHDSAParams, const SK_LEN: usize>() -> ! {
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} private key of {SK_LEN} bytes (raw bytes; hex needs --hex-input).",
+/// The error for a private key [`parse_sk`] refused.
+fn bad_sk<P: SLHDSAParams, const SK_LEN: usize>() -> CliError {
+    CliError::Error(format!(
+        "couldn't parse the input as a valid {} private key of {SK_LEN} bytes (raw bytes; hex needs --hex-input).",
         P::ALG_NAME
-    );
-    exit(-1);
+    ))
 }
 
 /// A public key from its encoding, PK.seed ∥ PK.root (FIPS 205 Figure 16).
-fn parse_pk<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize>(bytes: &[u8]) -> SLHDSAPublicKey<P> {
-    SLHDSAPublicKey::<P>::from_bytes(bytes).unwrap_or_else(|_| {
-        eprintln!(
-            "Error: couldn't parse the input as a valid {} public key of {PK_LEN} bytes (raw bytes; hex needs --hex-input).",
+fn parse_pk<P: PublicKeyLen<PK_LEN>, const PK_LEN: usize>(
+    bytes: &[u8],
+) -> Result<SLHDSAPublicKey<P>, CliError> {
+    SLHDSAPublicKey::<P>::from_bytes(bytes).map_err(|_| {
+        CliError::Error(format!(
+            "couldn't parse the input as a valid {} public key of {PK_LEN} bytes (raw bytes; hex needs --hex-input).",
             P::ALG_NAME
-        );
-        exit(-1);
+        ))
     })
 }

@@ -20,10 +20,10 @@
 
 use bouncycastle::core::traits::KeyPairGenerator;
 
+use crate::error::CliError;
 use crate::helpers::{
-    WriteError, finish_stdout, read_input_file_or_stdin, read_required_secret,
-    try_write_bytes_or_hex, try_write_bytes_or_hex_to_file, try_write_stdout, write_private_key,
-    write_secret_bytes_or_hex,
+    flush_stdout, read_input_file_or_stdin, read_required_secret, write_bytes_or_hex,
+    write_bytes_or_hex_to_file, write_private_key, write_secret_bytes_or_hex, write_stdout,
 };
 use bouncycastle::core::errors::KEMError;
 use bouncycastle::core::kdf_params::RawSharedSecret;
@@ -33,7 +33,6 @@ use bouncycastle::core::traits::{PrivateKey, PublicKey, RNG};
 use bouncycastle::modexp::rsa::{rsa_2048, rsa_3072, rsa_4096, rsa_8192};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RSASVEAction {
@@ -65,80 +64,67 @@ fn rsasve_cmd<
     ctfile: &Option<String>,
     output_hex: bool,
     alg_name: &str,
-) {
+) -> Result<(), CliError> {
     match action {
         RSASVEAction::Keygen => {
             let Some(pkfile) = pkfile else {
-                eprintln!(
-                    "Error: {alg_name} keygen needs --pkfile to receive the public key (this \
+                return Err(CliError::Error(format!(
+                    "{alg_name} keygen needs --pkfile to receive the public key (this \
                      command cannot derive it from the private key file later)."
-                );
-                exit(-1);
+                )));
             };
-            let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os()).unwrap_or_else(|e| {
-                eprintln!("Error: {alg_name} key generation failed: {e:?}");
-                exit(-1);
-            });
-            let written = try_write_bytes_or_hex_to_file(&pk.encode(), pkfile, output_hex)
-                .and_then(|()| write_private_key(&sk, output_hex).map_err(WriteError::from));
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+            let (pk, sk) = keygen(&mut HashDRBG_SHA512::new_from_os())
+                .map_err(|e| CliError::Error(format!("{alg_name} key generation failed: {e:?}")))?;
+            write_bytes_or_hex_to_file(&pk.encode(), pkfile, output_hex)?;
+            write_private_key(&sk, output_hex)?;
             drop(sk);
-            finish_stdout(written);
+            flush_stdout()
         }
         RSASVEAction::Encaps => {
-            let pk = PK::from_bytes(&read_input_file_or_stdin(pkfile)).unwrap_or_else(|e| {
-                eprintln!(
-                    "Error: couldn't parse the input as a valid {alg_name} public key (must be \
+            let pk = PK::from_bytes(&read_input_file_or_stdin(pkfile)?).map_err(|e| {
+                CliError::Error(format!(
+                    "couldn't parse the input as a valid {alg_name} public key (must be \
                      exactly {PK_LEN} bytes): {e:?}"
-                );
-                exit(-1);
-            });
+                ))
+            })?;
             let (ct, ss) = pk
                 .encaps(&mut HashDRBG_SHA512::new_from_os(), RawSharedSecret)
-                .unwrap_or_else(|e| {
-                    eprintln!("Error: {alg_name} encapsulation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = match ctfile {
+                .map_err(|e| CliError::Error(format!("{alg_name} encapsulation failed: {e:?}")))?;
+            match ctfile {
                 Some(ctfile) => {
-                    try_write_bytes_or_hex_to_file(&ct, ctfile, output_hex).and_then(|()| {
-                        write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)
-                            .map_err(WriteError::from)
-                    })
+                    write_bytes_or_hex_to_file(&ct, ctfile, output_hex)?;
+                    write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)?;
                 }
-                None => try_write_bytes_or_hex(&ct, true)
-                    .and_then(|()| try_write_stdout(b"\n"))
-                    .and_then(|()| write_secret_bytes_or_hex(ss.ref_to_bytes(), true))
-                    .map_err(WriteError::from),
-            };
+                None => {
+                    write_bytes_or_hex(&ct, true)?;
+                    write_stdout(b"\n")?;
+                    write_secret_bytes_or_hex(ss.ref_to_bytes(), true)?;
+                }
+            }
             drop(ss);
-            finish_stdout(written);
+            flush_stdout()
         }
         RSASVEAction::Decaps => {
-            let ct = crate::mlkem_cmd::read_ciphertext::<CT_LEN>(ctfile, alg_name);
-            // `exit` runs no destructors, so the key file's bytes and the key are dropped
-            // before either result is looked at.
+            let ct = crate::mlkem_cmd::read_ciphertext::<CT_LEN>(ctfile, alg_name)?;
+            // The key file's bytes and the key are dropped before either result is looked at.
             let ss = {
                 let parsed = {
-                    let bytes = read_required_secret(skfile, "skfile");
+                    let bytes = read_required_secret(skfile, "skfile")?;
                     SK::from_bytes(bytes.ref_to_bytes())
                 };
                 parsed.map(|sk| sk.decaps(&ct, RawSharedSecret))
             };
-            let ss = ss.unwrap_or_else(|e| {
-                eprintln!(
-                    "Error: couldn't parse the input as a valid {alg_name} private key (must be \
+            let ss = ss.map_err(|e| {
+                CliError::Error(format!(
+                    "couldn't parse the input as a valid {alg_name} private key (must be \
                      exactly {SK_LEN} bytes): {e:?}"
-                );
-                exit(-1);
-            });
-            let ss = ss.unwrap_or_else(|e| {
-                eprintln!("Error: {alg_name} decapsulation failed: {e:?}");
-                exit(-1);
-            });
-            let written = write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex);
+                ))
+            })?;
+            let ss =
+                ss.map_err(|e| CliError::Error(format!("{alg_name} decapsulation failed: {e:?}")))?;
+            write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)?;
             drop(ss);
-            finish_stdout(written);
+            flush_stdout()
         }
     }
 }
@@ -149,7 +135,7 @@ pub(crate) fn rsasve_2048_cmd(
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_2048::{CT_LEN, PK_LEN, RSA2048KEMPrivateKey, RSA2048KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA2048KEMPublicKey, RSA2048KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
@@ -159,7 +145,7 @@ pub(crate) fn rsasve_2048_cmd(
         ctfile,
         output_hex,
         "RSASVE-2048",
-    );
+    )
 }
 
 pub(crate) fn rsasve_3072_cmd(
@@ -168,7 +154,7 @@ pub(crate) fn rsasve_3072_cmd(
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_3072::{CT_LEN, PK_LEN, RSA3072KEMPrivateKey, RSA3072KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA3072KEMPublicKey, RSA3072KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
@@ -178,7 +164,7 @@ pub(crate) fn rsasve_3072_cmd(
         ctfile,
         output_hex,
         "RSASVE-3072",
-    );
+    )
 }
 
 pub(crate) fn rsasve_4096_cmd(
@@ -187,7 +173,7 @@ pub(crate) fn rsasve_4096_cmd(
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_4096::{CT_LEN, PK_LEN, RSA4096KEMPrivateKey, RSA4096KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA4096KEMPublicKey, RSA4096KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
@@ -197,7 +183,7 @@ pub(crate) fn rsasve_4096_cmd(
         ctfile,
         output_hex,
         "RSASVE-4096",
-    );
+    )
 }
 
 pub(crate) fn rsasve_8192_cmd(
@@ -206,7 +192,7 @@ pub(crate) fn rsasve_8192_cmd(
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     use rsa_8192::{CT_LEN, PK_LEN, RSA8192KEMPrivateKey, RSA8192KEMPublicKey, SK_LEN, SS_LEN};
     rsasve_cmd::<RSA8192KEMPublicKey, RSA8192KEMPrivateKey, PK_LEN, SK_LEN, CT_LEN, SS_LEN>(
         action,
@@ -216,5 +202,5 @@ pub(crate) fn rsasve_8192_cmd(
         ctfile,
         output_hex,
         "RSASVE-8192",
-    );
+    )
 }

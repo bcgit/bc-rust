@@ -11,6 +11,7 @@
 //! TDEA may not wrap at all (SP 800-131A Rev 2 Table 6), so `tdes2-tkw` has no `encrypt`, as the
 //! other `tdes2-*` commands have none.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{
     CipherDirection, DecryptOnlyAction, TDEA_LIMIT_TKW, load_key_object,
 };
@@ -24,14 +25,14 @@ pub(crate) fn tdes_tkw_cmd(
     key: &Option<String>,
     key_file: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     run::<_, KEY_LEN>(
         direction,
-        load_key_object::<TDES3Key<TKW>, KEY_LEN>(key, key_file, "TDES"),
+        load_key_object::<TDES3Key<TKW>, KEY_LEN>(key, key_file, "TDES")?,
         Some(&TDEA_LIMIT_TKW),
         output_hex,
         "TDES-TKW",
-    );
+    )
 }
 
 pub(crate) fn tdes2_tkw_cmd(
@@ -39,14 +40,14 @@ pub(crate) fn tdes2_tkw_cmd(
     key: &Option<String>,
     key_file: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let DecryptOnlyAction::Decrypt = action;
     run_with(
-        load_key_object::<TDES2Key<TKW>, KEY_LEN_2KEY>(key, key_file, "two-key TDES"),
+        load_key_object::<TDES2Key<TKW>, KEY_LEN_2KEY>(key, key_file, "two-key TDES")?,
         |kek, len| kek.unwrap_out_max_len(len),
         |kek, input, out| kek.unwrap_out(input, out),
         None,
         output_hex,
         "two-key TDES-TKW",
-    );
+    )
 }

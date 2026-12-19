@@ -7,11 +7,11 @@
 //! Private keys are generated and decoded into a key made here, the `_out` forms, so that no
 //! copy of one is left behind by a move.
 
+use crate::error::CliError;
 use crate::helpers::{
-    WriteError, finish_stdout, parse_seed, read_input_file_or_stdin,
-    read_large_secret_file_or_stdin, read_required_file, seed_error, try_write_bytes_or_hex,
-    try_write_bytes_or_hex_to_file, try_write_stdout, write_bytes_or_hex, write_private_key,
-    write_secret_bytes_or_hex,
+    SeedError, flush_stdout, parse_seed, read_input_file_or_stdin, read_large_secret_file_or_stdin,
+    read_required_file, seed_error, write_bytes_or_hex, write_bytes_or_hex_to_file,
+    write_private_key, write_secret_bytes_or_hex, write_stdout,
 };
 use bouncycastle::core::errors::KEMError;
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
@@ -24,7 +24,6 @@ use bouncycastle::pqc::frodokem::{
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use std::marker::PhantomData;
-use std::process::exit;
 
 /// The most a private key or seed read from a file or stdin may be: a FrodoKEM-1344 private key
 /// (43,088 bytes) in hex, with room for line breaks.
@@ -78,85 +77,78 @@ pub(crate) fn frodokem_cmd<
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
-    // `exit` runs no destructors, so each arm drops its secrets before a write's result, or
-    // a check's, can end the process.
+) -> Result<(), CliError> {
+    // Each arm drops its secrets before a write's result, or a check's, is acted on.
     match action {
         FrodoKEMAction::Keygen => {
             let written = {
                 let mut sk = FrodoKEMPrivateKey::<P>::zeroized();
                 FrodoKEMPrivateKey::<P>::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
-                    .unwrap_or_else(|e| keygen_error(e));
+                    .map_err(keygen_error)?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         FrodoKEMAction::KeygenFromSeed => {
             let written = {
-                let input = read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile);
-                let seed = parse_seed::<SEED_LEN>(input.ref_to_bytes())
-                    .unwrap_or_else(|e| seed_error::<SEED_LEN>(e));
+                let input = read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile)?;
+                let seed =
+                    parse_seed::<SEED_LEN>(input.ref_to_bytes()).map_err(seed_error::<SEED_LEN>)?;
                 let mut sk = FrodoKEMPrivateKey::<P>::zeroized();
-                FrodoKEMPrivateKey::<P>::from_seed_out(&seed, &mut sk)
-                    .unwrap_or_else(|e| keygen_error(e));
+                FrodoKEMPrivateKey::<P>::from_seed_out(&seed, &mut sk).map_err(keygen_error)?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         FrodoKEMAction::PkFromSk => {
             let pk = {
                 let sk = parse_sk::<P, SEED_LEN>(
-                    read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile).ref_to_bytes(),
-                );
+                    read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile)?.ref_to_bytes(),
+                )?;
                 sk.pk().cloned()
             }
-            .unwrap_or_else(|e| {
-                eprintln!("Error: {e:?}");
-                exit(-1)
-            });
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            .map_err(|e| CliError::Error(format!("{e:?}")))?;
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         FrodoKEMAction::CheckConsistency => {
-            let pk = parse_pk::<P, PK_LEN>(&read_required_file(pkfile, "pkfile"));
+            let pk = parse_pk::<P, PK_LEN>(&read_required_file(pkfile, "pkfile")?)?;
             let matches = {
                 let sk = parse_sk::<P, SEED_LEN>(
-                    read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile).ref_to_bytes(),
-                );
+                    read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile)?.ref_to_bytes(),
+                )?;
                 FrodoKEM::<P>::keypair_consistency_check(&pk, &sk).is_ok()
             };
             if matches {
-                crate::helpers::println_stdout("SUCCESS: pk and sk match.");
+                crate::helpers::println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("Error: the public and private keys do not match.");
-                exit(-1);
+                Err(CliError::Error("the public and private keys do not match.".to_string()))
             }
         }
         FrodoKEMAction::Encaps => {
-            let pk = parse_pk::<P, PK_LEN>(&read_input_file_or_stdin(pkfile));
-            let (ct, ss): ([u8; CT_LEN], KeyMaterial<SS_LEN>) =
-                pk.encaps(&mut HashDRBG_SHA512::new_from_os(), ()).unwrap_or_else(|e| {
-                    eprintln!("Error: encapsulation failed: {e:?}");
-                    exit(-1);
-                });
+            let pk = parse_pk::<P, PK_LEN>(&read_input_file_or_stdin(pkfile)?)?;
+            let (ct, ss): ([u8; CT_LEN], KeyMaterial<SS_LEN>) = pk
+                .encaps(&mut HashDRBG_SHA512::new_from_os(), ())
+                .map_err(|e| CliError::Error(format!("encapsulation failed: {e:?}")))?;
             let written = write_encaps_output(&ss, &ct, ctfile, output_hex);
             drop(ss);
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         FrodoKEMAction::Decaps => {
-            let ct = read_ciphertext::<CT_LEN>(ctfile, P::ALG_NAME);
+            let ct = read_ciphertext::<CT_LEN>(ctfile, P::ALG_NAME)?;
             let ss: Result<KeyMaterial<SS_LEN>, KEMError> = {
                 let sk = parse_sk::<P, SEED_LEN>(
-                    read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile).ref_to_bytes(),
-                );
+                    read_large_secret_file_or_stdin::<MAX_SK_INPUT_LEN>(skfile)?.ref_to_bytes(),
+                )?;
                 sk.decaps(&ct, ())
             };
-            let ss = ss.unwrap_or_else(|e| {
-                eprintln!("Error: decapsulation failed: {e:?}");
-                exit(-1);
-            });
+            let ss = ss.map_err(|e| CliError::Error(format!("decapsulation failed: {e:?}")))?;
             let written = write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex);
             drop(ss);
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
     }
 }
@@ -169,65 +161,70 @@ fn write_encaps_output<const SS_LEN: usize, const CT_LEN: usize>(
     ct: &[u8; CT_LEN],
     ctfile: &Option<String>,
     output_hex: bool,
-) -> Result<(), WriteError> {
+) -> Result<(), CliError> {
     if let Some(ctfile) = ctfile {
-        try_write_bytes_or_hex_to_file(ct, ctfile, output_hex).and_then(|()| {
-            write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex).map_err(WriteError::from)
-        })
+        write_bytes_or_hex_to_file(ct, ctfile, output_hex)?;
+        write_secret_bytes_or_hex(ss.ref_to_bytes(), output_hex)
     } else {
-        try_write_bytes_or_hex(ct, true)
-            .and_then(|()| try_write_stdout(b"\n"))
-            .and_then(|()| write_secret_bytes_or_hex(ss.ref_to_bytes(), true))
-            .map_err(WriteError::from)
+        write_bytes_or_hex(ct, true)?;
+        write_stdout(b"\n")?;
+        write_secret_bytes_or_hex(ss.ref_to_bytes(), true)
     }
 }
 
 /// The ciphertext from `--ctfile` or stdin, which must be exactly the parameter set's length.
-fn read_ciphertext<const CT_LEN: usize>(ctfile: &Option<String>, name: &str) -> [u8; CT_LEN] {
-    let ct = read_input_file_or_stdin(ctfile);
-    <[u8; CT_LEN]>::try_from(ct.as_slice()).unwrap_or_else(|_| {
-        eprintln!("Error: the ciphertext is {} bytes; a {name} ciphertext is {CT_LEN}.", ct.len());
-        exit(-1);
+fn read_ciphertext<const CT_LEN: usize>(
+    ctfile: &Option<String>,
+    name: &str,
+) -> Result<[u8; CT_LEN], CliError> {
+    let ct = read_input_file_or_stdin(ctfile)?;
+    <[u8; CT_LEN]>::try_from(ct.as_slice()).map_err(|_| {
+        CliError::Error(format!(
+            "the ciphertext is {} bytes; a {name} ciphertext is {CT_LEN}.",
+            ct.len()
+        ))
     })
 }
 
-fn keygen_error(e: KEMError) -> ! {
-    eprintln!("Error: key generation failed: {e:?}");
-    exit(-1);
+fn keygen_error(e: KEMError) -> CliError {
+    CliError::Error(format!("key generation failed: {e:?}"))
 }
 
 /// A private key from its bytes: a full key, or a seed.
 fn parse_sk<P: FrodoKEMParams + KeyGenRandomnessLen<SEED_LEN>, const SEED_LEN: usize>(
     bytes: &[u8],
-) -> FrodoKEMPrivateKey<P> {
+) -> Result<FrodoKEMPrivateKey<P>, CliError> {
     let mut sk = FrodoKEMPrivateKey::<P>::zeroized();
     if bytes.len() == P::SK_LEN && FrodoKEMPrivateKey::from_bytes_out(bytes, &mut sk).is_ok() {
-        return sk;
+        return Ok(sk);
     }
-    if let Ok(seed) = parse_seed::<SEED_LEN>(bytes)
-        && FrodoKEMPrivateKey::<P>::from_seed_out(&seed, &mut sk).is_ok()
-    {
-        return sk;
+    match parse_seed::<SEED_LEN>(bytes) {
+        Ok(seed) => {
+            if FrodoKEMPrivateKey::<P>::from_seed_out(&seed, &mut sk).is_ok() {
+                return Ok(sk);
+            }
+        }
+        // Not seed-length: the input is neither, and is reported as such below.
+        Err(SeedError::Length { .. }) => {}
+        Err(SeedError::Other(e)) => return Err(e),
     }
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} private key or seed (raw bytes; hex needs --hex-input).",
+    Err(CliError::Error(format!(
+        "couldn't parse the input as a valid {} private key or seed (raw bytes; hex needs --hex-input).",
         P::ALG_NAME
-    );
-    exit(-1);
+    )))
 }
 
 /// A public key from its bytes.
 fn parse_pk<P: FrodoKEMParams + PublicKeyLen<PK_LEN>, const PK_LEN: usize>(
     bytes: &[u8],
-) -> FrodoKEMPublicKey<P> {
+) -> Result<FrodoKEMPublicKey<P>, CliError> {
     if bytes.len() == PK_LEN
         && let Ok(pk) = FrodoKEMPublicKey::<P>::from_bytes(bytes)
     {
-        return pk;
+        return Ok(pk);
     }
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} public key (raw bytes; hex needs --hex-input).",
+    Err(CliError::Error(format!(
+        "couldn't parse the input as a valid {} public key (raw bytes; hex needs --hex-input).",
         P::ALG_NAME
-    );
-    exit(-1);
+    )))
 }

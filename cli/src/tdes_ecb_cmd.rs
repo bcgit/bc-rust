@@ -19,6 +19,7 @@
 //! TDEA is a legacy algorithm, disallowed for encryption by NIST SP 800-131A Rev 2 after 2023; see
 //! the `bouncycastle_symmetric::tdes` module docs.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{
     CipherDirection, TDEA_LIMIT, decrypt_stream, encrypt_stream_bounded, load_key_object,
     start_encryptor,
@@ -38,8 +39,8 @@ pub(crate) fn tdes_ecb_cmd(
     key: &Option<String>,
     key_file: &Option<String>,
     output_hex: bool,
-) {
-    let key = load_key_object::<TDES3Key<ECB<NoPadding>>, KEY_LEN>(key, key_file, "TDES");
+) -> Result<(), CliError> {
+    let key = load_key_object::<TDES3Key<ECB<NoPadding>>, KEY_LEN>(key, key_file, "TDES")?;
     match action {
         CipherDirection::Encrypt => {
             // ECB has no IV: the constructor's RNG draws nothing, and nothing is written.
@@ -47,7 +48,7 @@ pub(crate) fn tdes_ecb_cmd(
                 None,
                 |rng| key.create_encryptor(rng),
                 |no_iv| key.create_encryptor_nonce(no_iv),
-            );
+            )?;
             encrypt_stream_bounded::<_, 0, BLOCK_LEN>(
                 enc,
                 None,

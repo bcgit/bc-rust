@@ -15,10 +15,11 @@
 
 use bouncycastle::core::traits::KeyPairGenerator;
 
+use crate::error::CliError;
 use crate::helpers::{
-    SecretBytes, finish_stdout, read_required_file, read_secret_file, read_secret_file_or_stdin,
-    read_secret_stdin_all, read_stdin_all, required_file, try_write_stdout, wipe,
-    write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex, write_stdout,
+    SecretBytes, flush_stdout, read_required_file, read_secret_file, read_secret_file_or_stdin,
+    read_secret_stdin_all, read_stdin_all, required_file, wipe, write_bytes_or_hex,
+    write_private_key, write_secret_bytes_or_hex, write_stdout,
 };
 use bouncycastle::core::errors::PublicKeyEncryptionError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -28,7 +29,6 @@ use bouncycastle::ec::sm2::encryption::{
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug)]
 pub(crate) enum SM2EncryptionAction {
@@ -49,64 +49,58 @@ pub(crate) fn sm2_encryption_cmd(
     pkfile: &Option<String>,
     c1c2c3: bool,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     match action {
         SM2EncryptionAction::Keygen => {
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+            // The key is dropped before the write's result is looked at.
             let written = {
                 let (_pk, sk) =
                     SM2EncryptionPrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         SM2EncryptionAction::PkFromSk => {
-            // A failed write exits, and `exit` runs no destructors, so the key is dropped first.
+            // The key is dropped before the public key is written.
             let pk = {
-                let sk = parse_sk(read_secret_file_or_stdin(skfile));
+                let sk = parse_sk(read_secret_file_or_stdin(skfile)?)?;
                 sk.pub_key().expect("a decoded key is filled")
             };
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         SM2EncryptionAction::Encrypt => {
-            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
-            // See the module docs on why this is not a streaming command.
-            let mut buf = read_secret_stdin_all();
-            match pk.encrypt_detached_inplace(&mut HashDRBG_SHA512::new_from_os(), &mut buf) {
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile")?)?;
+            // See the module docs on why this is not a streaming command. After an error the
+            // buffer holds the message as it was given, and is wiped when it is dropped.
+            let mut buf = read_secret_stdin_all()?;
+            match pk.encrypt_detached_inplace(&mut HashDRBG_SHA512::new_from_os(), &mut buf[..]) {
                 Ok((c1, _, c3)) => {
                     // `buf` is C2 now.
-                    write_bytes_or_hex(&c1, output_hex);
+                    write_bytes_or_hex(&c1, output_hex)?;
                     if c1c2c3 {
-                        write_bytes_or_hex(&buf, output_hex);
-                        write_bytes_or_hex(&c3, output_hex);
+                        write_bytes_or_hex(&buf, output_hex)?;
+                        write_bytes_or_hex(&c3, output_hex)?;
                     } else {
-                        write_bytes_or_hex(&c3, output_hex);
-                        write_bytes_or_hex(&buf, output_hex);
+                        write_bytes_or_hex(&c3, output_hex)?;
+                        write_bytes_or_hex(&buf, output_hex)?;
                     }
                     if output_hex {
-                        write_stdout(b"\n");
+                        write_stdout(b"\n")?;
                     }
+                    Ok(())
                 }
-                Err(e) => {
-                    // After an error the buffer holds the message as it was given.
-                    wipe(&mut buf);
-                    match e {
-                        PublicKeyEncryptionError::InvalidInputLength(_) if buf.is_empty() => {
-                            eprintln!(
-                                "Error: the message is empty; SM2 encrypts at least one byte."
-                            )
-                        }
-                        e => eprintln!("Error: SM2 encryption failed: {e:?}"),
-                    }
-                    exit(-1);
-                }
+                Err(PublicKeyEncryptionError::InvalidInputLength(_)) if buf.is_empty() => Err(
+                    CliError::Error("the message is empty; SM2 encrypts at least one byte.".into()),
+                ),
+                Err(e) => Err(CliError::Error(format!("SM2 encryption failed: {e:?}"))),
             }
         }
         SM2EncryptionAction::Decrypt => {
-            let skfile = required_file(skfile, "skfile");
+            let skfile = required_file(skfile, "skfile")?;
             // See the module docs on why this is not a streaming command. The ciphertext is
-            // read before the key is loaded, so that a failed read exits with no key held.
-            let mut input = read_stdin_all();
+            // read before the key is loaded, so that the key is held only while it decrypts.
+            let mut input = read_stdin_all()?;
             // An input too short to hold C1, C3 and a byte of C2 is a ciphertext that does not
             // decrypt, and is reported as every other one is.
             let parts = input.split_first_chunk_mut::<C1_LEN>().and_then(|(c1, rest)| {
@@ -120,49 +114,42 @@ pub(crate) fn sm2_encryption_cmd(
                 // C1 and C3 are copied out, 97 bytes; C2 is decrypted where it lies.
                 Some((*c1, c3, c2))
             });
-            // `exit` runs no destructors, so the key is dropped before the result is looked at.
-            // The library refuses an empty `c2`, and zeroizes `c2` on any error.
+            // The key is dropped before the result is looked at. The library refuses an empty
+            // `c2`, and zeroizes `c2` on any error.
             let message = {
-                let sk = parse_sk(read_secret_file(skfile));
+                let sk = parse_sk(read_secret_file(skfile)?)?;
                 parts.and_then(|(c1, c3, c2)| {
                     sk.decrypt_detached_inplace(&c1, &c3, c2).is_ok().then_some(c2)
                 })
             };
-            let Some(c2) = message else { decryption_failed() };
+            let Some(c2) = message else { return Err(decryption_failed()) };
             let written = write_secret_bytes_or_hex(c2, output_hex)
-                .and_then(|()| if output_hex { try_write_stdout(b"\n") } else { Ok(()) });
-            // The message is wiped before a failed write exits.
+                .and_then(|()| if output_hex { write_stdout(b"\n") } else { Ok(()) });
+            // `input` is a plain `Vec`, which is not wiped when it is freed, so the message is
+            // wiped here, before a failed write is reported.
             wipe(c2);
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
     }
 }
 
-/// The one message for every ciphertext that does not decrypt, whatever is wrong with it.
-fn decryption_failed() -> ! {
-    eprintln!("Error: SM2 decryption failed.");
-    exit(-1)
+/// The one error for every ciphertext that does not decrypt, whatever is wrong with it.
+fn decryption_failed() -> CliError {
+    CliError::Error("SM2 decryption failed.".to_string())
 }
 
-/// The private key in `bytes`, which are dropped, and so wiped, before a failure exits.
-fn parse_sk(bytes: SecretBytes) -> SM2EncryptionPrivateKey {
+/// The private key in `bytes`, which are dropped, and so wiped, before this returns.
+fn parse_sk(bytes: SecretBytes) -> Result<SM2EncryptionPrivateKey, CliError> {
     let parsed = SM2EncryptionPrivateKey::from_bytes(bytes.ref_to_bytes());
     drop(bytes);
-    match parsed {
-        Ok(sk) => sk,
-        Err(_) => {
-            eprintln!("Error: couldn't parse the input as a valid SM2 private key.");
-            exit(-1);
-        }
-    }
+    parsed.map_err(|_| {
+        CliError::Error("couldn't parse the input as a valid SM2 private key.".to_string())
+    })
 }
 
-fn parse_pk(bytes: &[u8]) -> SM2EncryptionPublicKey {
-    match SM2EncryptionPublicKey::from_bytes(bytes) {
-        Ok(pk) => pk,
-        Err(_) => {
-            eprintln!("Error: couldn't parse the input as a valid SM2 public key.");
-            exit(-1);
-        }
-    }
+fn parse_pk(bytes: &[u8]) -> Result<SM2EncryptionPublicKey, CliError> {
+    SM2EncryptionPublicKey::from_bytes(bytes).map_err(|_| {
+        CliError::Error("couldn't parse the input as a valid SM2 public key.".to_string())
+    })
 }

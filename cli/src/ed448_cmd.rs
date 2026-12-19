@@ -8,10 +8,11 @@
 
 use bouncycastle::core::traits::KeyPairGenerator;
 
+use crate::error::CliError;
 use crate::helpers::{
-    CHUNK_LEN, SecretBytes, finish_stdout, flush_stdout, println_stdout, read_ctx,
-    read_required_file, read_required_secret, read_secret_file_or_stdin, read_stdin_all,
-    stream_stdin, write_bytes_or_hex, write_private_key,
+    CHUNK_LEN, SecretBytes, flush_stdout, println_stdout, read_ctx, read_required_file,
+    read_required_secret, read_secret_file_or_stdin, read_stdin_all, stream_stdin,
+    write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::errors::SignatureError;
 use bouncycastle::core::key_material::KeyMaterialTrait;
@@ -25,7 +26,6 @@ use bouncycastle::ec::ed448::{
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use std::io::Read;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug)]
 pub(crate) enum Ed448Action {
@@ -55,94 +55,82 @@ pub(crate) fn ed448_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     // A context is an input to signing and verification alone; accepting one elsewhere would
     // suggest it had been used.
     if ctxfile.is_some() && !matches!(action, Ed448Action::Sign | Ed448Action::Verify) {
-        eprintln!("Error: --ctxfile applies to sign and verify only.");
-        exit(-1);
+        return Err(CliError::Error("--ctxfile applies to sign and verify only.".to_string()));
     }
     match action {
         Ed448Action::Keygen => {
             // The private key is drawn straight into this key, never moved.
             let mut sk = Ed448PrivateKey::zeroized();
             Ed448PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
-                .unwrap_or_else(|e| {
-                    eprintln!("Error: key generation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = write_private_key(&sk, output_hex);
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+                .map_err(|e| CliError::Error(format!("key generation failed: {e:?}")))?;
+            write_private_key(&sk, output_hex)?;
             drop(sk);
-            finish_stdout(written);
+            flush_stdout()
         }
         Ed448Action::PkFromSk => {
-            // The private key is dropped before the write, which ends the process on a closed
-            // pipe.
+            // The private key is dropped before the public key is written.
             let pk = {
                 let mut sk = Ed448PrivateKey::zeroized();
-                load_sk(|| read_secret_file_or_stdin(skfile), &mut sk);
+                load_sk(read_secret_file_or_stdin(skfile)?, &mut sk)?;
                 // A decoded key is filled, so it has a public key.
                 sk.pub_key().unwrap()
             };
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         Ed448Action::CheckConsistency => {
-            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
-            // `exit` runs no destructors, so the private key is dropped, and so wiped, before
-            // either branch exits.
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile")?)?;
+            // The private key is dropped, and so wiped, before the result is reported.
             let matches = {
                 let mut sk = Ed448PrivateKey::zeroized();
-                load_sk(|| read_secret_file_or_stdin(skfile), &mut sk);
+                load_sk(read_secret_file_or_stdin(skfile)?, &mut sk)?;
                 keypair_consistency_check(&pk, &sk).is_ok()
             };
             if matches {
-                println_stdout("SUCCESS: pk and sk match.");
+                println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("FAILURE: pk and sk do not match.");
-                exit(-1);
+                Err(CliError::Verbatim("FAILURE: pk and sk do not match.".to_string()))
             }
         }
         Ed448Action::Sign => {
-            // The helpers that read a file or all of stdin end the process themselves on a
-            // failure, and `exit` runs no destructors: so what they read is read first, while
-            // there is no key to leave unwiped.
-            let ctx = read_ctx(ctxfile);
+            // What is read from a file or all of stdin is read first, so that the key is held
+            // only while it signs.
+            let ctx = read_ctx(ctxfile)?;
             let input = match variant {
-                Ed448Variant::Pure => SignInput::Message { ctx, msg: read_stdin_all() },
+                Ed448Variant::Pure => SignInput::Message { ctx, msg: read_stdin_all()? },
                 Ed448Variant::Prehash => SignInput::Context(ctx),
             };
-            // As above: the key is dropped before the result is looked at.
+            // The key is dropped before the result is looked at.
             let sig = {
                 let mut sk = Ed448PrivateKey::zeroized();
-                load_sk(|| read_required_secret(skfile, "skfile"), &mut sk);
+                load_sk(read_required_secret(skfile, "skfile")?, &mut sk)?;
                 sign(&input, &sk)
             };
-            let sig = sig.unwrap_or_else(|e| {
-                match e {
-                    SignFailure::Stdin(e) => eprintln!("Error: failed to read from stdin: {e}"),
-                    SignFailure::Signature(e) => eprintln!("Error: signing failed: {e:?}"),
-                }
-                exit(-1);
-            });
-            write_bytes_or_hex(&sig, output_hex);
+            let sig = sig.map_err(|e| match e {
+                SignFailure::Stdin(e) => CliError::Error(format!("failed to read from stdin: {e}")),
+                SignFailure::Signature(e) => CliError::Error(format!("signing failed: {e:?}")),
+            })?;
+            write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         Ed448Action::Verify => {
-            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
-            let sig = read_required_file(sigfile, "sigfile");
-            let ctx = read_ctx(ctxfile);
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile")?)?;
+            let sig = read_required_file(sigfile, "sigfile")?;
+            let ctx = read_ctx(ctxfile)?;
             // A context that is too long is the caller's mistake, not a bad signature.
             if ctx.len() > CONTEXT_MAX_LEN {
-                eprintln!("Error: the context is at most {CONTEXT_MAX_LEN} bytes.");
-                exit(-1);
+                return Err(CliError::Error(format!(
+                    "the context is at most {CONTEXT_MAX_LEN} bytes."
+                )));
             }
-            if verify(variant, &pk, &ctx, &sig).is_ok() {
-                println_stdout("Signature is valid.");
+            if verify(variant, &pk, &ctx, &sig)? {
+                println_stdout("Signature is valid.")
             } else {
-                eprintln!("Signature is invalid.");
-                exit(-1);
+                Err(CliError::Verbatim("Signature is invalid.".to_string()))
             }
         }
     }
@@ -155,15 +143,14 @@ enum SignInput {
     Context(Vec<u8>),
 }
 
-/// Why [`sign`] gave no signature. Returned, not exited on, so that the caller's key is dropped
-/// first.
+/// Why [`sign`] gave no signature.
 enum SignFailure {
     Stdin(std::io::Error),
     Signature(SignatureError),
 }
 
 /// The signature: over the message already read for Ed448, and over stdin in chunks for
-/// Ed448ph. Nothing here ends the process, the private key being alive throughout.
+/// Ed448ph.
 fn sign(input: &SignInput, sk: &Ed448PrivateKey) -> Result<[u8; SIG_LEN], SignFailure> {
     match input {
         SignInput::Message { ctx, msg } => {
@@ -185,42 +172,41 @@ fn sign(input: &SignInput, sk: &Ed448PrivateKey) -> Result<[u8; SIG_LEN], SignFa
     }
 }
 
-/// See [`sign`]. `ctx` is at most [`CONTEXT_MAX_LEN`] bytes.
+/// Whether `sig` verifies over stdin under `pk`; an error is a failure to get that far. `ctx`
+/// is at most [`CONTEXT_MAX_LEN`] bytes.
 fn verify(
     variant: &Ed448Variant,
     pk: &Ed448PublicKey,
     ctx: &[u8],
     sig: &[u8],
-) -> Result<(), SignatureError> {
+) -> Result<bool, CliError> {
     match variant {
         Ed448Variant::Pure => {
-            let msg = read_stdin_all();
-            pk.verify(&msg, ctx, sig)
+            let msg = read_stdin_all()?;
+            Ok(pk.verify(&msg, ctx, sig).is_ok())
         }
         Ed448Variant::Prehash => {
-            let mut verifier = pk.as_prehash().create_verifier(ctx)?;
-            stream_stdin(|chunk| verifier.do_update(chunk));
-            verifier.do_verify_final(sig)
+            let Ok(mut verifier) = pk.as_prehash().create_verifier(ctx) else {
+                return Ok(false);
+            };
+            stream_stdin(|chunk| verifier.do_update(chunk))?;
+            Ok(verifier.do_verify_final(sig).is_ok())
         }
     }
 }
 
-/// Decodes the private key that the bytes `read` returns encode into `sk`, the caller's key, so
-/// that it is not moved. The bytes go out of scope, and so are wiped, before a failure exits.
-fn load_sk(read: impl FnOnce() -> SecretBytes, sk: &mut Ed448PrivateKey) {
-    let parsed = {
-        let bytes = read();
-        Ed448PrivateKey::from_bytes_out(bytes.ref_to_bytes(), sk)
-    };
-    parsed.unwrap_or_else(|_| {
-        eprintln!("Error: couldn't parse the input as a 57-byte Ed448 private key.");
-        exit(-1);
+/// Decodes the private key that `bytes` encode into `sk`, the caller's key, so that it is not
+/// moved. The bytes are dropped, and so wiped, before this returns.
+fn load_sk(bytes: SecretBytes, sk: &mut Ed448PrivateKey) -> Result<(), CliError> {
+    let parsed = Ed448PrivateKey::from_bytes_out(bytes.ref_to_bytes(), sk);
+    drop(bytes);
+    parsed.map_err(|_| {
+        CliError::Error("couldn't parse the input as a 57-byte Ed448 private key.".to_string())
     })
 }
 
-fn parse_pk(bytes: &[u8]) -> Ed448PublicKey {
-    Ed448PublicKey::from_bytes(bytes).unwrap_or_else(|_| {
-        eprintln!("Error: couldn't parse the input as a valid Ed448 public key.");
-        exit(-1);
+fn parse_pk(bytes: &[u8]) -> Result<Ed448PublicKey, CliError> {
+    Ed448PublicKey::from_bytes(bytes).map_err(|_| {
+        CliError::Error("couldn't parse the input as a valid Ed448 public key.".to_string())
     })
 }

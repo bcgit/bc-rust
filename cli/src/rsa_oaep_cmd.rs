@@ -9,11 +9,11 @@
 
 use bouncycastle::core::traits::KeyPairGenerator;
 
+use crate::error::CliError;
 use crate::helpers::{
-    WriteError, decode_hex_arg, finish_stdout, read_input_file_or_stdin, read_required_file,
-    read_required_secret, read_secret_stdin, required_file, try_write_bytes_or_hex,
-    try_write_bytes_or_hex_to_file, try_write_stdout, write_bytes_or_hex,
-    write_bytes_or_hex_to_file, write_private_key, write_secret_bytes_or_hex,
+    decode_hex_arg, flush_stdout, read_input_file_or_stdin, read_required_file,
+    read_required_secret, read_secret_stdin, required_file, write_bytes_or_hex,
+    write_bytes_or_hex_to_file, write_private_key, write_secret_bytes_or_hex, write_stdout,
 };
 use bouncycastle::core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle::core::key_material::{KeyMaterialTrait, Secret};
@@ -27,7 +27,6 @@ use bouncycastle::modexp::rsa::{RSAKEMPrivateKey, RSAKEMPublicKey};
 use bouncycastle::modexp::rsa::{RSASigningSize, RSASize};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 /// The length of the key `encaps` draws and `decaps` expects.
 const KEM_KEY_LEN: usize = 32;
@@ -83,7 +82,8 @@ pub(crate) struct OaepArgs<'a> {
 fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     K: RSASigningSize
         + RSASize<
             Modulus = [u8; N],
@@ -93,126 +93,114 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     H: OAEPHash,
     M: OAEPHash,
 {
-    let label = args.label.as_ref().map(|l| decode_hex_arg(l, "label")).unwrap_or_default();
+    let label = match args.label {
+        Some(l) => decode_hex_arg(l, "label")?,
+        None => Vec::new(),
+    };
     let params = OAEPParams::<H, M, KEM_KEY_LEN>::new(&label);
     let load_pk = |bytes: Vec<u8>| {
-        RSAKEMPublicKey::<K>::from_bytes(&bytes).unwrap_or_else(|e| {
-            eprintln!(
-                "Error: couldn't parse the input as a valid {alg_name} public key (must be \
+        RSAKEMPublicKey::<K>::from_bytes(&bytes).map_err(|e| {
+            CliError::Error(format!(
+                "couldn't parse the input as a valid {alg_name} public key (must be \
                  exactly {PK_LEN} bytes): {e:?}"
-            );
-            exit(-1);
+            ))
         })
     };
-    // The key file's bytes go out of scope, and so are wiped, before a failure exits.
+    // The key file's bytes go out of scope, and so are wiped, before the result is looked at.
     let load_sk = || {
         let parsed = {
-            let bytes = read_required_secret(args.skfile, "skfile");
+            let bytes = read_required_secret(args.skfile, "skfile")?;
             RSAKEMPrivateKey::<K>::from_bytes(bytes.ref_to_bytes())
         };
-        parsed.unwrap_or_else(|e| {
-            eprintln!(
-                "Error: couldn't parse the input as a valid {alg_name} private key (must be \
+        parsed.map_err(|e| {
+            CliError::Error(format!(
+                "couldn't parse the input as a valid {alg_name} private key (must be \
                  exactly {SK_LEN} bytes): {e:?}"
-            );
-            exit(-1);
+            ))
         })
     };
     let load_ct = || {
-        let ct = read_input_file_or_stdin(args.ctfile);
-        <[u8; N]>::try_from(ct.as_slice()).unwrap_or_else(|_| {
-            eprintln!(
-                "Error: the ciphertext is {} bytes; an {alg_name} ciphertext is {N}.",
+        let ct = read_input_file_or_stdin(args.ctfile)?;
+        <[u8; N]>::try_from(ct.as_slice()).map_err(|_| {
+            CliError::Error(format!(
+                "the ciphertext is {} bytes; an {alg_name} ciphertext is {N}.",
                 ct.len()
-            );
-            exit(-1);
+            ))
         })
     };
 
     match args.action {
         RSAOAEPAction::Keygen => {
-            let pkfile = required_file(args.pkfile, "pkfile");
+            let pkfile = required_file(args.pkfile, "pkfile")?;
             let (pk, sk) = RSAKEMPrivateKey::<K>::generate(&mut HashDRBG_SHA512::new_from_os())
-                .unwrap_or_else(|e| {
-                    eprintln!("Error: {alg_name} key generation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = try_write_bytes_or_hex_to_file(&pk.encode(), pkfile, args.output_hex)
-                .and_then(|()| write_private_key(&sk, args.output_hex).map_err(WriteError::from));
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+                .map_err(|e| CliError::Error(format!("{alg_name} key generation failed: {e:?}")))?;
+            write_bytes_or_hex_to_file(&pk.encode(), pkfile, args.output_hex)?;
+            write_private_key(&sk, args.output_hex)?;
             drop(sk);
-            finish_stdout(written);
+            flush_stdout()
         }
         RSAOAEPAction::Encaps => {
-            let pk = load_pk(read_input_file_or_stdin(args.pkfile));
-            let (ct, key) =
-                pk.encaps(&mut HashDRBG_SHA512::new_from_os(), params).unwrap_or_else(|e| {
-                    eprintln!("Error: {alg_name} encapsulation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = match args.ctfile {
-                Some(ctfile) => try_write_bytes_or_hex_to_file(&ct, ctfile, args.output_hex)
-                    .and_then(|()| {
-                        write_secret_bytes_or_hex(key.ref_to_bytes(), args.output_hex)
-                            .map_err(WriteError::from)
-                    }),
-                None => try_write_bytes_or_hex(&ct, true)
-                    .and_then(|()| try_write_stdout(b"\n"))
-                    .and_then(|()| write_secret_bytes_or_hex(key.ref_to_bytes(), true))
-                    .map_err(WriteError::from),
-            };
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+            let pk = load_pk(read_input_file_or_stdin(args.pkfile)?)?;
+            let (ct, key) = pk
+                .encaps(&mut HashDRBG_SHA512::new_from_os(), params)
+                .map_err(|e| CliError::Error(format!("{alg_name} encapsulation failed: {e:?}")))?;
+            match args.ctfile {
+                Some(ctfile) => {
+                    write_bytes_or_hex_to_file(&ct, ctfile, args.output_hex)?;
+                    write_secret_bytes_or_hex(key.ref_to_bytes(), args.output_hex)?;
+                }
+                None => {
+                    write_bytes_or_hex(&ct, true)?;
+                    write_stdout(b"\n")?;
+                    write_secret_bytes_or_hex(key.ref_to_bytes(), true)?;
+                }
+            }
             drop(key);
-            finish_stdout(written);
+            flush_stdout()
         }
         RSAOAEPAction::Decaps => {
-            let ct = load_ct();
-            // `exit` runs no destructors, so the key is dropped before the result is looked at.
+            let ct = load_ct()?;
+            // The key is dropped before the result is looked at.
             let key = {
-                let sk = load_sk();
+                let sk = load_sk()?;
                 sk.decaps(&ct, params)
             };
-            let key = key.unwrap_or_else(|_| {
-                eprintln!("Error: {alg_name} decryption failed.");
-                exit(-1);
-            });
-            let written = write_secret_bytes_or_hex(key.ref_to_bytes(), args.output_hex);
+            let key = key.map_err(|_| CliError::Error(format!("{alg_name} decryption failed.")))?;
+            write_secret_bytes_or_hex(key.ref_to_bytes(), args.output_hex)?;
             drop(key);
-            finish_stdout(written);
+            flush_stdout()
         }
         RSAOAEPAction::Transport => {
             // stdin carries the key, so the public key must come from its file.
-            let pk = load_pk(read_required_file(args.pkfile, "pkfile"));
+            let pk = load_pk(read_required_file(args.pkfile, "pkfile")?)?;
             let ct = {
-                let key = read_secret_stdin();
+                let key = read_secret_stdin()?;
                 pk.transport(&mut HashDRBG_SHA512::new_from_os(), params, &key)
             };
-            let ct = ct.unwrap_or_else(|e| {
-                eprintln!(
-                    "Error: {alg_name} key transport failed (the key may be at most {} bytes): {e:?}",
+            let ct = ct.map_err(|e| {
+                CliError::Error(format!(
+                    "{alg_name} key transport failed (the key may be at most {} bytes): {e:?}",
                     pk.max_key_len(params)
-                );
-                exit(-1);
-            });
+                ))
+            })?;
             match args.ctfile {
                 Some(ctfile) => write_bytes_or_hex_to_file(&ct, ctfile, args.output_hex),
                 None => write_bytes_or_hex(&ct, args.output_hex),
             }
         }
         RSAOAEPAction::Recover => {
-            let ct = load_ct();
+            let ct = load_ct()?;
             let mut key = Secret::<[u8; 1024]>::new();
             let result = {
-                let sk = load_sk();
+                let sk = load_sk()?;
                 sk.recover_out(&ct, params, &mut key)
             };
             let Ok(len) = result else {
-                eprintln!("Error: {alg_name} decryption failed.");
-                exit(-1);
+                return Err(CliError::Error(format!("{alg_name} decryption failed.")));
             };
-            let written = write_secret_bytes_or_hex(&key[..len], args.output_hex);
+            write_secret_bytes_or_hex(&key[..len], args.output_hex)?;
             drop(key);
-            finish_stdout(written);
+            flush_stdout()
         }
     }
 }
@@ -221,7 +209,8 @@ fn run<K, H, M, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
 fn with_mgf<K, H, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     K: RSASigningSize
         + RSASize<
             Modulus = [u8; N],
@@ -245,7 +234,8 @@ fn with_mgf<K, H, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
 fn with_hash<K, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     args: &OaepArgs,
     alg_name: &str,
-) where
+) -> Result<(), CliError>
+where
     K: RSASigningSize
         + RSASize<
             Modulus = [u8; N],
@@ -264,26 +254,26 @@ fn with_hash<K, const N: usize, const PK_LEN: usize, const SK_LEN: usize>(
     }
 }
 
-pub(crate) fn rsa_oaep_2048_cmd(args: &OaepArgs) {
+pub(crate) fn rsa_oaep_2048_cmd(args: &OaepArgs) -> Result<(), CliError> {
     with_hash::<RSA2048, { RSA2048::K_LEN }, { RSA2048::PK_LEN }, { RSA2048::SK_LEN }>(
         args, "RSAES-OAEP-2048",
-    );
+    )
 }
 
-pub(crate) fn rsa_oaep_3072_cmd(args: &OaepArgs) {
+pub(crate) fn rsa_oaep_3072_cmd(args: &OaepArgs) -> Result<(), CliError> {
     with_hash::<RSA3072, { RSA3072::K_LEN }, { RSA3072::PK_LEN }, { RSA3072::SK_LEN }>(
         args, "RSAES-OAEP-3072",
-    );
+    )
 }
 
-pub(crate) fn rsa_oaep_4096_cmd(args: &OaepArgs) {
+pub(crate) fn rsa_oaep_4096_cmd(args: &OaepArgs) -> Result<(), CliError> {
     with_hash::<RSA4096, { RSA4096::K_LEN }, { RSA4096::PK_LEN }, { RSA4096::SK_LEN }>(
         args, "RSAES-OAEP-4096",
-    );
+    )
 }
 
-pub(crate) fn rsa_oaep_8192_cmd(args: &OaepArgs) {
+pub(crate) fn rsa_oaep_8192_cmd(args: &OaepArgs) -> Result<(), CliError> {
     with_hash::<RSA8192, { RSA8192::K_LEN }, { RSA8192::PK_LEN }, { RSA8192::SK_LEN }>(
         args, "RSAES-OAEP-8192",
-    );
+    )
 }

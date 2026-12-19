@@ -13,6 +13,7 @@
 //! some other means. A supplied nonce must never repeat under one key: the keystream would repeat
 //! with it.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode};
 use bouncycastle::symmetric::chacha20::{ChaCha20Key, KEY_LEN, NONCE_LEN};
@@ -24,11 +25,11 @@ pub(crate) fn chacha20_cmd(
     iv: &Option<String>,
     iv_file: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     run_stream_mode::<AsNonce, _, KEY_LEN, NONCE_LEN>(
         action,
-        &load_key_object::<ChaCha20Key, KEY_LEN>(key, key_file, "ChaCha20"),
-        load_iv::<NONCE_LEN>(iv, iv_file),
+        &load_key_object::<ChaCha20Key, KEY_LEN>(key, key_file, "ChaCha20")?,
+        load_iv::<NONCE_LEN>(iv, iv_file)?,
         output_hex,
-    );
+    )
 }

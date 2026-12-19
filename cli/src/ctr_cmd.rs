@@ -36,6 +36,7 @@
 //! reproducing published vectors and for formats that carry the nonce themselves; with them, its
 //! uniqueness under the key is the caller's to keep.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
@@ -58,15 +59,16 @@ pub(crate) fn ctr_cmd<P, const KEY_LEN: usize>(
     iv_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     run::<_, KEY_LEN>(
         action,
-        &load_key_object::<BlockCipherKey<P, CTR<CTR_NONCE_LEN>>, KEY_LEN>(key, key_file, alg),
-        load_iv::<CTR_NONCE_LEN>(iv, iv_file),
+        &load_key_object::<BlockCipherKey<P, CTR<CTR_NONCE_LEN>>, KEY_LEN>(key, key_file, alg)?,
+        load_iv::<CTR_NONCE_LEN>(iv, iv_file)?,
         output_hex,
-    );
+    )
 }
 
 /// Dispatches to the shared streaming loops with `CTRWorker` filled in as the mode.
@@ -75,7 +77,8 @@ fn run<'k, K, const KEY_LEN: usize>(
     key: &'k K,
     iv: Option<[u8; CTR_NONCE_LEN]>,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: SymmetricNonceEncryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>
         + SymmetricDecryptionKey<KEY_LEN, CTR_NONCE_LEN, 0>,
     K::Encryptor<'k>: StreamCipherEncryptor<CTR_NONCE_LEN>,

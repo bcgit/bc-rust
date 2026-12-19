@@ -2,13 +2,13 @@
 //! a salt and the cost parameters N, r and p. The password comes from a file or from stdin,
 //! never from the command line, as for `pbkdf2`.
 
+use crate::error::CliError;
 use crate::helpers::{
-    decode_hex_arg, finish_stdout, read_input_file, read_secret_file_or_stdin,
+    decode_hex_arg, flush_stdout, read_input_file, read_secret_file_or_stdin,
     write_secret_bytes_or_hex,
 };
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle::digest::scrypt::{Scrypt, ScryptParams};
-use std::process::exit;
 
 /// The most key one invocation produces: the other KDF commands' bound.
 const MAX_OUT_LEN: usize = 255 * 64;
@@ -24,51 +24,42 @@ pub(crate) fn scrypt_cmd(
     salt_file: &Option<String>,
     len: usize,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     // The salt is public; from a file or hex on the command line, the file winning.
     let salt = match (salt_file, salt) {
-        (Some(file), _) => read_input_file(file),
-        (None, Some(hex_str)) => decode_hex_arg(hex_str, "salt"),
+        (Some(file), _) => read_input_file(file)?,
+        (None, Some(hex_str)) => decode_hex_arg(hex_str, "salt")?,
         (None, None) => {
-            eprintln!("Error: either `--salt` or `--salt-file` must be supplied.");
-            exit(-1);
+            return Err(CliError::Error(
+                "either `--salt` or `--salt-file` must be supplied.".to_string(),
+            ));
         }
     };
     if len > MAX_OUT_LEN {
-        eprintln!("Error: --len must be at most {MAX_OUT_LEN}.");
-        exit(-1);
+        return Err(CliError::Error(format!("--len must be at most {MAX_OUT_LEN}.")));
     }
-    let params = match ScryptParams::new(log2_n, r, p) {
-        Ok(params) => params,
-        Err(e) => {
-            eprintln!("Error: the scrypt parameters are not valid: {e:?}");
-            exit(-1);
-        }
-    };
+    let params = ScryptParams::new(log2_n, r, p)
+        .map_err(|e| CliError::Error(format!("the scrypt parameters are not valid: {e:?}")))?;
     let max_work_len = max_memory_mib.saturating_mul(1024 * 1024);
     if params.work_len() > max_work_len {
-        eprintln!(
-            "Error: these parameters need {} bytes of working memory, more than --max-memory allows ({max_memory_mib} MiB).",
+        return Err(CliError::Error(format!(
+            "these parameters need {} bytes of working memory, more than --max-memory allows ({max_memory_mib} MiB).",
             params.work_len()
-        );
-        exit(-1);
+        )));
     }
     // The password's bytes as they are, a trailing newline included: the function takes octets.
-    let password = read_secret_file_or_stdin(password_file);
+    let password = read_secret_file_or_stdin(password_file)?;
     if password.key_len() == 0 {
-        eprintln!("Error: the password is empty.");
-        exit(-1);
+        return Err(CliError::Error("the password is empty.".to_string()));
     }
 
     let kdf = Scrypt::new(params).with_max_work_len(max_work_len);
     let mut out_key = KeyMaterial::<MAX_OUT_LEN>::new();
     if let Err(e) = kdf.derive_key_out(&password, &salt, len, &mut out_key) {
-        eprintln!("Error: key derivation failed: {e:?}");
-        exit(-1);
+        return Err(CliError::Error(format!("key derivation failed: {e:?}")));
     }
-    let written = write_secret_bytes_or_hex(out_key.ref_to_bytes(), output_hex);
-    // `exit` runs no destructors, so the secrets are dropped before a failed write exits.
+    write_secret_bytes_or_hex(out_key.ref_to_bytes(), output_hex)?;
     drop(out_key);
     drop(password);
-    finish_stdout(written);
+    flush_stdout()
 }

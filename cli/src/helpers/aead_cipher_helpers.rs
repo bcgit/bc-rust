@@ -39,6 +39,7 @@
 //! decoder skips) would be authenticated as its decoding, and the tag would not verify against any
 //! other implementation given the same file.
 
+use crate::error::CliError;
 use crate::helpers::{
     decode_hex_arg, flush_stdout, read_input_file, write_bytes_or_hex, write_stdout,
 };
@@ -48,7 +49,6 @@ use bouncycastle::core::traits::{
 };
 use std::io;
 use std::io::{Read, Write};
-use std::process::exit;
 
 /// Bytes read from stdin per call. GCM has no batching advantage from a larger chunk the way CTR's
 /// four-block path does, so this matches the other streaming commands' 1 KiB rather than needing
@@ -57,11 +57,11 @@ const CHUNK_LEN: usize = 1024;
 
 /// Loads the additional authenticated data from `--aad` (hex) or `--aad-file` (raw bytes; hex
 /// with `--hex-input`). Empty if neither is given: AAD is optional, unlike the key.
-pub fn load_aad(aad: &Option<String>, aad_file: &Option<String>) -> Vec<u8> {
+pub fn load_aad(aad: &Option<String>, aad_file: &Option<String>) -> Result<Vec<u8>, CliError> {
     match (aad_file, aad) {
         (Some(path), _) => read_input_file(path),
         (None, Some(hex_str)) => decode_hex_arg(hex_str, "aad"),
-        (None, None) => Vec::new(),
+        (None, None) => Ok(Vec::new()),
     }
 }
 
@@ -78,7 +78,8 @@ pub fn encrypt_aead<
     nonce: Option<[u8; NONCE_LEN]>,
     aad: &[u8],
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
     let mut enc = match nonce {
@@ -86,48 +87,41 @@ pub fn encrypt_aead<
         None => {
             let (nonce, enc) = key
                 .create_encryptor(&mut bouncycastle::rng::HashDRBG_SHA512::new_from_os())
-                .unwrap_or_else(|e| {
-                    eprintln!("Error: couldn't start encryption: {e:?}");
-                    exit(-1);
-                });
-            write_bytes_or_hex(&nonce, output_hex);
+                .map_err(|e| CliError::Error(format!("couldn't start encryption: {e:?}")))?;
+            write_bytes_or_hex(&nonce, output_hex)?;
             enc
         }
     };
 
-    enc.do_update_aad(aad).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't absorb the additional authenticated data: {e:?}");
-        exit(-1);
-    });
+    enc.do_update_aad(aad).map_err(|e| {
+        CliError::Error(format!("couldn't absorb the additional authenticated data: {e:?}"))
+    })?;
 
     let mut buf = [0u8; CHUNK_LEN];
     let mut out = [0u8; CHUNK_LEN];
     loop {
-        let n = io::stdin().read(&mut buf).unwrap_or_else(|e| {
-            eprintln!("Error: failed to read from stdin: {e}");
-            exit(-1);
-        });
+        let n = io::stdin()
+            .read(&mut buf)
+            .map_err(|e| CliError::Error(format!("failed to read from stdin: {e}")))?;
         if n == 0 {
             break;
         }
         // The AEADs here hold nothing back on encryption, so `out` (as long as `buf`) always has
         // room; one that did would get `OutputBufferTooSmall` below, not a truncated output.
-        let written = enc.do_encrypt_out(&buf[..n], &mut out).unwrap_or_else(|e| {
-            eprintln!("Error: encryption failed: {e:?}");
-            exit(-1);
-        });
-        write_bytes_or_hex(&out[..written], output_hex);
+        let written = enc
+            .do_encrypt_out(&buf[..n], &mut out)
+            .map_err(|e| CliError::Error(format!("encryption failed: {e:?}")))?;
+        write_bytes_or_hex(&out[..written], output_hex)?;
     }
 
     // The detached final returns whatever ciphertext was held back (none, for the AEADs here)
     // and the tag, written last.
-    let (last, tag) = enc.do_encrypt_final_detached().unwrap_or_else(|e| {
-        eprintln!("Error: encryption failed: {e:?}");
-        exit(-1);
-    });
-    write_bytes_or_hex(&last, output_hex);
-    write_bytes_or_hex(&tag, output_hex);
-    finish(output_hex);
+    let (last, tag) = enc
+        .do_encrypt_final_detached()
+        .map_err(|e| CliError::Error(format!("encryption failed: {e:?}")))?;
+    write_bytes_or_hex(&last, output_hex)?;
+    write_bytes_or_hex(&tag, output_hex)?;
+    finish(output_hex)
 }
 
 /// Decrypts stdin to stdout under any AEAD key: takes the nonce from `nonce` or else reads it
@@ -145,65 +139,63 @@ pub fn decrypt_aead<
     nonce: Option<[u8; NONCE_LEN]>,
     aad: &[u8],
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, FINAL_LEN>,
 {
-    let nonce = nonce.unwrap_or_else(|| {
-        let mut nonce = [0u8; NONCE_LEN];
-        if let Err(e) = io::stdin().read_exact(&mut nonce) {
-            eprintln!(
-                "Error: input too short to contain the {NONCE_LEN}-byte IV that `encrypt` writes \
-                 first ({e}). If the IV is held separately, pass it with --iv."
-            );
-            exit(-1);
+    let nonce = match nonce {
+        Some(nonce) => nonce,
+        None => {
+            let mut nonce = [0u8; NONCE_LEN];
+            if let Err(e) = io::stdin().read_exact(&mut nonce) {
+                return Err(CliError::Error(format!(
+                    "input too short to contain the {NONCE_LEN}-byte IV that `encrypt` writes \
+                     first ({e}). If the IV is held separately, pass it with --iv."
+                )));
+            }
+            nonce
         }
-        nonce
-    });
+    };
 
     let mut dec = key.create_decryptor(&nonce);
-    dec.do_update_aad(aad).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't absorb the additional authenticated data: {e:?}");
-        exit(-1);
-    });
+    dec.do_update_aad(aad).map_err(|e| {
+        CliError::Error(format!("couldn't absorb the additional authenticated data: {e:?}"))
+    })?;
 
     let mut buf = [0u8; CHUNK_LEN];
     loop {
-        let n = io::stdin().read(&mut buf).unwrap_or_else(|e| {
-            eprintln!("Error: failed to read from stdin: {e}");
-            exit(-1);
-        });
+        let n = io::stdin()
+            .read(&mut buf)
+            .map_err(|e| CliError::Error(format!("failed to read from stdin: {e}")))?;
         if n == 0 {
             break;
         }
         let out_len = dec.do_decrypt_out_len(n);
         let mut out = vec![0u8; out_len];
-        dec.do_decrypt_out(&buf[..n], &mut out).unwrap_or_else(|e| {
-            eprintln!("Error: decryption failed: {e:?}");
-            exit(-1);
-        });
-        write_bytes_or_hex(&out, output_hex);
+        dec.do_decrypt_out(&buf[..n], &mut out)
+            .map_err(|e| CliError::Error(format!("decryption failed: {e:?}")))?;
+        write_bytes_or_hex(&out, output_hex)?;
     }
 
     let mut last = [0u8; FINAL_LEN];
     match dec.do_decrypt_final_out(&mut last) {
         // Any plaintext still held back (none, for the AEADs here: the held bytes are the tag).
-        Ok(last_len) => write_bytes_or_hex(&last[..last_len], output_hex),
+        Ok(last_len) => write_bytes_or_hex(&last[..last_len], output_hex)?,
         Err(e) => {
             // Whatever plaintext was already written above stands; the exit code is the signal a
             // script must check (see the module docs).
             io::stdout().flush().ok();
-            eprintln!("Error: authentication failed: {e:?}");
-            exit(-1);
+            return Err(CliError::Error(format!("authentication failed: {e:?}")));
         }
     }
 
-    finish(output_hex);
+    finish(output_hex)
 }
 
 /// Flushes stdout, and adds the trailing newline the hex-output commands all emit.
-fn finish(output_hex: bool) {
+fn finish(output_hex: bool) -> Result<(), CliError> {
     if output_hex {
-        write_stdout(b"\n");
+        write_stdout(b"\n")?;
     }
-    flush_stdout();
+    flush_stdout()
 }

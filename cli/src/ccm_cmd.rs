@@ -47,8 +47,6 @@
 //!
 //! The output layout is Sec 6.1 step 8's own: `ciphertext || tag`.
 
-use std::process::exit;
-
 use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::ElectronicCodeBook;
 use bouncycastle::core::key_material::KeyMaterial;
@@ -57,6 +55,7 @@ use bouncycastle::symmetric::BlockCipherKey;
 use bouncycastle::symmetric::modes::CCM;
 use bouncycastle::symmetric::modes::ModeNames;
 
+use crate::error::CliError;
 use crate::helpers;
 use crate::helpers::block_mode_helpers::{CipherDirection, key_object, load_key};
 
@@ -75,12 +74,13 @@ pub(crate) fn ccm_cmd<P, const KEY_LEN: usize>(
     tag_len: usize,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     run::<P, KEY_LEN>(
         action,
-        &load_key::<KEY_LEN>(key, key_file, alg),
+        &load_key::<KEY_LEN>(key, key_file, alg)?,
         nonce,
         nonce_file,
         aad,
@@ -88,7 +88,7 @@ pub(crate) fn ccm_cmd<P, const KEY_LEN: usize>(
         tag_len,
         output_hex,
         alg,
-    );
+    )
 }
 
 /// Loads the nonce from `--nonce` (hex) or `--nonce-file` (raw bytes, exactly as they are).
@@ -107,9 +107,9 @@ pub(crate) fn ccm_cmd<P, const KEY_LEN: usize>(
 /// written with `echo` rather than `echo -n` is accepted as a *different*, 13-byte nonce, and the
 /// only symptom is a failed tag check on the other side. That case is warned about on stderr so it
 /// is not a silent one; the bytes are still used exactly as they are.
-fn load_nonce(nonce: &Option<String>, nonce_file: &Option<String>) -> Vec<u8> {
+fn load_nonce(nonce: &Option<String>, nonce_file: &Option<String>) -> Result<Vec<u8>, CliError> {
     let bytes = if let Some(file) = nonce_file {
-        let bytes = helpers::read_input_file(file);
+        let bytes = helpers::read_input_file(file)?;
         if !helpers::hex_input() && bytes.last() == Some(&b'\n') {
             eprintln!(
                 "Warning: nonce file '{file}' ends with a newline byte (0x0a), which is used as \
@@ -122,31 +122,32 @@ fn load_nonce(nonce: &Option<String>, nonce_file: &Option<String>) -> Vec<u8> {
         }
         bytes
     } else if let Some(v) = nonce {
-        helpers::decode_hex_arg(v, "nonce")
+        helpers::decode_hex_arg(v, "nonce")?
     } else {
-        eprintln!("Error: --nonce or --nonce-file must be supplied. CCM has no generated nonce;");
-        eprintln!("       see the subcommand help for why, and for the uniqueness requirement.");
-        exit(-1)
+        return Err(CliError::Error(
+            "--nonce or --nonce-file must be supplied. CCM has no generated nonce;\n       see \
+             the subcommand help for why, and for the uniqueness requirement."
+                .to_string(),
+        ));
     };
 
     // Appendix A.1: "n is an element of {7, 8, 9, 10, 11, 12, 13}".
     if !(7..=13).contains(&bytes.len()) {
-        eprintln!(
-            "Error: nonce is {} bytes; CCM requires 7 to 13 (SP 800-38C Appendix A.1).",
+        return Err(CliError::Error(format!(
+            "nonce is {} bytes; CCM requires 7 to 13 (SP 800-38C Appendix A.1).",
             bytes.len()
-        );
-        exit(-1)
+        )));
     }
-    bytes
+    Ok(bytes)
 }
 
 /// Loads the AAD from `--aad-file` (raw bytes, never hex-decoded) or `--aad` (hex); the file wins
 /// if both are given, as for `aes*-gcm`. Empty if neither is given.
-fn load_aad(aad: &Option<String>, aad_file: &Option<String>) -> Vec<u8> {
+fn load_aad(aad: &Option<String>, aad_file: &Option<String>) -> Result<Vec<u8>, CliError> {
     match (aad_file, aad) {
         (Some(path), _) => helpers::read_input_file(path),
         (None, Some(v)) => helpers::decode_hex_arg(v, "aad"),
-        (None, None) => Vec::new(),
+        (None, None) => Ok(Vec::new()),
     }
 }
 
@@ -167,23 +168,23 @@ fn run<P, const KEY_LEN: usize>(
     tag_len: usize,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     // Reject this before opening nonce/AAD files or waiting for stdin. Appendix A.1: "t is an
     // element of {4, 6, 8, 10, 12, 14, 16}".
     if !matches!(tag_len, 4 | 6 | 8 | 10 | 12 | 14 | 16) {
-        eprintln!(
-            "Error: --tag-len is {tag_len}; CCM requires one of 4, 6, 8, 10, 12, 14, 16 \
+        return Err(CliError::Error(format!(
+            "--tag-len is {tag_len}; CCM requires one of 4, 6, 8, 10, 12, 14, 16 \
              (SP 800-38C Appendix A.1)."
-        );
-        exit(-1)
+        )));
     }
 
-    let nonce_bytes = load_nonce(nonce, nonce_file);
-    let aad = load_aad(aad, aad_file);
+    let nonce_bytes = load_nonce(nonce, nonce_file)?;
+    let aad = load_aad(aad, aad_file)?;
     // See the module docs on why this is not a streaming command.
-    let input = helpers::read_stdin_all();
+    let input = helpers::read_stdin_all()?;
     let encrypt = matches!(action, CipherDirection::Encrypt);
 
     macro_rules! with_tag_len {
@@ -225,29 +226,23 @@ fn run<P, const KEY_LEN: usize>(
         11 => with_tag_len!(11),
         12 => with_tag_len!(12),
         13 => with_tag_len!(13),
-        other => {
-            eprintln!("Error: nonce is {other} bytes; CCM requires 7 to 13.");
-            exit(-1)
-        }
+        other => Err(CliError::Error(format!("nonce is {other} bytes; CCM requires 7 to 13."))),
     }
 }
 
-/// Reports the one-shots' refusal of a payload past the `q` limit and exits.
+/// The error for the one-shots' refusal of a payload past the `q` limit.
 ///
 /// The only [`SymmetricCipherError::GenericError`] they can return is that limit: A.1's
 /// `p < 2^8q`, where `q = 15 - n`. Both directions hit it -- the decrypt side on the input minus
 /// its tag -- so both report it here, with the numbers, since the fix is a shorter nonce.
-fn payload_past_the_q_limit<const NONCE_LEN: usize>(msg: &str, payload_len: usize) -> ! {
+fn payload_past_the_q_limit<const NONCE_LEN: usize>(msg: &str, payload_len: usize) -> CliError {
     let q = 15 - NONCE_LEN;
     // `2^8q - 1`; at n = 7, q = 8 and the limit is every u64.
     let limit = if q >= 8 { u64::MAX } else { (1u64 << (8 * q)) - 1 };
-    eprintln!("Error: {msg}");
-    eprintln!(
-        "       Payload is {payload_len} bytes; with a {NONCE_LEN}-byte nonce, q = {q} and the \
-         limit is {limit} bytes."
-    );
-    eprintln!("       Use a shorter nonce for a larger payload.");
-    exit(-1)
+    CliError::Error(format!(
+        "{msg}\n       Payload is {payload_len} bytes; with a {NONCE_LEN}-byte nonce, q = {q} and \
+         the limit is {limit} bytes.\n       Use a shorter nonce for a larger payload."
+    ))
 }
 
 /// One fully-instantiated CCM run.
@@ -264,67 +259,58 @@ fn go<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>(
     encrypt: bool,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     // `run` dispatched on this exact length, so the conversion cannot fail.
     let Ok(nonce) = <[u8; NONCE_LEN]>::try_from(nonce_bytes) else {
-        eprintln!("Error: internal nonce length mismatch.");
-        exit(-1)
+        return Err(CliError::Error("internal nonce length mismatch.".to_string()));
     };
     // `load_key` has already checked the length and type, so this is the schedule expansion.
     let key = key_object::<BlockCipherKey<P, CCM<NONCE_LEN, TAG_LEN>>, KEY_LEN>(key)
-        .unwrap_or_else(|e| {
-            eprintln!("Error: {alg}-CCM key is not usable: {e:?}");
-            exit(-1)
-        });
+        .map_err(|e| CliError::Error(format!("{alg}-CCM key is not usable: {e:?}")))?;
 
     if encrypt {
         match key.encrypt_detached_inplace_nonce(&nonce, aad, &mut input) {
             Ok((_, tag)) => {
-                helpers::write_bytes_or_hex(&input, output_hex);
-                helpers::write_bytes_or_hex(&tag, output_hex);
+                helpers::write_bytes_or_hex(&input, output_hex)?;
+                helpers::write_bytes_or_hex(&tag, output_hex)?;
                 if output_hex {
-                    crate::helpers::write_stdout(b"\n");
+                    crate::helpers::write_stdout(b"\n")?;
                 }
+                Ok(())
             }
             Err(SymmetricCipherError::GenericError(msg)) => {
-                payload_past_the_q_limit::<NONCE_LEN>(msg, input.len())
+                Err(payload_past_the_q_limit::<NONCE_LEN>(msg, input.len()))
             }
-            Err(e) => {
-                eprintln!("Error: {alg}-CCM encryption failed: {e:?}");
-                exit(-1)
-            }
+            Err(e) => Err(CliError::Error(format!("{alg}-CCM encryption failed: {e:?}"))),
         }
     } else {
         // `split_last_chunk_mut` is `None` exactly when there is no room for a `TAG_LEN`-byte tag,
         // the same octet-level test (and the same allowance for an empty payload plus its tag)
         // as Sec 6.2 step 1.
         let Some((data, tag)) = input.split_last_chunk_mut::<TAG_LEN>() else {
-            eprintln!(
-                "Error: input is {} bytes, shorter than the {TAG_LEN}-byte tag it must end with.",
+            return Err(CliError::Error(format!(
+                "input is {} bytes, shorter than the {TAG_LEN}-byte tag it must end with.",
                 input.len()
-            );
-            exit(-1)
+            )));
         };
         match key.decrypt_detached_inplace(&nonce, aad, data, tag) {
             Ok(_) => {
-                helpers::write_bytes_or_hex(data, output_hex);
+                helpers::write_bytes_or_hex(data, output_hex)?;
                 if output_hex {
-                    crate::helpers::write_stdout(b"\n");
+                    crate::helpers::write_stdout(b"\n")?;
                 }
+                Ok(())
             }
-            Err(SymmetricCipherError::AEADTagCheckFailed) => {
-                eprintln!("Error: {alg}-CCM authentication failed; the input is not authentic.");
-                exit(-1)
-            }
+            Err(SymmetricCipherError::AEADTagCheckFailed) => Err(CliError::Error(format!(
+                "{alg}-CCM authentication failed; the input is not authentic."
+            ))),
             Err(SymmetricCipherError::GenericError(msg)) => {
-                payload_past_the_q_limit::<NONCE_LEN>(msg, data.len())
+                Err(payload_past_the_q_limit::<NONCE_LEN>(msg, data.len()))
             }
-            Err(e) => {
-                eprintln!("Error: {alg}-CCM decryption failed: {e:?}");
-                exit(-1)
-            }
+            Err(e) => Err(CliError::Error(format!("{alg}-CCM decryption failed: {e:?}"))),
         }
     }
 }

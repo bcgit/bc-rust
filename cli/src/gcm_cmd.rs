@@ -15,6 +15,7 @@
 //! matters more here than in the other modes, since a repeated GCM IV also lets an attacker
 //! recover the hash subkey (Appendix A).
 
+use crate::error::CliError;
 use crate::helpers::aead_cipher_helpers::{decrypt_aead, encrypt_aead, load_aad};
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
@@ -36,16 +37,17 @@ pub(crate) fn gcm_cmd<P, const KEY_LEN: usize>(
     aad_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, 16> + ModeNames + Clone,
 {
     run::<BlockCipherKey<P, GCM>, KEY_LEN>(
         action,
-        &load_key_object::<_, KEY_LEN>(key, key_file, alg),
-        load_iv::<GCM_NONCE_LEN>(iv, iv_file),
-        &load_aad(aad, aad_file),
+        &load_key_object::<_, KEY_LEN>(key, key_file, alg)?,
+        load_iv::<GCM_NONCE_LEN>(iv, iv_file)?,
+        &load_aad(aad, aad_file)?,
         output_hex,
-    );
+    )
 }
 
 /// Dispatches to the shared AEAD streaming loops with `GCMWorker`'s 128-bit tag.
@@ -55,7 +57,8 @@ fn run<K, const KEY_LEN: usize>(
     nonce: Option<[u8; 12]>,
     aad: &[u8],
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: AEADEncryptionKey<KEY_LEN, 12, 16, 16> + AEADDecryptionKey<KEY_LEN, 12, 16, 16>,
 {
     match action {

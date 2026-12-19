@@ -4,9 +4,10 @@
 
 use bouncycastle::core::traits::KeyPairGenerator;
 
+use crate::error::CliError;
 use crate::helpers::kem_helpers::{decaps_cmd, encaps_cmd};
 use crate::helpers::{
-    finish_stdout, println_stdout, read_required_file, read_secret_file_or_stdin,
+    flush_stdout, println_stdout, read_required_file, read_secret_file_or_stdin,
     write_bytes_or_hex, write_private_key, write_secret_bytes_or_hex,
 };
 use bouncycastle::core::agreement_key::AgreementKey;
@@ -18,7 +19,6 @@ use bouncycastle::ec::x448::{
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug)]
 pub(crate) enum X448Action {
@@ -42,92 +42,76 @@ pub(crate) fn x448_cmd(
     pkfile: &Option<String>,
     ctfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     match action {
         X448Action::Keygen => {
             // The scalar is drawn straight into this key, never moved.
             let mut sk = X448PrivateKey::zeroized();
             X448PrivateKey::generate_out(&mut HashDRBG_SHA512::new_from_os(), &mut sk)
-                .unwrap_or_else(|e| {
-                    eprintln!("Error: key generation failed: {e:?}");
-                    exit(-1);
-                });
-            let written = write_private_key(&sk, output_hex);
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+                .map_err(|e| CliError::Error(format!("key generation failed: {e:?}")))?;
+            write_private_key(&sk, output_hex)?;
             drop(sk);
-            finish_stdout(written);
+            flush_stdout()
         }
         X448Action::PkFromSk => {
-            // The private key is dropped before the write, which ends the process on a closed
-            // pipe.
+            // The private key is dropped before the public key is written.
             let pk = {
                 let mut sk = X448PrivateKey::zeroized();
-                load_sk(skfile, &mut sk);
+                load_sk(skfile, &mut sk)?;
                 // A decoded key is filled, so it has a public key.
                 sk.pub_key().unwrap()
             };
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         X448Action::CheckConsistency => {
-            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
-            // The private key is dropped, and so wiped, before either branch exits.
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile")?)?;
+            // The private key is dropped, and so wiped, before the result is reported.
             let matches = {
                 let mut sk = X448PrivateKey::zeroized();
-                load_sk(skfile, &mut sk);
+                load_sk(skfile, &mut sk)?;
                 keypair_consistency_check(&pk, &sk).is_ok()
             };
             if matches {
-                println_stdout("SUCCESS: pk and sk match.");
+                println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("FAILURE: pk and sk do not match.");
-                exit(-1);
+                Err(CliError::Verbatim("FAILURE: pk and sk do not match.".to_string()))
             }
         }
         X448Action::Agree => {
-            let pk = parse_pk(&read_required_file(pkfile, "pkfile"));
-            // `exit` runs no destructors, so the key is dropped before the result is looked at.
+            let pk = parse_pk(&read_required_file(pkfile, "pkfile")?)?;
+            // The key is dropped before the result is looked at.
             let z = {
                 let mut sk = X448PrivateKey::zeroized();
-                load_sk(skfile, &mut sk);
+                load_sk(skfile, &mut sk)?;
                 sk.agree(&pk, RawSharedSecret)
             };
-            let z = z.unwrap_or_else(|e| {
-                eprintln!("Error: key agreement failed: {e:?}");
-                exit(-1);
-            });
-            let written = write_secret_bytes_or_hex(z.ref_to_bytes(), output_hex);
+            let z = z.map_err(|e| CliError::Error(format!("key agreement failed: {e:?}")))?;
+            write_secret_bytes_or_hex(z.ref_to_bytes(), output_hex)?;
             drop(z);
-            finish_stdout(written);
+            flush_stdout()
         }
-        X448Action::Encaps => {
-            encaps_cmd::<X448PublicKey, PK_LEN, PK_LEN, DHKEM_SS_LEN>(
-                pkfile, ctfile, output_hex, "X448",
-            );
-        }
-        X448Action::Decaps => {
-            decaps_cmd::<X448PrivateKey, SK_LEN, PK_LEN, DHKEM_SS_LEN>(
-                skfile, ctfile, output_hex, "X448",
-            );
-        }
+        X448Action::Encaps => encaps_cmd::<X448PublicKey, PK_LEN, PK_LEN, DHKEM_SS_LEN>(
+            pkfile, ctfile, output_hex, "X448",
+        ),
+        X448Action::Decaps => decaps_cmd::<X448PrivateKey, SK_LEN, PK_LEN, DHKEM_SS_LEN>(
+            skfile, ctfile, output_hex, "X448",
+        ),
     }
 }
 
-/// The private key in `--skfile`, or on stdin.
-fn load_sk(skfile: &Option<String>, sk: &mut X448PrivateKey) {
-    let parsed = {
-        // The bytes go out of scope, and so are wiped, before a failure exits.
-        let bytes = read_secret_file_or_stdin(skfile);
-        X448PrivateKey::from_bytes_out(bytes.ref_to_bytes(), sk)
-    };
-    parsed.unwrap_or_else(|_| {
-        eprintln!("Error: couldn't parse the input as a 56-byte X448 private key.");
-        exit(-1);
+/// Decodes the private key in `--skfile`, or on stdin, into `sk`, the caller's key, so that it
+/// is not moved. The bytes are dropped, and so wiped, before this returns.
+fn load_sk(skfile: &Option<String>, sk: &mut X448PrivateKey) -> Result<(), CliError> {
+    let bytes = read_secret_file_or_stdin(skfile)?;
+    let parsed = X448PrivateKey::from_bytes_out(bytes.ref_to_bytes(), sk);
+    drop(bytes);
+    parsed.map_err(|_| {
+        CliError::Error("couldn't parse the input as a 56-byte X448 private key.".to_string())
     })
 }
 
-fn parse_pk(bytes: &[u8]) -> X448PublicKey {
-    X448PublicKey::from_bytes(bytes).unwrap_or_else(|_| {
-        eprintln!("Error: couldn't parse the input as a 56-byte X448 public key.");
-        exit(-1);
+fn parse_pk(bytes: &[u8]) -> Result<X448PublicKey, CliError> {
+    X448PublicKey::from_bytes(bytes).map_err(|_| {
+        CliError::Error("couldn't parse the input as a 56-byte X448 public key.".to_string())
     })
 }

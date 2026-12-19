@@ -20,6 +20,7 @@
 //! must never be repeated under one key, since a repeated IV repeats the whole keystream. Do not
 //! decrypt data you have not authenticated separately.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{CipherDirection, load_iv, load_key_object};
 use crate::helpers::stream_mode_helpers::{AsNonce, run_stream_mode};
 use bouncycastle::core::hazmat::ElectronicCodeBook;
@@ -40,13 +41,14 @@ pub(crate) fn ofb_cmd<P, const KEY_LEN: usize>(
     iv_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     run_stream_mode::<AsNonce, _, KEY_LEN, BLOCK_LEN>(
         action,
-        &load_key_object::<BlockCipherKey<P, OFB>, KEY_LEN>(key, key_file, alg),
-        load_iv::<BLOCK_LEN>(iv, iv_file),
+        &load_key_object::<BlockCipherKey<P, OFB>, KEY_LEN>(key, key_file, alg)?,
+        load_iv::<BLOCK_LEN>(iv, iv_file)?,
         output_hex,
-    );
+    )
 }

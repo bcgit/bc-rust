@@ -7,8 +7,9 @@
 //! contexts and message representatives through the plain one. All of them are raw bytes, or
 //! hex with `--hex-input`.
 
+use crate::error::CliError;
 use crate::helpers::{
-    PreHashAlg, finish_stdout, flush_stdout, parse_seed, read_ctx, read_input_file_or_stdin,
+    PreHashAlg, SeedError, flush_stdout, parse_seed, read_ctx, read_input_file_or_stdin,
     read_required_file, read_required_secret, read_secret_file_or_stdin, refuse_unused_flag,
     seed_error, stream_stdin, write_bytes_or_hex, write_private_key,
 };
@@ -33,7 +34,6 @@ use bouncycastle::pqc::mldsa::{
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
 use core::marker::PhantomData;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug, PartialEq)]
 pub(crate) enum MLDSAAction {
@@ -169,7 +169,8 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
     allow_weak_hash: bool,
     deterministic: bool,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     P: PublicKeyLen<PK_LEN> + PrivateKeyLen<SK_LEN> + SignatureLen<SIG_LEN>,
 {
     use MLDSAAction::*;
@@ -179,81 +180,82 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
         files.ctx.is_some(),
         on(&[Sign, Verify, ComputeMu]),
         "sign, verify and compute-mu",
-    );
+    )?;
     refuse_unused_flag(
         "skfile",
         files.sk.is_some(),
         on(&[KeygenFromSeed, PkFromSk, CheckConsistency, Sign, SignMu]),
         "keygen-from-seed, pk-from-sk, check-consistency, sign and sign-mu",
-    );
+    )?;
     refuse_unused_flag(
         "pkfile",
         files.pk.is_some(),
         on(&[CheckConsistency, Verify, ComputeMu, VerifyMu]),
         "check-consistency, verify, compute-mu and verify-mu",
-    );
+    )?;
     refuse_unused_flag(
         "sigfile",
         files.sig.is_some(),
         on(&[Verify, VerifyMu]),
         "verify and verify-mu",
-    );
+    )?;
     refuse_unused_flag(
         "mufile",
         files.mu.is_some(),
         on(&[SignMu, VerifyMu]),
         "sign-mu and verify-mu",
-    );
-    refuse_unused_flag("deterministic", deterministic, on(&[Sign, SignMu]), "sign and sign-mu");
-    refuse_unused_flag("allow-weak-hash", allow_weak_hash, on(&[Sign, Verify]), "sign and verify");
-    // `exit` runs no destructors, so the key-handling arms drop their secrets before a
-    // write's result, or a check's, can end the process.
+    )?;
+    refuse_unused_flag("deterministic", deterministic, on(&[Sign, SignMu]), "sign and sign-mu")?;
+    refuse_unused_flag("allow-weak-hash", allow_weak_hash, on(&[Sign, Verify]), "sign and verify")?;
+    // The key-handling arms drop their secrets before a write's result, or a check's, is looked
+    // at.
     match action {
         MLDSAAction::Keygen => {
             let written = {
-                let (_pk, sk) = (set.keygen)(&mut HashDRBG_SHA512::new_from_os())
-                    .unwrap_or_else(|e| keygen_error(e));
+                let (_pk, sk) =
+                    (set.keygen)(&mut HashDRBG_SHA512::new_from_os()).map_err(keygen_error)?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         MLDSAAction::KeygenFromSeed => {
             let written = {
-                let input = read_secret_file_or_stdin(files.sk);
+                let input = read_secret_file_or_stdin(files.sk)?;
                 let seed = parse_seed::<MLDSA_SEED_LEN>(input.ref_to_bytes())
-                    .unwrap_or_else(|e| seed_error::<MLDSA_SEED_LEN>(e));
-                let (_pk, sk) = (set.keygen_from_seed)(&seed).unwrap_or_else(|e| keygen_error(e));
+                    .map_err(seed_error::<MLDSA_SEED_LEN>)?;
+                let (_pk, sk) = (set.keygen_from_seed)(&seed).map_err(keygen_error)?;
                 write_private_key(&sk, output_hex)
             };
-            finish_stdout(written);
+            written?;
+            flush_stdout()
         }
         MLDSAAction::PkFromSk => {
             let pk = {
-                let sk = parse_sk(set, read_secret_file_or_stdin(files.sk).ref_to_bytes());
+                let sk = parse_sk(set, read_secret_file_or_stdin(files.sk)?.ref_to_bytes())?;
                 (set.pk_of)(&sk)
             };
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         MLDSAAction::CheckConsistency => {
-            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile"));
+            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile")?)?;
             let matches = {
-                let sk = parse_sk(set, read_secret_file_or_stdin(files.sk).ref_to_bytes());
+                let sk = parse_sk(set, read_secret_file_or_stdin(files.sk)?.ref_to_bytes())?;
                 (set.keypair_consistency_check)(&pk, &sk).is_ok()
             };
             if matches {
-                crate::helpers::println_stdout("SUCCESS: pk and sk match.");
+                crate::helpers::println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("Error: the public and private keys do not match.");
-                exit(-1);
+                Err(CliError::Error("the public and private keys do not match.".to_string()))
             }
         }
         MLDSAAction::Sign => {
-            let ctx = read_ctx(files.ctx);
+            let ctx = read_ctx(files.ctx)?;
             let ctx = ctx.as_slice();
-            // `exit` runs no destructors, so the key and the signer are dropped before a
-            // failure is reported or the signature written.
+            // The key and the signer are dropped before a failure is reported or the signature
+            // written.
             let sig = {
-                let sk = parse_sk(set, read_required_secret(files.sk, "skfile").ref_to_bytes());
+                let sk = parse_sk(set, read_required_secret(files.sk, "skfile")?.ref_to_bytes())?;
                 let mut rng = HashDRBG_SHA512::new_from_os();
                 match (prehash, deterministic) {
                     (None, false) => sk
@@ -292,18 +294,18 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
                     },
                 }
             };
-            write_bytes_or_hex(&sig.unwrap_or_else(|e| e.exit()), output_hex);
+            write_bytes_or_hex(&sig.map_err(SignFailure::into_error)?, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         MLDSAAction::Verify => {
-            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile"));
-            let ctx = read_ctx(files.ctx);
+            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile")?)?;
+            let ctx = read_ctx(files.ctx)?;
             let ctx = ctx.as_slice();
-            let sig = read_required_file(files.sig, "sigfile");
+            let sig = read_required_file(files.sig, "sigfile")?;
             match prehash {
                 None => {
-                    let v = pk.create_verifier(ctx).unwrap_or_else(|e| signer_error(e));
+                    let v = pk.create_verifier(ctx).map_err(signer_error)?;
                     verify_stream(v, &sig)
                 }
                 Some(hash) => match (hash, allow_weak_hash) {
@@ -331,51 +333,46 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
             }
         }
         MLDSAAction::ComputeMu => {
-            refuse_mu_with_prehash(prehash);
-            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile"));
-            let ctx = read_ctx(files.ctx);
-            let mut mb = (set.mu_builder)(&pk, &ctx).unwrap_or_else(|e| signer_error(e));
-            stream_stdin(|chunk| mb.do_update(chunk));
-            write_bytes_or_hex(&mb.do_final(), output_hex);
+            refuse_mu_with_prehash(prehash)?;
+            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile")?)?;
+            let ctx = read_ctx(files.ctx)?;
+            let mut mb = (set.mu_builder)(&pk, &ctx).map_err(signer_error)?;
+            stream_stdin(|chunk| mb.do_update(chunk))?;
+            write_bytes_or_hex(&mb.do_final(), output_hex)
         }
         MLDSAAction::SignMu => {
-            refuse_mu_with_prehash(prehash);
-            let mu = read_mu(files.mu);
+            refuse_mu_with_prehash(prehash)?;
+            let mu = read_mu(files.mu)?;
             // As for `Sign`: the key is dropped before the result is looked at.
             let sig = {
-                let sk = parse_sk(set, read_required_secret(files.sk, "skfile").ref_to_bytes());
+                let sk = parse_sk(set, read_required_secret(files.sk, "skfile")?.ref_to_bytes())?;
                 if deterministic {
                     (set.sign_mu_deterministic)(&sk, &mu)
                 } else {
                     (set.sign_mu)(&sk, &mu, &mut HashDRBG_SHA512::new_from_os())
                 }
             };
-            let sig = sig.unwrap_or_else(|e| {
-                eprintln!("Error: signing failed: {e:?}");
-                exit(-1);
-            });
-            write_bytes_or_hex(&sig, output_hex);
+            let sig = sig.map_err(|e| CliError::Error(format!("signing failed: {e:?}")))?;
+            write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         MLDSAAction::VerifyMu => {
-            refuse_mu_with_prehash(prehash);
-            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile"));
-            let sig = read_required_file(files.sig, "sigfile");
-            let sig: &[u8; SIG_LEN] = sig.as_slice().try_into().unwrap_or_else(|_| {
-                eprintln!(
-                    "Error: the signature is {} bytes; an {} signature is {SIG_LEN}.",
+            refuse_mu_with_prehash(prehash)?;
+            let pk = parse_pk(set, &read_required_file(files.pk, "pkfile")?)?;
+            let sig = read_required_file(files.sig, "sigfile")?;
+            let sig: &[u8; SIG_LEN] = sig.as_slice().try_into().map_err(|_| {
+                CliError::Error(format!(
+                    "the signature is {} bytes; an {} signature is {SIG_LEN}.",
                     sig.len(),
                     set.name
-                );
-                exit(-1);
-            });
-            let mu = read_mu(files.mu);
+                ))
+            })?;
+            let mu = read_mu(files.mu)?;
             if (set.verify_mu)(&pk, &mu, sig).is_ok() {
-                crate::helpers::println_stdout("Signature is valid.");
+                crate::helpers::println_stdout("Signature is valid.")
             } else {
-                eprintln!("Error: the signature is invalid.");
-                exit(-1);
+                Err(CliError::Error("the signature is invalid.".to_string()))
             }
         }
     }
@@ -383,50 +380,49 @@ pub(crate) fn mldsa_cmd<P, const PK_LEN: usize, const SK_LEN: usize, const SIG_L
 
 /// The mu actions are pure ML-DSA's: HashML-DSA's representative frames the digest and the
 /// hash's OID (FIPS 204 Algorithm 4 line 23), which `compute-mu` does not produce.
-fn refuse_mu_with_prehash(prehash: Option<PreHashAlg>) {
+fn refuse_mu_with_prehash(prehash: Option<PreHashAlg>) -> Result<(), CliError> {
     if prehash.is_some() {
-        eprintln!("Error: the mu actions are for the mldsa* commands, not hash-mldsa*.");
-        exit(-1);
+        return Err(CliError::Error(
+            "the mu actions are for the mldsa* commands, not hash-mldsa*.".to_string(),
+        ));
     }
+    Ok(())
 }
 
 /// The 64-byte message representative from `--mufile` or stdin.
-fn read_mu(mufile: &Option<String>) -> [u8; MLDSA_MU_LEN] {
-    let mu = read_input_file_or_stdin(mufile);
-    mu.as_slice().try_into().unwrap_or_else(|_| {
-        eprintln!("Error: mu must be {MLDSA_MU_LEN} bytes, got {}.", mu.len());
-        exit(-1);
-    })
+fn read_mu(mufile: &Option<String>) -> Result<[u8; MLDSA_MU_LEN], CliError> {
+    let mu = read_input_file_or_stdin(mufile)?;
+    mu.as_slice()
+        .try_into()
+        .map_err(|_| CliError::Error(format!("mu must be {MLDSA_MU_LEN} bytes, got {}.", mu.len())))
 }
 
-fn keygen_error(e: SignatureError) -> ! {
-    eprintln!("Error: key generation failed: {e:?}");
-    exit(-1);
+fn keygen_error(e: SignatureError) -> CliError {
+    CliError::Error(format!("key generation failed: {e:?}"))
 }
 
 /// A signer or verifier refused to start: the context is over 255 bytes (FIPS 204 Algorithm 2
 /// line 1), the pre-hash is too weak for the parameter set, or the RNG failed.
-fn signer_error(e: SignatureError) -> ! {
-    eprintln!("Error: couldn't start the signature: {e:?}");
-    exit(-1);
+fn signer_error(e: SignatureError) -> CliError {
+    CliError::Error(format!("couldn't start the signature: {e:?}"))
 }
 
 /// Why a signature was not made, reported by the caller once it has dropped the key.
 enum SignFailure {
     /// The signer refused to start; see [`signer_error`].
     Start(SignatureError),
+    /// The message could not be read from stdin.
+    Read(CliError),
     /// The signer refused to finish.
     Sign(SignatureError),
 }
 
 impl SignFailure {
-    fn exit(self) -> ! {
+    fn into_error(self) -> CliError {
         match self {
             SignFailure::Start(e) => signer_error(e),
-            SignFailure::Sign(e) => {
-                eprintln!("Error: signing failed: {e:?}");
-                exit(-1);
-            }
+            SignFailure::Read(e) => e,
+            SignFailure::Sign(e) => CliError::Error(format!("signing failed: {e:?}")),
         }
     }
 }
@@ -451,32 +447,34 @@ where
 }
 
 /// Verifies stdin against `sig` with the pre-hash `H`.
-fn verify_ph<P, H, const SIG_LEN: usize>(pk: &MLDSAPublicKey<P>, ctx: &[u8], sig: &[u8])
+fn verify_ph<P, H, const SIG_LEN: usize>(
+    pk: &MLDSAPublicKey<P>,
+    ctx: &[u8],
+    sig: &[u8],
+) -> Result<(), CliError>
 where
     P: SignatureLen<SIG_LEN>,
     H: PreHash,
 {
     let v = pk.as_prehash::<H>().create_verifier(ctx);
-    verify_stream(v.unwrap_or_else(|e| signer_error(e)), sig)
+    verify_stream(v.map_err(signer_error)?, sig)
 }
 
-/// Streams stdin into `signer` and returns the signature. A failed read of stdin still exits
-/// here, with the signer and its key alive.
+/// Streams stdin into `signer` and returns the signature.
 fn sign_stream<const SIG_LEN: usize>(
     mut signer: impl SignatureSigner<SIG_LEN>,
 ) -> Result<[u8; SIG_LEN], SignFailure> {
-    stream_stdin(|chunk| signer.do_update(chunk));
+    stream_stdin(|chunk| signer.do_update(chunk)).map_err(SignFailure::Read)?;
     signer.do_final().map_err(SignFailure::Sign)
 }
 
 /// Streams stdin into `verifier` and reports whether `sig` verifies, through the exit status.
-fn verify_stream(mut verifier: impl SignatureVerifier, sig: &[u8]) {
-    stream_stdin(|chunk| verifier.do_update(chunk));
+fn verify_stream(mut verifier: impl SignatureVerifier, sig: &[u8]) -> Result<(), CliError> {
+    stream_stdin(|chunk| verifier.do_update(chunk))?;
     if verifier.do_verify_final(sig).is_ok() {
-        crate::helpers::println_stdout("Signature is valid.");
+        crate::helpers::println_stdout("Signature is valid.")
     } else {
-        eprintln!("Error: the signature is invalid.");
-        exit(-1);
+        Err(CliError::Error("the signature is invalid.".to_string()))
     }
 }
 
@@ -491,22 +489,26 @@ fn parse_sk<
 >(
     set: &ParameterSet<A, PK, SK, PK_LEN, SK_LEN, SIG_LEN>,
     bytes: &[u8],
-) -> SK {
+) -> Result<SK, CliError> {
     if bytes.len() == SK_LEN
         && let Ok(sk) = SK::from_bytes(bytes)
     {
-        return sk;
+        return Ok(sk);
     }
-    if let Ok(seed) = parse_seed::<MLDSA_SEED_LEN>(bytes)
-        && let Ok((_pk, sk)) = (set.keygen_from_seed)(&seed)
-    {
-        return sk;
+    match parse_seed::<MLDSA_SEED_LEN>(bytes) {
+        Ok(seed) => {
+            if let Ok((_pk, sk)) = (set.keygen_from_seed)(&seed) {
+                return Ok(sk);
+            }
+        }
+        // Not seed-length: the input is neither, and is reported as such below.
+        Err(SeedError::Length { .. }) => {}
+        Err(SeedError::Other(e)) => return Err(e),
     }
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} private key or seed (raw bytes; hex needs --hex-input).",
+    Err(CliError::Error(format!(
+        "couldn't parse the input as a valid {} private key or seed (raw bytes; hex needs --hex-input).",
         set.name
-    );
-    exit(-1);
+    )))
 }
 
 /// A public key from its bytes.
@@ -520,15 +522,14 @@ fn parse_pk<
 >(
     set: &ParameterSet<A, PK, SK, PK_LEN, SK_LEN, SIG_LEN>,
     bytes: &[u8],
-) -> PK {
+) -> Result<PK, CliError> {
     if bytes.len() == PK_LEN
         && let Ok(pk) = PK::from_bytes(bytes)
     {
-        return pk;
+        return Ok(pk);
     }
-    eprintln!(
-        "Error: couldn't parse the input as a valid {} public key (raw bytes; hex needs --hex-input).",
+    Err(CliError::Error(format!(
+        "couldn't parse the input as a valid {} public key (raw bytes; hex needs --hex-input).",
         set.name
-    );
-    exit(-1);
+    )))
 }

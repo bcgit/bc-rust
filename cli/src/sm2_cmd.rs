@@ -6,10 +6,10 @@
 
 use bouncycastle::core::traits::KeyPairGenerator;
 
+use crate::error::CliError;
 use crate::helpers::{
-    finish_stdout, flush_stdout, println_stdout, read_input_file, read_required_file,
-    read_required_secret, read_secret_file_or_stdin, stream_stdin, write_bytes_or_hex,
-    write_private_key,
+    flush_stdout, println_stdout, read_input_file, read_required_file, read_required_secret,
+    read_secret_file_or_stdin, stream_stdin, write_bytes_or_hex, write_private_key,
 };
 use bouncycastle::core::key_material::KeyMaterialTrait;
 use bouncycastle::core::signature_key::{SigningKey, VerifyingKey};
@@ -17,7 +17,6 @@ use bouncycastle::core::traits::{PrivateKey, PublicKey, SignatureSigner, Signatu
 use bouncycastle::ec::sm2::{SM2PrivateKey, SM2PublicKey, SM2SignerId};
 use bouncycastle::rng::HashDRBG_SHA512;
 use clap::ValueEnum;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Debug)]
 pub(crate) enum SM2Action {
@@ -45,109 +44,95 @@ pub(crate) fn sm2_cmd(
     pkfile: &Option<String>,
     sigfile: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     match action {
         SM2Action::Keygen => {
             let (_pk, sk) = SM2PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
-            let written = write_private_key(&sk, output_hex);
-            // `exit` runs no destructors, so the key is dropped before a failed write exits.
+            write_private_key(&sk, output_hex)?;
             drop(sk);
-            finish_stdout(written);
+            flush_stdout()
         }
         SM2Action::PkFromSk => {
-            // `exit` runs no destructors, so the key is dropped before the write, which ends
-            // the process on a failure.
-            let pk = parse_sk(read_secret_file_or_stdin(skfile).ref_to_bytes())
+            // The key is a temporary of this statement, so it is dropped before the write.
+            let pk = parse_sk(read_secret_file_or_stdin(skfile)?.ref_to_bytes())?
                 .pub_key()
                 .expect("a decoded key is filled");
-            write_bytes_or_hex(&pk.encode(), output_hex);
+            write_bytes_or_hex(&pk.encode(), output_hex)
         }
         SM2Action::CheckConsistency => {
-            let pk_bytes = read_required_file(pkfile, "pkfile");
-            let pk = parse_pk(&pk_bytes);
+            let pk_bytes = read_required_file(pkfile, "pkfile")?;
+            let pk = parse_pk(&pk_bytes)?;
 
-            // As above: the key is dropped before either branch can exit.
-            let matches = parse_sk(read_secret_file_or_stdin(skfile).ref_to_bytes())
+            // As above: the key is dropped before the result is reported.
+            let matches = parse_sk(read_secret_file_or_stdin(skfile)?.ref_to_bytes())?
                 .pub_key()
                 .expect("a decoded key is filled")
                 == pk;
             if matches {
-                println_stdout("SUCCESS: pk and sk match.");
+                println_stdout("SUCCESS: pk and sk match.")
             } else {
-                eprintln!("FAILURE: pk and sk do not match.");
-                exit(-1);
+                Err(CliError::Verbatim("FAILURE: pk and sk do not match.".to_string()))
             }
         }
         SM2Action::Sign => {
-            let id = require_id(idfile);
+            let id = require_id(idfile)?;
             // The key is dropped before the signature is written; see `PkFromSk`.
             let sig = {
-                let sk = parse_sk(read_required_secret(skfile, "skfile").ref_to_bytes());
+                let sk = parse_sk(read_required_secret(skfile, "skfile")?.ref_to_bytes())?;
 
                 // stream the message from stdin
                 let mut signer = sk
                     .create_signer(SM2SignerId(&id), &mut HashDRBG_SHA512::new_from_os())
                     .unwrap();
-                stream_stdin(|chunk| signer.do_update(chunk));
+                stream_stdin(|chunk| signer.do_update(chunk))?;
                 signer.do_final().unwrap()
             };
 
-            write_bytes_or_hex(&sig, output_hex);
+            write_bytes_or_hex(&sig, output_hex)?;
             // A short signature is held in std's stdout buffer; see `write_stdout`.
-            flush_stdout();
+            flush_stdout()
         }
         SM2Action::Verify => {
-            let pk_bytes = read_required_file(pkfile, "pkfile");
-            let pk = parse_pk(&pk_bytes);
-            let sig = read_required_file(sigfile, "sigfile");
-            let id = require_id(idfile);
+            let pk_bytes = read_required_file(pkfile, "pkfile")?;
+            let pk = parse_pk(&pk_bytes)?;
+            let sig = read_required_file(sigfile, "sigfile")?;
+            let id = require_id(idfile)?;
 
             // stream the message from stdin
             let mut verifier = pk.create_verifier(SM2SignerId(&id)).unwrap();
-            stream_stdin(|chunk| verifier.do_update(chunk));
+            stream_stdin(|chunk| verifier.do_update(chunk))?;
 
             if verifier.do_verify_final(&sig).is_ok() {
-                println_stdout("Signature is valid.");
+                println_stdout("Signature is valid.")
             } else {
-                eprintln!("Signature is invalid.");
-                exit(-1);
+                Err(CliError::Verbatim("Signature is invalid.".to_string()))
             }
         }
     }
 }
 
-fn require_id(idfile: &Option<String>) -> Vec<u8> {
+fn require_id(idfile: &Option<String>) -> Result<Vec<u8>, CliError> {
     match idfile {
         Some(f) => read_input_file(f),
-        None => {
-            eprintln!(
-                "Error: no idfile provided. SM2 signing and verification require the signer's \
-                 identity IDA (GB/T 32918.2-2016 S5.5); the library has no default identity to \
-                 fall back to."
-            );
-            exit(-1);
-        }
+        None => Err(CliError::Error(
+            "no idfile provided. SM2 signing and verification require the signer's \
+             identity IDA (GB/T 32918.2-2016 S5.5); the library has no default identity to \
+             fall back to."
+                .to_string(),
+        )),
     }
 }
 
 /// The key from its encoding: the file's bytes, or their hex under `--hex-input`.
-fn parse_sk(bytes: &[u8]) -> SM2PrivateKey {
-    match SM2PrivateKey::from_bytes(bytes) {
-        Ok(sk) => sk,
-        Err(_) => {
-            eprintln!("Error: couldn't parse the input as a valid SM2 private key.");
-            exit(-1);
-        }
-    }
+fn parse_sk(bytes: &[u8]) -> Result<SM2PrivateKey, CliError> {
+    SM2PrivateKey::from_bytes(bytes).map_err(|_| {
+        CliError::Error("couldn't parse the input as a valid SM2 private key.".to_string())
+    })
 }
 
 /// See [`parse_sk`].
-fn parse_pk(bytes: &[u8]) -> SM2PublicKey {
-    match SM2PublicKey::from_bytes(bytes) {
-        Ok(pk) => pk,
-        Err(_) => {
-            eprintln!("Error: couldn't parse the input as a valid SM2 public key.");
-            exit(-1);
-        }
-    }
+fn parse_pk(bytes: &[u8]) -> Result<SM2PublicKey, CliError> {
+    SM2PublicKey::from_bytes(bytes).map_err(|_| {
+        CliError::Error("couldn't parse the input as a valid SM2 public key.".to_string())
+    })
 }

@@ -6,7 +6,8 @@
 //! of it together. The secret and the shares are held in buffers wiped when dropped, and the hex
 //! of a share is built in a wiped stack buffer.
 
-use crate::helpers::{CHUNK_LEN, finish_stdout, hex_input, write_secret_bytes_or_hex};
+use crate::error::CliError;
+use crate::helpers::{CHUNK_LEN, flush_stdout, hex_input, write_secret_bytes_or_hex};
 use bouncycastle::core::hex;
 use bouncycastle::core::key_material::SecretVec;
 use bouncycastle::rng::HashDRBG_SHA512;
@@ -16,7 +17,6 @@ use clap::ValueEnum;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::num::NonZeroU8;
-use std::process::exit;
 
 #[derive(ValueEnum, Clone, Copy, Debug)]
 pub(crate) enum TSS1Action {
@@ -31,10 +31,9 @@ pub(crate) fn tss1_cmd<P: TSS1Polynomial>(
     threshold: u8,
     files: &[String],
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let Some(threshold) = NonZeroU8::new(threshold) else {
-        eprintln!("Error: the threshold must be from 1 to 255.");
-        exit(-1);
+        return Err(CliError::Error("the threshold must be from 1 to 255.".into()));
     };
     match action {
         TSS1Action::Split => split::<P>(threshold, files, output_hex),
@@ -42,22 +41,24 @@ pub(crate) fn tss1_cmd<P: TSS1Polynomial>(
     }
 }
 
-fn split<P: TSS1Polynomial>(threshold: NonZeroU8, files: &[String], output_hex: bool) {
+fn split<P: TSS1Polynomial>(
+    threshold: NonZeroU8,
+    files: &[String],
+    output_hex: bool,
+) -> Result<(), CliError> {
     // The IDs are the files' places, 1 to n, so n is a u8 from the threshold to 255.
     let n = match u8::try_from(files.len()).ok().and_then(NonZeroU8::new) {
         Some(n) if n >= threshold => n,
         _ => {
-            eprintln!(
-                "Error: split writes from {threshold} (the threshold) to 255 share files; {} were named.",
+            return Err(CliError::Error(format!(
+                "split writes from {threshold} (the threshold) to 255 share files; {} were named.",
                 files.len()
-            );
-            exit(-1);
+            )));
         }
     };
     for (i, file) in files.iter().enumerate() {
         if files[..i].contains(file) {
-            eprintln!("Error: the share file '{file}' is named twice.");
-            exit(-1);
+            return Err(CliError::Error(format!("the share file '{file}' is named twice.")));
         }
     }
 
@@ -68,8 +69,9 @@ fn split<P: TSS1Polynomial>(threshold: NonZeroU8, files: &[String], output_hex: 
             Ok(output) => outputs.push(output),
             Err(e) => {
                 remove_files(&files[..outputs.len()]);
-                eprintln!("Error: couldn't create the share file '{file}': {e}");
-                exit(-1);
+                return Err(CliError::Error(format!(
+                    "couldn't create the share file '{file}': {e}"
+                )));
             }
         }
     }
@@ -90,19 +92,22 @@ fn split<P: TSS1Polynomial>(threshold: NonZeroU8, files: &[String], output_hex: 
     if let Err(message) = result {
         drop(outputs);
         remove_files(files);
-        eprintln!("Error: {message}");
-        exit(-1);
+        return Err(CliError::Error(message));
     }
+    Ok(())
 }
 
-fn recombine<P: TSS1Polynomial>(threshold: NonZeroU8, files: &[String], output_hex: bool) {
+fn recombine<P: TSS1Polynomial>(
+    threshold: NonZeroU8,
+    files: &[String],
+    output_hex: bool,
+) -> Result<(), CliError> {
     // Only the first `threshold` are read: they are the shares the library would use.
     let Some(used) = files.get(..usize::from(threshold.get())) else {
-        eprintln!(
-            "Error: recombine needs {threshold} (the threshold) share files; {} were named.",
+        return Err(CliError::Error(format!(
+            "recombine needs {threshold} (the threshold) share files; {} were named.",
             files.len()
-        );
-        exit(-1);
+        )));
     };
     let mut shares = Vec::with_capacity(used.len());
     for file in used {
@@ -118,11 +123,7 @@ fn recombine<P: TSS1Polynomial>(threshold: NonZeroU8, files: &[String], output_h
             });
         match share {
             Ok(share) => shares.push(share),
-            Err(message) => {
-                drop(shares);
-                eprintln!("Error: {message}");
-                exit(-1);
-            }
+            Err(message) => return Err(CliError::Error(message)),
         }
     }
 
@@ -130,14 +131,12 @@ fn recombine<P: TSS1Polynomial>(threshold: NonZeroU8, files: &[String], output_h
     let recombined = TSS1::<P>::recombine(&refs, threshold);
     drop(refs);
     drop(shares);
-    let secret = recombined.unwrap_or_else(|e| {
-        eprintln!("Error: couldn't recombine the secret: {e}");
-        exit(-1);
-    });
+    let secret =
+        recombined.map_err(|e| CliError::Error(format!("couldn't recombine the secret: {e}")))?;
     let written = write_secret_bytes_or_hex(&secret, output_hex);
-    // `exit` runs no destructors, so the secret is dropped before a failed write exits.
     drop(secret);
-    finish_stdout(written);
+    written?;
+    flush_stdout()
 }
 
 /// A new file for a share: created only if `path` does not exist, so that no earlier share is

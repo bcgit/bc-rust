@@ -1,6 +1,7 @@
 //! The MAC subcommands: `hmac-*`, `kmac*` and `kmacxof*`, `aes*-cmac` and `aes*-gmac`, and
 //! `poly1305`. A MAC over stdin, computed or verified.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{load_iv, load_key_object_typed};
 use crate::helpers::{
     SecretBytes, decode_hex_arg, load_mac_key, squeeze_to_stdout, stream_stdin, write_bytes_or_hex,
@@ -30,7 +31,6 @@ use bouncycastle::symmetric::modes::{CMAC, GMAC};
 use bouncycastle::symmetric::poly1305;
 use bouncycastle::symmetric::poly1305::hazmat::key_from_bytes;
 use bouncycastle_utils::ct::ct_eq_bytes;
-use std::process::exit;
 
 #[allow(non_camel_case_types)]
 pub(crate) enum HMACVariant {
@@ -49,21 +49,28 @@ pub(crate) enum HMACVariant {
     SHA1,
 }
 
-fn mac_key_error(e: MACError) -> ! {
-    eprintln!("Error: couldn't build the MAC key: {e:?}");
-    exit(-1)
+fn mac_key_error(e: MACError) -> CliError {
+    CliError::Error(format!("couldn't build the MAC key: {e:?}"))
+}
+
+/// The refusal of a tag that did not verify.
+fn verification_failed() -> CliError {
+    CliError::Error("MAC verification failed.".to_string())
 }
 
 /// HMAC over `H`, whose tags are `N` bytes, with the allow-weak key form, as every `hmac-*`
 /// command uses: a CLI is used for test vectors and scripting, where a short or all-zero key is a
 /// legitimate thing to want.
-fn hmac<const N: usize, H>(key: &SecretBytes, verify_val: &Option<String>, output_hex: bool)
+fn hmac<const N: usize, H>(
+    key: &SecretBytes,
+    verify_val: &Option<String>,
+    output_hex: bool,
+) -> Result<(), CliError>
 where
     H: HMACParams<MACKey = KeyMaterial<N>>,
 {
-    let hmac_key =
-        HMACKey::<H>::from_key_material_allow_weak(key).unwrap_or_else(|e| mac_key_error(e));
-    do_mac_with_key(&hmac_key, verify_val, output_hex);
+    let hmac_key = HMACKey::<H>::from_key_material_allow_weak(key).map_err(mac_key_error)?;
+    do_mac_with_key(&hmac_key, verify_val, output_hex)
 }
 
 pub(crate) fn mac_cmd(
@@ -72,8 +79,8 @@ pub(crate) fn mac_cmd(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    let key = load_mac_key(key, key_file, None);
+) -> Result<(), CliError> {
+    let key = load_mac_key(key, key_file, None)?;
     match hmac_variant {
         HMACVariant::SHA224 => hmac::<28, SHA224>(&key, verify_val, output_hex),
         HMACVariant::SHA256 => hmac::<32, SHA256>(&key, verify_val, output_hex),
@@ -107,29 +114,25 @@ pub(crate) fn kmac_cmd(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     if length > MAX_FIXED_OUTPUT_LEN {
-        eprintln!(
-            "Error: a KMAC tag is computed whole; this command takes at most {MAX_FIXED_OUTPUT_LEN} bytes. Use kmacxof* for a long, streamed output."
-        );
-        exit(-1);
+        return Err(CliError::Error(format!(
+            "a KMAC tag is computed whole; this command takes at most {MAX_FIXED_OUTPUT_LEN} bytes. Use kmacxof* for a long, streamed output."
+        )));
     }
     if !(KMAC_MIN_OUTPUT_LEN..=KMAC_MAX_OUTPUT_LEN).contains(&length) {
-        eprintln!(
-            "Error: a KMAC tag is from {KMAC_MIN_OUTPUT_LEN} bytes (SP 800-185 Sec 8.4.2) to {KMAC_MAX_OUTPUT_LEN}, got {length}."
-        );
-        exit(-1);
+        return Err(CliError::Error(format!(
+            "a KMAC tag is from {KMAC_MIN_OUTPUT_LEN} bytes (SP 800-185 Sec 8.4.2) to {KMAC_MAX_OUTPUT_LEN}, got {length}."
+        )));
     }
-    let key = load_mac_key(key, key_file, None);
+    let key = load_mac_key(key, key_file, None)?;
     match strength {
         Strength::Bits128 => {
-            let mut x =
-                KMACXOF128::new(&key, customization, true).unwrap_or_else(|e| mac_key_error(e));
+            let mut x = KMACXOF128::new(&key, customization, true).map_err(mac_key_error)?;
             kmac_run(&mut x, length, verify_val, output_hex)
         }
         Strength::Bits256 => {
-            let mut x =
-                KMACXOF256::new(&key, customization, true).unwrap_or_else(|e| mac_key_error(e));
+            let mut x = KMACXOF256::new(&key, customization, true).map_err(mac_key_error)?;
             kmac_run(&mut x, length, verify_val, output_hex)
         }
     }
@@ -145,29 +148,33 @@ fn kmac_run<P: SHAKEParams>(
     length: usize,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    let expected = verify_val.as_ref().map(|verify_val| {
-        let expected = decode_hex_arg(verify_val, "verify");
-        if expected.len() != length {
-            eprintln!("Error: the MAC must be {length} bytes, got {}.", expected.len());
-            exit(-1)
+) -> Result<(), CliError> {
+    let expected = match verify_val {
+        Some(verify_val) => {
+            let expected = decode_hex_arg(verify_val, "verify")?;
+            if expected.len() != length {
+                return Err(CliError::Error(format!(
+                    "the MAC must be {length} bytes, got {}.",
+                    expected.len()
+                )));
+            }
+            Some(expected)
         }
-        expected
-    });
-    stream_stdin(|chunk| kmac.do_update(chunk));
+        None => None,
+    };
+    stream_stdin(|chunk| kmac.do_update(chunk))?;
     let mut tag = vec![0u8; length];
     kmac.finish_squeezer(&finish_token()).do_output_final_out(&mut tag);
     match expected {
         None => {
-            write_bytes_or_hex(&tag, output_hex);
-            write_stdout(b"\n");
+            write_bytes_or_hex(&tag, output_hex)?;
+            write_stdout(b"\n")
         }
         Some(expected) => {
             if ct_eq_bytes(&expected, &tag) {
-                exit(0)
+                return Ok(());
             }
-            eprintln!("Error: MAC verification failed.");
-            exit(-1)
+            Err(verification_failed())
         }
     }
 }
@@ -181,27 +188,29 @@ pub(crate) fn kmacxof_cmd(
     key: &Option<String>,
     key_file: &Option<String>,
     output_hex: bool,
-) {
-    let key = load_mac_key(key, key_file, None);
+) -> Result<(), CliError> {
+    let key = load_mac_key(key, key_file, None)?;
     match strength {
         Strength::Bits128 => {
-            let mut x =
-                KMACXOF128::new(&key, customization, true).unwrap_or_else(|e| mac_key_error(e));
-            kmacxof_run(&mut x, output_len, output_hex);
+            let mut x = KMACXOF128::new(&key, customization, true).map_err(mac_key_error)?;
+            kmacxof_run(&mut x, output_len, output_hex)
         }
         Strength::Bits256 => {
-            let mut x =
-                KMACXOF256::new(&key, customization, true).unwrap_or_else(|e| mac_key_error(e));
-            kmacxof_run(&mut x, output_len, output_hex);
+            let mut x = KMACXOF256::new(&key, customization, true).map_err(mac_key_error)?;
+            kmacxof_run(&mut x, output_len, output_hex)
         }
     }
 }
 
 /// `helpers::stream_xof` for a KMACXOF: the sponge holds the key, so it is finished where it
 /// sits rather than moved into its squeezer.
-fn kmacxof_run<P: SHAKEParams>(kmac: &mut KMACXOFInternal<P>, output_len: usize, output_hex: bool) {
-    stream_stdin(|chunk| kmac.do_update(chunk));
-    squeeze_to_stdout(kmac.finish_squeezer(&finish_token()), output_len, output_hex);
+fn kmacxof_run<P: SHAKEParams>(
+    kmac: &mut KMACXOFInternal<P>,
+    output_len: usize,
+    output_hex: bool,
+) -> Result<(), CliError> {
+    stream_stdin(|chunk| kmac.do_update(chunk))?;
+    squeeze_to_stdout(kmac.finish_squeezer(&finish_token()), output_len, output_hex)
 }
 
 /// AES-CMAC (NIST SP 800-38B) under the key the command's length selects.
@@ -211,11 +220,12 @@ pub(crate) fn cmac_cmd<K, const KEY_LEN: usize>(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: FromKeyMaterial<KEY_LEN> + MACGenerationKey<16> + MACVerificationKey<16>,
 {
-    let key: K = load_key_object_typed(key, key_file, alg, KeyType::MACKey);
-    do_mac_with_key(&key, verify_val, output_hex);
+    let key: K = load_key_object_typed(key, key_file, alg, KeyType::MACKey)?;
+    do_mac_with_key(&key, verify_val, output_hex)
 }
 
 pub(crate) fn aes128_cmac_cmd(
@@ -223,8 +233,8 @@ pub(crate) fn aes128_cmac_cmd(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    cmac_cmd::<AES128Key<CMAC>, 16>("AES-128", key, key_file, verify_val, output_hex);
+) -> Result<(), CliError> {
+    cmac_cmd::<AES128Key<CMAC>, 16>("AES-128", key, key_file, verify_val, output_hex)
 }
 
 pub(crate) fn aes192_cmac_cmd(
@@ -232,8 +242,8 @@ pub(crate) fn aes192_cmac_cmd(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    cmac_cmd::<AES192Key<CMAC>, 24>("AES-192", key, key_file, verify_val, output_hex);
+) -> Result<(), CliError> {
+    cmac_cmd::<AES192Key<CMAC>, 24>("AES-192", key, key_file, verify_val, output_hex)
 }
 
 pub(crate) fn aes256_cmac_cmd(
@@ -241,8 +251,8 @@ pub(crate) fn aes256_cmac_cmd(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    cmac_cmd::<AES256Key<CMAC>, 32>("AES-256", key, key_file, verify_val, output_hex);
+) -> Result<(), CliError> {
+    cmac_cmd::<AES256Key<CMAC>, 32>("AES-256", key, key_file, verify_val, output_hex)
 }
 
 /// The GMAC nonce length: GCM's 12 bytes (SP 800-38D Sec 5.2.1.1's recommended IV length).
@@ -260,7 +270,8 @@ fn gmac_run<K>(
     iv: Option<[u8; GMAC_NONCE_LEN]>,
     verify_val: &Option<String>,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: NonceMACGenerationKey<GMAC_NONCE_LEN, GMAC_TAG_LEN>
         + NonceMACVerificationKey<GMAC_NONCE_LEN, GMAC_TAG_LEN>,
 {
@@ -271,45 +282,39 @@ fn gmac_run<K>(
                 None => key
                     .create_generator(&mut HashDRBG_SHA512::new_from_os())
                     .map(|(nonce, mac)| (mac, Some(nonce)))
-                    .unwrap_or_else(|e| {
-                        eprintln!("Error: couldn't draw the nonce: {e:?}");
-                        exit(-1);
-                    }),
+                    .map_err(|e| CliError::Error(format!("couldn't draw the nonce: {e:?}")))?,
             };
-            stream_stdin(|chunk| mac.do_update(chunk));
+            stream_stdin(|chunk| mac.do_update(chunk))?;
             let tag = mac.do_final();
             if let Some(nonce) = generated {
-                write_bytes_or_hex(&nonce, output_hex);
+                write_bytes_or_hex(&nonce, output_hex)?;
             }
-            write_bytes_or_hex(&tag, output_hex);
-            write_stdout(b"\n");
+            write_bytes_or_hex(&tag, output_hex)?;
+            write_stdout(b"\n")
         }
         Some(verify_val) => {
-            let given = decode_hex_arg(verify_val, "verify");
+            let given = decode_hex_arg(verify_val, "verify")?;
             let (nonce, tag): ([u8; GMAC_NONCE_LEN], &[u8]) = match iv {
                 Some(iv) => (iv, &given),
                 None => {
                     if given.len() != GMAC_NONCE_LEN + GMAC_TAG_LEN {
-                        eprintln!(
-                            "Error: without --iv, --verify takes the {GMAC_NONCE_LEN}-byte nonce followed by the {GMAC_TAG_LEN}-byte tag."
-                        );
-                        exit(-1);
+                        return Err(CliError::Error(format!(
+                            "without --iv, --verify takes the {GMAC_NONCE_LEN}-byte nonce followed by the {GMAC_TAG_LEN}-byte tag."
+                        )));
                     }
                     let (nonce, tag) = given.split_at(GMAC_NONCE_LEN);
                     (nonce.try_into().expect("split at the nonce length"), tag)
                 }
             };
-            let tag: &[u8; GMAC_TAG_LEN] = tag.try_into().unwrap_or_else(|_| {
-                eprintln!("Error: the tag must be {GMAC_TAG_LEN} bytes, got {}.", tag.len());
-                exit(-1);
-            });
+            let tag: &[u8; GMAC_TAG_LEN] = tag.try_into().map_err(|_| {
+                CliError::Error(format!("the tag must be {GMAC_TAG_LEN} bytes, got {}.", tag.len()))
+            })?;
             let mut mac = key.create_verifier(&nonce);
-            stream_stdin(|chunk| mac.do_update(chunk));
+            stream_stdin(|chunk| mac.do_update(chunk))?;
             if mac.do_verify_final(tag).is_ok() {
-                exit(0)
+                return Ok(());
             }
-            eprintln!("Error: MAC verification failed.");
-            exit(-1)
+            Err(verification_failed())
         }
     }
 }
@@ -321,9 +326,9 @@ pub(crate) fn aes128_gmac_cmd(
     iv_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    let key: AES128Key<GMAC> = load_key_object_typed(key, key_file, "AES-128", KeyType::MACKey);
-    gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file), verify_val, output_hex);
+) -> Result<(), CliError> {
+    let key: AES128Key<GMAC> = load_key_object_typed(key, key_file, "AES-128", KeyType::MACKey)?;
+    gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file)?, verify_val, output_hex)
 }
 
 pub(crate) fn aes192_gmac_cmd(
@@ -333,9 +338,9 @@ pub(crate) fn aes192_gmac_cmd(
     iv_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    let key: AES192Key<GMAC> = load_key_object_typed(key, key_file, "AES-192", KeyType::MACKey);
-    gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file), verify_val, output_hex);
+) -> Result<(), CliError> {
+    let key: AES192Key<GMAC> = load_key_object_typed(key, key_file, "AES-192", KeyType::MACKey)?;
+    gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file)?, verify_val, output_hex)
 }
 
 pub(crate) fn aes256_gmac_cmd(
@@ -345,9 +350,9 @@ pub(crate) fn aes256_gmac_cmd(
     iv_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    let key: AES256Key<GMAC> = load_key_object_typed(key, key_file, "AES-256", KeyType::MACKey);
-    gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file), verify_val, output_hex);
+) -> Result<(), CliError> {
+    let key: AES256Key<GMAC> = load_key_object_typed(key, key_file, "AES-256", KeyType::MACKey)?;
+    gmac_run(&key, load_iv::<GMAC_NONCE_LEN>(iv, iv_file)?, verify_val, output_hex)
 }
 
 /// Poly1305 (RFC 8439 Sec 2.5) under a 32-byte one-time key, which must never MAC a second
@@ -357,13 +362,15 @@ pub(crate) fn poly1305_cmd(
     key_file: &Option<String>,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
-    let key = load_mac_key(key, key_file, None);
+) -> Result<(), CliError> {
+    let key = load_mac_key(key, key_file, None)?;
     // No key policy, as the other MAC commands take their allow-weak forms: a CLI is used for test
     // vectors and scripting, where a weak or all-zero key is a legitimate thing to want.
     let Ok(bytes) = <&[u8; poly1305::KEY_LEN]>::try_from(key.ref_to_bytes()) else {
-        eprintln!("Error: Poly1305 needs a 32-byte one-time key, got {} bytes.", key.key_len());
-        exit(-1)
+        return Err(CliError::Error(format!(
+            "Poly1305 needs a 32-byte one-time key, got {} bytes.",
+            key.key_len()
+        )));
     };
     // One key, one worker: whichever direction the command runs makes the one worker.
     do_mac(
@@ -371,7 +378,7 @@ pub(crate) fn poly1305_cmd(
         || key_from_bytes(bytes).into_verifier(),
         verify_val,
         output_hex,
-    );
+    )
 }
 
 /// [`do_mac`] over the workers a reusable MAC key hands out.
@@ -379,7 +386,8 @@ pub(crate) fn do_mac_with_key<const N: usize, K>(
     key: &K,
     verify_val: &Option<String>,
     output_hex: bool,
-) where
+) -> Result<(), CliError>
+where
     K: MACGenerationKey<N> + MACVerificationKey<N>,
 {
     do_mac(|| key.create_generator(), || key.create_verifier(), verify_val, output_hex)
@@ -393,27 +401,28 @@ pub(crate) fn do_mac<const N: usize, G: MACGenerator<N>, V: MACVerifier<N>>(
     make_verifier: impl FnOnce() -> V,
     verify_val: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     match verify_val {
         None => {
             let mut mac = make_generator();
-            stream_stdin(|chunk| mac.do_update(chunk));
-            write_bytes_or_hex(&mac.do_final(), output_hex);
-            write_stdout(b"\n");
+            stream_stdin(|chunk| mac.do_update(chunk))?;
+            write_bytes_or_hex(&mac.do_final(), output_hex)?;
+            write_stdout(b"\n")
         }
         Some(verify_val) => {
-            let expected = decode_hex_arg(verify_val, "verify");
+            let expected = decode_hex_arg(verify_val, "verify")?;
             let Ok(expected) = <&[u8; N]>::try_from(expected.as_slice()) else {
-                eprintln!("Error: the MAC must be {N} bytes, got {}.", expected.len());
-                exit(-1)
+                return Err(CliError::Error(format!(
+                    "the MAC must be {N} bytes, got {}.",
+                    expected.len()
+                )));
             };
             let mut mac = make_verifier();
-            stream_stdin(|chunk| mac.do_update(chunk));
+            stream_stdin(|chunk| mac.do_update(chunk))?;
             if mac.do_verify_final(expected).is_ok() {
-                exit(0)
+                return Ok(());
             }
-            eprintln!("Error: MAC verification failed.");
-            exit(-1)
+            Err(verification_failed())
         }
     }
 }

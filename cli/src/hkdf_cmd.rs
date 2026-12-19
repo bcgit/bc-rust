@@ -1,10 +1,9 @@
 //! The `hkdf-*` subcommands: RFC 5869 extract-then-expand.
 
-use std::process::exit;
-
+use crate::error::CliError;
 use crate::helpers::{
-    SecretBytes, decode_hex_arg, finish_stdout, load_secret, read_input_file, try_write_stdout,
-    write_secret_bytes_or_hex,
+    SecretBytes, decode_hex_arg, flush_stdout, load_secret, read_input_file,
+    write_secret_bytes_or_hex, write_stdout,
 };
 use bouncycastle::core::hazmat::do_hazardous_operations;
 use bouncycastle::core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -33,13 +32,13 @@ pub(crate) fn hkdf_cmd(
     secret_salt: bool,
     len: usize,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     // Each value may come from hex on the command line or from a file; the file wins if both
     // are given, as the subcommands' help says. RFC 5869 Section 2.2's salt is optional: absent
     // (neither flag, or an empty value), HKDF uses a string of HashLen zeros.
     let mut salt = match (salt_file, salt) {
         (None, None) => SecretBytes::new(),
-        _ => load_secret(salt, salt_file, "salt"),
+        _ => load_secret(salt, salt_file, "salt")?,
     };
     // RFC 5869 Section 2.2's salt is "a non-secret random value", typed as such, which credits
     // no entropy; `--secret-salt` marks it as SP 800-56C Rev. 2 Section 5.1's secret salt, the
@@ -47,18 +46,16 @@ pub(crate) fn hkdf_cmd(
     // commands' salt is typed. The absent salt is typed the same way so that it is not refused
     // as Unknown.
     let key_type = if secret_salt { KeyType::MACKey } else { KeyType::CryptographicRandom };
-    do_hazardous_operations(&mut salt, |salt| salt.set_key_type(key_type)).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't load the salt: {e:?}");
-        exit(-1);
-    });
-    let ikm = load_secret(ikm, ikm_file, "ikm");
-    crate::kdf_cmd::refuse_empty_ikm(&ikm);
+    do_hazardous_operations(&mut salt, |salt| salt.set_key_type(key_type))
+        .map_err(|e| CliError::Error(format!("couldn't load the salt: {e:?}")))?;
+    let ikm = load_secret(ikm, ikm_file, "ikm")?;
+    crate::kdf_cmd::refuse_empty_ikm(&ikm)?;
 
     // RFC 5869 Section 2.3: info is "optional context and application specific information (can
     // be a zero-length string)", so neither flag is required.
     let info = match (additional_input_file, additional_input) {
-        (Some(file), _) => read_input_file(file),
-        (None, Some(hex_str)) => decode_hex_arg(hex_str, "additional-input"),
+        (Some(file), _) => read_input_file(file)?,
+        (None, Some(hex_str)) => decode_hex_arg(hex_str, "additional-input")?,
         (None, None) => Vec::new(),
     };
 
@@ -74,17 +71,17 @@ pub(crate) fn hkdf_cmd(
         HKDFVariant::RIPEMD160 => run(HKDF_RIPEMD160::new(), &salt, &ikm, &info, len, &mut out_key),
     };
     if let Err(e) = result {
-        eprintln!("Error: HKDF failed: {e}");
-        exit(-1);
+        return Err(CliError::Error(format!("HKDF failed: {e}")));
     }
 
-    let written = write_secret_bytes_or_hex(out_key.ref_to_bytes(), output_hex)
-        .and_then(|()| if output_hex { try_write_stdout(b"\n") } else { Ok(()) });
-    // `exit` runs no destructors, so the secrets are dropped before a failed write exits.
+    write_secret_bytes_or_hex(out_key.ref_to_bytes(), output_hex)?;
+    if output_hex {
+        write_stdout(b"\n")?;
+    }
     drop(out_key);
     drop(ikm);
     drop(salt);
-    finish_stdout(written);
+    flush_stdout()
 }
 
 /// Extract then expand through `h`, into `out_key`.

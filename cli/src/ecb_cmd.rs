@@ -16,6 +16,7 @@
 //! exist for interoperability with systems that use ECB and for driving test vectors; for data, use
 //! `aes*-cbc` or `aes*-cfb` under separate authentication, or better an AEAD.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{
     CipherDirection, decrypt_stream, encrypt_stream, load_key_object, start_encryptor,
 };
@@ -39,17 +40,22 @@ pub(crate) fn ecb_cmd<P, const KEY_LEN: usize>(
     key_file: &Option<String>,
     output_hex: bool,
     alg: &str,
-) where
+) -> Result<(), CliError>
+where
     P: ElectronicCodeBook<KEY_LEN, BLOCK_LEN> + ModeNames + Clone,
 {
     run::<_, KEY_LEN>(
         action,
-        &load_key_object::<BlockCipherKey<P, ECB<NoPadding>>, KEY_LEN>(key, key_file, alg),
+        &load_key_object::<BlockCipherKey<P, ECB<NoPadding>>, KEY_LEN>(key, key_file, alg)?,
         output_hex,
-    );
+    )
 }
 
-fn run<K, const KEY_LEN: usize>(action: &CipherDirection, key: &K, output_hex: bool)
+fn run<K, const KEY_LEN: usize>(
+    action: &CipherDirection,
+    key: &K,
+    output_hex: bool,
+) -> Result<(), CliError>
 where
     K: SymmetricNonceEncryptionKey<KEY_LEN, 0, BLOCK_LEN>
         + SymmetricDecryptionKey<KEY_LEN, 0, BLOCK_LEN>,
@@ -61,7 +67,7 @@ where
                 None,
                 |rng| key.create_encryptor(rng),
                 |no_iv| key.create_encryptor_nonce(no_iv),
-            );
+            )?;
             encrypt_stream::<_, 0, BLOCK_LEN>(enc, None, output_hex, Some(MODE))
         }
         CipherDirection::Decrypt => decrypt_stream::<_, 0, BLOCK_LEN>(

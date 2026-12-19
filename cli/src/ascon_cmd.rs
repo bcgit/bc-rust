@@ -2,7 +2,6 @@
 //! and `ascon-aead128`.
 
 use std::io::{self, Read};
-use std::process::exit;
 
 use bouncycastle::core::errors::SymmetricCipherError;
 use bouncycastle::core::hazmat::do_hazardous_operations;
@@ -17,70 +16,74 @@ use bouncycastle::symmetric::ascon::AsconCXOF128;
 use bouncycastle::symmetric::ascon::AsconHash256;
 use bouncycastle::symmetric::ascon::AsconXOF128;
 
+use crate::error::CliError;
 use crate::helpers;
 use crate::helpers::block_mode_helpers::key_object;
 use crate::helpers::{CHUNK_LEN, decode_hex_arg, load_secret, read_input_file, read_stdin_chunk};
 
 /// Build the AEAD key from `--key-file` or `--key`. A low-entropy key (all-zero, say) is warned
 /// about and taken through the weak-key form, at the strength it has.
-fn load_aead_key(key: &Option<String>, key_file: &Option<String>) -> AsconAEAD128Key {
-    let secret = load_secret(key, key_file, "key");
+fn load_aead_key(
+    key: &Option<String>,
+    key_file: &Option<String>,
+) -> Result<AsconAEAD128Key, CliError> {
+    let secret = load_secret(key, key_file, "key")?;
     if secret.key_len() != 16 {
-        eprintln!("Error: the key must be exactly 16 bytes, got {}.", secret.key_len());
-        exit(-1);
+        return Err(CliError::Error(format!(
+            "the key must be exactly 16 bytes, got {}.",
+            secret.key_len()
+        )));
     }
     let mut key =
         KeyMaterial::<16>::from_bytes_as_type(secret.ref_to_bytes(), KeyType::SymmetricCipherKey)
-            .unwrap_or_else(|e| {
-                eprintln!("Error: couldn't load the key: {e:?}");
-                exit(-1);
-            });
+            .map_err(|e| CliError::Error(format!("couldn't load the key: {e:?}")))?;
     if key.key_type() == KeyType::Zeroized || key.security_strength() < SecurityStrength::_128bit {
         eprintln!(
             "Warning: low entropy key provided. We'll still process it, but it may be insecure."
         );
         do_hazardous_operations(&mut key, |k| k.set_key_type(KeyType::SymmetricCipherKey))
-            .unwrap_or_else(|e| {
-                eprintln!("Error: couldn't tag the key: {e:?}");
-                exit(-1);
-            });
+            .map_err(|e| CliError::Error(format!("couldn't tag the key: {e:?}")))?;
     }
-    key_object::<AsconAEAD128Key, 16>(&key).unwrap_or_else(|e| {
-        eprintln!("Error: couldn't load the key: {e:?}");
-        exit(-1);
-    })
+    key_object::<AsconAEAD128Key, 16>(&key)
+        .map_err(|e| CliError::Error(format!("couldn't load the key: {e:?}")))
 }
 
 /// The 16-byte nonce from `--nonce-file` or `--nonce` (hex), or none.
-fn load_nonce(nonce: &Option<String>, nonce_file: &Option<String>) -> Option<[u8; 16]> {
+fn load_nonce(
+    nonce: &Option<String>,
+    nonce_file: &Option<String>,
+) -> Result<Option<[u8; 16]>, CliError> {
     let bytes = match (nonce_file, nonce) {
-        (Some(file), _) => read_input_file(file),
-        (None, Some(v)) => decode_hex_arg(v, "nonce"),
-        (None, None) => return None,
+        (Some(file), _) => read_input_file(file)?,
+        (None, Some(v)) => decode_hex_arg(v, "nonce")?,
+        (None, None) => return Ok(None),
     };
-    Some(bytes.try_into().unwrap_or_else(|bytes: Vec<u8>| {
-        eprintln!("Error: the nonce must be exactly 16 bytes, got {}.", bytes.len());
-        exit(-1)
-    }))
+    let nonce = bytes.try_into().map_err(|bytes: Vec<u8>| {
+        CliError::Error(format!("the nonce must be exactly 16 bytes, got {}.", bytes.len()))
+    })?;
+    Ok(Some(nonce))
 }
 
 /// Ascon-Hash256 of stdin. Streaming update; 256-bit digest.
-pub(crate) fn hash256_cmd(output_hex: bool) {
-    helpers::stream_hash(AsconHash256::new(), output_hex);
+pub(crate) fn hash256_cmd(output_hex: bool) -> Result<(), CliError> {
+    helpers::stream_hash(AsconHash256::new(), output_hex)
 }
 
 /// Ascon-XOF128 of stdin, producing `output_len` bytes. Streaming absorb.
-pub(crate) fn xof128_cmd(output_len: usize, output_hex: bool) {
-    helpers::stream_xof(AsconXOF128::new(), output_len, output_hex);
+pub(crate) fn xof128_cmd(output_len: usize, output_hex: bool) -> Result<(), CliError> {
+    helpers::stream_xof(AsconXOF128::new(), output_len, output_hex)
 }
 
 /// Ascon-CXOF128 of stdin with a customization string, producing `output_len` bytes.
-pub(crate) fn cxof128_cmd(customization: &[u8], output_len: usize, output_hex: bool) {
-    let x = AsconCXOF128::new().with_customization(customization).unwrap_or_else(|_| {
-        eprintln!("Error: the customization string exceeds 256 bytes.");
-        exit(-1)
-    });
-    helpers::stream_xof(x, output_len, output_hex);
+pub(crate) fn cxof128_cmd(
+    customization: &[u8],
+    output_len: usize,
+    output_hex: bool,
+) -> Result<(), CliError> {
+    let x = AsconCXOF128::new()
+        .with_customization(customization)
+        .map_err(|_| CliError::Error("the customization string exceeds 256 bytes.".to_string()))?;
+    helpers::stream_xof(x, output_len, output_hex)
 }
 
 /// Ascon-AEAD128 of stdin. Encrypts (stdin = plaintext, output = nonce||ciphertext||tag) or, with
@@ -108,20 +111,20 @@ pub(crate) fn aead128_cmd(
     aad_file: &Option<String>,
     decrypt: bool,
     output_hex: bool,
-) {
-    let key = load_aead_key(key, key_file);
-    let nonce = load_nonce(nonce, nonce_file);
+) -> Result<(), CliError> {
+    let key = load_aead_key(key, key_file)?;
+    let nonce = load_nonce(nonce, nonce_file)?;
     let aad_bytes = match (aad_file, aad) {
-        (Some(file), _) => read_input_file(file),
-        (None, Some(v)) => decode_hex_arg(v, "aad"),
+        (Some(file), _) => read_input_file(file)?,
+        (None, Some(v)) => decode_hex_arg(v, "aad")?,
         (None, None) => Vec::new(),
     };
     let aad_opt = if aad_bytes.is_empty() { None } else { Some(aad_bytes.as_slice()) };
 
     if decrypt {
-        aead128_decrypt_stream(&key, nonce.as_ref(), aad_opt, output_hex);
+        aead128_decrypt_stream(&key, nonce.as_ref(), aad_opt, output_hex)
     } else {
-        aead128_encrypt_stream(&key, nonce.as_ref(), aad_opt, output_hex);
+        aead128_encrypt_stream(&key, nonce.as_ref(), aad_opt, output_hex)
     }
 }
 
@@ -134,16 +137,13 @@ fn aead128_encrypt_stream(
     nonce: Option<&[u8; 16]>,
     aad_opt: Option<&[u8]>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let (mut cipher, generated_nonce) = match nonce {
         Some(nonce) => (key.create_encryptor_nonce(nonce), None),
         None => key
             .create_encryptor(&mut bouncycastle::rng::HashDRBG_SHA512::new_from_os())
             .map(|(n, c)| (c, Some(n)))
-            .unwrap_or_else(|e| {
-                eprintln!("Error: couldn't start encryption: {e:?}");
-                exit(-1);
-            }),
+            .map_err(|e| CliError::Error(format!("couldn't start encryption: {e:?}")))?,
     };
     if let Some(aad) = aad_opt {
         // infallible: `do_update_aad` only refuses AAD once plaintext has been fed in, and none
@@ -152,12 +152,12 @@ fn aead128_encrypt_stream(
     }
 
     if let Some(nonce) = generated_nonce {
-        helpers::write_bytes_or_hex(&nonce, output_hex);
+        helpers::write_bytes_or_hex(&nonce, output_hex)?;
     }
 
     let mut buf = [0u8; CHUNK_LEN];
     loop {
-        let n = read_stdin_chunk(&mut buf);
+        let n = read_stdin_chunk(&mut buf)?;
         if n == 0 {
             break;
         }
@@ -165,15 +165,16 @@ fn aead128_encrypt_stream(
         // infallible: `out` is as long as `buf`, so it cannot be shorter than the `n` bytes read
         // into it, which is the only length `OutputBufferTooSmall` could complain about.
         let written = cipher.do_encrypt_out(&buf[..n], &mut out).unwrap();
-        helpers::write_bytes_or_hex(&out[..written], output_hex);
+        helpers::write_bytes_or_hex(&out[..written], output_hex)?;
     }
     // infallible: Ascon-AEAD128 holds nothing back, so the inline final is only the 16-byte tag.
     let mut tail = [0u8; 16];
     let tail_len = cipher.do_encrypt_final_out(&mut tail).unwrap();
-    helpers::write_bytes_or_hex(&tail[..tail_len], output_hex);
+    helpers::write_bytes_or_hex(&tail[..tail_len], output_hex)?;
     if output_hex {
-        crate::helpers::write_stdout(b"\n");
+        crate::helpers::write_stdout(b"\n")?;
     }
+    Ok(())
 }
 
 /// Decrypts a stream whose final 16 bytes are the tag, which is only known once EOF is reached.
@@ -185,18 +186,17 @@ fn aead128_decrypt_stream(
     nonce: Option<&[u8; 16]>,
     aad_opt: Option<&[u8]>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let nonce = match nonce {
         Some(nonce) => *nonce,
         None => {
             let mut nonce = [0u8; 16];
             if let Err(e) = io::stdin().read_exact(&mut nonce) {
-                if e.kind() == io::ErrorKind::UnexpectedEof {
-                    eprintln!("Error: ciphertext is shorter than the 16-byte nonce.");
+                return Err(CliError::Error(if e.kind() == io::ErrorKind::UnexpectedEof {
+                    "ciphertext is shorter than the 16-byte nonce.".to_string()
                 } else {
-                    eprintln!("Error: failed to read from stdin: {e}");
-                }
-                exit(-1);
+                    format!("failed to read from stdin: {e}")
+                }));
             }
             nonce
         }
@@ -211,31 +211,28 @@ fn aead128_decrypt_stream(
     let mut buf = [0u8; CHUNK_LEN];
     let mut out = [0u8; CHUNK_LEN];
     loop {
-        let n = read_stdin_chunk(&mut buf);
+        let n = read_stdin_chunk(&mut buf)?;
         if n == 0 {
             break;
         }
         // infallible: the decryptor releases at most what it has held back (16 bytes) plus what
         // it is given, less the 16 it keeps, so never more than the `n <= CHUNK_LEN` bytes read.
         let written = cipher.do_decrypt_out(&buf[..n], &mut out).unwrap();
-        helpers::write_bytes_or_hex(&out[..written], output_hex);
+        helpers::write_bytes_or_hex(&out[..written], output_hex)?;
     }
 
     let mut last = [0u8; 16];
     match cipher.do_decrypt_final_out(&mut last) {
         Ok(last_len) => {
-            helpers::write_bytes_or_hex(&last[..last_len], output_hex);
+            helpers::write_bytes_or_hex(&last[..last_len], output_hex)?;
             if output_hex {
-                crate::helpers::write_stdout(b"\n");
+                crate::helpers::write_stdout(b"\n")?;
             }
+            Ok(())
         }
         Err(SymmetricCipherError::DecryptionFailed) => {
-            eprintln!("Error: ciphertext is shorter than the 16-byte tag.");
-            exit(-1);
+            Err(CliError::Error("ciphertext is shorter than the 16-byte tag.".to_string()))
         }
-        Err(_) => {
-            eprintln!("Error: Ascon-AEAD128 authentication failed.");
-            exit(-1);
-        }
+        Err(_) => Err(CliError::Error("Ascon-AEAD128 authentication failed.".to_string())),
     }
 }

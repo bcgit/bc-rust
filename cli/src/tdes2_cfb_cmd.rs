@@ -7,6 +7,7 @@
 //! [`crate::tdes_cfb_cmd`] and
 //! [`crate::helpers::stream_mode_helpers`]. The key is the 16-byte `KEY1 || KEY2`.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{DecryptOnlyAction, load_iv, load_key_object};
 use crate::helpers::stream_mode_helpers::decrypt_stream;
 use bouncycastle::symmetric::modes::CFB;
@@ -19,8 +20,8 @@ pub(crate) fn tdes2_cfb_cmd(
     iv: &Option<String>,
     iv_file: &Option<String>,
     output_hex: bool,
-) {
+) -> Result<(), CliError> {
     let DecryptOnlyAction::Decrypt = action;
-    let key = load_key_object::<TDES2Key<CFB>, KEY_LEN_2KEY>(key, key_file, "two-key TDES");
-    decrypt_stream::<_, KEY_LEN_2KEY, BLOCK_LEN>(&key, load_iv(iv, iv_file), output_hex)
+    let key = load_key_object::<TDES2Key<CFB>, KEY_LEN_2KEY>(key, key_file, "two-key TDES")?;
+    decrypt_stream::<_, KEY_LEN_2KEY, BLOCK_LEN>(&key, load_iv(iv, iv_file)?, output_hex)
 }

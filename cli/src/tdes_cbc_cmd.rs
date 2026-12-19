@@ -15,6 +15,7 @@
 //! (8 MiB) in total (SP 800-67 Rev 2 Sec 3.4): `encrypt` refuses input past that in one
 //! invocation, and nothing is counted across invocations, which is the caller's to track.
 
+use crate::error::CliError;
 use crate::helpers::block_mode_helpers::{
     CipherDirection, TDEA_LIMIT_PADDED, decrypt_stream, encrypt_stream_bounded, load_iv,
     load_key_object, start_encryptor,
@@ -32,16 +33,16 @@ pub(crate) fn tdes_cbc_cmd(
     iv: &Option<String>,
     iv_file: &Option<String>,
     output_hex: bool,
-) {
-    let key = load_key_object::<TDES3Key<CBC<PKCS7>>, KEY_LEN>(key, key_file, "TDES");
-    let iv = load_iv::<BLOCK_LEN>(iv, iv_file);
+) -> Result<(), CliError> {
+    let key = load_key_object::<TDES3Key<CBC<PKCS7>>, KEY_LEN>(key, key_file, "TDES")?;
+    let iv = load_iv::<BLOCK_LEN>(iv, iv_file)?;
     match action {
         CipherDirection::Encrypt => {
             let (enc, generated_iv) = start_encryptor(
                 iv,
                 |rng| key.create_encryptor(rng),
                 |iv| key.create_encryptor_iv(iv),
-            );
+            )?;
             encrypt_stream_bounded::<_, BLOCK_LEN, BLOCK_LEN>(
                 enc,
                 generated_iv.as_ref(),
