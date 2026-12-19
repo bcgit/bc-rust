@@ -134,10 +134,12 @@
 //!   dates are checked.
 //! - **The date is the caller's.** A wrong clock accepts expired certificates and stale
 //!   CRLs.
-//! - **Revocation is only as good as the CRLs given.** A CRL is used from its
-//!   `thisUpdate` until its `nextUpdate`, and one without a `nextUpdate` is not used; an
-//!   older CRL that is still within its dates hides a later revocation unless the later
-//!   CRL is given too. Turning revocation checking off accepts revoked certificates.
+//! - **Revocation is only as good as the CRLs given.** A CRL is used from 15 minutes
+//!   before its `thisUpdate`, which allows for its issuer's clock running ahead, until its
+//!   `nextUpdate`, and its entries revoke from as long before their dates. One without a
+//!   `nextUpdate` is not used, and an older CRL that is still within its dates hides a
+//!   later revocation unless the later CRL is given too. Turning revocation checking off
+//!   accepts revoked certificates.
 //! - **Name constraints on host names are compared as text.** A DNS name, a mail
 //!   address's host or a URI's that is not plain labels (a trailing period, an empty
 //!   label, any character but a letter, digit, hyphen or underscore) is refused where a

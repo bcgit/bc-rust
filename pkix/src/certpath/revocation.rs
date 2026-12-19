@@ -143,7 +143,8 @@ fn number_bytes<'n>(number: &CRLNumber<'n>) -> (usize, &'n [u8]) {
 /// if it is. On an indirect CRL an entry is for the issuer its certificate issuer extension
 /// names, and without one (Section 5.3.3) "the certificate issuer defaults to the CRL
 /// issuer" on the first entry and "is the same as that for the preceding entry" after it.
-/// An entry whose revocation date is after `date` does not list the certificate yet.
+/// An entry whose revocation date is more than [`MAX_CLOCK_SKEW_SECONDS`] after `date`
+/// does not list the certificate yet.
 fn lookup(
     crl: &CertificateList<'_>,
     certificate: &Certificate<'_>,
@@ -171,7 +172,7 @@ fn lookup(
         }
         let listed = of_issuer
             && entry.user_certificate.as_bytes() == serial_number
-            && entry.revocation_date.fields() <= date.fields();
+            && seconds(&entry.revocation_date) <= seconds(date) + MAX_CLOCK_SKEW_SECONDS;
         if status.is_none() && listed {
             let reason = match extensions {
                 Some(extensions) => extensions.reason_code()?,
@@ -183,10 +184,29 @@ fn lookup(
     Ok(Some(status))
 }
 
+/// How far after the date a CRL's `thisUpdate`, and an entry's revocation date, may be:
+/// 15 minutes, for an issuer whose clock runs ahead of the caller's.
+const MAX_CLOCK_SKEW_SECONDS: i64 = 15 * 60;
+
+/// The seconds to `time` from a fixed day before any [`Time`], in the proleptic Gregorian
+/// calendar, for the difference of two times.
+fn seconds(time: &Time) -> i64 {
+    let (year, month, day, hour, minute, second) = time.fields();
+    // The year from March, so that a leap day is its last, and 400 years on, a whole cycle
+    // of the calendar, so that January of the year 0 is not in a negative one.
+    let year = i64::from(year) + 400 - i64::from(month < 3);
+    let month = (i64::from(month) + 9) % 12;
+    let days =
+        year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + i64::from(day)
+            - 1;
+    ((days * 24 + i64::from(hour)) * 60 + i64::from(minute)) * 60 + i64::from(second)
+}
+
 /// Whether the CRL can be used at `date` at all: every critical extension is processed
-/// here, it was issued by then, and its next update has not passed (Section 6.3.3 (a): past
-/// it a CRL is to be replaced, and nothing is fetched here). One with no next update,
-/// which Section 5.1.2.5 requires of a CRL issuer, is never current.
+/// here, it was issued by then or within [`MAX_CLOCK_SKEW_SECONDS`] after, and its next
+/// update has not passed (Section 6.3.3 (a): past it a CRL is to be replaced, and nothing
+/// is fetched here). One with no next update, which Section 5.1.2.5 requires of a CRL
+/// issuer, is never current.
 fn is_current(crl: &CertificateList<'_>, date: &Time) -> Result<bool, PKIXError> {
     let list = crl.tbs();
     if let Some(extensions) = &list.crl_extensions
@@ -194,7 +214,7 @@ fn is_current(crl: &CertificateList<'_>, date: &Time) -> Result<bool, PKIXError>
     {
         return Ok(false);
     }
-    Ok(list.this_update.fields() <= date.fields()
+    Ok(seconds(&list.this_update) <= seconds(date) + MAX_CLOCK_SKEW_SECONDS
         && list.next_update.as_ref().is_some_and(|next| date.fields() <= next.fields()))
 }
 
@@ -457,5 +477,35 @@ pub(in crate::certpath) fn check(chain: &Chain<'_, '_, '_>) -> Result<(), CertPa
         Ok(())
     } else {
         Err(CertPathReason::UndeterminedRevocationStatus)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `seconds` is private and has known answers: days between dates, through the
+    /// calendar's leap year rules and the first and last years a `Time` holds.
+    #[test]
+    fn seconds_counts_the_calendars_days() {
+        const DAY: i64 = 24 * 60 * 60;
+        let at = |year, month, day| seconds(&Time::from_date(year, month, day).unwrap());
+        // 1900 and 2100 are not leap years; 2000 and 2400 are.
+        for (year, february) in
+            [(1900, 28), (2000, 29), (2023, 28), (2024, 29), (2100, 28), (2400, 29)]
+        {
+            assert_eq!(at(year, 3, 1) - at(year, 2, 1), february * DAY, "{year}");
+            assert_eq!(at(year + 1, 1, 1) - at(year, 1, 1), (337 + february) * DAY, "{year}");
+        }
+        // The Unix epoch to 2000-01-01, and the 146097 days of 400 years.
+        assert_eq!(at(2000, 1, 1) - at(1970, 1, 1), 10957 * DAY);
+        assert_eq!(at(2400, 1, 1) - at(2000, 1, 1), 146_097 * DAY);
+        // The year 0 is a leap year, and nothing is before its first day.
+        assert_eq!(at(0, 1, 1), at(0, 1, 2) - DAY);
+        assert_eq!(at(0, 3, 1) - at(0, 2, 28), 2 * DAY);
+        assert_eq!(at(1, 1, 1) - at(0, 1, 1), 366 * DAY);
+        assert_eq!(at(9999, 12, 31) - at(0, 1, 1), (3_652_425 - 1) * DAY);
+        let time = Time::new(2027, 6, 15, 12, 20, 30).unwrap();
+        assert_eq!(seconds(&time) - at(2027, 6, 15), (12 * 60 + 20) * 60 + 30);
     }
 }

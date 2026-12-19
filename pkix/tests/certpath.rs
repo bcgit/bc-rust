@@ -116,6 +116,26 @@ impl Entity {
         self.crl_dated(revoked, 2026, Some(2036), 2026)
     }
 
+    /// A CRL of this entity's from `this_update` to 2036, listing the serial number and
+    /// revocation date of `revoked`, if any.
+    fn crl_from(&self, this_update: Time, revoked: Option<(u8, Time)>) -> Vec<u8> {
+        let mut scratch = Vec::new();
+        let issuer = NameBuilder::new_vec_backed(&mut scratch).with_common_name(self.name).finish();
+        let serial = revoked.as_ref().map(|(serial, _)| [*serial]);
+        let entries: Vec<_> = revoked
+            .iter()
+            .zip(&serial)
+            .map(|((_, date), serial)| {
+                RevokedCertificate::new(Int::new(serial).unwrap(), date.clone())
+            })
+            .collect();
+        CRLBuilder::new(issuer.unwrap(), this_update)
+            .with_next_update(year(2036))
+            .with_revoked_certificates(SequenceOf::from_slice(&entries))
+            .sign(KeySigner::new(&self.sk, &mut DefaultRNG::default()).unwrap())
+            .unwrap()
+    }
+
     /// A CRL of this entity's from `this_update` to `next_update`, listing `revoked` as
     /// revoked in `revocation`.
     fn crl_dated(
@@ -827,13 +847,66 @@ fn crl_dates_and_order() {
     // Without a next update, and issued after the date: not used.
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2026, None, 2026)])), undetermined);
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2028, Some(2036), 2026)])), undetermined);
-    // An entry dated after the date does not revoke yet; one dated at it does.
+    // An entry dated a year after the date does not revoke yet; one dated at it does.
     assert!(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2028)]).is_ok());
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2027)])), revoked);
     // A CRL that lists the certificate is found on either side of one that does not.
     let listing = chain.ca.crl(&[3]);
     assert_eq!(refusal(validate(&[clean.clone(), listing.clone()])), revoked);
     assert_eq!(refusal(validate(&[listing, clean])), revoked);
+}
+
+/// A CRL dated up to 15 minutes after the date is used, its issuer's clock being allowed to
+/// run that far ahead of the caller's, and one dated a second later is not: across the end
+/// of a year, of February in a leap year and in another, and within an hour.
+#[test]
+fn a_crl_is_used_from_fifteen_minutes_before_its_this_update() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let validate_listing = |date: Time, this_update: Time, revoked: Option<(u8, Time)>| {
+        let ca_crl = chain.ca.crl_from(this_update, revoked);
+        let crls = [
+            CertificateList::from_der(&chain.crl_ders[0]).unwrap(),
+            CertificateList::from_der(&ca_crl).unwrap(),
+        ];
+        let params = PKIXParameters::new(&anchors, date).with_crls(&crls);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let validate = |date: Time, this_update: Time| validate_listing(date, this_update, None);
+    let time = |(y, mo, d, h, mi, s): (u16, u8, u8, u8, u8, u8)| Time::new(y, mo, d, h, mi, s);
+    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
+    // (thisUpdate, the earliest date it is used at, a second before that)
+    for (this_update, earliest, before) in [
+        ((2028, 1, 1, 0, 0, 0), (2027, 12, 31, 23, 45, 0), (2027, 12, 31, 23, 44, 59)),
+        ((2028, 3, 1, 0, 10, 0), (2028, 2, 29, 23, 55, 0), (2028, 2, 29, 23, 54, 59)),
+        ((2027, 3, 1, 0, 10, 0), (2027, 2, 28, 23, 55, 0), (2027, 2, 28, 23, 54, 59)),
+        ((2027, 6, 15, 12, 20, 30), (2027, 6, 15, 12, 5, 30), (2027, 6, 15, 12, 5, 29)),
+    ] {
+        let (this_update, earliest, before) =
+            (time(this_update).unwrap(), time(earliest).unwrap(), time(before).unwrap());
+        assert!(validate(this_update.clone(), this_update.clone()).is_ok());
+        assert!(validate(earliest, this_update.clone()).is_ok(), "{this_update:?}");
+        assert_eq!(refusal(validate(before, this_update.clone())), undetermined, "{this_update:?}");
+    }
+
+    // A CRL used ahead of its date does not clear what it lists: the end entity, revoked a
+    // minute before the CRL was made, is revoked at every date the CRL is used at, and an
+    // entry dated more than 15 minutes after the date does not revoke yet.
+    let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
+    let revoked = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
+    let listing =
+        |date: Time, revocation: Time| validate_listing(date, at(12, 5, 0), Some((3, revocation)));
+    assert_eq!(refusal(listing(at(11, 49, 59), at(12, 4, 0))), undetermined);
+    for date in [at(11, 50, 0), at(12, 0, 0), at(12, 3, 59), at(12, 4, 0), at(13, 0, 0)] {
+        assert_eq!(refusal(listing(date.clone(), at(12, 4, 0))), revoked, "{date:?}");
+    }
+    assert_eq!(refusal(listing(at(11, 50, 0), at(12, 5, 0))), revoked);
+    assert!(listing(at(11, 50, 0), at(12, 5, 1)).is_ok());
 }
 
 /// A CA rolls its key over with a self-issued certificate, and revokes that certificate.
