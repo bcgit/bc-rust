@@ -421,7 +421,12 @@ Fifteen workflows under `.github/workflows/`, all triggered by pull requests:
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
   `BC_WYCHEPROOF_DIR`; then `cargo test --profile mutants -p bouncycastle-pqc`, the optimised run:
   FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
-  without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`). Each is pinned to a commit (its `ref:` in the workflow), so
+  without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`); and, under the same profile, the
+  `#[ignore]`d tests nothing else runs: `bouncycastle-modexp`'s RSA-4096 and RSA-8192 key
+  generation (`--test rsa_keygen_tests --test rsa_rsasve_tests -- --ignored`),
+  `bouncycastle-hybrid`'s RSA-4096 composites (`--test mldsa_composite_suite_tests`) and the rest
+  of SLH-DSA's vectors (`--test slhdsa_slhdsa_bc-test-data --test slhdsa_hash_slhdsa_acvp_tests`).
+  Each of the two checkouts is pinned to a commit (its `ref:` in the workflow), so
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
   flags and result classes it knows, and asserts the number of vectors a file holds, needs the
   clone it was written against. Keep the local checkouts at the same commits, and move a pin on

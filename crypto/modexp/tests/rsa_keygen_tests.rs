@@ -17,7 +17,8 @@
 //! candidate's Miller-Rabin round is a 4096-bit modular exponentiation and a key needs hundreds of
 //! candidates, which is tens of minutes in a debug build (the two together take about half a
 //! minute in release). Run them with
-//! `cargo test -p bouncycastle-modexp --release --test rsa_keygen_tests -- --ignored`.
+//! `cargo test -p bouncycastle-modexp --release --test rsa_keygen_tests -- --ignored`, as CI's test
+//! job does under the `mutants` profile.
 
 use bouncycastle_core::errors::{RNGError, SignatureError};
 use bouncycastle_core::security_strength::SecurityStrength;

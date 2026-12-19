@@ -104,6 +104,15 @@ jobs:
       - name: Run the FrodoKEM tests optimised
         run: cargo test --profile mutants -p bouncycastle-pqc
 
+      # RSA-4096 and RSA-8192 key generation, the composites' over RSA-4096, and the rest of
+      # SLH-DSA's vectors are `#[ignore]`d, being too slow for the debug build above;
+      # optimised, each of the three takes under a minute to run.
+      - name: Run the ignored key generation and SLH-DSA vector tests optimised
+        run: |
+          cargo test --profile mutants -p bouncycastle-modexp --test rsa_keygen_tests --test rsa_rsasve_tests -- --ignored
+          cargo test --profile mutants -p bouncycastle-hybrid --test mldsa_composite_suite_tests -- --ignored
+          cargo test --profile mutants -p bouncycastle-pqc --test slhdsa_slhdsa_bc-test-data --test slhdsa_hash_slhdsa_acvp_tests -- --ignored
+
       # Beside the workspace, so nothing else removes them.
       - name: Remove the extracted vectors
         if: always()
