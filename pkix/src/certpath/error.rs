@@ -84,6 +84,10 @@ pub enum CertPathReason {
     PathTooLong,
     /// A certificate that issued another has a key usage extension without `keyCertSign`.
     InvalidKeyUsage,
+    /// A certificate's key usage extension has a bit its key's algorithm is not for (RFC
+    /// 9881 Section 5, for an ML-DSA key). One that does not decode, as one with no bit
+    /// does not, is [`Malformed`](Self::Malformed).
+    KeyUsageNotForKey,
     /// A critical extension is not one path validation processes or the caller listed.
     UnrecognizedCriticalExtension,
     /// The builder found no certificate that meets the target constraints.
@@ -123,6 +127,9 @@ impl core::fmt::Display for CertPathError {
             CertPathReason::NotCACert => f.write_str("not a CA certificate"),
             CertPathReason::PathTooLong => f.write_str("a path length constraint is exceeded"),
             CertPathReason::InvalidKeyUsage => f.write_str("keyCertSign is not asserted"),
+            CertPathReason::KeyUsageNotForKey => {
+                f.write_str("the key usage is not one for the key's algorithm")
+            }
             CertPathReason::UnrecognizedCriticalExtension => {
                 f.write_str("a critical extension is not recognized")
             }

@@ -170,6 +170,29 @@ impl<'a> Certificate<'a> {
         self.tbs().extensions.as_ref()
     }
 
+    /// Whether the certificate allows every key usage in `bits`
+    /// ([`KeyUsage`](crate::x509::KeyUsage)'s constants): it has no key usage extension,
+    /// which restricts nothing, or its extension has every bit.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if the extension does not decode.
+    pub fn key_usage_allows(&self, bits: u16) -> Result<bool, PKIXError> {
+        let key_usage = self.extensions().map(Extensions::key_usage).transpose()?.flatten();
+        Ok(key_usage.is_none_or(|usage| usage.has(bits)))
+    }
+
+    /// Whether the certificate's key usage is within `bits`
+    /// ([`KeyUsage`](crate::x509::KeyUsage)'s constants): it has no key usage extension, or
+    /// its extension has no bit outside them. An extension has a bit at least, so one
+    /// that is within `bits` has one of them.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if the extension does not decode.
+    pub fn key_usage_within(&self, bits: u16) -> Result<bool, PKIXError> {
+        let key_usage = self.extensions().map(Extensions::key_usage).transpose()?.flatten();
+        Ok(key_usage.is_none_or(|usage| usage.has_only(bits)))
+    }
+
     /// The subject's public key as a `K`, as [`SubjectPublicKeyInfo::public_key`] reads it:
     /// `let key: MLDSA65PublicKey = certificate.public_key()?`. Nothing about the
     /// certificate is checked: whether to trust the key is the caller's decision.

@@ -20,6 +20,7 @@
 //! | certificate policies, mappings and constraints | 6.1.3 (d) to (f), 6.1.4 (a), (b), (h) to (j), 6.1.5 | [`InvalidPolicy`] |
 //! | an issuer is a CA, within the path length | 6.1.4 (k) to (m) | [`NotCACert`], [`PathTooLong`] |
 //! | an issuer's key usage has `keyCertSign` | 6.1.4 (n) | [`InvalidKeyUsage`] |
+//! | a certificate's ML-DSA key has no key usage for encryption or key agreement | RFC 9881 Section 5 | [`KeyUsageNotForKey`] |
 //! | no unprocessed critical extension | 6.1.4 (o), 6.1.5 (f) | [`UnrecognizedCriticalExtension`] |
 //!
 //! [`InvalidSignature`]: CertPathReason::InvalidSignature
@@ -34,6 +35,7 @@
 //! [`NotCACert`]: CertPathReason::NotCACert
 //! [`PathTooLong`]: CertPathReason::PathTooLong
 //! [`InvalidKeyUsage`]: CertPathReason::InvalidKeyUsage
+//! [`KeyUsageNotForKey`]: CertPathReason::KeyUsageNotForKey
 //! [`UnrecognizedCriticalExtension`]: CertPathReason::UnrecognizedCriticalExtension
 //!
 //! Not done here:
@@ -46,6 +48,8 @@
 //!   signed by keys in it. A certificate's own key signs a CRL that covers it only where
 //!   its issuer named that CRL's issuer in a distribution point. A certificate the CRLs
 //!   leave undecided is refused, unless revocation checking is turned off.
+//! - A trust anchor's own certificate is not in the path, and the rule for an ML-DSA
+//!   key's key usage is not applied to it.
 //! - Names are compared with ASCII case folding and space compression, not the whole of
 //!   the string preparation Section 7.1 asks for: names that differ only in the case of
 //!   letters outside ASCII, or in Unicode normalization, do not match.

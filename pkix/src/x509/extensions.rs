@@ -798,6 +798,12 @@ impl<'a> KeyUsage<'a> {
         self.bits() & mask == mask
     }
 
+    /// Whether no bit outside `mask`, one of the constants or several joined with `|`, is
+    /// asserted.
+    pub fn has_only(&self, mask: u16) -> bool {
+        self.bits() & !mask == 0
+    }
+
     /// The asserted bits, as the constants joined with `|`.
     pub fn bits(&self) -> u16 {
         mask_of(&self.0)

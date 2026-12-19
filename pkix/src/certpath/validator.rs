@@ -14,7 +14,7 @@ use crate::x509::oid::{
     ANY_POLICY, ID_CE_BASIC_CONSTRAINTS, ID_CE_CERTIFICATE_POLICIES, ID_CE_CRL_DISTRIBUTION_POINTS,
     ID_CE_EXT_KEY_USAGE, ID_CE_INHIBIT_ANY_POLICY, ID_CE_ISSUER_ALT_NAME, ID_CE_KEY_USAGE,
     ID_CE_NAME_CONSTRAINTS, ID_CE_POLICY_CONSTRAINTS, ID_CE_POLICY_MAPPINGS,
-    ID_CE_SUBJECT_ALT_NAME,
+    ID_CE_SUBJECT_ALT_NAME, ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87,
 };
 use crate::x509::{Certificate, KeyUsage, SubjectPublicKeyInfo, Version};
 
@@ -238,6 +238,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
         if !names_match(&tbs.issuer, working_issuer_name) {
             return Err(fail(CertPathReason::NameChaining));
         }
+        mldsa_key_usage(certificate).map_err(fail)?;
         if params.revocation_enabled {
             let signer_builds = &signer_builds;
             let chain = Chain { cert_path, index, trust_anchor, params, nesting, signer_builds };
@@ -387,11 +388,7 @@ pub(in crate::certpath) fn validate<'s, 'a>(
             max_path_length = max_path_length.min(constraint);
         }
         // (n)
-        let key_usage = match extensions {
-            Some(extensions) => extensions.key_usage().map_err(malformed)?,
-            None => None,
-        };
-        if key_usage.is_some_and(|usage| !usage.has(KeyUsage::keyCertSign)) {
+        if !certificate.key_usage_allows(KeyUsage::keyCertSign).map_err(malformed)? {
             return Err(fail(CertPathReason::InvalidKeyUsage));
         }
         // (o)
@@ -420,14 +417,31 @@ pub(in crate::certpath) fn validate<'s, 'a>(
     })
 }
 
+/// The key usage bits a certificate with an ML-DSA key may have (RFC 9881 Section 5).
+const MLDSA_KEY_USAGE: u16 = KeyUsage::digitalSignature
+    | KeyUsage::nonRepudiation
+    | KeyUsage::keyCertSign
+    | KeyUsage::cRLSign;
+
+/// RFC 9881 Section 5, of a certificate with an ML-DSA key and a key usage extension:
+/// "the keyUsage extension MUST have at least one of the following bits set"
+/// (digitalSignature, nonRepudiation, keyCertSign, cRLSign), and "ML-DSA subject public
+/// keys cannot be used to establish keys or encrypt data, so the keyUsage extension MUST
+/// NOT have any of the following bits set", which are the other five.
+fn mldsa_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
+    let key_algorithm = &certificate.tbs().subject_public_key_info.algorithm.algorithm;
+    if [ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87].contains(key_algorithm)
+        && !certificate.key_usage_within(MLDSA_KEY_USAGE).map_err(CertPathReason::Malformed)?
+    {
+        return Err(CertPathReason::KeyUsageNotForKey);
+    }
+    Ok(())
+}
+
 /// Section 6.3.3 (f): "If a key usage extension is present in the CRL issuer's
 /// certificate, verify that the cRLSign bit is set."
 pub(in crate::certpath) fn signs_crls(
     certificate: &Certificate<'_>,
 ) -> Result<bool, CertPathReason> {
-    let key_usage = match certificate.extensions() {
-        Some(extensions) => extensions.key_usage().map_err(CertPathReason::Malformed)?,
-        None => None,
-    };
-    Ok(key_usage.is_none_or(|usage| usage.has(KeyUsage::cRLSign)))
+    certificate.key_usage_allows(KeyUsage::cRLSign).map_err(CertPathReason::Malformed)
 }

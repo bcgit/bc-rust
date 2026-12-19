@@ -17,7 +17,9 @@ use bouncycastle_pkix::x509::{
     NameBuilder, NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings,
     PolicyQualifierInfo, RevokedCertificate, Time, Validity, oid,
 };
-use bouncycastle_pqc::mldsa::{MLDSA44PrivateKey, MLDSA44PublicKey};
+use bouncycastle_pqc::mldsa::{
+    MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65PrivateKey, MLDSA87PrivateKey,
+};
 use bouncycastle_rng::DefaultRNG;
 
 /// A name's key pair.
@@ -83,6 +85,30 @@ impl Entity {
             builder = builder.with_extensions(extensions);
         }
         builder.sign(KeySigner::new(&self.sk, &mut rng).unwrap()).unwrap()
+    }
+
+    /// A certificate this entity issues for `key` with the key usage `bits`, valid for
+    /// 2026 to 2036.
+    fn issue_to_key(&self, key: &impl SubjectPublicKey, bits: u16) -> Vec<u8> {
+        let mut rng = DefaultRNG::default();
+        let (mut issuer_scratch, mut subject_scratch) = (Vec::new(), Vec::new());
+        let (mut spki_scratch, mut extensions_scratch) = (Vec::new(), Vec::new());
+        let issuer =
+            NameBuilder::new_vec_backed(&mut issuer_scratch).with_common_name(self.name).finish();
+        let name = NameBuilder::new_vec_backed(&mut subject_scratch).with_common_name("Key");
+        let extensions = ExtensionsBuilder::new_vec_backed(&mut extensions_scratch)
+            .with_key_usage(true, bits)
+            .finish();
+        CertificateBuilder::new(
+            Int::new(&[9]).unwrap(),
+            issuer.unwrap(),
+            Validity::new(year(2026), year(2036)),
+            name.finish().unwrap(),
+            key.to_spki_vec_backed(&mut spki_scratch).unwrap(),
+        )
+        .with_extensions(extensions.unwrap())
+        .sign(KeySigner::new(&self.sk, &mut rng).unwrap())
+        .unwrap()
     }
 
     /// A CRL of this entity's, current from 2026 to 2036, listing `revoked`.
@@ -190,7 +216,7 @@ fn refusal<T: core::fmt::Debug>(result: Result<T, CertPathError>) -> (CertPathRe
     (reason, index)
 }
 
-const REASONS: [CertPathReason; 14] = [
+const REASONS: [CertPathReason; 15] = [
     CertPathReason::TooManyComparisons,
     CertPathReason::NoPath,
     CertPathReason::DuplicateCertificate,
@@ -205,6 +231,7 @@ const REASONS: [CertPathReason; 14] = [
     CertPathReason::InvalidName,
     CertPathReason::NotCACert,
     CertPathReason::PathTooLong,
+    CertPathReason::KeyUsageNotForKey,
 ];
 
 #[test]
@@ -421,6 +448,106 @@ fn refusals() {
     assert!(
         !X509CertSelector::new().with_key_usage(KeyUsage::digitalSignature).matches(&intermediate)
     );
+}
+
+/// RFC 9881 Section 5: "ML-DSA subject public keys cannot be used to establish keys or
+/// encrypt data, so the keyUsage extension MUST NOT have any of the following bits set":
+/// keyEncipherment, dataEncipherment, keyAgreement, encipherOnly, decipherOnly. Every key
+/// here is an ML-DSA one, and a certificate anywhere in the path with such a bit is
+/// refused, whatever else its key usage has.
+#[test]
+fn an_mldsa_key_with_a_key_usage_of_encryption_is_refused() {
+    let (root, intermediate, ee) = (Entity::new("Root"), Entity::new("CA"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+    let validate = |ee_bits: u16, ca_bits: u16| {
+        let ders = [
+            intermediate.issue(&ee, 3, |e| e.with_key_usage(true, ee_bits)),
+            root.issue(&intermediate, 2, |e| {
+                e.with_basic_constraints(true, BasicConstraints::ca()).with_key_usage(true, ca_bits)
+            }),
+        ];
+        let path = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let (signs, issues) = (KeyUsage::digitalSignature, KeyUsage::keyCertSign | KeyUsage::cRLSign);
+    assert!(validate(signs, issues).is_ok());
+    assert!(validate(signs | KeyUsage::nonRepudiation, issues | signs).is_ok());
+    for bits in [
+        KeyUsage::keyEncipherment,
+        KeyUsage::dataEncipherment,
+        KeyUsage::keyAgreement,
+        KeyUsage::encipherOnly,
+        KeyUsage::decipherOnly,
+    ] {
+        let refused = |index| (CertPathReason::KeyUsageNotForKey, index);
+        assert_eq!(refusal(validate(signs | bits, issues)), refused(0), "{bits:#x}");
+        assert_eq!(refusal(validate(bits, issues)), refused(0), "{bits:#x}");
+        assert_eq!(refusal(validate(signs, issues | bits)), refused(1), "{bits:#x}");
+    }
+
+    // The rule is the same for each parameter set's key.
+    let validate = |der: &[u8]| {
+        let path = [Certificate::from_der(der).unwrap()];
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let wraps = signs | KeyUsage::keyEncipherment;
+    let refused = (CertPathReason::KeyUsageNotForKey, 0);
+    let (pk, _) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    assert!(validate(&root.issue_to_key(&pk, signs)).is_ok());
+    assert_eq!(refusal(validate(&root.issue_to_key(&pk, wraps))), refused);
+    let (pk, _) = MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    assert!(validate(&root.issue_to_key(&pk, signs)).is_ok());
+    assert_eq!(refusal(validate(&root.issue_to_key(&pk, wraps))), refused);
+    // And is ML-DSA's: a key of another algorithm has the bits its own use needs.
+    #[cfg(feature = "ecdsa")]
+    {
+        use bouncycastle_digest::sha2::SHA256;
+        use bouncycastle_ec::P256;
+        use bouncycastle_ec::ecdsa::ECDSAPrivateKey;
+        let (pk, _) =
+            ECDSAPrivateKey::<P256, SHA256>::generate(&mut DefaultRNG::default()).unwrap();
+        for bits in [wraps, KeyUsage::keyAgreement, KeyUsage::keyAgreement | KeyUsage::encipherOnly]
+        {
+            assert!(validate(&root.issue_to_key(&pk, bits)).is_ok(), "{bits:#x}");
+        }
+    }
+}
+
+/// `Certificate::key_usage_allows` asks whether every bit is there and
+/// `key_usage_within` whether none is there but those; a certificate without the
+/// extension restricts nothing and passes both.
+#[test]
+fn a_certificates_key_usage_allows_and_is_within() {
+    let (root, ee) = (Entity::new("Root"), Entity::new("EE"));
+    let (signs, wraps) = (KeyUsage::digitalSignature, KeyUsage::keyEncipherment);
+    let der = root.issue(&ee, 2, |e| e.with_key_usage(true, signs | wraps));
+    let certificate = Certificate::from_der(&der).unwrap();
+    let usage = certificate.extensions().unwrap().key_usage().unwrap().unwrap();
+    for (bits, allows, within) in [
+        (signs, true, false),
+        (wraps, true, false),
+        (signs | wraps, true, true),
+        (signs | wraps | KeyUsage::cRLSign, false, true),
+        (signs | KeyUsage::cRLSign, false, false),
+        (KeyUsage::cRLSign, false, false),
+        (KeyUsage::ALL, false, true),
+        (KeyUsage::ALL & !KeyUsage::decipherOnly, false, true),
+        (signs | wraps | KeyUsage::decipherOnly, false, true),
+        (KeyUsage::decipherOnly, false, false),
+    ] {
+        assert_eq!(certificate.key_usage_allows(bits), Ok(allows), "{bits:#x}");
+        assert_eq!(certificate.key_usage_within(bits), Ok(within), "{bits:#x}");
+        assert_eq!((usage.has(bits), usage.has_only(bits)), (allows, within), "{bits:#x}");
+    }
+    let der = root.issue(&ee, 3, none);
+    let certificate = Certificate::from_der(&der).unwrap();
+    for bits in [signs, KeyUsage::ALL, 0] {
+        assert_eq!(certificate.key_usage_allows(bits), Ok(true));
+        assert_eq!(certificate.key_usage_within(bits), Ok(true));
+    }
 }
 
 #[test]

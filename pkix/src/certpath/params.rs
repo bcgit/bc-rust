@@ -154,11 +154,7 @@ impl<'s, 'a> X509CertSelector<'s, 'a> {
                     .is_some_and(|identifier| identifier.as_bytes() == wanted)
             })
             && (self.key_usage == 0
-                || match extensions.map(|extensions| extensions.key_usage()) {
-                    None | Some(Ok(None)) => true,
-                    Some(Ok(Some(usage))) => usage.has(self.key_usage),
-                    Some(Err(_)) => false,
-                })
+                || certificate.key_usage_allows(self.key_usage).unwrap_or(false))
     }
 }
 
