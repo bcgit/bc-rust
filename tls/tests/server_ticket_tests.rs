@@ -177,6 +177,31 @@ fn a_ticket_names_the_server_the_client_asked_for() {
     }
 }
 
+/// A `server_name` that is not a DNS host name is passed over, so the ticket of its
+/// connection is one for no name: it resumes for a client that sends that text, other
+/// such text or no name, and not for one that asks for a DNS name.
+#[test]
+fn a_ticket_under_a_name_that_is_not_a_dns_name_is_for_no_name() {
+    ticketed(same, |config, _, protector, _| {
+        let odd = |name: &[u8]| Some(name.to_vec());
+        for host in [odd(b"192.0.2.1"), odd(b"my_server.test")] {
+            let (_, tickets, _) = tickets_of(config, &Hello { host: host.clone(), ..taking() });
+            let state = opened(protector, &tickets[0].ticket);
+            assert_eq!(state[28..60], SHA256::default().do_final()[..]);
+
+            let resumed = |host: Option<Vec<u8>>| {
+                let mut offer = Offer::new(&tickets[0].ticket, &tickets[0].psk);
+                offer.strength = tickets[0].strength;
+                tickets_of(config, &Hello { host, session: Some(offer), ..Hello::default() }).2
+            };
+            assert!(resumed(host));
+            assert!(resumed(odd(b"[2001:db8::1]")));
+            assert!(resumed(None));
+            assert!(!resumed(odd(HOST.as_bytes())));
+        }
+    });
+}
+
 /// The number of tickets is the configuration's, each with the next nonce; none with
 /// zero, which still takes the tickets of before.
 #[test]

@@ -318,7 +318,10 @@ fn distinct<T: PartialEq>(list: &[T]) -> bool {
 impl<'a> ServerConfig<'a> {
     /// A configuration that authenticates with one of `credentials`: the first whose key
     /// signs under a scheme the client offers, one whose certificate is for the name the
-    /// client asks for before one that is not.
+    /// client asks for before one that is not. A `server_name` that is not a DNS host
+    /// name (an address, a name with an underscore) is ignored, as RFC 6066 Section 3
+    /// allows for a name a server "does not recognize": that client is one that asks for
+    /// no name, here and for a [ticket](Self::with_tickets).
     ///
     /// It takes the three cipher suites and the groups of
     /// [`DEFAULT_SUPPORTED_GROUPS`](crate::group::DEFAULT_SUPPORTED_GROUPS), in that order
@@ -1052,18 +1055,26 @@ impl Handshake<'_> {
 
         let mut name = None;
         if let Some(host_name) = extensions.host_name() {
-            // "HostName" is "a byte string using ASCII encoding without a trailing dot",
-            // and "Literal IPv4 and IPv6 addresses are not permitted" (RFC 6066 Section
-            // 3). One that is neither is syntactically a name and semantically not one.
-            let not_a_name = TLSError::IllegalParameter("the server name is not a DNS name");
-            let text = core::str::from_utf8(host_name).map_err(|_| not_a_name)?;
-            let kept = self.host_name.get_mut(..text.len()).ok_or(not_a_name)?;
-            match ServerName::new(text) {
-                Ok(dns @ ServerName::DNS(_)) => name = Some(dns),
-                _ => return Err(not_a_name),
+            // "HostName" is "a byte string using ASCII encoding without a trailing dot"
+            // (RFC 6066 Section 3): one that is not text, holds a zero octet or is longer
+            // than a DNS name can be is no encoding of a name. Text that is not ASCII is
+            // not refused here: it is no DNS name, and is passed over below.
+            let not_text = TLSError::IllegalParameter(
+                "the server name is not UTF-8, has a zero octet or is over 253 octets",
+            );
+            let text = core::str::from_utf8(host_name).map_err(|_| not_text)?;
+            let kept = self.host_name.get_mut(..text.len()).ok_or(not_text)?;
+            if host_name.contains(&0) {
+                return Err(not_text);
             }
-            kept.copy_from_slice(host_name);
-            self.host_name_len = host_name.len();
+            // Text that is not a DNS name (an address, an underscore) is not kept, and its
+            // client is served as one that sent no name: a server that "does not
+            // recognize the server name" may "continue the handshake".
+            if let Ok(dns @ ServerName::DNS(_)) = ServerName::new(text) {
+                name = Some(dns);
+                kept.copy_from_slice(host_name);
+                self.host_name_len = host_name.len();
+            }
         }
 
         // RFC 7301 Section 3.2: "the server SHOULD select the most highly preferred
@@ -2108,6 +2119,8 @@ impl<'c, 'b> ServerConnection<'c, 'b> {
     }
 
     /// The DNS name the client asked for in `server_name`, as it sent it, if it sent one.
+    /// What a client sent that is not a DNS host name is not given: see
+    /// [`ServerConfig::new`].
     /// It is what the client says, and before [`Status::Established`] what anyone says.
     pub fn server_name(&self) -> Option<&str> {
         self.inner.driver.host_name()

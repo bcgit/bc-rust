@@ -350,6 +350,55 @@ fn the_credential_is_the_one_for_the_name_the_client_asks_for() {
     });
 }
 
+/// Text in `server_name` that is not a DNS host name: RFC 6066 Section 3 has "Literal IPv4
+/// and IPv6 addresses are not permitted in "HostName"", and a server that "does not
+/// recognize the server name" may "continue the handshake". Its client is served as one
+/// that sent no name: the first credential, no acknowledgement, and no name to give.
+#[test]
+fn a_server_name_that_is_not_a_dns_name_is_passed_over() {
+    let other = Box::leak(Box::new(pki().leaf(Profile { name: "other.test", ..LEAF })));
+    let (other, named) = (Held::new(other), Held::new(&pki().ed25519));
+    let credentials = [other.credential(), named.credential()];
+    let config = ServerConfig::new(&credentials).unwrap();
+    let long_label = format!("{}.test", "a".repeat(64));
+    let names: [&[u8]; 11] = [
+        b"192.0.2.1",
+        b"2001:db8::1",
+        b"[2001:db8::1]",
+        b"::ffff:192.0.2.1",
+        b"my_server.test",
+        b"-server.test",
+        b"server..test",
+        b"*.test",
+        b"server.test:443",
+        "caf\u{e9}.test".as_bytes(),
+        long_label.as_bytes(),
+    ];
+    for name in names {
+        let what = String::from_utf8_lossy(name);
+        let mut buffers = Buffers::new();
+        let mut server = serve(&config, &mut buffers);
+        let hello = Hello { host: Some(name.to_vec()), ..Hello::default() };
+        let (_, _, flight) = establish(&mut server, &hello);
+        assert_eq!(server.server_name(), None, "{what}");
+        assert_eq!(flight.scheme, SignatureScheme::ECDSA_SECP256R1_SHA256, "{what}");
+        assert!(other.chain.starts_with(&flight.chain[0]), "{what}");
+        assert!(!flight.extensions.iter().any(|(t, _)| *t == ExtensionType::SERVER_NAME), "{what}");
+    }
+    assert_eq!((other.key.signed.get(), named.key.signed.get()), (names.len(), 0));
+
+    // The name is passed over in both ClientHellos where there are two.
+    let first = Hello { host: Some(b"192.0.2.1".to_vec()), ..Hello::default() };
+    retried(&first, |server, client, _| {
+        let taken = give(server, &client.second_hello(&second(&first))).unwrap();
+        let (_, rest) = client.read_server_hello(&taken.written);
+        let flight = client.read_flight(rest);
+        assert!(!flight.extensions.iter().any(|(t, _)| *t == ExtensionType::SERVER_NAME));
+        assert_eq!(give(server, &client.finished()).unwrap().statuses, [Status::Established]);
+        assert_eq!(server.server_name(), None);
+    });
+}
+
 /// Which credential answers is the order of the credentials, whatever the order of the
 /// schemes: each of two for the name is used when it is the first.
 #[test]
@@ -873,18 +922,28 @@ fn a_client_hello_that_breaks_a_rule_is_refused_with_the_rules_alert() {
             },
             A::HandshakeFailure,
         ),
-        // RFC 6066 Section 3.
+        // RFC 6066 Section 3: a HostName that is not text a DNS name could be.
         (
-            "an address as the name",
-            Hello { host: Some(b"192.0.2.1".to_vec()), ..hello() },
+            "a name that is not UTF-8",
+            Hello { host: Some(vec![b'a', 0xff, b'b']), ..hello() },
             A::IllegalParameter,
         ),
         (
-            "a name that is not ASCII",
-            Hello { host: Some(vec![0xc3, 0xa9]), ..hello() },
+            "a name with a zero octet",
+            Hello { host: Some(b"server\0.test".to_vec()), ..hello() },
             A::IllegalParameter,
         ),
         ("a name too long", Hello { host: Some(vec![b'a'; 254]), ..hello() }, A::IllegalParameter),
+        // `opaque HostName<1..2^16-1>`.
+        (
+            "an empty name",
+            Hello {
+                host: None,
+                extra: vec![(ExtensionType::SERVER_NAME, vec![0, 3, 0, 0, 0])],
+                ..hello()
+            },
+            A::DecodeError,
+        ),
         // RFC 8449 Section 4.
         ("a record size limit under 64", Hello { limit: Some(63), ..hello() }, A::IllegalParameter),
     ];
