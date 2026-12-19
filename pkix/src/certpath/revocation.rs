@@ -119,6 +119,7 @@ impl<'a> Chain<'_, '_, 'a> {
                 .with_certificates(self.params.certificates)
                 .with_crls(self.params.crls)
                 .with_use_deltas(self.params.use_deltas)
+                .with_max_crl_age(self.params.max_crl_age)
                 .with_verifier_policy(self.params.verifier_policy)
                 .with_recognized_critical_extensions(self.params.recognized_critical_extensions);
             let selector = X509CertSelector::new().with_certificate(signer);
@@ -202,20 +203,33 @@ fn seconds(time: &Time) -> i64 {
     ((days * 24 + i64::from(hour)) * 60 + i64::from(minute)) * 60 + i64::from(second)
 }
 
-/// Whether the CRL can be used at `date` at all: every critical extension is processed
-/// here, it was issued by then or within [`MAX_CLOCK_SKEW_SECONDS`] after, and its next
-/// update has not passed (Section 6.3.3 (a): past it a CRL is to be replaced, and nothing
-/// is fetched here). One with no next update, which Section 5.1.2.5 requires of a CRL
-/// issuer, is never current.
-fn is_current(crl: &CertificateList<'_>, date: &Time) -> Result<bool, PKIXError> {
+/// Whether the CRL can be used under `params` at all: every critical extension is
+/// processed here, it was issued by the date or within [`MAX_CLOCK_SKEW_SECONDS`] after
+/// and no more than the parameters' greatest CRL age before it, and its next update has
+/// not passed (Section 6.3.3 (a): past it a CRL is to be replaced, and nothing is fetched
+/// here). One with no next update, which Section 5.1.2.5 requires of a CRL issuer ("the
+/// behavior of clients processing CRLs that omit nextUpdate is not specified by this
+/// profile"), is current only under a greatest age, there being nothing else to bound it.
+fn is_current(
+    crl: &CertificateList<'_>,
+    params: &PKIXParameters<'_, '_>,
+) -> Result<bool, PKIXError> {
+    let date = &params.date;
     let list = crl.tbs();
     if let Some(extensions) = &list.crl_extensions
         && extensions.unrecognized_critical(&CRL_EXTENSIONS)?.is_some()
     {
         return Ok(false);
     }
-    Ok(seconds(&list.this_update) <= seconds(date) + MAX_CLOCK_SKEW_SECONDS
-        && list.next_update.as_ref().is_some_and(|next| date.fields() <= next.fields()))
+    let age = seconds(date) - seconds(&list.this_update);
+    let young_enough = params
+        .max_crl_age
+        .is_none_or(|max| age <= i64::try_from(max.as_secs()).unwrap_or(i64::MAX));
+    let not_superseded = match &list.next_update {
+        Some(next) => date.fields() <= next.fields(),
+        None => params.max_crl_age.is_some(),
+    };
+    Ok(age >= -MAX_CLOCK_SKEW_SECONDS && young_enough && not_superseded)
 }
 
 /// The delta CRL among the parameters' that brings `complete` furthest up to date: one
@@ -247,7 +261,7 @@ fn delta_for<'c, 'a>(
                     == authority
                 && number_bytes(&number) >= number_bytes(&base)
                 && number_bytes(&number) < number_bytes(&delta_number);
-            Ok((same && is_current(delta, &chain.params.date)?).then_some(delta_number))
+            Ok((same && is_current(delta, chain.params)?).then_some(delta_number))
         };
         let Ok(Some(delta_number)) = combines() else { continue };
         let later =
@@ -341,7 +355,7 @@ fn examine<'a>(
         Some(extensions) => extensions.delta_crl_indicator()?.is_some(),
         None => false,
     };
-    if is_delta || !is_current(crl, &chain.params.date)? {
+    if is_delta || !is_current(crl, chain.params)? {
         return Ok(Finding::Unusable);
     }
     let scope = match extensions {

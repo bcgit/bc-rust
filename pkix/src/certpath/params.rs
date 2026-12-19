@@ -5,6 +5,7 @@ use crate::operator::VerifierPolicy;
 use crate::x509::{
     Certificate, CertificateList, Name, NameConstraints, SubjectPublicKeyInfo, Time,
 };
+use core::time::Duration;
 
 /// A most-trusted CA: the name and public key a path's last certificate must have been
 /// issued under (RFC 5280 Section 6.1.1 (d)). It "is trusted because it was delivered to
@@ -173,6 +174,7 @@ pub struct PKIXParameters<'s, 'a> {
     pub(in crate::certpath) any_policy_inhibited: bool,
     pub(in crate::certpath) revocation_enabled: bool,
     pub(in crate::certpath) use_deltas: bool,
+    pub(in crate::certpath) max_crl_age: Option<Duration>,
     pub(in crate::certpath) target_constraints: Option<X509CertSelector<'s, 'a>>,
     pub(in crate::certpath) certificates: &'s [Certificate<'a>],
     pub(in crate::certpath) crls: &'s [CertificateList<'a>],
@@ -193,6 +195,7 @@ impl<'s, 'a> PKIXParameters<'s, 'a> {
             any_policy_inhibited: false,
             revocation_enabled: true,
             use_deltas: true,
+            max_crl_age: None,
             target_constraints: None,
             certificates: &[],
             crls: &[],
@@ -259,6 +262,16 @@ impl<'s, 'a> PKIXParameters<'s, 'a> {
     /// status these do not settle is refused.
     pub const fn with_crls(mut self, crls: &'s [CertificateList<'a>]) -> Self {
         self.crls = crls;
+        self
+    }
+
+    /// The greatest age of a CRL that is used: the time, in whole seconds, from its
+    /// `thisUpdate` to the validation date. `None`, as it is to begin with, is no limit but
+    /// each CRL's `nextUpdate`, and a CRL without one is then not used; under a limit a CRL
+    /// is out of date at whichever comes first, and one without a `nextUpdate` at the limit.
+    /// The age is not counted from when a CRL was obtained, which is not known here.
+    pub const fn with_max_crl_age(mut self, max_crl_age: Option<Duration>) -> Self {
+        self.max_crl_age = max_crl_age;
         self
     }
 

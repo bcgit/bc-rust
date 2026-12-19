@@ -21,6 +21,7 @@ use bouncycastle_pqc::mldsa::{
     MLDSA44PrivateKey, MLDSA44PublicKey, MLDSA65PrivateKey, MLDSA87PrivateKey,
 };
 use bouncycastle_rng::DefaultRNG;
+use std::time::Duration;
 
 /// A name's key pair.
 struct Entity {
@@ -832,20 +833,39 @@ fn crl_dates_and_order() {
         Certificate::from_der(&chain.ca_der).unwrap(),
     ];
     let anchors = [TrustAnchor::from_certificate(&root)];
-    let validate = |ca_crls: &[Vec<u8>]| {
+    let validate_within = |ca_crls: &[Vec<u8>], max_crl_age: Option<Duration>| {
         let mut crls = vec![CertificateList::from_der(&chain.crl_ders[0]).unwrap()];
         crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
-        let params = PKIXParameters::new(&anchors, year(2027)).with_crls(&crls);
+        let params = PKIXParameters::new(&anchors, year(2027))
+            .with_crls(&crls)
+            .with_max_crl_age(max_crl_age);
         let cert_path = CertPath::new(&path);
         CertPathValidator::new().validate(&cert_path, &params).map(|_| ())
     };
+    let validate = |ca_crls: &[Vec<u8>]| validate_within(ca_crls, None);
     let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
     let revoked = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
     let clean = chain.ca.crl(&[]);
     assert!(validate(std::slice::from_ref(&clean)).is_ok());
 
-    // Without a next update, and issued after the date: not used.
+    // Without a next update a CRL is used only under a greatest age, 2026 being 365 days
+    // long, and not when it was issued after the date.
+    let year_long = Duration::from_secs(365 * 24 * 60 * 60);
+    let within = |crl: Vec<u8>, age| refusal(validate_within(&[crl], Some(age)));
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2026, None, 2026)])), undetermined);
+    assert!(validate_within(&[chain.ca.crl_dated(&[], 2026, None, 2026)], Some(year_long)).is_ok());
+    assert_eq!(within(chain.ca.crl_dated(&[3], 2026, None, 2026), year_long), revoked);
+    assert_eq!(within(chain.ca.crl_dated(&[], 2028, None, 2026), year_long), undetermined);
+    // Older than that a CRL is out of date, whatever its next update: the CA's from 2025,
+    // and, with a second less allowed, the root's from 2026.
+    assert_eq!(within(chain.ca.crl_dated(&[], 2025, None, 2025), year_long), undetermined);
+    assert_eq!(within(chain.ca.crl_dated(&[], 2025, Some(2036), 2025), year_long), undetermined);
+    assert_eq!(within(chain.ca.crl_dated(&[], 2026, Some(2026), 2026), year_long), undetermined);
+    let unbounded = Some(Duration::MAX);
+    assert!(validate_within(&[chain.ca.crl_dated(&[], 2026, None, 2026)], unbounded).is_ok());
+    let short = year_long - Duration::from_secs(1);
+    let root_crl_too_old = (CertPathReason::UndeterminedRevocationStatus, 1);
+    assert_eq!(within(chain.ca.crl_dated(&[], 2026, Some(2036), 2026), short), root_crl_too_old);
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2028, Some(2036), 2026)])), undetermined);
     // An entry dated a year after the date does not revoke yet; one dated at it does.
     assert!(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2028)]).is_ok());
@@ -907,6 +927,35 @@ fn a_crl_is_used_from_fifteen_minutes_before_its_this_update() {
     }
     assert_eq!(refusal(listing(at(11, 50, 0), at(12, 5, 0))), revoked);
     assert!(listing(at(11, 50, 0), at(12, 5, 1)).is_ok());
+}
+
+/// The greatest CRL age holds for the path of a CRL's signer too: a CRL of the CA's signed
+/// by a key that another CA certifies under the CA's name, whose own CRL is from 2025.
+#[test]
+fn a_crl_signers_path_is_held_to_the_greatest_crl_age() {
+    let (root, x, ee) = (Entity::new("Root"), Entity::new("X"), Entity::new("EE"));
+    let (ca_entity, signer) = (Entity::new("CA"), Entity::new("CA"));
+    let root_der = root.issue(&root, 1, ca);
+    let root_cert = Certificate::from_der(&root_der).unwrap();
+    let ders = [ca_entity.issue(&ee, 3, none), root.issue(&ca_entity, 2, ca)];
+    let path = ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let pool_ders = [x.issue(&signer, 5, ca), root.issue(&x, 4, ca)];
+    let pool = pool_ders.each_ref().map(|der| Certificate::from_der(der).unwrap());
+    let crl_ders = [root.crl(&[]), signer.crl(&[]), x.crl_dated(&[], 2025, Some(2036), 2025)];
+    let crls = crl_ders.each_ref().map(|der| CertificateList::from_der(der).unwrap());
+    let anchors = [TrustAnchor::from_certificate(&root_cert)];
+    let validate = |max_crl_age| {
+        let params = PKIXParameters::new(&anchors, year(2027))
+            .with_certificates(&pool)
+            .with_crls(&crls)
+            .with_max_crl_age(max_crl_age);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    assert!(validate(None).is_ok());
+    let year_long = Duration::from_secs(365 * 24 * 60 * 60);
+    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
+    assert_eq!(refusal(validate(Some(year_long))), undetermined);
+    assert!(validate(Some(2 * year_long)).is_ok());
 }
 
 /// A CA rolls its key over with a self-issued certificate, and revokes that certificate.

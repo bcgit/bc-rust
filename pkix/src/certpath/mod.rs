@@ -118,7 +118,7 @@
 //! | [`CertPath`] | 32 |
 //! | a decoded `Certificate`, one element of a builder's storage | 672 |
 //! | [`TrustAnchor`] | 1024 |
-//! | [`PKIXParameters`] | 360 |
+//! | [`PKIXParameters`] | 376 |
 //! | [`PolicyTree`], [`MAX_POLICY_NODES`] nodes of 120 | 7688 |
 //! | [`PKIXCertPathValidatorResult`] | 7840 |
 //!
@@ -136,10 +136,12 @@
 //!   CRLs.
 //! - **Revocation is only as good as the CRLs given.** A CRL is used from 15 minutes
 //!   before its `thisUpdate`, which allows for its issuer's clock running ahead, until its
-//!   `nextUpdate`, and its entries revoke from as long before their dates. One without a
-//!   `nextUpdate` is not used, and an older CRL that is still within its dates hides a
-//!   later revocation unless the later CRL is given too. Turning revocation checking off
-//!   accepts revoked certificates.
+//!   `nextUpdate`, and its entries revoke from as long before their dates. An older CRL
+//!   that is still within its dates hides a later revocation unless the later CRL is given
+//!   too, and
+//!   [`with_max_crl_age`](PKIXParameters::with_max_crl_age) bounds how old one may be; a
+//!   CRL without a `nextUpdate` is used only under that bound. Turning revocation checking
+//!   off accepts revoked certificates.
 //! - **Name constraints on host names are compared as text.** A DNS name, a mail
 //!   address's host or a URI's that is not plain labels (a trailing period, an empty
 //!   label, any character but a letter, digit, hyphen or underscore) is refused where a
