@@ -58,6 +58,7 @@ use bouncycastle_tls::hazmat::record::{RecordOpener, RecordSealer};
 use bouncycastle_tls::record::{self, ContentType, HEADER_LEN};
 use bouncycastle_tls::verify::{PKIXServerVerifier, ServerCertificateVerifier};
 use std::sync::OnceLock;
+use std::time::Duration;
 
 /// The name the test certificates are for.
 pub const HOST: &str = "server.test";
@@ -71,6 +72,10 @@ pub fn rng() -> DefaultRNG {
 pub fn now() -> Time {
     Time::new(2030, 6, 1, 0, 0, 0).unwrap()
 }
+
+/// The age at [`now`] of the CRLs of [`Pki::crls`], issued at the start of 2030: the 151
+/// days of January to May.
+pub const CRL_AGE: Duration = Duration::from_secs(151 * 24 * 60 * 60);
 
 type CaKey = ECDSAPrivateKey<P256, SHA256>;
 
@@ -321,13 +326,30 @@ impl Pki {
     /// the one serial number, which `root_revokes` puts on the root's CRL, revoking the
     /// CA, and `ca_revokes` on the CA's, revoking every credential under it.
     pub fn crls(&self, root_revokes: bool, ca_revokes: bool) -> [Vec<u8>; 2] {
+        self.crls_until(Some(year(2031)), root_revokes, ca_revokes)
+    }
+
+    /// [`crls`](Self::crls) with no `nextUpdate`: issued at the start of 2030, which is
+    /// [`CRL_AGE`] before the tests' time.
+    pub fn crls_without_next_update(&self, root_revokes: bool, ca_revokes: bool) -> [Vec<u8>; 2] {
+        self.crls_until(None, root_revokes, ca_revokes)
+    }
+
+    fn crls_until(
+        &self,
+        next_update: Option<Time>,
+        root_revokes: bool,
+        ca_revokes: bool,
+    ) -> [Vec<u8>; 2] {
         let crl = |issuer: &str, key: &CaKey, revokes: bool| {
             let mut rng = DefaultRNG::default();
             let mut scratch = Vec::new();
             let issuer = NameBuilder::new_vec_backed(&mut scratch).with_common_name(issuer);
             let revoked = [RevokedCertificate::new(Int::new(&[7]).unwrap(), year(2029))];
-            let mut builder =
-                CRLBuilder::new(issuer.finish().unwrap(), year(2030)).with_next_update(year(2031));
+            let mut builder = CRLBuilder::new(issuer.finish().unwrap(), year(2030));
+            if let Some(next_update) = next_update.clone() {
+                builder = builder.with_next_update(next_update);
+            }
             if revokes {
                 builder = builder.with_revoked_certificates(SequenceOf::from_slice(&revoked));
             }

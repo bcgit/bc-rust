@@ -35,6 +35,7 @@ use bouncycastle_pkix::x509::{
     Time, oid,
 };
 use bouncycastle_pqc::mldsa::{MLDSA44_SIG_LEN, MLDSA65_SIG_LEN, MLDSA87_SIG_LEN};
+use core::time::Duration;
 
 /// The signature schemes the two `pkix` verifiers take, in the order a client offers them
 /// by default: those of a CertificateVerify, ML-DSA's (draft-ietf-tls-mldsa-06) and then
@@ -500,6 +501,7 @@ pub struct PKIXServerVerifier<'a> {
     clock: &'a dyn Clock,
     policy: VerifierPolicy<'a>,
     crls: Option<&'a [CertificateList<'a>]>,
+    max_crl_age: Option<Duration>,
 }
 
 impl core::fmt::Debug for PKIXServerVerifier<'_> {
@@ -515,7 +517,13 @@ impl<'a> PKIXServerVerifier<'a> {
     /// A verifier that accepts paths to `trust_anchors` that are valid when `clock` is
     /// asked, which is as each server's certificates are decided on.
     pub const fn new(trust_anchors: &'a [TrustAnchor<'a>], clock: &'a dyn Clock) -> Self {
-        PKIXServerVerifier { trust_anchors, clock, policy: VerifierPolicy::new(), crls: None }
+        PKIXServerVerifier {
+            trust_anchors,
+            clock,
+            policy: VerifierPolicy::new(),
+            crls: None,
+            max_crl_age: None,
+        }
     }
 
     /// Narrows the signature algorithms, curves and RSA sizes accepted, of the path's
@@ -529,12 +537,24 @@ impl<'a> PKIXServerVerifier<'a> {
     /// Checks the revocation status of every certificate of a path against `crls`, as
     /// RFC 5280 Section 6.3 has it. A certificate that one of them lists is refused with
     /// `certificate_revoked`, and one whose status they do not settle with
-    /// `certificate_unknown`: an empty `crls` refuses every path. A CRL is used from its
-    /// `thisUpdate` until its `nextUpdate`, so every path is refused once the CRLs given
-    /// have passed theirs; a later CRL takes a new verifier and configuration.
+    /// `certificate_unknown`: an empty `crls` refuses every path. A CRL is used from 15
+    /// minutes before its `thisUpdate`, which allows for its issuer's clock, until its
+    /// `nextUpdate` or the age [`with_max_crl_age`](Self::with_max_crl_age) sets,
+    /// whichever comes first, and one with no `nextUpdate` only under such an age. Every
+    /// path is refused once the CRLs given are out of date; a later CRL takes a new
+    /// verifier and configuration.
     #[must_use]
     pub const fn with_crls(mut self, crls: &'a [CertificateList<'a>]) -> Self {
         self.crls = Some(crls);
+        self
+    }
+
+    /// The greatest age of a CRL that is used, counted from its `thisUpdate` to the time
+    /// of the handshake, as [`PKIXParameters::with_max_crl_age`] has it. `None`, as it is
+    /// to begin with, is no limit but each CRL's `nextUpdate`.
+    #[must_use]
+    pub const fn with_max_crl_age(mut self, max_crl_age: Option<Duration>) -> Self {
+        self.max_crl_age = max_crl_age;
         self
     }
 }
@@ -554,6 +574,7 @@ pub struct PKIXClientVerifier<'a> {
     clock: &'a dyn Clock,
     policy: VerifierPolicy<'a>,
     crls: Option<&'a [CertificateList<'a>]>,
+    max_crl_age: Option<Duration>,
     certificate_authorities: &'a [&'a [u8]],
 }
 
@@ -576,6 +597,7 @@ impl<'a> PKIXClientVerifier<'a> {
             clock,
             policy: VerifierPolicy::new(),
             crls: None,
+            max_crl_age: None,
             certificate_authorities: &[],
         }
     }
@@ -591,12 +613,24 @@ impl<'a> PKIXClientVerifier<'a> {
     /// Checks the revocation status of every certificate of a path against `crls`, as
     /// RFC 5280 Section 6.3 has it. A certificate that one of them lists is refused with
     /// `certificate_revoked`, and one whose status they do not settle with
-    /// `certificate_unknown`: an empty `crls` refuses every path. A CRL is used from its
-    /// `thisUpdate` until its `nextUpdate`, so every path is refused once the CRLs given
-    /// have passed theirs; a later CRL takes a new verifier and configuration.
+    /// `certificate_unknown`: an empty `crls` refuses every path. A CRL is used from 15
+    /// minutes before its `thisUpdate`, which allows for its issuer's clock, until its
+    /// `nextUpdate` or the age [`with_max_crl_age`](Self::with_max_crl_age) sets,
+    /// whichever comes first, and one with no `nextUpdate` only under such an age. Every
+    /// path is refused once the CRLs given are out of date; a later CRL takes a new
+    /// verifier and configuration.
     #[must_use]
     pub const fn with_crls(mut self, crls: &'a [CertificateList<'a>]) -> Self {
         self.crls = Some(crls);
+        self
+    }
+
+    /// The greatest age of a CRL that is used, counted from its `thisUpdate` to the time
+    /// of the handshake, as [`PKIXParameters::with_max_crl_age`] has it. `None`, as it is
+    /// to begin with, is no limit but each CRL's `nextUpdate`.
+    #[must_use]
+    pub const fn with_max_crl_age(mut self, max_crl_age: Option<Duration>) -> Self {
+        self.max_crl_age = max_crl_age;
         self
     }
 
@@ -626,6 +660,7 @@ impl ClientCertificateVerifier for PKIXClientVerifier<'_> {
             time: time_of(self.clock),
             policy: self.policy,
             crls: self.crls,
+            max_crl_age: self.max_crl_age,
         };
         path.verify(certificates, &oid::ID_KP_CLIENT_AUTH, None)
     }
@@ -696,6 +731,8 @@ struct Path<'a> {
     policy: VerifierPolicy<'a>,
     /// The CRLs revocation is checked against; `None` is revocation not checked.
     crls: Option<&'a [CertificateList<'a>]>,
+    /// The greatest age of a CRL that is used, if there is to be one.
+    max_crl_age: Option<Duration>,
 }
 
 impl Path<'_> {
@@ -759,6 +796,7 @@ impl Path<'_> {
         let parameters = PKIXParameters::new(self.trust_anchors, self.time.clone())
             .with_revocation_enabled(self.crls.is_some())
             .with_crls(self.crls.unwrap_or(&[]))
+            .with_max_crl_age(self.max_crl_age)
             .with_certificates(others)
             .with_verifier_policy(self.policy);
         let parameters = PKIXBuilderParameters::new(
@@ -828,6 +866,7 @@ impl ServerCertificateVerifier for PKIXServerVerifier<'_> {
             time: time_of(self.clock),
             policy: self.policy,
             crls: self.crls,
+            max_crl_age: self.max_crl_age,
         };
         path.verify(certificates, &oid::ID_KP_SERVER_AUTH, Some(server_name))
     }

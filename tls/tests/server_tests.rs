@@ -51,6 +51,7 @@ use client_common::{
 };
 use server_common::*;
 use std::mem::discriminant;
+use std::time::Duration;
 
 const AES128: CipherSuite = CipherSuite::TLS_AES_128_GCM_SHA256;
 const AES256: CipherSuite = CipherSuite::TLS_AES_256_GCM_SHA384;
@@ -2814,6 +2815,27 @@ fn a_credential_the_request_does_not_allow_is_not_sent_and_one_refused_ends_the_
     assert_eq!(attempt(&pki().crls(false, false)), None);
     assert_eq!(attempt(&pki().crls(false, true)), Some(TLSError::CertificateRevoked));
     assert!(matches!(attempt(&[]), Some(TLSError::CertificateUnknown(_))));
+    // A greatest age of a CRL: CRLs with no `nextUpdate` settle nothing without one and
+    // are used under one, CRLs within their `nextUpdate` are used at it and not a second
+    // past it, and a revocation is one under it too.
+    let age = client_common::CRL_AGE;
+    let attempt = |crls: &[Vec<u8>], max_crl_age: Option<Duration>| {
+        let crls: Vec<_> = crls.iter().map(|crl| CertificateList::from_der(crl).unwrap()).collect();
+        let checking = PKIXClientVerifier::new(&anchors, &client_common::now)
+            .with_crls(&crls)
+            .with_max_crl_age(max_crl_age);
+        connect(&checking, p256).1
+    };
+    let open_ended = pki().crls_without_next_update(false, false);
+    assert!(matches!(attempt(&open_ended, None), Some(TLSError::CertificateUnknown(_))));
+    assert_eq!(attempt(&open_ended, Some(age)), None);
+    let dated = pki().crls(false, false);
+    assert_eq!(attempt(&dated, Some(age)), None);
+    let short = Some(age - Duration::from_secs(1));
+    assert!(matches!(attempt(&dated, short), Some(TLSError::CertificateUnknown(_))));
+    let revoked = Some(TLSError::CertificateRevoked);
+    assert_eq!(attempt(&pki().crls(false, true), Some(age)), revoked);
+    assert_eq!(attempt(&pki().crls_without_next_update(false, true), Some(age)), revoked);
 }
 
 /*** Client authentication, against a scripted client ***/

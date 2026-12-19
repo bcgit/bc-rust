@@ -42,6 +42,7 @@ use bouncycastle_tls::verify::{PKIXServerVerifier, ServerCertificateVerifier};
 use client_common::*;
 use server_common::Held;
 use std::mem::discriminant;
+use std::time::Duration;
 
 const AES128: CipherSuite = CipherSuite::TLS_AES_128_GCM_SHA256;
 const AES256: CipherSuite = CipherSuite::TLS_AES_256_GCM_SHA384;
@@ -1508,6 +1509,43 @@ fn a_verifier_given_crls_refuses_a_revoked_or_unsettled_path() {
     year.store(2032, std::sync::atomic::Ordering::Relaxed);
     let error = attempt(&pki.crls(false, false)).unwrap_err();
     assert!(matches!(error, TLSError::CertificateUnknown(_)), "{error:?}");
+}
+
+#[test]
+fn a_verifier_uses_a_crl_within_its_greatest_age() {
+    let pki = pki();
+    let root = X509Certificate::from_der(&pki.root).unwrap();
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let attempt = |crls: &[Vec<u8>], max_crl_age: Option<Duration>| {
+        let crls: Vec<_> = crls.iter().map(|crl| CertificateList::from_der(crl).unwrap()).collect();
+        let verifier =
+            PKIXServerVerifier::new(&anchors, &now).with_crls(&crls).with_max_crl_age(max_crl_age);
+        let config = ClientConfig::new(HOST, &verifier).unwrap();
+        let mut buffers = Buffers::new();
+        let mut client = connect(&config, &mut buffers);
+        let mut server = Server::accept(&written(&mut client), AES128, SupportedGroup::X25519);
+        let mut input = server.server_hello(Tweak::None);
+        input.extend(server.flight(&pki.p256, Flight::new(P256_SHA256), Tweak::None, Layout::One));
+        give(&mut client, &input).map(drop)
+    };
+    let unknown = |result: Result<(), TLSError>| {
+        let error = result.unwrap_err();
+        assert!(matches!(error, TLSError::CertificateUnknown(_)), "{error:?}");
+        assert_eq!(error.alert(), Some(AlertDescription::CertificateUnknown));
+    };
+    // CRLs with no `nextUpdate` settle nothing without a greatest age, and are used
+    // under one.
+    let open_ended = pki.crls_without_next_update(false, false);
+    unknown(attempt(&open_ended, None));
+    assert_eq!(attempt(&open_ended, Some(CRL_AGE)), Ok(()));
+    // CRLs within their `nextUpdate` are used at the greatest age and not a second past it.
+    let dated = pki.crls(false, false);
+    assert_eq!(attempt(&dated, Some(CRL_AGE)), Ok(()));
+    unknown(attempt(&dated, Some(CRL_AGE - Duration::from_secs(1))));
+    // A revocation is one under a greatest age too.
+    let revoked = Err(TLSError::CertificateRevoked);
+    assert_eq!(attempt(&pki.crls(false, true), Some(CRL_AGE)), revoked);
+    assert_eq!(attempt(&pki.crls_without_next_update(false, true), Some(CRL_AGE)), revoked);
 }
 
 /// A verifier that accepts whatever it is shown.
