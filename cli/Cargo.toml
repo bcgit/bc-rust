@@ -12,6 +12,9 @@ clap = { version = "4.5.51", features = ["derive"] }
 
 bouncycastle = { workspace = true, features = ["std"] }
 bouncycastle-utils.workspace = true
+# The TLS commands: the connection, and the certificates and keys it is given.
+bouncycastle-pkix = { workspace = true, features = ["std", "ecdsa", "eddsa", "mldsa", "rsa", "sm2"] }
+bouncycastle-tls = { workspace = true, features = ["std"] }
 
 [dev-dependencies]
 bouncycastle-core-test-framework.workspace = true # for the test-data loaders

@@ -1,4 +1,4 @@
-//! X25519MLKEM768 (draft-ietf-tls-ecdhe-mlkem-05 Section 4): the KEM suite, the layout of the
+//! X25519MLKEM768 (RFC 10024 Section 4): the KEM suite, the layout of the
 //! three values against the two algorithms used on their own, and what is refused.
 
 use bouncycastle_core::agreement_key::AgreementKey;
@@ -12,7 +12,8 @@ use bouncycastle_core::traits::{Algorithm, KeyPairGenerator, PublicKey, RNG};
 use bouncycastle_core_test_framework::kem::TestFrameworkKEM;
 use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
 use bouncycastle_hybrid::x25519mlkem768::{
-    CT_LEN, PK_LEN, SS_LEN, X25519MLKEM768, X25519MLKEM768PrivateKey, X25519MLKEM768PublicKey,
+    CT_LEN, PK_LEN, RNG_STRENGTH, SS_LEN, X25519MLKEM768, X25519MLKEM768PrivateKey,
+    X25519MLKEM768PublicKey,
 };
 use bouncycastle_pqc::mlkem::{MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768PublicKey};
 use bouncycastle_rng::DefaultRNG;
@@ -29,9 +30,9 @@ fn rng(tweak: u8) -> FixedSeedRNG<[u8; 512]> {
 }
 
 /// "The size of the client share is 1216 bytes", "The size of the server share is 1120
-/// bytes", "The shared secret is 64 bytes" (Sections 4.1 to 4.3).
+/// bytes", "The shared secret is 64 bytes" (RFC 10024 Sections 4.1 to 4.3).
 #[test]
-fn the_sizes_are_the_drafts() {
+fn the_sizes_are_the_rfcs() {
     assert_eq!((PK_LEN, CT_LEN, SS_LEN), (1216, 1120, 64));
     assert_eq!(X25519MLKEM768::ALG_NAME, "X25519MLKEM768");
     assert_eq!(X25519MLKEM768::MAX_SECURITY_STRENGTH, SecurityStrength::_128bit);
@@ -81,6 +82,23 @@ fn the_values_are_the_two_algorithms_concatenated() {
     assert_eq!(secret.ref_to_bytes(), expected);
 }
 
+/// The RNG is held to ML-KEM-768's strength, not to the 128 bits the secret claims.
+#[test]
+fn an_rng_below_rng_strength_is_refused() {
+    assert_eq!(RNG_STRENGTH, SecurityStrength::_192bit);
+    let (pk, _) = keygen().unwrap();
+    for (strength, accepted) in [
+        (SecurityStrength::_128bit, false),
+        (RNG_STRENGTH, true),
+        (SecurityStrength::_256bit, true),
+    ] {
+        let mut rng = rng(0);
+        rng.set_security_strength(strength);
+        assert_eq!(X25519MLKEM768PrivateKey::generate(&mut rng).is_ok(), accepted, "{strength:?}");
+        assert_eq!(pk.encaps(&mut rng, RawSharedSecret).is_ok(), accepted, "{strength:?}");
+    }
+}
+
 #[test]
 fn a_public_key_is_read_with_its_checks() {
     let (pk, _) = keygen().unwrap();
@@ -119,7 +137,7 @@ fn a_public_key_is_read_with_its_checks() {
     assert_ne!(second, pk);
 }
 
-/// "the all-zero shared secret check for X25519" (Section 4.3), on both sides.
+/// "the all-zero shared secret check for X25519" (RFC 10024 Section 4.3), on both sides.
 #[test]
 fn an_x25519_share_that_gives_no_secret_is_refused() {
     let (pk, sk) = keygen().unwrap();

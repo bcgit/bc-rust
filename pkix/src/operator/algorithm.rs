@@ -26,6 +26,12 @@ pub trait PKIXSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
     /// it.
     const MAX_SIGNATURE_VALUE_LEN: usize;
 
+    /// Whether the signature value is the key's `SIG_LEN` octets as they stand (EdDSA,
+    /// ML-DSA, RSA), and not a form of them (ECDSA's DER). Such a signature is made where
+    /// its value goes and verified where its value is, with no copy of it between: an
+    /// ML-DSA-87 signature is 4627 octets.
+    const VALUE_IS_SIGNATURE: bool = false;
+
     /// Writes the signature value's octets for `signature` into the front of `out` and returns
     /// their length.
     ///
@@ -44,7 +50,8 @@ pub trait PKIXSignatureAlgorithm<const SIG_LEN: usize>: SignatureAlgorithm {
     fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError>;
 
     /// The context a certificate or CMS signature is made with: none (ECDSA takes no context;
-    /// ML-DSA's is empty, RFC 9881 Section 3).
+    /// ML-DSA's is empty, RFC 9881 Section 3), and for SM2, whose context is the signer's
+    /// identifier, the default one.
     fn no_context<'c>() -> Self::Context<'c>;
 
     /// The `AlgorithmIdentifier` a signer writes: as provided, the OID with no parameters,

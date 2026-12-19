@@ -17,8 +17,10 @@ fn type_sizes() {
     assert_eq!(size_of::<CertPath<'_, '_>>(), 32);
     assert_eq!(size_of::<TrustAnchor<'_>>(), 1024);
     assert_eq!(size_of::<X509CertSelector<'_, '_>>(), 208);
-    assert_eq!(size_of::<PKIXParameters<'_, '_>>(), 376);
-    assert_eq!(size_of::<PKIXBuilderParameters<'_, '_>>(), 392);
+    // The verifier policy's SM2 signer's identifier.
+    let sm2 = if cfg!(feature = "sm2") { 16 } else { 0 };
+    assert_eq!(size_of::<PKIXParameters<'_, '_>>(), 376 + sm2);
+    assert_eq!(size_of::<PKIXBuilderParameters<'_, '_>>(), 392 + sm2);
     assert_eq!(size_of::<PolicyNode<'_>>(), 120);
     assert_eq!(size_of::<PolicyTree<'_>>(), 7688);
     assert_eq!(size_of::<PKIXCertPathValidatorResult<'_, '_, '_>>(), 7840);

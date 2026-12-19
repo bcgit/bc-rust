@@ -423,3 +423,36 @@ fn a_name_and_its_relative_distinguished_names_are_bounded() {
         assert!(fits || matches!(built, Err(PKIXError::ASN1(_))));
     }
 }
+
+/// A count of seconds from 1970 is the calendar time it is, across leap days, the century
+/// that has none, the change of form at 2050 and to the last second a `Time` has.
+#[test]
+fn a_time_is_made_from_unix_seconds() {
+    for (seconds, fields) in [
+        (0u64, (1970u16, 1u8, 1u8, 0u8, 0u8, 0u8)),
+        (951_782_399, (2000, 2, 28, 23, 59, 59)),
+        (951_782_400, (2000, 2, 29, 0, 0, 0)),
+        (1_582_934_400, (2020, 2, 29, 0, 0, 0)),
+        (1_709_251_199, (2024, 2, 29, 23, 59, 59)),
+        (2_524_607_999, (2049, 12, 31, 23, 59, 59)),
+        (2_524_608_000, (2050, 1, 1, 0, 0, 0)),
+        (4_102_444_800, (2100, 1, 1, 0, 0, 0)),
+        (253_402_300_799, (9999, 12, 31, 23, 59, 59)),
+    ] {
+        let time = Time::from_unix_seconds(seconds).unwrap();
+        assert_eq!(time.fields(), fields, "{seconds}");
+        let (year, month, day, hour, minute, second) = fields;
+        assert_eq!(time, Time::new(year, month, day, hour, minute, second).unwrap());
+        assert_eq!(time.to_unix_seconds(), i64::try_from(seconds).unwrap());
+    }
+    assert!(matches!(Time::from_unix_seconds(2_524_607_999).unwrap(), Time::UTCTime(_)));
+    assert!(matches!(Time::from_unix_seconds(2_524_608_000).unwrap(), Time::GeneralTime(_)));
+    // Before 1970 the count is negative, and a UTCTime's and a GeneralizedTime's agree.
+    assert_eq!(Time::new(1969, 12, 31, 23, 59, 59).unwrap().to_unix_seconds(), -1);
+    assert_eq!(Time::new(1950, 1, 1, 0, 0, 0).unwrap().to_unix_seconds(), -631_152_000);
+    assert_eq!(Time::new(1949, 12, 31, 23, 59, 59).unwrap().to_unix_seconds(), -631_152_001);
+    assert_eq!(Time::new(1900, 3, 1, 0, 0, 0).unwrap().to_unix_seconds(), -2_203_891_200);
+    for past in [253_402_300_800, u64::MAX / 2, u64::MAX] {
+        assert!(matches!(Time::from_unix_seconds(past), Err(PKIXError::InvalidForCreation(_))));
+    }
+}

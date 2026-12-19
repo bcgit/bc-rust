@@ -253,8 +253,8 @@ where
     where
         Self: 'p;
 
-    /// The key's verifier with the empty context (RFC 9881 Section 3; ECDSA has none),
-    /// when `algorithm` identifies `A`.
+    /// The key's verifier with the algorithm's default context
+    /// ([`PKIXSignatureAlgorithm::no_context`]), when `algorithm` identifies `A`.
     fn verifier<'p>(
         &'p self,
         algorithm: &AlgorithmIdentifier<'_>,
@@ -310,15 +310,21 @@ where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
-    /// `pk`'s verifier with the empty context, when `algorithm` identifies `A`.
+    /// `pk`'s verifier with the algorithm's default context, when `algorithm` identifies `A`.
     pub(crate) fn new(pk: &'k K, algorithm: &AlgorithmIdentifier<'_>) -> Result<Self, PKIXError> {
+        Self::with_context(pk, algorithm, A::no_context())
+    }
+
+    /// `pk`'s verifier with `context`, when `algorithm` identifies `A`.
+    pub(crate) fn with_context(
+        pk: &'k K,
+        algorithm: &AlgorithmIdentifier<'_>,
+        context: A::Context<'_>,
+    ) -> Result<Self, PKIXError> {
         if !A::is_identified_by(algorithm) {
             return Err(PKIXError::AlgorithmMismatch);
         }
-        Ok(KeyOnePassVerifier {
-            verifier: pk.create_verifier(A::no_context())?,
-            _algorithm: PhantomData,
-        })
+        Ok(KeyOnePassVerifier { verifier: pk.create_verifier(context)?, _algorithm: PhantomData })
     }
 }
 
@@ -332,11 +338,44 @@ where
     }
 
     fn do_verify_final(self, value: &[u8]) -> Result<(), PKIXError> {
-        let mut signature = [0u8; SIG_LEN];
-        A::signature_from_value(value, &mut signature)?;
-        self.verifier.do_verify_final(&signature)?;
-        Ok(())
+        verify_value::<A, SIG_LEN>(value, |signature| {
+            self.verifier.do_verify_final(signature)?;
+            Ok(())
+        })
     }
+}
+
+/// Gives `verify` the signature that `value` is the value of. A value that is the
+/// signature as the key makes it is verified where it is.
+fn verify_value<A, const SIG_LEN: usize>(
+    value: &[u8],
+    verify: impl FnOnce(&[u8; SIG_LEN]) -> Result<(), PKIXError>,
+) -> Result<(), PKIXError>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+{
+    if A::VALUE_IS_SIGNATURE
+        && let Ok(signature) = <&[u8; SIG_LEN]>::try_from(value)
+    {
+        return verify(signature);
+    }
+    converted_verify_value::<A, SIG_LEN>(value, verify)
+}
+
+/// A value that is another form of its signature, or is not of the signature's length:
+/// read into the key's form here, which is where the second is refused.
+// Its own frame, so that the signature's octets are not room every verifier's final takes.
+#[inline(never)]
+fn converted_verify_value<A, const SIG_LEN: usize>(
+    value: &[u8],
+    verify: impl FnOnce(&[u8; SIG_LEN]) -> Result<(), PKIXError>,
+) -> Result<(), PKIXError>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+{
+    let mut signature = [0u8; SIG_LEN];
+    A::signature_from_value(value, &mut signature)?;
+    verify(&signature)
 }
 
 /// The [`ContentVerifier`] a [`KeyVerifierProvider`] hands out: the key's verifier worker,
@@ -356,20 +395,27 @@ where
     A: PKIXSignatureAlgorithm<SIG_LEN>,
     K: VerifyingKey<A, SIG_LEN> + 'k,
 {
-    /// `pk`'s verifier of `value` with the empty context, when `algorithm` identifies `A`.
+    /// `pk`'s verifier of `value` with the algorithm's default context, when `algorithm`
+    /// identifies `A`.
     pub(crate) fn new(
         pk: &'k K,
         algorithm: &AlgorithmIdentifier<'_>,
         value: &'k [u8],
     ) -> Result<Self, PKIXError> {
+        Self::with_context(pk, algorithm, value, A::no_context())
+    }
+
+    /// `pk`'s verifier of `value` with `context`, when `algorithm` identifies `A`.
+    pub(crate) fn with_context(
+        pk: &'k K,
+        algorithm: &AlgorithmIdentifier<'_>,
+        value: &'k [u8],
+        context: A::Context<'_>,
+    ) -> Result<Self, PKIXError> {
         if !A::is_identified_by(algorithm) {
             return Err(PKIXError::AlgorithmMismatch);
         }
-        Ok(KeyVerifier {
-            verifier: pk.create_verifier(A::no_context())?,
-            value,
-            _algorithm: PhantomData,
-        })
+        Ok(KeyVerifier { verifier: pk.create_verifier(context)?, value, _algorithm: PhantomData })
     }
 }
 
@@ -383,10 +429,10 @@ where
     }
 
     fn do_verify_final(self) -> Result<(), PKIXError> {
-        let mut signature = [0u8; SIG_LEN];
-        A::signature_from_value(self.value, &mut signature)?;
-        self.verifier.do_verify_final(&signature)?;
-        Ok(())
+        verify_value::<A, SIG_LEN>(self.value, |signature| {
+            self.verifier.do_verify_final(signature)?;
+            Ok(())
+        })
     }
 }
 

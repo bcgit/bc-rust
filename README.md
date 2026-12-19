@@ -97,6 +97,8 @@ and, in `bouncycastle-pkix`, the first of the formats built on them:
 * The Certificate Request Message Format (RFC 4211) and the Certificate Management Protocol (RFC 9810)
 * The Time-Stamp Protocol (RFC 3161) and the Evidence Record Syntax (RFC 4998)
 
+and, in `bouncycastle-tls`, TLS 1.3 (RFC 9846) clients and servers over them.
+
 The alpha releases focused on the design of the public trait and error type system contained in the
 `bouncycastle-core` crate. With the beta that design runs through every primitive, with construction on the key
 objects, and the work turns to the protocols and formats built on it.

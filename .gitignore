@@ -30,6 +30,7 @@ dev_scripts/oaep_ct_harness/Cargo.lock
 dev_scripts/rsa_ct_harness/Cargo.lock
 dev_scripts/rsa_stack_harness/Cargo.lock
 dev_scripts/ecdsa_stack_harness/Cargo.lock
+dev_scripts/tls_stack_harness/Cargo.lock
 dev_scripts/sm2_stack_harness/Cargo.lock
 dev_scripts/frodokem_stack_harness/Cargo.lock
 dev_scripts/symmetric_stack_harness/Cargo.lock

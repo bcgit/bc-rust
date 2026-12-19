@@ -18,6 +18,8 @@ use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAPublicKey};
 use bouncycastle_ec::ed448::Ed448PublicKey;
 #[cfg(feature = "eddsa")]
 use bouncycastle_ec::ed25519::Ed25519PublicKey;
+#[cfg(feature = "sm2")]
+use bouncycastle_ec::sm2::{SIG_LEN as SM2_SIG_LEN, SM2, SM2PublicKey, SM2SignerId};
 #[cfg(feature = "ecdsa")]
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 #[cfg(feature = "rsa")]
@@ -45,6 +47,8 @@ use crate::operator::eddsa::OneShotKeyVerifier;
 use crate::operator::oid::{ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512};
 #[cfg(feature = "slhdsa")]
 use crate::operator::slhdsa::{AnySLHDSAPublicKey, AnySLHDSAVerifier};
+#[cfg(feature = "sm2")]
+use crate::operator::sm2::DEFAULT_SIGNER_ID;
 use crate::operator::{
     ContentVerifier, ContentVerifierProvider, KeyOnePassVerifier, MAX_DIGEST_LEN, OnePassVerifier,
     OnePassVerifierProvider, digest_as,
@@ -78,6 +82,8 @@ pub struct VerifierPolicy<'a> {
     min_rsa_bits: usize,
     sha1_with_rsa: bool,
     signed_as_read: bool,
+    #[cfg(feature = "sm2")]
+    sm2_signer_id: Option<&'a [u8]>,
 }
 
 impl<'a> VerifierPolicy<'a> {
@@ -89,6 +95,8 @@ impl<'a> VerifierPolicy<'a> {
             min_rsa_bits: 0,
             sha1_with_rsa: false,
             signed_as_read: false,
+            #[cfg(feature = "sm2")]
+            sm2_signer_id: None,
         }
     }
 
@@ -113,6 +121,24 @@ impl<'a> VerifierPolicy<'a> {
     pub const fn with_min_rsa_bits(mut self, bits: usize) -> Self {
         self.min_rsa_bits = bits;
         self
+    }
+
+    /// Verifies an SM2 signature under `id` as the signer's identifier, in place of
+    /// [`DEFAULT_SIGNER_ID`](crate::operator::sm2::DEFAULT_SIGNER_ID): for certificates
+    /// whose issuer signed under another, and for a signature a protocol gives its own
+    /// (RFC 8998 Section 3.2.1's for a TLS 1.3 CertificateVerify). One identifier serves
+    /// every signature verified under the policy, every certificate of a path among them.
+    ///
+    /// # Errors
+    /// [`PKIXError::Signature`] with a `SignatureError::LengthError` if `id` is longer than
+    /// [`MAX_SIGNER_ID_LEN`](crate::operator::sm2::MAX_SIGNER_ID_LEN).
+    #[cfg(feature = "sm2")]
+    pub const fn sm2_signer_id(mut self, id: &'a [u8]) -> Result<Self, PKIXError> {
+        self.sm2_signer_id = match crate::operator::sm2::checked_signer_id(id) {
+            Ok(id) => Some(id),
+            Err(e) => return Err(e),
+        };
+        Ok(self)
     }
 }
 
@@ -479,6 +505,8 @@ enum Keys {
     Bp384r1(EcKeys<Bp384r1>),
     #[cfg(feature = "ecdsa")]
     Bp512r1(EcKeys<Bp512r1>),
+    #[cfg(feature = "sm2")]
+    SM2(SM2PublicKey),
     #[cfg(feature = "eddsa")]
     Ed25519(Ed25519PublicKey),
     #[cfg(feature = "eddsa")]
@@ -515,6 +543,8 @@ enum Verifier<'k> {
     Bp384r1(EcVerifier<'k, Bp384r1, 96>),
     #[cfg(feature = "ecdsa")]
     Bp512r1(EcVerifier<'k, Bp512r1, 128>),
+    #[cfg(feature = "sm2")]
+    SM2(KeyOnePassVerifier<'k, SM2, SM2PublicKey, SM2_SIG_LEN>),
     #[cfg(feature = "mldsa")]
     MlDsa44(KeyOnePassVerifier<'k, MLDSA44, MLDSA44PublicKey, MLDSA44_SIG_LEN>),
     #[cfg(feature = "mldsa")]
@@ -596,6 +626,8 @@ impl AnyKeyOnePassVerifier<'_> {
             Verifier::Bp384r1(verifier) => verifier.do_update(data),
             #[cfg(feature = "ecdsa")]
             Verifier::Bp512r1(verifier) => verifier.do_update(data),
+            #[cfg(feature = "sm2")]
+            Verifier::SM2(verifier) => verifier.do_update(data),
             #[cfg(feature = "mldsa")]
             Verifier::MlDsa44(verifier) => verifier.do_update(data),
             #[cfg(feature = "mldsa")]
@@ -635,6 +667,8 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
             Verifier::Bp384r1(verifier) => verifier.do_verify_final(value),
             #[cfg(feature = "ecdsa")]
             Verifier::Bp512r1(verifier) => verifier.do_verify_final(value),
+            #[cfg(feature = "sm2")]
+            Verifier::SM2(verifier) => verifier.do_verify_final(value),
             #[cfg(feature = "mldsa")]
             Verifier::MlDsa44(verifier) => verifier.do_verify_final(value),
             #[cfg(feature = "mldsa")]
@@ -659,12 +693,15 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// [`KeyVerifierProvider`](crate::operator::KeyVerifierProvider), which links only that algorithm.
 ///
 /// A [`VerifierPolicy`] given through [`with_policy`](Self::with_policy) narrows what is
-/// accepted. What is served follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa` and `slhdsa`
-/// features: a family whose feature is off is not linked, and its keys are unsupported.
+/// accepted. What is served follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa`, `slhdsa` and
+/// `sm2` features: a family whose feature is off is not linked, and its keys are unsupported.
 ///
 /// # Keys
 /// - EC keys on the seven named curves, verifying `ecdsa-with-SHA224`, `-SHA256`, `-SHA384`
 ///   and `-SHA512`.
+/// - EC keys on the SM2 curve, verifying SM2 with SM3 and nothing else, under
+///   `operator::sm2::DEFAULT_SIGNER_ID` as the signer's identifier or the one
+///   `VerifierPolicy::sm2_signer_id` gives.
 /// - Ed25519 and Ed448 keys, which it serves as a [`ContentVerifierProvider`] only: their
 ///   verifier is made from the signature.
 /// - ML-DSA-44, -65 and -87 keys.
@@ -688,7 +725,7 @@ impl OnePassVerifier for AnyKeyOnePassVerifier<'_> {
 /// output) or SHAKE256 (a 512-bit output), whichever of them is "at least twice the size of
 /// the hash function used in the SLH-DSA tree" (RFC 9814 Section 4): any for the 128-bit
 /// sets, SHA-384, SHA-512 and SHAKE256 for the 192-bit sets, SHA-512 and SHAKE256 for the
-/// 256-bit sets.
+/// 256-bit sets. With an SM2 key it may name SM3.
 ///
 /// ```
 /// use bouncycastle_core::traits::KeyPairGenerator;
@@ -827,6 +864,10 @@ impl AnyKeyVerifierProvider<'static> {
 
     #[cfg(feature = "ecdsa")]
     fn ec_keys(curve: &OID<'_>, spki: &SubjectPublicKeyInfo<'_>) -> Result<Keys, PKIXError> {
+        #[cfg(feature = "sm2")]
+        if *curve == oid::SM2P256V1 {
+            return Ok(Keys::SM2(spki.public_key()?));
+        }
         Ok(if *curve == P256::OID {
             Keys::P256(EcKeys::from_spki(spki)?)
         } else if *curve == P384::OID {
@@ -865,6 +906,8 @@ impl AnyKeyVerifierProvider<'_> {
             Keys::Bp384r1(_) => Some(Bp384r1::OID),
             #[cfg(feature = "ecdsa")]
             Keys::Bp512r1(_) => Some(Bp512r1::OID),
+            #[cfg(feature = "sm2")]
+            Keys::SM2(_) => Some(oid::SM2P256V1),
             #[allow(unreachable_patterns)]
             _ => None,
         }
@@ -889,6 +932,10 @@ impl AnyKeyVerifierProvider<'_> {
         static SHA1_AND_SHA2: [OID<'static>; 5] =
             [ID_SHA1, ID_SHA224, ID_SHA256, ID_SHA384, ID_SHA512];
         let (_, sha2) = SHA1_AND_SHA2.split_at(1);
+        #[cfg(feature = "sm2")]
+        if matches!(self.keys, Keys::SM2(_)) {
+            return &[crate::operator::oid::ID_SM3];
+        }
         if self.rsa_bits().is_some() && self.policy.sha1_with_rsa {
             return &SHA1_AND_SHA2;
         }
@@ -971,6 +1018,10 @@ impl ContentVerifierProvider for AnyKeyVerifierProvider<'_> {
         if matches!(self.keys, Keys::Ed448(_)) {
             return crate::operator::eddsa::shake256_512_as(digest_algorithm, content, out);
         }
+        #[cfg(feature = "sm2")]
+        if matches!(self.keys, Keys::SM2(_)) {
+            return digest_as::<bouncycastle_digest::sm3::SM3>(digest_algorithm, content, out);
+        }
         if *named == ID_SHA224 {
             digest_as::<SHA224>(digest_algorithm, content, out)
         } else if *named == ID_SHA256 {
@@ -1037,6 +1088,11 @@ impl AnyKeyVerifierProvider<'_> {
             Keys::Bp384r1(keys) => Verifier::Bp384r1(keys.verifier(algorithm)?),
             #[cfg(feature = "ecdsa")]
             Keys::Bp512r1(keys) => Verifier::Bp512r1(keys.verifier(algorithm)?),
+            #[cfg(feature = "sm2")]
+            Keys::SM2(key) => {
+                let id = self.policy.sm2_signer_id.map_or(DEFAULT_SIGNER_ID, SM2SignerId);
+                Verifier::SM2(KeyOnePassVerifier::with_context(key, algorithm, id)?)
+            }
             #[cfg(feature = "mldsa")]
             Keys::MlDsa44(key) => Verifier::MlDsa44(serve(key, algorithm)?.ok_or(missing)?),
             #[cfg(feature = "mldsa")]

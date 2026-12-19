@@ -1,7 +1,7 @@
 //! The `SubjectPublicKeyInfo` forms of the public keys of the workspace's signature
 //! algorithms: EC keys on the seven curves (feature `ecdsa`), ML-DSA keys (feature `mldsa`),
-//! RSA keys, under `rsaEncryption` or `id-RSASSA-PSS` (feature `rsa`), and SLH-DSA keys
-//! (feature `slhdsa`). The algorithms'
+//! RSA keys, under `rsaEncryption` or `id-RSASSA-PSS` (feature `rsa`), SLH-DSA keys
+//! (feature `slhdsa`), and SM2 keys (feature `sm2`). The algorithms'
 //! identifiers are bound in [`crate::operator::algorithms`].
 
 use crate::PKIXError;
@@ -253,6 +253,66 @@ mod ecdsa {
                 PointFormat::Compressed => compressed_into::<C>(self.encode_compressed(), scratch)?,
             };
             ec_subject_public_key_info::<C>(point)
+        }
+    }
+}
+
+#[cfg(feature = "sm2")]
+pub use self::sm2::sm2_subject_public_key_info;
+
+#[cfg(feature = "sm2")]
+mod sm2 {
+    use bouncycastle_core::traits::PublicKey;
+    use bouncycastle_ec::sm2::{PK_LEN, SM2PublicKey};
+
+    use crate::PKIXError;
+    use crate::asn1::BitString;
+    use crate::x509::algorithms::{SubjectPublicKey, encoded_into, key_octets};
+    use crate::x509::certificate::{
+        AlgorithmIdentifier, AlgorithmParameters, SubjectPublicKeyInfo,
+    };
+    use crate::x509::oid;
+
+    /// The `SubjectPublicKeyInfo` of an SM2 public key: `id-ecPublicKey` with the SM2 curve
+    /// as the `namedCurve`, and `point`, the key's uncompressed SEC 1 encoding, as the key.
+    /// This is the form OpenSSL 3.0 and Bouncy Castle Java write and read; RFC 8998 Section
+    /// 3.3.3 says only that the key "MUST be a valid SM2 public key".
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] if `point` is empty.
+    pub fn sm2_subject_public_key_info(
+        point: &[u8],
+    ) -> Result<SubjectPublicKeyInfo<'_>, PKIXError> {
+        Ok(SubjectPublicKeyInfo {
+            algorithm: AlgorithmIdentifier {
+                algorithm: oid::ID_EC_PUBLIC_KEY,
+                parameters: Some(AlgorithmParameters::OID(oid::SM2P256V1)),
+            },
+            subject_public_key: BitString::new(0, point)?,
+        })
+    }
+
+    /// `id-ecPublicKey` with the SM2 curve, and the key a point on it, uncompressed or
+    /// compressed as the ECDSA keys' is. The
+    /// curve is what makes the key an SM2 key: no ECDSA key type reads it, and this reads
+    /// no other curve's.
+    impl SubjectPublicKey for SM2PublicKey {
+        const SPKI_SCRATCH_LEN: usize = PK_LEN;
+
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
+            let on_curve = spki.algorithm.algorithm == oid::ID_EC_PUBLIC_KEY
+                && matches!(&spki.algorithm.parameters, Some(AlgorithmParameters::OID(c)) if *c == oid::SM2P256V1);
+            if !on_curve {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            Ok(Self::from_bytes(key_octets(spki)?)?)
+        }
+
+        fn to_spki<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
+            sm2_subject_public_key_info(encoded_into(self, scratch)?)
         }
     }
 }

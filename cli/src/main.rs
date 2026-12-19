@@ -61,6 +61,7 @@ mod tdes_ctr_cmd;
 mod tdes_ecb_cmd;
 mod tdes_ofb_cmd;
 mod tdes_tkw_cmd;
+mod tls_cmd;
 mod tss1_cmd;
 mod x25519_cmd;
 mod x448_cmd;
@@ -9414,6 +9415,18 @@ enum Subcommands {
         x: bool,
     },
 
+    /// A TLS 1.3 client (RFC 9846): connects, authenticates the server under the trust
+    /// anchors given, then sends stdin to it and writes what it sends to stdout. The end
+    /// of stdin closes this side; the command ends when the server has closed its own.
+    #[command(name = "tls-client")]
+    TLSClient(tls_cmd::TLSClientArgs),
+
+    /// A TLS 1.3 server (RFC 9846) for one connection, or --accept of them in turn: sends
+    /// stdin to the client and writes what the client sends to stdout. The end of stdin
+    /// closes this side; a connection ends when the client has closed its own.
+    #[command(name = "tls-server")]
+    TLSServer(tls_cmd::TLSServerArgs),
+
     /// The X448 key agreement algorithm (RFC 7748), and the DHKEM(X448, HKDF-SHA512) key
     /// encapsulation built on it (RFC 9180).
     X448 {
@@ -12010,6 +12023,12 @@ fn run() -> Result<(), CliError> {
         }
         Some(Subcommands::X448 { action, skfile, pkfile, ctfile, x }) => {
             x448_cmd::x448_cmd(action, skfile, pkfile, ctfile, *x)?;
+        }
+        Some(Subcommands::TLSClient(args)) => {
+            tls_cmd::tls_client_cmd(args)?;
+        }
+        Some(Subcommands::TLSServer(args)) => {
+            tls_cmd::tls_server_cmd(args)?;
         }
         None => {
             eprintln!("No command provided. See -h")

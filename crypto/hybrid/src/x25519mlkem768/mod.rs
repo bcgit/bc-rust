@@ -1,12 +1,12 @@
 //! X25519MLKEM768, the hybrid key exchange of TLS 1.3 that combines ML-KEM-768 (FIPS 203)
-//! with X25519 (RFC 7748), as a KEM (draft-ietf-tls-ecdhe-mlkem-05 Section 4).
+//! with X25519 (RFC 7748), as a KEM (RFC 10024 Section 4).
 //!
-//! The three values the draft defines are the three values of a KEM:
+//! The three values RFC 10024 defines are the three values of a KEM:
 //!
-//! | | this module | the draft | octets |
+//! | | this module | RFC 10024 | octets |
 //! |---|---|---|---|
 //! | public key | [`X25519MLKEM768PublicKey`] | the client share: "the concatenation of the client's ML-KEM-768 encapsulation key and the client's X25519 ephemeral share" | 1184 + 32 |
-//! | ciphertext | `[u8; CT_LEN]` | the server share: "the concatenation of an ML-KEM ciphertext returned from encapsulation to the client's encapsulation key, and the server's ephemeral X25519 share" | 1088 + 32 |
+//! | ciphertext | `[u8; CT_LEN]` | the server share: "the concatenation of an ML-KEM ciphertext returned from encapsulation to the client's encapsulation key and the server's ephemeral X25519 share" | 1088 + 32 |
 //! | shared secret | `KeyMaterial<SS_LEN>` | "the concatenation of the ML-KEM shared secret and the X25519 shared secret" | 32 + 32 |
 //!
 //! The client generates a key pair and sends the public key; the server encapsulates to it
@@ -50,9 +50,11 @@
 //! - The secret stands while either of its two halves' algorithms does, which is the point
 //!   of the hybrid. The strength claimed for it, and typed on it, is 128 bits, X25519's:
 //!   what holds whichever of the two that is.
+//! - Key generation and encapsulation refuse an RNG below [`RNG_STRENGTH`], 192 bits,
+//!   which is ML-KEM-768's requirement and more than the strength the secret claims.
 //! - A key pair is for one exchange. Nothing here stops a second use, and the X25519 half
 //!   gives no protection to a key that is reused against a peer who chooses its shares.
-//! - The checks the draft requires are made here: "the server MUST perform the
+//! - The checks RFC 10024 requires are made here: "the server MUST perform the
 //!   encapsulation key check described in Section 7.2 of \[NIST-FIPS-203\] on the client's
 //!   encapsulation key", when the public key is read, and "the all-zero shared secret
 //!   check for X25519", on both sides. A ciphertext of the wrong length is not a
@@ -79,8 +81,8 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_ec::x25519::{self, X25519PrivateKey, X25519PublicKey};
 use bouncycastle_pqc::mlkem::{
-    MLKEM_SS_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768PrivateKey, MLKEM768PublicKey,
-    MLKEMPrivateKeyTrait, MLKEMPublicKeyTrait,
+    MLKEM_SS_LEN, MLKEM768, MLKEM768_CT_LEN, MLKEM768_PK_LEN, MLKEM768PrivateKey,
+    MLKEM768PublicKey, MLKEMPrivateKeyTrait, MLKEMPublicKeyTrait,
 };
 use bouncycastle_utils::secret::Secret;
 
@@ -94,6 +96,15 @@ pub const CT_LEN: usize = MLKEM768_CT_LEN + x25519::PK_LEN;
 pub const SS_LEN: usize = MLKEM_SS_LEN + x25519::SS_LEN;
 
 const _: () = assert!(PK_LEN == 1216 && CT_LEN == 1120 && SS_LEN == 64);
+
+/// The strength an RNG must have to generate a key pair or to encapsulate: ML-KEM-768's,
+/// which is above the 128 bits claimed for the secret.
+pub const RNG_STRENGTH: SecurityStrength = MLKEM768::MAX_SECURITY_STRENGTH;
+
+const _: () = assert!(
+    RNG_STRENGTH as u8 >= <x25519::X25519 as Algorithm>::MAX_SECURITY_STRENGTH as u8
+        && RNG_STRENGTH as u8 >= X25519MLKEM768::MAX_SECURITY_STRENGTH as u8
+);
 
 /// The X25519MLKEM768 algorithm, the TLS named group 4588 (0x11EC).
 #[allow(non_camel_case_types)]
@@ -230,7 +241,7 @@ impl KeyPairGenerator for X25519MLKEM768PrivateKey {
     }
 }
 
-/// `ss` as the ML-KEM secret then the X25519 secret (Section 4.3), typed a shared secret
+/// `ss` as the ML-KEM secret then the X25519 secret (RFC 10024 Section 4.3), typed a shared secret
 /// at the algorithm's strength.
 fn concatenate(
     mlkem: &KeyMaterial<MLKEM_SS_LEN>,

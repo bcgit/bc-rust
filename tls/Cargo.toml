@@ -1,0 +1,75 @@
+[package]
+name = "bouncycastle-tls"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std TLS 1.3 (RFC 9846) as a sans-io state machine"
+
+[lints]
+workspace = true
+
+[features]
+default = ["std"]
+alloc = [
+    "bouncycastle-core/alloc",
+    "bouncycastle-digest/alloc",
+    "bouncycastle-ec/alloc",
+    "bouncycastle-hybrid/alloc",
+    "bouncycastle-modexp/alloc",
+    "bouncycastle-pkix/alloc",
+    "bouncycastle-pqc/alloc",
+    "bouncycastle-symmetric/alloc",
+]
+std = [
+    "alloc",
+    "bouncycastle-core/std",
+    "bouncycastle-digest/std",
+    "bouncycastle-ec/std",
+    "bouncycastle-hybrid/std",
+    "bouncycastle-modexp/std",
+    "bouncycastle-pkix/std",
+    "bouncycastle-pqc/std",
+    "bouncycastle-symmetric/std",
+]
+
+[dependencies]
+bouncycastle-core.workspace = true
+bouncycastle-digest.workspace = true
+bouncycastle-ec.workspace = true
+bouncycastle-hybrid.workspace = true
+bouncycastle-modexp.workspace = true
+# Certificates, path validation and the verifiers of the signature schemes: every signature
+# feature a certificate chain or a CertificateVerify can need, `sm2` for RFC 8998's profile.
+bouncycastle-pkix = { workspace = true, features = ["ecdsa", "eddsa", "mldsa", "rsa", "sm2"] }
+# The lengths of ML-DSA's signatures, which the longest CertificateVerify is sized by.
+bouncycastle-pqc.workspace = true
+bouncycastle-symmetric.workspace = true
+bouncycastle-utils.workspace = true
+
+[dev-dependencies]
+bouncycastle-core = { workspace = true, features = ["std"] }
+bouncycastle-digest = { workspace = true, features = ["std"] }
+bouncycastle-ec = { workspace = true, features = ["std"] }
+bouncycastle-modexp = { workspace = true, features = ["std"] }
+bouncycastle-pkix = { workspace = true, features = ["std"] }
+bouncycastle-core-test-framework.workspace = true
+bouncycastle-pqc = { workspace = true, features = ["std"] }
+bouncycastle-rng = { workspace = true, features = ["std"] }
+bouncycastle-symmetric = { workspace = true, features = ["std"] }
+criterion.workspace = true
+
+[[bench]]
+name = "tls_benches"
+harness = false
+
+[[test]]
+name = "stream_tests"
+required-features = ["std"]
+
+[[test]]
+name = "openssl_resumption_tests"
+required-features = ["std"]
+
+[[test]]
+name = "openssl_post_handshake_auth_tests"
+required-features = ["std"]

@@ -30,6 +30,11 @@ ecdsa = ["dep:bouncycastle-ec", "digest"]
 # signer and verifier provider, and the keys' SubjectPublicKeyInfo and PrivateKeyInfo. It
 # shares the EC crate and the signature plumbing with `ecdsa`.
 eddsa = ["ecdsa"]
+# The PKIXSignatureAlgorithm binding for SM2 with SM3 (RFC 8998's sm2sig_sm3 in certificates),
+# the SM2 keys' SubjectPublicKeyInfo and PrivateKeyInfo, and the signer and verifier provider
+# that take the signer's identifier. It shares the EC crate and the signature plumbing with
+# `ecdsa`.
+sm2 = ["ecdsa"]
 # The MAC calculators and verifiers over a password, PasswordBasedMac (RFC 4211) and PBMAC1
 # (RFC 8018) with HMAC over SHA-2: CRMF's proof-of-possession MAC and CMP's shared-secret
 # message protection.

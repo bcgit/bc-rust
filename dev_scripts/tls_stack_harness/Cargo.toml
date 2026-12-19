@@ -1,0 +1,26 @@
+# The TLS key exchange (bouncycastle_tls::group), a client connection's handling of its key
+# shares and whole connections of a client and a server, each call run over a painted stack
+# that is then searched for what it handled, for `../check_tls_stack.sh`. Its own workspace,
+# so the root `cargo build --workspace` never builds it.
+[package]
+name = "tls_stack_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-core = { path = "../../crypto/core" }
+bouncycastle-digest = { path = "../../crypto/digest" }
+bouncycastle-ec = { path = "../../crypto/ec" }
+bouncycastle-pkix = { path = "../../pkix", features = ["ecdsa", "sm2"] }
+bouncycastle-pqc = { path = "../../crypto/pqc" }
+bouncycastle-symmetric = { path = "../../crypto/symmetric" }
+bouncycastle-tls = { path = "../../tls" }
+bouncycastle-utils = { path = "../../crypto/utils" }
+
+# The root workspace's release profile: the wipes are sized for the frames it lays out.
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[workspace]

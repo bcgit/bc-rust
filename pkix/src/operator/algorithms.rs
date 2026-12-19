@@ -1,8 +1,9 @@
 //! The workspace's signature algorithms bound to their identifiers: ECDSA with SHA-2 over the
 //! seven curves (feature `ecdsa`), Ed25519 and Ed448 (feature `eddsa`), ML-DSA (feature
 //! `mldsa`), the 18 Composite ML-DSA algorithms (feature `mldsa_composite`), RSASSA-PKCS1-v1_5
-//! with SHA-2 and RSASSA-PSS (feature `rsa`), and pure SLH-DSA (feature `slhdsa`). The
-//! `SubjectPublicKeyInfo` forms of their public keys are in [`crate::x509::algorithms`].
+//! with SHA-2 and RSASSA-PSS (feature `rsa`), pure SLH-DSA (feature `slhdsa`), and SM2 with
+//! SM3 (feature `sm2`). The `SubjectPublicKeyInfo` forms of their public keys are in
+//! [`crate::x509::algorithms`].
 
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 use crate::asn1::{Error, ErrorKind};
@@ -133,6 +134,50 @@ mod ecdsa {
     }
 }
 
+#[cfg(feature = "sm2")]
+mod sm2 {
+    use bouncycastle_digest::sm3::SM3;
+    use bouncycastle_ec::ecdsa::der;
+    use bouncycastle_ec::sm2::{SIG_LEN, SM2, SM2SignerId};
+
+    use super::insufficient;
+    use crate::PKIXError;
+    use crate::asn1::OID;
+    use crate::operator::PKIXSignatureAlgorithm;
+    use crate::operator::sm2::DEFAULT_SIGNER_ID;
+    use crate::x509::oid;
+
+    /// SM2 with SM3 and absent parameters, SM3 the CMS digest. The signature value is the
+    /// DER `SEQUENCE { r INTEGER, s INTEGER }` the ECDSA algorithms use, which is what
+    /// OpenSSL 3.0 and Bouncy Castle Java (`StandardDSAEncoding`) write and read; no
+    /// specification was to hand for it. The context is the signer's identifier, which
+    /// here is [`DEFAULT_SIGNER_ID`]: the signer and the verifier provider of
+    /// [`crate::operator::sm2`] take another.
+    impl PKIXSignatureAlgorithm<SIG_LEN> for SM2 {
+        type Digest = SM3;
+        const ALGORITHM: OID<'static> = oid::SM2_WITH_SM3;
+        const MAX_SIGNATURE_VALUE_LEN: usize = der::max_len(SIG_LEN / 2);
+
+        fn no_context<'c>() -> SM2SignerId<'c> {
+            DEFAULT_SIGNER_ID
+        }
+
+        fn signature_value_out(
+            signature: &[u8; SIG_LEN],
+            out: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            let required = Self::MAX_SIGNATURE_VALUE_LEN;
+            // `der::encode` needs the full `max_len` even when the result is shorter.
+            let dst = out.get_mut(..required).ok_or_else(|| insufficient(required))?;
+            Ok(der::encode(signature, dst)?)
+        }
+
+        fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
+            Ok(der::decode(value, out)?)
+        }
+    }
+}
+
 #[cfg(feature = "eddsa")]
 mod eddsa {
     use bouncycastle_digest::sha2::SHA512;
@@ -152,6 +197,7 @@ mod eddsa {
         type Digest = SHA512;
         const ALGORITHM: OID<'static> = oid::ID_ED25519;
         const MAX_SIGNATURE_VALUE_LEN: usize = ed25519::SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {}
 
@@ -176,6 +222,7 @@ mod eddsa {
         type Digest = SHAKE256;
         const ALGORITHM: OID<'static> = oid::ID_ED448;
         const MAX_SIGNATURE_VALUE_LEN: usize = ed448::SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {
             &[]
@@ -228,6 +275,7 @@ mod mldsa {
         type Digest = SHA512;
         const ALGORITHM: OID<'static> = oid::ID_ML_DSA_44;
         const MAX_SIGNATURE_VALUE_LEN: usize = MLDSA44_SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {
             &[]
@@ -254,6 +302,7 @@ mod mldsa {
         type Digest = SHA512;
         const ALGORITHM: OID<'static> = oid::ID_ML_DSA_65;
         const MAX_SIGNATURE_VALUE_LEN: usize = MLDSA65_SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {
             &[]
@@ -280,6 +329,7 @@ mod mldsa {
         type Digest = SHA512;
         const ALGORITHM: OID<'static> = oid::ID_ML_DSA_87;
         const MAX_SIGNATURE_VALUE_LEN: usize = MLDSA87_SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {
             &[]
@@ -362,6 +412,7 @@ mod rsa {
         type Digest = H;
         const ALGORITHM: OID<'static> = H::ALGORITHM;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {}
 
@@ -763,6 +814,7 @@ mod rsa {
         type Digest = H;
         const ALGORITHM: OID<'static> = oid::ID_RSASSA_PSS;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {}
 
@@ -799,6 +851,7 @@ mod rsa {
         type Digest = SHAKE128;
         const ALGORITHM: OID<'static> = oid::ID_RSASSA_PSS_SHAKE128;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {}
 
@@ -823,6 +876,7 @@ mod rsa {
         type Digest = SHAKE256;
         const ALGORITHM: OID<'static> = oid::ID_RSASSA_PSS_SHAKE256;
         const MAX_SIGNATURE_VALUE_LEN: usize = SIG_LEN;
+        const VALUE_IS_SIGNATURE: bool = true;
 
         fn no_context<'c>() -> Self::Context<'c> {}
 

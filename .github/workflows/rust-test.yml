@@ -18,6 +18,11 @@ jobs:
     env:
       BC_TEST_DATA_DIR: ${{ github.workspace }}/.ci-data/bc-test-data
       BC_WYCHEPROOF_DIR: ${{ github.workspace }}/.ci-data/wycheproof
+      # The TLS interoperation tests' post-quantum cases need OpenSSL 3.5 or later, and the
+      # runner's is 3.0: this release is built from its tarball, which must have this SHA-256
+      # (the release's own .sha256 file). Move the two together.
+      OPENSSL_VERSION: 3.5.10
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 
     steps:
       - name: Check out repository
@@ -43,6 +48,34 @@ jobs:
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Restore the OpenSSL build
+        id: openssl
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/openssl
+          key: openssl-${{ env.OPENSSL_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      # Static, so that the program does not load the runner's own libssl, and with its
+      # openssl.cnf, which `openssl req` reads.
+      - name: Build OpenSSL
+        if: steps.openssl.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL -o openssl.tar.gz \
+            "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL_VERSION/openssl-$OPENSSL_VERSION.tar.gz"
+          echo "$OPENSSL_SHA256  openssl.tar.gz" | sha256sum -c -
+          tar -xzf openssl.tar.gz
+          cd "openssl-$OPENSSL_VERSION"
+          ./Configure --prefix="$RUNNER_TEMP/openssl" --openssldir="$RUNNER_TEMP/openssl/ssl" \
+            no-docs no-shared
+          make -j"$(nproc)"
+          make install_sw install_ssldirs
+
+      - name: Name the OpenSSL build to the tests
+        run: |
+          "$RUNNER_TEMP/openssl/bin/openssl" version
+          echo "BC_OPENSSL=$RUNNER_TEMP/openssl/bin/openssl" >> "$GITHUB_ENV"
 
       - name: Run tests
         run: cargo test --all

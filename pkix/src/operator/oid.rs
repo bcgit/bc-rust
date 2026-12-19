@@ -31,6 +31,10 @@ pub const ID_SHAKE256: OID<'static> = oid!("2.16.840.1.101.3.4.2.12");
 /// Section 2.3).
 pub const ID_SHAKE256_LEN: OID<'static> = oid!("2.16.840.1.101.3.4.2.18");
 
+/// SM3 as a digest, `1.2.156.10197.1.401`: the arcs `bouncycastle-digest` gives the hash,
+/// which are those of OpenSSL 3.0 (`SM3`) and Bouncy Castle Java (`GMObjectIdentifiers.sm3`).
+pub const ID_SM3: OID<'static> = oid!("1.2.156.10197.1.401");
+
 /// `id-aes128-CBC ::= { aes 2 }`, with `aes ::= { joint-iso-itu-t(2) country(16) us(840)
 /// organization(1) gov(101) csor(3) nistAlgorithm(4) 1 }` (RFC 3565 Section 4.1).
 pub const ID_AES128_CBC: OID<'static> = oid!("2.16.840.1.101.3.4.1.2");

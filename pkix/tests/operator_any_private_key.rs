@@ -219,6 +219,18 @@ fn ec_keys_sign_ecdsa_with_each_hash() {
     ec::<Bp512r1, 128>("ec-bp512r1");
 }
 
+/// An SM2 key signs SM2 with SM3, against the public key as OpenSSL wrote it.
+#[cfg(feature = "sm2")]
+#[test]
+fn an_sm2_key_signs_sm2_with_sm3() {
+    signs(
+        &data("sm2_data", "ee.p8"),
+        &data("sm2_data", "ee_compressed.spki"),
+        &[AlgorithmIdentifier::new(bouncycastle_pkix::x509::oid::SM2_WITH_SM3)],
+        &[id::<ECDSA<P256, SHA256>, 64>()],
+    );
+}
+
 #[test]
 fn rsa_keys_sign_each_scheme_and_hash() {
     let others = [id::<ECDSA<P256, SHA256>, 64>(), id::<Ed448, 114>()];

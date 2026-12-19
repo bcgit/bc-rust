@@ -20,6 +20,8 @@ use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAPrivateKey};
 use bouncycastle_ec::ed448::{Ed448, Ed448PrivateKey};
 #[cfg(feature = "eddsa")]
 use bouncycastle_ec::ed25519::{Ed25519, Ed25519PrivateKey};
+#[cfg(feature = "sm2")]
+use bouncycastle_ec::sm2::{SIG_LEN as SM2_SIG_LEN, SM2, SM2PrivateKey};
 #[cfg(feature = "ecdsa")]
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, P256, P384, P521, Secp256K1};
 #[cfg(feature = "rsa")]
@@ -284,6 +286,8 @@ enum Keys {
     Bp384r1(EcKey<Bp384r1>),
     #[cfg(feature = "ecdsa")]
     Bp512r1(EcKey<Bp512r1>),
+    #[cfg(feature = "sm2")]
+    SM2(SM2PrivateKey),
     #[cfg(feature = "eddsa")]
     Ed25519(Ed25519PrivateKey),
     #[cfg(feature = "eddsa")]
@@ -320,6 +324,8 @@ enum Signer<'k> {
     Bp384r1(EcSigner<'k, Bp384r1, 96>),
     #[cfg(feature = "ecdsa")]
     Bp512r1(EcSigner<'k, Bp512r1, 128>),
+    #[cfg(feature = "sm2")]
+    SM2(KeySigner<'k, SM2, SM2PrivateKey, SM2_SIG_LEN>),
     #[cfg(feature = "eddsa")]
     Ed25519(OneShotKeySigner<'k, 'k, Ed25519, Ed25519PrivateKey, 64>),
     #[cfg(feature = "eddsa")]
@@ -360,6 +366,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Bp384r1(signer) => signer.algorithm_identifier(),
             #[cfg(feature = "ecdsa")]
             Signer::Bp512r1(signer) => signer.algorithm_identifier(),
+            #[cfg(feature = "sm2")]
+            Signer::SM2(signer) => signer.algorithm_identifier(),
             #[cfg(feature = "eddsa")]
             Signer::Ed25519(signer) => signer.algorithm_identifier(),
             #[cfg(feature = "eddsa")]
@@ -397,6 +405,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Bp384r1(signer) => signer.max_signature_value_len(),
             #[cfg(feature = "ecdsa")]
             Signer::Bp512r1(signer) => signer.max_signature_value_len(),
+            #[cfg(feature = "sm2")]
+            Signer::SM2(signer) => signer.max_signature_value_len(),
             #[cfg(feature = "eddsa")]
             Signer::Ed25519(signer) => signer.max_signature_value_len(),
             #[cfg(feature = "eddsa")]
@@ -434,6 +444,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Bp384r1(signer) => signer.do_update(data),
             #[cfg(feature = "ecdsa")]
             Signer::Bp512r1(signer) => signer.do_update(data),
+            #[cfg(feature = "sm2")]
+            Signer::SM2(signer) => signer.do_update(data),
             #[cfg(feature = "eddsa")]
             Signer::Ed25519(signer) => signer.do_update(data),
             #[cfg(feature = "eddsa")]
@@ -471,6 +483,8 @@ impl ContentSigner for AnyKeySigner<'_> {
             Signer::Bp384r1(signer) => finish(signer, out),
             #[cfg(feature = "ecdsa")]
             Signer::Bp512r1(signer) => finish(signer, out),
+            #[cfg(feature = "sm2")]
+            Signer::SM2(signer) => finish(signer, out),
             #[cfg(feature = "eddsa")]
             Signer::Ed25519(signer) => finish(signer, out),
             #[cfg(feature = "eddsa")]
@@ -578,9 +592,13 @@ impl<'a> Place for InPlace<'a> {
 /// whose key comes out of a PKCS #12 file, say. A caller that does know names the key type
 /// ([`PrivateKeyInfo::key`]) and uses [`KeySigner`], which links only that algorithm.
 ///
-/// What is read follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa` and `slhdsa` features:
+/// What is read follows the crate's `ecdsa`, `eddsa`, `mldsa`, `rsa`, `slhdsa` and `sm2`
+/// features:
 /// - EC keys on P-256, P-384, P-521, secp256k1 and the brainpool r1 curves of 256, 384 and
 ///   512 bits, which sign ECDSA with SHA-224, SHA-256, SHA-384 or SHA-512.
+/// - EC keys on the SM2 curve, which sign SM2 with SM3 under
+///   `operator::sm2::DEFAULT_SIGNER_ID`; a key that is to sign under another identifier
+///   is read as an `SM2PrivateKey` and held in an `operator::sm2::SM2PrivateKeyHandle`.
 /// - Ed25519 and Ed448 keys.
 /// - ML-DSA-44, -65 and -87 keys.
 /// - `rsaEncryption` keys of 2048, 3072 and 4096 bits, which sign RSASSA-PKCS1-v1_5 or
@@ -651,6 +669,10 @@ impl AnyPrivateKey {
                 // Explicit or implicit parameters: not a curve that is listed.
                 return Err(PKIXError::UnsupportedKeyAlgorithm);
             };
+            #[cfg(feature = "sm2")]
+            if *curve == oid::SM2P256V1 {
+                return place.put(|| info.key(), Keys::SM2);
+            }
             return if *curve == P256::OID {
                 place.put(|| info.key(), Keys::P256)
             } else if *curve == P384::OID {
@@ -730,6 +752,11 @@ impl AnyPrivateKey {
             Keys::Bp384r1(_) => ec::<Bp384r1>(),
             #[cfg(feature = "ecdsa")]
             Keys::Bp512r1(_) => ec::<Bp512r1>(),
+            #[cfg(feature = "sm2")]
+            Keys::SM2(_) => AlgorithmIdentifier {
+                algorithm: oid::ID_EC_PUBLIC_KEY,
+                parameters: Some(AlgorithmParameters::OID(oid::SM2P256V1)),
+            },
             #[cfg(feature = "eddsa")]
             Keys::Ed25519(_) => AlgorithmIdentifier::new(oid::ID_ED25519),
             #[cfg(feature = "eddsa")]
@@ -795,6 +822,10 @@ impl AnyPrivateKey {
             Keys::Bp384r1(key) => Signer::Bp384r1(ec_signer(key, algorithm, rng)?),
             #[cfg(feature = "ecdsa")]
             Keys::Bp512r1(key) => Signer::Bp512r1(ec_signer(key, algorithm, rng)?),
+            #[cfg(feature = "sm2")]
+            Keys::SM2(key) if names::<SM2, SM2_SIG_LEN>(algorithm) => {
+                Signer::SM2(KeySigner::new(key, rng)?)
+            }
             #[cfg(feature = "eddsa")]
             Keys::Ed25519(key) if names::<Ed25519, 64>(algorithm) => {
                 Signer::Ed25519(OneShotKeySigner::new(key, scratch))
@@ -825,7 +856,7 @@ impl AnyPrivateKey {
             Keys::SlhDsa(key) if *algorithm == key.algorithm() => {
                 Signer::SlhDsa(HandleSigner::new(key, algorithm, rng, scratch)?)
             }
-            #[cfg(any(feature = "eddsa", feature = "mldsa", feature = "slhdsa"))]
+            #[cfg(any(feature = "eddsa", feature = "mldsa", feature = "slhdsa", feature = "sm2"))]
             _ => return Err(PKIXError::AlgorithmMismatch),
         };
         Ok(AnyKeySigner(signer, named))
@@ -853,6 +884,8 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
             Keys::Bp384r1(key) => ec_max_signature_len(key),
             #[cfg(feature = "ecdsa")]
             Keys::Bp512r1(key) => ec_max_signature_len(key),
+            #[cfg(feature = "sm2")]
+            Keys::SM2(_) => <SM2 as PKIXSignatureAlgorithm<SM2_SIG_LEN>>::MAX_SIGNATURE_VALUE_LEN,
             #[cfg(feature = "eddsa")]
             Keys::Ed25519(_) => 64,
             #[cfg(feature = "eddsa")]
@@ -885,17 +918,20 @@ impl crate::operator::PrivateKeyHandle for AnyPrivateKey {
         // An Edwards-curve key signs the message where it is; its signer would gather it.
         #[cfg(feature = "eddsa")]
         {
+            use crate::operator::signer::value_out;
             use bouncycastle_core::signature_key::DeterministicOneShotSigningKey;
             match &self.keys {
                 Keys::Ed25519(key) if names::<Ed25519, 64>(algorithm) => {
-                    let mut value = [0u8; 64];
-                    key.sign_deterministic_out(message, Ed25519::no_context(), &mut value)?;
-                    return Ed25519::signature_value_out(&value, signature);
+                    return value_out::<Ed25519, 64>(signature, |value| {
+                        key.sign_deterministic_out(message, Ed25519::no_context(), value)?;
+                        Ok(())
+                    });
                 }
                 Keys::Ed448(key) if names::<Ed448, 114>(algorithm) => {
-                    let mut value = [0u8; 114];
-                    key.sign_deterministic_out(message, Ed448::no_context(), &mut value)?;
-                    return Ed448::signature_value_out(&value, signature);
+                    return value_out::<Ed448, 114>(signature, |value| {
+                        key.sign_deterministic_out(message, Ed448::no_context(), value)?;
+                        Ok(())
+                    });
                 }
                 Keys::Ed25519(_) | Keys::Ed448(_) => return Err(PKIXError::AlgorithmMismatch),
                 _ => {}
@@ -945,6 +981,8 @@ impl core::fmt::Debug for AnyPrivateKey {
             Keys::Bp384r1(key) => key.fmt(f),
             #[cfg(feature = "ecdsa")]
             Keys::Bp512r1(key) => key.fmt(f),
+            #[cfg(feature = "sm2")]
+            Keys::SM2(key) => key.fmt(f),
             #[cfg(feature = "eddsa")]
             Keys::Ed25519(key) => key.fmt(f),
             #[cfg(feature = "eddsa")]

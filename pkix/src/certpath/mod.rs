@@ -57,6 +57,9 @@
 //!   are not processed: a certificate with a name of a form so constrained is refused.
 //! - Signature algorithms whose keys inherit parameters from the issuer's (DSA) are not
 //!   served, nor is any algorithm [`AnyKeyVerifierProvider`] does not serve.
+//! - SM2 signatures (feature `sm2`) are all verified under the one signer's identifier the
+//!   verifier policy has, the default one unless it is given another: a path whose issuers
+//!   signed under different identifiers does not validate.
 //!
 //! [`AnyKeyVerifierProvider`]: crate::operator::AnyKeyVerifierProvider
 //!
@@ -118,7 +121,8 @@
 //! | [`CertPath`] | 32 |
 //! | a decoded `Certificate`, one element of a builder's storage | 672 |
 //! | [`TrustAnchor`] | 1024 |
-//! | [`PKIXParameters`] | 376 |
+//! | [`PKIXParameters`], with the `sm2` feature's signer's identifier | 392 |
+//! | [`PKIXParameters`] without it | 376 |
 //! | [`PolicyTree`], [`MAX_POLICY_NODES`] nodes of 120 | 7688 |
 //! | [`PKIXCertPathValidatorResult`] | 7840 |
 //!

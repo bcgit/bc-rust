@@ -24,7 +24,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(OID<'static>, &[u32]); 119] = [
+    let expected: [(OID<'static>, &[u32]); 121] = [
         (oid::ID_CE, &[2, 5, 29]),
         (oid::ID_CE_SUBJECT_KEY_IDENTIFIER, &[2, 5, 29, 14]),
         (oid::ID_CE_KEY_USAGE, &[2, 5, 29, 15]),
@@ -133,6 +133,8 @@ fn constants_match_the_rfc_arcs() {
         (oid::SECP521R1, &[1, 3, 132, 0, 35]),
         // SEC 2 v2 Appendix A.2.1
         (oid::SECP256K1, &[1, 3, 132, 0, 10]),
+        (oid::SM2P256V1, &[1, 2, 156, 10197, 1, 301]),
+        (oid::SM2_WITH_SM3, &[1, 2, 156, 10197, 1, 501]),
         // RFC 5639 Section 4.1
         (oid::BRAINPOOL_P256R1, &[1, 3, 36, 3, 3, 2, 8, 1, 1, 7]),
         (oid::BRAINPOOL_P384R1, &[1, 3, 36, 3, 3, 2, 8, 1, 1, 11]),

@@ -206,6 +206,16 @@ pub const BRAINPOOL_P384R1: OID<'static> = oid!("1.3.36.3.3.2.8.1.1.11");
 /// `brainpoolP512r1 ::= { versionOne 13 }` (RFC 5639 Section 4.1).
 pub const BRAINPOOL_P512R1: OID<'static> = oid!("1.3.36.3.3.2.8.1.1.13");
 
+/// The SM2 curve as an EC public key's `namedCurve`, `1.2.156.10197.1.301`. The arcs are
+/// as OpenSSL 3.0 (`sm2`) and Bouncy Castle Java (`GMObjectIdentifiers.sm2p256v1`) have
+/// them, not read from the standard that assigns them.
+pub const SM2P256V1: OID<'static> = oid!("1.2.156.10197.1.301");
+/// SM2 signatures over SM3, `1.2.156.10197.1.501`, with absent parameters: what RFC 8998
+/// Section 3.3.3 calls a CA signature of "sm2sig_sm3". The arcs and the absent parameters
+/// are as OpenSSL 3.0 (`SM2-with-SM3`) and Bouncy Castle Java
+/// (`GMObjectIdentifiers.sm2sign_with_sm3`) have them.
+pub const SM2_WITH_SM3: OID<'static> = oid!("1.2.156.10197.1.501");
+
 /// `id-ce-cRLNumber ::= { id-ce 20 }` (RFC 5280 Section 5.2.3).
 pub const ID_CE_CRL_NUMBER: OID<'static> = oid!("2.5.29.20");
 /// `id-ce-cRLReasons ::= { id-ce 21 }` (RFC 5280 Section 5.3.1), a CRL entry extension.

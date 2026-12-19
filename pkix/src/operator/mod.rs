@@ -50,6 +50,8 @@ pub mod rsa_oaep;
 mod signer;
 #[cfg(feature = "slhdsa")]
 pub mod slhdsa;
+#[cfg(feature = "sm2")]
+pub mod sm2;
 mod verifier;
 #[cfg(feature = "ecdh")]
 pub mod xdh;

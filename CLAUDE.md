@@ -144,6 +144,10 @@ gates on. That is fine: each gate runs its algorithm's self-test on first use, s
 every test passes with them on. The crates without `fips`, as most users build them, are tested only by a
 `-p <crate>` run, which leaves the features off.
 
+`pkix`'s `sm2` feature is the same the other way about: it is not a default, `tls` turns it on, and so `pkix`'s SM2
+tests (`pkix/tests/sm2.rs`, and the SM2 sizes in `certpath_sizes.rs`) run in a workspace run and not under
+`cargo test -p bouncycastle-pkix`, which wants `--features sm2` for them.
+
 ### The `core` / `core-test-framework` spine
 
 - `crypto/core` defines the abstract traits (`Hash`, `KDF`, `MACGenerator` / `MACVerifier`, `KEM`, `Signature`, `RNG`, `Algorithm`, `HashAlgParams`, …), error enums (`HashError`, `KDFError`, `KEMError`, `MACError`, `RNGError`, `SignatureError`), and the `KeyMaterial` / `KeyType` wrapper that all sensitive byte buffers are required to use (see `Secret` super-trait requirement in QUALITY_AND_STYLE.md).
@@ -157,6 +161,9 @@ every test passes with them on. The crates without `fips`, as most users build t
 `ExportablePrivateKey`) and `pkix/src/operator/slhdsa.rs` (an algorithm's signing and verifying in CMS and X.509,
 behind a feature). `pkix` depends on the `crypto/*` crates and none of them can depend on it, so code under `crypto/`
 that finds itself needing a DER reader is in the wrong crate.
+
+`tls` (`bouncycastle-tls`) is TLS 1.3 (RFC 9846), clients and servers, over `pkix` and the `crypto/*` crates; it is
+`#![no_std]` with the same `std` and `alloc` features, and nothing below it depends on it.
 
 Trait/CLI is the standard layering: a new algorithm typically requires (a) the primitive crate, (b) implementing the relevant `core` trait, (c) a CLI subcommand in `cli/src/*_cmd.rs` registered in `cli/src/main.rs`.
 
@@ -404,12 +411,12 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
 
 ## CI
 
-Fifteen workflows under `.github/workflows/`, all triggered by pull requests:
+Sixteen workflows under `.github/workflows/`, all triggered by pull requests:
 
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
   --no-default-features`, and again with `--features alloc`, for each `#![no_std]` library crate
-  under `crypto/` and for `pkix` (host target, so it catches a use of `std`, or of `alloc` outside
+  under `crypto/` and for `pkix` and `tls` (host target, so it catches a use of `std`, or of `alloc` outside
   the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s unit and integration tests with no
   feature and with `alloc` alone (each test file and example names the features it uses, in its
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
@@ -433,7 +440,10 @@ Fifteen workflows under `.github/workflows/`, all triggered by pull requests:
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
   flags and result classes it knows, and asserts the number of vectors a file holds, needs the
   clone it was written against. Keep the local checkouts at the same commits, and move a pin on
-  purpose, with the counts it changes.
+  purpose, with the counts it changes. The TLS interoperation tests' post-quantum cases need
+  OpenSSL 3.5 and the runner has 3.0, so the job builds the release `OPENSSL_VERSION` names from
+  its tarball, checked against `OPENSSL_SHA256`, caches the build by version and names it to the
+  tests as `BC_OPENSSL`.
 - `rust-style.yml`: `cargo fmt --all --check` on **nightly** rustfmt, so format before every commit.
 - `rust-clippy.yml`: `cargo clippy --workspace --all-targets --all-features -- -D warnings` on a
   pinned stable toolchain; see [Common commands](#common-commands).
@@ -450,7 +460,7 @@ Fifteen workflows under `.github/workflows/`, all triggered by pull requests:
   helpers) are not probed, and a `nat` function built for size is allowed its loop's branches
   by count. A new straight-line `Condition` method or `nat` function owes a probe there.
 - `no-std.yml`: the bare-metal build check on **nightly** with `rust-src`: `cargo check -Zbuild-std=core
-  --target thumbv6m-none-eabi --no-default-features` on the nine library crates, `pkix` and the umbrella, which
+  --target thumbv6m-none-eabi --no-default-features` on the nine library crates, `pkix`, `tls` and the umbrella, which
   fails on a use of `std` or of an allocator, since `-Zbuild-std=core` builds no `alloc`, and on a path to
   `getrandom`, which has no backend for that target; then `pkix` again with its algorithm features on, which the
   first build leaves out.
@@ -506,13 +516,29 @@ Fifteen workflows under `.github/workflows/`, all triggered by pull requests:
   `WIPED_STACK_WORDS`, and `WIPED_STACK_WORDS` in `crypto/symmetric/src/framework/modes/gcm_siv.rs`
   and `crypto/symmetric/src/tss1/scheme.rs`
   (`STACK_DETAIL=1` prints how far below the call each finding lies).
+- `tls-stack.yml`: `dev_scripts/check_tls_stack.sh`, the same shape and matrix over
+  `dev_scripts/tls_stack_harness`, which runs the TLS key exchange of each group (the classical ones,
+  the three ML-KEM sets and X25519MLKEM768): a client's share generated, written and agreed with, the
+  server's half, and a client connection made and given a ServerHello under each kind of suite,
+  searching for the private shares, the RNG's output, the shared secrets and the handshake traffic keys
+  and comparing two runs; then whole connections of a client and a server under each suite (full,
+  resumed, resumed after a HelloRetryRequest and with a device's secrets, each with tickets, a key
+  update and an exported key), every call searched for every secret of the key schedule. The AEAD's
+  frames are not wiped: a call whose last act seals or opens a record leaves the record's nonce,
+  cipher temporaries and, under GCM, the low half of the GHASH subkey H (as a limb and bit-reversed),
+  which is reported, not failed, for the kinds of call and the bytes in `RECORD_RESIDUE`
+  (`src/whole.rs`, from rustc 1.88.0, 1.100.0 and nightly on x86-64); any other call's fails.
+  ML-KEM has no wipes of its own, so the group's cover its frames. Re-measure
+  the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `NEW_STACK_WORDS` and
+  `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` in `tls/src/server.rs`
+  and `SESSION_STACK_WORDS` in `tls/src/resumption.rs`.
 - `publish_doc_benches_to_ghpages.yaml`: builds rustdoc and runs `quality_stats.sh`; on `main` it also
   publishes docs and code stats to GitHub Pages (`https://bcgit.github.io/bc-rust/`). Its bench step is
   commented out because the benches are too slow on the hosted runner, so benchmark figures come from a
   developer's machine, not CI.
 
 A stack check's pass on x86-64 does not carry to another target: how deep the frames a wipe must
-reach go is the target's. That is why the SM2, ECDSA and symmetric stack checks run on arm64 as
+reach go is the target's. That is why the SM2, ECDSA, symmetric and TLS stack checks run on arm64 as
 well, and why a target they do not run on is not covered by them. The wipe itself
 (`bouncycastle_utils::stack_wipe`) writes every byte from its caller's stack pointer down to the
 depth asked for and `MARGIN_WORDS` (256 bytes) past it, so a wipe size is measured and stated
@@ -542,13 +568,15 @@ result slot a by-value refusal hands back for the key and the other secrets it w
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
 `cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
 
-The gitea origin has its own copies of the fourteen pull-request checks under `.gitea/workflows/`
+The gitea origin has its own copies of the fifteen pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
-runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml` and `symmetric-stack.yml` run on
+runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml`, `symmetric-stack.yml` and `tls-stack.yml` run on
 x86-64 only, there being no arm64 runner; and the test job takes its vectors from the runner's read-only
 `/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
-both the same way, each naming them by the two variables. The vectors are read out
+both the same way, each naming them by the two variables. The test job builds no OpenSSL, and
+fails before the tests unless `BC_OPENSSL` in the runner's environment, or `openssl` on its path,
+is 3.5 or later. The vectors are read out
 of each mounted clone at its pinned commit (`git archive`), wherever the clone's `HEAD` is, so a
 runner's clone needs a fetch only when a pin moves past what it holds; of bc-test-data's `pqc`
 only the `composite`, `frodo`, `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it

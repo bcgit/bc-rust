@@ -10,6 +10,7 @@ workspace = true
 [dependencies]
 bouncycastle = { workspace = true, features = ["std"] }
 bouncycastle-pkix = { workspace = true, features = ["default"] }
+bouncycastle-tls = { workspace = true, features = ["default"] }
 
 
 [[bin]]
@@ -75,6 +76,10 @@ path = "src/bench_tdes_mem_usage.rs"
 [[bin]]
 name = "bench_hpke_mem_usage"
 path = "src/bench_hpke_mem_usage.rs"
+
+[[bin]]
+name = "bench_tls_mem_usage"
+path = "src/bench_tls_mem_usage.rs"
 
 [[bin]]
 name = "bench_x25519_mem_usage"

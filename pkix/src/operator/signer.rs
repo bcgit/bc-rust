@@ -201,7 +201,16 @@ where
     /// # Errors
     /// [`PKIXError::Signature`] if the key refuses to make a signer.
     pub fn new(sk: &'k K, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
-        Ok(KeySigner { signer: sk.create_signer(A::no_context(), rng)?, _algorithm: PhantomData })
+        Self::with_context(sk, A::no_context(), rng)
+    }
+
+    /// A signer over `sk` with `context`.
+    pub(crate) fn with_context(
+        sk: &'k K,
+        context: A::Context<'_>,
+        rng: &mut dyn RNG,
+    ) -> Result<Self, PKIXError> {
+        Ok(KeySigner { signer: sk.create_signer(context, rng)?, _algorithm: PhantomData })
     }
 
     /// Over a signer `K` has handed out for `A` already.
@@ -241,10 +250,46 @@ where
     }
 
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
-        let mut signature = [0u8; SIG_LEN];
-        self.signer.do_final_out(&mut signature)?;
-        A::signature_value_out(&signature, out)
+        value_out::<A, SIG_LEN>(out, |signature| {
+            self.signer.do_final_out(signature)?;
+            Ok(())
+        })
     }
+}
+
+/// Makes a signature with `sign` and writes its value to the front of `out`. A value that
+/// is the signature as the key makes it is made in `out`.
+pub(in crate::operator) fn value_out<A, const SIG_LEN: usize>(
+    out: &mut [u8],
+    sign: impl FnOnce(&mut [u8; SIG_LEN]) -> Result<(), PKIXError>,
+) -> Result<usize, PKIXError>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+{
+    if !A::VALUE_IS_SIGNATURE {
+        return converted_value_out::<A, SIG_LEN>(out, sign);
+    }
+    let required = SIG_LEN;
+    let value = out
+        .first_chunk_mut::<SIG_LEN>()
+        .ok_or_else(|| Error::new(ErrorKind::InsufficientSize { required }, 0))?;
+    sign(value)?;
+    Ok(SIG_LEN)
+}
+
+/// A signature whose value is another form of it: made here, then written in that form.
+// Its own frame, so that the signature's octets are not room every signer's final takes.
+#[inline(never)]
+fn converted_value_out<A, const SIG_LEN: usize>(
+    out: &mut [u8],
+    sign: impl FnOnce(&mut [u8; SIG_LEN]) -> Result<(), PKIXError>,
+) -> Result<usize, PKIXError>
+where
+    A: PKIXSignatureAlgorithm<SIG_LEN>,
+{
+    let mut signature = [0u8; SIG_LEN];
+    sign(&mut signature)?;
+    A::signature_value_out(&signature, out)
 }
 
 /// A [`ContentSigner`] over a `core` deterministic signing key under `A`, for an algorithm
@@ -366,9 +411,10 @@ where
     }
 
     fn do_final_out(self, out: &mut [u8]) -> Result<usize, PKIXError> {
-        let mut signature = [0u8; SIG_LEN];
-        self.signer.do_final_out(&mut signature)?;
-        A::signature_value_out(&signature, out)
+        value_out::<A, SIG_LEN>(out, |signature| {
+            self.signer.do_final_out(signature)?;
+            Ok(())
+        })
     }
 }
 
@@ -464,9 +510,10 @@ where
         if out.len() < required {
             return Err(Error::new(ErrorKind::InsufficientSize { required }, 0).into());
         }
-        let mut signature = [0u8; SIG_LEN];
-        self.sk.sign_deterministic_out(message, A::no_context(), &mut signature)?;
-        A::signature_value_out(&signature, out)
+        value_out::<A, SIG_LEN>(out, |signature| {
+            self.sk.sign_deterministic_out(message, A::no_context(), signature)?;
+            Ok(())
+        })
     }
 }
 

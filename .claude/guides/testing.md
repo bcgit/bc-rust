@@ -9,6 +9,10 @@ having checked nothing for want of data. A new suite follows the same rule.
 The rule is about data. A cross-check against another program (`openssl`, or BC Java through
 `BC_JAVA_CLASSPATH`) still prints that it is skipping and passes when the program is not there,
 and CI has no BC Java, so those checks run on a developer's machine.
+The TLS interoperation tests (`cli/tests/tls_openssl_tests.rs`, `tls/tests/openssl_*.rs`) are
+the exception: they run the program `BC_OPENSSL` names, or `openssl` on the path when it is not
+set, and fail when that is not OpenSSL 3.0 or later, or, for the post-quantum cases in the first
+file (X25519MLKEM768, the ML-KEM groups, ML-DSA credentials), 3.5 or later.
 
 ## Where the data comes from
 

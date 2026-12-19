@@ -253,15 +253,16 @@ fn a_key_signer_signs_a_long_message_in_pieces() {
     ));
 }
 
-/// A device that fails part-way leaves the caller's value as it was.
+/// A device that fails part-way leaves none of what it wrote: the value, which the signature
+/// is made in, is zeroed.
 #[test]
-fn a_device_that_fails_leaves_the_value_alone() {
+fn a_device_that_fails_leaves_nothing_of_what_it_wrote() {
     let device = DeviceKey::generate();
     device.broken.set(true);
     let mut signer = device.signer(&ml_dsa_65(), rng(), &mut []).unwrap();
     signer.do_update(CONTENT);
     let mut value = [0x11u8; MLDSA65_SIG_LEN];
     assert!(matches!(signer.do_final_out(&mut value), Err(PKIXError::Signature(_))));
-    assert_eq!(value, [0x11u8; MLDSA65_SIG_LEN]);
+    assert_eq!(value, [0u8; MLDSA65_SIG_LEN]);
     assert_eq!(device.calls.get(), 1);
 }

@@ -2,7 +2,8 @@
 //! RFC 9881 Section 6), ML-KEM keys (feature `mlkem`, RFC 9935 Section 6), EC keys for ECDSA
 //! and ECDH (feature `ecdsa`, RFC 5915), X25519 and X448 keys (feature `ecdh`) and Ed25519
 //! and Ed448 keys (feature `eddsa`, both RFC 8410 Section 7), SLH-DSA keys (feature `slhdsa`,
-//! RFC 9909 Section 7), and RSA keys (feature `rsa`, RFC 8017 Appendix A.1.2).
+//! RFC 9909 Section 7), SM2 keys (feature `sm2`, as EC keys on the SM2 curve), and RSA keys
+//! (feature `rsa`, RFC 8017 Appendix A.1.2).
 
 use crate::PKIXError;
 use crate::pkcs::PrivateKeyInfo;
@@ -522,21 +523,23 @@ mod ec {
         public_key: Option<BitString<'a>>,
     }
 
-    /// The scalar of `info`, an EC key on `C`, and the public keys it carries: the
-    /// `ECPrivateKey`'s and the `PrivateKeyInfo`'s own, each of which must be the key's.
-    fn scalar_of<'a, C: NamedCurve>(
+    /// The scalar of `info`, an EC key on the curve `curve` names, and the public keys it
+    /// carries: the `ECPrivateKey`'s and the `PrivateKeyInfo`'s own, each of which must be
+    /// the key's.
+    fn scalar_of<'a>(
         info: &PrivateKeyInfo<'a>,
+        curve: &OID<'static>,
         malformed: fn(KeyDecodingError) -> PKIXError,
     ) -> Result<(&'a [u8], [Option<&'a [u8]>; 2]), PKIXError> {
         let algorithm = &info.private_key_algorithm;
         let on_curve = algorithm.algorithm == oid::ID_EC_PUBLIC_KEY
-            && matches!(&algorithm.parameters, Some(AlgorithmParameters::OID(c)) if *c == C::OID);
+            && matches!(&algorithm.parameters, Some(AlgorithmParameters::OID(c)) if c == curve);
         if !on_curve {
             return Err(PKIXError::AlgorithmMismatch);
         }
         // "receivers SHOULD be prepared to handle Basic Encoding Rules" (Section 4).
         let (scalar, inner) =
-            ec_private_key_parts::<C>(info.private_key.as_bytes(), &Config::BER, malformed)?;
+            ec_private_key_parts_on(info.private_key.as_bytes(), &Config::BER, curve, malformed)?;
         let mut public = [None; 2];
         for (slot, bits) in public.iter_mut().zip([&inner, &info.public_key]) {
             if let Some(bits) = bits {
@@ -552,16 +555,27 @@ mod ec {
     /// The scalar of `der`, an `ECPrivateKey` of a key on `C` read under `config`, and the
     /// `publicKey` it carries: the version must be 1, and `parameters`, where present, must
     /// name `C`.
+    #[cfg(feature = "mldsa_composite")]
     pub(crate) fn ec_private_key_parts<'a, C: NamedCurve>(
         der: &'a [u8],
         config: &Config,
+        malformed: fn(KeyDecodingError) -> PKIXError,
+    ) -> Result<(&'a [u8], Option<BitString<'a>>), PKIXError> {
+        ec_private_key_parts_on(der, config, &C::OID, malformed)
+    }
+
+    /// [`ec_private_key_parts`] for the curve `curve` names.
+    fn ec_private_key_parts_on<'a>(
+        der: &'a [u8],
+        config: &Config,
+        curve: &OID<'static>,
         malformed: fn(KeyDecodingError) -> PKIXError,
     ) -> Result<(&'a [u8], Option<BitString<'a>>), PKIXError> {
         let key: ECPrivateKey<'a> = decode_from_slice(der, config)?;
         if key.version != 1 {
             return Err(malformed(KeyDecodingError("the ECPrivateKey version is not 1")));
         }
-        if key.parameters.as_ref().is_some_and(|curve| *curve != C::OID) {
+        if key.parameters.as_ref().is_some_and(|named| named != curve) {
             return Err(PKIXError::AlgorithmMismatch);
         }
         Ok((key.private_key.as_bytes(), key.public_key))
@@ -571,6 +585,7 @@ mod ec {
     /// 1, the scalar, the curve's OID as `parameters`, and no `publicKey`, as RFC 10073
     /// Section 4 has it ("with the 'NamedCurve' parameter set to the OID of the curve, but
     /// without the 'publicKey' field").
+    #[cfg(feature = "mldsa_composite")]
     pub(crate) fn ec_private_key_out<C: NamedCurve>(
         scalar: &[u8],
         out: &mut [u8],
@@ -584,12 +599,13 @@ mod ec {
         Ok(encode_to_slice(&key, out)?.len())
     }
 
-    /// The `PrivateKeyInfo` of an EC key on `C`: `fill` writes the scalar and the public
-    /// point, uncompressed, into what it is given, and says whether there is a key. The
+    /// The `PrivateKeyInfo` of an EC key on the curve `curve` names: `fill` writes the scalar
+    /// and the public point, uncompressed, into what it is given, and says whether there is a key. The
     /// `ECPrivateKey` has the curve and the public key: "implementations that conform to
     /// this document MUST always include the parameters field" and "SHOULD always include
     /// the publicKey field" (Section 3).
-    fn info_of<'s, C: NamedCurve, const SK_LEN: usize, const PK_LEN: usize>(
+    fn info_of<'s, const SK_LEN: usize, const PK_LEN: usize>(
+        curve: OID<'static>,
         scratch: &'s mut [u8],
         fill: impl FnOnce(&mut [u8; SK_LEN], &mut [u8; PK_LEN]) -> Result<(), PKIXError>,
     ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
@@ -608,7 +624,7 @@ mod ec {
             let key = ECPrivateKey {
                 version: 1,
                 private_key: OctetString::new(sk),
-                parameters: Some(C::OID),
+                parameters: Some(curve.clone()),
                 public_key: Some(BitString::new(0, pk)?),
             };
             // Whatever the encoder was short by, the caller is short of the scratch.
@@ -626,7 +642,7 @@ mod ec {
         };
         let algorithm = AlgorithmIdentifier {
             algorithm: oid::ID_EC_PUBLIC_KEY,
-            parameters: Some(AlgorithmParameters::OID(C::OID)),
+            parameters: Some(AlgorithmParameters::OID(curve)),
         };
         Ok(PrivateKeyInfo::new(algorithm, scratch.get(..len).unwrap_or_default()))
     }
@@ -650,7 +666,7 @@ mod ec {
         H: ECDSAHash,
     {
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
-            let (scalar, public) = scalar_of::<C>(info, PKIXError::from)?;
+            let (scalar, public) = scalar_of(info, &C::OID, PKIXError::from)?;
             let key = Self::from_bytes(scalar)?;
             for public in public.into_iter().flatten() {
                 let public: ECDSAPublicKey<C, H> = PublicKey::from_bytes(public)?;
@@ -675,7 +691,7 @@ mod ec {
             &self,
             scratch: &'s mut [u8],
         ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
-            info_of::<C, SK_LEN, PK_LEN>(scratch, |sk, pk| {
+            info_of::<SK_LEN, PK_LEN>(C::OID, scratch, |sk, pk| {
                 self.pub_key().map_err(|_| UNFILLED)?.encode_out(pk);
                 self.encode_out(sk);
                 Ok(())
@@ -688,7 +704,7 @@ mod ec {
         C: NamedCurve + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
     {
         fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
-            let (scalar, public) = scalar_of::<C>(info, key_agreement)?;
+            let (scalar, public) = scalar_of(info, &C::OID, key_agreement)?;
             let key = Self::from_bytes(scalar).map_err(key_agreement)?;
             for public in public.into_iter().flatten() {
                 let public: ECCDHPublicKey<C> =
@@ -711,7 +727,7 @@ mod ec {
             &self,
             scratch: &'s mut [u8],
         ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
-            info_of::<C, SK_LEN, PK_LEN>(scratch, |sk, pk| {
+            info_of::<SK_LEN, PK_LEN>(C::OID, scratch, |sk, pk| {
                 self.pub_key().map_err(|_| UNFILLED)?.encode_out(pk);
                 self.encode_out(sk);
                 Ok(())
@@ -720,6 +736,42 @@ mod ec {
     }
 
     const NOT_THE_KEYS: &str = "the public key is not the private key's";
+
+    /// An SM2 key is an `ECPrivateKey` on the SM2 curve under `id-ecPublicKey`, as OpenSSL
+    /// 3.0 and Bouncy Castle Java write it.
+    #[cfg(feature = "sm2")]
+    impl PKCS8PrivateKey for bouncycastle_ec::sm2::SM2PrivateKey {
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
+            use bouncycastle_ec::sm2::SM2PublicKey;
+            let (scalar, public) = scalar_of(info, &oid::SM2P256V1, PKIXError::from)?;
+            let key = Self::from_bytes(scalar)?;
+            for public in public.into_iter().flatten() {
+                let public: SM2PublicKey = PublicKey::from_bytes(public)?;
+                if public != key.pub_key()? {
+                    return Err(KeyDecodingError(NOT_THE_KEYS).into());
+                }
+            }
+            Ok(key)
+        }
+    }
+
+    #[cfg(feature = "sm2")]
+    impl ExportablePrivateKey for bouncycastle_ec::sm2::SM2PrivateKey {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize =
+            scratch_len(bouncycastle_ec::sm2::SK_LEN, bouncycastle_ec::sm2::PK_LEN);
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
+            use bouncycastle_ec::sm2::{PK_LEN, SK_LEN};
+            info_of::<SK_LEN, PK_LEN>(oid::SM2P256V1, scratch, |sk, pk| {
+                self.pub_key().map_err(|_| UNFILLED)?.encode_out(pk);
+                self.encode_out(sk);
+                Ok(())
+            })
+        }
+    }
 
     /// A key agreement key's decoding error.
     fn key_agreement(e: KeyDecodingError) -> PKIXError {

@@ -71,6 +71,7 @@ const _: fn(&dyn PrivateKeyHandle) = |_| ();
 /// - an EC key on a named curve: ECDSA with the SHA-2 hash of the curve's size, SHA-256 for
 ///   P-256, secp256k1 and brainpoolP256r1, SHA-384 for P-384 and brainpoolP384r1, SHA-512
 ///   for P-521 and brainpoolP512r1;
+/// - an EC key on the SM2 curve: SM2 with SM3;
 /// - Ed25519, Ed448, ML-DSA-44, -65 and -87 and the twelve SLH-DSA parameter sets, with no
 ///   parameters: the key's own identifier;
 /// - `rsaEncryption`, and `id-RSASSA-PSS` with no parameters: RSASSA-PSS with SHA-256, MGF1
@@ -150,6 +151,11 @@ mod defaults {
         } else if *curve == Bp512r1::OID {
             id::<ECDSA<Bp512r1, SHA512>, 128>()
         } else {
+            #[cfg(feature = "sm2")]
+            if *curve == oid::SM2P256V1 {
+                use bouncycastle_ec::sm2::{SIG_LEN, SM2};
+                return Some(id::<SM2, SIG_LEN>());
+            }
             return None;
         })
     }

@@ -21,6 +21,9 @@ pub(crate) enum CliError {
     /// Stdout's reader has gone away: nothing on stderr, and exit status 0. See
     /// `helpers::write_stdout`.
     BrokenPipe,
+    /// What failed has been reported as it happened (each connection of `tls-server` that
+    /// failed): nothing more on stderr, and exit status -1.
+    Reported,
 }
 
 impl CliError {
@@ -36,6 +39,7 @@ impl CliError {
                 -1
             }
             CliError::BrokenPipe => 0,
+            CliError::Reported => -1,
         }
     }
 }

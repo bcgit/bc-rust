@@ -12,6 +12,8 @@ use bouncycastle_ec::ecdsa::ECDSA;
 use bouncycastle_ec::ed448::Ed448;
 #[cfg(feature = "eddsa")]
 use bouncycastle_ec::ed25519::Ed25519;
+#[cfg(feature = "sm2")]
+use bouncycastle_ec::sm2::{SIG_LEN as SM2_SIG_LEN, SM2};
 #[cfg(feature = "rsa")]
 use bouncycastle_modexp::rsa::{Conventional, RSA2048, RSASSA_PKCS1_v1_5, RSASSA_PSS};
 #[cfg(feature = "mldsa")]
@@ -65,8 +67,8 @@ impl NamedSignature {
     ///
     /// An identifier does not depend on the curve or on the size of the modulus, so one of
     /// each stands for all: ECDSA with SHA-224, SHA-256, SHA-384 and SHA-512, Ed25519, Ed448,
-    /// ML-DSA-44, -65 and -87, RSASSA-PKCS1-v1_5 and RSASSA-PSS (MGF1 over the message
-    /// hash, a salt of its length) with the same four hashes, and the twelve SLH-DSA
+    /// SM2 with SM3, ML-DSA-44, -65 and -87, RSASSA-PKCS1-v1_5 and RSASSA-PSS (MGF1 over the
+    /// message hash, a salt of its length) with the same four hashes, and the twelve SLH-DSA
     /// parameter sets.
     pub(crate) fn of(algorithm: &AlgorithmIdentifier<'_>) -> Option<Self> {
         #[cfg(feature = "rsa")]
@@ -80,6 +82,8 @@ impl NamedSignature {
             .or_else(|| Self::is::<ECDSA<P256, SHA256>, 64>(algorithm))
             .or_else(|| Self::is::<ECDSA<P256, SHA384>, 64>(algorithm))
             .or_else(|| Self::is::<ECDSA<P256, SHA512>, 64>(algorithm));
+        #[cfg(feature = "sm2")]
+        let named = named.or_else(|| Self::is::<SM2, SM2_SIG_LEN>(algorithm));
         #[cfg(feature = "eddsa")]
         let named = named
             .or_else(|| Self::is::<Ed25519, 64>(algorithm))

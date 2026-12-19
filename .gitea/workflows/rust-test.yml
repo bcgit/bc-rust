@@ -95,6 +95,30 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      # The TLS interoperation tests run OpenSSL, and their post-quantum cases need 3.5 or
+      # later. Nothing can be installed here, so the runner has it: as `openssl` on the path,
+      # or named by BC_OPENSSL in the runner's environment, as the tests read it.
+      - name: Check the runner's OpenSSL
+        run: |
+          openssl=${BC_OPENSSL:-openssl}
+          fail() {
+            echo "the runner needs OpenSSL 3.5 or later, as openssl on the path or named by BC_OPENSSL: $1"
+            exit 1
+          }
+          version=$("$openssl" version) || fail "'$openssl' does not run"
+          number=${version#OpenSSL }
+          major=${number%%.*}
+          minor=${number#*.}
+          minor=${minor%%.*}
+          case "$version" in "OpenSSL "*) ;; *) major= ;; esac
+          case "$major.$minor" in
+            *[!0-9.]* | .* | *.) fail "'$openssl' reports '$version'" ;;
+          esac
+          if [ "$major" -lt 3 ] || { [ "$major" -eq 3 ] && [ "$minor" -lt 5 ]; }; then
+            fail "'$openssl' reports '$version'"
+          fi
+          echo "$version"
+
       - name: Run tests
         run: cargo test --all
 
