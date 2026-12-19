@@ -3,7 +3,6 @@
 use core::cell::Cell;
 
 use crate::PKIXError;
-use crate::asn1::Enumerated;
 use crate::certpath::builder;
 use crate::certpath::error::CertPathReason;
 use crate::certpath::names::{
@@ -148,8 +147,9 @@ fn number_bytes<'n>(number: &CRLNumber<'n>) -> (usize, &'n [u8]) {
 ///
 /// Section 6.3.3 has no test of an entry's date; this one is bc-java's
 /// (`PKIXCRLValidator.isRevocationEffective`). An entry for unspecified, which one with
-/// no reason code or an unknown one is, keyCompromise, cACompromise or aACompromise lists the certificate
-/// whatever its revocation date: the key was not to be trusted before it either. One for
+/// no reason code, an unknown one or one that cannot be read is, keyCompromise,
+/// cACompromise or aACompromise lists the certificate whatever its revocation date: the
+/// key was not to be trusted before it either. One for
 /// another reason does not yet when that date is more than [`MAX_CLOCK_SKEW_SECONDS`]
 /// after `date`, and one that removes the certificate from the CRL does not until its
 /// date: with the allowance, an issuer's fast clock would lift a hold early.
@@ -186,13 +186,12 @@ fn lookup(
             };
             // A code that is no CRLReason revokes too (Section 5.3.1: all but removeFromCRL
             // "indicate that the specified certificate should be considered revoked"), as
-            // unspecified, which is bc-java's reading; one that is not an ENUMERATED is an
-            // error.
+            // unspecified, which is bc-java's reading. So does a value that cannot be read
+            // at all: the issuer's signed CRL lists the certificate, and only why is lost.
+            // A removal that cannot be read is then a revocation, which errs towards
+            // refusing.
             let reason = match reason {
-                Some(extension) => {
-                    extension.value::<Enumerated<'_>>()?;
-                    extension.value().unwrap_or(CRLReason::Unspecified)
-                }
+                Some(extension) => extension.value().unwrap_or(CRLReason::Unspecified),
                 None => CRLReason::Unspecified,
             };
             let age = seconds(date) - seconds(&entry.revocation_date);

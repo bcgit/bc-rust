@@ -140,8 +140,9 @@
 //!   CRLs.
 //! - **Revocation is only as good as the CRLs given.** A CRL is used from 15 minutes
 //!   before its `thisUpdate`, which allows for its issuer's clock running ahead, until its
-//!   `nextUpdate`. As in bc-java, an entry with no reason code or an unknown one, or with
-//!   unspecified, keyCompromise, cACompromise or aACompromise, revokes whatever its revocation date,
+//!   `nextUpdate`. As in bc-java, an entry with no reason code, an unknown one or one that
+//!   cannot be read, or with unspecified, keyCompromise, cACompromise or aACompromise,
+//!   revokes whatever its revocation date,
 //!   so a validation at a past date refuses a certificate that was revoked after it; an
 //!   entry for another reason revokes from 15 minutes before its date, and one that
 //!   removes a certificate from hold does so from its date. An older CRL

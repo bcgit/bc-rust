@@ -186,6 +186,11 @@ impl Entity {
                             &value,
                         ))
                     }
+                    Listed::Raw(value) => extensions.with_extension(&Extension::new(
+                        oid::ID_CE_CRL_REASONS,
+                        false,
+                        value,
+                    )),
                 };
                 let entry = RevokedCertificate::new(Int::new(serial).unwrap(), date.clone());
                 // An empty list is not an extensions field: the entry then has none.
@@ -241,6 +246,8 @@ enum Listed {
     For(CRLReason),
     /// A reason code that is this tag and this octet.
     Encoded(u8, u8),
+    /// A reason code extension with this value.
+    Raw(&'static [u8]),
     /// An extension nobody processes, critical or not.
     Odd(bool),
 }
@@ -1109,8 +1116,8 @@ fn a_delta_crl_lifts_a_hold_from_the_removals_date() {
 
 /// Of a CRL's entries for a certificate, the first that is in force is its status; one
 /// that is not yet does not end the search. The reason of an entry is read when the
-/// entry is the certificate's: a code that is no reason is unspecified, and a CRL where
-/// it is not a code says nothing.
+/// entry is the certificate's: a code that is no reason, or a value that cannot be read,
+/// is unspecified.
 #[test]
 fn the_first_entry_in_force_is_the_certificates_status() {
     let chain = Chain::new();
@@ -1137,7 +1144,6 @@ fn the_first_entry_in_force_is_the_certificates_status() {
     let on_hold = (CertPathReason::Revoked(CRLReason::CertificateHold), 0);
     let superseded = (CertPathReason::Revoked(CRLReason::Superseded), 0);
     let unspecified = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
-    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
     let hold = (3, at(10, 0, 0), Listed::For(CRLReason::CertificateHold));
     let (removal, revocation) =
         (Listed::For(CRLReason::RemoveFromCRL), Listed::For(CRLReason::Superseded));
@@ -1160,26 +1166,34 @@ fn the_first_entry_in_force_is_the_certificates_status() {
     assert!(validate(&[&complete(std::slice::from_ref(&other))]).is_ok());
     assert_eq!(refusal(validate(&[&complete(&[other.clone(), hold.clone()])])), on_hold);
     assert_eq!(refusal(validate(&[&complete(&[hold.clone(), other])])), on_hold);
-    // The certificate's is, in force yet or not, and the CRL is then not used; nor is the
-    // complete CRL of a delta CRL where it is.
+    // The certificate's is, and one that is no reason or cannot be read (an INTEGER, a
+    // value cut short, one with an octet after it, none, and the same of a removal)
+    // revokes as unspecified, whatever the entry's date: over a hold that a removal on
+    // the delta CRL would lift, and not passed over for an older CRL the certificate is
+    // not on.
     let clean = complete(&[]);
+    let unreadable = [
+        malformed,
+        Listed::Raw(&[0x0A, 0x02, 0x01]),
+        Listed::Raw(&[0x0A, 0x01, 0x01, 0x00]),
+        Listed::Raw(&[]),
+        Listed::Encoded(0x02, 8),
+        Listed::Raw(&[0x0A, 0x01, 0x08, 0x00]),
+    ];
+    let codes = [7, 11, 0x7F, 0xFF].map(|code| Listed::Encoded(0x0A, code));
     for date in [at(10, 0, 0), at(13, 0, 0)] {
-        let bad = [(3, date.clone(), malformed)];
-        assert_eq!(refusal(validate(&[&complete(&bad)])), undetermined);
-        assert_eq!(refusal(validate(&[&clean, &delta(&bad)])), undetermined);
         // Not after an entry that has settled the status.
-        let settled = [hold.clone(), bad[0].clone()];
+        let settled = [hold.clone(), (3, date.clone(), malformed)];
         assert_eq!(refusal(validate(&[&complete(&settled)])), on_hold);
 
-        // A code that is no reason revokes as unspecified, whatever the entry's date, and
-        // is not passed over for an older CRL the certificate is not on.
-        for code in [7, 11, 0x7F, 0xFF] {
-            let unknown = [(3, date.clone(), Listed::Encoded(0x0A, code))];
+        for (i, carried) in unreadable.into_iter().chain(codes).enumerate() {
+            let unknown = [(3, date.clone(), carried)];
+            assert_eq!(refusal(validate(&[&holding, &delta(&unknown)])), unspecified, "{i}");
             let newer = chain.ca.crl_numbered(2, None, (at(11, 50, 0), year(2036)), &unknown, None);
-            assert_eq!(refusal(validate(&[&complete(&unknown)])), unspecified, "{code}");
-            assert_eq!(refusal(validate(&[&clean, &delta(&unknown)])), unspecified, "{code}");
-            assert_eq!(refusal(validate(&[&newer, &clean])), unspecified, "{code}");
-            assert_eq!(refusal(validate(&[&clean, &newer])), unspecified, "{code}");
+            assert_eq!(refusal(validate(&[&complete(&unknown)])), unspecified, "{i}");
+            assert_eq!(refusal(validate(&[&clean, &delta(&unknown)])), unspecified, "{i}");
+            assert_eq!(refusal(validate(&[&newer, &clean])), unspecified, "{i}");
+            assert_eq!(refusal(validate(&[&clean, &newer])), unspecified, "{i}");
         }
     }
 }
