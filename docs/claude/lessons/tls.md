@@ -17,10 +17,10 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
   `Driver::flight_out`, `flight_sent` and `keeps_held` are required for that reason. A boundary
   no connection reaches (`Reassembly::keep`'s exact fit) is an equivalent mutant, not a unit
   test (QUALITY_AND_STYLE.md, "Unit tests vs integration tests"): one was written and removed.
-- **CI checks the crate without features and never builds its tests that way.** A test using
-  `clock::SystemClock` compiled in every job: run
+- **A test using a gated item compiles in every run but the one without features.** One using
+  `clock::SystemClock` did: `rust-build.yml` runs
   `cargo test -p bouncycastle-tls --no-default-features --lib --tests`, and again with
-  `--features alloc`. One test is `#[cfg(feature = "std")]`; a whole file is `required-features`.
+  `--features alloc`, so run them before a push. One test is `#[cfg(feature = "std")]`; a whole file is `required-features`.
 - **Run a fix's test against the tree that will be merged.** `Stream::wants_write` after a close
   had its test committed without its fix. The mechanism: `failed()` of `None` or
   `Some(TLSError::Closed)` may still have alerts to write; any other error has not.
