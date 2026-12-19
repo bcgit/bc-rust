@@ -114,7 +114,10 @@ fn an_ml_dsa_65_signer_with_its_certificate_round_trips() {
     assert_eq!(signer.signature.as_bytes().len(), MLDSA65_SIG_LEN);
     let attributes = signer.signed_attrs.as_ref().unwrap();
     let types: Vec<_> = attributes.iter().map(|a| a.unwrap().attr_type).collect();
-    assert_eq!(types, [oid::ID_CONTENT_TYPE, oid::ID_MESSAGE_DIGEST]);
+    assert_eq!(
+        types,
+        [oid::ID_CONTENT_TYPE, oid::ID_AA_CMS_ALGORITHM_PROTECTION, oid::ID_MESSAGE_DIGEST]
+    );
     assert_eq!(attributes.content_type().unwrap(), oid::ID_DATA);
     assert_eq!(attributes.message_digest().unwrap().as_bytes().len(), 64);
 

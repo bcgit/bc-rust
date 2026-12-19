@@ -82,7 +82,8 @@ This beta release includes the following cryptographic primitives:
 * The NIST HashDRBG random number generator
 * Block ciphers (AES, ARIA, Camellia, SM4, Triple-DES) under the usual modes, including GCM, GCM-SIV, CCM, XTS and key
   wrap, plus ChaCha20-Poly1305 and Ascon
-* Signatures (Ed25519, Ed448, ML-DSA, SLH-DSA, ECDSA, SM2, RSA)
+* Signatures (Ed25519, Ed448, ML-DSA, SLH-DSA, ECDSA, SM2, RSA, and the Composite ML-DSA pairings of ML-DSA with RSA,
+  ECDSA and EdDSA)
 * Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them; FrodoKEM; the X25519MLKEM768 hybrid; SM2
   encryption)
 * Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)

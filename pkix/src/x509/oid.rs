@@ -1,6 +1,6 @@
 //! The object identifiers this module names: RFC 5280's extension arcs, its extensions (Sections
 //! 4.2, 5.2 and 5.3) and naming attributes (Appendix A.1); the signature algorithms of RFC 5758 (ECDSA
-//! with SHA-2), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA) and RFC 4055 (RSASSA-PKCS1-v1_5 with SHA-2, RSASSA-PSS and the
+//! with SHA-2), RFC 9881 (ML-DSA), RFC 9909 (SLH-DSA), RFC 10073 (Composite ML-DSA) and RFC 4055 (RSASSA-PKCS1-v1_5 with SHA-2, RSASSA-PSS and the
 //! RSA public key) and RFC 8692 (RSASSA-PSS with SHAKE); and the EC public key and named curves of RFC 5480,
 //! RFC 5639 and SEC 2.
 //!
@@ -113,6 +113,46 @@ pub const ID_SLH_DSA_SHAKE_192F: OID<'static> = oid!("2.16.840.1.101.3.4.3.29");
 pub const ID_SLH_DSA_SHAKE_256S: OID<'static> = oid!("2.16.840.1.101.3.4.3.30");
 /// `id-slh-dsa-shake-256f ::= { sigAlgs 31 }` (RFC 9909 Section 3).
 pub const ID_SLH_DSA_SHAKE_256F: OID<'static> = oid!("2.16.840.1.101.3.4.3.31");
+
+/// `id-MLDSA44-RSA2048-PSS-SHA256 ::= { iso(1) identified-organization(3) dod(6) internet(1)
+/// security(5) mechanisms(5) pkix(7) alg(6) 37 }` and the 17 after it, the Composite ML-DSA
+/// algorithms (RFC 10073 Section 6, RFC 10082 Section 2); parameters absent. Each identifier
+/// names both the public key and the signature algorithm.
+pub const ID_MLDSA44_RSA2048_PSS_SHA256: OID<'static> = oid!("1.3.6.1.5.5.7.6.37");
+/// `id-MLDSA44-RSA2048-PKCS15-SHA256 ::= { .. alg(6) 38 }` (RFC 10073 Section 6).
+pub const ID_MLDSA44_RSA2048_PKCS15_SHA256: OID<'static> = oid!("1.3.6.1.5.5.7.6.38");
+/// `id-MLDSA44-Ed25519-SHA512 ::= { .. alg(6) 39 }` (RFC 10073 Section 6).
+pub const ID_MLDSA44_ED25519_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.39");
+/// `id-MLDSA44-ECDSA-P256-SHA256 ::= { .. alg(6) 40 }` (RFC 10073 Section 6).
+pub const ID_MLDSA44_ECDSA_P256_SHA256: OID<'static> = oid!("1.3.6.1.5.5.7.6.40");
+/// `id-MLDSA65-RSA3072-PSS-SHA512 ::= { .. alg(6) 41 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_RSA3072_PSS_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.41");
+/// `id-MLDSA65-RSA3072-PKCS15-SHA512 ::= { .. alg(6) 42 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_RSA3072_PKCS15_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.42");
+/// `id-MLDSA65-RSA4096-PSS-SHA512 ::= { .. alg(6) 43 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_RSA4096_PSS_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.43");
+/// `id-MLDSA65-RSA4096-PKCS15-SHA512 ::= { .. alg(6) 44 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_RSA4096_PKCS15_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.44");
+/// `id-MLDSA65-ECDSA-P256-SHA512 ::= { .. alg(6) 45 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_ECDSA_P256_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.45");
+/// `id-MLDSA65-ECDSA-P384-SHA512 ::= { .. alg(6) 46 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_ECDSA_P384_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.46");
+/// `id-MLDSA65-ECDSA-brainpoolP256r1-SHA512 ::= { .. alg(6) 47 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.47");
+/// `id-MLDSA65-Ed25519-SHA512 ::= { .. alg(6) 48 }` (RFC 10073 Section 6).
+pub const ID_MLDSA65_ED25519_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.48");
+/// `id-MLDSA87-ECDSA-P384-SHA512 ::= { .. alg(6) 49 }` (RFC 10073 Section 6).
+pub const ID_MLDSA87_ECDSA_P384_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.49");
+/// `id-MLDSA87-ECDSA-brainpoolP384r1-SHA512 ::= { .. alg(6) 50 }` (RFC 10073 Section 6).
+pub const ID_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.50");
+/// `id-MLDSA87-Ed448-SHAKE256 ::= { .. alg(6) 51 }` (RFC 10073 Section 6).
+pub const ID_MLDSA87_ED448_SHAKE256: OID<'static> = oid!("1.3.6.1.5.5.7.6.51");
+/// `id-MLDSA87-RSA3072-PSS-SHA512 ::= { .. alg(6) 52 }` (RFC 10073 Section 6).
+pub const ID_MLDSA87_RSA3072_PSS_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.52");
+/// `id-MLDSA87-RSA4096-PSS-SHA512 ::= { .. alg(6) 53 }` (RFC 10073 Section 6).
+pub const ID_MLDSA87_RSA4096_PSS_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.53");
+/// `id-MLDSA87-ECDSA-P521-SHA512 ::= { .. alg(6) 54 }` (RFC 10073 Section 6).
+pub const ID_MLDSA87_ECDSA_P521_SHA512: OID<'static> = oid!("1.3.6.1.5.5.7.6.54");
 
 /// `rsaEncryption ::= { pkcs-1 1 }`, with `pkcs-1 ::= { iso(1) member-body(2) us(840)
 /// rsadsi(113549) pkcs(1) 1 }`: the RSA public key, whose "parameters field MUST contain NULL"

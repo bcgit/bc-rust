@@ -72,14 +72,14 @@ fn signed_types(signer: &SignerInfo<'_>) -> Vec<String> {
 }
 
 #[test]
-fn without_attributes_a_signer_has_the_two() {
+fn without_attributes_a_signer_has_the_three() {
     let (pk, sk) = ec_key();
     each_message(&pk, &sk, &sid(), &SignerAttributes::new(), |signer| {
-        assert_eq!(signed_types(signer).len(), 2);
+        assert_eq!(signed_types(signer).len(), 3);
         assert!(signer.unsigned_attrs.is_none());
     });
     each_message(&pk, &sk, &sid(), &SignerAttributes::default(), |signer| {
-        assert_eq!(signed_types(signer).len(), 2);
+        assert_eq!(signed_types(signer).len(), 3);
     });
 }
 
@@ -91,7 +91,7 @@ fn the_signing_time_is_read_back() {
     each_message(&pk, &sk, &sid(), &attributes, |signer| {
         let read = signer.signed_attrs.as_ref().unwrap();
         assert_eq!(read.signing_time().unwrap(), Some(time.clone()));
-        assert_eq!(read.len(), 3);
+        assert_eq!(read.len(), 4);
     });
 }
 
@@ -140,7 +140,7 @@ fn the_signing_certificate_is_identified_by_its_hash() {
     let attributes = SignerAttributes::new().with_signing_certificate(&certificate);
     each_message(&pk, &sk, &sid, &attributes, |signer| {
         let read = signer.signed_attrs.as_ref().unwrap();
-        assert_eq!(read.len(), 3);
+        assert_eq!(read.len(), 4);
         assert!(read.get(&ID_AA_SIGNING_CERTIFICATE).unwrap().is_none());
         let attribute = read.get(&ID_AA_SIGNING_CERTIFICATE_V2).unwrap().unwrap();
         let value = attribute.single_value().unwrap();
@@ -215,7 +215,7 @@ fn custom_attributes_are_read_back() {
     let attributes = SignerAttributes::new().with_signed(&signed).with_unsigned(&unsigned);
     each_message(&pk, &sk, &sid(), &attributes, |signer| {
         let read = signer.signed_attrs.as_ref().unwrap();
-        assert_eq!(read.len(), 5);
+        assert_eq!(read.len(), 6);
         let custom = read.get(&CUSTOM).unwrap().unwrap();
         assert_eq!(custom.single_value().unwrap().raw(), VALUE);
         assert_eq!(read.get(&OTHER).unwrap().unwrap().single_value().unwrap().raw(), &long[..]);
@@ -341,7 +341,7 @@ fn more_attributes_than_the_bound_are_refused() {
         .with_signed(full)
         .with_unsigned(full);
     each_message(&pk, &sk, &sid(), &attributes, |signer| {
-        assert_eq!(signer.signed_attrs.as_ref().unwrap().len(), 4 + 8);
+        assert_eq!(signer.signed_attrs.as_ref().unwrap().len(), 5 + 8);
         assert_eq!(signer.unsigned_attrs.as_ref().unwrap().len(), 8);
     });
     for attributes in
@@ -377,18 +377,18 @@ fn a_scratch_too_small_for_the_attributes_is_reported() {
         SignerAttributes::new().with_signing_certificate(&certificate),
     ] {
         // Room for a signer without them, and no more.
-        let mut scratch = [0u8; 300];
+        let mut scratch = [0u8; 360];
         let mut builder = SignedDataBuilder::new(CONTENT, &mut scratch);
         builder.add_signer(&sid(), key_signer(&sk)).unwrap();
-        let mut scratch = [0u8; 300];
+        let mut scratch = [0u8; 360];
         let mut builder = SignedDataBuilder::new(CONTENT, &mut scratch);
         insufficient(builder.add_signer_with_attributes(&sid(), key_signer(&sk), &attributes));
         let mut scratch = [0u8; 1200];
         let mut builder = SignedDataBuilder::new(CONTENT, &mut scratch);
         builder.add_signer_with_attributes(&sid(), key_signer(&sk), &attributes).unwrap();
 
-        streamed_in(&sid(), key_signer(&sk), &SignerAttributes::new(), 300).unwrap();
-        insufficient(streamed_in(&sid(), key_signer(&sk), &attributes, 300).map(|_| ()));
+        streamed_in(&sid(), key_signer(&sk), &SignerAttributes::new(), 360).unwrap();
+        insufficient(streamed_in(&sid(), key_signer(&sk), &attributes, 360).map(|_| ()));
         streamed_in(&sid(), key_signer(&sk), &attributes, 1200).unwrap();
     }
 }

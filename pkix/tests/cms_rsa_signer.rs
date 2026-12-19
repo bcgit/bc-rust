@@ -11,7 +11,8 @@ use bouncycastle_modexp::rsa::RSAPrivateKey;
 use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256};
 use bouncycastle_pkix::asn1::{Null, OctetString};
 use bouncycastle_pkix::cms::{
-    CMSError, ContentInfo, RSAEncryptionSigner, SignedDataBuilder, SignerIdentifier,
+    CMSError, ContentInfo, RSAEncryptionSigner, SignedDataBuilder, SignerAttributes,
+    SignerIdentifier,
 };
 use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::operator::{
@@ -114,7 +115,10 @@ fn rsa_encryption_is_read_with_the_signers_digest() {
     let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0x5A; 20]));
     let mut scratch = vec![0u8; 2048];
     let mut builder = SignedDataBuilder::<1>::new_bounded(CONTENT, &mut scratch);
-    builder.add_signer(&sid, DeterministicKeySigner::new(&sk).unwrap()).unwrap();
+    // Without the algorithm protection attribute, which is signed and names the identifier.
+    let unprotected = SignerAttributes::new().without_algorithm_protection();
+    let signer = DeterministicKeySigner::new(&sk).unwrap();
+    builder.add_signer_with_attributes(&sid, signer, &unprotected).unwrap();
     let mut message = vec![0u8; 2048];
     let len = builder.finish_out(&mut message).unwrap();
     let provider = KeyVerifierProvider::new(&pk);

@@ -44,8 +44,7 @@ use crate::tsp::token::check_tsa_certificate;
 /// signing-certificate-v2 (RFC 5816), or signing-certificate when the hash is SHA-1, for
 /// which RFC 5035 Section 2 says that attribute "MUST be used". The identifier is the hash
 /// alone, the issuer and serial number being the signer identifier's.
-/// A signer whose signature algorithm has parameters other than NULL, as RSASSA-PSS has,
-/// carries the CMS algorithm protection attribute (RFC 6211) as well.
+/// The signer carries the CMS algorithm protection attribute (RFC 6211) as well.
 #[derive(Clone, Debug)]
 pub struct TimeStampTokenBuilder<'a, H = SignerDigest> {
     tsa_certificate: &'a [u8],

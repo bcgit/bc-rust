@@ -174,7 +174,9 @@ crypto/<name>/
 ```
 
 A family crate holds its primitives as modules, each with the layout it had as a crate:
-`bouncycastle-hybrid` (`crypto/hybrid`: `hpke`), `bouncycastle-modexp` (`crypto/modexp`: `rsa`),
+`bouncycastle-hybrid` (`crypto/hybrid`: `hpke`, and `mldsa_composite`, RFC 10073's composites,
+which reach into `bouncycastle-pqc`, `bouncycastle-ec` and `bouncycastle-modexp` for their
+components), `bouncycastle-modexp` (`crypto/modexp`: `rsa`),
 `bouncycastle-digest` (`crypto/digest`: `blake2`,
 `blake3`, `concatkdf`, `hkdf`, `hmac`, `pbkdf2`, `ripemd`, `scrypt`, `sha1`, `sha2`, `sha3`, `sm3`,
 `x963kdf`), `bouncycastle-ec` (`crypto/ec`: `dhkem`, `eccdh`, `ecdsa`, `ed25519`, `ed448`, `sm2`, `x25519`, `x448`, beside the
@@ -541,7 +543,7 @@ x86-64 only, there being no arm64 runner; and the test job takes its vectors fro
 both the same way, each naming them by the two variables. The vectors are read out
 of each mounted clone at its pinned commit (`git archive`), wherever the clone's `HEAD` is, so a
 runner's clone needs a fetch only when a pin moves past what it holds; of bc-test-data's `pqc`
-only the `frodo`, `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
+only the `composite`, `frodo`, `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
 there. Wycheproof's pin is
 therefore written four times, as `ref:` in `.github/workflows/rust-test.yml` and `rust-build.yml`
 and as `WYCHEPROOF_COMMIT` in the two `.gitea/workflows` copies, and bc-test-data's six, the same

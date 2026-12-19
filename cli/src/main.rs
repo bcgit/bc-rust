@@ -31,6 +31,7 @@ mod kdf_cmd;
 mod kw_cmd;
 mod mac_cmd;
 mod mldsa_cmd;
+mod mldsa_composite_cmd;
 mod mlkem_cmd;
 mod ofb_cmd;
 mod pbkdf2_cmd;
@@ -78,6 +79,7 @@ use crate::kbkdf_cmd::{
 };
 use crate::mac_cmd::HMACVariant;
 use crate::mldsa_cmd::MLDSAAction;
+use crate::mldsa_composite_cmd::{CompositeAction, CompositeAlg};
 use crate::ripemd_cmd::RIPEMDVariant;
 use crate::rng_cmd::DrbgHash;
 use crate::rsa_cmd::{RSAAction, RSAHash, RSAScheme};
@@ -4589,6 +4591,37 @@ enum Subcommands {
         /// Sign with the deterministic variant (FIPS 204 Section 3.4: rnd all zero) rather than
         /// the hedged default.
         deterministic: bool,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// Composite ML-DSA (RFC 10073): an ML-DSA and a traditional signature over the same
+    /// message, both of which must verify. The first argument names one of the 18 algorithms.
+    #[command(name = "mldsa-composite")]
+    MLDSAComposite {
+        alg: CompositeAlg,
+
+        action: CompositeAction,
+
+        #[arg(long)]
+        /// The file containing the application context (at most 255 bytes; raw bytes; hex with
+        /// --hex-input) for signing or verifying; empty without it, as in CMS (RFC 10082)
+        ctxfile: Option<String>,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for signing, or for pk-from-sk
+        /// in place of stdin
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for verifying
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The signature value file (raw bytes; hex with --hex-input) for verifying
+        sigfile: Option<String>,
 
         #[arg(short)]
         /// Output in hex format.
@@ -10704,6 +10737,11 @@ fn run() -> Result<(), CliError> {
                 *deterministic,
                 *x,
             )?;
+        }
+        Some(Subcommands::MLDSAComposite { alg, action, ctxfile, skfile, pkfile, sigfile, x }) => {
+            let files =
+                mldsa_composite_cmd::Files { ctx: ctxfile, sk: skfile, pk: pkfile, sig: sigfile };
+            mldsa_composite_cmd::composite_cmd(*alg, action, &files, *x)?;
         }
         Some(Subcommands::SLHDSA_SHA2_128s {
             action,

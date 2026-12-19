@@ -7,18 +7,21 @@ edition.workspace = true
 workspace = true
 
 [features]
-# `alloc` adds the `Vec`-returning forms of HPKE's seal and open, and with `std` forwards to
-# the crates it depends on, so that the allocating one-shots and `_boxed` finals of the core
-# traits are there by default; without them the crate and what it depends on link no allocator.
+# `alloc` adds the `Vec`-returning forms of HPKE's seal and open and of Composite ML-DSA's signing
+# and encoding, and with `std` forwards to the crates it depends on, so that the allocating
+# one-shots and `_boxed` finals of the core traits are there by default; without them the crate
+# and what it depends on link no allocator.
 default = ["std"]
-std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std", "bouncycastle-symmetric/std", "bouncycastle-ec/std", "bouncycastle-pqc/std"]
-alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-symmetric/alloc", "bouncycastle-ec/alloc", "bouncycastle-pqc/alloc"]
+std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std", "bouncycastle-symmetric/std", "bouncycastle-ec/std", "bouncycastle-modexp/std", "bouncycastle-pqc/std"]
+alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-symmetric/alloc", "bouncycastle-ec/alloc", "bouncycastle-modexp/alloc", "bouncycastle-pqc/alloc"]
 
 [dependencies]
 bouncycastle-symmetric.workspace = true
 bouncycastle-core.workspace = true
 bouncycastle-digest.workspace = true
 bouncycastle-ec.workspace = true
+# Composite ML-DSA's RSA components.
+bouncycastle-modexp.workspace = true
 bouncycastle-pqc.workspace = true
 bouncycastle-utils.workspace = true
 
@@ -34,6 +37,32 @@ criterion.workspace = true
 name = "hpke_benches"
 harness = false
 
+[[bench]]
+name = "mldsa_composite_benches"
+harness = false
+
 [[test]]
 name = "hpke_by_value_tests"
 required-features = ["alloc"]
+
+# The Composite ML-DSA suites use `sign_ph`, the `Vec`-returning form of signing over a digest.
+[[test]]
+name = "mldsa_composite_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "mldsa_composite_suite_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "mldsa_composite_bc-test-data"
+required-features = ["alloc"]
+
+[[test]]
+name = "mldsa_composite_message_representative_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "mldsa_composite_encoding_tests"
+required-features = ["alloc"]
+

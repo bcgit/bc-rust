@@ -9,7 +9,7 @@ description = "no_std, no-alloc ASN.1 BER/DER, X.509 certificates and CMS signed
 workspace = true
 
 [features]
-default = ["std", "aes", "ecdh", "ecdsa", "eddsa", "mac", "mldsa", "mlkem", "pbe", "rsa", "slhdsa"]
+default = ["std", "aes", "ecdh", "ecdsa", "eddsa", "mac", "mldsa", "mldsa_composite", "mlkem", "pbe", "rsa", "slhdsa"]
 # The content encryptors and key wrappers over AES: CBC, CFB and CFB8 for CMS enveloped-data
 # and the AES key wrap for its recipients.
 aes = ["dep:bouncycastle-symmetric"]
@@ -40,6 +40,11 @@ mac = ["digest", "dep:bouncycastle-utils"]
 pbe = ["aes", "mac"]
 # The PKIXSignatureAlgorithm bindings for ML-DSA-44, -65 and -87 (SHA-512 as the CMS digest).
 mldsa = ["dep:bouncycastle-pqc", "dep:bouncycastle-utils", "digest"]
+# Composite ML-DSA (RFC 10073, RFC 10082): the keys' serializations, SubjectPublicKeyInfo and
+# PrivateKeyInfo, which carry an RSA or ECDSA component's key as the DER the other features
+# write, the 18 algorithms' identifiers, and their PKIXVariableLengthSignatureAlgorithm
+# bindings for X.509 and CMS.
+mldsa_composite = ["dep:bouncycastle-hybrid", "ecdsa", "eddsa", "mldsa", "rsa"]
 # The KEM recipient's key wrapper (RFC 9629) over any KEM key: HKDF and the AES key wrap.
 kem = ["aes", "digest"]
 # ML-KEM-512, -768 and -1024 as that wrapper's KEM (RFC 9936), and their public keys'
@@ -58,6 +63,7 @@ bouncycastle-pkix-derive.workspace = true
 bouncycastle-core.workspace = true
 bouncycastle-digest = { workspace = true, optional = true }
 bouncycastle-ec = { workspace = true, optional = true }
+bouncycastle-hybrid = { workspace = true, optional = true }
 bouncycastle-modexp = { workspace = true, optional = true }
 bouncycastle-pqc = { workspace = true, optional = true }
 bouncycastle-symmetric = { workspace = true, optional = true }
@@ -69,6 +75,7 @@ bouncycastle-core = { workspace = true, features = ["std"] }
 bouncycastle-core-test-framework.workspace = true
 bouncycastle-digest = { workspace = true, features = ["std"] }
 bouncycastle-ec = { workspace = true, features = ["std"] }
+bouncycastle-hybrid = { workspace = true, features = ["std"] }
 bouncycastle-modexp = { workspace = true, features = ["std"] }
 bouncycastle-pqc = { workspace = true, features = ["std"] }
 bouncycastle-rng = { workspace = true, features = ["std"] }

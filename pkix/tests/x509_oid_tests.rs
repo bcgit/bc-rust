@@ -24,7 +24,7 @@ fn encode(arcs: &[u32]) -> Vec<u8> {
 
 #[test]
 fn constants_match_the_rfc_arcs() {
-    let expected: [(OID<'static>, &[u32]); 101] = [
+    let expected: [(OID<'static>, &[u32]); 119] = [
         (oid::ID_CE, &[2, 5, 29]),
         (oid::ID_CE_SUBJECT_KEY_IDENTIFIER, &[2, 5, 29, 14]),
         (oid::ID_CE_KEY_USAGE, &[2, 5, 29, 15]),
@@ -93,6 +93,25 @@ fn constants_match_the_rfc_arcs() {
         (oid::ID_SLH_DSA_SHAKE_192F, &[2, 16, 840, 1, 101, 3, 4, 3, 29]),
         (oid::ID_SLH_DSA_SHAKE_256S, &[2, 16, 840, 1, 101, 3, 4, 3, 30]),
         (oid::ID_SLH_DSA_SHAKE_256F, &[2, 16, 840, 1, 101, 3, 4, 3, 31]),
+        // RFC 10073 Section 6
+        (oid::ID_MLDSA44_RSA2048_PSS_SHA256, &[1, 3, 6, 1, 5, 5, 7, 6, 37]),
+        (oid::ID_MLDSA44_RSA2048_PKCS15_SHA256, &[1, 3, 6, 1, 5, 5, 7, 6, 38]),
+        (oid::ID_MLDSA44_ED25519_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 39]),
+        (oid::ID_MLDSA44_ECDSA_P256_SHA256, &[1, 3, 6, 1, 5, 5, 7, 6, 40]),
+        (oid::ID_MLDSA65_RSA3072_PSS_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 41]),
+        (oid::ID_MLDSA65_RSA3072_PKCS15_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 42]),
+        (oid::ID_MLDSA65_RSA4096_PSS_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 43]),
+        (oid::ID_MLDSA65_RSA4096_PKCS15_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 44]),
+        (oid::ID_MLDSA65_ECDSA_P256_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 45]),
+        (oid::ID_MLDSA65_ECDSA_P384_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 46]),
+        (oid::ID_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 47]),
+        (oid::ID_MLDSA65_ED25519_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 48]),
+        (oid::ID_MLDSA87_ECDSA_P384_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 49]),
+        (oid::ID_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 50]),
+        (oid::ID_MLDSA87_ED448_SHAKE256, &[1, 3, 6, 1, 5, 5, 7, 6, 51]),
+        (oid::ID_MLDSA87_RSA3072_PSS_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 52]),
+        (oid::ID_MLDSA87_RSA4096_PSS_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 53]),
+        (oid::ID_MLDSA87_ECDSA_P521_SHA512, &[1, 3, 6, 1, 5, 5, 7, 6, 54]),
         // RFC 4055 Sections 1.2 and 5
         (oid::RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 1]),
         (oid::SHA224_WITH_RSA_ENCRYPTION, &[1, 2, 840, 113549, 1, 1, 14]),

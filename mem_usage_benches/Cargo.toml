@@ -20,6 +20,10 @@ name = "bench_mldsa_mem_usage"
 path = "src/bench_mldsa_mem_usage.rs"
 
 [[bin]]
+name = "bench_mldsa_composite_mem_usage"
+path = "src/bench_mldsa_composite_mem_usage.rs"
+
+[[bin]]
 name = "bench_mlkem_mem_usage"
 path = "src/bench_mlkem_mem_usage.rs"
 

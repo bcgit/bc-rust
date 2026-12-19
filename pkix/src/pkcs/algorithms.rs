@@ -535,15 +535,10 @@ mod ec {
             return Err(PKIXError::AlgorithmMismatch);
         }
         // "receivers SHOULD be prepared to handle Basic Encoding Rules" (Section 4).
-        let key: ECPrivateKey<'a> = decode_from_slice(info.private_key.as_bytes(), &Config::BER)?;
-        if key.version != 1 {
-            return Err(malformed(KeyDecodingError("the ECPrivateKey version is not 1")));
-        }
-        if key.parameters.as_ref().is_some_and(|curve| *curve != C::OID) {
-            return Err(PKIXError::AlgorithmMismatch);
-        }
+        let (scalar, inner) =
+            ec_private_key_parts::<C>(info.private_key.as_bytes(), &Config::BER, malformed)?;
         let mut public = [None; 2];
-        for (slot, bits) in public.iter_mut().zip([&key.public_key, &info.public_key]) {
+        for (slot, bits) in public.iter_mut().zip([&inner, &info.public_key]) {
             if let Some(bits) = bits {
                 if bits.unused_bits() != 0 {
                     return Err(malformed(KeyDecodingError("the public key has unused bits")));
@@ -551,7 +546,42 @@ mod ec {
                 *slot = Some(bits.data());
             }
         }
-        Ok((key.private_key.as_bytes(), public))
+        Ok((scalar, public))
+    }
+
+    /// The scalar of `der`, an `ECPrivateKey` of a key on `C` read under `config`, and the
+    /// `publicKey` it carries: the version must be 1, and `parameters`, where present, must
+    /// name `C`.
+    pub(crate) fn ec_private_key_parts<'a, C: NamedCurve>(
+        der: &'a [u8],
+        config: &Config,
+        malformed: fn(KeyDecodingError) -> PKIXError,
+    ) -> Result<(&'a [u8], Option<BitString<'a>>), PKIXError> {
+        let key: ECPrivateKey<'a> = decode_from_slice(der, config)?;
+        if key.version != 1 {
+            return Err(malformed(KeyDecodingError("the ECPrivateKey version is not 1")));
+        }
+        if key.parameters.as_ref().is_some_and(|curve| *curve != C::OID) {
+            return Err(PKIXError::AlgorithmMismatch);
+        }
+        Ok((key.private_key.as_bytes(), key.public_key))
+    }
+
+    /// The `ECPrivateKey` of `scalar` on `C` into the front of `out`, and its length: version
+    /// 1, the scalar, the curve's OID as `parameters`, and no `publicKey`, as RFC 10073
+    /// Section 4 has it ("with the 'NamedCurve' parameter set to the OID of the curve, but
+    /// without the 'publicKey' field").
+    pub(crate) fn ec_private_key_out<C: NamedCurve>(
+        scalar: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError> {
+        let key = ECPrivateKey {
+            version: 1,
+            private_key: OctetString::new(scalar),
+            parameters: Some(C::OID),
+            public_key: None,
+        };
+        Ok(encode_to_slice(&key, out)?.len())
     }
 
     /// The `PrivateKeyInfo` of an EC key on `C`: `fill` writes the scalar and the public
@@ -910,6 +940,8 @@ mod rfc8410 {
     }
 }
 
+#[cfg(feature = "mldsa_composite")]
+pub use mldsa_composite::{mldsa_composite_private_key_from, mldsa_composite_private_key_out};
 #[cfg(feature = "rsa")]
 pub(crate) use rsa::rsa_modulus_len;
 #[cfg(feature = "rsa")]
@@ -982,7 +1014,27 @@ mod rsa {
         if !rsa_encryption {
             return Err(PKIXError::AlgorithmMismatch);
         }
-        let key: RsaPrivateKey<'_> = decode_from_slice(info.private_key.as_bytes(), &Config::BER)?;
+        let components =
+            rsa_private_components_from_der::<K>(info.private_key.as_bytes(), &Config::BER)?;
+        if let Some(bits) = &info.public_key {
+            if bits.unused_bits() != 0 {
+                return Err(malformed("the public key has unused bits"));
+            }
+            let public: RsaPublicKey<'_> = decode_from_slice(bits.data(), &Config::DER)?;
+            is_the_keys(&components, &public.modulus, &public.public_exponent)?;
+        }
+        Ok(components)
+    }
+
+    /// The private key of `der`, an `RSAPrivateKey` read under `config`, as
+    /// [`rsa_private_components_from_info`] reads the one in a `PrivateKeyInfo`: two primes
+    /// whose CRT values are a valid key of `K`'s size, a modulus that is their product, and a
+    /// `privateExponent` that is a private exponent of the key, which is not kept.
+    pub(crate) fn rsa_private_components_from_der<K: RSASigningSize>(
+        der: &[u8],
+        config: &Config,
+    ) -> Result<RSAPrivateComponents<K>, PKIXError> {
+        let key: RsaPrivateKey<'_> = decode_from_slice(der, config)?;
         // "It SHALL be 0 for this version of the document, unless multi-prime is used".
         if key.version != 0 || key.other_prime_infos.is_some() {
             return Err(malformed("a multi-prime RSA key is not supported"));
@@ -995,31 +1047,30 @@ mod rsa {
             key.coefficient.unsigned_bytes()?,
             key.public_exponent.unsigned_bytes()?,
         )?;
-        let is_the_keys = |modulus: &Int<'_>, exponent: &Int<'_>| {
-            let public = RSAPublicComponents::<K>::from_be(
-                modulus.unsigned_bytes()?,
-                exponent.unsigned_bytes()?,
-            )?;
-            if public.n() != components.n() || public.e() != components.e() {
-                return Err(malformed("the public key is not the private key's"));
-            }
-            Ok::<(), PKIXError>(())
-        };
-        is_the_keys(&key.modulus, &key.public_exponent)?;
+        is_the_keys(&components, &key.modulus, &key.public_exponent)?;
         let not_the_keys = || malformed("the private exponent is not the private key's");
         let exponent = key.private_exponent.unsigned_bytes()?;
         let mut d = Secret::<K::Modulus>::new();
         let leading = d.as_ref().len().checked_sub(exponent.len()).ok_or_else(not_the_keys)?;
         d.as_mut().get_mut(leading..).ok_or_else(not_the_keys)?.copy_from_slice(exponent);
         components.check_private_exponent_be(&d).map_err(|_| not_the_keys())?;
-        if let Some(bits) = &info.public_key {
-            if bits.unused_bits() != 0 {
-                return Err(malformed("the public key has unused bits"));
-            }
-            let public: RsaPublicKey<'_> = decode_from_slice(bits.data(), &Config::DER)?;
-            is_the_keys(&public.modulus, &public.public_exponent)?;
-        }
         Ok(components)
+    }
+
+    /// That `modulus` and `exponent` are the public key of `components`.
+    fn is_the_keys<K: RSASigningSize>(
+        components: &RSAPrivateComponents<K>,
+        modulus: &Int<'_>,
+        exponent: &Int<'_>,
+    ) -> Result<(), PKIXError> {
+        let public = RSAPublicComponents::<K>::from_be(
+            modulus.unsigned_bytes()?,
+            exponent.unsigned_bytes()?,
+        )?;
+        if public.n() != components.n() || public.e() != components.e() {
+            return Err(malformed("the public key is not the private key's"));
+        }
+        Ok(())
     }
 
     /// The length in octets of the modulus of the `rsaEncryption` key in `info`, as its
@@ -1054,7 +1105,7 @@ mod rsa {
     /// The octets of the eight integers of an `RSAPrivateKey` after its version, each with
     /// an octet before it for the `0x00` a leading one bit asks for: the modulus, the public
     /// exponent, the private exponent and five values of half the modulus length.
-    const fn integers_len(k_len: usize) -> usize {
+    pub(crate) const fn integers_len(k_len: usize) -> usize {
         2 * (k_len + 1) + (8 + 1) + 5 * (k_len / 2 + 1)
     }
 
@@ -1128,7 +1179,7 @@ mod rsa {
 
     /// The `RSAPrivateKey` of `key` into `out`, and its length. `work` is
     /// `integers_len(K_LEN) + SK_LEN` octets of zero, and is left holding the key.
-    fn write_rsa_private_key<A, const K_LEN: usize, const SK_LEN: usize>(
+    pub(crate) fn write_rsa_private_key<A, const K_LEN: usize, const SK_LEN: usize>(
         key: &RSAPrivateKey<A>,
         out: &mut [u8],
         work: &mut [u8],
@@ -1249,6 +1300,381 @@ mod slhdsa {
                 .map_err(|_| PKIXError::InvalidForCreation("the key was never filled"))?;
             self.encode_out(key);
             Ok(PrivateKeyInfo::new(AlgorithmIdentifier::new(P::ALGORITHM), key))
+        }
+    }
+}
+
+/// Composite ML-DSA private keys (RFC 10073): Section 4.2's serialization, the ML-DSA seed and
+/// then the traditional private key in Section 4's encoding, and the `PrivateKeyInfo` that
+/// carries it (Section 5.1), under the algorithm's identifier with its parameters absent.
+#[cfg(feature = "mldsa_composite")]
+mod mldsa_composite {
+    use bouncycastle_core::errors::{KeyDecodingError, SignatureError};
+    use bouncycastle_core::traits::{PrivateKey, PublicKey};
+    use bouncycastle_ec::curve::Curve;
+    use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash, ECDSAPrivateKey, ECDSAPublicKey};
+    use bouncycastle_ec::ed448::Ed448;
+    use bouncycastle_ec::ed25519::Ed25519;
+    use bouncycastle_ec::{ed448, ed25519};
+    use bouncycastle_hybrid::mldsa_composite::{
+        CompositeMLDSAPrivateKey, CompositePrivateKeyLen, CompositePublicKeyLen,
+    };
+    use bouncycastle_modexp::rsa::{
+        RSAPrivateKey, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASignatureAlgorithm, RSASigningSize,
+        RSASize,
+    };
+    use bouncycastle_pqc::mldsa::MLDSA_SEED_LEN;
+    use bouncycastle_utils::secret::Secret;
+
+    use super::ec::{ec_private_key_out, ec_private_key_parts};
+    use super::rsa::{integers_len, rsa_private_components_from_der, write_rsa_private_key};
+    use crate::PKIXError;
+    use crate::asn1::{Config, Error, ErrorKind};
+    use crate::operator::algorithms::{CompositeMLDSAAlgorithm, TradPrivateKeyEncoding};
+    use crate::pkcs::PrivateKeyInfo;
+    use crate::pkcs::algorithms::{ExportablePrivateKey, PKCS8PrivateKey};
+    use crate::x509::AlgorithmIdentifier;
+    use crate::x509::algorithms::{NamedCurve, mldsa_composite_public_key_from};
+
+    const UNFILLED: PKIXError = PKIXError::InvalidForCreation("the key was never filled");
+    const NOT_THE_KEYS: &str = "the public key is not the private key's";
+
+    fn short(required: usize) -> PKIXError {
+        Error::new(ErrorKind::InsufficientSize { required }, 0).into()
+    }
+
+    fn malformed(what: &'static str) -> PKIXError {
+        PKIXError::Signature(SignatureError::DecodingError(what))
+    }
+
+    /// The scratch [`mldsa_composite_private_key_out`] works in: its output, the seed and at
+    /// most `rfc_sk_max_len` octets of traditional key, then the key's own encoding, `sk_len`
+    /// octets, and the traditional encoder's `work_len`.
+    const fn scratch_len(rfc_sk_max_len: usize, sk_len: usize, work_len: usize) -> usize {
+        MLDSA_SEED_LEN + rfc_sk_max_len + sk_len + work_len
+    }
+
+    /// RFC 10073 Section 4.2's SerializePrivateKey of `sk`, `mldsaSeed || tradSK`, written into
+    /// `scratch` and borrowed from it: the 32-byte ML-DSA seed, then the traditional private
+    /// key as Section 4 encodes it, a two-prime `RSAPrivateKey` of version 0 (RFC 8017
+    /// Appendix A.1.2) for RSA, an `ECPrivateKey` with the curve and no public key (RFC 5915)
+    /// for ECDSA, the raw key for Ed25519 and Ed448. It is what the privateKey OCTET STRING of
+    /// the key's `PrivateKeyInfo` holds (Section 5.1). The key's own encoding,
+    /// `PrivateKey::encode`, differs where the traditional component is RSA or ECDSA. An RSA
+    /// key's `privateExponent` is the one `RSAPrivateComponents::private_exponent_be_out`
+    /// computes, the inverse of `e` modulo `LCM(p - 1, q - 1)`, so a key read with another of
+    /// its private exponents is not written back octet for octet.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    /// `scratch` is zeroized first, on every path, and then holds the private key; clearing it
+    /// is the caller's. Computing an RSA key's private exponent is not constant time in the
+    /// key, as generating the key is not.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `scratch`
+    /// is shorter than the key type's `ExportablePrivateKey::PRIVATE_KEY_INFO_SCRATCH_LEN`, and
+    /// [`PKIXError::InvalidForCreation`] for a key that was never filled.
+    pub fn mldsa_composite_private_key_out<'s, A, const SK_LEN: usize>(
+        sk: &CompositeMLDSAPrivateKey<A>,
+        scratch: &'s mut [u8],
+    ) -> Result<&'s [u8], PKIXError>
+    where
+        A: CompositeMLDSAAlgorithm + CompositePrivateKeyLen<SK_LEN>,
+    {
+        scratch.fill(0);
+        let rfc_len = MLDSA_SEED_LEN + A::Traditional::RFC_SK_MAX_LEN;
+        let required =
+            scratch_len(A::Traditional::RFC_SK_MAX_LEN, SK_LEN, A::Traditional::WORK_LEN);
+        if scratch.len() < required {
+            return Err(short(required));
+        }
+        let (out, rest) = scratch.split_at_mut(rfc_len);
+        let (raw, work) = rest.split_at_mut(SK_LEN);
+        let written = write_private_key::<A, SK_LEN>(sk, out, raw, work);
+        // The key's working copies go whatever happened.
+        raw.fill(0);
+        work.fill(0);
+        let len = match written {
+            Ok(len) => len,
+            Err(e) => {
+                out.fill(0);
+                return Err(e);
+            }
+        };
+        let scratch: &'s [u8] = scratch;
+        Ok(scratch.get(..len).unwrap_or_default())
+    }
+
+    /// The serialization of `sk` into `out`, through `raw`, `SK_LEN` octets for the key's own
+    /// encoding, and `work`, the traditional encoder's.
+    fn write_private_key<A, const SK_LEN: usize>(
+        sk: &CompositeMLDSAPrivateKey<A>,
+        out: &mut [u8],
+        raw: &mut [u8],
+        work: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        A: CompositeMLDSAAlgorithm + CompositePrivateKeyLen<SK_LEN>,
+    {
+        let raw = <&mut [u8; SK_LEN]>::try_from(raw).map_err(|_| short(SK_LEN))?;
+        sk.encode_out(raw);
+        let (seed, trad) = raw.split_at(MLDSA_SEED_LEN);
+        // A key that was never filled encodes as zeros, and no key has an all-zero seed. The
+        // octets are folded without a branch on any of them.
+        if seed.iter().fold(0u8, |acc, &b| acc | b) == 0 {
+            return Err(UNFILLED);
+        }
+        let (out_seed, out_trad) =
+            out.split_at_mut_checked(MLDSA_SEED_LEN).ok_or_else(|| short(MLDSA_SEED_LEN))?;
+        out_seed.copy_from_slice(seed);
+        Ok(MLDSA_SEED_LEN + A::Traditional::private_key_out(trad, out_trad, work)?)
+    }
+
+    /// RFC 10073 Section 4.2's DeserializePrivateKey: the key `bytes` serializes, `mldsaSeed`
+    /// its first 32 octets, from which the ML-DSA key is expanded, and `tradSK` the rest, read
+    /// as DER, the form Section 4 writes ("All ASN.1 objects SHALL be encoded using DER on
+    /// serialization"), and validated as the key's algorithm validates it. An `RSAPrivateKey` must be a two-prime key of version 0
+    /// whose modulus is its primes' product and whose `privateExponent` is a private exponent
+    /// of the key, which is not kept: the key works by its CRT values. An `ECPrivateKey` must be
+    /// of version 1, with the scalar at the curve's width, `parameters`, where present, naming
+    /// the curve, and a `publicKey`, where present, the key's.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] or [`PKIXError::Signature`] if `bytes` does not serialize a key of
+    /// `A`, and [`PKIXError::AlgorithmMismatch`] if an `ECPrivateKey` names another curve.
+    pub fn mldsa_composite_private_key_from<A, const SK_LEN: usize>(
+        bytes: &[u8],
+    ) -> Result<CompositeMLDSAPrivateKey<A>, PKIXError>
+    where
+        A: CompositeMLDSAAlgorithm + CompositePrivateKeyLen<SK_LEN>,
+    {
+        let too_short = || malformed("too short for a composite private key");
+        let (seed, trad) = bytes.split_at_checked(MLDSA_SEED_LEN).ok_or_else(too_short)?;
+        let mut raw = Secret::<[u8; SK_LEN]>::new();
+        let (raw_seed, raw_trad) =
+            raw.split_at_mut_checked(MLDSA_SEED_LEN).ok_or_else(too_short)?;
+        raw_seed.copy_from_slice(seed);
+        A::Traditional::private_key_raw(trad, raw_trad)?;
+        Ok(<CompositeMLDSAPrivateKey<A> as PrivateKey<SK_LEN>>::from_bytes(&raw[..])?)
+    }
+
+    /// Read from the algorithm's identifier with its parameters absent, and the
+    /// serialization [`mldsa_composite_private_key_from`] reads. A public key in `info` must be
+    /// the key's, in [`mldsa_composite_public_key_from`]'s form.
+    impl<A, const PK_LEN: usize, const SK_LEN: usize> PKCS8PrivateKey for CompositeMLDSAPrivateKey<A>
+    where
+        A: CompositeMLDSAAlgorithm<PublicKeyBytes = [u8; PK_LEN], PrivateKeyBytes = [u8; SK_LEN]>
+            + CompositePublicKeyLen<PK_LEN>
+            + CompositePrivateKeyLen<SK_LEN>,
+    {
+        fn from_private_key_info(info: &PrivateKeyInfo<'_>) -> Result<Self, PKIXError> {
+            let algorithm = &info.private_key_algorithm;
+            if algorithm.algorithm != A::ALGORITHM || algorithm.parameters.is_some() {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            let key = mldsa_composite_private_key_from::<A, SK_LEN>(info.private_key.as_bytes())?;
+            if let Some(bits) = &info.public_key {
+                if bits.unused_bits() != 0 {
+                    return Err(malformed("the public key has unused bits"));
+                }
+                let public = mldsa_composite_public_key_from::<A, PK_LEN>(bits.data())?;
+                if public != key.pub_key()? {
+                    return Err(KeyDecodingError(NOT_THE_KEYS).into());
+                }
+            }
+            Ok(key)
+        }
+    }
+
+    /// Written as a `v1` `PrivateKeyInfo` under the algorithm's identifier with its parameters
+    /// absent, around [`mldsa_composite_private_key_out`]'s serialization, with no public key.
+    impl<A, const PK_LEN: usize, const SK_LEN: usize> ExportablePrivateKey
+        for CompositeMLDSAPrivateKey<A>
+    where
+        A: CompositeMLDSAAlgorithm<PublicKeyBytes = [u8; PK_LEN], PrivateKeyBytes = [u8; SK_LEN]>
+            + CompositePublicKeyLen<PK_LEN>
+            + CompositePrivateKeyLen<SK_LEN>,
+    {
+        const PRIVATE_KEY_INFO_SCRATCH_LEN: usize =
+            scratch_len(A::Traditional::RFC_SK_MAX_LEN, SK_LEN, A::Traditional::WORK_LEN);
+
+        fn to_private_key_info<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<PrivateKeyInfo<'s>, PKIXError> {
+            let encoded = mldsa_composite_private_key_out::<A, SK_LEN>(self, scratch)?;
+            Ok(PrivateKeyInfo::new(AlgorithmIdentifier::new(A::ALGORITHM), encoded))
+        }
+    }
+
+    /// The RSA key whose raw encoding is `raw`, as an `RSAPrivateKey` into `out`, `work`
+    /// holding its integers.
+    fn rsa_private_key<A, const K_LEN: usize, const SK_LEN: usize>(
+        raw: &[u8],
+        out: &mut [u8],
+        work: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN], PrivateKeyEncoded = [u8; SK_LEN]>,
+    {
+        let key = <RSAPrivateKey<A> as PrivateKey<SK_LEN>>::from_bytes(raw)?;
+        write_rsa_private_key::<A, K_LEN, SK_LEN>(&key, out, work)
+    }
+
+    /// The raw encoding of the RSA key whose DER `RSAPrivateKey` is `rfc`, into `raw`.
+    fn rsa_private_key_raw<A, const SK_LEN: usize>(
+        rfc: &[u8],
+        raw: &mut [u8],
+    ) -> Result<(), PKIXError>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASigningSize + RSASize<PrivateKeyEncoded = [u8; SK_LEN]>,
+    {
+        let components = rsa_private_components_from_der::<A::Size>(rfc, &Config::DER)?;
+        let key = RSAPrivateKey::<A>::from_components(components);
+        let raw = <&mut [u8; SK_LEN]>::try_from(raw).map_err(|_| short(SK_LEN))?;
+        <RSAPrivateKey<A> as PrivateKey<SK_LEN>>::encode_out(&key, raw);
+        Ok(())
+    }
+
+    // An `RSAPrivateKey` is its integers with at most 37 octets of headers around them (the
+    // RSA `PrivateKeyInfo` writer's sizing), and is written from `integers_len(K_LEN) + SK_LEN`
+    // octets of working space.
+    impl<K, H, const K_LEN: usize, const SK_LEN: usize> TradPrivateKeyEncoding for RSASSA_PSS<K, H>
+    where
+        K: RSASigningSize + RSASize<Modulus = [u8; K_LEN], PrivateKeyEncoded = [u8; SK_LEN]>,
+        Self: RSASignatureAlgorithm<Size = K>,
+    {
+        const RFC_SK_MAX_LEN: usize = integers_len(K_LEN) + 37;
+        const WORK_LEN: usize = integers_len(K_LEN) + SK_LEN;
+
+        fn private_key_out(
+            raw: &[u8],
+            out: &mut [u8],
+            work: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            rsa_private_key::<Self, K_LEN, SK_LEN>(raw, out, work)
+        }
+
+        fn private_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            rsa_private_key_raw::<Self, SK_LEN>(rfc, raw)
+        }
+    }
+
+    impl<K, H, const K_LEN: usize, const SK_LEN: usize> TradPrivateKeyEncoding
+        for RSASSA_PKCS1_v1_5<K, H>
+    where
+        K: RSASigningSize + RSASize<Modulus = [u8; K_LEN], PrivateKeyEncoded = [u8; SK_LEN]>,
+        Self: RSASignatureAlgorithm<Size = K>,
+    {
+        const RFC_SK_MAX_LEN: usize = integers_len(K_LEN) + 37;
+        const WORK_LEN: usize = integers_len(K_LEN) + SK_LEN;
+
+        fn private_key_out(
+            raw: &[u8],
+            out: &mut [u8],
+            work: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            rsa_private_key::<Self, K_LEN, SK_LEN>(raw, out, work)
+        }
+
+        fn private_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            rsa_private_key_raw::<Self, SK_LEN>(rfc, raw)
+        }
+    }
+
+    // The `ECPrivateKey` is a SEQUENCE header (2), the version (3), the scalar's OCTET STRING
+    // (2 and the scalar, under 128 octets on every curve) and `[0]` (2) around the curve's OID
+    // (at most 11): at most 20 octets more than the scalar.
+    impl<C, H, const SK_LEN: usize, const PK_LEN: usize> TradPrivateKeyEncoding for ECDSA<C, H>
+    where
+        C: NamedCurve
+            + ECDSACurve
+            + Curve<ScalarBytes = [u8; SK_LEN], PkUncompressed = [u8; PK_LEN]>,
+        H: ECDSAHash,
+    {
+        const RFC_SK_MAX_LEN: usize = SK_LEN + 20;
+        const WORK_LEN: usize = 0;
+
+        fn private_key_out(
+            raw: &[u8],
+            out: &mut [u8],
+            _work: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            if raw.len() != SK_LEN {
+                return Err(short(SK_LEN));
+            }
+            ec_private_key_out::<C>(raw, out)
+        }
+
+        fn private_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            let (scalar, public) = ec_private_key_parts::<C>(rfc, &Config::DER, PKIXError::from)?;
+            // RFC 5915 Section 3: the private key is "an octet string of length ceiling
+            // (log2(n)/8)", the scalar at the curve's width.
+            if scalar.len() != SK_LEN {
+                return Err(malformed("the ECPrivateKey's scalar is not the curve's width"));
+            }
+            let key = <ECDSAPrivateKey<C, H> as PrivateKey<SK_LEN>>::from_bytes(scalar)?;
+            if let Some(bits) = public {
+                if bits.unused_bits() != 0 {
+                    return Err(malformed("the public key has unused bits"));
+                }
+                let public = <ECDSAPublicKey<C, H> as PublicKey<PK_LEN>>::from_bytes(bits.data())?;
+                if public != key.pub_key()? {
+                    return Err(KeyDecodingError(NOT_THE_KEYS).into());
+                }
+            }
+            let dst = raw.get_mut(..SK_LEN).ok_or_else(|| short(SK_LEN))?;
+            dst.copy_from_slice(scalar);
+            Ok(())
+        }
+    }
+
+    /// `from`, which must be `LEN` octets, into the front of `to`.
+    fn copied<const LEN: usize>(from: &[u8], to: &mut [u8]) -> Result<usize, PKIXError> {
+        if from.len() != LEN {
+            return Err(malformed("an EdDSA component's key is not its length"));
+        }
+        let dst = to.get_mut(..LEN).ok_or_else(|| short(LEN))?;
+        dst.copy_from_slice(from);
+        Ok(LEN)
+    }
+
+    /// The raw 32 octets, the key's own encoding and Section 4's alike.
+    impl TradPrivateKeyEncoding for Ed25519 {
+        const RFC_SK_MAX_LEN: usize = ed25519::SK_LEN;
+        const WORK_LEN: usize = 0;
+
+        fn private_key_out(
+            raw: &[u8],
+            out: &mut [u8],
+            _work: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            copied::<{ ed25519::SK_LEN }>(raw, out)
+        }
+
+        fn private_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            copied::<{ ed25519::SK_LEN }>(rfc, raw).map(|_| ())
+        }
+    }
+
+    /// The raw 57 octets, the key's own encoding and Section 4's alike.
+    impl TradPrivateKeyEncoding for Ed448 {
+        const RFC_SK_MAX_LEN: usize = ed448::SK_LEN;
+        const WORK_LEN: usize = 0;
+
+        fn private_key_out(
+            raw: &[u8],
+            out: &mut [u8],
+            _work: &mut [u8],
+        ) -> Result<usize, PKIXError> {
+            copied::<{ ed448::SK_LEN }>(raw, out)
+        }
+
+        fn private_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            copied::<{ ed448::SK_LEN }>(rfc, raw).map(|_| ())
         }
     }
 }

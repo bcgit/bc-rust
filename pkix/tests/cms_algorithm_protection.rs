@@ -1,6 +1,6 @@
-//! The CMS algorithm protection attribute (RFC 6211): written for a signer whose
-//! signature algorithm has parameters other than NULL, on every way of making a
-//! signed-data, with the signer's two identifiers in it, and never taken from the caller;
+//! The CMS algorithm protection attribute (RFC 6211): written for every signer unless
+//! the caller leaves it out, on every way of making a signed-data, with the signer's two
+//! identifiers in it, and never taken from the caller;
 //! and held to the signer's identifiers when a message is verified (Section 3.1).
 #![cfg(all(
     feature = "ecdsa",
@@ -32,7 +32,7 @@ use bouncycastle_pkix::operator::{
     OneShotKeySigner, WithDigest,
 };
 use bouncycastle_pkix::tsp::{MessageImprint, TimeStampReq, TimeStampTokenBuilder};
-use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters, oid as x509_oid};
+use bouncycastle_pkix::x509::{AlgorithmIdentifier, AlgorithmParameters, Time, oid as x509_oid};
 use bouncycastle_pqc::mldsa::MLDSA65PrivateKey;
 use bouncycastle_rng::DefaultRNG;
 use common::{CONTENT, built, ec_key, streamed};
@@ -152,17 +152,17 @@ fn an_rsa_pss_time_stamp_token_is_protected() {
     assert_protected(&signer);
     assert_eq!(signer.signed_attrs.as_ref().unwrap().len(), 4);
 
-    // The fixtures' own key, ECDSA, is not.
+    // As the fixtures' own key, ECDSA, is.
     let token = tsp_common::token::<SHA256>(&tsa, &tsp_common::tst_info(&request), false);
     let content = ContentInfo::from_ber(&token, &mut []).unwrap();
     let signed = content.signed_data().unwrap();
-    assert_unprotected(&signed.signers().next().unwrap().unwrap());
+    assert_protected(&signed.signers().next().unwrap().unwrap());
 }
 
 /// Absent parameters (ECDSA, Ed25519, ML-DSA) and NULL parameters (RSASSA-PKCS1-v1_5)
-/// are not protected.
+/// are protected as well.
 #[test]
-fn signers_without_parameters_are_not_protected() {
+fn signers_without_parameters_are_protected() {
     let mut rng = DefaultRNG::default();
     let sid = sid();
     let none = SignerAttributes::new();
@@ -171,32 +171,60 @@ fn signers_without_parameters_are_not_protected() {
     let provider = KeyVerifierProvider::new(&pk);
     let signer = || KeySigner::new(&sk, &mut DefaultRNG::default()).unwrap();
     assert_eq!(signer().algorithm_identifier().parameters, None);
-    signer_of(&built(&sid, signer(), &none).unwrap(), &provider, assert_unprotected);
-    signer_of(&streamed(&sid, signer(), &none).unwrap(), &provider, assert_unprotected);
-    signer_of(&sign_data(CONTENT, &sid, None, signer()).unwrap(), &provider, assert_unprotected);
+    signer_of(&built(&sid, signer(), &none).unwrap(), &provider, assert_protected);
+    signer_of(&streamed(&sid, signer(), &none).unwrap(), &provider, assert_protected);
+    signer_of(&sign_data(CONTENT, &sid, None, signer()).unwrap(), &provider, assert_protected);
 
     let (pk, sk) = Ed25519PrivateKey::generate(&mut rng).unwrap();
     let provider = OneShotKeyVerifierProvider::new(&pk);
     let (mut gathered, mut again) = ([0u8; 512], [0u8; 512]);
     let signer = OneShotKeySigner::<Ed25519, _, 64>::new(&sk, &mut gathered);
     assert_eq!(signer.algorithm_identifier().parameters, None);
-    signer_of(&built(&sid, signer, &none).unwrap(), &provider, assert_unprotected);
+    signer_of(&built(&sid, signer, &none).unwrap(), &provider, assert_protected);
     let signer = OneShotKeySigner::<Ed25519, _, 64>::new(&sk, &mut again);
-    signer_of(&streamed(&sid, signer, &none).unwrap(), &provider, assert_unprotected);
+    signer_of(&streamed(&sid, signer, &none).unwrap(), &provider, assert_protected);
 
     let (pk, sk) = MLDSA65PrivateKey::generate(&mut rng).unwrap();
     let provider = KeyVerifierProvider::new(&pk);
     let signer = || KeySigner::new(&sk, &mut DefaultRNG::default()).unwrap();
     assert_eq!(signer().algorithm_identifier().parameters, None);
-    signer_of(&built(&sid, signer(), &none).unwrap(), &provider, assert_unprotected);
-    signer_of(&streamed(&sid, signer(), &none).unwrap(), &provider, assert_unprotected);
+    signer_of(&built(&sid, signer(), &none).unwrap(), &provider, assert_protected);
+    signer_of(&streamed(&sid, signer(), &none).unwrap(), &provider, assert_protected);
 
     let (pk, sk) = RSAPrivateKey::<RSA2048_PKCS1_v1_5_SHA256>::generate(&mut rng).unwrap();
     let provider = KeyVerifierProvider::new(&pk);
     let signer = || DeterministicKeySigner::new(&sk).unwrap();
     assert!(signer().algorithm_identifier().parameters.is_some());
-    signer_of(&built(&sid, signer(), &none).unwrap(), &provider, assert_unprotected);
-    signer_of(&streamed(&sid, signer(), &none).unwrap(), &provider, assert_unprotected);
+    signer_of(&built(&sid, signer(), &none).unwrap(), &provider, assert_protected);
+    signer_of(&streamed(&sid, signer(), &none).unwrap(), &provider, assert_protected);
+}
+
+/// `SignerAttributes::without_algorithm_protection` leaves the attribute out, whatever
+/// the signature algorithm's parameters, and the message verifies.
+#[test]
+fn a_signer_asked_to_is_not_protected() {
+    let sid = sid();
+    let without = SignerAttributes::new().without_algorithm_protection();
+
+    let (pk, sk) = pss_key();
+    let provider = KeyVerifierProvider::new(&pk);
+    signer_of(&built(&sid, pss_signer(&sk), &without).unwrap(), &provider, |signer| {
+        assert_unprotected(signer);
+        assert_eq!(signer.signed_attrs.as_ref().unwrap().len(), 2);
+    });
+    signer_of(&streamed(&sid, pss_signer(&sk), &without).unwrap(), &provider, assert_unprotected);
+
+    let (pk, sk) = ec_key();
+    let provider = KeyVerifierProvider::new(&pk);
+    let signer = || KeySigner::new(&sk, &mut DefaultRNG::default()).unwrap();
+    signer_of(&built(&sid, signer(), &without).unwrap(), &provider, assert_unprotected);
+    signer_of(&streamed(&sid, signer(), &without).unwrap(), &provider, assert_unprotected);
+    // The other attributes are as asked for.
+    let timed = without.clone().with_signing_time(Time::new(2026, 12, 19, 9, 0, 0).unwrap());
+    signer_of(&built(&sid, signer(), &timed).unwrap(), &provider, |signer| {
+        assert_unprotected(signer);
+        assert_eq!(signer.signed_attrs.as_ref().unwrap().len(), 3);
+    });
 }
 
 /// The attribute is the builder's: RFC 6211 Section 2 allows one instance, signed.

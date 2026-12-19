@@ -20,7 +20,7 @@
 //! | certificate policies, mappings and constraints | 6.1.3 (d) to (f), 6.1.4 (a), (b), (h) to (j), 6.1.5 | [`InvalidPolicy`] |
 //! | an issuer is a CA, within the path length | 6.1.4 (k) to (m) | [`NotCACert`], [`PathTooLong`] |
 //! | an issuer's key usage has `keyCertSign` | 6.1.4 (n) | [`InvalidKeyUsage`] |
-//! | a certificate's ML-DSA key has no key usage for encryption or key agreement | RFC 9881 Section 5 | [`KeyUsageNotForKey`] |
+//! | a certificate's ML-DSA or Composite ML-DSA key has no key usage for encryption or key agreement | RFC 9881 Section 5, RFC 10073 Section 5.2 | [`KeyUsageNotForKey`] |
 //! | no unprocessed critical extension | 6.1.4 (o), 6.1.5 (f) | [`UnrecognizedCriticalExtension`] |
 //!
 //! [`InvalidSignature`]: CertPathReason::InvalidSignature

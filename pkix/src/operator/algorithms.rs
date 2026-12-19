@@ -1,8 +1,8 @@
 //! The workspace's signature algorithms bound to their identifiers: ECDSA with SHA-2 over the
 //! seven curves (feature `ecdsa`), Ed25519 and Ed448 (feature `eddsa`), ML-DSA (feature
-//! `mldsa`), RSASSA-PKCS1-v1_5 with SHA-2 and RSASSA-PSS (feature `rsa`), and pure SLH-DSA
-//! (feature `slhdsa`). The `SubjectPublicKeyInfo` forms of their public keys are
-//! in [`crate::x509::algorithms`].
+//! `mldsa`), the 18 Composite ML-DSA algorithms (feature `mldsa_composite`), RSASSA-PKCS1-v1_5
+//! with SHA-2 and RSASSA-PSS (feature `rsa`), and pure SLH-DSA (feature `slhdsa`). The
+//! `SubjectPublicKeyInfo` forms of their public keys are in [`crate::x509::algorithms`].
 
 #[cfg(any(feature = "ecdsa", feature = "mldsa", feature = "rsa", feature = "slhdsa"))]
 use crate::asn1::{Error, ErrorKind};
@@ -11,6 +11,10 @@ use crate::asn1::{Error, ErrorKind};
 pub use self::ecdsa::ECDSAWithSHA2;
 #[cfg(feature = "mldsa")]
 pub use self::mldsa::MLDSAParameterSet;
+#[cfg(feature = "mldsa_composite")]
+pub use self::mldsa_composite::CompositeMLDSAAlgorithm;
+#[cfg(feature = "mldsa_composite")]
+pub(crate) use self::mldsa_composite::{TradPrivateKeyEncoding, TradPublicKeyEncoding};
 #[cfg(feature = "rsa")]
 pub(crate) use self::rsa::{
     OAEPFunctions, oaep_identifier, pss_identifier, pss_key_allows, same_pss_parameters,
@@ -1018,6 +1022,309 @@ mod slhdsa {
 
         fn signature_from_value(value: &[u8], out: &mut [u8; SIG_LEN]) -> Result<usize, PKIXError> {
             raw_from(value, out)
+        }
+    }
+}
+
+/// Composite ML-DSA (RFC 10073): its 18 algorithms' identifiers, and how RFC 10073 Section 4
+/// writes their traditional components' keys, which `bouncycastle-hybrid` holds in those
+/// algorithms' own encodings.
+#[cfg(feature = "mldsa_composite")]
+mod mldsa_composite {
+    use bouncycastle_hybrid::mldsa_composite::{
+        CompositeMLDSA, MLDSA44_ECDSA_P256_SHA256, MLDSA44_Ed25519_SHA512,
+        MLDSA44_RSA2048_PKCS15_SHA256, MLDSA44_RSA2048_PSS_SHA256, MLDSA65_ECDSA_P256_SHA512,
+        MLDSA65_ECDSA_P384_SHA512, MLDSA65_ECDSA_brainpoolP256r1_SHA512, MLDSA65_Ed25519_SHA512,
+        MLDSA65_RSA3072_PKCS15_SHA512, MLDSA65_RSA3072_PSS_SHA512, MLDSA65_RSA4096_PKCS15_SHA512,
+        MLDSA65_RSA4096_PSS_SHA512, MLDSA87_ECDSA_P384_SHA512, MLDSA87_ECDSA_P521_SHA512,
+        MLDSA87_ECDSA_brainpoolP384r1_SHA512, MLDSA87_Ed448_SHAKE256, MLDSA87_RSA3072_PSS_SHA512,
+        MLDSA87_RSA4096_PSS_SHA512,
+    };
+
+    use bouncycastle_core::traits::{AlgorithmOID, HashAlgParams, HashOneShot};
+    use bouncycastle_digest::sha2::{SHA256, SHA512};
+    use bouncycastle_digest::sha3::SHAKE256;
+    use bouncycastle_hybrid::mldsa_composite::CompositeMaxSignatureLen;
+
+    use super::sealed;
+    use crate::PKIXError;
+    use crate::asn1::OID;
+    use crate::operator::PKIXVariableLengthSignatureAlgorithm;
+    use crate::x509::oid;
+
+    /// How RFC 10073 Section 4 writes a traditional component's public key, from and to the
+    /// raw encoding of its own crate: an `RSAPublicKey` for RSA, the uncompressed point for
+    /// ECDSA, RFC 8032's encoding for EdDSA. Implemented for the five traditional algorithms
+    /// in [`crate::x509::algorithms`].
+    pub trait TradPublicKeyEncoding {
+        /// The longest public key in Section 4's encoding.
+        const RFC_PK_MAX_LEN: usize;
+
+        /// The key whose raw encoding is `raw` in Section 4's encoding into the front of
+        /// `out`, and its length.
+        ///
+        /// # Errors
+        /// [`PKIXError::ASN1`] if `out` is too short, and the key's decoding error if `raw` is
+        /// not one.
+        fn public_key_out(raw: &[u8], out: &mut [u8]) -> Result<usize, PKIXError>;
+
+        /// The raw encoding into `raw` of the key whose Section 4 encoding is `rfc`.
+        ///
+        /// # Errors
+        /// [`PKIXError::ASN1`] or [`PKIXError::Signature`] if `rfc` is not a key's encoding.
+        fn public_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError>;
+    }
+
+    /// How RFC 10073 Section 4 writes a traditional component's private key, from and to the
+    /// raw encoding of its own crate: an `RSAPrivateKey` for RSA, an `ECPrivateKey` with the
+    /// curve and no public key for ECDSA, the raw key for EdDSA. Implemented for the five
+    /// traditional algorithms in [`crate::pkcs::algorithms`].
+    pub trait TradPrivateKeyEncoding {
+        /// The longest private key in Section 4's encoding.
+        const RFC_SK_MAX_LEN: usize;
+        /// The working space [`private_key_out`](Self::private_key_out) takes beside its
+        /// output.
+        const WORK_LEN: usize;
+
+        /// The key whose raw encoding is `raw` in Section 4's encoding into the front of
+        /// `out`, and its length; `work`, [`WORK_LEN`](Self::WORK_LEN) octets of zero, holds
+        /// what the key is made of afterwards, for the caller to clear.
+        ///
+        /// # Errors
+        /// [`PKIXError::ASN1`] if `out` or `work` is too short, and the key's decoding error
+        /// if `raw` is not one.
+        fn private_key_out(raw: &[u8], out: &mut [u8], work: &mut [u8])
+        -> Result<usize, PKIXError>;
+
+        /// The raw encoding into `raw` of the key whose Section 4 encoding is `rfc`.
+        ///
+        /// # Errors
+        /// [`PKIXError::ASN1`] or [`PKIXError::Signature`] if `rfc` is not a key's encoding.
+        fn private_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError>;
+    }
+
+    /// One of the 18 Composite ML-DSA algorithms of RFC 10073 Section 6, whose identifier
+    /// names both the signature algorithm and the public key, its parameters absent (RFC
+    /// 10082 Section 2: they "MUST be absent").
+    ///
+    /// Each is a [`PKIXVariableLengthSignatureAlgorithm`] at its `SIG_MAX_LEN`, so that a
+    /// composite key signs and verifies certificates and CMS signed-data (RFC 10082) through
+    /// [`VariableLengthKeySigner`](crate::operator::VariableLengthKeySigner) and
+    /// [`VariableLengthKeyVerifierProvider`](crate::operator::VariableLengthKeyVerifierProvider),
+    /// with the empty context (RFC 10082 Section 3.3: "the context string is set to the empty
+    /// string").
+    ///
+    /// ```
+    /// use bouncycastle_core::traits::{KeyPairGenerator, PublicKey};
+    /// use bouncycastle_digest::sha2::SHA512;
+    /// use bouncycastle_hybrid::mldsa_composite::{
+    ///     CompositeMLDSA, CompositeMLDSAPrivateKey, CompositeMLDSAPublicKey,
+    ///     MLDSA65_ECDSA_P256_SHA512,
+    /// };
+    /// use bouncycastle_pkix::asn1::OctetString;
+    /// use bouncycastle_pkix::cms::{ContentInfo, SignerIdentifier, oid, sign_data_out};
+    /// use bouncycastle_pkix::operator::{VariableLengthKeySigner, VariableLengthKeyVerifierProvider};
+    /// use bouncycastle_rng::DefaultRNG;
+    ///
+    /// type A = MLDSA65_ECDSA_P256_SHA512;
+    /// let mut rng = DefaultRNG::default();
+    /// let (pk, sk) = CompositeMLDSAPrivateKey::<A>::generate(&mut rng)?;
+    /// let content = b"the content";
+    ///
+    /// let sid = SignerIdentifier::SubjectKeyIdentifier(OctetString::new(&[0x5A; 20]));
+    /// let signer = VariableLengthKeySigner::<A, _, { A::SIG_MAX_LEN }>::new(&sk, &mut rng)?;
+    /// // The message, its SignerInfo again and the longest signature value.
+    /// let mut message = [0u8; 3 * A::SIG_MAX_LEN + 2048];
+    /// let len = sign_data_out(content, &sid, None, signer, &mut message)?;
+    ///
+    /// let info = ContentInfo::from_ber(&message[..len], &mut [])?;
+    /// let signed = info.signed_data()?;
+    /// let signer_info = signed.signers().next().expect("one signer")?;
+    /// let provider = VariableLengthKeyVerifierProvider::<A, _, { A::SIG_MAX_LEN }>::new(&pk);
+    /// // SHA-512, the algorithm's pre-hash, is its content digest (RFC 10082 Table 1).
+    /// signer_info.verify::<SHA512, _>(&oid::ID_DATA, content, &provider)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// A signer's signed attributes carry the CMS algorithm protection attribute (RFC 6211),
+    /// as every signer's here do, which RFC 10082 Section 5 has "SHOULD be included in
+    /// signed attributes".
+    pub trait CompositeMLDSAAlgorithm:
+        CompositeMLDSA<Traditional: TradPublicKeyEncoding + TradPrivateKeyEncoding> + sealed::Sealed
+    {
+        /// The algorithm's identifier.
+        const ALGORITHM: OID<'static>;
+        /// The digest a CMS signer names and computes over the content: the algorithm's
+        /// pre-hash function, as RFC 10082 Section 3.4 and Table 1 require, SHA-256, SHA-512,
+        /// or SHAKE256 at its 64-octet output ("the digest length MUST be 64 bytes").
+        type ContentDigest: HashOneShot + HashAlgParams + AlgorithmOID;
+        /// `[u8; PK_LEN]` at the algorithm's public key length, `CompositeMLDSA::PK_LEN`, for
+        /// what is written over both of a key's lengths.
+        type PublicKeyBytes;
+        /// `[u8; SK_LEN]` at the algorithm's private key length, `CompositeMLDSA::SK_LEN`.
+        type PrivateKeyBytes;
+    }
+
+    impl sealed::Sealed for MLDSA44_RSA2048_PSS_SHA256 {}
+    impl CompositeMLDSAAlgorithm for MLDSA44_RSA2048_PSS_SHA256 {
+        type ContentDigest = SHA256;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA44_RSA2048_PSS_SHA256;
+        type PublicKeyBytes = [u8; <MLDSA44_RSA2048_PSS_SHA256 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA44_RSA2048_PSS_SHA256 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA44_RSA2048_PKCS15_SHA256 {}
+    impl CompositeMLDSAAlgorithm for MLDSA44_RSA2048_PKCS15_SHA256 {
+        type ContentDigest = SHA256;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA44_RSA2048_PKCS15_SHA256;
+        type PublicKeyBytes = [u8; <MLDSA44_RSA2048_PKCS15_SHA256 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA44_RSA2048_PKCS15_SHA256 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA44_Ed25519_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA44_Ed25519_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA44_ED25519_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA44_Ed25519_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA44_Ed25519_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA44_ECDSA_P256_SHA256 {}
+    impl CompositeMLDSAAlgorithm for MLDSA44_ECDSA_P256_SHA256 {
+        type ContentDigest = SHA256;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA44_ECDSA_P256_SHA256;
+        type PublicKeyBytes = [u8; <MLDSA44_ECDSA_P256_SHA256 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA44_ECDSA_P256_SHA256 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_RSA3072_PSS_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_RSA3072_PSS_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_RSA3072_PSS_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_RSA3072_PSS_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_RSA3072_PSS_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_RSA3072_PKCS15_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_RSA3072_PKCS15_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_RSA3072_PKCS15_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_RSA3072_PKCS15_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_RSA3072_PKCS15_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_RSA4096_PSS_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_RSA4096_PSS_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_RSA4096_PSS_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_RSA4096_PSS_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_RSA4096_PSS_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_RSA4096_PKCS15_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_RSA4096_PKCS15_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_RSA4096_PKCS15_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_RSA4096_PKCS15_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_RSA4096_PKCS15_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_ECDSA_P256_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_ECDSA_P256_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_ECDSA_P256_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_ECDSA_P256_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_ECDSA_P256_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_ECDSA_P384_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_ECDSA_P384_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_ECDSA_P384_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_ECDSA_P384_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_ECDSA_P384_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_ECDSA_brainpoolP256r1_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_ECDSA_brainpoolP256r1_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512;
+        type PublicKeyBytes =
+            [u8; <MLDSA65_ECDSA_brainpoolP256r1_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes =
+            [u8; <MLDSA65_ECDSA_brainpoolP256r1_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA65_Ed25519_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA65_Ed25519_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA65_ED25519_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA65_Ed25519_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA65_Ed25519_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA87_ECDSA_P384_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA87_ECDSA_P384_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA87_ECDSA_P384_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA87_ECDSA_P384_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA87_ECDSA_P384_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA87_ECDSA_brainpoolP384r1_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA87_ECDSA_brainpoolP384r1_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512;
+        type PublicKeyBytes =
+            [u8; <MLDSA87_ECDSA_brainpoolP384r1_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes =
+            [u8; <MLDSA87_ECDSA_brainpoolP384r1_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA87_Ed448_SHAKE256 {}
+    impl CompositeMLDSAAlgorithm for MLDSA87_Ed448_SHAKE256 {
+        type ContentDigest = SHAKE256;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA87_ED448_SHAKE256;
+        type PublicKeyBytes = [u8; <MLDSA87_Ed448_SHAKE256 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA87_Ed448_SHAKE256 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA87_RSA3072_PSS_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA87_RSA3072_PSS_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA87_RSA3072_PSS_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA87_RSA3072_PSS_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA87_RSA3072_PSS_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA87_RSA4096_PSS_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA87_RSA4096_PSS_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA87_RSA4096_PSS_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA87_RSA4096_PSS_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA87_RSA4096_PSS_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    impl sealed::Sealed for MLDSA87_ECDSA_P521_SHA512 {}
+    impl CompositeMLDSAAlgorithm for MLDSA87_ECDSA_P521_SHA512 {
+        type ContentDigest = SHA512;
+        const ALGORITHM: OID<'static> = oid::ID_MLDSA87_ECDSA_P521_SHA512;
+        type PublicKeyBytes = [u8; <MLDSA87_ECDSA_P521_SHA512 as CompositeMLDSA>::PK_LEN];
+        type PrivateKeyBytes = [u8; <MLDSA87_ECDSA_P521_SHA512 as CompositeMLDSA>::SK_LEN];
+    }
+
+    /// RFC 10082 Section 3: the signature over the content or over the DER signed attributes,
+    /// made with the empty context, under the algorithm's identifier with its parameters
+    /// absent, and the content digest [`CompositeMLDSAAlgorithm::ContentDigest`].
+    impl<A, const MAX_SIG_LEN: usize> PKIXVariableLengthSignatureAlgorithm<MAX_SIG_LEN> for A
+    where
+        A: CompositeMLDSAAlgorithm + CompositeMaxSignatureLen<MAX_SIG_LEN>,
+    {
+        type Digest = A::ContentDigest;
+        const ALGORITHM: OID<'static> = <A as CompositeMLDSAAlgorithm>::ALGORITHM;
+
+        fn no_context<'c>() -> Self::Context<'c> {
+            &[]
         }
     }
 }

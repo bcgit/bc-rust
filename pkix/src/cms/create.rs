@@ -19,8 +19,7 @@ use crate::scratch::Scratch;
 use crate::tsp::oid::{ID_AA_SIGNING_CERTIFICATE, ID_AA_SIGNING_CERTIFICATE_V2};
 use crate::tsp::{ESSCertID, ESSCertIDv2, IssuerSerial, SigningCertificate, SigningCertificateV2};
 use crate::x509::{
-    AlgorithmIdentifier, AlgorithmParameters, Certificate, CertificateList, GeneralName,
-    GeneralNames, Name, Time,
+    AlgorithmIdentifier, Certificate, CertificateList, GeneralName, GeneralNames, Name, Time,
 };
 
 use crate::cms::error::CMSError;
@@ -464,6 +463,7 @@ pub(in crate::cms) fn encode_signer_info_over<S: ContentSigner>(
         signing_certificate,
         signed: attributes.signed,
         unsigned: attributes.unsigned,
+        algorithm_protection: attributes.algorithm_protection,
     };
     encode_signer_info_from(e_content_type, digest, extras, sid, signer, scratch)
 }
@@ -474,11 +474,17 @@ pub(crate) struct Extras<'a> {
     signing_certificate: Option<SigningCertificateId<'a>>,
     signed: &'a [EncodedAttribute<'a>],
     unsigned: &'a [EncodedAttribute<'a>],
+    algorithm_protection: bool,
 }
 
 impl<'a> Extras<'a> {
-    pub(crate) const NONE: Self =
-        Extras { signing_time: None, signing_certificate: None, signed: &[], unsigned: &[] };
+    pub(crate) const NONE: Self = Extras {
+        signing_time: None,
+        signing_certificate: None,
+        signed: &[],
+        unsigned: &[],
+        algorithm_protection: true,
+    };
 
     /// The signing-certificate attribute alone.
     pub(crate) const fn signing_certificate(id: SigningCertificateId<'a>) -> Self {
@@ -545,11 +551,10 @@ fn encode_signer_info_from<S: ContentSigner>(
     if let Some(id) = extras.signing_certificate {
         signed.push(Attribute::SigningCertificate(id));
     }
-    // The CMS algorithm protection attribute (RFC 6211) for a signature algorithm whose
-    // identifier has parameters other than NULL, RSASSA-PSS's being the case: nothing
-    // else the signature covers says which parameters it was made under.
-    let parameters = &signature_algorithm.parameters;
-    if matches!(parameters, Some(p) if !matches!(p, AlgorithmParameters::Null(_))) {
+    // The CMS algorithm protection attribute (RFC 6211): nothing else the signature
+    // covers says which digest and signature algorithm, with which parameters, it was
+    // made under.
+    if extras.algorithm_protection {
         signed.push(Attribute::AlgorithmProtection(AlgorithmProtection {
             digest_algorithm: &digest_algorithm,
             signature_algorithm: &signature_algorithm,
@@ -617,14 +622,22 @@ impl<'a> EncodedAttribute<'a> {
 /// not signed, and the others named here are not unsigned.
 ///
 /// The CMS algorithm protection attribute (RFC 6211), a signed copy of the signer's
-/// digest and signature algorithm identifiers, is not asked for: every signer whose
-/// signature algorithm has parameters other than NULL, as RSASSA-PSS has, carries it.
-#[derive(Clone, Debug, Default)]
+/// digest and signature algorithm identifiers, is not asked for: every signer carries it
+/// unless [`without_algorithm_protection`](Self::without_algorithm_protection) is called.
+#[derive(Clone, Debug)]
 pub struct SignerAttributes<'a> {
     signing_time: Option<Time>,
     signing_certificate: Option<&'a Certificate<'a>>,
     signed: &'a [EncodedAttribute<'a>],
     unsigned: &'a [EncodedAttribute<'a>],
+    algorithm_protection: bool,
+}
+
+impl Default for SignerAttributes<'_> {
+    /// As [`new`](Self::new).
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl<'a> SignerAttributes<'a> {
@@ -632,14 +645,24 @@ impl<'a> SignerAttributes<'a> {
     /// [`with_unsigned`](Self::with_unsigned).
     pub const MAX_ATTRIBUTES: usize = 8;
 
-    /// No attributes beyond the two every signer has.
+    /// No attributes beyond the three a signer has unless told otherwise: content-type,
+    /// message-digest and the CMS algorithm protection.
     pub const fn new() -> Self {
         SignerAttributes {
             signing_time: None,
             signing_certificate: None,
             signed: &[],
             unsigned: &[],
+            algorithm_protection: true,
         }
+    }
+
+    /// Leaves out the CMS algorithm protection attribute (RFC 6211), for a recipient that
+    /// refuses a signed attribute it does not know. Nothing the signature covers then
+    /// names the signer's digest and signature algorithm identifiers.
+    pub fn without_algorithm_protection(mut self) -> Self {
+        self.algorithm_protection = false;
+        self
     }
 
     /// The signing-time attribute (RFC 5652 Section 11.3): `time` to the second, as

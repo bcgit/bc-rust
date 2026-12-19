@@ -124,7 +124,8 @@ where
     raw
 }
 
-/// The attribute types of the token's signer, in their encoded order.
+/// The attribute types of the token's signer, in their encoded order, but for the CMS
+/// algorithm protection attribute a signer has by default.
 fn attribute_types(token: &TimeStampToken<'_>) -> Vec<OID<'static>> {
     let attributes = token.signer_info().signed_attrs.as_ref().unwrap();
     let known = [
@@ -136,6 +137,7 @@ fn attribute_types(token: &TimeStampToken<'_>) -> Vec<OID<'static>> {
     attributes
         .iter()
         .map(|a| a.unwrap().attr_type)
+        .filter(|t| *t != cms_oid::ID_AA_CMS_ALGORITHM_PROTECTION)
         .map(|t| known.iter().find(|k| **k == t).unwrap().clone())
         .collect()
 }

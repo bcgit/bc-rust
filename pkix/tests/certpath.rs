@@ -501,6 +501,25 @@ fn an_mldsa_key_with_a_key_usage_of_encryption_is_refused() {
     let (pk, _) = MLDSA87PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
     assert!(validate(&root.issue_to_key(&pk, signs)).is_ok());
     assert_eq!(refusal(validate(&root.issue_to_key(&pk, wraps))), refused);
+    // RFC 10073 Section 5.2 has it of a Composite ML-DSA key in the same words.
+    #[cfg(feature = "mldsa_composite")]
+    {
+        use bouncycastle_hybrid::mldsa_composite::{
+            CompositeMLDSAPrivateKey, MLDSA44_Ed25519_SHA512, MLDSA65_ECDSA_P256_SHA512,
+        };
+        let (pk, _) = CompositeMLDSAPrivateKey::<MLDSA44_Ed25519_SHA512>::generate(
+            &mut DefaultRNG::default(),
+        )
+        .unwrap();
+        assert!(validate(&root.issue_to_key(&pk, signs)).is_ok());
+        assert_eq!(refusal(validate(&root.issue_to_key(&pk, wraps))), refused);
+        let (pk, _) = CompositeMLDSAPrivateKey::<MLDSA65_ECDSA_P256_SHA512>::generate(
+            &mut DefaultRNG::default(),
+        )
+        .unwrap();
+        assert!(validate(&root.issue_to_key(&pk, signs)).is_ok());
+        assert_eq!(refusal(validate(&root.issue_to_key(&pk, KeyUsage::keyAgreement))), refused);
+    }
     // And is ML-DSA's: a key of another algorithm has the bits its own use needs.
     #[cfg(feature = "ecdsa")]
     {

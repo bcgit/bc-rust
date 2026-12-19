@@ -42,14 +42,14 @@ jobs:
           bd cat-file -e "$BC_TEST_DATA_COMMIT^{commit}" || {
             echo "/bc-test-data does not hold commit $BC_TEST_DATA_COMMIT; fetch it on the runner"; exit 1;
           }
-          # Everything but pqc, which is 5 GB, and of pqc the four sets the suites read: a suite
+          # Everything but pqc, which is 5 GB, and of pqc the five sets the suites read: a suite
           # over another set names it here and in the other job.
           paths=$(bd ls-tree --name-only "$BC_TEST_DATA_COMMIT" | grep -vx pqc)
           tarball=$(mktemp)
           trap 'rm -f "$tarball"' EXIT
           # shellcheck disable=SC2086
           bd archive --format=tar -o "$tarball" "$BC_TEST_DATA_COMMIT" $paths \
-            pqc/crypto/frodo pqc/crypto/mldsa pqc/crypto/mlkem pqc/crypto/slhdsa
+            pqc/crypto/composite pqc/crypto/frodo pqc/crypto/mldsa pqc/crypto/mlkem pqc/crypto/slhdsa
           tar -xf "$tarball" -C "$dir"
           test -d "$dir/crypto/cavp" || { echo "no crypto/cavp in $BC_TEST_DATA_COMMIT"; exit 1; }
           echo "BC_TEST_DATA_DIR=$dir" >> "$GITHUB_ENV"

@@ -64,7 +64,7 @@ Wycheproof is pinned: CI checks out the commit written as `ref:` in
 four together, on purpose. bc-test-data is pinned the same way, as `ref:` and as
 `BC_TEST_DATA_COMMIT` in the same four files, because the suites assert exact counts: a change
 there that a suite should see moves the pin and the counts in one commit here. The gitea jobs
-read everything but `pqc` at that commit, and of `pqc` the `frodo`, `mldsa`, `mlkem` and `slhdsa` sets: a
+read everything but `pqc` at that commit, and of `pqc` the `composite`, `frodo`, `mldsa`, `mlkem` and `slhdsa` sets: a
 suite over another set adds it to the two gitea workflows.
 
 `cargo mutants` copies the tree away from the clones, so a mutants run needs the variables set

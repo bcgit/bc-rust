@@ -91,6 +91,8 @@ fn key_octets<'a>(spki: &SubjectPublicKeyInfo<'a>) -> Result<&'a [u8], PKIXError
 pub use self::ecdsa::{NamedCurve, ec_subject_public_key_info};
 #[cfg(feature = "mldsa")]
 pub use self::mldsa::ml_dsa_subject_public_key_info;
+#[cfg(feature = "mldsa_composite")]
+pub use self::mldsa_composite::{mldsa_composite_public_key_from, mldsa_composite_public_key_out};
 #[cfg(feature = "mlkem")]
 pub use self::mlkem::{MLKEMParameterSet, ml_kem_subject_public_key_info};
 #[cfg(feature = "rsa")]
@@ -695,8 +697,15 @@ mod rsa {
                 "the key BIT STRING has unused bits",
             )));
         }
-        let key: RsaPublicKey<'_> =
-            decode_from_slice(spki.subject_public_key.data(), &Config::DER)?;
+        rsa_public_components_from_der(spki.subject_public_key.data())
+    }
+
+    /// The public key of `der`, a DER `RSAPublicKey` (RFC 8017 Appendix A.1.1), as a key of
+    /// size `K`.
+    pub(crate) fn rsa_public_components_from_der<K: RSASize>(
+        der: &[u8],
+    ) -> Result<RSAPublicComponents<K>, PKIXError> {
+        let key: RsaPublicKey<'_> = decode_from_slice(der, &Config::DER)?;
         Ok(RSAPublicComponents::from_be(
             key.modulus.unsigned_bytes()?,
             key.public_exponent.unsigned_bytes()?,
@@ -872,6 +881,254 @@ mod slhdsa {
                 algorithm: AlgorithmIdentifier::new(P::ALGORITHM),
                 subject_public_key: BitString::new(0, encoded_into::<_, PK_LEN>(self, scratch)?)?,
             })
+        }
+    }
+}
+
+/// Composite ML-DSA public keys (RFC 10073): Section 4.1's serialization, the ML-DSA public key
+/// and then the traditional one in Section 4's encoding, and the `SubjectPublicKeyInfo` that
+/// carries it (Section 5.1), under the algorithm's identifier with its parameters absent.
+#[cfg(feature = "mldsa_composite")]
+mod mldsa_composite {
+    use bouncycastle_core::errors::SignatureError;
+    use bouncycastle_core::traits::PublicKey;
+    use bouncycastle_ec::curve::Curve;
+    use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash};
+    use bouncycastle_ec::ed448::Ed448;
+    use bouncycastle_ec::ed25519::Ed25519;
+    use bouncycastle_ec::{ed448, ed25519};
+    use bouncycastle_hybrid::mldsa_composite::{CompositeMLDSAPublicKey, CompositePublicKeyLen};
+    use bouncycastle_modexp::rsa::{
+        RSAPublicKey, RSASSA_PKCS1_v1_5, RSASSA_PSS, RSASignatureAlgorithm, RSASize,
+    };
+
+    use super::rsa::{rsa_public_components_from_der, rsa_public_key_out};
+    use crate::PKIXError;
+    use crate::asn1::{BitString, Error, ErrorKind};
+    use crate::operator::algorithms::{CompositeMLDSAAlgorithm, TradPublicKeyEncoding};
+    use crate::x509::algorithms::{SubjectPublicKey, key_octets};
+    use crate::x509::certificate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
+
+    fn short(required: usize) -> PKIXError {
+        Error::new(ErrorKind::InsufficientSize { required }, 0).into()
+    }
+
+    fn malformed(what: &'static str) -> PKIXError {
+        PKIXError::Signature(SignatureError::DecodingError(what))
+    }
+
+    /// RFC 10073 Section 4.1's SerializePublicKey of `pk` into the front of `out`, and its
+    /// length: `mldsaPK || tradPK`, the ML-DSA public key, then the traditional one as Section 4
+    /// encodes it, an `RSAPublicKey` (RFC 8017 Appendix A.1.1) for RSA, the uncompressed point
+    /// for ECDSA, RFC 8032's encoding for Ed25519 and Ed448. It is what the subjectPublicKey of
+    /// the key's `SubjectPublicKeyInfo` holds (Section 5.1). The key's own encoding,
+    /// `PublicKey::encode`, differs where the traditional component is RSA.
+    ///
+    /// # Errors
+    /// [`PKIXError::ASN1`] with
+    /// [`ErrorKind::InsufficientSize`](crate::asn1::ErrorKind::InsufficientSize) if `out` is
+    /// too short; the key's `SubjectPublicKey::SPKI_SCRATCH_LEN` always takes it.
+    pub fn mldsa_composite_public_key_out<A, const PK_LEN: usize>(
+        pk: &CompositeMLDSAPublicKey<A>,
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        A: CompositeMLDSAAlgorithm + CompositePublicKeyLen<PK_LEN>,
+    {
+        let raw = pk.encode();
+        let (mldsa, trad) = raw.split_at(A::MLDSA_PK_LEN);
+        let required = A::MLDSA_PK_LEN + A::Traditional::RFC_PK_MAX_LEN;
+        let (out_mldsa, out_trad) =
+            out.split_at_mut_checked(A::MLDSA_PK_LEN).ok_or_else(|| short(required))?;
+        out_mldsa.copy_from_slice(mldsa);
+        let trad_len = A::Traditional::public_key_out(trad, out_trad).map_err(|e| match e {
+            PKIXError::ASN1(_) => short(required),
+            e => e,
+        })?;
+        Ok(A::MLDSA_PK_LEN + trad_len)
+    }
+
+    /// RFC 10073 Section 4.1's DeserializePublicKey: the key `bytes` serializes, `mldsaPK` its
+    /// first `A::MLDSA_PK_LEN` octets and `tradPK` the rest, each decoded and validated as its
+    /// algorithm decodes it. An ECDSA point must be uncompressed, as Section 4 requires: "The
+    /// public key MUST be encoded as an uncompressed X9.62 [X9.62_2005], including the leading
+    /// byte 0x04".
+    ///
+    /// # Errors
+    /// [`PKIXError::Signature`] or [`PKIXError::ASN1`] if `bytes` does not serialize a key of
+    /// `A`.
+    pub fn mldsa_composite_public_key_from<A, const PK_LEN: usize>(
+        bytes: &[u8],
+    ) -> Result<CompositeMLDSAPublicKey<A>, PKIXError>
+    where
+        A: CompositeMLDSAAlgorithm + CompositePublicKeyLen<PK_LEN>,
+    {
+        let too_short = || malformed("too short for a composite public key");
+        let (mldsa, trad) = bytes.split_at_checked(A::MLDSA_PK_LEN).ok_or_else(too_short)?;
+        let mut raw = [0u8; PK_LEN];
+        let (raw_mldsa, raw_trad) =
+            raw.split_at_mut_checked(A::MLDSA_PK_LEN).ok_or_else(too_short)?;
+        raw_mldsa.copy_from_slice(mldsa);
+        A::Traditional::public_key_raw(trad, raw_trad)?;
+        Ok(<CompositeMLDSAPublicKey<A> as PublicKey<PK_LEN>>::from_bytes(&raw)?)
+    }
+
+    /// The algorithm's identifier with its parameters absent (RFC 10082 Section 2: they "MUST
+    /// be absent"), and the key [`mldsa_composite_public_key_out`]'s serialization.
+    impl<A, const PK_LEN: usize> SubjectPublicKey for CompositeMLDSAPublicKey<A>
+    where
+        A: CompositeMLDSAAlgorithm<PublicKeyBytes = [u8; PK_LEN]> + CompositePublicKeyLen<PK_LEN>,
+    {
+        const SPKI_SCRATCH_LEN: usize = A::MLDSA_PK_LEN + A::Traditional::RFC_PK_MAX_LEN;
+
+        fn from_spki(spki: &SubjectPublicKeyInfo<'_>) -> Result<Self, PKIXError> {
+            if spki.algorithm.algorithm != A::ALGORITHM || spki.algorithm.parameters.is_some() {
+                return Err(PKIXError::AlgorithmMismatch);
+            }
+            mldsa_composite_public_key_from::<A, PK_LEN>(key_octets(spki)?)
+        }
+
+        fn to_spki<'s>(
+            &self,
+            scratch: &'s mut [u8],
+        ) -> Result<SubjectPublicKeyInfo<'s>, PKIXError> {
+            let len = mldsa_composite_public_key_out::<A, PK_LEN>(self, scratch)?;
+            let scratch: &'s [u8] = scratch;
+            Ok(SubjectPublicKeyInfo {
+                algorithm: AlgorithmIdentifier::new(A::ALGORITHM),
+                subject_public_key: BitString::new(0, scratch.get(..len).unwrap_or_default())?,
+            })
+        }
+    }
+
+    /// The RSA key whose raw encoding is `raw`, as a DER `RSAPublicKey` into `out`.
+    fn rsa_public_key<A, const PK_LEN: usize>(
+        raw: &[u8],
+        out: &mut [u8],
+    ) -> Result<usize, PKIXError>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASize<PublicKeyEncoded = [u8; PK_LEN]>,
+    {
+        let key = <RSAPublicKey<A> as PublicKey<PK_LEN>>::from_bytes(raw)?;
+        rsa_public_key_out(key.components(), out)
+    }
+
+    /// The raw encoding of the RSA key whose DER `RSAPublicKey` is `rfc`, into `raw`.
+    fn rsa_public_key_raw<A, const PK_LEN: usize>(
+        rfc: &[u8],
+        raw: &mut [u8],
+    ) -> Result<(), PKIXError>
+    where
+        A: RSASignatureAlgorithm,
+        A::Size: RSASize<PublicKeyEncoded = [u8; PK_LEN]>,
+    {
+        let key = RSAPublicKey::<A>::from_components(rsa_public_components_from_der(rfc)?);
+        let raw = <&mut [u8; PK_LEN]>::try_from(raw).map_err(|_| short(PK_LEN))?;
+        <RSAPublicKey<A> as PublicKey<PK_LEN>>::encode_out(&key, raw);
+        Ok(())
+    }
+
+    // An `RSAPublicKey` is at most `K::K_LEN + 20` octets (`rsa_public_key_out`).
+    impl<K, H, const PK_LEN: usize> TradPublicKeyEncoding for RSASSA_PSS<K, H>
+    where
+        K: RSASize<PublicKeyEncoded = [u8; PK_LEN]>,
+        Self: RSASignatureAlgorithm<Size = K>,
+    {
+        const RFC_PK_MAX_LEN: usize = K::K_LEN + 20;
+
+        fn public_key_out(raw: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+            rsa_public_key::<Self, PK_LEN>(raw, out)
+        }
+
+        fn public_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            rsa_public_key_raw::<Self, PK_LEN>(rfc, raw)
+        }
+    }
+
+    impl<K, H, const PK_LEN: usize> TradPublicKeyEncoding for RSASSA_PKCS1_v1_5<K, H>
+    where
+        K: RSASize<PublicKeyEncoded = [u8; PK_LEN]>,
+        Self: RSASignatureAlgorithm<Size = K>,
+    {
+        const RFC_PK_MAX_LEN: usize = K::K_LEN + 20;
+
+        fn public_key_out(raw: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+            rsa_public_key::<Self, PK_LEN>(raw, out)
+        }
+
+        fn public_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            rsa_public_key_raw::<Self, PK_LEN>(rfc, raw)
+        }
+    }
+
+    /// `point`, which must be an uncompressed point of `PK_LEN` octets: Section 4 allows no
+    /// other form, so that a composite public key has one encoding.
+    fn uncompressed<const PK_LEN: usize>(point: &[u8]) -> Result<&[u8; PK_LEN], PKIXError> {
+        match <&[u8; PK_LEN]>::try_from(point) {
+            Ok(point) if point[0] == 0x04 => Ok(point),
+            _ => Err(malformed(
+                "an ECDSA component's public key is the uncompressed point (RFC 10073 Section 4)",
+            )),
+        }
+    }
+
+    /// The uncompressed point, the raw encoding and Section 4's alike.
+    impl<C, H, const PK_LEN: usize> TradPublicKeyEncoding for ECDSA<C, H>
+    where
+        C: ECDSACurve + Curve<PkUncompressed = [u8; PK_LEN]>,
+        H: ECDSAHash,
+    {
+        const RFC_PK_MAX_LEN: usize = PK_LEN;
+
+        fn public_key_out(raw: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+            let point = uncompressed::<PK_LEN>(raw)?;
+            let dst = out.get_mut(..PK_LEN).ok_or_else(|| short(PK_LEN))?;
+            dst.copy_from_slice(point);
+            Ok(PK_LEN)
+        }
+
+        fn public_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            let point = uncompressed::<PK_LEN>(rfc)?;
+            let dst = raw.get_mut(..PK_LEN).ok_or_else(|| short(PK_LEN))?;
+            dst.copy_from_slice(point);
+            Ok(())
+        }
+    }
+
+    /// `from`, which must be `LEN` octets, into the front of `to`.
+    fn copied<const LEN: usize>(from: &[u8], to: &mut [u8]) -> Result<usize, PKIXError> {
+        if from.len() != LEN {
+            return Err(malformed("an EdDSA component's key is not its length"));
+        }
+        let dst = to.get_mut(..LEN).ok_or_else(|| short(LEN))?;
+        dst.copy_from_slice(from);
+        Ok(LEN)
+    }
+
+    /// RFC 8032's encoding, the raw encoding and Section 4's alike.
+    impl TradPublicKeyEncoding for Ed25519 {
+        const RFC_PK_MAX_LEN: usize = ed25519::PK_LEN;
+
+        fn public_key_out(raw: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+            copied::<{ ed25519::PK_LEN }>(raw, out)
+        }
+
+        fn public_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            copied::<{ ed25519::PK_LEN }>(rfc, raw).map(|_| ())
+        }
+    }
+
+    /// RFC 8032's encoding, the raw encoding and Section 4's alike.
+    impl TradPublicKeyEncoding for Ed448 {
+        const RFC_PK_MAX_LEN: usize = ed448::PK_LEN;
+
+        fn public_key_out(raw: &[u8], out: &mut [u8]) -> Result<usize, PKIXError> {
+            copied::<{ ed448::PK_LEN }>(raw, out)
+        }
+
+        fn public_key_raw(rfc: &[u8], raw: &mut [u8]) -> Result<(), PKIXError> {
+            copied::<{ ed448::PK_LEN }>(rfc, raw).map(|_| ())
         }
     }
 }

@@ -423,14 +423,39 @@ const MLDSA_KEY_USAGE: u16 = KeyUsage::digitalSignature
     | KeyUsage::keyCertSign
     | KeyUsage::cRLSign;
 
+/// The identifiers of the Composite ML-DSA keys (RFC 10073 Section 6).
+const MLDSA_COMPOSITE_KEYS: [OID<'static>; 18] = [
+    crate::x509::oid::ID_MLDSA44_RSA2048_PSS_SHA256,
+    crate::x509::oid::ID_MLDSA44_RSA2048_PKCS15_SHA256,
+    crate::x509::oid::ID_MLDSA44_ED25519_SHA512,
+    crate::x509::oid::ID_MLDSA44_ECDSA_P256_SHA256,
+    crate::x509::oid::ID_MLDSA65_RSA3072_PSS_SHA512,
+    crate::x509::oid::ID_MLDSA65_RSA3072_PKCS15_SHA512,
+    crate::x509::oid::ID_MLDSA65_RSA4096_PSS_SHA512,
+    crate::x509::oid::ID_MLDSA65_RSA4096_PKCS15_SHA512,
+    crate::x509::oid::ID_MLDSA65_ECDSA_P256_SHA512,
+    crate::x509::oid::ID_MLDSA65_ECDSA_P384_SHA512,
+    crate::x509::oid::ID_MLDSA65_ECDSA_BRAINPOOLP256R1_SHA512,
+    crate::x509::oid::ID_MLDSA65_ED25519_SHA512,
+    crate::x509::oid::ID_MLDSA87_ECDSA_P384_SHA512,
+    crate::x509::oid::ID_MLDSA87_ECDSA_BRAINPOOLP384R1_SHA512,
+    crate::x509::oid::ID_MLDSA87_ED448_SHAKE256,
+    crate::x509::oid::ID_MLDSA87_RSA3072_PSS_SHA512,
+    crate::x509::oid::ID_MLDSA87_RSA4096_PSS_SHA512,
+    crate::x509::oid::ID_MLDSA87_ECDSA_P521_SHA512,
+];
+
 /// RFC 9881 Section 5, of a certificate with an ML-DSA key and a key usage extension:
 /// "the keyUsage extension MUST have at least one of the following bits set"
 /// (digitalSignature, nonRepudiation, keyCertSign, cRLSign), and "ML-DSA subject public
 /// keys cannot be used to establish keys or encrypt data, so the keyUsage extension MUST
-/// NOT have any of the following bits set", which are the other five.
+/// NOT have any of the following bits set", which are the other five. RFC 10073 Section
+/// 5.2 has the same of a certificate "that includes an OID indicating a Composite ML-DSA
+/// algorithm in the SubjectPublicKeyInfo", in the same words.
 fn mldsa_key_usage(certificate: &Certificate<'_>) -> Result<(), CertPathReason> {
     let key_algorithm = &certificate.tbs().subject_public_key_info.algorithm.algorithm;
-    if [ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87].contains(key_algorithm)
+    if ([ID_ML_DSA_44, ID_ML_DSA_65, ID_ML_DSA_87].contains(key_algorithm)
+        || MLDSA_COMPOSITE_KEYS.contains(key_algorithm))
         && !certificate.key_usage_within(MLDSA_KEY_USAGE).map_err(CertPathReason::Malformed)?
     {
         return Err(CertPathReason::KeyUsageNotForKey);
