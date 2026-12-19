@@ -246,7 +246,7 @@ pub type ECDSABp512r1 = ECDSA<Bp512r1, SHA512>;
 /// bits"), since it does not depend on the message; the signer then only hashes. Two signatures
 /// of one message under one key differ.
 pub struct ECDSASigner<'k, C: ECDSACurve, H: ECDSAHash> {
-    sk: &'k ECDSAPrivateKey<C, H>,
+    d: &'k C::Scalar,
     hash: H,
     k: C::Scalar,
 }
@@ -268,8 +268,8 @@ pub struct ECDSAVerifier<'k, C: ECDSACurve, H: ECDSAHash> {
 /// FIPS 186-5 Section 6.4.1 steps 4-12, given `k` already generated (step 3) by one of Appendix
 /// A.3's methods. Returns `None` for step 11's `r = 0` or `s = 0` case; each caller acts on it
 /// as step 11 directs for its way of generating `k`.
-fn sign_with_k<C: ECDSACurve, H: ECDSAHash>(
-    sk: &ECDSAPrivateKey<C, H>,
+fn sign_with_k<C: ECDSACurve>(
+    d: &C::Scalar,
     e: &C::ScalarField,
     k: &C::Scalar,
 ) -> Option<C::Signature> {
@@ -280,7 +280,7 @@ fn sign_with_k<C: ECDSACurve, H: ECDSAHash>(
     let x_r = r_point.affine_x_of_nonidentity(); // steps 6-7, see the module docs
     let r = C::ScalarField::from_limbs(x_r.to_limbs()); // step 8
 
-    let mut d_field = C::ScalarField::from_secret(sk.scalar());
+    let mut d_field = C::ScalarField::from_secret(d);
     let s = k_inv.mul(&e.add(&r.mul(&d_field))); // step 9
 
     // step 10: `k_field`, `k_inv` and `d_field` hold `k`, `k^-1` and `d`, and `r_point`'s
@@ -409,11 +409,26 @@ where
         _ctx: (),
         rng: &mut dyn RNG,
     ) -> Result<Self::Signer<'k>, SignatureError> {
-        const { check_hash_fits::<C, H>() };
+        self.create_signer_with_hash::<H>(rng)
+    }
+}
+
+impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
+    /// The signer of this key under another hash: what
+    /// [`with_hash::<H2>()`](ECDSAPrivateKey::with_hash)'s key hands out from
+    /// [`SigningKey::create_signer`], borrowing this key and making no copy of it.
+    ///
+    /// # Errors
+    /// As [`SigningKey::create_signer`].
+    pub fn create_signer_with_hash<'k, H2: ECDSAHash + CollisionResistantHash>(
+        &'k self,
+        rng: &mut dyn RNG,
+    ) -> Result<ECDSASigner<'k, C, H2>, SignatureError> {
+        const { check_hash_fits::<C, H2>() };
         // Before `k` is drawn, so that a refused call takes nothing from the RNG.
         self.check_filled()?;
         in_wiped_frame_scaled::<C::Limbs, SIGN_STACK_PER_LIMB, SIGN_STACK_FIXED, _>(|| {
-            Ok(ECDSASigner { sk: self, hash: H::default(), k: random_k::<C>(rng)? })
+            Ok(ECDSASigner { d: self.scalar(), hash: H2::default(), k: random_k::<C>(rng)? })
         })
     }
 }
@@ -532,7 +547,7 @@ where
         let e = e_from_hash::<C>(&h[..H::OUTPUT_LEN]);
         let sig =
             in_wiped_frame_scaled::<C::Limbs, SIGN_STACK_PER_LIMB, SIGN_STACK_FIXED, _>(|| {
-                sign_with_k::<C, H>(self.sk, &e, &self.k)
+                sign_with_k::<C>(self.d, &e, &self.k)
             });
         // FIPS 186-5 Section 6.4.1 step 11: with a random `k`, `r = 0` or `s = 0` goes back to
         // step 3. `k` was drawn when this signer was created and there is no RNG here to draw
@@ -573,7 +588,7 @@ where
         let sig =
             in_wiped_frame_scaled::<C::Limbs, SIGN_STACK_PER_LIMB, SIGN_STACK_FIXED, _>(|| {
                 let k = rfc6979::generate_k::<C, H>(self.sk.scalar(), h); // step 3, Appendix A.3.3
-                sign_with_k::<C, H>(self.sk, &e_from_hash::<C>(h), &k)
+                sign_with_k::<C>(self.sk.scalar(), &e_from_hash::<C>(h), &k)
             });
         // FIPS 186-5 Section 6.4.1 step 11: with a deterministic `k`, `r = 0` or `s = 0` outputs
         // failure.

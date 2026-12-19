@@ -5,6 +5,7 @@ extern crate self as mem_usage_benches;
 pub mod block_cipher_mem_usage;
 
 mod bench_aes_mem_usage;
+mod bench_any_private_key_mem_usage;
 mod bench_aria_mem_usage;
 mod bench_ascon_mem_usage;
 mod bench_blake2_mem_usage;

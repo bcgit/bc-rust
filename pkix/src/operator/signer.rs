@@ -203,6 +203,12 @@ where
     pub fn new(sk: &'k K, rng: &mut dyn RNG) -> Result<Self, PKIXError> {
         Ok(KeySigner { signer: sk.create_signer(A::no_context(), rng)?, _algorithm: PhantomData })
     }
+
+    /// Over a signer `K` has handed out for `A` already.
+    #[cfg(any(feature = "ecdsa", feature = "rsa"))]
+    pub(crate) fn from_signer(signer: K::Signer<'k>) -> Self {
+        KeySigner { signer, _algorithm: PhantomData }
+    }
 }
 
 impl<'k, A, K, const SIG_LEN: usize> ContentSigner for KeySigner<'k, A, K, SIG_LEN>
@@ -321,6 +327,12 @@ where
             signer: sk.create_signer_deterministic(A::no_context())?,
             _algorithm: PhantomData,
         })
+    }
+
+    /// Over a signer `K` has handed out for `A` already.
+    #[cfg(feature = "rsa")]
+    pub(crate) fn from_signer(signer: K::Signer<'k>) -> Self {
+        DeterministicKeySigner { signer, _algorithm: PhantomData }
     }
 }
 

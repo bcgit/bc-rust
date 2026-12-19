@@ -115,8 +115,8 @@ impl PFXCredentialStore {
         let mut entries = Vec::with_capacity(names.len());
         for alias in names {
             let info = pfx.private_key_info_out(&alias, &decryptor, &mut scratch)?;
-            let key = match AnyPrivateKey::from_private_key_info(&info) {
-                Ok(key) => Box::new(key),
+            let key = match AnyPrivateKey::from_private_key_info_boxed(&info) {
+                Ok(key) => key,
                 Err(PKIXError::UnsupportedKeyAlgorithm) => continue,
                 Err(e) => return Err(e.into()),
             };

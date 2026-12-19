@@ -242,6 +242,12 @@ where
     assert_eq!(any_key.signature_algorithm().unwrap(), algorithm);
     assert_eq!(any_key.max_signature_len(), SIG_LEN);
     assert!(!format!("{any_key:?}").is_empty());
+    // In a `Box` and in a place the caller holds it is the same key.
+    let boxed = AnyPrivateKey::from_private_key_info_boxed(&read).unwrap();
+    assert_eq!(format!("{boxed:?}"), format!("{any_key:?}"));
+    let mut place = None;
+    let placed = AnyPrivateKey::from_private_key_info_out(&read, &mut place).unwrap();
+    assert_eq!(format!("{placed:?}"), format!("{any_key:?}"));
     assert!(matches!(
         any_key.signer(&with_null(&algorithm), &mut DefaultRNG::default(), &mut []),
         Err(PKIXError::AlgorithmMismatch)
@@ -279,6 +285,15 @@ where
         AnyPrivateKey::from_private_key_info(&null),
         Err(PKIXError::AlgorithmMismatch)
     ));
+    assert!(matches!(
+        AnyPrivateKey::from_private_key_info_boxed(&null),
+        Err(PKIXError::AlgorithmMismatch)
+    ));
+    assert!(matches!(
+        AnyPrivateKey::from_private_key_info_out(&null, &mut place),
+        Err(PKIXError::AlgorithmMismatch)
+    ));
+    assert!(place.is_none());
     // RFC 9909 Section 7 has the key's octets with no wrapping, so a key in an OCTET
     // STRING of its own is one of the wrong length.
     let mut wrapped = vec![0x04, SK_LEN as u8];

@@ -2,7 +2,7 @@
 
 use crate::rsa::emsa_pkcs1_v1_5::HASH_LEN_ERROR;
 use crate::rsa::keygen::fill_bytes;
-use crate::rsa::keys::{RSAPrivateKey, RSAPublicKey};
+use crate::rsa::keys::{RSAPrivateComponents, RSAPrivateKey, RSAPublicKey};
 use crate::rsa::mgf1::MAX_HASH_LEN;
 use crate::rsa::rsa_core::{rsasp1, rsavp1};
 use crate::rsa::size::{RSASigningSize, RSASize};
@@ -19,8 +19,10 @@ use bouncycastle_core::traits::{
 };
 
 /// An RSA signature algorithm: the modulus size, the message hash, and the scheme's EMSA
-/// verification. A key over it, [`RSAPrivateKey<A>`] / [`RSAPublicKey<A>`], is a key for it and
-/// for nothing else.
+/// verification. A key over it, [`RSAPrivateKey<A>`] / [`RSAPublicKey<A>`], signs and verifies
+/// under it through the key roles; under another algorithm of its size a private key hands out a
+/// signer only where the caller names that algorithm
+/// ([`RSAPrivateKey::create_signer_with_algorithm`]).
 ///
 /// The encodings' `K_LEN` is the size's modulus length and no other, checked when the method is
 /// instantiated:
@@ -104,7 +106,7 @@ pub trait RSARandomizedSignatureAlgorithm: RSASignatureAlgorithm {
 /// The signer [`SigningKey::create_signer`] hands out for a randomized algorithm: the key,
 /// borrowed, the hash state, and the salt drawn when it was made.
 pub struct RSASigner<'k, A: RSARandomizedSignatureAlgorithm> {
-    sk: &'k RSAPrivateKey<A>,
+    components: &'k RSAPrivateComponents<A::Size>,
     hash: A::Hash,
     salt: [u8; MAX_HASH_LEN],
 }
@@ -122,7 +124,7 @@ impl<A: RSARandomizedSignatureAlgorithm> RSASigner<'_, A> {
 /// The signer [`DeterministicSigningKey::create_signer_deterministic`] hands out: the key,
 /// borrowed, and the hash state.
 pub struct RSADeterministicSigner<'k, A: RSADeterministicSignatureAlgorithm> {
-    sk: &'k RSAPrivateKey<A>,
+    components: &'k RSAPrivateComponents<A::Size>,
     hash: A::Hash,
 }
 
@@ -159,11 +161,69 @@ where
         _ctx: (),
         rng: &mut dyn RNG,
     ) -> Result<Self::Signer<'k>, SignatureError> {
-        const { assert!(A::SALT_LEN <= MAX_HASH_LEN, "the salt fits the signer's buffer") };
+        self.create_signer_with_algorithm::<A>(rng)
+    }
+}
+
+impl<A: RSASignatureAlgorithm> RSAPrivateKey<A> {
+    /// The signer of this key under another randomized algorithm of its size, RSASSA-PSS over
+    /// another hash, say, or from an RSASSA-PKCS1-v1_5 key: what
+    /// [`components().key::<A2>()`](RSAPrivateComponents::key)'s key hands out from
+    /// [`SigningKey::create_signer`], borrowing this key and making no copy of it.
+    ///
+    /// An algorithm of another size is not one of this key's:
+    ///
+    /// ```compile_fail,E0271
+    /// use bouncycastle_modexp::rsa::RSAPrivateKey;
+    /// use bouncycastle_modexp::rsa::rsa_2048::RSA2048_PKCS1_v1_5_SHA256;
+    /// use bouncycastle_modexp::rsa::rsa_3072::RSA3072_PSS_SHA256;
+    /// fn signer(sk: &RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, rng: &mut dyn bouncycastle_core::traits::RNG) {
+    ///     let _ = sk.create_signer_with_algorithm::<RSA3072_PSS_SHA256>(rng);
+    /// }
+    /// ```
+    ///
+    /// ```
+    /// use bouncycastle_modexp::rsa::RSAPrivateKey;
+    /// use bouncycastle_modexp::rsa::rsa_2048::{RSA2048_PKCS1_v1_5_SHA256, RSA2048_PSS_SHA256};
+    /// fn signer(sk: &RSAPrivateKey<RSA2048_PKCS1_v1_5_SHA256>, rng: &mut dyn bouncycastle_core::traits::RNG) {
+    ///     let _ = sk.create_signer_with_algorithm::<RSA2048_PSS_SHA256>(rng);
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// As [`SigningKey::create_signer`].
+    pub fn create_signer_with_algorithm<'k, A2>(
+        &'k self,
+        rng: &mut dyn RNG,
+    ) -> Result<RSASigner<'k, A2>, SignatureError>
+    where
+        A2: RSARandomizedSignatureAlgorithm<Size = A::Size>,
+        A::Size: RSASigningSize,
+    {
+        const { assert!(A2::SALT_LEN <= MAX_HASH_LEN, "the salt fits the signer's buffer") };
         self.check_filled()?;
         let mut salt = [0u8; MAX_HASH_LEN];
-        fill_bytes(rng, &mut salt[..A::SALT_LEN]).map_err(SignatureError::RNGError)?;
-        Ok(RSASigner { sk: self, hash: A::Hash::default(), salt })
+        fill_bytes(rng, &mut salt[..A2::SALT_LEN]).map_err(SignatureError::RNGError)?;
+        Ok(RSASigner { components: self.components(), hash: A2::Hash::default(), salt })
+    }
+
+    /// The signer of this key under another deterministic algorithm of its size,
+    /// RSASSA-PKCS1-v1_5 over another hash, say, or from an RSASSA-PSS key: what
+    /// [`components().key::<A2>()`](RSAPrivateComponents::key)'s key hands out from
+    /// [`DeterministicSigningKey::create_signer_deterministic`], borrowing this key and making
+    /// no copy of it.
+    ///
+    /// # Errors
+    /// As [`DeterministicSigningKey::create_signer_deterministic`].
+    pub fn create_signer_deterministic_with_algorithm<'k, A2>(
+        &'k self,
+    ) -> Result<RSADeterministicSigner<'k, A2>, SignatureError>
+    where
+        A2: RSADeterministicSignatureAlgorithm<Size = A::Size>,
+        A::Size: RSASigningSize,
+    {
+        self.check_filled()?;
+        Ok(RSADeterministicSigner { components: self.components(), hash: A2::Hash::default() })
     }
 }
 
@@ -204,8 +264,7 @@ where
         &'k self,
         _ctx: (),
     ) -> Result<Self::Signer<'k>, SignatureError> {
-        self.check_filled()?;
-        Ok(RSADeterministicSigner { sk: self, hash: A::Hash::default() })
+        self.create_signer_deterministic_with_algorithm::<A>()
     }
 }
 
@@ -283,8 +342,8 @@ where
         let h_len = A::Hash::OUTPUT_LEN;
         let mut m_hash = [0u8; MAX_HASH_LEN];
         self.hash.finish_into(token, &mut m_hash[..h_len]);
-        *output = sign_from_hash_with_salt::<A, K_LEN>(
-            self.sk,
+        *output = components_sign_from_hash_with_salt::<A, K_LEN>(
+            self.components,
             &m_hash[..h_len],
             &self.salt[..A::SALT_LEN],
         )?;
@@ -320,7 +379,8 @@ where
         let h_len = A::Hash::OUTPUT_LEN;
         let mut m_hash = [0u8; MAX_HASH_LEN];
         self.hash.finish_into(token, &mut m_hash[..h_len]);
-        *output = sign_from_hash_deterministic::<A, K_LEN>(self.sk, &m_hash[..h_len])?;
+        *output =
+            components_sign_from_hash_deterministic::<A, K_LEN>(self.components, &m_hash[..h_len])?;
         Ok(K_LEN)
     }
 }
@@ -381,9 +441,22 @@ where
     A: RSARandomizedSignatureAlgorithm,
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
+    components_sign_from_hash_with_salt::<A, K_LEN>(sk.components(), m_hash, salt)
+}
+
+/// [`sign_from_hash_with_salt`] over the components a key of any algorithm of `A`'s size holds.
+fn components_sign_from_hash_with_salt<A, const K_LEN: usize>(
+    components: &RSAPrivateComponents<A::Size>,
+    m_hash: &[u8],
+    salt: &[u8],
+) -> Result<[u8; K_LEN], SignatureError>
+where
+    A: RSARandomizedSignatureAlgorithm,
+    A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+{
     let em = A::emsa_encode::<K_LEN>(m_hash, salt)?;
     let m = A::Size::limbs_from_be_bytes(&em);
-    let s = rsasp1::<A::Size>(sk.components(), &m)?;
+    let s = rsasp1::<A::Size>(components, &m)?;
     Ok(A::Size::be_bytes_from_limbs(&s))
 }
 
@@ -426,9 +499,22 @@ where
     A: RSADeterministicSignatureAlgorithm,
     A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
 {
+    components_sign_from_hash_deterministic::<A, K_LEN>(sk.components(), m_hash)
+}
+
+/// [`sign_from_hash_deterministic`] over the components a key of any algorithm of `A`'s size
+/// holds.
+fn components_sign_from_hash_deterministic<A, const K_LEN: usize>(
+    components: &RSAPrivateComponents<A::Size>,
+    m_hash: &[u8],
+) -> Result<[u8; K_LEN], SignatureError>
+where
+    A: RSADeterministicSignatureAlgorithm,
+    A::Size: RSASigningSize + RSASize<Modulus = [u8; K_LEN]>,
+{
     let em = A::emsa_encode::<K_LEN>(m_hash)?;
     let m = A::Size::limbs_from_be_bytes(&em);
-    let s = rsasp1::<A::Size>(sk.components(), &m)?;
+    let s = rsasp1::<A::Size>(components, &m)?;
     Ok(A::Size::be_bytes_from_limbs(&s))
 }
 

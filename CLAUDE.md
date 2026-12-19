@@ -346,6 +346,9 @@ when a piece of work teaches something the next one will need.
 - [key-encodings-in-pkix](docs/claude/lessons/key-encodings-in-pkix.md): before giving a key type
   a `PrivateKeyInfo` form, adding a key made of other keys, or reviewing a change that puts DER or
   a protocol layer under `crypto/`.
+- [any-private-key-stack](docs/claude/lessons/any-private-key-stack.md): before shrinking an
+  enum of keys or a constructor's frame, boxing a large value, or measuring an operation that
+  follows a larger one in the same massif run.
 
 Two rules from that work hold everywhere and are stated in QUALITY_AND_STYLE.md: a key is as strong as
 the material it was made from (never raise a strength label to pass a check; a weaker key goes through

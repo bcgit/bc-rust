@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 bouncycastle = { workspace = true, features = ["std"] }
+bouncycastle-pkix = { workspace = true, features = ["default"] }
 
 
 [[bin]]
@@ -154,3 +155,7 @@ path = "src/bench_slhdsa_mem_usage.rs"
 [[bin]]
 name = "bench_tss1_mem_usage"
 path = "src/bench_tss1_mem_usage.rs"
+
+[[bin]]
+name = "bench_any_private_key_mem_usage"
+path = "src/bench_any_private_key_mem_usage.rs"
