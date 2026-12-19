@@ -77,6 +77,30 @@ where
     out
 }
 
+/// A message over `content` with one signer that has no signed attributes.
+fn without_signed_attributes(
+    digest: &AlgorithmIdentifier<'_>,
+    algorithm: &AlgorithmIdentifier<'_>,
+    signature: &[u8],
+    content: &[u8],
+) -> Vec<u8> {
+    use common::{oid as oid_tlv, seq, set, tlv};
+    let der = |identifier: &AlgorithmIdentifier<'_>| {
+        let mut out = [0u8; 32];
+        encode_to_slice(identifier, &mut out).unwrap().to_vec()
+    };
+    let signer = seq(&[
+        &tlv(0x02, &[3]),
+        &tlv(0x80, &[0xAB; 20]),
+        &der(digest),
+        &der(algorithm),
+        &tlv(0x04, signature),
+    ]);
+    let encap = seq(&[&oid_tlv(oid::ID_DATA.as_bytes()), &tlv(0xA0, &tlv(0x04, content))]);
+    let signed = seq(&[&tlv(0x02, &[3]), &set(&[&der(digest)]), &encap, &set(&[&signer])]);
+    seq(&[&oid_tlv(oid::ID_SIGNED_DATA.as_bytes()), &tlv(0xA0, &signed)])
+}
+
 type Example = MLDSA65_ECDSA_P256_SHA512;
 const EXAMPLE_PK_LEN: usize = Example::PK_LEN;
 const EXAMPLE_SK_LEN: usize = Example::SK_LEN;
@@ -269,6 +293,29 @@ fn signer_and_verifier<A, D, const PK_LEN: usize, const SK_LEN: usize, const SIG
         signer_info.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &provider)
     };
     assert_eq!(other, Err(CMSError::DigestAlgorithmMismatch), "{name}");
+    // And without them, where the signature is over the content: a signer naming the
+    // pre-hash verifies, and one naming another digest is refused.
+    let signer = VariableLengthKeySigner::<A, _, SIG_LEN>::new(&sk, &mut DefaultRNG::default());
+    let over_content = signer.unwrap().sign(CONTENT).unwrap();
+    let another = if digest_algorithm == digest_identifier::<SHA256>().unwrap() {
+        digest_identifier::<SHA512>().unwrap()
+    } else {
+        digest_identifier::<SHA256>().unwrap()
+    };
+    for (digest, expected) in
+        [(&digest_algorithm, Ok(())), (&another, Err(CMSError::DigestAlgorithmMismatch))]
+    {
+        let message = without_signed_attributes(digest, &algorithm, &over_content, CONTENT);
+        let signed = ContentInfo::from_ber(&message, &mut []).unwrap().signed_data().unwrap();
+        let signer_info = signed.signers().next().unwrap().unwrap();
+        assert!(signer_info.signed_attrs.is_none(), "{name}");
+        assert_eq!(signed.verify_signer(&signer_info, &provider), expected, "{name}");
+    }
+    let message = without_signed_attributes(&digest_algorithm, &algorithm, &over_content, b"other");
+    let signed = ContentInfo::from_ber(&message, &mut []).unwrap().signed_data().unwrap();
+    let signer_info = signed.signers().next().unwrap().unwrap();
+    let refused = signed.verify_signer(&signer_info, &provider);
+    assert!(matches!(refused, Err(CMSError::Signature(_))), "{name}: {refused:?}");
     // RFC 10082 Section 3.4: the parameters "MUST be absent", and the identifier is the
     // algorithm's own, not another composite's.
     let own = <A as CompositeMLDSAAlgorithm>::ALGORITHM;

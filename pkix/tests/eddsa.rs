@@ -459,3 +459,84 @@ fn the_one_shot_signer_gathers_what_is_signed() {
     assert!(gathering.do_final_out(&mut untouched[..63]).is_err());
     assert_eq!(untouched, [0xA5u8; 64]);
 }
+
+/// A signed-data message over `content` with one signer that has no signed attributes.
+fn without_signed_attributes(
+    digest: &AlgorithmIdentifier<'_>,
+    signature_algorithm: OID<'static>,
+    signature: &[u8],
+    content: &[u8],
+) -> Vec<u8> {
+    use common::{seq, tlv};
+    let der = |identifier: &AlgorithmIdentifier<'_>| {
+        let mut out = [0u8; 32];
+        encode_to_slice(identifier, &mut out).unwrap().to_vec()
+    };
+    let oid_tlv = |oid: &OID<'_>| tlv(0x06, oid.as_bytes());
+    let cn = seq(&[&oid_tlv(&x509_oid::ID_AT_COMMON_NAME), &tlv(0x0C, b"CA")]);
+    let sid = seq(&[&seq(&[&tlv(0x31, &cn)]), &tlv(0x02, &[0x07])]);
+    let signer = seq(&[
+        &tlv(0x02, &[1]),
+        &sid,
+        &der(digest),
+        &der(&AlgorithmIdentifier::new(signature_algorithm)),
+        &tlv(0x04, signature),
+    ]);
+    let encap = seq(&[&oid_tlv(&oid::ID_DATA), &tlv(0xA0, &tlv(0x04, content))]);
+    let signed = seq(&[&tlv(0x02, &[1]), &tlv(0x31, &der(digest)), &encap, &tlv(0x31, &signer)]);
+    seq(&[&oid_tlv(&oid::ID_SIGNED_DATA), &tlv(0xA0, &signed)])
+}
+
+/// RFC 8419 Section 3.2, of a signer without signed attributes: "When signing with
+/// Ed25519, the digestAlgorithm MUST be id-sha512, and the algorithm parameters field MUST
+/// be absent. When signing with Ed448, the digestAlgorithm MUST be id-shake256, and the
+/// algorithm parameters field MUST be absent." The signature is over the content, and a
+/// signer naming another digest is refused. NULL parameters are read as absent for SHA-512,
+/// as `digest_as` reads them for any digest it is given, and refused for SHAKE256.
+#[test]
+fn a_signer_without_signed_attributes_names_the_algorithms_digest() {
+    const CONTENT: &[u8] = b"EdDSA over the content";
+    fn check<P: ContentVerifierProvider>(
+        provider: &P,
+        algorithm: OID<'static>,
+        signature: &[u8],
+        own: AlgorithmIdentifier<'static>,
+        other: AlgorithmIdentifier<'static>,
+        with_null_parameters: Result<(), CMSError>,
+    ) {
+        let named = own.clone();
+        let mut with_null = own.clone();
+        with_null.parameters = Some(AlgorithmParameters::Null(Null));
+        for (digest, expected) in [
+            (own, Ok(())),
+            (other, Err(CMSError::DigestAlgorithmMismatch)),
+            (with_null, with_null_parameters),
+        ] {
+            let der = without_signed_attributes(&digest, algorithm.clone(), signature, CONTENT);
+            let message = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
+            let signer = message.signers().next().unwrap().unwrap();
+            assert!(signer.signed_attrs.is_none());
+            assert_eq!(signer.digest_algorithm, digest);
+            assert_eq!(message.verify_signer(&signer, provider), expected, "{digest:?}");
+        }
+        // Over the content: another content is another message.
+        let der = without_signed_attributes(&named, algorithm, signature, b"other");
+        let message = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
+        let signer = message.signers().next().unwrap().unwrap();
+        let refused = message.verify_signer(&signer, provider);
+        assert!(matches!(refused, Err(CMSError::Signature(_))), "{refused:?}");
+    }
+
+    let (sha512, shake256) =
+        (digest_identifier::<SHA512>().unwrap(), digest_identifier::<SHAKE256>().unwrap());
+    assert!(shake256.parameters.is_none());
+    let (pk, sk) = Ed25519PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let signature = sk.sign_deterministic(CONTENT, ()).unwrap();
+    let provider = OneShotKeyVerifierProvider::new(&pk);
+    check(&provider, x509_oid::ID_ED25519, &signature, sha512.clone(), shake256.clone(), Ok(()));
+    let (pk, sk) = Ed448PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let signature = sk.sign_deterministic(CONTENT, &[]).unwrap();
+    let provider = OneShotKeyVerifierProvider::new(&pk);
+    let refused = Err(CMSError::DigestAlgorithmMismatch);
+    check(&provider, x509_oid::ID_ED448, &signature, shake256, sha512, refused);
+}
