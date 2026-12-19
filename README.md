@@ -29,11 +29,12 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md) and [our sponsorship page](https://www.bo
 
 # Docs and Benches
 
-During BETA, we're just publishing docs and benchmark results unofficially on github.
+During BETA, we're just publishing docs unofficially on github.
 
 Rust crate docs are available here: https://bcgit.github.io/bc-rust/bouncycastle/
 
-Benchmark data is available here: https://bcgit.github.io/bc-rust/benches/report/index.html
+The benchmarks are too slow for the hosted runners, so their results are not published: run them with
+`cargo bench --all`.
 
 A basic script that reports lines-of-code and some basic code quality metrics is available
 here: https://bcgit.github.io/bc-rust/code_stats.txt
@@ -82,14 +83,17 @@ This beta release includes the following cryptographic primitives:
 * Block ciphers (AES, ARIA, Camellia, SM4, Triple-DES) under the usual modes, including GCM, GCM-SIV, CCM, XTS and key
   wrap, plus ChaCha20-Poly1305 and Ascon
 * Signatures (Ed25519, Ed448, ML-DSA, SLH-DSA, ECDSA, SM2, RSA)
-* Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them; FrodoKEM)
+* Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them; FrodoKEM; the X25519MLKEM768 hybrid; SM2
+  encryption)
 * Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)
 
 and, in `bouncycastle-pkix`, the first of the formats built on them:
 
 * ASN.1 (BER and DER), with no allocator needed
-* X.509 certificates and CRLs, PKCS #8 and PKCS #10, and PEM
+* X.509 certificates and CRLs, with certification path validation and building (RFC 5280 Section 6)
+* PKCS #8, PKCS #10 and PKCS #12, and PEM
 * CMS signed, enveloped and authenticated-enveloped data
+* The Certificate Request Message Format (RFC 4211) and the Certificate Management Protocol (RFC 9810)
 * The Time-Stamp Protocol (RFC 3161) and the Evidence Record Syntax (RFC 4998)
 
 The alpha releases focused on the design of the public trait and error type system contained in the
@@ -102,7 +106,7 @@ parameters.)
 
 After that, we'll tackle in some kind of order (depending on public interest and funding):
 
-* The rest of PKIX (CMP and CRMF)
+* The rest of PKIX (OCSP)
 * TLS 1.3
 * C foreign function interface to link to openssl as a provider (rustle)
 * JWT & CWT
