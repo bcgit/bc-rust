@@ -1,19 +1,22 @@
 //! Known-answer tests against Project Wycheproof's `testvectors_v1/hmac_*_test.json` for every
-//! HMAC this library instantiates: SHA-224/256/384/512, SHA-512/224, SHA-512/256,
-//! SHA3-224/256/384/512 and SM3. (`hmac_sha1_test.json` has no counterpart here.)
+//! HMAC this library instantiates that has a file there: SHA-1, SHA-224/256/384/512,
+//! SHA-512/224, SHA-512/256, SHA3-224/256/384/512 and SM3.
 //!
 //! Requires the Wycheproof repository (https://github.com/C2SP/wycheproof), found as the test
 //! framework's `test_data_loaders` describes. If the files are absent the tests fail.
 //!
-//! Each file has a full-length-tag group and a truncated-tag group (half the output length). A
+//! Each file has full-length-tag groups and truncated-tag groups (half the output length). A
 //! full-length tag is checked through the key's `verify`. A truncated tag is the prefix of the
 //! full tag the key's `mac` gives; the verifier takes only the full length, so it has nothing to
 //! say about one.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
 use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MACVerificationKey};
-use bouncycastle_core_test_framework::test_data_loaders::{Value, hex_field, wycheproof_json};
+use bouncycastle_core_test_framework::test_data_loaders::{
+    Value, hex_field, wycheproof_json, wycheproof_number_of_tests,
+};
 use bouncycastle_digest::hmac::{HMACKey, HMACParams};
+use bouncycastle_digest::sha1::SHA1;
 use bouncycastle_digest::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use bouncycastle_digest::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_digest::sm3::SM3;
@@ -75,6 +78,12 @@ where
         full + truncated
     );
     assert!(full > 0 && truncated > 0 && invalid > 0, "{filename}: expected every kind of case");
+    assert_eq!(full + truncated, wycheproof_number_of_tests(&doc, filename), "{filename}");
+}
+
+#[test]
+fn wycheproof_hmac_sha1() {
+    run::<20, SHA1>("hmac_sha1_test.json", "HMACSHA1");
 }
 
 #[test]
