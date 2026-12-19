@@ -4,6 +4,7 @@
 
 * FrodoKEM -- `bouncycastle_pqc::frodokem` and `::frodokem_lowmemory`: the eight FrodoKEM-976 and FrodoKEM-1344 sets (salted and ephemeral, A from SHAKE128 or AES128) on the KEM roles, the low-memory form holding the private key as its seed and interoperating with the standard one; operations on secrets wipe their stack; the `frodokem*` CLI commands.
 * Composite ML-DSA -- `bouncycastle_hybrid::mldsa_composite`, RFC 10073's 18 pairings of ML-DSA with RSASSA-PSS, RSASSA-PKCS1-v1_5, ECDSA, Ed25519 or Ed448, one-shot, streaming and over a pre-hash, on the signature roles (the variable-length ones for all 18, the fixed-length ones for the eleven RSA and EdDSA pairings), with raw key encodings and keys generated through `KeyPairGenerator`; `pkix`'s `mldsa_composite` feature reads and writes the keys in RFC 10073's serializations, `SubjectPublicKeyInfo` and `PrivateKeyInfo`, and signs and verifies certificates and CMS signed-data (RFC 10082) with them; the `mldsa-composite` CLI command.
+* X25519MLKEM768 -- `bouncycastle_hybrid::x25519mlkem768`, the hybrid key exchange of TLS 1.3 (draft-ietf-tls-ecdhe-mlkem-05) as a KEM on the KEM roles: ML-KEM-768 with X25519, the shared secret handed back raw for the TLS key schedule.
 
 ## Minor features / bug fixes
 
