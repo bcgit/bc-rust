@@ -11,7 +11,7 @@ use bouncycastle_pkix::certpath::{
 use bouncycastle_pkix::operator::{ContentSigner, KeySigner, VerifierPolicy};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
 use bouncycastle_pkix::x509::{
-    AttributeTypeAndValue, BasicConstraints, CRLBuilder, CRLReason, Certificate,
+    AttributeTypeAndValue, BasicConstraints, CRLBuilder, CRLNumber, CRLReason, Certificate,
     CertificateBuilder, CertificateList, CertificatePolicies, Extension, ExtensionsBuilder,
     GeneralName, GeneralNames, GeneralSubtree, GeneralSubtrees, KeyUsage, MAX_RDN_ATTRIBUTES,
     NameBuilder, NameConstraints, PolicyInformation, PolicyMapping, PolicyMappings,
@@ -118,9 +118,13 @@ impl Entity {
     }
 
     /// A CRL of this entity's from `this_update` to 2036, listing the serial number and
-    /// revocation date of `revoked`, if any.
+    /// revocation date of `revoked`, if any, as superseded.
     fn crl_from(&self, this_update: Time, revoked: Option<(u8, Time)>) -> Vec<u8> {
-        let mut scratch = Vec::new();
+        let (mut scratch, mut entry_scratch) = (Vec::new(), Vec::new());
+        let superseded = ExtensionsBuilder::new_vec_backed(&mut entry_scratch)
+            .with_reason_code(CRLReason::Superseded)
+            .finish()
+            .unwrap();
         let issuer = NameBuilder::new_vec_backed(&mut scratch).with_common_name(self.name).finish();
         let serial = revoked.as_ref().map(|(serial, _)| [*serial]);
         let entries: Vec<_> = revoked
@@ -128,11 +132,73 @@ impl Entity {
             .zip(&serial)
             .map(|((_, date), serial)| {
                 RevokedCertificate::new(Int::new(serial).unwrap(), date.clone())
+                    .with_extensions(superseded.clone())
             })
             .collect();
         CRLBuilder::new(issuer.unwrap(), this_update)
             .with_next_update(year(2036))
             .with_revoked_certificates(SequenceOf::from_slice(&entries))
+            .sign(KeySigner::new(&self.sk, &mut DefaultRNG::default()).unwrap())
+            .unwrap()
+    }
+
+    /// A CRL of this entity's numbered `number`, from `dates.0` to `dates.1`: a delta CRL
+    /// to the one numbered `base`, if any, and otherwise complete. It lists the serial
+    /// number and revocation date of each of `listed`, with what the entry carries, and
+    /// has an extension nobody processes if `odd` says whether that is critical.
+    fn crl_numbered(
+        &self,
+        number: u8,
+        base: Option<u8>,
+        dates: (Time, Time),
+        listed: &[(u8, Time, Listed)],
+        odd: Option<bool>,
+    ) -> Vec<u8> {
+        let (mut scratch, mut extensions_scratch) = (Vec::new(), Vec::new());
+        let issuer = NameBuilder::new_vec_backed(&mut scratch).with_common_name(self.name).finish();
+        let (number, base) = ([number], base.map(|base| [base]));
+        let extensions = ExtensionsBuilder::new_vec_backed(&mut extensions_scratch)
+            .with_crl_number(&CRLNumber(Int::new(&number).unwrap()));
+        let extensions = match &base {
+            Some(base) => extensions.with_delta_crl_indicator(&CRLNumber(Int::new(base).unwrap())),
+            None => extensions,
+        };
+        let extensions = match odd {
+            Some(critical) => extensions.with_extension(&odd_extension(critical)),
+            None => extensions,
+        };
+        let serials: Vec<[u8; 1]> = listed.iter().map(|(serial, ..)| [*serial]).collect();
+        let mut scratches = vec![Vec::new(); listed.len()];
+        let entries: Vec<_> = listed
+            .iter()
+            .zip(serials.iter().zip(&mut scratches))
+            .map(|((_, date, carried), (serial, scratch))| {
+                let extensions = ExtensionsBuilder::new_vec_backed(scratch);
+                let extensions = match carried {
+                    Listed::Plain => extensions,
+                    Listed::For(reason) => extensions.with_reason_code(*reason),
+                    Listed::Odd(critical) => extensions.with_extension(&odd_extension(*critical)),
+                    Listed::Encoded(tag, code) => {
+                        let value = [*tag, 0x01, *code];
+                        extensions.with_extension(&Extension::new(
+                            oid::ID_CE_CRL_REASONS,
+                            false,
+                            &value,
+                        ))
+                    }
+                };
+                let entry = RevokedCertificate::new(Int::new(serial).unwrap(), date.clone());
+                // An empty list is not an extensions field: the entry then has none.
+                match extensions.finish() {
+                    Ok(extensions) => entry.with_extensions(extensions),
+                    Err(_) => entry,
+                }
+            })
+            .collect();
+        CRLBuilder::new(issuer.unwrap(), dates.0)
+            .with_next_update(dates.1)
+            .with_revoked_certificates(SequenceOf::from_slice(&entries))
+            .with_extensions(extensions.finish().unwrap())
             .sign(KeySigner::new(&self.sk, &mut DefaultRNG::default()).unwrap())
             .unwrap()
     }
@@ -164,6 +230,25 @@ impl Entity {
             .sign(KeySigner::new(&self.sk, &mut rng).unwrap())
             .unwrap()
     }
+}
+
+/// What an entry of a CRL made by [`Entity::crl_numbered`] carries.
+#[derive(Clone, Copy)]
+enum Listed {
+    /// Nothing.
+    Plain,
+    /// The reason code.
+    For(CRLReason),
+    /// A reason code that is this tag and this octet.
+    Encoded(u8, u8),
+    /// An extension nobody processes, critical or not.
+    Odd(bool),
+}
+
+/// An extension nobody processes.
+fn odd_extension(critical: bool) -> Extension<'static> {
+    let private = OID::new(&[0x2B, 0x06, 0x01, 0x04, 0x01, 0x83, 0x08, 0x01]).unwrap();
+    Extension::new(private, critical, &[0x05, 0x00])
 }
 
 /// `name` with an `organizationalUnitName` for each of `units`, sixteen to a relative
@@ -867,8 +952,8 @@ fn crl_dates_and_order() {
     let root_crl_too_old = (CertPathReason::UndeterminedRevocationStatus, 1);
     assert_eq!(within(chain.ca.crl_dated(&[], 2026, Some(2036), 2026), short), root_crl_too_old);
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[], 2028, Some(2036), 2026)])), undetermined);
-    // An entry dated a year after the date does not revoke yet; one dated at it does.
-    assert!(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2028)]).is_ok());
+    // An entry with no reason code revokes whatever its date.
+    assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2028)])), revoked);
     assert_eq!(refusal(validate(&[chain.ca.crl_dated(&[3], 2026, Some(2036), 2027)])), revoked);
     // A CRL that lists the certificate is found on either side of one that does not.
     let listing = chain.ca.crl(&[3]);
@@ -916,9 +1001,10 @@ fn a_crl_is_used_from_fifteen_minutes_before_its_this_update() {
 
     // A CRL used ahead of its date does not clear what it lists: the end entity, revoked a
     // minute before the CRL was made, is revoked at every date the CRL is used at, and an
-    // entry dated more than 15 minutes after the date does not revoke yet.
+    // entry dated more than 15 minutes after the date, for a reason that revokes from the
+    // entry's date, does not revoke yet.
     let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
-    let revoked = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
+    let revoked = (CertPathReason::Revoked(CRLReason::Superseded), 0);
     let listing =
         |date: Time, revocation: Time| validate_listing(date, at(12, 5, 0), Some((3, revocation)));
     assert_eq!(refusal(listing(at(11, 49, 59), at(12, 4, 0))), undetermined);
@@ -927,6 +1013,392 @@ fn a_crl_is_used_from_fifteen_minutes_before_its_this_update() {
     }
     assert_eq!(refusal(listing(at(11, 50, 0), at(12, 5, 0))), revoked);
     assert!(listing(at(11, 50, 0), at(12, 5, 1)).is_ok());
+}
+
+/// A delta CRL's entry that removes a certificate from the complete CRL, where it is on
+/// hold, does so from the entry's date and not before it; an entry that revokes from its
+/// date does from 15 minutes before it, as on a complete CRL. A delta CRL that is not current is
+/// not applied, and the complete CRL then stands alone: with what it holds, and without
+/// what only the delta CRL lists.
+#[test]
+fn a_delta_crl_lifts_a_hold_from_the_removals_date() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
+    let root_crl = chain.root.crl_from(at(11, 40, 0), None);
+    let validate_with = |ca_crls: &[&Vec<u8>], use_deltas: bool, max_crl_age: Option<Duration>| {
+        let mut crls = vec![CertificateList::from_der(&root_crl).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, at(12, 0, 0))
+            .with_crls(&crls)
+            .with_use_deltas(use_deltas)
+            .with_max_crl_age(max_crl_age);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let validate =
+        |complete: &Vec<u8>, delta: &Vec<u8>| validate_with(&[complete, delta], true, None);
+    let on_hold = (CertPathReason::Revoked(CRLReason::CertificateHold), 0);
+    let superseded = (CertPathReason::Revoked(CRLReason::Superseded), 0);
+    let hold = (3, at(10, 0, 0), Listed::For(CRLReason::CertificateHold));
+    let holding = chain.ca.crl_numbered(1, None, (at(11, 40, 0), year(2036)), &[hold], None);
+    let clean = chain.ca.crl_numbered(1, None, (at(11, 40, 0), year(2036)), &[], None);
+    let delta = |dates: (Time, Time), date: Time, reason: CRLReason| {
+        chain.ca.crl_numbered(2, Some(1), dates, &[(3, date, Listed::For(reason))], None)
+    };
+    let current = || (at(11, 50, 0), year(2036));
+    let removing = |date: Time| delta(current(), date, CRLReason::RemoveFromCRL);
+    let revoking = |date: Time| delta(current(), date, CRLReason::Superseded);
+
+    assert_eq!(refusal(validate_with(&[&holding], true, None)), on_hold);
+    assert!(validate_with(&[&clean], true, None).is_ok());
+    // The removal lifts the hold at its date and after, not a second before.
+    for date in [at(11, 55, 0), at(12, 0, 0)] {
+        assert!(validate(&holding, &removing(date.clone())).is_ok(), "{date:?}");
+        // The delta CRL on either side of the complete one, and not applied when deltas
+        // are not used.
+        assert!(validate_with(&[&removing(date.clone()), &holding], true, None).is_ok());
+        assert_eq!(refusal(validate_with(&[&holding, &removing(date)], false, None)), on_hold);
+    }
+    for date in [at(12, 0, 1), at(12, 15, 0), at(12, 15, 1)] {
+        assert_eq!(refusal(validate(&holding, &removing(date.clone()))), on_hold, "{date:?}");
+    }
+    // A revocation on the delta CRL is in force from 15 minutes before its date.
+    for date in [at(11, 55, 0), at(12, 0, 1), at(12, 15, 0)] {
+        assert_eq!(refusal(validate(&clean, &revoking(date.clone()))), superseded, "{date:?}");
+        assert_eq!(refusal(validate(&holding, &revoking(date))), superseded);
+    }
+    assert!(validate(&clean, &revoking(at(12, 15, 1))).is_ok());
+    assert_eq!(refusal(validate(&holding, &revoking(at(12, 15, 1)))), on_hold);
+    assert!(validate_with(&[&clean, &revoking(at(11, 55, 0))], false, None).is_ok());
+
+    // A delta CRL is applied until its next update, from 15 minutes before its
+    // thisUpdate, and while no older than the greatest CRL age.
+    let (removal, revocation) = (CRLReason::RemoveFromCRL, CRLReason::Superseded);
+    let minutes = |minutes: u64, seconds: u64| Some(Duration::from_secs(minutes * 60 + seconds));
+    let applied = [
+        ((at(11, 50, 0), at(12, 0, 0)), None),
+        ((at(12, 15, 0), year(2036)), None),
+        // Issued before the complete CRL, so that it is the older of the two.
+        ((at(11, 30, 0), year(2036)), minutes(30, 0)),
+    ];
+    for (dates, max_crl_age) in applied {
+        let lifts = delta(dates.clone(), at(11, 55, 0), removal);
+        assert!(validate_with(&[&holding, &lifts], true, max_crl_age).is_ok(), "{dates:?}");
+        let revokes = delta(dates.clone(), at(11, 55, 0), revocation);
+        let validated = validate_with(&[&clean, &revokes], true, max_crl_age);
+        assert_eq!(refusal(validated), superseded, "{dates:?}");
+    }
+    let not_applied = [
+        ((at(11, 50, 0), at(11, 59, 59)), None),
+        ((at(12, 15, 1), year(2036)), None),
+        ((at(11, 30, 0), year(2036)), minutes(29, 59)),
+    ];
+    for (dates, max_crl_age) in not_applied {
+        let lifts = delta(dates.clone(), at(11, 55, 0), removal);
+        let validated = validate_with(&[&holding, &lifts], true, max_crl_age);
+        assert_eq!(refusal(validated), on_hold, "{dates:?}");
+        let revokes = delta(dates.clone(), at(11, 55, 0), revocation);
+        assert!(validate_with(&[&clean, &revokes], true, max_crl_age).is_ok(), "{dates:?}");
+    }
+}
+
+/// Of a CRL's entries for a certificate, the first that is in force is its status; one
+/// that is not yet does not end the search. The reason of an entry is read when the
+/// entry is the certificate's: a code that is no reason is unspecified, and a CRL where
+/// it is not a code says nothing.
+#[test]
+fn the_first_entry_in_force_is_the_certificates_status() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
+    let root_crl = chain.root.crl_from(at(11, 40, 0), None);
+    let validate = |ca_crls: &[&Vec<u8>]| {
+        let mut crls = vec![CertificateList::from_der(&root_crl).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, at(12, 0, 0)).with_crls(&crls);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let complete = |listed: &[(u8, Time, Listed)]| {
+        chain.ca.crl_numbered(1, None, (at(11, 40, 0), year(2036)), listed, None)
+    };
+    let delta = |listed: &[(u8, Time, Listed)]| {
+        chain.ca.crl_numbered(2, Some(1), (at(11, 50, 0), year(2036)), listed, None)
+    };
+    let on_hold = (CertPathReason::Revoked(CRLReason::CertificateHold), 0);
+    let superseded = (CertPathReason::Revoked(CRLReason::Superseded), 0);
+    let unspecified = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
+    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
+    let hold = (3, at(10, 0, 0), Listed::For(CRLReason::CertificateHold));
+    let (removal, revocation) =
+        (Listed::For(CRLReason::RemoveFromCRL), Listed::For(CRLReason::Superseded));
+
+    let holding = complete(std::slice::from_ref(&hold));
+
+    // The certificate twice on the delta CRL: the entry dated ahead is passed over for
+    // the one in force, whichever of the two removes it.
+    let listed = [(3, at(12, 0, 1), removal), (3, at(11, 55, 0), revocation)];
+    assert_eq!(refusal(validate(&[&holding, &delta(&listed)])), superseded);
+    let listed = [(3, at(12, 15, 1), revocation), (3, at(11, 55, 0), removal)];
+    assert!(validate(&[&holding, &delta(&listed)]).is_ok());
+    // And of two in force, the first.
+    let listed = [(3, at(11, 55, 0), removal), (3, at(11, 56, 0), revocation)];
+    assert!(validate(&[&holding, &delta(&listed)]).is_ok());
+
+    // Another certificate's entry is not read for its reason: here an INTEGER.
+    let malformed = Listed::Encoded(0x02, 1);
+    let other = (9, at(10, 0, 0), malformed);
+    assert!(validate(&[&complete(std::slice::from_ref(&other))]).is_ok());
+    assert_eq!(refusal(validate(&[&complete(&[other.clone(), hold.clone()])])), on_hold);
+    assert_eq!(refusal(validate(&[&complete(&[hold.clone(), other])])), on_hold);
+    // The certificate's is, in force yet or not, and the CRL is then not used; nor is the
+    // complete CRL of a delta CRL where it is.
+    let clean = complete(&[]);
+    for date in [at(10, 0, 0), at(13, 0, 0)] {
+        let bad = [(3, date.clone(), malformed)];
+        assert_eq!(refusal(validate(&[&complete(&bad)])), undetermined);
+        assert_eq!(refusal(validate(&[&clean, &delta(&bad)])), undetermined);
+        // Not after an entry that has settled the status.
+        let settled = [hold.clone(), bad[0].clone()];
+        assert_eq!(refusal(validate(&[&complete(&settled)])), on_hold);
+
+        // A code that is no reason revokes as unspecified, whatever the entry's date, and
+        // is not passed over for an older CRL the certificate is not on.
+        for code in [7, 11, 0x7F, 0xFF] {
+            let unknown = [(3, date.clone(), Listed::Encoded(0x0A, code))];
+            let newer = chain.ca.crl_numbered(2, None, (at(11, 50, 0), year(2036)), &unknown, None);
+            assert_eq!(refusal(validate(&[&complete(&unknown)])), unspecified, "{code}");
+            assert_eq!(refusal(validate(&[&clean, &delta(&unknown)])), unspecified, "{code}");
+            assert_eq!(refusal(validate(&[&newer, &clean])), unspecified, "{code}");
+            assert_eq!(refusal(validate(&[&clean, &newer])), unspecified, "{code}");
+        }
+    }
+}
+
+/// An entry for unspecified, keyCompromise, cACompromise or aACompromise revokes whatever
+/// its date, as one with no reason code does, on a complete CRL and on a delta CRL; one
+/// for another reason revokes from 15 minutes before its date.
+#[test]
+fn a_compromise_revokes_whatever_the_entrys_date() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
+    let root_crl = chain.root.crl_from(at(11, 40, 0), None);
+    let validate = |ca_crls: &[&Vec<u8>]| {
+        let mut crls = vec![CertificateList::from_der(&root_crl).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, at(12, 0, 0)).with_crls(&crls);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let complete = |listed: &[(u8, Time, Listed)]| {
+        chain.ca.crl_numbered(1, None, (at(11, 40, 0), year(2036)), listed, None)
+    };
+    let delta = |listed: &[(u8, Time, Listed)]| {
+        chain.ca.crl_numbered(2, Some(1), (at(11, 50, 0), year(2036)), listed, None)
+    };
+    // What each lists the certificate with, on the complete CRL and then on the delta CRL.
+    let status = |date: Time, carried: Listed| {
+        let listed = [(3, date, carried)];
+        [validate(&[&complete(&listed)]), validate(&[&complete(&[]), &delta(&listed)])]
+    };
+    let whatever_the_date = [
+        CRLReason::Unspecified,
+        CRLReason::KeyCompromise,
+        CRLReason::CACompromise,
+        CRLReason::AACompromise,
+    ];
+    let later = [at(11, 55, 0), at(12, 0, 1), at(12, 15, 1), at(12, 16, 0), year(2028)];
+    for date in later {
+        for reason in whatever_the_date {
+            for validated in status(date.clone(), Listed::For(reason)) {
+                let revoked = (CertPathReason::Revoked(reason), 0);
+                assert_eq!(refusal(validated), revoked, "{reason:?} {date:?}");
+            }
+        }
+        for validated in status(date.clone(), Listed::Plain) {
+            let revoked = (CertPathReason::Revoked(CRLReason::Unspecified), 0);
+            assert_eq!(refusal(validated), revoked, "{date:?}");
+        }
+    }
+    let from_its_date = [
+        CRLReason::AffiliationChanged,
+        CRLReason::Superseded,
+        CRLReason::CessationOfOperation,
+        CRLReason::CertificateHold,
+        CRLReason::PrivilegeWithdrawn,
+    ];
+    for reason in from_its_date {
+        for date in [at(11, 55, 0), at(12, 0, 1), at(12, 15, 0)] {
+            for validated in status(date.clone(), Listed::For(reason)) {
+                let revoked = (CertPathReason::Revoked(reason), 0);
+                assert_eq!(refusal(validated), revoked, "{reason:?} {date:?}");
+            }
+        }
+        for date in [at(12, 15, 1), at(12, 16, 0), year(2028)] {
+            for validated in status(date.clone(), Listed::For(reason)) {
+                assert!(validated.is_ok(), "{reason:?} {date:?}");
+            }
+        }
+    }
+}
+
+/// A delta CRL that would be applied and has a critical extension that is not processed,
+/// its own or an entry's, may list the certificate and cannot be read: its complete CRL
+/// is then not used either. One that is not applied, being out of date or deltas not
+/// being used, changes nothing, and another complete CRL of the issuer still answers.
+#[test]
+fn a_delta_crl_that_cannot_be_processed_keeps_its_complete_crl_from_use() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
+    let root_crl = chain.root.crl_from(at(11, 40, 0), None);
+    let validate_with = |ca_crls: &[&Vec<u8>], use_deltas: bool| {
+        let mut crls = vec![CertificateList::from_der(&root_crl).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, at(12, 0, 0))
+            .with_crls(&crls)
+            .with_use_deltas(use_deltas);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let validate = |ca_crls: &[&Vec<u8>]| validate_with(ca_crls, true);
+    let complete = |listed: &[(u8, Time, Listed)]| {
+        chain.ca.crl_numbered(1, None, (at(11, 40, 0), year(2036)), listed, None)
+    };
+    let current = || (at(11, 50, 0), year(2036));
+    let stale = || (at(11, 50, 0), at(11, 59, 59));
+    let delta = |dates: (Time, Time), listed: &[(u8, Time, Listed)], odd: Option<bool>| {
+        chain.ca.crl_numbered(2, Some(1), dates, listed, odd)
+    };
+    let superseded = (CertPathReason::Revoked(CRLReason::Superseded), 0);
+    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
+    let clean = complete(&[]);
+    let revocation = (3, at(11, 55, 0), Listed::For(CRLReason::Superseded));
+    let other = |critical: bool| (9, at(11, 55, 0), Listed::Odd(critical));
+
+    // The delta CRL revokes the certificate, with nothing odd or nothing critical.
+    let revoking = [
+        delta(current(), std::slice::from_ref(&revocation), None),
+        delta(current(), std::slice::from_ref(&revocation), Some(false)),
+        delta(current(), &[revocation.clone(), other(false)], None),
+        delta(current(), &[other(false), revocation.clone()], None),
+    ];
+    for delta in &revoking {
+        assert_eq!(refusal(validate(&[&clean, delta])), superseded);
+        assert_eq!(refusal(validate(&[delta, &clean])), superseded);
+    }
+    // With a critical extension of the CRL's, or of an entry's, the certificate's or
+    // another's and before the certificate's or after it, neither CRL is used.
+    let unprocessed = [
+        delta(current(), std::slice::from_ref(&revocation), Some(true)),
+        delta(current(), &[], Some(true)),
+        delta(current(), &[revocation.clone(), other(true)], None),
+        delta(current(), &[other(true), revocation.clone()], None),
+        delta(current(), &[(3, at(11, 55, 0), Listed::Odd(true))], None),
+        delta(current(), &[other(true)], None),
+    ];
+    for (i, delta) in unprocessed.iter().enumerate() {
+        assert_eq!(refusal(validate(&[&clean, delta])), undetermined, "{i}");
+        assert_eq!(refusal(validate(&[delta, &clean])), undetermined, "{i}");
+        // Not applied, it is not read; and a complete CRL it is not a delta CRL to, having
+        // no number, answers alone.
+        assert!(validate_with(&[&clean, delta], false).is_ok(), "{i}");
+        let unnumbered = chain.ca.crl_from(at(11, 40, 0), None);
+        assert!(validate(&[&clean, delta, &unnumbered]).is_ok(), "{i}");
+    }
+    // Out of date, a delta CRL is not applied, whatever it holds.
+    let out_of_date = [
+        delta(stale(), std::slice::from_ref(&revocation), Some(true)),
+        delta(stale(), &[revocation, other(true)], None),
+    ];
+    for delta in &out_of_date {
+        assert!(validate(&[&clean, delta]).is_ok());
+    }
+}
+
+/// The delta CRL applied is the highest numbered that the complete CRL's key signed. One
+/// in the issuer's name under another key is passed over, whatever it holds and whatever
+/// its number; of two the issuer signed the later is the one read, so that it is the one
+/// that must be processable.
+#[test]
+fn the_delta_crl_applied_is_the_latest_the_issuer_signed() {
+    let chain = Chain::new();
+    let root = Certificate::from_der(&chain.root_der).unwrap();
+    let path = [
+        Certificate::from_der(&chain.ee_der).unwrap(),
+        Certificate::from_der(&chain.ca_der).unwrap(),
+    ];
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let at = |hour, minute, second| Time::new(2027, 6, 15, hour, minute, second).unwrap();
+    let root_crl = chain.root.crl_from(at(11, 40, 0), None);
+    let validate = |ca_crls: &[&Vec<u8>]| {
+        let mut crls = vec![CertificateList::from_der(&root_crl).unwrap()];
+        crls.extend(ca_crls.iter().map(|der| CertificateList::from_der(der).unwrap()));
+        let params = PKIXParameters::new(&anchors, at(12, 0, 0)).with_crls(&crls);
+        CertPathValidator::new().validate(&CertPath::new(&path), &params).map(|_| ())
+    };
+    let either_order =
+        |a: &Vec<u8>, b: &Vec<u8>, c: &Vec<u8>| [validate(&[a, b, c]), validate(&[a, c, b])];
+    let complete = |listed: &[(u8, Time, Listed)]| {
+        chain.ca.crl_numbered(1, None, (at(11, 40, 0), year(2036)), listed, None)
+    };
+    let delta_of = |issuer: &Entity, number, listed: &[(u8, Time, Listed)], odd| {
+        issuer.crl_numbered(number, Some(1), (at(11, 50, 0), year(2036)), listed, odd)
+    };
+    let delta =
+        |number, listed: &[(u8, Time, Listed)], odd| delta_of(&chain.ca, number, listed, odd);
+    let on_hold = (CertPathReason::Revoked(CRLReason::CertificateHold), 0);
+    let superseded = (CertPathReason::Revoked(CRLReason::Superseded), 0);
+    let undetermined = (CertPathReason::UndeterminedRevocationStatus, 0);
+    let clean = complete(&[]);
+    let holding = complete(&[(3, at(10, 0, 0), Listed::For(CRLReason::CertificateHold))]);
+    let revocation = [(3, at(11, 55, 0), Listed::For(CRLReason::Superseded))];
+    let removal = [(3, at(11, 55, 0), Listed::For(CRLReason::RemoveFromCRL))];
+
+    // Another key's delta CRL in the CA's name does not make the pair unusable, revoke,
+    // lift a hold, or displace the CA's own by a higher number.
+    let other = Entity::new(chain.ca.name);
+    assert!(validate(&[&clean, &delta_of(&other, 2, &[], Some(true))]).is_ok());
+    assert!(validate(&[&clean, &delta_of(&other, 2, &revocation, None)]).is_ok());
+    assert_eq!(refusal(validate(&[&holding, &delta_of(&other, 2, &removal, None)])), on_hold);
+    assert!(validate(&[&holding, &delta(2, &removal, None)]).is_ok());
+    let revoking = delta(2, &revocation, None);
+    for forged in [delta_of(&other, 3, &[], None), delta_of(&other, 3, &[], Some(true))] {
+        for validated in either_order(&clean, &revoking, &forged) {
+            assert_eq!(refusal(validated), superseded);
+        }
+    }
+
+    // Of the CA's own, the later: unprocessable, neither CRL is used, and the earlier is
+    // not read in its place; processable, an unprocessable earlier one does not matter.
+    for validated in either_order(&clean, &revoking, &delta(3, &[], Some(true))) {
+        assert_eq!(refusal(validated), undetermined);
+    }
+    let unprocessed = delta(2, &[], Some(true));
+    for validated in either_order(&clean, &unprocessed, &delta(3, &revocation, None)) {
+        assert_eq!(refusal(validated), superseded);
+    }
+    for validated in either_order(&clean, &unprocessed, &delta(3, &[], None)) {
+        assert!(validated.is_ok());
+    }
 }
 
 /// The greatest CRL age holds for the path of a CRL's signer too: a CRL of the CA's signed

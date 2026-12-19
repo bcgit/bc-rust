@@ -140,7 +140,11 @@
 //!   CRLs.
 //! - **Revocation is only as good as the CRLs given.** A CRL is used from 15 minutes
 //!   before its `thisUpdate`, which allows for its issuer's clock running ahead, until its
-//!   `nextUpdate`, and its entries revoke from as long before their dates. An older CRL
+//!   `nextUpdate`. As in bc-java, an entry with no reason code or an unknown one, or with
+//!   unspecified, keyCompromise, cACompromise or aACompromise, revokes whatever its revocation date,
+//!   so a validation at a past date refuses a certificate that was revoked after it; an
+//!   entry for another reason revokes from 15 minutes before its date, and one that
+//!   removes a certificate from hold does so from its date. An older CRL
 //!   that is still within its dates hides a later revocation unless the later CRL is given
 //!   too, and
 //!   [`with_max_crl_age`](PKIXParameters::with_max_crl_age) bounds how old one may be; a

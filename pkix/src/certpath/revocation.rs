@@ -3,6 +3,7 @@
 use core::cell::Cell;
 
 use crate::PKIXError;
+use crate::asn1::Enumerated;
 use crate::certpath::builder;
 use crate::certpath::error::CertPathReason;
 use crate::certpath::names::{
@@ -144,8 +145,14 @@ fn number_bytes<'n>(number: &CRLNumber<'n>) -> (usize, &'n [u8]) {
 /// if it is. On an indirect CRL an entry is for the issuer its certificate issuer extension
 /// names, and without one (Section 5.3.3) "the certificate issuer defaults to the CRL
 /// issuer" on the first entry and "is the same as that for the preceding entry" after it.
-/// An entry whose revocation date is more than [`MAX_CLOCK_SKEW_SECONDS`] after `date`
-/// does not list the certificate yet.
+///
+/// Section 6.3.3 has no test of an entry's date; this one is bc-java's
+/// (`PKIXCRLValidator.isRevocationEffective`). An entry for unspecified, which one with
+/// no reason code or an unknown one is, keyCompromise, cACompromise or aACompromise lists the certificate
+/// whatever its revocation date: the key was not to be trusted before it either. One for
+/// another reason does not yet when that date is more than [`MAX_CLOCK_SKEW_SECONDS`]
+/// after `date`, and one that removes the certificate from the CRL does not until its
+/// date: with the allowance, an issuer's fast clock would lift a hold early.
 fn lookup(
     crl: &CertificateList<'_>,
     certificate: &Certificate<'_>,
@@ -171,22 +178,43 @@ fn lookup(
                 }
             }
         }
-        let listed = of_issuer
-            && entry.user_certificate.as_bytes() == serial_number
-            && seconds(&entry.revocation_date) <= seconds(date) + MAX_CLOCK_SKEW_SECONDS;
-        if status.is_none() && listed {
+        let of_certificate = of_issuer && entry.user_certificate.as_bytes() == serial_number;
+        if status.is_none() && of_certificate {
             let reason = match extensions {
-                Some(extensions) => extensions.reason_code()?,
+                Some(extensions) => extensions.get(&ID_CE_CRL_REASONS)?,
                 None => None,
             };
-            status = Some(reason.unwrap_or(CRLReason::Unspecified));
+            // A code that is no CRLReason revokes too (Section 5.3.1: all but removeFromCRL
+            // "indicate that the specified certificate should be considered revoked"), as
+            // unspecified, which is bc-java's reading; one that is not an ENUMERATED is an
+            // error.
+            let reason = match reason {
+                Some(extension) => {
+                    extension.value::<Enumerated<'_>>()?;
+                    extension.value().unwrap_or(CRLReason::Unspecified)
+                }
+                None => CRLReason::Unspecified,
+            };
+            let age = seconds(date) - seconds(&entry.revocation_date);
+            let in_force = match reason {
+                CRLReason::Unspecified
+                | CRLReason::KeyCompromise
+                | CRLReason::CACompromise
+                | CRLReason::AACompromise => true,
+                CRLReason::RemoveFromCRL => age >= 0,
+                _ => age >= -MAX_CLOCK_SKEW_SECONDS,
+            };
+            if in_force {
+                status = Some(reason);
+            }
         }
     }
     Ok(Some(status))
 }
 
-/// How far after the date a CRL's `thisUpdate`, and an entry's revocation date, may be:
-/// 15 minutes, for an issuer whose clock runs ahead of the caller's.
+/// How far after the date a CRL's `thisUpdate`, and the revocation date of an entry that
+/// revokes from its date, may be: 15 minutes, for an issuer whose clock runs ahead of the
+/// caller's.
 const MAX_CLOCK_SKEW_SECONDS: i64 = 15 * 60;
 
 /// The seconds to `time` from a fixed day before any [`Time`], in the proleptic Gregorian
@@ -204,23 +232,31 @@ fn seconds(time: &Time) -> i64 {
 }
 
 /// Whether the CRL can be used under `params` at all: every critical extension is
-/// processed here, it was issued by the date or within [`MAX_CLOCK_SKEW_SECONDS`] after
-/// and no more than the parameters' greatest CRL age before it, and its next update has
-/// not passed (Section 6.3.3 (a): past it a CRL is to be replaced, and nothing is fetched
-/// here). One with no next update, which Section 5.1.2.5 requires of a CRL issuer ("the
-/// behavior of clients processing CRLs that omit nextUpdate is not specified by this
-/// profile"), is current only under a greatest age, there being nothing else to bound it.
+/// processed here and it is in date.
 fn is_current(
     crl: &CertificateList<'_>,
     params: &PKIXParameters<'_, '_>,
 ) -> Result<bool, PKIXError> {
+    Ok(is_processed(crl)? && is_in_date(crl, params))
+}
+
+/// Whether every critical extension of the CRL is processed here (Section 5.2).
+fn is_processed(crl: &CertificateList<'_>) -> Result<bool, PKIXError> {
+    Ok(match &crl.tbs().crl_extensions {
+        Some(extensions) => extensions.unrecognized_critical(&CRL_EXTENSIONS)?.is_none(),
+        None => true,
+    })
+}
+
+/// Whether the CRL was issued by the date or within [`MAX_CLOCK_SKEW_SECONDS`] after
+/// and no more than the parameters' greatest CRL age before it, and its next update has
+/// not passed (Section 6.3.3 (a): past it a CRL is to be replaced, and nothing is fetched
+/// here). One with no next update, which Section 5.1.2.5 requires of a CRL issuer ("the
+/// behavior of clients processing CRLs that omit nextUpdate is not specified by this
+/// profile"), is in date only under a greatest age, there being nothing else to bound it.
+fn is_in_date(crl: &CertificateList<'_>, params: &PKIXParameters<'_, '_>) -> bool {
     let date = &params.date;
     let list = crl.tbs();
-    if let Some(extensions) = &list.crl_extensions
-        && extensions.unrecognized_critical(&CRL_EXTENSIONS)?.is_some()
-    {
-        return Ok(false);
-    }
     let age = seconds(date) - seconds(&list.this_update);
     let young_enough = params
         .max_crl_age
@@ -229,13 +265,15 @@ fn is_current(
         Some(next) => date.fields() <= next.fields(),
         None => params.max_crl_age.is_some(),
     };
-    Ok(age >= -MAX_CLOCK_SKEW_SECONDS && young_enough && not_superseded)
+    age >= -MAX_CLOCK_SKEW_SECONDS && young_enough && not_superseded
 }
 
 /// The delta CRL among the parameters' that brings `complete` furthest up to date: one
 /// that Section 5.2.4's four conditions allow to be combined with it, whose authority key
 /// identifier is the same (Section 6.3.3 (c) (3)) and which `key`, the complete CRL's,
-/// signed (Section 6.3.3 (h): "using the public key validated in step (f)").
+/// signed (Section 6.3.3 (h): "using the public key validated in step (f)"). A delta
+/// CRL that is out of date is passed over, and so not applied; whether the critical
+/// extensions of the one returned are processed is the caller's to ask.
 fn delta_for<'c, 'a>(
     complete: &CertificateList<'a>,
     key: &SubjectPublicKeyInfo<'a>,
@@ -261,7 +299,7 @@ fn delta_for<'c, 'a>(
                     == authority
                 && number_bytes(&number) >= number_bytes(&base)
                 && number_bytes(&number) < number_bytes(&delta_number);
-            Ok((same && is_current(delta, chain.params)?).then_some(delta_number))
+            Ok((same && is_in_date(delta, chain.params)).then_some(delta_number))
         };
         let Ok(Some(delta_number)) = combines() else { continue };
         let later =
@@ -422,12 +460,20 @@ fn examine<'a>(
     let Some(key) = chain.signer_of(crl, crl_issuer.is_some()) else {
         return Ok(Finding::Unusable);
     };
-    // (c), (h) and (i): the delta CRL first, when one is given and they are applied.
+    // (c), (h) and (i): the delta CRL first, when one is given and they are applied. One
+    // with a critical extension that is not processed, its own or an entry's, may list the
+    // certificate and cannot be read, so the complete CRL is not used without it
+    // (Sections 5.2 and 5.3: the application "MUST NOT use that CRL").
     let mut status = None;
     if chain.params.use_deltas
         && let Some(delta) = delta_for(crl, &key, chain)?
-        && let Some(listed) = lookup(delta, certificate, indirect, &chain.params.date)?
     {
+        if !is_processed(delta)? {
+            return Ok(Finding::Unusable);
+        }
+        let Some(listed) = lookup(delta, certificate, indirect, &chain.params.date)? else {
+            return Ok(Finding::Unusable);
+        };
         status = listed;
     }
     // (j): "If (cert_status is UNREVOKED), then search for the certificate on the

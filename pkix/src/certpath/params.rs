@@ -184,7 +184,10 @@ pub struct PKIXParameters<'s, 'a> {
 
 impl<'s, 'a> PKIXParameters<'s, 'a> {
     /// Parameters for validation at `date` under any of `trust_anchors`. There is no clock
-    /// here: the date is the caller's, the current one or one in the past.
+    /// here: the date is the caller's, the current one or one in the past. At a past date a
+    /// certificate that the CRLs given list with no reason, or for a compromise, is refused
+    /// though it was revoked after that date (see the [module](crate::certpath)'s Security
+    /// Considerations).
     pub const fn new(trust_anchors: &'s [TrustAnchor<'a>], date: Time) -> Self {
         PKIXParameters {
             trust_anchors,
