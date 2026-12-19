@@ -356,6 +356,9 @@ when a piece of work teaches something the next one will need.
 - [any-private-key-stack](docs/claude/lessons/any-private-key-stack.md): before shrinking an
   enum of keys or a constructor's frame, boxing a large value, or measuring an operation that
   follows a larger one in the same massif run.
+- [mlkem-stack-wipes](docs/claude/lessons/mlkem-stack-wipes.md): before sizing or measuring a
+  stack wipe, building a measuring variant of a library, or changing a wipe that runs under
+  another: the measuring build must be the checked build, and a size counts on the wipes below it.
 
 Two rules from that work hold everywhere and are stated in QUALITY_AND_STYLE.md: a key is as strong as
 the material it was made from (never raise a strength label to pass a check; a weaker key goes through
@@ -411,7 +414,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
 
 ## CI
 
-Sixteen workflows under `.github/workflows/`, all triggered by pull requests:
+Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
 
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
@@ -516,6 +519,20 @@ Sixteen workflows under `.github/workflows/`, all triggered by pull requests:
   `WIPED_STACK_WORDS`, and `WIPED_STACK_WORDS` in `crypto/symmetric/src/framework/modes/gcm_siv.rs`
   and `crypto/symmetric/src/tss1/scheme.rs`
   (`STACK_DETAIL=1` prints how far below the call each finding lies).
+- `mlkem-stack.yml`: `dev_scripts/check_mlkem_stack.sh`, the same shape and matrix over
+  `dev_scripts/mlkem_stack_harness`, which runs, for the three parameter sets of `pqc::mlkem` and of
+  `pqc::mlkem_lowmemory`, key generation, the decoding, encoding, copying, comparing and expanding
+  of a private key, encapsulation and decapsulation in every form and through the HKDF pairing, and
+  `hybrid::x25519mlkem768`'s key generation, copy, encapsulation and decapsulation, searching for
+  the seed, the noise seed, s-hat, m, K, r, the implicit-rejection value, the derived key and the
+  hybrid's X25519 keys and secrets, and comparing two runs over different secrets (the hybrid's
+  comparison over two X25519 keys is reported, not failed). Re-measure the `*_WIPE_VECS` and
+  `*_WIPE_WORDS` constants in the `wipe` modules of `crypto/pqc/src/mlkem/mlkem.rs` and
+  `crypto/pqc/src/mlkem_lowmemory/mlkem.rs`, `ENCAPS_PAIR_WIPE_CTS` and `DECAPS_PAIR_WIPE_WORDS` in
+  `crypto/pqc/src/mlkem_common/kdf.rs` and the `*_WIPE_WORDS` in
+  `crypto/hybrid/src/x25519mlkem768/mod.rs` with `./dev_scripts/check_mlkem_stack.sh measure
+  [toolchain]`, which prints the least each must reach: one set for x86-64 and arm64, the deeper of
+  the two with 25% over (10% for the low-memory `KEYGEN_PAIR` and `NEW`).
 - `tls-stack.yml`: `dev_scripts/check_tls_stack.sh`, the same shape and matrix over
   `dev_scripts/tls_stack_harness`, which runs the TLS key exchange of each group (the classical ones,
   the three ML-KEM sets and X25519MLKEM768): a client's share generated, written and agreed with, the
@@ -528,7 +545,7 @@ Sixteen workflows under `.github/workflows/`, all triggered by pull requests:
   cipher temporaries and, under GCM, the low half of the GHASH subkey H (as a limb and bit-reversed),
   which is reported, not failed, for the kinds of call and the bytes in `RECORD_RESIDUE`
   (`src/whole.rs`, from rustc 1.88.0, 1.100.0 and nightly on x86-64); any other call's fails.
-  ML-KEM has no wipes of its own, so the group's cover its frames. Re-measure
+  The groups' wipes were sized when ML-KEM had none of its own and still cover its frames. Re-measure
   the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `NEW_STACK_WORDS` and
   `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` in `tls/src/server.rs`
   and `SESSION_STACK_WORDS` in `tls/src/resumption.rs`.
@@ -538,7 +555,7 @@ Sixteen workflows under `.github/workflows/`, all triggered by pull requests:
   developer's machine, not CI.
 
 A stack check's pass on x86-64 does not carry to another target: how deep the frames a wipe must
-reach go is the target's. That is why the SM2, ECDSA, symmetric and TLS stack checks run on arm64 as
+reach go is the target's. That is why the SM2, ECDSA, symmetric, TLS and ML-KEM stack checks run on arm64 as
 well, and why a target they do not run on is not covered by them. The wipe itself
 (`bouncycastle_utils::stack_wipe`) writes every byte from its caller's stack pointer down to the
 depth asked for and `MARGIN_WORDS` (256 bytes) past it, so a wipe size is measured and stated
@@ -568,10 +585,11 @@ result slot a by-value refusal hands back for the key and the other secrets it w
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
 `cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
 
-The gitea origin has its own copies of the fifteen pull-request checks under `.gitea/workflows/`
+The gitea origin has its own copies of the sixteen pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
-runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml`, `symmetric-stack.yml` and `tls-stack.yml` run on
+runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml`, `symmetric-stack.yml`,
+`tls-stack.yml` and `mlkem-stack.yml` run on
 x86-64 only, there being no arm64 runner; and the test job takes its vectors from the runner's read-only
 `/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
 both the same way, each naming them by the two variables. The test job builds no OpenSSL, and

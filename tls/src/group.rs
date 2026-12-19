@@ -569,8 +569,9 @@ where
 
 /*** X25519MLKEM768 ***/
 
-/// The same for X25519MLKEM768: 24576 bytes, which reaches ML-KEM-768's frames, `pqc::mlkem`
-/// wiping no stack of its own. The least the harness passes with is 18240 bytes.
+/// The same for X25519MLKEM768: 24576 bytes, which reaches ML-KEM-768's frames. `pqc::mlkem`
+/// wipes those itself, so the size can shrink once re-measured: the least the harness passed
+/// with, before ML-KEM wiped, is 18240 bytes.
 const X25519MLKEM768_STACK_WORDS: usize = 3072;
 
 impl sealed::Exchange for X25519MLKEM768 {
@@ -648,8 +649,9 @@ impl Group for X25519MLKEM768 {
 
 /*** mlkem512, mlkem768 and mlkem1024 ***/
 
-/// The same for mlkem512: 13312 bytes, which reaches ML-KEM's frames, `pqc::mlkem` wiping
-/// no stack of its own. The least the harness passes with is 9984 bytes.
+/// The same for mlkem512: 13312 bytes, which reaches ML-KEM's frames. `pqc::mlkem` wipes those
+/// itself, so these three sizes can shrink once re-measured: the leasts are what the harness
+/// passed with before ML-KEM wiped, here 9984 bytes.
 const MLKEM512_STACK_WORDS: usize = 1664;
 /// The same for mlkem768: 19456 bytes, the least 15104.
 const MLKEM768_STACK_WORDS: usize = 2432;

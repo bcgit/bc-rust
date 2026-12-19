@@ -41,14 +41,33 @@ use bouncycastle::pqc::mlkem::{
 };
 use bouncycastle::rng::HashDRBG_SHA512;
 
-/// Runs the operation under test in its own stack frame, with the key already loaded by the
-/// caller, as the ML-DSA harness does.
+/// How far below the bench function [`measure`] runs the operation, in bytes: further than the
+/// setup of any bench here reaches, the deepest being the wipe that ends the decoding of an
+/// ML-KEM-1024 private key (21,248 bytes).
+const BELOW_SETUP: usize = 64 * 1024;
+
+/// Runs the operation under test in a frame of its own, [`BELOW_SETUP`] bytes below the bench
+/// function, with the key already loaded by the caller.
 ///
-/// `#[inline(never)]` keeps the operation's frame out of the bench function's, where the
-/// key-load helper's frame would stack on top of it and the run would report their sum instead
-/// of their max. The closure returns nothing, so no result is copied back across the boundary.
+/// massif reports the deepest the stack went in the whole run, which is the setup's depth when
+/// the setup goes deeper than the operation: decoding a private key ends in a stack wipe that
+/// reaches further than a decapsulation with that key does. Below the padding the operation is
+/// always the deepest, so a row is the run's peak less [`BELOW_SETUP`]; `bench_measure_nothing`
+/// is the run with no operation.
+///
+/// `#[inline(never)]` keeps the operation's frame out of the bench function's, and the closure
+/// returns nothing, so no result is copied back across the boundary.
 #[inline(never)]
 fn measure(f: impl FnOnce()) {
+    let padding = [0u8; BELOW_SETUP];
+    std::hint::black_box(&padding);
+    below_the_setup(f);
+    // Read after the call, so that the call is not a tail call made with this frame released.
+    std::hint::black_box(&padding);
+}
+
+#[inline(never)]
+fn below_the_setup(f: impl FnOnce()) {
     f()
 }
 
@@ -522,6 +541,14 @@ static MLKEM1024_KAT_CT: [u8; MLKEM1024_CT_LEN] = [
 fn bench_do_nothing() {
     eprintln!("DoNothing");
 
+    print!("{}", 1 + 1);
+}
+
+/// The run with nothing under [`measure`]: what its padding adds to `bench_do_nothing`.
+fn bench_measure_nothing() {
+    eprintln!("MeasureNothing");
+
+    measure(|| {});
     print!("{}", 1 + 1);
 }
 
@@ -2631,6 +2658,7 @@ fn bench_mlkem1024_lowmemory_kdf_decaps() {
 fn main() {
     // print_struct_sizes()
     // bench_do_nothing()
+    // bench_measure_nothing()
     // bench_mlkem512_keygen()
     bench_mlkem512_lowmemory_keygen()
     // bench_mlkem768_keygen()

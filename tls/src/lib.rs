@@ -69,10 +69,10 @@
 //!
 //! | Operation                                                      | Peak stack |
 //! |----------------------------------------------------------------|-----------:|
-//! | Client handshake                                               |   149.0 kB |
-//! | Client handshake, with a certificate of its own                |   149.1 kB |
+//! | Client handshake                                               |   148.8 kB |
+//! | Client handshake, with a certificate of its own                |   148.9 kB |
 //! | Server handshake                                               |    35.6 kB |
-//! | Server handshake, requiring a client's certificate             |   113.6 kB |
+//! | Server handshake, requiring a client's certificate             |   113.4 kB |
 //! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     2.0 kB |
 //! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     2.2 kB |
 //!

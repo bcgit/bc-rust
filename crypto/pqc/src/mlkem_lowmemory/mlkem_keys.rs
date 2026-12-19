@@ -4,6 +4,7 @@ use crate::mlkem_common::polynomial::Polynomial;
 use crate::mlkem_lowmemory::low_memory_helpers::{
     compute_A_hat_dot_s_hat_out, pack_s_hat_row, pack_t_hat_row, unpack_t_hat_row,
 };
+use crate::mlkem_lowmemory::mlkem::wipe::*;
 use crate::mlkem_lowmemory::mlkem::{G, H, MLKEM_SEED_LEN, POLY_BYTES, q};
 use crate::mlkem_lowmemory::params::{
     MLKEM512Params, MLKEM768Params, MLKEM1024Params, MLKEMParams, PrivateKeyLen, PublicKeyLen,
@@ -14,6 +15,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey};
 use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
+use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::fmt;
 use core::fmt::{Debug, Display, Formatter};
 // imports just for docs
@@ -303,7 +305,9 @@ impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
     ///
     /// Costs a key generation: the public key is derived once to store its hash.
     pub fn new(seed: &KeyMaterial<64>) -> Result<Self, KEMError> {
-        Ok(Self::new_with_pk(seed)?.0)
+        in_wiped_frame_scaled::<P::TPacked, NEW_WIPE_VECS, NEW_WIPE_WORDS, _>(|| {
+            Ok(Self::new_with_pk(seed)?.0)
+        })
     }
 
     /// As [`Self::new`], also returning the public key the construction derived, so that key
@@ -345,7 +349,7 @@ impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
     }
     /// Algorithm 16 line 3, dk ← (dkPKE ‖ ek ‖ H(ek) ‖ 𝑧), given the public key, which the seed key
     /// derives and the expanded key holds.
-    fn full_sk_out<const FULL_SK_LEN: usize>(
+    pub(in crate::mlkem_lowmemory) fn full_sk_out<const FULL_SK_LEN: usize>(
         &self,
         pk: &MLKEMPublicKey<P>,
         out: &mut [u8; FULL_SK_LEN],
@@ -491,7 +495,7 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMSeedPrivateKey<P> {
     }
     fn pk(&self) -> Result<MLKEMPublicKey<P>, KEMError> {
         self.check_filled()?;
-        Ok(self.derive_pk())
+        in_wiped_frame_scaled::<P::TPacked, PK_WIPE_VECS, PK_WIPE_WORDS, _>(|| Ok(self.derive_pk()))
     }
     fn pk_hash(&self) -> &[u8; 32] {
         &self.pk_hash
@@ -500,10 +504,19 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMSeedPrivateKey<P> {
     where
         P: PrivateKeyLen<FULL_SK_LEN>,
     {
-        let mut out = [0u8; FULL_SK_LEN];
-        self.encode_full_sk_out(&mut out);
-
-        out
+        in_wiped_frame_scaled::<
+            P::TPacked,
+            FULL_ENCODE_PAIR_WIPE_VECS,
+            FULL_ENCODE_PAIR_WIPE_WORDS,
+            _,
+        >(|| {
+            let mut out = [0u8; FULL_SK_LEN];
+            // A key that was never filled encodes as zeros.
+            if self.is_filled() {
+                self.full_sk_out(&self.derive_pk(), &mut out);
+            }
+            out
+        })
     }
     fn encode_full_sk_out<const FULL_SK_LEN: usize>(&self, out: &mut [u8; FULL_SK_LEN]) -> usize
     where
@@ -514,11 +527,15 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMSeedPrivateKey<P> {
             out.fill(0);
             return FULL_SK_LEN;
         }
-        self.full_sk_out(&self.derive_pk(), out)
+        in_wiped_frame_scaled::<P::TPacked, PK_WIPE_VECS, PK_WIPE_WORDS, _>(|| {
+            self.full_sk_out(&self.derive_pk(), out)
+        })
     }
     fn sk_decode(sk: &[u8; MLKEM_SEED_LEN]) -> Self {
-        // `from_bytes` fails only on a length other than 64, and the array is 64 bytes.
-        Self::from_bytes(sk).unwrap()
+        in_wiped_frame_scaled::<P::TPacked, DECODE_WIPE_VECS, DECODE_WIPE_WORDS, _>(|| {
+            // The decoding fails only on a length other than 64, and the array is 64 bytes.
+            Self::decode_with_pk(sk).unwrap().0
+        })
     }
 }
 
@@ -596,10 +613,11 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMSeedPrivateKey<P> 
 impl<P: MLKEMParams> PrivateKey<MLKEM_SEED_LEN> for MLKEMSeedPrivateKey<P> {
     /// Encode the private key as a 64-byte seed (d || z)
     fn encode(&self) -> [u8; MLKEM_SEED_LEN] {
-        let mut sk = [0u8; MLKEM_SEED_LEN];
-        self.encode_out(&mut sk);
-
-        sk
+        in_wiped_frame_scaled::<u64, 0, ENCODE_PAIR_WIPE_WORDS, _>(|| {
+            let mut sk = [0u8; MLKEM_SEED_LEN];
+            self.encode_out(&mut sk);
+            sk
+        })
     }
 
     fn encode_out(&self, out: &mut [u8; MLKEM_SEED_LEN]) -> usize {
@@ -615,6 +633,16 @@ impl<P: MLKEMParams> PrivateKey<MLKEM_SEED_LEN> for MLKEMSeedPrivateKey<P> {
         if bytes.len() != MLKEM_SEED_LEN {
             return Err(KeyDecodingError("Invalid seed length"));
         }
+        in_wiped_frame_scaled::<P::TPacked, DECODE_WIPE_VECS, DECODE_WIPE_WORDS, _>(|| {
+            Ok(Self::decode_with_pk(bytes)?.0)
+        })
+    }
+}
+
+impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
+    /// The key of the 64-byte seed `bytes`, with the public key its construction derives: what
+    /// `from_bytes` of either form of the key returns from under its wipe.
+    fn decode_with_pk(bytes: &[u8]) -> Result<(Self, MLKEMPublicKey<P>), KeyDecodingError> {
         let mut keymat = KeyMaterial::<64>::from_bytes(bytes)
             .map_err(|_| KeyDecodingError("Invalid ML-KEM seed private key"))?;
         do_hazardous_operations(&mut keymat, |keymat| {
@@ -623,7 +651,7 @@ impl<P: MLKEMParams> PrivateKey<MLKEM_SEED_LEN> for MLKEMSeedPrivateKey<P> {
         })
         .map_err(|_| KeyDecodingError("Invalid ML-KEM seed private key"))?;
 
-        Self::new(&keymat).map_err(|_| KeyDecodingError("Invalid ML-KEM seed private key"))
+        Self::new_with_pk(&keymat).map_err(|_| KeyDecodingError("Invalid ML-KEM seed private key"))
     }
 }
 
@@ -670,20 +698,28 @@ pub struct MLKEMSeedPrivateKeyExpanded<P: MLKEMParams> {
 /// See the note on [`MLKEMPublicKey`]'s `Clone` for why this is not derived.
 impl<P: MLKEMParams> Clone for MLKEMSeedPrivateKeyExpanded<P> {
     fn clone(&self) -> Self {
-        Self { dk: self.dk.clone(), t_hat_packed: self.t_hat_packed }
+        in_wiped_frame_scaled::<u64, 0, EXPANDED_CLONE_WIPE_WORDS, _>(|| Self {
+            dk: self.dk.clone(),
+            t_hat_packed: self.t_hat_packed,
+        })
     }
 }
 
 impl<P: MLKEMParams> From<&MLKEMSeedPrivateKey<P>> for MLKEMSeedPrivateKeyExpanded<P> {
     /// Derives 𝐭̂ from the seed key (Algorithm 13) and keeps it alongside a copy of the key.
     fn from(dk: &MLKEMSeedPrivateKey<P>) -> Self {
-        Self { dk: dk.clone(), t_hat_packed: dk.t_hat_packed() }
+        in_wiped_frame_scaled::<P::TPacked, EXPAND_WIPE_VECS, EXPAND_WIPE_WORDS, _>(|| Self {
+            dk: dk.clone(),
+            t_hat_packed: dk.t_hat_packed(),
+        })
     }
 }
 
 impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMSeedPrivateKeyExpanded<P> {
     fn from_keymaterial(seed: &KeyMaterial<64>) -> Result<Self, KEMError> {
-        Ok(Self::from_keymaterial_with_pk(seed)?.0)
+        in_wiped_frame_scaled::<P::TPacked, EXPANDED_KEYGEN_WIPE_VECS, EXPANDED_KEYGEN_WIPE_WORDS, _>(
+            || Ok(Self::from_keymaterial_with_pk(seed)?.0),
+        )
     }
     fn seed(&self) -> KeyMaterial<64> {
         self.dk.seed()
@@ -699,10 +735,22 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMSeedPrivateKeyExpanded<P> 
     where
         P: PrivateKeyLen<FULL_SK_LEN>,
     {
-        let mut out = [0u8; FULL_SK_LEN];
-        self.encode_full_sk_out(&mut out);
-
-        out
+        in_wiped_frame_scaled::<
+            P::TPacked,
+            EXPANDED_FULL_ENCODE_PAIR_WIPE_VECS,
+            EXPANDED_FULL_ENCODE_PAIR_WIPE_WORDS,
+            _,
+        >(|| {
+            let mut out = [0u8; FULL_SK_LEN];
+            // A key that was never filled encodes as zeros.
+            if self.dk.is_filled() {
+                self.dk.full_sk_out(
+                    &MLKEMPublicKey::<P>::new(self.t_hat_packed, self.dk.rho),
+                    &mut out,
+                );
+            }
+            out
+        })
     }
     fn encode_full_sk_out<const FULL_SK_LEN: usize>(&self, out: &mut [u8; FULL_SK_LEN]) -> usize
     where
@@ -712,10 +760,22 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMSeedPrivateKeyExpanded<P> 
             out.fill(0);
             return FULL_SK_LEN;
         }
-        self.dk.full_sk_out(&MLKEMPublicKey::<P>::new(self.t_hat_packed, self.dk.rho), out)
+        in_wiped_frame_scaled::<
+            P::TPacked,
+            EXPANDED_FULL_ENCODE_WIPE_VECS,
+            EXPANDED_FULL_ENCODE_WIPE_WORDS,
+            _,
+        >(|| {
+            self.dk.full_sk_out(&MLKEMPublicKey::<P>::new(self.t_hat_packed, self.dk.rho), out)
+        })
     }
     fn sk_decode(sk: &[u8; MLKEM_SEED_LEN]) -> Self {
-        Self::from(&MLKEMSeedPrivateKey::sk_decode(sk))
+        in_wiped_frame_scaled::<P::TPacked, EXPANDED_DECODE_WIPE_VECS, EXPANDED_DECODE_WIPE_WORDS, _>(
+            || {
+                // The decoding fails only on a length other than 64, and the array is 64 bytes.
+                Self::decode(sk).unwrap()
+            },
+        )
     }
 }
 
@@ -762,7 +822,23 @@ impl<P: MLKEMParams> PrivateKey<MLKEM_SEED_LEN> for MLKEMSeedPrivateKeyExpanded<
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
-        Ok(Self::from(&MLKEMSeedPrivateKey::from_bytes(bytes)?))
+        if bytes.len() != MLKEM_SEED_LEN {
+            return Err(KeyDecodingError("Invalid seed length"));
+        }
+        in_wiped_frame_scaled::<P::TPacked, EXPANDED_DECODE_WIPE_VECS, EXPANDED_DECODE_WIPE_WORDS, _>(
+            || Self::decode(bytes),
+        )
+    }
+}
+
+impl<P: MLKEMParams> MLKEMSeedPrivateKeyExpanded<P> {
+    /// The expanded key of the 64-byte seed `bytes`: what `from_bytes` and `sk_decode` return
+    /// from under their wipe.
+    fn decode(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
+        // The construction derives t-hat for H(ek); keep it rather than derive it again.
+        let (dk, pk) = MLKEMSeedPrivateKey::decode_with_pk(bytes)?;
+        let t_hat_packed = *pk.t_hat_packed();
+        Ok(Self { dk, t_hat_packed })
     }
 }
 

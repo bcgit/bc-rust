@@ -41,6 +41,7 @@ use bouncycastle_core::traits::{
 use bouncycastle_digest::hkdf::HKDFDescription;
 use bouncycastle_digest::hkdf::{HKDF_SHA256, HKDF_SHA512};
 use bouncycastle_digest::sha2::{SHA256, SHA512};
+use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::marker::PhantomData;
 
 /// Algorithm name of ML-KEM-512-HKDF-SHA256, as reported by `Algorithm::ALG_NAME`.
@@ -201,6 +202,17 @@ impl<const SS_LEN: usize> MLKEMKDFPairing<HKDFDescription<'_, SHA512>, SS_LEN> f
     type Algorithm = MLKEM1024_HKDF_SHA512;
 }
 
+/// What the stack wipe overwrites after an encapsulation by value through a KDF pairing, in
+/// ciphertexts of the parameter set: 2,304 bytes for ML-KEM-512, 3,264 for ML-KEM-768 and 4,704 for
+/// ML-KEM-1024, for the frame the ciphertext and the derived key are made in. The derived key lies
+/// in that frame at most 1,728, 2,432 and 3,392 bytes below where the wipe starts on x86-64 and
+/// 1,494, 2,072 and 2,113 on arm64, measured as `mlkem`'s wipe sizes are.
+const ENCAPS_PAIR_WIPE_CTS: usize = 3;
+const ENCAPS_PAIR_WIPE_WORDS: usize = 0;
+/// The same for a decapsulation by value, in 64-bit words: 320 bytes, over a depth of 160 on x86-64
+/// and 208 on arm64.
+const DECAPS_PAIR_WIPE_WORDS: usize = 40;
+
 /// The plain ML-KEM encapsulation of a public key, which is where the two ML-KEM modules
 /// differ: each implements it for its key types, and [`MLKEMKDFEncapsulator`] derives from the 𝐾
 /// it returns. Its impls are `#[inline(always)]` for the worker's peak stack, which the KDF rows
@@ -295,6 +307,19 @@ impl<
         }
         Ok(written)
     }
+
+    // Under a wipe of its own, for the frame the pair is made in: the ML-KEM step and the KDF
+    // wipe below their own entry points, which are under it.
+    fn encaps(&self, rng: &mut dyn RNG) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
+        in_wiped_frame_scaled::<[u8; CT_LEN], ENCAPS_PAIR_WIPE_CTS, ENCAPS_PAIR_WIPE_WORDS, _>(
+            || {
+                let mut ct = [0u8; CT_LEN];
+                let mut ss = KeyMaterial::new();
+                self.encaps_out(rng, &mut ct, &mut ss)?;
+                Ok((ct, ss))
+            },
+        )
+    }
 }
 
 /// The decapsulator an ML-KEM private key hands out through
@@ -359,5 +384,14 @@ impl<
         self.dk.decaps_K(ct, &mut K)?;
         P::derive(self.params, &K, ss)?;
         Ok(SS_LEN)
+    }
+
+    // As the encapsulator's `encaps`.
+    fn decaps(&self, ct: &[u8; CT_LEN]) -> Result<KeyMaterial<SS_LEN>, KEMError> {
+        in_wiped_frame_scaled::<u64, 0, DECAPS_PAIR_WIPE_WORDS, _>(|| {
+            let mut ss = KeyMaterial::new();
+            self.decaps_out(ct, &mut ss)?;
+            Ok(ss)
+        })
     }
 }

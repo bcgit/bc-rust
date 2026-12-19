@@ -1,0 +1,23 @@
+# ML-KEM's operations in both modules of bouncycastle-pqc (mlkem, mlkem_lowmemory) and
+# X25519MLKEM768 (bouncycastle-hybrid), each run over a painted stack that is then searched for
+# what the operation handled, for `../check_mlkem_stack.sh`. Its own workspace, so the root
+# `cargo build --workspace` never builds it.
+[package]
+name = "mlkem_stack_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-core = { path = "../../crypto/core", features = ["std"] }
+bouncycastle-digest = { path = "../../crypto/digest" }
+bouncycastle-ec = { path = "../../crypto/ec" }
+bouncycastle-hybrid = { path = "../../crypto/hybrid" }
+bouncycastle-pqc = { path = "../../crypto/pqc" }
+
+# The root workspace's release profile: the wipes are sized for the frames it lays out.
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[workspace]

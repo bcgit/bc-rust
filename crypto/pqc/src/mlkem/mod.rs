@@ -311,21 +311,20 @@
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //!
 //! Peak stack usage of each operation, measured with `mem_usage_benches/bench_mlkem_mem_usage` under
-//! `valgrind --tool=massif --heap=no --stacks=yes` on 2026-11-27, the largest `mem_stacks_B` of a
-//! release build for x86-64 with rustc 1.97 nightly, `main` calling that bench alone (one call; the
-//! Encaps and Decaps rows are the operation alone, on a key the caller already holds, the encoded
-//! inputs being statics):
+//! `valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0` on 2026-12-20, from the
+//! largest `mem_stacks_B` of a release build for x86-64 with rustc 1.97 nightly, `main` calling that
+//! bench alone (one call, on a key the caller already holds, the encoded inputs being statics):
 //!
 //! | Operation | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 //! |-----------|------------|------------|-------------|
-//! | KeyGen    | 21,816 | 29,768 | 39,288 |
-//! | KeyGen, `generate_out` | 11,736 | 16,232 | 21,736 |
-//! | Encaps    | 12,072 | 17,032 | 23,128 |
-//! | Decaps    | 13,080 | 18,520 | 25,288 |
-//! | Encaps, expanded key | 17,400 | 26,440 | 37,320 |
-//! | Decaps, expanded key | 17,176 | 26,392 | 37,320 |
-//! | Encaps, HKDF | 16,376 | 21,448 | 29,000 |
-//! | Decaps, HKDF | 13,504 | 18,840 | 25,448 |
+//! | KeyGen    | 31,384 | 45,976 | 60,568 |
+//! | KeyGen, `generate_out` | 13,048 | 18,552 | 24,056 |
+//! | Encaps    | 16,408 | 23,704 | 31,320 |
+//! | Decaps    | 15,320 | 21,976 | 28,632 |
+//! | Encaps, expanded key | 15,288 | 22,856 | 33,032 |
+//! | Decaps, expanded key | 21,560 | 32,824 | 45,112 |
+//! | Encaps, HKDF | 17,048 | 23,416 | 30,872 |
+//! | Decaps, HKDF | 16,376 | 23,704 | 29,080 |
 //!
 //! [`KeyPairGenerator::generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out) writes into a private key the caller holds, so no copy of it is left
 //! behind by a move.
@@ -336,11 +335,16 @@
 //! derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`].
 //!
-//! Values are in bytes and include the harness's own frames. A do-nothing run of the same harness
-//! (`bench_do_nothing`) peaks at 7,680 bytes, reached in process start-up before `main` runs, so no
-//! row can read lower. A row can move by a kilobyte or more with what else the binary contains, since
-//! the compiler inlines differently: the Decaps rows read 1.7 to 5.2 kB lower in a binary that also
-//! generates keys.
+//! Each row is the operation alone, with the stack wipe that ends it, which reaches a quarter
+//! deeper than the operation's secrets did on x86-64 or arm64, whichever was deeper (see
+//! [What is wiped](#what-is-wiped)). The bench's setup is not in it: the bench runs the
+//! operation 65,536 bytes below its own frame, which is further than loading the key reaches,
+//! and that padding is taken off the peak. Decoding a private key reaches deeper than
+//! decapsulating with it does.
+//!
+//! Values are in bytes and include the harness's own frames, 664 bytes with no operation
+//! (`bench_measure_nothing`). A row can move by a kilobyte or more with what else the binary
+//! contains, since the compiler inlines differently.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -353,6 +357,23 @@
 //! you post your private key to github, or you generate production keys from a weak seed, that use
 //! is unsupported. If using [`KeyPairFromSeed::from_seed`](bouncycastle_core::traits::KeyPairFromSeed::from_seed), it is your responsibility to ensure that
 //! the seed is cryptographically random and unpredictable.
+//!
+//! ## What is wiped
+//!
+//! Keys and buffers holding secrets are zeroized on drop. Every operation that handles a secret
+//! also runs below an entry point that overwrites the stack it used once it returns, on success
+//! and on error, since the compiler spills intermediates there: key generation, the decoding,
+//! copying, comparing and expanding of a private key and its encoding by value, encapsulation and
+//! decapsulation, in each of their forms, with the expanded keys and through a KDF pairing. A
+//! value returned by value is built under that wipe; where the caller keeps it is the caller's.
+//!
+//! Not wiped: registers; what a caller's RNG keeps; the buffers a caller passes in; and the
+//! operations that leave nothing of a secret on the stack ([`MLKEMPrivateKeyTrait::seed`], a
+//! private key's `encode_out`) or read none. The wipe sizes are measured for release builds:
+//! `dev_scripts/check_mlkem_stack.sh` checks them, and CI runs it on x86-64 and arm64 Linux. For
+//! another target, compiler, set of features or flags, or optimisation level they may not reach
+//! everything: an unoptimised build's frames are larger than the wipes are sized for. What an
+//! operation leaves also depends on the program that calls it.
 //!
 //! A note about cryptographic side-channel attacks: considerable effort has been expended to attempt
 //! to make this implementation constant-time, which generally means that the core mathematical algorithm

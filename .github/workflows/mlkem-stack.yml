@@ -1,0 +1,31 @@
+name: ML-KEM Stack Wipe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mlkem-stack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mlkem-stack:
+    if: github.repository == 'bcgit/bc-rust'
+    name: mlkem-stack (${{ matrix.runner }})
+    # The wipes are sized by measurement, and the two targets lay their frames out differently.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Search the stack ML-KEM and X25519MLKEM768 used for what they handled
+        run: ./dev_scripts/check_mlkem_stack.sh

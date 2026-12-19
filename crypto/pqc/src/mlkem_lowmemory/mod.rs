@@ -87,38 +87,44 @@
 //! with as minimal as possible hard-coded data (such as keys or ciphertexts) and measure the peak memory usage of running
 //! the compiled binary using `valgrind --tool=massif --heap=no --stacks=yes`. The flags for heap and stack
 //! reflect the fact that this is a `no_std` rust application and therefore the cryptographic functions use no heap memory.
-//! The measurement has a floor of 7.7 kB: a do-nothing HelloWorld rust application in the same harness
-//! (`bench_do_nothing`) peaks at 7,680 bytes, reached in process start-up before `main` runs, so no row can read
-//! lower, and the two KeyGen rows that read 7.7 are at that floor. The Encaps and Decaps rows are the operation
-//! alone, on a key the caller already holds.
+//! The Encaps and Decaps rows are the operation on a key the caller already holds. Each row is the operation
+//! alone, with the stack wipe that ends it, which reaches a quarter deeper than the operation's secrets did on
+//! x86-64 or arm64, whichever was deeper, or a tenth for by-value key generation (see
+//! [What is wiped](#what-is-wiped)). The bench's setup is not in it: the bench runs the operation 65,536 bytes
+//! below its own frame, which is further than loading the key reaches, and that padding is taken off the peak.
+//! Deriving a private key from its seed reaches deeper than decapsulating with it does. The
+//! harness's own frames are in each row: 0.7 kB with no operation (`bench_measure_nothing`).
+//! A wipe's frame is its full size on every target, whatever the operation used there: among these
+//! rows from 5.4 kB (encapsulation into the caller's buffers) to 15.9 kB (ML-KEM-1024 key generation
+//! by value), and 0.4 kB of margin. Where frames are smaller than x86-64's, the wipe can be the peak.
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 9.9 (21.8)             | 39.8 (40.3)       |
-//! | MLKEM768_lowmemory/KeyGen  | 11.8 (29.8)            | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 13.7 (39.3)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 8.0 (11.7) |                   |
-//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 8.0 (16.2) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 8.7 (21.7) |                   |
-//! | MLKEM512_lowmemory/Encaps  | 9.6 (12.1)             | 35.8 (48.8)       |
-//! | MLKEM768_lowmemory/Encaps  | 10.9 (17.0)            | 21.1 (28.8)       |
-//! | MLKEM1024_lowmemory/Encaps | 12.7 (23.1)            | 14.4 (19.7)       |
-//! | MLKEM512_lowmemory/Decaps  | 11.4 (13.1)            | 19.2 (37.4)       |
-//! | MLKEM768_lowmemory/Decaps  | 12.8 (18.5)            | 10.8 (28.6)       |
-//! | MLKEM1024_lowmemory/Decaps | 14.6 (25.3)            | 7.1 (20.4)        |
-//! | MLKEM512_lowmemory/KdfEncaps  | 11.6 (16.4)         |                   |
-//! | MLKEM768_lowmemory/KdfEncaps  | 11.7 (21.4)         |                   |
-//! | MLKEM1024_lowmemory/KdfEncaps | 13.0 (29.0)         |                   |
-//! | MLKEM512_lowmemory/KdfDecaps  | 11.4 (13.5)         |                   |
-//! | MLKEM768_lowmemory/KdfDecaps  | 12.7 (18.8)         |                   |
-//! | MLKEM1024_lowmemory/KdfDecaps | 13.9 (25.4)         |                   |
+//! | MLKEM512_lowmemory/KeyGen  | 17.0 (31.4)            | 39.8 (40.3)       |
+//! | MLKEM768_lowmemory/KeyGen  | 21.2 (46.0)            | 24.5 (31.2)       |
+//! | MLKEM1024_lowmemory/KeyGen | 25.4 (60.6)            | 13.9 (15.7)       |
+//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 11.5 (13.0) |                   |
+//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 13.1 (18.6) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 14.6 (24.1) |                   |
+//! | MLKEM512_lowmemory/Encaps  | 11.4 (16.4)            | 35.8 (48.8)       |
+//! | MLKEM768_lowmemory/Encaps  | 13.1 (23.7)            | 21.1 (28.8)       |
+//! | MLKEM1024_lowmemory/Encaps | 15.4 (31.3)            | 14.4 (19.7)       |
+//! | MLKEM512_lowmemory/Decaps  | 12.9 (15.3)            | 19.2 (37.4)       |
+//! | MLKEM768_lowmemory/Decaps  | 13.9 (22.0)            | 10.8 (28.6)       |
+//! | MLKEM1024_lowmemory/Decaps | 15.2 (28.6)            | 7.1 (20.4)        |
+//! | MLKEM512_lowmemory/KdfEncaps  | 11.7 (17.0)         |                   |
+//! | MLKEM768_lowmemory/KdfEncaps  | 15.6 (23.4)         |                   |
+//! | MLKEM1024_lowmemory/KdfEncaps | 17.9 (30.9)         |                   |
+//! | MLKEM512_lowmemory/KdfDecaps  | 12.4 (16.4)         |                   |
+//! | MLKEM768_lowmemory/KdfDecaps  | 13.2 (23.7)         |                   |
+//! | MLKEM1024_lowmemory/KdfDecaps | 14.0 (29.1)         |                   |
 //!
 //! The Kdf rows derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.
 //!
 //! Values in parentheses are the comparison values from the un-optimized implementation in the [`pqc::mlkem`](crate::mlkem) module.
-//! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-11-27,
-//! the largest `mem_stacks_B` of a release build for x86-64 with rustc 1.97 nightly, `main` calling that
+//! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-12-20,
+//! from the largest `mem_stacks_B` of a release build for x86-64 with rustc 1.97 nightly, `main` calling that
 //! bench alone;
 //! throughput figures come from the modules' criterion benches on 2026-11-24, on a developer desktop
 //! shared with other work, where a figure moves by up to 15% between runs.
@@ -315,6 +321,24 @@
 //!
 //! Also, [`hazmat::EncapsWithRandomness`] requires the encapsulation randomness to be provided, so the ciphertext
 //! will only be as strong as the randomness that you provide.
+//!
+//! ## What is wiped
+//!
+//! Keys and buffers holding secrets are zeroized on drop. Every operation that handles a secret
+//! also runs below an entry point that overwrites the stack it used once it returns, on success
+//! and on error, since the compiler spills intermediates there: key generation, the decoding and
+//! expanding of a private key, the public key and the FIPS 203 encoding derived from its seed,
+//! encapsulation and decapsulation, in each of their forms, with the expanded key and through a
+//! KDF pairing. A
+//! value returned by value is built under that wipe; where the caller keeps it is the caller's.
+//!
+//! Not wiped: registers; what a caller's RNG keeps; the buffers a caller passes in; and the
+//! operations that leave nothing of a secret on the stack ([`MLKEMPrivateKeyTrait::seed`], the
+//! seed key's `encode_out`, copy and comparison) or read none. The wipe sizes are measured for release builds:
+//! `dev_scripts/check_mlkem_stack.sh` checks them, and CI runs it on x86-64 and arm64 Linux. For
+//! another target, compiler, set of features or flags, or optimisation level they may not reach
+//! everything: an unoptimised build's frames are larger than the wipes are sized for. What an
+//! operation leaves also depends on the program that calls it.
 //!
 //! A note about cryptographic side-channel attacks: considerable effort has been expended to attempt
 //! to make this implementation constant-time, which generally means that the core mathematical algorithm

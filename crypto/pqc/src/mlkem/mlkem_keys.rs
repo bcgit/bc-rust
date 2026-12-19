@@ -3,6 +3,7 @@ use crate::key_id::fmt_private_key;
 use crate::mlkem::aux_functions::expandA;
 use crate::mlkem::matrix::MatrixTrait;
 use crate::mlkem::matrix::VectorTrait;
+use crate::mlkem::mlkem::wipe::*;
 use crate::mlkem::mlkem::{H, MLKEM, POLY_BYTES, q};
 use crate::mlkem::params::{
     MLKEM512Params, MLKEM768Params, MLKEM1024Params, MLKEMParams, PrivateKeyLen, PublicKeyLen,
@@ -15,6 +16,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey};
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::fmt;
 use core::fmt::{Debug, Display, Formatter};
 
@@ -126,6 +128,13 @@ pub trait MLKEMPublicKeyTrait<P: MLKEMParams>: Sized {
 pub(in crate::mlkem) trait MLKEMPublicKeyInternalTrait<P: MLKEMParams>:
     MLKEMPublicKeyTrait<P>
 {
+    /// Runs an encapsulation to this form of the key, into buffers the caller holds, under its
+    /// stack wipe.
+    fn in_encaps_frame<R>(f: impl FnOnce() -> R) -> R;
+
+    /// Runs an encapsulation by value to this form of the key under its stack wipe.
+    fn in_encaps_pair_frame<R>(f: impl FnOnce() -> R) -> R;
+
     /// Get a ref to t_hat
     fn t_hat(&self) -> &P::VecK;
 
@@ -219,6 +228,14 @@ impl<P: MLKEMParams> MLKEMPublicKeyTrait<P> for MLKEMPublicKey<P> {
 }
 
 impl<P: MLKEMParams> MLKEMPublicKeyInternalTrait<P> for MLKEMPublicKey<P> {
+    fn in_encaps_frame<R>(f: impl FnOnce() -> R) -> R {
+        in_wiped_frame_scaled::<P::VecK, ENCAPS_WIPE_VECS, ENCAPS_WIPE_WORDS, R>(f)
+    }
+
+    fn in_encaps_pair_frame<R>(f: impl FnOnce() -> R) -> R {
+        in_wiped_frame_scaled::<P::VecK, ENCAPS_PAIR_WIPE_VECS, ENCAPS_PAIR_WIPE_WORDS, R>(f)
+    }
+
     fn rho(&self) -> &[u8; 32] {
         &self.rho
     }
@@ -304,6 +321,21 @@ impl<P: MLKEMParams> Clone for MLKEMPublicKeyExpanded<P> {
 }
 
 impl<P: MLKEMParams> MLKEMPublicKeyInternalTrait<P> for MLKEMPublicKeyExpanded<P> {
+    fn in_encaps_frame<R>(f: impl FnOnce() -> R) -> R {
+        in_wiped_frame_scaled::<P::VecK, EXPANDED_ENCAPS_WIPE_VECS, EXPANDED_ENCAPS_WIPE_WORDS, R>(
+            f,
+        )
+    }
+
+    fn in_encaps_pair_frame<R>(f: impl FnOnce() -> R) -> R {
+        in_wiped_frame_scaled::<
+            P::VecK,
+            EXPANDED_ENCAPS_PAIR_WIPE_VECS,
+            EXPANDED_ENCAPS_PAIR_WIPE_WORDS,
+            R,
+        >(f)
+    }
+
     fn rho(&self) -> &[u8; 32] {
         self.ek.rho()
     }
@@ -465,14 +497,9 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
 /// See the note on [`MLKEMPublicKey`]'s `Clone` for why this is not derived.
 impl<P: MLKEMParams> Clone for MLKEMPrivateKey<P> {
     fn clone(&self) -> Self {
-        Self {
-            s_hat: self.s_hat.clone(),
-            ek: self.ek.clone(),
-            pk_hash: self.pk_hash,
-            z: self.z.clone(),
-            seed_d: self.seed_d.clone(),
-            preferred_format: self.preferred_format,
-        }
+        in_wiped_frame_scaled::<P::VecK, CLONE_WIPE_VECS, CLONE_WIPE_WORDS, _>(|| {
+            self.copy_with_format(self.preferred_format)
+        })
     }
 }
 
@@ -498,9 +525,22 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         if self.seed_d.is_none() && format != PreferredKeyFormat::ExpandedKey {
             return Err(KEMError::EncodingError("the key holds no seed"));
         }
-        let mut key = self.clone();
-        key.preferred_format = format;
-        Ok(key)
+        in_wiped_frame_scaled::<P::VecK, WITH_FORMAT_WIPE_VECS, WITH_FORMAT_WIPE_WORDS, _>(|| {
+            Ok(self.copy_with_format(format))
+        })
+    }
+
+    /// A copy of the key that prefers `format`: what `clone` and
+    /// [`with_preferred_format`](Self::with_preferred_format) return from under their wipe.
+    pub(in crate::mlkem) fn copy_with_format(&self, format: PreferredKeyFormat) -> Self {
+        Self {
+            s_hat: self.s_hat.clone(),
+            ek: self.ek.clone(),
+            pk_hash: self.pk_hash,
+            z: self.z.clone(),
+            seed_d: self.seed_d.clone(),
+            preferred_format: format,
+        }
     }
 
     /// As described on Algorithm 16 line
@@ -543,7 +583,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
 
     /// The inverse of [`Self::sk_encode_out`], with the FIPS 203 Section 7.3 decapsulation key
     /// checks 2 and 3; see [`MLKEMPrivateKeyTrait::sk_decode`].
-    fn sk_decode_from(sk: &[u8]) -> Result<Self, KEMError> {
+    pub(in crate::mlkem) fn sk_decode_from(sk: &[u8]) -> Result<Self, KEMError> {
         debug_assert_eq!(
             sk.len(),
             /* dk_pke*/ 12*P::k*32 + /*ek*/P::PK_LEN + /*H(ek)*/32 + /*z*/32
@@ -620,6 +660,9 @@ pub trait MLKEMPrivateKeyTrait<P: MLKEMParams>: Sized {
 pub(in crate::mlkem) trait MLKEMPrivateKeyInternalTrait<P: MLKEMParams>:
     MLKEMPrivateKeyTrait<P>
 {
+    /// Runs a decapsulation with this form of the key under its stack wipe.
+    fn in_decaps_frame<R>(f: impl FnOnce() -> R) -> R;
+
     /// Not exposing a constructor publicly because you should have to get an instance either by
     /// running a keygen, or by decoding an existing key.
     fn new(
@@ -683,11 +726,36 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMPrivateKey<P> {
     where
         P: PrivateKeyLen<SK_LEN>,
     {
-        Self::sk_decode_from(sk)
+        in_wiped_frame_scaled::<P::VecK, SK_DECODE_WIPE_VECS, SK_DECODE_WIPE_WORDS, _>(|| {
+            Self::sk_decode_from(sk)
+        })
+    }
+}
+
+impl<P: MLKEMParams> MLKEMPrivateKey<P> {
+    /// `==`, which runs it under its wipe.
+    pub(in crate::mlkem) fn ct_eq(&self, other: &Self) -> bool {
+        let mut equal = true;
+        for (a, b) in self.s_hat.elems().iter().zip(other.s_hat.elems()) {
+            // Encoded 𝐬̂ is private-key material: held in `Secret` buffers for the comparison.
+            let mut a_encoded = Secret::<[u8; POLY_BYTES]>::new();
+            let mut b_encoded = Secret::<[u8; POLY_BYTES]>::new();
+            byte_encode_out::<12, POLY_BYTES>(a, &mut a_encoded);
+            byte_encode_out::<12, POLY_BYTES>(b, &mut b_encoded);
+            equal &= ct_eq_bytes(&*a_encoded, &*b_encoded);
+        }
+        equal &= self.ek == other.ek;
+        equal &= ct_eq_bytes(&self.pk_hash, &other.pk_hash);
+        equal &= ct_eq_bytes(&*self.z, &*other.z);
+        equal
     }
 }
 
 impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMPrivateKey<P> {
+    fn in_decaps_frame<R>(f: impl FnOnce() -> R) -> R {
+        in_wiped_frame_scaled::<P::VecK, DECAPS_WIPE_VECS, DECAPS_WIPE_WORDS, R>(f)
+    }
+
     fn check_filled(&self) -> Result<(), KEMError> {
         if self.is_filled() { Ok(()) } else { Err(KeyMaterialError::ActingOnZeroizedKey.into()) }
     }
@@ -724,10 +792,11 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
     for MLKEMPrivateKey<P>
 {
     fn encode(&self) -> [u8; SK_LEN] {
-        let mut out = [0u8; SK_LEN];
-        self.encode_out(&mut out);
-
-        out
+        in_wiped_frame_scaled::<P::VecK, ENCODE_PAIR_WIPE_VECS, ENCODE_PAIR_WIPE_WORDS, _>(|| {
+            let mut out = [0u8; SK_LEN];
+            self.sk_encode_out(&mut out);
+            out
+        })
     }
 
     fn encode_out(&self, out: &mut [u8; SK_LEN]) -> usize {
@@ -741,12 +810,19 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
             return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
         }
 
-        Self::sk_decode_from(bytes).map_err(|e| match e {
-            KEMError::DecodingError(msg) | KEMError::ConsistencyCheckFailed(msg) => {
-                KeyDecodingError(msg)
-            }
-            _ => KeyDecodingError("Invalid ML-KEM private key"),
+        in_wiped_frame_scaled::<P::VecK, DECODE_WIPE_VECS, DECODE_WIPE_WORDS, _>(|| {
+            Self::sk_decode_from(bytes).map_err(decoding_error)
         })
+    }
+}
+
+/// The error `from_bytes` reports for what [`MLKEMPrivateKey::sk_decode_from`] refused.
+fn decoding_error(e: KEMError) -> KeyDecodingError {
+    match e {
+        KEMError::DecodingError(msg) | KEMError::ConsistencyCheckFailed(msg) => {
+            KeyDecodingError(msg)
+        }
+        _ => KeyDecodingError("Invalid ML-KEM private key"),
     }
 }
 
@@ -757,19 +833,7 @@ impl<P: MLKEMParams> PartialEq for MLKEMPrivateKey<P> {
     /// H(ek) and 𝑧. The seed is not compared, since a decoded key has none and the encoding does
     /// not carry it.
     fn eq(&self, other: &Self) -> bool {
-        let mut equal = true;
-        for (a, b) in self.s_hat.elems().iter().zip(other.s_hat.elems()) {
-            // Encoded 𝐬̂ is private-key material: held in `Secret` buffers for the comparison.
-            let mut a_encoded = Secret::<[u8; POLY_BYTES]>::new();
-            let mut b_encoded = Secret::<[u8; POLY_BYTES]>::new();
-            byte_encode_out::<12, POLY_BYTES>(a, &mut a_encoded);
-            byte_encode_out::<12, POLY_BYTES>(b, &mut b_encoded);
-            equal &= ct_eq_bytes(&*a_encoded, &*b_encoded);
-        }
-        equal &= self.ek == other.ek;
-        equal &= ct_eq_bytes(&self.pk_hash, &other.pk_hash);
-        equal &= ct_eq_bytes(&*self.z, &*other.z);
-        equal
+        in_wiped_frame_scaled::<u64, 0, COMPARE_WIPE_WORDS, _>(|| self.ct_eq(other))
     }
 }
 
@@ -800,7 +864,24 @@ pub struct MLKEMPrivateKeyExpanded<P: MLKEMParams> {
 /// See the note on [`MLKEMPublicKey`]'s `Clone` for why this is not derived.
 impl<P: MLKEMParams> Clone for MLKEMPrivateKeyExpanded<P> {
     fn clone(&self) -> Self {
-        Self { dk: self.dk.clone(), A_hat: self.A_hat.clone() }
+        in_wiped_frame_scaled::<P::VecK, EXPANDED_CLONE_WIPE_VECS, EXPANDED_CLONE_WIPE_WORDS, _>(
+            || Self {
+                dk: self.dk.copy_with_format(self.dk.preferred_format),
+                A_hat: self.A_hat.clone(),
+            },
+        )
+    }
+}
+
+impl<P: MLKEMParams> MLKEMPrivateKeyExpanded<P> {
+    /// A copy of `dk` with its 𝐀̂: what `from` and the decoding functions return from under
+    /// their wipe.
+    fn expand(dk: &MLKEMPrivateKey<P>) -> Self {
+        // 𝐀̂ is expanded in the value returned, not in a local that is then moved into it.
+        let mut expanded =
+            Self { dk: dk.copy_with_format(dk.preferred_format), A_hat: P::MatrixA::new() };
+        expandA::<P>(dk.ek.rho(), &mut expanded.A_hat);
+        expanded
     }
 }
 
@@ -810,10 +891,9 @@ impl<P: MLKEMParams> From<&MLKEMPrivateKey<P>> for MLKEMPrivateKeyExpanded<P> {
     // Not inlined; see the public key's `from`.
     #[inline(never)]
     fn from(dk: &MLKEMPrivateKey<P>) -> Self {
-        // 𝐀̂ is expanded in the value returned, not in a local that is then moved into it.
-        let mut expanded = Self { dk: dk.clone(), A_hat: P::MatrixA::new() };
-        expandA::<P>(dk.ek.rho(), &mut expanded.A_hat);
-        expanded
+        in_wiped_frame_scaled::<P::VecK, EXPAND_WIPE_VECS, EXPAND_WIPE_WORDS, _>(|| {
+            Self::expand(dk)
+        })
     }
 }
 
@@ -829,7 +909,16 @@ impl<P: MLKEMParams + PrivateKeyLen<SK_LEN>, const SK_LEN: usize> PrivateKey<SK_
     }
 
     fn from_bytes(bytes: &[u8]) -> Result<Self, KeyDecodingError> {
-        Ok(Self::from(&MLKEMPrivateKey::from_bytes(bytes)?))
+        if bytes.len() != SK_LEN {
+            return Err(KeyDecodingError("Provided key bytes are the incorrect length"));
+        }
+
+        in_wiped_frame_scaled::<P::VecK, EXPANDED_DECODE_WIPE_VECS, EXPANDED_DECODE_WIPE_WORDS, _>(
+            || {
+                let dk = MLKEMPrivateKey::sk_decode_from(bytes).map_err(decoding_error)?;
+                Ok(Self::expand(&dk))
+            },
+        )
     }
 }
 
@@ -877,11 +966,25 @@ impl<P: MLKEMParams> MLKEMPrivateKeyTrait<P> for MLKEMPrivateKeyExpanded<P> {
     where
         P: PrivateKeyLen<SK_LEN>,
     {
-        Ok(Self::from(&MLKEMPrivateKey::sk_decode(sk)?))
+        in_wiped_frame_scaled::<
+            P::VecK,
+            EXPANDED_SK_DECODE_WIPE_VECS,
+            EXPANDED_SK_DECODE_WIPE_WORDS,
+            _,
+        >(|| {
+            let dk = MLKEMPrivateKey::sk_decode_from(sk)?;
+            Ok(Self::expand(&dk))
+        })
     }
 }
 
 impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMPrivateKeyExpanded<P> {
+    fn in_decaps_frame<R>(f: impl FnOnce() -> R) -> R {
+        in_wiped_frame_scaled::<P::VecK, EXPANDED_DECAPS_WIPE_VECS, EXPANDED_DECAPS_WIPE_WORDS, R>(
+            f,
+        )
+    }
+
     fn check_filled(&self) -> Result<(), KEMError> {
         self.dk.check_filled()
     }
@@ -893,7 +996,7 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMPrivateKeyExpanded
         z: Secret<[u8; 32]>,
         seed_d: Option<Secret<[u8; 32]>>,
     ) -> Self {
-        Self::from(&MLKEMPrivateKey::new(s_hat, ek, h, z, seed_d))
+        Self::expand(&MLKEMPrivateKey::new(s_hat, ek, h, z, seed_d))
     }
 
     fn s_hat(&self) -> &P::VecK {

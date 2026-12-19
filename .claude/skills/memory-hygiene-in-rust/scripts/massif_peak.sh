@@ -32,7 +32,10 @@ PY
   cargo build -q --release -p mem_usage_benches --bin "$BIN"
   massif="$OUT/massif_${LABEL}_${fn}.out"
   # A bench that fails (a panic, "Verification failed") has no peak worth reporting.
-  if ! valgrind --tool=massif --heap=no --stacks=yes --massif-out-file="$massif" \
+  # massif keeps a peak only to within --peak-inaccuracy of the total, 1% by default: several
+  # hundred bytes under a bench that pads its stack (bench_mlkem_mem_usage's `measure`).
+  if ! valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0 \
+    --massif-out-file="$massif" \
     -- "target/release/$BIN" >"$OUT/out_${LABEL}_${fn}.txt" 2>"$OUT/err_${LABEL}_${fn}.txt"; then
     echo "$LABEL $fn FAILED (see $OUT/err_${LABEL}_${fn}.txt)"
     continue

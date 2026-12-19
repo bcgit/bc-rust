@@ -25,6 +25,7 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_utils::ct::{conditional_copy_bytes, ct_eq_bytes_condition};
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::marker::PhantomData;
 /*** Constants ***/
 
@@ -496,17 +497,47 @@ impl<P: MLKEMParams> MLKEM<P> {
     where
         P: CiphertextLen<CT_LEN>,
     {
-        let (_pk, sk) = Self::keygen_internal(seed)?;
-
-        sk.decaps(ct, ())
+        in_wiped_frame_scaled::<P::VecK, DECAPS_FROM_SEED_WIPE_VECS, DECAPS_FROM_SEED_WIPE_WORDS, _>(
+            || {
+                let (_pk, sk) = Self::keygen_internal(seed)?;
+                Self::decaps_pair_body(&sk, ct)
+            },
+        )
     }
 
-    /// Algorithm 20 ML-KEM.Encaps(ek), lines 1-5, over either form of this module's public key,
-    /// into `ct` and `ss`, both cleared first and left so on an error.
+    /// Algorithm 20 ML-KEM.Encaps(ek) over either form of this module's public key: the wiped
+    /// entry point of [`Self::encaps_with_rng_body`], which every encapsulation into buffers
+    /// the caller holds runs.
     pub(in crate::mlkem) fn encaps_with_rng<
         EK: MLKEMPublicKeyInternalTrait<P>,
         const CT_LEN: usize,
     >(
+        ek: &EK,
+        rng: &mut dyn RNG,
+        ct: &mut [u8; CT_LEN],
+        ss: &mut KeyMaterial<MLKEM_SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        EK::in_encaps_frame(|| Self::encaps_with_rng_body(ek, rng, ct, ss))
+    }
+
+    /// Encapsulation by value, the randomness drawn from `rng`: the wiped entry point the
+    /// by-value form of the worker runs, so that the shared secret is written to where the
+    /// caller keeps it from under the wipe.
+    pub(in crate::mlkem) fn encaps_pair<EK: MLKEMPublicKeyInternalTrait<P>, const CT_LEN: usize>(
+        ek: &EK,
+        rng: &mut dyn RNG,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<MLKEM_SS_LEN>), KEMError> {
+        EK::in_encaps_pair_frame(|| {
+            let mut ct = [0u8; CT_LEN];
+            let mut ss = KeyMaterial::<MLKEM_SS_LEN>::new();
+            Self::encaps_with_rng_body(ek, rng, &mut ct, &mut ss)?;
+            Ok((ct, ss))
+        })
+    }
+
+    /// Algorithm 20 ML-KEM.Encaps(ek), lines 1-5, into `ct` and `ss`, both cleared first and
+    /// left so on an error.
+    fn encaps_with_rng_body<EK: MLKEMPublicKeyInternalTrait<P>, const CT_LEN: usize>(
         ek: &EK,
         rng: &mut dyn RNG,
         ct: &mut [u8; CT_LEN],
@@ -535,12 +566,20 @@ impl<P: MLKEMParams> MLKEM<P> {
 
     /// Algorithm 17 ML-KEM.Encaps_internal(ek, 𝑚) with a caller's 𝑚, over either form of this
     /// module's public key, for [`EncapsWithRandomness`](crate::mlkem::hazmat::EncapsWithRandomness):
-    /// 𝑚 is checked as a key-generation seed is, for its type, its length and its strength, and
-    /// nothing is computed from one that is refused.
+    /// the wiped entry point of [`Self::encaps_with_randomness_body`].
     pub(in crate::mlkem) fn encaps_with_randomness<
         EK: MLKEMPublicKeyInternalTrait<P>,
         const CT_LEN: usize,
     >(
+        ek: &EK,
+        m: &KeyMaterial<MLKEM_RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<MLKEM_SS_LEN>), KEMError> {
+        EK::in_encaps_pair_frame(|| Self::encaps_with_randomness_body(ek, m))
+    }
+
+    /// 𝑚 is checked as a key-generation seed is, for its type, its length and its strength, and
+    /// nothing is computed from one that is refused.
+    fn encaps_with_randomness_body<EK: MLKEMPublicKeyInternalTrait<P>, const CT_LEN: usize>(
         ek: &EK,
         m: &KeyMaterial<MLKEM_RND_LEN>,
     ) -> Result<([u8; CT_LEN], KeyMaterial<MLKEM_SS_LEN>), KEMError> {
@@ -565,16 +604,48 @@ impl<P: MLKEMParams> MLKEM<P> {
         Ok((ct, ss))
     }
 
-    /// Algorithm 21 ML-KEM.Decaps(dk, 𝑐) over either form of this module's private key, into
-    /// `ss`, cleared first and left so on an error.
-    ///
-    /// Of the Section 7.3 decapsulation input checks, 1 (the ciphertext length) is the type of
-    /// `ct`, and 2 (the key encoding) and 3 (the hash check) are done once, when the key is
-    /// loaded, by [`MLKEMPrivateKeyTrait::sk_decode`].
+    /// Algorithm 21 ML-KEM.Decaps(dk, 𝑐) over either form of this module's private key: the
+    /// wiped entry point of [`Self::decaps_checked_body`], which every decapsulation into a
+    /// buffer the caller holds runs.
     pub(in crate::mlkem) fn decaps_checked<
         DK: MLKEMPrivateKeyInternalTrait<P>,
         const CT_LEN: usize,
     >(
+        dk: &DK,
+        ct: &[u8; CT_LEN],
+        ss: &mut KeyMaterial<MLKEM_SS_LEN>,
+    ) -> Result<usize, KEMError> {
+        DK::in_decaps_frame(|| Self::decaps_checked_body(dk, ct, ss))
+    }
+
+    /// Decapsulation by value: the wiped entry point the by-value form of the worker runs, as
+    /// [`Self::encaps_pair`] is encapsulation's.
+    pub(in crate::mlkem) fn decaps_pair<
+        DK: MLKEMPrivateKeyInternalTrait<P>,
+        const CT_LEN: usize,
+    >(
+        dk: &DK,
+        ct: &[u8; CT_LEN],
+    ) -> Result<KeyMaterial<MLKEM_SS_LEN>, KEMError> {
+        DK::in_decaps_frame(|| Self::decaps_pair_body(dk, ct))
+    }
+
+    /// The shared secret of `ct`, by value.
+    fn decaps_pair_body<DK: MLKEMPrivateKeyInternalTrait<P>, const CT_LEN: usize>(
+        dk: &DK,
+        ct: &[u8; CT_LEN],
+    ) -> Result<KeyMaterial<MLKEM_SS_LEN>, KEMError> {
+        let mut ss = KeyMaterial::<MLKEM_SS_LEN>::new();
+        Self::decaps_checked_body(dk, ct, &mut ss)?;
+        Ok(ss)
+    }
+
+    /// Algorithm 21 ML-KEM.Decaps(dk, 𝑐), into `ss`, cleared first and left so on an error.
+    ///
+    /// Of the Section 7.3 decapsulation input checks, 1 (the ciphertext length) is the type of
+    /// `ct`, and 2 (the key encoding) and 3 (the hash check) are done once, when the key is
+    /// loaded, by [`MLKEMPrivateKeyTrait::sk_decode`].
+    fn decaps_checked_body<DK: MLKEMPrivateKeyInternalTrait<P>, const CT_LEN: usize>(
         dk: &DK,
         ct: &[u8; CT_LEN],
         ss: &mut KeyMaterial<MLKEM_SS_LEN>,
@@ -607,6 +678,115 @@ impl<P: MLKEMParams> MLKEM<P> {
         Ok(typed?)
     }
 }
+
+// The wipe sizes, each in vectors of the parameter set (`P::VecK`, 512𝑘 bytes) and 64-bit words:
+// each reaches, from where the wipe starts, the depth of the deepest byte its operations leave
+// there that differs with the secrets, and 25% of that depth again. The depths are those
+// `dev_scripts/check_mlkem_stack.sh measure` reports, which counts on the wipes below a wipe:
+// the deepest of release builds on x86-64 Linux, by rustc 1.88.0, 1.100.0 and 1.97 nightly, and
+// on arm64 Linux, by rustc 1.88.0 and 1.100.1.
+pub(in crate::mlkem) mod wipe {
+    /// Key generation into a key the caller holds (`generate_out`, `from_seed_out`): 7,488 bytes
+    /// for ML-KEM-512, 11,072 for ML-KEM-768 and 14,656 for ML-KEM-1024, over depths of 3,728,
+    /// 6,224 and 9,392 on x86-64 and 5,456, 8,096 and 11,680 on arm64.
+    pub(in crate::mlkem) const KEYGEN_WIPE_VECS: usize = 7;
+    pub(in crate::mlkem) const KEYGEN_WIPE_WORDS: usize = 40;
+    /// Key generation by value (`generate`, `from_seed`): 15,360 bytes for ML-KEM-512, 23,040 for
+    /// ML-KEM-768 and 30,720 for ML-KEM-1024, over depths of 10,224, 15,360 and 22,032 on x86-64
+    /// and 11,936, 17,664 and 24,320 on arm64.
+    pub(in crate::mlkem) const KEYGEN_PAIR_WIPE_VECS: usize = 15;
+    pub(in crate::mlkem) const KEYGEN_PAIR_WIPE_WORDS: usize = 0;
+    /// Key generation checked against an encoding (`keygen_from_seed_and_encoded`): 31,232 bytes
+    /// for ML-KEM-512, 46,592 for ML-KEM-768 and 61,952 for ML-KEM-1024, over depths of 22,016,
+    /// 32,784 and 45,088 on x86-64 and 24,864, 36,736 and 49,536 on arm64.
+    pub(in crate::mlkem) const CHECKED_KEYGEN_WIPE_VECS: usize = 30;
+    pub(in crate::mlkem) const CHECKED_KEYGEN_WIPE_WORDS: usize = 64;
+    /// Decoding a private key from a slice (`from_bytes`): 11,840 bytes for ML-KEM-512, 16,448 for
+    /// ML-KEM-768 and 21,056 for ML-KEM-1024, over depths of 9,392, 12,976 and 16,560 on x86-64 and
+    /// 9,424, 13,008 and 16,592 on arm64.
+    pub(in crate::mlkem) const DECODE_WIPE_VECS: usize = 9;
+    pub(in crate::mlkem) const DECODE_WIPE_WORDS: usize = 328;
+    /// Decoding a private key from an array (`sk_decode`): 9,280 bytes for ML-KEM-512, 12,352 for
+    /// ML-KEM-768 and 15,424 for ML-KEM-1024, over depths of 7,184, 9,744 and 12,304 on x86-64 and
+    /// 7,200, 9,760 and 12,320 on arm64.
+    pub(in crate::mlkem) const SK_DECODE_WIPE_VECS: usize = 6;
+    pub(in crate::mlkem) const SK_DECODE_WIPE_WORDS: usize = 392;
+    /// The private key's encoding by value (`encode`): 3,136 bytes for ML-KEM-512, 4,160 for
+    /// ML-KEM-768 and 5,184 for ML-KEM-1024, over depths of 2,472, 3,240 and 4,008 on x86-64 and
+    /// 2,480, 3,248 and 4,016 on arm64.
+    pub(in crate::mlkem) const ENCODE_PAIR_WIPE_VECS: usize = 2;
+    pub(in crate::mlkem) const ENCODE_PAIR_WIPE_WORDS: usize = 136;
+    /// A copy of a private key (`clone`): 1,792 bytes for ML-KEM-512, 2,304 for ML-KEM-768 and
+    /// 2,816 for ML-KEM-1024, over depths of 1,152, 1,664 and 2,176 on x86-64 and 1,200, 1,712 and
+    /// 2,220 on arm64.
+    pub(in crate::mlkem) const CLONE_WIPE_VECS: usize = 1;
+    pub(in crate::mlkem) const CLONE_WIPE_WORDS: usize = 96;
+    /// A copy of a private key with another preferred format (`with_preferred_format`): 4,224 bytes
+    /// for ML-KEM-512, 6,272 for ML-KEM-768 and 8,320 for ML-KEM-1024, over depths of 3,312, 4,848
+    /// and 6,384 on x86-64 and 3,344, 4,880 and 6,432 on arm64.
+    pub(in crate::mlkem) const WITH_FORMAT_WIPE_VECS: usize = 4;
+    pub(in crate::mlkem) const WITH_FORMAT_WIPE_WORDS: usize = 16;
+    /// The comparison of two private keys (`==`): 1,600 bytes, over depths of 1,216, 1,216 and
+    /// 1,216 on x86-64 and 1,264, 1,280 and 1,280 on arm64.
+    pub(in crate::mlkem) const COMPARE_WIPE_WORDS: usize = 200;
+    /// Expanding a private key (`MLKEMPrivateKeyExpanded::from`): 14,080 bytes for ML-KEM-512,
+    /// 20,736 for ML-KEM-768 and 27,392 for ML-KEM-1024, over depths of 7,584, 12,768 and 18,400 on
+    /// x86-64 and 8,960, 15,760 and 21,904 on arm64.
+    pub(in crate::mlkem) const EXPAND_WIPE_VECS: usize = 13;
+    pub(in crate::mlkem) const EXPAND_WIPE_WORDS: usize = 96;
+    /// Decoding an expanded private key from a slice (its `from_bytes`): 24,704 bytes for
+    /// ML-KEM-512, 35,968 for ML-KEM-768 and 47,232 for ML-KEM-1024, over depths of 18,368, 27,216
+    /// and 37,456 on x86-64 and 19,728, 27,296 and 37,536 on arm64.
+    pub(in crate::mlkem) const EXPANDED_DECODE_WIPE_VECS: usize = 22;
+    pub(in crate::mlkem) const EXPANDED_DECODE_WIPE_WORDS: usize = 272;
+    /// Decoding an expanded private key from an array (its `sk_decode`): 23,936 bytes for
+    /// ML-KEM-512, 35,200 for ML-KEM-768 and 46,464 for ML-KEM-1024, over depths of 16,208, 25,184
+    /// and 34,912 on x86-64 and 17,568, 26,928 and 37,152 on arm64.
+    pub(in crate::mlkem) const EXPANDED_SK_DECODE_WIPE_VECS: usize = 22;
+    pub(in crate::mlkem) const EXPANDED_SK_DECODE_WIPE_WORDS: usize = 176;
+    /// A copy of an expanded private key (its `clone`): 4,224 bytes for ML-KEM-512, 6,272 for
+    /// ML-KEM-768 and 8,320 for ML-KEM-1024, over depths of 3,312, 4,848 and 6,384 on x86-64 and
+    /// 3,360, 4,896 and 6,432 on arm64.
+    pub(in crate::mlkem) const EXPANDED_CLONE_WIPE_VECS: usize = 4;
+    pub(in crate::mlkem) const EXPANDED_CLONE_WIPE_WORDS: usize = 16;
+    /// Encapsulation to a public key into buffers the caller holds, with or without a KDF: 10,432
+    /// bytes for ML-KEM-512, 15,552 for ML-KEM-768 and 20,672 for ML-KEM-1024, over depths of
+    /// 6,639, 10,784 and 15,968 on x86-64 and 7,400, 11,424 and 16,528 on arm64.
+    pub(in crate::mlkem) const ENCAPS_WIPE_VECS: usize = 10;
+    pub(in crate::mlkem) const ENCAPS_WIPE_WORDS: usize = 24;
+    /// Encapsulation to a public key by value, with the RNG's randomness or the caller's: 12,480
+    /// bytes for ML-KEM-512, 18,624 for ML-KEM-768 and 24,768 for ML-KEM-1024, over depths of
+    /// 8,287, 13,136 and 19,216 on x86-64 and 9,048, 13,760 and 19,776 on arm64.
+    pub(in crate::mlkem) const ENCAPS_PAIR_WIPE_VECS: usize = 12;
+    pub(in crate::mlkem) const ENCAPS_PAIR_WIPE_WORDS: usize = 24;
+    /// Encapsulation to an expanded public key into buffers the caller holds: 6,464 bytes for
+    /// ML-KEM-512, 8,512 for ML-KEM-768 and 10,560 for ML-KEM-1024, over depths of 3,999, 6,144 and
+    /// 7,680 on x86-64 and 4,776, 6,768 and 8,224 on arm64.
+    pub(in crate::mlkem) const EXPANDED_ENCAPS_WIPE_VECS: usize = 4;
+    pub(in crate::mlkem) const EXPANDED_ENCAPS_WIPE_WORDS: usize = 296;
+    /// Encapsulation to an expanded public key by value, with the RNG's randomness or the caller's:
+    /// 8,256 bytes for ML-KEM-512, 11,328 for ML-KEM-768 and 14,400 for ML-KEM-1024, over depths of
+    /// 5,647, 8,432 and 10,928 on x86-64 and 6,424, 9,056 and 11,472 on arm64.
+    pub(in crate::mlkem) const EXPANDED_ENCAPS_PAIR_WIPE_VECS: usize = 6;
+    pub(in crate::mlkem) const EXPANDED_ENCAPS_PAIR_WIPE_WORDS: usize = 264;
+    /// Decapsulation with a private key, into a buffer the caller holds or by value, with or
+    /// without a KDF: 12,096 bytes for ML-KEM-512, 17,728 for ML-KEM-768 and 23,360 for
+    /// ML-KEM-1024, over depths of 7,423, 12,416 and 17,952 on x86-64 and 8,312, 13,184 and 18,640
+    /// on arm64.
+    pub(in crate::mlkem) const DECAPS_WIPE_VECS: usize = 11;
+    pub(in crate::mlkem) const DECAPS_WIPE_WORDS: usize = 104;
+    /// Decapsulation with an expanded private key, into a buffer the caller holds or by value:
+    /// 9,280 bytes for ML-KEM-512, 11,840 for ML-KEM-768 and 14,400 for ML-KEM-1024, over depths of
+    /// 6,063, 8,704 and 10,752 on x86-64 and 6,968, 9,472 and 11,440 on arm64.
+    pub(in crate::mlkem) const EXPANDED_DECAPS_WIPE_VECS: usize = 5;
+    pub(in crate::mlkem) const EXPANDED_DECAPS_WIPE_WORDS: usize = 520;
+    /// Decapsulation from a seed (`decaps_from_seed`): 23,616 bytes for ML-KEM-512, 34,880 for
+    /// ML-KEM-768 and 46,144 for ML-KEM-1024, over depths of 16,656, 24,864 and 34,608 on x86-64
+    /// and 18,384, 27,168 and 36,896 on arm64.
+    pub(in crate::mlkem) const DECAPS_FROM_SEED_WIPE_VECS: usize = 22;
+    pub(in crate::mlkem) const DECAPS_FROM_SEED_WIPE_WORDS: usize = 136;
+}
+use wipe::*;
 
 /// What an ML-KEM algorithm marker offers beyond the key traits, for all three parameter sets.
 /// Key generation is the private key's: `KeyPairGenerator` and `KeyPairFromSeed`.
@@ -646,16 +826,20 @@ impl<P: MLKEMParams> MLKEMTrait<P> for MLKEM<P> {
     where
         P: PrivateKeyLen<SK_LEN>,
     {
-        let (pk, sk) = Self::keygen_internal(seed)?;
+        in_wiped_frame_scaled::<P::VecK, CHECKED_KEYGEN_WIPE_VECS, CHECKED_KEYGEN_WIPE_WORDS, _>(
+            || {
+                let (pk, sk) = Self::keygen_internal(seed)?;
 
-        let sk_from_bytes = MLKEMPrivateKey::<P>::sk_decode(encoded_sk)?;
+                let sk_from_bytes = MLKEMPrivateKey::<P>::sk_decode_from(encoded_sk)?;
 
-        // MLKEMPrivateKey impls PartialEq with a constant-time equality check.
-        if sk != sk_from_bytes {
-            return Err(KEMError::KeyGenError("Encoded key does not match generated key"));
-        }
+                // The comparison is in constant time.
+                if !sk.ct_eq(&sk_from_bytes) {
+                    return Err(KEMError::KeyGenError("Encoded key does not match generated key"));
+                }
 
-        Ok((pk, sk))
+                Ok((pk, sk))
+            },
+        )
     }
 
     fn keypair_consistency_check(
@@ -704,6 +888,13 @@ impl<
     ) -> Result<usize, KEMError> {
         MLKEM::<P>::encaps_with_rng(self.ek, rng, ct, ss)
     }
+
+    fn encaps(
+        &self,
+        rng: &mut dyn RNG,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<MLKEM_SS_LEN>), KEMError> {
+        MLKEM::<P>::encaps_pair(self.ek, rng)
+    }
 }
 
 /// The decapsulator an ML-KEM private key hands out through [`DecapsulatingKey`]: it borrows the
@@ -735,6 +926,10 @@ impl<
         ss: &mut KeyMaterial<MLKEM_SS_LEN>,
     ) -> Result<usize, KEMError> {
         MLKEM::<P>::decaps_checked(self.dk, ct, ss)
+    }
+
+    fn decaps(&self, ct: &[u8; CT_LEN]) -> Result<KeyMaterial<MLKEM_SS_LEN>, KEMError> {
+        MLKEM::<P>::decaps_pair(self.dk, ct)
     }
 }
 
@@ -802,11 +997,15 @@ impl<P: MLKEMParams + CiphertextLen<CT_LEN>, const CT_LEN: usize>
 impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairFromSeed<64> for MLKEMPrivateKey<P> {
     /// FIPS 203 ML-KEM.KeyGen_internal from the 64-byte seed `d || z`.
     fn from_seed_out(seed: &KeyMaterial<64>, sk: &mut Self) -> Result<(), KEMError> {
-        MLKEM::<P>::keygen_internal_out(seed, sk)
+        in_wiped_frame_scaled::<P::VecK, KEYGEN_WIPE_VECS, KEYGEN_WIPE_WORDS, _>(|| {
+            MLKEM::<P>::keygen_internal_out(seed, sk)
+        })
     }
 
     fn from_seed(seed: &KeyMaterial<64>) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
-        MLKEM::<P>::keygen_internal(seed)
+        in_wiped_frame_scaled::<P::VecK, KEYGEN_PAIR_WIPE_VECS, KEYGEN_PAIR_WIPE_WORDS, _>(|| {
+            MLKEM::<P>::keygen_internal(seed)
+        })
     }
 }
 
@@ -820,13 +1019,28 @@ impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMPrivat
 
     /// The RNG must offer at least the parameter set's security strength.
     fn generate_out(rng: &mut dyn RNG, sk: &mut Self) -> Result<(), KEMError> {
-        sk.clear();
-        if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
-            Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
-        }
-        let mut seed = KeyMaterial::<64>::new();
-        rng.fill_keymaterial_out(&mut seed)?;
-        MLKEM::<P>::keygen_internal_out(&seed, sk)
+        in_wiped_frame_scaled::<P::VecK, KEYGEN_WIPE_VECS, KEYGEN_WIPE_WORDS, _>(|| {
+            sk.clear();
+            if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
+                Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
+            }
+            let mut seed = KeyMaterial::<64>::new();
+            rng.fill_keymaterial_out(&mut seed)?;
+            MLKEM::<P>::keygen_internal_out(&seed, sk)
+        })
+    }
+
+    // Under one wipe: the provided form's own frame, which holds the key it then returns, is
+    // above the wipe of `generate_out`.
+    fn generate(rng: &mut dyn RNG) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
+        in_wiped_frame_scaled::<P::VecK, KEYGEN_PAIR_WIPE_VECS, KEYGEN_PAIR_WIPE_WORDS, _>(|| {
+            if rng.security_strength() < P::MAX_SECURITY_STRENGTH {
+                Err(RNGError::SecurityStrengthInsufficientForAlgorithm)?;
+            }
+            let mut seed = KeyMaterial::<64>::new();
+            rng.fill_keymaterial_out(&mut seed)?;
+            MLKEM::<P>::keygen_internal(&seed)
+        })
     }
 
     fn pub_key(&self) -> Result<MLKEMPublicKey<P>, KEMError> {
