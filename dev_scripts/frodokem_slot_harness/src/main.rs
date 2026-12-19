@@ -45,7 +45,7 @@
 //! | `decaps`, decapsulator `decaps` | none: refused only for an unfilled key, which holds no secret, with a public ciphertext; an invalid ciphertext is implicit rejection, a success | the same |
 //! | `pub_key` | none: refused only for an unfilled key | the same |
 //! | `pk()` | not by value (a reference) | none: refused only for an unfilled key |
-//! | `encaps_with_randomness` (hazmat) | randomness of the wrong key type | randomness of the wrong key type |
+//! | `encaps_with_randomness` (hazmat), and with an expanded key in the standard form | randomness of the wrong key type, a byte short, of 112 bits' strength | the same |
 //! | `Clone`, `encode`, `encode_full_sk`, `seed()` | none: cannot refuse | the same |
 //!
 //! The script has been run natively on x86-64 Linux on an Intel host (rustc 1.88 and 1.100.1);
@@ -53,9 +53,10 @@
 //! on.
 
 use bouncycastle_core::errors::RNGError;
-use bouncycastle_core::hazmat::FixedSeedRNG;
+use bouncycastle_core::hazmat::{FixedSeedRNG, do_hazardous_operations};
 use bouncycastle_core::kem_key::EncapsulatingKey;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
     Hash, KEMEncapsulator, KeyPairFromSeed, KeyPairGenerator, PrivateKey, RNG, XOF, XOFSqueezer,
 };
@@ -64,8 +65,8 @@ use bouncycastle_pqc::frodokem::hazmat::EncapsWithRandomness;
 use bouncycastle_pqc::frodokem::{
     CiphertextLen, EncapsRandomnessLen, FrodoKEM, FrodoKEM976AESParams, FrodoKEM976SHAKEParams,
     FrodoKEM1344AESParams, FrodoKEM1344SHAKEParams, FrodoKEMParams, FrodoKEMPrivateKey,
-    FrodoKEMTrait, KeyGenRandomnessLen, PrivateKeyLen, PublicKeyLen, SharedSecretLen,
-    eFrodoKEM976AESParams, eFrodoKEM976SHAKEParams, eFrodoKEM1344AESParams,
+    FrodoKEMPublicKeyExpanded, FrodoKEMTrait, KeyGenRandomnessLen, PrivateKeyLen, PublicKeyLen,
+    SharedSecretLen, eFrodoKEM976AESParams, eFrodoKEM976SHAKEParams, eFrodoKEM1344AESParams,
     eFrodoKEM1344SHAKEParams,
 };
 use bouncycastle_pqc::frodokem_lowmemory::hazmat::EncapsWithRandomness as LowEncapsWithRandomness;
@@ -388,14 +389,16 @@ fn standard_form<
         &label("keygen"),
         |i| {
             let mut rng = Box::new(rng_of(&seeds[i]));
-            let thunk: Thunk<'_, _> = Box::new(move || FrodoKEMPrivateKey::<P>::generate(&mut *rng));
+            let thunk: Thunk<'_, _> =
+                Box::new(move || FrodoKEMPrivateKey::<P>::generate(&mut *rng));
             (key_values(i), thunk)
         },
         vec![(
             "short rng",
             Box::new(|i| {
                 let mut rng = Box::new(ShortRng(i as u8));
-                let thunk: Thunk<'_, _> = Box::new(move || FrodoKEMPrivateKey::<P>::generate(&mut *rng));
+                let thunk: Thunk<'_, _> =
+                    Box::new(move || FrodoKEMPrivateKey::<P>::generate(&mut *rng));
                 (draw_values(i, KG), thunk)
             }),
         )],
@@ -431,7 +434,8 @@ fn standard_form<
             "seed of the wrong key type",
             Box::new(|i| {
                 let seed = km(&seeds[i], KeyType::MACKey);
-                let thunk: Thunk<'_, _> = Box::new(move || FrodoKEMPrivateKey::<P>::from_seed(&seed));
+                let thunk: Thunk<'_, _> =
+                    Box::new(move || FrodoKEMPrivateKey::<P>::from_seed(&seed));
                 (key_values(i), thunk)
             }),
         )],
@@ -580,15 +584,84 @@ fn standard_form<
             let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
             (ss_values(i), thunk)
         },
-        vec![(
-            "randomness of the wrong key type",
-            Box::new(|i| {
-                let pk = Box::new(pairs[i].0.clone());
-                let rnd = rnd_km(&rnds[i], KeyType::MACKey);
-                let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
-                (rnd_values(i), thunk)
-            }),
-        )],
+        vec![
+            (
+                "randomness of the wrong key type",
+                Box::new(|i| {
+                    let pk = Box::new(pairs[i].0.clone());
+                    let rnd = rnd_km(&rnds[i], KeyType::MACKey);
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+            (
+                "randomness a byte short",
+                Box::new(|i| {
+                    let pk = Box::new(pairs[i].0.clone());
+                    let mut rnd = rnd_km(&rnds[i], KeyType::Seed);
+                    rnd.set_key_len(ENC - 1).unwrap();
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+            (
+                "randomness of 112 bits' strength",
+                Box::new(|i| {
+                    let pk = Box::new(pairs[i].0.clone());
+                    let mut rnd = rnd_km(&rnds[i], KeyType::Seed);
+                    do_hazardous_operations(&mut *rnd, |r| {
+                        r.set_security_strength(SecurityStrength::_112bit)
+                    })
+                    .unwrap();
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+        ],
+        Result::is_ok,
+    );
+    check.twin::<Encaps<CT, SS>>(
+        &label("encaps_with_randomness (expanded key)"),
+        |i| {
+            let pk = Box::new(FrodoKEMPublicKeyExpanded::<P>::from(&pairs[i].0));
+            let rnd = rnd_km(&rnds[i], KeyType::Seed);
+            let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+            (ss_values(i), thunk)
+        },
+        vec![
+            (
+                "randomness of the wrong key type",
+                Box::new(|i| {
+                    let pk = Box::new(FrodoKEMPublicKeyExpanded::<P>::from(&pairs[i].0));
+                    let rnd = rnd_km(&rnds[i], KeyType::MACKey);
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+            (
+                "randomness a byte short",
+                Box::new(|i| {
+                    let pk = Box::new(FrodoKEMPublicKeyExpanded::<P>::from(&pairs[i].0));
+                    let mut rnd = rnd_km(&rnds[i], KeyType::Seed);
+                    rnd.set_key_len(ENC - 1).unwrap();
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+            (
+                "randomness of 112 bits' strength",
+                Box::new(|i| {
+                    let pk = Box::new(FrodoKEMPublicKeyExpanded::<P>::from(&pairs[i].0));
+                    let mut rnd = rnd_km(&rnds[i], KeyType::Seed);
+                    do_hazardous_operations(&mut *rnd, |r| {
+                        r.set_security_strength(SecurityStrength::_112bit)
+                    })
+                    .unwrap();
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+        ],
         Result::is_ok,
     );
 }
@@ -649,14 +722,16 @@ fn low_form<
         &label("keygen"),
         |i| {
             let mut rng = Box::new(rng_of(&seeds[i]));
-            let thunk: Thunk<'_, _> = Box::new(move || FrodoKEMSeedPrivateKey::<P>::generate(&mut *rng));
+            let thunk: Thunk<'_, _> =
+                Box::new(move || FrodoKEMSeedPrivateKey::<P>::generate(&mut *rng));
             (key_values(i), thunk)
         },
         vec![(
             "short rng",
             Box::new(|i| {
                 let mut rng = Box::new(ShortRng(i as u8));
-                let thunk: Thunk<'_, _> = Box::new(move || FrodoKEMSeedPrivateKey::<P>::generate(&mut *rng));
+                let thunk: Thunk<'_, _> =
+                    Box::new(move || FrodoKEMSeedPrivateKey::<P>::generate(&mut *rng));
                 (draw_values(i, KG), thunk)
             }),
         )],
@@ -685,7 +760,8 @@ fn low_form<
         &label("keygen_from_seed"),
         |i| {
             let seed = km(&seeds[i], KeyType::Seed);
-            let thunk: Thunk<'_, _> = Box::new(move || FrodoKEMSeedPrivateKey::<P>::from_seed(&seed));
+            let thunk: Thunk<'_, _> =
+                Box::new(move || FrodoKEMSeedPrivateKey::<P>::from_seed(&seed));
             (key_values(i), thunk)
         },
         vec![(
@@ -831,15 +907,40 @@ fn low_form<
             let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
             (ss_values(i), thunk)
         },
-        vec![(
-            "randomness of the wrong key type",
-            Box::new(|i| {
-                let pk = Box::new(pairs[i].0.clone());
-                let rnd = rnd_km(&rnds[i], KeyType::MACKey);
-                let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
-                (rnd_values(i), thunk)
-            }),
-        )],
+        vec![
+            (
+                "randomness of the wrong key type",
+                Box::new(|i| {
+                    let pk = Box::new(pairs[i].0.clone());
+                    let rnd = rnd_km(&rnds[i], KeyType::MACKey);
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+            (
+                "randomness a byte short",
+                Box::new(|i| {
+                    let pk = Box::new(pairs[i].0.clone());
+                    let mut rnd = rnd_km(&rnds[i], KeyType::Seed);
+                    rnd.set_key_len(ENC - 1).unwrap();
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+            (
+                "randomness of 112 bits' strength",
+                Box::new(|i| {
+                    let pk = Box::new(pairs[i].0.clone());
+                    let mut rnd = rnd_km(&rnds[i], KeyType::Seed);
+                    do_hazardous_operations(&mut *rnd, |r| {
+                        r.set_security_strength(SecurityStrength::_112bit)
+                    })
+                    .unwrap();
+                    let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                    (rnd_values(i), thunk)
+                }),
+            ),
+        ],
         Result::is_ok,
     );
 }
