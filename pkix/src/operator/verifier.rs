@@ -149,7 +149,8 @@ pub trait ContentVerifierProvider {
     /// Computes the digest of `content` that a CMS signer naming `digest_algorithm` put in
     /// its message-digest attribute, into the front of `out`, and returns its length:
     /// [`SignedData::verify_signer`](crate::cms::SignedData::verify_signer) asks the
-    /// provider, so the provider decides which digests a signer may use with its key. One
+    /// provider, so the provider decides which digests a signer may use with its key, and
+    /// asks it of a signer without signed attributes too, for the refusal alone. One
     /// that expects a single digest `H` returns [`digest_as::<H>`](digest_as).
     ///
     /// # Errors

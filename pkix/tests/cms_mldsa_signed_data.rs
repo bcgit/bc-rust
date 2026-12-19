@@ -7,9 +7,9 @@
 #[path = "cms_common/mod.rs"]
 mod common;
 
-use bouncycastle_core::signature_key::VerifyingKey;
-use bouncycastle_core::traits::{AlgorithmOID, HashOneShot, PublicKey};
-use bouncycastle_digest::sha2::{SHA384, SHA512};
+use bouncycastle_core::signature_key::{DeterministicOneShotSigningKey, VerifyingKey};
+use bouncycastle_core::traits::{AlgorithmOID, HashOneShot, KeyPairGenerator, PublicKey};
+use bouncycastle_digest::sha2::{SHA256, SHA384, SHA512};
 use bouncycastle_pkix::asn1::{Encode, encode_to_slice};
 use bouncycastle_pkix::cms::{CMSError, ContentInfo, SignerIdentifier, oid};
 use bouncycastle_pkix::operator::KeyVerifierProvider;
@@ -17,8 +17,10 @@ use bouncycastle_pkix::operator::PKIXSignatureAlgorithm;
 use bouncycastle_pkix::x509::{AlgorithmIdentifier, Certificate};
 use bouncycastle_pqc::mldsa::{
     MLDSA44, MLDSA44_PK_LEN, MLDSA44_SIG_LEN, MLDSA44PublicKey, MLDSA65, MLDSA65_PK_LEN,
-    MLDSA65_SIG_LEN, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SIG_LEN, MLDSA87PublicKey,
+    MLDSA65_SIG_LEN, MLDSA65PrivateKey, MLDSA65PublicKey, MLDSA87, MLDSA87_PK_LEN, MLDSA87_SIG_LEN,
+    MLDSA87PublicKey,
 };
+use bouncycastle_rng::DefaultRNG;
 use common::{seq, set, tlv};
 
 fn check<A, PK, const SIG_LEN: usize, const PK_LEN: usize>(n: u8)
@@ -229,4 +231,49 @@ fn the_signers_certificate_is_found_in_the_certificate_set() {
         )
         .unwrap();
     let _ = AlgorithmIdentifier::new(oid::ID_DATA);
+}
+
+/// RFC 9882 Section 3.3: "When processing a SignerInfo signed using ML-DSA, if no signed
+/// attributes are present, implementations MUST ignore the content of the digestAlgorithm
+/// field." A signer built here over the content, naming SHA-512 as it "MUST", SHA-256, and
+/// SHA-256 with parameters no digest identifier has.
+#[test]
+fn without_signed_attributes_the_digest_algorithm_is_ignored() {
+    const CONTENT: &[u8] = b"ML-DSA-65 over the content";
+    let (pk, sk) = MLDSA65PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
+    let signature = sk.sign_deterministic(CONTENT, &[]).unwrap();
+    let cn = seq(&[&common::oid(&[0x55, 0x04, 0x03]), &tlv(0x0C, b"CA")]);
+    let sid = seq(&[&seq(&[&set(&[&cn])]), &tlv(0x02, &[0x07])]);
+    let signature_algorithm =
+        common::algorithm(MLDSA65::algorithm_identifier().algorithm.as_bytes());
+    let message = |digest: &[u8]| {
+        let signer =
+            seq(&[&tlv(0x02, &[1]), &sid, digest, &signature_algorithm, &tlv(0x04, &signature)]);
+        let encap = seq(&[&common::oid(oid::ID_DATA.as_bytes()), &tlv(0xA0, &tlv(0x04, CONTENT))]);
+        let signed = seq(&[
+            &tlv(0x02, &[1]),
+            &set(&[&common::algorithm(&SHA512::OID_DER[2..])]),
+            &encap,
+            &set(&[&signer]),
+        ]);
+        seq(&[&common::oid(oid::ID_SIGNED_DATA.as_bytes()), &tlv(0xA0, &signed)])
+    };
+    let provider = KeyVerifierProvider::new(&pk);
+    let sha256 = common::oid(&SHA256::OID_DER[2..]);
+    for digest in [
+        common::algorithm(&SHA512::OID_DER[2..]),
+        seq(&[&sha256]),
+        seq(&[&sha256, &tlv(0x04, &[])]),
+    ] {
+        let der = message(&digest);
+        let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
+        let signer = signed.signers().next().unwrap().unwrap();
+        assert!(signer.signed_attrs.is_none());
+        signed.verify_signer(&signer, &provider).unwrap();
+        signer.verify::<SHA384, _>(&oid::ID_DATA, CONTENT, &provider).unwrap();
+        assert!(matches!(
+            signer.verify::<SHA512, _>(&oid::ID_DATA, b"other", &provider),
+            Err(CMSError::Signature(_))
+        ));
+    }
 }

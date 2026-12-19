@@ -174,5 +174,35 @@ fn a_signer_without_signed_attributes_signs_the_content() {
         ),
         Err(CMSError::SignatureAlgorithmMismatch)
     );
+    // And the digest algorithm the signer's, though no attribute holds a digest: another
+    // hash asked for, another named by the signer, and parameters that are not NULL.
+    let provider = KeyVerifierProvider::new(&pk);
+    assert_eq!(
+        signer.verify::<SHA512, _>(&oid::ID_DATA, CONTENT, &provider),
+        Err(CMSError::DigestAlgorithmMismatch)
+    );
+    signed.verify_signer(&signer, &provider).unwrap();
+    // The signer's digestAlgorithm is the last id-sha256 of the message; the signature
+    // does not cover it.
+    let sha256 = SHA256::OID_DER;
+    let at = der.windows(sha256.len()).rposition(|w| w == sha256).unwrap();
+    let mut renamed = der.clone();
+    renamed[at..at + sha256.len()].copy_from_slice(SHA512::OID_DER);
+    let signed = ContentInfo::from_ber(&renamed, &mut []).unwrap().signed_data().unwrap();
+    let signer = signed.signers().next().unwrap().unwrap();
+    assert_eq!(signer.digest_algorithm.algorithm.to_string(), "2.16.840.1.101.3.4.2.3");
+    assert_eq!(signed.verify_signer(&signer, &provider), Err(CMSError::DigestAlgorithmMismatch));
+    assert_eq!(
+        signer.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &provider),
+        Err(CMSError::DigestAlgorithmMismatch)
+    );
+    for (parameters, accepted) in [(&[0x05, 0x00][..], true), (&[0x04, 0x00][..], false)] {
+        let der = message(&signer_info(&sk, None, parameters), Some(CONTENT));
+        let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
+        let signer = signed.signers().next().unwrap().unwrap();
+        let result = signed.verify_signer(&signer, &provider);
+        let expected = if accepted { Ok(()) } else { Err(CMSError::DigestAlgorithmMismatch) };
+        assert_eq!(result, expected, "{parameters:02x?}");
+    }
     assert_eq!(Algorithm::MAX_SIGNATURE_VALUE_LEN, der::max_len(32));
 }

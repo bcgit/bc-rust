@@ -84,7 +84,8 @@ impl SignerInfo<'_> {
     /// failing that, for a provider that
     /// [accepts it](ContentVerifierProvider::accepts_signed_as_read), the encoding they
     /// have. Without signed attributes, which only `id-data` content may be (Section 5.3), the
-    /// signature is checked over `content`.
+    /// signature is checked over `content`, and `digestAlgorithm` must be `H`'s identifier
+    /// all the same, except under ML-DSA and SLH-DSA, where it is not looked at.
     /// `signatureAlgorithm` must be one the provider serves, which reads the value in that
     /// algorithm's form (RFC 3279's DER for ECDSA, raw for ML-DSA). A CMS algorithm
     /// protection attribute among them (RFC 6211) must name the signer's `digestAlgorithm`
@@ -226,6 +227,12 @@ impl SignerInfo<'_> {
             if *e_content_type != ID_DATA {
                 return Err(CMSError::NoSignedAttributes);
             }
+            // No attribute holds a digest to compare: the digest is computed only so that a
+            // digestAlgorithm the provider does not accept is refused.
+            if !DIGEST_WITHOUT_MEANING.contains(&self.signature_algorithm.algorithm) {
+                let mut digest = [0u8; MAX_DIGEST_LEN];
+                content_digest(&self.digest_algorithm, &mut digest)?;
+            }
             // Section 5.4: with no signed attributes, the content itself is what is signed.
             verifier.do_update(content);
             verifier.do_verify_final()?;
@@ -267,6 +274,29 @@ impl SignerInfo<'_> {
         Ok(verifier.do_verify_final()?)
     }
 }
+
+/// The signature algorithms under which a signer without signed attributes may name any
+/// digest. ML-DSA: "if no signed attributes are present, implementations MUST ignore the
+/// content of the digestAlgorithm field" (RFC 9882 Section 3.3). SLH-DSA: "The
+/// digestAlgorithm does not have any significance when signed attributes are absent", and
+/// such a signer may "always use the SHA-256 algorithm identifier" (RFC 9814 Section 4).
+const DIGEST_WITHOUT_MEANING: [OID<'static>; 15] = [
+    x509_oid::ID_ML_DSA_44,
+    x509_oid::ID_ML_DSA_65,
+    x509_oid::ID_ML_DSA_87,
+    x509_oid::ID_SLH_DSA_SHA2_128S,
+    x509_oid::ID_SLH_DSA_SHA2_128F,
+    x509_oid::ID_SLH_DSA_SHA2_192S,
+    x509_oid::ID_SLH_DSA_SHA2_192F,
+    x509_oid::ID_SLH_DSA_SHA2_256S,
+    x509_oid::ID_SLH_DSA_SHA2_256F,
+    x509_oid::ID_SLH_DSA_SHAKE_128S,
+    x509_oid::ID_SLH_DSA_SHAKE_128F,
+    x509_oid::ID_SLH_DSA_SHAKE_192S,
+    x509_oid::ID_SLH_DSA_SHAKE_192F,
+    x509_oid::ID_SLH_DSA_SHAKE_256S,
+    x509_oid::ID_SLH_DSA_SHAKE_256F,
+];
 
 /// A provider's refusal of the signer's digest algorithm, as this module reports it.
 pub(in crate::cms) fn digest_refused(e: PKIXError) -> CMSError {

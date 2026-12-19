@@ -581,3 +581,38 @@ fn a_small_parameter_set_signs_and_verifies() {
     verifier.do_update(b"in two pieces.");
     assert!(matches!(verifier.do_verify_final(), Err(PKIXError::Signature(_))));
 }
+
+/// RFC 9814 Section 4: "The digestAlgorithm does not have any significance when signed
+/// attributes are absent", and a signer may "always use the SHA-256 algorithm identifier"
+/// then: a signer built here over the content, naming SHA-256 under a parameter set whose
+/// digest with signed attributes is SHAKE128.
+#[test]
+fn without_signed_attributes_a_signer_names_any_digest() {
+    const CONTENT: &[u8] = b"SLH-DSA over the content";
+    type Key = SLHDSAPrivateKey<SLHDSA_SHAKE_128fParams>;
+    let (pk, sk) = Key::generate(&mut DefaultRNG::default()).unwrap();
+    let signature = sk.sign_deterministic(CONTENT, &[]).unwrap();
+    let oid_tlv = |contents: &[u8]| common::tlv(0x06, contents);
+    let set = |contents: &[u8]| common::tlv(0x31, contents);
+    let cn = common::seq(&[&oid_tlv(&[0x55, 0x04, 0x03]), &common::tlv(0x0C, b"CA")]);
+    let sid = common::seq(&[&common::seq(&[&set(&cn)]), &common::tlv(0x02, &[0x07])]);
+    let sha256 = common::seq(&[&oid_tlv(&SHA256::OID_DER[2..])]);
+    let signer = common::seq(&[
+        &common::tlv(0x02, &[1]),
+        &sid,
+        &sha256,
+        &common::seq(&[&oid_tlv(x509_oid::ID_SLH_DSA_SHAKE_128F.as_bytes())]),
+        &common::tlv(0x04, &signature),
+    ]);
+    let encap = common::seq(&[
+        &oid_tlv(oid::ID_DATA.as_bytes()),
+        &common::tlv(0xA0, &common::tlv(0x04, CONTENT)),
+    ]);
+    let signed = common::seq(&[&common::tlv(0x02, &[1]), &set(&sha256), &encap, &set(&signer)]);
+    let der = common::seq(&[&oid_tlv(oid::ID_SIGNED_DATA.as_bytes()), &common::tlv(0xA0, &signed)]);
+
+    let signed = ContentInfo::from_ber(&der, &mut []).unwrap().signed_data().unwrap();
+    let signer = signed.signers().next().unwrap().unwrap();
+    assert!(signer.signed_attrs.is_none());
+    signed.verify_signer(&signer, &SLHDSAKeyVerifierProvider::new(&pk)).unwrap();
+}

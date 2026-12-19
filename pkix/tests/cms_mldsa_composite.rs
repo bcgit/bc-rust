@@ -261,6 +261,14 @@ fn signer_and_verifier<A, D, const PK_LEN: usize, const SK_LEN: usize, const SIG
     signed.verify_signer(&signer_info, &provider).unwrap_or_else(|e| panic!("{name}: {e:?}"));
     let verified = signer_info.verify::<A::ContentDigest, _>(&oid::ID_DATA, CONTENT, &provider);
     verified.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    // RFC 10082 Section 5: "If the digestAlgorithm and pre-hash algorithm don't match, the
+    // verifier SHOULD reject the message as invalid CMS". With signed attributes, here.
+    let other = if digest_algorithm == digest_identifier::<SHA256>().unwrap() {
+        signer_info.verify::<SHA512, _>(&oid::ID_DATA, CONTENT, &provider)
+    } else {
+        signer_info.verify::<SHA256, _>(&oid::ID_DATA, CONTENT, &provider)
+    };
+    assert_eq!(other, Err(CMSError::DigestAlgorithmMismatch), "{name}");
     // RFC 10082 Section 3.4: the parameters "MUST be absent", and the identifier is the
     // algorithm's own, not another composite's.
     let own = <A as CompositeMLDSAAlgorithm>::ALGORITHM;
