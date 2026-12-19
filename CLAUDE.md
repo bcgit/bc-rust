@@ -359,6 +359,9 @@ when a piece of work teaches something the next one will need.
 - [mlkem-stack-wipes](docs/claude/lessons/mlkem-stack-wipes.md): before sizing or measuring a
   stack wipe, building a measuring variant of a library, or changing a wipe that runs under
   another: the measuring build must be the checked build, and a size counts on the wipes below it.
+- [tls](docs/claude/lessons/tls.md): before working on `tls/`, its commands, interoperation tests
+  or stack check, citing TLS 1.3, or running mutants over a state machine: RFC 9846 as the text,
+  what the mutants run and the reviews found, and where a verifier option or a wipe belongs.
 
 Two rules from that work hold everywhere and are stated in QUALITY_AND_STYLE.md: a key is as strong as
 the material it was made from (never raise a strength label to pass a check; a weaker key goes through
