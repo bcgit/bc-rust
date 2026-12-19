@@ -566,16 +566,17 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
         P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
     {
         check_encaps_randomness::<P>(randomness)?;
-        // Filled where it is returned from: a ciphertext built beside the result is a second
-        // copy in this frame, which the entry point's wipe is not sized for.
+        // One result, filled in place and returned: a ciphertext built beside it, or a second
+        // result assigned over it for an error, is another ciphertext in this frame, under
+        // which everything this calls then runs deeper than the entry point's wipe is sized
+        // for. An error is returned as itself, the result being dropped.
         let mut out = Ok(([0u8; CT_LEN], KeyMaterial::<SS_LEN>::new()));
-        if let Ok((ct, ss)) = &mut out {
-            let mut k = Secret::<[u8; SS_LEN]>::new();
-            Self::encaps_internal_out(pk, randomness.ref_to_bytes(), ct, &mut k);
-            if let Err(e) = shared_secret_key_out::<P, SS_LEN>(&k, ss) {
-                ct.fill(0);
-                out = Err(e);
-            }
+        let Ok((ct, ss)) = &mut out else { return out };
+        let mut k = Secret::<[u8; SS_LEN]>::new();
+        Self::encaps_internal_out(pk, randomness.ref_to_bytes(), ct, &mut k);
+        if let Err(e) = shared_secret_key_out::<P, SS_LEN>(&k, ss) {
+            ct.fill(0);
+            return Err(e);
         }
         out
     }
