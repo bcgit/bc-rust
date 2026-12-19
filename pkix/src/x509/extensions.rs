@@ -11,6 +11,9 @@ use crate::scratch::Scratch;
 
 use crate::PKIXError;
 use crate::x509::attribute::SubjectDirectoryAttributes;
+use crate::x509::certificate::Certificate;
+#[cfg(feature = "digest")]
+use crate::x509::certificate::SubjectPublicKeyInfo;
 use crate::x509::crl_entry::{CRLReason, InvalidityDate};
 use crate::x509::distribution_point::{CRLDistributionPoints, IssuingDistributionPoint};
 use crate::x509::general_name::GeneralNames;
@@ -466,6 +469,55 @@ impl<'s> ExtensionsBuilder<'s> {
     /// With authorityKeyIdentifier (Section 4.2.1.1), which is not critical.
     pub fn with_authority_key_identifier(self, value: &AuthorityKeyIdentifier<'_>) -> Self {
         self.with_value(ID_CE_AUTHORITY_KEY_IDENTIFIER, false, value)
+    }
+
+    /// With subjectKeyIdentifier made from `key`, the certificate's own, by
+    /// [`SubjectPublicKeyInfo::key_identifier`], Section 4.2.1.2's method (1). For another
+    /// method, give its value to [`with_subject_key_identifier`](Self::with_subject_key_identifier).
+    #[cfg(feature = "digest")]
+    pub fn with_subject_key_identifier_from_key(self, key: &SubjectPublicKeyInfo<'_>) -> Self {
+        self.with_subject_key_identifier(&key.key_identifier())
+    }
+
+    /// With authorityKeyIdentifier naming `issuer`, the certificate of the key that signs:
+    /// its keyIdentifier alone, which is "the subject key identifier in the issuer's
+    /// certificate" (Section 4.2.1.1), copied and not made again from the key: "Where a key
+    /// identifier has been previously established, the CA SHOULD use the previously
+    /// established identifier".
+    ///
+    /// [`finish`](Self::finish) reports [`PKIXError::InvalidForCreation`] if `issuer` has no
+    /// subject key identifier, and [`PKIXError::ASN1`] if its extensions do not decode.
+    pub fn with_authority_key_identifier_from_issuer(mut self, issuer: &Certificate<'_>) -> Self {
+        let identifier = match issuer.extensions() {
+            Some(extensions) => extensions.subject_key_identifier(),
+            None => Ok(None),
+        };
+        match identifier {
+            Ok(Some(id)) => self.with_authority_key_identifier(
+                &AuthorityKeyIdentifier::from_key_identifier(id.as_bytes()),
+            ),
+            Ok(None) => {
+                self.error.get_or_insert(PKIXError::InvalidForCreation(
+                    "the issuer's certificate has no subject key identifier",
+                ));
+                self
+            }
+            Err(e) => {
+                self.error.get_or_insert(e);
+                self
+            }
+        }
+    }
+
+    /// With authorityKeyIdentifier made from `key`, the key that signs, by
+    /// [`SubjectPublicKeyInfo::key_identifier`]: for a self-signed certificate, and for an
+    /// issuer that has no certificate yet. Where the issuer has one, its identifier is
+    /// [`with_authority_key_identifier_from_issuer`](Self::with_authority_key_identifier_from_issuer)'s.
+    #[cfg(feature = "digest")]
+    pub fn with_authority_key_identifier_from_key(self, key: &SubjectPublicKeyInfo<'_>) -> Self {
+        self.with_authority_key_identifier(&AuthorityKeyIdentifier::from_key_identifier(
+            &key.key_identifier(),
+        ))
     }
 
     /// With subjectAltName (Section 4.2.1.6), critical when the subject name is empty.
