@@ -740,45 +740,55 @@ impl AnyKeyVerifierProvider<'static> {
             let Some(AlgorithmParameters::OID(curve)) = &spki.algorithm.parameters else {
                 return Err(PKIXError::AlgorithmMismatch);
             };
-            return Ok(Self::of(Self::ec_keys(curve, spki)?));
+            return Self::build(|| Self::ec_keys(curve, spki));
         }
         #[cfg(feature = "eddsa")]
         {
             if *algorithm == oid::ID_ED25519 {
-                return Ok(Self::of(Keys::Ed25519(spki.public_key()?)));
+                return Self::build(|| Ok(Keys::Ed25519(spki.public_key()?)));
             }
             if *algorithm == oid::ID_ED448 {
-                return Ok(Self::of(Keys::Ed448(spki.public_key()?)));
+                return Self::build(|| Ok(Keys::Ed448(spki.public_key()?)));
             }
         }
         #[cfg(feature = "mldsa")]
         {
             if *algorithm == oid::ID_ML_DSA_44 {
-                return Ok(Self::of(Keys::MlDsa44(spki.public_key()?)));
+                return Self::build(|| Ok(Keys::MlDsa44(spki.public_key()?)));
             }
             if *algorithm == oid::ID_ML_DSA_65 {
-                return Ok(Self::of(Keys::MlDsa65(spki.public_key()?)));
+                return Self::build(|| Ok(Keys::MlDsa65(spki.public_key()?)));
             }
             if *algorithm == oid::ID_ML_DSA_87 {
-                return Ok(Self::of(Keys::MlDsa87(spki.public_key()?)));
+                return Self::build(|| Ok(Keys::MlDsa87(spki.public_key()?)));
             }
         }
         #[cfg(feature = "slhdsa")]
         if let Some(key) = AnySLHDSAPublicKey::from_spki(spki) {
-            return Ok(Self::of(Keys::SlhDsa(key?)));
+            return Self::build(|| Ok(Keys::SlhDsa(key?)));
         }
         #[cfg(feature = "rsa")]
         if *algorithm == oid::RSA_ENCRYPTION || *algorithm == oid::ID_RSASSA_PSS {
             // The size is the modulus's, which only decoding tells: the first that fits.
-            return Ok(Self::of(if let Ok(keys) = RsaKeys::<RSA2048>::from_spki(spki) {
-                Keys::Rsa2048(keys)
-            } else if let Ok(keys) = RsaKeys::<RSA3072>::from_spki(spki) {
-                Keys::Rsa3072(keys)
-            } else {
-                Keys::Rsa4096(RsaKeys::<RSA4096>::from_spki(spki)?)
-            }));
+            return Self::build(|| {
+                Ok(if let Ok(keys) = RsaKeys::<RSA2048>::from_spki(spki) {
+                    Keys::Rsa2048(keys)
+                } else if let Ok(keys) = RsaKeys::<RSA3072>::from_spki(spki) {
+                    Keys::Rsa3072(keys)
+                } else {
+                    Keys::Rsa4096(RsaKeys::<RSA4096>::from_spki(spki)?)
+                })
+            });
         }
         Err(PKIXError::UnsupportedKeyAlgorithm)
+    }
+
+    /// The provider over the keys `read` gives. Never inlined, and instantiated for each
+    /// kind of key: [`from_spki`](Self::from_spki) with every read inlined into it has a
+    /// frame holding a key of each kind, several times the largest, whichever is read.
+    #[inline(never)]
+    fn build(read: impl FnOnce() -> Result<Keys, PKIXError>) -> Result<Self, PKIXError> {
+        Ok(Self::of(read()?))
     }
 
     const fn of(keys: Keys) -> Self {
