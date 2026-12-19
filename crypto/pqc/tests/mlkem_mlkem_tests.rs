@@ -1,12 +1,14 @@
 /// This performs tests using the public interfaces of the module.
 #[cfg(test)]
 mod mlkem_tests {
-    use bouncycastle_core::errors::{KEMError, KeyDecodingError, RNGError};
+    use bouncycastle_core::errors::{KEMError, KeyDecodingError, KeyMaterialError, RNGError};
     use bouncycastle_core::hazmat::FixedSeedRNG;
     use bouncycastle_core::hazmat::do_hazardous_operations;
     use bouncycastle_core::hex;
     use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
-    use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
+    use bouncycastle_core::key_material::{
+        KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType,
+    };
     use bouncycastle_core::security_strength::SecurityStrength;
     use bouncycastle_core::traits::KeyPairFromSeed;
     use bouncycastle_core::traits::KeyPairGenerator;
@@ -24,6 +26,11 @@ mod mlkem_tests {
     };
     use bouncycastle_pqc::mlkem::{MLKEMPrivateKeyTrait, MLKEMTrait};
     use bouncycastle_rng::DefaultRNG;
+
+    /// `m` as `EncapsWithRandomness` takes it: typed `Seed`, at the 256 bits its length carries.
+    fn randomness(m: [u8; MLKEM_RND_LEN]) -> KeyMaterial256 {
+        KeyMaterial256::from_bytes_as_type(&m, KeyType::Seed).unwrap()
+    }
 
     /// The expanded keys through the same suite as the keys they are made from.
     #[test]
@@ -290,14 +297,14 @@ mod mlkem_tests {
         let expected_ciphertext: [u8; MLKEM1024_CT_LEN] = hex::decode("8B9FE419250C5FB0463C8181FCF7CEC777136B738E015EBA31067AA4A8C378BBAC0121B88214F1AEB866E4F33C277099E09B4BF7E21CDDA30B5B32C18B0E9660C30601D85DAEC07AAF4B343EC5516FA501DD63088B999FB9A414C6CA593806C08CD4C775139BF0F0BF3676D773EDD56E616A13830D5F5FE35E515DBC84E43AAD0167D57E60A9DE30886ACD3F7F2006CAC26A7A07B4DADBEDFBED7F305764386AAD726D5B2BF14A376BAD8B4896688491733FB34E6EDEA10BFD5E448541CB6E69E3D87DF190AFA7FF62577775BAACEA444A6128A20200251D8FA759DC60FDA6A9730CFFE4997FE7EBCDD1644AE2D55290A4074CDD2CE53C18D22BC33671E68727A9B5A2FEAFB114A8045D96A56981E200A09661375987625ACC233EDE817AF1DEEAA21C7C4377423E73C5AF9BFF58A49DE6DAFD07A3E3BABD891F62BBA41D1856B8BC502CC86EE115A3598431E2B54AB0C5EACC3CE6A03090925C1FD5A251B00576763A963994A7A23EE12EBFC1B994F93C6144178F0BEF88245CE77CD32EF651826A6090AF561A5864DEC2A51D846F1F48F88B4B55F58C2373E0F67BDC95DC23A43E8546232A7B234E49F5226A3A63BDBCED7240FC81C2DB68AAEB2671A2FD231997BF8839C63A7F41F15E7242821D42E80BBC0F43FA9E353DE8B25ED8FFC242EB512C6A5260919AAE89A11176532BCCC762A520A37AEC4E7209AA81CEE0DD4ADD932C47EB8100BE98AA1DEEA9EA698115ADCED950A6C536D19AEB325CEA8C5245C0A2281533FB90809DC2BE90567EBE6AE229FE09B44DA2182585EA694D8A9AB33EBC24B44E09BD510F34B4140E1FB41162F9415F2D9106A0CEA00A26ED0920021F4E5BCFB3DABF5850DAB22B2E889D9611FBE06D0C899708EB5E5FAD2FBBE0D5C0BDE080F8E760EDFA037D55DA77F0F39591BF5B050C905FA538B7228E238A290DF340778DCBD6BE40A3B1DD455FB27ADBE176AEF6CC295BEA570BDC221BA14002E3B113B0EF237452FBC9F1AEC42E0D2B33F19832DB0A6171CAEB0B30EEAD3A54B704B761C7D4AFEA8F6AFC15156666A081C43AEB2E04FEECEF8AABA4049BD78B120B9ABA86A60342A0CF806411C473C26C4BE1540E3312388BCBC8523BA73F40EA28D5564274F3661D7ACAA0F1E8D0F28DCF6B501329963E6857FDB2AAE873A7D9D6C14821F6C0B6AA50AC449075CD6F2A256C5A05959DAB5A5912CC8E8F8B9F59941BFCCE6A28CBA74A20382B1FD3382D056547D5BC5EF4AAE62F96F038C595A4F901D6AE790F8978292AD1CC3A1E800B71A5BBE84533646655E3752FBD6B02B97B204E75D28A34C2F990FB8E8CD31CE6E683FA7E67DA03367E8D47DC626F060FBA2D0425004CAC2A61D982D2E3D85008624B45DB022CF51BA265B5E974712A9372EECAC0EA272B2FC56EBED0D32105521BA2C4A8FE0C678CE4E45902C7BA9D510BD47B2B5F931DD732F27DE9B42FD4AA39EAC765283A9965EE97C0D88E23EFA6F718242C67770B87BF8832858C1D13FC520870BD34F2B9C6FBFD1A528B744F814C93F4F4E87108316FE2AB06E02292DEA7FCF6FEFB17BF5AA7376A4A9BDB7C49BF709EB1E05D60EF14CD85A75239B97BCA9A6A3CC1B28F28979D612431BAAC1ACEE5EF62776B4D51B7EB0F63DF507760097223CA903E16E02DEB7FCABFBEC26DAEDC0ED4CC55726BDC31D1775112EF3C35D1DF928C6EB7830D8CA6570CB5CE348E3F26DDE864F20E5BE7B99E264EBC0E9D8DE9C6E4B7FE3CFBE673833CF7E8B3081529062CB6815C7C0766822B3B31E56BA1FC73FE3DED4B5D435BFCE2F2997C1D4B9CE293220DD461103BE084BF12076372668A69836769C1F6D8C32E2C7BC2E7D66714C814793A2970C90DD94DF14C89C60DD35B52A14778E137E750CE83AC3AAB667FCBDCBA38B7FA6D1C6BF7B99D957078176D9779A09F84B75FBC2A11769EF65532B09ACA4C9A3766B4A1FC717F94648FB8B8D9363E54F1C4201C075C18B1EAE098B83598089585ED9DC06B96E2D1C96DC738086EBBC26C3193B64139E1FC1DFB22A17893506EF7B35792B4EB00196693686EB5DEB3CEB436DD16D2D92A0FD31F468AF8662040F5257BFA0F14991C0D560999EEF775178D14955ADF091DD797AC1FDCEC7776055271C0F130562D0B0A6749B159DD0DB9AC69271AC719B83B683CE8B32342AC4AB257B0F8083C8CC86338AFA4D386C9848F413ED0").unwrap().try_into().unwrap();
 
         // encaps
-        let (ct, ss) = pk.encaps_with_randomness(message);
+        let (ct, ss) = pk.encaps_with_randomness(&randomness(message)).unwrap();
 
-        assert_eq!(ss, expected_shared_secret);
+        assert_eq!(ss.ref_to_bytes(), expected_shared_secret);
         assert_eq!(ct, expected_ciphertext);
 
         // decaps
         let ss2 = sk.decaps(&ct, ()).unwrap();
-        assert_eq!(ss, ss2.ref_to_bytes());
+        assert_eq!(ss.ref_to_bytes(), ss2.ref_to_bytes());
     }
 
     #[test]
@@ -334,14 +341,14 @@ mod mlkem_tests {
         let expected_ciphertext: [u8; MLKEM1024_CT_LEN] = hex::decode("8B9FE419250C5FB0463C8181FCF7CEC777136B738E015EBA31067AA4A8C378BBAC0121B88214F1AEB866E4F33C277099E09B4BF7E21CDDA30B5B32C18B0E9660C30601D85DAEC07AAF4B343EC5516FA501DD63088B999FB9A414C6CA593806C08CD4C775139BF0F0BF3676D773EDD56E616A13830D5F5FE35E515DBC84E43AAD0167D57E60A9DE30886ACD3F7F2006CAC26A7A07B4DADBEDFBED7F305764386AAD726D5B2BF14A376BAD8B4896688491733FB34E6EDEA10BFD5E448541CB6E69E3D87DF190AFA7FF62577775BAACEA444A6128A20200251D8FA759DC60FDA6A9730CFFE4997FE7EBCDD1644AE2D55290A4074CDD2CE53C18D22BC33671E68727A9B5A2FEAFB114A8045D96A56981E200A09661375987625ACC233EDE817AF1DEEAA21C7C4377423E73C5AF9BFF58A49DE6DAFD07A3E3BABD891F62BBA41D1856B8BC502CC86EE115A3598431E2B54AB0C5EACC3CE6A03090925C1FD5A251B00576763A963994A7A23EE12EBFC1B994F93C6144178F0BEF88245CE77CD32EF651826A6090AF561A5864DEC2A51D846F1F48F88B4B55F58C2373E0F67BDC95DC23A43E8546232A7B234E49F5226A3A63BDBCED7240FC81C2DB68AAEB2671A2FD231997BF8839C63A7F41F15E7242821D42E80BBC0F43FA9E353DE8B25ED8FFC242EB512C6A5260919AAE89A11176532BCCC762A520A37AEC4E7209AA81CEE0DD4ADD932C47EB8100BE98AA1DEEA9EA698115ADCED950A6C536D19AEB325CEA8C5245C0A2281533FB90809DC2BE90567EBE6AE229FE09B44DA2182585EA694D8A9AB33EBC24B44E09BD510F34B4140E1FB41162F9415F2D9106A0CEA00A26ED0920021F4E5BCFB3DABF5850DAB22B2E889D9611FBE06D0C899708EB5E5FAD2FBBE0D5C0BDE080F8E760EDFA037D55DA77F0F39591BF5B050C905FA538B7228E238A290DF340778DCBD6BE40A3B1DD455FB27ADBE176AEF6CC295BEA570BDC221BA14002E3B113B0EF237452FBC9F1AEC42E0D2B33F19832DB0A6171CAEB0B30EEAD3A54B704B761C7D4AFEA8F6AFC15156666A081C43AEB2E04FEECEF8AABA4049BD78B120B9ABA86A60342A0CF806411C473C26C4BE1540E3312388BCBC8523BA73F40EA28D5564274F3661D7ACAA0F1E8D0F28DCF6B501329963E6857FDB2AAE873A7D9D6C14821F6C0B6AA50AC449075CD6F2A256C5A05959DAB5A5912CC8E8F8B9F59941BFCCE6A28CBA74A20382B1FD3382D056547D5BC5EF4AAE62F96F038C595A4F901D6AE790F8978292AD1CC3A1E800B71A5BBE84533646655E3752FBD6B02B97B204E75D28A34C2F990FB8E8CD31CE6E683FA7E67DA03367E8D47DC626F060FBA2D0425004CAC2A61D982D2E3D85008624B45DB022CF51BA265B5E974712A9372EECAC0EA272B2FC56EBED0D32105521BA2C4A8FE0C678CE4E45902C7BA9D510BD47B2B5F931DD732F27DE9B42FD4AA39EAC765283A9965EE97C0D88E23EFA6F718242C67770B87BF8832858C1D13FC520870BD34F2B9C6FBFD1A528B744F814C93F4F4E87108316FE2AB06E02292DEA7FCF6FEFB17BF5AA7376A4A9BDB7C49BF709EB1E05D60EF14CD85A75239B97BCA9A6A3CC1B28F28979D612431BAAC1ACEE5EF62776B4D51B7EB0F63DF507760097223CA903E16E02DEB7FCABFBEC26DAEDC0ED4CC55726BDC31D1775112EF3C35D1DF928C6EB7830D8CA6570CB5CE348E3F26DDE864F20E5BE7B99E264EBC0E9D8DE9C6E4B7FE3CFBE673833CF7E8B3081529062CB6815C7C0766822B3B31E56BA1FC73FE3DED4B5D435BFCE2F2997C1D4B9CE293220DD461103BE084BF12076372668A69836769C1F6D8C32E2C7BC2E7D66714C814793A2970C90DD94DF14C89C60DD35B52A14778E137E750CE83AC3AAB667FCBDCBA38B7FA6D1C6BF7B99D957078176D9779A09F84B75FBC2A11769EF65532B09ACA4C9A3766B4A1FC717F94648FB8B8D9363E54F1C4201C075C18B1EAE098B83598089585ED9DC06B96E2D1C96DC738086EBBC26C3193B64139E1FC1DFB22A17893506EF7B35792B4EB00196693686EB5DEB3CEB436DD16D2D92A0FD31F468AF8662040F5257BFA0F14991C0D560999EEF775178D14955ADF091DD797AC1FDCEC7776055271C0F130562D0B0A6749B159DD0DB9AC69271AC719B83B683CE8B32342AC4AB257B0F8083C8CC86338AFA4D386C9848F413ED0").unwrap().try_into().unwrap();
 
         // encaps
-        let (ct, ss) = pk.encaps_with_randomness(message);
+        let (ct, ss) = pk.encaps_with_randomness(&randomness(message)).unwrap();
 
-        assert_eq!(ss, expected_shared_secret);
+        assert_eq!(ss.ref_to_bytes(), expected_shared_secret);
         assert_eq!(ct, expected_ciphertext);
 
         // decaps
         let ss2 = MLKEM1024::decaps_from_seed(&seed, &ct).unwrap();
-        assert_eq!(ss, ss2.ref_to_bytes());
+        assert_eq!(ss.ref_to_bytes(), ss2.ref_to_bytes());
     }
 
     #[test]
@@ -725,46 +732,49 @@ mod mlkem_tests {
 
         // ML-KEM-512
         let (pk512, _sk) = MLKEM512PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
-        let (ct_ref, ss_ref) = pk512.encaps_with_randomness(m);
+        let (ct_ref, ss_ref) = pk512.encaps_with_randomness(&randomness(m)).unwrap();
         let pk_expanded = MLKEM512PublicKeyExpanded::from(&pk512);
         let mut rng = FixedSeedRNG::new(seed_bytes);
         let (ct, ss) = pk_expanded.encaps(&mut rng, ()).unwrap();
         assert_eq!(ct, ct_ref, "ML-KEM-512 ciphertext must match encaps_with_randomness");
         assert_eq!(
-            ss_ref,
+            ss_ref.ref_to_bytes(),
             ss.ref_to_bytes(),
             "ML-KEM-512 shared secret must match encaps_with_randomness"
         );
         // and the expanded key's own deterministic form, over the 𝐀̂ it holds, is the same
-        assert_eq!(pk_expanded.encaps_with_randomness(m), (ct_ref, ss_ref));
+        let (xct, xss) = pk_expanded.encaps_with_randomness(&randomness(m)).unwrap();
+        assert_eq!((xct, xss.ref_to_bytes()), (ct_ref, ss_ref.ref_to_bytes()));
 
         // ML-KEM-768
         let (pk768, _sk) = MLKEM768PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
-        let (ct_ref, ss_ref) = pk768.encaps_with_randomness(m);
+        let (ct_ref, ss_ref) = pk768.encaps_with_randomness(&randomness(m)).unwrap();
         let pk_expanded = MLKEM768PublicKeyExpanded::from(&pk768);
         let mut rng = FixedSeedRNG::new(seed_bytes);
         let (ct, ss) = pk_expanded.encaps(&mut rng, ()).unwrap();
         assert_eq!(ct, ct_ref, "ML-KEM-768 ciphertext must match encaps_with_randomness");
         assert_eq!(
-            ss_ref,
+            ss_ref.ref_to_bytes(),
             ss.ref_to_bytes(),
             "ML-KEM-768 shared secret must match encaps_with_randomness"
         );
-        assert_eq!(pk_expanded.encaps_with_randomness(m), (ct_ref, ss_ref));
+        let (xct, xss) = pk_expanded.encaps_with_randomness(&randomness(m)).unwrap();
+        assert_eq!((xct, xss.ref_to_bytes()), (ct_ref, ss_ref.ref_to_bytes()));
 
         // ML-KEM-1024
         let (pk1024, _sk) = MLKEM1024PrivateKey::generate(&mut DefaultRNG::default()).unwrap();
-        let (ct_ref, ss_ref) = pk1024.encaps_with_randomness(m);
+        let (ct_ref, ss_ref) = pk1024.encaps_with_randomness(&randomness(m)).unwrap();
         let pk_expanded = MLKEM1024PublicKeyExpanded::from(&pk1024);
         let mut rng = FixedSeedRNG::new(seed_bytes);
         let (ct, ss) = pk_expanded.encaps(&mut rng, ()).unwrap();
         assert_eq!(ct, ct_ref, "ML-KEM-1024 ciphertext must match encaps_with_randomness");
         assert_eq!(
-            ss_ref,
+            ss_ref.ref_to_bytes(),
             ss.ref_to_bytes(),
             "ML-KEM-1024 shared secret must match encaps_with_randomness"
         );
-        assert_eq!(pk_expanded.encaps_with_randomness(m), (ct_ref, ss_ref));
+        let (xct, xss) = pk_expanded.encaps_with_randomness(&randomness(m)).unwrap();
+        assert_eq!((xct, xss.ref_to_bytes()), (ct_ref, ss_ref.ref_to_bytes()));
 
         // Ensure that it rejects an RNG at a lower security level
         let mut fake_rng = FixedSeedRNG::new([0u8; 64]);
@@ -801,6 +811,107 @@ mod mlkem_tests {
         // succeeds
         fake_rng.set_security_strength(SecurityStrength::_256bit);
         _ = pk1024.encaps(&mut fake_rng, ()).unwrap();
+    }
+
+    /// The randomness [`EncapsWithRandomness`] takes is checked as a key-generation seed is, and
+    /// the shared secret comes back typed as `encaps` types it.
+    #[test]
+    fn encaps_with_randomness_tests() {
+        use bouncycastle_pqc::mlkem::{
+            MLKEM512PublicKeyExpanded, MLKEM768PublicKeyExpanded, MLKEM1024PublicKeyExpanded,
+        };
+        const INVALID_KEY_TYPE: KeyMaterialError = KeyMaterialError::InvalidKeyType(
+            "Encapsulation randomness must be KeyType::Seed or KeyType::CryptographicRandom",
+        );
+        fn refused<T>(result: Result<T, KEMError>) -> KeyMaterialError {
+            match result {
+                Err(KEMError::KeyMaterialError(e)) => e,
+                Err(e) => panic!("unexpected error {e:?}"),
+                Ok(_) => panic!("accepted"),
+            }
+        }
+        let bytes: [u8; MLKEM_RND_LEN] = core::array::from_fn(|i| i as u8 + 1);
+
+        macro_rules! check {
+            ($sk:ident, $xpk:ident, $strength:expr, $below:expr) => {{
+                let (pk, sk) = $sk::generate(&mut DefaultRNG::default()).unwrap();
+
+                // Typed `Seed` or `CryptographicRandom`, the same 𝑚 gives the same pair, and the
+                // secret is `encaps`'s: full entropy, at the parameter set's strength, which for
+                // ML-KEM-512 and ML-KEM-768 is below the 256 bits 𝑚 carries.
+                let m = randomness(bytes);
+                assert_eq!(m.security_strength(), SecurityStrength::_256bit);
+                let (ct, ss) = pk.encaps_with_randomness(&m).unwrap();
+                let random =
+                    KeyMaterial256::from_bytes_as_type(&bytes, KeyType::CryptographicRandom)
+                        .unwrap();
+                let (ct_random, ss_random) = pk.encaps_with_randomness(&random).unwrap();
+                assert_eq!((ct_random, ss_random.ref_to_bytes()), (ct, ss.ref_to_bytes()));
+                assert_eq!(ss.key_len(), MLKEM_SS_LEN);
+                assert_eq!(ss.key_type(), KeyType::CryptographicRandom);
+                assert_eq!(ss.security_strength(), $strength);
+                assert_eq!(sk.decaps(&ct, ()).unwrap().ref_to_bytes(), ss.ref_to_bytes());
+
+                // Another type, never filled, and short: each refused with its own error.
+                let wrong_type =
+                    KeyMaterial256::from_bytes_as_type(&bytes, KeyType::MACKey).unwrap();
+                assert_eq!(refused(pk.encaps_with_randomness(&wrong_type)), INVALID_KEY_TYPE);
+                let unknown = KeyMaterial256::from_bytes(&bytes).unwrap();
+                assert_eq!(refused(pk.encaps_with_randomness(&unknown)), INVALID_KEY_TYPE);
+                let unfilled = KeyMaterial256::new();
+                assert_eq!(refused(pk.encaps_with_randomness(&unfilled)), INVALID_KEY_TYPE);
+                let short =
+                    KeyMaterial256::from_bytes_as_type(&bytes[..31], KeyType::Seed).unwrap();
+                assert_eq!(
+                    refused(pk.encaps_with_randomness(&short)),
+                    KeyMaterialError::InvalidLength
+                );
+
+                // At the parameter set's strength it is accepted, and the secret is the same; one
+                // step below, it is refused.
+                let mut labelled = randomness(bytes);
+                do_hazardous_operations(&mut labelled, |m| m.set_security_strength($strength))
+                    .unwrap();
+                let (ct_at, ss_at) = pk.encaps_with_randomness(&labelled).unwrap();
+                assert_eq!((ct_at, ss_at.ref_to_bytes()), (ct, ss.ref_to_bytes()));
+                assert_eq!(ss_at.security_strength(), $strength);
+                do_hazardous_operations(&mut labelled, |m| m.set_security_strength($below))
+                    .unwrap();
+                assert!(matches!(
+                    refused(pk.encaps_with_randomness(&labelled)),
+                    KeyMaterialError::SecurityStrength(_)
+                ));
+
+                // The expanded key checks the randomness as the key it was made from does.
+                let xpk = $xpk::from(&pk);
+                let (xct, xss) = xpk.encaps_with_randomness(&m).unwrap();
+                assert_eq!((xct, xss.ref_to_bytes()), (ct, ss.ref_to_bytes()));
+                assert_eq!(xss.security_strength(), $strength);
+                assert_eq!(refused(xpk.encaps_with_randomness(&wrong_type)), INVALID_KEY_TYPE);
+                assert_eq!(
+                    refused(xpk.encaps_with_randomness(&short)),
+                    KeyMaterialError::InvalidLength
+                );
+            }};
+        }
+        check!(
+            MLKEM512PrivateKey,
+            MLKEM512PublicKeyExpanded,
+            SecurityStrength::_128bit,
+            SecurityStrength::_112bit
+        );
+        check!(
+            MLKEM768PrivateKey,
+            MLKEM768PublicKeyExpanded,
+            SecurityStrength::_192bit,
+            SecurityStrength::_128bit
+        );
+        check!(
+            MLKEM1024PrivateKey,
+            MLKEM1024PublicKeyExpanded,
+            SecurityStrength::_256bit,
+            SecurityStrength::_192bit
+        );
     }
 
     #[test]

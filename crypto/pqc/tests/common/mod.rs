@@ -104,8 +104,9 @@ pub fn kat_randomness<const KG_LEN: usize, const ENC_LEN: usize>(
     (keygen, encaps)
 }
 
-/// `bytes` as a key-generation seed: typed [`KeyType::Seed`] at `strength`, inside the hazardous
-/// window, since the known-answer DRBG is not an RNG of the library's that could vouch for it.
+/// `bytes` as a key-generation seed, or as supplied encapsulation randomness: typed
+/// [`KeyType::Seed`] at `strength`, inside the hazardous window, since the known-answer DRBG is
+/// not an RNG of the library's that could vouch for it.
 pub fn seed<const N: usize>(bytes: &[u8; N], strength: SecurityStrength) -> KeyMaterial<N> {
     let mut seed = KeyMaterial::<N>::new();
     do_hazardous_operations(&mut seed, |seed| {

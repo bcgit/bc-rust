@@ -121,7 +121,10 @@ where
             .unwrap();
         assert!(*decapsulated == *ss && *decapsulated_out == *ss);
         let rnd: [u8; ENC_LEN] = core::array::from_fn(|i| i as u8);
-        let ct2 = boxed(|| -> ([u8; CT_LEN], [u8; SS_LEN]) { pair.0.encaps_with_randomness(&rnd) });
+        let rnd = KeyMaterial::<ENC_LEN>::from_bytes_as_type(&rnd, KeyType::Seed).unwrap();
+        let ct2 = boxed(|| -> ([u8; CT_LEN], KeyMaterial<SS_LEN>) {
+            pair.0.encaps_with_randomness(&rnd).unwrap()
+        });
         assert_ne!(ct2.0[..], ct[..]);
     });
 }

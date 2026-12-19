@@ -15,11 +15,16 @@ use crate::frodokem::frodokem_keys::FrodoKEMPublicKey;
 use crate::frodokem::params::{CiphertextLen, EncapsRandomnessLen, SharedSecretLen};
 use crate::frodokem_common::WipeGuard;
 
+use bouncycastle_core::errors::KEMError;
+use bouncycastle_core::key_material::KeyMaterial;
+
 // Imports needed for docs
+#[allow(unused_imports)]
+use bouncycastle_core::errors::KeyMaterialError;
 #[allow(unused_imports)]
 use bouncycastle_core::kem_key::EncapsulatingKey;
 #[allow(unused_imports)]
-use bouncycastle_core::key_material::KeyMaterial;
+use bouncycastle_core::key_material::KeyType;
 // end of imports needed for docs
 
 /// Encapsulation (Section 8.2) with 𝑢 ‖ 𝑠𝑎𝑙𝑡 supplied by the caller, in the one piece Section
@@ -32,15 +37,26 @@ use bouncycastle_core::key_material::KeyMaterial;
 /// method to use; this exists for known-answer tests and for environments that must supply
 /// their own randomness.
 ///
-/// The shared secret comes back as raw bytes rather than in a [`KeyMaterial`] with its type and
-/// security strength set; handling it is up to the caller.
+/// The randomness is a [`KeyMaterial`] of exactly `RND_LEN` bytes typed [`KeyType::Seed`] or
+/// [`KeyType::CryptographicRandom`], at the parameter set's security strength or above, as a
+/// key-generation seed is. The shared secret is the [`KeyMaterial`] [`EncapsulatingKey::encaps`]
+/// returns: [`KeyType::CryptographicRandom`] at the parameter set's security strength.
 ///
 /// A trait rather than an inherent method so that the operation is only reachable with this
 /// module's path in scope; see [`bouncycastle_core::hazmat`].
 pub trait EncapsWithRandomness<const RND_LEN: usize, const CT_LEN: usize, const SS_LEN: usize> {
     /// Encapsulates to this key using `randomness` = 𝑢 ‖ 𝑠𝑎𝑙𝑡, returning the ciphertext and
     /// the shared secret.
-    fn encaps_with_randomness(&self, randomness: &[u8; RND_LEN]) -> ([u8; CT_LEN], [u8; SS_LEN]);
+    ///
+    /// # Errors
+    /// [`KEMError::KeyMaterialError`] for randomness of another type
+    /// ([`KeyMaterialError::InvalidKeyType`], which is also what unfilled or all-zero material gets), not
+    /// `RND_LEN` bytes ([`KeyMaterialError::InvalidLength`]) or weaker than the parameter set
+    /// ([`KeyMaterialError::SecurityStrength`]).
+    fn encaps_with_randomness(
+        &self,
+        randomness: &KeyMaterial<RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError>;
 }
 
 impl<P, const RND_LEN: usize, const CT_LEN: usize, const SS_LEN: usize>
@@ -48,7 +64,10 @@ impl<P, const RND_LEN: usize, const CT_LEN: usize, const SS_LEN: usize>
 where
     P: EncapsRandomnessLen<RND_LEN> + CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
 {
-    fn encaps_with_randomness(&self, randomness: &[u8; RND_LEN]) -> ([u8; CT_LEN], [u8; SS_LEN]) {
+    fn encaps_with_randomness(
+        &self,
+        randomness: &KeyMaterial<RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
         let _wipe = WipeGuard::<P::Row, HAZMAT_ENCAPS_WIPE_ROWS, HAZMAT_ENCAPS_WIPE_WORDS>::new();
         FrodoKEM::<P>::encaps_with_randomness_body(self, Generate, randomness)
     }
@@ -61,7 +80,10 @@ impl<P, const RND_LEN: usize, const CT_LEN: usize, const SS_LEN: usize>
 where
     P: EncapsRandomnessLen<RND_LEN> + CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
 {
-    fn encaps_with_randomness(&self, randomness: &[u8; RND_LEN]) -> ([u8; CT_LEN], [u8; SS_LEN]) {
+    fn encaps_with_randomness(
+        &self,
+        randomness: &KeyMaterial<RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> {
         FrodoKEM::<P>::encaps_with_randomness_cached(self.pk(), &self.A, randomness)
     }
 }

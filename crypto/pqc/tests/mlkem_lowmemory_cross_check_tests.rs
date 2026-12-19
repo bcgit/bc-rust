@@ -5,7 +5,7 @@
 //! module decapsulates the other's ciphertexts.
 
 use bouncycastle_core::kem_key::DecapsulatingKey;
-use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::KeyPairFromSeed;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::DUMMY_SEED;
@@ -33,23 +33,23 @@ macro_rules! cross_check {
             );
             assert_eq!(pk_full.compute_hash(), *sk_low.pk_hash(), "H(ek)");
 
-            let m = [0x5au8; 32];
+            let m = KeyMaterial256::from_bytes_as_type(&[0x5au8; 32], KeyType::Seed).unwrap();
             let (ct_full, ss_full) = {
                 use full::hazmat::EncapsWithRandomness;
-                pk_full.encaps_with_randomness(m)
+                pk_full.encaps_with_randomness(&m).unwrap()
             };
             let (ct_low, ss_low) = {
                 use low::hazmat::EncapsWithRandomness;
-                pk_low.encaps_with_randomness(m)
+                pk_low.encaps_with_randomness(&m).unwrap()
             };
-            assert_eq!(ss_full, ss_low, "shared secret");
+            assert_eq!(ss_full.ref_to_bytes(), ss_low.ref_to_bytes(), "shared secret");
             assert_eq!(ct_full.as_slice(), ct_low.as_slice(), "ciphertext");
 
             // each decapsulates the other's ciphertext to the same secret
             let ss = sk_full.decaps(&ct_low, ()).unwrap();
-            assert_eq!(ss.ref_to_bytes(), &ss_full);
+            assert_eq!(ss.ref_to_bytes(), ss_full.ref_to_bytes());
             let ss = sk_low.decaps(&ct_full, ()).unwrap();
-            assert_eq!(ss.ref_to_bytes(), &ss_low);
+            assert_eq!(ss.ref_to_bytes(), ss_low.ref_to_bytes());
 
             // and both implicitly reject a damaged ciphertext to the same value
             let mut bad = ct_full;
@@ -57,7 +57,7 @@ macro_rules! cross_check {
             let rej_full = sk_full.decaps(&bad, ()).unwrap();
             let rej_low = sk_low.decaps(&bad, ()).unwrap();
             assert_eq!(rej_full.ref_to_bytes(), rej_low.ref_to_bytes(), "implicit rejection");
-            assert_ne!(rej_full.ref_to_bytes(), &ss_full);
+            assert_ne!(rej_full.ref_to_bytes(), ss_full.ref_to_bytes());
         }
     };
 }

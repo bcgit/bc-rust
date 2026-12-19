@@ -6,9 +6,11 @@
 //! `frodokem_caller_length_tests.rs`. That every row of the A an expanded key holds is the row
 //! generator's is a unit test of `frodokem_expanded.rs`.
 
-use bouncycastle_core::hazmat::FixedSeedRNG;
+use bouncycastle_core::errors::{KEMError, KeyMaterialError};
+use bouncycastle_core::hazmat::{FixedSeedRNG, do_hazardous_operations};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
     KEMDecapsulator, KEMEncapsulator, KeyPairFromSeed, KeyPairGenerator, PrivateKey, PublicKey,
 };
@@ -92,9 +94,40 @@ where
 
     // Encapsulation with supplied randomness.
     let rnd: [u8; ENC_LEN] = core::array::from_fn(|i| (i as u8).wrapping_mul(13) ^ 0x77);
-    let (ct, ss): ([u8; CT_LEN], [u8; SS_LEN]) = pk.encaps_with_randomness(&rnd);
-    let (xct, xss): ([u8; CT_LEN], [u8; SS_LEN]) = xpk.encaps_with_randomness(&rnd);
-    assert_eq!((xct, xss), (ct, ss), "{name}: encaps_with_randomness");
+    let rnd = KeyMaterial::<ENC_LEN>::from_bytes_as_type(&rnd, KeyType::Seed).unwrap();
+    let (ct, ss): ([u8; CT_LEN], KeyMaterial<SS_LEN>) = pk.encaps_with_randomness(&rnd).unwrap();
+    let (xct, xss): ([u8; CT_LEN], KeyMaterial<SS_LEN>) = xpk.encaps_with_randomness(&rnd).unwrap();
+    assert_eq!(
+        (xct, xss.ref_to_bytes()),
+        (ct, ss.ref_to_bytes()),
+        "{name}: encaps_with_randomness"
+    );
+    assert_eq!(xss.key_type(), KeyType::CryptographicRandom, "{name}: supplied randomness");
+    assert_eq!(xss.security_strength(), P::MAX_SECURITY_STRENGTH, "{name}: supplied randomness");
+    // Randomness the row-wise key refuses, the expanded key refuses.
+    let refused = |randomness: &KeyMaterial<ENC_LEN>| -> KeyMaterialError {
+        let result: Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> =
+            xpk.encaps_with_randomness(randomness);
+        match result {
+            Err(KEMError::KeyMaterialError(e)) => e,
+            other => panic!("{name}: {:?}", other.map(|(_, ss)| ss)),
+        }
+    };
+    let wrong_type =
+        KeyMaterial::<ENC_LEN>::from_bytes_as_type(rnd.ref_to_bytes(), KeyType::MACKey).unwrap();
+    assert!(matches!(refused(&wrong_type), KeyMaterialError::InvalidKeyType(_)), "{name}: type");
+    let unfilled = KeyMaterial::<ENC_LEN>::new();
+    assert!(matches!(refused(&unfilled), KeyMaterialError::InvalidKeyType(_)), "{name}: unfilled");
+    let short = KeyMaterial::<ENC_LEN>::from_bytes_as_type(
+        &rnd.ref_to_bytes()[..ENC_LEN - 1],
+        KeyType::Seed,
+    )
+    .unwrap();
+    assert_eq!(refused(&short), KeyMaterialError::InvalidLength, "{name}: short");
+    let mut weak = rnd.clone();
+    do_hazardous_operations(&mut weak, |s| s.set_security_strength(SecurityStrength::_112bit))
+        .unwrap();
+    assert!(matches!(refused(&weak), KeyMaterialError::SecurityStrength(_)), "{name}: weak");
 
     // Encapsulation through the role and the worker, by value and into buffers.
     let (ct, ss) = EncapsulatingKey::<(), CT_LEN, SS_LEN>::encaps(&pk, &mut rng(), ()).unwrap();
@@ -189,8 +222,9 @@ where
     }
     // A decoded public key encapsulates as the key it decodes to.
     let decoded = FrodoKEMPublicKeyExpanded::<P>::from_bytes(&pk.encode()).unwrap();
-    let (dct, _) = decoded.encaps_with_randomness(&rnd);
-    let (ct_rnd, _): ([u8; CT_LEN], [u8; SS_LEN]) = pk.encaps_with_randomness(&rnd);
+    let (dct, _): ([u8; CT_LEN], KeyMaterial<SS_LEN>) =
+        decoded.encaps_with_randomness(&rnd).unwrap();
+    let (ct_rnd, _): ([u8; CT_LEN], KeyMaterial<SS_LEN>) = pk.encaps_with_randomness(&rnd).unwrap();
     assert_eq!(dct, ct_rnd, "{name}: decoded public key encaps");
     // A corrupted 𝑝𝑘ℎ is refused, as by the key the expanded key holds.
     let mut corrupt = sk.encode();

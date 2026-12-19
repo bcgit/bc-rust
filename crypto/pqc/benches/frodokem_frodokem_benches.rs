@@ -21,8 +21,9 @@ fn seed<const N: usize>() -> KeyMaterial<N> {
 }
 
 /// Encapsulation randomness, fixed so that the RNG is not timed.
-fn randomness<const N: usize>() -> [u8; N] {
-    core::array::from_fn(|i| (i as u8).wrapping_mul(167).wrapping_add(13))
+fn randomness<const N: usize>() -> KeyMaterial<N> {
+    let bytes: [u8; N] = core::array::from_fn(|i| (i as u8).wrapping_mul(167).wrapping_add(13));
+    KeyMaterial::<N>::from_bytes_as_type(&bytes, KeyType::Seed).unwrap()
 }
 
 fn keygen<P: FrodoKEMParams + KeyGenRandomnessLen<KG_LEN>, const KG_LEN: usize>(
@@ -45,7 +46,13 @@ fn encaps<P, const KG_LEN: usize, const ENC_LEN: usize, const CT_LEN: usize, con
 {
     let (pk, _sk) = FrodoKEMPrivateKey::<P>::from_seed(&seed::<KG_LEN>()).unwrap();
     let rnd = randomness::<ENC_LEN>();
-    group.bench_function(P::ALG_NAME, |b| b.iter(|| black_box(pk.encaps_with_randomness(&rnd))));
+    group.bench_function(P::ALG_NAME, |b| {
+        b.iter(|| {
+            black_box::<([u8; CT_LEN], KeyMaterial<SS_LEN>)>(
+                pk.encaps_with_randomness(&rnd).unwrap(),
+            )
+        })
+    });
 }
 
 fn decaps<P, const KG_LEN: usize, const ENC_LEN: usize, const CT_LEN: usize, const SS_LEN: usize>(
@@ -58,7 +65,8 @@ fn decaps<P, const KG_LEN: usize, const ENC_LEN: usize, const CT_LEN: usize, con
         + SharedSecretLen<SS_LEN>,
 {
     let (pk, sk) = FrodoKEMPrivateKey::<P>::from_seed(&seed::<KG_LEN>()).unwrap();
-    let (ct, _ss) = pk.encaps_with_randomness(&randomness::<ENC_LEN>());
+    let (ct, _ss): ([u8; CT_LEN], KeyMaterial<SS_LEN>) =
+        pk.encaps_with_randomness(&randomness::<ENC_LEN>()).unwrap();
     group.bench_function(P::ALG_NAME, |b| {
         b.iter(|| black_box(DecapsulatingKey::<(), CT_LEN, SS_LEN>::decaps(&sk, &ct, ())).unwrap())
     });

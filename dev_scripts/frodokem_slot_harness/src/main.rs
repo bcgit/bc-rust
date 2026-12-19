@@ -45,7 +45,8 @@
 //! | `decaps`, decapsulator `decaps` | none: refused only for an unfilled key, which holds no secret, with a public ciphertext; an invalid ciphertext is implicit rejection, a success | the same |
 //! | `pub_key` | none: refused only for an unfilled key | the same |
 //! | `pk()` | not by value (a reference) | none: refused only for an unfilled key |
-//! | `encaps_with_randomness` (hazmat), `Clone`, `encode`, `encode_full_sk`, `seed()` | none: cannot refuse | the same |
+//! | `encaps_with_randomness` (hazmat) | randomness of the wrong key type | randomness of the wrong key type |
+//! | `Clone`, `encode`, `encode_full_sk`, `seed()` | none: cannot refuse | the same |
 //!
 //! The script has been run natively on x86-64 Linux on an Intel host (rustc 1.88 and 1.100.1);
 //! a run under amd64 emulation (docker, `--platform linux/amd64` on an arm64 host) is not relied
@@ -361,6 +362,8 @@ fn standard_form<
     let seeds: Vec<Vec<u8>> = (0..KEYS).map(|i| fixture(name, "seed", i, KG)).collect();
     let rnds: Vec<Vec<u8>> = (0..KEYS).map(|i| fixture(name, "rnd", i, ENC)).collect();
     let km = |s: &[u8], t: KeyType| Box::new(KeyMaterial::<KG>::from_bytes_as_type(s, t).unwrap());
+    let rnd_km =
+        |r: &[u8], t: KeyType| Box::new(KeyMaterial::<ENC>::from_bytes_as_type(r, t).unwrap());
     let pairs: Vec<_> = seeds
         .iter()
         .map(|s| FrodoKEMPrivateKey::<P>::from_seed(&km(s, KeyType::Seed)).unwrap())
@@ -369,10 +372,11 @@ fn standard_form<
     let key_values = |i: usize| key_values(&seeds[i], &encodings[i][..], sec, se, PK, false);
     let draw_values = |i: usize, len: usize| vec![Secret::new("draw", short_draw(i as u8, len), 1)];
     let ss_values = |i: usize| -> Values {
-        let rnd: [u8; ENC] = rnds[i].clone().try_into().unwrap();
-        let (_, ss): ([u8; CT], [u8; SS]) = pairs[i].0.encaps_with_randomness(&rnd);
-        vec![Secret::new("ss", ss.to_vec(), 1).held()]
+        let (_, ss): ([u8; CT], KeyMaterial<SS>) =
+            pairs[i].0.encaps_with_randomness(&rnd_km(&rnds[i], KeyType::Seed)).unwrap();
+        vec![Secret::new("ss", ss.ref_to_bytes().to_vec(), 1).held()]
     };
+    let rnd_values = |i: usize| vec![Secret::new("rnd", rnds[i].clone(), 1)];
     type Pair<P> = Result<
         (bouncycastle_pqc::frodokem::FrodoKEMPublicKey<P>, FrodoKEMPrivateKey<P>),
         bouncycastle_core::errors::KEMError,
@@ -568,6 +572,25 @@ fn standard_form<
         )],
         Result::is_ok,
     );
+    check.twin::<Encaps<CT, SS>>(
+        &label("encaps_with_randomness"),
+        |i| {
+            let pk = Box::new(pairs[i].0.clone());
+            let rnd = rnd_km(&rnds[i], KeyType::Seed);
+            let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+            (ss_values(i), thunk)
+        },
+        vec![(
+            "randomness of the wrong key type",
+            Box::new(|i| {
+                let pk = Box::new(pairs[i].0.clone());
+                let rnd = rnd_km(&rnds[i], KeyType::MACKey);
+                let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                (rnd_values(i), thunk)
+            }),
+        )],
+        Result::is_ok,
+    );
 }
 
 fn low_form<
@@ -594,6 +617,8 @@ fn low_form<
     let seeds: Vec<Vec<u8>> = (0..KEYS).map(|i| fixture(name, "seed", i, KG)).collect();
     let rnds: Vec<Vec<u8>> = (0..KEYS).map(|i| fixture(name, "rnd", i, ENC)).collect();
     let km = |s: &[u8], t: KeyType| Box::new(KeyMaterial::<KG>::from_bytes_as_type(s, t).unwrap());
+    let rnd_km =
+        |r: &[u8], t: KeyType| Box::new(KeyMaterial::<ENC>::from_bytes_as_type(r, t).unwrap());
     let pairs: Vec<_> = seeds
         .iter()
         .map(|s| FrodoKEMSeedPrivateKey::<P>::from_seed(&km(s, KeyType::Seed)).unwrap())
@@ -608,10 +633,11 @@ fn low_form<
     let key_values = |i: usize| key_values(&seeds[i], &full[i][..], sec, se, PK, true);
     let draw_values = |i: usize, len: usize| vec![Secret::new("draw", short_draw(i as u8, len), 1)];
     let ss_values = |i: usize| -> Values {
-        let rnd: [u8; ENC] = rnds[i].clone().try_into().unwrap();
-        let (_, ss): ([u8; CT], [u8; SS]) = pairs[i].0.encaps_with_randomness(&rnd);
-        vec![Secret::new("ss", ss.to_vec(), 1).held()]
+        let (_, ss): ([u8; CT], KeyMaterial<SS>) =
+            pairs[i].0.encaps_with_randomness(&rnd_km(&rnds[i], KeyType::Seed)).unwrap();
+        vec![Secret::new("ss", ss.ref_to_bytes().to_vec(), 1).held()]
     };
+    let rnd_values = |i: usize| vec![Secret::new("rnd", rnds[i].clone(), 1)];
     type Pair<P> = Result<
         (bouncycastle_pqc::frodokem_lowmemory::FrodoKEMPublicKey<P>, FrodoKEMSeedPrivateKey<P>),
         bouncycastle_core::errors::KEMError,
@@ -793,6 +819,25 @@ fn low_form<
                     worker.encaps(&mut *rng)
                 });
                 (draw_values(i, ENC), thunk)
+            }),
+        )],
+        Result::is_ok,
+    );
+    check.twin::<Encaps<CT, SS>>(
+        &label("encaps_with_randomness"),
+        |i| {
+            let pk = Box::new(pairs[i].0.clone());
+            let rnd = rnd_km(&rnds[i], KeyType::Seed);
+            let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+            (ss_values(i), thunk)
+        },
+        vec![(
+            "randomness of the wrong key type",
+            Box::new(|i| {
+                let pk = Box::new(pairs[i].0.clone());
+                let rnd = rnd_km(&rnds[i], KeyType::MACKey);
+                let thunk: Thunk<'_, _> = Box::new(move || pk.encaps_with_randomness(&rnd));
+                (rnd_values(i), thunk)
             }),
         )],
         Result::is_ok,

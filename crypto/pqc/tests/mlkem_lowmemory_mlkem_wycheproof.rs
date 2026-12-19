@@ -28,7 +28,7 @@ use bouncycastle_core::traits::KeyPairFromSeed;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::kem_key::DecapsulatingKey;
-use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::PublicKey;
 use bouncycastle_core_test_framework::test_data_loaders::{
@@ -42,6 +42,18 @@ use bouncycastle_pqc::mlkem_lowmemory::{
     MLKEM512_CT_LEN, MLKEM512PublicKey, MLKEM768_CT_LEN, MLKEM768PublicKey, MLKEM1024_CT_LEN,
     MLKEM1024PublicKey, MLKEMPrivateKeyTrait,
 };
+
+/// `m` as `EncapsWithRandomness` takes it: typed [`KeyType::Seed`] at 256 bits, inside the
+/// hazardous window, since nothing of the library's vouches for a vector's bytes.
+fn randomness(m: [u8; 32]) -> KeyMaterial256 {
+    let mut randomness = KeyMaterial256::new();
+    do_hazardous_operations(&mut randomness, |r| {
+        r.set_bytes_as_type(&m, KeyType::Seed)?;
+        r.set_security_strength(SecurityStrength::_256bit)
+    })
+    .unwrap();
+    randomness
+}
 
 #[test]
 fn mlkem_512_encaps_test() {
@@ -269,10 +281,10 @@ impl MLKEMEncapsTestCase {
             }
         };
 
-        let (ct, k) = ek.encaps_with_randomness(m);
+        let (ct, k) = ek.encaps_with_randomness(&randomness(m)).unwrap();
 
         if self.result == "valid" {
-            assert_eq!(k, hex::decode(&self.k).unwrap().as_slice());
+            assert_eq!(k.ref_to_bytes(), hex::decode(&self.k).unwrap().as_slice());
             assert_eq!(ct, hex::decode(&self.c).unwrap().as_slice());
         } else {
             // is there anything to test here?
@@ -298,10 +310,12 @@ impl MLKEMEncapsTestCase {
 
         /* Perform the deterministic encaps and compare results */
 
-        let (ct, k) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
+        let (ct, k) = ek
+            .encaps_with_randomness(&randomness(hex::decode(&self.m).unwrap().try_into().unwrap()))
+            .unwrap();
 
         if self.result == "valid" {
-            assert_eq!(k, hex::decode(&self.k).unwrap().as_slice());
+            assert_eq!(k.ref_to_bytes(), hex::decode(&self.k).unwrap().as_slice());
             assert_eq!(ct, hex::decode(&self.c).unwrap().as_slice());
         } else {
             // is there anything to test here?
@@ -327,10 +341,12 @@ impl MLKEMEncapsTestCase {
 
         /* Perform the deterministic encaps and compare results */
 
-        let (ct, k) = ek.encaps_with_randomness(hex::decode(&self.m).unwrap().try_into().unwrap());
+        let (ct, k) = ek
+            .encaps_with_randomness(&randomness(hex::decode(&self.m).unwrap().try_into().unwrap()))
+            .unwrap();
 
         if self.result == "valid" {
-            assert_eq!(k, hex::decode(&self.k).unwrap().as_slice());
+            assert_eq!(k.ref_to_bytes(), hex::decode(&self.k).unwrap().as_slice());
             assert_eq!(ct, hex::decode(&self.c).unwrap().as_slice());
         } else {
             // is there anything to test here?

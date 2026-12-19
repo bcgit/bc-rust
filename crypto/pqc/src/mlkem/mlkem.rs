@@ -15,7 +15,7 @@ use crate::mlkem::params::{
 use crate::mlkem_common::aux_functions::sample_poly_CBD_out;
 use crate::mlkem_common::polynomial::Polynomial;
 use bouncycastle_core::errors::KEMError;
-use bouncycastle_core::errors::RNGError;
+use bouncycastle_core::errors::{KeyMaterialError, RNGError};
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -531,6 +531,38 @@ impl<P: MLKEMParams> MLKEM<P> {
             return Err(e);
         }
         Ok(CT_LEN)
+    }
+
+    /// Algorithm 17 ML-KEM.Encaps_internal(ek, 𝑚) with a caller's 𝑚, over either form of this
+    /// module's public key, for [`EncapsWithRandomness`](crate::mlkem::hazmat::EncapsWithRandomness):
+    /// 𝑚 is checked as a key-generation seed is, for its type, its length and its strength, and
+    /// nothing is computed from one that is refused.
+    pub(in crate::mlkem) fn encaps_with_randomness<
+        EK: MLKEMPublicKeyInternalTrait<P>,
+        const CT_LEN: usize,
+    >(
+        ek: &EK,
+        m: &KeyMaterial<MLKEM_RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<MLKEM_SS_LEN>), KEMError> {
+        if !(m.key_type() == KeyType::Seed || m.key_type() == KeyType::CryptographicRandom) {
+            Err(KeyMaterialError::InvalidKeyType(
+                "Encapsulation randomness must be KeyType::Seed or KeyType::CryptographicRandom",
+            ))?;
+        }
+        let m_bytes: &[u8; MLKEM_RND_LEN] =
+            m.ref_to_bytes().try_into().map_err(|_| KeyMaterialError::InvalidLength)?;
+        if m.security_strength() < P::MAX_SECURITY_STRENGTH {
+            Err(KeyMaterialError::SecurityStrength(
+                "Encapsulation randomness SecurityStrength is below the algorithm security strength",
+            ))?;
+        }
+
+        let mut ct = [0u8; CT_LEN];
+        let mut ss = KeyMaterial::<MLKEM_SS_LEN>::new();
+        let mut K = Secret::<[u8; MLKEM_SS_LEN]>::new();
+        Self::encaps_internal_out::<EK, CT_LEN>(ek, m_bytes, &mut ct, &mut K);
+        Self::shared_secret_key_out(&K, &mut ss)?;
+        Ok((ct, ss))
     }
 
     /// Algorithm 21 ML-KEM.Decaps(dk, 𝑐) over either form of this module's private key, into

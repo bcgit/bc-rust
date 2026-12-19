@@ -269,15 +269,15 @@
 //! use bouncycastle_pqc::mlkem::{MLKEM768};
 //! use bouncycastle_core::kem_key::DecapsulatingKey;
 //! use bouncycastle_core::errors::KEMError;
-//! use bouncycastle_core::key_material::KeyMaterialTrait;
+//! use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterialTrait};
 //!
-//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut HashDRBG_SHA512::new_from_os()).unwrap();
-//! // note: totally insecure and for demonstration purposes only.
-//! //       The message `m` needs to be sourced from a cryptographically-secure RNG.
-//! let m: [u8; 32] = [0; 32];
+//! let mut rng = HashDRBG_SHA512::new_from_os();
+//! let (pk, sk) = MLKEM768PrivateKey::generate(&mut rng).unwrap();
+//! // The message `m` is 32 bytes from a cryptographically secure RNG, typed as what it is.
+//! let m = KeyMaterial256::from_rng(&mut rng).unwrap();
 //!
 //! // Create the shared secret and ciphertext using the public key and the random message `m`
-//! let (ct, ss) = pk.encaps_with_randomness(m);
+//! let (ct, ss) = pk.encaps_with_randomness(&m).unwrap();
 //!
 //! // Recover the shared secret using the private key
 //! let ss1 = match sk.decaps(&ct, ()) {
@@ -285,7 +285,7 @@
 //!     Ok(ss) => ss,
 //! };
 //!
-//! assert_eq!(ss, ss1.ref_to_bytes());
+//! assert_eq!(ss.ref_to_bytes(), ss1.ref_to_bytes());
 //! ```
 //!
 //! # Memory Usage

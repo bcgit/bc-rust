@@ -226,9 +226,11 @@ where
     for _ in 0..=POOL {
         let mut rnd = [0u8; ENC];
         rng.fill(&mut rnd);
-        let (ct, ss) = pk.encaps_with_randomness(&rnd);
+        let (ct, ss) = pk
+            .encaps_with_randomness(&seed(&rnd, P::MAX_SECURITY_STRENGTH))
+            .expect("encaps");
         cts.push(Box::new(ct));
-        sss.push(ss);
+        sss.push(ss.ref_to_bytes().try_into().expect("a shared secret of SS bytes"));
     }
     Fixtures { seed: s, cts, sss }
 }

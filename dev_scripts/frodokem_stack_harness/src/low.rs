@@ -92,10 +92,10 @@ pub(crate) fn low_form<
         FixedSeedRNG::new(draw)
     };
     let own_ct = |i: usize, rnd: &[u8]| -> (Vec<u8>, Vec<u8>) {
-        let fixed: [u8; ENC] = rnd.try_into().unwrap();
-        let (c, s): ([u8; CT], [u8; SS]) =
-            LowEncapsWithRandomness::encaps_with_randomness(&pairs[i].0, &fixed);
-        (c.to_vec(), s.to_vec())
+        let fixed = KeyMaterial::<ENC>::from_bytes_as_type(rnd, KeyType::Seed).unwrap();
+        let (c, s): ([u8; CT], KeyMaterial<SS>) =
+            LowEncapsWithRandomness::encaps_with_randomness(&pairs[i].0, &fixed).unwrap();
+        (c.to_vec(), s.ref_to_bytes().to_vec())
     };
     // The ciphertexts, as the standard form's lines take them (see there).
     let cts: Vec<(Vec<u8>, Vec<u8>)> = (0..keys).map(|i| own_ct(i, &rnds[i])).collect();
@@ -136,7 +136,7 @@ pub(crate) fn low_form<
     let mut ct = Box::new([0u8; CT]);
     let mut ct2 = Box::new([0u8; CT]);
     let mut ss = Box::new(KeyMaterial::<SS>::new());
-    let mut fixed_rnd = Box::new([0u8; ENC]);
+    let mut fixed_rnd = Box::new(KeyMaterial::<ENC>::new());
     let label = |what: &str| format!("{name} low {what}");
     let none = |values: Values, public: Vec<u8>| Out { values, public };
     let key_of = |seed: &[u8]| FrodoKEMSeedPrivateKey::<P>::from_bytes(seed).unwrap();
@@ -293,9 +293,10 @@ pub(crate) fn low_form<
     });
     scan.line(&label("encaps_with_randomness (hazmat, by value)"), Kind::ByValue, |scan, i| {
         *pk = pairs[i].0.clone();
-        fixed_rnd.copy_from_slice(&rnds[i]);
-        let (c, s): ([u8; CT], [u8; SS]) =
-            scan.run(|| LowEncapsWithRandomness::encaps_with_randomness(&*pk, &fixed_rnd));
+        *fixed_rnd = KeyMaterial::<ENC>::from_bytes_as_type(&rnds[i], KeyType::Seed).unwrap();
+        let (c, s): ([u8; CT], KeyMaterial<SS>) =
+            scan.run(|| LowEncapsWithRandomness::encaps_with_randomness(&*pk, &fixed_rnd))
+                .unwrap();
         assert_eq!(c.to_vec(), cts[i].0);
         black_box(&s);
         Out { values: encaps_values(i, &rnds[i]), public: encaps_public(i, &c[..]) }

@@ -25,10 +25,11 @@ fn bench<P, const CT_LEN: usize, const SS_LEN: usize, const KG_LEN: usize, const
     let bytes: [u8; KG_LEN] = core::array::from_fn(|i| (i as u8).wrapping_mul(37) ^ 0xa5);
     let seed = KeyMaterial::<KG_LEN>::from_bytes_as_type(&bytes, KeyType::Seed).unwrap();
     let rnd: [u8; ENC_LEN] = core::array::from_fn(|i| (i as u8).wrapping_mul(13) ^ 0x77);
+    let rnd = KeyMaterial::<ENC_LEN>::from_bytes_as_type(&rnd, KeyType::Seed).unwrap();
     let (pk, sk) = FrodoKEMPrivateKey::<P>::from_seed(&seed).unwrap();
     let xpk = FrodoKEMPublicKeyExpanded::<P>::from(&pk);
     let xsk = FrodoKEMPrivateKeyExpanded::<P>::from(&sk);
-    let (ct, _): ([u8; CT_LEN], [u8; SS_LEN]) = pk.encaps_with_randomness(&rnd);
+    let (ct, _): ([u8; CT_LEN], KeyMaterial<SS_LEN>) = pk.encaps_with_randomness(&rnd).unwrap();
 
     let mut group = c.benchmark_group(P::ALG_NAME);
     group.bench_function("KeyGen", |b| {
@@ -41,10 +42,18 @@ fn bench<P, const CT_LEN: usize, const SS_LEN: usize, const KG_LEN: usize, const
         b.iter(|| black_box(FrodoKEMPublicKeyExpanded::<P>::from(&pk)))
     });
     group.bench_function("Encaps", |b| {
-        b.iter(|| black_box::<([u8; CT_LEN], [u8; SS_LEN])>(pk.encaps_with_randomness(&rnd)))
+        b.iter(|| {
+            black_box::<([u8; CT_LEN], KeyMaterial<SS_LEN>)>(
+                pk.encaps_with_randomness(&rnd).unwrap(),
+            )
+        })
     });
     group.bench_function("Encaps expanded", |b| {
-        b.iter(|| black_box::<([u8; CT_LEN], [u8; SS_LEN])>(xpk.encaps_with_randomness(&rnd)))
+        b.iter(|| {
+            black_box::<([u8; CT_LEN], KeyMaterial<SS_LEN>)>(
+                xpk.encaps_with_randomness(&rnd).unwrap(),
+            )
+        })
     });
     group.bench_function("Decaps", |b| {
         b.iter(|| black_box(DecapsulatingKey::<(), CT_LEN, SS_LEN>::decaps(&sk, &ct, ()).unwrap()))

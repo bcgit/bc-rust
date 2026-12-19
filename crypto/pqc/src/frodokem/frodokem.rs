@@ -14,7 +14,9 @@ use crate::frodokem_common::aux_functions::{
     NoiseSampler, decode_out, dot, encode_add, generator, packed_coeff, set_packed_coeff,
 };
 use crate::frodokem_common::matrix_gen::MatrixGenerator;
-use crate::frodokem_common::roles::{check_rng, check_seed, shared_secret_key_out};
+use crate::frodokem_common::roles::{
+    check_encaps_randomness, check_rng, check_seed, shared_secret_key_out,
+};
 use crate::frodokem_common::{NBAR, SEED_A_LEN, SHAKE, WipeGuard};
 use bouncycastle_core::errors::KEMError;
 use bouncycastle_core::hazmat::finish_token;
@@ -627,13 +629,14 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
 
     /// The twin of the hazmat `encaps_with_randomness`.
     pub(in crate::frodokem) fn encaps_with_randomness_cached<
+        const RND_LEN: usize,
         const CT_LEN: usize,
         const SS_LEN: usize,
     >(
         pk: &FrodoKEMPublicKey<P>,
         a: &[u16],
-        randomness: &[u8],
-    ) -> ([u8; CT_LEN], [u8; SS_LEN])
+        randomness: &KeyMaterial<RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError>
     where
         P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
     {
@@ -725,25 +728,36 @@ impl<P: FrodoKEMParams> FrodoKEM<P> {
     }
 
     /// [`EncapsWithRandomness::encaps_with_randomness`](crate::frodokem::hazmat::EncapsWithRandomness)'s
-    /// body, whose result is the whole value its wiped entry point returns. Never inlined, as
-    /// [`Self::encaps_with_rng_body`] is.
+    /// body, whose result is the whole value its wiped entry point returns: `randomness` is
+    /// checked as a key-generation seed is, and nothing is computed from one that is refused.
+    /// Never inlined, as [`Self::encaps_with_rng_body`] is.
     #[inline(never)]
     pub(in crate::frodokem) fn encaps_with_randomness_body<
         S: SourceOfA<P>,
+        const RND_LEN: usize,
         const CT_LEN: usize,
         const SS_LEN: usize,
     >(
         pk: &FrodoKEMPublicKey<P>,
         src: S,
-        randomness: &[u8],
-    ) -> ([u8; CT_LEN], [u8; SS_LEN])
+        randomness: &KeyMaterial<RND_LEN>,
+    ) -> Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError>
     where
         P: CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
     {
-        let mut ct = [0u8; CT_LEN];
-        let mut ss = [0u8; SS_LEN];
-        Self::encaps_internal_out(pk, src, randomness, &mut ct, &mut ss);
-        (ct, ss)
+        check_encaps_randomness::<P>(randomness)?;
+        // Filled where it is returned from: a ciphertext built beside the result is a second
+        // copy in this frame, which the entry point's wipe is not sized for.
+        let mut out = Ok(([0u8; CT_LEN], KeyMaterial::<SS_LEN>::new()));
+        if let Ok((ct, ss)) = &mut out {
+            let mut k = Secret::<[u8; SS_LEN]>::new();
+            Self::encaps_internal_out(pk, src, randomness.ref_to_bytes(), ct, &mut k);
+            if let Err(e) = shared_secret_key_out::<P, SS_LEN>(&k, ss) {
+                ct.fill(0);
+                out = Err(e);
+            }
+        }
+        out
     }
 
     /// Encapsulation by value, with 𝑢 ‖ 𝑠𝑎𝑙𝑡 drawn from `rng`: the wiped entry point of

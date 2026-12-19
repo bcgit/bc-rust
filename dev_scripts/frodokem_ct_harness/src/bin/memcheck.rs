@@ -388,13 +388,14 @@ fn run<
         }
         ("xstd", "encaps") => {
             use std_form::hazmat::EncapsWithRandomness;
-            let rnd = Box::new(case.encaps);
-            undefined(&rnd[..sec]);
+            let rnd = Box::new(common::seed(&case.encaps, P::MAX_SECURITY_STRENGTH));
+            undefined(&rnd.ref_to_bytes()[..sec]);
             let pk = XPk::<P>::from_bytes(&case.pk).unwrap();
-            let (ct, ss): ([u8; CT], [u8; SS]) = pk.encaps_with_randomness(&rnd);
+            let (ct, ss): ([u8; CT], KeyMaterial<SS>) =
+                pk.encaps_with_randomness(&rnd).expect("encaps");
             public(&ct); // The ciphertext is public.
             assert_eq!(hex::encode(ct), hex::encode(&case.ct), "{name}: wrong ciphertext");
-            finish(name, control, &ss, &case.ss);
+            finish(name, control, ss.ref_to_bytes(), &case.ss);
         }
         ("xstd", "encaps-rng" | "encaps-out") => {
             let mut rng = Supplied::new(&case.encaps, sec, P::MAX_SECURITY_STRENGTH);
@@ -461,20 +462,20 @@ fn run<
             finish(name, control, &pk[..], &case.pk);
         }
         ("std" | "low", "encaps") => {
-            let rnd = Box::new(case.encaps);
-            undefined(&rnd[..sec]);
-            let (ct, ss): ([u8; CT], [u8; SS]) = if form == "std" {
+            let rnd = Box::new(common::seed(&case.encaps, P::MAX_SECURITY_STRENGTH));
+            undefined(&rnd.ref_to_bytes()[..sec]);
+            let (ct, ss): ([u8; CT], KeyMaterial<SS>) = if form == "std" {
                 use std_form::hazmat::EncapsWithRandomness;
                 let pk = std_form::FrodoKEMPublicKey::<P>::from_bytes(&case.pk).unwrap();
-                pk.encaps_with_randomness(&rnd)
+                pk.encaps_with_randomness(&rnd).expect("encaps")
             } else {
                 use low_form::hazmat::EncapsWithRandomness;
                 let pk = low_form::FrodoKEMPublicKey::<P>::from_bytes(&case.pk).unwrap();
-                pk.encaps_with_randomness(&rnd)
+                pk.encaps_with_randomness(&rnd).expect("encaps")
             };
             public(&ct); // The ciphertext is public.
             assert_eq!(hex::encode(ct), hex::encode(&case.ct), "{name}: wrong ciphertext");
-            finish(name, control, &ss, &case.ss);
+            finish(name, control, ss.ref_to_bytes(), &case.ss);
         }
         ("std", "decaps") => decaps_std(&case.sk, &case.ct, &case.ss),
         ("low", "decaps") => decaps_low(&case.keygen, &case.ct, &case.ss),

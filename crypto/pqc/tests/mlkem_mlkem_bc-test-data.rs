@@ -10,7 +10,7 @@ use bouncycastle_core::traits::KeyPairFromSeed;
 use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::hex;
 use bouncycastle_core::kem_key::DecapsulatingKey;
-use bouncycastle_core::key_material::{KeyMaterial512, KeyMaterialTrait, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial256, KeyMaterial512, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
@@ -22,6 +22,18 @@ use bouncycastle_pqc::mlkem::{
 };
 
 const TEST_DATA_DIR: &str = "pqc/crypto/mlkem";
+
+/// `m` as `EncapsWithRandomness` takes it: typed [`KeyType::Seed`] at 256 bits, inside the
+/// hazardous window, since nothing of the library's vouches for a vector's bytes.
+fn randomness(m: [u8; 32]) -> KeyMaterial256 {
+    let mut randomness = KeyMaterial256::new();
+    do_hazardous_operations(&mut randomness, |r| {
+        r.set_bytes_as_type(&m, KeyType::Seed)?;
+        r.set_security_strength(SecurityStrength::_256bit)
+    })
+    .unwrap();
+    randomness
+}
 
 #[test]
 #[allow(non_snake_case)]
@@ -285,12 +297,12 @@ impl EncapDecapTestCase {
                         let pk =
                             MLKEM512PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap();
                         let m: [u8; 32] = hex::decode(&self.m).unwrap().try_into().unwrap();
-                        let (ct, ss) = pk.encaps_with_randomness(m);
+                        let (ct, ss) = pk.encaps_with_randomness(&randomness(m)).unwrap();
 
                         let expected_ss = hex::decode(&self.k).unwrap();
                         let expected_ct = hex::decode(&self.c).unwrap();
 
-                        assert_eq!(ss, expected_ss.as_slice());
+                        assert_eq!(ss.ref_to_bytes(), expected_ss.as_slice());
                         assert_eq!(ct, expected_ct.as_slice());
                     }
                     "decapsulation" => {
@@ -312,12 +324,12 @@ impl EncapDecapTestCase {
                         let pk =
                             MLKEM768PublicKey::from_bytes(&hex::decode(&self.ek).unwrap()).unwrap();
                         let m: [u8; 32] = hex::decode(&self.m).unwrap().try_into().unwrap();
-                        let (ct, ss) = pk.encaps_with_randomness(m);
+                        let (ct, ss) = pk.encaps_with_randomness(&randomness(m)).unwrap();
 
                         let expected_ss = hex::decode(&self.k).unwrap();
                         let expected_ct = hex::decode(&self.c).unwrap();
 
-                        assert_eq!(ss, expected_ss.as_slice());
+                        assert_eq!(ss.ref_to_bytes(), expected_ss.as_slice());
                         assert_eq!(ct, expected_ct.as_slice());
                     }
                     "decapsulation" => {
@@ -339,12 +351,12 @@ impl EncapDecapTestCase {
                         let pk = MLKEM1024PublicKey::from_bytes(&hex::decode(&self.ek).unwrap())
                             .unwrap();
                         let m: [u8; 32] = hex::decode(&self.m).unwrap().try_into().unwrap();
-                        let (ct, ss) = pk.encaps_with_randomness(m);
+                        let (ct, ss) = pk.encaps_with_randomness(&randomness(m)).unwrap();
 
                         let expected_ss = hex::decode(&self.k).unwrap();
                         let expected_ct = hex::decode(&self.c).unwrap();
 
-                        assert_eq!(ss, expected_ss.as_slice());
+                        assert_eq!(ss.ref_to_bytes(), expected_ss.as_slice());
                         assert_eq!(ct, expected_ct.as_slice());
                     }
                     "decapsulation" => {

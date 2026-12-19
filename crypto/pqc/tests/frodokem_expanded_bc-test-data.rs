@@ -10,7 +10,7 @@
 mod common;
 
 use bouncycastle_core::kem_key::DecapsulatingKey;
-use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::traits::{KeyPairFromSeed, PrivateKey, PublicKey};
 use bouncycastle_core_test_framework::test_data_loaders::bc_test_data;
 use bouncycastle_pqc::frodokem::hazmat::EncapsWithRandomness;
@@ -68,9 +68,11 @@ fn run_rsp<
         let pk = FrodoKEMPublicKeyExpanded::<P>::from_bytes(&case.bytes("pk")).expect("pk decodes");
         let mut encaps_rnd = [0u8; ENC_LEN];
         drbg.random_bytes(&mut encaps_rnd);
-        let (ct, ss): ([u8; CT_LEN], [u8; SS_LEN]) = pk.encaps_with_randomness(&encaps_rnd);
+        let (ct, ss): ([u8; CT_LEN], KeyMaterial<SS_LEN>) = pk
+            .encaps_with_randomness(&common::seed(&encaps_rnd, P::MAX_SECURITY_STRENGTH))
+            .expect("encaps");
         assert_eq!(ct.as_slice(), case.bytes("ct"), "{file} count {count}: ct");
-        assert_eq!(ss.as_slice(), case.bytes("ss"), "{file} count {count}: ss");
+        assert_eq!(ss.ref_to_bytes(), case.bytes("ss"), "{file} count {count}: ss");
 
         // Decapsulation with the private key as decoded from the file.
         let sk_decoded =

@@ -216,10 +216,50 @@ where
     let (ct, ss) = EncapsulatingKey::<(), CT_LEN, SS_LEN>::encaps(&pk, &mut rng(), ()).unwrap();
     let mut drawn = [0u8; ENC_LEN];
     bouncycastle_core::traits::RNGExt::next_bytes_exact_out(&mut rng(), &mut drawn).unwrap();
-    let (ct_supplied, ss_supplied): ([u8; CT_LEN], [u8; SS_LEN]) =
-        pk.encaps_with_randomness(&drawn);
+    let drawn = KeyMaterial::<ENC_LEN>::from_bytes_as_type(&drawn, KeyType::Seed).unwrap();
+    let (ct_supplied, ss_supplied): ([u8; CT_LEN], KeyMaterial<SS_LEN>) =
+        pk.encaps_with_randomness(&drawn).unwrap();
     assert_eq!(ct, ct_supplied, "{name}: drawn and supplied randomness");
-    assert_eq!(ss.ref_to_bytes(), ss_supplied, "{name}: drawn and supplied randomness");
+    assert_eq!(ss.ref_to_bytes(), ss_supplied.ref_to_bytes(), "{name}: drawn and supplied");
+    // Supplied, the secret is typed as the drawn one is.
+    assert_eq!(ss_supplied.key_len(), SS_LEN);
+    assert_eq!(ss_supplied.key_type(), KeyType::CryptographicRandom);
+    assert_eq!(ss_supplied.security_strength(), P::MAX_SECURITY_STRENGTH);
+    // Typed `CryptographicRandom`, the randomness gives the same pair.
+    let random = KeyMaterial::<ENC_LEN>::from_bytes_as_type(
+        drawn.ref_to_bytes(),
+        KeyType::CryptographicRandom,
+    )
+    .unwrap();
+    let (ct_random, ss_random): ([u8; CT_LEN], KeyMaterial<SS_LEN>) =
+        pk.encaps_with_randomness(&random).unwrap();
+    assert_eq!((ct_random, ss_random.ref_to_bytes()), (ct, ss.ref_to_bytes()), "{name}");
+
+    // Supplied randomness of another type, never filled, short, or below the parameter set's
+    // strength is refused, each with its own error.
+    let refused = |randomness: &KeyMaterial<ENC_LEN>| -> KeyMaterialError {
+        let result: Result<([u8; CT_LEN], KeyMaterial<SS_LEN>), KEMError> =
+            pk.encaps_with_randomness(randomness);
+        match result {
+            Err(KEMError::KeyMaterialError(e)) => e,
+            other => panic!("{name}: {:?}", other.map(|(_, ss)| ss)),
+        }
+    };
+    let wrong_type =
+        KeyMaterial::<ENC_LEN>::from_bytes_as_type(drawn.ref_to_bytes(), KeyType::MACKey).unwrap();
+    assert!(matches!(refused(&wrong_type), KeyMaterialError::InvalidKeyType(_)), "{name}: type");
+    let unfilled = KeyMaterial::<ENC_LEN>::new();
+    assert!(matches!(refused(&unfilled), KeyMaterialError::InvalidKeyType(_)), "{name}: unfilled");
+    let short = KeyMaterial::<ENC_LEN>::from_bytes_as_type(
+        &drawn.ref_to_bytes()[..ENC_LEN - 1],
+        KeyType::Seed,
+    )
+    .unwrap();
+    assert_eq!(refused(&short), KeyMaterialError::InvalidLength, "{name}: short");
+    let mut weak = drawn.clone();
+    do_hazardous_operations(&mut weak, |s| s.set_security_strength(SecurityStrength::_112bit))
+        .unwrap();
+    assert!(matches!(refused(&weak), KeyMaterialError::SecurityStrength(_)), "{name}: weak");
 
     // The shared secret: its length, type and strength, and the same from decapsulation.
     assert_eq!(ss.key_len(), SS_LEN);

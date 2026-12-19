@@ -35,7 +35,7 @@ mod common;
 
 use bouncycastle_core::hex;
 use bouncycastle_core::kem_key::DecapsulatingKey;
-use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::traits::{KeyPairFromSeed, PrivateKey, PublicKey, RNGExt};
 use bouncycastle_pqc::frodokem::{
     CiphertextLen, EncapsRandomnessLen, FrodoKEM976AESParams, FrodoKEM976SHAKEParams,
@@ -179,14 +179,14 @@ impl<P> Set<P> {
         let draw = |seed: &[u8; 48]| {
             let mut r = [0u8; ENC];
             NistKatDrbg::new(seed).random_bytes(&mut r);
-            r
+            common::seed(&r, P::MAX_SECURITY_STRENGTH)
         };
         let seed_std = os_seed();
-        let (ct_std, ss_std): ([u8; CT], [u8; SS]) =
-            StdEncaps::encaps_with_randomness(&pk, &draw(&seed_std));
+        let (ct_std, ss_std): ([u8; CT], KeyMaterial<SS>) =
+            StdEncaps::encaps_with_randomness(&pk, &draw(&seed_std)).expect("encaps");
         let seed_low = os_seed();
-        let (ct_low, ss_low): ([u8; CT], [u8; SS]) =
-            LowEncaps::encaps_with_randomness(&lpk, &draw(&seed_low));
+        let (ct_low, ss_low): ([u8; CT], KeyMaterial<SS>) =
+            LowEncaps::encaps_with_randomness(&lpk, &draw(&seed_low)).expect("encaps");
         // The tampered copy, decapsulated by the standard key decoded from bc-java's sk and by
         // the seed key rebuilt from bc-java's keygen seed.
         let tct = tamper(&ct_std, &seed_std);
@@ -202,10 +202,10 @@ impl<P> Set<P> {
             key_line[1],
             hex::encode(seed_std),
             hex::encode(ct_std),
-            hex::encode(ss_std),
+            hex::encode(ss_std.ref_to_bytes()),
             hex::encode(seed_low),
             hex::encode(ct_low),
-            hex::encode(ss_low),
+            hex::encode(ss_low.ref_to_bytes()),
             hex::encode(tct),
             hex::encode(ts),
             hex::encode(tl)
