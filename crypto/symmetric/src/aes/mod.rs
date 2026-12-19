@@ -179,7 +179,8 @@
 //!   under [`hazmat`] -- can be created until the self-test has passed. If it has not run, the
 //!   first key constructor called runs it (others called meanwhile wait for that run) and makes
 //!   the key only if it passes; otherwise the constructors return
-//!   `SymmetricCipherError::SelfTestNotPassed` with the status.
+//!   `SymmetricCipherError::SelfTestNotPassed` with the status
+//!   (`hazmat::AES128Internal::new_from_raw_key`, which returns no error, panics).
 //! * A failure of any self-test, AES's or another algorithm's, puts the module in the error state
 //!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: no key can be created,
 //!   and a key or worker that already exists panics on its next block operation, or before it

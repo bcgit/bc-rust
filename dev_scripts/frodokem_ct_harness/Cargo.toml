@@ -1,0 +1,23 @@
+# FrodoKEM's secret-handling operations in both modules of bouncycastle-pqc, reached through the
+# public API and `hazmat`, for `../check_frodokem_ct.sh` to run under memcheck with the secrets
+# undefined. Its own workspace, so the root `cargo build --workspace` never builds it.
+[package]
+name = "frodokem_ct_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-core = { path = "../../crypto/core", features = ["std"] }
+bouncycastle-core-test-framework = { path = "../../crypto/core-test-framework" }
+bouncycastle-pqc = { path = "../../crypto/pqc" }
+# For the known-answer DRBG of crypto/pqc/tests/common, which the harness includes by path.
+bouncycastle-symmetric = { path = "../../crypto/symmetric" }
+
+# The root workspace's release profile, so that memcheck runs the code a release build of the
+# library is, wipes included; `debug` for the line numbers in a report.
+[profile.release]
+lto = "thin"
+debug = 1
+
+[workspace]

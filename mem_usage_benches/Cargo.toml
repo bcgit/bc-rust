@@ -12,6 +12,10 @@ bouncycastle = { workspace = true, features = ["std"] }
 
 
 [[bin]]
+name = "bench_frodokem_mem_usage"
+path = "src/bench_frodokem_mem_usage.rs"
+
+[[bin]]
 name = "bench_mldsa_mem_usage"
 path = "src/bench_mldsa_mem_usage.rs"
 

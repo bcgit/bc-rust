@@ -192,6 +192,14 @@ name = "aes_fips_power_on_tests"
 required-features = ["fips"]
 
 [[test]]
+name = "aes_fips_raw_key_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "aes_fips_raw_key_error_state_tests"
+required-features = ["fips"]
+
+[[test]]
 name = "aes_fips_failure_tests"
 required-features = ["fips"]
 

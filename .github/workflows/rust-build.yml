@@ -29,7 +29,7 @@ jobs:
           repository: bcgit/bc-test-data
           path: .ci-data/bc-test-data
           # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
-          # holds. Move it on purpose, in the same four files.
+          # holds. Move it on purpose, in the same six files (frodokem-checks.yml as well).
           ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
 
       - name: Check out wycheproof

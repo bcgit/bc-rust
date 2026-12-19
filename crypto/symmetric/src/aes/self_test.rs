@@ -189,7 +189,7 @@ pub fn self_test_status() -> SelfTestStatus {
 }
 
 /// The gate every AES key constructor passes through (the `KeyExpansion` impls in
-/// `hazmat::ecb`). It admits a key only in `Passed`. On first use (`NotRun`) it runs the AES
+/// `hazmat::ecb`, and `AES128Internal::new_from_raw_key`). It admits a key only in `Passed`. On first use (`NotRun`) it runs the AES
 /// self-test itself, and while another thread's first run is in progress (`Running`) it waits for
 /// that run; either way it then admits or refuses on the result. `Failed`, and the module error
 /// state, refuse without running anything.

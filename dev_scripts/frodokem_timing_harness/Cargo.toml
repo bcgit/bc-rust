@@ -1,0 +1,19 @@
+# A dudect-style timing test of FrodoKEM's decapsulation and key generation, in both modules of
+# bouncycastle-pqc, for `../measure_frodokem_timing.sh` to run. Its own workspace, so the root
+# `cargo build --workspace` never builds it.
+[package]
+name = "frodokem_timing_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-core = { path = "../../crypto/core", features = ["std"] }
+bouncycastle-pqc = { path = "../../crypto/pqc" }
+
+# The root workspace's release profile, without debug info.
+[profile.release]
+lto = "thin"
+debug = false
+
+[workspace]

@@ -1,0 +1,111 @@
+# FrodoKEM's stack, result-slot and constant-time checks (crypto/pqc's frodokem and
+# frodokem_lowmemory modules):
+#
+# - frodokem-checks: check_frodokem_stack.sh, check_frodokem_slot.sh and check_frodokem_ct.sh (valgrind memcheck, over bc-test-data's FrodoKEM vectors), on x86-64 and
+#   arm64, each under the root Cargo.toml's rust-version and under stable.
+# - frodokem-ct-asm: check_frodokem_ct_asm.sh, the thumbv6m and riscv32i assembly, on nightly.
+#
+# stable is not pinned. The wipes are sized by measurement, so a failure that follows a Rust
+# release, with no change to FrodoKEM or what it calls, means re-measuring the *_WIPE_ROWS and
+# *_WIPE_WORDS constants in crypto/pqc/src/frodokem/frodokem.rs and
+# crypto/pqc/src/frodokem_lowmemory/frodokem.rs, not dropping the check.
+#
+# The timing measurement tool is deliberately not run in CI.
+#
+# Runs on pull requests that touch crypto/, dev_scripts/, the Cargo files or this workflow; weekly
+# on a schedule; and by hand (workflow_dispatch). A full run is long (about 30 minutes per arm64
+# job on a developer's machine), hence not on every pull request.
+name: FrodoKEM Stack and Constant-Time Checks
+
+on:
+  pull_request:
+    paths:
+      - 'crypto/**'
+      - 'dev_scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.github/workflows/frodokem-checks.yml'
+  # Weekly, at a quiet hour (Sunday 03:17 UTC): what catches a new stable compiler moving the
+  # stack while no pull request touches these paths.
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frodokem-checks-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  frodokem-checks:
+    if: github.repository == 'bcgit/bc-rust'
+    name: frodokem-checks (${{ matrix.runner }}, ${{ matrix.toolchain }})
+    # The wipes are sized by measurement, and each target and compiler lays its frames out
+    # differently.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        toolchain: [msrv, stable]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check out bc-test-data
+        uses: actions/checkout@v4
+        with:
+          repository: bcgit/bc-test-data
+          path: .ci-data/bc-test-data
+          # Pinned as in rust-test.yml: move it on purpose, in the same six files.
+          ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
+
+      - name: Symlink bc-test-data alongside the checkout
+        run: ln -s "$GITHUB_WORKSPACE/.ci-data/bc-test-data" ../bc-test-data
+
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install -y valgrind
+
+      # The minimum is read from `rust-version` in the root Cargo.toml, not written here a second
+      # time. It is made the default, not a directory override, because the stack and slot
+      # scripts build in scratch copies outside the checkout.
+      - name: Resolve the toolchain
+        id: toolchain
+        run: |
+          if [ "${{ matrix.toolchain }}" = msrv ]; then
+            toolchain=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+            test -n "$toolchain"
+          else
+            toolchain=stable
+          fi
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.toolchain }}
+
+      - name: Check the FrodoKEM wipes against the depths the operations write
+        run: ./dev_scripts/check_frodokem_stack.sh
+
+      - name: Search the result slot of each FrodoKEM by-value refusal for its secrets
+        run: ./dev_scripts/check_frodokem_slot.sh
+
+      - name: Check FrodoKEM under memcheck with its secrets undefined
+        run: ./dev_scripts/check_frodokem_ct.sh
+
+  frodokem-ct-asm:
+    if: github.repository == 'bcgit/bc-rust'
+    name: frodokem-ct-asm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install nightly with rust-src
+        run: rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Check the FrodoKEM assembly on Cortex-M0 and RISC-V 32I
+        run: ./dev_scripts/check_frodokem_ct_asm.sh

@@ -1,6 +1,6 @@
 [package]
 name = "bouncycastle-pqc"
-description = "ML-DSA (FIPS 204) and ML-KEM (FIPS 203), each in a standard and a low-memory implementation, and SLH-DSA (FIPS 205)"
+description = "ML-DSA (FIPS 204), ML-KEM (FIPS 203) and FrodoKEM, each in a standard and a low-memory implementation, and SLH-DSA (FIPS 205)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,17 +9,20 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-# Forwards alone: the crate has nothing of its own behind either. `alloc` turns on the `alloc`
-# feature, and `std` the `std` feature, of the crates it depends on, so that the allocating
-# one-shots and `_boxed` finals of the core traits are there by default; without them the crate
-# and what it depends on link no allocator.
+# `alloc` turns on the `alloc` feature, and `std` the `std` feature, of the crates it depends on,
+# so that the allocating one-shots and `_boxed` finals of the core traits are there by default;
+# `alloc` also gives the crate its one item of its own that allocates, FrodoKEM's expanded keys
+# (`pqc::frodokem`'s `*Expanded` types). Without them the crate and what it depends on link no
+# allocator.
 default = ["std"]
-std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
-alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
+std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std", "bouncycastle-symmetric/std"]
+alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc", "bouncycastle-symmetric/alloc"]
 
 [dependencies]
 bouncycastle-core.workspace = true
 bouncycastle-digest.workspace = true
+# AES-128, for generating the public matrix of the FrodoKEM AES parameter sets.
+bouncycastle-symmetric.workspace = true
 bouncycastle-utils.workspace = true
 
 [dev-dependencies]
@@ -29,6 +32,14 @@ bouncycastle-core-test-framework.workspace = true
 # The tests and doc examples seed a DRBG from the operating system.
 bouncycastle-rng = { workspace = true, features = ["std"] }
 criterion.workspace = true
+
+[[test]]
+name = "frodokem_expanded_tests"
+required-features = ["alloc"]
+
+[[test]]
+name = "frodokem_expanded_bc-test-data"
+required-features = ["alloc"]
 
 [[bench]]
 name = "mldsa_mldsa_benches"
@@ -47,5 +58,18 @@ name = "mlkem_lowmemory_mlkem_benches"
 harness = false
 
 [[bench]]
+name = "frodokem_frodokem_benches"
+harness = false
+
+[[bench]]
+name = "frodokem_lowmemory_frodokem_benches"
+harness = false
+
+[[bench]]
 name = "slhdsa_slhdsa_benches"
 harness = false
+
+[[bench]]
+name = "frodokem_frodokem_expanded_benches"
+harness = false
+required-features = ["alloc"]

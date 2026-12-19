@@ -246,7 +246,7 @@ This beta release includes the following cryptographic primitives:
 * Block ciphers (AES, ARIA, Camellia, SM4, Triple-DES) under the usual modes, including GCM, GCM-SIV, CCM, XTS and key
   wrap, plus ChaCha20-Poly1305 and Ascon
 * Signatures (Ed25519, Ed448, ML-DSA, SLH-DSA, ECDSA, SM2, RSA)
-* Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them)
+* Key Establishment (X25519, X448, ML-KEM, ECDH, RSA, and HPKE over them; FrodoKEM)
 * Threshold secret sharing (Shamir's scheme, as OASIS SAM TSS v1.0 specifies it)
 
 and, in `bouncycastle-pkix`, the first of the formats built on them:

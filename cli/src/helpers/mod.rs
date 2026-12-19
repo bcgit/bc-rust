@@ -156,10 +156,10 @@ pub(crate) fn decode_hex_arg(value: &str, flag: &str) -> Vec<u8> {
 
 // ---- secret input ----------------------------------------------------------------------------
 
-/// Reads `source` to its end into a fresh [`SecretBytes`], refusing more than
-/// [`MAX_SECRET_LEN`] bytes. `what` names the source for the messages.
-fn read_secret_from(source: &mut impl Read, what: &str) -> SecretBytes {
-    let mut secret = SecretBytes::new();
+/// Reads `source` to its end into a fresh `KeyMaterial<N>`, refusing more than `N` bytes
+/// ([`MAX_SECRET_LEN`] for a [`SecretBytes`]). `what` names the source for the messages.
+fn read_secret_from<const N: usize>(source: &mut impl Read, what: &str) -> KeyMaterial<N> {
+    let mut secret = KeyMaterial::<N>::new();
     let mut len = 0usize;
     let result = do_hazardous_operations(&mut secret, |secret| {
         let buf = secret.ref_to_bytes_mut()?;
@@ -177,9 +177,7 @@ fn read_secret_from(source: &mut impl Read, what: &str) -> SecretBytes {
                 // indistinguishable from end of input, so probe explicitly.)
                 let mut probe = [0u8; 1];
                 if source.read(&mut probe).unwrap_or(0) != 0 {
-                    eprintln!(
-                        "Error: {what} is longer than the {MAX_SECRET_LEN} bytes a secret may be."
-                    );
+                    eprintln!("Error: {what} is longer than the {N} bytes a secret may be.");
                     exit(-1);
                 }
                 break;
@@ -192,10 +190,10 @@ fn read_secret_from(source: &mut impl Read, what: &str) -> SecretBytes {
     secret
 }
 
-/// The hex decoding of `text`, into a fresh [`SecretBytes`]: the decoder writes straight into
+/// The hex decoding of `text`, into a fresh `KeyMaterial<N>`: the decoder writes straight into
 /// the zeroized buffer, so the plaintext of the secret is never in a `Vec`.
-fn decode_secret_hex(text: &[u8], what: &str) -> SecretBytes {
-    let mut secret = SecretBytes::new();
+fn decode_secret_hex<const N: usize>(text: &[u8], what: &str) -> KeyMaterial<N> {
+    let mut secret = KeyMaterial::<N>::new();
     let result = do_hazardous_operations(&mut secret, |secret| {
         let out = secret.ref_to_bytes_mut()?;
         let len = hex::decode_out(text, out).unwrap_or_else(|e| {
@@ -259,6 +257,29 @@ pub(crate) fn read_secret_file_or_stdin(filename: &Option<String>) -> SecretByte
         Some(filename) => read_secret_file(filename),
         None => read_secret_stdin(),
     }
+}
+
+/// [`read_secret_file_or_stdin`] into a buffer of `N` bytes, for a secret longer than
+/// [`MAX_SECRET_LEN`] may be (a FrodoKEM private key). Hex is read as text into one such buffer
+/// and decoded into another.
+pub(crate) fn read_large_secret_file_or_stdin<const N: usize>(
+    filename: &Option<String>,
+) -> KeyMaterial<N> {
+    let (raw, what) = match filename {
+        Some(filename) => {
+            let mut file = File::open(filename).unwrap_or_else(|e| {
+                eprintln!("Error: couldn't open file '{filename}': {e}");
+                exit(-1);
+            });
+            let what = format!("file '{filename}'");
+            (read_secret_from::<N>(&mut file, &what), what)
+        }
+        None => (read_secret_from::<N>(&mut io::stdin(), "stdin"), "stdin".to_string()),
+    };
+    if !hex_input() {
+        return raw;
+    }
+    decode_secret_hex::<N>(raw.ref_to_bytes(), &what)
 }
 
 /// A secret given inline, in hex. The command line is visible to other users and kept in shell

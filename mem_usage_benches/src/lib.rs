@@ -17,6 +17,7 @@ mod bench_eccdh_mem_usage;
 mod bench_ecdsa_mem_usage;
 mod bench_ed25519_mem_usage;
 mod bench_ed448_mem_usage;
+mod bench_frodokem_mem_usage;
 mod bench_gcm_siv_mem_usage;
 mod bench_hpke_mem_usage;
 mod bench_kbkdf_mem_usage;

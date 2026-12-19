@@ -24,7 +24,8 @@ jobs:
       # holds, so bc-test-data is read at a fixed commit, as GitHub's workflow checks it out: a
       # mount cannot be checked out, but a clone holds every commit it has fetched, and the
       # pinned one is read out of it, wherever its HEAD is. Keep BC_TEST_DATA_COMMIT in step with
-      # rust-build.yml's and the `ref` in the two .github/workflows files; the runner's clone
+      # rust-build.yml's and frodokem-checks.yml's and the `ref` in the three .github/workflows
+      # files; the runner's clone
       # needs a fetch only when the pin moves past what it holds.
       - name: Extract the pinned bc-test-data alongside the checkout
         env:
@@ -41,14 +42,14 @@ jobs:
           bd cat-file -e "$BC_TEST_DATA_COMMIT^{commit}" || {
             echo "/bc-test-data does not hold commit $BC_TEST_DATA_COMMIT; fetch it on the runner"; exit 1;
           }
-          # Everything but pqc, which is 5 GB, and of pqc the three sets the suites read: a suite
+          # Everything but pqc, which is 5 GB, and of pqc the four sets the suites read: a suite
           # over another set names it here and in the other job.
           paths=$(bd ls-tree --name-only "$BC_TEST_DATA_COMMIT" | grep -vx pqc)
           tarball=$(mktemp)
           trap 'rm -f "$tarball"' EXIT
           # shellcheck disable=SC2086
           bd archive --format=tar -o "$tarball" "$BC_TEST_DATA_COMMIT" $paths \
-            pqc/crypto/mldsa pqc/crypto/mlkem pqc/crypto/slhdsa
+            pqc/crypto/frodo pqc/crypto/mldsa pqc/crypto/mlkem pqc/crypto/slhdsa
           tar -xf "$tarball" -C "$dir"
           test -d "$dir/crypto/cavp" || { echo "no crypto/cavp in $BC_TEST_DATA_COMMIT"; exit 1; }
           echo "BC_TEST_DATA_DIR=$dir" >> "$GITHUB_ENV"
@@ -96,6 +97,12 @@ jobs:
 
       - name: Run tests
         run: cargo test --all
+
+      # FrodoKEM's known-answer suites run three cases of each file in the debug build above
+      # (crypto/pqc/tests/common: kat_cases_run) and all 100 here, in the optimised build the
+      # stack wipes are sized for.
+      - name: Run the FrodoKEM tests optimised
+        run: cargo test --profile mutants -p bouncycastle-pqc
 
       # Beside the workspace, so nothing else removes them.
       - name: Remove the extracted vectors

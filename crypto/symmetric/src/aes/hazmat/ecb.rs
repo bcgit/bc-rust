@@ -262,8 +262,9 @@ fn assert_operational() {
 impl KeyExpansion<16> for AES128Internal {
     fn new(key: &KeyMaterial<16>) -> Result<Self, SymmetricCipherError> {
         // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed; the gate runs it on
-        // first use. Every key of every mode is built through here; the self-test's own keys are
-        // not (`self_test::KatAES128`), so that run does not come back through the gate.
+        // first use. Every key of every mode is built through here, and a raw-byte
+        // schedule passes the same gate (`AES128Internal::new_from_raw_key`); the self-test's own
+        // keys do not (`self_test::KatAES128`), so that run does not come back through the gate.
         #[cfg(feature = "fips")]
         crate::aes::self_test::require_passed()?;
         AES128Internal::new(key)

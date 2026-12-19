@@ -17,6 +17,7 @@ mod ecdsa_cmd;
 mod ed25519_cmd;
 mod ed448_cmd;
 mod encoders_cmd;
+mod frodokem_cmd;
 mod gcm_cmd;
 mod gcm_siv_cmd;
 mod helpers;
@@ -5724,6 +5725,186 @@ enum Subcommands {
         x: bool,
     },
 
+    /// The FrodoKEM-976-SHAKE key encapsulation algorithm.
+    #[command(name = "frodokem976-shake")]
+    FrodoKEM976_SHAKE {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The FrodoKEM-976-AES key encapsulation algorithm.
+    #[command(name = "frodokem976-aes")]
+    FrodoKEM976_AES {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The FrodoKEM-1344-SHAKE key encapsulation algorithm.
+    #[command(name = "frodokem1344-shake")]
+    FrodoKEM1344_SHAKE {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The FrodoKEM-1344-AES key encapsulation algorithm.
+    #[command(name = "frodokem1344-aes")]
+    FrodoKEM1344_AES {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The eFrodoKEM-976-SHAKE key encapsulation algorithm. For applications that produce only a small number of ciphertexts per public key
+    /// (FrodoKEM Section 9.6); use the salted frodokem sets otherwise.
+    #[command(name = "efrodokem976-shake")]
+    eFrodoKEM976_SHAKE {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The eFrodoKEM-976-AES key encapsulation algorithm. For applications that produce only a small number of ciphertexts per public key
+    /// (FrodoKEM Section 9.6); use the salted frodokem sets otherwise.
+    #[command(name = "efrodokem976-aes")]
+    eFrodoKEM976_AES {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The eFrodoKEM-1344-SHAKE key encapsulation algorithm. For applications that produce only a small number of ciphertexts per public key
+    /// (FrodoKEM Section 9.6); use the salted frodokem sets otherwise.
+    #[command(name = "efrodokem1344-shake")]
+    eFrodoKEM1344_SHAKE {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
+    /// The eFrodoKEM-1344-AES key encapsulation algorithm. For applications that produce only a small number of ciphertexts per public key
+    /// (FrodoKEM Section 9.6); use the salted frodokem sets otherwise.
+    #[command(name = "efrodokem1344-aes")]
+    eFrodoKEM1344_AES {
+        action: frodokem_cmd::FrodoKEMAction,
+
+        #[arg(long)]
+        /// The private key file (raw bytes; hex with --hex-input) for decaps
+        skfile: Option<String>,
+
+        #[arg(long)]
+        /// The public key file (raw bytes; hex with --hex-input) for encaps
+        pkfile: Option<String>,
+
+        #[arg(long)]
+        /// The ciphertext value file (raw bytes; hex with --hex-input) either for encaps to output to, or for decaps to read from.
+        ctfile: Option<String>,
+
+        #[arg(short)]
+        /// Output in hex format.
+        x: bool,
+    },
+
     /// Perform ParallelHash128 (NIST SP 800-185 Sec 6) of the content provided on stdin.
     /// The block size is part of the function: the same input under a different block size gives
     /// an unrelated hash, so both sides must use the same value.
@@ -10923,6 +11104,86 @@ fn run() {
                 salt_file,
                 additional_input,
                 additional_input_file,
+                *x,
+            );
+        }
+        Some(Subcommands::FrodoKEM976_SHAKE { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::FrodoKEM976SHAKEParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::FrodoKEM976_AES { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::FrodoKEM976AESParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::FrodoKEM1344_SHAKE { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::FrodoKEM1344SHAKEParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::FrodoKEM1344_AES { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::FrodoKEM1344AESParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::eFrodoKEM976_SHAKE { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::eFrodoKEM976SHAKEParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::eFrodoKEM976_AES { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::eFrodoKEM976AESParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::eFrodoKEM1344_SHAKE { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::eFrodoKEM1344SHAKEParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
+                *x,
+            );
+        }
+        Some(Subcommands::eFrodoKEM1344_AES { action, skfile, pkfile, ctfile, x }) => {
+            frodokem_cmd::frodokem_cmd(
+                std::marker::PhantomData::<bouncycastle::pqc::frodokem::eFrodoKEM1344AESParams>,
+                action,
+                skfile,
+                pkfile,
+                ctfile,
                 *x,
             );
         }

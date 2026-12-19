@@ -29,7 +29,7 @@ jobs:
           repository: bcgit/bc-test-data
           path: .ci-data/bc-test-data
           # Pinned, as Wycheproof is below: the suites assert the number of vectors each file
-          # holds. Move it on purpose, in the same four files.
+          # holds. Move it on purpose, in the same six files (frodokem-checks.yml as well).
           ref: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
 
       - name: Check out wycheproof
@@ -46,3 +46,9 @@ jobs:
 
       - name: Run tests
         run: cargo test --all
+
+      # FrodoKEM's known-answer suites run three cases of each file in the debug build above
+      # (crypto/pqc/tests/common: kat_cases_run) and all 100 here, in the optimised build the
+      # stack wipes are sized for.
+      - name: Run the FrodoKEM tests optimised
+        run: cargo test --profile mutants -p bouncycastle-pqc

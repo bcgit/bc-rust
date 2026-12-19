@@ -1,0 +1,139 @@
+# FrodoKEM's stack, result-slot and constant-time checks (crypto/pqc's frodokem and
+# frodokem_lowmemory modules):
+#
+# - frodokem-checks: check_frodokem_stack.sh, check_frodokem_slot.sh and check_frodokem_ct.sh (valgrind memcheck, over bc-test-data's FrodoKEM vectors), each under
+#   the root Cargo.toml's rust-version and under stable.
+# - frodokem-ct-asm: check_frodokem_ct_asm.sh, the thumbv6m and riscv32i assembly, on nightly.
+#
+# x86-64 only: GitHub's copy also runs the first job on an arm64 runner, which this platform does
+# not offer.
+#
+# stable is not pinned. The wipes are sized by measurement, so a failure that follows a Rust
+# release, with no change to FrodoKEM or what it calls, means re-measuring the *_WIPE_ROWS and
+# *_WIPE_WORDS constants in crypto/pqc/src/frodokem/frodokem.rs and
+# crypto/pqc/src/frodokem_lowmemory/frodokem.rs, not dropping the check.
+#
+# The timing measurement tool is deliberately not run in CI.
+#
+# Runs on pull requests that touch crypto/, dev_scripts/, the Cargo files or this workflow; weekly
+# on a schedule; and by hand (workflow_dispatch). A full run is long (about 30 minutes per arm64
+# job on a developer's machine), hence not on every pull request.
+#
+# On gitea, `schedule` needs a Gitea that supports scheduled workflows (1.21 or later); an older
+# instance ignores it and runs the other two triggers.
+name: FrodoKEM Stack and Constant-Time Checks
+
+on:
+  pull_request:
+    paths:
+      - 'crypto/**'
+      - 'dev_scripts/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.gitea/workflows/frodokem-checks.yml'
+  # Weekly, at a quiet hour (Sunday 03:17 UTC): what catches a new stable compiler moving the
+  # stack while no pull request touches these paths.
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frodokem-checks-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
+  cancel-in-progress: true
+
+jobs:
+  frodokem-checks:
+    name: frodokem-checks (${{ matrix.toolchain }})
+    # The wipes are sized by measurement, and each compiler lays its frames out differently.
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: [msrv, stable]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      # As in rust-test.yml, which says why it is read out of the runner's clone at the pinned
+      # commit. The harness reads pqc/crypto/frodo; crypto/cavp is what the loaders recognise
+      # bc-test-data by. Keep BC_TEST_DATA_COMMIT in step with rust-test.yml's and rust-build.yml's
+      # and the `ref` in the three .github/workflows files.
+      - name: Extract the pinned bc-test-data alongside the checkout
+        env:
+          BC_TEST_DATA_COMMIT: f2485428f97d8ef7b67a4a9d3315789bfe72b10b
+        run: |
+          # A link left by an earlier job is removed, not followed.
+          rm -rf ../bc-test-data
+          mkdir ../bc-test-data
+          dir=$(cd ../bc-test-data && pwd)
+          bd() { git -c safe.directory=/bc-test-data -C /bc-test-data "$@"; }
+          bd rev-parse --git-dir >/dev/null || {
+            echo "/bc-test-data is not a git clone, so the pinned commit cannot be read from it"; exit 1;
+          }
+          bd cat-file -e "$BC_TEST_DATA_COMMIT^{commit}" || {
+            echo "/bc-test-data does not hold commit $BC_TEST_DATA_COMMIT; fetch it on the runner"; exit 1;
+          }
+          tarball=$(mktemp)
+          trap 'rm -f "$tarball"' EXIT
+          bd archive --format=tar -o "$tarball" "$BC_TEST_DATA_COMMIT" crypto/cavp pqc/crypto/frodo
+          tar -xf "$tarball" -C "$dir"
+          test -d "$dir/pqc/crypto/frodo" || { echo "no pqc/crypto/frodo in $BC_TEST_DATA_COMMIT"; exit 1; }
+          echo "BC_TEST_DATA_DIR=$dir" >> "$GITHUB_ENV"
+
+      # The runner's container may run as root without sudo.
+      - name: Install valgrind
+        run: |
+          if ! command -v valgrind >/dev/null; then
+            if [ "$(id -u)" = 0 ]; then SUDO=; else SUDO=sudo; fi
+            $SUDO apt-get update && $SUDO apt-get install -y valgrind
+          fi
+
+      # The minimum is read from `rust-version` in the root Cargo.toml, not written here a second
+      # time. It is made the default, not a directory override, because the stack and slot
+      # scripts build in scratch copies outside the checkout.
+      - name: Install Rust toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          if [ "${{ matrix.toolchain }}" = msrv ]; then
+            toolchain=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+            test -n "$toolchain"
+          else
+            toolchain=stable
+          fi
+          rustup toolchain install "$toolchain" --profile minimal
+          rustup default "$toolchain"
+
+      - name: Check the FrodoKEM wipes against the depths the operations write
+        run: ./dev_scripts/check_frodokem_stack.sh
+
+      - name: Search the result slot of each FrodoKEM by-value refusal for its secrets
+        run: ./dev_scripts/check_frodokem_slot.sh
+
+      - name: Check FrodoKEM under memcheck with its secrets undefined
+        run: ./dev_scripts/check_frodokem_ct.sh
+
+  frodokem-ct-asm:
+    name: frodokem-ct-asm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install nightly with rust-src
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install nightly --profile minimal --component rust-src
+
+      - name: Check the FrodoKEM assembly on Cortex-M0 and RISC-V 32I
+        run: ./dev_scripts/check_frodokem_ct_asm.sh

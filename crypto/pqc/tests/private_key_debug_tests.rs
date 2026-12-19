@@ -1,15 +1,17 @@
-//! What `Debug` shows of the ML-KEM, ML-DSA and SLH-DSA private keys: the key's type with its
-//! parameter set and an identifier of its public key, here 20 bytes of SHAKE128 over the hash of
-//! the public key that the key holds (`H(ek)`, `tr`, PK.root), and `no key` for a key never
-//! filled. The standard and
+//! What `Debug` shows of the ML-KEM, ML-DSA, SLH-DSA and FrodoKEM private keys: the key's type
+//! with its parameter set and an identifier of its public key, here 20 bytes of SHAKE128 over the
+//! hash of the public key that the key holds (`H(ek)`, `tr`, PK.root, `pkh`), and `no key` for a
+//! key never filled. The standard and
 //! low-memory forms of one key show the same identifier. The framework's key suites hold every
 //! key type to showing nothing of the private key. `Display` on each of them is the same text.
 
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-use bouncycastle_core::traits::{KeyPairFromSeed, XOFOneShot};
-use bouncycastle_digest::sha3::SHAKE128;
+use bouncycastle_core::traits::{KeyPairFromSeed, PublicKey, XOF, XOFOneShot, XOFSqueezer};
+use bouncycastle_digest::sha3::{SHAKE128, SHAKE256};
 use bouncycastle_pqc::slhdsa::{self, SLHDSATrait};
-use bouncycastle_pqc::{mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory};
+use bouncycastle_pqc::{
+    frodokem, frodokem_lowmemory, mldsa, mldsa_lowmemory, mlkem, mlkem_lowmemory,
+};
 use bouncycastle_rng::HashDRBG_SHA512;
 
 /// The identifier: 20 bytes of SHAKE128 over the hash of the public key.
@@ -118,6 +120,62 @@ fn display_is_the_same_as_debug() {
 
     let unfilled = mlkem::MLKEM768PrivateKey::zeroized();
     assert_eq!(format!("{unfilled}"), "MLKEMPrivateKey<ML-KEM-768>(no key)");
+}
+
+/// The identifier of a FrodoKEM-976 key pair: over pkh = SHAKE256(seedA || b, len_sec), the
+/// public key's encoding, 24 bytes for FrodoKEM-976.
+fn frodokem976_id(pk: &frodokem::FrodoKEM976SHAKEPublicKey) -> String {
+    let mut pkh = [0u8; 24];
+    let mut shake = SHAKE256::new();
+    bouncycastle_core::traits::Hash::do_update(&mut shake, &pk.encode());
+    shake.into_squeezer().do_output_out(&mut pkh);
+    id(&pkh)
+}
+
+#[test]
+fn frodokem_keys_show_the_hashed_pkh() {
+    let seed = seed::<88>();
+    let (pk, sk) = frodokem::FrodoKEM976SHAKEPrivateKey::from_seed(&seed).unwrap();
+    let expected = frodokem976_id(&pk);
+    assert_eq!(format!("{sk:?}"), format!("FrodoKEMPrivateKey<FrodoKEM-976-SHAKE>({expected})"));
+    assert_eq!(format!("{sk}"), format!("{sk:?}"));
+    // The public key shows the same identifier, so that a pair can be matched in a log.
+    assert_eq!(format!("{pk:?}"), format!("FrodoKEMPublicKey<FrodoKEM-976-SHAKE>({expected})"));
+    assert_eq!(
+        format!("{:?}", frodokem::FrodoKEM976SHAKEPrivateKey::zeroized()),
+        "FrodoKEMPrivateKey<FrodoKEM-976-SHAKE>(no key)"
+    );
+    // The seed key of the same pair shows the same identifier.
+    let (_, low) = frodokem_lowmemory::FrodoKEM976SHAKESeedPrivateKey::from_seed(&seed).unwrap();
+    assert_eq!(
+        format!("{low:?}"),
+        format!("FrodoKEMSeedPrivateKey<FrodoKEM-976-SHAKE>({expected})")
+    );
+}
+
+/// The expanded keys, which need `alloc`, show the identifier of the pair they were made from.
+#[cfg(feature = "alloc")]
+#[test]
+fn frodokem_expanded_keys_show_the_hashed_pkh() {
+    let seed = seed::<88>();
+    let (pk, _) = frodokem::FrodoKEM976SHAKEPrivateKey::from_seed(&seed).unwrap();
+    let expected = frodokem976_id(&pk);
+    let (_, xsk) = frodokem::FrodoKEM976SHAKEPrivateKeyExpanded::from_seed(&seed).unwrap();
+    assert_eq!(
+        format!("{xsk:?}"),
+        format!("FrodoKEMPrivateKeyExpanded<FrodoKEM-976-SHAKE>({expected})")
+    );
+    assert_eq!(format!("{xsk}"), format!("{xsk:?}"));
+    let xpk = frodokem::FrodoKEM976SHAKEPublicKeyExpanded::from(&pk);
+    assert_eq!(
+        format!("{xpk:?}"),
+        format!("FrodoKEMPublicKeyExpanded<FrodoKEM-976-SHAKE>({expected})")
+    );
+    assert_eq!(format!("{xpk}"), format!("{xpk:?}"));
+    assert_eq!(
+        format!("{:?}", frodokem::FrodoKEM976SHAKEPrivateKeyExpanded::zeroized()),
+        "FrodoKEMPrivateKeyExpanded<FrodoKEM-976-SHAKE>(no key)"
+    );
 }
 
 #[test]

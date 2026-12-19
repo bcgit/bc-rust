@@ -1,0 +1,57 @@
+//! Raw FrodoKEM operations whose safe use is the caller's responsibility; see
+//! [`bouncycastle_core::hazmat`] for what the path means and the supported uses.
+//!
+//! [`EncapsWithRandomness`] takes 𝑢 ‖ 𝑠𝑎𝑙𝑡 from the caller; the [`EncapsulatingKey`] methods
+//! draw it from the RNG and are the ones to use. Key generation from caller randomness is
+//! [`KeyPairFromSeed`](bouncycastle_core::traits::KeyPairFromSeed), whose seed is
+//! 𝑠 ‖ 𝑠𝑒𝑒𝑑𝑆𝐸 ‖ 𝑧.
+
+use crate::frodokem_common::WipeGuard;
+use crate::frodokem_lowmemory::frodokem::{
+    FrodoKEM, HAZMAT_ENCAPS_WIPE_ROWS, HAZMAT_ENCAPS_WIPE_WORDS,
+};
+use crate::frodokem_lowmemory::frodokem_keys::FrodoKEMPublicKey;
+use crate::frodokem_lowmemory::params::{CiphertextLen, EncapsRandomnessLen, SharedSecretLen};
+
+// Imports needed for docs
+#[allow(unused_imports)]
+use bouncycastle_core::kem_key::EncapsulatingKey;
+#[allow(unused_imports)]
+use bouncycastle_core::key_material::KeyMaterial;
+// end of imports needed for docs
+
+/// Encapsulation (Section 8.2) with 𝑢 ‖ 𝑠𝑎𝑙𝑡 supplied by the caller, in the one piece Section
+/// 8.2 step 1 draws (𝑢 alone for eFrodoKEM).
+///
+/// # 🚨 Security Considerations 🚨
+/// The randomness must be fresh, uniformly random and secret for every call: an encapsulation
+/// under a known 𝑢 hands an attacker the shared secret, and a repeated 𝑢 ‖ 𝑠𝑎𝑙𝑡 repeats the
+/// ciphertext and the secret. [`EncapsulatingKey::encaps`] draws it from the RNG and is the
+/// method to use; this exists for known-answer tests and for environments that must supply
+/// their own randomness.
+///
+/// The shared secret comes back as raw bytes rather than in a [`KeyMaterial`] with its type and
+/// security strength set; handling it is up to the caller.
+///
+/// This module accumulates B′ in the ciphertext itself, so until the call returns that buffer
+/// holds values derived from the secret noise. It is built under a wipe of the stack the
+/// encapsulation used, and nothing else can read it meanwhile.
+///
+/// A trait rather than an inherent method so that the operation is only reachable with this
+/// module's path in scope; see [`bouncycastle_core::hazmat`].
+pub trait EncapsWithRandomness<const RND_LEN: usize, const CT_LEN: usize, const SS_LEN: usize> {
+    /// Encapsulates to this key using `randomness` = 𝑢 ‖ 𝑠𝑎𝑙𝑡, returning the ciphertext and
+    /// the shared secret.
+    fn encaps_with_randomness(&self, randomness: &[u8; RND_LEN]) -> ([u8; CT_LEN], [u8; SS_LEN]);
+}
+
+impl<P, const RND_LEN: usize, const CT_LEN: usize, const SS_LEN: usize>
+    EncapsWithRandomness<RND_LEN, CT_LEN, SS_LEN> for FrodoKEMPublicKey<P>
+where
+    P: EncapsRandomnessLen<RND_LEN> + CiphertextLen<CT_LEN> + SharedSecretLen<SS_LEN>,
+{
+    fn encaps_with_randomness(&self, randomness: &[u8; RND_LEN]) -> ([u8; CT_LEN], [u8; SS_LEN]) {
+        let _wipe = WipeGuard::<P::Row, HAZMAT_ENCAPS_WIPE_ROWS, HAZMAT_ENCAPS_WIPE_WORDS>::new();
+        FrodoKEM::<P>::encaps_with_randomness_body(self, randomness)
+    }
+}

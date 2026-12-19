@@ -58,8 +58,8 @@ and `_iv` suffixes, module depth, no panics on caller-chosen lengths); the mecha
 - **Private keys print a type and a 20-byte public-key identifier (`core::key_id`).**
   `PrivateKey` requires `Debug`. An algorithm with a hash of its own shows the first 20 bytes of
   it through `fmt_private_key_with_id`: Ed25519 SHA-512, Ed448 SHAKE256 and SM2 SM3 over the
-  public key, ML-KEM and ML-DSA SHAKE128 over the public-key hash they hold, and SLH-DSA
-  SHAKE128 over PK.root (`pqc::key_id`).
+  public key, ML-KEM, ML-DSA and FrodoKEM SHAKE128 over the public-key hash they hold (FrodoKEM's
+  `pkh`), and SLH-DSA SHAKE128 over PK.root (`pqc::key_id`).
   The others XOR-fold through `fmt_private_key`: ECDSA, ECC CDH, X25519 and X448 the public
   key, RSA its modulus. ECDSA, ECC CDH and SM2 encryption keys hold only the scalar and compute
   the public key to print, through the wiped `pub_key()`. The framework check

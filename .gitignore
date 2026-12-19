@@ -22,10 +22,14 @@ custom_mutants_output/
 !.claude/guides/
 .claude/settings.local.json
 .claude 2/
+# The vector repositories a GitHub workflow checks out inside the workspace. Ignored so that a
+# script copying the working tree (check_frodokem_stack.sh, check_frodokem_slot.sh) leaves them.
+/.ci-data/
 dev_scripts/aes_ct_harness/Cargo.lock
 dev_scripts/oaep_ct_harness/Cargo.lock
 dev_scripts/rsa_ct_harness/Cargo.lock
 dev_scripts/rsa_stack_harness/Cargo.lock
 dev_scripts/ecdsa_stack_harness/Cargo.lock
 dev_scripts/sm2_stack_harness/Cargo.lock
+dev_scripts/frodokem_stack_harness/Cargo.lock
 dev_scripts/symmetric_stack_harness/Cargo.lock

@@ -153,8 +153,8 @@ In addition, some library-specific naming conventions:
   `AES_<MODE>_<bits>` aliases without it are workers. An alias that fixes a size carries the size in its name, not only
   in its module (`rsa_2048::RSA2048_PSS_SHA256`).
 * Lengths are `SK_LEN`, `PK_LEN`, `SIG_LEN`, `CT_LEN`, `SS_LEN`, `NONCE_LEN`, `TAG_LEN`: unprefixed in a module that
-  names one algorithm (`x25519::PK_LEN`), prefixed with the algorithm where a module holds several
-  (`MLKEM768_CT_LEN`). A length that is a mode's (`GCM_NONCE_LEN`, `CTR_NONCE_LEN`, `CCM_TAG_LEN`) is defined once, in
+  names one algorithm (`x25519::PK_LEN`), prefixed with the algorithm where a module holds several (`MLKEM768_CT_LEN`,
+  `FRODOKEM976_CT_LEN`). A length that is a mode's (`GCM_NONCE_LEN`, `CTR_NONCE_LEN`, `CCM_TAG_LEN`) is defined once, in
   `modes`, and no cipher module re-exports it; `tdes::CTR_NONCE_LEN` is TDEA's own, its block being 8 bytes.
 
 * In constants, "LEN" is the length of a value in bytes (typically used for sizing arrays), whereas "SIZE" is a value in
@@ -194,12 +194,12 @@ Every private key type implements `Debug`, which `core::traits::PrivateKey` requ
 parameters, and in brackets a 20-byte identifier of the public key in hex,
 `X25519PrivateKey(6445d18f686b1de100ac5b7cf51ef121a0b1c2d3)`, or `(no key)` for a key made to be filled and not yet
 filled. Where the algorithm has a hash of its own the identifier is the first 20 bytes of it: SHA-512 over the public
-key for Ed25519, SHAKE256 over it for Ed448, SM3 over it for SM2, for ML-KEM and ML-DSA SHAKE128 over the public-key
-hash the key holds, and for SLH-DSA SHAKE128 over PK.root. Otherwise it is an XOR fold to 20 bytes, of the public key's
-encoding, or for RSA of the modulus. It is for telling keys apart in a log, never for authenticating one. A private key
-type that implements `Display` forwards it to `Debug`. A private key type never derives `Debug`, and the frameworks' key
-suites fail one whose `Debug` is not of that form, or shows eight consecutive bytes of the private encoding or the fold
-of it.
+key for Ed25519, SHAKE256 over it for Ed448, SM3 over it for SM2, for ML-KEM, ML-DSA and FrodoKEM SHAKE128 over the
+public-key hash the key holds, and for SLH-DSA SHAKE128 over PK.root. Otherwise it is an XOR fold to 20 bytes, of the
+public key's encoding, or for RSA of the modulus. It is for telling keys apart in a log, never for authenticating one. A
+private key type that implements `Display` forwards it to `Debug`. A private key type never derives `Debug`, and the
+frameworks' key suites fail one whose `Debug` is not of that form, or shows eight consecutive bytes of the private
+encoding or the fold of it.
 
 A primitive whose safe use depends on the caller composing it correctly -- a raw block permutation, a raw keystream
 -- lives under a `hazmat` module in its crate or sub-module, never at the crate root or next to the safe API;
@@ -246,9 +246,9 @@ have, the algorithm names the type, and a value that could only be ignored or re
   Ed25519), `&[u8]` for a context string, empty where the application has none (ML-DSA, Ed448, the pre-hash forms), a
   type of the algorithm's own where the input is required and is something else (`SM2SignerId`). There is no
   `Option<&[u8]>`: it gave the empty context two spellings and made "no context here" an error at run time.
-* `()` as an algorithm's parameters means it has none (ML-KEM, DHKEM). A primitive whose output is keying material for
-  a KDF and not a key (ECC CDH, X25519, X448, RSASVE) is asked for it with `RawSharedSecret`, so that the unprocessed
-  secret is never the shortest thing to type, and returns it typed `KeyType::SharedSecret`.
+* `()` as an algorithm's parameters means it has none (ML-KEM, FrodoKEM, DHKEM). A primitive whose output is keying
+  material for a KDF and not a key (ECC CDH, X25519, X448, RSASVE) is asked for it with `RawSharedSecret`, so that the
+  unprocessed secret is never the shortest thing to type, and returns it typed `KeyType::SharedSecret`.
 
 * An output length that the function binds into its computation is a const parameter of the type, since a different
   length is a different function: `KMAC128Key<16>`, `TupleHash128<16>`, `ParallelHash128<16>`, with the
@@ -268,7 +268,7 @@ the `rsa::rsa_2048` size modules, every `hazmat`).
 
 A key pair comes from its private key type: `K::generate(rng)` and `K::generate_out(rng, &mut sk)`
 (`core::traits::KeyPairGenerator`), and `K::from_seed(&seed)` where the specification defines the expansion
-(`KeyPairFromSeed`: ML-KEM, ML-DSA, X25519, X448). Outside `hazmat` there is no free `keygen` function and no generator of keys on a curve or
+(`KeyPairFromSeed`: ML-KEM, ML-DSA, FrodoKEM, X25519, X448). Outside `hazmat` there is no free `keygen` function and no generator of keys on a curve or
 size marker. The ML-DSA and SLH-DSA algorithm markers keep `keygen*`, for the forms that also fill a public key the
 caller holds (a KEM private key holds its public key, so its marker has none), and `RSASize::keygen` gives the components a key is made of.
 
@@ -290,9 +290,9 @@ A type implements a `core` trait only if it keeps the trait's contract. `Hash::d
 the input does not matter, so TupleHash, where each call is one tuple element, does not implement `Hash`: its method is
 `do_update_element`.
 
-Two types with different encodings do not share a name. The low-memory ML-KEM and ML-DSA private keys encode as their
-seed, so their aliases are `MLKEM768SeedPrivateKey` and `MLDSA65SeedPrivateKey`, not the names of `pqc::mlkem`'s and
-`pqc::mldsa`'s keys.
+Two types with different encodings do not share a name. The low-memory ML-KEM, ML-DSA and FrodoKEM private keys encode
+as their seed, so their aliases are `MLKEM768SeedPrivateKey`, `MLDSA65SeedPrivateKey` and
+`FrodoKEM976SHAKESeedPrivateKey`, not the names of `pqc::mlkem`'s, `pqc::mldsa`'s and `pqc::frodokem`'s keys.
 
 ### fn prefixes and suffixes
 

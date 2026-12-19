@@ -1,0 +1,13 @@
+# Copies of FrodoKEM's sampler, decapsulation's comparison and its selection, out of line, for
+# `../check_frodokem_ct_asm.sh` to build on thumbv6m and riscv32i and grep. Its own workspace, so
+# the root `cargo build --workspace` never builds it for the host.
+[package]
+name = "frodokem_ct_asm_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-utils = { path = "../../crypto/utils" }
+
+[workspace]

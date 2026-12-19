@@ -304,6 +304,32 @@ impl AES128Internal {
             .map_err(|_| SymmetricCipherError::KeyMaterialError(KeyMaterialError::InvalidLength))?;
         Ok(Self { schedule: expand::<AES128Params, 16>(bytes) })
     }
+
+    /// Expands 16 raw bytes into an AES-128 schedule, with none of the checks
+    /// [`KeyExpansion::new`](bouncycastle_core::hazmat::KeyExpansion::new) makes on a
+    /// [`KeyMaterial`]: no key type, no security strength, and an all-zero key is accepted. The
+    /// schedule is the one `new` builds from the same bytes.
+    ///
+    /// # 🚨 Security Considerations 🚨
+    ///
+    /// The checks it skips are what stop a seed, a MAC key or low-strength material being used as
+    /// a cipher key by mistake. This is for a key that is not a [`KeyMaterial`] and needs none of
+    /// that, such as one that is public by design: FrodoKEM's 𝑠𝑒𝑒𝑑A, from which its public matrix
+    /// is generated with AES-128. A secret cipher key goes through `new`. The schedule is held in
+    /// a [`Secret`] and wiped on drop either way, but the caller's `key` is not touched.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the AES self-test has not passed: this passes the gate the
+    /// `KeyExpansion` constructors pass, which runs the self-test on first use, and has no error
+    /// to return for a refusal.
+    pub fn new_from_raw_key(key: &[u8; 16]) -> Self {
+        // FIPS 140-3 IG 10.3.A: no AES key before the AES self-test has passed.
+        #[cfg(feature = "fips")]
+        if let Err(e) = crate::aes::self_test::require_passed() {
+            panic!("AES cannot be used: {e:?}");
+        }
+        Self { schedule: expand::<AES128Params, 16>(key) }
+    }
 }
 
 impl AES192Internal {

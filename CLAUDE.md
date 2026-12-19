@@ -45,10 +45,12 @@ Revisit this section at the first stable release.
 
 ## Toolchain
 
-- Builds on Rust **stable**: there is no toolchain pin, and no crate enables a `#![feature(...)]` gate, so
-  nightly-only tooling (`-Z` flags and the like) is not available. CI builds, tests and docs on stable; only the
-  `rustfmt` job and the AES and OAEP assembly checks (`-Zbuild-std=core` for targets without a shipped `core`) install
-  nightly.
+- Builds on Rust **stable**: no crate enables a `#![feature(...)]` gate, so nightly-only tooling (`-Z` flags and the
+  like) is not available to the library. CI builds, tests and docs on stable; the clippy job runs on a pinned
+  toolchain (`CLIPPY_TOOLCHAIN`, 1.100.0, in both `rust-clippy.yml` files) and the `msrv` job on the root
+  `Cargo.toml`'s `rust-version`. Six workflows install nightly, the same six under `.github` and `.gitea`: the
+  `rustfmt` job, the AES, OAEP and `Condition` assembly checks, FrodoKEM's assembly check in `frodokem-checks.yml`
+  and the bare-metal `no-std` check (`-Zbuild-std=core` for targets without a shipped `core`).
 - 2024 edition (set workspace-wide in the root `Cargo.toml`).
 - Minimum Rust is 1.88: `rust-version` in the root `Cargo.toml`, inherited by `bouncycastle-utils` (the crate that
   needs it, for `slice::as_chunks`) and so enforced for every crate that depends on it.
@@ -70,6 +72,7 @@ cargo build --workspace         # whole workspace incl. `bc-rust` CLI binary
 cargo build -p bouncycastle-digest # one sub-crate
 cargo test --workspace          # all tests
 cargo test -p bouncycastle-pqc     # tests for one crate
+cargo test --release -p bouncycastle-pqc   # also release: only with debug assertions off are all 100 cases of FrodoKEM's vector files run
 cargo test -p bouncycastle-pqc --test mlkem_mlkem_tests   # one integration test file
 cargo bench --all               # all criterion benches
 cargo bench -p bouncycastle-pqc --bench mlkem_mlkem_benches   # one bench file of one crate
@@ -182,8 +185,9 @@ curve arithmetic at the crate root; the two EdDSA modules are under the private 
 re-exported from `lib.rs`, so their paths are `bouncycastle_symmetric::modes` and the like; their
 tests are `tests/modes/`, `tests/padding/` and the unprefixed files) and `bouncycastle-pqc`
 (`crypto/pqc`: `mldsa`,
-`mldsa_lowmemory`, `mlkem`, `mlkem_lowmemory`, and the `mldsa_common` / `mlkem_common` modules the
-two forms of each share).
+`mldsa_lowmemory`, `mlkem`, `mlkem_lowmemory`, `frodokem`, `frodokem_lowmemory`, and the
+`mldsa_common` / `mlkem_common` modules and the crate-private `frodokem_common` that the two
+forms of each share).
 
 ```
 crypto/<family>/
@@ -395,7 +399,7 @@ external vector suites — is specified in QUALITY_AND_STYLE.md and CONTRIBUTING
 
 ## CI
 
-Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
+Fifteen workflows under `.github/workflows/`, all triggered by pull requests:
 
 - `rust-build.yml`: `cargo build --workspace --all-targets --all-features` on stable, then, since
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
@@ -413,7 +417,9 @@ Fourteen workflows under `.github/workflows/`, all triggered by pull requests:
   --all-features` on the `rust-version` of the root `Cargo.toml`.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and
-  `BC_WYCHEPROOF_DIR`. Each is pinned to a commit (its `ref:` in the workflow), so
+  `BC_WYCHEPROOF_DIR`; then `cargo test --profile mutants -p bouncycastle-pqc`, the optimised run:
+  FrodoKEM's known-answer suites run three cases of each file with debug assertions on and all 100
+  without (`kat_cases_run` in `crypto/pqc/tests/common/mod.rs`). Each is pinned to a commit (its `ref:` in the workflow), so
   that a change upstream does not fail an unrelated PR: a vector suite that is strict about the
   flags and result classes it knows, and asserts the number of vectors a file holds, needs the
   clone it was written against. Keep the local checkouts at the same commits, and move a pin on
@@ -509,10 +515,24 @@ registers zeroed (`dev_scripts/stack_scrubbed_call.rs`): arm64 has ten, and the 
 copies of a key otherwise reached the stack through a library frame's register saves. Their
 `STACK_DETAIL=1` prints how far below the call each finding lies.
 
+`frodokem-checks.yml` runs FrodoKEM's two stack checks with `check_frodokem_ct.sh` (and, on nightly,
+`check_frodokem_ct_asm.sh`) on pull requests that touch `crypto/`, `dev_scripts/` or the Cargo
+files, weekly, and by hand: on x86-64 and arm64 (gitea's copy x86-64 only), each under the root
+`Cargo.toml`'s `rust-version` and under stable. `dev_scripts/check_frodokem_stack.sh` runs
+`dev_scripts/frodokem_stack_harness` over every FrodoKEM operation of both forms that handles a
+secret, with the callee-saved registers zeroed as above, and compares two runs over different
+secrets; its wipes are sized by measurement for release builds and checked on macOS aarch64, arm64
+Linux and native x86-64 Linux, rustc 1.88 and 1.100.1. When the code under a wiped entry point, a
+dependency it calls, or the compiler changes and the check fails or its margin (reach at least the
+unwiped residue plus 25%) is no longer met, re-measure the `*_WIPE_ROWS` and `*_WIPE_WORDS`
+constants in `crypto/pqc/src/frodokem/frodokem.rs` and
+`crypto/pqc/src/frodokem_lowmemory/frodokem.rs`. `dev_scripts/check_frodokem_slot.sh` searches the
+result slot a by-value refusal hands back for the key and the other secrets it was given.
+
 `cargo test --all` is the workspace run, so a failing test does block a PR; what CI does not run is
 `cargo mutants`, the CLI shell tests under `cli/tests/`, or rustdoc with warnings denied.
 
-The gitea origin has its own copies of the thirteen pull-request checks under `.gitea/workflows/`
+The gitea origin has its own copies of the fourteen pull-request checks under `.gitea/workflows/`
 (there is no Pages job). They differ from the GitHub ones in four ways: the toolchain is installed
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml` and `symmetric-stack.yml` run on
@@ -521,8 +541,9 @@ x86-64 only, there being no arm64 runner; and the test job takes its vectors fro
 both the same way, each naming them by the two variables. The vectors are read out
 of each mounted clone at its pinned commit (`git archive`), wherever the clone's `HEAD` is, so a
 runner's clone needs a fetch only when a pin moves past what it holds; of bc-test-data's `pqc`
-only the `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
-there. Each pin is therefore
-written four times, as `ref:` in `.github/workflows/rust-test.yml` and `rust-build.yml` and as
-`WYCHEPROOF_COMMIT` or `BC_TEST_DATA_COMMIT` in the two `.gitea/workflows` copies: change them together. A change to one platform's workflow
-usually wants the same change in the other's.
+only the `frodo`, `mldsa`, `mlkem` and `slhdsa` sets are read out, so a suite over another set adds it
+there. Wycheproof's pin is
+therefore written four times, as `ref:` in `.github/workflows/rust-test.yml` and `rust-build.yml`
+and as `WYCHEPROOF_COMMIT` in the two `.gitea/workflows` copies, and bc-test-data's six, the same
+four places (as `BC_TEST_DATA_COMMIT` on gitea) and both copies of `frodokem-checks.yml`: change
+each set together. A change to one platform's workflow usually wants the same change in the other's.

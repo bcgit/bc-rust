@@ -112,6 +112,101 @@ core::arch::global_asm!(
     ".size stack_harness_scrubbed_call, . - stack_harness_scrubbed_call",
 );
 
+// The same on aarch64 macOS (Mach-O, whose symbols take a leading underscore and which has no
+// `.type` or `.size`), for the FrodoKEM stack and slot harnesses, which run there.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+core::arch::global_asm!(
+    ".text",
+    ".globl _stack_harness_scrubbed_call",
+    ".p2align 2",
+    "_stack_harness_scrubbed_call:",
+    "stp x29, x30, [sp, #-160]!",
+    "mov x29, sp",
+    "stp x19, x20, [sp, #16]",
+    "stp x21, x22, [sp, #32]",
+    "stp x23, x24, [sp, #48]",
+    "stp x25, x26, [sp, #64]",
+    "stp x27, x28, [sp, #80]",
+    "stp d8, d9, [sp, #96]",
+    "stp d10, d11, [sp, #112]",
+    "stp d12, d13, [sp, #128]",
+    "stp d14, d15, [sp, #144]",
+    "mov x16, x0",
+    "mov x0, x1",
+    "mov x19, xzr",
+    "mov x20, xzr",
+    "mov x21, xzr",
+    "mov x22, xzr",
+    "mov x23, xzr",
+    "mov x24, xzr",
+    "mov x25, xzr",
+    "mov x26, xzr",
+    "mov x27, xzr",
+    "mov x28, xzr",
+    "movi v8.16b, #0",
+    "movi v9.16b, #0",
+    "movi v10.16b, #0",
+    "movi v11.16b, #0",
+    "movi v12.16b, #0",
+    "movi v13.16b, #0",
+    "movi v14.16b, #0",
+    "movi v15.16b, #0",
+    // The caller-saved registers but x0 (the argument) and x16 (the target), which a
+    // callee's prologue can also store, as it does argument registers it was not passed.
+    "mov x1, xzr",
+    "mov x2, xzr",
+    "mov x3, xzr",
+    "mov x4, xzr",
+    "mov x5, xzr",
+    "mov x6, xzr",
+    "mov x7, xzr",
+    "mov x8, xzr",
+    "mov x9, xzr",
+    "mov x10, xzr",
+    "mov x11, xzr",
+    "mov x12, xzr",
+    "mov x13, xzr",
+    "mov x14, xzr",
+    "mov x15, xzr",
+    "mov x17, xzr",
+    "movi v0.16b, #0",
+    "movi v1.16b, #0",
+    "movi v2.16b, #0",
+    "movi v3.16b, #0",
+    "movi v4.16b, #0",
+    "movi v5.16b, #0",
+    "movi v6.16b, #0",
+    "movi v7.16b, #0",
+    "movi v16.16b, #0",
+    "movi v17.16b, #0",
+    "movi v18.16b, #0",
+    "movi v19.16b, #0",
+    "movi v20.16b, #0",
+    "movi v21.16b, #0",
+    "movi v22.16b, #0",
+    "movi v23.16b, #0",
+    "movi v24.16b, #0",
+    "movi v25.16b, #0",
+    "movi v26.16b, #0",
+    "movi v27.16b, #0",
+    "movi v28.16b, #0",
+    "movi v29.16b, #0",
+    "movi v30.16b, #0",
+    "movi v31.16b, #0",
+    "blr x16",
+    "ldp d14, d15, [sp, #144]",
+    "ldp d12, d13, [sp, #128]",
+    "ldp d10, d11, [sp, #112]",
+    "ldp d8, d9, [sp, #96]",
+    "ldp x27, x28, [sp, #80]",
+    "ldp x25, x26, [sp, #64]",
+    "ldp x23, x24, [sp, #48]",
+    "ldp x21, x22, [sp, #32]",
+    "ldp x19, x20, [sp, #16]",
+    "ldp x29, x30, [sp], #160",
+    "ret",
+);
+
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 core::arch::global_asm!(
     ".text",
@@ -172,9 +267,13 @@ core::arch::global_asm!(
     ".size stack_harness_scrubbed_call, . - stack_harness_scrubbed_call",
 );
 
-#[cfg(not(all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64"))))]
+#[cfg(not(any(
+    all(target_os = "linux", any(target_arch = "aarch64", target_arch = "x86_64")),
+    all(target_os = "macos", target_arch = "aarch64")
+)))]
 compile_error!(
-    "the stack harnesses clear the callee-saved registers on aarch64 and x86-64 Linux only"
+    "the stack harnesses clear the callee-saved registers on aarch64 and x86-64 Linux and \
+     aarch64 macOS only"
 );
 
 unsafe extern "C" {

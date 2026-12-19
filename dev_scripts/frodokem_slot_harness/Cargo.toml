@@ -1,0 +1,21 @@
+# FrodoKEM's by-value operations in both modules of bouncycastle-pqc, each run into a painted
+# result slot that is then searched for the key and the other secrets it was handed, for
+# `../check_frodokem_slot.sh`. Its own workspace, so the root `cargo build --workspace` never
+# builds it.
+[package]
+name = "frodokem_slot_harness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bouncycastle-core = { path = "../../crypto/core", features = ["std"] }
+bouncycastle-digest = { path = "../../crypto/digest" }
+bouncycastle-pqc = { path = "../../crypto/pqc" }
+
+# The root workspace's release profile, as the stack harness has it.
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[workspace]
