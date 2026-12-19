@@ -66,7 +66,9 @@ pub trait EdDSAPublicKey: sealed::Sealed {
 
 impl sealed::Sealed for Ed25519PublicKey {}
 /// "When signing with Ed25519, the message digest algorithm MUST be SHA-512" (RFC 8419
-/// Section 2.3).
+/// Section 2.3). Its identifier is accepted with NULL parameters as well as with none, as
+/// [`digest_as`] accepts every SHA-2 identifier, though a signer's "algorithm parameters
+/// field MUST be absent" (Section 3.1).
 impl EdDSAPublicKey for Ed25519PublicKey {
     const ALGORITHM: OID<'static> = oid::ID_ED25519;
     type Verifier<'k> = Ed25519Verifier<'k>;

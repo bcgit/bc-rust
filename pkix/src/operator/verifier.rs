@@ -167,8 +167,8 @@ pub trait ContentVerifierProvider {
 pub const MAX_DIGEST_LEN: usize = 64;
 
 /// `H(content)` into the front of `out`, when `digest_algorithm` is `H`'s identifier with
-/// absent or NULL parameters (RFC 5754 Section 2: the parameters "SHOULD be omitted" and
-/// "implementations MUST accept both NULL and absent").
+/// absent or NULL parameters (RFC 5754 Section 2: "Implementations MUST accept SHA2
+/// AlgorithmIdentifiers with absent parameters" and "with NULL parameters").
 ///
 /// # Errors
 /// [`PKIXError::AlgorithmMismatch`] if `digest_algorithm` is another.
