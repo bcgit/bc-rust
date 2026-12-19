@@ -926,14 +926,15 @@ impl<'a> ExtendedKeyUsage<'a> {
     /// so whether it stands for `purpose` is the caller's to decide.
     ///
     /// # Errors
-    /// [`PKIXError::ASN1`] if a purpose does not decode.
+    /// [`PKIXError::ASN1`] if a purpose does not decode, wherever it is in the list.
     pub fn has(&self, purpose: &OID<'_>) -> Result<bool, PKIXError> {
+        // Every purpose is read before the answer is given, so that it does not depend on
+        // where in the list one that does not decode is.
+        let mut found = false;
         for listed in self.iter() {
-            if listed? == *purpose {
-                return Ok(true);
-            }
+            found |= listed? == *purpose;
         }
-        Ok(false)
+        Ok(found)
     }
 
     /// The value as an extension, its DER encoded into `scratch` and borrowed from it.

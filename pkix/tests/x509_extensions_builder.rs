@@ -2,8 +2,8 @@
 
 use bouncycastle_pkix::PKIXError;
 use bouncycastle_pkix::asn1::{
-    Encode, ErrorKind, GeneralizedTime, IA5String, Int, OID, OctetString, SequenceOf,
-    encode_to_slice,
+    Config, Encode, ErrorKind, GeneralizedTime, IA5String, Int, OID, OctetString, SequenceOf,
+    decode_from_slice, encode_to_slice,
 };
 use bouncycastle_pkix::x509::{
     AccessDescription, AuthorityInfoAccess, AuthorityKeyIdentifier, BasicConstraints,
@@ -339,4 +339,23 @@ fn crl_steps_with_a_fixed_flag() {
         &names,
         |e| der(&e.certificate_issuer().unwrap().unwrap()),
     );
+}
+
+#[test]
+fn has_does_not_depend_on_where_an_undecodable_purpose_is() {
+    // SEQUENCE { OID 1.3.6.1.5.5.7.3.1 (id-kp-serverAuth), INTEGER 7 }, and the two swapped.
+    const SERVER_AUTH: [u8; 10] = [0x06, 0x08, 0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01];
+    const INTEGER: [u8; 3] = [0x02, 0x01, 0x07];
+    let list = |parts: [&[u8]; 2]| [&[0x30, 13][..], parts[0], parts[1]].concat();
+
+    for der in [list([&SERVER_AUTH, &INTEGER]), list([&INTEGER, &SERVER_AUTH])] {
+        let usage: ExtendedKeyUsage<'_> = decode_from_slice(&der, &Config::DER).unwrap();
+        assert!(matches!(usage.has(&oid::ID_KP_SERVER_AUTH), Err(PKIXError::ASN1(_))));
+        assert!(matches!(usage.has(&oid::ID_KP_CLIENT_AUTH), Err(PKIXError::ASN1(_))));
+    }
+
+    let der = [&[0x30, 10][..], &SERVER_AUTH].concat();
+    let usage: ExtendedKeyUsage<'_> = decode_from_slice(&der, &Config::DER).unwrap();
+    assert_eq!(usage.has(&oid::ID_KP_SERVER_AUTH), Ok(true));
+    assert_eq!(usage.has(&oid::ID_KP_CLIENT_AUTH), Ok(false));
 }
