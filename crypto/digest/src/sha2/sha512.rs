@@ -1,3 +1,4 @@
+use crate::padding::{USIZE_PAD, UsizePad, field};
 use crate::sha2::SHA512InitValue;
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -328,10 +329,25 @@ const fn compress_block(s: &mut [u64; 8], block: &[u8; 128], w: &mut [u64; 16]) 
     s[7] = s[7].wrapping_add(h);
 }
 
-#[derive(Clone)]
 pub(in crate::sha2) struct Sha512State<PARAMS: SHA512InitValue> {
     _params: core::marker::PhantomData<PARAMS>,
     h: Secret<[u64; 8]>,
+}
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<PARAMS: SHA512InitValue> Clone for Sha512State<PARAMS> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { _params: core::marker::PhantomData, h: self.h.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { _params: _, h } = source;
+        self.h.copy_from_slice(&h[..]);
+    }
 }
 
 impl<PARAMS: SHA512InitValue> Sha512State<PARAMS> {
@@ -377,7 +393,6 @@ const COMPRESS_WIPED_STACK_WORDS: usize = 80;
 /// Internal struct for SHA512.
 /// This uses a private bound so that you cannot instantiate it directly and have to use the
 /// parameter sets this module provides.
-#[derive(Clone)]
 pub struct SHA512Internal<PARAMS: SHA512InitValue> {
     _params: core::marker::PhantomData<PARAMS>,
     state: Sha512State<PARAMS>,
@@ -385,20 +400,67 @@ pub struct SHA512Internal<PARAMS: SHA512InitValue> {
     byte_count: u64,
     x_buf: Secret<[u8; 128]>,
     x_buf_off: usize,
+    _pad: UsizePad,
+}
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<PARAMS: SHA512InitValue> Clone for SHA512Internal<PARAMS> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            _params: core::marker::PhantomData,
+            state: self.state.clone(),
+            byte_count: self.byte_count,
+            x_buf: self.x_buf.clone(),
+            x_buf_off: self.x_buf_off,
+            _pad: USIZE_PAD,
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { _params: _, state, byte_count, x_buf, x_buf_off, _pad: _ } = source;
+        self.state.clone_from(state);
+        self.byte_count = *byte_count;
+        self.x_buf.copy_from_slice(&x_buf[..]);
+        self.x_buf_off = *x_buf_off;
+    }
 }
 
 impl<PARAMS: SHA512InitValue> SHA512Internal<PARAMS> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s._params)
+                + field(|s: &Self| &s.state)
+                + field(|s: &Self| &s.byte_count)
+                + field(|s: &Self| &s.x_buf)
+                + field(|s: &Self| &s.x_buf_off)
+                + field(|s: &Self| &s._pad)
+    );
+
     /// Creates a new SHA512 instance, ready for use.
     pub fn new() -> Self {
+        const { Self::NO_PADDING };
         Self {
             _params: core::marker::PhantomData,
             state: Sha512State::<PARAMS>::new(),
             byte_count: 0,
             x_buf: Secret::new(),
             x_buf_off: 0_usize,
+            _pad: USIZE_PAD,
         }
     }
 }
+
+// The assertion is evaluated here for each instantiation the crate has: where it is only
+// referred to from a generic function, `cargo check` does not evaluate it.
+const _: () = SHA512Internal::<crate::sha2::SHA384Params>::NO_PADDING;
+const _: () = SHA512Internal::<crate::sha2::SHA512Params>::NO_PADDING;
+const _: () = SHA512Internal::<crate::sha2::SHA512tParams<224>>::NO_PADDING;
+const _: () = SHA512Internal::<crate::sha2::SHA512tParams<256>>::NO_PADDING;
 
 impl<PARAMS: SHA512InitValue> SHA512Internal<PARAMS> {
     /// Pads and compresses the final block(s) as per FIPS 180-4 s. 5.1.2, then writes the digest.
@@ -631,6 +693,7 @@ impl<PARAMS: SHA512InitValue> Suspendable<SUSPENDED_SHA512_STATE_LEN> for SHA512
             byte_count,
             x_buf,
             x_buf_off,
+            _pad: USIZE_PAD,
         })
     }
 }

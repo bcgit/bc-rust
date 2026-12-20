@@ -10,6 +10,7 @@
 //! `r`, `r'`, `s`, `s'`, the same `K(j)` for the first four rounds and the same `K'(j)` for the
 //! first three.
 
+use crate::padding::{USIZE_PAD, UsizePad, field};
 use crate::ripemd::sealed::RIPEMDFamily;
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -166,7 +167,6 @@ fn compress<PARAMS: RIPEMDFamily>(h: &mut [u32], blocks: &[[u8; BLOCK_LEN]]) {
 /// The pseudo-code says only "Padding is identical to that of MD4"; MD4 is RFC 1320, whose
 /// Sec 3.1 appends a single `1` bit and then `0` bits until the length is congruent to 448 mod
 /// 512, and whose Sec 3.2 appends the 64-bit message length in bits, "low-order word first".
-#[derive(Clone)]
 struct Buffer {
     /// Bytes absorbed so far, modulo 2^64; the padding needs the message length in bits.
     byte_count: u64,
@@ -176,11 +176,44 @@ struct Buffer {
     x_buf: Secret<[u8; BLOCK_LEN]>,
     /// How much of `x_buf` is filled; always below `BLOCK_LEN`.
     x_buf_off: usize,
+    _pad: UsizePad,
 }
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl Clone for Buffer {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            byte_count: self.byte_count,
+            x_buf: self.x_buf.clone(),
+            x_buf_off: self.x_buf_off,
+            _pad: USIZE_PAD,
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { byte_count, x_buf, x_buf_off, _pad: _ } = source;
+        self.byte_count = *byte_count;
+        self.x_buf.copy_from_slice(&x_buf[..]);
+        self.x_buf_off = *x_buf_off;
+    }
+}
+
+const _: () = assert!(
+    size_of::<Buffer>()
+        == field(|s: &Buffer| &s.byte_count)
+            + field(|s: &Buffer| &s.x_buf)
+            + field(|s: &Buffer| &s.x_buf_off)
+            + field(|s: &Buffer| &s._pad),
+    "Buffer has padding"
+);
 
 impl Buffer {
     fn new() -> Self {
-        Self { byte_count: 0, x_buf: Secret::new(), x_buf_off: 0 }
+        Self { byte_count: 0, x_buf: Secret::new(), x_buf_off: 0, _pad: USIZE_PAD }
     }
 
     /// Absorbs `data`, calling `compress` on the completed blocks: the buffered one, then the
@@ -261,18 +294,43 @@ impl Buffer {
 /// five, eight or ten words) and the message buffer. Which function it is lies in the initial
 /// value given to [`Core::new`] and the `compress` passed to [`Core::update`] and
 /// [`Core::finish`], which is applied to the chaining variable and a run of blocks.
-#[derive(Clone)]
-pub(in crate::ripemd) struct Core<S: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>> {
+pub(in crate::ripemd) struct Core<S: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>, P> {
     h: Secret<S>,
+    /// Zero bytes that fill the chaining variable out to the alignment of the buffer.
+    _h_pad: P,
     buffer: Buffer,
 }
 
-impl<S: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>> Core<S> {
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<S: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>, P: Clone> Clone for Core<S, P> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { h: self.h.clone(), _h_pad: self._h_pad.clone(), buffer: self.buffer.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { h, _h_pad: _, buffer } = source;
+        self.h.as_mut().copy_from_slice(h.as_ref());
+        self.buffer.clone_from(buffer);
+    }
+}
+
+impl<S: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>, P: Default> Core<S, P> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.h) + field(|s: &Self| &s._h_pad) + field(|s: &Self| &s.buffer)
+    );
+
     /// A state ready for use: the chaining variable holds the initial value `h0`.
     pub(in crate::ripemd) fn new(h0: S) -> Self {
         let mut h = Secret::<S>::new();
         *h = h0;
-        Self { h, buffer: Buffer::new() }
+        const { Self::NO_PADDING };
+        Self { h, _h_pad: P::default(), buffer: Buffer::new() }
     }
 
     /// Absorbs `data`.
@@ -369,23 +427,61 @@ impl<S: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>> Core<S> {
         buffer.x_buf.copy_from_slice(&input[n + 8..n + 8 + BLOCK_LEN]);
         buffer.x_buf_off = fill;
 
-        Ok(Self { h, buffer })
+        Ok(Self { h, _h_pad: P::default(), buffer })
     }
 }
+
+// The assertion is evaluated here for each instantiation the crate has: where it is only
+// referred to from a generic function, `cargo check` does not evaluate it.
+const _: () = Core::<
+    <crate::ripemd::RIPEMD128Params as RIPEMDFamily>::State,
+    <crate::ripemd::RIPEMD128Params as RIPEMDFamily>::StatePad,
+>::NO_PADDING;
+const _: () = Core::<
+    <crate::ripemd::RIPEMD160Params as RIPEMDFamily>::State,
+    <crate::ripemd::RIPEMD160Params as RIPEMDFamily>::StatePad,
+>::NO_PADDING;
+const _: () = Core::<
+    <crate::ripemd::RIPEMD256Params as RIPEMDFamily>::State,
+    <crate::ripemd::RIPEMD256Params as RIPEMDFamily>::StatePad,
+>::NO_PADDING;
+const _: () = Core::<
+    <crate::ripemd::RIPEMD320Params as RIPEMDFamily>::State,
+    <crate::ripemd::RIPEMD320Params as RIPEMDFamily>::StatePad,
+>::NO_PADDING;
 
 /// The four RIPEMD functions, by parameter set: use it through the aliases
 /// [`RIPEMD128`](crate::ripemd::RIPEMD128), [`RIPEMD160`](crate::ripemd::RIPEMD160),
 /// [`RIPEMD256`](crate::ripemd::RIPEMD256) and [`RIPEMD320`](crate::ripemd::RIPEMD320).
 ///
 /// See the [module-level documentation](crate::ripemd) for usage.
-#[derive(Clone)]
 pub struct RIPEMDInternal<PARAMS: RIPEMDFamily> {
     _params: PhantomData<PARAMS>,
-    core: Core<PARAMS::State>,
+    core: Core<PARAMS::State, PARAMS::StatePad>,
+}
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<PARAMS: RIPEMDFamily> Clone for RIPEMDInternal<PARAMS> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { _params: PhantomData, core: self.core.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { _params: _, core } = source;
+        self.core.clone_from(core);
+    }
 }
 
 impl<PARAMS: RIPEMDFamily> RIPEMDInternal<PARAMS> {
     /// Creates a new instance, ready for use.
+    // Never inlined, for `HMACKey::from_key_material` with a key longer than a block: inlined
+    // there, the state that hashes the key is built in a temporary and copied, a second copy in
+    // that frame.
+    #[inline(never)]
     pub fn new() -> Self {
         Self { _params: PhantomData, core: Core::new(PARAMS::H0) }
     }

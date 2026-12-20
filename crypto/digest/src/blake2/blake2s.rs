@@ -4,6 +4,7 @@
 //! This file and `blake2b.rs` are deliberately structurally identical -- RFC 7693 s. 2.1 describes
 //! one algorithm with two parameter columns -- so that a reviewer can diff them. Keep them in step.
 
+use crate::padding::{USIZE_PAD, UsizePad, WORD_ALIGN, field, fill};
 use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{HashError, KeyMaterialError, MACError, SuspendableError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -179,18 +180,30 @@ struct Blake2sCore {
     buf: Secret<[u8; BB]>,
     /// Number of valid bytes in `buf`, in `0..=BB`.
     buf_len: usize,
+    _pad: UsizePad,
 }
+
+const _: () = assert!(
+    size_of::<Blake2sCore>()
+        == field(|s: &Blake2sCore| &s.h)
+            + field(|s: &Blake2sCore| &s.t)
+            + field(|s: &Blake2sCore| &s.buf)
+            + field(|s: &Blake2sCore| &s.buf_len)
+            + field(|s: &Blake2sCore| &s._pad),
+    "Blake2sCore has padding"
+);
 
 impl Blake2sCore {
     /// The unkeyed state (kk = 0).
     fn new_unkeyed() -> Self {
-        Self { h: initial_h(0), t: 0, buf: Secret::new(), buf_len: 0 }
+        Self { h: initial_h(0), t: 0, buf: Secret::new(), buf_len: 0, _pad: USIZE_PAD }
     }
 
     /// The keyed state. `key` must be 1..=32 bytes; the callers validate it.
     fn new_keyed(key: &[u8]) -> Self {
         debug_assert!(!key.is_empty() && key.len() <= MAX_KK);
-        let mut core = Self { h: initial_h(key.len()), t: 0, buf: Secret::new(), buf_len: 0 };
+        let mut core =
+            Self { h: initial_h(key.len()), t: 0, buf: Secret::new(), buf_len: 0, _pad: USIZE_PAD };
         core.load_key_block(key);
         core
     }
@@ -323,7 +336,7 @@ impl Blake2sCore {
         let mut buf = Secret::<[u8; BB]>::new();
         buf.copy_from_slice(&input[40..104]);
 
-        Ok(Self { h, t, buf, buf_len })
+        Ok(Self { h, t, buf, buf_len, _pad: USIZE_PAD })
     }
 }
 
@@ -465,7 +478,19 @@ pub struct BLAKE2s_256_MACKey {
     core: Blake2sCore,
     /// The strength of the material the key was made from, capped at the algorithm's.
     strength: SecurityStrength,
+    _pad: [u8; STRENGTH_PAD],
 }
+
+/// What fills the key's `strength` out to the alignment of the core.
+const STRENGTH_PAD: usize = fill(size_of::<SecurityStrength>(), WORD_ALIGN);
+
+const _: () = assert!(
+    size_of::<BLAKE2s_256_MACKey>()
+        == field(|s: &BLAKE2s_256_MACKey| &s.core)
+            + field(|s: &BLAKE2s_256_MACKey| &s.strength)
+            + field(|s: &BLAKE2s_256_MACKey| &s._pad),
+    "BLAKE2s_256_MACKey has padding"
+);
 
 impl KeyStrength for BLAKE2s_256_MACKey {
     fn security_strength(&self) -> SecurityStrength {
@@ -499,7 +524,11 @@ impl BLAKE2s_256_MACKey {
         }
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_128bit);
-        Ok(Self { core: Blake2sCore::new_keyed(key.ref_to_bytes()), strength })
+        Ok(Self {
+            core: Blake2sCore::new_keyed(key.ref_to_bytes()),
+            strength,
+            _pad: [0; STRENGTH_PAD],
+        })
     }
 }
 

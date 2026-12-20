@@ -1,3 +1,4 @@
+use crate::padding::{Padded, WORD_ALIGN, field, fill};
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::wipe_stack_below;
@@ -15,19 +16,44 @@ const KECCAK_ROUND_CONSTANTS: [u64; 24] = [
 
 /// The 1600-bit state of FIPS 202 Sec 3.1 as 25 lanes: Sec 3.1.2 puts bit `A[x, y, z]` at
 /// `S[64(5y + x) + z]`, so lane `(x, y)` is `buf[x + 5y]`, little-endian within the word.
-#[derive(Clone)]
 pub(in crate::sha3) struct KeccakState {
     buf: Secret<[u64; 25]>,
-    rate: usize,
+    rate: Padded<usize, RATE_PAD>,
 }
+
+// Written out, each field a copy, so that a clone of a `KeccakInternal` is one copy of the whole,
+// and for its `clone_from`, which copies into a state that is held.
+impl Clone for KeccakState {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { buf: self.buf.clone(), rate: self.rate }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { buf, rate } = source;
+        self.buf.copy_from_slice(&buf[..]);
+        self.rate = *rate;
+    }
+}
+
+/// What fills `rate` out to the alignment of the lanes.
+const RATE_PAD: usize = fill(size_of::<usize>(), WORD_ALIGN);
+const _: () = Padded::<usize, RATE_PAD>::NO_PADDING;
+
+const _: () = assert!(
+    size_of::<KeccakState>() == field(|s: &KeccakState| &s.buf) + field(|s: &KeccakState| &s.rate),
+    "KeccakState has padding"
+);
 
 impl KeccakState {
     fn new(rate: usize) -> Self {
-        Self { buf: Secret::new(), rate }
+        Self { buf: Secret::new(), rate: Padded::new(rate) }
     }
 
     fn absorb(&mut self, data: &[u8]) {
-        let count = self.rate >> 6;
+        let count = self.rate.value >> 6;
         for i in 0..count {
             let mut tmp = [0u8; 8];
             tmp.copy_from_slice(&data[i * 8..(i + 1) * 8]);
@@ -217,14 +243,58 @@ pub(in crate::sha3) const INPUT_AFTER_FINISH: &str =
     "the sponge has been finished: it takes no more input and no other final";
 
 // This is pub(in crate::sha3) so that the SerializableState handlers can unpack it.
-#[derive(Clone)]
+//
+// `repr(C)` keeps the flag after the sponge. The default layout puts it first, and an enum over
+// two types that hold a sponge (`CSHAKESqueezer`'s phases) then has them at different offsets, so
+// that a clone of it is made in a temporary: a second copy of the sponge, left on the stack.
+#[repr(C)]
 pub(in crate::sha3) struct KeccakInternal {
     state: KeccakState,
     pub data_queue: Secret<[u8; 192]>,
     rate: usize,
     pub bits_in_queue: usize,
-    pub squeezing: bool,
+    pub squeezing: Padded<bool, FLAG_PAD>,
 }
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl Clone for KeccakInternal {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            data_queue: self.data_queue.clone(),
+            rate: self.rate,
+            bits_in_queue: self.bits_in_queue,
+            squeezing: self.squeezing,
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { state, data_queue, rate, bits_in_queue, squeezing } = source;
+        self.state.clone_from(state);
+        self.data_queue.copy_from_slice(&data_queue[..]);
+        self.rate = *rate;
+        self.bits_in_queue = *bits_in_queue;
+        self.squeezing = *squeezing;
+    }
+}
+
+/// What fills `rate`, `bits_in_queue` and `squeezing` out to the alignment of the state.
+const FLAG_PAD: usize = fill(2 * size_of::<usize>() + size_of::<bool>(), WORD_ALIGN);
+const _: () = Padded::<bool, FLAG_PAD>::NO_PADDING;
+
+const _: () = assert!(
+    size_of::<KeccakInternal>()
+        == field(|s: &KeccakInternal| &s.state)
+            + field(|s: &KeccakInternal| &s.data_queue)
+            + field(|s: &KeccakInternal| &s.rate)
+            + field(|s: &KeccakInternal| &s.bits_in_queue)
+            + field(|s: &KeccakInternal| &s.squeezing),
+    "KeccakInternal has padding"
+);
 
 /// The security strength of a FIPS 202 function in bits, which is half its sponge capacity:
 /// `c = 2 * size` and the rate is `1600 - c` (FIPS 202 Table 3 and Sec 6.2).
@@ -259,7 +329,7 @@ impl KeccakInternal {
             data_queue: Secret::new(),
             rate,
             bits_in_queue: 0,
-            squeezing: false,
+            squeezing: Padded::new(false),
         }
     }
 
@@ -280,7 +350,7 @@ impl KeccakInternal {
     /// `finish_squeezer`) leave a value behind that a caller could still feed, and without
     /// this check a release build would hand back zeros or repeated output for it.
     pub(super) fn absorb(&mut self, data: &[u8]) {
-        assert!(!self.squeezing, "{}", INPUT_AFTER_FINISH);
+        assert!(!self.squeezing.value, "{}", INPUT_AFTER_FINISH);
         // A debug-only backstop for the other precondition: a queue is unaligned only inside
         // `absorb_bits`, which pads and switches to squeezing before it returns.
         debug_assert!(self.bits_in_queue & 7 == 0, "attempt to absorb with odd length queue");
@@ -325,7 +395,7 @@ impl KeccakInternal {
         if (self.bits_in_queue & 7) != 0 {
             return Err(HashError::InvalidState("attempt to absorb with odd length queue"));
         }
-        if self.squeezing {
+        if self.squeezing.value {
             return Err(HashError::InvalidState("attempt to absorb while squeezing"));
         }
 
@@ -345,7 +415,7 @@ impl KeccakInternal {
     pub(super) fn squeeze(&mut self, out: &mut [u8]) -> usize {
         out.fill(0);
 
-        if !self.squeezing {
+        if !self.squeezing.value {
             self.pad_and_switch_to_squeezing_phase();
         }
         // The loop below counts in bits, so a slice whose bit length does not fit a `usize` (512
@@ -423,7 +493,7 @@ impl KeccakInternal {
         self.state.buf[(self.rate - 1) >> 6] ^= 1 << 63;
 
         self.bits_in_queue = 0;
-        self.squeezing = true;
+        self.squeezing.value = true;
     }
 }
 
@@ -476,7 +546,7 @@ impl KeccakInternal {
         out[392..400].copy_from_slice(&(self.bits_in_queue as u64).to_le_bytes());
 
         // squeezing: bool
-        out[400] = self.squeezing as u8;
+        out[400] = self.squeezing.value as u8;
     }
 
     /// Reconstructs a [`KeccakInternal`] from a state produced by [`KeccakInternal::serialize_state`].
@@ -516,7 +586,13 @@ impl KeccakInternal {
             _ => return Err(SuspendableError::InvalidData),
         };
 
-        Ok(Self { state: KeccakState { buf, rate }, data_queue, rate, bits_in_queue, squeezing })
+        Ok(Self {
+            state: KeccakState { buf, rate: Padded::new(rate) },
+            data_queue,
+            rate,
+            bits_in_queue,
+            squeezing: Padded::new(squeezing),
+        })
     }
 }
 
@@ -599,7 +675,7 @@ mod keccak_tests {
             let mut d = KeccakInternal::new(KeccakSize::_256);
             d.absorb(b"abc");
             d.absorb_bits(0xFF, bits).unwrap();
-            assert!(d.squeezing, "bits={bits}: must switch to squeezing");
+            assert!(d.squeezing.value, "bits={bits}: must switch to squeezing");
             assert!(matches!(d.absorb_bits(0, 1), Err(HashError::InvalidState(_))));
         }
         for bits in [8usize, 9, 16, usize::MAX] {
@@ -608,8 +684,35 @@ mod keccak_tests {
                 matches!(d.absorb_bits(0, bits), Err(HashError::InvalidLength(_))),
                 "bits={bits}"
             );
-            assert!(!d.squeezing, "rejected call must not change phase");
+            assert!(!d.squeezing.value, "rejected call must not change phase");
         }
+    }
+
+    /// `clone_from` carries the phase and the queue: a copy of a sponge that has squeezed part of
+    /// a block, made over one still absorbing (and the other way about), goes on as its source
+    /// does. No public type can show this, a squeezer being a type of its own.
+    #[test]
+    fn clone_from_copies_the_phase_and_the_queue() {
+        let mut squeezing = KeccakInternal::new(KeccakSize::_256);
+        squeezing.absorb(b"abc");
+        squeezing.squeeze(&mut [0u8; 5]);
+        let mut absorbing = KeccakInternal::new(KeccakSize::_512);
+        absorbing.absorb(&[7u8; 100]);
+
+        let mut copy = absorbing.clone();
+        copy.clone_from(&squeezing);
+        assert!(copy.squeezing.value);
+        let (mut expected, mut got) = ([0u8; 300], [0u8; 300]);
+        squeezing.clone().squeeze(&mut expected);
+        copy.squeeze(&mut got);
+        assert_eq!(got, expected);
+
+        let mut copy = squeezing.clone();
+        copy.clone_from(&absorbing);
+        assert!(!copy.squeezing.value);
+        absorbing.clone().squeeze(&mut expected);
+        copy.squeeze(&mut got);
+        assert_eq!(got, expected);
     }
 
     /// Pins the constants for the lengths of the SHA3 [`Suspendable`] state arrays.
@@ -634,7 +737,7 @@ mod keccak_tests {
         // A valid, mid-absorb (not squeezing) serialized state.
         let mut d = KeccakInternal::new(KeccakSize::_256);
         d.absorb(b"message");
-        assert!(!d.squeezing);
+        assert!(!d.squeezing.value);
         let mut good = [0u8; KECCAK_SERIALIZED_LEN];
         d.serialize_state(&mut good);
         assert!(KeccakInternal::from_serialized_state(&good, rate).is_ok());

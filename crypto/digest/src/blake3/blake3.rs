@@ -9,6 +9,7 @@ use crate::blake3::compress::{
     BLOCK_LEN, CHUNK_END, CHUNK_LEN, CHUNK_START, DERIVE_KEY_CONTEXT, DERIVE_KEY_MATERIAL, IV,
     KEYED_HASH, PARENT, ROOT, compress, words_from_le_bytes,
 };
+use crate::padding::{USIZE_PAD, UsizePad, WORD_ALIGN, field, fill};
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 use bouncycastle_core::direction::{Decrypting, Encrypting};
@@ -238,7 +239,29 @@ struct ChunkState {
     blocks_compressed: u8,
     /// The mode flag of s. 2.3 (0, KEYED_HASH or a DERIVE_KEY_* flag).
     flags: u32,
+    _pad: [u8; 2],
 }
+
+const _: () = assert!(
+    size_of::<Output>()
+        == field(|s: &Output| &s.input_chaining_value)
+            + field(|s: &Output| &s.block_words)
+            + field(|s: &Output| &s.counter)
+            + field(|s: &Output| &s.block_len)
+            + field(|s: &Output| &s.flags),
+    "Output has padding"
+);
+const _: () = assert!(
+    size_of::<ChunkState>()
+        == field(|s: &ChunkState| &s.chaining_value)
+            + field(|s: &ChunkState| &s.chunk_counter)
+            + field(|s: &ChunkState| &s.block)
+            + field(|s: &ChunkState| &s.block_len)
+            + field(|s: &ChunkState| &s.blocks_compressed)
+            + field(|s: &ChunkState| &s.flags)
+            + field(|s: &ChunkState| &s._pad),
+    "ChunkState has padding"
+);
 
 impl ChunkState {
     fn new(chunk_counter: u64, flags: u32) -> Self {
@@ -249,6 +272,7 @@ impl ChunkState {
             block_len: 0,
             blocks_compressed: 0,
             flags,
+            _pad: [0; 2],
         }
     }
 
@@ -374,6 +398,8 @@ struct Blake3Core<K: KeyWords = Secret<[u32; 8]>> {
     /// `finish_squeezer`, the MAC finals): from then on the value takes no more input, no other
     /// final and no suspend. Not part of the suspended state.
     finished: bool,
+    _pad: [u8; 2],
+    _key_pad: K::Pad,
 }
 
 /// What a BLAKE3 value panics with when it is given input, finished again or suspended after it
@@ -383,16 +409,26 @@ const INPUT_AFTER_FINISH: &str =
 
 /// Where a [`Blake3Core`] reads its key words from.
 trait KeyWords {
+    /// What fills the key words, or the reference to them, out to the alignment of the core.
+    type Pad: Clone;
+    const PAD: Self::Pad;
+
     fn words(&self) -> &[u32; 8];
 }
 
 impl KeyWords for Secret<[u32; 8]> {
+    type Pad = [u8; 0];
+    const PAD: [u8; 0] = [];
+
     fn words(&self) -> &[u32; 8] {
         self
     }
 }
 
 impl KeyWords for &Secret<[u32; 8]> {
+    type Pad = UsizePad;
+    const PAD: UsizePad = USIZE_PAD;
+
     fn words(&self) -> &[u32; 8] {
         self
     }
@@ -471,7 +507,21 @@ impl Blake3Core {
 }
 
 impl<K: KeyWords> Blake3Core<K> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.chunk_state)
+                + field(|s: &Self| &s.key_words)
+                + field(|s: &Self| &s.cv_stack)
+                + field(|s: &Self| &s.cv_stack_len)
+                + field(|s: &Self| &s.flags)
+                + field(|s: &Self| &s.finished)
+                + field(|s: &Self| &s._pad)
+                + field(|s: &Self| &s._key_pad)
+    );
+
     fn with_key_words(key_words: K, flags: u32) -> Self {
+        const { Self::NO_PADDING };
         Self {
             chunk_state: ChunkState::new(0, flags),
             key_words,
@@ -479,6 +529,8 @@ impl<K: KeyWords> Blake3Core<K> {
             cv_stack_len: 0,
             flags,
             finished: false,
+            _pad: [0; 2],
+            _key_pad: K::PAD,
         }
     }
 
@@ -688,6 +740,11 @@ impl<K: KeyWords> Blake3Core<K> {
         }
     }
 }
+
+// The assertion is evaluated here for each instantiation the crate has: where it is only
+// referred to from a generic function, `cargo check` does not evaluate it.
+const _: () = Blake3Core::<Secret<[u32; 8]>>::NO_PADDING;
+const _: () = Blake3Core::<&'static Secret<[u32; 8]>>::NO_PADDING;
 
 /* ---------------------------------------------------------------------------------------------
  * Partial-bit policy
@@ -929,11 +986,31 @@ pub struct BLAKE3Squeezer {
     buf: Secret<[u8; BLOCK_LEN]>,
     /// Bytes of `buf` already handed out, 0..=64; 64 means a new block is needed.
     buf_pos: u8,
+    _pad: [u8; SQUEEZER_PAD],
 }
+
+/// What fills the squeezer's `buf_pos` out to the alignment of its counters.
+const SQUEEZER_PAD: usize = fill(size_of::<u8>(), WORD_ALIGN);
+
+const _: () = assert!(
+    size_of::<BLAKE3Squeezer>()
+        == field(|s: &BLAKE3Squeezer| &s.root)
+            + field(|s: &BLAKE3Squeezer| &s.output_block_counter)
+            + field(|s: &BLAKE3Squeezer| &s.buf)
+            + field(|s: &BLAKE3Squeezer| &s.buf_pos)
+            + field(|s: &BLAKE3Squeezer| &s._pad),
+    "BLAKE3Squeezer has padding"
+);
 
 impl BLAKE3Squeezer {
     fn new(root: Output) -> Self {
-        Self { root, output_block_counter: 0, buf: Secret::new(), buf_pos: BLOCK_LEN as u8 }
+        Self {
+            root,
+            output_block_counter: 0,
+            buf: Secret::new(),
+            buf_pos: BLOCK_LEN as u8,
+            _pad: [0; SQUEEZER_PAD],
+        }
     }
 
     /// The reading of [`XOFSqueezer::do_output_out`], in a frame of its own; the caller wipes
@@ -1053,6 +1130,7 @@ impl Suspendable<SUSPENDED_BLAKE3_SQUEEZER_STATE_LEN> for BLAKE3Squeezer {
             output_block_counter,
             buf: Secret::new(),
             buf_pos,
+            _pad: [0; SQUEEZER_PAD],
         };
         words_from_le_bytes(&input[0..32], &mut squeezer.root.input_chaining_value);
         words_from_le_bytes(&input[32..96], &mut squeezer.root.block_words);
@@ -1287,7 +1365,16 @@ pub struct BLAKE3KeyedHashKey {
     key_words: Secret<[u32; 8]>,
     /// The strength of the material the key was made from, capped at the algorithm's 128 bits.
     strength: SecurityStrength,
+    _pad: [u8; 3],
 }
+
+const _: () = assert!(
+    size_of::<BLAKE3KeyedHashKey>()
+        == field(|s: &BLAKE3KeyedHashKey| &s.key_words)
+            + field(|s: &BLAKE3KeyedHashKey| &s.strength)
+            + field(|s: &BLAKE3KeyedHashKey| &s._pad),
+    "BLAKE3KeyedHashKey has padding"
+);
 
 impl KeyStrength for BLAKE3KeyedHashKey {
     fn security_strength(&self) -> SecurityStrength {
@@ -1305,7 +1392,7 @@ impl BLAKE3KeyedHashKey {
     ) -> Result<Self, MACError> {
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_128bit);
-        let mut this = Self { key_words: Secret::new(), strength };
+        let mut this = Self { key_words: Secret::new(), strength, _pad: [0; 3] };
         let checked = Self::read_key_words_in_own_frame(key, allow_weak_key, &mut this.key_words);
         wipe_stack_below::<KEY_WIPED_STACK_WORDS>();
         checked.map(|()| this.clone())

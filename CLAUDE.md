@@ -517,7 +517,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `keys.rs`.
 - `symmetric-stack.yml`: `dev_scripts/check_symmetric_stack.sh`, the same shape and matrix over
   `dev_scripts/symmetric_stack_harness`, which runs HMAC's key construction, one-shots and streaming
-  workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160), HKDF's extract, expand and `KDF` derivation,
+  workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160, and SHA-256 and SHA3-256 in
+  `WithoutCollisionResistance`), HKDF's extract, expand and `KDF` derivation,
   BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, TSS1's split
   and recombination, GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
   first three over each block cipher, and what hands a secret over by value in a struct with

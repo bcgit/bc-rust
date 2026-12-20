@@ -1,3 +1,4 @@
+use crate::padding::{USIZE_PAD, UsizePad, field};
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::traits::{FinishToken, Hash, HashOneShot, Suspendable};
 use bouncycastle_utils::stack_wipe::wipe_stack_below;
@@ -67,7 +68,6 @@ fn p1(x: u32) -> u32 {
 /// The SM3 cryptographic hash function (GB/T 32905-2016).
 ///
 /// See the [module-level documentation](crate::sm3) for usage.
-#[derive(Clone)]
 pub struct SM3 {
     /// Chaining value V^(i), 8 big-endian words.
     v: Secret<[u32; 8]>,
@@ -77,14 +77,50 @@ pub struct SM3 {
     x_buf: Secret<[u8; 64]>,
     /// Number of valid bytes in `x_buf` (always < 64).
     x_buf_off: usize,
+    _pad: UsizePad,
 }
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl Clone for SM3 {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            v: self.v.clone(),
+            byte_count: self.byte_count,
+            x_buf: self.x_buf.clone(),
+            x_buf_off: self.x_buf_off,
+            _pad: USIZE_PAD,
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { v, byte_count, x_buf, x_buf_off, _pad: _ } = source;
+        self.v.copy_from_slice(&v[..]);
+        self.byte_count = *byte_count;
+        self.x_buf.copy_from_slice(&x_buf[..]);
+        self.x_buf_off = *x_buf_off;
+    }
+}
+
+const _: () = assert!(
+    size_of::<SM3>()
+        == field(|s: &SM3| &s.v)
+            + field(|s: &SM3| &s.byte_count)
+            + field(|s: &SM3| &s.x_buf)
+            + field(|s: &SM3| &s.x_buf_off)
+            + field(|s: &SM3| &s._pad),
+    "SM3 has padding"
+);
 
 impl SM3 {
     /// Creates a new SM3 instance, ready for use.
     pub fn new() -> Self {
         let mut v = Secret::<[u32; 8]>::new();
         v.copy_from_slice(&SM3_IV);
-        Self { v, byte_count: 0, x_buf: Secret::new(), x_buf_off: 0 }
+        Self { v, byte_count: 0, x_buf: Secret::new(), x_buf_off: 0, _pad: USIZE_PAD }
     }
 
     /// [`Self::compress_blocks`] in a frame of its own, and the stack that frame used
@@ -383,7 +419,7 @@ impl Suspendable<SUSPENDED_SM3_STATE_LEN> for SM3 {
             return Err(SuspendableError::InvalidData);
         }
 
-        Ok(SM3 { v, byte_count, x_buf, x_buf_off })
+        Ok(SM3 { v, byte_count, x_buf, x_buf_off, _pad: USIZE_PAD })
     }
 }
 

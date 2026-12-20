@@ -1,3 +1,4 @@
+use crate::padding::{USIZE_PAD, UsizePad, field};
 use crate::sha2::SHA256InitValue;
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -175,10 +176,25 @@ const fn compress_block(s: &mut [u32; 8], block: &[u8; 64], w: &mut [u32; 16]) {
     s[7] = s[7].wrapping_add(h);
 }
 
-#[derive(Clone)]
 pub(in crate::sha2) struct Sha256State<PARAMS: SHA256InitValue> {
     _params: core::marker::PhantomData<PARAMS>,
     h: Secret<[u32; 8]>,
+}
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<PARAMS: SHA256InitValue> Clone for Sha256State<PARAMS> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { _params: core::marker::PhantomData, h: self.h.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { _params: _, h } = source;
+        self.h.copy_from_slice(&h[..]);
+    }
 }
 
 impl<PARAMS: SHA256InitValue> Sha256State<PARAMS> {
@@ -223,27 +239,71 @@ const COMPRESS_WIPED_STACK_WORDS: usize = 32;
 /// Internal struct for SHA256.
 /// This uses a private bound so that you cannot instantiate it directly and have to use the
 /// provided and NIST-approved parameters.
-#[derive(Clone)]
 pub struct SHA256Internal<PARAMS: SHA256InitValue> {
     _params: core::marker::PhantomData<PARAMS>,
     state: Sha256State<PARAMS>,
     byte_count: u64,
     x_buf: Secret<[u8; 64]>,
     x_buf_off: usize,
+    _pad: UsizePad,
+}
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<PARAMS: SHA256InitValue> Clone for SHA256Internal<PARAMS> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            _params: core::marker::PhantomData,
+            state: self.state.clone(),
+            byte_count: self.byte_count,
+            x_buf: self.x_buf.clone(),
+            x_buf_off: self.x_buf_off,
+            _pad: USIZE_PAD,
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { _params: _, state, byte_count, x_buf, x_buf_off, _pad: _ } = source;
+        self.state.clone_from(state);
+        self.byte_count = *byte_count;
+        self.x_buf.copy_from_slice(&x_buf[..]);
+        self.x_buf_off = *x_buf_off;
+    }
 }
 
 impl<PARAMS: SHA256InitValue> SHA256Internal<PARAMS> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s._params)
+                + field(|s: &Self| &s.state)
+                + field(|s: &Self| &s.byte_count)
+                + field(|s: &Self| &s.x_buf)
+                + field(|s: &Self| &s.x_buf_off)
+                + field(|s: &Self| &s._pad)
+    );
+
     /// Creates a new SHA256 instance, ready for use.
     pub fn new() -> Self {
+        const { Self::NO_PADDING };
         Self {
             _params: core::marker::PhantomData,
             state: Sha256State::<PARAMS>::new(),
             byte_count: 0,
             x_buf: Secret::new(),
             x_buf_off: 0,
+            _pad: USIZE_PAD,
         }
     }
 }
+
+// The assertion is evaluated here for each instantiation the crate has: where it is only
+// referred to from a generic function, `cargo check` does not evaluate it.
+const _: () = SHA256Internal::<crate::sha2::SHA224Params>::NO_PADDING;
+const _: () = SHA256Internal::<crate::sha2::SHA256Params>::NO_PADDING;
 
 impl<PARAMS: SHA256InitValue> SHA256Internal<PARAMS> {
     /// Pads and compresses the final block(s) as per FIPS 180-4 s. 5.1.1, then writes the digest.
@@ -482,6 +542,7 @@ impl<PARAMS: SHA256InitValue> Suspendable<SUSPENDED_SHA256_STATE_LEN> for SHA256
             byte_count,
             x_buf,
             x_buf_off,
+            _pad: USIZE_PAD,
         })
     }
 }

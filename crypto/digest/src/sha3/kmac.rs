@@ -3,6 +3,7 @@
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
+use crate::padding::{Padded, WORD_ALIGN, field, fill};
 use crate::sha3::cshake::{
     CSHAKE_COMPONENT_LEN, CSHAKEBorrowedSqueezer, CSHAKEInternal, CSHAKESqueezer,
 };
@@ -113,12 +114,16 @@ const KMAC_FUNCTION_NAME: &[u8] = b"KMAC";
 pub struct KMACKeyInternal<PARAMS: SHAKEParams, const MAC_LEN: usize> {
     cshake: CSHAKEInternal<PARAMS>,
     /// The strength of the material the key was made from, capped at the KMAC's.
-    strength: SecurityStrength,
+    strength: Padded<SecurityStrength, STRENGTH_PAD>,
 }
+
+/// What fills `strength` out to the alignment of the sponge.
+const STRENGTH_PAD: usize = fill(size_of::<SecurityStrength>(), WORD_ALIGN);
+const _: () = Padded::<SecurityStrength, STRENGTH_PAD>::NO_PADDING;
 
 impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KeyStrength for KMACKeyInternal<PARAMS, MAC_LEN> {
     fn security_strength(&self) -> SecurityStrength {
-        self.strength
+        self.strength.value
     }
 }
 
@@ -189,6 +194,10 @@ fn run_in_own_frame<T>(build: impl FnOnce() -> T) -> T {
 const KEYED_WIPED_STACK_WORDS: usize = 192;
 
 impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () =
+        assert!(size_of::<Self>() == field(|s: &Self| &s.cshake) + field(|s: &Self| &s.strength));
+
     /// The MAC's bounds on `L`, a compile-time error where a key type is used: from
     /// [`KMAC_MIN_OUTPUT_LEN`] to [`KMAC_MAX_OUTPUT_LEN`]. It is evaluated when a constructor is
     /// monomorphised, so `cargo build` and `cargo test` report it and `cargo check` does not.
@@ -214,10 +223,11 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
         customization: &[u8],
     ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
+        const { Self::NO_PADDING };
         keyed_in_own_frame(|| {
             Ok(Self {
                 cshake: keyed_cshake(key, customization, false)?,
-                strength: key_strength::<PARAMS>(key),
+                strength: Padded::new(key_strength::<PARAMS>(key)),
             })
         })
     }
@@ -232,14 +242,21 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
         customization: &[u8],
     ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
+        const { Self::NO_PADDING };
         keyed_in_own_frame(|| {
             Ok(Self {
                 cshake: keyed_cshake(key, customization, true)?,
-                strength: key_strength::<PARAMS>(key),
+                strength: Padded::new(key_strength::<PARAMS>(key)),
             })
         })
     }
 }
+
+// The assertion is evaluated here for each instantiation the crate has: where it is only
+// referred to from a generic function, `cargo check` does not evaluate it.
+// The size does not depend on `MAC_LEN`.
+const _: () = KMACKeyInternal::<SHAKE128Params, 32>::NO_PADDING;
+const _: () = KMACKeyInternal::<SHAKE256Params, 64>::NO_PADDING;
 
 impl<PARAMS: SHAKEParams, const MAC_LEN: usize> FromAnyKeyMaterial
     for KMACKeyInternal<PARAMS, MAC_LEN>

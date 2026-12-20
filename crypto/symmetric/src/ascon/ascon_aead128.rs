@@ -36,6 +36,7 @@ use bouncycastle_utils::secret::Secret;
 use core::marker::PhantomData;
 
 use crate::ascon::ASCON_AEAD128_NAME;
+use crate::ascon::padding::{field, fill};
 use crate::ascon::permutation::{AsconState, load_u64_le, p8, p12, store_u64_le};
 
 /// Length in bytes of the Ascon-AEAD128 key.
@@ -136,8 +137,30 @@ pub struct Ascon_AEAD128<Dir> {
     /// cipher. Always `min(ASCON_AEAD128_TAG_LEN, total ciphertext seen)`.
     held: [u8; ASCON_AEAD128_TAG_LEN],
     held_len: usize,
+    // Zero bytes where the layout would otherwise have padding: see `crate::ascon::padding`.
+    _pad: [u8; WORKER_PAD],
     _dir: PhantomData<Dir>,
 }
+
+/// What fills `pos`, `held_len` and `phase` out to the alignment of the state words.
+const WORKER_PAD: usize = fill(2 * size_of::<usize>() + size_of::<Phase>(), align_of::<u64>());
+
+const _: () = {
+    type Worker = Ascon_AEAD128<Encrypting>;
+    assert!(
+        size_of::<Worker>()
+            == field(|w: &Worker| &w.key)
+                + field(|w: &Worker| &w.state)
+                + field(|w: &Worker| &w.pos)
+                + field(|w: &Worker| &w.phase)
+                + field(|w: &Worker| &w.held)
+                + field(|w: &Worker| &w.held_len)
+                + field(|w: &Worker| &w._pad)
+                + field(|w: &Worker| &w._dir),
+        "Ascon_AEAD128 has padding"
+    );
+    assert!(size_of::<Ascon_AEAD128<Decrypting>>() == size_of::<Worker>());
+};
 
 impl<Dir> Ascon_AEAD128<Dir> {
     /// Validate a [`KeyMaterial`] for use with Ascon-AEAD128 and return its key words.
@@ -190,6 +213,7 @@ impl<Dir> Ascon_AEAD128<Dir> {
             phase: Phase::Init,
             held: [0u8; ASCON_AEAD128_TAG_LEN],
             held_len: 0,
+            _pad: [0; WORKER_PAD],
             _dir: PhantomData,
         }
     }
@@ -676,11 +700,24 @@ pub struct AsconAEAD128Key {
     key: Secret<[u64; 2]>,
     /// The strength of the material the key was made from, capped at the algorithm's 128 bits.
     strength: SecurityStrength,
+    // Zero bytes where the layout would otherwise have padding: see `crate::ascon::padding`.
+    _pad: [u8; KEY_PAD],
 }
+
+/// What fills `strength` out to the alignment of the key words.
+const KEY_PAD: usize = fill(size_of::<SecurityStrength>(), align_of::<u64>());
+
+const _: () = assert!(
+    size_of::<AsconAEAD128Key>()
+        == field(|k: &AsconAEAD128Key| &k.key)
+            + field(|k: &AsconAEAD128Key| &k.strength)
+            + field(|k: &AsconAEAD128Key| &k._pad),
+    "AsconAEAD128Key has padding"
+);
 
 impl Clone for AsconAEAD128Key {
     fn clone(&self) -> Self {
-        Self { key: self.key.clone(), strength: self.strength }
+        Self { key: self.key.clone(), strength: self.strength, _pad: [0; KEY_PAD] }
     }
 }
 
@@ -700,7 +737,7 @@ impl AsconAEAD128Key {
         *key_secret = Ascon_AEAD128::<Encrypting>::checked_key(key, allow_weak)?;
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), SecurityStrength::_128bit);
-        Ok(Self { key: key_secret, strength })
+        Ok(Self { key: key_secret, strength, _pad: [0; KEY_PAD] })
     }
 }
 

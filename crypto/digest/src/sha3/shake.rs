@@ -61,7 +61,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
 
     /// Whether the sponge has begun producing output.
     pub(in crate::sha3) fn is_squeezing(&self) -> bool {
-        self.keccak.squeezing
+        self.keccak.squeezing.value
     }
 
     /// Ends absorbing with a caller-chosen domain separator and returns the squeezing half.
@@ -93,7 +93,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     /// with absorbing.
     pub(in crate::sha3) fn squeeze_internal_out(&mut self, output: &mut [u8]) -> usize {
         output.fill(0);
-        if !self.keccak.squeezing {
+        if !self.keccak.squeezing.value {
             self.keccak.absorb_bits(0x0F, 4).expect("four bits is a whole partial byte");
         }
         self.keccak.squeeze(output)
@@ -142,7 +142,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     ) -> SHAKEBorrowedSqueezer<'_, PARAMS> {
         // A sponge that is already squeezing has its separator in: the squeezer goes on from
         // where the last one stopped.
-        if !self.keccak.squeezing {
+        if !self.keccak.squeezing.value {
             self.end_absorbing_with_suffix(suffix, num_bits);
         }
         SHAKEBorrowedSqueezer { shake: self }
@@ -159,7 +159,7 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
         if num_bits > 7 {
             return Err(HashError::InvalidLength("num_bits must be in the range [0,7]"));
         }
-        if self.keccak.squeezing {
+        if self.keccak.squeezing.value {
             if num_bits != 0 {
                 return Err(HashError::InvalidState("input bits after output has begun"));
             }
@@ -199,7 +199,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKEInterna
 
         // A SHAKEInternal is resumed to take input, so not in the squeezing phase. A suspended
         // squeezing sponge is a SHAKESqueezer; resume it as one.
-        if keccak.squeezing {
+        if keccak.squeezing.value {
             // InvalidData rather than a new variant: for this type the phase byte is simply wrong.
             return Err(SuspendableError::InvalidData);
         }
@@ -310,7 +310,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKESqueeze
 
         // The mirror of the check in `SHAKEInternal::from_suspended`: a state that had not begun
         // producing output is still absorbing, and resuming it here would skip the domain suffix.
-        if !keccak.squeezing {
+        if !keccak.squeezing.value {
             return Err(SuspendableError::InvalidData);
         }
 

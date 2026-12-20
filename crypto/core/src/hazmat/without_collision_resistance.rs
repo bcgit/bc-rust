@@ -36,9 +36,24 @@ use crate::traits::{
 /// digital signature generation where specifically allowed by NIST protocol-specific guidance.
 /// For all other applications, SHA-1 is disallowed for digital signature generation." Whether a
 /// protocol allows it is the caller's to establish. Verifying needs no wrapper.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct WithoutCollisionResistance<H> {
     hash: H,
+}
+
+// Written out for its `clone_from`, which is `H`'s: the provided one makes a clone in a temporary
+// and moves it over the hash, a second copy of the state on the stack.
+impl<H: Clone> Clone for WithoutCollisionResistance<H> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { hash: self.hash.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        let Self { hash } = source;
+        self.hash.clone_from(hash);
+    }
 }
 
 /// The claim the wrapper exists to make, on the caller's say-so.

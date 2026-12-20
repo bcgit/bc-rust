@@ -132,6 +132,7 @@ use self::common::BLOCK_LEN;
 pub use self::common::RIPEMDInternal;
 pub use self::ripemd128::{SUSPENDED_RIPEMD128_STATE_LEN, SUSPENDED_RIPEMD256_STATE_LEN};
 pub use self::ripemd160::{SUSPENDED_RIPEMD160_STATE_LEN, SUSPENDED_RIPEMD320_STATE_LEN};
+use crate::padding::{WORD_ALIGN, fill};
 use bouncycastle_core::errors::SuspendableError;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, AlgorithmOID, HashAlgParams, Suspendable};
@@ -172,6 +173,9 @@ mod sealed {
     pub trait RIPEMDFamily: HashAlgParams + Clone {
         /// The chaining variable: four, five, eight or ten 32-bit words.
         type State: ZeroizablePrimitive + AsRef<[u32]> + AsMut<[u32]>;
+        /// Zero bytes that fill `State` out to the alignment of the byte count, so that the
+        /// hash's struct has no padding.
+        type StatePad: Clone + Default;
         /// The initial value `h0, h1, ...` of the pseudo-code.
         const H0: Self::State;
         /// One application of the compression function to the chaining variable and one block.
@@ -201,6 +205,7 @@ impl HashAlgParams for RIPEMD128Params {
 }
 impl sealed::RIPEMDFamily for RIPEMD128Params {
     type State = [u32; 4];
+    type StatePad = [u8; 0];
     /// `rmd128.txt`: `h0 = 0x67452301; h1 = 0xEFCDAB89; h2 = 0x98BADCFE; h3 = 0x10325476;`
     const H0: [u32; 4] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476];
     #[inline(always)]
@@ -229,6 +234,7 @@ impl HashAlgParams for RIPEMD160Params {
 }
 impl sealed::RIPEMDFamily for RIPEMD160Params {
     type State = [u32; 5];
+    type StatePad = [u8; fill(size_of::<[u32; 5]>(), WORD_ALIGN)];
     /// `rmd160.txt`: `h0 = 0x67452301; h1 = 0xEFCDAB89; h2 = 0x98BADCFE; h3 = 0x10325476;
     /// h4 = 0xC3D2E1F0;`
     const H0: [u32; 5] = [0x6745_2301, 0xEFCD_AB89, 0x98BA_DCFE, 0x1032_5476, 0xC3D2_E1F0];
@@ -258,6 +264,7 @@ impl HashAlgParams for RIPEMD256Params {
 }
 impl sealed::RIPEMDFamily for RIPEMD256Params {
     type State = [u32; 8];
+    type StatePad = [u8; 0];
     /// `rmd256.txt`: `h0 = 0x67452301; h1 = 0xEFCDAB89; h2 = 0x98BADCFE; h3 = 0x10325476;
     /// h4 = 0x76543210; h5 = 0xFEDCBA98; h6 = 0x89ABCDEF; h7 = 0x01234567;`
     const H0: [u32; 8] = [
@@ -292,6 +299,7 @@ impl HashAlgParams for RIPEMD320Params {
 }
 impl sealed::RIPEMDFamily for RIPEMD320Params {
     type State = [u32; 10];
+    type StatePad = [u8; 0];
     /// `rmd320.txt`: `h0 = 0x67452301; h1 = 0xEFCDAB89; h2 = 0x98BADCFE; h3 = 0x10325476;
     /// h4 = 0xC3D2E1F0; h5 = 0x76543210; h6 = 0xFEDCBA98; h7 = 0x89ABCDEF; h8 = 0x01234567;
     /// h9 = 0x3C2D1E0F;`

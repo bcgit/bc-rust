@@ -1,5 +1,6 @@
 //! cSHAKE, the customizable SHAKE of NIST SP 800-185 Sec 3.
 
+use crate::padding::{Padded, WORD_ALIGN, field, fill};
 use crate::sha3::keccak::{INPUT_AFTER_FINISH, SHA3_FAMILY_STATE_LEN};
 use crate::sha3::shake::{SHAKEBorrowedSqueezer, SHAKEInternal, SHAKESqueezer};
 use crate::sha3::{SHAKE128Params, SHAKE256Params, SHAKEParams};
@@ -60,7 +61,9 @@ pub type CSHAKE256 = CSHAKEInternal<SHAKE256Params>;
 /// general construction -- feeding empty strings through the `bytepad` branch would absorb a
 /// non-empty prefix and use a different separator, giving a different function. [`Self::new`]
 /// branches on it, and there is a test that the two agree.
+// `repr(C)` keeps the flags after the sponge, as `KeccakInternal` does and for its reason.
 #[derive(Clone)]
+#[repr(C)]
 pub struct CSHAKEInternal<PARAMS: SHAKEParams> {
     shake: SHAKEInternal<PARAMS>,
     /// False when `N` and `S` are both empty, in which case this is plain SHAKE.
@@ -69,8 +72,12 @@ pub struct CSHAKEInternal<PARAMS: SHAKEParams> {
     /// is padded (the `right_encode(L)` waits for the first read): the value is finished from
     /// then on, and [`Hash::do_update`] refuses it as it refuses a padded sponge. Not part of
     /// the suspended state.
-    lent: bool,
+    lent: Padded<bool, FLAG_PAD>,
 }
+
+/// What fills `customized` and `lent` out to the alignment of the sponge.
+const FLAG_PAD: usize = fill(2 * size_of::<bool>(), WORD_ALIGN);
+const _: () = Padded::<bool, FLAG_PAD>::NO_PADDING;
 
 impl<PARAMS: SHAKEParams> Algorithm for CSHAKEInternal<PARAMS> {
     const ALG_NAME: &'static str = PARAMS::CSHAKE_ALG_NAME;
@@ -78,6 +85,14 @@ impl<PARAMS: SHAKEParams> Algorithm for CSHAKEInternal<PARAMS> {
 }
 
 impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.shake)
+                + field(|s: &Self| &s.customized)
+                + field(|s: &Self| &s.lent)
+    );
+
     /// A new cSHAKE bound to the function name `n` and customization string `s`.
     ///
     /// Both may be empty; if both are, this is plain SHAKE (Sec 3.3 step 1).
@@ -91,9 +106,15 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
             // Sec 3.3: bytepad(encode_string(N) || encode_string(S), rate).
             absorb_bytepad(&mut shake, &[n, s]);
         }
-        Self { shake, customized, lent: false }
+        const { Self::NO_PADDING };
+        Self { shake, customized, lent: Padded::new(false) }
     }
 }
+
+// The assertion is evaluated here for each instantiation the crate has: where it is only
+// referred to from a generic function, `cargo check` does not evaluate it.
+const _: () = CSHAKEInternal::<SHAKE128Params>::NO_PADDING;
+const _: () = CSHAKEInternal::<SHAKE256Params>::NO_PADDING;
 
 /// Absorbs `bytepad(encode_string(s[0]) || ... || encode_string(s[n]), rate)`, the padding of
 /// SP 800-185 Sec 2.3.3 over the string encodings of Sec 2.3.2.
@@ -193,7 +214,7 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
             _ => return Err(SuspendableError::InvalidData),
         };
         debug_assert!(r.is_done());
-        Ok(Self { shake, customized, lent: false })
+        Ok(Self { shake, customized, lent: Padded::new(false) })
     }
 
     /// [`Self::read_tagged`] for the functions built on cSHAKE, whose `N` is never empty: a state
@@ -359,7 +380,7 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
     pub(in crate::sha3) fn finish_squeezer_unbound(
         &mut self,
     ) -> CSHAKEBorrowedSqueezer<'_, PARAMS> {
-        self.lent = true;
+        self.lent.value = true;
         CSHAKEBorrowedSqueezer { cshake: self }
     }
 
@@ -372,12 +393,12 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
 
     /// Whether this value has lent out its squeezer.
     pub(in crate::sha3) fn is_lent(&self) -> bool {
-        self.lent
+        self.lent.value
     }
 
     /// Panics if this value has lent out its squeezer.
     pub(in crate::sha3) fn assert_not_lent(&self) {
-        assert!(!self.lent, "{}", INPUT_AFTER_FINISH);
+        assert!(!self.lent.value, "{}", INPUT_AFTER_FINISH);
     }
 }
 
@@ -576,12 +597,14 @@ impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for CSHAKESqueezer<PARAMS
             return Err(SuspendableError::InvalidData);
         }
         debug_assert!(r.is_done());
-        let phase = if shake.is_squeezing() {
-            Phase::Squeezing(SHAKESqueezer::from_squeezing(shake))
+        // Each arm builds the value it returns: a phase chosen first and wrapped after is
+        // staged in a second sponge of this frame's.
+        if shake.is_squeezing() {
+            Ok(Self { phase: Phase::Squeezing(SHAKESqueezer::from_squeezing(shake)) })
         } else {
-            Phase::Unbound(CSHAKEInternal { shake, customized: true, lent: false })
-        };
-        Ok(Self { phase })
+            let cshake = CSHAKEInternal { shake, customized: true, lent: Padded::new(false) };
+            Ok(Self { phase: Phase::Unbound(cshake) })
+        }
     }
 }
 

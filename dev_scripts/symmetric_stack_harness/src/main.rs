@@ -51,7 +51,9 @@
 //!   target/release/symmetric_stack_harness
 //!
 //! One line per operation, `ok`, `FAIL` or `left`; the exit status is 1 if anything failed.
-use bouncycastle_core::hazmat::{BlockPermutation, FixedSeedRNG, KeyExpansion, finish_token};
+use bouncycastle_core::hazmat::{
+    BlockPermutation, FixedSeedRNG, KeyExpansion, WithoutCollisionResistance, finish_token,
+};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
@@ -736,6 +738,15 @@ fn main() {
     hmac::<SHA3_256, 32>(&mut scan, "SHA3-256");
     hmac::<SM3, 32>(&mut scan, "SM3");
     hmac::<RIPEMD160, 20>(&mut scan, "RIPEMD-160");
+    // The wrapper's own `clone_from` is what copies the pad states here.
+    hmac_over::<SHA256, WithoutCollisionResistance<SHA256>, 32>(
+        &mut scan,
+        "SHA-256 in WithoutCollisionResistance",
+    );
+    hmac_over::<SHA3_256, WithoutCollisionResistance<SHA3_256>, 32>(
+        &mut scan,
+        "SHA3-256 in WithoutCollisionResistance",
+    );
 
     hkdf::<SHA256>(&mut scan, "SHA-256");
     hkdf::<SHA512>(&mut scan, "SHA-512");
@@ -908,6 +919,16 @@ fn hmac<H, const N: usize>(scan: &mut Scan, name: &str)
 where
     H: Chaining + HMACParams<MACKey = KeyMaterial<N>>,
 {
+    hmac_over::<H, H, N>(scan, name);
+}
+
+/// [`hmac`] with the key over `W`, which is `H` or `H` in a wrapper that computes the same: the
+/// wrapper's copies of the pad states are its own code.
+fn hmac_over<H, W, const N: usize>(scan: &mut Scan, name: &str)
+where
+    H: Chaining,
+    W: HMACParams<MACKey = KeyMaterial<N>>,
+{
     let op = |what: &str| format!("HMAC-{name} {what}");
     // Long enough to fill several blocks, and not a whole number of them.
     let msgs = [0, 1].map(|i| bytes_of(&format!("HMAC-{name} message {i}"), 300));
@@ -918,7 +939,7 @@ where
         for i in 0..2 {
             let k = bytes_of(&format!("HMAC-{name} key {len} {i}"), len);
             *material = mac_key(&k);
-            let key = scan.run(|| HMACKey::<H>::from_key_material(&*material)).unwrap();
+            let key = scan.run(|| HMACKey::<W>::from_key_material(&*material)).unwrap();
             let trace = hmac_trace::<H>("key", &k, &msgs[i]);
             assert_eq!(key.mac(&msgs[i])[..], trace.tag[..], "not RFC 2104's tag");
             scan.clean(&op(what), &trace.key_parts);
@@ -926,7 +947,7 @@ where
         }
     }
 
-    let mut key = Box::new(HMACKey::<H>::from_key_material(&*material).unwrap());
+    let mut key = Box::new(HMACKey::<W>::from_key_material(&*material).unwrap());
     let mut tag = Box::new([0u8; N]);
     for i in 0..2 {
         let raw = bytes_of(&format!("HMAC-{name} key 64 {i}"), 64);
@@ -934,7 +955,7 @@ where
         let mut values = trace.key_parts.clone();
         values.extend(trace.message_parts.iter().cloned());
         values.push(named("message", &msgs[i]));
-        *key = HMACKey::<H>::from_key_material(&mac_key(&raw)).unwrap();
+        *key = HMACKey::<W>::from_key_material(&mac_key(&raw)).unwrap();
         msg.copy_from_slice(&msgs[i]);
 
         assert_eq!(scan.run(|| key.mac_out(&msg, &mut tag)), N);

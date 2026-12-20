@@ -183,6 +183,7 @@
 
 pub mod hazmat;
 
+use crate::padding::{WORD_ALIGN, field, fill};
 use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{KeyMaterialError, MACError, RNGError};
 use bouncycastle_core::hazmat::{WithoutCollisionResistance, do_hazardous_operations};
@@ -221,6 +222,11 @@ use crate::sm3::SM3;
 ///
 /// The block length and the generated-key length do not need to be restated here since they are already
 /// carried by the hash itself as [`HashAlgParams::BLOCK_LEN`] and [`HashAlgParams::OUTPUT_LEN`].
+///
+/// An implementor is aligned no more strictly than a `u64`: [`HMACKey`] and [`HMAC`] fill their
+/// own fields out to that alignment, and over a hash aligned more strictly they fail to compile
+/// where a key or a worker is made. Padding inside the implementor is not checked, and a copy
+/// of a key or a worker carries it.
 pub trait HMACParams: HashOneShot + HashAlgParams + Clone {
     /// The key type produced by [`HMACKey::keygen_from_rng`] and drawn by
     /// [`FromAnyKeyMaterial::generate`], sized to this hash's output length, which is also the
@@ -256,6 +262,21 @@ impl<H: HMACParams> HMACParams for WithoutCollisionResistance<H> {
     const HMAC_OID_DER: &'static [u8] = H::HMAC_OID_DER;
 }
 
+/// Evaluates the size assertions of the key and the workers of an HMAC over `HASH`, and over
+/// `HASH` in its [`WithoutCollisionResistance`] wrapper. Called from a `const _` for each hash
+/// the crate gives HMAC parameters: where an assertion is only referred to from a generic
+/// function, `cargo check` does not evaluate it.
+// rustc 1.88 does not count a call from a `const _` item as a use.
+#[allow(dead_code)]
+const fn no_padding_over<HASH: HMACParams + 'static>() {
+    let () = HMACKey::<HASH>::NO_PADDING;
+    let () = HMAC::<'static, HASH, Encrypting>::NO_PADDING;
+    let () = HMAC::<'static, HASH, Decrypting>::NO_PADDING;
+    let () = HMACKey::<WithoutCollisionResistance<HASH>>::NO_PADDING;
+    let () = HMAC::<'static, WithoutCollisionResistance<HASH>, Encrypting>::NO_PADDING;
+    let () = HMAC::<'static, WithoutCollisionResistance<HASH>, Decrypting>::NO_PADDING;
+}
+
 impl<HASH: HMACParams, Dir> Algorithm for HMAC<'_, HASH, Dir> {
     const ALG_NAME: &'static str = HASH::HMAC_ALG_NAME;
     const MAX_SECURITY_STRENGTH: SecurityStrength = HASH::HMAC_MAX_SECURITY_STRENGTH;
@@ -286,6 +307,7 @@ pub const HMAC_SHA512_256_NAME: &str = "HMAC-SHA512/256";
 /// Public type for HMAC using SHA224.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA224<'k, Dir> = HMAC<'k, SHA224, Dir>;
+const _: () = no_padding_over::<SHA224>();
 impl HMACParams for SHA224 {
     type MACKey = KeyMaterial<{ <SHA224 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA224_NAME;
@@ -299,6 +321,7 @@ impl HMACParams for SHA224 {
 /// Public type for HMAC using SHA256.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA256<'k, Dir> = HMAC<'k, SHA256, Dir>;
+const _: () = no_padding_over::<SHA256>();
 impl HMACParams for SHA256 {
     type MACKey = KeyMaterial<{ <SHA256 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA256_NAME;
@@ -312,6 +335,7 @@ impl HMACParams for SHA256 {
 /// Public type for HMAC using SHA384.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA384<'k, Dir> = HMAC<'k, SHA384, Dir>;
+const _: () = no_padding_over::<SHA384>();
 impl HMACParams for SHA384 {
     type MACKey = KeyMaterial<{ <SHA384 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA384_NAME;
@@ -325,6 +349,7 @@ impl HMACParams for SHA384 {
 /// Public type for HMAC using SHA512.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA512<'k, Dir> = HMAC<'k, SHA512, Dir>;
+const _: () = no_padding_over::<SHA512>();
 impl HMACParams for SHA512 {
     type MACKey = KeyMaterial<{ <SHA512 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA512_NAME;
@@ -338,6 +363,7 @@ impl HMACParams for SHA512 {
 /// Public type for HMAC using SHA512/224.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA512_224<'k, Dir> = HMAC<'k, SHA512_224, Dir>;
+const _: () = no_padding_over::<SHA512_224>();
 impl HMACParams for SHA512_224 {
     type MACKey = KeyMaterial<{ <SHA512_224 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA512_224_NAME;
@@ -351,6 +377,7 @@ impl HMACParams for SHA512_224 {
 /// Public type for HMAC using SHA512/256.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA512_256<'k, Dir> = HMAC<'k, SHA512_256, Dir>;
+const _: () = no_padding_over::<SHA512_256>();
 impl HMACParams for SHA512_256 {
     type MACKey = KeyMaterial<{ <SHA512_256 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA512_256_NAME;
@@ -375,6 +402,7 @@ pub const HMAC_SHA3_512_NAME: &str = "HMAC-SHA3-512";
 /// Public type for HMAC using SHA3_224.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA3_224<'k, Dir> = HMAC<'k, SHA3_224, Dir>;
+const _: () = no_padding_over::<SHA3_224>();
 impl HMACParams for SHA3_224 {
     type MACKey = KeyMaterial<{ <SHA3_224 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA3_224_NAME;
@@ -388,6 +416,7 @@ impl HMACParams for SHA3_224 {
 /// Public type for HMAC using SHA3_256.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA3_256<'k, Dir> = HMAC<'k, SHA3_256, Dir>;
+const _: () = no_padding_over::<SHA3_256>();
 impl HMACParams for SHA3_256 {
     type MACKey = KeyMaterial<{ <SHA3_256 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA3_256_NAME;
@@ -401,6 +430,7 @@ impl HMACParams for SHA3_256 {
 /// Public type for HMAC using SHA3_384.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA3_384<'k, Dir> = HMAC<'k, SHA3_384, Dir>;
+const _: () = no_padding_over::<SHA3_384>();
 impl HMACParams for SHA3_384 {
     type MACKey = KeyMaterial<{ <SHA3_384 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA3_384_NAME;
@@ -414,6 +444,7 @@ impl HMACParams for SHA3_384 {
 /// Public type for HMAC using SHA3_512.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA3_512<'k, Dir> = HMAC<'k, SHA3_512, Dir>;
+const _: () = no_padding_over::<SHA3_512>();
 impl HMACParams for SHA3_512 {
     type MACKey = KeyMaterial<{ <SHA3_512 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA3_512_NAME;
@@ -432,6 +463,7 @@ pub const HMAC_SM3_NAME: &str = "HMAC-SM3";
 /// Public type for HMAC using SM3.
 #[allow(non_camel_case_types)]
 pub type HMAC_SM3<'k, Dir> = HMAC<'k, SM3, Dir>;
+const _: () = no_padding_over::<SM3>();
 impl HMACParams for SM3 {
     type MACKey = KeyMaterial<{ <SM3 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SM3_NAME;
@@ -450,6 +482,7 @@ pub const HMAC_RIPEMD160_NAME: &str = "HMAC-RIPEMD160";
 /// Public type for HMAC using RIPEMD-160.
 #[allow(non_camel_case_types)]
 pub type HMAC_RIPEMD160<'k, Dir> = HMAC<'k, RIPEMD160, Dir>;
+const _: () = no_padding_over::<RIPEMD160>();
 impl HMACParams for RIPEMD160 {
     type MACKey = KeyMaterial<{ <RIPEMD160 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_RIPEMD160_NAME;
@@ -471,6 +504,7 @@ pub const HMAC_SHA1_NAME: &str = "HMAC-SHA1";
 /// Public type for HMAC using SHA-1.
 #[allow(non_camel_case_types)]
 pub type HMAC_SHA1<'k, Dir> = HMAC<'k, SHA1, Dir>;
+const _: () = no_padding_over::<SHA1>();
 impl HMACParams for SHA1 {
     type MACKey = KeyMaterial<{ <SHA1 as HashAlgParams>::OUTPUT_LEN }>;
     const HMAC_ALG_NAME: &'static str = HMAC_SHA1_NAME;
@@ -507,8 +541,9 @@ const LARGEST_HASHER_OUTPUT_LEN: usize = 64;
 const KEY_WIPED_STACK_WORDS: usize = 256;
 
 /// How much stack [`wipe_stack_below`] overwrites after a worker takes the key's inner pad
-/// state, in 64-bit words. In the x86-64 release build the clone's frame is at most 216 bytes
-/// (SHA-512's), and 16 words clear every hash.
+/// state, in 64-bit words. The hashes' `clone_from` copies field by field into the worker's
+/// state, with no temporary: in the x86-64 release build the copy's frame is at most three saved
+/// registers (SHA-3's), over `memcpy`'s.
 const LOAD_WIPED_STACK_WORDS: usize = 32;
 
 /// How much stack [`wipe_stack_below`] overwrites after a tag is finished, in 64-bit words. In
@@ -533,7 +568,11 @@ pub struct HMACKey<HASH: HMACParams> {
     outer: HASH,
     /// The strength of the material the key was made from, capped at the HMAC's.
     strength: SecurityStrength,
+    _pad: [u8; STRENGTH_PAD],
 }
+
+/// What fills the key's `strength` out to the alignment of the hash states.
+const STRENGTH_PAD: usize = fill(size_of::<SecurityStrength>(), WORD_ALIGN);
 
 impl<HASH: HMACParams> KeyStrength for HMACKey<HASH> {
     fn security_strength(&self) -> SecurityStrength {
@@ -544,11 +583,26 @@ impl<HASH: HMACParams> KeyStrength for HMACKey<HASH> {
 // `Clone` is written out rather than derived so that it has no bound beyond the struct's own.
 impl<HASH: HMACParams> Clone for HMACKey<HASH> {
     fn clone(&self) -> Self {
-        Self { inner: self.inner.clone(), outer: self.outer.clone(), strength: self.strength }
+        Self {
+            inner: self.inner.clone(),
+            outer: self.outer.clone(),
+            strength: self.strength,
+            _pad: [0; STRENGTH_PAD],
+        }
     }
 }
 
 impl<HASH: HMACParams> HMACKey<HASH> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.inner)
+                + field(|s: &Self| &s.outer)
+                + field(|s: &Self| &s.strength)
+                + field(|s: &Self| &s._pad),
+        "HMACKey has padding: its hash is aligned more strictly than a u64 (see HMACParams)"
+    );
+
     /// RFC 2104 Section 2 steps (1), (2) and (5), plus Section 3's pre-hash of a key longer than
     /// the block, absorbed into the key's two states where they sit, so that they are ready for
     /// steps (4) and (7). No key checks: the callers do those.
@@ -639,7 +693,13 @@ impl<HASH: HMACParams> HMACKey<HASH> {
         }
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), HASH::HMAC_MAX_SECURITY_STRENGTH);
-        let mut key_states = Self { inner: HASH::default(), outer: HASH::default(), strength };
+        const { Self::NO_PADDING };
+        let mut key_states = Self {
+            inner: HASH::default(),
+            outer: HASH::default(),
+            strength,
+            _pad: [0; STRENGTH_PAD],
+        };
         key_states.absorb_pads(key.ref_to_bytes());
         Ok(key_states)
     }
@@ -760,7 +820,10 @@ impl<HASH: HMACParams> HMACKey<HASH> {
         // The inner hash is keying material in flight; a stack scratch, zeroized on drop.
         let mut ihash: Secret<[u8; LARGEST_HASHER_OUTPUT_LEN]> = Secret::new();
         let n = inner.finish_into(token, &mut ihash[..HASH::OUTPUT_LEN]); // step (4)
-        let mut outer = self.outer.clone();
+        // Copied into a state that sits here: a `clone()` is made in a temporary and moved, which
+        // is a second copy of the pad state in this frame.
+        let mut outer = HASH::default();
+        outer.clone_from(&self.outer);
         outer.do_update(&ihash[..n]); // step (6)
         outer.finish_into(token, out) // step (7)
     }
@@ -824,7 +887,11 @@ pub struct HMAC<'k, HASH: HMACParams, Dir> {
     /// The key, for `H` after absorbing `K XOR opad` at step (7).
     key: &'k HMACKey<HASH>,
     dir: PhantomData<Dir>,
+    _pad: [u8; WORKER_PAD],
 }
+
+/// What fills a worker's `keyed` and `key` out to the alignment of the hash state.
+const WORKER_PAD: usize = fill(size_of::<bool>() + size_of::<usize>(), WORD_ALIGN);
 
 impl<HASH: HMACParams, Dir> Debug for HMAC<'_, HASH, Dir> {
     fn fmt(&self, f: &mut Formatter<'_>) -> core::fmt::Result {
@@ -843,9 +910,21 @@ const IPAD_BYTE: u8 = 0x36;
 const OPAD_BYTE: u8 = 0x5C;
 
 impl<'k, HASH: HMACParams, Dir> HMAC<'k, HASH, Dir> {
+    /// The struct has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.hasher)
+                + field(|s: &Self| &s.keyed)
+                + field(|s: &Self| &s.key)
+                + field(|s: &Self| &s.dir)
+                + field(|s: &Self| &s._pad),
+        "HMAC has padding: its hash is aligned more strictly than a u64 (see HMACParams)"
+    );
+
     /// A worker at the start of step (3), not yet holding the key's inner pad state.
     fn new(key: &'k HMACKey<HASH>) -> Self {
-        Self { hasher: HASH::default(), keyed: false, key, dir: PhantomData }
+        const { Self::NO_PADDING };
+        Self { hasher: HASH::default(), keyed: false, key, dir: PhantomData, _pad: [0; WORKER_PAD] }
     }
 
     /// Puts the key's inner pad state in `hasher`, the first time it is called.

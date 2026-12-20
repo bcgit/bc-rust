@@ -12,10 +12,25 @@ use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
 /// Internal struct for SHA3.
 /// This uses a private bound so that you cannot instantiate it directly and have to use the
 /// provided and NIST-approved parameters.
-#[derive(Clone)]
 pub struct SHA3Internal<PARAMS: SHA3Params> {
     _params: core::marker::PhantomData<PARAMS>,
     keccak: KeccakInternal,
+}
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl<PARAMS: SHA3Params> Clone for SHA3Internal<PARAMS> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self { _params: core::marker::PhantomData, keccak: self.keccak.clone() }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { _params: _, keccak } = source;
+        self.keccak.clone_from(keccak);
+    }
 }
 
 // Note: zeroizing Drop is not necessary here because all the sensitive info is in KeccakDigest, which has one.
@@ -151,7 +166,7 @@ impl<PARAMS: SHA3Params> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHA3Internal<
         // A SHA3 is only ever suspended while absorbing: finalisation ends it. A state in
         // the squeezing phase is not one this type produced, and every finalisation of it would
         // fail on absorb_bits' phase check, so refuse it here as SHAKE does.
-        if keccak.squeezing {
+        if keccak.squeezing.value {
             return Err(SuspendableError::InvalidData);
         }
 

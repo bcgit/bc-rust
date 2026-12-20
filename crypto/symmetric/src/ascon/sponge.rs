@@ -5,6 +5,7 @@
 
 use bouncycastle_utils::secret::Secret;
 
+use crate::ascon::padding::{field, fill};
 use crate::ascon::permutation::{AsconState, load_u64_le, p12, store_u64_le};
 
 /// Rate in bytes for the Hash256/XOF128/CXOF128 sponge (64 bits, per SP 800-232 §5).
@@ -18,7 +19,22 @@ pub(in crate::ascon) struct Sponge {
     buf: Secret<[u8; RATE]>,
     buf_pos: usize,
     squeezing: bool,
+    // Zero bytes where the layout would otherwise have padding: see `crate::ascon::padding`.
+    _pad: [u8; FLAG_PAD],
 }
+
+/// What fills `buf_pos` and `squeezing` out to the alignment of the state words.
+const FLAG_PAD: usize = fill(size_of::<usize>() + size_of::<bool>(), align_of::<u64>());
+
+const _: () = assert!(
+    size_of::<Sponge>()
+        == field(|s: &Sponge| &s.s)
+            + field(|s: &Sponge| &s.buf)
+            + field(|s: &Sponge| &s.buf_pos)
+            + field(|s: &Sponge| &s.squeezing)
+            + field(|s: &Sponge| &s._pad),
+    "Sponge has padding"
+);
 
 impl Sponge {
     /// Construct a sponge already in the given state (typically a function's precomputed
@@ -26,7 +42,7 @@ impl Sponge {
     pub(in crate::ascon) fn from_state(state: AsconState) -> Self {
         let mut s: Secret<AsconState> = Secret::new();
         *s = state;
-        Self { s, buf: Secret::new(), buf_pos: 0, squeezing: false }
+        Self { s, buf: Secret::new(), buf_pos: 0, squeezing: false, _pad: [0; FLAG_PAD] }
     }
 
     /// Reconstruct a sponge from raw parts (used by `Suspendable::from_suspended`).
@@ -36,7 +52,7 @@ impl Sponge {
         buf_pos: usize,
         squeezing: bool,
     ) -> Self {
-        Self { s, buf, buf_pos, squeezing }
+        Self { s, buf, buf_pos, squeezing, _pad: [0; FLAG_PAD] }
     }
 
     pub(in crate::ascon) fn state_words(&self) -> [u64; 5] {
@@ -174,6 +190,7 @@ impl Clone for Sponge {
             buf: self.buf.clone(),
             buf_pos: self.buf_pos,
             squeezing: self.squeezing,
+            _pad: [0; FLAG_PAD],
         }
     }
 }

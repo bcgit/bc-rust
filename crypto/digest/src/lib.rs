@@ -49,6 +49,7 @@ pub mod blake3;
 pub mod concatkdf;
 pub mod hkdf;
 pub mod hmac;
+mod padding;
 pub mod pbkdf2;
 pub mod prelude;
 pub mod ripemd;

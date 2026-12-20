@@ -212,6 +212,7 @@
 //!   application streaming a large plaintext must have a way to cancel the operation or
 //!   transaction if finalization returns an error.
 
+mod padding;
 mod permutation;
 mod sponge;
 

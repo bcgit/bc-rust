@@ -1,3 +1,4 @@
+use crate::padding::{WORD_ALIGN, field, fill};
 use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::traits::{FinishToken, Hash, HashOneShot, Suspendable};
 use bouncycastle_utils::stack_wipe::wipe_stack_below;
@@ -108,13 +109,51 @@ fn compress_block(s: &mut [u32; 5], block: &[u8; 64]) {
 }
 
 /// SHA-1 (FIPS 180-4 s. 6.1). See the module docs before using it for anything new.
-#[derive(Clone)]
 pub struct SHA1 {
     h: Secret<[u32; 5]>,
     byte_count: u64,
     x_buf: Secret<[u8; 64]>,
     x_buf_off: usize,
+    _pad: [u8; PAD],
 }
+
+// `Clone` is written out for its `clone_from`, which copies field by field into a state that is
+// held. The provided one makes the copy in a temporary and moves it over the state.
+impl Clone for SHA1 {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            h: self.h.clone(),
+            byte_count: self.byte_count,
+            x_buf: self.x_buf.clone(),
+            x_buf_off: self.x_buf_off,
+            _pad: [0; PAD],
+        }
+    }
+
+    #[inline]
+    fn clone_from(&mut self, source: &Self) {
+        // Every field is named, so that one added later is copied here or does not compile.
+        let Self { h, byte_count, x_buf, x_buf_off, _pad: _ } = source;
+        self.h.copy_from_slice(&h[..]);
+        self.byte_count = *byte_count;
+        self.x_buf.copy_from_slice(&x_buf[..]);
+        self.x_buf_off = *x_buf_off;
+    }
+}
+
+/// What fills the five words of `h` and `x_buf_off` out to the alignment of `byte_count`.
+const PAD: usize = fill(size_of::<[u32; 5]>() + size_of::<usize>(), WORD_ALIGN);
+
+const _: () = assert!(
+    size_of::<SHA1>()
+        == field(|s: &SHA1| &s.h)
+            + field(|s: &SHA1| &s.byte_count)
+            + field(|s: &SHA1| &s.x_buf)
+            + field(|s: &SHA1| &s.x_buf_off)
+            + field(|s: &SHA1| &s._pad),
+    "SHA1 has padding"
+);
 
 impl SHA1 {
     /// Creates a new SHA1 instance, ready for use.
@@ -122,7 +161,7 @@ impl SHA1 {
         let mut h = Secret::<[u32; 5]>::new();
         // FIPS 180-4 s. 6.1.1 step 1: set the initial hash value H(0) (s. 5.3.1).
         h.copy_from_slice(&SHA1_H0);
-        Self { h, byte_count: 0, x_buf: Secret::new(), x_buf_off: 0 }
+        Self { h, byte_count: 0, x_buf: Secret::new(), x_buf_off: 0, _pad: [0; PAD] }
     }
 
     /// Compresses `blocks` in a frame of its own and overwrites the stack that frame used: the
@@ -353,7 +392,7 @@ impl Suspendable<SUSPENDED_SHA1_STATE_LEN> for SHA1 {
             return Err(SuspendableError::InvalidData);
         }
 
-        Ok(SHA1 { h, byte_count, x_buf, x_buf_off })
+        Ok(SHA1 { h, byte_count, x_buf, x_buf_off, _pad: [0; PAD] })
     }
 }
 
