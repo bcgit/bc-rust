@@ -89,23 +89,23 @@
 //! reflect the fact that this is a `no_std` rust application and therefore the cryptographic functions use no heap memory.
 //! The Encaps and Decaps rows are the operation on a key the caller already holds. Each row is the operation
 //! alone, with the stack wipe that ends it, which reaches a quarter deeper than the operation's secrets did on
-//! x86-64 or arm64, whichever was deeper, or a tenth for by-value key generation (see
-//! [What is wiped](#what-is-wiped)). The bench's setup is not in it: the bench runs the operation 65,536 bytes
-//! below its own frame, which is further than loading the key reaches, and that padding is taken off the peak.
+//! x86-64 or arm64, whichever was deeper (see [What is wiped](#what-is-wiped)). The bench's setup
+//! is not in it: the bench runs the operation 65,536 bytes below its own frame, which is further
+//! than loading the key reaches, and that padding is taken off the peak.
 //! Deriving a private key from its seed reaches deeper than decapsulating with it does. The
 //! harness's own frames are in each row: 0.7 kB with no operation (`bench_measure_nothing`).
 //! A wipe's frame is its full size on every target, whatever the operation used there: among these
-//! rows from 5.4 kB (encapsulation into the caller's buffers) to 15.9 kB (ML-KEM-1024 key generation
-//! by value), and 0.4 kB of margin. Where frames are smaller than x86-64's, the wipe can be the peak.
+//! rows from 5.4 kB (encapsulation into the caller's buffers) to 12.4 kB (ML-KEM-1024
+//! decapsulation), and 0.4 kB of margin. Where frames are smaller than x86-64's, the wipe can be the peak.
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 17.0 (31.4)            | 39.8 (40.3)       |
-//! | MLKEM768_lowmemory/KeyGen  | 21.2 (46.0)            | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 25.4 (60.6)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 11.5 (13.0) |                   |
-//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 13.1 (18.6) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 14.6 (24.1) |                   |
+//! | MLKEM512_lowmemory/KeyGen  | 9.5 (19.6)             | 39.8 (40.3)       |
+//! | MLKEM768_lowmemory/KeyGen  | 10.3 (28.9)            | 24.5 (31.2)       |
+//! | MLKEM1024_lowmemory/KeyGen | 11.0 (38.1)            | 13.9 (15.7)       |
+//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 9.7 (13.0)  |                   |
+//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 11.3 (18.6) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 12.8 (24.1) |                   |
 //! | MLKEM512_lowmemory/Encaps  | 11.4 (16.4)            | 35.8 (48.8)       |
 //! | MLKEM768_lowmemory/Encaps  | 13.1 (23.7)            | 21.1 (28.8)       |
 //! | MLKEM1024_lowmemory/Encaps | 15.4 (31.3)            | 14.4 (19.7)       |
@@ -116,8 +116,8 @@
 //! | MLKEM768_lowmemory/KdfEncaps  | 15.6 (23.4)         |                   |
 //! | MLKEM1024_lowmemory/KdfEncaps | 17.9 (30.9)         |                   |
 //! | MLKEM512_lowmemory/KdfDecaps  | 12.4 (16.4)         |                   |
-//! | MLKEM768_lowmemory/KdfDecaps  | 13.2 (23.7)         |                   |
-//! | MLKEM1024_lowmemory/KdfDecaps | 14.0 (29.1)         |                   |
+//! | MLKEM768_lowmemory/KdfDecaps  | 13.3 (23.7)         |                   |
+//! | MLKEM1024_lowmemory/KdfDecaps | 14.1 (29.1)         |                   |
 //!
 //! The Kdf rows derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.
@@ -128,9 +128,9 @@
 //! bench alone;
 //! throughput figures come from the modules' criterion benches on 2026-11-24, on a developer desktop
 //! shared with other work, where a figure moves by up to 15% between runs.
-//! The `generate_out` rows generate into a key the caller holds, which leaves no copy of it behind.
-//! Both KeyGen forms run in a frame of their own and leave the keys in storage the caller holds,
-//! the by-value form's result being moved there, so the two compare like with like.
+//! The KeyGen rows leave the returned pair in the slot it is returned to; the `generate_out` rows
+//! generate into a key the caller holds and make no public key. By value is the cheaper here, its
+//! wipe being the smaller; a caller that then moves the keys pays for each copy.
 //! Actual values vary with build configuration and target architecture.
 //!
 //! # Usage Examples

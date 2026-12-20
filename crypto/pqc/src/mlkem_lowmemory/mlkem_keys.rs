@@ -306,8 +306,23 @@ impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
     /// Costs a key generation: the public key is derived once to store its hash.
     pub fn new(seed: &KeyMaterial<64>) -> Result<Self, KEMError> {
         in_wiped_frame_scaled::<P::TPacked, NEW_WIPE_VECS, NEW_WIPE_WORDS, _>(|| {
-            Ok(Self::new_with_pk(seed)?.0)
+            let mut sk = Self::zeroized();
+            sk.fill_out(seed)?;
+            Ok(sk)
         })
+    }
+
+    /// The key pair of `seed`, each key built where this function returns it from: what key
+    /// generation by value returns from under its wipe.
+    pub(in crate::mlkem_lowmemory) fn pair_from_seed(
+        seed: &KeyMaterial<64>,
+    ) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
+        let mut keys = (
+            MLKEMPublicKey::new(<P::TPacked as ZeroizablePrimitive>::ZEROED, [0u8; 32]),
+            Self::zeroized(),
+        );
+        keys.1.fill_with_pk_out(seed, &mut keys.0)?;
+        Ok(keys)
     }
 
     /// As [`Self::new`], also returning the public key the construction derived, so that key
@@ -324,6 +339,31 @@ impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
     /// written where they live, straight out of the seed's `Secret`. Returns the public key,
     /// which it derives for H(ek).
     fn fill(&mut self, seed: &KeyMaterial<64>) -> Result<MLKEMPublicKey<P>, KEMError> {
+        self.fill_seeds(seed)?;
+        let pk = self.derive_pk();
+        self.pk_hash = pk.compute_hash();
+
+        Ok(pk)
+    }
+
+    /// As [`Self::fill`], the public key into `pk`, which is not written on an error: 𝐭̂ is
+    /// packed where the caller keeps it, and no copy of the public key is made on the way.
+    fn fill_with_pk_out(
+        &mut self,
+        seed: &KeyMaterial<64>,
+        pk: &mut MLKEMPublicKey<P>,
+    ) -> Result<(), KEMError> {
+        self.fill_seeds(seed)?;
+        pk.rho = self.rho;
+        self.t_hat_packed_out(&mut pk.t_hat_packed);
+        self.pk_hash = pk.compute_hash();
+
+        Ok(())
+    }
+
+    /// 𝑑, 𝑧, 𝜌 and 𝜎 of `seed` into this key, cleared first and left so on an error; H(ek) is
+    /// the caller's to set.
+    fn fill_seeds(&mut self, seed: &KeyMaterial<64>) -> Result<(), KEMError> {
         self.clear();
         if !(seed.key_type() == KeyType::Seed || seed.key_type() == KeyType::CryptographicRandom)
             || seed.key_len() != 64
@@ -342,10 +382,7 @@ impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
         self.seed_d.copy_from_slice(&seed.ref_to_bytes()[..32]);
         self.z.copy_from_slice(&seed.ref_to_bytes()[32..]);
         self.compute_rho_and_sigma();
-        let pk = self.derive_pk();
-        self.pk_hash = pk.compute_hash();
-
-        Ok(pk)
+        Ok(())
     }
     /// Algorithm 16 line 3, dk ← (dkPKE ‖ ek ‖ H(ek) ‖ 𝑧), given the public key, which the seed key
     /// derives and the expanded key holds.
@@ -577,7 +614,24 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMSeedPrivateKey<P> 
     /// Outputs t_hat in the packed encoding specified in FIPS 203
     fn t_hat_packed(&self) -> P::TPacked {
         let mut t_hat_packed = <P::TPacked as ZeroizablePrimitive>::ZEROED;
+        self.t_hat_packed_out(&mut t_hat_packed);
+        t_hat_packed
+    }
+}
 
+impl<P: MLKEMParams> MLKEMSeedPrivateKey<P> {
+    /// 𝐭̂ of FIPS 203 Algorithm 13 (K-PKE.KeyGen), a row at a time, into `t_hat_packed`, every
+    /// byte of which is written: 𝐀̂'s row and 𝐬̂ (lines 3 to 11 and 16), the row's coordinate of
+    /// 𝐞̂ (lines 12 to 15 and 17), line 18, and of line 19 ByteEncode12(𝐭̂). Line 1 is done when
+    /// the key is filled, and line 19's ‖ 𝜌 is the public key's.
+    ///
+    /// Always inlined, so that each caller has the loop in its own frame. The wipes of its
+    /// callers are sized with it so: out of line, the depths under `DECAPS`, `DECAPS_FROM_SEED`,
+    /// `KEYGEN_PAIR`, `NEW` and `FULL_ENCODE_PAIR` are greater, by up to 6.3 kB. The stack check
+    /// still passes without the attribute; `dev_scripts/check_mlkem_stack.sh measure` is what
+    /// shows the depths.
+    #[inline(always)]
+    fn t_hat_packed_out(&self, t_hat_packed: &mut P::TPacked) {
         // A row is 𝐭̂ only once 𝐞̂ is added: until then it is 𝐀̂ ∘ 𝐬̂, from which 𝐞̂ = 𝐭̂ − 𝐀̂ ∘ 𝐬̂
         // follows, so it is held in a `Secret`, as 𝐞 is.
         let mut t_hat_i = Secret::<Polynomial>::new();
@@ -603,10 +657,8 @@ impl<P: MLKEMParams> MLKEMPrivateKeyInternalTrait<P> for MLKEMSeedPrivateKey<P> 
             }
             t_hat_i.poly_reduce();
 
-            pack_t_hat_row::<P>(&t_hat_i, i, &mut t_hat_packed);
+            pack_t_hat_row::<P>(&t_hat_i, i, t_hat_packed);
         }
-
-        t_hat_packed
     }
 }
 

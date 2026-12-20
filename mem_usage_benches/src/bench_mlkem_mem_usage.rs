@@ -656,18 +656,17 @@ fn bench_mlkem512_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
-    // forms are measured alike.
-    let mut keys = None;
+    // The pair stays in the slot it is returned to, in the measured frame: what a caller
+    // pays that keeps the keys where it is handed them. H(ek) is read from there.
     measure(|| {
-        keys = Some(bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed).unwrap())
+        let keys = bouncycastle::pqc::mlkem::MLKEM512PrivateKey::from_seed(&seed);
+        let (_pk, sk) = keys.as_ref().unwrap();
+        println!("{:x?}", sk.pk_hash());
     });
-    let (pk, _sk) = keys.unwrap();
-    println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem512_lowmemory_keygen() {
-    use bouncycastle::pqc::mlkem_lowmemory::MLKEM512;
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM512, MLKEMPrivateKeyTrait};
 
     eprintln!("MLKEM512_lowmemory/KeyGen");
 
@@ -683,16 +682,13 @@ fn bench_mlkem512_lowmemory_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
-    // forms are measured alike.
-    let mut keys = None;
+    // The pair stays in the slot it is returned to, in the measured frame: what a caller
+    // pays that keeps the keys where it is handed them. H(ek) is read from there.
     measure(|| {
-        keys = Some(
-            bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed).unwrap(),
-        )
+        let keys = bouncycastle::pqc::mlkem_lowmemory::MLKEM512SeedPrivateKey::from_seed(&seed);
+        let (_pk, sk) = keys.as_ref().unwrap();
+        println!("{:x?}", sk.pk_hash());
     });
-    let (pk, _sk) = keys.unwrap();
-    println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem768_keygen() {
@@ -712,18 +708,17 @@ fn bench_mlkem768_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
-    // forms are measured alike.
-    let mut keys = None;
+    // The pair stays in the slot it is returned to, in the measured frame: what a caller
+    // pays that keeps the keys where it is handed them. H(ek) is read from there.
     measure(|| {
-        keys = Some(bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed).unwrap())
+        let keys = bouncycastle::pqc::mlkem::MLKEM768PrivateKey::from_seed(&seed);
+        let (_pk, sk) = keys.as_ref().unwrap();
+        println!("{:x?}", sk.pk_hash());
     });
-    let (pk, _sk) = keys.unwrap();
-    println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem768_lowmemory_keygen() {
-    use bouncycastle::pqc::mlkem_lowmemory::MLKEM768;
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM768, MLKEMPrivateKeyTrait};
 
     eprintln!("MLKEM768_lowmemory/KeyGen");
 
@@ -739,16 +734,13 @@ fn bench_mlkem768_lowmemory_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
-    // forms are measured alike.
-    let mut keys = None;
+    // The pair stays in the slot it is returned to, in the measured frame: what a caller
+    // pays that keeps the keys where it is handed them. H(ek) is read from there.
     measure(|| {
-        keys = Some(
-            bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed).unwrap(),
-        )
+        let keys = bouncycastle::pqc::mlkem_lowmemory::MLKEM768SeedPrivateKey::from_seed(&seed);
+        let (_pk, sk) = keys.as_ref().unwrap();
+        println!("{:x?}", sk.pk_hash());
     });
-    let (pk, _sk) = keys.unwrap();
-    println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem1024_keygen() {
@@ -768,18 +760,17 @@ fn bench_mlkem1024_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
-    // forms are measured alike.
-    let mut keys = None;
+    // The pair stays in the slot it is returned to, in the measured frame: what a caller
+    // pays that keeps the keys where it is handed them. H(ek) is read from there.
     measure(|| {
-        keys = Some(bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed).unwrap())
+        let keys = bouncycastle::pqc::mlkem::MLKEM1024PrivateKey::from_seed(&seed);
+        let (_pk, sk) = keys.as_ref().unwrap();
+        println!("{:x?}", sk.pk_hash());
     });
-    let (pk, _sk) = keys.unwrap();
-    println!("{:x?}", pk.encode());
 }
 
 fn bench_mlkem1024_lowmemory_keygen() {
-    use bouncycastle::pqc::mlkem_lowmemory::MLKEM1024;
+    use bouncycastle::pqc::mlkem_lowmemory::{MLKEM1024, MLKEMPrivateKeyTrait};
 
     eprintln!("MLKEM1024_lowmemory/KeyGen");
 
@@ -795,16 +786,13 @@ fn bench_mlkem1024_lowmemory_keygen() {
     )
     .unwrap();
 
-    // The keys go to storage the caller holds, as `generate_out` writes into, so that the two
-    // forms are measured alike.
-    let mut keys = None;
+    // The pair stays in the slot it is returned to, in the measured frame: what a caller
+    // pays that keeps the keys where it is handed them. H(ek) is read from there.
     measure(|| {
-        keys = Some(
-            bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed(&seed).unwrap(),
-        )
+        let keys = bouncycastle::pqc::mlkem_lowmemory::MLKEM1024SeedPrivateKey::from_seed(&seed);
+        let (_pk, sk) = keys.as_ref().unwrap();
+        println!("{:x?}", sk.pk_hash());
     });
-    let (pk, _sk) = keys.unwrap();
-    println!("{:x?}", pk.encode());
 }
 
 /// Loads the public key for the matching encaps benches. See [`load_mlkem512_sk`] for why this

@@ -317,7 +317,7 @@
 //!
 //! | Operation | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 //! |-----------|------------|------------|-------------|
-//! | KeyGen    | 31,384 | 45,976 | 60,568 |
+//! | KeyGen    | 19,640 | 28,856 | 38,072 |
 //! | KeyGen, `generate_out` | 13,048 | 18,552 | 24,056 |
 //! | Encaps    | 16,408 | 23,704 | 31,320 |
 //! | Decaps    | 15,320 | 21,976 | 28,632 |
@@ -328,9 +328,8 @@
 //!
 //! [`KeyPairGenerator::generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out) writes into a private key the caller holds, so no copy of it is left
 //! behind by a move.
-//! Both KeyGen rows run the generation in a frame of its own and leave the keys in storage the
-//! caller holds: `generate_out` writes into it, and the by-value form's result is moved into it, moves of
-//! the keys the `_out` form does not make.
+//! The KeyGen row leaves the returned pair in the slot it is returned to. `generate_out` is the
+//! cheaper: the by-value form's wipe reaches the copies of the keys it stages.
 //! The expanded-key rows include building the expanded key. The HKDF rows
 //! derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`].

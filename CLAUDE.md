@@ -534,9 +534,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   in `crypto/pqc/src/mlkem_common/kdf.rs` and the `*_WIPE_WORDS` in
   `crypto/hybrid/src/x25519mlkem768/mod.rs` with `./dev_scripts/check_mlkem_stack.sh measure
   [toolchain]`, which prints the least each must reach: one set for x86-64 and arm64, the deeper of
-  the two with 25% over (10% for the low-memory `KEYGEN_PAIR` and `NEW`); and, when a hybrid line
-  fails over two X25519 keys alone, `WIPED_STACK_WORDS` in `crypto/ec/src/x25519.rs`, which the ECDSA
-  stack check sizes.
+  the two with 25% over; and, when a hybrid line fails over two X25519 keys alone,
+  `WIPED_STACK_WORDS` in `crypto/ec/src/x25519.rs`, which the ECDSA stack check sizes.
 - `tls-stack.yml`: `dev_scripts/check_tls_stack.sh`, the same shape and matrix over
   `dev_scripts/tls_stack_harness`, which runs the TLS key exchange of each group (the classical ones,
   the three ML-KEM sets and X25519MLKEM768): a client's share generated, written and agreed with, the

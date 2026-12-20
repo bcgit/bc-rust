@@ -579,69 +579,65 @@ impl<P: MLKEMParams> MLKEM<P> {
 // operations leave there that differs with the secrets, and 25% of that depth again. The depths
 // are those `dev_scripts/check_mlkem_stack.sh measure` reports, which counts on the wipes below
 // a wipe: the deepest of release builds on x86-64 Linux, by rustc 1.88.0, 1.100.0 and 1.97
-// nightly, and on arm64 Linux, by rustc 1.88.0 and 1.100.1. `KEYGEN_PAIR` and `NEW` have 10% and
-// not 25%.
+// nightly, and on arm64 Linux, by rustc 1.88.0 and 1.100.1.
 pub(in crate::mlkem_lowmemory) mod wipe {
-    /// Key generation into a key the caller holds (`generate_out`, `from_seed_out`): 10,240 bytes
-    /// for ML-KEM-512, 11,776 for ML-KEM-768 and 13,312 for ML-KEM-1024, over depths of 6,752,
-    /// 7,904 and 9,056 on x86-64 and 8,192, 9,344 and 10,496 on arm64.
+    /// Key generation into a key the caller holds (`generate_out`, `from_seed_out`): 8,448 bytes
+    /// for ML-KEM-512, 9,984 for ML-KEM-768 and 11,520 for ML-KEM-1024, over depths of 5,328, 6,480
+    /// and 7,632 on x86-64 and 6,736, 7,888 and 9,040 on arm64.
     pub(in crate::mlkem_lowmemory) const KEYGEN_WIPE_VECS: usize = 4;
-    pub(in crate::mlkem_lowmemory) const KEYGEN_WIPE_WORDS: usize = 896;
-    /// Key generation by value (`generate`, `from_seed`): 11,264 bytes for ML-KEM-512, 13,568 for
-    /// ML-KEM-768 and 15,872 for ML-KEM-1024, over depths of 8,816, 10,736 and 12,656 on x86-64 and
-    /// 10,224, 12,144 and 14,064 on arm64. That is 10% over the depth and not the 25% of the
-    /// others: nearly all of this operation's stack is what its secrets reach, so the wipe's frame
-    /// is its peak and the headroom is paid in full as peak stack.
-    pub(in crate::mlkem_lowmemory) const KEYGEN_PAIR_WIPE_VECS: usize = 6;
-    pub(in crate::mlkem_lowmemory) const KEYGEN_PAIR_WIPE_WORDS: usize = 832;
-    /// A private key by value from its seed (`new`, `from_keymaterial`): 10,112 bytes for
-    /// ML-KEM-512, 12,032 for ML-KEM-768 and 13,952 for ML-KEM-1024, over depths of 7,776, 9,312
-    /// and 10,848 on x86-64 and 9,184, 10,720 and 12,256 on arm64. 10% over the depth, as
-    /// `KEYGEN_PAIR` and for its reason.
-    pub(in crate::mlkem_lowmemory) const NEW_WIPE_VECS: usize = 5;
-    pub(in crate::mlkem_lowmemory) const NEW_WIPE_WORDS: usize = 784;
-    /// Decoding a private key (`from_bytes`, `sk_decode`): 15,104 bytes for ML-KEM-512, 18,560 for
-    /// ML-KEM-768 and 22,016 for ML-KEM-1024, over depths of 10,624, 13,312 and 16,000 on x86-64
-    /// and 12,048, 14,736 and 17,424 on arm64.
+    pub(in crate::mlkem_lowmemory) const KEYGEN_WIPE_WORDS: usize = 672;
+    /// Key generation by value (`generate`, `from_seed`): 7,488 bytes for ML-KEM-512, 7,872 for
+    /// ML-KEM-768 and 8,256 for ML-KEM-1024, over depths of 4,432, 4,816 and 5,200 on x86-64 and
+    /// 5,824, 6,208 and 6,592 on arm64.
+    pub(in crate::mlkem_lowmemory) const KEYGEN_PAIR_WIPE_VECS: usize = 1;
+    pub(in crate::mlkem_lowmemory) const KEYGEN_PAIR_WIPE_WORDS: usize = 840;
+    /// A private key by value from its seed (`new`, `from_keymaterial`): 8,512 bytes for
+    /// ML-KEM-512, 10,048 for ML-KEM-768 and 11,584 for ML-KEM-1024, over depths of 5,376, 6,528
+    /// and 7,680 on x86-64 and 6,768, 7,920 and 9,072 on arm64.
+    pub(in crate::mlkem_lowmemory) const NEW_WIPE_VECS: usize = 4;
+    pub(in crate::mlkem_lowmemory) const NEW_WIPE_WORDS: usize = 680;
+    /// Decoding a private key (`from_bytes`, `sk_decode`): 13,248 bytes for ML-KEM-512, 16,704 for
+    /// ML-KEM-768 and 20,160 for ML-KEM-1024, over depths of 9,200, 11,888 and 14,576 on x86-64 and
+    /// 10,592, 13,280 and 15,968 on arm64.
     pub(in crate::mlkem_lowmemory) const DECODE_WIPE_VECS: usize = 9;
-    pub(in crate::mlkem_lowmemory) const DECODE_WIPE_WORDS: usize = 1024;
-    /// Key generation checked against an encoding (`keygen_from_seed_and_encoded`): 14,720 bytes
-    /// for ML-KEM-512, 18,176 for ML-KEM-768 and 21,632 for ML-KEM-1024, over depths of 10,352,
-    /// 13,040 and 15,728 on x86-64 and 11,728, 14,432 and 17,120 on arm64.
+    pub(in crate::mlkem_lowmemory) const DECODE_WIPE_WORDS: usize = 792;
+    /// Key generation checked against an encoding (`keygen_from_seed_and_encoded`): 12,864 bytes
+    /// for ML-KEM-512, 16,320 for ML-KEM-768 and 19,776 for ML-KEM-1024, over depths of 8,928,
+    /// 11,616 and 14,304 on x86-64 and 10,288, 12,992 and 15,680 on arm64.
     pub(in crate::mlkem_lowmemory) const CHECKED_KEYGEN_WIPE_VECS: usize = 9;
-    pub(in crate::mlkem_lowmemory) const CHECKED_KEYGEN_WIPE_WORDS: usize = 976;
-    /// Expanding a private key (`MLKEMSeedPrivateKeyExpanded::from`): 8,384 bytes for ML-KEM-512,
-    /// 9,152 for ML-KEM-768 and 9,920 for ML-KEM-1024, over depths of 5,024, 5,792 and 6,560 on
-    /// x86-64 and 6,400, 7,168 and 7,936 on arm64.
+    pub(in crate::mlkem_lowmemory) const CHECKED_KEYGEN_WIPE_WORDS: usize = 744;
+    /// Expanding a private key (`MLKEMSeedPrivateKeyExpanded::from`): 7,040 bytes for ML-KEM-512,
+    /// 7,808 for ML-KEM-768 and 8,576 for ML-KEM-1024, over depths of 4,224, 4,608 and 4,992 on
+    /// x86-64 and 5,616, 6,000 and 6,384 on arm64.
     pub(in crate::mlkem_lowmemory) const EXPAND_WIPE_VECS: usize = 2;
-    pub(in crate::mlkem_lowmemory) const EXPAND_WIPE_WORDS: usize = 856;
-    /// An expanded private key from its seed (its `from_keymaterial`): 14,208 bytes for ML-KEM-512,
-    /// 16,896 for ML-KEM-768 and 19,584 for ML-KEM-1024, over depths of 9,632, 11,936 and 14,240 on
-    /// x86-64 and 11,024, 13,328 and 15,632 on arm64.
+    pub(in crate::mlkem_lowmemory) const EXPAND_WIPE_WORDS: usize = 688;
+    /// An expanded private key from its seed (its `from_keymaterial`): 12,352 bytes for ML-KEM-512,
+    /// 15,040 for ML-KEM-768 and 17,728 for ML-KEM-1024, over depths of 8,208, 10,512 and 12,816 on
+    /// x86-64 and 9,568, 11,872 and 14,176 on arm64.
     pub(in crate::mlkem_lowmemory) const EXPANDED_KEYGEN_WIPE_VECS: usize = 7;
-    pub(in crate::mlkem_lowmemory) const EXPANDED_KEYGEN_WIPE_WORDS: usize = 1104;
-    /// Decoding an expanded private key (its `from_bytes` and `sk_decode`): 16,000 bytes for
-    /// ML-KEM-512, 19,840 for ML-KEM-768 and 23,680 for ML-KEM-1024, over depths of 11,360, 14,432
-    /// and 17,504 on x86-64 and 12,784, 15,856 and 18,928 on arm64.
+    pub(in crate::mlkem_lowmemory) const EXPANDED_KEYGEN_WIPE_WORDS: usize = 872;
+    /// Decoding an expanded private key (its `from_bytes` and `sk_decode`): 14,208 bytes for
+    /// ML-KEM-512, 18,048 for ML-KEM-768 and 21,888 for ML-KEM-1024, over depths of 9,936, 13,008
+    /// and 16,080 on x86-64 and 11,328, 14,400 and 17,472 on arm64.
     pub(in crate::mlkem_lowmemory) const EXPANDED_DECODE_WIPE_VECS: usize = 10;
-    pub(in crate::mlkem_lowmemory) const EXPANDED_DECODE_WIPE_WORDS: usize = 1040;
+    pub(in crate::mlkem_lowmemory) const EXPANDED_DECODE_WIPE_WORDS: usize = 816;
     /// Deriving the public key, and the FIPS 203 encoding into a buffer the caller holds (`pk`,
-    /// `encode_full_sk_out`): 8,256 bytes for ML-KEM-512, 9,024 for ML-KEM-768 and 9,792 for
-    /// ML-KEM-1024, over depths of 4,896, 5,664 and 6,432 on x86-64 and 6,272, 7,040 and 7,808 on
+    /// `encode_full_sk_out`): 7,552 bytes for ML-KEM-512, 8,320 for ML-KEM-768 and 9,088 for
+    /// ML-KEM-1024, over depths of 4,352, 5,120 and 5,888 on x86-64 and 5,728, 6,496 and 7,264 on
     /// arm64.
     pub(in crate::mlkem_lowmemory) const PK_WIPE_VECS: usize = 2;
-    pub(in crate::mlkem_lowmemory) const PK_WIPE_WORDS: usize = 840;
+    pub(in crate::mlkem_lowmemory) const PK_WIPE_WORDS: usize = 752;
     /// The FIPS 203 encoding of an expanded private key into a buffer the caller holds (its
     /// `encode_full_sk_out`): 2,624 bytes for ML-KEM-512, 3,008 for ML-KEM-768 and 3,392 for
     /// ML-KEM-1024, over depths of 1,616, 2,000 and 2,384 on x86-64 and 1,920, 2,304 and 2,688 on
     /// arm64.
     pub(in crate::mlkem_lowmemory) const EXPANDED_FULL_ENCODE_WIPE_VECS: usize = 1;
     pub(in crate::mlkem_lowmemory) const EXPANDED_FULL_ENCODE_WIPE_WORDS: usize = 232;
-    /// The FIPS 203 encoding by value (`encode_full_sk`): 9,920 bytes for ML-KEM-512, 11,840 for
-    /// ML-KEM-768 and 13,760 for ML-KEM-1024, over depths of 6,528, 8,064 and 9,600 on x86-64 and
-    /// 7,904, 9,440 and 10,976 on arm64.
+    /// The FIPS 203 encoding by value (`encode_full_sk`): 9,216 bytes for ML-KEM-512, 11,136 for
+    /// ML-KEM-768 and 13,056 for ML-KEM-1024, over depths of 4,576, 6,112 and 7,648 on x86-64 and
+    /// 7,360, 8,896 and 10,432 on arm64.
     pub(in crate::mlkem_lowmemory) const FULL_ENCODE_PAIR_WIPE_VECS: usize = 5;
-    pub(in crate::mlkem_lowmemory) const FULL_ENCODE_PAIR_WIPE_WORDS: usize = 760;
+    pub(in crate::mlkem_lowmemory) const FULL_ENCODE_PAIR_WIPE_WORDS: usize = 672;
     /// The FIPS 203 encoding of an expanded private key by value (its `encode_full_sk`): 4,480
     /// bytes for ML-KEM-512, 6,016 for ML-KEM-768 and 7,552 for ML-KEM-1024, over depths of 3,248,
     /// 4,400 and 5,552 on x86-64 and 3,552, 4,704 and 5,856 on arm64.
@@ -869,7 +865,7 @@ impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairFromSeed<64> for MLKEMSee
 
     fn from_seed(seed: &KeyMaterial<64>) -> Result<(MLKEMPublicKey<P>, Self), KEMError> {
         in_wiped_frame_scaled::<P::TPacked, KEYGEN_PAIR_WIPE_VECS, KEYGEN_PAIR_WIPE_WORDS, _>(
-            || MLKEM::<P>::keygen_internal(seed),
+            || Self::pair_from_seed(seed),
         )
     }
 }
@@ -910,7 +906,7 @@ impl<P: MLKEMParams> bouncycastle_core::traits::KeyPairGenerator for MLKEMSeedPr
                 }
                 let mut seed = KeyMaterial::<64>::new();
                 rng.fill_keymaterial_out(&mut seed)?;
-                MLKEM::<P>::keygen_internal(&seed)
+                Self::pair_from_seed(&seed)
             },
         )
     }

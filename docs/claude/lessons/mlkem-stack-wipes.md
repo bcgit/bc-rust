@@ -34,9 +34,21 @@ point that handles a secret, one size for each operation and form of the key, ch
   colleague without shell redirection or environment variables can still run a harness that
   takes its mode as an argument.
 - **A wipe's frame is real stack.** It is its full size on every target, so headroom over the
-  measured depth is paid as peak stack where the wipe is the operation's deepest frame: the
-  low-memory by-value key generation has 10% for that reason, and the Memory Usage rows are
-  measured with the wipe.
+  measured depth is paid as peak stack where the wipe is the operation's deepest frame, and the
+  Memory Usage rows are measured with the wipe. What shortens it is a shallower operation: the
+  low-memory by-value key generation staged two copies of the key pair under its wipe, and
+  building the pair where it is returned from took 4.4 to 7.5 kB off the depth
+  (`MLKEMSeedPrivateKey::pair_from_seed`).
+- **Take the frame chain at the peak before blaming the wipe.** Of the 5.5 kB the by-value row
+  had over `generate_out`'s for ML-KEM-512, 1.0 kB was the wipe and 4.4 kB the bench's own copies
+  of the returned pair (gdb at `wipe_frame`, the stack pointer of each frame above it).
+- **A helper taken out of line moves the frames of every caller.** Packing 𝐭̂ through a
+  `&mut` helper made decapsulation deeper than the depths its wipe was sized over;
+  `#[inline(always)]` on the helper left those depths as they were and made eight others
+  shallower. Compare every `least` line with the run before, not only the constants in hand.
+- **arm64's excess over x86-64 was a constant.** 1,376 to 1,440 bytes for every low-memory
+  key operation, whatever the parameter set, so a quarter over a small x86-64 depth does not
+  cover it: a constant sized on x86-64 alone adds it first, and says arm64 is unmeasured.
 - **Separate the bench's setup from the operation.** The memory bench runs each operation 64 kB
   below its own frame and takes the padding off, since loading a key under its own wipe reached
   deeper than the operation measured; massif needs `--peak-inaccuracy=0.0` for that to be exact.
