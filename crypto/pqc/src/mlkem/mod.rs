@@ -311,24 +311,25 @@
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //!
 //! Peak stack usage of each operation, measured with `mem_usage_benches/bench_mlkem_mem_usage` under
-//! `valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0` on 2026-12-20, from the
-//! largest `mem_stacks_B` of a release build for x86-64 with rustc 1.97 nightly, `main` calling that
-//! bench alone (one call, on a key the caller already holds, the encoded inputs being statics):
+//! valgrind massif on 2026-12-20, in a release build for x86-64 with rustc 1.97 nightly, `main`
+//! calling that bench alone (one call, on a key the caller already holds, the encoded inputs being
+//! statics; the method is in `mem_usage_benches/src/measure.rs`):
 //!
 //! | Operation | ML-KEM-512 | ML-KEM-768 | ML-KEM-1024 |
 //! |-----------|------------|------------|-------------|
-//! | KeyGen    | 14,968 | 21,112 | 27,256 |
-//! | KeyGen, `generate_out` | 12,792 | 18,168 | 23,544 |
-//! | Encaps    | 16,408 | 23,704 | 31,320 |
-//! | Decaps    | 15,320 | 21,976 | 28,632 |
-//! | Encaps, expanded key | 15,288 | 22,856 | 33,032 |
-//! | Decaps, expanded key | 21,560 | 32,824 | 45,112 |
-//! | Encaps, HKDF | 17,048 | 23,416 | 30,872 |
-//! | Decaps, HKDF | 16,376 | 23,704 | 29,080 |
+//! | KeyGen    | 14,240 | 20,384 | 26,528 |
+//! | KeyGen, `generate_out` | 7,840 | 11,424 | 15,008 |
+//! | Encaps    | 14,704 | 21,488 | 28,592 |
+//! | Decaps    | 12,480 | 18,112 | 23,744 |
+//! | Encaps, expanded key | 13,584 | 20,640 | 30,304 |
+//! | Decaps, expanded key | 18,720 | 28,960 | 40,224 |
+//! | Encaps, HKDF | 14,512 | 21,040 | 28,080 |
+//! | Decaps, HKDF | 13,856 | 20,448 | 26,080 |
 //!
 //! [`KeyPairGenerator::generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out) writes into a private key the caller holds, so no copy of it is left
 //! behind by a move.
-//! The KeyGen row leaves the returned pair in the slot it is returned to. `generate_out` is the
+//! The KeyGen row leaves the returned pair in the slot it is returned to, which is in its figure;
+//! the key `generate_out` writes into is the caller's, and is not. `generate_out` is the
 //! cheaper: the by-value form builds the private key under its wipe and moves it out once, and
 //! the wipe reaches that copy.
 //! The expanded-key rows include building the expanded key. The HKDF rows
@@ -337,13 +338,11 @@
 //!
 //! Each row is the operation alone, with the stack wipe that ends it, which reaches a quarter
 //! deeper than the operation's secrets did on x86-64 or arm64, whichever was deeper (see
-//! [What is wiped](#what-is-wiped)). The bench's setup is not in it: the bench runs the
-//! operation 65,536 bytes below its own frame, which is further than loading the key reaches,
-//! and that padding is taken off the peak. Decoding a private key reaches deeper than
-//! decapsulating with it does.
+//! [What is wiped](#what-is-wiped)). The bench's setup is not in it, nor are the keys and the
+//! buffers the caller holds. Decoding a private key reaches deeper than decapsulating with it
+//! does.
 //!
-//! Values are in bytes and include the harness's own frames, 664 bytes with no operation
-//! (`bench_measure_nothing`). A row can move by a kilobyte or more with what else the binary
+//! Values are in bytes. A row can move by a kilobyte or more with what else the binary
 //! contains, since the compiler inlines differently.
 //!
 //! # 🚨 Security Considerations 🚨

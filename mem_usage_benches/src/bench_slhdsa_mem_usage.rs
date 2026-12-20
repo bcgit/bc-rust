@@ -1,12 +1,6 @@
 //! The purpose of this binary is to perform a single run of the primitive under test so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_slhdsa_mem_usage > /dev/null
-//!
-//! ms_print massif.out.*
-//! ```
-//!
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
 //! Make sure you build in release mode!
 //!
 //! The keys are the first vector of each parameter set in bc-test-data's ACVP
@@ -20,8 +14,11 @@
 //! # main() runs bench_sign::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
 //! target/release/bench_slhdsa_mem_usage > sig.bin
 //! # main() runs bench_verify::<SLHDSA_SHA2_128sParams, _, _>(&SHA2_128s_SK)
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_slhdsa_mem_usage < sig.bin
+//! valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0 -- target/release/bench_slhdsa_mem_usage < sig.bin
 //! ```
+//!
+//! and its baseline run reads the signature too. The signature buffer a bench holds for
+//! `sign_out`, a streaming signer or a verifier is the caller's, and not in the figure.
 //!
 //! The same goes for `bench_hash_sign` and `bench_hash_verify`. The name of each bench goes to
 //! stderr.
@@ -49,22 +46,11 @@ use bouncycastle::pqc::slhdsa::{
     SLHDSA_SHAKE_192sParams, SLHDSA_SHAKE_256fParams, SLHDSA_SHAKE_256sParams, SLHDSAParams,
     SLHDSAPrivateKey, SLHDSAPublicKey, SLHDSATrait, SignatureLen,
 };
+use mem_usage_benches::measure::measure;
 use std::hint::black_box;
 use std::io::{Read, Write};
 
 const MSG: &[u8] = b"The quick brown fox jumped over the lazy dog";
-
-/// Runs the operation under test in its own stack frame, with the key already loaded by the
-/// caller.
-///
-/// `#[inline(never)]` matters here too: the bench functions inline the whole operation, so
-/// without this boundary the operation's frame would be allocated on entry to the bench and the
-/// key-load helper's frame would stack on top of it, reporting their sum instead of their max.
-/// The closure returns nothing, so no result is copied back across the boundary.
-#[inline(never)]
-fn measure(f: impl FnOnce()) {
-    f()
-}
 
 /// This exists so I can use /usr/bin/time to measure the base memory footprint of the harness.
 fn bench_do_nothing() {

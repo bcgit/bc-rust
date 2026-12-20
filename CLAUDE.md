@@ -124,6 +124,10 @@ cargo run --release -p mem_usage_benches --bin bench_mlkem_mem_usage
 cargo run --release -p mem_usage_benches --bin bench_mldsa_mem_usage
 ```
 
+A massif figure is the difference of two runs, the second with the argument `baseline`:
+`mem_usage_benches/src/measure.rs` has the method and why a peak less `bench_do_nothing`'s is not
+it, and the memory-hygiene skill's `massif_peak.sh` does both runs.
+
 `mem_usage_benches/src/lib.rs` makes those sources modules of a lib target as well, so their `//!`
 headers are rustdoc'd and any indented or fenced block in them is compiled as a Rust doctest. The
 valgrind and `ms_print` recipes there are fenced as ```` ```text ```` for that reason — keep it that

@@ -207,16 +207,16 @@ use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor};
 /// The difference between the key sizes is the key schedule, which the workers borrow rather
 /// than copy; the pair adds the mode's state, the `AAD_LEN`-byte AAD buffer and, on the
 /// decrypting side, the held-back tag. Peak stack over a
-/// 16 KiB frame with AES-128, measured with massif on x86-64 in release mode by
-/// `mem_usage_benches/src/bench_ccm_mem_usage.rs`, including the caller's own 16 KiB arrays:
+/// 16 KiB frame with AES-128, measured with massif on x86-64 in release mode (rustc 1.97
+/// nightly) by `mem_usage_benches/src/bench_ccm_mem_usage.rs`, including the caller's own
+/// 16 KiB arrays, the key and, where a nonce is drawn, the DRBG it is drawn from:
 ///
 /// | Path | Peak stack |
 /// |---|---|
-/// | process start-up alone | 7 680 B |
-/// | `AES128Key<CCM<..>>` in place, one array | 18 608 B |
-/// | `AES_CCM_128` streaming encrypt, two arrays | 36 216 B |
-/// | `AES_CCM_128` streaming decrypt, two arrays | 35 424 B |
-/// | `AES_CCM_128` one-shot, two arrays | 35 880 B |
+/// | `AES128Key<CCM<..>>` in place, one array | 19 040 B |
+/// | `AES_CCM_128` streaming encrypt, two arrays | 35 776 B |
+/// | `AES_CCM_128` streaming decrypt, two arrays | 35 904 B |
+/// | `AES_CCM_128` one-shot, two arrays | 35 744 B |
 ///
 /// # 🚨 Security Considerations 🚨
 ///

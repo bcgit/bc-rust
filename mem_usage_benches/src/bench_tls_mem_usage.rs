@@ -1,19 +1,12 @@
 //! The purpose of this binary is to perform a single run of the primitive under test so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0 -- target/release/bench_tls_mem_usage > /dev/null
-//!
-//! ms_print massif.out.*
-//! ```
-//!
-//! Make sure you build in release mode! `--peak-inaccuracy=0.0` matters: massif otherwise keeps a
-//! peak only to within 1% of the stack, which is 3 kB under the padding frame described below.
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
+//! Make sure you build in release mode!
 //!
 //! The connection's buffers are static, so each figure is the stack alone. What is measured:
 //! - the making of a TLS client connection (`bench_tls_client_new_*`): the key shares of its
 //!   ClientHello are generated in it and the ClientHello is written, with the connection
-//!   itself on the stack. The figure is the peak less that of `bench_do_nothing`;
+//!   itself on the stack;
 //! - a whole handshake of a client or of a server (`bench_tls_*_handshake*`), from the making
 //!   of the connection, which is on the stack, to the end, the peer's certificates validated
 //!   on the way;
@@ -23,14 +16,9 @@
 //! The peer of the last two is this binary again, as a child process over a pair of pipes,
 //! which valgrind does not follow. It makes the certificates (a P-256 root, a CA and an end
 //! entity) and sends them, so that the measured process generates no key and signs no
-//! certificate. That process still uses more stack outside what is measured than in it, in
-//! decoding the credential's key, so what is measured runs below a frame deeper than any of
-//! that, and the figure is the peak of a run less the peak of a run with the argument
-//! `baseline`, which runs the measured part above that frame:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0 -- target/release/bench_tls_mem_usage baseline > /dev/null
-//! ```
+//! certificate. Their baseline run goes on to run what is measured above the padding, the
+//! peer waiting for it, which uses less than the padding and so leaves the baseline's peak
+//! where it was.
 //!
 //! Note: print!() forces the compiler not to optimize away the actual code. The name of the bench
 //! goes to stderr so that the junk on stdout can be piped to /dev/null.
@@ -66,6 +54,7 @@ use bouncycastle_tls::server::{ServerConfig, ServerConnection};
 use bouncycastle_tls::verify::{
     DEFAULT_SIGNATURE_SCHEMES, PKIXClientVerifier, PKIXServerVerifier, ServerCertificateVerifier,
 };
+use mem_usage_benches::measure::{below_pad, is_baseline, measure};
 use std::hint::black_box;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -101,12 +90,6 @@ impl ServerCertificateVerifier for Unasked {
 /// The connection's three buffers, off the stack.
 static BUFFERS: Mutex<([u8; 17000], [u8; 17000], [u8; 32768])> =
     Mutex::new(([0; 17000], [0; 17000], [0; 32768]));
-
-/// Runs the operation under measurement out of line, and returns nothing of it.
-#[inline(never)]
-fn measure(f: impl FnOnce()) {
-    f()
-}
 
 /// This exists so that /usr/bin/time can measure the base memory footprint of the harness.
 fn bench_do_nothing() {
@@ -170,9 +153,6 @@ const HOST: &str = "server.test";
 /// The argument a handshake bench runs this binary again with, as its peer.
 const PEER: &str = "peer";
 
-/// The argument that leaves what is measured out of the frame it is measured in.
-const BASELINE: &str = "baseline";
-
 fn has_argument(argument: &str) -> bool {
     std::env::args().nth(1).as_deref() == Some(argument)
 }
@@ -182,28 +162,13 @@ fn now() -> Time {
     Time::new(2030, 6, 1, 0, 0, 0).unwrap()
 }
 
-/// A frame deeper than anything a handshake bench does outside what it measures: the
-/// decoding of the credential's key, which is some 150 kB of
-/// `AnyPrivateKey::from_private_key_info`, and a handshake.
-const PAD: usize = 1 << 18;
-
-#[inline(never)]
-fn below_pad(f: impl FnOnce()) {
-    let mut pad = [0u8; PAD];
-    black_box(&mut pad);
-    f();
-    black_box(&mut pad);
-}
-
-/// Runs `f` under [`measure`] below a frame of [`PAD`] octets, so that the peak of the run
-/// is `f`'s; with the [`BASELINE`] argument `f` is run above that frame instead, and the
-/// difference between the peaks of the two runs is what `f` used.
+/// Runs `f` as [`measure`] does, and in a baseline run, which leaves it out, above the
+/// padding afterwards: the peer is waiting for this end either way.
 fn padded(f: impl FnOnce()) {
-    if has_argument(BASELINE) {
-        below_pad(|| ());
+    let mut f = Some(f);
+    below_pad(&mut || (f.take().unwrap())(), !is_baseline());
+    if let Some(f) = f {
         f()
-    } else {
-        below_pad(|| measure(f))
     }
 }
 

@@ -149,8 +149,8 @@
 //! The private key holds the ML-DSA key expanded beside its seed.
 //!
 //! Peak stack usage of key generation, signing and verification, measured with
-//! `mem_usage_benches/bench_mldsa_composite_mem_usage` under `valgrind --tool=massif --heap=no
-//! --stacks=yes`: not yet measured.
+//! `mem_usage_benches/bench_mldsa_composite_mem_usage`: not yet measured. A massif figure wants
+//! the bench moved onto the method in `mem_usage_benches/src/measure.rs` first.
 //!
 //! # 🚨 Security Considerations 🚨
 //!

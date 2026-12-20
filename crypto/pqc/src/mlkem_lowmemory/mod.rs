@@ -79,58 +79,54 @@
 //!
 //! The table below shows peak memory usage of the ML-KEM algorithms and the rough performance (throughput) impact.
 //!
-//! Measuring peak application memory usage can be a bit tricky, and the numbers that are obtained depend heavily on how the
-//! measurement harness is designed. The figures here are conservative, meaning an over-estimate, so that
-//! a deployment within an existing application uses incrementally less additional memory than stated.
-//!
-//! The measurement compiles a simple standalone HelloWorld application that only calls the function under test
-//! with as minimal as possible hard-coded data (such as keys or ciphertexts) and measure the peak memory usage of running
-//! the compiled binary using `valgrind --tool=massif --heap=no --stacks=yes`. The flags for heap and stack
-//! reflect the fact that this is a `no_std` rust application and therefore the cryptographic functions use no heap memory.
+//! The measurement compiles a standalone application that only calls the function under test
+//! with as minimal as possible hard-coded data (such as keys or ciphertexts) and measures its stack under
+//! valgrind massif; the cryptographic functions use no heap memory.
 //! The Encaps and Decaps rows are the operation on a key the caller already holds. Each row is the operation
 //! alone, with the stack wipe that ends it, which reaches a quarter deeper than the operation's secrets did on
 //! x86-64 or arm64, whichever was deeper (see [What is wiped](#what-is-wiped)). The bench's setup
-//! is not in it: the bench runs the operation 65,536 bytes below its own frame, which is further
-//! than loading the key reaches, and that padding is taken off the peak.
-//! Deriving a private key from its seed reaches deeper than decapsulating with it does. The
-//! harness's own frames are in each row: 0.7 kB with no operation (`bench_measure_nothing`).
+//! is not in it, nor are the keys and the buffers the caller holds: the figure is the peak of a run
+//! less that of one with nothing run, as `mem_usage_benches/src/measure.rs` describes.
+//! Deriving a private key from its seed reaches deeper than decapsulating with it does.
 //! A wipe's frame is its full size on every target, whatever the operation used there: among these
 //! rows from 5.4 kB (encapsulation into the caller's buffers) to 12.4 kB (ML-KEM-1024
 //! decapsulation), and 0.4 kB of margin. Where frames are smaller than x86-64's, the wipe can be the peak.
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 9.5 (15.0)             | 39.8 (40.3)       |
-//! | MLKEM768_lowmemory/KeyGen  | 10.3 (21.1)            | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 11.0 (27.3)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 9.7 (12.8)  |                   |
-//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 11.3 (18.2) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 12.8 (23.5) |                   |
-//! | MLKEM512_lowmemory/Encaps  | 11.4 (16.4)            | 35.8 (48.8)       |
-//! | MLKEM768_lowmemory/Encaps  | 13.1 (23.7)            | 21.1 (28.8)       |
-//! | MLKEM1024_lowmemory/Encaps | 15.4 (31.3)            | 14.4 (19.7)       |
-//! | MLKEM512_lowmemory/Decaps  | 12.9 (15.3)            | 19.2 (37.4)       |
-//! | MLKEM768_lowmemory/Decaps  | 13.9 (22.0)            | 10.8 (28.6)       |
-//! | MLKEM1024_lowmemory/Decaps | 15.2 (28.6)            | 7.1 (20.4)        |
-//! | MLKEM512_lowmemory/KdfEncaps  | 11.7 (17.0)         |                   |
-//! | MLKEM768_lowmemory/KdfEncaps  | 15.6 (23.4)         |                   |
-//! | MLKEM1024_lowmemory/KdfEncaps | 17.9 (30.9)         |                   |
-//! | MLKEM512_lowmemory/KdfDecaps  | 12.4 (16.4)         |                   |
-//! | MLKEM768_lowmemory/KdfDecaps  | 13.3 (23.7)         |                   |
-//! | MLKEM1024_lowmemory/KdfDecaps | 14.1 (29.1)         |                   |
+//! | MLKEM512_lowmemory/KeyGen  | 8.8 (14.2)             | 39.8 (40.3)       |
+//! | MLKEM768_lowmemory/KeyGen  | 9.5 (20.4)             | 24.5 (31.2)       |
+//! | MLKEM1024_lowmemory/KeyGen | 10.3 (26.5)            | 13.9 (15.7)       |
+//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 8.8 (7.8)   |                   |
+//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 10.3 (11.4) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 11.9 (15.0) |                   |
+//! | MLKEM512_lowmemory/Encaps  | 9.9 (14.7)             | 35.8 (48.8)       |
+//! | MLKEM768_lowmemory/Encaps  | 11.3 (21.5)            | 21.1 (28.8)       |
+//! | MLKEM1024_lowmemory/Encaps | 13.0 (28.6)            | 14.4 (19.7)       |
+//! | MLKEM512_lowmemory/Decaps  | 11.3 (12.5)            | 19.2 (37.4)       |
+//! | MLKEM768_lowmemory/Decaps  | 12.0 (18.1)            | 10.8 (28.6)       |
+//! | MLKEM1024_lowmemory/Decaps | 12.8 (23.7)            | 7.1 (20.4)        |
+//! | MLKEM512_lowmemory/KdfEncaps  | 9.8 (14.5)          |                   |
+//! | MLKEM768_lowmemory/KdfEncaps  | 14.4 (21.0)         |                   |
+//! | MLKEM1024_lowmemory/KdfEncaps | 16.4 (28.1)         |                   |
+//! | MLKEM512_lowmemory/KdfDecaps  | 12.2 (13.9)         |                   |
+//! | MLKEM768_lowmemory/KdfDecaps  | 12.3 (20.4)         |                   |
+//! | MLKEM1024_lowmemory/KdfDecaps | 13.1 (26.1)         |                   |
 //!
 //! The Kdf rows derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.
 //!
 //! Values in parentheses are the comparison values from the un-optimized implementation in the [`pqc::mlkem`](crate::mlkem) module.
 //! Memory figures were measured with `mem_usage_benches/bench_mlkem_mem_usage` under massif on 2026-12-20,
-//! from the largest `mem_stacks_B` of a release build for x86-64 with rustc 1.97 nightly, `main` calling that
-//! bench alone;
+//! in a release build for x86-64 with rustc 1.97 nightly, `main` calling that bench alone;
 //! throughput figures come from the modules' criterion benches on 2026-11-24, on a developer desktop
 //! shared with other work, where a figure moves by up to 15% between runs.
 //! The KeyGen rows leave the returned pair in the slot it is returned to; the `generate_out` rows
 //! generate into a key the caller holds and make no public key. By value is the cheaper here, its
 //! wipe being the smaller; a caller that then moves the keys pays for each copy.
+//! A KeyGen row counts the slot of the pair it returns, and a `generate_out` row does not count
+//! the key it writes into: 160 bytes here against 2,178 in the standard form at ML-KEM-512, which
+//! is why `generate_out` reads 8.8 against 7.8 there (8,960 bytes against 10,018 with the key).
 //! Actual values vary with build configuration and target architecture.
 //!
 //! # Usage Examples

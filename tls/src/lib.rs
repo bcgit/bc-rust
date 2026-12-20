@@ -51,10 +51,10 @@
 //!
 //! | Key shares offered                              | Peak stack |
 //! |-------------------------------------------------|-----------:|
-//! | X25519                                          |    37.5 kB |
-//! | curveSM2 (RFC 8998's profile)                   |    39.2 kB |
-//! | X25519MLKEM768, X25519 (the default)            |    47.8 kB |
-//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    48.1 kB |
+//! | X25519                                          |    44.1 kB |
+//! | curveSM2 (RFC 8998's profile)                   |    45.7 kB |
+//! | X25519MLKEM768, X25519 (the default)            |    54.4 kB |
+//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    54.7 kB |
 //!
 //! With an ML-KEM or X25519MLKEM768 share the peak is in the generation of the deepest of
 //! them: ML-KEM-1024's in the last row, the hybrid's in the one above.
@@ -65,17 +65,17 @@
 //! a trusted root, validated by [`verify::PKIXServerVerifier`] and
 //! [`verify::PKIXClientVerifier`]. The handshake figures vary with what the compiler
 //! inlines under thin LTO, by up to 1.0 kB between the two builds measured (rustc 1.100.0 gives
-//! 94.3 kB for the client's), and a record's peak is the AEAD's overwriting of the stack it
+//! 94.4 kB for the client's), and a record's peak is the AEAD's overwriting of the stack it
 //! used:
 //!
 //! | Operation                                                      | Peak stack |
 //! |----------------------------------------------------------------|-----------:|
-//! | Client handshake                                               |    93.3 kB |
-//! | Client handshake, with a certificate of its own                |    93.4 kB |
-//! | Server handshake                                               |    32.0 kB |
-//! | Server handshake, requiring a client's certificate             |    57.9 kB |
+//! | Client handshake                                               |    93.4 kB |
+//! | Client handshake, with a certificate of its own                |    93.5 kB |
+//! | Server handshake                                               |    32.1 kB |
+//! | Server handshake, requiring a client's certificate             |    58.0 kB |
 //! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     3.1 kB |
-//! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     3.4 kB |
+//! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     3.5 kB |
 //!
 //! # 🚨 Security Considerations 🚨
 //! Those of each role are in [`client`] and [`server`], and those of a peer's

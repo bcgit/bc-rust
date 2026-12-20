@@ -66,26 +66,27 @@
 //! The key objects hold exactly their encodings (`size_of` is the PK or SK length).
 //!
 //! Peak stack usage of each operation, measured with `mem_usage_benches/bench_slhdsa_mem_usage`
-//! under `valgrind --tool=massif --heap=no --stacks=yes` on 2026-12-04 (release build, x86-64, one
-//! call):
+//! under valgrind massif on 2026-12-20 (release build, x86-64, rustc 1.97 nightly, one call; the
+//! method is in `mem_usage_benches/src/measure.rs`):
 //!
 //! | Parameter set      | KeyGen  | Sign    | `sign_out` | Verify | Hash sign | Hash verify |
 //! |--------------------|---------|---------|------------|--------|-----------|-------------|
-//! | SLH-DSA-SHA2-128s  |   6,408 |  30,920 |  15,320 |  11,336 |  16,424 |  12,312 |
-//! | SLH-DSA-SHA2-128f  |   3,784 |  56,008 |  22,168 |  20,584 |  23,072 |  21,560 |
-//! | SLH-DSA-SHA2-192s  |   9,256 |  59,992 |  27,656 |  20,936 |  29,064 |  22,104 |
-//! | SLH-DSA-SHA2-192f  |   5,112 | 114,752 |  43,544 |  40,392 |  44,952 |  41,560 |
-//! | SLH-DSA-SHA2-256s  |   8,840 | 100,728 |  41,040 |  34,552 |  42,680 |  35,720 |
-//! | SLH-DSA-SHA2-256f  |   5,880 | 157,976 |  58,376 |  54,640 |  59,576 |  55,448 |
-//! | SLH-DSA-SHAKE-128s |   6,064 |  30,040 |  14,440 |  12,728 |  16,072 |  14,344 |
-//! | SLH-DSA-SHAKE-128f |   4,680 |  56,416 |  22,536 |  21,960 |  24,168 |  23,576 |
-//! | SLH-DSA-SHAKE-192s |   6,496 |  55,104 |  22,848 |  21,128 |  24,424 |  22,744 |
-//! | SLH-DSA-SHAKE-192f |   5,440 | 112,352 |  41,168 |  40,464 |  42,816 |  42,016 |
-//! | SLH-DSA-SHAKE-256s |   6,528 |  96,080 |  36,616 |  34,392 |  38,280 |  36,008 |
-//! | SLH-DSA-SHAKE-256f |   5,312 | 155,216 |  55,712 |  54,640 |  57,376 |  56,264 |
+//! | SLH-DSA-SHA2-128s  |   6,240 |  30,288 |   7,008 |   2,432 |   7,904 |   3,264 |
+//! | SLH-DSA-SHA2-128f  |   3,168 |  55,088 |   4,128 |   2,400 |   5,024 |   3,232 |
+//! | SLH-DSA-SHA2-192s  |   9,280 |  58,624 |  10,496 |   3,536 |  11,616 |   4,560 |
+//! | SLH-DSA-SHA2-192f  |   4,960 | 113,344 |   6,912 |   3,552 |   8,032 |   4,576 |
+//! | SLH-DSA-SHA2-256s  |   8,864 |  99,360 |  10,528 |   3,616 |  11,664 |   4,640 |
+//! | SLH-DSA-SHA2-256f  |   5,856 | 156,528 |   7,520 |   3,584 |   8,640 |   4,608 |
+//! | SLH-DSA-SHAKE-128s |  12,768 |  36,288 |  13,600 |   4,960 |  15,088 |   6,400 |
+//! | SLH-DSA-SHAKE-128f |   6,720 |  57,904 |   7,504 |   4,896 |   9,008 |   6,304 |
+//! | SLH-DSA-SHAKE-192s |  13,072 |  61,584 |  13,792 |   5,040 |  15,312 |   6,480 |
+//! | SLH-DSA-SHAKE-192f |   6,928 | 113,696 |   7,584 |   4,928 |   9,088 |   6,336 |
+//! | SLH-DSA-SHAKE-256s |  12,080 | 101,296 |  12,800 |   4,976 |  14,320 |   6,432 |
+//! | SLH-DSA-SHAKE-256f |   7,984 | 157,328 |   8,640 |   4,976 |  10,160 |   6,384 |
 //!
-//! Values are in bytes, sampled by massif, and include the harness's own frames: for every column
-//! but KeyGen that is a signature buffer on the stack, which is most of the figure. `sign` returns
+//! Values are in bytes, and are what the operation uses below its caller: the signature buffer
+//! the caller holds for `sign_out`, a streaming signer or a verifier is not in them, and the key
+//! pair KeyGen returns is. `sign` returns
 //! the signature by value and holds two more copies of it on the way, so the `_out` one-shots are
 //! the way to sign on a small stack. The hash columns are HashSLH-DSA's streaming signer and
 //! verifier under the set's registered hash.

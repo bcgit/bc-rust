@@ -1,12 +1,6 @@
 //! The purpose of this binary is to perform a single run of `pkix`'s `AnyPrivateKey` so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_any_private_key_mem_usage > /dev/null
-//!
-//! ms_print massif.out.*
-//! ```
-//!
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
 //! Make sure you build in release mode!
 //!
 //! Note: print!() forces the compiler not to optimize away the actual code. The name of the bench
@@ -20,10 +14,8 @@
 //! static place of the `_out` rows is counted.
 //! A sign row is one signature through `PrivateKeyHandle::sign_out` with the key in a `Box`,
 //! the signature buffer (`SIG_BUF_LEN` bytes) in the bench's frame and an RNG that only
-//! copies its seed out. Loading some keys takes more stack than signing with them, and
-//! massif reports one peak for the run, so the signature is made below `PAD_LEN` bytes of
-//! unused stack, deeper than any load reaches: a sign row's figure is its peak less that of
-//! `bench_sign_floor`, the same with nothing signed.
+//! copies its seed out. Loading some keys takes more stack than signing with them: the
+//! padding `measure` runs the signature below is deeper than any load reaches.
 
 #![allow(dead_code)]
 #![allow(unused_imports)]
@@ -34,6 +26,7 @@ use bouncycastle::modexp::rsa::{RSA2048, RSA4096, RSASSA_PKCS1_v1_5};
 use bouncycastle_pkix::operator::{AnyPrivateKey, PKIXSignatureAlgorithm, PrivateKeyHandle};
 use bouncycastle_pkix::pkcs::PrivateKeyInfo;
 use bouncycastle_pkix::x509::AlgorithmIdentifier;
+use mem_usage_benches::measure::measure;
 use std::hint::black_box;
 
 static P256: &[u8] = include_bytes!("../../pkix/tests/pkcs8_data/ec-p256.der");
@@ -49,25 +42,6 @@ const SEED: [u8; 32] = [0x5A; 32];
 
 /// Room for an ML-DSA-65 signature, the longest signed here.
 const SIG_BUF_LEN: usize = 3400;
-
-/// Unused stack above a signature, more than loading any key takes.
-const PAD_LEN: usize = 512 * 1024;
-
-/// Runs the operation under test in its own frame. See `bench_ed25519_mem_usage`.
-#[inline(never)]
-fn measure(f: impl FnOnce()) {
-    f()
-}
-
-/// [`measure`] below [`PAD_LEN`] bytes of stack. Never inlined, so that the padding is not in
-/// the frame the key was loaded from.
-#[inline(never)]
-fn measure_below_padding(f: impl FnOnce()) {
-    let padding = [0u8; PAD_LEN];
-    black_box(&padding);
-    measure(f);
-    black_box(&padding);
-}
 
 /// This exists so I can use /usr/bin/time to measure the base memory footprint of the harness.
 fn bench_do_nothing() {
@@ -133,22 +107,10 @@ fn sign(name: &str, der: &[u8], algorithm: Option<AlgorithmIdentifier<'static>>)
     let handle: &dyn PrivateKeyHandle = &*key;
     let algorithm = algorithm.unwrap_or_else(|| handle.signature_algorithm().unwrap());
     let mut signature = [0u8; SIG_BUF_LEN];
-    measure_below_padding(|| {
+    measure(|| {
         let len =
             handle.sign_out(MSG, &algorithm, &mut FixedSeedRNG::new(SEED), &mut signature).unwrap();
         print!("{:x?}", &signature[..len]);
-    });
-}
-
-/// What a sign row's peak is less: a key loaded, and nothing signed below the padding.
-fn bench_sign_floor() {
-    eprintln!("AnyPrivateKey/sign_out floor");
-
-    let key = boxed(P256);
-    let handle: &dyn PrivateKeyHandle = &*key;
-    let signature = [0u8; SIG_BUF_LEN];
-    measure_below_padding(|| {
-        print!("{}{:x?}", handle.max_signature_len(), &signature[..1]);
     });
 }
 
@@ -265,7 +227,6 @@ fn main() {
     // bench_mldsa65_load_out()
     // bench_rsa2048_load_out()
     // bench_rsa4096_load_out()
-    // bench_sign_floor()
     // bench_p256_sign()
     // bench_ed25519_sign()
     // bench_mldsa65_sign()

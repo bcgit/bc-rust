@@ -288,17 +288,18 @@
 //! ciphertext and shared secret are each `nLen` bytes, the same as a signature (256/384/512/1024
 //! at 2048/3072/4096/8192).
 //!
-//! Peak stack usage, as measured by `bench_rsa_mem_usage` under `valgrind --tool=massif
-//! --heap=no --stacks=yes` (peak `mem_stacks_B`, `main` calling the one bench; release build,
-//! x86-64, rustc 1.97 nightly; the harness with no bench reads 7680):
+//! Peak stack usage of an operation on a key the caller already holds, as measured by
+//! `bench_rsa_mem_usage` under valgrind massif (`main` calling the one bench; release build,
+//! x86-64, rustc 1.97 nightly; the method is in `mem_usage_benches/src/measure.rs`). An
+//! encapsulation's figure includes the draw from the caller's RNG, here the default DRBG:
 //!
 //! | Operation                  | RSA-2048 | RSA-8192 |
 //! |----------------------------|----------|----------|
-//! | PKCS#1 v1.5 sign (SHA-256) | 14600    | 48760    |
-//! | RSASVE encaps              | 8280     | 25688    |
-//! | RSASVE decaps              | 16424    | 56312    |
-//! | OAEP encaps (SHA-256)      | 7960     | 24856    |
-//! | OAEP decaps (SHA-256)      | 16552    | 55832    |
+//! | PKCS#1 v1.5 sign (SHA-256) | 12384    | 41936    |
+//! | RSASVE encaps              | 7664     | 23808    |
+//! | RSASVE decaps              | 11616    | 39264    |
+//! | OAEP encaps (SHA-256)      | 7584     | 25200    |
+//! | OAEP decaps (SHA-256)      | 11408    | 37520    |
 //!
 //! All values are in bytes. "On disk" is the `PublicKey`/`PrivateKey` raw layout
 //! ([`keys::RSAPublicComponents`]'s and [`keys::RSAPrivateComponents`]'s `# Encoding`: `n || e`,

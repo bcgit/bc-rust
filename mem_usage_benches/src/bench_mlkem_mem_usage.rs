@@ -1,17 +1,7 @@
 //! The purpose of this binary is to perform a single run of the primitive under test so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_mlkem_mem_usage > /dev/null
-//!
-//! ms_print massif.out.*
-//! ```
-//!
-//! or, shoved all into one line:
-//!
-//! ```text
-//! clear; clear; valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_mlkem_mem_usage > /dev/null; ms_print massif.out.*; rm massif.out.*
-//! ```
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
+//! Make sure you build in release mode!
 //!
 //!
 //! To measure code size, Claude suggests:
@@ -40,36 +30,7 @@ use bouncycastle::pqc::mlkem::{
     MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEMPrivateKeyTrait,
 };
 use bouncycastle::rng::HashDRBG_SHA512;
-
-/// How far below the bench function [`measure`] runs the operation, in bytes: further than the
-/// setup of any bench here reaches, the deepest being the wipe that ends the decoding of an
-/// ML-KEM-1024 private key (21,248 bytes).
-const BELOW_SETUP: usize = 64 * 1024;
-
-/// Runs the operation under test in a frame of its own, [`BELOW_SETUP`] bytes below the bench
-/// function, with the key already loaded by the caller.
-///
-/// massif reports the deepest the stack went in the whole run, which is the setup's depth when
-/// the setup goes deeper than the operation: decoding a private key ends in a stack wipe that
-/// reaches further than a decapsulation with that key does. Below the padding the operation is
-/// always the deepest, so a row is the run's peak less [`BELOW_SETUP`]; `bench_measure_nothing`
-/// is the run with no operation.
-///
-/// `#[inline(never)]` keeps the operation's frame out of the bench function's, and the closure
-/// returns nothing, so no result is copied back across the boundary.
-#[inline(never)]
-fn measure(f: impl FnOnce()) {
-    let padding = [0u8; BELOW_SETUP];
-    std::hint::black_box(&padding);
-    below_the_setup(f);
-    // Read after the call, so that the call is not a tail call made with this frame released.
-    std::hint::black_box(&padding);
-}
-
-#[inline(never)]
-fn below_the_setup(f: impl FnOnce()) {
-    f()
-}
+use mem_usage_benches::measure::measure;
 
 /// The public key the ML-KEM-512 encapsulation benches decode, plain and expanded; made by the
 /// commented-out setup in `bench_mlkem512_encaps`.
@@ -541,14 +502,6 @@ static MLKEM1024_KAT_CT: [u8; MLKEM1024_CT_LEN] = [
 fn bench_do_nothing() {
     eprintln!("DoNothing");
 
-    print!("{}", 1 + 1);
-}
-
-/// The run with nothing under [`measure`]: what its padding adds to `bench_do_nothing`.
-fn bench_measure_nothing() {
-    eprintln!("MeasureNothing");
-
-    measure(|| {});
     print!("{}", 1 + 1);
 }
 
@@ -2646,7 +2599,6 @@ fn bench_mlkem1024_lowmemory_kdf_decaps() {
 fn main() {
     // print_struct_sizes()
     // bench_do_nothing()
-    // bench_measure_nothing()
     // bench_mlkem512_keygen()
     bench_mlkem512_lowmemory_keygen()
     // bench_mlkem768_keygen()

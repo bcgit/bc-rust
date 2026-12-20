@@ -134,8 +134,12 @@ and *what else is live in that function*.
 ## 4. Building a measurement harness
 
 The repo's harness is `mem_usage_benches/`: one binary per algorithm family, `main()` calls exactly one bench function,
-and the peak is read from valgrind massif with `--heap=no
---stacks=yes`. `scripts/massif_peak.sh` in this skill does the whole loop for a list of bench functions. What it took
+and the figure is read from valgrind massif with `--heap=no --stacks=yes --peak-inaccuracy=0.0` as the difference
+between two runs: `mem_usage_benches::measure::measure` runs the operation below a megabyte of unused stack, and with
+the argument `baseline` enters the same frame and runs nothing (`mem_usage_benches/src/measure.rs` has the method and
+the reason, and names the benches that use it; the others' tables are frame-chain or stack-paint figures, and
+massif reads start-up's peak for them). `scripts/massif_peak.sh` in this skill does the whole loop for a list of
+bench functions of a bench that uses it, and refuses one that does not. What it took
 several iterations to learn about the *shape* of a bench function:
 
 ```rust
@@ -146,9 +150,7 @@ fn load_mldsa44_sk() -> MLDSA44PrivateKey {
     MLDSA44PrivateKey::from_bytes(&[ /* hard-coded encoded key */ ]).unwrap()
 }
 
-/// Runs the operation in its own frame. Returns nothing so no result crosses the boundary.
-#[inline(never)]
-fn measure(f: impl FnOnce()) { f() }
+use mem_usage_benches::measure::measure; // the operation in its own frame, below the padding
 
 fn bench_mldsa44_sign() {
     eprintln!("MLDSA44/Sign");
@@ -171,6 +173,7 @@ Why each part is the way it is:
   parent/child gives the sum. This mattered by up to 14.6 kB per row.
 - **Operation in a non-inlined, non-returning closure.** For the same reason, in the other direction: it keeps the
   operation's frame from being allocated during the load, and it keeps a by-value result from being copied back.
+  What the closure borrows (a key, an output buffer) is the caller's and not in the figure; what it makes is.
 - **Inputs (ciphertext, signature) on the stack in the bench body, never in a heap `Vec`.**
   Massif with `--heap=no` does not measure the heap cheaply, it ignores it. A `hex::decode`
   into a `Vec` silently deleted 3 to 5 kB from two table rows for months. If you want to exclude inputs from the number,
@@ -178,8 +181,14 @@ Why each part is the way it is:
   target.
 - **Expanded-key variants** expand inside `measure`, since the expansion is the cost being measured, but from a plain
   key loaded by the helper.
-- **Keep the do-nothing baseline** (`bench_do_nothing`) and quote it under the table; a row equal to it is at the noise
-  floor, not a measurement.
+- **The baseline is the same bench with nothing run, never `bench_do_nothing`.** massif's peak is of the whole
+  process, counted from where it started: the dynamic loader reaches 7,680 bytes before `main` (all of
+  `bench_do_nothing`'s peak, on x86-64 Linux with either compiler), a key load may reach deeper than the operation, and
+  the operation starts 0.6 to 1.4 kB down, more with inputs in the bench's frame. So a raw peak over-reads by that
+  starting depth and cannot read under 7,680, and a peak less `bench_do_nothing`'s under-reads by 7,680 less the
+  starting depth (6.5 kB on the TLS client rows) and reads 0 for anything that stays above start-up's peak.
+  The padding makes the operation the deepest thing in the run, and the `baseline` run takes off exactly what lies
+  above it.
 
 Massif gives a time series too. When a peak moves, look at *when* it occurs (`time=` vs
 `mem_stacks_B=` in the massif file) before theorising: a peak at 4 % of the run is key loading, a peak at 40 % is the

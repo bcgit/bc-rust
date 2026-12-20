@@ -3,6 +3,8 @@
 Every number is a massif peak in bytes on the `mem_usage_benches` harness, release build, x86_64,
 measured before and after a single change. "Full" is `bouncycastle-mldsa` / `-mlkem`; "lowmem" is
 the `-lowmemory` crate.
+These are peaks of the whole run, as the harness read them then, each with the depth the operation
+started at in it (SKILL.md, section 4): the differences are the results, not the absolute values.
 
 ## 1. "Only 32 bytes" was not free
 

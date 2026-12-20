@@ -1,7 +1,7 @@
 # Lessons from the AnyPrivateKey stack work (December 2026)
 
-`pkix::operator::AnyPrivateKey` took 121 kB of stack to read a P-256 key (129 kB peak in
-`bench_any_private_key_mem_usage`, less its 7.7 kB floor). It held an EC key
+`pkix::operator::AnyPrivateKey` took some 128 kB of stack to read a P-256 key (129 kB peak in
+`bench_any_private_key_mem_usage`, the read starting 1.2 kB down). It held an EC key
 under four hashes and an RSA key under eight scheme-and-hash pairs, and that was taken to be
 the cause. What the measurements said, as mechanics:
 
@@ -19,13 +19,18 @@ the cause. What the measurements said, as mechanics:
   a never-inlined `finish`.
 - **`Box::new(value)` builds the value in the frame first.** For a value fallibly made it was
   the whole 24 kB, whichever variant. `Box::new_uninit()` and then `Box::write(place, value)`
-  allocates first, and the key was then written where it lies: 30.6 kB to under the harness's
-  floor. `Option::insert` into a place the caller holds did the same. Both are the
+  allocates first, and the key was then written where it lies: a P-256 key read into a `Box`
+  takes 5.8 kB, measured, where the bench read 30.6 kB over start-up's peak before, some 37 kB
+  by today's method.
+  `Option::insert` into a place the caller holds did the same. Both are the
   optimizer's doing, so the harness rows are what keeps them.
 - **Massif reports one peak for the run.** A row that loads a key and then signs reports the
   larger, and loading was the larger for every key here before the change and for ML-DSA
-  after it. `bench_any_private_key_mem_usage` signs below 512 kB of unused stack and subtracts
-  a floor row; run massif with `--peak-inaccuracy=0.0` for that, or the default 1% is 5 kB.
+  after it. So `mem_usage_benches`' `measure` runs every operation below 1 MiB of unused stack,
+  and a figure is the peak less that of a `baseline` run, which enters the same frame and runs
+  nothing; run massif with `--peak-inaccuracy=0.0` for that, or the default 1% is 10 kB. A peak
+  less `bench_do_nothing`'s is not the figure: start-up's 7.7 kB is reached before `main`, not
+  under the operation, so that read 6.5 kB low, and nothing at all for the boxed and `_out` loads.
   Massif counts every thread's stack, so loading on another thread does not hide it.
 - **A signer that borrows a typed key cannot be re-typed in `pkix`, and is not rebuilt
   there.** `forbid(unsafe_code)` rules out the cast, and hashing in `pkix` and calling the

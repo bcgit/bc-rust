@@ -1,18 +1,6 @@
 //! The purpose of this binary is to perform a single run of the primitive under test so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_mldsa_mem_usage > /dev/null
-//!
-//! ms_print massif.out.*
-//! ```
-//!
-//! or, shoved all into one line:
-//!
-//! ```text
-//! clear; clear; valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_mldsa_mem_usage > /dev/null; ms_print massif.out.*; rm massif.out.*
-//! ```
-//!
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
 //! Make sure you build in release mode!
 //!
 //! The code is using print!() to force the compiler not to optimize away the actual code.
@@ -24,23 +12,12 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
-/// Runs the operation under test in its own stack frame, with the key already loaded by the
-/// caller.
-///
-/// `#[inline(never)]` matters here too: the bench functions inline the whole operation, so
-/// without this boundary the operation's frame would be allocated on entry to the bench and the
-/// key-load helper's frame would stack on top of it, reporting their sum instead of their max.
-/// The closure returns nothing, so no result is copied back across the boundary.
-#[inline(never)]
-fn measure(f: impl FnOnce()) {
-    f()
-}
-
 use bouncycastle::core::hex;
 use bouncycastle::core::key_material::{KeyMaterial256, KeyType};
 use bouncycastle::core::signature_key::OneShotVerifyingKey;
 use bouncycastle::core::traits::{PrivateKey, PublicKey};
 use bouncycastle::pqc::mldsa::MLDSA44_SIG_LEN;
+use mem_usage_benches::measure::measure;
 
 /// This prints the in-memory size of all the public and private key structs
 fn print_struct_sizes() {

@@ -454,23 +454,25 @@
 //! All values are in bytes. The "in memory" sizes are measured by rust's `std::mem::size_of`.
 //!
 //! Peak stack usage of each operation, measured with `mem_usage_benches/bench_mldsa_mem_usage` under
-//! `valgrind --tool=massif --heap=no --stacks=yes` on 2026-11-24 (release build, one call):
+//! valgrind massif on 2026-12-20 (release build for x86-64 with rustc 1.97 nightly, one call; the
+//! method is in `mem_usage_benches/src/measure.rs`):
 //!
 //! | Operation             | ML-DSA-44 | ML-DSA-65 | ML-DSA-87 |
 //! |-----------------------|-----------|-----------|-----------|
-//! | KeyGen                | 71,688    | 107,216   | 158,296   |
-//! | KeyGen, `keygen_out`  | 42,120    | 65,880    | 102,272   |
-//! | Sign                  | 67,848    | 106,760   | 158,616   |
-//! | Verify                | 58,584    | 88,792    | 133,160   |
-//! | Sign, expanded key    | 70,232    | 110,040   | 163,208   |
-//! | Verify, expanded key  | 59,896    | 89,960    | 140,208   |
+//! | KeyGen                | 38,464    | 60,448    | 95,904    |
+//! | KeyGen, `keygen_out`  | 21,696    | 36,672    | 63,936    |
+//! | Sign                  | 62,176    | 94,736    | 142,496   |
+//! | Verify                | 49,632    | 77,936    | 119,888   |
+//! | Sign, expanded key    | 64,544    | 98,000    | 147,072   |
+//! | Verify, expanded key  | 50,944    | 79,904    | 125,856   |
 //!
-//! Values are in bytes and include the harness's own frames; the expanded-key rows include building the
-//! expanded key from the key it borrows. [`MLDSATrait::keygen_out`] writes into keys the caller holds,
-//! so no copy of the private key is left behind by a move. Both KeyGen rows run the generation in a
-//! frame of its own and leave the keys in storage the caller holds: `keygen_out` writes into it,
-//! and the by-value form's result is moved into it, moves of the keys the `_out` form does not
-//! make.
+//! Values are in bytes, and are what the operation uses below its caller: the keys the caller holds
+//! and the signature it has verified are not in them, and the signature Sign returns is. The
+//! expanded-key rows include building the expanded key from the key it borrows.
+//! [`MLDSATrait::keygen_out`] writes into keys the caller holds, so no copy of the private key is
+//! left behind by a move; the KeyGen row is the by-value form with its result moved into storage
+//! the caller holds, moves of the keys the `_out` form does not make. Neither row counts that
+//! storage.
 //!
 //! # 🚨 Security Considerations 🚨
 //!

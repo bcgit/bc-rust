@@ -1,8 +1,14 @@
+//! One binary per algorithm family, each running one operation so that the stack it uses can be
+//! measured. [`measure`] has the method the massif figures are made by and names the binaries
+//! that use it; the other binaries' tables are frame-chain or stack-paint figures.
+//! [`block_cipher_mem_usage`] is the harness the block cipher binaries share.
+
 // The bins name the shared harness through the crate, and are modules of this lib as well, so
 // the crate has to be nameable from inside itself.
 extern crate self as mem_usage_benches;
 
 pub mod block_cipher_mem_usage;
+pub mod measure;
 
 mod bench_aes_mem_usage;
 mod bench_any_private_key_mem_usage;

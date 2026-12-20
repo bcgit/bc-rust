@@ -1,23 +1,11 @@
 //! The purpose of this binary is to perform a single run of the primitive under test so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_rsa_mem_usage > /dev/null
-//!
-//! ms_print massif.out.*
-//! ```
-//!
-//! or, shoved all into one line:
-//!
-//! ```text
-//! clear; clear; valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_rsa_mem_usage > /dev/null; ms_print massif.out.*; rm massif.out.*
-//! ```
-//!
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
 //! Make sure you build in release mode!
 //!
-//! The code is using print!() to force the compiler not to optimize away the actual code.
-//! It is printing important outputs for benchmarking to stderr so that the rest can be mapped to /dev/null
-//! (this is because /usr/bin/time prints useful outputs to stderr as well)
+//! Each bench makes its key, and an RNG seeded from the operating system where one is drawn
+//! from, before the operation, and prints the result inside the measured closure, so that the
+//! compiler cannot optimize the operation away.
 //!
 //! Only one representative (scheme, hash) is benched per modulus size (PKCS#1 v1.5/SHA-256): peak
 //! stack usage here is dominated by the const-generic-width RSASP1/RSAVP1 modular exponentiation
@@ -49,6 +37,7 @@ use bouncycastle::modexp::rsa::{
     RSAPrivateComponents, RSAPrivateKey, RSAPublicComponents, RSAPublicKey,
 };
 use bouncycastle::rng::DefaultRNG;
+use mem_usage_benches::measure::measure;
 
 const MSG: &[u8] = b"peak stack usage of RSA sign/verify, held constant across every modulus size";
 
@@ -193,11 +182,13 @@ fn bench_1024_verify() {
     );
     let msg = bouncycastle::core::hex::decode("0000000000000000000000000000000000000000").unwrap();
 
-    if pk.key::<rsa_1024::RSA1024_PKCS1_v1_5_SHA256>().verify(&msg, (), &sig).is_ok() {
-        eprintln!("Verification succeeded!");
-    } else {
-        panic!("Verification failed! -- figure that out");
-    }
+    measure(|| {
+        if pk.key::<rsa_1024::RSA1024_PKCS1_v1_5_SHA256>().verify(&msg, (), &sig).is_ok() {
+            eprintln!("Verification succeeded!");
+        } else {
+            panic!("Verification failed! -- figure that out");
+        }
+    });
 }
 
 fn genuine_2048_key() -> RSAPrivateComponents<RSA2048> {
@@ -240,16 +231,22 @@ fn genuine_2048_key() -> RSAPrivateComponents<RSA2048> {
 /// the modulus width.
 fn bench_2048_keygen() {
     eprintln!("RSA-2048/Keygen");
-    let (pk, sk) = RSA2048::keygen(&mut DefaultRNG::default()).unwrap();
-    println!("{:x?}", pk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode());
-    println!("{}", sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode().len());
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        let (pk, sk) = RSA2048::keygen(&mut rng).unwrap();
+        println!("{:x?}", pk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode());
+        println!("{}", sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().encode().len());
+    });
 }
 
 fn bench_2048_sign() {
     eprintln!("RSA-2048/Sign");
     let sk = genuine_2048_key();
-    let sig = sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
-    println!("{:x?}", sig);
+    measure(|| {
+        let sig =
+            sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
+        println!("{:x?}", sig);
+    });
 }
 
 fn bench_2048_verify() {
@@ -258,11 +255,13 @@ fn bench_2048_verify() {
     let pk = RSAPublicComponents::<RSA2048>::new(sk.n(), 0x10001).unwrap();
     let sig = sk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
 
-    if pk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).is_ok() {
-        eprintln!("Verification succeeded!");
-    } else {
-        panic!("Verification failed! -- figure that out");
-    }
+    measure(|| {
+        if pk.key::<rsa_2048::RSA2048_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).is_ok() {
+            eprintln!("Verification succeeded!");
+        } else {
+            panic!("Verification failed! -- figure that out");
+        }
+    });
 }
 
 fn genuine_8192_key() -> RSAPrivateComponents<RSA8192> {
@@ -363,8 +362,11 @@ fn genuine_8192_key() -> RSAPrivateComponents<RSA8192> {
 fn bench_8192_sign() {
     eprintln!("RSA-8192/Sign");
     let sk = genuine_8192_key();
-    let sig = sk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
-    println!("{:x?}", sig);
+    measure(|| {
+        let sig =
+            sk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
+        println!("{:x?}", sig);
+    });
 }
 
 fn bench_8192_verify() {
@@ -373,11 +375,13 @@ fn bench_8192_verify() {
     let pk = RSAPublicComponents::<RSA8192>::new(sk.n(), 0x10001).unwrap();
     let sig = sk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().sign_deterministic(MSG, ()).unwrap();
 
-    if pk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).is_ok() {
-        eprintln!("Verification succeeded!");
-    } else {
-        panic!("Verification failed! -- figure that out");
-    }
+    measure(|| {
+        if pk.key::<rsa_8192::RSA8192_PKCS1_v1_5_SHA256>().verify(MSG, (), &sig).is_ok() {
+            eprintln!("Verification succeeded!");
+        } else {
+            panic!("Verification failed! -- figure that out");
+        }
+    });
 }
 
 /// The modulus of [`genuine_2048_key`], `p * q`, for the functions that measure a public-key
@@ -435,9 +439,12 @@ const N_8192: [u64; 128] = [
 fn bench_2048_rsasve_encaps() {
     eprintln!("RSA-2048/RSASVE encaps");
     let pk = rsa_2048::RSA2048KEMPublicKey::new(&N_2048, 0x10001).unwrap();
-    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
-    println!("{:x?}", ct);
-    println!("{}", ss.key_len());
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        let (ct, ss) = pk.encaps(&mut rng, RawSharedSecret).unwrap();
+        println!("{:x?}", ct);
+        println!("{}", ss.key_len());
+    });
 }
 
 /// RSASVE.RECOVER (SP 800-56B Rev. 2 §7.2.1.3): the same CRT exponentiation as signing, plus
@@ -450,8 +457,10 @@ fn bench_2048_rsasve_decaps() {
     .unwrap();
     let mut ct = [0x5Au8; rsa_2048::CT_LEN];
     ct[0] = 0x01; // well inside (1, n - 1)
-    let ss = sk.decaps(&ct, RawSharedSecret).unwrap();
-    println!("{}", ss.key_len());
+    measure(|| {
+        let ss = sk.decaps(&ct, RawSharedSecret).unwrap();
+        println!("{}", ss.key_len());
+    });
 }
 
 /// RSASVE.GENERATE (SP 800-56B Rev. 2 §7.2.1.2): the `nLen`-byte `Z`/`z` buffers and one
@@ -459,9 +468,12 @@ fn bench_2048_rsasve_decaps() {
 fn bench_8192_rsasve_encaps() {
     eprintln!("RSA-8192/RSASVE encaps");
     let pk = rsa_8192::RSA8192KEMPublicKey::new(&N_8192, 0x10001).unwrap();
-    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), RawSharedSecret).unwrap();
-    println!("{:x?}", ct);
-    println!("{}", ss.key_len());
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        let (ct, ss) = pk.encaps(&mut rng, RawSharedSecret).unwrap();
+        println!("{:x?}", ct);
+        println!("{}", ss.key_len());
+    });
 }
 
 /// RSASVE.RECOVER (SP 800-56B Rev. 2 §7.2.1.3): the same CRT exponentiation as signing, plus
@@ -474,8 +486,10 @@ fn bench_8192_rsasve_decaps() {
     .unwrap();
     let mut ct = [0x5Au8; rsa_8192::CT_LEN];
     ct[0] = 0x01; // well inside (1, n - 1)
-    let ss = sk.decaps(&ct, RawSharedSecret).unwrap();
-    println!("{}", ss.key_len());
+    measure(|| {
+        let ss = sk.decaps(&ct, RawSharedSecret).unwrap();
+        println!("{}", ss.key_len());
+    });
 }
 
 /// RSAES-OAEP encapsulation (RFC 8017 §7.1.1) with SHA-256: the EME-OAEP encoding and one
@@ -483,9 +497,12 @@ fn bench_8192_rsasve_decaps() {
 fn bench_2048_oaep_encaps() {
     eprintln!("RSA-2048/OAEP encaps");
     let pk = rsa_2048::RSA2048KEMPublicKey::new(&N_2048, 0x10001).unwrap();
-    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), OAEPParams::<SHA256>::new(b"")).unwrap();
-    println!("{:x?}", ct);
-    println!("{}", ss.key_len());
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        let (ct, ss) = pk.encaps(&mut rng, OAEPParams::<SHA256>::new(b"")).unwrap();
+        println!("{:x?}", ct);
+        println!("{}", ss.key_len());
+    });
 }
 
 /// RSAES-OAEP decapsulation (RFC 8017 §7.1.2) with SHA-256: the CRT exponentiation and the
@@ -499,8 +516,10 @@ fn bench_2048_oaep_decaps() {
     .unwrap();
     let mut ct = [0x5Au8; rsa_2048::CT_LEN];
     ct[0] = 0x01; // below n
-    let result = sk.decaps(&ct, OAEPParams::<SHA256>::new(b""));
-    println!("{}", result.is_err());
+    measure(|| {
+        let result = sk.decaps(&ct, OAEPParams::<SHA256>::new(b""));
+        println!("{}", result.is_err());
+    });
 }
 
 /// RSAES-OAEP encapsulation (RFC 8017 §7.1.1) with SHA-256: the EME-OAEP encoding and one
@@ -508,9 +527,12 @@ fn bench_2048_oaep_decaps() {
 fn bench_8192_oaep_encaps() {
     eprintln!("RSA-8192/OAEP encaps");
     let pk = rsa_8192::RSA8192KEMPublicKey::new(&N_8192, 0x10001).unwrap();
-    let (ct, ss) = pk.encaps(&mut DefaultRNG::default(), OAEPParams::<SHA256>::new(b"")).unwrap();
-    println!("{:x?}", ct);
-    println!("{}", ss.key_len());
+    let mut rng = DefaultRNG::default();
+    measure(|| {
+        let (ct, ss) = pk.encaps(&mut rng, OAEPParams::<SHA256>::new(b"")).unwrap();
+        println!("{:x?}", ct);
+        println!("{}", ss.key_len());
+    });
 }
 
 /// RSAES-OAEP decapsulation (RFC 8017 §7.1.2) with SHA-256: the CRT exponentiation and the
@@ -524,8 +546,10 @@ fn bench_8192_oaep_decaps() {
     .unwrap();
     let mut ct = [0x5Au8; rsa_8192::CT_LEN];
     ct[0] = 0x01; // below n
-    let result = sk.decaps(&ct, OAEPParams::<SHA256>::new(b""));
-    println!("{}", result.is_err());
+    measure(|| {
+        let result = sk.decaps(&ct, OAEPParams::<SHA256>::new(b""));
+        println!("{}", result.is_err());
+    });
 }
 
 fn main() {

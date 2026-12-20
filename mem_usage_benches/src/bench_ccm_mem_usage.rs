@@ -1,18 +1,6 @@
 //! The purpose of this binary is to perform a single run of the primitive under test so that
-//! its peak memory usage can be measured with:
-//!
-//! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_ccm_mem_usage > /dev/null
-//!
-//! ms_print massif.out.835000
-//! ```
-//!
-//! or, shoved all into one line:
-//!
-//! ```text
-//! clear; clear; valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_ccm_mem_usage > /dev/null; ms_print massif.out.*; rm massif.out.*
-//! ```
-//!
+//! the stack it uses can be measured with valgrind massif, as [`mem_usage_benches::measure`]
+//! describes: a figure is the peak of a run less the peak of a run with the argument `baseline`.
 //! Make sure you build in release mode!
 //!
 //! Note: print!() is used to force the compiler not to optimize away the actual code.
@@ -20,10 +8,10 @@
 //!
 //! # What it measures
 //!
-//! Peak stack from `ms_print`, `--heap=no --stacks=yes`, release, on x86-64, at
-//! `DATA_LEN = 16384` and `AAD_LEN = 64`; every bench processes the same `DATA_LEN` bytes.
-//! `bench_do_nothing`'s figure is the process's own start-up, below which nothing is visible; the
-//! frame is sized to clear it by a wide margin so the comparisons are legible:
+//! Each path's whole use of the stack at `DATA_LEN = 16384` and `AAD_LEN = 64`: the bench's
+//! body is what is measured, so the key, the RNG and the caller's message-sized arrays are in
+//! the figure. Every bench processes the same `DATA_LEN` bytes, and the comparison is of how
+//! many arrays of that length a path needs.
 
 #![allow(dead_code)]
 #![allow(unused_imports)]
@@ -40,16 +28,15 @@ use bouncycastle::rng::HashDRBG_SHA512;
 use bouncycastle::symmetric::aes::AES128Key;
 use bouncycastle::symmetric::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
 use bouncycastle::symmetric::modes::{CCM, CCM_Packet, CCMPacketDecryptor, CCMPacketEncryptor};
+use mem_usage_benches::measure::measure;
 
 /// The parameters the ACVP vectors and most protocols use: 12-byte nonce, 16-byte tag.
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 
-/// The adapters' frame: 16 KiB. Larger than any packet CCM was designed for, on purpose:
-/// massif reports a peak of about 7.7 KB for `bench_do_nothing` -- the process's own start-up --
-/// and anything that peaks below that is invisible, so at 4 KiB the direct and trait paths all
-/// read as "7.7 KB" and nothing can be compared. At 16 KiB every path clears that floor by a
-/// wide margin. The AAD capacity is a protocol-header-sized 64 bytes; no bench sends AAD.
+/// The adapters' frame: 16 KiB. Larger than any packet CCM was designed for, on purpose, so
+/// that the number of message-sized arrays a path holds is legible in its figure. The AAD
+/// capacity is a protocol-header-sized 64 bytes; no bench sends AAD.
 const DATA_LEN: usize = 16384;
 const AAD_LEN: usize = 64;
 const MESSAGE_LEN: usize = DATA_LEN;
@@ -143,12 +130,15 @@ fn print_struct_sizes() {
 fn bench_in_place_encrypt() {
     eprintln!("CCM::encrypt_detached_inplace_nonce, {MESSAGE_LEN} B");
 
-    let perm = perm();
-    let nonce = [0x24u8; NONCE_LEN];
-    let mut data = message();
-    let data = core::hint::black_box(&mut data);
-    let (_, tag) = Aes128CcmMode::encrypt_detached_inplace_nonce(&perm, &nonce, &[], data).unwrap();
-    print!("{:x?}", tag);
+    measure(|| {
+        let perm = perm();
+        let nonce = [0x24u8; NONCE_LEN];
+        let mut data = message();
+        let data = core::hint::black_box(&mut data);
+        let (_, tag) =
+            Aes128CcmMode::encrypt_detached_inplace_nonce(&perm, &nonce, &[], data).unwrap();
+        print!("{:x?}", tag);
+    });
 }
 
 /// The same message through the frame key's **streaming** encryptor: `create_encryptor` builds
@@ -160,19 +150,21 @@ fn bench_streaming_encrypt() {
         "CCMPacketEncryptor create_encryptor/do_encrypt_out/do_encrypt_final_detached_out, {MESSAGE_LEN} B in 1 KiB chunks"
     );
 
-    let k = frame_key();
-    let mut rng = HashDRBG_SHA512::new_from_os();
-    let plaintext = message();
-    let plaintext = core::hint::black_box(&plaintext);
-    let mut ciphertext = [0u8; MESSAGE_LEN];
-    let (_nonce, mut enc) = k.create_encryptor(&mut rng).unwrap();
-    let mut written = 0;
-    for chunk in plaintext.chunks(1024) {
-        written += enc.do_encrypt_out(chunk, &mut ciphertext[written..]).unwrap();
-    }
-    let mut last = [0u8; TAG_LEN];
-    let (_, tag) = enc.do_encrypt_final_detached_out(&mut last).unwrap();
-    print!("{:x?}", tag);
+    measure(|| {
+        let k = frame_key();
+        let mut rng = HashDRBG_SHA512::new_from_os();
+        let plaintext = message();
+        let plaintext = core::hint::black_box(&plaintext);
+        let mut ciphertext = [0u8; MESSAGE_LEN];
+        let (_nonce, mut enc) = k.create_encryptor(&mut rng).unwrap();
+        let mut written = 0;
+        for chunk in plaintext.chunks(1024) {
+            written += enc.do_encrypt_out(chunk, &mut ciphertext[written..]).unwrap();
+        }
+        let mut last = [0u8; TAG_LEN];
+        let (_, tag) = enc.do_encrypt_final_detached_out(&mut last).unwrap();
+        print!("{:x?}", tag);
+    });
 }
 
 /// The decrypting side of the same comparison, with the tag inline: the decryptor releases each
@@ -186,28 +178,30 @@ fn bench_streaming_decrypt() {
         "CCMPacketDecryptor create_decryptor/do_decrypt_out/do_decrypt_final, {MESSAGE_LEN} B in 1 KiB chunks"
     );
 
-    let k = frame_key();
-    let nonce = [0x24u8; NONCE_LEN];
-    let mut sealed = [0u8; MESSAGE_LEN + TAG_LEN];
-    sealed[..MESSAGE_LEN].fill(core::hint::black_box(0xA5));
-    let (_, tag) = Aes128CcmMode::encrypt_detached_inplace_nonce(
-        &perm(),
-        &nonce,
-        &[],
-        &mut sealed[..MESSAGE_LEN],
-    )
-    .unwrap();
-    sealed[MESSAGE_LEN..].copy_from_slice(&tag);
-    let sealed = core::hint::black_box(&sealed);
+    measure(|| {
+        let k = frame_key();
+        let nonce = [0x24u8; NONCE_LEN];
+        let mut sealed = [0u8; MESSAGE_LEN + TAG_LEN];
+        sealed[..MESSAGE_LEN].fill(core::hint::black_box(0xA5));
+        let (_, tag) = Aes128CcmMode::encrypt_detached_inplace_nonce(
+            &perm(),
+            &nonce,
+            &[],
+            &mut sealed[..MESSAGE_LEN],
+        )
+        .unwrap();
+        sealed[MESSAGE_LEN..].copy_from_slice(&tag);
+        let sealed = core::hint::black_box(&sealed);
 
-    let mut opened = [0u8; MESSAGE_LEN];
-    let mut dec = k.create_decryptor(&nonce);
-    let mut written = 0;
-    for chunk in sealed.chunks(1024) {
-        written += dec.do_decrypt_out(chunk, &mut opened[written..]).unwrap();
-    }
-    let m = dec.do_decrypt_final().unwrap().len();
-    print!("{}", written + m);
+        let mut opened = [0u8; MESSAGE_LEN];
+        let mut dec = k.create_decryptor(&nonce);
+        let mut written = 0;
+        for chunk in sealed.chunks(1024) {
+            written += dec.do_decrypt_out(chunk, &mut opened[written..]).unwrap();
+        }
+        let m = dec.do_decrypt_final().unwrap().len();
+        print!("{}", written + m);
+    });
 }
 
 /// The frame key's **one-shot**, written over its stream, into the caller's output buffer under
@@ -217,13 +211,16 @@ fn bench_streaming_decrypt() {
 fn bench_oneshot_encrypt_out_detached() {
     eprintln!("AES128Key<CCM_Packet>::encrypt_detached_out, {MESSAGE_LEN} B");
 
-    let k = frame_key();
-    let mut rng = HashDRBG_SHA512::new_from_os();
-    let plaintext = message();
-    let plaintext = core::hint::black_box(&plaintext);
-    let mut ciphertext = [0u8; MESSAGE_LEN];
-    let (_, _, tag) = k.encrypt_detached_out(&mut rng, &[], plaintext, &mut ciphertext).unwrap();
-    print!("{:x?}", tag);
+    measure(|| {
+        let k = frame_key();
+        let mut rng = HashDRBG_SHA512::new_from_os();
+        let plaintext = message();
+        let plaintext = core::hint::black_box(&plaintext);
+        let mut ciphertext = [0u8; MESSAGE_LEN];
+        let (_, _, tag) =
+            k.encrypt_detached_out(&mut rng, &[], plaintext, &mut ciphertext).unwrap();
+        print!("{:x?}", tag);
+    });
 }
 
 fn main() {

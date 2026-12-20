@@ -64,6 +64,8 @@ point that handles a secret, one size for each operation and form of the key, ch
 - **arm64's excess over x86-64 was a constant.** 1,376 to 1,440 bytes for every low-memory
   key operation, whatever the parameter set, so a quarter over a small x86-64 depth does not
   cover it: a constant sized on x86-64 alone adds it first, and says arm64 is unmeasured.
-- **Separate the bench's setup from the operation.** The memory bench runs each operation 64 kB
-  below its own frame and takes the padding off, since loading a key under its own wipe reached
-  deeper than the operation measured; massif needs `--peak-inaccuracy=0.0` for that to be exact.
+- **Separate the bench's setup from the operation.** The memory bench runs each operation below
+  padding (`mem_usage_benches/src/measure.rs`) and takes off the peak of a run with nothing under
+  it, since loading a key under its own wipe reached deeper than the operation measured; massif
+  needs `--peak-inaccuracy=0.0` for that to be exact. Padding below the bench function and taking
+  the padding's size off left that function's frame in every row: the keys it held, up to 8.5 kB.
