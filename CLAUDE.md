@@ -565,15 +565,18 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   resumed, resumed after a HelloRetryRequest and with a device's secrets, each with tickets, a key
   update and an exported key), every call searched for every secret of the key schedule, and one
   that seals or opens a record for the record's nonce and its key's limbs: the AEAD wipes its own
-  frames and the record layer its nonce. On x86-64 rustc 1.88, and not 1.100.0 or nightly, leaves
-  one differing byte after the server's ClientHello and Finished: a byte of a transcript hash, public,
-  flagged because the comparison takes a difference for public only in runs of four bytes. The script
-  allows it under 1.88 alone, reported, not failed (`TRANSCRIPT_BYTE` in `src/whole.rs`); any other
-  difference fails. arm64 last ran the check before the record layer wiped its nonce.
+  frames, the record layer its nonce, and a connection what its own frames leave under each
+  `process`, where a compiler can save a register the AEAD left a value in (rustc 1.88 on arm64
+  did), under a Finished and under a flight it starts. Each connection goes on to a key update by
+  the server, a request for the client's certificate, application data and closure each way, and
+  one handshake fails. Any difference between the two runs fails. arm64 has run the check with
+  the `process` wipe, at its size and at none, and not with the rows or the two wipes after it.
   The x25519, X25519MLKEM768 and ML-KEM groups' wipes are of `tls`'s own frames, X25519 and ML-KEM
   wiping their own. Re-measure
-  the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `NEW_STACK_WORDS` and
-  `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` in `tls/src/server.rs`
+  the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `PROCESS_STACK_WORDS` and
+  `START_FLIGHT_STACK_WORDS` in `tls/src/connection.rs` (the wipes under `process` with it at 0), `NEW_STACK_WORDS` and
+  `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` and `TICKET_STACK_WORDS` in
+  `tls/src/server.rs`
   and `SESSION_STACK_WORDS` in `tls/src/resumption.rs`.
 - `publish_doc_benches_to_ghpages.yaml`: builds rustdoc and runs `quality_stats.sh`; on `main` it also
   publishes docs and code stats to GitHub Pages (`https://bcgit.github.io/bc-rust/`). Its bench step is

@@ -36,9 +36,23 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
   table (`bench_tls_mem_usage`) after a merge.
 - **A record's residue fails the stack check.** The AEADs wipe their own frames, in
   `crypto/symmetric`, and the record layer holds its nonce in a `Secret`
-  (`tls/src/hazmat/record.rs`): the first nonce under a key is the IV. All that is allowed is
-  `TRANSCRIPT_BYTE` (`dev_scripts/tls_stack_harness/src/whole.rs`), one public byte in two
-  kinds of call under rustc 1.88 on x86-64: do not widen it.
+  (`tls/src/hazmat/record.rs`): the first nonce under a key is the IV. Neither reaches a
+  register: rustc 1.88 on arm64 saved one the tag check had left a value in to `process`'s
+  frame, after the AEAD's wipe. So `Connection::process` runs each step in a wiped frame
+  (`PROCESS_STACK_WORDS`), and nothing is allowed to differ. The wipe is sized by the residue
+  measured, not by the frames: a driver's `handle` frame alone is deeper. What it covers is
+  not only public: beside the transcript-hash byte the harness once allowed, a resuming
+  client's `step` leaves bytes of the resumption PSK there on x86-64 under all three
+  compilers, read out of the payload of `reading`, a `None`, by `self.reading.take()`.
+- **A wipe hides what the wipes around it leave.** One above masks those below: re-measure
+  `CLIENT_HELLO_STACK_WORDS` and the `suite.rs` and `group.rs` sizes with
+  `PROCESS_STACK_WORDS` at 0. One that follows masks one that is missing: the finished key
+  lay unwiped under `verify_peer_finished` until post-handshake authentication ran a Finished
+  with no step after it (`FINISHED_STACK_WORDS`). So the harness has a row for each entry
+  point (`send`, `recv_out`, `close`, `update_keys`, `request_client_authentication`, a
+  handshake that fails), not only for each message of a handshake. A dead frame's byte is
+  named by where it occurs in the harness's public image, not guessed: `STACK_DETAIL=1` says
+  of a run under four bytes whether it is a piece of what is public.
   The ML-KEM `*_STACK_WORDS` in `tls/src/group.rs` are of `tls`'s own frames, ML-KEM wiping
   its own: what sizes them is a share built by value, whose key is copied on the way out.
 - **An interoperation test that prints "skipped" passes, and cargo hides the print.** The OpenSSL

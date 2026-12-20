@@ -22,6 +22,7 @@ use crate::suite::Keys;
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 
 /// The least lengths of a configuration's [`ConnectionBuffers`], for the peer the
 /// configuration's `min_buffer_lens` was told of.
@@ -968,6 +969,24 @@ pub(crate) struct Connection<'b, D: Driver> {
     reading: Option<(Content, usize)>,
 }
 
+/// What the stack wipe overwrites after a step of [`Connection::process`], in 64-bit words:
+/// 1280 bytes below it, sized by what `dev_scripts/tls_stack_harness` finds there and not
+/// by the frames' depth. That is `step`, the record layer's frames and the top of the
+/// driver's `handle`, whose frame alone can be deeper (2840 bytes for the client under
+/// rustc 1.88 on x86-64, 3248 on arm64); what `handle` calls that derives a key wipes its
+/// own. The least the harness passes with, the wipe's margin taken out, is 768 bytes on
+/// x86-64 under rustc 1.88, over 512 and no more than 768 under 1.100, and 512 or less
+/// under 1.97 nightly. On arm64 under 1.88 it fails with none and passes with this, and
+/// the furthest word found ends 800 bytes down: the size is kept over a quarter more than
+/// that until the least is measured there.
+const PROCESS_STACK_WORDS: usize = 160;
+
+/// The same after [`Connection::start_flight`]: 960 bytes, the least 768 under rustc 1.88,
+/// 704 under 1.100 and none under 1.97 nightly (x86-64; arm64 is not measured). What is
+/// found there is public, in runs too short for the harness to take them for it: bytes of
+/// a transcript hash's state, and the first octets of the record the flight goes out in.
+const START_FLIGHT_STACK_WORDS: usize = 120;
+
 impl<'b, D: Driver> Connection<'b, D> {
     // Inlined, so that the driver is built in the connection and not moved into it.
     #[inline(always)]
@@ -1036,7 +1055,12 @@ impl<'b, D: Driver> Connection<'b, D> {
         if self.layer.outgoing_free() < OUTGOING_RESERVE {
             return Ok(Status::WantsWrite);
         }
-        self.step(rng).map_err(|error| self.fail(error))
+        // In a frame whose stack is overwritten afterwards: a register the record's AEAD
+        // left a value in can be saved to a frame of this crate after the AEAD has
+        // overwritten its own, and so can a word of the connection as it is read.
+        in_wiped_frame::<PROCESS_STACK_WORDS, _>(|| {
+            self.step(rng).map_err(|error| self.fail(error))
+        })
     }
 
     fn step(&mut self, rng: &mut dyn RNG) -> Result<Status, TLSError> {
@@ -1311,38 +1335,43 @@ impl<'b, D: Driver> Connection<'b, D> {
             return Err(TLSError::InvalidInput("a flight is still going"));
         }
         refusal(&self.driver)?;
-        // As for a flight that answers a message: a key that has not the flight's
-        // records left is changed first, or the flight is not begun. It is changed when
-        // `write` has refused nothing, so the room for its KeyUpdate is looked for here,
-        // before anything is written.
-        let room = self.messages.free().2.len();
-        let records = self.flight_records(room);
-        let keys = self.layer.keys.as_ref().ok_or(NO_KEYS)?.protection_ref();
-        if keys.write_key_is_short_of(records) {
-            let required = self.layer.record_len(handshake::HEADER_LEN + 1);
-            if required > self.layer.outgoing_free() {
-                return Err(TLSError::OutputTooShort { required });
+        // In a frame whose stack is overwritten afterwards, as in `process`: the driver
+        // writes the flight over a transcript's hash and the record layer seals it, and
+        // bytes of both are left.
+        in_wiped_frame::<START_FLIGHT_STACK_WORDS, _>(|| {
+            // As for a flight that answers a message: a key that has not the flight's
+            // records left is changed first, or the flight is not begun. It is changed when
+            // `write` has refused nothing, so the room for its KeyUpdate is looked for here,
+            // before anything is written.
+            let room = self.messages.free().2.len();
+            let records = self.flight_records(room);
+            let keys = self.layer.keys.as_ref().ok_or(NO_KEYS)?.protection_ref();
+            if keys.write_key_is_short_of(records) {
+                let required = self.layer.record_len(handshake::HEADER_LEN + 1);
+                if required > self.layer.outgoing_free() {
+                    return Err(TLSError::OutputTooShort { required });
+                }
             }
-        }
-        let (start, kept, free) = self.messages.free();
-        let written = write(&mut self.driver, &mut self.layer, kept, free);
-        let len = match written {
-            Ok(len) if len <= free.len() => len,
-            Ok(_) => {
-                free.fill(0);
-                return Err(TLSError::InvalidInput("a flight longer than its buffer"));
+            let (start, kept, free) = self.messages.free();
+            let written = write(&mut self.driver, &mut self.layer, kept, free);
+            let len = match written {
+                Ok(len) if len <= free.len() => len,
+                Ok(_) => {
+                    free.fill(0);
+                    return Err(TLSError::InvalidInput("a flight longer than its buffer"));
+                }
+                Err(error) => {
+                    free.fill(0);
+                    return Err(error);
+                }
+            };
+            self.change_write_key_short_of(records).map_err(|error| self.fail(error))?;
+            if len > 0 {
+                self.flight = Some((start, start + len));
+                self.send_flight().map_err(|error| self.fail(error))?;
             }
-            Err(error) => {
-                free.fill(0);
-                return Err(error);
-            }
-        };
-        self.change_write_key_short_of(records).map_err(|error| self.fail(error))?;
-        if len > 0 {
-            self.flight = Some((start, start + len));
-            self.send_flight().map_err(|error| self.fail(error))?;
-        }
-        Ok(())
+            Ok(())
+        })
     }
 
     /// The most records a flight of `len` octets goes in: [`send_flight`](Self::send_flight)

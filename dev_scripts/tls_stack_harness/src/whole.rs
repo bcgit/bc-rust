@@ -1,8 +1,9 @@
 //! Whole connections, a client's and a server's of this crate against each other, each call
 //! that handles a key run over a painted stack: the making of the client, by `new` and by
-//! `new_resuming`, every `process` of either end, `update_keys`, `session_out` and
-//! `export_keying_material_out`. The octets go between the two a record at a time, so that
-//! one call is one step of the handshake.
+//! `new_resuming`, every `process` of either end, `update_keys`, `session_out`,
+//! `export_keying_material_out`, `request_client_authentication`, `send`, `recv_out` and
+//! `close`. The octets go between the two a record at a time, so that one call is one step
+//! of the handshake.
 //!
 //! What is searched for is computed here, by a key schedule of this program's own (HMAC over
 //! the suite's hash, RFC 9846 Section 7.1) from the client's draws and what went over the
@@ -10,11 +11,13 @@
 //! exported keys are its own, and a session's record holds its ticket's key. Every stack is
 //! searched for every secret of its run, whichever step derived it.
 //!
-//! The phases of one run, under each suite: a full handshake with its tickets, a key update
-//! in both directions and an export; a handshake that resumes the first ticket's session; one
-//! that resumes the second's after a HelloRetryRequest, whose second ClientHello has a binder
-//! of its own; and a full handshake whose two ends have a device
-//! ([`bouncycastle_tls::device::HandshakeDevice`]) derive the traffic secrets.
+//! The phases of one run, under each suite: a full handshake with its tickets; a handshake
+//! that resumes the first ticket's session; one that resumes the second's after a
+//! HelloRetryRequest, whose second ClientHello has a binder of its own; a full handshake whose
+//! two ends have a device ([`bouncycastle_tls::device::HandshakeDevice`]) derive the traffic
+//! secrets; and one that fails, the record of the client's Finished changed on its way. Each of the first
+//! four goes on to a key update by each end, an export, a request for the client's
+//! certificate, which it has none of, application data each way and each end's closure.
 
 use super::*;
 use bouncycastle_core::key_material::KeyType;
@@ -39,8 +42,11 @@ use bouncycastle_tls::device::{DeviceHandle, HandshakeDevice, SuiteHash};
 use bouncycastle_tls::handshake::messages::{KeyUpdate, NewSessionTicket};
 use bouncycastle_tls::hazmat::record::RecordOpener;
 use bouncycastle_tls::resumption::{AESGCMTicketProtector, ClientSession, MAX_SESSION_LEN};
-use bouncycastle_tls::server::{ServerConfig, ServerConnection};
+use bouncycastle_tls::server::{
+    ClientAuthentication, ClientCertificate, ServerConfig, ServerConnection,
+};
 use bouncycastle_tls::shangmi;
+use bouncycastle_tls::verify::ClientCertificateVerifier;
 use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -54,6 +60,14 @@ struct Kdf {
     hash_len: usize,
     block_len: usize,
     hash: fn(&[&[u8]]) -> Vec<u8>,
+    /// The hash as it lies in memory with the octets given taken in.
+    state: fn(&[u8]) -> Vec<u8>,
+}
+
+fn state_of<H: Hash + Default>(data: &[u8]) -> Vec<u8> {
+    let mut hash = H::default();
+    hash.do_update(data);
+    memory_image(&hash)
 }
 
 fn hash_of<H: Hash + Default>(parts: &[&[u8]]) -> Vec<u8> {
@@ -69,9 +83,21 @@ fn hash_of<H: Hash + Default>(parts: &[&[u8]]) -> Vec<u8> {
 impl Kdf {
     fn of(hash: SuiteHash) -> Self {
         match hash {
-            SuiteHash::SHA256 => Kdf { hash_len: 32, block_len: 64, hash: hash_of::<SHA256> },
-            SuiteHash::SHA384 => Kdf { hash_len: 48, block_len: 128, hash: hash_of::<SHA384> },
-            SuiteHash::SM3 => Kdf { hash_len: 32, block_len: 64, hash: hash_of::<SM3> },
+            SuiteHash::SHA256 => Kdf {
+                hash_len: 32,
+                block_len: 64,
+                hash: hash_of::<SHA256>,
+                state: state_of::<SHA256>,
+            },
+            SuiteHash::SHA384 => Kdf {
+                hash_len: 48,
+                block_len: 128,
+                hash: hash_of::<SHA384>,
+                state: state_of::<SHA384>,
+            },
+            SuiteHash::SM3 => {
+                Kdf { hash_len: 32, block_len: 64, hash: hash_of::<SM3>, state: state_of::<SM3> }
+            }
         }
     }
 
@@ -137,6 +163,10 @@ enum Call {
     UpdateKeys,
     SessionOut,
     Export,
+    RequestAuthentication,
+    Send,
+    Recv,
+    Close,
 }
 
 /// One such call: whose it was, the record it was given, what the end then had to send,
@@ -211,22 +241,10 @@ struct Shadow<'a, K, const KEY_LEN: usize> {
     record_values: Values,
 }
 
-/// The kinds of call whose two runs differ in one byte under rustc 1.88.0 on x86-64, which
-/// is reported and does not fail where the check script says so (`STACK_TRANSCRIPT_BYTE`,
-/// which it sets for that compiler). The byte is of a transcript hash, which is public: after
-/// a Finished, one left in a slot the server then half overwrites with the suite's
-/// identifier; after a ClientHello, the last of the hash copied into what CertificateVerify
-/// signs, beside a one-byte tag. The comparison takes a difference for public only in runs
-/// of four bytes. Every other call, and these without the variable, fail on any difference.
-const TRANSCRIPT_BYTE: &[&str] =
-    &["server, process, of Finished", "server, process, of ClientHello"];
-
 /// A call as it is reported.
 struct Step {
     name: String,
     stack: Vec<u8>,
-    /// The name without the count of the calls of that name before it.
-    kind: String,
     /// The [`Direction::record_values`] of the keys it sealed or opened a record under: the
     /// AEAD is given each IV as a record's nonce, but for the sequence number in its last
     /// octets.
@@ -314,6 +332,8 @@ where
     fn transcript_hash(&mut self) -> Vec<u8> {
         let hash = self.kdf.hash(&self.transcript);
         self.public.push(hash.clone());
+        // What a connection's own hash of the transcript holds is of the messages alone.
+        self.public.push((self.kdf.state)(&self.transcript));
         hash
     }
 
@@ -490,10 +510,18 @@ where
             _ => {
                 self.transcript.extend_from_slice(encoded);
                 self.transcript_hash();
+                // A request after the handshake is answered with a Finished under the key
+                // of the client's traffic secret as it then is (Section 4.5).
+                if msg_type == HandshakeType::CERTIFICATE_REQUEST {
+                    let finished = kdf.secret(&self.client.secret, b"finished", &[]);
+                    self.value("client finished key after the handshake", &finished);
+                }
                 match msg_type {
                     HandshakeType::ENCRYPTED_EXTENSIONS => "EncryptedExtensions".into(),
                     HandshakeType::CERTIFICATE => "Certificate".into(),
                     HandshakeType::CERTIFICATE_VERIFY => "CertificateVerify".into(),
+                    HandshakeType::CERTIFICATE_REQUEST => "CertificateRequest".into(),
+                    HandshakeType::FINISHED => "Finished".into(),
                     other => format!("a handshake message of type {}", other.0),
                 }
             }
@@ -519,6 +547,10 @@ where
             Call::Session => "ClientSession::from_bytes".into(),
             Call::NewResuming => "ClientConnection::new_resuming".into(),
             Call::UpdateKeys => format!("{who}, update_keys"),
+            Call::RequestAuthentication => "server, request_client_authentication".into(),
+            Call::Send => format!("{who}, send"),
+            Call::Recv => format!("{who}, recv_out"),
+            Call::Close => format!("{who}, close"),
             Call::SessionOut => {
                 let psk = &self.ticket_psks[self.sessions_given];
                 assert!(event.gave.windows(psk.len()).any(|at| at == &psk[..]), "not its key");
@@ -530,11 +562,17 @@ where
                 format!("{who}, export_keying_material_out")
             }
             Call::Process => match &event.fed {
-                Some(record) => {
-                    let (held, under) = self.records[record].clone();
-                    self.record_values.extend(under);
-                    format!("{who}, process, of {held}")
-                }
+                Some(record) => match self.records.get(record).cloned() {
+                    Some((held, under)) => {
+                        self.record_values.extend(under);
+                        format!("{who}, process, of {held}")
+                    }
+                    // One that was changed on its way.
+                    None => {
+                        self.public.push(record.clone());
+                        format!("{who}, process, of a record that does not open")
+                    }
+                },
                 None => format!("{who}, process, again"),
             },
         };
@@ -545,6 +583,9 @@ where
 
 const EXPORT_LABEL: &[u8] = b"EXPORTER-stack-harness";
 const EXPORT_LEN: usize = 32;
+
+/// The length of the application data each end sends.
+const DATA_LEN: usize = 48;
 
 const X25519_ALONE: &[SupportedGroup] = &[SupportedGroup::X25519];
 const P256_ALONE: &[SupportedGroup] = &[SupportedGroup::Secp256r1];
@@ -715,6 +756,26 @@ impl HandshakeDevice for Device {
 /// the keys of the connection, and the two ends are this program's.
 struct Accepting(&'static [SignatureScheme]);
 
+impl ClientCertificateVerifier for Accepting {
+    fn supported_schemes(&self) -> &[SignatureScheme] {
+        self.0
+    }
+
+    fn verify_certificates(&self, _: &Certificate<'_>) -> Result<(), TLSError> {
+        Ok(())
+    }
+
+    fn verify_signature(
+        &self,
+        _: &[u8],
+        _: SignatureScheme,
+        _: &[u8],
+        _: &[u8],
+    ) -> Result<(), TLSError> {
+        Ok(())
+    }
+}
+
 impl ServerCertificateVerifier for Accepting {
     fn supported_schemes(&self) -> &[SignatureScheme] {
         self.0
@@ -804,8 +865,9 @@ impl Credentials {
 }
 
 /// What every `process` of `end` does with `input`, a record at a time, each call over a
-/// painted stack: returns what the end had to send. `on_session` is called when a ticket
-/// has come.
+/// painted stack, and every `recv_out` of what a record held: returns what the end had to
+/// send. `on_session` is called when a ticket has come. A `process` fails if `fails`, which
+/// is the end of it, and only then.
 #[allow(clippy::too_many_arguments)]
 fn take<E: Endpoint>(
     scan: &mut Scan,
@@ -814,6 +876,7 @@ fn take<E: Endpoint>(
     end: &mut E,
     rng: &mut dyn RNG,
     mut input: &[u8],
+    fails: bool,
     mut on_session: impl FnMut(&mut Scan, &mut Vec<Event>, &mut E),
 ) -> Vec<u8> {
     let mut out = Vec::new();
@@ -825,21 +888,43 @@ fn take<E: Endpoint>(
         assert_eq!(end.read_tls(record), len);
         let mut fed = Some(record.to_vec());
         loop {
-            let status = scan.run(|| end.process(&mut *rng)).expect("a handshake that fails");
+            let result = scan.run(|| end.process(&mut *rng));
             let wrote = flush(end);
             out.extend_from_slice(&wrote);
-            if status != Status::WantsRead || !wrote.is_empty() {
+            if result != Ok(Status::WantsRead) || !wrote.is_empty() {
                 let (fed, gave, stack) = (fed.take(), Vec::new(), scan.buf.clone());
                 events.push(Event { client, call: Call::Process, fed, wrote, gave, stack });
             }
+            let Ok(status) = result else {
+                assert!(fails && input.is_empty(), "a connection that fails");
+                return out;
+            };
             match status {
-                Status::WantsRead => break,
+                Status::WantsRead | Status::PeerClosed => break,
                 Status::SessionReceived => on_session(scan, events, end),
-                Status::Data => while end.recv_out(&mut data) != 0 {},
+                Status::Data => {
+                    // The last of them gives nothing, and is a call as the others are.
+                    loop {
+                        let taken = scan.run(|| end.recv_out(&mut data));
+                        let (wrote, gave, stack) = (Vec::new(), Vec::new(), scan.buf.clone());
+                        events.push(Event {
+                            client,
+                            call: Call::Recv,
+                            fed: None,
+                            wrote,
+                            gave,
+                            stack,
+                        });
+                        if taken == 0 {
+                            break;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
     }
+    assert!(!fails, "a connection that does not fail");
     out
 }
 
@@ -866,6 +951,8 @@ struct Phase<'c> {
     retry_share: Option<&'c Share>,
     /// Whether the two ends have a device derive their secrets.
     device: bool,
+    /// Whether the client's Finished is changed on its way, which ends the connection.
+    fails: bool,
 }
 
 /// The shared secret a client whose share is of `draw` has with `server_share`.
@@ -917,7 +1004,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             let config = ClientConfig::new(HOST, &verifier).unwrap();
             config.with_groups(X25519_ALONE, X25519_ALONE).unwrap()
         };
-        config.with_cipher_suites(&suites).unwrap()
+        config.with_cipher_suites(&suites).unwrap().with_post_handshake_auth(true)
     };
     let server = || {
         let config = if is_shangmi {
@@ -925,7 +1012,8 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
         } else {
             ServerConfig::new(&own).unwrap().with_groups(X25519_ALONE).unwrap()
         };
-        config.with_cipher_suites(&suites).unwrap()
+        let config = config.with_cipher_suites(&suites).unwrap();
+        config.with_client_certificate_on_request(&verifier).unwrap()
     };
     let (resuming_client, resuming_server) =
         (client().with_resumption(&clock), server().with_tickets(&protector, &clock));
@@ -947,6 +1035,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             shares: &shares,
             retry_share: None,
             device: false,
+            fails: false,
         },
         Phase {
             name: "a resumed handshake",
@@ -956,6 +1045,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             shares: &shares,
             retry_share: None,
             device: false,
+            fails: false,
         },
     ];
     if !is_shangmi {
@@ -970,6 +1060,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             shares: &shares,
             retry_share: Some(&retry_share),
             device: false,
+            fails: false,
         });
     }
     phases.push(Phase {
@@ -980,14 +1071,27 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
         shares: &shares,
         retry_share: None,
         device: true,
+        fails: false,
+    });
+    phases.push(Phase {
+        name: "a full handshake that fails",
+        client: &resuming_client,
+        server: &resuming_server,
+        resumes: None,
+        shares: &shares,
+        retry_share: None,
+        device: false,
+        fails: true,
     });
 
     // Everything a measured call is given is at one address in both runs.
     let client_buffers = [buffer(17000), buffer(17000), buffer(32768)];
     let server_buffers = [buffer(17000), buffer(17000), buffer(32768)];
     let (session_in, session_out) = (buffer(MAX_SESSION_LEN), buffer(MAX_SESSION_LEN));
+    let sent = buffer(DATA_LEN);
     let mut client_rng = Box::new(FixedSeedRNG::new([0u8; CONNECTION_SEED_LEN]));
     let mut server_rng = Box::new(FixedSeedRNG::new([0u8; CONNECTION_SEED_LEN]));
+    let mut request_rng = Box::new(FixedSeedRNG::new([0u8; CONNECTION_SEED_LEN]));
     let mut client_slot = zeroed_slot::<ClientConnection<'_, '_>>();
     let mut server_slot = zeroed_slot::<ServerConnection<'_, '_>>();
     let mut exported = Box::new(KeyMaterial::<EXPORT_LEN>::new());
@@ -1020,6 +1124,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             server_device.reset(&seed_of("server's device"));
             *client_rng = FixedSeedRNG::new(seed);
             *server_rng = FixedSeedRNG::new(seed_of("server"));
+            *request_rng = FixedSeedRNG::new(seed_of("server's request"));
             // SAFETY: the buffers are live allocations, and the connections that borrowed
             // them in the phase before have been dropped.
             let lend = |buffers: &[*mut [u8]; 3]| unsafe {
@@ -1077,98 +1182,217 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                 })
                 .collect();
             events.last_mut().unwrap().wrote = to_server.clone();
+            let called = |scan: &Scan, client: bool, call: Call, wrote: &[u8]| Event {
+                client,
+                call,
+                fed: None,
+                wrote: wrote.to_vec(),
+                gave: Vec::new(),
+                stack: scan.buf.clone(),
+            };
 
-            // The octets go between the two until neither has any to send.
-            let mut exchange = |scan: &mut Scan,
-                                events: &mut Vec<Event>,
-                                client: &mut ClientConnection<'_, '_>,
-                                server: &mut ServerConnection<'_, '_>,
-                                mut to_server: Vec<u8>| {
-                while !to_server.is_empty() {
-                    let to_client = take(
+            if phase.fails {
+                // The server's `process` of a Finished whose record does not open, and the
+                // client's of the alert that ends the connection with.
+                let (server_rng, client_rng) = (&mut *server_rng, &mut *client_rng);
+                let flight = take(
+                    scan,
+                    &mut events,
+                    false,
+                    server,
+                    server_rng,
+                    &to_server,
+                    false,
+                    |_, _, _| {},
+                );
+                let mut answer =
+                    take(scan, &mut events, true, client, client_rng, &flight, false, |_, _, _| {});
+                *answer.last_mut().unwrap() ^= 1;
+                let alert =
+                    take(scan, &mut events, false, server, server_rng, &answer, true, |_, _, _| {});
+                let none =
+                    take(scan, &mut events, true, client, client_rng, &alert, true, |_, _, _| {});
+                assert!(none.is_empty() && !alert.is_empty(), "no alert");
+            } else {
+                // The octets go between the two until neither has any to send.
+                let mut exchange = |scan: &mut Scan,
+                                    events: &mut Vec<Event>,
+                                    client: &mut ClientConnection<'_, '_>,
+                                    server: &mut ServerConnection<'_, '_>,
+                                    mut to_server: Vec<u8>| {
+                    while !to_server.is_empty() {
+                        let to_client = take(
+                            scan,
+                            events,
+                            false,
+                            server,
+                            &mut *server_rng,
+                            &to_server,
+                            false,
+                            |_, _, _| {},
+                        );
+                        to_server = take(
+                            scan,
+                            events,
+                            true,
+                            client,
+                            &mut *client_rng,
+                            &to_client,
+                            false,
+                            |scan, events, client: &mut ClientConnection<'_, '_>| loop {
+                                // SAFETY: a live allocation that nothing else borrows.
+                                let out = unsafe { &mut *session_out };
+                                let n = scan.run(|| client.session_out(out)).unwrap();
+                                if n == 0 {
+                                    break;
+                                }
+                                sessions.push(out[..n].to_vec());
+                                events.push(Event {
+                                    client: true,
+                                    call: Call::SessionOut,
+                                    fed: None,
+                                    wrote: Vec::new(),
+                                    gave: out[..n].to_vec(),
+                                    stack: scan.buf.clone(),
+                                });
+                            },
+                        );
+                    }
+                };
+                exchange(scan, &mut events, client, server, std::mem::take(&mut to_server));
+                assert!(!client.is_handshaking() && !server.is_handshaking(), "no connection");
+                assert_eq!(client.is_resumed(), phase.resumes.is_some(), "not as it was to be");
+                assert_eq!(server.is_resumed(), phase.resumes.is_some(), "not as it was to be");
+
+                // A key update that asks for the server's: both keys of both ends.
+                scan.run(|| client.update_keys(KeyUpdate::Requested)).unwrap();
+                let wrote = flush(client);
+                events.push(called(scan, true, Call::UpdateKeys, &wrote));
+                exchange(scan, &mut events, client, server, wrote);
+
+                // An exported key of each end.
+                for is_client in [true, false] {
+                    let n = if is_client {
+                        scan.run(|| {
+                            client.export_keying_material_out(
+                                EXPORT_LABEL,
+                                &[],
+                                EXPORT_LEN,
+                                &mut *exported,
+                            )
+                        })
+                    } else {
+                        scan.run(|| {
+                            server.export_keying_material_out(
+                                EXPORT_LABEL,
+                                &[],
+                                EXPORT_LEN,
+                                &mut *exported,
+                            )
+                        })
+                    };
+                    assert_eq!(n, Ok(EXPORT_LEN));
+                    events.push(Event {
+                        client: is_client,
+                        call: Call::Export,
+                        fed: None,
+                        wrote: Vec::new(),
+                        gave: exported.ref_to_bytes().to_vec(),
+                        stack: scan.buf.clone(),
+                    });
+                }
+
+                // What one end sent, given to the other: a client's answer goes back to
+                // the server.
+                let (server_rng, client_rng) = (&mut *server_rng, &mut *client_rng);
+                let mut deliver = |scan: &mut Scan,
+                                   events: &mut Vec<Event>,
+                                   client: &mut ClientConnection<'_, '_>,
+                                   server: &mut ServerConnection<'_, '_>,
+                                   from_client: bool,
+                                   wrote: &[u8]| {
+                    let mut to_server = wrote.to_vec();
+                    if !from_client {
+                        to_server = take(
+                            scan,
+                            events,
+                            true,
+                            client,
+                            client_rng,
+                            wrote,
+                            false,
+                            |_, _, _| {},
+                        );
+                    }
+                    let none = take(
                         scan,
                         events,
                         false,
                         server,
-                        &mut *server_rng,
+                        server_rng,
                         &to_server,
+                        false,
                         |_, _, _| {},
                     );
-                    to_server = take(
-                        scan,
-                        events,
-                        true,
-                        client,
-                        &mut *client_rng,
-                        &to_client,
-                        |scan, events, client: &mut ClientConnection<'_, '_>| loop {
-                            // SAFETY: a live allocation that nothing else borrows.
-                            let out = unsafe { &mut *session_out };
-                            let n = scan.run(|| client.session_out(out)).unwrap();
-                            if n == 0 {
-                                break;
-                            }
-                            sessions.push(out[..n].to_vec());
-                            events.push(Event {
-                                client: true,
-                                call: Call::SessionOut,
-                                fed: None,
-                                wrote: Vec::new(),
-                                gave: out[..n].to_vec(),
-                                stack: scan.buf.clone(),
-                            });
-                        },
-                    );
-                }
-            };
-            exchange(scan, &mut events, client, server, std::mem::take(&mut to_server));
-            assert!(!client.is_handshaking() && !server.is_handshaking(), "no connection");
-            assert_eq!(client.is_resumed(), phase.resumes.is_some(), "not as it was to be");
-            assert_eq!(server.is_resumed(), phase.resumes.is_some(), "not as it was to be");
-
-            // A key update that asks for the server's: both keys of both ends.
-            scan.run(|| client.update_keys(KeyUpdate::Requested)).unwrap();
-            let wrote = flush(client);
-            events.push(Event {
-                client: true,
-                call: Call::UpdateKeys,
-                fed: None,
-                wrote: wrote.clone(),
-                gave: Vec::new(),
-                stack: scan.buf.clone(),
-            });
-            exchange(scan, &mut events, client, server, wrote);
-
-            // An exported key of each end.
-            for is_client in [true, false] {
-                let n = if is_client {
-                    scan.run(|| {
-                        client.export_keying_material_out(
-                            EXPORT_LABEL,
-                            &[],
-                            EXPORT_LEN,
-                            &mut *exported,
-                        )
-                    })
-                } else {
-                    scan.run(|| {
-                        server.export_keying_material_out(
-                            EXPORT_LABEL,
-                            &[],
-                            EXPORT_LEN,
-                            &mut *exported,
-                        )
-                    })
+                    assert!(none.is_empty(), "an answer to an answer");
                 };
-                assert_eq!(n, Ok(EXPORT_LEN));
-                events.push(Event {
-                    client: is_client,
-                    call: Call::Export,
-                    fed: None,
-                    wrote: Vec::new(),
-                    gave: exported.ref_to_bytes().to_vec(),
-                    stack: scan.buf.clone(),
-                });
+
+                // A key update of the server's, which asks for none.
+                scan.run(|| server.update_keys(KeyUpdate::NotRequested)).unwrap();
+                let wrote = flush(server);
+                events.push(called(scan, false, Call::UpdateKeys, &wrote));
+                deliver(scan, &mut events, client, server, false, &wrote);
+
+                // A request for the client's certificate, which it has none of.
+                scan.run(|| {
+                    server.request_client_authentication(
+                        ClientCertificate::Requested,
+                        &mut *request_rng,
+                    )
+                })
+                .unwrap();
+                let wrote = flush(server);
+                events.push(called(scan, false, Call::RequestAuthentication, &wrote));
+                deliver(scan, &mut events, client, server, false, &wrote);
+                assert_eq!(server.client_authentication(), Some(ClientAuthentication::Declined));
+
+                // Application data each way, and then each end's closure.
+                for call in [Call::Send, Call::Close] {
+                    for from_client in [true, false] {
+                        let who = if from_client { "client" } else { "server" };
+                        let label = format!("{suite_name} {} data {who} {attempt}", phase.name);
+                        // SAFETY: a live allocation that nothing else borrows.
+                        let data = unsafe { &mut *sent };
+                        data.copy_from_slice(&bytes_of(&label, DATA_LEN));
+                        let data = &*data;
+                        let wrote = match (call == Call::Send, from_client) {
+                            (true, true) => {
+                                assert_eq!(scan.run(|| client.send(data)), Ok(DATA_LEN));
+                                flush(client)
+                            }
+                            (true, false) => {
+                                assert_eq!(scan.run(|| server.send(data)), Ok(DATA_LEN));
+                                flush(server)
+                            }
+                            (false, true) => {
+                                scan.run(|| client.close()).unwrap();
+                                flush(client)
+                            }
+                            (false, false) => {
+                                scan.run(|| server.close()).unwrap();
+                                flush(server)
+                            }
+                        };
+                        if call == Call::Send {
+                            values.push((
+                                format!("{}: the {who}'s application data", phase.name),
+                                data.to_vec(),
+                            ));
+                        }
+                        events.push(called(scan, from_client, call, &wrote));
+                        deliver(scan, &mut events, client, server, from_client, &wrote);
+                    }
+                }
             }
             *client_slot = None;
             *server_slot = None;
@@ -1206,9 +1430,9 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             session_keys.extend(shadow.ticket_psks);
             values.extend(shadow.values);
             public.extend(shadow.public);
-            for (event, (kind, name, record_values)) in events.into_iter().zip(names) {
+            for (event, (_, name, record_values)) in events.into_iter().zip(names) {
                 let name = format!("{suite_name}, {}: {name}", phase.name);
-                steps.push(Step { name, kind, stack: event.stack, record_values });
+                steps.push(Step { name, stack: event.stack, record_values });
             }
         }
         let lens = |public: &[Vec<u8>]| public.iter().map(Vec::len).collect::<Vec<_>>();
@@ -1222,7 +1446,6 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
     for step in 0..runs[0].0.len() {
         let name = &runs[0].0[step].name;
         assert_eq!(*name, runs[1].0[step].name, "the two runs are not the same steps");
-        let kind = &runs[0].0[step].kind;
         for (steps, values, _) in &runs {
             let step = &steps[step];
             let of_record =
@@ -1240,9 +1463,6 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             }
         }
         scan.before.copy_from_slice(&runs[0].0[step].stack);
-        let allowed = std::env::var_os("STACK_TRANSCRIPT_BYTE").is_some();
-        scan.known_bytes = usize::from(allowed && TRANSCRIPT_BYTE.contains(&kind.as_str()));
         scan.same(name, &public_before, &public);
-        scan.known_bytes = 0;
     }
 }

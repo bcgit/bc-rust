@@ -502,6 +502,11 @@ const START_APPLICATION_UNDER_STACK_WORDS: usize = 352;
 /// The end of the handshake: 2816 bytes, the least 2176.
 const FINISH_HANDSHAKE_STACK_WORDS: usize = 352;
 
+/// A Finished, checked or written: 1856 bytes, the least 1472 (x86-64, rustc 1.100; 768
+/// under 1.88 and 1.97 nightly; arm64 is not measured). In the handshake the wipes that follow reach it; a
+/// Finished after the handshake has none to follow.
+const FINISHED_STACK_WORDS: usize = 232;
+
 /// An exported key: 512 bytes, the least 320.
 const EXPORT_STACK_WORDS: usize = 64;
 
@@ -579,7 +584,10 @@ where
         transcript_hash: &[u8],
         verify_data: &[u8],
     ) -> Result<(), TLSError> {
-        self.read_secret.as_ref().ok_or(NO_KEYS)?.verify_finished(transcript_hash, verify_data)
+        // In a wiped frame, as in `start_handshake`: the finished key is derived here.
+        in_wiped_frame::<FINISHED_STACK_WORDS, _>(|| {
+            self.read_secret.as_ref().ok_or(NO_KEYS)?.verify_finished(transcript_hash, verify_data)
+        })
     }
 
     fn own_finished_out(
@@ -588,10 +596,13 @@ where
         out: &mut [u8; MAX_HASH_LEN],
     ) -> Result<usize, TLSError> {
         out.fill(0);
-        let secret = self.write_secret.as_ref().ok_or(NO_KEYS)?;
-        let verify_data = secret.finished_verify_data::<HASH_LEN>(transcript_hash)?;
-        out.get_mut(..HASH_LEN).ok_or(NO_KEYS)?.copy_from_slice(&verify_data);
-        Ok(HASH_LEN)
+        // In a wiped frame, as in `verify_peer_finished`.
+        in_wiped_frame::<FINISHED_STACK_WORDS, _>(|| {
+            let secret = self.write_secret.as_ref().ok_or(NO_KEYS)?;
+            let verify_data = secret.finished_verify_data::<HASH_LEN>(transcript_hash)?;
+            out.get_mut(..HASH_LEN).ok_or(NO_KEYS)?.copy_from_slice(&verify_data);
+            Ok(HASH_LEN)
+        })
     }
 
     fn start_application(&mut self, transcript_hash: &[u8]) -> Result<(), TLSError> {

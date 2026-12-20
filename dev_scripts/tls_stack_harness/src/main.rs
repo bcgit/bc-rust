@@ -27,23 +27,23 @@
 //! Each operation is also run twice, at the same addresses, over different secrets (two draws
 //! of the RNG), and the two copies compared: but for what the operation hands out, they must
 //! be the same. A whole connection's call that seals or opens a record is searched for the
-//! record's nonce and the limbs of its key as well, the AEAD wiping its own frames. One byte
-//! of difference is reported and does not fail for the kinds of call in
-//! [`whole::TRANSCRIPT_BYTE`]; any other difference fails.
+//! record's nonce and the limbs of its key as well, the AEAD wiping its own frames.
 //!
-//! Not run: the sending and receiving of application data, a client's authentication,
-//! authentication after the handshake and a handshake that fails.
+//! Not run: a client's authentication with a certificate, in the handshake or after it, a
+//! handshake that fails anywhere but at the record of the client's Finished, `end_of_input`,
+//! and a key update or a flight that waits for room.
 //!
 //! Each operation runs with the callee- and caller-saved registers zero ([`scrubbed`]). With
 //! `STACK_DETAIL` set, each finding is also printed with how far below the call it lies
-//! (negative above it, in this program's frames), which is what a wipe is sized from.
+//! (negative above it, in this program's frames), which is what a wipe is sized from, and a
+//! differing run too short to be taken for public with whether it is a piece of what is.
 //!
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of a key left in
 //! a frame must be found, and copies of two keys must differ.
 //!
 //!   target/release/tls_stack_harness
 //!
-//! One line per operation, `ok`, `FAIL` or `left`; the exit status is 1 if anything failed.
+//! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
 use bouncycastle_core::symmetric_key::{AEADInPlaceEncryptionKey, FromKeyMaterial};
@@ -175,14 +175,11 @@ struct Scan {
     buf: Vec<u8>,
     before: Vec<u8>,
     failures: usize,
-    /// How many bytes [`Self::same`] reports without failing the check: for a kind of call
-    /// known and documented to leave them.
-    known_bytes: usize,
 }
 
 impl Scan {
     fn new() -> Self {
-        Self { buf: vec![0u8; DEPTH], before: vec![0u8; DEPTH], failures: 0, known_bytes: 0 }
+        Self { buf: vec![0u8; DEPTH], before: vec![0u8; DEPTH], failures: 0 }
     }
 
     /// Paints, runs `f` and copies the stack out. What `f` returns comes back by value. Run with
@@ -331,6 +328,17 @@ impl Scan {
                         &self.before[from..to.max(from + 8)],
                         &self.buf[from..to.max(from + 8)]
                     );
+                    // A run too short to be taken for public may still be a piece of it.
+                    let (was, is) = (&self.before[i..deep_end], &self.buf[i..deep_end]);
+                    let places = (0..=public.len().saturating_sub(is.len()))
+                        .filter(|&at| public[at..].starts_with(is))
+                        .filter(|&at| public_before[at..].starts_with(was))
+                        .count();
+                    if places > 0 {
+                        println!(
+                            "       which are in what is public of each run, at {places} places"
+                        );
+                    }
                 }
                 count += deep_end - i;
                 furthest = furthest.max((DEPTH - i).saturating_sub(PAD));
@@ -349,15 +357,11 @@ impl Scan {
         match self.differences(public_before, public) {
             (0, _) => println!("ok   {operation}: the same stack over different secrets"),
             (count, furthest) => {
-                let known = count <= self.known_bytes;
                 println!(
-                    "{} {operation}: {count} bytes of stack differ with the secrets, the \
-                     furthest {furthest} bytes below the call",
-                    if known { "left" } else { "FAIL" }
+                    "FAIL {operation}: {count} bytes of stack differ with the secrets, the \
+                     furthest {furthest} bytes below the call"
                 );
-                if !known {
-                    self.failures += 1;
-                }
+                self.failures += 1;
             }
         }
     }

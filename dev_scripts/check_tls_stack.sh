@@ -17,11 +17,15 @@
 #
 # Whole connections follow, a client's and a server's against each other under each suite: a
 # full handshake, a resumed one, one resumed after a HelloRetryRequest and one whose ends have a
-# device derive their secrets, each with its tickets and sessions, a key update of both
-# directions and an exported key. Every call of either end is run over a painted stack, which
-# is searched for every secret of the connection: the pre-shared keys, the binder key, the
-# Early, Handshake and Main Secrets, the traffic secrets with their keys and IVs, the exporter
-# and resumption secrets and the private keys of the credentials.
+# device derive their secrets, each with its tickets and sessions, a key update by each end,
+# an exported key, a request for the client's certificate after the handshake, which it
+# declines, application data sent and received each way and each end's closure; and a
+# handshake that fails, the record of the client's Finished changed on its way, so that it
+# does not open (the Finished itself is not reached). Every call of either end is
+# run over a painted stack, which is searched for every secret of the connection: the
+# pre-shared keys, the binder key, the Early, Handshake and Main Secrets, the traffic secrets
+# with their keys and IVs, the finished keys, the exporter and resumption secrets, the
+# application data and the private keys of the credentials.
 #
 # Each operation is also run twice at the same addresses over different secrets (two draws of
 # the RNG), and the two copies of the stack compared: but for the shares, they must be the same,
@@ -29,13 +33,9 @@
 # intermediates, which the search has no name for.
 #
 # A call that seals or opens a record is searched for the record's nonce and the limbs of its
-# key as well: the AEAD wipes its own frames, and the record layer its nonce. On x86-64 rustc
-# 1.88 leaves one byte that differs between the two runs after the server's ClientHello and
-# Finished: a byte of a transcript hash, which is public, and which the comparison flags only
-# because it takes a difference for public in runs of four bytes. Under that compiler it is
-# reported (`left`) and does not fail (TRANSCRIPT_BYTE in src/whole.rs); under any other, and
-# for any other difference, it fails. arm64 last ran this check before the record
-# layer wiped its nonce.
+# key as well: the AEAD wipes its own frames, the record layer its nonce, and a
+# connection the frames of this crate under each `process`, each Finished it checks or writes
+# and each request for a certificate.
 #
 # Controls: nothing run must leave nothing and the same stack twice, and a copy of a key left
 # in a frame must be found by the search and by the comparison, so that a check that finds
@@ -46,9 +46,12 @@
 # Linux, and CI runs this on x86-64 and arm64 Linux (.github/workflows/tls-stack.yml). A pass
 # says nothing of another target or another compiler, and nothing of a debug build, whose frames
 # are larger and are not covered. It does not look at registers, at the heap, or at what a caller
-# does with a share or a secret it was returned. Not run: the sending and receiving of
-# application data, a client's authentication, authentication after the handshake and a
-# handshake that fails.
+# does with a share or a secret it was returned. Not run: a client's authentication with a
+# certificate, in the handshake or after it, so that the client's signing key under `process`
+# rests on the signature's own wipes (the two runs' transcripts must be of one length, and an
+# ECDSA signature's varies); a handshake that fails anywhere but at the record of the client's
+# Finished, a Finished that does not verify among them; `end_of_input`; and a key update or
+# a flight that waits for room.
 #
 #   ./dev_scripts/check_tls_stack.sh
 set -euo pipefail
@@ -57,8 +60,5 @@ cd "$(dirname "$0")/tls_stack_harness"
 
 # Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
 rm -rf target
-case "$(rustc --version)" in
-"rustc 1.88."*) export STACK_TRANSCRIPT_BYTE=1 ;;
-esac
 cargo build --release --target-dir target
 target/release/tls_stack_harness

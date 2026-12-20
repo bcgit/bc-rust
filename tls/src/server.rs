@@ -1268,35 +1268,38 @@ impl Handshake<'_> {
         // "ticket_nonce: A per-ticket value that is unique across all tickets issued on
         // this connection": the ticket's number.
         for nonce in 0..config.ticket_count {
-            // "The server MUST generate a fresh value for each ticket it sends".
-            let mut age_add = [0u8; 4];
-            rng.next_bytes_out(&mut age_add)
-                .ok()
-                .filter(|n| *n == age_add.len())
-                .ok_or(TLSError::KeyExchange("the RNG failed"))?;
-            let age_add = u32::from_be_bytes(age_add);
-            let state = TicketState {
-                suite,
-                hash,
-                psk: keys.protection_ref().ticket_psk(&[nonce])?,
-                issued_at: now,
-                authenticated_at,
-                lifetime,
-                age_add,
-                name,
-            };
-            // The state has the ticket's key in it, and is cleared when it has been sealed.
-            let mut encoded = Secret::<[u8; MAX_TICKET_STATE_LEN]>::new();
-            let len = state.encode_out(&mut encoded)?;
-            // A protector with no ticket to give is as one whose ticket does not fit:
-            // what was written of the message is taken back.
-            let written =
-                NewSessionTicket::write_with(&mut writer, lifetime, age_add, &[nonce], |out| {
+            // In a frame whose stack is overwritten afterwards, as a client's taking of a
+            // session is: the ticket's key is derived in it and returned by value.
+            let written = in_wiped_frame::<TICKET_STACK_WORDS, _>(|| {
+                // "The server MUST generate a fresh value for each ticket it sends".
+                let mut age_add = [0u8; 4];
+                rng.next_bytes_out(&mut age_add)
+                    .ok()
+                    .filter(|n| *n == age_add.len())
+                    .ok_or(TLSError::KeyExchange("the RNG failed"))?;
+                let age_add = u32::from_be_bytes(age_add);
+                let state = TicketState {
+                    suite,
+                    hash,
+                    psk: keys.protection_ref().ticket_psk(&[nonce])?,
+                    issued_at: now,
+                    authenticated_at,
+                    lifetime,
+                    age_add,
+                    name,
+                };
+                // The state has the ticket's key in it, and is cleared when it has been sealed.
+                let mut encoded = Secret::<[u8; MAX_TICKET_STATE_LEN]>::new();
+                let len = state.encode_out(&mut encoded)?;
+                // A protector with no ticket to give is as one whose ticket does not fit:
+                // what was written of the message is taken back.
+                Ok(NewSessionTicket::write_with(&mut writer, lifetime, age_add, &[nonce], |out| {
                     tickets
                         .protector
                         .seal_out(rng, &encoded[..len], out)?
                         .ok_or(TLSError::OutputTooShort { required: 0 })
-                });
+                }))
+            })?;
             match written {
                 Ok(()) => {}
                 // The ticket does not fit or is not to be had, and nor will the next.
@@ -1573,6 +1576,13 @@ impl<'c> Handshake<'c> {
 /// bytes. The least that `dev_scripts/tls_stack_harness` passes with, the wipe's margin
 /// taken out, is 5760 bytes (x86-64 release builds by rustc 1.88, 1.100 and 1.97 nightly).
 const CLIENT_HELLO_STACK_WORDS: usize = 928;
+
+/// The same after a ticket is made, its key derived and its state sealed: 1280 bytes, the
+/// size a client's taking of a session, the same derivation, is wiped with. The harness finds
+/// nothing there without it (x86-64, rustc 1.88, 1.100 and 1.97 nightly, the wipe under
+/// `process` taken out as well; arm64 is not measured): the sealing overwrites what the
+/// derivation left, and the wipe is so that a ticket's key does not rest on that.
+const TICKET_STACK_WORDS: usize = 160;
 
 impl Driver for Handshake<'_> {
     fn handle(
