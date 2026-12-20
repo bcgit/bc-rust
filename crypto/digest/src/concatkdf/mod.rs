@@ -51,6 +51,29 @@
 //! [`MAX_HASH_OUTPUT_LEN`] bytes in a [`Secret`] on the stack, and writes straight into the
 //! caller's buffer.
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, the KDF carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
+//! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
+//! vector it embeds.
+//!
+//! * The instances over the SHA-2 and SHA-3 hashes are gated: none derives until the self-test has
+//!   passed. If it has not run, the first derivation runs it (others made meanwhile wait for that
+//!   run) and goes ahead only if it passes; otherwise every [`KDF`] derivation returns
+//!   `KDFError::SelfTestNotPassed` with the status, its output buffer zeroized. An instance over
+//!   a hash from another crate is not gated unless its [`ConcatKDFParams`] sets `FIPS_GATED`.
+//! * The hash underneath has a gate of its own, which a gated instance runs, after its own, before
+//!   it makes a hash: an instance also waits for that hash's self-test, and a refusal by it is
+//!   the same `KDFError::SelfTestNotPassed`. Only if another thread's self-test fails between
+//!   that gate and the hash's construction does the derivation panic in the hash instead.
+//! * A failure of any self-test, this KDF's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process, and no gated
+//!   instance derives again.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of the KDF, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - `Z` is credited as keying material only when it is typed full-entropy material (a key
@@ -69,9 +92,17 @@
 //!   library is given in practice comes near, though a 64-bit slice could in principle reach
 //!   the former; SHA-3 has no such limit.
 
+#[cfg(feature = "fips")]
+mod self_test;
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
+
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
 use bouncycastle_core::errors::KDFError;
+#[cfg(feature = "fips")]
+use bouncycastle_core::fips::SelfTestStatus;
 use bouncycastle_core::hazmat::{do_hazardous_operations, finish_token, label_kdf_output};
 use bouncycastle_core::kdf_params::KDFDescription;
 use bouncycastle_core::key_material::KeyMaterialTrait;
@@ -91,6 +122,22 @@ pub const MAX_HASH_OUTPUT_LEN: usize = 64;
 pub trait ConcatKDFParams: HashOneShot + HashAlgParams {
     /// The instantiation's name, as reported by `Algorithm::ALG_NAME`.
     const CONCAT_KDF_ALG_NAME: &'static str;
+    /// With the `fips` feature, whether the KDF over this hash is an approved one, gated on its
+    /// FIPS 140-3 self-test (see "The `fips` feature" in the module docs): true for the SHA-2 and SHA-3
+    /// hashes, false by default. Set it for a foreign hash only if the KDF over it is approved,
+    /// and only alongside a self-test of that hash.
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = false;
+
+    /// With the `fips` feature, the hash's own FIPS 140-3 gate, which the KDF gate runs after
+    /// its own self-test so that a refusal of either is the call's error. Not for implementors:
+    /// its argument cannot be named outside this crate, so a hash from another crate keeps this
+    /// default, which admits.
+    #[cfg(feature = "fips")]
+    #[doc(hidden)]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Ok(())
+    }
 }
 
 /// The name of the KDF over SHA-224.
@@ -116,33 +163,93 @@ pub const CONCAT_KDF_SHA3_512_NAME: &str = "ConcatKDF-SHA3-512";
 
 impl ConcatKDFParams for SHA224 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA224_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA256 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA256_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA384 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA384_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA512 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA512_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA512_224 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA512_224_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA512_256 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA512_256_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA3_224 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA3_224_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA3_256 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA3_256_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA3_384 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA3_384_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 impl ConcatKDFParams for SHA3_512 {
     const CONCAT_KDF_ALG_NAME: &'static str = CONCAT_KDF_SHA3_512_NAME;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// The concatenation KDF over SHA-224.
@@ -241,6 +348,16 @@ impl<H: ConcatKDFParams> ConcatKDF<H> {
         // The `_out` rule: nothing stale survives, whichever way this returns.
         dkm.zeroize();
 
+        // The FIPS 140-3 gate, before anything else is checked or derived.
+        #[cfg(feature = "fips")]
+        if H::FIPS_GATED {
+            self_test::require_passed().map_err(KDFError::SelfTestNotPassed)?;
+            // The hash's own gate, as an error: the hash is made below, where its gate can only
+            // panic. The module entering the error state between the two still panics there.
+            H::fips_hash_gate(crate::fips_gate::HashGateToken::new())
+                .map_err(KDFError::SelfTestNotPassed)?;
+        }
+
         // Step 1: L > 0, else an error. A derivation from no keys is refused too: its output
         // would be a function of FixedInfo alone. A key of length zero is not refused: the
         // trait derives from `Zeroized` and empty material and types the output `Unknown`.
@@ -312,7 +429,10 @@ impl<H: ConcatKDFParams> KDF for ConcatKDF<H> {
     ///
     /// # Errors
     /// [`KDFError::InvalidLength`] if `len` is zero (step 1), exceeds [`ConcatKDF::MAX_LEN`]
-    /// (step 2), or exceeds `output_key`'s capacity; `output_key` is left zeroized.
+    /// (step 2), or exceeds `output_key`'s capacity. With the `fips` feature, for an instance over
+    /// a SHA-2 or SHA-3 hash, `KDFError::SelfTestNotPassed` with the status if this KDF's or the
+    /// hash's FIPS 140-3 self-test has not passed, or the module is in the error state (see "The
+    /// `fips` feature" in the module docs). `output_key` is left zeroized.
     fn derive_key_out(
         &self,
         ikm: &dyn KeyMaterialTrait,
@@ -324,8 +444,10 @@ impl<H: ConcatKDFParams> KDF for ConcatKDF<H> {
     }
 
     /// [`KDF::derive_key_out`] with `Z` the bare concatenation of `ikms`, with no length framing
-    /// (this library's convention for the multi-key forms); an empty `ikms` is
-    /// [`KDFError::InvalidLength`].
+    /// (this library's convention for the multi-key forms).
+    ///
+    /// # Errors
+    /// As [`KDF::derive_key_out`]; [`KDFError::InvalidLength`] if `ikms` is empty.
     fn derive_key_from_multiple_out(
         &self,
         ikms: &[&dyn KeyMaterialTrait],

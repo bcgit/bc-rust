@@ -85,17 +85,37 @@
 //!
 //! Two instances given the same three inputs produce the same output.
 //!
+//! # The `fips` feature
+//!
+//! With the off-by-default `fips` cargo feature, the crate carries the FIPS 140-3 power-on
+//! self-test (CAST) of Hash_DRBG, [`self_test()`], and [`self_test_status()`]. This is a
+//! self-test, not a validated module; the `bouncycastle-fips` crate documents the requirements,
+//! and `self_test()` names the CAVP record it embeds.
+//!
+//! * No Hash_DRBG, over SHA-256 or SHA-512, can be created until the self-test has passed. If it
+//!   has not run, the first one created (by `new_from_os`, `Default` or `new_uninitialized`) runs
+//!   it; others created meanwhile wait for that run. The constructors return no `Result`, so a
+//!   refusal is a panic.
+//! * A failure of any self-test, Hash_DRBG's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
+//!   DRBG panics, and a DRBG that already exists panics on its next output.
+//! * The feature turns on `bouncycastle-digest`'s, whose SHA-2 gates the DRBG's hashes pass
+//!   through as well. An application normally enables it through `bouncycastle-fips`. It may
+//!   leave the self-test to the first DRBG it creates, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # Features
 //!
 //! * `std`, on by default, adds the constructors that seed from the operating system
 //!   (`new_from_os` and `Default`) and with them the dependency on `getrandom`. It
 //!   implies `alloc`.
 //! * `alloc` adds `SP800_90A_DRBG::generate`, which returns a `Vec`.
+//! * `fips`, off by default, adds the self-test and its gates (above).
 //!
 //! With neither (`default-features = false`) the crate links no allocator and draws from no
 //! operating system: a DRBG is made by [`hazmat::NewUninitialized`] and seeded by
 //! [`SP800_90A_DRBG::instantiate`], and there is no fallback seed. Neither feature turns on a
-//! feature of `bouncycastle-core` or `bouncycastle-digest`.
+//! feature of `bouncycastle-core` or `bouncycastle-digest`; `fips` turns on both crates'.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -122,6 +142,11 @@ extern crate std;
 pub mod hash_drbg80090a;
 pub mod hazmat;
 pub mod prelude;
+#[cfg(feature = "fips")]
+mod self_test;
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 /*** pub types ***/
 /// Public type for HashDRBG using SHA256.
@@ -145,8 +170,8 @@ pub const MIN_NONCE_LEN: usize = 8;
 
 /// The DRBG mechanism functions of SP 800-90A Rev. 1 Section 7.4: instantiate, generate and
 /// reseed are the methods below; uninstantiate is Rust's `Drop` on the sensitive working state;
-/// the health test is not implemented yet. `prediction_resistance` is not supported: only
-/// `false` is accepted. A constructor that seeds from the OS (`new_from_os`, `Default`, both
+/// the health test is the `fips` feature's self-test (see the crate docs), not a method.
+/// `prediction_resistance` is not supported: only `false` is accepted. A constructor that seeds from the OS (`new_from_os`, `Default`, both
 /// behind the `std` feature) panics if the OS entropy source fails, since it cannot return an
 /// error.
 ///

@@ -16,6 +16,17 @@ workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std"]
 alloc = ["bouncycastle-core/alloc"]
+# `fips` adds the FIPS 140-3 power-on self-tests (CASTs) of SHA-1 (`sha1::self_test`), SHA-256
+# (`sha2::sha256_self_test`), SHA-512 (`sha2::sha512_self_test`), HMAC (`hmac::self_test`), SHA-3
+# (`sha3::self_test`), HKDF (`hkdf::self_test`), the one-step KDF (`concatkdf::self_test`) and the
+# ANSI X9.63 KDF (`x963kdf::self_test`), and gates every SHA-1 and SHA-2 hash, every key of an
+# HMAC over SHA-1, SHA-2 or SHA-3, every function on the SHA-3 sponge and every derivation of
+# those KDFs over SHA-2 or SHA-3, on its self-test having passed; the first use runs the
+# self-test if it has not run. Off by default,
+# for `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on
+# (`cargo test --all-features`); the `*_fips_*` tests, one binary per process-global scenario,
+# test the self-tests and the gates.
+fips = ["bouncycastle-core/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -29,11 +40,105 @@ bouncycastle-core-test-framework.workspace = true
 bouncycastle-rng = { workspace = true, features = ["std"] }
 criterion.workspace = true
 
-# scrypt's allocating-path tests; `scrypt_scrypt_caller_memory_tests` runs with and without `alloc`.
+# The FIPS 140-3 SHA-1, SHA-2, HMAC, SHA-3 and KDF self-tests and gates. Each scenario is its own
+# binary, since the self-test statuses and the module error state are process-global.
+[[test]]
+name = "sha1_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha1_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha1_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha2_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha2_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha2_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hmac_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hmac_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hmac_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hmac_fips_hash_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "kdf_fips_hash_gate_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha3_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha3_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "sha3_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hkdf_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hkdf_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "hkdf_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "concatkdf_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "concatkdf_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "concatkdf_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "x963kdf_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "x963kdf_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "x963kdf_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
 [[test]]
 name = "hkdf_key_material_vec_tests"
 required-features = ["alloc"]
 
+# scrypt's allocating-path tests; `scrypt_scrypt_caller_memory_tests` runs with and without `alloc`.
 [[test]]
 name = "scrypt_scrypt_tests"
 required-features = ["alloc"]

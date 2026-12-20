@@ -7,6 +7,7 @@ use crate::curve::{
     KEYGEN_STACK_FIXED, KEYGEN_STACK_PER_LIMB, SecretScalar, keygen_scalar_into,
     private_key_from_be_bytes, public_point_wiped, scalar_is_filled, zero_scalar,
 };
+use crate::eccdh::eccdh::require_self_test_passed;
 use bouncycastle_core::errors::{KeyAgreementError, KeyDecodingError, KeyMaterialError};
 use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::traits::{KeyPairGenerator, PrivateKey, PublicKey, RNG};
@@ -26,7 +27,7 @@ pub struct ECCDHPrivateKey<C: Curve>(C::Scalar);
 /// computed for it; nothing of the private key.
 impl<C: Curve> Debug for ECCDHPrivateKey<C> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let encoded = self.pub_key().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
+        let encoded = self.pub_key_ungated().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
         let public: Option<&[u8]> = encoded.as_ref().map(|e| e.as_ref());
         fmt_private_key(f, format_args!("ECCDHPrivateKey<{}>", C::NAME), public)
     }
@@ -62,8 +63,18 @@ impl<C: Curve> ECCDHPrivateKey<C> {
     /// public key held.
     ///
     /// # Errors
-    /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    /// * [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    /// * With the `fips` feature, `KeyAgreementError::SelfTestNotPassed` if the ECC CDH
+    ///   self-test, which this runs if it has not run, has not passed, or the module is in the
+    ///   error state.
     pub fn pub_key(&self) -> Result<ECCDHPublicKey<C>, KeyAgreementError> {
+        require_self_test_passed::<C>()?;
+        self.pub_key_ungated()
+    }
+
+    /// [`pub_key`](Self::pub_key) without the gate: for `Debug`, which identifies a key whatever
+    /// the module's state, and for the pair-wise consistency test.
+    pub(in crate::eccdh) fn pub_key_ungated(&self) -> Result<ECCDHPublicKey<C>, KeyAgreementError> {
         self.check_filled()?;
         let (x, y) = public_point_wiped::<C>(&self.0);
         Ok(ECCDHPublicKey::at(x, y))
@@ -244,15 +255,23 @@ impl<C: Curve> Display for ECCDHPublicKey<C> {
 ///
 /// [`keygen_out`] into a key you hold, moved out of this frame; a move wipes nothing.
 ///
+/// With the `fips` feature, a pair on a curve in the module is refused until the ECC CDH
+/// self-test has passed, and passes a pair-wise consistency test before it is returned (see
+/// [`keygen_out`]). The public key returned is the one that test checked.
+///
 /// # Errors
-/// [`KeyAgreementError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+/// * [`KeyAgreementError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+/// * With the `fips` feature, as [`keygen_out`].
 pub(crate) fn keygen<C: Curve>(
     rng: &mut dyn RNG,
 ) -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KeyAgreementError> {
     in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
         let mut sk = ECCDHPrivateKey::zeroized();
-        keygen_out(rng, &mut sk)?;
-        let pk = sk.pub_key()?;
+        // The public key the pair-wise consistency test checked, or, where none ran, `[d]G` now.
+        let pk = match keygen_tested(rng, &mut sk)? {
+            Some(pk) => pk,
+            None => sk.pub_key_ungated()?,
+        };
         Ok((pk, sk))
     })
 }
@@ -261,12 +280,69 @@ pub(crate) fn keygen<C: Curve>(
 /// `d` is reduced from the RNG's output straight into the key, in a frame whose stack is
 /// overwritten afterwards, so no copy of it is left on the way. The same RNG output gives the
 /// same key as [`keygen`]. The public key is computed from the key afterwards with
-/// [`pub_key`](ECCDHPrivateKey::pub_key), which cannot fail once this has returned `Ok`.
+/// [`pub_key`](ECCDHPrivateKey::pub_key), which cannot fail once this has returned `Ok` unless,
+/// with the `fips` feature, the module has entered the error state since.
 /// `sk` is zeroized first and left so on every error.
 ///
+/// With the `fips` feature, on a curve in the module: nothing is drawn until the ECC CDH
+/// self-test has passed, and the new pair then passes SP 800-56A Rev. 3 Section 5.6.2.1.4's
+/// pair-wise consistency test, method b (`dG` recomputed and compared with `Q`), before this
+/// returns.
+///
 /// # Errors
-/// As [`keygen`].
+/// * [`KeyAgreementError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+/// * With the `fips` feature, `KeyAgreementError::SelfTestNotPassed` if the ECC CDH self-test,
+///   which this runs if it has not run, has not passed, or the module is in the error state; and
+///   [`KeyAgreementError::ConsistencyCheckFailed`] if the new pair fails its pair-wise
+///   consistency test, which puts the module in the error state.
 pub(crate) fn keygen_out<C: Curve>(
+    rng: &mut dyn RNG,
+    sk: &mut ECCDHPrivateKey<C>,
+) -> Result<(), KeyAgreementError> {
+    keygen_tested(rng, sk).map(|_| ())
+}
+
+/// [`keygen_out`], returning the public key the pair-wise consistency test checked if one ran,
+/// so that [`keygen`] returns that key rather than a second computation of it.
+pub(in crate::eccdh) fn keygen_tested<C: Curve>(
+    rng: &mut dyn RNG,
+    sk: &mut ECCDHPrivateKey<C>,
+) -> Result<Option<ECCDHPublicKey<C>>, KeyAgreementError> {
+    sk.0 = zero_scalar::<C>();
+    require_self_test_passed::<C>()?;
+    draw_out(rng, sk)?;
+    #[cfg(feature = "fips")]
+    if crate::eccdh::self_test::gated::<C>() {
+        let pk = sk.pub_key_ungated()?;
+        accept_generated(sk, &pk)?;
+        return Ok(Some(pk));
+    }
+    Ok(None)
+}
+
+/// The last step of [`keygen_out`] with the `fips` feature: the pair-wise consistency test on the
+/// pair it generated. Apart from it so that a test can hand it a pair that does not belong
+/// together, which `keygen_out` never makes, and see `keygen_out`'s own failure path: the pair
+/// refused, `sk` zeroized, and the module in the error state.
+#[cfg(feature = "fips")]
+pub(in crate::eccdh) fn accept_generated<C: Curve>(
+    sk: &mut ECCDHPrivateKey<C>,
+    pk: &ECCDHPublicKey<C>,
+) -> Result<(), KeyAgreementError> {
+    let result = crate::eccdh::self_test::pairwise_consistency_test(sk, pk);
+    if result.is_err() {
+        sk.0 = zero_scalar::<C>();
+    }
+    result
+}
+
+/// SP 800-56A Rev. 3 Section 5.6.1.2.1's draw of `d` into `sk`, as [`keygen_out`] makes it but
+/// without its gate and its pair-wise consistency test: for the DHKEM's ephemeral keys, which are
+/// outside the FIPS 140-3 module. `sk` is zeroized first and left so on every error.
+///
+/// # Errors
+/// [`KeyAgreementError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+pub(in crate::eccdh) fn draw_out<C: Curve>(
     rng: &mut dyn RNG,
     sk: &mut ECCDHPrivateKey<C>,
 ) -> Result<(), KeyAgreementError> {

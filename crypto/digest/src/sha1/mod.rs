@@ -87,9 +87,35 @@
 //! * The implementation contains no data-dependent branches or table lookups.
 //! * Message length: FIPS 180-4 permits messages shorter than 2^64 bits, so this implementation
 //!   supports 2^61 - 1 bytes.
+//!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, SHA-1 carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
+//! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
+//! CAVP vector it embeds.
+//!
+//! * No SHA-1 hash can be created until the self-test has passed. If it has not run, the first
+//!   hash created (by `new`, `Default`, a one-shot, `from_suspended`, or an HMAC or other
+//!   construction over it) runs it; others created meanwhile wait for that run. `from_suspended`
+//!   returns a refusal as `SuspendableError::SelfTestNotPassed` with the status; the other
+//!   constructors return no `Result`, so there a refusal is a panic.
+//! * A failure of any self-test, SHA-1's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
+//!   hash panics, and a hash that already exists panics on its next update, final or suspend,
+//!   except that a partial-bit final returns `HashError::SelfTestNotPassed`.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of SHA-1, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
 
+#[cfg(feature = "fips")]
+mod self_test;
 mod sha1;
 
+#[cfg(feature = "fips")]
+pub(crate) use self::self_test::passed as self_test_passed;
+#[cfg(feature = "fips")]
+pub use self::self_test::{self_test, self_test_status};
 pub use self::sha1::{SHA1, SUSPENDED_SHA1_STATE_LEN};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, AlgorithmOID, HashAlgParams};

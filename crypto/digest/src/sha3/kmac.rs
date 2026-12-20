@@ -217,13 +217,20 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the key is not tagged as a MAC key, or is tagged below
-    /// this KMAC's security strength.
+    /// this KMAC's security strength. With the `fips` feature, `MACError::SelfTestNotPassed` if
+    /// the SHA-3 self-test (`sha3::self_test`) fails or has failed, or the module is in the FIPS
+    /// 140-3 error state; the first key or other SHA-3-family object runs the self-test if it has
+    /// not run.
     pub fn from_key_material_with_customization(
         key: &dyn KeyMaterialTrait,
         customization: &[u8],
     ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
         const { Self::NO_PADDING };
+        // The SHA-3 gate, as an error: the key's sponge is made below, past the point where its
+        // own gate could still return one.
+        #[cfg(feature = "fips")]
+        crate::sha3::self_test::passed().map_err(MACError::SelfTestNotPassed)?;
         keyed_in_own_frame(|| {
             Ok(Self {
                 cshake: keyed_cshake(key, customization, false)?,
@@ -236,13 +243,18 @@ impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN>
     /// without the strength check.
     ///
     /// # Errors
-    /// [`MACError::KeyMaterialError`] if the key is not tagged as a MAC key.
+    /// [`MACError::KeyMaterialError`] if the key is not tagged as a MAC key; with the `fips`
+    /// feature, `MACError::SelfTestNotPassed` as there.
     pub fn from_key_material_with_customization_allow_weak(
         key: &dyn KeyMaterialTrait,
         customization: &[u8],
     ) -> Result<Self, MACError> {
         const { Self::LEN_CHECK };
         const { Self::NO_PADDING };
+        // The SHA-3 gate, as an error: the key's sponge is made below, past the point where its
+        // own gate could still return one.
+        #[cfg(feature = "fips")]
+        crate::sha3::self_test::passed().map_err(MACError::SelfTestNotPassed)?;
         keyed_in_own_frame(|| {
             Ok(Self {
                 cshake: keyed_cshake(key, customization, true)?,
@@ -488,12 +500,16 @@ impl<PARAMS: SHAKEParams> KMACXOFInternal<PARAMS> {
     /// least the security strength unless `allow_weak_key`.
     ///
     /// # Errors
-    /// [`MACError::KeyMaterialError`] if the key is not a MAC key, or is tagged too weak.
+    /// [`MACError::KeyMaterialError`] if the key is not a MAC key, or is tagged too weak; with
+    /// the `fips` feature, `MACError::SelfTestNotPassed` as for a KMAC key.
     pub fn new(
         key: &impl KeyMaterialTrait,
         customization: &[u8],
         allow_weak_key: bool,
     ) -> Result<Self, MACError> {
+        // The SHA-3 gate, as an error, as for a KMAC key.
+        #[cfg(feature = "fips")]
+        crate::sha3::self_test::passed().map_err(MACError::SelfTestNotPassed)?;
         // The key binding is identical to KMAC's; only the length encoding differs, and that is
         // applied when output begins.
         keyed_in_own_frame(|| {
@@ -573,6 +589,7 @@ impl<PARAMS: SHAKEParams> Hash for KMACXOFInternal<PARAMS> {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        self.cshake.check_operational()?;
         if num_bits != 0 {
             return Err(HashError::InvalidLength(
                 "KMACXOF cannot take a partial final byte: right_encode(0) must follow the message",

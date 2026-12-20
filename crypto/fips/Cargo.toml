@@ -9,9 +9,25 @@ workspace = true
 
 [features]
 default = ["std"]
-std = ["alloc", "bouncycastle-core/std", "bouncycastle-symmetric/std"]
-alloc = ["bouncycastle-core/alloc", "bouncycastle-symmetric/alloc"]
+std = [
+    "alloc",
+    "bouncycastle-core/std",
+    "bouncycastle-digest/std",
+    "bouncycastle-symmetric/std",
+    "bouncycastle-rng/std",
+    "bouncycastle-ec/std",
+]
+alloc = [
+    "bouncycastle-core/alloc",
+    "bouncycastle-digest/alloc",
+    "bouncycastle-symmetric/alloc",
+    "bouncycastle-rng/alloc",
+    "bouncycastle-ec/alloc",
+]
 
 [dependencies]
 bouncycastle-core = { workspace = true, features = ["fips"] }
+bouncycastle-digest = { workspace = true, features = ["fips"] }
 bouncycastle-symmetric = { workspace = true, features = ["fips"] }
+bouncycastle-rng = { workspace = true, features = ["fips"] }
+bouncycastle-ec = { workspace = true, features = ["fips"] }

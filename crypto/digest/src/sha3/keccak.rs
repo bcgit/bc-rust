@@ -253,6 +253,11 @@ pub(in crate::sha3) struct KeccakInternal {
     pub data_queue: Secret<[u8; 192]>,
     rate: usize,
     pub bits_in_queue: usize,
+    /// Made through the FIPS 140-3 gate ([`Self::new`], [`deserialize_sha3_family_state`]) rather
+    /// than for the self-test: only then does an operation check the module error state. It
+    /// takes one byte of what would be pad, so it costs no space.
+    #[cfg(feature = "fips")]
+    gated: bool,
     pub squeezing: Padded<bool, FLAG_PAD>,
 }
 
@@ -266,6 +271,8 @@ impl Clone for KeccakInternal {
             data_queue: self.data_queue.clone(),
             rate: self.rate,
             bits_in_queue: self.bits_in_queue,
+            #[cfg(feature = "fips")]
+            gated: self.gated,
             squeezing: self.squeezing,
         }
     }
@@ -273,17 +280,36 @@ impl Clone for KeccakInternal {
     #[inline]
     fn clone_from(&mut self, source: &Self) {
         // Every field is named, so that one added later is copied here or does not compile.
-        let Self { state, data_queue, rate, bits_in_queue, squeezing } = source;
+        let Self {
+            state,
+            data_queue,
+            rate,
+            bits_in_queue,
+            #[cfg(feature = "fips")]
+            gated,
+            squeezing,
+        } = source;
         self.state.clone_from(state);
         self.data_queue.copy_from_slice(&data_queue[..]);
         self.rate = *rate;
         self.bits_in_queue = *bits_in_queue;
+        #[cfg(feature = "fips")]
+        {
+            self.gated = *gated;
+        }
         self.squeezing = *squeezing;
     }
 }
 
-/// What fills `rate`, `bits_in_queue` and `squeezing` out to the alignment of the state.
-const FLAG_PAD: usize = fill(2 * size_of::<usize>() + size_of::<bool>(), WORD_ALIGN);
+/// The size of the `gated` flag, which the `fips` feature adds.
+#[cfg(feature = "fips")]
+const GATED: usize = field(|s: &KeccakInternal| &s.gated);
+#[cfg(not(feature = "fips"))]
+const GATED: usize = 0;
+
+/// What fills `rate`, `bits_in_queue`, the `gated` flag and `squeezing` out to the alignment of
+/// the state.
+const FLAG_PAD: usize = fill(2 * size_of::<usize>() + GATED + size_of::<bool>(), WORD_ALIGN);
 const _: () = Padded::<bool, FLAG_PAD>::NO_PADDING;
 
 const _: () = assert!(
@@ -292,6 +318,7 @@ const _: () = assert!(
             + field(|s: &KeccakInternal| &s.data_queue)
             + field(|s: &KeccakInternal| &s.rate)
             + field(|s: &KeccakInternal| &s.bits_in_queue)
+            + GATED
             + field(|s: &KeccakInternal| &s.squeezing),
     "KeccakInternal has padding"
 );
@@ -321,7 +348,25 @@ impl KeccakSize {
 }
 
 impl KeccakInternal {
+    /// A fresh sponge. Every SHA-3, SHAKE, cSHAKE, KMAC, TupleHash and ParallelHash object starts
+    /// here, so with the `fips` feature this is the SHA-3 gate: it runs the SHA-3 self-test on
+    /// first use and panics unless it has passed.
     pub(super) fn new(size: KeccakSize) -> Self {
+        #[cfg(feature = "fips")]
+        crate::sha3::self_test::require_passed();
+        #[allow(unused_mut)]
+        let mut keccak = Self::new_ungated(size);
+        #[cfg(feature = "fips")]
+        {
+            keccak.gated = true;
+        }
+        keccak
+    }
+
+    /// [`Self::new`] without the FIPS 140-3 gate: the sponge the SHA-3 self-test runs its KATs
+    /// on, which must exist before the gate opens and must not panic in the error state. Without
+    /// the `fips` feature it is `new` itself.
+    pub(super) fn new_ungated(size: KeccakSize) -> Self {
         let rate = size.rate_bits();
 
         Self {
@@ -329,8 +374,37 @@ impl KeccakInternal {
             data_queue: Secret::new(),
             rate,
             bits_in_queue: 0,
+            #[cfg(feature = "fips")]
+            gated: false,
             squeezing: Padded::new(false),
         }
+    }
+
+    /// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
+    /// a sponge made before it stops: called before every step that takes in or gives out data,
+    /// suspending included. The self-test's own sponges are not checked.
+    #[inline(always)]
+    fn assert_operational(&self) {
+        #[cfg(feature = "fips")]
+        if self.gated {
+            bouncycastle_core::fips::assert_operational(
+                bouncycastle_core::fips::SelfTestedAlgorithm::SHA3,
+            );
+        }
+    }
+
+    /// [`Self::assert_operational`] for a public call that returns the refusal, made before it
+    /// absorbs or squeezes: with the `fips` feature, [`HashError::SelfTestNotPassed`] once the
+    /// module is in the FIPS 140-3 error state.
+    #[inline(always)]
+    pub(super) fn check_operational(&self) -> Result<(), HashError> {
+        #[cfg(feature = "fips")]
+        if self.gated && bouncycastle_core::fips::error_state().is_some() {
+            return Err(HashError::SelfTestNotPassed(
+                bouncycastle_core::fips::SelfTestStatus::Failed,
+            ));
+        }
+        Ok(())
     }
 
     /// Absorbs `data` (whole bytes only) into the sponge.
@@ -350,6 +424,7 @@ impl KeccakInternal {
     /// `finish_squeezer`) leave a value behind that a caller could still feed, and without
     /// this check a release build would hand back zeros or repeated output for it.
     pub(super) fn absorb(&mut self, data: &[u8]) {
+        self.assert_operational();
         assert!(!self.squeezing.value, "{}", INPUT_AFTER_FINISH);
         // A debug-only backstop for the other precondition: a queue is unaligned only inside
         // `absorb_bits`, which pads and switches to squeezing before it returns.
@@ -389,6 +464,7 @@ impl KeccakInternal {
     /// domain-separation suffix rely on this — if the switch did not happen here, a later squeeze would
     /// see `squeezing == false` and apply the suffix a second time.
     pub(super) fn absorb_bits(&mut self, data: u8, bits: usize) -> Result<(), HashError> {
+        self.assert_operational();
         if bits > 7 {
             return Err(HashError::InvalidLength("bits must be in the range 0 to 7"));
         }
@@ -413,6 +489,7 @@ impl KeccakInternal {
     /// Panics if the output buffer is too small.
     /// Returns the number of bytes written.
     pub(super) fn squeeze(&mut self, out: &mut [u8]) -> usize {
+        self.assert_operational();
         out.fill(0);
 
         if !self.squeezing.value {
@@ -534,6 +611,7 @@ impl KeccakInternal {
     /// Serializes this digest's mutable state into `out`. The `rate` is deliberately omitted; see
     /// [`KECCAK_SERIALIZED_LEN`].
     fn serialize_state(&self, out: &mut [u8; KECCAK_SERIALIZED_LEN]) {
+        self.assert_operational();
         // state.buf: [u64; 25]
         for i in 0..25 {
             out[i * 8..(i * 8) + 8].copy_from_slice(&self.state.buf[i].to_le_bytes());
@@ -591,6 +669,9 @@ impl KeccakInternal {
             data_queue,
             rate,
             bits_in_queue,
+            // Resumed through the gate in `deserialize_sha3_family_state`.
+            #[cfg(feature = "fips")]
+            gated: true,
             squeezing: Padded::new(squeezing),
         })
     }
@@ -616,11 +697,18 @@ pub(in crate::sha3) fn serialize_sha3_family_state(
 /// tag is checked against the serialized one first: this is what prevents a state from one variant
 /// being loaded into another (e.g. SHA3-256 vs SHAKE256, which share a rate but differ in domain
 /// separation). Only once the tag matches is `rate` guaranteed to be the correct one to rebuild with.
+///
+/// Every `from_suspended` of the SHA-3 family comes through here, after its version check, so with
+/// the `fips` feature this is the SHA-3 gate for a resumed sponge, as [`KeccakInternal::new`] is
+/// for a fresh one: it returns `SuspendableError::SelfTestNotPassed` unless the SHA-3 self-test has
+/// passed, running it on first use.
 pub(in crate::sha3) fn deserialize_sha3_family_state(
     input: &[u8; SHA3_FAMILY_STATE_LEN],
     expected_variant_tag: u8,
     rate: usize,
 ) -> Result<KeccakInternal, SuspendableError> {
+    #[cfg(feature = "fips")]
+    crate::sha3::self_test::passed().map_err(SuspendableError::SelfTestNotPassed)?;
     if input[0] != expected_variant_tag {
         return Err(SuspendableError::InvalidData);
     }

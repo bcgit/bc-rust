@@ -657,6 +657,8 @@ pub trait Hash: AlgorithmInfo {
     ///
     /// 0 is a valid value and means the message ends on a byte boundary (equivalent to [`Hash::do_final`]).
     /// `num_bits` must be in `0..=7`; larger values return [`HashError::InvalidLength`].
+    /// With the `fips` feature, a FIPS 140-3 self-tested hash may return
+    /// `HashError::SelfTestNotPassed` once the module is in the error state; its docs say whether.
     ///
     /// Only available with the `alloc` feature.
     #[cfg(feature = "alloc")]
@@ -1749,6 +1751,13 @@ pub trait Suspendable<const SERIALIZED_STATE_LEN: usize>: Sized {
     /// (including rejecting serializations from a future version of the library).
     /// For example, if a given object made a breaking change to its serialization in version 1.2.3, then its
     /// deserializer should reject serialized states from that version or older.
+    ///
+    /// # Errors
+    /// [`SuspendableError::IncompatibleVersion`] for a state from an incompatible version;
+    /// [`SuspendableError::InvalidData`] for one that is malformed. With the `fips` feature, an
+    /// object whose algorithm is FIPS 140-3 self-tested may return
+    /// `SuspendableError::SelfTestNotPassed` with the status if its self-test has not passed or
+    /// the module is in the error state; its docs say whether.
     fn from_suspended(state: [u8; SERIALIZED_STATE_LEN]) -> Result<Self, SuspendableError>;
 }
 

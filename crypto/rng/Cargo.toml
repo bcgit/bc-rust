@@ -16,6 +16,13 @@ workspace = true
 default = ["std"]
 std = ["alloc", "dep:getrandom"]
 alloc = []
+# `fips` adds the FIPS 140-3 power-on self-test (CAST) of Hash_DRBG (`self_test`) and gates every
+# Hash_DRBG on it: the first DRBG created runs it if it has not run. It turns on the `fips`
+# features of `bouncycastle-core` and `bouncycastle-digest`, whose SHA-2 gates the DRBG hashes
+# through. Off by default, for `bouncycastle-fips` to turn on. Additive: every test of the crate
+# passes with it on (`cargo test --all-features`); the `hash_drbg_fips_*` tests, one binary per
+# process-global scenario, test the self-test and the gate.
+fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -34,3 +41,17 @@ criterion.workspace = true
 [[bench]]
 name = "hash_drbg_benches"
 harness = false
+
+# The FIPS 140-3 Hash_DRBG self-test and gate. Each scenario is its own binary, since the
+# self-test status and the module error state are process-global.
+[[test]]
+name = "hash_drbg_fips_power_on_tests"
+required-features = ["fips", "std"]
+
+[[test]]
+name = "hash_drbg_fips_failure_tests"
+required-features = ["fips", "std"]
+
+[[test]]
+name = "hash_drbg_fips_failure_before_power_on_tests"
+required-features = ["fips", "std"]

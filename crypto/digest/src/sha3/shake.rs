@@ -32,8 +32,27 @@ impl<PARAMS: SHAKEParams> Algorithm for SHAKEInternal<PARAMS> {
 
 impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     /// Get a new SHAKE instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
+    /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
+    /// self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
         Self { _phantomdata: core::marker::PhantomData, keccak: KeccakInternal::new(PARAMS::SIZE) }
+    }
+
+    /// [`Self::new`] without the FIPS 140-3 gate, for the SHA-3 self-test's own XOF.
+    #[cfg(feature = "fips")]
+    pub(in crate::sha3) fn new_ungated() -> Self {
+        Self {
+            _phantomdata: core::marker::PhantomData,
+            keccak: KeccakInternal::new_ungated(PARAMS::SIZE),
+        }
     }
 
     /// Writes the SHA3-family state under `tag` into `out`, which is exactly
@@ -79,6 +98,11 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     ) -> SHAKESqueezer<PARAMS> {
         self.end_absorbing_with_suffix(suffix, num_bits);
         SHAKESqueezer { shake: self }
+    }
+
+    /// [`KeccakInternal::check_operational`] on this sponge.
+    pub(in crate::sha3) fn check_operational(&self) -> Result<(), HashError> {
+        self.keccak.check_operational()
     }
 
     /// [`Self::into_squeezer_with_suffix`] where the sponge sits: it is squeezing afterwards, and
@@ -209,6 +233,10 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKEInterna
 }
 
 impl<PARAMS: SHAKEParams> Default for SHAKEInternal<PARAMS> {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -374,6 +402,7 @@ impl<PARAMS: SHAKEParams> Hash for SHAKEInternal<PARAMS> {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        self.keccak.check_operational()?;
         let n = self.output_len();
         // Validated before anything is written, so a rejected call leaves `output` untouched.
         // The SHAKE domain separator, "1111" (FIPS 202 s. 6.2).

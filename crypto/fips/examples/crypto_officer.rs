@@ -41,9 +41,6 @@ fn main() {
 
 fn print_statuses(when: &str) {
     println!("Self-test status {when}:");
-    if SELF_TESTED.is_empty() {
-        println!("  (no algorithm is self-tested in this build)");
-    }
     for algorithm in SELF_TESTED {
         println!("  {}: {:?}", algorithm.name(), self_test_status(*algorithm));
     }

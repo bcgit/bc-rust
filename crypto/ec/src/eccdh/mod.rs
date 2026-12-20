@@ -165,6 +165,36 @@
 //! | brainpoolP512r1 | 9,752  | 11,336 |        |        |
 //! | curveSM2        | 6,120  | 7,176  |        |        |
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, the ECC CDH primitive carries its
+//! FIPS 140-3 power-on self-test (CAST), `self_test()`, and `self_test_status()`. This is a
+//! self-test, not a validated module; the `bouncycastle-fips` crate documents the requirements,
+//! and `self_test()` names the CAVP vector it embeds.
+//!
+//! * ECC CDH is in the module on P-256, P-384, P-521 and the three Brainpool curves (SP 800-186
+//!   and FIPS 140-3 IG C.A). On secp256k1 and the SM2 curve it is outside the module and none
+//!   of what follows applies. The DHKEM is outside the module too, on every curve: its key pairs
+//!   and agreements are not gated. A pair from its `derive_key_pair` on a curve in the module
+//!   still passes the pair-wise consistency test below, since ECC CDH accepts its private key.
+//! * In the module, key generation (`generate`, `generate_out`), `pub_key`, and both
+//!   `create_agreement`s (raw `Z` and through a KDF) return `KeyAgreementError::SelfTestNotPassed`
+//!   until the self-test has passed. If it has not run, the first of them runs it; others called
+//!   meanwhile wait for that run. Decoding and encoding keys is not gated. A KDF keeps its own
+//!   self-test and gate.
+//! * Every generated key pair passes a pair-wise consistency test (SP 800-56A Rev. 3 Section
+//!   5.6.2.1.4, method b): the public key is recomputed from the private key by a different
+//!   scalar multiplication and compared with the one generated. A pair that fails is zeroized,
+//!   the call returns `KeyAgreementError::ConsistencyCheckFailed`, and the module enters the
+//!   error state. The test adds a variable-base scalar multiplication to key generation.
+//! * A failure of any self-test, ECC CDH's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: every service
+//!   above is refused, and an agreement that already exists panics on its next use, leaving the
+//!   output buffer zeroized.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of ECC CDH, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - **`Z` goes to a KDF and nowhere else** (SP 800-56A Rev. 3 Section 5.8): it is typed
@@ -212,6 +242,8 @@ pub(crate) mod dhkem;
 pub(crate) mod eccdh;
 pub(crate) mod kdf;
 pub(crate) mod keys;
+#[cfg(feature = "fips")]
+mod self_test;
 
 pub use eccdh::{
     ECCDH, ECCDH_ConcatKDF, ECCDH_HKDF_SHA256, ECCDH_X963KDF, ECCDHAgreement, ECCDHKDFAgreement,
@@ -219,3 +251,5 @@ pub use eccdh::{
 };
 pub use kdf::{KDFPairing, PairedKDF};
 pub use keys::{ECCDHPrivateKey, ECCDHPublicKey};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};

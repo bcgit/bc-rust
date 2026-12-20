@@ -30,6 +30,17 @@ pub struct AsconXOF128 {
 
 impl AsconXOF128 {
     /// Creates a new Ascon-XOF128 instance.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the Ascon-Hash256 self-test (`ascon::hash_self_test`), which
+    /// covers Ascon-XOF128, fails or has failed, or the module is in the FIPS 140-3 error state.
+    /// The first Ascon-Hash256, Ascon-XOF128 or Ascon-CXOF128 runs the self-test if it has not
+    /// run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
         // Precomputed state after the initialization permutation
         // (SP 800-232 Table 12).
@@ -51,6 +62,10 @@ impl AsconXOF128 {
 }
 
 impl Default for AsconXOF128 {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }

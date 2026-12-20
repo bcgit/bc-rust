@@ -37,8 +37,37 @@ impl<PARAMS: SHA3Params> Clone for SHA3Internal<PARAMS> {
 
 impl<PARAMS: SHA3Params> SHA3Internal<PARAMS> {
     /// Get a new SHA3 instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
+    /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
+    /// self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
         Self { _params: core::marker::PhantomData, keccak: KeccakInternal::new(PARAMS::SIZE) }
+    }
+
+    /// The SHA-3 gate of [`Self::new`] for a call that returns the refusal: the HMAC and KDF
+    /// gates, which check the hash before they make one.
+    ///
+    /// # Errors
+    /// The SHA-3 self-test's status, never `Passed`, unless it has passed.
+    #[cfg(feature = "fips")]
+    pub(crate) fn self_test_passed() -> Result<(), bouncycastle_core::fips::SelfTestStatus> {
+        crate::sha3::self_test::passed()
+    }
+
+    /// [`Self::new`] without the FIPS 140-3 gate, for the SHA-3 self-test's own hash.
+    #[cfg(feature = "fips")]
+    pub(in crate::sha3) fn new_ungated() -> Self {
+        Self {
+            _params: core::marker::PhantomData,
+            keccak: KeccakInternal::new_ungated(PARAMS::SIZE),
+        }
     }
 
     /// Appends the SHA3 domain-separation suffix and pads as per FIPS 202 s. 6.1, then squeezes the digest.
@@ -92,6 +121,10 @@ impl<PARAMS: SHA3Params> SHA3Internal<PARAMS> {
 }
 
 impl<PARAMS: SHA3Params> Default for SHA3Internal<PARAMS> {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -129,6 +162,7 @@ impl<PARAMS: SHA3Params> Hash for SHA3Internal<PARAMS> {
         num_partial_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        self.keccak.check_operational()?;
         // A partial byte has at most 7 bits; 0 means the message ends on a byte boundary.
         if num_partial_bits > 7 {
             return Err(HashError::InvalidLength("num_partial_bits must be in the range [0,7]"));

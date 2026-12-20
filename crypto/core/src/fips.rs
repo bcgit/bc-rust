@@ -22,40 +22,8 @@ compile_error!(
      which this target does not have"
 );
 
-/// Where one algorithm's self-test stands.
-///
-/// A service of the algorithm may be used only in [`SelfTestStatus::Passed`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub enum SelfTestStatus {
-    /// The self-test has not been run since the program started.
-    NotRun = 0,
-    /// The self-test is being run for the first time.
-    Running = 1,
-    /// The last run of the self-test produced its known answer.
-    Passed = 2,
-    /// A run of the self-test did not produce its known answer, or the module is in the error
-    /// state.
-    Failed = 3,
-}
-
-impl SelfTestStatus {
-    /// The status as a `u8`, the form [`SelfTestStatusCell`] stores it in.
-    pub const fn as_u8(self) -> u8 {
-        self as u8
-    }
-
-    /// The status a `u8` from [`SelfTestStatus::as_u8`] encodes, or `None` for any other value.
-    pub const fn from_u8(value: u8) -> Option<Self> {
-        match value {
-            0 => Some(Self::NotRun),
-            1 => Some(Self::Running),
-            2 => Some(Self::Passed),
-            3 => Some(Self::Failed),
-            _ => None,
-        }
-    }
-}
+// Defined in `bouncycastle-utils` so that `SuspendableError` can carry it; this is its home path.
+pub use bouncycastle_utils::fips::SelfTestStatus;
 
 /// One algorithm's self-test status, for a private `static` in the crate that implements the
 /// algorithm. The only way to [`SelfTestStatus::Passed`] is a [`SelfTestStatusCell::run`] whose
@@ -64,9 +32,8 @@ impl SelfTestStatus {
 ///
 /// Starts as [`SelfTestStatus::NotRun`]. The first run reads [`SelfTestStatus::Running`]; a re-run
 /// of a self-test that has passed keeps reading [`SelfTestStatus::Passed`] until it finishes, so
-/// the algorithm stays available while its periodic self-test runs (FIPS 140-3 IG 10.3.E
-/// Resolution 5: a repeated CAST "may be run in the background without the need for inhibiting
-/// data output"). Once the module is in the error state ([`error_state`]) every cell reads
+/// the algorithm stays available while its periodic self-test runs, as FIPS 140-3 IG 10.3.E
+/// Resolution 5 permits (`bouncycastle-fips`'s crate docs quote it). Once the module is in the error state ([`error_state`]) every cell reads
 /// [`SelfTestStatus::Failed`], whichever algorithm failed.
 #[derive(Debug)]
 pub struct SelfTestStatusCell {
@@ -197,30 +164,113 @@ impl Drop for FailOnUnwind<'_> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SelfTestedAlgorithm {
+    /// SHA-1 (FIPS 180-4), which has a CAST of its own (IG 10.3.A Resolution 2).
+    SHA1,
+    /// SHA-256 (FIPS 180-4), which also covers SHA-224 (IG 10.3.A Resolution 2).
+    SHA256,
+    /// SHA-512 (FIPS 180-4), which also covers SHA-384, SHA-512/224 and SHA-512/256 (IG 10.3.A
+    /// Resolution 2).
+    SHA512,
+    /// HMAC (FIPS 198-1), over SHA-1 and every SHA-2 and SHA-3 hash (IG 10.3.A Resolution 4).
+    HMAC,
+    /// SHA-3 (FIPS 202), which covers every function on the one Keccak-p sponge: SHA3-224 to
+    /// SHA3-512, SHAKE128 and SHAKE256, and the SP 800-185 functions (IG 10.3.A Resolution 3).
+    SHA3,
     /// AES (FIPS 197), in every mode and key size.
     AES,
     /// Three-key Triple-DES, TDEA (SP 800-67 Rev. 2), in every mode. Two-key TDEA, which this
     /// library offers for legacy decryption only, is outside the self-test.
     TDES,
+    /// Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128 (SP 800-232), which share one sponge
+    /// (IG 10.3.A Resolution 17, Note31).
+    AsconHash,
+    /// Ascon-AEAD128 (SP 800-232), encryption and decryption (IG 10.3.A Resolution 17).
+    AsconAEAD,
+    /// HKDF (RFC 5869), the two-step KDF of SP 800-56C Rev. 2 Section 5 with HMAC for both
+    /// steps, over every approved hash (IG 10.3.A Resolution 8).
+    HKDF,
+    /// The concatenation KDF, the one-step KDF of SP 800-56C Rev. 2 Section 4 with a hash as
+    /// its auxiliary function, over every approved hash (IG 10.3.A Resolution 8).
+    ConcatKDF,
+    /// The ANSI X9.63 KDF (SEC 1 v2 Section 3.6.1), over every SHA-2 hash (IG D.F
+    /// Additional Comment 11).
+    X963KDF,
+    /// Hash_DRBG (SP 800-90A Rev. 1 Section 10.1.1): instantiate, reseed and generate, over SHA-256
+    /// and SHA-512 (IG 10.3.A Resolution 6).
+    #[allow(non_camel_case_types)]
+    Hash_DRBG,
+    /// ECDSA (FIPS 186-5): signature generation with a random and with a deterministic `k`, and
+    /// verification (IG 10.3.A Resolution 10), on every curve and hash the library offers in the
+    /// module.
+    ECDSA,
+    /// The ECC CDH primitive (SP 800-56A Rev. 3 Section 5.7.1.2), on every curve the library offers
+    /// in the module (IG 10.3.A Resolution 11, IG D.F).
+    #[allow(non_camel_case_types)]
+    ECC_CDH,
 }
 
 impl SelfTestedAlgorithm {
-    /// Every self-tested algorithm, in the order the self-tests run.
-    pub const ALL: [Self; 2] = [Self::AES, Self::TDES];
+    /// Every self-tested algorithm, in the order the self-tests run: SHA-1 and the SHA-2 hashes
+    /// first, so that HMAC, and any later self-test built on a hash, runs over a hash that has
+    /// passed. The KDFs and Hash_DRBG, built on the hashes and HMAC, follow them, then ECDSA, which
+    /// hashes and keys an HMAC, and ECC CDH.
+    pub const ALL: [Self; 15] = [
+        Self::SHA1,
+        Self::SHA256,
+        Self::SHA512,
+        Self::HMAC,
+        Self::SHA3,
+        Self::AES,
+        Self::TDES,
+        Self::AsconHash,
+        Self::AsconAEAD,
+        Self::HKDF,
+        Self::ConcatKDF,
+        Self::X963KDF,
+        Self::Hash_DRBG,
+        Self::ECDSA,
+        Self::ECC_CDH,
+    ];
 
     /// The algorithm's position in [`Self::ALL`].
     const fn index(self) -> u8 {
         match self {
-            Self::AES => 0,
-            Self::TDES => 1,
+            Self::SHA1 => 0,
+            Self::SHA256 => 1,
+            Self::SHA512 => 2,
+            Self::HMAC => 3,
+            Self::SHA3 => 4,
+            Self::AES => 5,
+            Self::TDES => 6,
+            Self::AsconHash => 7,
+            Self::AsconAEAD => 8,
+            Self::HKDF => 9,
+            Self::ConcatKDF => 10,
+            Self::X963KDF => 11,
+            Self::Hash_DRBG => 12,
+            Self::ECDSA => 13,
+            Self::ECC_CDH => 14,
         }
     }
 
     /// The algorithm's name as the self-test reports it.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::SHA1 => "SHA-1",
+            Self::SHA256 => "SHA-256",
+            Self::SHA512 => "SHA-512",
+            Self::HMAC => "HMAC",
+            Self::SHA3 => "SHA-3",
             Self::AES => "AES",
             Self::TDES => "Triple-DES",
+            Self::AsconHash => "Ascon-Hash256",
+            Self::AsconAEAD => "Ascon-AEAD128",
+            Self::HKDF => "HKDF",
+            Self::ConcatKDF => "one-step KDF",
+            Self::X963KDF => "ANSI X9.63 KDF",
+            Self::Hash_DRBG => "Hash_DRBG",
+            Self::ECDSA => "ECDSA",
+            Self::ECC_CDH => "ECC CDH",
         }
     }
 }

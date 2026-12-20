@@ -50,6 +50,13 @@ impl Curve for CurveSM2 {
     const RNG_STRENGTH: SecurityStrength = sm2_keygen::RNG_STRENGTH;
     const MAX_DRBG_OUTPUT_LEN: usize = sm2_keygen::MAX_DRBG_OUTPUT_LEN;
 
+    // Not a curve of SP 800-186, so ECC CDH over it is outside the module and ungated; it is not
+    // an ECDSA curve at all.
+    #[cfg(feature = "fips")]
+    const FIPS_ECDSA: bool = false;
+    #[cfg(feature = "fips")]
+    const FIPS_ECC_CDH: bool = false;
+
     fn base_point() -> Self::Point {
         Self::Point::from_affine(
             Self::Fe::from_limbs(sm2_domain::G_X_LIMBS),

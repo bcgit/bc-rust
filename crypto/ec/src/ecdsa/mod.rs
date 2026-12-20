@@ -214,6 +214,43 @@
 //! | brainpoolP512r1                    | 1,912        | 888      | 7,656       | 8,696    | 9,096           | 10,104     | 9,800                    | 9,432  |
 //! | P-521                              | 1,912        | 888      | 8,312       | 9,336    | 9,864           | 11,048     | 10,568                   | 10,360 |
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, ECDSA carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a
+//! validated module; the `bouncycastle-fips` crate documents the requirements, and `self_test()`
+//! names the ACVP vectors it embeds.
+//!
+//! * ECDSA is in the module on every curve here with a SHA-2 or SHA-3 hash (the Brainpool curves
+//!   and secp256k1 as FIPS 140-3 IG C.A allows them, secp256k1 for blockchain-related
+//!   applications only). With SHA-1 it is gated the same way, but approved only in part: SP
+//!   800-131A Rev. 2 Section 9 allows SHA-1 in signature verification for legacy use and
+//!   disallows it in signature generation, so a signature generated over SHA-1 (which needs the
+//!   hazmat `WithoutCollisionResistance` wrapper) is not an approved service. Over any other
+//!   hash, SM3 or RIPEMD-160, it is outside the module and none of what follows applies, except
+//!   the pair-wise consistency test: a pair generated on one of these curves passes it whatever
+//!   the hash, since `with_hash` can re-pair its private key with a gated hash.
+//! * In the module, key generation (`generate`, `generate_out`), `pub_key`, and `create_signer`,
+//!   `create_signer_deterministic` and `create_verifier` (and the one-shots built on them) return
+//!   `SignatureError::SelfTestNotPassed` until the self-test has passed. If it has not run, the
+//!   first of them runs it, after the SHA-256 and HMAC self-tests; others called meanwhile wait
+//!   for that run. Decoding and encoding keys is not gated. The signer and verifier constructors
+//!   make their hash after the ECDSA gate has admitted them, so over a gated hash other than
+//!   SHA-256 they panic, rather than return the error, if that hash's own self-test fails on
+//!   that first use.
+//! * Every generated key pair passes a pair-wise consistency test, a deterministic signature
+//!   under the new private key verified under the new public key, before it is returned. A pair
+//!   that fails is zeroized, the call returns `SignatureError::ConsistencyCheckFailed`, and the
+//!   module enters the error state. The test adds a signature and a verification to the time and
+//!   stack of key generation.
+//! * A failure of any self-test, ECDSA's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: every service
+//!   above is refused, and a signer or verifier that already exists panics on its next update or
+//!   final.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of ECDSA, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - **Everything done with the private key `d` and the accepted per-message secret `k` is
@@ -284,3 +321,8 @@ pub use ecdsa::{
 };
 pub use keys::{ECDSAPrivateKey, ECDSAPublicKey};
 pub(in crate::ecdsa) mod rfc6979;
+#[cfg(feature = "fips")]
+mod self_test;
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};

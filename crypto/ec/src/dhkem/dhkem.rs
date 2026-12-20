@@ -176,6 +176,16 @@ pub trait DHKEMParams<const N_PK: usize, const N_SK: usize, const N_DH: usize>: 
     /// `pk(skX)` (RFC 9180 Section 4): the public key of `sk`.
     fn pk(sk: &Self::PrivateKey) -> Self::PublicKey;
 
+    /// Accepts or refuses a pair [`DHKEM::derive_key_pair`] has just derived, before it is
+    /// returned; on an `Err`, `derive_key_pair` returns it, and `sk` must be left zeroized. The
+    /// default accepts every pair.
+    fn accept_derived_pair(
+        _pk: &Self::PublicKey,
+        _sk: &mut Self::PrivateKey,
+    ) -> Result<(), KEMError> {
+        Ok(())
+    }
+
     /// Which form of `DeriveKeyPair` (RFC 9180 Section 7.1.3) the group has.
     const DERIVE_KEY_PAIR: DeriveKeyPairForm;
 
@@ -481,7 +491,8 @@ impl<
     ///
     /// [`KEMError::KeyGenError`] if `ikm` does not meet those requirements, or, in the candidate
     /// form, if 256 candidates are all refused (the RFC's `DeriveKeyPairError`, whose likelihood
-    /// "is negligibly small in all cases").
+    /// "is negligibly small in all cases"); and the group's refusal of the derived pair
+    /// ([`DHKEMParams::accept_derived_pair`]).
     pub fn derive_key_pair(
         ikm: &impl KeyMaterialTrait,
     ) -> Result<(G::PublicKey, G::PrivateKey), KEMError> {
@@ -510,9 +521,11 @@ impl<
                     // sk = LabeledExpand(dkp_prk, "sk", "", Nsk)
                     Self::labeled_expand(&dkp_prk, LABEL_SK, &[], &mut *bytes);
                     // return (sk, pk(sk)); every byte string is a key of such a group.
-                    let sk = G::private_key_from_bytes(&bytes)
+                    let mut sk = G::private_key_from_bytes(&bytes)
                         .ok_or(KEMError::KeyGenError("the derived bytes are not a private key"))?;
-                    Ok((G::pk(&sk), sk))
+                    let pk = G::pk(&sk);
+                    G::accept_derived_pair(&pk, &mut sk)?;
+                    Ok((pk, sk))
                 }
                 DeriveKeyPairForm::Candidate { bitmask } => {
                     // while sk == 0 or sk >= order: ... counter = counter + 1; "if counter > 255:
@@ -523,9 +536,11 @@ impl<
                         // bytes[0] = bytes[0] & bitmask
                         bytes[0] &= bitmask;
                         // sk = OS2IP(bytes), tested by the group
-                        if let Some(sk) = G::private_key_from_bytes(&bytes) {
+                        if let Some(mut sk) = G::private_key_from_bytes(&bytes) {
                             // return (sk, pk(sk))
-                            return Ok((G::pk(&sk), sk));
+                            let pk = G::pk(&sk);
+                            G::accept_derived_pair(&pk, &mut sk)?;
+                            return Ok((pk, sk));
                         }
                     }
                     Err(KEMError::KeyGenError("DeriveKeyPair: 256 candidates were all refused"))

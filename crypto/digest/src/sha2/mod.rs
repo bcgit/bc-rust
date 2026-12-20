@@ -148,9 +148,39 @@
 //! * Message length: FIPS 180-4 permits 2^64 bits for SHA-224/256 and 2^128 bits for SHA-384/512
 //!   and SHA-512/t. This implementation supports 2^61 - 1 bytes for SHA-224/256 (the standard's
 //!   limit) and 2^64 - 1 bytes (2^67 bits) for the SHA-512 family, its byte counter's range.
+//!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, SHA-2 carries two FIPS 140-3 power-on
+//! self-tests (CASTs): `sha256_self_test()`, which covers SHA-224 and SHA-256, and
+//! `sha512_self_test()`, which covers SHA-384, SHA-512 and SHA-512/t; each has a
+//! `*_self_test_status()`. This is a self-test, not a validated module; the `bouncycastle-fips`
+//! crate documents the requirements, and each self-test names the CAVP vector it embeds.
+//!
+//! * No hash of a family can be created until its self-test has passed. If it has not run, the
+//!   first hash created (by `new`, `Default`, a one-shot, `from_suspended`, or an HMAC, HKDF or
+//!   other construction over it) runs it; others created meanwhile wait for that run.
+//!   `from_suspended` returns a refusal as `SuspendableError::SelfTestNotPassed` with the status;
+//!   the other constructors return no `Result`, so there a refusal is a panic.
+//! * A failure of any self-test, SHA-2's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: creating a
+//!   hash panics, and a hash that already exists panics on its next update, final or suspend,
+//!   except that a partial-bit final returns `HashError::SelfTestNotPassed`.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-tests
+//!   to the first use of each family, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
 
+#[cfg(feature = "fips")]
+mod self_test;
 mod sha256;
 mod sha512;
+
+#[cfg(feature = "fips")]
+pub(crate) use self::self_test::{KatSHA256, KatSHA512};
+#[cfg(feature = "fips")]
+pub use self::self_test::{
+    sha256_self_test, sha256_self_test_status, sha512_self_test, sha512_self_test_status,
+};
 
 pub use self::sha256::SHA256Internal;
 use self::sha256::{SHA224_H0, SHA256_H0};
@@ -275,8 +305,14 @@ pub type SHA512_256 = SHA512t<256>;
 /*** Param traits ***/
 mod sealed {
     /// Prevents a parameter set from being defined outside this crate: the five marker types in
-    /// this module are the only implementations.
-    pub trait Sealed {}
+    /// this module, and the self-test's own, are the only implementations.
+    pub trait Sealed {
+        /// Whether the hashes of this parameter set go through the FIPS 140-3 gate: true for
+        /// every public one, false only for the self-test's own, which must exist before the
+        /// gate opens.
+        #[cfg(feature = "fips")]
+        const FIPS_GATED: bool = true;
+    }
 }
 impl sealed::Sealed for SHA224Params {}
 impl sealed::Sealed for SHA256Params {}

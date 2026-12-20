@@ -114,6 +114,9 @@ pub struct SHA1 {
     byte_count: u64,
     x_buf: Secret<[u8; 64]>,
     x_buf_off: usize,
+    /// False only for the self-test's own hash, which skips the error-state checks.
+    #[cfg(feature = "fips")]
+    gated: bool,
     _pad: [u8; PAD],
 }
 
@@ -127,6 +130,8 @@ impl Clone for SHA1 {
             byte_count: self.byte_count,
             x_buf: self.x_buf.clone(),
             x_buf_off: self.x_buf_off,
+            #[cfg(feature = "fips")]
+            gated: self.gated,
             _pad: [0; PAD],
         }
     }
@@ -134,16 +139,35 @@ impl Clone for SHA1 {
     #[inline]
     fn clone_from(&mut self, source: &Self) {
         // Every field is named, so that one added later is copied here or does not compile.
-        let Self { h, byte_count, x_buf, x_buf_off, _pad: _ } = source;
+        let Self {
+            h,
+            byte_count,
+            x_buf,
+            x_buf_off,
+            #[cfg(feature = "fips")]
+            gated,
+            _pad: _,
+        } = source;
         self.h.copy_from_slice(&h[..]);
         self.byte_count = *byte_count;
         self.x_buf.copy_from_slice(&x_buf[..]);
         self.x_buf_off = *x_buf_off;
+        #[cfg(feature = "fips")]
+        {
+            self.gated = *gated;
+        }
     }
 }
 
-/// What fills the five words of `h` and `x_buf_off` out to the alignment of `byte_count`.
-const PAD: usize = fill(size_of::<[u32; 5]>() + size_of::<usize>(), WORD_ALIGN);
+/// The size of the `gated` flag, which the `fips` feature adds.
+#[cfg(feature = "fips")]
+const GATED: usize = field(|s: &SHA1| &s.gated);
+#[cfg(not(feature = "fips"))]
+const GATED: usize = 0;
+
+/// What fills the five words of `h`, `x_buf_off` and the `gated` flag out to the alignment of
+/// `byte_count`.
+const PAD: usize = fill(size_of::<[u32; 5]>() + size_of::<usize>() + GATED, WORD_ALIGN);
 
 const _: () = assert!(
     size_of::<SHA1>()
@@ -151,17 +175,78 @@ const _: () = assert!(
             + field(|s: &SHA1| &s.byte_count)
             + field(|s: &SHA1| &s.x_buf)
             + field(|s: &SHA1| &s.x_buf_off)
+            + GATED
             + field(|s: &SHA1| &s._pad),
     "SHA1 has padding"
 );
 
 impl SHA1 {
     /// Creates a new SHA1 instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-1 self-test (`sha1::self_test`) fails or has failed,
+    /// or the module is in the FIPS 140-3 error state. The first SHA-1 hash runs the self-test
+    /// if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
+        // FIPS 140-3 IG 10.3.A: no SHA-1 hash before the SHA-1 self-test has passed. Every hash
+        // is made here (`Default` and the one-shots call it) or in `from_suspended`.
+        #[cfg(feature = "fips")]
+        super::self_test::require_passed();
+        #[cfg_attr(not(feature = "fips"), allow(unused_mut))]
+        let mut hash = Self::new_ungated();
+        #[cfg(feature = "fips")]
+        {
+            hash.gated = true;
+        }
+        hash
+    }
+
+    /// [`Self::new`] without the FIPS 140-3 gate and with the error-state checks off, for the
+    /// self-test's own hash. Without the `fips` feature it is `new` itself.
+    pub(in crate::sha1) fn new_ungated() -> Self {
         let mut h = Secret::<[u32; 5]>::new();
         // FIPS 180-4 s. 6.1.1 step 1: set the initial hash value H(0) (s. 5.3.1).
         h.copy_from_slice(&SHA1_H0);
-        Self { h, byte_count: 0, x_buf: Secret::new(), x_buf_off: 0, _pad: [0; PAD] }
+        Self {
+            h,
+            byte_count: 0,
+            x_buf: Secret::new(),
+            x_buf_off: 0,
+            #[cfg(feature = "fips")]
+            gated: false,
+            _pad: [0; PAD],
+        }
+    }
+
+    /// [`Self::assert_operational`] for a call that returns the refusal: with the `fips`
+    /// feature, [`HashError::SelfTestNotPassed`] once the module is in the FIPS 140-3 error state.
+    #[inline(always)]
+    fn check_operational(&self) -> Result<(), HashError> {
+        #[cfg(feature = "fips")]
+        if self.gated && bouncycastle_core::fips::error_state().is_some() {
+            return Err(HashError::SelfTestNotPassed(
+                bouncycastle_core::fips::SelfTestStatus::Failed,
+            ));
+        }
+        Ok(())
+    }
+
+    /// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
+    /// a hash made before it stops: called before every step that takes or gives out data. The
+    /// self-test's own hash is not gated.
+    #[inline(always)]
+    fn assert_operational(&self) {
+        #[cfg(feature = "fips")]
+        if self.gated {
+            bouncycastle_core::fips::assert_operational(
+                bouncycastle_core::fips::SelfTestedAlgorithm::SHA1,
+            );
+        }
     }
 
     /// Compresses `blocks` in a frame of its own and overwrites the stack that frame used: the
@@ -246,6 +331,10 @@ impl SHA1 {
 }
 
 impl Default for SHA1 {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -262,6 +351,7 @@ impl Hash for SHA1 {
     }
 
     fn do_update(&mut self, block: &[u8]) {
+        self.assert_operational();
         let len = block.len();
 
         // FIPS 180-4 s. 5.1.1: do_final_internal encodes l in a 64-bit field as `byte_count << 3`,
@@ -303,6 +393,7 @@ impl Hash for SHA1 {
     }
 
     fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
+        self.assert_operational();
         // A whole-byte message is the zero-partial-bits case of the general padding.
         self.do_final_internal(0, 0, output)
     }
@@ -318,8 +409,9 @@ impl Hash for SHA1 {
         num_partial_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
-        // Cleared before the check, so that a refused call leaves nothing stale in the buffer.
+        // Cleared before the checks, so that a refused call leaves nothing stale in the buffer.
         output.fill(0);
+        self.check_operational()?;
         if num_partial_bits > 7 {
             return Err(HashError::InvalidLength("num_partial_bits must be in the range [0,7]"));
         }
@@ -332,6 +424,7 @@ pub const SUSPENDED_SHA1_STATE_LEN: usize = 96;
 
 impl Suspendable<SUSPENDED_SHA1_STATE_LEN> for SHA1 {
     fn suspend(self) -> [u8; SUSPENDED_SHA1_STATE_LEN] {
+        self.assert_operational();
         let mut out_to_return = [0u8; SUSPENDED_SHA1_STATE_LEN];
 
         // insert the version tag
@@ -359,6 +452,10 @@ impl Suspendable<SUSPENDED_SHA1_STATE_LEN> for SHA1 {
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_SHA1_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a hash, so it goes through the same gate as `new`, returning its refusal.
+        #[cfg(feature = "fips")]
+        super::self_test::passed().map_err(SuspendableError::SelfTestNotPassed)?;
+
         // check the version tag
         // infallible: check_lib_ver returns a slice of exactly SUSPENDED_SHA1_STATE_LEN - 3 = 93 bytes.
         let input: &[u8; 93] = check_lib_ver(&serialized_state, None)?.try_into().unwrap();
@@ -392,7 +489,15 @@ impl Suspendable<SUSPENDED_SHA1_STATE_LEN> for SHA1 {
             return Err(SuspendableError::InvalidData);
         }
 
-        Ok(SHA1 { h, byte_count, x_buf, x_buf_off, _pad: [0; PAD] })
+        Ok(SHA1 {
+            h,
+            byte_count,
+            x_buf,
+            x_buf_off,
+            #[cfg(feature = "fips")]
+            gated: true,
+            _pad: [0; PAD],
+        })
     }
 }
 

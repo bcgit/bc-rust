@@ -211,6 +211,29 @@
 //!   bytes are necessarily written to the caller's buffer *before* the tag can be checked, so an
 //!   application streaming a large plaintext must have a way to cancel the operation or
 //!   transaction if finalization returns an error.
+//!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, Ascon carries two FIPS 140-3 power-on
+//! self-tests (CASTs): `hash_self_test()`, which covers Ascon-Hash256, Ascon-XOF128 and
+//! Ascon-CXOF128, and `aead_self_test()`, which covers Ascon-AEAD128 encryption and decryption;
+//! each has a `*_self_test_status()`. This is a self-test, not a validated module; the
+//! `bouncycastle-fips` crate documents the requirements, and each self-test names the ACVP
+//! vectors it embeds.
+//!
+//! * No hash or XOF can be made or resumed, and no Ascon-AEAD128 key made, until its self-test
+//!   has passed. If it has not run, the first one made runs it; others made meanwhile wait for
+//!   that run. The hash and XOF constructors (`new`, `Default`, `with_customization`, the
+//!   one-shots, `from_suspended`) return no `Result` that could carry the refusal, so a refusal
+//!   is a panic; `AsconAEAD128Key::from_key_material` returns
+//!   `SymmetricCipherError::SelfTestNotPassed` with the status.
+//! * A failure of any self-test, Ascon's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: nothing new can
+//!   be made, and a hash, XOF or AEAD worker that already exists panics on its next update,
+//!   squeeze, final or suspend, a final with no new data included.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-tests
+//!   to the first use of each algorithm, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
 
 mod padding;
 mod permutation;
@@ -220,6 +243,8 @@ mod ascon_aead128;
 mod ascon_cxof128;
 mod ascon_hash256;
 mod ascon_xof128;
+#[cfg(feature = "fips")]
+mod self_test;
 
 pub use ascon_aead128::{
     ASCON_AEAD128_KEY_LEN, ASCON_AEAD128_NONCE_LEN, ASCON_AEAD128_TAG_LEN, Ascon_AEAD128,
@@ -228,6 +253,8 @@ pub use ascon_aead128::{
 pub use ascon_cxof128::{AsconCXOF128, AsconCXOF128Squeezer, SUSPENDED_ASCON_CXOF128_STATE_LEN};
 pub use ascon_hash256::{AsconHash256, SUSPENDED_ASCON_HASH256_STATE_LEN};
 pub use ascon_xof128::{AsconXOF128, AsconXOF128Squeezer, SUSPENDED_ASCON_XOF128_STATE_LEN};
+#[cfg(feature = "fips")]
+pub use self_test::{aead_self_test, aead_self_test_status, hash_self_test, hash_self_test_status};
 
 /// Algorithm name for Ascon-AEAD128.
 pub const ASCON_AEAD128_NAME: &str = "Ascon-AEAD128";

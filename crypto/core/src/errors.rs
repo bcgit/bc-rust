@@ -28,6 +28,10 @@ pub enum HashError {
     InvalidInput(&'static str),
     /// The key material involved was refused; the inner error says why.
     KeyMaterialError(KeyMaterialError),
+    /// The hash's FIPS 140-3 self-test has not passed, or the module is in the error state, so
+    /// the hash may not be used; the status says where it stands, and is never `Passed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of [`KeyMaterial`](crate::key_material::KeyMaterial) and of the checks algorithms make
@@ -74,6 +78,11 @@ pub enum KDFError {
     KeyMaterialError(KeyMaterialError),
     /// The MAC underneath the KDF failed.
     MACError(MACError),
+    /// The KDF's FIPS 140-3 self-test has not passed, so it may not be used; the status says
+    /// where it stands. The KDF gates run a self-test that has not run, so they report only
+    /// `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of the KEM roles ([`crate::kem_key`]) and workers.
@@ -163,6 +172,11 @@ pub enum KeyAgreementError {
     RNGError(RNGError),
     /// The KDF an algorithm derives its output through refused the derivation.
     KDFError(KDFError),
+    /// The algorithm's FIPS 140-3 self-test has not passed, so it may not be used; the status says
+    /// where it stands. The ECC CDH gate runs a self-test that has not run, so it reports only
+    /// `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of the MAC key roles and workers ([`crate::traits::MACGenerator`],
@@ -185,6 +199,11 @@ pub enum MACError {
     RNGError(RNGError),
     /// The tag is not the MAC of the message under the key.
     VerificationFailed,
+    /// The MAC's FIPS 140-3 self-test has not passed, so it may not be used; the status says
+    /// where it stands. The HMAC gate runs a self-test that has not run, so it reports only
+    /// `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of the RNG trait ([`crate::traits::RNG`]).
@@ -256,6 +275,11 @@ pub enum SignatureError {
     SignatureVerificationFailed,
     /// The RNG refused or failed to deliver, or is weaker than the algorithm requires.
     RNGError(RNGError),
+    /// The algorithm's FIPS 140-3 self-test has not passed, so it may not be used; the status says
+    /// where it stands. The ECDSA gate runs a self-test that has not run, so it reports only
+    /// `Failed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 /// Errors of the symmetric cipher roles and workers ([`crate::symmetric_key`]).
@@ -498,6 +522,8 @@ impl fmt::Display for HashError {
             Self::InvalidState(m) => write!(f, "invalid state: {m}"),
             Self::InvalidInput(m) => write!(f, "invalid input: {m}"),
             Self::KeyMaterialError(_) => f.write_str("key material error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -510,6 +536,8 @@ impl Error for HashError {
             | Self::InvalidLength(_)
             | Self::InvalidState(_)
             | Self::InvalidInput(_) => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }
@@ -543,6 +571,8 @@ impl fmt::Display for KDFError {
             Self::InvalidLength(m) => write!(f, "invalid length: {m}"),
             Self::KeyMaterialError(_) => f.write_str("key material error"),
             Self::MACError(_) => f.write_str("MAC error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -554,6 +584,8 @@ impl Error for KDFError {
             Self::KeyMaterialError(e) => Some(e),
             Self::MACError(e) => Some(e),
             Self::GenericError(_) | Self::InvalidLength(_) => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }
@@ -651,6 +683,8 @@ impl fmt::Display for KeyAgreementError {
             Self::KeyMaterialError(_) => f.write_str("key material error"),
             Self::RNGError(_) => f.write_str("RNG error"),
             Self::KDFError(_) => f.write_str("KDF error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -665,6 +699,8 @@ impl Error for KeyAgreementError {
             | Self::AgreementFailed
             | Self::ConsistencyCheckFailed
             | Self::DecodingError(_) => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }
@@ -679,6 +715,8 @@ impl fmt::Display for MACError {
             Self::KeyMaterialError(_) => f.write_str("key material error"),
             Self::RNGError(_) => f.write_str("RNG error"),
             Self::VerificationFailed => f.write_str("MAC verification failed"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -693,6 +731,8 @@ impl Error for MACError {
             | Self::InvalidLength(_)
             | Self::InvalidState(_)
             | Self::VerificationFailed => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }
@@ -742,6 +782,8 @@ impl fmt::Display for SignatureError {
             Self::LengthError(m) => write!(f, "invalid length: {m}"),
             Self::SignatureVerificationFailed => f.write_str("signature verification failed"),
             Self::RNGError(_) => f.write_str("RNG error"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
         }
     }
 }
@@ -761,6 +803,8 @@ impl Error for SignatureError {
             | Self::KeyGenError(_)
             | Self::LengthError(_)
             | Self::SignatureVerificationFailed => None,
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(_) => None,
         }
     }
 }

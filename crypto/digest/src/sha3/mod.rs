@@ -364,6 +364,30 @@
 //!   security (Sec 8.2.1). It separates instances; it does not strengthen them.
 //! * A suspended KMAC or KMACXOF state inverts to the key, as a suspended HMAC-SHA3 state does
 //!   (see [`crate::hmac`]): store it as securely as the key.
+//!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, SHA-3 carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, which covers every function in this module, with
+//! `self_test_status()`. This is a self-test, not a validated module; the `bouncycastle-fips`
+//! crate documents the requirements, and `self_test()` names the ACVP vectors it embeds.
+//!
+//! * No SHA-3, SHAKE, cSHAKE, KMAC, TupleHash or ParallelHash object, and no HMAC over SHA-3, can
+//!   be made or resumed until the self-test has passed. If it has not run, the first one made (by
+//!   `new`, `Default`, a one-shot, a key, or `from_suspended`) runs it; others made meanwhile wait
+//!   for that run. A KMAC key's constructor returns a refusal as `MACError::SelfTestNotPassed`,
+//!   and `from_suspended` as `SuspendableError::SelfTestNotPassed`, with the status; the other
+//!   constructors return no `Result`, so there a refusal is a panic. (A KMAC key's constructor
+//!   also panics if another thread's self-test fails between its gate and the making of its
+//!   sponge.)
+//! * A failure of any self-test, SHA-3's or another algorithm's, puts the module in the error
+//!   state (`bouncycastle_core::fips::error_state()`) for the rest of the process: making an
+//!   object panics, resuming one is refused as above, and one that already exists panics on its
+//!   next update, squeeze, final or suspend, except that a partial-bit final returns
+//!   `HashError::SelfTestNotPassed`.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of SHA-3, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
 
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, AlgorithmOID, CollisionResistantHash, HashAlgParams};
@@ -385,6 +409,8 @@ pub(crate) mod tuplehash;
 
 mod cshake;
 mod keccak;
+#[cfg(feature = "fips")]
+mod self_test;
 mod sha3;
 mod shake;
 
@@ -404,6 +430,8 @@ pub const SHAKE256_NAME: &str = "SHAKE256";
 
 /*** pub types ***/
 pub use keccak::{KeccakSize, SUSPENDED_SHA3_STATE_LEN};
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 pub use sha3::SHA3Internal;
 

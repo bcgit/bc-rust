@@ -251,6 +251,18 @@ pub trait Curve:
     const RNG_STRENGTH: SecurityStrength;
     /// The most bytes [`keygen`](Curve::keygen) can reduce in one draw.
     const MAX_DRBG_OUTPUT_LEN: usize;
+    /// With the `fips` feature, whether ECDSA over this curve, with SHA-1 or a SHA-2 or SHA-3
+    /// hash, is a service of the FIPS 140-3 module, gated on the ECDSA self-test: true for every
+    /// ECDSA curve (SP 800-186 for the NIST curves; FIPS 140-3 IG C.A for the Brainpool curves
+    /// and secp256k1), false for the SM2 curve, which is not one.
+    #[cfg(feature = "fips")]
+    const FIPS_ECDSA: bool;
+    /// With the `fips` feature, whether ECC CDH over this curve is a service of the FIPS 140-3
+    /// module, gated on the ECC CDH self-test: true for the NIST and Brainpool curves, false for
+    /// secp256k1, which FIPS 140-3 IG C.A allows within ECDSA only, and for the SM2 curve, which
+    /// SP 800-186 does not have.
+    #[cfg(feature = "fips")]
+    const FIPS_ECC_CDH: bool;
 
     /// The base point `G`.
     fn base_point() -> Self::Point;

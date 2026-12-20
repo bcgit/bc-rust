@@ -21,6 +21,20 @@ use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::marker::PhantomData;
 
+/// With the `fips` feature, the gate of every ECC CDH service of the module (key generation, the
+/// public key, and creating an agreement, raw or with a KDF): `Ok` once the ECC CDH self-test has
+/// passed, after running it if it has not run. A curve outside the module (see
+/// `self_test::gated`) is admitted at once, as everything is without the feature.
+// `C` chooses the gate, which only the `fips` feature has.
+#[cfg_attr(not(feature = "fips"), allow(clippy::extra_unused_type_parameters))]
+pub(in crate::eccdh) fn require_self_test_passed<C: Curve>() -> Result<(), KeyAgreementError> {
+    #[cfg(feature = "fips")]
+    if crate::eccdh::self_test::gated::<C>() {
+        return crate::eccdh::self_test::require_passed();
+    }
+    Ok(())
+}
+
 /// ECC CDH over the curve `C`: the algorithm an [`ECCDHPrivateKey<C>`] runs when made into a
 /// worker from `RawSharedSecret`. Every curve here has cofactor 1 (see the module docs), so `Z` is the same
 /// value plain ECDH gives; what the name says is that the peer key was fully validated and the
@@ -75,6 +89,16 @@ pub(in crate::eccdh) fn agree_out<C, const SS_LEN: usize>(
 where
     C: Curve<FeBytes = [u8; SS_LEN]>,
 {
+    ss.zeroize();
+    // With the `fips` feature, a worker of a curve in the module that exists when the module
+    // enters the error state stops here, with `ss` zeroized. A panic, as the other algorithms'
+    // workers refuse, so that a worker stops the same way whichever call comes next.
+    #[cfg(feature = "fips")]
+    if crate::eccdh::self_test::gated::<C>() {
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::ECC_CDH,
+        );
+    }
     // In a frame whose stack is overwritten afterwards: the multiplier's intermediates depend on
     // d and on P. Z leaves it only in the caller's buffer.
     in_wiped_frame_scaled::<C::Limbs, AGREE_STACK_PER_LIMB, AGREE_STACK_FIXED, _>(|| {
@@ -188,11 +212,14 @@ where
         Self: 'k;
 
     /// The raw primitive takes nothing beyond the key, so this fails only for a key that was
-    /// never filled ([`KeyMaterialError::ActingOnZeroizedKey`]).
+    /// never filled ([`KeyMaterialError::ActingOnZeroizedKey`]), and with the `fips` feature, on
+    /// a curve in the module, with `KeyAgreementError::SelfTestNotPassed` unless the ECC CDH
+    /// self-test, which this runs if it has not run, has passed.
     fn create_agreement<'k>(
         &'k self,
         _params: RawSharedSecret,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
+        require_self_test_passed::<C>()?;
         self.check_filled()?;
         Ok(ECCDHAgreement { sk: self })
     }
@@ -365,11 +392,15 @@ where
         Self: 'k;
 
     /// Fails only for a key that was never filled ([`KeyMaterialError::ActingOnZeroizedKey`]):
-    /// the KDF validated what it was made from when it was made.
+    /// the KDF validated what it was made from when it was made. With the `fips` feature, on a
+    /// curve in the module, also with `KeyAgreementError::SelfTestNotPassed` unless the ECC CDH
+    /// self-test, which this runs if it has not run, has passed; the KDF's own self-test gates
+    /// each derivation.
     fn create_agreement<'k>(
         &'k self,
         params: KDFParams<'p, D, SS_LEN>,
     ) -> Result<Self::Agreement<'k>, KeyAgreementError> {
+        require_self_test_passed::<C>()?;
         self.check_filled()?;
         Ok(ECCDHKDFAgreement { sk: self, params })
     }

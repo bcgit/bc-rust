@@ -1,0 +1,44 @@
+//! Helpers shared by the `hash_drbg_fips_*` test binaries.
+
+#![allow(dead_code)]
+
+use bouncycastle_core::traits::RNG;
+use bouncycastle_rng::hazmat::NewUninitialized;
+use bouncycastle_rng::{HashDRBG_SHA256, HashDRBG_SHA512};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+/// The message `f` panicked with, or `None` if it did not panic.
+pub fn panic_message<R>(f: impl FnOnce() -> R) -> Option<String> {
+    let payload = catch_unwind(AssertUnwindSafe(f)).err()?;
+    Some(match payload.downcast::<String>() {
+        Ok(message) => *message,
+        Err(payload) => {
+            payload.downcast::<&str>().map_or_else(|_| String::new(), |m| m.to_string())
+        }
+    })
+}
+
+/// Every constructor of a Hash_DRBG, over either hash, makes one that generates.
+pub fn assert_every_constructor_admitted() {
+    let mut out = [0u8; 16];
+    assert_eq!(HashDRBG_SHA256::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(HashDRBG_SHA512::new_from_os().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(HashDRBG_SHA256::default().next_bytes_out(&mut out), Ok(16));
+    assert_eq!(HashDRBG_SHA512::default().next_bytes_out(&mut out), Ok(16));
+    let _ = HashDRBG_SHA256::new_uninitialized();
+    let _ = HashDRBG_SHA512::new_uninitialized();
+}
+
+/// Every constructor of a Hash_DRBG, over either hash, panics, naming Hash_DRBG's self-test.
+pub fn assert_every_constructor_refused() {
+    let refused = |message: Option<String>| {
+        let message = message.expect("the constructor panics");
+        assert!(message.contains("Hash_DRBG cannot be used"), "{message}");
+    };
+    refused(panic_message(HashDRBG_SHA256::new_from_os));
+    refused(panic_message(HashDRBG_SHA512::new_from_os));
+    refused(panic_message(HashDRBG_SHA256::default));
+    refused(panic_message(HashDRBG_SHA512::default));
+    refused(panic_message(HashDRBG_SHA256::new_uninitialized));
+    refused(panic_message(HashDRBG_SHA512::new_uninitialized));
+}

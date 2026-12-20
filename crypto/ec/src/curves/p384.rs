@@ -44,6 +44,10 @@ impl Curve for P384 {
     const N: [u64; 6] = p384_scalar::N_LIMBS;
     const RNG_STRENGTH: SecurityStrength = p384_keygen::RNG_STRENGTH;
     const MAX_DRBG_OUTPUT_LEN: usize = p384_keygen::MAX_DRBG_OUTPUT_LEN;
+    #[cfg(feature = "fips")]
+    const FIPS_ECDSA: bool = true;
+    #[cfg(feature = "fips")]
+    const FIPS_ECC_CDH: bool = true;
 
     fn base_point() -> Self::Point {
         Self::Point::from_affine(

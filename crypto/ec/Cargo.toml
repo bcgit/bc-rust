@@ -15,6 +15,15 @@ workspace = true
 default = ["std"]
 std = ["alloc", "bouncycastle-core/std", "bouncycastle-digest/std"]
 alloc = ["bouncycastle-core/alloc", "bouncycastle-digest/alloc"]
+# `fips` adds the FIPS 140-3 self-tests (CASTs) of ECDSA (`ecdsa::self_test`) and ECC CDH
+# (`eccdh::self_test`), and gates on them the ECDSA and ECC CDH services the module offers: key
+# generation, which also runs a pair-wise consistency test on every pair, signers, verifiers and
+# agreements. It turns on the `fips` features of `bouncycastle-core` and `bouncycastle-digest`,
+# whose SHA-2 and HMAC self-tests the ECDSA self-test runs first. Off by default, for
+# `bouncycastle-fips` to turn on. Additive: every test of the crate passes with it on
+# (`cargo test --all-features`); the `ecdsa_fips_*` and `eccdh_fips_*` tests, one binary per
+# process-global scenario, test the self-tests and the gates.
+fips = ["bouncycastle-core/fips", "bouncycastle-digest/fips"]
 
 [dependencies]
 bouncycastle-core.workspace = true
@@ -157,3 +166,29 @@ harness = false
 [[test]]
 name = "sm2_sm2_encryption_by_value_tests"
 required-features = ["alloc"]
+
+# The FIPS 140-3 ECDSA and ECC CDH self-tests and gates. Each scenario is its own binary, since the
+# self-test status and the module error state are process-global.
+[[test]]
+name = "ecdsa_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "ecdsa_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "ecdsa_fips_failure_before_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "eccdh_fips_power_on_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "eccdh_fips_failure_tests"
+required-features = ["fips"]
+
+[[test]]
+name = "eccdh_fips_failure_before_power_on_tests"
+required-features = ["fips"]

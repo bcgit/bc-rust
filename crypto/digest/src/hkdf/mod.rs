@@ -196,6 +196,32 @@
 //! security strength, the state-machine tag and the absorbed flag, with padding); the `Option`
 //! is niche-filled for SHA-256 and not for the larger pair, hence the uneven step.
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, HKDF carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
+//! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
+//! vector it embeds.
+//!
+//! * The HKDFs over the SHA-2 and SHA-3 hashes are gated: none derives until the self-test has
+//!   passed. If it has not run, the first derivation runs it (others made meanwhile wait for that
+//!   run) and goes ahead only if it passes; otherwise [`HKDF::with_salt`],
+//!   [`HKDF::expand_out`], [`HKDF::extract_and_expand_out`] and the [`KDF`] derivations return
+//!   `KDFError::SelfTestNotPassed` with the status, and [`HKDF::extract`] and
+//!   [`HKDF::do_extract_init`] `MACError::SelfTestNotPassed`. HKDF over SM3, RIPEMD-160 or a hash
+//!   from another crate is not approved, and is not gated.
+//! * The HMAC and hash underneath have gates of their own, which a gated HKDF runs, after its own,
+//!   before it makes a key or a hash: it also waits for their self-tests, and a refusal by either
+//!   is the same error. Only if another thread's self-test fails between those gates and the
+//!   hash's construction does the call panic in the hash instead.
+//! * A failure of any self-test, HKDF's or another algorithm's, puts the module in the error state
+//!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: no gated HKDF
+//!   derives, and a streaming extract already in progress panics on its next update or final,
+//!   through the SHA-2 or SHA-3 hash's own check.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of HKDF, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! * Entropy is credited only for input supplied via [`HKDF::do_extract_update_key`], and for a
@@ -225,6 +251,12 @@
 //! * RFC 5869 Section 3.1 recommends a random salt where one is available. SP 800-56Cr2 permits an
 //!   all-zero salt, and the extract phase accepts one, but a salt that the caller believes to be
 //!   random and is not provides none of the benefit the recommendation is aimed at.
+
+#[cfg(feature = "fips")]
+mod self_test;
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 use crate::hmac::hazmat as hmac_hazmat;
 use crate::hmac::{HMACKey, HMACParams, LARGEST_HASHER_BLOCK_LEN};
@@ -486,6 +518,19 @@ impl<H: HKDFParams> HKDF<H> {
         }
     }
 
+    /// The FIPS 140-3 gate of an HKDF over an approved hash (`HMACParams::FIPS_GATED`): admits
+    /// once the HKDF self-test has passed, and then the HMAC's and the hash's, running each on
+    /// first use, and otherwise gives the status for the caller to wrap. HKDF over any other
+    /// hash, and the self-test's own, pass.
+    #[cfg(feature = "fips")]
+    fn require_self_test_passed() -> Result<(), bouncycastle_core::fips::SelfTestStatus> {
+        if H::FIPS_GATED {
+            self_test::require_passed()?;
+            crate::hmac::require_self_tests_passed::<H>()?;
+        }
+        Ok(())
+    }
+
     /// Get a new, uninstantiated HKDF object.
     pub fn new() -> Self {
         Self {
@@ -505,7 +550,14 @@ impl<H: HKDFParams> HKDF<H> {
     /// [`KDFError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`] for a salt typed
     /// `Unknown`, the error [`HKDFDescription::with_salt`] gives for it;
     /// [`KDFError::MACError`] if this instance has a salt already.
+    /// With the `fips` feature, `KDFError::SelfTestNotPassed` with the status if HKDF's, HMAC's
+    /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
+    /// docs).
     pub fn with_salt(mut self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, KDFError> {
+        // The FIPS 140-3 gate, here as well as in the extract so that its refusal is HKDF's own
+        // error rather than a MACError wrapped in one.
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
         match self.do_extract_init(salt) {
             Ok(_) => Ok(self),
             Err(MACError::KeyMaterialError(e)) => Err(KDFError::KeyMaterialError(e)),
@@ -550,6 +602,11 @@ impl<H: HKDFParams> HKDF<H> {
     /// the capacity is irrelevant, so KeyMaterial256::new() or KeyMaterial0::new() would both count as an absent salt.
     /// An algorithm that derives through HKDF holds the salt in an instance instead, from
     /// [`HKDF::with_salt`] or, for the absent salt, [`HKDF::new`], and derives through [`KDF`].
+    ///
+    /// # Errors
+    /// As above; with the `fips` feature, `MACError::SelfTestNotPassed` with the status if HKDF's,
+    /// HMAC's or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the
+    /// module docs).
     pub fn extract(
         salt: &(impl KeyMaterialTrait + ?Sized),
         ikm: &(impl KeyMaterialTrait + ?Sized),
@@ -626,6 +683,12 @@ impl<H: HKDFParams> HKDF<H> {
     /// does with a long key (RFC 2104 Section 3), so the output is what HMAC keyed with it gives.
     ///
     /// Returns the number of bytes written.
+    ///
+    /// # Errors
+    /// As above;
+    /// with the `fips` feature, `KDFError::SelfTestNotPassed` with the status if HKDF's, HMAC's
+    /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
+    /// docs).
     #[allow(non_snake_case)] // for L
     pub fn expand_out(
         prk: &(impl KeyMaterialTrait + ?Sized),
@@ -738,6 +801,9 @@ impl<H: HKDFParams> HKDF<H> {
         //    (where the constant concatenated to the end of each T(n) is a
         //    single octet.)
 
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
+
         let hash_len = H::OUTPUT_LEN;
         Self::check_expand_len(out.len())?;
 
@@ -780,6 +846,12 @@ impl<H: HKDFParams> HKDF<H> {
 
     /// Salt is optional, which is indicated by providing an uninitialized KeyMaterial object of length zero,
     /// the capacity is irrelevant, so KeyMaterial256::new() or KeyMaterial0::new() would both count as an absent salt.
+    ///
+    /// # Errors
+    /// Those of [`Self::extract`] and [`Self::expand_out`], as `KDFError`s;
+    /// with the `fips` feature, `KDFError::SelfTestNotPassed` with the status if HKDF's, HMAC's
+    /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
+    /// docs).
     #[allow(non_snake_case)]
     pub fn extract_and_expand_out(
         salt: &(impl KeyMaterialTrait + ?Sized),
@@ -807,6 +879,9 @@ impl<H: HKDFParams> HKDF<H> {
         L: usize,
         okm: &mut (impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, KDFError> {
+        // As in `with_salt`: refused as HKDF, not as the extract's MACError.
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
         let mut hkdf = Self::new();
         hkdf.do_extract_init_inner(salt)?;
         hkdf.do_extract_update_key(ikm)?;
@@ -902,6 +977,9 @@ impl<H: HKDFParams> HKDF<H> {
     /// Salt is optional; to omit it, provide a KeyMaterial0, which will cause HKDF to use the default all-zero salt.
     ///
     /// Returns the number of bytes of entropy credited to this input key material.
+    ///
+    /// # Errors
+    /// As above; with the `fips` feature, `MACError::SelfTestNotPassed` as for [`Self::extract`].
     pub fn do_extract_init(
         &mut self,
         salt: &(impl KeyMaterialTrait + ?Sized),
@@ -919,6 +997,9 @@ impl<H: HKDFParams> HKDF<H> {
         &mut self,
         salt: &(impl KeyMaterialTrait + ?Sized),
     ) -> Result<usize, MACError> {
+        // Every extract, the streaming one included, starts here.
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(MACError::SelfTestNotPassed)?;
         if self.state >= HKDFStates::Initialized {
             return Err(MACError::InvalidState("Initialized twice"));
         };
@@ -1069,6 +1150,12 @@ impl<H: HKDFParams> KDF for HKDF<H> {
     /// Extract-then-expand with the salt this instance was made with ([`HKDF::with_salt`]),
     /// or RFC 5869 Section 2.2's absent salt for one from [`HKDF::new`]: `ikm` is the IKM,
     /// `fixed_info` the expand phase's `info`.
+    ///
+    /// # Errors
+    /// [`KDFError::InvalidLength`] for a length [`HKDF::expand_out`] refuses.
+    /// With the `fips` feature, `KDFError::SelfTestNotPassed` with the status if HKDF's, HMAC's
+    /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
+    /// docs).
     fn derive_key_out(
         &self,
         ikm: &dyn KeyMaterialTrait,
@@ -1113,6 +1200,9 @@ impl<H: HKDFParams> HKDF<H> {
         len: usize,
         output_key: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, KDFError> {
+        // An instance from `new` has made no key, so its first derivation is gated here.
+        #[cfg(feature = "fips")]
+        Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
         if ikms.is_empty() {
             return Err(KDFError::InvalidLength("a derivation from no keys is refused"));
         }

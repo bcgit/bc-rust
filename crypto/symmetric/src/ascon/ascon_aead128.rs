@@ -137,13 +137,26 @@ pub struct Ascon_AEAD128<Dir> {
     /// cipher. Always `min(ASCON_AEAD128_TAG_LEN, total ciphertext seen)`.
     held: [u8; ASCON_AEAD128_TAG_LEN],
     held_len: usize,
+    // Made by a key, through the FIPS 140-3 gate in `AsconAEAD128Key::from_key_material`, rather
+    // than for the self-test: only then does an operation check the module error state. It takes
+    // one byte of what would be pad, so it costs no space.
+    #[cfg(feature = "fips")]
+    gated: bool,
     // Zero bytes where the layout would otherwise have padding: see `crate::ascon::padding`.
     _pad: [u8; WORKER_PAD],
     _dir: PhantomData<Dir>,
 }
 
-/// What fills `pos`, `held_len` and `phase` out to the alignment of the state words.
-const WORKER_PAD: usize = fill(2 * size_of::<usize>() + size_of::<Phase>(), align_of::<u64>());
+/// The size of the `gated` flag, which the `fips` feature adds.
+#[cfg(feature = "fips")]
+const GATED: usize = field(|w: &Ascon_AEAD128<Encrypting>| &w.gated);
+#[cfg(not(feature = "fips"))]
+const GATED: usize = 0;
+
+/// What fills `pos`, `held_len`, `phase` and the `gated` flag out to the alignment of the state
+/// words.
+const WORKER_PAD: usize =
+    fill(2 * size_of::<usize>() + size_of::<Phase>() + GATED, align_of::<u64>());
 
 const _: () = {
     type Worker = Ascon_AEAD128<Encrypting>;
@@ -155,6 +168,7 @@ const _: () = {
                 + field(|w: &Worker| &w.phase)
                 + field(|w: &Worker| &w.held)
                 + field(|w: &Worker| &w.held_len)
+                + GATED
                 + field(|w: &Worker| &w._pad)
                 + field(|w: &Worker| &w._dir),
         "Ascon_AEAD128 has padding"
@@ -213,8 +227,33 @@ impl<Dir> Ascon_AEAD128<Dir> {
             phase: Phase::Init,
             held: [0u8; ASCON_AEAD128_TAG_LEN],
             held_len: 0,
+            #[cfg(feature = "fips")]
+            gated: true,
             _pad: [0; WORKER_PAD],
             _dir: PhantomData,
+        }
+    }
+
+    /// [`Self::from_key_words`] for the Ascon-AEAD128 self-test: a worker that does not check the
+    /// module error state, so that the KAT reports its answer rather than panicking out of it.
+    #[cfg(feature = "fips")]
+    pub(in crate::ascon) fn from_key_words_ungated(
+        key_words: &[u64; 2],
+        nonce: &[u8; ASCON_AEAD128_NONCE_LEN],
+    ) -> Self {
+        Self { gated: false, ..Self::from_key_words(key_words, nonce) }
+    }
+
+    /// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
+    /// a worker made before it stops: called before every step that takes in or gives out data,
+    /// a final with no new data included. The self-test's own workers are not checked.
+    #[inline(always)]
+    fn assert_operational(&self) {
+        #[cfg(feature = "fips")]
+        if self.gated {
+            bouncycastle_core::fips::assert_operational(
+                bouncycastle_core::fips::SelfTestedAlgorithm::AsconAEAD,
+            );
         }
     }
 
@@ -307,6 +346,7 @@ impl<Dir> Ascon_AEAD128<Dir> {
     // Finalization (SP 800-232 §4.1.1 step 4 / §4.1.2 step 4, Eq. 30-32 / 49-51): re-add the key,
     // permute with Ascon-p[12], and add the key again; the tag is the resulting last 128 bits.
     fn finish_data(&mut self, _token: &FinishToken) -> [u8; ASCON_AEAD128_TAG_LEN] {
+        self.assert_operational();
         self.state[2] ^= self.key[0];
         self.state[3] ^= self.key[1];
         p12(&mut self.state);
@@ -326,6 +366,7 @@ impl<Dir> Ascon_AEAD128<Dir> {
     /// [`SymmetricCipherError::StateError`] if `input` is non-empty and plaintext/ciphertext has
     /// already been processed.
     fn absorb_aad(&mut self, input: &[u8]) -> Result<(), SymmetricCipherError> {
+        self.assert_operational();
         if input.is_empty() {
             return Ok(());
         }
@@ -351,6 +392,7 @@ impl Ascon_AEAD128<Encrypting> {
     /// Encrypt `data` in place (SP 800-232 §4.1.1 step 3). Every byte is transformed and emitted
     /// immediately; nothing is buffered across calls.
     fn encrypt_bytes(&mut self, data: &mut [u8]) {
+        self.assert_operational();
         // An empty call is a no-op that leaves the AAD phase open: the family's rule, held by
         // the AEAD suite in the test framework; data begins with its first byte.
         if data.is_empty() {
@@ -391,6 +433,7 @@ impl Ascon_AEAD128<Decrypting> {
     /// Decrypt `data` in place (SP 800-232 §4.1.2 step 3). Every byte is transformed and emitted
     /// immediately; the plaintext is **not** authenticated until `verify_tag` returns `Ok`.
     fn decrypt_bytes(&mut self, data: &mut [u8]) {
+        self.assert_operational();
         // An empty call is a no-op that leaves the AAD phase open: the family's rule, held by
         // the AEAD suite in the test framework; data begins with its first byte.
         if data.is_empty() {
@@ -733,6 +776,8 @@ impl AsconAEAD128Key {
         key: &KeyMaterial<ASCON_AEAD128_KEY_LEN>,
         allow_weak: bool,
     ) -> Result<Self, SymmetricCipherError> {
+        #[cfg(feature = "fips")]
+        crate::ascon::self_test::require_aead_passed()?;
         let mut key_secret: Secret<[u64; 2]> = Secret::new();
         *key_secret = Ascon_AEAD128::<Encrypting>::checked_key(key, allow_weak)?;
         let strength =
@@ -758,6 +803,9 @@ impl FromKeyMaterial<ASCON_AEAD128_KEY_LEN> for AsconAEAD128Key {
     /// * [`KeyMaterialError::InvalidKeyType`] if the key is not a `SymmetricCipherKey`.
     /// * [`KeyMaterialError::InvalidLength`] if the key is not 16 bytes long.
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below 128 bits.
+    /// * With the `fips` feature, `SymmetricCipherError::SelfTestNotPassed` if the Ascon-AEAD128
+    ///   self-test (`ascon::aead_self_test`) fails or has failed, or the module is in the FIPS
+    ///   140-3 error state. The first key runs the self-test if it has not run.
     fn from_key_material(
         key: &KeyMaterial<ASCON_AEAD128_KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {

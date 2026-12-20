@@ -11,6 +11,7 @@ use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
 
 use crate::ascon::ASCON_HASH256_NAME;
+use crate::ascon::permutation::AsconState;
 use crate::ascon::sponge::{RATE, Sponge};
 
 const DIGEST_BYTES: usize = 32;
@@ -23,10 +24,32 @@ pub struct AsconHash256 {
 
 impl AsconHash256 {
     /// Creates a new AsconHash256 instance.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the Ascon-Hash256 self-test (`ascon::hash_self_test`) fails
+    /// or has failed, or the module is in the FIPS 140-3 error state. The first Ascon-Hash256,
+    /// Ascon-XOF128 or Ascon-CXOF128 runs the self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
+        Self::new_with(Sponge::from_state)
+    }
+
+    /// [`Self::new`] without the FIPS 140-3 gate, for the self-test's own hash.
+    #[cfg(feature = "fips")]
+    pub(in crate::ascon) fn new_ungated() -> Self {
+        Self::new_with(Sponge::from_state_ungated)
+    }
+
+    /// The body of [`Self::new`], over the sponge constructor given, so that the self-test's
+    /// ungated hash starts from the same state.
+    fn new_with(make_sponge: fn(AsconState) -> Sponge) -> Self {
         // Precomputed state after the initialization permutation (SP 800-232 Table 12).
         Self {
-            sponge: Sponge::from_state([
+            sponge: make_sponge([
                 0x9B1E_5494_E934_D681, 0x4BC3_A01E_3337_51D2, 0xAE65_396C_6B34_B81A,
                 0x3C7F_D4A4_D56A_4DB3, 0x1A5C_4649_06C5_976D,
             ]),
@@ -43,6 +66,10 @@ impl AsconHash256 {
 }
 
 impl Default for AsconHash256 {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }

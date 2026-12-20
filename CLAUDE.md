@@ -437,9 +437,10 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and
   with `alloc` alone, and `cargo test -p bouncycastle-digest --no-default-features` on the crate's unit tests and scrypt's
   caller-memory tests; then
-  `cargo test -p bouncycastle-symmetric` without `fips` (the workspace runs have it on), and `bouncycastle-core` with
-  `fips` and `bouncycastle-fips` without std, with bc-test-data and Wycheproof checked out as in `rust-test.yml`,
-  since those test runs include vector suites. A second job, `msrv`, runs `cargo check --workspace --all-targets
+  `cargo test -p` on `bouncycastle-digest`, `-symmetric`, `-rng` and `-ec` without `fips` (the workspace runs have
+  it on), and `bouncycastle-core` with `fips` and `bouncycastle-fips` without std, with bc-test-data and Wycheproof
+  checked out as in `rust-test.yml`, since those test runs include vector suites. A second
+  job, `msrv`, runs `cargo check --workspace --all-targets
   --all-features` on the `rust-version` of the root `Cargo.toml`.
 - `rust-test.yml`: `cargo test --all` on stable, with `bcgit/bc-test-data` and `C2SP/wycheproof`
   checked out under `.ci-data/` and named to the loaders by `BC_TEST_DATA_DIR` and

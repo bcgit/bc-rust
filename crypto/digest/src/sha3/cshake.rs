@@ -93,12 +93,28 @@ impl<PARAMS: SHAKEParams> CSHAKEInternal<PARAMS> {
                 + field(|s: &Self| &s.lent)
     );
 
+    /// [`KeccakInternal::check_operational`](crate::sha3::keccak::KeccakInternal::check_operational)
+    /// on this sponge.
+    pub(in crate::sha3) fn check_operational(&self) -> Result<(), HashError> {
+        self.shake.check_operational()
+    }
+
     /// A new cSHAKE bound to the function name `n` and customization string `s`.
     ///
     /// Both may be empty; if both are, this is plain SHAKE (Sec 3.3 step 1).
     ///
     /// `n` is reserved for NIST-defined functions -- Sec 3.4 asks callers not to invent their own,
     /// because a value NIST later assigns would then collide. Customization belongs in `s`.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
+    /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
+    /// self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new(n: &[u8], s: &[u8]) -> Self {
         let mut shake = SHAKEInternal::<PARAMS>::new();
         let customized = !n.is_empty() || !s.is_empty();
@@ -264,6 +280,9 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_CSHAKE_STATE_LEN> for CSHAKEInte
 
 impl<PARAMS: SHAKEParams> Default for CSHAKEInternal<PARAMS> {
     /// An uncustomized cSHAKE, which by Sec 3.3 step 1 is plain SHAKE.
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new(&[], &[])
     }
@@ -309,6 +328,7 @@ impl<PARAMS: SHAKEParams> Hash for CSHAKEInternal<PARAMS> {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        self.check_operational()?;
         let n = self.output_len();
         // Validated before anything is written, so a rejected call leaves `output` untouched.
         let (suffix, bits) = self.suffix();

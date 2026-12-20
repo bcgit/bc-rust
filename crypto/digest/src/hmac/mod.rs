@@ -139,6 +139,31 @@
 //! SHA-512 family, 2 x 424 = 848 for the Keccak-f\[1600\] sponge. The worker is the inner hash
 //! plus a reference to the key it borrows and a flag.
 //!
+//! # The `fips` feature
+//!
+//! With the crate's off-by-default `fips` cargo feature, HMAC carries its FIPS 140-3 power-on
+//! self-test (CAST), `self_test()`, and `self_test_status()`. This is a self-test, not a validated
+//! module; the `bouncycastle-fips` crate documents the requirements, and `self_test()` names the
+//! vector it embeds.
+//!
+//! * The HMACs over SHA-1 and the SHA-2 and SHA-3 hashes are gated: no key of one can be created until the
+//!   self-test has passed. If it has not run, the first such key runs it (others made meanwhile
+//!   wait for that run) and is made only if it passes; otherwise the key constructors return
+//!   `MACError::SelfTestNotPassed` with the status (which HKDF and PBKDF2 wrap in a `KDFError`).
+//!   HMAC over SM3, RIPEMD-160 or a hash from another crate is not approved and is not gated.
+//! * The hash underneath has a gate of its own, which the key constructors run after the HMAC
+//!   self-test, before they make a hash: a key also waits for that hash's self-test, and a
+//!   refusal by it is the same `MACError::SelfTestNotPassed`. Only if another thread's self-test
+//!   fails between that gate and the hash's construction does the constructor panic in the hash.
+//! * A failure of any self-test, HMAC's or another algorithm's, puts the module in the error state
+//!   (`bouncycastle_core::fips::error_state()`) for the rest of the process: no gated key can be
+//!   created, and with a gated key that already exists, creating a worker (and so a one-shot
+//!   `mac` or `verify`) panics in the hash, as does a worker that already exists when it next
+//!   takes data or finishes a tag.
+//! * An application normally enables it through `bouncycastle-fips`. It may leave the self-test
+//!   to the first use of HMAC, or run every self-test up front with
+//!   `bouncycastle_fips::power_on_self_tests()` first thing in `main`.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! * [`HMACParams::HMAC_MAX_SECURITY_STRENGTH`] is a claim that
@@ -182,10 +207,17 @@
 //! [`MACVerifier::do_verify_final`]: bouncycastle_core::traits::MACVerifier::do_verify_final
 
 pub mod hazmat;
+#[cfg(feature = "fips")]
+mod self_test;
+
+#[cfg(feature = "fips")]
+pub use self_test::{self_test, self_test_status};
 
 use crate::padding::{WORD_ALIGN, field, fill};
 use bouncycastle_core::direction::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{KeyMaterialError, MACError, RNGError};
+#[cfg(feature = "fips")]
+use bouncycastle_core::fips::SelfTestStatus;
 use bouncycastle_core::hazmat::{WithoutCollisionResistance, do_hazardous_operations};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
@@ -250,6 +282,23 @@ pub trait HMACParams: HashOneShot + HashAlgParams + Clone {
     const HMAC_OID: &'static [u32];
     /// The DER encoding of [`HMACParams::HMAC_OID`], as reported by [`AlgorithmOID::OID_DER`].
     const HMAC_OID_DER: &'static [u8];
+
+    /// With the `fips` feature, whether the HMAC over this hash is an approved one, gated on
+    /// the HMAC FIPS 140-3 self-test (see "The `fips` feature" in the module docs): true for
+    /// SHA-1 and the SHA-2 and SHA-3 hashes, false by default. Set it for a foreign hash only if HMAC over
+    /// it is approved, and only alongside a self-test of that hash.
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = false;
+
+    /// With the `fips` feature, the hash's own FIPS 140-3 gate, which the HMAC gate runs after
+    /// its own self-test so that a refusal of either is the call's error. Not for implementors:
+    /// its argument cannot be named outside this crate, so a hash from another crate keeps this
+    /// default, which admits.
+    #[cfg(feature = "fips")]
+    #[doc(hidden)]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Ok(())
+    }
 }
 
 /// HMAC over [`WithoutCollisionResistance<H>`] is HMAC over `H`: every parameter is `H`'s. The
@@ -260,6 +309,12 @@ impl<H: HMACParams> HMACParams for WithoutCollisionResistance<H> {
     const HMAC_MAX_SECURITY_STRENGTH: SecurityStrength = H::HMAC_MAX_SECURITY_STRENGTH;
     const HMAC_OID: &'static [u32] = H::HMAC_OID;
     const HMAC_OID_DER: &'static [u8] = H::HMAC_OID_DER;
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = H::FIPS_GATED;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(token: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        H::fips_hash_gate(token)
+    }
 }
 
 /// Evaluates the size assertions of the key and the workers of an HMAC over `HASH`, and over
@@ -316,6 +371,12 @@ impl HMACParams for SHA224 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 8];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x08];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA256.
@@ -330,6 +391,12 @@ impl HMACParams for SHA256 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 9];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x09];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA384.
@@ -344,6 +411,12 @@ impl HMACParams for SHA384 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 10];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x0a];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA512.
@@ -358,6 +431,12 @@ impl HMACParams for SHA512 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 11];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x0b];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA512/224.
@@ -372,6 +451,12 @@ impl HMACParams for SHA512_224 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 12];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x0c];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA512/256.
@@ -386,6 +471,12 @@ impl HMACParams for SHA512_256 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 13];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x0d];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 // SHA-3
@@ -411,6 +502,12 @@ impl HMACParams for SHA3_224 {
     const HMAC_OID: &'static [u32] = &[2, 16, 840, 1, 101, 3, 4, 2, 13];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0d];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA3_256.
@@ -425,6 +522,12 @@ impl HMACParams for SHA3_256 {
     const HMAC_OID: &'static [u32] = &[2, 16, 840, 1, 101, 3, 4, 2, 14];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0e];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA3_384.
@@ -439,6 +542,12 @@ impl HMACParams for SHA3_384 {
     const HMAC_OID: &'static [u32] = &[2, 16, 840, 1, 101, 3, 4, 2, 15];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0f];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 /// Public type for HMAC using SHA3_512.
@@ -453,6 +562,12 @@ impl HMACParams for SHA3_512 {
     const HMAC_OID: &'static [u32] = &[2, 16, 840, 1, 101, 3, 4, 2, 16];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x10];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        Self::self_test_passed()
+    }
 }
 
 // SM3
@@ -515,6 +630,12 @@ impl HMACParams for SHA1 {
     const HMAC_OID: &'static [u32] = &[1, 2, 840, 113549, 2, 7];
     const HMAC_OID_DER: &'static [u8] =
         &[0x06, 0x08, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x02, 0x07];
+    #[cfg(feature = "fips")]
+    const FIPS_GATED: bool = true;
+    #[cfg(feature = "fips")]
+    fn fips_hash_gate(_: crate::fips_gate::HashGateToken) -> Result<(), SelfTestStatus> {
+        crate::sha1::self_test_passed()
+    }
 }
 
 /// The largest block length, in bytes, of any hash HMAC is instantiated with (SHA3-224's 144).
@@ -618,7 +739,7 @@ impl<HASH: HMACParams> HMACKey<HASH> {
         // written.
         let mut k: Secret<[u8; LARGEST_HASHER_BLOCK_LEN]> = Secret::new();
         if key_bytes.len() > block_len {
-            let output_len = HASH::default().output_len();
+            let output_len = HASH::OUTPUT_LEN;
             HASH::hash_out(key_bytes, &mut k[..output_len]);
             // The hash of the key is the key: the stack hashing it used is overwritten here,
             // where it ends, and not left to the caller's wipe, which is sized for the pads.
@@ -673,6 +794,8 @@ impl<HASH: HMACParams> HMACKey<HASH> {
         key: &dyn KeyMaterialTrait,
         allow_weak_keys: bool,
     ) -> Result<Self, MACError> {
+        #[cfg(feature = "fips")]
+        require_self_tests_passed::<HASH>().map_err(MACError::SelfTestNotPassed)?;
         if !(key.key_type() == KeyType::Zeroized || key.key_type() == KeyType::MACKey) {
             return Err(MACError::KeyMaterialError(KeyMaterialError::InvalidKeyType(
                 "Key type must be a MAC key.",
@@ -735,7 +858,10 @@ impl<HASH: HMACParams> FromAnyKeyMaterial for HMACKey<HASH> {
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`] or
-    /// [`KeyMaterialError::SecurityStrength`].
+    /// [`KeyMaterialError::SecurityStrength`]. With the `fips` feature, for an HMAC over a SHA-2 or
+    /// SHA-3 hash, `MACError::SelfTestNotPassed` with the status if the HMAC's or the hash's FIPS
+    /// 140-3 self-test has not passed, or the module is in the error state (see "The `fips`
+    /// feature" in the module docs).
     fn from_key_material(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
         Self::from_key_material_checked(key, false)
     }
@@ -743,7 +869,8 @@ impl<HASH: HMACParams> FromAnyKeyMaterial for HMACKey<HASH> {
     /// As [`from_key_material`](Self::from_key_material) without the strength check.
     ///
     /// # Errors
-    /// [`MACError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`].
+    /// [`MACError::KeyMaterialError`] with [`KeyMaterialError::InvalidKeyType`]; with the `fips`
+    /// feature, `MACError::SelfTestNotPassed` as for `from_key_material`.
     fn from_key_material_allow_weak(key: &dyn KeyMaterialTrait) -> Result<Self, MACError> {
         Self::from_key_material_checked(key, true)
     }
@@ -754,13 +881,14 @@ impl<HASH: HMACParams> FromAnyKeyMaterial for HMACKey<HASH> {
     ///
     /// # Errors
     /// [`MACError::KeyMaterialError`] if the RNG fails, or with
-    /// [`KeyMaterialError::SecurityStrength`] if its strength is below the HMAC's.
+    /// [`KeyMaterialError::SecurityStrength`] if its strength is below the HMAC's; with the `fips`
+    /// feature, `MACError::SelfTestNotPassed` as for `from_key_material`.
     fn generate(rng: &mut dyn RNG) -> Result<Self, MACError> {
         // A hash output's worth of key, at the RNG's strength capped by the length: a 28-byte
         // HMAC-SHA224 key from a 256-bit DRBG is a 192-bit key.
         let key = KeyMaterial::<LARGEST_HASHER_OUTPUT_LEN>::from_rng_as_type(
             rng,
-            HASH::default().output_len(),
+            HASH::OUTPUT_LEN,
             KeyType::MACKey,
         )?;
         Self::from_key_material(&key)
@@ -802,6 +930,7 @@ impl<HASH: HMACParams> HMACKey<HASH> {
         inner: &mut HASH,
         out: &mut [u8],
     ) -> usize {
+        assert_operational::<HASH>();
         let n = self.finish_out_in_own_frame(token, inner, out);
         wipe_stack_below::<FINISH_WIPED_STACK_WORDS>();
         n
@@ -841,6 +970,12 @@ where
     where
         Self: 'k;
 
+    /// A generator worker for one message, borrowing this key.
+    ///
+    /// # Panics
+    /// With the `fips` feature, for an HMAC over SHA-1 or a SHA-2 or SHA-3 hash, once the module is in the
+    /// FIPS 140-3 error state: the worker's hash is made here, and the hash constructors return no
+    /// `Result`. So do the one-shots provided over this, `mac`, `mac_out` and `verify`.
     fn create_generator<'k>(&'k self) -> Self::Generator<'k> {
         HMAC::new(self)
     }
@@ -855,6 +990,12 @@ where
     where
         Self: 'k;
 
+    /// A verifier worker for one message, borrowing this key.
+    ///
+    /// # Panics
+    /// With the `fips` feature, for an HMAC over SHA-1 or a SHA-2 or SHA-3 hash, once the module is in the
+    /// FIPS 140-3 error state: the worker's hash is made here, and the hash constructors return no
+    /// `Result`. So do the one-shots provided over this, `mac`, `mac_out` and `verify`.
     fn create_verifier<'k>(&'k self) -> Self::Verifier<'k> {
         HMAC::new(self)
     }
@@ -905,6 +1046,37 @@ impl<HASH: HMACParams, Dir> Display for HMAC<'_, HASH, Dir> {
     }
 }
 
+/// With the `fips` feature, the FIPS 140-3 gate of a key of the HMAC over `HASH`, if that HMAC is
+/// gated: the HMAC self-test, then the hash's own, each run on first use, so that a refusal of
+/// either is the caller's error rather than the hash constructor's panic. Admits anything else.
+/// The module entering the error state between this and the hash's construction (another
+/// thread's self-test failing) still panics there.
+///
+/// # Errors
+/// The status of the first self-test that has not passed.
+#[cfg(feature = "fips")]
+pub(crate) fn require_self_tests_passed<HASH: HMACParams>() -> Result<(), SelfTestStatus> {
+    if HASH::FIPS_GATED {
+        self_test::require_passed()?;
+        HASH::fips_hash_gate(crate::fips_gate::HashGateToken::new())?;
+    }
+    Ok(())
+}
+
+/// With the `fips` feature, panics once the module is in the FIPS 140-3 error state if the HMAC
+/// over `HASH` is gated, so that keys and workers made before it stop: called before a worker
+/// takes data and before a tag is finished. A worker of an approved HMAC also stops in its hash,
+/// whose own check panics in the error state.
+#[inline(always)]
+fn assert_operational<HASH: HMACParams>() {
+    #[cfg(feature = "fips")]
+    if HASH::FIPS_GATED {
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::HMAC,
+        );
+    }
+}
+
 // See definitions in RFC 2104 Section 2.
 const IPAD_BYTE: u8 = 0x36;
 const OPAD_BYTE: u8 = 0x5C;
@@ -937,6 +1109,7 @@ impl<'k, HASH: HMACParams, Dir> HMAC<'k, HASH, Dir> {
 
     /// Step (3): the text, in pieces.
     fn absorb(&mut self, data: &[u8]) {
+        assert_operational::<HASH>();
         self.ensure_keyed();
         self.hasher.do_update(data)
     }

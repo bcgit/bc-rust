@@ -73,13 +73,23 @@ fn kdf() -> KDFError {
 
 #[test]
 fn hash_error() {
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(HashError::GenericError("p-generic"), "p-generic"),
         carrying(HashError::InvalidLength("p-len"), "p-len"),
         carrying(HashError::InvalidState("p-state"), "p-state"),
         carrying(HashError::InvalidInput("p-input"), "p-input"),
         wrapping(HashError::KeyMaterialError(km()), km()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(HashError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(HashError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
@@ -100,13 +110,23 @@ fn key_material_error() {
 fn kdf_error() {
     let hash = || HashError::InvalidInput("hash-inner");
     let mac = || MACError::VerificationFailed;
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(KDFError::GenericError("p-generic"), "p-generic"),
         wrapping(KDFError::HashError(hash()), hash()),
         carrying(KDFError::InvalidLength("p-len"), "p-len"),
         wrapping(KDFError::KeyMaterialError(km()), km()),
         wrapping(KDFError::MACError(mac()), mac()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(KDFError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(KDFError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
@@ -151,7 +171,8 @@ fn public_key_encryption_error() {
 
 #[test]
 fn key_agreement_error() {
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(KeyAgreementError::GenericError("p-generic"), "p-generic"),
         leaf(KeyAgreementError::AgreementFailed),
         leaf(KeyAgreementError::ConsistencyCheckFailed),
@@ -159,13 +180,23 @@ fn key_agreement_error() {
         wrapping(KeyAgreementError::KeyMaterialError(km()), km()),
         wrapping(KeyAgreementError::RNGError(rng()), rng()),
         wrapping(KeyAgreementError::KDFError(kdf()), kdf()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(KeyAgreementError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
 fn mac_error() {
     let hash = || HashError::InvalidInput("hash-inner");
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(MACError::GenericError("p-generic"), "p-generic"),
         wrapping(MACError::HashError(hash()), hash()),
         carrying(MACError::InvalidLength("p-len"), "p-len"),
@@ -173,7 +204,16 @@ fn mac_error() {
         wrapping(MACError::KeyMaterialError(km()), km()),
         wrapping(MACError::RNGError(rng()), rng()),
         leaf(MACError::VerificationFailed),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(MACError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(MACError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
@@ -190,7 +230,8 @@ fn rng_error() {
 
 #[test]
 fn signature_error() {
-    distinct(&[
+    #[allow(unused_mut)]
+    let mut messages = vec![
         carrying(SignatureError::GenericError("p-generic"), "p-generic"),
         leaf(SignatureError::ConsistencyCheckFailed),
         leaf(SignatureError::RejectionLimitExceeded),
@@ -203,7 +244,16 @@ fn signature_error() {
         carrying(SignatureError::LengthError("p-len"), "p-len"),
         leaf(SignatureError::SignatureVerificationFailed),
         wrapping(SignatureError::RNGError(rng()), rng()),
-    ]);
+    ];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(SignatureError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(SignatureError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]
@@ -254,7 +304,18 @@ fn key_decoding_error() {
 
 #[test]
 fn suspendable_error() {
-    distinct(&[leaf(SuspendableError::IncompatibleVersion), leaf(SuspendableError::InvalidData)]);
+    #[allow(unused_mut)]
+    let mut messages =
+        vec![leaf(SuspendableError::IncompatibleVersion), leaf(SuspendableError::InvalidData)];
+    #[cfg(feature = "fips")]
+    {
+        use bouncycastle_core::fips::SelfTestStatus;
+        messages.extend([
+            carrying(SuspendableError::SelfTestNotPassed(SelfTestStatus::NotRun), "NotRun"),
+            carrying(SuspendableError::SelfTestNotPassed(SelfTestStatus::Failed), "Failed"),
+        ]);
+    }
+    distinct(&messages);
 }
 
 #[test]

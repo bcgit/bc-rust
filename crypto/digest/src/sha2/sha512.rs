@@ -442,8 +442,19 @@ impl<PARAMS: SHA512InitValue> SHA512Internal<PARAMS> {
     );
 
     /// Creates a new SHA512 instance, ready for use.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-512 self-test (`sha2::sha512_self_test`) fails
+    /// or has failed, or the module is in the FIPS 140-3 error state. The first hash of the
+    /// family runs the self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
         const { Self::NO_PADDING };
+        Self::require_self_test_passed();
         Self {
             _params: core::marker::PhantomData,
             state: Sha512State::<PARAMS>::new(),
@@ -461,6 +472,55 @@ const _: () = SHA512Internal::<crate::sha2::SHA384Params>::NO_PADDING;
 const _: () = SHA512Internal::<crate::sha2::SHA512Params>::NO_PADDING;
 const _: () = SHA512Internal::<crate::sha2::SHA512tParams<224>>::NO_PADDING;
 const _: () = SHA512Internal::<crate::sha2::SHA512tParams<256>>::NO_PADDING;
+
+impl<PARAMS: SHA512InitValue> SHA512Internal<PARAMS> {
+    /// With the `fips` feature, the gate every hash of the family is created through ([`Self::new`],
+    /// and so `Default` and the one-shots): runs the SHA-512 self-test on first use and panics
+    /// unless it has passed. The self-test's own hashes are not gated.
+    #[inline(always)]
+    fn require_self_test_passed() {
+        #[cfg(feature = "fips")]
+        if PARAMS::FIPS_GATED {
+            crate::sha2::self_test::require_sha512_passed();
+        }
+    }
+
+    /// [`Self::require_self_test_passed`] for a call that returns the refusal: `from_suspended`,
+    /// and the HMAC and KDF gates, which check the hash before they make one.
+    ///
+    /// # Errors
+    /// The SHA-512 self-test's status, never `Passed`, unless it has passed.
+    #[cfg(feature = "fips")]
+    pub(crate) fn self_test_passed() -> Result<(), bouncycastle_core::fips::SelfTestStatus> {
+        if PARAMS::FIPS_GATED { crate::sha2::self_test::sha512_passed() } else { Ok(()) }
+    }
+
+    /// [`Self::assert_operational`] for a call that returns the refusal: with the `fips`
+    /// feature, [`HashError::SelfTestNotPassed`] once the module is in the FIPS 140-3 error state.
+    #[inline(always)]
+    fn check_operational() -> Result<(), HashError> {
+        #[cfg(feature = "fips")]
+        if PARAMS::FIPS_GATED && bouncycastle_core::fips::error_state().is_some() {
+            return Err(HashError::SelfTestNotPassed(
+                bouncycastle_core::fips::SelfTestStatus::Failed,
+            ));
+        }
+        Ok(())
+    }
+
+    /// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
+    /// a hash made before it stops: called before every step that takes or gives out data. The
+    /// self-test's own hashes are not gated.
+    #[inline(always)]
+    fn assert_operational() {
+        #[cfg(feature = "fips")]
+        if PARAMS::FIPS_GATED {
+            bouncycastle_core::fips::assert_operational(
+                bouncycastle_core::fips::SelfTestedAlgorithm::SHA512,
+            );
+        }
+    }
+}
 
 impl<PARAMS: SHA512InitValue> SHA512Internal<PARAMS> {
     /// Pads and compresses the final block(s) as per FIPS 180-4 s. 5.1.2, then writes the digest.
@@ -533,6 +593,10 @@ impl<PARAMS: SHA512InitValue> SHA512Internal<PARAMS> {
 }
 
 impl<PARAMS: SHA512InitValue> Default for SHA512Internal<PARAMS> {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -554,6 +618,7 @@ impl<PARAMS: SHA512InitValue> Hash for SHA512Internal<PARAMS> {
     }
 
     fn do_update(&mut self, block: &[u8]) {
+        Self::assert_operational();
         let len = block.len();
 
         // FIPS 180-4 s. 5.1.2: do_final_internal writes the whole 128-bit field, carrying the top
@@ -590,6 +655,7 @@ impl<PARAMS: SHA512InitValue> Hash for SHA512Internal<PARAMS> {
     }
 
     fn finish_into(&mut self, _token: &FinishToken, output: &mut [u8]) -> usize {
+        Self::assert_operational();
         // A whole-byte message is the zero-partial-bits case of the general padding.
         self.do_final_internal(0, 0, output)
     }
@@ -605,8 +671,9 @@ impl<PARAMS: SHA512InitValue> Hash for SHA512Internal<PARAMS> {
         num_partial_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
-        // Cleared before the check, so that a refused call leaves nothing stale in the buffer.
+        // Cleared before the checks, so that a refused call leaves nothing stale in the buffer.
         output.fill(0);
+        Self::check_operational()?;
         if num_partial_bits > 7 {
             return Err(HashError::InvalidLength("num_partial_bits must be in the range [0,7]"));
         }
@@ -619,6 +686,7 @@ pub const SUSPENDED_SHA512_STATE_LEN: usize = 204;
 
 impl<PARAMS: SHA512InitValue> Suspendable<SUSPENDED_SHA512_STATE_LEN> for SHA512Internal<PARAMS> {
     fn suspend(self) -> [u8; SUSPENDED_SHA512_STATE_LEN] {
+        Self::assert_operational();
         debug_assert_eq!(SUSPENDED_SHA512_STATE_LEN, 204);
 
         let mut out_to_return = [0u8; SUSPENDED_SHA512_STATE_LEN];
@@ -650,6 +718,9 @@ impl<PARAMS: SHA512InitValue> Suspendable<SUSPENDED_SHA512_STATE_LEN> for SHA512
     fn from_suspended(
         serialized_state: [u8; SUSPENDED_SHA512_STATE_LEN],
     ) -> Result<Self, SuspendableError> {
+        // Resuming makes a hash, so it goes through the same gate as `new`, returning its refusal.
+        #[cfg(feature = "fips")]
+        Self::self_test_passed().map_err(SuspendableError::SelfTestNotPassed)?;
         // Resuming builds the state without the initial hash value, so evaluate it here: for
         // SHA-512/t that is what runs `check_t`, which makes an invalid `t` a compile error on
         // this path too.

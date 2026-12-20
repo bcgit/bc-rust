@@ -404,6 +404,23 @@ The other side of that: a public function over slices whose lengths the caller c
 buffer too short for the output, or an input the algorithm is not defined on, is an error (`ecdsa::der::encode`), and
 a contract of "the caller must size this or it panics" is not acceptable on a public item.
 
+One unrecoverable condition is handled differently: the FIPS 140-3 self-test state of the `fips` feature. A hash or
+DRBG constructor that otherwise cannot fail (`SHA256::new()`, `Default`, `HashDRBG80090A::new_from_os()`) panics when
+its algorithm's self-test has not passed or the module is in the error state, rather than returning a `Result`.
+Every hash in the library and its users would otherwise carry an `unwrap()` for a failure the caller cannot recover
+from, and because `fips` must stay additive, the signature could not change with the feature, so builds without it
+would pay that cost too. The panic is acceptable because an application can see the failure as an error up front:
+`bouncycastle_fips::power_on_self_tests()` returns it as a `Result`. The rules that go with this:
+
+- A function that returns a `Result` and makes a key, a worker or a derived output reports the refusal through it
+  (`SelfTestNotPassed`) and does not panic.
+- A key or worker made before the module failed panics when it is used, and a method of it that returns a `Result`
+  need not report the failure through it: the module has failed, and nothing it was doing is to be finished.
+- Every public constructor that can panic this way documents it under `# Panics`, and says that
+  `power_on_self_tests()` at startup reports the failure as an `Err` instead.
+- The exception covers only this module-wide state, which one call can check up front. It does not extend to
+  conditions that depend on a particular call's input.
+
 Work done on input from outside is bounded by that input's length. Putting the members of an ASN.1 `SET` in order is
 the case to watch: without a buffer to sort in it is quadratic in the number of members, and a `SET` inside a `SET`
 multiplies it, so a few kilobytes can ask for hours. Code that sorts, compares or re-encodes what it was handed, or

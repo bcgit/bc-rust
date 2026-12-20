@@ -9,7 +9,9 @@ use crate::dhkem::{
     AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams, DeriveKeyPairForm, HPKE_KEM,
 };
 use crate::eccdh::eccdh::{ECCDH, z_bytes_from_product};
-use crate::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, keygen_out};
+#[cfg(feature = "fips")]
+use crate::eccdh::keys::accept_generated;
+use crate::eccdh::keys::{ECCDHPrivateKey, ECCDHPublicKey, draw_out};
 use crate::{P256, P384, P521};
 use bouncycastle_core::errors::{KEMError, KeyAgreementError, KeyMaterialError};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey, KEMAlgorithm};
@@ -273,9 +275,15 @@ impl DHKEMCurve for P521 {
 /// key of plain ECC CDH, which this derivation is no part of, and `ikm` has no one length for
 /// `KeyPairFromSeed` to name.
 ///
+/// With the `fips` feature, a pair on a curve in the ECC CDH module passes ECC CDH's pair-wise
+/// consistency test before it is returned, as one from `generate` does: the private key is
+/// ECC CDH's.
+///
 /// # Errors
-/// [`KEMError::KeyGenError`] if `ikm` does not meet those requirements, or if 256 candidates are
-/// all refused, a likelihood the RFC calls "negligibly small".
+/// * [`KEMError::KeyGenError`] if `ikm` does not meet those requirements, or if 256 candidates
+///   are all refused, a likelihood the RFC calls "negligibly small".
+/// * With the `fips` feature, [`KEMError::ConsistencyCheckFailed`] if the pair fails its
+///   pair-wise consistency test, which zeroizes it and puts the module in the error state.
 pub fn derive_key_pair<C: DHKEMCurve>(
     ikm: &impl KeyMaterialTrait,
 ) -> Result<(ECCDHPublicKey<C>, ECCDHPrivateKey<C>), KEMError> {
@@ -299,15 +307,16 @@ where
         rng: &mut dyn RNG,
         f: impl FnOnce(&ECCDHPublicKey<C>, &ECCDHPrivateKey<C>) -> R,
     ) -> Result<R, KEMError> {
-        // `d` is reduced inside keygen_out's wiped frame, straight into `sk`, which is dropped
-        // (and so zeroized) here.
+        // `d` is reduced inside draw_out's wiped frame, straight into `sk`, which is dropped (and
+        // so zeroized) here. The DHKEM is outside the FIPS 140-3 module, so its ephemeral pair is
+        // drawn without ECC CDH's gate and pair-wise consistency test.
         let mut sk = ECCDHPrivateKey::zeroized();
-        // keygen_out fails only through the RNG, and pub_key only on a key it did not fill.
-        let pk =
-            keygen_out::<C>(rng, &mut sk).and_then(|()| sk.pub_key()).map_err(|e| match e {
-                KeyAgreementError::RNGError(e) => KEMError::RNGError(e),
-                _ => KEMError::GenericError("ECC key generation failed"),
-            })?;
+        // draw_out fails only through the RNG.
+        draw_out::<C>(rng, &mut sk).map_err(|e| match e {
+            KeyAgreementError::RNGError(e) => KEMError::RNGError(e),
+            _ => KEMError::GenericError("ECC key generation failed"),
+        })?;
+        let pk = Self::pk(&sk);
         Ok(f(&pk, &sk))
     }
 
@@ -332,6 +341,23 @@ where
         }
         let (x, y) = public_point_wiped::<C>(sk.scalar());
         ECCDHPublicKey::at(x, y)
+    }
+
+    /// With the `fips` feature, on a curve in the module, ECC CDH's pair-wise consistency test:
+    /// the DHKEM is outside the module, but the private key it derives is the one ECC CDH
+    /// agreements take. A pair that fails is zeroized and the module enters the error state.
+    #[cfg_attr(not(feature = "fips"), allow(unused_variables))]
+    fn accept_derived_pair(
+        pk: &ECCDHPublicKey<C>,
+        sk: &mut ECCDHPrivateKey<C>,
+    ) -> Result<(), KEMError> {
+        #[cfg(feature = "fips")]
+        if crate::eccdh::self_test::gated::<C>() {
+            return accept_generated(sk, pk).map_err(|_| {
+                KEMError::ConsistencyCheckFailed("the derived key pair failed its consistency test")
+            });
+        }
+        Ok(())
     }
 
     /// Section 4.1: the DH output is "the x-coordinate of the resulting elliptic curve point",

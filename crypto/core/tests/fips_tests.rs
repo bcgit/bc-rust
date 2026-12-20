@@ -94,9 +94,41 @@ fn status_cell_pass_on_one_thread_is_seen_on_another() {
 
 #[test]
 fn algorithms_run_in_order_and_have_their_ig_names() {
-    assert_eq!(SelfTestedAlgorithm::ALL, [SelfTestedAlgorithm::AES, SelfTestedAlgorithm::TDES]);
+    assert_eq!(
+        SelfTestedAlgorithm::ALL,
+        [
+            SelfTestedAlgorithm::SHA1,
+            SelfTestedAlgorithm::SHA256,
+            SelfTestedAlgorithm::SHA512,
+            SelfTestedAlgorithm::HMAC,
+            SelfTestedAlgorithm::SHA3,
+            SelfTestedAlgorithm::AES,
+            SelfTestedAlgorithm::TDES,
+            SelfTestedAlgorithm::AsconHash,
+            SelfTestedAlgorithm::AsconAEAD,
+            SelfTestedAlgorithm::HKDF,
+            SelfTestedAlgorithm::ConcatKDF,
+            SelfTestedAlgorithm::X963KDF,
+            SelfTestedAlgorithm::Hash_DRBG,
+            SelfTestedAlgorithm::ECDSA,
+            SelfTestedAlgorithm::ECC_CDH,
+        ]
+    );
+    assert_eq!(SelfTestedAlgorithm::SHA1.name(), "SHA-1");
+    assert_eq!(SelfTestedAlgorithm::SHA256.name(), "SHA-256");
+    assert_eq!(SelfTestedAlgorithm::SHA512.name(), "SHA-512");
+    assert_eq!(SelfTestedAlgorithm::HMAC.name(), "HMAC");
+    assert_eq!(SelfTestedAlgorithm::SHA3.name(), "SHA-3");
     assert_eq!(SelfTestedAlgorithm::AES.name(), "AES");
     assert_eq!(SelfTestedAlgorithm::TDES.name(), "Triple-DES");
+    assert_eq!(SelfTestedAlgorithm::AsconHash.name(), "Ascon-Hash256");
+    assert_eq!(SelfTestedAlgorithm::AsconAEAD.name(), "Ascon-AEAD128");
+    assert_eq!(SelfTestedAlgorithm::HKDF.name(), "HKDF");
+    assert_eq!(SelfTestedAlgorithm::ConcatKDF.name(), "one-step KDF");
+    assert_eq!(SelfTestedAlgorithm::X963KDF.name(), "ANSI X9.63 KDF");
+    assert_eq!(SelfTestedAlgorithm::Hash_DRBG.name(), "Hash_DRBG");
+    assert_eq!(SelfTestedAlgorithm::ECDSA.name(), "ECDSA");
+    assert_eq!(SelfTestedAlgorithm::ECC_CDH.name(), "ECC CDH");
 }
 
 #[test]

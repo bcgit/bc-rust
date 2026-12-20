@@ -19,12 +19,24 @@ pub(in crate::ascon) struct Sponge {
     buf: Secret<[u8; RATE]>,
     buf_pos: usize,
     squeezing: bool,
+    // Made through the FIPS 140-3 gate (`from_state`, `from_parts`) rather than for the
+    // self-test: only then does an operation check the module error state. It takes one byte
+    // of what would be pad, so it costs no space.
+    #[cfg(feature = "fips")]
+    gated: bool,
     // Zero bytes where the layout would otherwise have padding: see `crate::ascon::padding`.
     _pad: [u8; FLAG_PAD],
 }
 
-/// What fills `buf_pos` and `squeezing` out to the alignment of the state words.
-const FLAG_PAD: usize = fill(size_of::<usize>() + size_of::<bool>(), align_of::<u64>());
+/// The size of the `gated` flag, which the `fips` feature adds.
+#[cfg(feature = "fips")]
+const GATED: usize = field(|s: &Sponge| &s.gated);
+#[cfg(not(feature = "fips"))]
+const GATED: usize = 0;
+
+/// What fills `buf_pos`, `squeezing` and the `gated` flag out to the alignment of the state
+/// words.
+const FLAG_PAD: usize = fill(size_of::<usize>() + size_of::<bool>() + GATED, align_of::<u64>());
 
 const _: () = assert!(
     size_of::<Sponge>()
@@ -32,6 +44,7 @@ const _: () = assert!(
             + field(|s: &Sponge| &s.buf)
             + field(|s: &Sponge| &s.buf_pos)
             + field(|s: &Sponge| &s.squeezing)
+            + GATED
             + field(|s: &Sponge| &s._pad),
     "Sponge has padding"
 );
@@ -39,23 +52,77 @@ const _: () = assert!(
 impl Sponge {
     /// Construct a sponge already in the given state (typically a function's precomputed
     /// post-initialization state, SP 800-232 Table 12), ready to absorb.
+    ///
+    /// Every Ascon-Hash256, Ascon-XOF128 and Ascon-CXOF128 starts here, so with the `fips`
+    /// feature this is their gate: it runs the Ascon-Hash256 self-test on first use and panics
+    /// unless it has passed.
     pub(in crate::ascon) fn from_state(state: AsconState) -> Self {
-        let mut s: Secret<AsconState> = Secret::new();
-        *s = state;
-        Self { s, buf: Secret::new(), buf_pos: 0, squeezing: false, _pad: [0; FLAG_PAD] }
+        #[cfg(feature = "fips")]
+        crate::ascon::self_test::require_hash_passed();
+        #[allow(unused_mut)]
+        let mut sponge = Self::from_state_ungated(state);
+        #[cfg(feature = "fips")]
+        {
+            sponge.gated = true;
+        }
+        sponge
     }
 
-    /// Reconstruct a sponge from raw parts (used by `Suspendable::from_suspended`).
+    /// [`Self::from_state`] without the FIPS 140-3 gate: the sponge the Ascon-Hash256 self-test
+    /// runs its KATs on, which must exist before the gate opens and must not panic in the error
+    /// state. Without the `fips` feature it is `from_state` itself.
+    pub(in crate::ascon) fn from_state_ungated(state: AsconState) -> Self {
+        let mut s: Secret<AsconState> = Secret::new();
+        *s = state;
+        Self {
+            s,
+            buf: Secret::new(),
+            buf_pos: 0,
+            squeezing: false,
+            #[cfg(feature = "fips")]
+            gated: false,
+            _pad: [0; FLAG_PAD],
+        }
+    }
+
+    /// Reconstruct a sponge from raw parts (used by `Suspendable::from_suspended`). With the
+    /// `fips` feature this is the gate of a resumed sponge, as [`Self::from_state`] is of a fresh
+    /// one.
     pub(in crate::ascon) fn from_parts(
         s: Secret<AsconState>,
         buf: Secret<[u8; RATE]>,
         buf_pos: usize,
         squeezing: bool,
     ) -> Self {
-        Self { s, buf, buf_pos, squeezing, _pad: [0; FLAG_PAD] }
+        #[cfg(feature = "fips")]
+        crate::ascon::self_test::require_hash_passed();
+        Self {
+            s,
+            buf,
+            buf_pos,
+            squeezing,
+            #[cfg(feature = "fips")]
+            gated: true,
+            _pad: [0; FLAG_PAD],
+        }
     }
 
+    /// With the `fips` feature, panics once the module is in the FIPS 140-3 error state, so that
+    /// a sponge made before it stops: called before every step that takes in or gives out data,
+    /// suspending included. The self-test's own sponges are not checked.
+    #[inline(always)]
+    fn assert_operational(&self) {
+        #[cfg(feature = "fips")]
+        if self.gated {
+            bouncycastle_core::fips::assert_operational(
+                bouncycastle_core::fips::SelfTestedAlgorithm::AsconHash,
+            );
+        }
+    }
+
+    /// The state words, for `suspend`, which gives them out.
     pub(in crate::ascon) fn state_words(&self) -> [u64; 5] {
+        self.assert_operational();
         *self.s
     }
 
@@ -93,6 +160,7 @@ impl Sponge {
 
     /// Absorb input data. Panics if called after squeezing has begun.
     pub(in crate::ascon) fn absorb(&mut self, input: &[u8]) {
+        self.assert_operational();
         if self.squeezing {
             panic!("attempt to absorb while squeezing");
         }
@@ -142,6 +210,7 @@ impl Sponge {
     /// squeezed bytes buffered, so the first [`Sponge::squeeze`] begins with the permutation. The
     /// buffered message bytes are cleared, since nothing reads them again.
     pub(in crate::ascon) fn finish_absorb(&mut self) {
+        self.assert_operational();
         self.pad_and_absorb();
         self.buf.fill(0);
         self.buf_pos = RATE;
@@ -151,6 +220,7 @@ impl Sponge {
     /// Squeeze `output.len()` bytes. May be called multiple times, after
     /// [`Sponge::finish_absorb`].
     pub(in crate::ascon) fn squeeze(&mut self, output: &mut [u8]) {
+        self.assert_operational();
         debug_assert!(self.squeezing, "squeeze before finish_absorb");
         let mut output = output;
 
@@ -190,6 +260,8 @@ impl Clone for Sponge {
             buf: self.buf.clone(),
             buf_pos: self.buf_pos,
             squeezing: self.squeezing,
+            #[cfg(feature = "fips")]
+            gated: self.gated,
             _pad: [0; FLAG_PAD],
         }
     }

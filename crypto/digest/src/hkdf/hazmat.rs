@@ -22,7 +22,8 @@ use bouncycastle_core::key_material::KeyMaterialTrait;
 /// # Errors
 /// [`KDFError::InvalidLength`] if `L` is zero or more than 255 * HashLen, or `prk` is shorter
 /// than HashLen, and what HMAC returns for a PRK it refuses as a key, an all-zero one. `okm`
-/// is then left zero.
+/// is then left zero. With the `fips` feature, `KDFError::SelfTestNotPassed` over an approved
+/// hash until the HKDF self-test has passed.
 pub fn expand_bytes_out<H: HKDFParams>(
     prk: &(impl KeyMaterialTrait + ?Sized),
     info: &[&[u8]],

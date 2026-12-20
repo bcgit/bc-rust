@@ -44,6 +44,10 @@ impl Curve for P521 {
     const N: [u64; 9] = p521_scalar::N_LIMBS;
     const RNG_STRENGTH: SecurityStrength = p521_keygen::RNG_STRENGTH;
     const MAX_DRBG_OUTPUT_LEN: usize = p521_keygen::MAX_DRBG_OUTPUT_LEN;
+    #[cfg(feature = "fips")]
+    const FIPS_ECDSA: bool = true;
+    #[cfg(feature = "fips")]
+    const FIPS_ECC_CDH: bool = true;
 
     fn base_point() -> Self::Point {
         Self::Point::from_affine(

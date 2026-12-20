@@ -124,6 +124,16 @@ fn test_working_state_display() {
 #[cfg(feature = "std")]
 impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
     /// Creates a new instance using the local OS RNG as a source of seed entropy.
+    ///
+    /// # Panics
+    /// If the operating system's RNG fails. With the `fips` feature, also if the Hash_DRBG
+    /// self-test (`self_test`) fails or has failed, or the module is in the FIPS 140-3 error
+    /// state; see [`NewUninitialized::new_uninitialized`], which this calls.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new_from_os() -> Self {
         let mut seed = KeyMaterial512::new();
         do_hazardous_operations(&mut seed, |seed| {
@@ -154,7 +164,29 @@ impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
 impl<H: HashDRBG80090AParams> NewUninitialized for HashDRBG80090A<H> {
     /// The state is all zeros and `instantiated` is false, so every output method refuses until
     /// [`SP800_90A_DRBG::instantiate`] has run.
+    ///
+    /// With the `fips` feature, every constructor comes through here.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the Hash_DRBG self-test (`self_test`) fails or has failed, or
+    /// the module is in the FIPS 140-3 error state. The first Hash_DRBG created runs the
+    /// self-test if it has not run (see the crate docs).
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     fn new_uninitialized() -> Self {
+        #[cfg(feature = "fips")]
+        crate::self_test::require_passed();
+        Self::new_uninitialized_ungated()
+    }
+}
+
+impl<H: HashDRBG80090AParams> HashDRBG80090A<H> {
+    /// [`NewUninitialized::new_uninitialized`] without the FIPS 140-3 gate, for the self-test's
+    /// DRBG only.
+    pub(crate) fn new_uninitialized_ungated() -> Self {
         Self {
             _phantom: core::marker::PhantomData,
             state: WorkingState::<LARGEST_SEED_LEN> {
@@ -175,6 +207,9 @@ impl<H: HashDRBG80090AParams> NewUninitialized for HashDRBG80090A<H> {
 impl<H: HashDRBG80090AParams> Default for HashDRBG80090A<H> {
     /// Creates a new instance using the local OS RNG as a source of seed entropy.
     /// Alias for [`HashDRBG80090A::new_from_os`].
+    ///
+    /// # Panics
+    /// As [`HashDRBG80090A::new_from_os`].
     fn default() -> Self {
         Self::new_from_os()
     }
@@ -387,6 +422,14 @@ impl<H: HashDRBG80090AParams> SP800_90A_DRBG for HashDRBG80090A<H> {
 
         // Before any check, so that an error leaves no stale bytes in `out`.
         out.fill(0);
+
+        // Every output of the DRBG comes through here; in the FIPS 140-3 error state none does.
+        // A panic, as the module's other existing workers give: the error is the module's, not
+        // this call's.
+        #[cfg(feature = "fips")]
+        bouncycastle_core::fips::assert_operational(
+            bouncycastle_core::fips::SelfTestedAlgorithm::Hash_DRBG,
+        );
 
         if !self.admin_info.instantiated {
             return Err(RNGError::Uninitialized);

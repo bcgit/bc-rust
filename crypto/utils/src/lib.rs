@@ -27,6 +27,9 @@ pub mod bitslice;
 pub mod const_str;
 #[allow(unsafe_code)]
 pub mod ct;
+#[cfg(feature = "fips")]
+#[forbid(unsafe_code)]
+pub mod fips;
 #[forbid(unsafe_code)]
 pub mod montgomery;
 #[forbid(unsafe_code)]

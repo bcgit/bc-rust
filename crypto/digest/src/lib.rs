@@ -47,6 +47,8 @@ extern crate alloc;
 pub mod blake2;
 pub mod blake3;
 pub mod concatkdf;
+#[cfg(feature = "fips")]
+mod fips_gate;
 pub mod hkdf;
 pub mod hmac;
 mod padding;

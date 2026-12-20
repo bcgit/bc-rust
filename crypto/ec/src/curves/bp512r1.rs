@@ -44,6 +44,12 @@ impl Curve for Bp512r1 {
     const N: [u64; 8] = bp512r1_scalar::N_LIMBS;
     const RNG_STRENGTH: SecurityStrength = bp512r1_keygen::RNG_STRENGTH;
     const MAX_DRBG_OUTPUT_LEN: usize = bp512r1_keygen::MAX_DRBG_OUTPUT_LEN;
+    // FIPS 140-3 IG C.A Category 1.a: allowed in the approved mode for ECDSA and EC key
+    // establishment (SP 800-186 Appendix H.1).
+    #[cfg(feature = "fips")]
+    const FIPS_ECDSA: bool = true;
+    #[cfg(feature = "fips")]
+    const FIPS_ECC_CDH: bool = true;
 
     fn base_point() -> Self::Point {
         Self::Point::from_affine(

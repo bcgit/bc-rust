@@ -222,6 +222,33 @@
 //! in `bouncycastle-core` and `bouncycastle-digest`: the allocating one-shots and `_boxed` finals
 //! of the core traits. Of its own, `alloc` adds the allocating forms of SM2 encryption and
 //! decryption; without it the crate needs no allocator.
+//!
+//! `fips`, off by default and for `bouncycastle-fips` to turn on, adds the FIPS 140-3 self-tests
+//! of ECDSA and ECC CDH and gates the services of this crate that are in the module on them; see
+//! "The `fips` feature" in [`ecdsa`] and in [`eccdh`]. It is a self-test, not a validated module.
+//!
+//! **What is in the module, and what is not.** Under `fips`, only these are gated, carry a
+//! pair-wise consistency test on every generated key pair, and stop in the error state:
+//!
+//! * [`ecdsa`] over P-256, P-384, P-521, the three Brainpool curves and secp256k1, with a SHA-2
+//!   or SHA-3 hash;
+//! * [`eccdh`] over P-256, P-384, P-521 and the three Brainpool curves.
+//!
+//! The pair-wise consistency test also runs where a key reaches those services from outside
+//! them: on ECDSA pairs generated over SM3 or RIPEMD-160 on those curves, and on pairs from the
+//! DHKEM's `derive_key_pair` on P-256, P-384 and P-521.
+//!
+//! Everything else in the crate is outside the module and has no gate or self-test of its own:
+//! ECDSA over SM3 or RIPEMD-160; ECC CDH over secp256k1 or the SM2 curve; the DHKEM, on every
+//! curve; [`sm2`];
+//! [`x25519`] and [`x448`], which SP 800-56A Rev. 3 does not include; Ed25519 and Ed448
+//! ([`ed25519`], [`ed448`]), which FIPS 186-5 approves but which have no self-test here yet; and
+//! the [`curve::Curve`] trait and every [`hazmat`] function, whose key pairs and products are not
+//! the output of an approved service. Those that hash with SHA-2 or SHA-3 or derive with HKDF
+//! (Ed25519 and Ed448, the DHKEM, and the HKDF forms of X25519 and X448) still go through those
+//! functions' gates: they wait for the SHA-2, SHA-3 or HKDF self-test on first use, and refuse or
+//! panic in the error state, `Debug` of an Ed25519 or Ed448 private key included. Generate keys
+//! and agree secrets in the module through [`ecdsa`] and [`eccdh`].
 
 #![no_std]
 #![forbid(unsafe_code)]

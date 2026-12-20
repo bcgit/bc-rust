@@ -132,7 +132,10 @@ jobs:
       # self-tests without std.
       - name: Test with and without the FIPS self-tests
         run: |
+          cargo test -p bouncycastle-digest
           cargo test -p bouncycastle-symmetric
+          cargo test -p bouncycastle-rng
+          cargo test -p bouncycastle-ec
           cargo test -p bouncycastle-core --no-default-features --features fips
           cargo test -p bouncycastle-fips --no-default-features
 

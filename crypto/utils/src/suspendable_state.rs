@@ -64,14 +64,22 @@ pub enum SuspendableError {
     IncompatibleVersion,
     /// The serialized state is malformed or corrupt.
     InvalidData,
+    /// With the `fips` feature: the object's FIPS 140-3 self-test has not passed, so it cannot be
+    /// resumed. Carries the self-test's status, which is never `Passed`.
+    #[cfg(feature = "fips")]
+    SelfTestNotPassed(crate::fips::SelfTestStatus),
 }
 
 impl core::fmt::Display for SuspendableError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(match self {
-            Self::IncompatibleVersion => "suspended state from an incompatible library version",
-            Self::InvalidData => "suspended state malformed or corrupt",
-        })
+        match self {
+            Self::IncompatibleVersion => {
+                f.write_str("suspended state from an incompatible library version")
+            }
+            Self::InvalidData => f.write_str("suspended state malformed or corrupt"),
+            #[cfg(feature = "fips")]
+            Self::SelfTestNotPassed(s) => write!(f, "FIPS 140-3 self-test not passed: {s:?}"),
+        }
     }
 }
 

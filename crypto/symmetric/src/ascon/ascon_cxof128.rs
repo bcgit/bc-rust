@@ -15,6 +15,7 @@ use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
 
 use crate::ascon::ASCON_CXOF128_NAME;
+use crate::ascon::permutation::AsconState;
 use crate::ascon::sponge::{RATE, Sponge};
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
@@ -36,20 +37,19 @@ pub struct AsconCXOF128 {
 
 impl AsconCXOF128 {
     /// Create a new Ascon-CXOF128 instance with no customization string.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the Ascon-Hash256 self-test (`ascon::hash_self_test`), which
+    /// covers Ascon-CXOF128, fails or has failed, or the module is in the FIPS 140-3 error state.
+    /// The first Ascon-Hash256, Ascon-XOF128 or Ascon-CXOF128 runs the self-test if it has not
+    /// run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new() -> Self {
-        // Precomputed state after initializing and then absorbing an empty customization string
-        // (SP 800-232 Algorithm 7 with |Z| = 0): starting from the Table 12 CXOF128 initialization
-        // state, XOR the length word Z_0 = int64(0) into S[0..63], Ascon-p[12], then XOR the
-        // pad-only last customization block (Eq. 77: pad(empty, 64) = 0x01 || 0^63) into S[0..63]
-        // and Ascon-p[12] again. Recomputed from those raw Table 12 words and pinned by
-        // `permutation::tests::cxof128_empty_customization_state_matches_algorithm_7`.
-        let mut sponge = Sponge::from_state([
-            0x500CCCC894E3C9E8, 0x5BED06F28F71248D, 0x3B03A0F930AFD512, 0x112EF093AA5C698B,
-            0x00C8356340A347F0,
-        ]);
-        sponge.reset_buffer();
-
-        Self { sponge }
+        Self::new_with(Sponge::from_state)
     }
 
     /// An instance with the customization string `z` in place of this one's: the customization
@@ -58,7 +58,41 @@ impl AsconCXOF128 {
     ///
     /// Returns [`HashError::InvalidInput`] if `z` is longer than 256 bytes (2048 bits, the bound
     /// required by SP 800-232 §5.3).
+    ///
+    /// # Panics
+    /// With the `fips` feature, as [`Self::new`].
     pub fn with_customization(self, z: &[u8]) -> Result<Self, HashError> {
+        Self::customized_with(z, Sponge::from_state)
+    }
+
+    /// [`Self::new`]`.`[`with_customization(z)`](Self::with_customization) without the FIPS
+    /// 140-3 gate, for the self-test's own XOF.
+    #[cfg(feature = "fips")]
+    pub(in crate::ascon) fn with_customization_ungated(z: &[u8]) -> Result<Self, HashError> {
+        Self::customized_with(z, Sponge::from_state_ungated)
+    }
+
+    /// The body of [`Self::new`], over the sponge constructor given, so that the self-test's
+    /// ungated XOF is built by the same code.
+    fn new_with(make_sponge: fn(AsconState) -> Sponge) -> Self {
+        // Precomputed state after initializing and then absorbing an empty customization string
+        // (SP 800-232 Algorithm 7 with |Z| = 0): starting from the Table 12 CXOF128 initialization
+        // state, XOR the length word Z_0 = int64(0) into S[0..63], Ascon-p[12], then XOR the
+        // pad-only last customization block (Eq. 77: pad(empty, 64) = 0x01 || 0^63) into S[0..63]
+        // and Ascon-p[12] again. Recomputed from those raw Table 12 words and pinned by
+        // `permutation::tests::cxof128_empty_customization_state_matches_algorithm_7`.
+        let mut sponge = make_sponge([
+            0x500CCCC894E3C9E8, 0x5BED06F28F71248D, 0x3B03A0F930AFD512, 0x112EF093AA5C698B,
+            0x00C8356340A347F0,
+        ]);
+        sponge.reset_buffer();
+
+        Self { sponge }
+    }
+
+    /// The body of [`Self::with_customization`], over the sponge constructor given, as
+    /// [`Self::new_with`].
+    fn customized_with(z: &[u8], make_sponge: fn(AsconState) -> Sponge) -> Result<Self, HashError> {
         if z.len() > MAX_CUSTOMIZATION_BYTES {
             return Err(HashError::InvalidInput(
                 "Ascon-CXOF128 customization string exceeds 256 bytes",
@@ -66,11 +100,11 @@ impl AsconCXOF128 {
         }
 
         if z.is_empty() {
-            return Ok(Self::new());
+            return Ok(Self::new_with(make_sponge));
         }
 
         // Precomputed state after the initialization permutation (SP 800-232 Table 12).
-        let mut sponge = Sponge::from_state([
+        let mut sponge = make_sponge([
             0x675527C2A0E8DE03, 0x43D12D7DC0377BBC, 0xE9901DEC426E81B5, 0x2AB14907720780B6,
             0x8F3F1D02D432BC46,
         ]);
@@ -100,6 +134,10 @@ impl AsconCXOF128 {
 }
 
 impl Default for AsconCXOF128 {
+    /// Same as [`Self::new`].
+    ///
+    /// # Panics
+    /// As [`Self::new`].
     fn default() -> Self {
         Self::new()
     }

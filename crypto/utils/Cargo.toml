@@ -7,6 +7,12 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `fips` adds the FIPS 140-3 self-test status (the `fips` module) and
+# `SuspendableError::SelfTestNotPassed`, which carries it. Off by default; `bouncycastle-core`'s
+# `fips` feature turns it on.
+fips = []
+
 [dependencies]
 
 [dev-dependencies]

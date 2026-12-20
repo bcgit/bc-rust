@@ -226,6 +226,16 @@ impl<PARAMS: SHAKEParams, const L: usize> ParallelHashInternal<PARAMS, L> {
     );
 
     /// A new ParallelHash over `block_size`-byte blocks, producing `L` bytes.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
+    /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
+    /// self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new(block_size: NonZeroUsize, customization: &[u8]) -> Self {
         const { Self::LEN_CHECK };
         Self { state: ParallelState::new(block_size, customization) }
@@ -310,6 +320,7 @@ impl<PARAMS: SHAKEParams, const L: usize> Hash for ParallelHashInternal<PARAMS, 
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        self.state.cshake.check_operational()?;
         if num_bits != 0 {
             return Err(HashError::InvalidLength(
                 "ParallelHash cannot take a partial final byte: the encodings must follow",
@@ -337,6 +348,16 @@ impl<PARAMS: SHAKEParams> Algorithm for ParallelHashXOFInternal<PARAMS> {
 
 impl<PARAMS: SHAKEParams> ParallelHashXOFInternal<PARAMS> {
     /// A new ParallelHashXOF over `block_size`-byte blocks.
+    ///
+    /// # Panics
+    /// With the `fips` feature, if the SHA-3 self-test (`sha3::self_test`) fails or has failed,
+    /// or the module is in the FIPS 140-3 error state. The first SHA-3-family object runs the
+    /// self-test if it has not run.
+    ///
+    /// Calling `bouncycastle_fips::power_on_self_tests()` at startup reports a self-test failure
+    /// there as an `Err` instead. Once that has succeeded, this panics only after a later failure
+    /// that was itself reported as an `Err`: of `bouncycastle_fips::run_self_tests()`, or of a
+    /// pair-wise consistency test in ECDSA or ECC CDH key generation.
     pub fn new(block_size: NonZeroUsize, customization: &[u8]) -> Self {
         Self { state: ParallelState::new(block_size, customization) }
     }
@@ -433,6 +454,7 @@ impl<PARAMS: SHAKEParams> Hash for ParallelHashXOFInternal<PARAMS> {
         num_bits: usize,
         output: &mut [u8],
     ) -> Result<usize, HashError> {
+        self.state.cshake.check_operational()?;
         if num_bits != 0 {
             return Err(HashError::InvalidLength(
                 "ParallelHashXOF cannot take a partial final byte: the encodings must follow",

@@ -6,7 +6,7 @@ use crate::curve::{
     KEYGEN_STACK_FIXED, KEYGEN_STACK_PER_LIMB, SecretScalar, keygen_scalar_into,
     private_key_from_be_bytes, public_point_wiped, scalar_is_filled, zero_scalar,
 };
-use crate::ecdsa::ecdsa::{ECDSACurve, ECDSAHash};
+use crate::ecdsa::ecdsa::{ECDSACurve, ECDSAHash, require_self_test_passed};
 use bouncycastle_core::errors::{KeyDecodingError, KeyMaterialError, SignatureError};
 use bouncycastle_core::key_id::fmt_private_key;
 use bouncycastle_core::traits::{
@@ -61,8 +61,17 @@ impl<C: ECDSACurve, H: ECDSAHash> ECDSAPrivateKey<C, H> {
     /// `ECDSAPrivateKey::generate` uses.
     ///
     /// # Errors
-    /// [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    /// * [`KeyMaterialError::ActingOnZeroizedKey`] for a key that was never filled.
+    /// * With the `fips` feature, `SignatureError::SelfTestNotPassed` if the ECDSA self-test,
+    ///   which this runs if it has not run, has not passed, or the module is in the error state.
     pub fn pub_key(&self) -> Result<ECDSAPublicKey<C, H>, SignatureError> {
+        require_self_test_passed::<C, H>()?;
+        self.pub_key_ungated()
+    }
+
+    /// [`pub_key`](Self::pub_key) without the gate: for `Debug`, which identifies a key whatever
+    /// the module's state, and for the pair-wise consistency test.
+    pub(in crate::ecdsa) fn pub_key_ungated(&self) -> Result<ECDSAPublicKey<C, H>, SignatureError> {
         self.check_filled()?;
         let (x, y) = public_point_wiped::<C>(&self.d);
         Ok(ECDSAPublicKey { x, y, format: PointFormat::Uncompressed, _hash: PhantomData })
@@ -247,15 +256,23 @@ impl<C: ECDSACurve, H: ECDSAHash> Display for ECDSAPublicKey<C, H> {
 ///
 /// [`keygen_out`] into a key you hold, moved out of this frame; a move wipes nothing.
 ///
+/// With the `fips` feature, a pair of a gated pairing is refused until the ECDSA self-test has
+/// passed, and a pair on a curve in the module passes a pair-wise consistency test before it is
+/// returned (see [`keygen_out`]). The public key returned is the one that test checked.
+///
 /// # Errors
-/// [`SignatureError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+/// * [`SignatureError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+/// * With the `fips` feature, as [`keygen_out`].
 pub(crate) fn keygen<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
     rng: &mut dyn RNG,
 ) -> Result<(ECDSAPublicKey<C, H>, ECDSAPrivateKey<C, H>), SignatureError> {
     in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
         let mut sk = ECDSAPrivateKey::zeroized();
-        keygen_out(rng, &mut sk)?;
-        let pk = sk.pub_key()?;
+        // The public key the pair-wise consistency test checked, or, where none ran, `[d]G` now.
+        let pk = match keygen_tested(rng, &mut sk)? {
+            Some(pk) => pk,
+            None => sk.pub_key_ungated()?,
+        };
         Ok((pk, sk))
     })
 }
@@ -267,13 +284,34 @@ pub(crate) fn keygen<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
 /// key afterwards with [`pub_key`](ECDSAPrivateKey::pub_key), which cannot fail once this has
 /// returned `Ok`. `sk` is zeroized first and left so on every error.
 ///
+/// With the `fips` feature, for a pairing in the module: nothing is drawn until the ECDSA
+/// self-test has passed. On a curve in the module, whatever the hash, the new pair then passes
+/// the pair-wise consistency test of FIPS 140-3 IG 10.3.A Additional Comment 1, a deterministic
+/// signature under `d` that verifies under `[d]G`, before this returns: a key generated with a
+/// hash outside the module can be re-paired with [`with_hash`](ECDSAPrivateKey::with_hash) into
+/// one inside it.
+///
 /// # Errors
-/// As [`keygen`].
+/// * [`SignatureError::RNGError`] if the RNG is weaker than the curve or fails to deliver.
+/// * With the `fips` feature, `SignatureError::SelfTestNotPassed` if the ECDSA self-test, which
+///   this runs if it has not run, has not passed, or the module is in the error state; and
+///   [`SignatureError::ConsistencyCheckFailed`] if the new pair fails its pair-wise consistency
+///   test, which puts the module in the error state.
 pub(crate) fn keygen_out<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
     rng: &mut dyn RNG,
     sk: &mut ECDSAPrivateKey<C, H>,
 ) -> Result<(), SignatureError> {
+    keygen_tested(rng, sk).map(|_| ())
+}
+
+/// [`keygen_out`], returning the public key the pair-wise consistency test checked if one ran,
+/// so that [`keygen`] returns that key rather than a second computation of it.
+pub(in crate::ecdsa) fn keygen_tested<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
+    rng: &mut dyn RNG,
+    sk: &mut ECDSAPrivateKey<C, H>,
+) -> Result<Option<ECDSAPublicKey<C, H>>, SignatureError> {
     sk.d = zero_scalar::<C>();
+    require_self_test_passed::<C, H>()?;
     let result =
         in_wiped_frame_scaled::<C::Limbs, KEYGEN_STACK_PER_LIMB, KEYGEN_STACK_FIXED, _>(|| {
             keygen_scalar_into::<C>(rng, &mut sk.d)
@@ -282,7 +320,31 @@ pub(crate) fn keygen_out<C: ECDSACurve, H: ECDSAHash + CollisionResistantHash>(
         sk.d = zero_scalar::<C>();
         return Err(e.into());
     }
-    Ok(())
+    // By curve, not by pairing: the test signs with `H` itself, so it needs no gate of a hash
+    // outside the module.
+    #[cfg(feature = "fips")]
+    if crate::ecdsa::self_test::pct_required::<C>() {
+        let pk = sk.pub_key_ungated()?;
+        accept_generated(sk, &pk)?;
+        return Ok(Some(pk));
+    }
+    Ok(None)
+}
+
+/// The last step of [`keygen_out`] with the `fips` feature: the pair-wise consistency test on the
+/// pair it generated. Apart from it so that a test can hand it a pair that does not belong
+/// together, which `keygen_out` never makes, and see `keygen_out`'s own failure path: the pair
+/// refused, `sk` zeroized, and the module in the error state.
+#[cfg(feature = "fips")]
+pub(in crate::ecdsa) fn accept_generated<C: ECDSACurve, H: ECDSAHash>(
+    sk: &mut ECDSAPrivateKey<C, H>,
+    pk: &ECDSAPublicKey<C, H>,
+) -> Result<(), SignatureError> {
+    let result = crate::ecdsa::self_test::pairwise_consistency_test(sk, pk);
+    if result.is_err() {
+        sk.d = zero_scalar::<C>();
+    }
+    result
 }
 
 // The derives would bound `H` as well as the fields, so these are written out: the hash is a
@@ -299,7 +361,7 @@ impl<C: ECDSACurve, H: ECDSAHash> Clone for ECDSAPrivateKey<C, H> {
 /// computed for it; nothing of the private key.
 impl<C: ECDSACurve, H: ECDSAHash> Debug for ECDSAPrivateKey<C, H> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let encoded = self.pub_key().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
+        let encoded = self.pub_key_ungated().ok().map(|pk| C::encode_uncompressed(&pk.x, &pk.y));
         let public: Option<&[u8]> = encoded.as_ref().map(|e| e.as_ref());
         fmt_private_key(f, format_args!("ECDSAPrivateKey<{}, {}>", C::NAME, H::ALG_NAME), public)
     }
