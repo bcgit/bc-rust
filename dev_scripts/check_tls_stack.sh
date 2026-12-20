@@ -28,11 +28,14 @@
 # to the byte below the call. That needs no known value, so it reaches the arithmetic's
 # intermediates, which the search has no name for.
 #
-# The AEAD's own frames are not wiped, so a call whose last act seals or opens a record leaves
-# the record's nonce (the IV, at sequence number 0), the cipher's temporaries and, under the GCM
-# suites, the low half of the GHASH subkey H as a limb and bit-reversed. That is reported
-# (`left`) and does not fail, for the kinds of call known to leave it and up to the bytes each
-# is known to leave (RECORD_RESIDUE in src/whole.rs); any other call's fails.
+# A call that seals or opens a record is searched for the record's nonce and the limbs of its
+# key as well: the AEAD wipes its own frames, and the record layer its nonce. On x86-64 rustc
+# 1.88 leaves one byte that differs between the two runs after the server's ClientHello and
+# Finished: a byte of a transcript hash, which is public, and which the comparison flags only
+# because it takes a difference for public in runs of four bytes. Under that compiler it is
+# reported (`left`) and does not fail (TRANSCRIPT_BYTE in src/whole.rs); under any other, and
+# for any other difference, it fails. arm64 last ran this check before the record
+# layer wiped its nonce.
 #
 # Controls: nothing run must leave nothing and the same stack twice, and a copy of a key left
 # in a frame must be found by the search and by the comparison, so that a check that finds
@@ -54,5 +57,8 @@ cd "$(dirname "$0")/tls_stack_harness"
 
 # Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
 rm -rf target
+case "$(rustc --version)" in
+"rustc 1.88."*) export STACK_TRANSCRIPT_BYTE=1 ;;
+esac
 cargo build --release --target-dir target
 target/release/tls_stack_harness

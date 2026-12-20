@@ -184,6 +184,15 @@
 //!
 //! * **GMAC is GCM with no plaintext** (Sec 5.2): [`GMACWorker`](crate::modes::gmac) is this type fed
 //!   only AAD, with the plaintext-free API.
+//!
+//! ## The stack
+//!
+//! The block function and GHASH leave `H`, key stream and round-key words in dead stack frames.
+//! An in-place one-shot wipes the stack it used once for the message, and each call of a worker
+//! wipes its own, so a one-shot from one buffer to another, which runs a worker, wipes two or
+//! three times. The wipes are sized for this crate's ciphers in x86-64 and arm64 release builds and
+//! checked by `dev_scripts/check_symmetric_stack.sh`; a key's construction is not wiped, and a
+//! worker moved into a by-value final leaves its state where it was moved from.
 
 use crate::modes::CTRWorker;
 use crate::modes::ModeNames;
@@ -196,13 +205,13 @@ use bouncycastle_core::hazmat::{
 };
 use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{decrypt_detached_inplace, encrypt_detached_inplace};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Algorithm, FinishToken, RNG, StreamCipherDecryptor,
     StreamCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use core::marker::PhantomData;
 use ghash::Ghash;
 
@@ -215,6 +224,19 @@ const MAX_AAD_LEN: u64 = (1 << 61) - 1;
 /// Sec 5.2.1.1's `len(P) <= 2^39 - 256` bits, in bytes: the `2^32 - 2` counter blocks left once
 /// `J0` and `inc32(J0)` are taken, which is also where the keystream runs out.
 const MAX_DATA_LEN: u64 = (1 << 36) - 32;
+
+/// How much stack an in-place one-shot overwrites when it returns, in 64-bit words: what it
+/// leaves below its frame is `H` as the multiplier takes it apart, `CIPH_K(J0)`, GHASH's `Y_i`
+/// and, for the ciphers that leave it, the key stream. In the x86-64 release build 160 words
+/// clear every cipher (144 leave 54 bytes under ARIA), on rustc 1.88, 1.100 and 1.97-nightly, by
+/// `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out. On arm64 rustc 1.100
+/// goes no deeper, and 1.88 leaves ARIA's residue 76 bytes past 160 words, so at most 170 clear
+/// it there; this is over a quarter more than that.
+const WIPED_STACK_WORDS: usize = 220;
+
+/// The same for one call of a worker: 144 words clear every cipher (128 leave 43 bytes under
+/// ARIA) on x86-64 and, by the same 76 bytes, at most 154 on arm64.
+const WORKER_WIPED_STACK_WORDS: usize = 200;
 
 /// The GCM mode type: the `M` of a mode-bound key such as `AES128Key<GCM>`. `GCM` is GCM with
 /// the full 128-bit tag; `GCM<12>` and so on select a shorter tag, within the `12..=16` byte range
@@ -290,8 +312,8 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; GCM_NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let (nonce, enc) = GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state(state, rng)?;
-        let (written, tag) = encrypt_detached_inplace(enc, aad, buf)?;
+        let nonce = crate::modes::iv::random_iv::<GCM_NONCE_LEN>(rng)?;
+        let (written, tag) = Self::encrypt_detached_inplace_nonce(state, &nonce, aad, buf)?;
         Ok((nonce, written, tag))
     }
 
@@ -301,8 +323,12 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let enc = GCMWorker::<P, Encrypting, TAG_LEN>::from_key_state_nonce(state, nonce);
-        encrypt_detached_inplace(enc, aad, buf)
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut enc = GCMWorker::<P, Encrypting, TAG_LEN>::setup_from_state(state, *nonce);
+            enc.absorb_aad_unwiped(aad)?;
+            enc.encrypt_inplace(buf)?;
+            Ok((buf.len(), enc.finish_unwiped(&finish_token())))
+        })
     }
 }
 
@@ -318,8 +344,18 @@ where
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
-        let dec = GCMWorker::<P, Decrypting, TAG_LEN>::from_key_state(state, nonce);
-        decrypt_detached_inplace(dec, aad, buf, tag)
+        let result = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut dec = GCMWorker::<P, Decrypting, TAG_LEN>::setup_from_state(state, *nonce);
+            dec.absorb_aad_unwiped(aad)?;
+            dec.decrypt_inplace(buf)?;
+            dec.finish_unwiped(&finish_token(), tag)
+        });
+        // The plaintext was written into `buf` before the tag could be checked.
+        if let Err(e) = result {
+            buf.fill(0);
+            return Err(e);
+        }
+        Ok(buf.len())
     }
 }
 
@@ -379,10 +415,7 @@ where
     /// [`GCMWorker::setup`]).
     ctr: CTRWorker<'k, P, Dir, 16, GCM_NONCE_LEN>,
     /// `GHASH_H` over `A || 0^v || C || 0^u`, Algorithm 4/5 step 5/6.
-    ghash: Ghash,
-    /// `CIPH_K(J0)`, the one-time mask for the tag (step 6's `GCTR_K(J0, S) = S (+) CIPH_K(J0)`,
-    /// valid because `S` is exactly one block).
-    ek_j0: Secret<[u8; 16]>,
+    ghash: Ghash<'k>,
     /// `len(A)` in bytes so far; converted to bits at [`GCMWorker::tag_block`].
     aad_len: u64,
     /// `len(C)` in bytes so far; converted to bits at [`GCMWorker::tag_block`].
@@ -418,30 +451,20 @@ where
         };
     }
 
-    /// Algorithm 4 step 2 and the precomputation for step 6's tag mask, over a key state that
-    /// already holds step 1's `H`, which the worker borrows for `'k`.
+    /// Algorithm 4 steps 2 and 3, over a key state that already holds step 1's `H`, which the
+    /// worker borrows for `'k`. Nothing here depends on the key: the first block call is the
+    /// first of the key stream, or the tag's.
     fn setup_from_state(state: &'k GCMKeyState<P>, nonce: [u8; GCM_NONCE_LEN]) -> Self {
         Self::check_shape();
         let GCMKeyState { perm, h } = state;
 
-        // Step 2 (len(IV) = 96 branch, the only one this type implements): J0 = IV || 0^31 || 1,
-        // built directly in the `Secret` that will hold CIPH_K(J0).
-        //
-        // Precompute CIPH_K(J0) now, while J0 is fully known: step 6's GCTR_K(J0, S) reduces to
-        // S (+) CIPH_K(J0) because S is exactly one block (Algorithm 3 with a single, complete
-        // input block), so this one-time mask is all GCTR at J0 will ever be asked to produce.
-        let mut ek_j0: Secret<[u8; 16]> = Secret::new();
-        ek_j0[..GCM_NONCE_LEN].copy_from_slice(&nonce);
-        ek_j0[15] = 1;
-        perm.encrypt_block(&mut ek_j0);
-
-        // Step 3's inc32(J0): J0's rightmost 32 bits are 1, so inc32(J0) has counter field 2.
+        // Step 3's inc32(J0): J0 = IV || 0^31 || 1 (step 2, the len(IV) = 96 branch, the only
+        // one this type implements), so inc32(J0) has counter field 2.
         let ctr = CTRWorker::from_keystream(CTRKeyStream::start_at(perm, nonce, 2));
 
         Self {
             ctr,
             ghash: Ghash::new(h),
-            ek_j0,
             aad_len: 0,
             data_len: 0,
             phase: Phase::Aad,
@@ -459,6 +482,15 @@ where
         &mut self,
         aad: &[u8],
     ) -> Result<(), SymmetricCipherError> {
+        // Bytes that only wait for the rest of their block are multiplied by nothing.
+        if self.ghash.only_buffers(aad.len()) {
+            return self.absorb_aad_unwiped(aad);
+        }
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| self.absorb_aad_unwiped(aad))
+    }
+
+    /// [`absorb_aad`](Self::absorb_aad) for a caller that wipes the stack under it.
+    fn absorb_aad_unwiped(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
         if self.phase == Phase::Data {
             if aad.is_empty() {
                 return Ok(());
@@ -532,15 +564,20 @@ where
     /// The byte-to-bit multiplication (`* 8`) cannot overflow: `aad_len` and `data_len` are held
     /// under [`MAX_AAD_LEN`] and [`MAX_DATA_LEN`] at every absorption.
     fn tag_block(&mut self, token: &FinishToken, out: &mut Secret<[u8; 16]>) {
-        // `CIPH_K(J0)` and `H` were computed when the worker and key were made, so the tag takes
-        // no block call; a permutation that has stopped since (a FIPS module in its error state)
-        // is asked here, so neither direction releases a tag or a verdict.
+        // A permutation that has stopped (a FIPS module in its error state) is asked here, so
+        // neither direction releases a tag or a verdict.
         self.ctr.keystream().assert_operational();
         self.ghash.pad_to_block();
         let aad_bits = self.aad_len * 8;
         let data_bits = self.data_len * 8;
         self.ghash.finish(token, aad_bits, data_bits, out);
-        for (o, m) in out.iter_mut().zip(self.ek_j0.iter()) {
+        // Step 6: GCTR_K(J0, S) is S (+) CIPH_K(J0), S being exactly one block (Algorithm 3 with
+        // a single, complete input block), with J0 = IV || 0^31 || 1 of step 2.
+        let mut mask: Secret<[u8; 16]> = Secret::new();
+        mask[..GCM_NONCE_LEN].copy_from_slice(self.ctr.keystream().nonce());
+        mask[15] = 1;
+        self.ctr.keystream().perm().encrypt_block(&mut mask);
+        for (o, m) in out.iter_mut().zip(mask.iter()) {
             *o ^= m;
         }
     }
@@ -571,7 +608,7 @@ where
     ) -> Result<([u8; GCM_NONCE_LEN], Self), SymmetricCipherError> {
         Self::check_shape();
         let nonce = crate::modes::iv::random_iv::<GCM_NONCE_LEN>(rng)?;
-        Ok((nonce, Self::setup_from_state(state, nonce)))
+        Ok((nonce, Self::from_key_state_nonce(state, &nonce)))
     }
 
     /// As [`Self::from_key_state`] under a nonce the caller supplies: the constructor [`GCM`]'s
@@ -599,6 +636,11 @@ where
     /// Algorithm 4 steps 4-6: finishes the message and returns the detached authentication tag,
     /// truncated to `TAG_LEN` bytes (`MSB_t`, step 6). Ends the encryptor's message.
     pub(in crate::framework::modes) fn finish(&mut self, token: &FinishToken) -> [u8; TAG_LEN] {
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| self.finish_unwiped(token))
+    }
+
+    /// [`finish`](Self::finish) for a caller that wipes the stack under it.
+    fn finish_unwiped(&mut self, token: &FinishToken) -> [u8; TAG_LEN] {
         // Covers an AAD-only or entirely empty message, where no data was ever encrypted.
         self.begin_data_if_needed();
         let mut full: Secret<[u8; 16]> = Secret::new();
@@ -630,7 +672,9 @@ where
         }
         self.accepts_data(plaintext.len())?;
         ciphertext[..plaintext.len()].copy_from_slice(plaintext);
-        self.encrypt_inplace(&mut ciphertext[..plaintext.len()])?;
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.encrypt_inplace(&mut ciphertext[..plaintext.len()])
+        })?;
         Ok(plaintext.len())
     }
 
@@ -711,6 +755,15 @@ where
         token: &FinishToken,
         tag: &[u8; TAG_LEN],
     ) -> Result<(), SymmetricCipherError> {
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| self.finish_unwiped(token, tag))
+    }
+
+    /// [`finish`](Self::finish) for a caller that wipes the stack under it.
+    fn finish_unwiped(
+        &mut self,
+        token: &FinishToken,
+        tag: &[u8; TAG_LEN],
+    ) -> Result<(), SymmetricCipherError> {
         self.begin_data_if_needed();
         let mut full: Secret<[u8; 16]> = Secret::new();
         self.tag_block(token, &mut full);
@@ -759,16 +812,19 @@ where
         let n = self.tail_len;
         self.accepts_data(n)?;
         plaintext[..n].copy_from_slice(&self.tail[..n]);
-        self.decrypt_inplace(&mut plaintext[..n])?;
+        let result = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.decrypt_inplace(&mut plaintext[..n])?;
 
-        // The hash so far is over `C || 0^u` alone (Algorithm 5 step 6 with an empty `A`):
-        // `A || 0^v` goes in front of its ceil(len(C) / 128) blocks.
-        self.begin_data_if_needed();
-        self.ghash.pad_to_block();
-        self.ghash.prepend(aad, self.data_len.div_ceil(16));
-        self.aad_len = aad.len() as u64;
+            // The hash so far is over `C || 0^u` alone (Algorithm 5 step 6 with an empty `A`):
+            // `A || 0^v` goes in front of its ceil(len(C) / 128) blocks.
+            self.begin_data_if_needed();
+            self.ghash.pad_to_block();
+            self.ghash.prepend(aad, self.data_len.div_ceil(16));
+            self.aad_len = aad.len() as u64;
 
-        if let Err(e) = self.finish(&finish_token(), tag) {
+            self.finish_unwiped(&finish_token(), tag)
+        });
+        if let Err(e) = result {
             plaintext.fill(0);
             return Err(e);
         }
@@ -800,15 +856,6 @@ where
             return Err(SymmetricCipherError::OutputBufferTooSmall(release));
         }
         self.accepts_data(release)?;
-        // Data has started even if every byte is still held back as a possible tag, so the AAD
-        // phase ends here rather than at the first byte released: otherwise a `do_update_aad`
-        // after a first call shorter than `TAG_LEN` would be accepted, and absorbed as if it came
-        // before the ciphertext (Algorithm 5 absorbs `A` before `C`). An empty call, though, is
-        // a no-op that leaves the phase open (see `absorb_data`).
-        if !ciphertext.is_empty() {
-            self.begin_data_if_needed();
-        }
-
         // Bytes of the old tail that are now known to be ciphertext, then bytes of the new input
         // that are also released this call.
         let tail_release = release.min(self.tail_len);
@@ -819,9 +866,20 @@ where
         if input_release > 0 {
             plaintext[tail_release..release].copy_from_slice(&ciphertext[..input_release]);
         }
-        if release > 0 {
-            self.decrypt_inplace(&mut plaintext[..release])?;
-        }
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            // Data has started even if every byte is still held back as a possible tag, so the
+            // AAD phase ends here rather than at the first byte released: otherwise a
+            // `do_update_aad` after a first call shorter than `TAG_LEN` would be accepted, and
+            // absorbed as if it came before the ciphertext (Algorithm 5 absorbs `A` before `C`).
+            // An empty call, though, is a no-op that leaves the phase open (see `absorb_data`).
+            if !ciphertext.is_empty() {
+                self.begin_data_if_needed();
+            }
+            if release > 0 {
+                self.decrypt_inplace(&mut plaintext[..release])?;
+            }
+            Ok::<(), SymmetricCipherError>(())
+        })?;
 
         // The new tail is whatever of (old tail ++ ciphertext) survives past `release` bytes --
         // at most TAG_LEN bytes, by construction of `release` above.
@@ -885,8 +943,11 @@ where
         let n = self.tail_len;
         self.accepts_data(n)?;
         plaintext[..n].copy_from_slice(&self.tail[..n]);
-        self.decrypt_inplace(&mut plaintext[..n])?;
-        if let Err(e) = self.finish(token, tag) {
+        let result = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.decrypt_inplace(&mut plaintext[..n])?;
+            self.finish_unwiped(token, tag)
+        });
+        if let Err(e) = result {
             plaintext.fill(0);
             return Err(e);
         }
@@ -1078,9 +1139,9 @@ pub(super) mod ghash {
     /// intermediate values in the execution of the GCM functions shall be secret"), so both live in a
     /// [`Secret`] and are zeroized on drop; the pending partial block is live plaintext-or-ciphertext
     /// bytes still waiting to be absorbed and is wrapped for the same reason.
-    pub(in crate::framework::modes) struct Ghash {
-        /// The hash subkey `H = CIPH_K(0^128)`.
-        h: Secret<Block>,
+    pub(in crate::framework::modes) struct Ghash<'k> {
+        /// The hash subkey `H = CIPH_K(0^128)`, borrowed from the key.
+        h: &'k Secret<[u8; 16]>,
         /// `Y_i` of Algorithm 2.
         y: Secret<Block>,
         /// Bytes of the current block not yet absorbed.
@@ -1089,13 +1150,17 @@ pub(super) mod ghash {
         pending_len: usize,
     }
 
-    impl Ghash {
+    /// The hash subkey `h` as the block [`Ghash`] multiplies by.
+    fn subkey(h: &[u8; 16]) -> Secret<Block> {
+        let mut hs: Secret<Block> = Secret::new();
+        *hs = block_from_bytes(h);
+        hs
+    }
+
+    impl<'k> Ghash<'k> {
         /// `Y_0 = 0^128` (Algorithm 2 step 2), keyed by the hash subkey `H`.
-        pub(in crate::framework::modes) fn new(h: &[u8; 16]) -> Self {
-            let mut hs: Secret<Block> = Secret::new();
-            hs[0] = u64::from_be_bytes(h[..8].try_into().expect("first half of H is 8 bytes"));
-            hs[1] = u64::from_be_bytes(h[8..].try_into().expect("second half of H is 8 bytes"));
-            Self { h: hs, y: Secret::new(), pending: Secret::new(), pending_len: 0 }
+        pub(in crate::framework::modes) fn new(h: &'k Secret<[u8; 16]>) -> Self {
+            Self { h, y: Secret::new(), pending: Secret::new(), pending_len: 0 }
         }
 
         /// `Y_i = (Y_{i-1} (+) X_i) . H` for one whole block `X_i`, updating `Y` in place.
@@ -1109,10 +1174,23 @@ pub(super) mod ghash {
             **y = mul(y, h);
         }
 
+        /// Whether an [`update`](Self::update) of `len` bytes would complete no block.
+        pub(in crate::framework::modes) fn only_buffers(&self, len: usize) -> bool {
+            self.pending_len + len < 16
+        }
+
         /// Absorbs whole blocks of `data` immediately and buffers any remainder for the next call.
         /// Chunking-independent: a sequence of calls over pieces of a message is equivalent to one call
         /// over the whole message.
         pub(in crate::framework::modes) fn update(&mut self, mut data: &[u8]) {
+            // Nothing is multiplied while the data only fills the pending block.
+            if self.only_buffers(data.len()) {
+                (*self.pending)[self.pending_len..self.pending_len + data.len()]
+                    .copy_from_slice(data);
+                self.pending_len += data.len();
+                return;
+            }
+            let h = subkey(self.h);
             if self.pending_len > 0 {
                 let need = 16 - self.pending_len;
                 let take = need.min(data.len());
@@ -1123,13 +1201,13 @@ pub(super) mod ghash {
                 if self.pending_len < 16 {
                     return;
                 }
-                Self::absorb(&mut self.y, &self.h, &self.pending);
+                Self::absorb(&mut self.y, &h, &self.pending);
                 self.pending_len = 0;
             }
 
             let (blocks, rest) = data.as_chunks::<16>();
             for block in blocks {
-                Self::absorb(&mut self.y, &self.h, block);
+                Self::absorb(&mut self.y, &h, block);
             }
             (*self.pending)[..rest.len()].copy_from_slice(rest);
             self.pending_len = rest.len();
@@ -1143,7 +1221,7 @@ pub(super) mod ghash {
                 return;
             }
             (*self.pending)[self.pending_len..].fill(0);
-            Self::absorb(&mut self.y, &self.h, &self.pending);
+            Self::absorb(&mut self.y, &subkey(self.h), &self.pending);
             self.pending_len = 0;
         }
 
@@ -1156,19 +1234,14 @@ pub(super) mod ghash {
         /// `blocks`, which is a length and not secret; the products are constant time.
         pub(in crate::framework::modes) fn prepend(&mut self, front: &[u8], blocks: u64) {
             debug_assert_eq!(self.pending_len, 0, "caller must pad_to_block before prepend");
-            let mut hashed = Ghash {
-                h: self.h.clone(),
-                y: Secret::new(),
-                pending: Secret::new(),
-                pending_len: 0,
-            };
+            let mut hashed = Ghash::new(self.h);
             hashed.update(front);
             hashed.pad_to_block();
 
             // `1 || 0^127` is the field's one (Sec 6.3's bit order).
             let mut power: Secret<Block> = Secret::new();
             power[0] = 1 << 63;
-            let mut square = self.h.clone();
+            let mut square = subkey(self.h);
             let mut remaining = blocks;
             while remaining != 0 {
                 if remaining & 1 == 1 {
@@ -1205,7 +1278,7 @@ pub(super) mod ghash {
             let mut len_block = [0u8; 16];
             len_block[..8].copy_from_slice(&aad_bits.to_be_bytes());
             len_block[8..].copy_from_slice(&data_bits.to_be_bytes());
-            Self::absorb(&mut self.y, &self.h, &len_block);
+            Self::absorb(&mut self.y, &subkey(self.h), &len_block);
             out[..8].copy_from_slice(&self.y[0].to_be_bytes());
             out[8..].copy_from_slice(&self.y[1].to_be_bytes());
         }
@@ -1305,6 +1378,8 @@ pub(super) mod ghash {
         fn ghash_matches_folding_the_reference_multiplier_by_hand() {
             let h_bytes = [0x42u8; 16];
             let h = block_from_bytes(&h_bytes);
+            let mut subkey: Secret<[u8; 16]> = Secret::new();
+            *subkey = h_bytes;
 
             let blocks: [[u8; 16]; 3] = [[0x11; 16], [0x22; 16], [0x33; 16]];
 
@@ -1317,7 +1392,7 @@ pub(super) mod ghash {
             }
 
             for n in 1..=3 {
-                let mut g = Ghash::new(&h_bytes);
+                let mut g = Ghash::new(&subkey);
                 for block in &blocks[..n] {
                     g.update(block);
                 }
@@ -1350,12 +1425,14 @@ pub(super) mod ghash {
         #[test]
         fn prepend_is_absorbing_the_front_first() {
             let h_bytes: [u8; 16] = core::array::from_fn(|i| 0xa5 ^ (i as u8 * 17));
+            let mut h: Secret<[u8; 16]> = Secret::new();
+            *h = h_bytes;
             let bytes: [u8; 700] = core::array::from_fn(|i| (i * 7 + i / 13) as u8);
             let rears = [0usize, 1, 15, 16, 17, 32, 33, 100, 16 * 37, 699];
             for front_len in [0usize, 1, 15, 16, 17, 31, 32, 48, 65] {
                 for rear_len in rears {
                     let (front, rear) = (&bytes[..front_len], &bytes[700 - rear_len..]);
-                    let mut in_order = Ghash::new(&h_bytes);
+                    let mut in_order = Ghash::new(&h);
                     in_order.update(front);
                     in_order.pad_to_block();
                     in_order.update(rear);
@@ -1368,7 +1445,7 @@ pub(super) mod ghash {
                         &mut expected,
                     );
 
-                    let mut late = Ghash::new(&h_bytes);
+                    let mut late = Ghash::new(&h);
                     late.update(rear);
                     late.pad_to_block();
                     late.prepend(front, rear_len.div_ceil(16) as u64);
@@ -1384,16 +1461,18 @@ pub(super) mod ghash {
         #[test]
         fn update_is_chunking_independent() {
             let h_bytes = [0x7eu8; 16];
+            let mut h: Secret<[u8; 16]> = Secret::new();
+            *h = h_bytes;
             let data: [u8; 100] = core::array::from_fn(|i| i as u8);
 
-            let mut whole = Ghash::new(&h_bytes);
+            let mut whole = Ghash::new(&h);
             whole.update(&data);
             whole.pad_to_block();
             let mut expected: Secret<[u8; 16]> = Secret::new();
             whole.finish(&finish_token(), 0, data.len() as u64 * 8, &mut expected);
 
             for split in 0..=data.len() {
-                let mut g = Ghash::new(&h_bytes);
+                let mut g = Ghash::new(&h);
                 g.update(&data[..split]);
                 g.update(&data[split..]);
                 g.pad_to_block();

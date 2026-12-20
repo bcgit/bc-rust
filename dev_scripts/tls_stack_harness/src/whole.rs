@@ -211,39 +211,15 @@ struct Shadow<'a, K, const KEY_LEN: usize> {
     record_values: Values,
 }
 
-/// A kind of call that is known to leave something of a record it sealed or opened, the
-/// AEAD's frames not being wiped: the comparison fails beyond `bytes` of difference, and
-/// the search for the record's nonce and key limbs unless they are `named`. Every other
-/// call fails on either.
-struct RecordResidue {
-    kind: &'static str,
-    bytes: usize,
-    named: bool,
-}
-
-/// The most found on x86-64 by rustc 1.88.0, 1.100.0 and the nightly 1.97.0, as the next
-/// power of two. Only 1.88.0 leaves what the kinds after the first two do.
-const RECORD_RESIDUE: &[RecordResidue] = &[
-    RecordResidue { kind: "server, process, of Finished", bytes: 1024, named: true },
-    RecordResidue {
-        kind: "client, process, of NewSessionTicket, NewSessionTicket",
-        bytes: 1024,
-        named: true,
-    },
-    RecordResidue { kind: "client, process, of KeyUpdate", bytes: 16, named: false },
-    RecordResidue { kind: "server, process, of KeyUpdate", bytes: 16, named: false },
-    RecordResidue {
-        kind: "client, process, of EncryptedExtensions, Certificate, CertificateVerify, Finished",
-        bytes: 16,
-        named: false,
-    },
-    RecordResidue {
-        kind: "client, process, of EncryptedExtensions, Finished",
-        bytes: 16,
-        named: false,
-    },
-    RecordResidue { kind: "server, process, of ClientHello", bytes: 1, named: false },
-];
+/// The kinds of call whose two runs differ in one byte under rustc 1.88.0 on x86-64, which
+/// is reported and does not fail where the check script says so (`STACK_TRANSCRIPT_BYTE`,
+/// which it sets for that compiler). The byte is of a transcript hash, which is public: after
+/// a Finished, one left in a slot the server then half overwrites with the suite's
+/// identifier; after a ClientHello, the last of the hash copied into what CertificateVerify
+/// signs, beside a one-byte tag. The comparison takes a difference for public only in runs
+/// of four bytes. Every other call, and these without the variable, fail on any difference.
+const TRANSCRIPT_BYTE: &[&str] =
+    &["server, process, of Finished", "server, process, of ClientHello"];
 
 /// A call as it is reported.
 struct Step {
@@ -1246,11 +1222,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
     for step in 0..runs[0].0.len() {
         let name = &runs[0].0[step].name;
         assert_eq!(*name, runs[1].0[step].name, "the two runs are not the same steps");
-        // What the AEAD does with a record is its own, and is reported where it is known
-        // to be left ([`RECORD_RESIDUE`]): the nonce it was given and the limbs of its key's
-        // state, and that much of what else the comparison finds.
         let kind = &runs[0].0[step].kind;
-        let residue = RECORD_RESIDUE.iter().find(|residue| residue.kind == kind);
         for (steps, values, _) in &runs {
             let step = &steps[step];
             let of_record =
@@ -1259,17 +1231,17 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                 values.iter().cloned().partition(|(_, value)| of_record(value));
             scan.buf.copy_from_slice(&step.stack);
             scan.clean(name, &rest);
+            // What a record's AEAD was given and holds, on a line of its own.
             if !of_records.is_empty() {
-                scan.report_only = residue.is_some_and(|residue| residue.named);
                 scan.clean(
                     &format!("{name}, the nonces and key limbs of its records"),
                     &of_records,
                 );
-                scan.report_only = false;
             }
         }
         scan.before.copy_from_slice(&runs[0].0[step].stack);
-        scan.known_bytes = residue.map_or(0, |residue| residue.bytes);
+        let allowed = std::env::var_os("STACK_TRANSCRIPT_BYTE").is_some();
+        scan.known_bytes = usize::from(allowed && TRANSCRIPT_BYTE.contains(&kind.as_str()));
         scan.same(name, &public_before, &public);
         scan.known_bytes = 0;
     }

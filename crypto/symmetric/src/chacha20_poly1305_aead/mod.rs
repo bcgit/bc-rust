@@ -90,12 +90,25 @@
 //! | `do_encrypt_final` / `do_decrypt_final` | 488 B | 888 B |
 //! | `encrypt_out` / `decrypt_out` (one-shots) | 1800 B | 1640 B |
 //!
+//! These are of the operations themselves. A one-shot's wipe then writes 2.4 kB of stack below
+//! it, and a worker's final or drop 1.6 kB.
+//!
 //! # 🚨 Security Considerations 🚨
 //!
 //! - Never reuse a nonce under the same key. The key's `create_encryptor` and its one-shots draw
 //!   one; a caller of [`AEADEncryptionKey::create_encryptor_nonce`] or the `_nonce` one-shots is
 //!   responsible for uniqueness. Reuse exposes the XOR of the plaintexts and lets an attacker forge
 //!   tags.
+//! - The ChaCha20 block function and Poly1305 leave key stream, the one-time key and the
+//!   accumulator in dead stack frames. A one-shot wipes the stack it used once for the message. A
+//!   worker wipes once, in its final or when it is dropped, from the frame that call is made in:
+//!   until then what its calls left is still there, and calls made from a deeper frame than the
+//!   final are reached only as far as the wipe goes. The wipes are sized for x86-64 and arm64 release
+//!   build and checked by `dev_scripts/check_symmetric_stack.sh`. A key's construction is not
+//!   wiped. A worker moved into a by-value final (`do_encrypt_final` and the like) leaves its
+//!   state where it was moved from: half of the one-time key (`s`), `r` and `5r` in limbs, the
+//!   accumulator, buffered key stream and, decrypting, held plaintext; a worker moved into a
+//!   `Box` leaves `s`, `r` and `5r` likewise.
 //! - Streaming decryption releases **unauthenticated** bytes: do not use them until finalization
 //!   succeeds, and erase them on failure. The key's one-shots erase their output on tag failure.
 
@@ -119,6 +132,7 @@ use bouncycastle_core::traits::{
     SymmetricCipherEncryptor,
 };
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::{in_wiped_frame, wipe_stack_below};
 
 /// Key length in bytes.
 pub const KEY_LEN: usize = 32;
@@ -128,6 +142,18 @@ pub const NONCE_LEN: usize = 12;
 pub const TAG_LEN: usize = 16;
 /// Maximum plaintext or ciphertext length (excluding the tag) per key/nonce.
 pub const MAX_MESSAGE_LEN: u64 = u32::MAX as u64 * 64;
+
+/// How much stack a one-shot wipes below itself, in 64-bit words: the ChaCha20 block function
+/// and Poly1305 leave key stream, the one-time key and the accumulator there, and the one-shots
+/// from one buffer to another their worker. In the x86-64 release build 208 words clear it (200
+/// leave 12 bytes), on rustc 1.88, 1.100 and 1.97-nightly, by
+/// `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out, and 208 clear it
+/// on arm64 under rustc 1.88 and 1.100, measured the same way; this is a quarter more.
+const WIPED_STACK_WORDS: usize = 260;
+
+/// The same for a worker a caller holds, wiped once, by its final or when it is dropped: 136
+/// words clear it on x86-64 (128 leave 4 bytes) and on arm64, measured as above.
+const WORKER_WIPED_STACK_WORDS: usize = 170;
 
 /// ChaCha20-Poly1305 (RFC 8439 Sec 2.8) in one direction: `Dir` is [`Encrypting`] or
 /// [`Decrypting`], and only that direction's methods exist on the type, so the wrong direction is a
@@ -178,6 +204,44 @@ pub struct ChaCha20_Poly1305<'k, Dir> {
     // unused, as `GCMWorker` and `Ascon_AEAD128` do.
     held: [u8; TAG_LEN],
     held_len: usize,
+    // Whether this worker still owes the wipe of the stack its calls have used: set on a worker
+    // handed to a caller, cleared by the final. The in-place one-shots' worker never owes one,
+    // since they wipe a frame of their own.
+    wipe_owed: bool,
+}
+
+/// A worker dropped before its final wipes the stack as the final would have; what its calls left
+/// lies below the frames they were made from, so this reaches it when the drop is no shallower.
+impl<Dir> Drop for ChaCha20_Poly1305<'_, Dir> {
+    #[inline(always)]
+    fn drop(&mut self) {
+        self.wipe_stack();
+    }
+}
+
+impl<Dir> ChaCha20_Poly1305<'_, Dir> {
+    /// The one wipe a caller's worker owes, of the stack below the calling frame.
+    #[inline(always)]
+    fn wipe_stack(&mut self) {
+        if self.wipe_owed {
+            wipe_stack_below::<WORKER_WIPED_STACK_WORDS>();
+            self.wipe_owed = false;
+        }
+    }
+
+    /// A final's `work` in a frame of its own, and then the wipe, from the frame the final was
+    /// called from: the finals that come here are inlined, so that the wipe starts where the
+    /// stack of the worker's earlier calls did.
+    #[inline(always)]
+    fn finish_and_wipe<R>(&mut self, work: impl FnOnce(&mut Self) -> R) -> R {
+        #[inline(never)]
+        fn own_frame<W, R>(worker: &mut W, work: impl FnOnce(&mut W) -> R) -> R {
+            work(worker)
+        }
+        let result = own_frame(self, work);
+        self.wipe_stack();
+        result
+    }
 }
 
 impl<Dir> Algorithm for ChaCha20_Poly1305<'_, Dir> {
@@ -238,7 +302,18 @@ where
             data_started: false,
             held: [0u8; TAG_LEN],
             held_len: 0,
+            wipe_owed: false,
         }
+    }
+
+    /// As [`Self::new`], for a worker handed to a caller, which wipes the stack when it finishes
+    /// or is dropped. Never inlined: what making the one-time key leaves then lies below the
+    /// caller's frame, where that wipe reaches it.
+    #[inline(never)]
+    fn new_for_caller(keystream: ChaCha20KeyStream<'k>) -> Self {
+        let mut worker = Self::new(keystream);
+        worker.wipe_owed = true;
+        worker
     }
 
     fn absorb_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
@@ -406,11 +481,12 @@ impl SymmetricCipherEncryptor<NONCE_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, Encr
         Ok(plaintext.len())
     }
 
+    #[inline(always)]
     fn finish_encrypt(
         &mut self,
         token: &FinishToken,
     ) -> Result<([u8; TAG_LEN], usize), SymmetricCipherError> {
-        Ok((self.finish_tag(token), TAG_LEN))
+        Ok((self.finish_and_wipe(|worker| worker.finish_tag(token)), TAG_LEN))
     }
 
     fn encrypt_out_len(plaintext_len: usize) -> usize {
@@ -424,13 +500,14 @@ impl AEADCipherEncryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, 
     }
 
     /// Nothing is ever held back to flush, so `ciphertext` is left zeroed.
+    #[inline(always)]
     fn finish_encrypt_detached_into(
         &mut self,
         token: &FinishToken,
         ciphertext: &mut [u8; TAG_LEN],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
         ciphertext.fill(0);
-        Ok((0, self.finish_tag(token)))
+        Ok((0, self.finish_and_wipe(|worker| worker.finish_tag(token))))
     }
 }
 
@@ -470,6 +547,7 @@ impl SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, Decr
         Ok(release)
     }
 
+    #[inline(always)]
     fn finish_decrypt_into(
         &mut self,
         token: &FinishToken,
@@ -480,7 +558,7 @@ impl SymmetricCipherDecryptor<NONCE_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, Decr
             return Err(SymmetricCipherError::DecryptionFailed);
         }
         let tag = self.held;
-        self.verify_tag(token, &tag)?;
+        self.finish_and_wipe(|worker| worker.verify_tag(token, &tag))?;
         Ok(0)
     }
 
@@ -494,6 +572,7 @@ impl AEADCipherDecryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, 
         self.absorb_aad(aad)
     }
 
+    #[inline(always)]
     fn finish_decrypt_detached_into(
         &mut self,
         token: &FinishToken,
@@ -507,8 +586,10 @@ impl AEADCipherDecryptor<NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20_Poly1305<'_, 
         // writes unauthenticated bytes to `plaintext`.
         let mut last: Secret<[u8; TAG_LEN]> = Secret::new();
         last[..n].copy_from_slice(&self.held[..n]);
-        self.decrypt_bytes(&mut last[..n])?;
-        self.verify_tag(token, tag)?;
+        self.finish_and_wipe(|worker| {
+            worker.decrypt_bytes(&mut last[..n])?;
+            worker.verify_tag(token, tag)
+        })?;
         plaintext[..n].copy_from_slice(&last[..n]);
         Ok(n)
     }
@@ -568,13 +649,63 @@ impl AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly130
         rng: &mut dyn RNG,
     ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
         let nonce = rng.next_array::<NONCE_LEN>()?;
-        Ok((nonce, ChaCha20_Poly1305::new(keystream_at(&self.key, &nonce, 0))))
+        Ok((nonce, ChaCha20_Poly1305::new_for_caller(keystream_at(&self.key, &nonce, 0))))
     }
 
     /// Under a nonce the caller supplies, who takes on the obligation that it never repeat under
     /// this key: RFC 8439 Sec 2.8's nonce is "different for each invocation with the same key".
     fn create_encryptor_nonce<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Encryptor<'k> {
-        ChaCha20_Poly1305::new(keystream_at(&self.key, nonce, 0))
+        ChaCha20_Poly1305::new_for_caller(keystream_at(&self.key, nonce, 0))
+    }
+
+    // The one-shots are the trait's own, run over `OneShotKey` in one wiped frame each.
+
+    fn encrypt_out(
+        &self,
+        rng: &mut dyn RNG,
+        aad: &[u8],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<([u8; NONCE_LEN], usize), SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            OneShotKey(&self.key).encrypt_out(rng, aad, plaintext, ciphertext)
+        })
+    }
+
+    fn encrypt_detached_out(
+        &self,
+        rng: &mut dyn RNG,
+        aad: &[u8],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            OneShotKey(&self.key).encrypt_detached_out(rng, aad, plaintext, ciphertext)
+        })
+    }
+
+    fn encrypt_nonce_out(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            OneShotKey(&self.key).encrypt_nonce_out(nonce, aad, plaintext, ciphertext)
+        })
+    }
+
+    fn encrypt_detached_nonce_out(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        plaintext: &[u8],
+        ciphertext: &mut [u8],
+    ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            OneShotKey(&self.key).encrypt_detached_nonce_out(nonce, aad, plaintext, ciphertext)
+        })
     }
 }
 
@@ -585,7 +716,66 @@ impl AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for ChaCha20Poly130
         Self: 'k;
 
     fn create_decryptor<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Decryptor<'k> {
-        ChaCha20_Poly1305::new(keystream_at(&self.key, nonce, 0))
+        ChaCha20_Poly1305::new_for_caller(keystream_at(&self.key, nonce, 0))
+    }
+
+    fn decrypt_out(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        ciphertext: &[u8],
+        plaintext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            OneShotKey(&self.key).decrypt_out(nonce, aad, ciphertext, plaintext)
+        })
+    }
+
+    fn decrypt_detached_out(
+        &self,
+        nonce: &[u8; NONCE_LEN],
+        aad: &[u8],
+        ciphertext: &[u8],
+        tag: &[u8; TAG_LEN],
+        plaintext: &mut [u8],
+    ) -> Result<usize, SymmetricCipherError> {
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            OneShotKey(&self.key).decrypt_detached_out(nonce, aad, ciphertext, tag, plaintext)
+        })
+    }
+}
+
+/// The key as the one-shots use it inside their wiped frame: its workers owe no wipe of their
+/// own, and its one-shots are the traits' provided ones.
+struct OneShotKey<'a>(&'a ChaCha20Key);
+
+impl AEADEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for OneShotKey<'_> {
+    type Encryptor<'k>
+        = ChaCha20_Poly1305<'k, Encrypting>
+    where
+        Self: 'k;
+
+    fn create_encryptor<'k>(
+        &'k self,
+        rng: &mut dyn RNG,
+    ) -> Result<([u8; NONCE_LEN], Self::Encryptor<'k>), SymmetricCipherError> {
+        let nonce = rng.next_array::<NONCE_LEN>()?;
+        Ok((nonce, self.create_encryptor_nonce(&nonce)))
+    }
+
+    fn create_encryptor_nonce<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Encryptor<'k> {
+        ChaCha20_Poly1305::new(keystream_at(self.0, nonce, 0))
+    }
+}
+
+impl AEADDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN, TAG_LEN> for OneShotKey<'_> {
+    type Decryptor<'k>
+        = ChaCha20_Poly1305<'k, Decrypting>
+    where
+        Self: 'k;
+
+    fn create_decryptor<'k>(&'k self, nonce: &[u8; NONCE_LEN]) -> Self::Decryptor<'k> {
+        ChaCha20_Poly1305::new(keystream_at(self.0, nonce, 0))
     }
 }
 
@@ -596,9 +786,9 @@ impl AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305K
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let (nonce, mut enc) = self.create_encryptor(rng)?;
-        let tag = enc.encrypt_message_inplace(&finish_token(), aad, buf)?;
-        Ok((nonce, buf.len(), tag))
+        let nonce = rng.next_array::<NONCE_LEN>()?;
+        let (written, tag) = self.encrypt_detached_inplace_nonce(&nonce, aad, buf)?;
+        Ok((nonce, written, tag))
     }
 
     fn encrypt_detached_inplace_nonce(
@@ -607,12 +797,11 @@ impl AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305K
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let tag = self.create_encryptor_nonce(nonce).encrypt_message_inplace(
-            &finish_token(),
-            aad,
-            buf,
-        )?;
-        Ok((buf.len(), tag))
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut enc = ChaCha20_Poly1305::<Encrypting>::new(keystream_at(&self.key, nonce, 0));
+            let tag = enc.encrypt_message_inplace(&finish_token(), aad, buf)?;
+            Ok((buf.len(), tag))
+        })
     }
 }
 
@@ -624,7 +813,10 @@ impl AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN> for ChaCha20Poly1305K
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
-        self.create_decryptor(nonce).decrypt_message_inplace(&finish_token(), aad, buf, tag)?;
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut dec = ChaCha20_Poly1305::<Decrypting>::new(keystream_at(&self.key, nonce, 0));
+            dec.decrypt_message_inplace(&finish_token(), aad, buf, tag)
+        })?;
         Ok(buf.len())
     }
 }

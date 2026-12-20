@@ -435,6 +435,34 @@ fn gcm_case<P: Permutation<KEY_LEN>, const KEY_LEN: usize>(
         Err(e) => panic!("tcId {tc_id}: unexpected GCM error: {e:?}"),
     }
 
+    // The same in place, which is its own path through the mode.
+    if valid {
+        let mut ct = msg.to_vec();
+        let (written, got_tag) =
+            key.encrypt_detached_inplace_nonce(&iv, aad, &mut ct).unwrap_or_else(|e| {
+                panic!("tcId {tc_id}: valid case failed to encrypt in place: {e:?}")
+            });
+        assert_eq!(written, msg.len(), "tcId {tc_id}: in place writes exactly msg.len()");
+        assert_eq!(ct, expected_ct, "tcId {tc_id}: ciphertext mismatch in place");
+        assert_eq!(got_tag, tag, "tcId {tc_id}: tag mismatch in place");
+    }
+    let mut plaintext = expected_ct.to_vec();
+    match key.decrypt_detached_inplace(&iv, aad, &mut plaintext, &tag) {
+        Ok(n) => {
+            assert!(valid, "tcId {tc_id}: an invalid vector verified in place");
+            assert_eq!(n, msg.len(), "tcId {tc_id}: in place writes exactly msg.len()");
+            assert_eq!(plaintext, msg, "tcId {tc_id}: plaintext mismatch in place");
+        }
+        Err(SymmetricCipherError::AEADTagCheckFailed) => {
+            assert!(!valid, "tcId {tc_id}: a valid vector failed its tag check in place");
+            assert!(
+                plaintext.iter().all(|&b| b == 0),
+                "tcId {tc_id}: a failed tag check must leave the buffer zeroized"
+            );
+        }
+        Err(e) => panic!("tcId {tc_id}: unexpected GCM error in place: {e:?}"),
+    }
+
     // The same verdict, and the same plaintext, with the AAD given after the ciphertext.
     let mut dec = key.create_decryptor(&iv);
     let mut plaintext = vec![0u8; expected_ct.len()];

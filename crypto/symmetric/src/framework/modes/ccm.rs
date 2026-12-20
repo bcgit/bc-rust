@@ -93,6 +93,13 @@
 //! it gives the bound `Tlen >= lg(MaxErrs / Risk)`. A `TAG_LEN` of 4 or 6 bytes is permitted by A.1 and
 //! accepted here: the spec's own Appendix C.1 and C.2 examples use `Tlen=32` and `Tlen=48`.
 //!
+//! **The stack is wiped.** The block function leaves CBC-MAC chaining values, key stream and
+//! round-key words in dead stack frames. An in-place one-shot wipes the stack it used once for the
+//! message, and each call of a worker wipes its own; a worker holds nothing made with the key
+//! until its first call. The wipes are sized for this crate's ciphers in x86-64 and arm64 release
+//! builds and checked by `dev_scripts/check_symmetric_stack.sh`; a key's construction is not wiped, and
+//! a worker moved into a by-value final leaves its state where it was moved from.
+//!
 //! **The key is for CCM only.** Sec 5.1: "The key shall be kept secret and shall only be used for
 //! the CCM mode", and "The total number of invocations of the block cipher algorithm during the
 //! lifetime of the key shall be limited to 2^61".
@@ -109,16 +116,29 @@ use bouncycastle_core::hazmat::{
 };
 use bouncycastle_core::key_material::KeyType;
 use bouncycastle_core::security_strength::SecurityStrength;
-use bouncycastle_core::symmetric_key::{decrypt_detached_inplace, encrypt_detached_inplace};
 use bouncycastle_core::traits::{
     AEADCipherDecryptor, AEADCipherEncryptor, Algorithm, FinishToken, RNG, StreamCipherDecryptor,
     StreamCipherEncryptor, SymmetricCipherDecryptor, SymmetricCipherEncryptor,
 };
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use core::marker::PhantomData;
 
 use crate::{Decrypting, Direction, Encrypting};
+
+/// How much stack an in-place one-shot wipes below itself, in 64-bit words: the cipher's block
+/// function leaves the CBC-MAC's chaining values, the key stream and round-key words there. Sized
+/// for the deepest of the crate's ciphers; a permutation from outside the crate with deeper frames
+/// is not covered. In the x86-64 release build 200 words clear every cipher (192 leave 26
+/// bytes), on rustc 1.88, 1.100 and 1.97-nightly, by `dev_scripts/check_symmetric_stack.sh`
+/// with the wipe's margin taken out. On arm64 rustc 1.100 goes no deeper, and 1.88 leaves ARIA's
+/// residue 28 bytes past 200 words, so at most 204 clear it there; this is over a quarter more.
+const WIPED_STACK_WORDS: usize = 260;
+
+/// The same for one call of a worker: 144 words clear every cipher (136 leave 26 bytes) on
+/// x86-64 and, ARIA's residue lying 44 bytes past them under rustc 1.88, at most 150 on arm64.
+const WORKER_WIPED_STACK_WORDS: usize = 190;
 
 /// CCM (SP 800-38C) over any [`ElectronicCodeBook`] with a 128-bit block, for Sec 3's "packet
 /// environment, i.e., when all of the data is available in storage before CCM is applied": the
@@ -151,8 +171,9 @@ pub(in crate::framework::modes) struct CCMWorker<
     // and every intermediate `Yi` is key-dependent CBC-MAC state, so this gets the same treatment
     // as the keystream rather than a plain array.
     y: Secret<[u8; BLOCK_LEN]>,
-    // How many bytes of the current CBC-MAC input block have been XORed into `y`.
-    mac_pos: usize,
+    // How many bytes of the current CBC-MAC input block have been XORed into `y`: below
+    // `BLOCK_LEN`.
+    mac_pos: u8,
     // How much of the AAD length declared at construction has not yet been supplied. The length is
     // encoded in front of the AAD (A.2.2), so, as for the payload below, a different amount is
     // refused. While it is non-zero the AAD phase is open and no payload is accepted: A.2.3 puts
@@ -162,6 +183,9 @@ pub(in crate::framework::modes) struct CCMWorker<
     // length is committed to inside `B0`, so supplying a different amount would authenticate a
     // message no verifier could reproduce; both directions refuse instead of doing it.
     owed: usize,
+    // Whether Sec 6.1 step 1's header (`B0` and the encoding of `a`) is still to be absorbed, for
+    // `aad_owed` bytes of AAD: see `absorb_owed_header`.
+    header_owed: bool,
     // Which of the two Sec 6 processes this value runs. Zero-sized: the direction costs no memory.
     _dir: PhantomData<Dir>,
 }
@@ -296,13 +320,45 @@ where
     ) -> Result<Self, SymmetricCipherError> {
         Self::check_shape();
         if payload_len as u64 > Self::MAX_PAYLOAD_LEN {
-            return Err(SymmetricCipherError::GenericError(
-                "CCM payload longer than 2^8q - 1, the limit the nonce length implies (A.1)",
-            ));
+            return Err(Self::payload_too_long());
         }
         let mut ccm = Self::from_perm_unformatted(perm, nonce, payload_len);
         ccm.format_header(aad_len);
         Ok(ccm)
+    }
+
+    /// As [`Self::from_perm_with_lengths`], for a worker handed to a caller, with the header left
+    /// to [`Self::absorb_owed_header`]: the worker holds nothing made with the key until its
+    /// first call, which absorbs the header in the frame it wipes.
+    fn from_perm_with_lengths_deferred(
+        perm: &'k P,
+        nonce: &[u8; NONCE_LEN],
+        aad_len: usize,
+        payload_len: usize,
+    ) -> Result<Self, SymmetricCipherError> {
+        Self::check_shape();
+        if payload_len as u64 > Self::MAX_PAYLOAD_LEN {
+            return Err(Self::payload_too_long());
+        }
+        let mut ccm = Self::from_perm_unformatted(perm, nonce, payload_len);
+        ccm.aad_owed = aad_len;
+        ccm.header_owed = true;
+        Ok(ccm)
+    }
+
+    /// The header of a worker from [`Self::from_perm_with_lengths_deferred`], the first time it
+    /// is called; every call of such a worker that reaches the CBC-MAC comes here first.
+    fn absorb_owed_header(&mut self) {
+        if self.header_owed {
+            self.header_owed = false;
+            self.format_header(self.aad_owed);
+        }
+    }
+
+    fn payload_too_long() -> SymmetricCipherError {
+        SymmetricCipherError::GenericError(
+            "CCM payload longer than 2^8q - 1, the limit the nonce length implies (A.1)",
+        )
     }
 
     /// The state *before* Sec 6.1 step 1: the keystream is positioned at `S1` and `payload_len`
@@ -324,6 +380,7 @@ where
             mac_pos: 0,
             aad_owed: 0,
             owed: payload_len,
+            header_owed: false,
             _dir: PhantomData,
         }
     }
@@ -435,15 +492,18 @@ where
     fn mac_absorb(&mut self, data: &[u8]) {
         let mut rest = data;
         while !rest.is_empty() {
-            let take = core::cmp::min(BLOCK_LEN - self.mac_pos, rest.len());
+            let pos = usize::from(self.mac_pos);
+            let take = core::cmp::min(BLOCK_LEN - pos, rest.len());
             let (now, later) = rest.split_at(take);
-            for (slot, b) in self.y[self.mac_pos..].iter_mut().zip(now) {
+            for (slot, b) in self.y[pos..].iter_mut().zip(now) {
                 *slot ^= *b;
             }
-            self.mac_pos += take;
-            if self.mac_pos == BLOCK_LEN {
+            if pos + take == BLOCK_LEN {
                 self.ctr.keystream().perm.encrypt_block(&mut self.y);
                 self.mac_pos = 0;
+            } else {
+                // Below `BLOCK_LEN`, which is 16.
+                self.mac_pos = (pos + take) as u8;
             }
             rest = later;
         }
@@ -880,13 +940,28 @@ where
         }
         let end = self.aad_len + aad.len();
         if end > AAD_LEN {
-            return Err(SymmetricCipherError::GenericError(
-                "CCM: associated data longer than AAD_LEN",
-            ));
+            return Err(Self::aad_too_long());
         }
         self.aad[self.aad_len..end].copy_from_slice(aad);
         self.aad_len = end;
         Ok(())
+    }
+
+    fn aad_too_long() -> SymmetricCipherError {
+        SymmetricCipherError::GenericError("CCM: associated data longer than AAD_LEN")
+    }
+
+    fn plaintext_too_long() -> SymmetricCipherError {
+        SymmetricCipherError::StateError(
+            "CCM: plaintext longer than DATA_LEN, the payload length the type declares",
+        )
+    }
+
+    fn ciphertext_too_long() -> SymmetricCipherError {
+        SymmetricCipherError::StateError(
+            "CCM: ciphertext longer than DATA_LEN + TAG_LEN, the payload length the type \
+             declares plus an inline tag",
+        )
     }
 
     /// Ends the AAD phase, the first time it is called: runs Sec 6.1 step 1 -- `B0`, the encoding
@@ -1120,8 +1195,10 @@ where
     /// `B0` committed to `DATA_LEN`, so a shorter message would get a tag no verifier could
     /// reproduce, and `CCMWorker::finish_tag` refuses to produce one.
     fn finish(&mut self, token: &FinishToken) -> Result<[u8; TAG_LEN], SymmetricCipherError> {
-        self.0.begin_data();
-        self.0.ccm.finish_tag(token)
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.0.begin_data();
+            self.0.ccm.finish_tag(token)
+        })
     }
 
     /// Begins an encryption from a key schedule that has already been expanded, under a nonce
@@ -1202,20 +1279,29 @@ where
         if ciphertext.len() < plaintext.len() {
             return Err(SymmetricCipherError::OutputBufferTooSmall(plaintext.len()));
         }
-        // Before the length check, so that a refused oversized call still closes the AAD phase:
-        // the phase order is about call history, and this call happened.
-        self.0.begin_data();
-        // `CCMWorker::do_encrypt_inplace` would refuse this too, but only after the plaintext had been copied
-        // into the caller's output buffer, and a refused call must not leave plaintext there.
-        if plaintext.len() > self.0.ccm.owed {
-            return Err(SymmetricCipherError::StateError(
-                "CCM: plaintext longer than DATA_LEN, the payload length the type declares",
-            ));
-        }
-        let out = &mut ciphertext[..plaintext.len()];
-        out.copy_from_slice(plaintext);
-        self.0.ccm.do_encrypt_inplace(out)?;
-        Ok(plaintext.len())
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            // Before the length check, so that a refused oversized call still closes the AAD
+            // phase: the phase order is about call history, and this call happened.
+            self.0.begin_data();
+            // `CCMWorker::do_encrypt_inplace` would refuse this too, but only after the plaintext
+            // had been copied into the caller's output buffer, and a refused call must not leave
+            // plaintext there.
+            if plaintext.len() > self.0.ccm.owed {
+                return Err(CCMAdapter::<
+                    P,
+                    Encrypting,
+                    BLOCK_LEN,
+                    NONCE_LEN,
+                    TAG_LEN,
+                    AAD_LEN,
+                    DATA_LEN,
+                >::plaintext_too_long());
+            }
+            let out = &mut ciphertext[..plaintext.len()];
+            out.copy_from_slice(plaintext);
+            self.0.ccm.do_encrypt_inplace(out)?;
+            Ok(plaintext.len())
+        })
     }
 
     /// The tag, and nothing else: all of the ciphertext has already been released.
@@ -1364,8 +1450,10 @@ where
         token: &FinishToken,
         tag: &[u8; TAG_LEN],
     ) -> Result<(), SymmetricCipherError> {
-        self.inner.begin_data();
-        self.inner.ccm.verify_tag(token, tag)
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.inner.begin_data();
+            self.inner.ccm.verify_tag(token, tag)
+        })
     }
 }
 
@@ -1412,22 +1500,29 @@ where
         if plaintext.len() < release {
             return Err(SymmetricCipherError::OutputBufferTooSmall(release));
         }
-        // Before the length check, as on the encryptor: a refused oversized call still closes the
-        // AAD phase.
-        self.inner.begin_data();
-        let (data, tail) = ciphertext.split_at(release);
-        if tail.len() > TAG_LEN - self.tag_len {
-            return Err(SymmetricCipherError::StateError(
-                "CCM: ciphertext longer than DATA_LEN + TAG_LEN, the payload length the type \
-                 declares plus an inline tag",
-            ));
-        }
-        // `release` is within what is owed, so `CCMWorker` cannot refuse it.
-        plaintext[..release].copy_from_slice(data);
-        self.inner.ccm.do_decrypt_inplace(&mut plaintext[..release])?;
-        self.tag[self.tag_len..self.tag_len + tail.len()].copy_from_slice(tail);
-        self.tag_len += tail.len();
-        Ok(release)
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            // Before the length check, as on the encryptor: a refused oversized call still closes
+            // the AAD phase.
+            self.inner.begin_data();
+            let (data, tail) = ciphertext.split_at(release);
+            if tail.len() > TAG_LEN - self.tag_len {
+                return Err(CCMAdapter::<
+                    P,
+                    Decrypting,
+                    BLOCK_LEN,
+                    NONCE_LEN,
+                    TAG_LEN,
+                    AAD_LEN,
+                    DATA_LEN,
+                >::ciphertext_too_long());
+            }
+            // `release` is within what is owed, so `CCMWorker` cannot refuse it.
+            plaintext[..release].copy_from_slice(data);
+            self.inner.ccm.do_decrypt_inplace(&mut plaintext[..release])?;
+            self.tag[self.tag_len..self.tag_len + tail.len()].copy_from_slice(tail);
+            self.tag_len += tail.len();
+            Ok(release)
+        })
     }
 
     /// The inline layout: the `TAG_LEN` bytes held back after the payload are the tag (Sec 6.2
@@ -1598,7 +1693,10 @@ where
         self.0.accepts_payload(plaintext.len())?;
         let out = &mut ciphertext[..plaintext.len()];
         out.copy_from_slice(plaintext);
-        self.0.do_encrypt_inplace(out)?;
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.0.absorb_owed_header();
+            self.0.do_encrypt_inplace(out)
+        })?;
         Ok(plaintext.len())
     }
 
@@ -1606,7 +1704,11 @@ where
         &mut self,
         token: &FinishToken,
     ) -> Result<([u8; TAG_LEN], usize), SymmetricCipherError> {
-        Ok((self.0.finish_tag(token)?, TAG_LEN))
+        let tag = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.0.absorb_owed_header();
+            self.0.finish_tag(token)
+        })?;
+        Ok((tag, TAG_LEN))
     }
 
     fn encrypt_out_len(plaintext_len: usize) -> usize {
@@ -1620,7 +1722,10 @@ where
     P: BlockPermutation<16> + ModeNames,
 {
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
-        self.0.do_update_aad(aad)
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.0.absorb_owed_header();
+            self.0.do_update_aad(aad)
+        })
     }
 
     fn finish_encrypt_detached_into(
@@ -1629,7 +1734,11 @@ where
         ciphertext: &mut [u8; TAG_LEN],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
         ciphertext.fill(0);
-        Ok((0, self.0.finish_tag(token)?))
+        let tag = in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.0.absorb_owed_header();
+            self.0.finish_tag(token)
+        })?;
+        Ok((0, tag))
     }
 
     fn encrypt_detached_out_len(plaintext_len: usize) -> usize {
@@ -1676,7 +1785,10 @@ where
         self.ccm.accepts_payload(take)?;
         let out = &mut plaintext[..take];
         out.copy_from_slice(&ciphertext[..take]);
-        self.ccm.do_decrypt_inplace(out)?;
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.ccm.absorb_owed_header();
+            self.ccm.do_decrypt_inplace(out)
+        })?;
         self.tag[self.tag_len..self.tag_len + rest].copy_from_slice(&ciphertext[take..]);
         self.tag_len += rest;
         Ok(take)
@@ -1693,7 +1805,11 @@ where
         if self.ccm.owed != 0 || self.tag_len != TAG_LEN {
             return Err(SymmetricCipherError::DecryptionFailed);
         }
-        self.ccm.verify_tag(token, &self.tag)?;
+        let tag = self.tag;
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.ccm.absorb_owed_header();
+            self.ccm.verify_tag(token, &tag)
+        })?;
         Ok(0)
     }
 
@@ -1708,7 +1824,10 @@ where
     P: BlockPermutation<16> + ModeNames,
 {
     fn do_update_aad(&mut self, aad: &[u8]) -> Result<(), SymmetricCipherError> {
-        self.ccm.do_update_aad(aad)
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.ccm.absorb_owed_header();
+            self.ccm.do_update_aad(aad)
+        })
     }
 
     /// Detached: the ciphertext must be exactly the declared payload, with nothing after it.
@@ -1722,7 +1841,10 @@ where
         if self.ccm.owed != 0 || self.tag_len != 0 {
             return Err(SymmetricCipherError::DecryptionFailed);
         }
-        self.ccm.verify_tag(token, tag)?;
+        in_wiped_frame::<WORKER_WIPED_STACK_WORDS, _>(|| {
+            self.ccm.absorb_owed_header();
+            self.ccm.verify_tag(token, tag)
+        })?;
         Ok(0)
     }
 
@@ -1772,7 +1894,9 @@ where
         aad_len: usize,
         payload_len: usize,
     ) -> Result<Self::Encryptor<'k>, SymmetricCipherError> {
-        Ok(CCMEncryptor(CCMWorker::from_perm_with_lengths(state, nonce, aad_len, payload_len)?))
+        Ok(CCMEncryptor(CCMWorker::from_perm_with_lengths_deferred(
+            state, nonce, aad_len, payload_len,
+        )?))
     }
 }
 
@@ -1793,15 +1917,15 @@ where
         payload_len: usize,
     ) -> Result<Self::Decryptor<'k>, SymmetricCipherError> {
         Ok(CCMDecryptor {
-            ccm: CCMWorker::from_perm_with_lengths(state, nonce, aad_len, payload_len)?,
+            ccm: CCMWorker::from_perm_with_lengths_deferred(state, nonce, aad_len, payload_len)?,
             tag: [0u8; TAG_LEN],
             tag_len: 0,
         })
     }
 }
 
-// The lengths CCM must declare are the buffers' own. The drawing form goes through the streaming
-// encryptor; the other two run `CCMWorker` directly over the buffer.
+// The lengths CCM must declare are the buffers' own, and each message is one wiped frame over
+// `CCMWorker`.
 
 impl<P, const KEY_LEN: usize, const NONCE_LEN: usize, const TAG_LEN: usize>
     AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN> for CCM<NONCE_LEN, TAG_LEN>
@@ -1814,14 +1938,8 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let (nonce, enc) = <Self as AEADDeclaredEncryptMode<
-            P,
-            KEY_LEN,
-            NONCE_LEN,
-            TAG_LEN,
-            TAG_LEN,
-        >>::encrypt_init(state, rng, aad.len(), buf.len())?;
-        let (written, tag) = encrypt_detached_inplace(enc, aad, buf)?;
+        let nonce = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::random_nonce(rng)?;
+        let (written, tag) = <Self as AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>>::encrypt_detached_inplace_nonce(state, &nonce, aad, buf)?;
         Ok((nonce, written, tag))
     }
 
@@ -1831,15 +1949,17 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let mut ccm = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
-            state,
-            nonce,
-            aad,
-            buf.len(),
-        )?;
-        ccm.do_encrypt_inplace(buf)?;
-        let tag = ccm.finish_tag(&finish_token())?;
-        Ok((buf.len(), tag))
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut ccm = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
+                state,
+                nonce,
+                aad,
+                buf.len(),
+            )?;
+            ccm.do_encrypt_inplace(buf)?;
+            let tag = ccm.finish_tag(&finish_token())?;
+            Ok((buf.len(), tag))
+        })
     }
 }
 
@@ -1857,14 +1977,19 @@ where
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
-        let mut ccm = CCMWorker::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
-            state,
-            nonce,
-            aad,
-            buf.len(),
-        )?;
-        let result =
-            ccm.do_decrypt_inplace(buf).and_then(|()| ccm.verify_tag(&finish_token(), tag));
+        if buf.len() as u64 > Self::MAX_PAYLOAD_LEN {
+            return Err(CCMWorker::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::payload_too_long());
+        }
+        let result = in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut ccm = CCMWorker::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
+                state,
+                nonce,
+                aad,
+                buf.len(),
+            )?;
+            ccm.do_decrypt_inplace(buf)?;
+            ccm.verify_tag(&finish_token(), tag)
+        });
         if result.is_err() {
             buf.fill(0);
         }
@@ -1957,7 +2082,9 @@ where
     }
 }
 
-// Over the fixed-frame workers, so these take the frame length as the other one-shots do.
+// One wiped frame over `CCMWorker` for each message, with the frame's lengths checked as the
+// fixed-frame workers check them, and before `buf` is touched. The workers' AAD buffer is not
+// needed: the AAD is all here.
 
 impl<
     P,
@@ -1977,11 +2104,9 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<([u8; NONCE_LEN], usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let (nonce, enc) =
-            CCMPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm(
-                state, rng,
-            )?;
-        let (written, tag) = encrypt_detached_inplace(enc, aad, buf)?;
+        CCMPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::check_random_nonce();
+        let nonce = random_iv::<NONCE_LEN>(rng)?;
+        let (written, tag) = <Self as AEADInPlaceEncryptMode<P, KEY_LEN, NONCE_LEN, TAG_LEN>>::encrypt_detached_inplace_nonce(state, &nonce, aad, buf)?;
         Ok((nonce, written, tag))
     }
 
@@ -1991,11 +2116,22 @@ where
         aad: &[u8],
         buf: &mut [u8],
     ) -> Result<(usize, [u8; TAG_LEN]), SymmetricCipherError> {
-        let enc =
-            CCMPacketEncryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm_nonce(
-                state, nonce,
-            );
-        encrypt_detached_inplace(enc, aad, buf)
+        CCMAdapter::<P, Encrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::check_shape();
+        if aad.len() > AAD_LEN {
+            return Err(CCMAdapter::<P, Encrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::aad_too_long());
+        }
+        if buf.len() > DATA_LEN {
+            return Err(CCMAdapter::<P, Encrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::plaintext_too_long());
+        }
+        in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+            let mut ccm = CCMWorker::<P, Encrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
+                state, nonce, aad, DATA_LEN,
+            )?;
+            ccm.do_encrypt_inplace(buf)?;
+            // Refuses a `buf` shorter than `DATA_LEN`, which `B0` has committed to.
+            let tag = ccm.finish_tag(&finish_token())?;
+            Ok((buf.len(), tag))
+        })
     }
 }
 
@@ -2018,10 +2154,27 @@ where
         buf: &mut [u8],
         tag: &[u8; TAG_LEN],
     ) -> Result<usize, SymmetricCipherError> {
-        let dec = CCMPacketDecryptor::<P, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::from_perm(
-            state, nonce,
-        );
-        decrypt_detached_inplace(dec, aad, buf, tag)
+        CCMAdapter::<P, Decrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::check_shape();
+        let result = if aad.len() > AAD_LEN {
+            Err(CCMAdapter::<P, Decrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::aad_too_long())
+        } else if buf.len() > DATA_LEN + TAG_LEN {
+            Err(CCMAdapter::<P, Decrypting, 16, NONCE_LEN, TAG_LEN, AAD_LEN, DATA_LEN>::ciphertext_too_long())
+        } else if buf.len() != DATA_LEN {
+            // Sec 6.2 step 1, for a `C` whose length the type fixes.
+            Err(SymmetricCipherError::DecryptionFailed)
+        } else {
+            in_wiped_frame::<WIPED_STACK_WORDS, _>(|| {
+                let mut ccm = CCMWorker::<P, Decrypting, 16, NONCE_LEN, TAG_LEN>::from_perm(
+                    state, nonce, aad, DATA_LEN,
+                )?;
+                ccm.do_decrypt_inplace(buf)?;
+                ccm.verify_tag(&finish_token(), tag)
+            })
+        };
+        if result.is_err() {
+            buf.fill(0);
+        }
+        result.map(|()| buf.len())
     }
 }
 

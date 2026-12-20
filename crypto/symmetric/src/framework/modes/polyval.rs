@@ -468,7 +468,9 @@ mod tests {
     /// those.
     fn ghash(h: &[u8; 16], blocks: &[[u8; 16]]) -> [u8; 16] {
         let (last, head) = blocks.split_last().expect("at least one block");
-        let mut g = Ghash::new(h);
+        let mut subkey: Secret<[u8; 16]> = Secret::new();
+        *subkey = *h;
+        let mut g = Ghash::new(&subkey);
         for block in head {
             g.update(block);
         }

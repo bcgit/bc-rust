@@ -65,8 +65,9 @@
 //! received after it. The certificates are P-256 ones, an end entity's and a CA's under
 //! a trusted root, validated by [`verify::PKIXServerVerifier`] and
 //! [`verify::PKIXClientVerifier`]. The handshake figures vary with what the compiler
-//! inlines under thin LTO, by up to 1.1 kB between the two builds measured (rustc 1.100.0 gives
-//! 94.3 kB for the client's):
+//! inlines under thin LTO, by up to 1.0 kB between the two builds measured (rustc 1.100.0 gives
+//! 94.3 kB for the client's), and a record's peak is the AEAD's overwriting of the stack it
+//! used:
 //!
 //! | Operation                                                      | Peak stack |
 //! |----------------------------------------------------------------|-----------:|
@@ -74,8 +75,8 @@
 //! | Client handshake, with a certificate of its own                |    93.4 kB |
 //! | Server handshake                                               |    32.0 kB |
 //! | Server handshake, requiring a client's certificate             |    57.9 kB |
-//! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     2.0 kB |
-//! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     2.2 kB |
+//! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     3.1 kB |
+//! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     3.4 kB |
 //!
 //! # 🚨 Security Considerations 🚨
 //! Those of each role are in [`client`] and [`server`], and those of a peer's

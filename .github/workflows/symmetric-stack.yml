@@ -27,5 +27,5 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Search the stack HMAC, HKDF, BLAKE3 and AES-GCM-SIV used for what they handled
+      - name: Search the stack HMAC, HKDF, BLAKE3, TSS1 and the AEAD modes used for what they handled
         run: ./dev_scripts/check_symmetric_stack.sh

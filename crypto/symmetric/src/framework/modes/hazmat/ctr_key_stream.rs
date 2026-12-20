@@ -106,6 +106,18 @@ where
         Self { perm, nonce, next_counter: counter, first_counter: counter as u32 }
     }
 
+    /// The permutation the key stream is made with.
+    #[inline]
+    pub(in crate::framework::modes) fn perm(&self) -> &'k P {
+        self.perm
+    }
+
+    /// The message nonce.
+    #[inline]
+    pub(in crate::framework::modes) fn nonce(&self) -> &[u8; INIT_DATA_LEN] {
+        &self.nonce
+    }
+
     /// `Tj = N | [j]m`: the nonce followed by the counter `j`, big-endian, in the trailing
     /// `CTR_LEN` bytes.
     ///

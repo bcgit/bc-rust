@@ -11,7 +11,10 @@
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::KeyMaterial;
-use bouncycastle_core::symmetric_key::{AEADDecryptionKey, AEADEncryptionKey, FromKeyMaterial};
+use bouncycastle_core::symmetric_key::{
+    AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
+    FromKeyMaterial,
+};
 use bouncycastle_core::traits::{AEADCipherDecryptor, SymmetricCipherDecryptor};
 use bouncycastle_symmetric::aes::{AES128Key, AES192Key, AES256Key};
 use bouncycastle_symmetric::modes::GCM;
@@ -66,7 +69,9 @@ fn run_encrypt<K, const KEY_LEN: usize, const TAG_LEN: usize>(
     data: &mut [u8],
     expected_tag: &[u8],
 ) where
-    K: FromKeyMaterial<KEY_LEN> + AEADEncryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
+    K: FromKeyMaterial<KEY_LEN>
+        + AEADEncryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>
+        + AEADInPlaceEncryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN>,
 {
     let key = K::from_key_material(key).expect("a valid key");
     let mut ct = vec![0u8; data.len()];
@@ -75,7 +80,12 @@ fn run_encrypt<K, const KEY_LEN: usize, const TAG_LEN: usize>(
     assert_eq!(got_iv, iv, "the pinned RNG should reproduce the vector's IV");
     assert_eq!(written, data.len(), "GCM ciphertext is as long as the plaintext");
     assert_eq!(&tag[..], expected_tag, "tag mismatch");
-    data.copy_from_slice(&ct);
+
+    // The same in place, which is its own path through the mode.
+    let (written, tag) = key.encrypt_detached_inplace_nonce(&iv, aad, data).expect("encrypt");
+    assert_eq!(written, data.len(), "GCM ciphertext is as long as the plaintext");
+    assert_eq!(&tag[..], expected_tag, "tag mismatch in place");
+    assert_eq!(data, &ct[..], "ciphertext mismatch between the two forms");
 }
 
 /// Runs one ACVP AES-GCM/GMAC decrypt case: decrypts `ct` under `key`/`aad`/`iv` and either
@@ -118,7 +128,9 @@ fn run_decrypt<K, const KEY_LEN: usize, const TAG_LEN: usize>(
     tag: &[u8],
     expected_pt: Option<&[u8]>,
 ) where
-    K: FromKeyMaterial<KEY_LEN> + AEADDecryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>,
+    K: FromKeyMaterial<KEY_LEN>
+        + AEADDecryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN, TAG_LEN>
+        + AEADInPlaceDecryptionKey<KEY_LEN, GCM_NONCE_LEN, TAG_LEN>,
 {
     let key = K::from_key_material(key).expect("a valid key");
     let tag_arr: [u8; TAG_LEN] = tag.try_into().expect("tag length matches TAG_LEN");
@@ -126,6 +138,13 @@ fn run_decrypt<K, const KEY_LEN: usize, const TAG_LEN: usize>(
     // The key's detached one-shot: AAD-capable, and its buffer is zeroized on a failed tag check.
     let mut data = vec![0xEEu8; ct.len()];
     let one_shot_result = key.decrypt_detached_out(&iv, aad, ct, &tag_arr, &mut data);
+
+    // The same in place, which is its own path through the mode: the same verdict, and the same
+    // buffer, zeroized on a failed tag check.
+    let mut in_place = ct.to_vec();
+    let in_place_result = key.decrypt_detached_inplace(&iv, aad, &mut in_place, &tag_arr);
+    assert_eq!(in_place_result, one_shot_result, "the in-place verdict differs");
+    assert_eq!(in_place, data, "the in-place buffer differs");
 
     // The inline `SymmetricCipherDecryptor` streaming view, `ciphertext || tag` through
     // `do_update_out`/`do_decrypt_final`, with AAD fed via `do_update_aad` first; unlike the

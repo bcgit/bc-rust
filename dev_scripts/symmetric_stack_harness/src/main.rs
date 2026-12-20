@@ -1,7 +1,7 @@
 //! What HMAC (bouncycastle_digest::hmac), HKDF (bouncycastle_digest::hkdf), PBKDF2
 //! (bouncycastle_digest::pbkdf2), BLAKE3 in its three modes (bouncycastle_digest::blake3),
 //! AES-GCM-SIV (bouncycastle_symmetric::modes::gcm_siv) and TSS1 (bouncycastle_symmetric::tss1)
-//! leave on the dead stack, for
+//! leave on the dead stack, and in [`aead`] GCM, GMAC, CCM, CMAC, ChaCha20-Poly1305 and Poly1305, for
 //! `../check_symmetric_stack.sh`. For each operation the stack below the call is painted, the
 //! operation run with its results going to the heap or to a live frame above, the dead stack
 //! copied out, and the copy searched for the 8-byte words of every secret the operation handled:
@@ -20,7 +20,8 @@
 //! copies compared: but for what the operation hands out and an address of this program's that
 //! a frame saved from a register, they must be the same. Every key, message, output and worker
 //! an operation touches is in one place for both runs, so that the pointers it holds are the
-//! same.
+//! same. Each operation runs with the callee- and caller-saved registers zero ([`scrubbed`]), so
+//! that a value of this program's waiting in one is not saved by a frame of the operation's.
 //!
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of a key left in a
 //! frame must be found, and copies of two keys must differ; and two values of a `u32` left over
@@ -29,8 +30,10 @@
 //! Reported and not failed, lines marked `left`: an HMAC worker finished by its by-value final
 //! (`do_final`), which is moved into the final and may be copied into its caller's frame, by
 //! decision, the in-place finals being what is checked; PBKDF2, which runs its HMACs with no frame
-//! of its own to wipe; and an AES key's construction, whose key expansion and the moves of the
-//! schedule it returns wipe nothing, as no block cipher key's construction does.
+//! of its own to wipe; a block cipher key's construction, whose key expansion and the moves of the
+//! schedule it returns wipe nothing, as no block cipher key's construction does; and of [`aead`]'s
+//! rows an AEAD worker's by-value final, the calls of a ChaCha20-Poly1305 worker before its final
+//! or drop, and CMAC's and Poly1305's.
 //!
 //! With `STACK_DETAIL` set, each finding is also printed with how far below the call it lies,
 //! which is what a wipe is sized from.
@@ -68,8 +71,11 @@ use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
 use std::num::{NonZeroU8, NonZeroU32};
 
+mod aead;
 #[path = "../../stack_public_run.rs"]
 mod public;
+#[path = "../../stack_scrubbed_call.rs"]
+mod scrubbed;
 
 /// How far below the call the stack is painted and searched. The deepest operation here uses
 /// under 16 KiB.
@@ -162,9 +168,17 @@ impl Scan {
         Self { buf: vec![0u8; DEPTH], first_runs: HashMap::new(), failures: 0, report_only: false }
     }
 
-    /// Paints, runs `f` and copies the stack out. What `f` returns comes back by value.
+    /// Paints, runs `f` and copies the stack out. What `f` returns comes back by value. Run with
+    /// the registers zero ([`scrubbed`]), and painted from that frame down as well as from
+    /// [`measure`]'s, so that the slots `measure`'s own frame leaves unwritten hold the paint.
     fn run<T>(&mut self, f: impl FnOnce() -> T) -> T {
-        measure(&mut self.buf, f)
+        let mut result = None;
+        let buf = &mut self.buf;
+        scrubbed::call(|| {
+            paint();
+            result = Some(measure(buf, f));
+        });
+        result.unwrap()
     }
 
     /// The bytes of stack the last run used, and for each of `values`, how many of its words
@@ -267,7 +281,14 @@ impl Scan {
             while end < DEPTH && before[end] != self.buf[end] {
                 end += 1;
             }
-            let explained = public::public_run(before, &self.buf, i, end, public_before, public);
+            let explained = public::public_run(before, &self.buf, i, end, public_before, public)
+                || {
+                    // A public value with an address in the word after it.
+                    let word = (end - 1) & !7;
+                    word > i
+                        && same_mapping(before, &self.buf, word, end)
+                        && public::public_run(before, &self.buf, i, word, public_before, public)
+                };
             // The first frames of a call save the registers they go on to use, and what those
             // held is this program's own: a loop's pointer, a length. Only the bytes of the run
             // within SAVED_REGISTERS of the call are put down to that.
@@ -466,6 +487,8 @@ fn main() {
 
     tss1::<Poly011B>(&mut scan, "TSS1-011B");
     tss1::<Poly011D>(&mut scan, "TSS1-011D");
+
+    aead::run(&mut scan);
 
     std::process::exit(if scan.failures == 0 { 0 } else { 1 });
 }

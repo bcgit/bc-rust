@@ -26,11 +26,10 @@
 //!
 //! Each operation is also run twice, at the same addresses, over different secrets (two draws
 //! of the RNG), and the two copies compared: but for what the operation hands out, they must
-//! be the same. The AEAD's frames are not wiped, so a whole connection's call whose last act
-//! seals or opens a record leaves the nonce (the IV, at sequence number 0), the cipher's
-//! temporaries and, under GCM, the low half of the GHASH subkey as a limb and bit-reversed:
-//! for the kinds of call in [`whole::RECORD_RESIDUE`] that is reported and does not fail,
-//! and for any other it fails.
+//! be the same. A whole connection's call that seals or opens a record is searched for the
+//! record's nonce and the limbs of its key as well, the AEAD wiping its own frames. One byte
+//! of difference is reported and does not fail for the kinds of call in
+//! [`whole::TRANSCRIPT_BYTE`]; any other difference fails.
 //!
 //! Not run: the sending and receiving of application data, a client's authentication,
 //! authentication after the handshake and a handshake that fails.
@@ -176,22 +175,14 @@ struct Scan {
     buf: Vec<u8>,
     before: Vec<u8>,
     failures: usize,
-    /// Whether what is found is reported without failing the check: for an operation whose
-    /// residue is known and documented as left.
-    report_only: bool,
-    /// How many bytes [`Self::same`] reports without failing the check, likewise.
+    /// How many bytes [`Self::same`] reports without failing the check: for a kind of call
+    /// known and documented to leave them.
     known_bytes: usize,
 }
 
 impl Scan {
     fn new() -> Self {
-        Self {
-            buf: vec![0u8; DEPTH],
-            before: vec![0u8; DEPTH],
-            failures: 0,
-            report_only: false,
-            known_bytes: 0,
-        }
+        Self { buf: vec![0u8; DEPTH], before: vec![0u8; DEPTH], failures: 0, known_bytes: 0 }
     }
 
     /// Paints, runs `f` and copies the stack out. What `f` returns comes back by value. Run with
@@ -248,11 +239,10 @@ impl Scan {
             println!("ok   {operation}: none of its secrets in the {used} bytes of stack it used");
         } else {
             println!(
-                "{} {operation}: left in the {used} bytes of stack it used: {}",
-                self.fail_word(),
+                "FAIL {operation}: left in the {used} bytes of stack it used: {}",
                 found.join(", ")
             );
-            self.fail();
+            self.failures += 1;
         }
     }
 
@@ -299,17 +289,6 @@ impl Scan {
             println!("ok   {what}: none of the secrets in its {} bytes", image.len());
         } else {
             println!("FAIL {what}: left in its {} bytes: {}", image.len(), found.join(", "));
-            self.failures += 1;
-        }
-    }
-
-    /// How a finding is reported: `FAIL`, or `left` for an operation run with `report_only`.
-    fn fail_word(&self) -> &'static str {
-        if self.report_only { "left" } else { "FAIL" }
-    }
-
-    fn fail(&mut self) {
-        if !self.report_only {
             self.failures += 1;
         }
     }

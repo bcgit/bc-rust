@@ -54,15 +54,17 @@ impl Sequence {
     /// The last sequence number is not used, so that the count never wraps: "If a TLS
     /// implementation would need to wrap a sequence number, it MUST either rekey ... or
     /// terminate the connection".
-    fn nonce(&self) -> Result<[u8; NONCE_LEN], TLSError> {
+    ///
+    /// Written to `nonce`, which its caller wipes: the first nonce under a key is the IV.
+    fn nonce(&self, nonce: &mut Secret<[u8; NONCE_LEN]>) -> Result<(), TLSError> {
         if self.number == u64::MAX {
             return Err(TLSError::SequenceExhausted);
         }
-        let mut nonce = *self.iv;
+        nonce.copy_from_slice(&*self.iv);
         for (byte, sequence) in nonce[NONCE_LEN - 8..].iter_mut().zip(self.number.to_be_bytes()) {
             *byte ^= sequence;
         }
-        Ok(nonce)
+        Ok(())
     }
 }
 
@@ -141,7 +143,8 @@ impl<K> RecordSealer<K> {
         let required = Self::seal_out_len(content.len(), padding_len)?;
         let inner_len = required - HEADER_LEN - TAG_LEN;
         let out = out.get_mut(..required).ok_or(TLSError::OutputTooShort { required })?;
-        let nonce = self.sequence.nonce()?;
+        let mut nonce = Secret::<[u8; NONCE_LEN]>::new();
+        self.sequence.nonce(&mut nonce)?;
 
         let header = protected_header(inner_len + TAG_LEN);
         let (out_header, body) = out.split_at_mut(HEADER_LEN);
@@ -240,7 +243,8 @@ impl<K> RecordOpener<K> {
         }
         // What cannot hold a tag cannot open.
         let inner_len = length.checked_sub(TAG_LEN).ok_or(TLSError::BadRecordMAC)?;
-        let nonce = self.sequence.nonce()?;
+        let mut nonce = Secret::<[u8; NONCE_LEN]>::new();
+        self.sequence.nonce(&mut nonce)?;
         let (inner, tag) = body.split_at_mut(inner_len);
         let tag: &[u8; TAG_LEN] = (&*tag).try_into().map_err(|_| TLSError::BadRecordMAC)?;
         self.key
@@ -297,16 +301,19 @@ mod tests {
     fn the_nonce_is_the_iv_xor_the_sequence_number() {
         let iv = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B];
         let mut sequence = Sequence::new(&iv);
-        assert_eq!(sequence.nonce(), Ok(iv));
+        let mut nonce = Secret::<[u8; NONCE_LEN]>::new();
+        assert_eq!(sequence.nonce(&mut nonce), Ok(()));
+        assert_eq!(*nonce, iv);
         sequence.number = 0x0102_0304_0506_0708;
+        assert_eq!(sequence.nonce(&mut nonce), Ok(()));
         assert_eq!(
-            sequence.nonce(),
-            Ok([0x10, 0x11, 0x12, 0x13, 0x15, 0x17, 0x15, 0x13, 0x1D, 0x1F, 0x1D, 0x13])
+            *nonce,
+            [0x10, 0x11, 0x12, 0x13, 0x15, 0x17, 0x15, 0x13, 0x1D, 0x1F, 0x1D, 0x13]
         );
         sequence.number = u64::MAX - 1;
-        assert!(sequence.nonce().is_ok());
+        assert!(sequence.nonce(&mut nonce).is_ok());
         sequence.number = u64::MAX;
-        assert_eq!(sequence.nonce(), Err(TLSError::SequenceExhausted));
+        assert_eq!(sequence.nonce(&mut nonce), Err(TLSError::SequenceExhausted));
     }
 
     struct NoKey;

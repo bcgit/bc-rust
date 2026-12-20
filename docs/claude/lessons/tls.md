@@ -34,9 +34,11 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
   tens of kB, in `AnyKeyVerifierProvider::from_spki`: see
   [any-private-key-stack](any-private-key-stack.md), and re-measure the crate's Memory Usage
   table (`bench_tls_mem_usage`) after a merge.
-- **`RECORD_RESIDUE` is an allow-list, not a tolerance**
-  (`dev_scripts/tls_stack_harness/src/whole.rs`): kinds of call with byte bounds, from x86-64.
-  What it lists is the AEAD's to wipe, in `crypto/symmetric`: do not widen it or wipe in `tls`.
+- **A record's residue fails the stack check.** The AEADs wipe their own frames, in
+  `crypto/symmetric`, and the record layer holds its nonce in a `Secret`
+  (`tls/src/hazmat/record.rs`): the first nonce under a key is the IV. All that is allowed is
+  `TRANSCRIPT_BYTE` (`dev_scripts/tls_stack_harness/src/whole.rs`), one public byte in two
+  kinds of call under rustc 1.88 on x86-64: do not widen it.
   The ML-KEM `*_STACK_WORDS` in `tls/src/group.rs` are of `tls`'s own frames, ML-KEM wiping
   its own: what sizes them is a share built by value, whose key is copied on the way out.
 - **An interoperation test that prints "skipped" passes, and cargo hides the print.** The OpenSSL

@@ -510,18 +510,24 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
 - `symmetric-stack.yml`: `dev_scripts/check_symmetric_stack.sh`, the same shape and matrix over
   `dev_scripts/symmetric_stack_harness`, which runs HMAC's key construction, one-shots and streaming
   workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160), HKDF's extract, expand and `KDF` derivation,
-  BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, and TSS1's split
-  and recombination, searching for
+  BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, TSS1's split
+  and recombination, and GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
+  first three over each block cipher, searching for
   the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
   secret, coefficients and shares, and
-  comparing two runs over different secrets (an HMAC worker's by-value final, PBKDF2 and an AES
-  key's construction are reported, not failed). Re-measure `KEY_WIPED_STACK_WORDS`,
+  comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2, a
+  cipher key's construction, the calls of a ChaCha20-Poly1305 worker before its final or drop, which
+  wipes for them, CMAC and Poly1305, which wipe nothing, and each AEAD row's second line, `..., its
+  nonce`, which searches for the nonce and the counter blocks made from it, public to the mode and
+  most of the `left` lines, are reported, not failed). Re-measure `KEY_WIPED_STACK_WORDS`,
   `LOAD_WIPED_STACK_WORDS` and `FINISH_WIPED_STACK_WORDS` in `crypto/digest/src/hmac/mod.rs`,
   `HKDF_WIPED_STACK_WORDS` and `HKDF_LARGE_STATE_WIPED_STACK_WORDS` in `crypto/digest/src/hkdf/mod.rs`,
   `WIPED_STACK_WORDS`, `BLOCK_WIPED_STACK_WORDS` and `KEY_WIPED_STACK_WORDS` in
   `crypto/digest/src/blake3/blake3.rs`, the hashes' `COMPRESS_WIPED_STACK_WORDS` and Keccak's
-  `WIPED_STACK_WORDS`, and `WIPED_STACK_WORDS` in `crypto/symmetric/src/framework/modes/gcm_siv.rs`
-  and `crypto/symmetric/src/tss1/scheme.rs`
+  `WIPED_STACK_WORDS`, `WIPED_STACK_WORDS` in `crypto/symmetric/src/framework/modes/gcm_siv.rs`
+  and `crypto/symmetric/src/tss1/scheme.rs`, and `WIPED_STACK_WORDS` and
+  `WORKER_WIPED_STACK_WORDS` in `modes/gcm.rs`, `modes/ccm.rs` and
+  `crypto/symmetric/src/chacha20_poly1305_aead/mod.rs`
   (`STACK_DETAIL=1` prints how far below the call each finding lies).
 - `mlkem-stack.yml`: `dev_scripts/check_mlkem_stack.sh`, the same shape and matrix over
   `dev_scripts/mlkem_stack_harness`, which runs, for the three parameter sets of `pqc::mlkem` and of
@@ -544,11 +550,13 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   searching for the private shares, the RNG's output, the shared secrets and the handshake traffic keys
   and comparing two runs; then whole connections of a client and a server under each suite (full,
   resumed, resumed after a HelloRetryRequest and with a device's secrets, each with tickets, a key
-  update and an exported key), every call searched for every secret of the key schedule. The AEAD's
-  frames are not wiped: a call whose last act seals or opens a record leaves the record's nonce,
-  cipher temporaries and, under GCM, the low half of the GHASH subkey H (as a limb and bit-reversed),
-  which is reported, not failed, for the kinds of call and the bytes in `RECORD_RESIDUE`
-  (`src/whole.rs`, from rustc 1.88.0, 1.100.0 and nightly on x86-64); any other call's fails.
+  update and an exported key), every call searched for every secret of the key schedule, and one
+  that seals or opens a record for the record's nonce and its key's limbs: the AEAD wipes its own
+  frames and the record layer its nonce. On x86-64 rustc 1.88, and not 1.100.0 or nightly, leaves
+  one differing byte after the server's ClientHello and Finished: a byte of a transcript hash, public,
+  flagged because the comparison takes a difference for public only in runs of four bytes. The script
+  allows it under 1.88 alone, reported, not failed (`TRANSCRIPT_BYTE` in `src/whole.rs`); any other
+  difference fails. arm64 last ran the check before the record layer wiped its nonce.
   The ML-KEM groups' wipes are of `tls`'s own frames, ML-KEM wiping its own, and X25519MLKEM768's
   also of what X25519 leaves. Re-measure
   the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `NEW_STACK_WORDS` and

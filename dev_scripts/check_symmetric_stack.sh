@@ -11,8 +11,16 @@
 # KDF derivation; BLAKE3's hash, XOF, streaming in 64-byte steps and in one, squeezer and its
 # suspend and resume, keyed hash and derive_key, over one chunk and over several; GCM-SIV's
 # encryption and decryption in place, a decryption that fails its tag included; and TSS1's split
-# and recombination over both polynomials. Reported, and not
-# failing the check: an HMAC worker finished by value, PBKDF2, and an AES key's construction.
+# and recombination over both polynomials; and GCM's, GMAC's, CCM's and ChaCha20-Poly1305's
+# one-shots, in place and from one buffer to another, each call of GCM's and CCM's workers, and a
+# worker's whole message and its drop before the final, the block cipher modes over AES, SM4,
+# ARIA and Camellia (H as the multiplier holds it, CIPH_K(J0), GHASH's Y_i, CCM's CBC-MAC states
+# and S_0, Poly1305's key and accumulators, and the key stream). Reported, and not failing the
+# check: an HMAC or AEAD worker finished by value, PBKDF2, a cipher key's construction, the calls
+# of a ChaCha20-Poly1305 worker before its final or drop, which wipes for them, every row of
+# CMAC and Poly1305, which wipe nothing, and the second line of each AEAD row, `..., its nonce`,
+# which searches for the nonce and the counter blocks made from it: public to the mode, and
+# most of the lines marked `left`.
 #
 # Each operation is also run twice at the same addresses over different secrets, and the two
 # copies of the stack compared: but for what it hands out and an address of the harness's that
@@ -24,7 +32,7 @@
 # byte left zero-extended by the comparison, so that a check that finds nothing is noticed.
 #
 # What a pass shows: that in a release build for the host, by the installed toolchain, the wipes
-# reach as far as the operations write. The wipes are sized by measurement on x86-64 Linux, and
+# reach as far as the operations write. The wipes are sized by measurement on x86-64 and arm64 Linux, and
 # the depth of the frames they must reach differs by target, so CI runs this on x86-64 and arm64 Linux
 # (.github/workflows/symmetric-stack.yml). A pass says
 # nothing of another target or another compiler, and nothing of a debug build, whose frames are

@@ -2,12 +2,13 @@
 //! its peak memory usage can be measured with:
 //!
 //! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_tls_mem_usage > /dev/null
+//! valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0 -- target/release/bench_tls_mem_usage > /dev/null
 //!
 //! ms_print massif.out.*
 //! ```
 //!
-//! Make sure you build in release mode!
+//! Make sure you build in release mode! `--peak-inaccuracy=0.0` matters: massif otherwise keeps a
+//! peak only to within 1% of the stack, which is 3 kB under the padding frame described below.
 //!
 //! The connection's buffers are static, so each figure is the stack alone. What is measured:
 //! - the making of a TLS client connection (`bench_tls_client_new_*`): the key shares of its
@@ -28,7 +29,7 @@
 //! `baseline`, which runs the measured part above that frame:
 //!
 //! ```text
-//! valgrind --tool=massif --heap=no --stacks=yes -- target/release/bench_tls_mem_usage baseline > /dev/null
+//! valgrind --tool=massif --heap=no --stacks=yes --peak-inaccuracy=0.0 -- target/release/bench_tls_mem_usage baseline > /dev/null
 //! ```
 //!
 //! Note: print!() forces the compiler not to optimize away the actual code. The name of the bench
