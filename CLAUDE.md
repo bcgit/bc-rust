@@ -497,13 +497,13 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   agreement (raw and through its KDFs, and raw over the SM2 curve, `CurveSM2`, with that curve's key
   handling), DHKEM over the NIST curves and X448 with its labeled HKDF steps, and, in its `ed`
   module, Ed25519's and Ed448's key generation, decoding, copies, encodings and every form of signing and X25519's
-  and X448's keys and agreement (X25519's DHKEM, and the comparison of its scalar multiplications, are reported,
-  not failed), searching for the keys, `k` or EdDSA's `r` and prefix, the RNG's output, the DH products and the
-  derived secrets and comparing two runs over different keys. Its wipes scale with the curve's limb count:
+  and X448's keys and agreement, searching for the keys, `k` or EdDSA's `r` and prefix, the RNG's output, the DH
+  products and the derived secrets and comparing two runs over different keys. Its wipes scale with the curve's limb
+  count:
   re-measure `DECODE_STACK_*`, `ENCODE_STACK_*`, `DERIVE_STACK_*`, `AGREE_STACK_*` and `KEYGEN_STACK_*` in
   `crypto/ec/src/curve.rs`, `SIGN_STACK_*` in `crypto/ec/src/ecdsa/ecdsa.rs`, and the fixed
   `EXTRACT_STACK_WORDS`, `EXPAND_STACK_WORDS` and `DERIVE_KEY_PAIR_STACK_WORDS` in `crypto/ec/src/dhkem/`, `WIPED_STACK_WORDS` in
-  `crypto/ec/src/ed/{ed25519,ed448}/{point,scalar}.rs` and `crypto/ec/src/x448.rs`, `BY_VALUE_STACK_WORDS` in
+  `crypto/ec/src/ed/{ed25519,ed448}/{point,scalar}.rs`, `crypto/ec/src/x25519.rs` and `x448.rs`, `BY_VALUE_STACK_WORDS` in
   `crypto/ec/src/ed/{ed25519,ed448}/keys.rs`, `crypto/ec/src/x25519.rs` and `x448.rs`, and `KEYGEN_STACK_WORDS` in the two
   `keys.rs`.
 - `symmetric-stack.yml`: `dev_scripts/check_symmetric_stack.sh`, the same shape and matrix over
@@ -528,14 +528,15 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   of a private key, encapsulation and decapsulation in every form and through the HKDF pairing, and
   `hybrid::x25519mlkem768`'s key generation, copy, encapsulation and decapsulation, searching for
   the seed, the noise seed, s-hat, m, K, r, the implicit-rejection value, the derived key and the
-  hybrid's X25519 keys and secrets, and comparing two runs over different secrets (the hybrid's
-  comparison over two X25519 keys is reported, not failed). Re-measure the `*_WIPE_VECS` and
-  `*_WIPE_WORDS` constants in the `wipe` modules of `crypto/pqc/src/mlkem/mlkem.rs` and
-  `crypto/pqc/src/mlkem_lowmemory/mlkem.rs`, `ENCAPS_PAIR_WIPE_CTS` and `DECAPS_PAIR_WIPE_WORDS` in
-  `crypto/pqc/src/mlkem_common/kdf.rs` and the `*_WIPE_WORDS` in
+  hybrid's X25519 keys and secrets, and comparing two runs over different secrets. Re-measure the
+  `*_WIPE_VECS` and `*_WIPE_WORDS` constants in the `wipe` modules of `crypto/pqc/src/mlkem/mlkem.rs`
+  and `crypto/pqc/src/mlkem_lowmemory/mlkem.rs`, `ENCAPS_PAIR_WIPE_CTS` and `DECAPS_PAIR_WIPE_WORDS`
+  in `crypto/pqc/src/mlkem_common/kdf.rs` and the `*_WIPE_WORDS` in
   `crypto/hybrid/src/x25519mlkem768/mod.rs` with `./dev_scripts/check_mlkem_stack.sh measure
   [toolchain]`, which prints the least each must reach: one set for x86-64 and arm64, the deeper of
-  the two with 25% over (10% for the low-memory `KEYGEN_PAIR` and `NEW`).
+  the two with 25% over (10% for the low-memory `KEYGEN_PAIR` and `NEW`); and, when a hybrid line
+  fails over two X25519 keys alone, `WIPED_STACK_WORDS` in `crypto/ec/src/x25519.rs`, which the ECDSA
+  stack check sizes.
 - `tls-stack.yml`: `dev_scripts/check_tls_stack.sh`, the same shape and matrix over
   `dev_scripts/tls_stack_harness`, which runs the TLS key exchange of each group (the classical ones,
   the three ML-KEM sets and X25519MLKEM768): a client's share generated, written and agreed with, the

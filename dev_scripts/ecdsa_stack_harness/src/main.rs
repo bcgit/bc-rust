@@ -25,13 +25,9 @@
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of `d` left in a
 //! frame must be found, and copies of two keys must differ.
 //!
-//! Reported and not failed: DHKEM over X25519, and the comparison of two runs of every X25519
-//! operation that multiplies by the scalar, whose scalar multiplication leaves part of its field
-//! inversion (`bouncycastle_ec::x25519`'s Security Considerations), lines marked `left`.
-//!
 //!   target/release/ecdsa_stack_harness
 //!
-//! One line per operation, `ok`, `FAIL` or `left`; the exit status is 1 if anything failed.
+//! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
 use bouncycastle_core::agreement_key::AgreementKey;
 use bouncycastle_core::errors::KeyAgreementError;
 use bouncycastle_core::hazmat::FixedSeedRNG;
@@ -157,14 +153,11 @@ struct Scan {
     buf: Vec<u8>,
     before: Vec<u8>,
     failures: usize,
-    /// Whether what is found is reported without failing the check: for an operation whose
-    /// residue is known and documented as left.
-    report_only: bool,
 }
 
 impl Scan {
     fn new() -> Self {
-        Self { buf: vec![0u8; DEPTH], before: vec![0u8; DEPTH], failures: 0, report_only: false }
+        Self { buf: vec![0u8; DEPTH], before: vec![0u8; DEPTH], failures: 0 }
     }
 
     /// Paints, runs `f` and copies the stack out. What `f` returns comes back by value. Run with
@@ -221,11 +214,10 @@ impl Scan {
             println!("ok   {operation}: none of its secrets in the {used} bytes of stack it used");
         } else {
             println!(
-                "{} {operation}: left in the {used} bytes of stack it used: {}",
-                self.fail_word(),
+                "FAIL {operation}: left in the {used} bytes of stack it used: {}",
                 found.join(", ")
             );
-            self.fail();
+            self.failures += 1;
         }
     }
 
@@ -251,17 +243,6 @@ impl Scan {
             println!(
                 "FAIL {operation}: not found, so an operation that leaves nothing proves nothing"
             );
-            self.failures += 1;
-        }
-    }
-
-    /// How a finding is reported: `FAIL`, or `left` for an operation run with `report_only`.
-    fn fail_word(&self) -> &'static str {
-        if self.report_only { "left" } else { "FAIL" }
-    }
-
-    fn fail(&mut self) {
-        if !self.report_only {
             self.failures += 1;
         }
     }
@@ -323,11 +304,10 @@ impl Scan {
             (0, _) => println!("ok   {operation}: the same stack over different secrets"),
             (count, furthest) => {
                 println!(
-                    "{} {operation}: {count} bytes of stack differ with the secrets, the \
-                     furthest {furthest} bytes below the call",
-                    self.fail_word()
+                    "FAIL {operation}: {count} bytes of stack differ with the secrets, the \
+                     furthest {furthest} bytes below the call"
                 );
-                self.fail();
+                self.failures += 1;
             }
         }
     }
@@ -503,21 +483,17 @@ fn main() {
         0x0021,
         X448PrivateKey::generate,
     );
-    // X25519's scalar multiplication leaves part of its inversion, by decision: reported.
-    scan.report_only = true;
     dhkem_x::<X25519PrivateKey, X25519PublicKey, SHA256, 32, 32>(
         &mut scan,
         "X25519",
         0x0020,
         X25519PrivateKey::generate,
     );
-    scan.report_only = false;
 
     ed::eddsa::<ed25519::Ed25519PrivateKey, 32, 32, 64>(&mut scan);
     ed::eddsa::<ed448::Ed448PrivateKey, 57, 57, 114>(&mut scan);
-    ed::xdh::<X448PrivateKey, 56>(&mut scan, false);
-    // X25519's scalar multiplication leaves part of its inversion, by decision: reported.
-    ed::xdh::<X25519PrivateKey, 32>(&mut scan, true);
+    ed::xdh::<X448PrivateKey, 56>(&mut scan);
+    ed::xdh::<X25519PrivateKey, 32>(&mut scan);
 
     std::process::exit(if scan.failures == 0 { 0 } else { 1 });
 }

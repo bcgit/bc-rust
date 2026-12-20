@@ -915,7 +915,7 @@ fn scalar_mult_in_own_frame(k: &[u8; SK_LEN], u: &X448PublicKey, out: &mut [u8; 
 /// last two iterations with [`ladder_double`] calls, and to cycle its named intermediates
 /// through a fixed set of registers.
 // #[inline(never)]: so that the ladder's variables live in a frame of their own, popped before
-// scalar_mult_into's `z2.inv()` runs (the other stack-expensive operation).
+// scalar_mult_in_own_frame's `z2.inv()` runs (the other stack-expensive operation).
 #[inline(never)]
 fn ladder(n: &[u32; 14], x1: &FieldElement448, x2: &mut FieldElement448, z2: &mut FieldElement448) {
     *x2 = x1.clone();

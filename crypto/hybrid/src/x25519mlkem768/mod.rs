@@ -61,12 +61,10 @@
 //!   `[u8; CT_LEN]`. A TLS stack answers each of these with `illegal_parameter`.
 //! - What is wiped: [`generate`](KeyPairGenerator::generate), the by-value `encaps` and
 //!   `decaps` and a private key's `clone` overwrite the stack this module's own frames
-//!   used once they return, and ML-KEM does the same below its entry points; the `_out`
-//!   forms, [`generate_out`](KeyPairGenerator::generate_out) among them, stage nothing
-//!   here and rely on the two algorithms. Where a caller keeps a returned key is the
-//!   caller's. X25519's scalar multiplication leaves part of its field inversion on the
-//!   stack (see [`bouncycastle_ec::x25519`]'s Security Considerations), which this module
-//!   does not wipe. The sizes are measured for release builds on x86-64 and arm64 Linux
+//!   used once they return, and ML-KEM and X25519 do the same below their entry points;
+//!   the `_out` forms, [`generate_out`](KeyPairGenerator::generate_out) among them, stage
+//!   nothing here and rely on the two algorithms. Where a caller keeps a returned key is
+//!   the caller's. The sizes are measured for release builds on x86-64 and arm64 Linux
 //!   and checked by `dev_scripts/check_mlkem_stack.sh`.
 //! - A damaged ML-KEM half of a ciphertext is not reported: ML-KEM rejects implicitly, and
 //!   the two sides are left with different secrets.
@@ -196,7 +194,7 @@ const GENERATE_PAIR_WIPE_WORDS: usize = 1032;
 /// below.
 const CLONE_WIPE_WORDS: usize = 528;
 /// The same for an encapsulation by value: 3,136 bytes, over the shared secret and both its halves
-/// at most 2,480 and 1,408 bytes below.
+/// at most 2,480 and 1,454 bytes below.
 const ENCAPS_PAIR_WIPE_WORDS: usize = 392;
 /// The same for a decapsulation by value: 256 bytes, over a depth of 144 and 192 bytes.
 const DECAPS_PAIR_WIPE_WORDS: usize = 32;

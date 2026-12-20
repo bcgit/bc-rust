@@ -825,11 +825,8 @@ impl XScheme<56> for X448PrivateKey {
 }
 
 /// The XDH private key of `X`: generated, from an RNG and from a seed, loaded, encoded, its
-/// public key read, and agreeing. `scalar_mult_left` reports, without failing, the comparison
-/// of two runs over the operations that multiply by the scalar, for X25519, whose field
-/// inversion is left on the stack by decision (its Security Considerations); the search for the
-/// key and `K` still fails.
-pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_left: bool) {
+/// public key read, and agreeing.
+pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan) {
     let name = X::NAME;
     let op = |what: &str| format!("{name} {what}");
     let clamped = |raw: &[u8]| {
@@ -846,13 +843,6 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
             ("private key (clamped)".to_string(), clamped(raw).to_vec()),
             ("private key (clamped, limbs)".to_string(), limbs(&clamped(raw))),
         ]
-    };
-    // The comparison of two runs over an operation that multiplies by the scalar.
-    let same_scalar_mult = |scan: &mut Scan, what: &str, before: &[u8], after: &[u8]| {
-        let report_only = scan.report_only;
-        scan.report_only = scalar_mult_left;
-        scan.same(&op(what), before, after);
-        scan.report_only = report_only;
     };
 
     // The agreement against RFC 7748's vector, before it is relied on.
@@ -877,7 +867,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         assert_eq!(pk.encode(), pks[i].encode());
         scan.clean(&op("keygen"), &key_values(raw));
     }
-    same_scalar_mult(scan, "keygen", &publics[0], &publics[1]);
+    scan.same(&op("keygen"), &publics[0], &publics[1]);
     for (i, raw) in raws.iter().enumerate() {
         scan.keep();
         *rng = rng_of(raw);
@@ -886,7 +876,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         assert_eq!(sk.pub_key().encode(), pks[i].encode());
         scan.clean(&op("keygen_out"), &key_values(raw));
     }
-    same_scalar_mult(scan, "keygen_out", &publics[0], &publics[1]);
+    scan.same(&op("keygen_out"), &publics[0], &publics[1]);
     // One seed, overwritten for each key, so that both runs pass the same address.
     let mut seed = Box::new(KeyMaterial::<N>::new());
     for (i, raw) in raws.iter().enumerate() {
@@ -897,7 +887,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         assert_eq!(pk.encode(), pks[i].encode());
         scan.clean(&op("keygen_from_seed"), &key_values(raw));
     }
-    same_scalar_mult(scan, "keygen_from_seed", &publics[0], &publics[1]);
+    scan.same(&op("keygen_from_seed"), &publics[0], &publics[1]);
     for (i, raw) in raws.iter().enumerate() {
         *seed = KeyMaterial::from_bytes_as_type(raw, KeyType::Seed).unwrap();
         scan.keep();
@@ -906,7 +896,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         assert_eq!(sk.pub_key().encode(), pks[i].encode());
         scan.clean(&op("keygen_from_seed_out"), &key_values(raw));
     }
-    same_scalar_mult(scan, "keygen_from_seed_out", &publics[0], &publics[1]);
+    scan.same(&op("keygen_from_seed_out"), &publics[0], &publics[1]);
 
     for (i, raw) in raws.iter().enumerate() {
         scan.keep();
@@ -915,7 +905,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         assert_eq!(loaded.pub_key().encode(), pks[i].encode());
         scan.clean(&op("from_bytes"), &key_values(raw));
     }
-    same_scalar_mult(scan, "from_bytes", &publics[0], &publics[1]);
+    scan.same(&op("from_bytes"), &publics[0], &publics[1]);
     for (i, raw) in raws.iter().enumerate() {
         scan.keep();
         encoded.copy_from_slice(raw);
@@ -923,7 +913,7 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         assert_eq!(sk.pub_key().encode(), pks[i].encode());
         scan.clean(&op("from_bytes_out"), &key_values(raw));
     }
-    same_scalar_mult(scan, "from_bytes_out", &publics[0], &publics[1]);
+    scan.same(&op("from_bytes_out"), &publics[0], &publics[1]);
 
     let mut other = Box::new(X::zeroized());
     for raw in &raws {
@@ -984,5 +974,5 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan, scalar_mult_le
         values.push(("K (limbs)".to_string(), limbs(z.ref_to_bytes())));
         scan.clean(&op("agree_out"), &values);
     }
-    same_scalar_mult(scan, "agree_out", &[], &[]);
+    scan.same(&op("agree_out"), &[], &[]);
 }

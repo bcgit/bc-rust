@@ -24,10 +24,6 @@
 # in a frame must be found by the search and by the comparison, so that a check that finds
 # nothing is noticed.
 #
-# Reported and not failed (lines marked `left`): the comparison of X25519MLKEM768 over two
-# X25519 keys, X25519's scalar multiplication leaving part of its field inversion, by decision.
-# The hybrid's own frames are decided by the lines that run over one X25519 key.
-#
 # What a pass shows: that in a release build for the host, by the installed toolchain, the
 # wipes reach as far as the operations write. The wipes are sized by measurement on x86-64
 # and arm64 Linux, and CI runs this on both (.github/workflows/mlkem-stack.yml). A pass
@@ -35,6 +31,9 @@
 # are larger and are not covered. It does not look at registers, at the heap, or at what a caller
 # does with a key it was returned, and what the caller's own registers held is out of its
 # scope: the harness zeroes them before each operation.
+#
+# An X25519MLKEM768 line that fails over two X25519 keys and passes over one is X25519's wipe
+# not reaching: WIPED_STACK_WORDS in crypto/ec/src/x25519.rs, sized by check_ecdsa_stack.sh.
 #
 # To size a wipe again, or to size the wipes for another target:
 #

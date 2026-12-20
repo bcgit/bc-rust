@@ -130,17 +130,18 @@
 //!
 //! | Entry point                         | Stack  |
 //! |-------------------------------------|--------|
-//! | `from_seed`                         | 1608 B |
-//! | `generate_out`                      | 1272 B |
-//! | `X25519PrivateKey::from_bytes`      | 1464 B |
-//! | `X25519PrivateKey::from_bytes_out`  | 1256 B |
-//! | `agree` on the private key          | 1400 B |
+//! | `from_seed`                         | 2616 B |
+//! | `generate_out`                      | 2280 B |
+//! | `X25519PrivateKey::from_bytes`      | 2472 B |
+//! | `X25519PrivateKey::from_bytes_out`  | 2264 B |
+//! | `agree` on the private key          | 2408 B |
 //! | `encaps` on the public key          | 6328 B |
 //! | `decaps` on the private key         | 5736 B |
 //!
 //! Key generation, decoding a private key, and key agreement each run one Montgomery ladder plus
-//! the field inversion: the chain is the in-place scalar multiplication, the field inversion and
-//! a field multiplication. The `generate_out` figure leaves out the RNG.
+//! the field inversion, which use 1088 B below the entry point's own frame; the peak is the
+//! 2184 B frame that then overwrites that stack (see "What is wiped" below). The `generate_out`
+//! figure leaves out the RNG.
 //! The KEM figures additionally run HPKE.DHKEM, and their chain runs through HKDF-SHA256's
 //! extract, which is followed by HKDF's 4 KiB stack wipe, the deepest frame. The `encaps`
 //! figure includes the DRBG that draws the ephemeral key.
@@ -183,11 +184,14 @@
 //! `crate::dhkem`'s Security Considerations.
 //!
 //! These wipes are made in the source, and a copy the compiler makes on its own is beyond them.
-//! A stack probe of this module found, below the frame after every operation that multiplies by
-//! a scalar (agreement, key generation, key decoding and `DeriveKeyPair`), copies of the field
-//! inversion's input and intermediates for the ladder's final `z`: all five limbs of
-//! `z^((p-5)/8)`, four of the five of `z^3` and one of `z`. The values depend on the private key,
-//! and nothing in this module removes them.
+//! A stack probe of this module found register spills left below the frame after every scalar
+//! multiplication (agreement, key generation, key decoding and `DeriveKeyPair`): some 390 bytes
+//! that vary with the private key, limbs of the field inversion's input and intermediates
+//! among them. So each scalar multiplication runs in a frame of its own and the 1920 bytes of
+//! stack below its caller are overwritten afterwards, after which the same probe
+//! (`dev_scripts/check_ecdsa_stack.sh`) finds nothing secret on the stack once an `_out` form
+//! has returned. That is a measurement of x86-64 and arm64 release builds, not a guarantee: a
+//! compiler or target whose frames run deeper is not covered.
 //!
 //! The pairing's derived key carries the least of X25519's 128 bits, the KDF's and the length's
 //! strength, so a `LEN` below 16 bytes is typed `CryptographicRandom` at less than 128 bits.
@@ -225,7 +229,7 @@ use bouncycastle_utils::secret::{Secret, zeroize_in_place};
 use core::fmt::{self, Display, Formatter};
 
 use crate::ed::curve25519::FieldElement25519;
-use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
+use bouncycastle_utils::stack_wipe::{in_wiped_frame_scaled, wipe_stack_below};
 
 // Only the field arithmetic (`FieldElement25519` in curve25519.rs) is shared with Ed25519. The
 // scalar and point types below are X25519's own: an Ed25519 scalar is reduced mod the group order
@@ -286,7 +290,8 @@ impl AlgorithmOID for X25519 {
 /// What the stack wipe overwrites, in 64-bit words, after [`keygen`], [`keygen_from_seed`], the
 /// trait's `from_bytes` and `clone` build a key in a frame of their own, which the move out of
 /// it would otherwise leave holding a copy: 512 bytes. `dev_scripts/ecdsa_stack_harness` passes
-/// with 192 bytes wiped and fails with 128 (x86-64 release builds, rustc 1.97 and 1.88).
+/// with 256 bytes wiped and fails with 192, the wipe's margin taken out (an x86-64 release
+/// build, rustc 1.100.0).
 const BY_VALUE_STACK_WORDS: usize = 64;
 
 /// Generates a key pair from `rng`, which must offer X25519's 128 bits: the 32 bytes it draws
@@ -910,7 +915,30 @@ fn ladder_double(x: &mut FieldElement25519, z: &mut FieldElement25519) {
 /// * `u`, a 32-byte little-endian u-coordinate
 ///
 /// Output: The canonical little-endian encoding of the u-coordinate of `k * u`.
+///
+/// The field elements wipe themselves, but the compiler also spills limbs of them to stack
+/// slots that no wipe in the source reaches (a stack scan found limbs of the inversion's input
+/// and intermediates left behind), so the computation runs in a frame of its own and the stack
+/// it used is overwritten afterwards.
 fn scalar_mult_into(k: &[u8; SK_LEN], u: &X25519PublicKey, out: &mut [u8; PK_LEN]) {
+    scalar_mult_in_own_frame(k, u, out);
+    wipe_stack_below::<WIPED_STACK_WORDS>();
+}
+
+/// How much stack [`wipe_stack_below`] overwrites, in 64-bit words: 1920 bytes, more than
+/// [`scalar_mult_in_own_frame`] and everything it calls use, with room for a compiler that lays
+/// the frames out less tightly. The least `dev_scripts/ecdsa_stack_harness` passes with, the
+/// wipe's margin taken out, is 1304 bytes on x86-64 (rustc 1.100; 1296 by 1.97 nightly and 1288
+/// by 1.88) and at most 1440 on arm64, between 171 and 180 words (rustc 1.100.1 and 1.88; Linux
+/// release builds). The rows that size it are the comparisons of two runs of `X25519 keygen*`,
+/// `from_bytes*` and `agree_out`; the DHKEM's rows pass whatever its value, HKDF's later wipe
+/// covering the ladder's frames.
+const WIPED_STACK_WORDS: usize = 240;
+
+/// The computation of [`scalar_mult_into`]. Never inlined, so that what it spills lies below
+/// its caller's frame, where [`wipe_stack_below`] reaches it.
+#[inline(never)]
+fn scalar_mult_in_own_frame(k: &[u8; SK_LEN], u: &X25519PublicKey, out: &mut [u8; PK_LEN]) {
     // The decoded scalar is as secret as `k` itself.
     let mut n: Secret<[u32; 8]> = Secret::new();
     decode_scalar_25519(k, &mut n);
@@ -933,7 +961,8 @@ fn scalar_mult_into(k: &[u8; SK_LEN], u: &X25519PublicKey, out: &mut [u8; PK_LEN
 }
 
 /// `z^(p-2)`, in a frame of its own: inlined, the inversion chain's temporaries would sit in
-/// [`scalar_mult_into`]'s frame, which is live under [`ladder`]'s, and the two would add up.
+/// [`scalar_mult_in_own_frame`]'s frame, which is live under [`ladder`]'s, and the two would add
+/// up.
 #[inline(never)]
 fn invert(z: &FieldElement25519) -> FieldElement25519 {
     z.inv()
@@ -942,7 +971,8 @@ fn invert(z: &FieldElement25519) -> FieldElement25519 {
 /// The Montgomery ladder of [`scalar_mult_into`]: writes the projective u-coordinate of `n * x1`
 /// to `(x2, z2)`, for a scalar `n` decoded by [`decode_scalar_25519`].
 // #[inline(never)]: so that the ladder's variables live in a different stack frame and can be popped
-// before scalar_mult_into's `invert(&z2)` runs (which is the other stack-expensive operation).
+// before scalar_mult_in_own_frame's `invert(&z2)` runs (which is the other stack-expensive
+// operation).
 #[inline(never)]
 fn ladder(
     n: &[u32; 8],

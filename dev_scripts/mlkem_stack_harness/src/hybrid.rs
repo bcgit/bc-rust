@@ -6,8 +6,7 @@
 //! Each operation is run as two lines. In the first the two runs differ in everything that is
 //! ML-KEM's (the seed, 𝑚) and share everything that is X25519's, so that the comparison is of
 //! the hybrid's frames and ML-KEM's; the search is for the secrets of both. In the second the
-//! runs differ in what is X25519's as well, and the comparison is reported, not failed:
-//! X25519's scalar multiplication leaves part of its field inversion.
+//! runs differ in what is X25519's as well.
 use super::*;
 use bouncycastle_core::kdf_params::RawSharedSecret;
 use bouncycastle_ec::x25519::X25519PrivateKey;
@@ -108,7 +107,6 @@ pub fn run(scan: &mut Scan) {
         (", two X25519 keys", [Set::new(0, 0), Set::new(1, 1)]),
     ];
     for (which, sets) in &pairs {
-        scan.report_only = !which.is_empty();
         let label = |what: &str| format!("X25519MLKEM768 {what}{which}");
         let key_out =
             |i: usize| Out { values: sets[i].key_values.clone(), public: sets[i].public.clone() };
@@ -183,5 +181,4 @@ pub fn run(scan: &mut Scan) {
             Out { values: sets[i].decaps_values.clone(), public: sets[i].public.clone() }
         });
     }
-    scan.report_only = false;
 }

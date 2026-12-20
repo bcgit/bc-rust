@@ -14,10 +14,7 @@
 # AuthDecap. EdDSA's keys are generated, decoded, copied and encoded, their public keys read, and
 # each signs through the one-shots and the pre-hash variant's streaming final, searched for the
 # private key, its digest, s, prefix, the digest of the nonce and r; X25519's and X448's keys go
-# through the same and agree, searched for the key as given and clamped and for K. DHKEM over
-# X25519, and the comparison of two runs of X25519's scalar multiplications, are run and
-# reported, and do not fail the check: its scalar multiplication leaves part of its field
-# inversion, by decision.
+# through the same and agree, searched for the key as given and clamped and for K.
 #
 # Each operation is also run twice at the same addresses over different secrets (two keys, two
 # draws of the RNG), and the two copies of the stack compared: but for the signature, the public

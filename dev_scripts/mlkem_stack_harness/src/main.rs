@@ -33,14 +33,9 @@
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of 𝑑 left in a
 //! frame must be found, and copies of two must differ.
 //!
-//! Reported and not failed, lines marked `left`: the comparison of X25519MLKEM768 over two
-//! X25519 keys, since X25519's scalar multiplication leaves part of its field inversion
-//! (`bouncycastle_ec::x25519`'s Security Considerations). The lines that decide the hybrid's own
-//! frames run over two ML-KEM keys and one X25519 key.
-//!
 //!   target/release/mlkem_stack_harness
 //!
-//! One line per operation, `ok`, `FAIL` or `left`; the exit status is 1 if anything failed.
+//! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -159,9 +154,6 @@ struct Scan {
     buf: Vec<u8>,
     before: Vec<u8>,
     failures: usize,
-    /// Whether what is found is reported without failing the check: for an operation whose
-    /// residue is known and documented as left.
-    report_only: bool,
     /// The argument `measure` or `MLKEM_STACK_MEASURE`: every line is reported with its depths
     /// and none fails.
     measuring: bool,
@@ -181,7 +173,6 @@ impl Scan {
             buf: vec![0u8; DEPTH],
             before: vec![0u8; DEPTH],
             failures: 0,
-            report_only: false,
             measuring: std::env::var_os("MLKEM_STACK_MEASURE").is_some()
                 || std::env::args().nth(1).as_deref() == Some("measure"),
             depths: std::env::args().nth(1).as_deref() == Some("depths"),
@@ -374,11 +365,9 @@ impl Scan {
                 );
             }
             let set = ["512", "768", "1024"].iter().position(|k| label.contains(k)).unwrap_or(0);
-            if !self.report_only {
-                let row = self.leasts.entry((form.to_string(), constant)).or_insert([Some(0); 3]);
-                // One operation whose wipe was not seen leaves its constant unmeasured.
-                row[set] = row[set].zip(least).map(|(deepest, least)| deepest.max(least));
-            }
+            let row = self.leasts.entry((form.to_string(), constant)).or_insert([Some(0); 3]);
+            // One operation whose wipe was not seen leaves its constant unmeasured.
+            row[set] = row[set].zip(least).map(|(deepest, least)| deepest.max(least));
             return;
         }
         if found.is_empty() && count == 0 {
@@ -398,10 +387,8 @@ impl Scan {
                  below the call"
             ));
         }
-        println!("{} {label}: {}", if self.report_only { "left" } else { "FAIL" }, what.join("; "));
-        if !self.report_only {
-            self.failures += 1;
-        }
+        println!("FAIL {label}: {}", what.join("; "));
+        self.failures += 1;
     }
 
     /// A control that must come out as `expected` says: `ok` if it did.
