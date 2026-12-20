@@ -37,8 +37,9 @@
 //! or drop, and CMAC's and Poly1305's.
 //!
 //! [`sponge`] and [`by_value`] run what holds a secret in a struct with padding and hands it over
-//! by value: cSHAKE, KMAC and KMACXOF with their squeezers, HKDF's streaming extract, and
-//! `KeyMaterial` as it is made, copied and returned by a
+//! by value: cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
+//! extract and the `HKDF` its constructors return, and `KeyMaterial` as it is made, copied and
+//! returned by a
 //! derivation. Their modules say which of their lines fail the check. A value
 //! such an operation returns is written to a block filled with the paint ([`Slot`]), and its
 //! bytes are compared over the two runs as the stack is ([`Scan::image`]): the bytes that differ

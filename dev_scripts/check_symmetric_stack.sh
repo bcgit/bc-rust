@@ -23,8 +23,8 @@
 # most of the lines marked `left`.
 #
 # It also runs what holds a secret in a struct with padding and hands it over by value: cSHAKE,
-# KMAC and KMACXOF with their squeezers, HKDF's streaming extract and the keys its
-# `KDF` derivations return, and `KeyMaterial` made, copied and cut short. For
+# KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming extract and the `HKDF`
+# and the keys its by-value forms return, and `KeyMaterial` made, copied and cut short. For
 # these a search that finds a secret fails the check; the comparison fails it where the operation
 # ends in a wipe of its own and is reported elsewhere (the harness's `sponge` and `by_value`
 # modules say which); and the bytes of each returned value are compared over the two runs as the

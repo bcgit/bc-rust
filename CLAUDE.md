@@ -523,8 +523,9 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, TSS1's split
   and recombination, GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
   first three over each block cipher, and what hands a secret over by value in a struct with
-  padding (cSHAKE, KMAC and KMACXOF with their squeezers, HKDF's streaming extract and by-value
-  derivations, `KeyMaterial`), the bytes of each value so returned compared over the two runs as well,
+  padding (cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
+  extract and by-value forms, `KeyMaterial`), the bytes of each value so returned compared over
+  the two runs as well,
   searching for
   the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
   secret, coefficients and shares, and

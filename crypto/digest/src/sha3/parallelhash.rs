@@ -14,6 +14,7 @@ use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::XOFSqueezer;
 use bouncycastle_core::traits::{Algorithm, FinishToken, Hash, Suspendable, XOF};
+use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::suspendable_state::{
     Cursor, CursorMut, LIB_VERSION_LEN, SuspendableComponent, bounded_usize, resume_component,
     suspend_component,
@@ -93,7 +94,8 @@ impl<PARAMS: SHAKEParams> ParallelState<PARAMS> {
     /// The inner call is `cSHAKE(block, 2c, "", "")`, which by Sec 3.3 step 1 is plain SHAKE --
     /// so SHAKE is what is used here.
     fn absorb_block_digest(&mut self) {
-        let mut digest = [0u8; 64];
+        // The digest of a block of the message, zeroized as it drops.
+        let mut digest = Secret::<[u8; 64]>::new();
         let digest = &mut digest[..Self::INNER_LEN];
         // Read where the sponge sits, then start the next block's on a fresh one.
         self.inner.squeeze_internal_out(digest);
@@ -498,7 +500,7 @@ impl<PARAMS: SHAKEParams> XOF for ParallelHashXOFInternal<PARAMS> {
     fn into_squeezer(mut self) -> Self::Squeezer {
         self.state.cshake.assert_not_finished();
         self.state.finish_blocks();
-        CSHAKESqueezer::new(self.state.cshake)
+        CSHAKESqueezer::new(&self.state.cshake)
     }
 
     fn into_squeezer_partial_bits(

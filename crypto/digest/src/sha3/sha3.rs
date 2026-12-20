@@ -7,6 +7,7 @@ use bouncycastle_core::errors::{HashError, SuspendableError};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, FinishToken, Hash, HashOneShot, Suspendable};
 use bouncycastle_utils::min;
+use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
 
 /// Internal struct for SHA3.
@@ -174,7 +175,9 @@ impl<PARAMS: SHA3Params> Hash for SHA3Internal<PARAMS> {
 
 impl<PARAMS: SHA3Params> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHA3Internal<PARAMS> {
     fn suspend(self) -> [u8; SUSPENDED_SHA3_STATE_LEN] {
-        let mut out_to_return = [0u8; SUSPENDED_SHA3_STATE_LEN];
+        // Written here and copied out, and this one is zeroized as it drops: an array filled
+        // and returned itself is moved out of the frame it was filled in and stays there.
+        let mut out_to_return = Secret::<[u8; SUSPENDED_SHA3_STATE_LEN]>::new();
 
         // insert the version tag
         let out: &mut [u8; SHA3_FAMILY_STATE_LEN] =
@@ -182,7 +185,7 @@ impl<PARAMS: SHA3Params> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHA3Internal<
 
         serialize_sha3_family_state(out, PARAMS::STATE_TAG, &self.keccak);
 
-        out_to_return
+        *out_to_return
     }
 
     fn from_suspended(

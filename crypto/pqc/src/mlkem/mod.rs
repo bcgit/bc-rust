@@ -323,8 +323,8 @@
 //! | Decaps    | 12,480 | 18,112 | 23,744 |
 //! | Encaps, expanded key | 13,584 | 20,640 | 30,304 |
 //! | Decaps, expanded key | 18,720 | 28,960 | 40,224 |
-//! | Encaps, HKDF | 14,512 | 21,040 | 28,080 |
-//! | Decaps, HKDF | 13,856 | 20,448 | 26,080 |
+//! | Encaps, HKDF | 15,248 | 21,040 | 28,080 |
+//! | Decaps, HKDF | 13,456 | 19,760 | 25,392 |
 //!
 //! [`KeyPairGenerator::generate_out`](bouncycastle_core::traits::KeyPairGenerator::generate_out) writes into a private key the caller holds, so no copy of it is left
 //! behind by a move.

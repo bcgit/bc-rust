@@ -106,12 +106,12 @@
 //! | MLKEM512_lowmemory/Decaps  | 11.3 (12.5)            | 19.2 (37.4)       |
 //! | MLKEM768_lowmemory/Decaps  | 12.0 (18.1)            | 10.8 (28.6)       |
 //! | MLKEM1024_lowmemory/Decaps | 12.8 (23.7)            | 7.1 (20.4)        |
-//! | MLKEM512_lowmemory/KdfEncaps  | 9.8 (14.5)          |                   |
-//! | MLKEM768_lowmemory/KdfEncaps  | 14.4 (21.0)         |                   |
-//! | MLKEM1024_lowmemory/KdfEncaps | 16.4 (28.1)         |                   |
-//! | MLKEM512_lowmemory/KdfDecaps  | 12.2 (13.9)         |                   |
-//! | MLKEM768_lowmemory/KdfDecaps  | 12.3 (20.4)         |                   |
-//! | MLKEM1024_lowmemory/KdfDecaps | 13.1 (26.1)         |                   |
+//! | MLKEM512_lowmemory/KdfEncaps  | 9.8 (15.2)          |                   |
+//! | MLKEM768_lowmemory/KdfEncaps  | 13.1 (21.0)         |                   |
+//! | MLKEM1024_lowmemory/KdfEncaps | 15.1 (28.1)         |                   |
+//! | MLKEM512_lowmemory/KdfDecaps  | 12.2 (13.5)         |                   |
+//! | MLKEM768_lowmemory/KdfDecaps  | 12.3 (19.8)         |                   |
+//! | MLKEM1024_lowmemory/KdfDecaps | 13.1 (25.4)         |                   |
 //!
 //! The Kdf rows derive a 32-byte key through [`MLKEM512_HKDF_SHA256`] and a 64-byte one through
 //! [`MLKEM768_HKDF_SHA512`] and [`MLKEM1024_HKDF_SHA512`]; they have no throughput figure.

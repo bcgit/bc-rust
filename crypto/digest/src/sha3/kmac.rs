@@ -21,7 +21,7 @@ use bouncycastle_core::traits::{
 };
 use bouncycastle_utils::ct;
 use bouncycastle_utils::secret::Secret;
-use bouncycastle_utils::stack_wipe::wipe_stack_below;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use bouncycastle_utils::suspendable_state::{
     Cursor, CursorMut, LIB_VERSION_LEN, SuspendableComponent, bounded_usize, resume_component,
     suspend_component,
@@ -172,26 +172,21 @@ fn keyed_cshake<PARAMS: SHAKEParams>(
 }
 
 /// Runs `build`, which makes a value holding a keyed sponge, in a frame of its own, and
-/// overwrites the stack it used, where moving the sponge into the value leaves copies of it,
-/// before the value is handed on.
+/// overwrites the stack it used, where moving the sponge into the value leaves copies of it.
+/// The value is written where the caller's caller keeps it, so a constructor ends in this call:
+/// one held here across the wipe and then moved would leave the sponge above the wiped stack.
+#[inline(always)]
 fn keyed_in_own_frame<T>(build: impl FnOnce() -> T) -> T {
-    let value = run_in_own_frame(build);
-    wipe_stack_below::<KEYED_WIPED_STACK_WORDS>();
-    value
+    in_wiped_frame::<KEYED_WIPED_STACK_WORDS, T>(build)
 }
 
-/// Never inlined, so that `build`'s frame lies below its caller's, where the caller's wipe
-/// reaches it.
-#[inline(never)]
-fn run_in_own_frame<T>(build: impl FnOnce() -> T) -> T {
-    build()
-}
-
-/// How much stack [`wipe_stack_below`] overwrites after a keyed sponge is built, in 64-bit
-/// words: more than the build leaves written below the frame that wipes (about 950 bytes in the
-/// x86-64 release build), with room for a compiler that lays the frames out less tightly. An
-/// unoptimised build's frames are not covered.
-const KEYED_WIPED_STACK_WORDS: usize = 192;
+/// How much stack is overwritten after a keyed sponge is built, in 64-bit words, without the
+/// margin every wipe adds. Measured with the margin at 0 in x86-64 release builds: a KMAC
+/// key's build leaves a copy of the sponge down to 1896 bytes (237 words) below the
+/// constructor's caller under rustc 1.88.0 and 1.97 nightly and 1880 under 1.100.0, and
+/// KMACXOF's to 1448 under all three; this is the deepest with a quarter over. arm64 is not
+/// measured, and an unoptimised build's frames are not covered.
+const KEYED_WIPED_STACK_WORDS: usize = 300;
 
 impl<PARAMS: SHAKEParams, const MAC_LEN: usize> KMACKeyInternal<PARAMS, MAC_LEN> {
     /// The struct has no padding, which a copy would carry: see `crate::padding`.
@@ -635,7 +630,7 @@ impl<PARAMS: SHAKEParams> XOF for KMACXOFInternal<PARAMS> {
     /// [`finish_squeezer`](KMACXOFInternal::finish_squeezer).
     fn into_squeezer(self) -> Self::Squeezer {
         self.cshake.assert_not_finished();
-        CSHAKESqueezer::new(self.cshake)
+        CSHAKESqueezer::new(&self.cshake)
     }
 
     fn into_squeezer_partial_bits(

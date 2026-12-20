@@ -1,8 +1,8 @@
 //! What holds a secret in a struct with padding and is handed over by value, beside the sponges
-//! of [`sponge`](super::sponge): HKDF's streaming extract (bouncycastle_digest::hkdf), over
-//! SHA-256, SHA-512 and SHA3-256, and `KeyMaterial` (bouncycastle_core::key_material) as it is
-//! made from bytes, from another key and from an RNG, copied, cut short, and returned by
-//! `KDF::derive_key` and `derive_key_from_multiple`.
+//! of [`sponge`](super::sponge): HKDF's streaming extract and the `HKDF` its constructors
+//! return (bouncycastle_digest::hkdf), over SHA-256, SHA-512 and SHA3-256, and `KeyMaterial`
+//! (bouncycastle_core::key_material) as it is made from bytes, from another key and from an
+//! RNG, copied, cut short, and returned by HKDF's by-value forms.
 //!
 //! Searched for: what the rows of HKDF in `main` search for, computed the same way, and the pads
 //! and pad states of the salt, which is typed as a key here and differs between the two runs;
@@ -10,15 +10,17 @@
 //!
 //! Which lines fail the check. A search that finds one of those values fails it, on every row.
 //! The comparison of two runs fails it for the operations that end in a wipe of their own
-//! (`do_extract_init`, `do_extract_final_out` and `hazmat::expand_bytes_out`) and for what
-//! returns a `KeyMaterial`, which hands over a copy and zeroizes the key it built (`KeyMaterial`'s
-//! own rows, `KDF::derive_key` and `derive_key_from_multiple`); the updates wipe nothing, so
-//! their comparisons are reported. What a returned value's padding holds ([`Scan::image`]) is
-//! reported.
+//! (`with_salt` and a description's `engine`, `do_extract_init`, `do_extract_final_out` and
+//! `hazmat::expand_bytes_out`) and for what returns a `KeyMaterial`, which hands over a copy
+//! and zeroizes the key it built (`KeyMaterial`'s own rows, the PRK of `extract` and
+//! `do_extract_final`, `KDF::derive_key` and `derive_key_from_multiple`); the updates wipe
+//! nothing, so their comparisons are reported. What a returned value's padding holds
+//! ([`Scan::image`]) is reported.
 
 use super::*;
-use bouncycastle_core::errors::{KDFError, KeyMaterialError};
-use bouncycastle_digest::hkdf::hazmat as hkdf_hazmat;
+use bouncycastle_core::errors::{KDFError, KeyMaterialError, MACError};
+use bouncycastle_core::kdf_params::KDFDescription;
+use bouncycastle_digest::hkdf::{HKDFDescription, hazmat as hkdf_hazmat};
 
 pub(crate) fn run(scan: &mut Scan) {
     hkdf_streaming::<SHA256>(scan, "SHA-256");
@@ -32,9 +34,11 @@ pub(crate) fn run(scan: &mut Scan) {
 /// The bytes HKDF's by-value derivation is asked for: two and a half blocks of SHA-256.
 const OKM_LEN: usize = 80;
 
-/// HKDF over `H` through its streaming API, over two salts and two IKMs: the extract's init,
-/// its update by a key and by bytes, and its final into a buffer; the expand a protocol's key
-/// schedule runs; and `KDF::derive_key` and `derive_key_from_multiple`.
+/// HKDF over `H` through its streaming API and its by-value forms, each over two salts and two
+/// IKMs: an `HKDF` returned keyed (`with_salt`, and a description's `engine`); the extract's
+/// init, its update by a key and by bytes, and its finals, into a buffer and by value;
+/// `extract` by value; the expand a protocol's key schedule runs; and `KDF::derive_key` and
+/// `derive_key_from_multiple`.
 fn hkdf_streaming<H: Chaining + HKDFParams>(scan: &mut Scan, name: &str) {
     let op = |what: &str| format!("HKDF-{name} {what}");
     let info = b"symmetric stack harness";
@@ -48,7 +52,10 @@ fn hkdf_streaming<H: Chaining + HKDFParams>(scan: &mut Scan, name: &str) {
     let mut prk = Box::new(KeyMaterial::<MAX_HMAC_OUTPUT_LEN>::new());
     let mut okm = Box::new([0u8; OKM_LEN]);
     let mut kdf = Slot::<Result<HKDF<H>, KDFError>>::new();
+    let mut engine = Slot::<Result<HKDF<H>, KDFError>>::new();
     let mut worker = Slot::<HKDF<H>>::new();
+    let mut final_prk = Slot::<Result<KeyMaterial<MAX_HMAC_OUTPUT_LEN>, MACError>>::new();
+    let mut extracted = Slot::new();
     let mut derived = Slot::<Result<KeyMaterial<OKM_LEN>, KDFError>>::new();
 
     for i in 0..2 {
@@ -60,6 +67,7 @@ fn hkdf_streaming<H: Chaining + HKDFParams>(scan: &mut Scan, name: &str) {
         let salt_parts = hmac_trace::<H>("salt", &salt_bytes, &ikm_bytes).key_parts;
         let extract = [salt_parts.clone(), trace.extract.clone()].concat();
         let both = [extract.clone(), trace.expand.clone()].concat();
+        let prk_value = vec![named("PRK", &trace.prk)];
         *salt = mac_key(&salt_bytes);
         *ikm = mac_key(&ikm_bytes);
         *ikm_key = mac_key(&ikm_bytes[..100]);
@@ -67,8 +75,22 @@ fn hkdf_streaming<H: Chaining + HKDFParams>(scan: &mut Scan, name: &str) {
         ikm_rest.copy_from_slice(&ikm_bytes[100..]);
         *prk_in = KeyMaterial::from_bytes_as_type(&trace.prk, KeyType::MACKey).unwrap();
 
-        scan.make(&mut kdf, || HKDF::<H>::new().with_salt(&*salt));
+        scan.run_into(&mut kdf, || HKDF::<H>::new().with_salt(&*salt));
         assert!(kdf.get().is_ok());
+        scan.clean(&op("with_salt"), &salt_parts);
+        scan.pair(i, &op("with_salt"), &[]);
+        scan.image(i, &op("with_salt, the HKDF returned"), &kdf.image(), &salt_parts);
+
+        scan.run_into(&mut engine, || {
+            HKDFDescription::<H>::new()
+                .with_salt(&*salt)
+                .and_then(|description| description.engine())
+        });
+        assert!(engine.get().is_ok());
+        scan.clean(&op("description engine"), &salt_parts);
+        scan.pair(i, &op("description engine"), &[]);
+        let what = op("description engine, the HKDF returned");
+        scan.image(i, &what, &engine.image(), &salt_parts);
 
         // The streaming extract, on a worker where it sits.
         scan.make(&mut worker, HKDF::<H>::new);
@@ -83,12 +105,42 @@ fn hkdf_streaming<H: Chaining + HKDFParams>(scan: &mut Scan, name: &str) {
         scan.clean(&op("do_extract_update_bytes"), &extract);
         scan.pair_reported(i, &op("do_extract_update_bytes"), &[]);
 
-        // Its final, the worker moved into it.
+        // Its finals, the worker moved into each.
         let (moved, to) = (worker.take(), &mut *prk);
         assert_eq!(scan.run(move || moved.do_extract_final_out(to)), Ok(H::OUTPUT_LEN));
         assert_eq!(prk.ref_to_bytes(), &trace.prk[..], "not RFC 5869's PRK");
         scan.clean(&op("do_extract_final_out"), &extract);
         scan.pair(i, &op("do_extract_final_out"), &trace.prk);
+
+        // What an operation is given by value is made in a slot ([`Scan::make`]).
+        scan.make(&mut worker, || {
+            let mut absorbed = HKDF::<H>::new();
+            absorbed.do_extract_init(&*salt).unwrap();
+            absorbed.do_extract_update_key(&*ikm_key).unwrap();
+            absorbed.do_extract_update_bytes(&ikm_rest[..]).unwrap();
+            absorbed
+        });
+        let moved = worker.take();
+        scan.run_into(&mut final_prk, move || moved.do_extract_final());
+        let returned = final_prk.get().as_ref().unwrap();
+        assert_eq!(returned.ref_to_bytes(), &trace.prk[..], "not RFC 5869's PRK");
+        scan.clean(&op("do_extract_final (by value)"), &extract);
+        scan.pair(i, &op("do_extract_final (by value)"), &[]);
+        let what = op("do_extract_final (by value), the PRK returned");
+        scan.image(i, &what, &final_prk.image(), &prk_value);
+
+        // `extract` returns an opaque type that is taken to borrow its arguments, which it
+        // does not, and one slot serves both runs.
+        let (salt_at, ikm_at): (*const KeyMaterial<256>, *const KeyMaterial<256>) = (&*salt, &*ikm);
+        // SAFETY: the boxes outlive the slot, and what the slot holds borrows nothing.
+        let (extract_salt, extract_ikm): (&'static KeyMaterial<256>, &'static KeyMaterial<256>) =
+            unsafe { (&*salt_at, &*ikm_at) };
+        scan.run_into(&mut extracted, || HKDF::<H>::extract(extract_salt, extract_ikm));
+        let returned = extracted.get().as_ref().unwrap();
+        assert_eq!(returned.ref_to_bytes(), &trace.prk[..], "not RFC 5869's PRK");
+        scan.clean(&op("extract (by value)"), &extract);
+        scan.pair(i, &op("extract (by value)"), &[]);
+        scan.image(i, &op("extract (by value), the PRK returned"), &extracted.image(), &prk_value);
 
         assert_eq!(
             scan.run(|| hkdf_hazmat::expand_bytes_out::<H>(&*prk_in, &[info], &mut okm[..])),

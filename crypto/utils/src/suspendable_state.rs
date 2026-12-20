@@ -251,10 +251,12 @@ pub fn suspend_component<'k, C: SuspendableComponent<'k>, const N: usize>(
             "N must be the type's SUSPENDED_STATE_LEN: the version header plus its state"
         )
     };
-    let mut out = [0u8; N];
+    // Written here and copied out, and this one is zeroized as it drops: an array filled and
+    // returned itself is moved out of the frame it was filled in, and the state stays there.
+    let mut out = crate::secret::Secret::<[u8; N]>::new();
     // `add_lib_ver` hands back exactly `N - LIB_VERSION_LEN == C::STATE_LEN` bytes.
     component.write_state(add_lib_ver(&mut out));
-    out
+    *out
 }
 
 /// The `from_suspended` of a component: checks the version header, then reads the state. `N` as

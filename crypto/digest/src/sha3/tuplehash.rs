@@ -270,7 +270,7 @@ impl<PARAMS: SHAKEParams> TupleHashXOFInternal<PARAMS> {
     // length of a final read is CSHAKESqueezer's decision.
     pub fn into_squeezer(self) -> CSHAKESqueezer<PARAMS> {
         self.cshake.assert_not_finished();
-        CSHAKESqueezer::new(self.cshake)
+        CSHAKESqueezer::new(&self.cshake)
     }
 
     /// Hashes a whole tuple and returns the output stream.

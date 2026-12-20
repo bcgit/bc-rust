@@ -260,6 +260,7 @@ pub use self_test::{self_test, self_test_status};
 
 use crate::hmac::hazmat as hmac_hazmat;
 use crate::hmac::{HMACKey, HMACParams, LARGEST_HASHER_BLOCK_LEN};
+use crate::padding::{WORD_ALIGN, field, fill};
 use crate::ripemd::RIPEMD160;
 use crate::sha2::{SHA224, SHA256, SHA384, SHA512, SHA512_224, SHA512_256};
 use crate::sha3::{SHA3_224, SHA3_256, SHA3_384, SHA3_512};
@@ -273,7 +274,7 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrai
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{Algorithm, KDF};
 use bouncycastle_utils::secret::Secret;
-use bouncycastle_utils::stack_wipe::wipe_stack_below;
+use bouncycastle_utils::stack_wipe::{in_wiped_frame, wipe_stack_below};
 use core::marker::PhantomData;
 // Imports needed only for docs
 #[allow(unused_imports)]
@@ -307,6 +308,18 @@ const HKDF_WIPED_STACK_WORDS: usize = 504;
 /// SHA3-224 and SHA3-256, and a `KDF` derivation over SHA3-384 or SHA3-512 needs 960 (896 leave
 /// 8 bytes) in the x86-64 release build.
 const HKDF_LARGE_STATE_WIPED_STACK_WORDS: usize = 1152;
+
+/// How much stack is overwritten after [`HKDF::with_salt`] keys an instance, which it does in a
+/// frame of its own, in 64-bit words, without the margin every wipe adds, for a hash of at most
+/// [`SMALL_HASH_STATE_LEN`] bytes. Measured with the margin at 0 in x86-64 release builds under
+/// rustc 1.88.0, 1.100.0 and 1.97 nightly: 344 words clear SHA-256 and SHA-512 under all three
+/// and 320 leave a copy of a SHA-512 pad state; this is 344 with a quarter over. arm64 is not
+/// measured, and an unoptimised build's frames are not covered.
+const SALTED_WIPED_STACK_WORDS: usize = 432;
+
+/// As [`SALTED_WIPED_STACK_WORDS`], for a hash with a larger state (SHA-3): 696 words clear
+/// SHA3-256 under the three compilers and 640 leave a copy of a pad state.
+const SALTED_LARGE_STATE_WIPED_STACK_WORDS: usize = 872;
 
 /// The hash state size, in bytes, up to which [`HKDF_WIPED_STACK_WORDS`] is enough. The depth an
 /// operation writes to follows the size of the hash: its frames hold copies of hash states and of
@@ -439,7 +452,30 @@ pub struct HKDF<H: HKDFParams> {
     /// Whether the extract phase has absorbed input keying material through the streaming API,
     /// which `Initialized` alone does not say: the [`KDF`] derivations refuse such an instance.
     ikm_absorbed: bool,
+    /// Zero bytes where the layout would have padding after the two flags: see `crate::padding`.
+    _pad: [u8; FLAGS_PAD],
 }
+
+/// What fills `state` and `ikm_absorbed` out to the alignment of the hash states.
+const FLAGS_PAD: usize = fill(size_of::<HKDFStates>() + size_of::<bool>(), WORD_ALIGN);
+
+// The size assertion, evaluated here for each hash the crate gives HKDF parameters: where it is
+// only referred to from a generic function, `cargo check` does not evaluate it.
+const _: () = {
+    let () = HKDF::<SHA224>::NO_PADDING;
+    let () = HKDF::<SHA256>::NO_PADDING;
+    let () = HKDF::<SHA384>::NO_PADDING;
+    let () = HKDF::<SHA512>::NO_PADDING;
+    let () = HKDF::<SHA512_224>::NO_PADDING;
+    let () = HKDF::<SHA512_256>::NO_PADDING;
+    let () = HKDF::<SHA3_224>::NO_PADDING;
+    let () = HKDF::<SHA3_256>::NO_PADDING;
+    let () = HKDF::<SHA3_384>::NO_PADDING;
+    let () = HKDF::<SHA3_512>::NO_PADDING;
+    let () = HKDF::<SM3>::NO_PADDING;
+    let () = HKDF::<RIPEMD160>::NO_PADDING;
+    let () = HKDF::<WithoutCollisionResistance<SHA256>>::NO_PADDING;
+};
 
 /// The extract phase's HMAC, held as its two halves: the salt key and the inner hash absorbing
 /// the IKM. An `HMAC` worker borrows its key, and a struct cannot borrow from itself, so the
@@ -531,13 +567,28 @@ impl<H: HKDFParams> HKDF<H> {
         Ok(())
     }
 
+    /// The struct has no padding after its fields, which a copy would carry: see
+    /// `crate::padding`. What `hmac`'s `Option` adds to the extract's two states is within that
+    /// field's size and is not counted here.
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.hmac)
+                + field(|s: &Self| &s.credit)
+                + field(|s: &Self| &s.state)
+                + field(|s: &Self| &s.ikm_absorbed)
+                + field(|s: &Self| &s._pad),
+        "HKDF has padding: its hash is aligned more strictly than a u64 (see HMACParams)"
+    );
+
     /// Get a new, uninstantiated HKDF object.
     pub fn new() -> Self {
+        const { Self::NO_PADDING };
         Self {
             hmac: None,
             credit: KDFCredit::new(),
             state: HKDFStates::Uninitialized,
             ikm_absorbed: false,
+            _pad: [0; FLAGS_PAD],
         }
     }
 
@@ -553,13 +604,33 @@ impl<H: HKDFParams> HKDF<H> {
     /// With the `fips` feature, `KDFError::SelfTestNotPassed` with the status if HKDF's, HMAC's
     /// or the hash's FIPS 140-3 self-test has not passed (see "The `fips` feature" in the module
     /// docs).
-    pub fn with_salt(mut self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, KDFError> {
+    pub fn with_salt(self, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, KDFError> {
         // The FIPS 140-3 gate, here as well as in the extract so that its refusal is HKDF's own
         // error rather than a MACError wrapped in one.
         #[cfg(feature = "fips")]
         Self::require_self_test_passed().map_err(KDFError::SelfTestNotPassed)?;
-        match self.do_extract_init(salt) {
-            Ok(_) => Ok(self),
+        // An instance with no salt holds nothing, so the keyed one is made afresh below the
+        // wipe and written where the caller keeps it: keyed where `self` sits and then moved,
+        // it would leave the salt key in the frame `self` was passed from.
+        let unsalted = self.state == HKDFStates::Uninitialized;
+        if size_of::<H>() <= SMALL_HASH_STATE_LEN {
+            in_wiped_frame::<SALTED_WIPED_STACK_WORDS, _>(|| Self::salted(unsalted, salt))
+        } else {
+            in_wiped_frame::<SALTED_LARGE_STATE_WIPED_STACK_WORDS, _>(|| {
+                Self::salted(unsalted, salt)
+            })
+        }
+    }
+
+    /// [`Self::with_salt`]'s work: a new instance keyed with `salt`, or the error of keying one
+    /// that has a salt (`unsalted` false).
+    fn salted(unsalted: bool, salt: &(impl KeyMaterialTrait + ?Sized)) -> Result<Self, KDFError> {
+        if !unsalted {
+            return Err(KDFError::MACError(MACError::InvalidState("Initialized twice")));
+        }
+        let mut kdf = Self::new();
+        match kdf.do_extract_init_inner(salt) {
+            Ok(_) => Ok(kdf),
             Err(MACError::KeyMaterialError(e)) => Err(KDFError::KeyMaterialError(e)),
             Err(e) => Err(KDFError::MACError(e)),
         }
@@ -613,7 +684,9 @@ impl<H: HKDFParams> HKDF<H> {
     ) -> Result<impl KeyMaterialTrait, MACError> {
         let mut prk = KeyMaterial::<MAX_HMAC_OUTPUT_LEN>::new();
         Self::extract_out(salt, ikm, &mut prk)?;
-        Ok(prk)
+        // A copy, and the one filled here is zeroized as it drops: returned itself, it is moved
+        // out of this frame and its bytes stay.
+        Ok(prk.clone())
     }
 
     /// Same as [`HKDF::extract`], but writes the output to a provided KeyMaterial buffer.
@@ -1080,7 +1153,8 @@ impl<H: HKDFParams> HKDF<H> {
     pub fn do_extract_final(self) -> Result<KeyMaterial<MAX_HMAC_OUTPUT_LEN>, MACError> {
         let mut prk = KeyMaterial::<MAX_HMAC_OUTPUT_LEN>::new();
         self.do_extract_final_out(&mut prk)?;
-        Ok(prk)
+        // A copy, as in [`Self::extract`].
+        Ok(prk.clone())
     }
 
     /// Finish the HKDF-Extract phase and fill the provided `prk`.

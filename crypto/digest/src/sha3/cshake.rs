@@ -544,68 +544,56 @@ fn value_bytes(value: u64) -> usize {
 /// the earlier read already chose.
 #[derive(Clone)]
 pub struct CSHAKESqueezer<PARAMS: SHAKEParams> {
-    phase: Phase<PARAMS>,
-}
-
-/// Which side of the first read this squeezer is on.
-#[derive(Clone)]
-enum Phase<PARAMS: SHAKEParams> {
-    /// Nothing read yet, so `right_encode(L)` is still the caller's to choose.
-    Unbound(CSHAKEInternal<PARAMS>),
-    /// The encoding has been absorbed and the sponge is producing output.
-    Squeezing(SHAKESqueezer<PARAMS>),
-    /// Never observed: [`CSHAKESqueezer::read`] leaves this here only while the value moves
-    /// from one of the phases above to the other.
-    Binding,
+    /// The sponge, whose own phase says which side of the first read this squeezer is on:
+    /// still absorbing, `right_encode(L)` is the caller's to choose, and squeezing, it is in.
+    /// One struct for both, so that a read changes the sponge where it sits and the squeezer
+    /// has no padding of its own.
+    cshake: CSHAKEInternal<PARAMS>,
 }
 
 impl<PARAMS: SHAKEParams> CSHAKESqueezer<PARAMS> {
-    /// Wraps a cSHAKE with everything but its `right_encode(L)` absorbed.
-    pub(in crate::sha3) fn new(cshake: CSHAKEInternal<PARAMS>) -> Self {
-        Self { phase: Phase::Unbound(cshake) }
+    /// The squeezer has no padding, which a copy would carry: see `crate::padding`.
+    const NO_PADDING: () = assert!(size_of::<Self>() == field(|s: &Self| &s.cshake));
+
+    /// A squeezer over a copy of `cshake`, which has everything but its `right_encode(L)`
+    /// absorbed. A copy, so that the function's value is dropped where it lies, which zeroizes
+    /// it: moved here, it would stay in the frame it was passed from.
+    pub(in crate::sha3) fn new(cshake: &CSHAKEInternal<PARAMS>) -> Self {
+        const { Self::NO_PADDING };
+        Self { cshake: cshake.clone() }
     }
 
     /// Fills `output` from the stream, absorbing `right_encode(length_bits)` first if this is the
     /// first read. `output` is zeroized before anything is written to it.
     fn read(&mut self, length_bits: u64, output: &mut [u8]) -> usize {
-        self.phase = match core::mem::replace(&mut self.phase, Phase::Binding) {
-            Phase::Unbound(mut cshake) => {
-                let (buf, len) = right_encode(length_bits);
-                cshake.do_update(&buf[..len]);
-                Phase::Squeezing(cshake.into_squeezer())
-            }
-            // An earlier read chose the encoding; this one continues that stream.
-            committed => committed,
-        };
-        match &mut self.phase {
-            Phase::Squeezing(squeezer) => squeezer.do_output_out(output),
-            // The match above turns `Unbound` into `Squeezing` and puts `Binding` back as it found
-            // it, so neither can be live here.
-            _ => unreachable!("the first read always leaves the squeezing phase"),
+        // An earlier read chose the encoding; this one continues that stream.
+        if !self.cshake.shake.is_squeezing() {
+            let (buf, len) = right_encode(length_bits);
+            self.cshake.do_update(&buf[..len]);
+            let (suffix, bits) = self.cshake.suffix();
+            self.cshake.shake.end_absorbing_with_suffix(suffix, bits);
         }
+        self.cshake.shake.squeeze_internal_out(output)
     }
 }
 
+const _: () = CSHAKESqueezer::<SHAKE128Params>::NO_PADDING;
+const _: () = CSHAKESqueezer::<SHAKE256Params>::NO_PADDING;
+
 /// Both phases suspend. The sponge's own phase flag records which, so the state is the cSHAKE
-/// layout under one tag, and a resumed `Unbound` squeezer still has its first read to make.
+/// layout under one tag, and a resumed squeezer that has read nothing still has its first read
+/// to make.
 impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for CSHAKESqueezer<PARAMS> {
     const STATE_LEN: usize = CSHAKE_COMPONENT_LEN;
     type Key = ();
 
     fn write_state(&self, out: &mut [u8]) {
-        let tag = PARAMS::CSHAKE_SQUEEZER_STATE_TAG;
-        match &self.phase {
-            Phase::Unbound(cshake) => cshake.write_tagged(tag, out),
-            Phase::Squeezing(squeezer) => {
-                let (family, rest) = out.split_at_mut(SHA3_FAMILY_STATE_LEN);
-                squeezer.write_family_state(tag, family);
-                // Every function that reaches this squeezer has a non-empty N.
-                let mut w = CursorMut::new(rest);
-                w.u8(1);
-                debug_assert!(w.is_done());
-            }
-            Phase::Binding => unreachable!("Binding is never live outside `read`"),
-        }
+        let (family, rest) = out.split_at_mut(SHA3_FAMILY_STATE_LEN);
+        self.cshake.shake.write_family_state(PARAMS::CSHAKE_SQUEEZER_STATE_TAG, family);
+        // Every function that reaches this squeezer has a non-empty N.
+        let mut w = CursorMut::new(rest);
+        w.u8(1);
+        debug_assert!(w.is_done());
     }
 
     fn read_state(state: &[u8], _key: &'k ()) -> Result<Self, SuspendableError> {
@@ -617,14 +605,7 @@ impl<'k, PARAMS: SHAKEParams> SuspendableComponent<'k> for CSHAKESqueezer<PARAMS
             return Err(SuspendableError::InvalidData);
         }
         debug_assert!(r.is_done());
-        // Each arm builds the value it returns: a phase chosen first and wrapped after is
-        // staged in a second sponge of this frame's.
-        if shake.is_squeezing() {
-            Ok(Self { phase: Phase::Squeezing(SHAKESqueezer::from_squeezing(shake)) })
-        } else {
-            let cshake = CSHAKEInternal { shake, customized: true, lent: Padded::new(false) };
-            Ok(Self { phase: Phase::Unbound(cshake) })
-        }
+        Ok(Self { cshake: CSHAKEInternal { shake, customized: true, lent: Padded::new(false) } })
     }
 }
 

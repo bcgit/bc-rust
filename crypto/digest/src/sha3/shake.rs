@@ -8,6 +8,7 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::{
     Algorithm, FinishToken, Hash, HashOneShot, Suspendable, XOF, XOFOneShot, XOFSqueezer,
 };
+use bouncycastle_utils::secret::Secret;
 use bouncycastle_utils::suspendable_state::{add_lib_ver, check_lib_ver};
 
 /// Internal struct for SHAKE. Use [`SHAKE128`](crate::sha3::SHAKE128) or [`SHAKE256`](crate::sha3::SHAKE256);
@@ -97,7 +98,9 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
         num_bits: usize,
     ) -> SHAKESqueezer<PARAMS> {
         self.end_absorbing_with_suffix(suffix, num_bits);
-        SHAKESqueezer { shake: self }
+        // A copy, and this value is dropped where it lies, which zeroizes it: moved into the
+        // squeezer, it would stay in the frame it was passed from.
+        SHAKESqueezer { shake: self.clone() }
     }
 
     /// [`KeccakInternal::check_operational`] on this sponge.
@@ -198,7 +201,9 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
 
 impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKEInternal<PARAMS> {
     fn suspend(self) -> [u8; SUSPENDED_SHA3_STATE_LEN] {
-        let mut out_to_return = [0u8; SUSPENDED_SHA3_STATE_LEN];
+        // Written here and copied out, and this one is zeroized as it drops: an array filled
+        // and returned itself is moved out of the frame it was filled in and stays there.
+        let mut out_to_return = Secret::<[u8; SUSPENDED_SHA3_STATE_LEN]>::new();
 
         // insert the version tag
         let out: &mut [u8; SHA3_FAMILY_STATE_LEN] =
@@ -206,7 +211,7 @@ impl<PARAMS: SHAKEParams> Suspendable<SUSPENDED_SHA3_STATE_LEN> for SHAKEInterna
 
         serialize_sha3_family_state(out, PARAMS::STATE_TAG, &self.keccak);
 
-        out_to_return
+        *out_to_return
     }
 
     fn from_suspended(
@@ -249,19 +254,6 @@ impl<PARAMS: SHAKEParams> Default for SHAKEInternal<PARAMS> {
 /// there is no longer a SHAKE to call it on.
 pub struct SHAKESqueezer<PARAMS: SHAKEParams> {
     shake: SHAKEInternal<PARAMS>,
-}
-
-impl<PARAMS: SHAKEParams> SHAKESqueezer<PARAMS> {
-    /// Wraps a sponge that is already squeezing, as read back from a suspended state.
-    pub(in crate::sha3) fn from_squeezing(shake: SHAKEInternal<PARAMS>) -> Self {
-        debug_assert!(shake.is_squeezing());
-        Self { shake }
-    }
-
-    /// [`SHAKEInternal::write_family_state`] for the squeezing half.
-    pub(in crate::sha3) fn write_family_state(&self, tag: u8, out: &mut [u8]) {
-        self.shake.write_family_state(tag, out)
-    }
 }
 
 impl<PARAMS: SHAKEParams> XOFSqueezer for SHAKESqueezer<PARAMS> {
@@ -475,8 +467,9 @@ impl<PARAMS: SHAKEParams> SHAKEInternal<PARAMS> {
     ) -> Result<SHAKESqueezer<PARAMS>, HashError> {
         self.end_absorbing_partial_bits_with_suffix(partial_byte, num_bits, suffix, suffix_bits)?;
         // The suffix went in with the message's trailing bits, so the sponge is finished
-        // absorbing; wrap it without applying the suffix a second time.
-        Ok(SHAKESqueezer { shake: self })
+        // absorbing; wrap it without applying the suffix a second time. A copy, as in
+        // [`Self::into_squeezer_with_suffix`].
+        Ok(SHAKESqueezer { shake: self.clone() })
     }
 
     /// [`Self::into_squeezer_partial_bits_with_suffix`] where the sponge sits.

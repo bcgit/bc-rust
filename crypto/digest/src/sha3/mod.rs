@@ -340,13 +340,14 @@
 //! * SHAKE is an XOF, not a hash: `SHAKE128(m, 32)` is a prefix of `SHAKE128(m, 64)`. If the output
 //!   length must be bound to the digest, include it in the message (FIPS 202 Appendix A.2).
 //! * The sponge state and queue are held in [`bouncycastle_utils::secret::Secret`] and zeroized on
-//!   drop, where the value then is. [`XOF::into_squeezer`] moves the sponge, and a move wipes
-//!   nothing: a copy of the state, from which what was absorbed can be computed back, may stay
-//!   on the stack. An XOF of this module that has absorbed a secret is finished with
-//!   `finish_squeezer` instead ([`SHAKEInternal::finish_squeezer`]), which lends out the squeezer
-//!   where the sponge sits, as BLAKE3's types do; Ascon's XOFs do not have it. A value
-//!   finished that way is to be dropped: giving it more input, or finishing it any other way,
-//!   panics.
+//!   drop, where the value then is. [`XOF::into_squeezer`] returns a copy of the sponge and
+//!   zeroizes the one it was given, but the caller's own moves of the XOF and of the squeezer
+//!   wipe nothing, and a copy of the state, from which what was absorbed can be computed back,
+//!   may stay on the caller's stack. An XOF of this module that has absorbed a secret is
+//!   finished with `finish_squeezer` instead ([`SHAKEInternal::finish_squeezer`]), which lends
+//!   out the squeezer where the sponge sits, as BLAKE3's types do; Ascon's XOFs do not have it.
+//!   A value finished that way is to be dropped: giving it more input, or finishing it any
+//!   other way, panics.
 //! * The Keccak-f permutation spills lanes of the state to its stack frame, and those are the
 //!   message, the key or the output of whatever is hashed, so it runs in a frame of its own
 //!   that is overwritten after every call. The overwrite is sized for an optimised build
