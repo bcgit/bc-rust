@@ -53,11 +53,12 @@
 //! |-------------------------------------------------|-----------:|
 //! | X25519                                          |    42.2 kB |
 //! | curveSM2 (RFC 8998's profile)                   |    42.2 kB |
-//! | X25519MLKEM768, X25519 (the default)            |    59.0 kB |
-//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    62.1 kB |
+//! | X25519MLKEM768, X25519 (the default)            |    50.8 kB |
+//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    50.8 kB |
 //!
-//! With an ML-KEM share the peak is the overwriting of the stack its generation used,
-//! which reaches further than the generation did.
+//! With X25519MLKEM768's share the peak is the overwriting of the stack its generation
+//! used, which reaches 1.4 kB further than the generation did; no ML-KEM share goes as
+//! deep.
 //!
 //! A whole handshake of the default configuration peaks at this much, the making of the
 //! connection included, and so do a full record of application data sent and one
@@ -71,7 +72,7 @@
 //! |----------------------------------------------------------------|-----------:|
 //! | Client handshake                                               |    93.3 kB |
 //! | Client handshake, with a certificate of its own                |    93.4 kB |
-//! | Server handshake                                               |    35.6 kB |
+//! | Server handshake                                               |    32.0 kB |
 //! | Server handshake, requiring a client's certificate             |    57.9 kB |
 //! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     2.0 kB |
 //! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     2.2 kB |

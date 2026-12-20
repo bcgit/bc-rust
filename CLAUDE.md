@@ -549,7 +549,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   cipher temporaries and, under GCM, the low half of the GHASH subkey H (as a limb and bit-reversed),
   which is reported, not failed, for the kinds of call and the bytes in `RECORD_RESIDUE`
   (`src/whole.rs`, from rustc 1.88.0, 1.100.0 and nightly on x86-64); any other call's fails.
-  The groups' wipes were sized when ML-KEM had none of its own and still cover its frames. Re-measure
+  The ML-KEM groups' wipes are of `tls`'s own frames, ML-KEM wiping its own, and X25519MLKEM768's
+  also of what X25519 leaves. Re-measure
   the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `NEW_STACK_WORDS` and
   `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` in `tls/src/server.rs`
   and `SESSION_STACK_WORDS` in `tls/src/resumption.rs`.

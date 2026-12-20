@@ -36,8 +36,8 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
 - **`RECORD_RESIDUE` is an allow-list, not a tolerance**
   (`dev_scripts/tls_stack_harness/src/whole.rs`): kinds of call with byte bounds, from x86-64.
   What it lists is the AEAD's to wipe, in `crypto/symmetric`: do not widen it or wipe in `tls`.
-  The ML-KEM `*_STACK_WORDS` in `tls/src/group.rs` were sized when ML-KEM had no wipes of its
-  own, and shrink by re-measurement.
+  The ML-KEM `*_STACK_WORDS` in `tls/src/group.rs` are of `tls`'s own frames, ML-KEM wiping
+  its own: what sizes them is a share built by value, whose key is copied on the way out.
 - **An interoperation test that prints "skipped" passes, and cargo hides the print.** The OpenSSL
   tests fail without it ([testing guide](../../../.claude/guides/testing.md)), the post-quantum
   ones under 3.5. Set `BC_OPENSSL`: without it a run takes the system's `openssl`. The gitea

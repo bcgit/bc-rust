@@ -914,7 +914,11 @@ fn group<G: Probe>(scan: &mut Scan) {
     scan.same(&op("AnyClientKeyShare::generate"), &client_images[0], &client_images[1]);
 
     // Into a slot on the heap, as a connection holds it, and the share written from there.
+    // The slot is empty each time, as a connection's is: dropping a share already in it
+    // writes zeros below everything else the call uses, which only the second of two runs
+    // over one slot would do.
     for x in &clients {
+        *any = None;
         scan.keep();
         *rng = rng_of(&x.client_draw);
         scan.run(|| AnyClientKeyShare::generate_out(G::ANY, &mut *rng, &mut any)).unwrap();
@@ -923,6 +927,25 @@ fn group<G: Probe>(scan: &mut Scan) {
         scan.clean(&op("AnyClientKeyShare::generate_out"), &G::client_values(&x.client_draw));
     }
     scan.same(&op("AnyClientKeyShare::generate_out"), &client_images[0], &client_images[1]);
+    // Over a share the slot already holds, the other client's, which the call drops: its
+    // secrets are searched for with those of the share that is made.
+    for (i, x) in clients.iter().enumerate() {
+        let dropped = &clients[1 - i].client_draw;
+        AnyClientKeyShare::generate_out(G::ANY, &mut rng_of(dropped), &mut any).unwrap();
+        scan.keep();
+        *rng = rng_of(&x.client_draw);
+        scan.run(|| AnyClientKeyShare::generate_out(G::ANY, &mut *rng, &mut any)).unwrap();
+        (*any).as_ref().unwrap().share_out(&mut client_share).unwrap();
+        assert_eq!(*client_share, x.client_share[..], "not the draw's share");
+        let mut values = G::client_values(&x.client_draw);
+        values.extend(G::client_values(dropped));
+        scan.clean(&op("AnyClientKeyShare::generate_out, over a share"), &values);
+    }
+    scan.same(
+        &op("AnyClientKeyShare::generate_out, over a share"),
+        &client_images[0],
+        &client_images[1],
+    );
     for x in &clients {
         AnyClientKeyShare::generate_out(G::ANY, &mut rng_of(&x.client_draw), &mut any).unwrap();
         scan.keep();

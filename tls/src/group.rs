@@ -569,10 +569,12 @@ where
 
 /*** X25519MLKEM768 ***/
 
-/// The same for X25519MLKEM768: 24576 bytes, which reaches ML-KEM-768's frames. `pqc::mlkem`
-/// wipes those itself, so the size can shrink once re-measured: the least the harness passed
-/// with, before ML-KEM wiped, is 18240 bytes.
-const X25519MLKEM768_STACK_WORDS: usize = 3072;
+/// The same for X25519MLKEM768: 16384 bytes, which is of this module's frames, where a share
+/// built by value leaves copies of its key, and of what X25519 leaves below the hybrid's `_out`
+/// forms, ML-KEM wiping its own. [`AnyClientKeyShare::generate`] sets it: the least the
+/// harness passes with on x86-64 is 12864 bytes, and on arm64 (rustc 1.88.0 and 1.100.1)
+/// nothing is found more than 13096 bytes below the harness's call with no wipe here.
+const X25519MLKEM768_STACK_WORDS: usize = 2048;
 
 impl sealed::Exchange for X25519MLKEM768 {
     type Key = X25519MLKEM768PrivateKey;
@@ -649,14 +651,16 @@ impl Group for X25519MLKEM768 {
 
 /*** mlkem512, mlkem768 and mlkem1024 ***/
 
-/// The same for mlkem512: 13312 bytes, which reaches ML-KEM's frames. `pqc::mlkem` wipes those
-/// itself, so these three sizes can shrink once re-measured: the leasts are what the harness
-/// passed with before ML-KEM wiped, here 9984 bytes.
-const MLKEM512_STACK_WORDS: usize = 1664;
-/// The same for mlkem768: 19456 bytes, the least 15104.
-const MLKEM768_STACK_WORDS: usize = 2432;
-/// The same for mlkem1024: 27648 bytes, the least 21760.
-const MLKEM1024_STACK_WORDS: usize = 3456;
+/// The same for mlkem512: 6144 bytes, which is of this module's frames alone, ML-KEM wiping
+/// its own: the copies of its key that a share built by value leaves, and the shared secret
+/// on its way out. [`AnyClientKeyShare::generate`] sets these three: the least the harness
+/// passes with on x86-64 is 4416 bytes, and on arm64, measured as the hybrid's is, nothing
+/// is found more than 4610 bytes below the call.
+const MLKEM512_STACK_WORDS: usize = 768;
+/// The same for mlkem768: 9216 bytes, the least 6464 and on arm64 nothing more than 6658 below.
+const MLKEM768_STACK_WORDS: usize = 1152;
+/// The same for mlkem1024: 11264 bytes, the least 8512 and on arm64 nothing more than 8706 below.
+const MLKEM1024_STACK_WORDS: usize = 1408;
 
 /// "For the client's share, the key_exchange value contains the pk output of the
 /// corresponding ML-KEM parameter set's KeyGen algorithm" (draft-ietf-tls-mlkem-11
