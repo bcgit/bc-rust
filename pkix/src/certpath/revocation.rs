@@ -63,9 +63,10 @@ pub(in crate::certpath) struct Chain<'x, 's, 'a> {
 
 impl<'a> Chain<'_, '_, 'a> {
     fn verifies(&self, crl: &CertificateList<'_>, key: &SubjectPublicKeyInfo<'_>) -> bool {
-        AnyKeyVerifierProvider::from_spki(key)
-            .and_then(|provider| provider.with_policy(self.params.verifier_policy))
-            .is_ok_and(|provider| crl.verify_signature(&provider).is_ok())
+        // As in the validator's `verify`: the provider stays where it is returned.
+        let mut provider = AnyKeyVerifierProvider::from_spki(key);
+        let Ok(held) = &mut provider else { return false };
+        held.set_policy(self.params.verifier_policy).is_ok() && crl.verify_signature(held).is_ok()
     }
 
     /// Section 6.3.3 (f) and (g): the key of `crl`'s issuer that signed it, if a validated
@@ -126,7 +127,7 @@ impl<'a> Chain<'_, '_, 'a> {
             let nested = PKIXBuilderParameters::new(nested, selector)
                 .with_max_path_length(Some(MAX_SIGNER_PATH));
             let mut storage = [const { None }; MAX_SIGNER_PATH];
-            builder::search(&nested, &mut storage, self.nesting + 1).is_ok()
+            builder::search(&nested, &mut storage, self.nesting + 1, &mut None).is_ok()
         };
         self.params.certificates.iter().find(validated).map(key)
     }

@@ -78,11 +78,15 @@ pub struct PKIXCertPathValidatorResult<'p, 's, 'a> {
 pub type PKIXCertPathBuilderResult<'p, 's, 'a> = PKIXCertPathValidatorResult<'p, 's, 'a>;
 
 impl<'p, 's, 'a> PKIXCertPathValidatorResult<'p, 's, 'a> {
-    pub(in crate::certpath) fn new(cert_path: CertPath<'p, 'a>, outcome: Outcome<'s, 'a>) -> Self {
+    pub(in crate::certpath) fn new(
+        cert_path: CertPath<'p, 'a>,
+        outcome: Outcome<'s, 'a>,
+        policy_tree: Option<PolicyTree<'a>>,
+    ) -> Self {
         PKIXCertPathValidatorResult {
             cert_path,
             trust_anchor: outcome.trust_anchor,
-            policy_tree: outcome.policy_tree,
+            policy_tree,
             public_key: outcome.public_key,
         }
     }
@@ -109,10 +113,10 @@ impl<'p, 's, 'a> PKIXCertPathValidatorResult<'p, 's, 'a> {
     }
 }
 
-/// A validation's outputs, apart from the path.
+/// A validation's outputs, apart from the path and the valid policy tree, which is left
+/// where [`validate`] is told to work on it.
 pub(in crate::certpath) struct Outcome<'s, 'a> {
     trust_anchor: &'s TrustAnchor<'a>,
-    policy_tree: Option<PolicyTree<'a>>,
     public_key: SubjectPublicKeyInfo<'a>,
 }
 
@@ -138,8 +142,9 @@ impl CertPathValidator {
         cert_path: &'p CertPath<'_, 'a>,
         params: &PKIXParameters<'s, 'a>,
     ) -> Result<PKIXCertPathValidatorResult<'p, 's, 'a>, CertPathError> {
-        let outcome = validate(cert_path, params, 0)?;
-        Ok(PKIXCertPathValidatorResult::new(cert_path.as_validated(), outcome))
+        let mut policy_tree = None;
+        let outcome = validate(cert_path, params, 0, &mut policy_tree)?;
+        Ok(PKIXCertPathValidatorResult::new(cert_path.as_validated(), outcome, policy_tree))
     }
 }
 
@@ -169,10 +174,15 @@ fn verify(
     key: &SubjectPublicKeyInfo<'_>,
     params: &PKIXParameters<'_, '_>,
 ) -> Result<(), CertPathReason> {
-    let provider = AnyKeyVerifierProvider::from_spki(key)
-        .and_then(|provider| provider.with_policy(params.verifier_policy))
-        .map_err(reason_of)?;
-    certificate.verify_signature(&provider).map_err(reason_of)
+    // The provider is used where `from_spki` returns it, and its policy set there: taken
+    // out of the result, and again through `with_policy`, it is in this frame once for
+    // each move, at the size of the largest key served.
+    let mut provider = AnyKeyVerifierProvider::from_spki(key);
+    let Ok(held) = &mut provider else {
+        return provider.map(drop).map_err(reason_of);
+    };
+    held.set_policy(params.verifier_policy).map_err(reason_of)?;
+    certificate.verify_signature(held).map_err(reason_of)
 }
 
 /// The path validation algorithm. Certificate `i` of the RFC, counted from the trust
@@ -180,10 +190,16 @@ fn verify(
 ///
 /// `nesting` is 0 for a caller's path and counts up for the path of a CRL signer that the
 /// revocation check of another path is having validated.
+///
+/// The valid policy tree is worked on in `policy_tree`, whatever that held, and is left
+/// there for a path that validates: `None` when no policy is valid for it. On an error
+/// what the place holds is not a result. The tree is the bulk of a validation's state, so
+/// it has one place, the caller's, and is not returned through each frame between.
 pub(in crate::certpath) fn validate<'s, 'a>(
     cert_path: &CertPath<'_, 'a>,
     params: &PKIXParameters<'s, 'a>,
     nesting: usize,
+    policy_tree: &mut Option<PolicyTree<'a>>,
 ) -> Result<Outcome<'s, 'a>, CertPathError> {
     let n = cert_path.len();
     let (Some(target), Some(top)) = (cert_path.target(), cert_path.get(n.wrapping_sub(1))) else {
@@ -205,7 +221,9 @@ pub(in crate::certpath) fn validate<'s, 'a>(
     // excluded subtrees are the name constraints of the certificates already processed,
     // read again for each certificate checked.
     let unset = u32::try_from(n).unwrap_or(u32::MAX).saturating_add(1);
-    let mut policy_tree = Some(PolicyTree::new());
+    let tree = PolicyTree::start_in(policy_tree);
+    // Whether valid_policy_tree is not NULL.
+    let mut has_tree = true;
     let mut explicit_policy = if params.explicit_policy_required { 0 } else { unset };
     let mut inhibit_any_policy = if params.any_policy_inhibited { 0 } else { unset };
     let mut policy_mapping = if params.policy_mapping_inhibited { 0 } else { unset };
@@ -268,17 +286,16 @@ pub(in crate::certpath) fn validate<'s, 'a>(
             Some(extensions) => extensions.certificate_policies().map_err(malformed)?,
             None => None,
         };
-        policy_tree = match (policy_tree, &policies) {
-            (Some(mut tree), Some(policies)) => {
+        has_tree = match &policies {
+            Some(policies) if has_tree => {
                 let any_policy = inhibit_any_policy > 0 || (i < n && self_issued);
                 tree.process(i, policies, previous_mappings.as_ref(), any_policy, &mut comparisons)
                     .map_err(fail)?
-                    .then_some(tree)
             }
-            _ => None,
+            _ => false,
         };
         // (f)
-        if explicit_policy == 0 && policy_tree.is_none() {
+        if explicit_policy == 0 && !has_tree {
             return Err(fail(CertPathReason::InvalidPolicy));
         }
 
@@ -329,17 +346,15 @@ pub(in crate::certpath) fn validate<'s, 'a>(
                     return Err(fail(CertPathReason::InvalidPolicy));
                 }
             }
-            if let Some(mut tree) = policy_tree.take() {
+            if has_tree {
                 let any_qualifiers = policies
                     .iter()
                     .flat_map(|policies| policies.iter())
                     .flatten()
                     .find(|policy| policy.policy_identifier == ANY_POLICY)
                     .and_then(|policy| policy.policy_qualifiers);
-                policy_tree = tree
-                    .map(i, mappings, policy_mapping > 0, &any_qualifiers)
-                    .map_err(fail)?
-                    .then_some(tree);
+                has_tree =
+                    tree.map(i, mappings, policy_mapping > 0, &any_qualifiers).map_err(fail)?;
             }
         }
         // (c) to (f). No algorithm served here inherits its parameters from the issuer's
@@ -401,20 +416,18 @@ pub(in crate::certpath) fn validate<'s, 'a>(
     // Section 6.1.5 (g)
     let any_acceptable =
         params.initial_policies.is_empty() || params.initial_policies.contains(&ANY_POLICY);
-    if !any_acceptable && let Some(mut tree) = policy_tree.take() {
-        policy_tree = tree
+    if !any_acceptable && has_tree {
+        has_tree = tree
             .intersect(n, params.initial_policies)
-            .map_err(|reason| CertPathError::at(reason, 0))?
-            .then_some(tree);
+            .map_err(|reason| CertPathError::at(reason, 0))?;
     }
-    if explicit_policy == 0 && policy_tree.is_none() {
+    if explicit_policy == 0 && !has_tree {
         return Err(CertPathError::at(CertPathReason::InvalidPolicy, 0));
     }
-    Ok(Outcome {
-        trust_anchor,
-        policy_tree,
-        public_key: target.tbs().subject_public_key_info.clone(),
-    })
+    if !has_tree {
+        *policy_tree = None;
+    }
+    Ok(Outcome { trust_anchor, public_key: target.tbs().subject_public_key_info.clone() })
 }
 
 /// The key usage bits a certificate with an ML-DSA key may have (RFC 9881 Section 5).

@@ -837,10 +837,16 @@ fn verify_signature(
     };
     let certificate = parse(end_entity)?;
     let spki = &certificate.tbs().subject_public_key_info;
-    let provider = AnyKeyVerifierProvider::from_spki(spki)
-        .map_err(|_| TLSError::UnsupportedCertificate("the key is not one served"))?
-        .with_policy(policy)
-        .map_err(|_| TLSError::UnsupportedCertificate("the key is not accepted by policy"))?;
+    // A provider is as large as the largest key served, and each result it is taken out of
+    // and put into is one more of it in this frame: it goes from the first to
+    // `with_policy`, and is used where that returns it.
+    let Ok(provider) = AnyKeyVerifierProvider::from_spki(spki) else {
+        return Err(TLSError::UnsupportedCertificate("the key is not one served"));
+    };
+    let provider = provider.with_policy(policy);
+    let Ok(provider) = &provider else {
+        return Err(TLSError::UnsupportedCertificate("the key is not accepted by policy"));
+    };
     let mut verifier = provider.verifier(&algorithm, signature).map_err(|e| match e {
         PKIXError::NotAcceptedByPolicy => {
             TLSError::UnsupportedCertificate("the scheme is not accepted by policy")

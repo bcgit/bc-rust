@@ -83,7 +83,7 @@ pub struct PolicyTree<'a> {
 impl<'a> PolicyTree<'a> {
     /// Section 6.1.2 (a): "a single node with valid_policy anyPolicy, an empty
     /// qualifier_set, and an expected_policy_set with the single value anyPolicy".
-    pub(in crate::certpath) fn new() -> Self {
+    fn new() -> Self {
         let mut tree = PolicyTree { nodes: [const { None }; MAX_POLICY_NODES], len: 0 };
         let root = PolicyNode {
             valid_policy: ANY_POLICY,
@@ -97,6 +97,15 @@ impl<'a> PolicyTree<'a> {
             tree.len = 1;
         }
         tree
+    }
+
+    /// The tree a validation starts from, made in `place`, whatever that held. Never
+    /// inlined: a tree is made in the frame of the function that makes it and copied to
+    /// where it goes, and that frame is to be one that has gone when the validation runs,
+    /// not the validation's.
+    #[inline(never)]
+    pub(in crate::certpath) fn start_in(place: &mut Option<Self>) -> &mut Self {
+        place.insert(Self::new())
     }
 
     /// The nodes, a parent before its children.

@@ -842,15 +842,11 @@ impl AnyKeyVerifierProvider<'static> {
         self,
         policy: VerifierPolicy<'p>,
     ) -> Result<AnyKeyVerifierProvider<'p>, PKIXError> {
-        let curve_ok = match (self.curve(), policy.curves) {
-            (Some(curve), Some(accepted)) => accepted.contains(&curve),
-            _ => true,
-        };
-        let size_ok = self.rsa_bits().is_none_or(|bits| bits >= policy.min_rsa_bits);
-        if !curve_ok || !size_ok {
-            return Err(PKIXError::NotAcceptedByPolicy);
-        }
-        Ok(AnyKeyVerifierProvider { keys: self.keys, policy })
+        // The policy is set in the provider as it was passed, so that the only copy made
+        // of it here is the one returned.
+        let mut provider: AnyKeyVerifierProvider<'p> = self;
+        provider.set_policy(policy)?;
+        Ok(provider)
     }
 
     /// A provider over `certificate`'s subject key. Nothing about the certificate is
@@ -885,6 +881,27 @@ impl AnyKeyVerifierProvider<'static> {
         } else {
             return Err(PKIXError::UnsupportedKeyAlgorithm);
         })
+    }
+}
+
+impl<'p> AnyKeyVerifierProvider<'p> {
+    /// Puts this provider under `policy` where it lies, as
+    /// [`with_policy`](AnyKeyVerifierProvider::with_policy) does of one it is given and
+    /// returns by value.
+    ///
+    /// # Errors
+    /// As `with_policy`; the provider keeps the policy it had.
+    pub(crate) fn set_policy(&mut self, policy: VerifierPolicy<'p>) -> Result<(), PKIXError> {
+        let curve_ok = match (self.curve(), policy.curves) {
+            (Some(curve), Some(accepted)) => accepted.contains(&curve),
+            _ => true,
+        };
+        let size_ok = self.rsa_bits().is_none_or(|bits| bits >= policy.min_rsa_bits);
+        if !curve_ok || !size_ok {
+            return Err(PKIXError::NotAcceptedByPolicy);
+        }
+        self.policy = policy;
+        Ok(())
     }
 }
 

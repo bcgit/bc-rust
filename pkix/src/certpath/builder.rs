@@ -4,6 +4,7 @@ use crate::certpath::error::{CertPathError, CertPathReason};
 use crate::certpath::names::names_match;
 use crate::certpath::params::PKIXBuilderParameters;
 use crate::certpath::path::{CertPath, Certs};
+use crate::certpath::policy::PolicyTree;
 use crate::certpath::validator::{Outcome, PKIXCertPathBuilderResult, validate};
 use crate::x509::Certificate;
 
@@ -30,6 +31,9 @@ struct Search<'b, 's, 'a> {
     /// The outcome of the path that validated, kept here so that a level of the search
     /// does not carry one.
     found: Option<Outcome<'s, 'a>>,
+    /// Where each candidate path's valid policy tree is worked on, and that of the one
+    /// that validated is left.
+    policy_tree: &'b mut Option<PolicyTree<'a>>,
     /// Why the last candidate path was refused.
     refusal: Option<CertPathError>,
     /// The validator's `nesting`.
@@ -54,7 +58,7 @@ impl<'s, 'a> Search<'_, 's, 'a> {
         if parameters.trust_anchors.iter().any(|anchor| names_match(anchor.ca_name(), issuer)) {
             self.budget = self.budget.checked_sub(1)?;
             let candidate = CertPath::new_with_validated(Certs::Built(storage.get(..len)?), false);
-            match validate(&candidate, parameters, self.nesting) {
+            match validate(&candidate, parameters, self.nesting, self.policy_tree) {
                 Ok(outcome) => {
                     self.found = Some(outcome);
                     return Some(len);
@@ -108,11 +112,13 @@ fn subject_key_identifier<'a>(certificate: &Certificate<'a>) -> Option<&'a [u8]>
     Some(certificate.extensions()?.subject_key_identifier().ok()??.as_bytes())
 }
 
-/// The length of the first path that validates, in `storage`, and its outcome.
+/// The length of the first path that validates, in `storage`, and its outcome, with its
+/// valid policy tree in `policy_tree` as [`validate`] leaves it.
 pub(in crate::certpath) fn search<'s, 'a>(
     params: &PKIXBuilderParameters<'s, 'a>,
     storage: &mut [Option<Certificate<'a>>],
     nesting: usize,
+    policy_tree: &mut Option<PolicyTree<'a>>,
 ) -> Result<(usize, Outcome<'s, 'a>), CertPathError> {
     let parameters = &params.parameters;
     let selector = parameters.target_constraints.as_ref();
@@ -122,6 +128,7 @@ pub(in crate::certpath) fn search<'s, 'a>(
         budget: MAX_CANDIDATE_PATHS,
         steps: MAX_SEARCH_STEPS,
         found: None,
+        policy_tree,
         refusal: None,
         nesting,
     };
@@ -179,11 +186,12 @@ impl CertPathBuilder {
         params: &PKIXBuilderParameters<'s, 'a>,
         storage: &'p mut [Option<Certificate<'a>>],
     ) -> Result<PKIXCertPathBuilderResult<'p, 's, 'a>, CertPathError> {
-        let (len, outcome) = search(params, storage, 0)?;
+        let mut policy_tree = None;
+        let (len, outcome) = search(params, storage, 0, &mut policy_tree)?;
         let storage: &'p [Option<Certificate<'a>>] = storage;
         let built = storage.get(..len).unwrap_or(storage);
         let cert_path = CertPath::new_with_validated(Certs::Built(built), true);
-        Ok(PKIXCertPathBuilderResult::new(cert_path, outcome))
+        Ok(PKIXCertPathBuilderResult::new(cert_path, outcome, policy_tree))
     }
 
     /// As [`build`](Self::build), with the path on the heap and as long as it needs to be,
@@ -200,10 +208,11 @@ impl CertPathBuilder {
         let longest =
             params.parameters.certificates.len().saturating_add(1).min(MAX_BUILT_PATH_LEN);
         let mut storage = alloc::vec![None; longest];
-        let (len, outcome) = search(params, &mut storage, 0)?;
+        let mut policy_tree = None;
+        let (len, outcome) = search(params, &mut storage, 0, &mut policy_tree)?;
         storage.truncate(len);
         let certificates = storage.into_iter().flatten().collect();
         let cert_path = CertPath::new_with_validated(Certs::Owned(certificates), true);
-        Ok(PKIXCertPathBuilderResult::new(cert_path, outcome))
+        Ok(PKIXCertPathBuilderResult::new(cert_path, outcome, policy_tree))
     }
 }

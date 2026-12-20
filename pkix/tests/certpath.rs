@@ -6,7 +6,7 @@ use bouncycastle_core::traits::KeyPairGenerator;
 use bouncycastle_pkix::asn1::{Any, IA5String, Int, OID, OctetString, SequenceOf, UTF8String};
 use bouncycastle_pkix::certpath::{
     CertPath, CertPathBuilder, CertPathError, CertPathReason, CertPathValidator, MAX_COMPARISONS,
-    PKIXBuilderParameters, PKIXParameters, TrustAnchor, X509CertSelector,
+    PKIXBuilderParameters, PKIXParameters, PolicyTree, TrustAnchor, X509CertSelector,
 };
 use bouncycastle_pkix::operator::{ContentSigner, KeySigner, VerifierPolicy};
 use bouncycastle_pkix::x509::algorithms::SubjectPublicKey;
@@ -913,6 +913,73 @@ fn what_the_builder_will_not_build() {
     let mut storage = [const { None }; 4];
     let built = builder.build(&PKIXBuilderParameters::new(params, target()), &mut storage).unwrap();
     assert_eq!(built.cert_path().get(1), Some(&pool[1]));
+}
+
+/// The valid policy tree the builder returns is that of the path it returns, whatever the
+/// candidates refused before it came to: here one that was refused with a policy valid
+/// down to the CA, and one refused before any certificate's policies were read.
+#[test]
+fn a_built_paths_policy_tree_is_its_own() {
+    // NIST-test-policy-1 and NIST-test-policy-2, as two policies to tell apart.
+    let p1 = OID::new(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x02, 0x01, 0x30, 0x01]).unwrap();
+    let p2 = OID::new(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x02, 0x01, 0x30, 0x02]).unwrap();
+    let (first, second) = ([PolicyInformation::new(p1)], [PolicyInformation::new(p2.clone())]);
+    let (first, second) =
+        (CertificatePolicies::from_slice(&first), CertificatePolicies::from_slice(&second));
+    let (root, intermediate, ee) = (Entity::new("Root"), Entity::new("CA"), Entity::new("EE"));
+    let root_der = root.issue(&root, 1, ca);
+    let under_first =
+        root.issue(&intermediate, 2, extend(|e| ca(e).with_certificate_policies(false, &first)));
+    let under_second =
+        root.issue(&intermediate, 3, extend(|e| ca(e).with_certificate_policies(false, &second)));
+    let expired = root.issue_for(
+        &intermediate,
+        4,
+        (2020, 2021),
+        extend(|e| ca(e).with_certificate_policies(false, &second)),
+    );
+    let ee_der =
+        intermediate.issue(&ee, 5, extend(|e| e.with_certificate_policies(false, &second)));
+    let root = Certificate::from_der(&root_der).unwrap();
+    let ee = Certificate::from_der(&ee_der).unwrap();
+    let [under_first, under_second, expired] =
+        [&under_first, &under_second, &expired].map(|der| Certificate::from_der(der).unwrap());
+    let anchors = [TrustAnchor::from_certificate(&root)];
+    let params = PKIXParameters::new(&anchors, year(2027)).with_revocation_enabled(false);
+    let target = || X509CertSelector::new().with_certificate(&ee);
+    let builder = CertPathBuilder::new();
+
+    // With a policy required, the path through the CA's first certificate is refused at
+    // the end entity, whose policy that certificate does not have, and the tree is the
+    // second's: the one policy, at each depth under the root.
+    let pool = [under_first.clone(), under_second, ee.clone()];
+    let required = params.clone().with_certificates(&pool).with_explicit_policy_required(true);
+    let refused = [ee.clone(), under_first.clone()];
+    let e = CertPathValidator::new().validate(&CertPath::new(&refused), &required).unwrap_err();
+    assert_eq!((e.reason(), e.index()), (&CertPathReason::InvalidPolicy, Some(0)));
+    let required = PKIXBuilderParameters::new(required, target());
+    let mut storage = [const { None }; 4];
+    let built = builder.build(&required, &mut storage).unwrap();
+    assert_eq!(built.cert_path().get(1), Some(&pool[1]));
+    let check = |tree: Option<&PolicyTree<'_>>| {
+        let tree = tree.unwrap();
+        assert_eq!(tree.nodes().count(), 3);
+        for depth in [1, 2] {
+            assert_eq!(tree.policies_at(depth).collect::<Vec<_>>(), [&p2]);
+        }
+    };
+    check(built.policy_tree());
+    check(builder.build_vec_backed(&required).unwrap().policy_tree());
+
+    // With none required, the path through the first certificate is valid for no policy,
+    // and has no tree, the expired certificate's path having been tried before it.
+    let pool = [expired, under_first, ee.clone()];
+    let params = PKIXBuilderParameters::new(params.with_certificates(&pool), target());
+    let mut storage = [const { None }; 4];
+    let built = builder.build(&params, &mut storage).unwrap();
+    assert_eq!(built.cert_path().get(1), Some(&pool[1]));
+    assert!(built.policy_tree().is_none());
+    assert!(builder.build_vec_backed(&params).unwrap().policy_tree().is_none());
 }
 
 /// What a CRL's dates and its order among the others do.
