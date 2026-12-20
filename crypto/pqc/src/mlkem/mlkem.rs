@@ -108,10 +108,9 @@ impl<P: MLKEMParams> MLKEM<P> {
     pub(in crate::mlkem) fn keygen_internal(
         seed: &KeyMaterial<64>,
     ) -> Result<(MLKEMPublicKey<P>, MLKEMPrivateKey<P>), KEMError> {
-        // One assembly, shared with `keygen_internal_out`.
-        let mut sk = MLKEMPrivateKey::<P>::zeroized();
-        Self::keygen_internal_out(seed, &mut sk)?;
-        Ok((sk.ek().clone(), sk))
+        Self::check_seed(seed)?;
+        // The pair is written where this function returns it; see `pair_from_seed`.
+        Ok(MLKEMPrivateKey::pair_from_seed(seed))
     }
 
     /// The seed checks of [`keygen_internal`](Self::keygen_internal).
@@ -499,7 +498,8 @@ impl<P: MLKEMParams> MLKEM<P> {
     {
         in_wiped_frame_scaled::<P::VecK, DECAPS_FROM_SEED_WIPE_VECS, DECAPS_FROM_SEED_WIPE_WORDS, _>(
             || {
-                let (_pk, sk) = Self::keygen_internal(seed)?;
+                let mut sk = MLKEMPrivateKey::<P>::zeroized();
+                Self::keygen_internal_out(seed, &mut sk)?;
                 Self::decaps_pair_body(&sk, ct)
             },
         )
@@ -691,16 +691,16 @@ pub(in crate::mlkem) mod wipe {
     /// 6,224 and 9,392 on x86-64 and 5,456, 8,096 and 11,680 on arm64.
     pub(in crate::mlkem) const KEYGEN_WIPE_VECS: usize = 7;
     pub(in crate::mlkem) const KEYGEN_WIPE_WORDS: usize = 40;
-    /// Key generation by value (`generate`, `from_seed`): 15,360 bytes for ML-KEM-512, 23,040 for
-    /// ML-KEM-768 and 30,720 for ML-KEM-1024, over depths of 10,224, 15,360 and 22,032 on x86-64
-    /// and 11,936, 17,664 and 24,320 on arm64.
-    pub(in crate::mlkem) const KEYGEN_PAIR_WIPE_VECS: usize = 15;
-    pub(in crate::mlkem) const KEYGEN_PAIR_WIPE_WORDS: usize = 0;
-    /// Key generation checked against an encoding (`keygen_from_seed_and_encoded`): 31,232 bytes
-    /// for ML-KEM-512, 46,592 for ML-KEM-768 and 61,952 for ML-KEM-1024, over depths of 22,016,
-    /// 32,784 and 45,088 on x86-64 and 24,864, 36,736 and 49,536 on arm64.
-    pub(in crate::mlkem) const CHECKED_KEYGEN_WIPE_VECS: usize = 30;
-    pub(in crate::mlkem) const CHECKED_KEYGEN_WIPE_WORDS: usize = 64;
+    /// Key generation by value (`generate`, `from_seed`): 10,688 bytes for ML-KEM-512, 15,296 for
+    /// ML-KEM-768 and 19,904 for ML-KEM-1024, over depths of 5,920, 9,008 and 13,632 on x86-64
+    /// and 7,632, 11,312 and 15,920 on arm64.
+    pub(in crate::mlkem) const KEYGEN_PAIR_WIPE_VECS: usize = 9;
+    pub(in crate::mlkem) const KEYGEN_PAIR_WIPE_WORDS: usize = 184;
+    /// Key generation checked against an encoding (`keygen_from_seed_and_encoded`): 20,480 bytes
+    /// for ML-KEM-512, 30,720 for ML-KEM-768 and 40,960 for ML-KEM-1024, over depths of 13,424,
+    /// 20,096 and 28,304 on x86-64 and 15,152, 22,400 and 30,608 on arm64.
+    pub(in crate::mlkem) const CHECKED_KEYGEN_WIPE_VECS: usize = 20;
+    pub(in crate::mlkem) const CHECKED_KEYGEN_WIPE_WORDS: usize = 0;
     /// Decoding a private key from a slice (`from_bytes`): 11,840 bytes for ML-KEM-512, 16,448 for
     /// ML-KEM-768 and 21,056 for ML-KEM-1024, over depths of 9,392, 12,976 and 16,560 on x86-64 and
     /// 9,424, 13,008 and 16,592 on arm64.
@@ -780,11 +780,11 @@ pub(in crate::mlkem) mod wipe {
     /// 6,063, 8,704 and 10,752 on x86-64 and 6,968, 9,472 and 11,440 on arm64.
     pub(in crate::mlkem) const EXPANDED_DECAPS_WIPE_VECS: usize = 5;
     pub(in crate::mlkem) const EXPANDED_DECAPS_WIPE_WORDS: usize = 520;
-    /// Decapsulation from a seed (`decaps_from_seed`): 23,616 bytes for ML-KEM-512, 34,880 for
-    /// ML-KEM-768 and 46,144 for ML-KEM-1024, over depths of 16,656, 24,864 and 34,608 on x86-64
-    /// and 18,384, 27,168 and 36,896 on arm64.
-    pub(in crate::mlkem) const DECAPS_FROM_SEED_WIPE_VECS: usize = 22;
-    pub(in crate::mlkem) const DECAPS_FROM_SEED_WIPE_WORDS: usize = 136;
+    /// Decapsulation from a seed (`decaps_from_seed`): 15,360 bytes for ML-KEM-512, 23,040 for
+    /// ML-KEM-768 and 30,720 for ML-KEM-1024, over depths of 9,647, 15,600 and 22,224 on x86-64
+    /// and 10,552, 16,384 and 22,944 on arm64.
+    pub(in crate::mlkem) const DECAPS_FROM_SEED_WIPE_VECS: usize = 15;
+    pub(in crate::mlkem) const DECAPS_FROM_SEED_WIPE_WORDS: usize = 0;
 }
 use wipe::*;
 
@@ -828,16 +828,18 @@ impl<P: MLKEMParams> MLKEMTrait<P> for MLKEM<P> {
     {
         in_wiped_frame_scaled::<P::VecK, CHECKED_KEYGEN_WIPE_VECS, CHECKED_KEYGEN_WIPE_WORDS, _>(
             || {
-                let (pk, sk) = Self::keygen_internal(seed)?;
-
+                Self::check_seed(seed)?;
+                // Decoded before the pair is generated: after it, the decoding runs below
+                // the pair and `CHECKED_KEYGEN` has further to reach.
                 let sk_from_bytes = MLKEMPrivateKey::<P>::sk_decode_from(encoded_sk)?;
+                let keys = MLKEMPrivateKey::pair_from_seed(seed);
 
                 // The comparison is in constant time.
-                if !sk.ct_eq(&sk_from_bytes) {
+                if !keys.1.ct_eq(&sk_from_bytes) {
                     return Err(KEMError::KeyGenError("Encoded key does not match generated key"));
                 }
 
-                Ok((pk, sk))
+                Ok(keys)
             },
         )
     }

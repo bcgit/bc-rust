@@ -403,6 +403,11 @@ mod mlkem_tests {
             Err(KEMError::KeyGenError(_)) => { /* good */ }
             _ => panic!("expected KeyGenError"),
         }
+        // The checked generation refuses it too, with the encoding of that seed's key.
+        match MLKEM512::keygen_from_seed_and_encoded(&mac_seed, &expected_sk_bytes) {
+            Err(KEMError::KeyGenError(_)) => { /* good */ }
+            _ => panic!("expected KeyGenError"),
+        }
 
         // Failure case: key is undersized
         let seed = KeyMaterial512::from_bytes_as_type(
@@ -419,6 +424,10 @@ mod mlkem_tests {
         assert_eq!(seed.key_len(), 63);
 
         match MLKEM512PrivateKey::from_seed(&seed) {
+            Err(KEMError::KeyGenError(_)) => { /* good */ }
+            _ => panic!("expected KeyGenError"),
+        }
+        match MLKEM512::keygen_from_seed_and_encoded(&seed, &expected_sk_bytes) {
             Err(KEMError::KeyGenError(_)) => { /* good */ }
             _ => panic!("expected KeyGenError"),
         }

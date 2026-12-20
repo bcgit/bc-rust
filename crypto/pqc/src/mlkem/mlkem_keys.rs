@@ -15,7 +15,7 @@ use bouncycastle_core::hazmat::do_hazardous_operations;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::traits::{Hash, PrivateKey, PublicKey};
 use bouncycastle_utils::ct::ct_eq_bytes;
-use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::secret::{Secret, ZeroizablePrimitive};
 use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 use core::fmt;
 use core::fmt::{Debug, Display, Formatter};
@@ -92,9 +92,11 @@ impl<P: MLKEMParams> MLKEMPublicKey<P> {
 
     /// The all-zero key, which an unfilled [`MLKEMPrivateKey`] holds until key generation
     /// writes ek into it.
-    pub(in crate::mlkem) fn zeroized() -> Self {
-        Self { t_hat: P::VecK::new(), rho: [0u8; 32] }
-    }
+    // A constant, so that a private key is zeroed where it is built: a value built field by
+    // field by a function is a temporary of the private key's constructor first, a vector
+    // more of stack under key generation by value.
+    pub(in crate::mlkem) const ZEROIZED: Self =
+        Self { t_hat: <P::VecK as ZeroizablePrimitive>::ZEROED, rho: [0u8; 32] };
 
     /// Back to the all-zero key.
     pub(in crate::mlkem) fn clear(&mut self) {
@@ -448,7 +450,7 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
     pub fn zeroized() -> Self {
         Self {
             s_hat: Secret::new(),
-            ek: MLKEMPublicKey::zeroized(),
+            ek: MLKEMPublicKey::ZEROIZED,
             pk_hash: [0u8; 32],
             z: Secret::new(),
             seed_d: None,
@@ -491,6 +493,29 @@ impl<P: MLKEMParams> MLKEMPrivateKey<P> {
         self.preferred_format = PreferredKeyFormat::Both;
 
         // 4: return (ek, dk) ▷ ek is the copy dk holds
+    }
+
+    /// The key pair of `seed`, which the caller has checked: what key generation by value
+    /// returns from under its wipe.
+    ///
+    /// The private key is built in this frame and moved out of it once, and the pair is
+    /// returned bare, for a caller's `Ok(..)` of the call to be written where the caller
+    /// returns it. Never inlined, so that both callers have this one frame below them; the
+    /// wipes do not depend on it, but inlined the depth under `CHECKED_KEYGEN` moves, up or
+    /// down by compiler and parameter set, so re-measure that constant if this is edited.
+    #[inline(never)]
+    pub(in crate::mlkem) fn pair_from_seed(seed: &KeyMaterial<64>) -> (MLKEMPublicKey<P>, Self) {
+        let mut sk = Self::zeroized();
+        sk.fill(seed);
+        (sk.ek_copy(), sk)
+    }
+
+    /// A copy of ek. Never inlined, for [`Self::pair_from_seed`]: the copy is then written
+    /// where the pair is returned, and inlined it is made in a temporary of that frame, a
+    /// public key more for `KEYGEN_PAIR` to reach; re-measure it if this is edited.
+    #[inline(never)]
+    fn ek_copy(&self) -> MLKEMPublicKey<P> {
+        self.ek.clone()
     }
 }
 

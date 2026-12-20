@@ -100,12 +100,12 @@
 //!
 //! | Algorithm                  | Peak stack memory (kB) | Throughput (Kops/s) |
 //! |----------------------------|------------------------|-------------------|
-//! | MLKEM512_lowmemory/KeyGen  | 9.5 (19.6)             | 39.8 (40.3)       |
-//! | MLKEM768_lowmemory/KeyGen  | 10.3 (28.9)            | 24.5 (31.2)       |
-//! | MLKEM1024_lowmemory/KeyGen | 11.0 (38.1)            | 13.9 (15.7)       |
-//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 9.7 (13.0)  |                   |
-//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 11.3 (18.6) |                   |
-//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 12.8 (24.1) |                   |
+//! | MLKEM512_lowmemory/KeyGen  | 9.5 (15.0)             | 39.8 (40.3)       |
+//! | MLKEM768_lowmemory/KeyGen  | 10.3 (21.1)            | 24.5 (31.2)       |
+//! | MLKEM1024_lowmemory/KeyGen | 11.0 (27.3)            | 13.9 (15.7)       |
+//! | MLKEM512_lowmemory/KeyGen, `generate_out`  | 9.7 (12.8)  |                   |
+//! | MLKEM768_lowmemory/KeyGen, `generate_out`  | 11.3 (18.2) |                   |
+//! | MLKEM1024_lowmemory/KeyGen, `generate_out` | 12.8 (23.5) |                   |
 //! | MLKEM512_lowmemory/Encaps  | 11.4 (16.4)            | 35.8 (48.8)       |
 //! | MLKEM768_lowmemory/Encaps  | 13.1 (23.7)            | 21.1 (28.8)       |
 //! | MLKEM1024_lowmemory/Encaps | 15.4 (31.3)            | 14.4 (19.7)       |

@@ -357,8 +357,9 @@ when a piece of work teaches something the next one will need.
   enum of keys or a constructor's frame, boxing a large value, or measuring an operation that
   follows a larger one in the same massif run.
 - [mlkem-stack-wipes](docs/claude/lessons/mlkem-stack-wipes.md): before sizing or measuring a
-  stack wipe, building a measuring variant of a library, or changing a wipe that runs under
-  another: the measuring build must be the checked build, and a size counts on the wipes below it.
+  stack wipe, building a measuring variant of a library, changing a wipe that runs under
+  another, or returning a key by value from under one: the measuring build must be the checked
+  build, a size counts on the wipes below it, and a returned key is staged once.
 - [tls](docs/claude/lessons/tls.md): before working on `tls/`, its commands, interoperation tests
   or stack check, citing TLS 1.3, or running mutants over a state machine: RFC 9846 as the text,
   what the mutants run and the reviews found, and where a verifier option or a wipe belongs.

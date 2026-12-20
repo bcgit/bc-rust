@@ -39,6 +39,21 @@ point that handles a secret, one size for each operation and form of the key, ch
   low-memory by-value key generation staged two copies of the key pair under its wipe, and
   building the pair where it is returned from took 4.4 to 7.5 kB off the depth
   (`MLKEMSeedPrivateKey::pair_from_seed`).
+- **A key returned by value is staged once, and only once if every temporary is hunted.** rustc
+  1.88 to 1.100 build a returned local in the frame and copy it out, so `pqc::mlkem`'s by-value
+  key generation holds one copy of the private key under its wipe; it held two of the pair. Each
+  extra copy was an `alloca` of a key's size in the function's LLVM IR (a scratch crate,
+  `cargo rustc --release -- --emit=llvm-ir`), and each went a different way
+  (`MLKEMPrivateKey::pair_from_seed`): `Ok((pk, sk))` assembles the tuple in a temporary, and
+  `Ok(f())` of a never-inlined `f` that returns the bare tuple has `f` write to the return slot;
+  taking a pair out of a `Result` with `?` copies it; a clone made field by field is a temporary
+  filled by two `memcpy`s, which nothing splits or forwards, and a never-inlined copy is
+  written in place; a struct literal nested in another is a temporary, and an associated
+  constant is not.
+- **Cachegrind counts a `rep stos` once a byte.** glibc's `memset` is a vector loop below 2,048
+  bytes (0.07 instructions a byte) and `rep stosb` from there (one a byte, as valgrind counts
+  it), so zeroing a key in one call where it was three shows as more instructions for less
+  work. Compare the counts with libc's `memset` and `memcpy` taken out, and say so.
 - **Take the frame chain at the peak before blaming the wipe.** Of the 5.5 kB the by-value row
   had over `generate_out`'s for ML-KEM-512, 1.0 kB was the wipe and 4.4 kB the bench's own copies
   of the returned pair (gdb at `wipe_frame`, the stack pointer of each frame above it).
