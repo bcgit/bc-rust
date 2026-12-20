@@ -16,6 +16,11 @@
 //! for the random operations two draws of the RNG), and the two copies compared: but for what the
 //! operation hands out, they must be the same.
 //!
+//! The raw agreements and DHKEM's operations are also run in the forms that return the secret by
+//! value, through the keys' roles and through `DHKEM`'s own `encap_rng` and `decap`: the secret
+//! comes back to a live frame of this program's, so a copy of it found below is one the
+//! operation left where it built it.
+//!
 //! Each operation runs with the callee- and caller-saved registers zero ([`scrubbed`]): a word of
 //! a secret this program computed with, waiting in one of them, would otherwise be saved to the
 //! stack by the operation's first frames and found there, as on arm64 it was. With `STACK_DETAIL` set,
@@ -50,15 +55,15 @@ use bouncycastle_ec::curve::{
     Array, Curve, FieldElement, JacobianPoint, ScalarFieldElement, SecretScalar,
 };
 use bouncycastle_ec::dhkem::hazmat::{MAX_NH, labeled_expand, labeled_extract_out};
-use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEMParams};
+use bouncycastle_ec::dhkem::{AuthDecapsulatingKey, AuthEncapsulatingKey, DHKEM, DHKEMParams};
 use bouncycastle_ec::dhkem::{DHKEMCurve, derive_key_pair};
 use bouncycastle_ec::eccdh::{ECCDH, MatchedHash};
 use bouncycastle_ec::eccdh::{ECCDHPrivateKey, ECCDHPublicKey};
 use bouncycastle_ec::ecdsa::{ECDSA, ECDSACurve, ECDSAHash};
 use bouncycastle_ec::ecdsa::{ECDSAPrivateKey, ECDSAPublicKey};
 use bouncycastle_ec::{ed448, ed25519};
-use bouncycastle_ec::x448::{X448PrivateKey, X448PublicKey};
-use bouncycastle_ec::x25519::{X25519PrivateKey, X25519PublicKey};
+use bouncycastle_ec::x448::{X448, X448PrivateKey, X448PublicKey};
+use bouncycastle_ec::x25519::{X25519, X25519PrivateKey, X25519PublicKey};
 use bouncycastle_ec::{Bp256r1, Bp384r1, Bp512r1, CurveSM2, P256, P384, P521, Secp256K1};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
 use std::collections::HashSet;
@@ -477,13 +482,13 @@ fn main() {
     dhkem::<P384, 48, 97, 48, 48>(&mut scan, "P-384");
     dhkem::<P521, 66, 133, 66, 64>(&mut scan, "P-521");
 
-    dhkem_x::<X448PrivateKey, X448PublicKey, SHA512, 56, 64>(
+    dhkem_x::<X448, X448PrivateKey, X448PublicKey, SHA512, 56, 64>(
         &mut scan,
         "X448",
         0x0021,
         X448PrivateKey::generate,
     );
-    dhkem_x::<X25519PrivateKey, X25519PublicKey, SHA256, 32, 32>(
+    dhkem_x::<X25519, X25519PrivateKey, X25519PublicKey, SHA256, 32, 32>(
         &mut scan,
         "X25519",
         0x0020,
@@ -891,6 +896,16 @@ where
         scan.clean(&op("agree_out"), &values);
     }
     scan.same(&op("agree_out"), &[], &[]);
+    // By value: `Z` comes back to a live frame of this program's, above everything searched.
+    for d in &keys {
+        *sk = ECCDHPrivateKey::from_bytes(d).unwrap();
+        scan.keep();
+        let shared: KeyMaterial<FE> = scan.run(|| sk.agree(&peer, RawSharedSecret)).unwrap();
+        let values = agree_values(d);
+        assert_eq!(shared.ref_to_bytes(), &values[2].1[..], "not its Z");
+        scan.clean(&op("agree (by value)"), &values);
+    }
+    scan.same(&op("agree (by value)"), &[], &[]);
     (keys, peer_encoded)
 }
 
@@ -969,7 +984,8 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
 ) where
     C: DHKEMCurve<SharedSecret = KeyMaterial<SS>>
         + Curve<ScalarBytes = [u8; SK], PkUncompressed = [u8; PK], FeBytes = [u8; FE]>,
-    ECCDH<C>: DHKEMParams<PK, SK, FE, PrivateKey = ECCDHPrivateKey<C>>,
+    ECCDH<C>:
+        DHKEMParams<PK, SK, FE, PrivateKey = ECCDHPrivateKey<C>, PublicKey = ECCDHPublicKey<C>>,
 {
     let draw_len = C::EXTRA_BITS_DRAW_LEN;
     let key_of = |label: &str| {
@@ -990,6 +1006,8 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
     let mut ss = Box::new(KeyMaterial::<SS>::new());
     let mut cts = Vec::new();
     let op = |name: &str| format!("DHKEM {curve} {name}");
+    // What each `_out` row searched for, kept for the by-value row after it.
+    let mut searched: Vec<Values> = Vec::new();
 
     // One buffer, overwritten for each key, so that both runs pass the same address.
     let mut encoded = Box::new([0u8; SK]);
@@ -1039,10 +1057,33 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         ));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("encaps_out"), &values);
+        searched.push(values);
         images.push([public_image(&*enc), public_image(&pks[i])].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
     scan.same(&op("encaps_out"), &images[0], &images[1]);
+    // By value: the pair comes back to a live frame of this program's, above everything searched.
+    for i in 0..2 {
+        *pk_r = ECCDHPublicKey::from_bytes(&pks[i]).unwrap();
+        *rng = rng_of(&e_draws[i]);
+        scan.keep();
+        let (_, secret) = scan.run(|| pk_r.encaps(&mut *rng, ())).unwrap();
+        assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
+        scan.clean(&op("encaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("encaps (by value)"), &images[0], &images[1]);
+    // `DHKEM`'s own by-value form, which the keys' roles do not go through.
+    for i in 0..2 {
+        *pk_r = ECCDHPublicKey::from_bytes(&pks[i]).unwrap();
+        *rng = rng_of(&e_draws[i]);
+        scan.keep();
+        let (_, secret) =
+            scan.run(|| DHKEM::<ECCDH<C>, PK, SK, FE, SS>::encap_rng(&*pk_r, &mut *rng)).unwrap();
+        assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
+        scan.clean(&op("encap_rng (by value)"), &searched[i]);
+    }
+    scan.same(&op("encap_rng (by value)"), &images[0], &images[1]);
+    searched.clear();
 
     // Decap of the first, by the two recipients: the same `enc` both times, so that only the
     // secrets differ.
@@ -1064,9 +1105,29 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         ));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("decaps_out"), &values);
+        searched.push(values);
         images.push([public_image(&*enc), public_image(&pks[i])].concat());
     }
     scan.same(&op("decaps_out"), &images[0], &images[1]);
+    for i in 0..2 {
+        *sk = ECCDHPrivateKey::from_bytes(&keys[i]).unwrap();
+        *enc = cts[0].0;
+        scan.keep();
+        let secret = scan.run(|| sk.decaps(&enc, ())).unwrap();
+        assert!(i == 1 || secret.ref_to_bytes() == &cts[0].1[..], "not the encapsulated secret");
+        scan.clean(&op("decaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("decaps (by value)"), &images[0], &images[1]);
+    for i in 0..2 {
+        *sk = ECCDHPrivateKey::from_bytes(&keys[i]).unwrap();
+        *enc = cts[0].0;
+        scan.keep();
+        let secret = scan.run(|| DHKEM::<ECCDH<C>, PK, SK, FE, SS>::decap(&enc, &*sk)).unwrap();
+        assert!(i == 1 || secret.ref_to_bytes() == &cts[0].1[..], "not the encapsulated secret");
+        scan.clean(&op("decap (by value)"), &searched[i]);
+    }
+    scan.same(&op("decap (by value)"), &images[0], &images[1]);
+    searched.clear();
 
     // AuthEncap from one sender to two recipients, and AuthDecap of the first by both.
     let mut images = Vec::new();
@@ -1093,10 +1154,21 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         ));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("auth_encaps_out"), &values);
+        searched.push(values);
         images.push([public_image(&*enc), public_image(&pks[i])].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
     scan.same(&op("auth_encaps_out"), &images[0], &images[1]);
+    for i in 0..2 {
+        *pk_r = ECCDHPublicKey::from_bytes(&pks[i]).unwrap();
+        *rng = rng_of(&e_draws[i]);
+        scan.keep();
+        let (_, secret) = scan.run(|| pk_r.auth_encaps(&mut *rng, &sender_sk)).unwrap();
+        assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not auth_encaps_out's secret");
+        scan.clean(&op("auth_encaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("auth_encaps (by value)"), &images[0], &images[1]);
+    searched.clear();
     let mut images = Vec::new();
     for i in 0..2 {
         *sk = ECCDHPrivateKey::from_bytes(&keys[i]).unwrap();
@@ -1116,9 +1188,19 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         ));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("auth_decaps_out"), &values);
+        searched.push(values);
         images.push([public_image(&*enc), public_image(&pks[i])].concat());
     }
     scan.same(&op("auth_decaps_out"), &images[0], &images[1]);
+    for i in 0..2 {
+        *sk = ECCDHPrivateKey::from_bytes(&keys[i]).unwrap();
+        *enc = cts[0].0;
+        scan.keep();
+        let secret = scan.run(|| sk.auth_decaps(&enc, &sender_pk)).unwrap();
+        assert!(i == 1 || secret.ref_to_bytes() == &cts[0].1[..], "not the encapsulated secret");
+        scan.clean(&op("auth_decaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("auth_decaps (by value)"), &images[0], &images[1]);
 }
 
 /// What a key of an X25519 or X448 DHKEM is searched for: its bytes as given and as encoded
@@ -1142,12 +1224,13 @@ where
 /// DHKEM over X25519 or X448 (RFC 9180 Section 7.1): `Encap`, `Decap`, `AuthEncap` and
 /// `AuthDecap`, searched for the private keys, the RNG's output, each Diffie-Hellman output and
 /// the shared secret, as [`dhkem`] does over the NIST curves.
-fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, const SS: usize>(
+fn dhkem_x<G, SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, const SS: usize>(
     scan: &mut Scan,
     name: &str,
     kem_id: u16,
     keygen: fn(&mut dyn RNG) -> Result<(PKT, SKT), KeyAgreementError>,
 ) where
+    G: DHKEMParams<N, N, N, PrivateKey = SKT, PublicKey = PKT>,
     SKT: PrivateKey<N>
         + DecapsulatingKey<(), N, SS>
         + AuthDecapsulatingKey<N, SS, SenderPublicKey = PKT>
@@ -1171,6 +1254,8 @@ fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, c
     let mut enc = Box::new([0u8; N]);
     let mut ss = Box::new(KeyMaterial::<SS>::new());
     let op = |what: &str| format!("DHKEM {name} {what}");
+    // What each `_out` row searched for, kept for the by-value row after it.
+    let mut searched: Vec<Values> = Vec::new();
 
     let mut cts = Vec::new();
     let mut images = Vec::new();
@@ -1185,10 +1270,33 @@ fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, c
         values.push(eae_prk::<H>(kem_id, &[&dh], &[&enc[..], &pks[i].encode()], ss.ref_to_bytes()));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("encaps_out"), &values);
+        searched.push(values);
         images.push([&enc[..], &pks[i].encode()].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
     scan.same(&op("encaps_out"), &images[0], &images[1]);
+    // By value: the pair comes back to a live frame of this program's, above everything searched.
+    for i in 0..2 {
+        *pk_r = PKT::from_bytes(&pks[i].encode()).unwrap();
+        *rng = rng_of(&e_draws[i]);
+        scan.keep();
+        let (_, secret) = scan.run(|| pk_r.encaps(&mut *rng, ())).unwrap();
+        assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
+        scan.clean(&op("encaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("encaps (by value)"), &images[0], &images[1]);
+    // `DHKEM`'s own by-value form, which the keys' roles do not go through.
+    for i in 0..2 {
+        *pk_r = PKT::from_bytes(&pks[i].encode()).unwrap();
+        *rng = rng_of(&e_draws[i]);
+        scan.keep();
+        let (_, secret) =
+            scan.run(|| DHKEM::<G, N, N, N, SS>::encap_rng(&*pk_r, &mut *rng)).unwrap();
+        assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
+        scan.clean(&op("encap_rng (by value)"), &searched[i]);
+    }
+    scan.same(&op("encap_rng (by value)"), &images[0], &images[1]);
+    searched.clear();
     let mut images = Vec::new();
     for i in 0..2 {
         *sk = SKT::from_bytes(&keys[i]).unwrap();
@@ -1203,9 +1311,29 @@ fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, c
         values.push(eae_prk::<H>(kem_id, &[&dh], &[&enc[..], &pks[i].encode()], ss.ref_to_bytes()));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("decaps_out"), &values);
+        searched.push(values);
         images.push([&enc[..], &pks[i].encode()].concat());
     }
     scan.same(&op("decaps_out"), &images[0], &images[1]);
+    for i in 0..2 {
+        *sk = SKT::from_bytes(&keys[i]).unwrap();
+        *enc = cts[0].0;
+        scan.keep();
+        let secret = scan.run(|| sk.decaps(&enc, ())).unwrap();
+        assert!(i == 1 || secret.ref_to_bytes() == &cts[0].1[..], "not the encapsulated secret");
+        scan.clean(&op("decaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("decaps (by value)"), &images[0], &images[1]);
+    for i in 0..2 {
+        *sk = SKT::from_bytes(&keys[i]).unwrap();
+        *enc = cts[0].0;
+        scan.keep();
+        let secret = scan.run(|| DHKEM::<G, N, N, N, SS>::decap(&enc, &*sk)).unwrap();
+        assert!(i == 1 || secret.ref_to_bytes() == &cts[0].1[..], "not the encapsulated secret");
+        scan.clean(&op("decap (by value)"), &searched[i]);
+    }
+    scan.same(&op("decap (by value)"), &images[0], &images[1]);
+    searched.clear();
 
     let mut cts = Vec::new();
     let mut images = Vec::new();
@@ -1230,10 +1358,21 @@ fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, c
         ));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("auth_encaps_out"), &values);
+        searched.push(values);
         images.push([&enc[..], &pks[i].encode()].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
     scan.same(&op("auth_encaps_out"), &images[0], &images[1]);
+    for i in 0..2 {
+        *pk_r = PKT::from_bytes(&pks[i].encode()).unwrap();
+        *rng = rng_of(&e_draws[i]);
+        scan.keep();
+        let (_, secret) = scan.run(|| pk_r.auth_encaps(&mut *rng, &sender_sk)).unwrap();
+        assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not auth_encaps_out's secret");
+        scan.clean(&op("auth_encaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("auth_encaps (by value)"), &images[0], &images[1]);
+    searched.clear();
     let mut images = Vec::new();
     for i in 0..2 {
         *sk = SKT::from_bytes(&keys[i]).unwrap();
@@ -1254,9 +1393,19 @@ fn dhkem_x<SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize, c
         ));
         values.push(("shared secret".to_string(), ss.ref_to_bytes().to_vec()));
         scan.clean(&op("auth_decaps_out"), &values);
+        searched.push(values);
         images.push([&enc[..], &pks[i].encode()].concat());
     }
     scan.same(&op("auth_decaps_out"), &images[0], &images[1]);
+    for i in 0..2 {
+        *sk = SKT::from_bytes(&keys[i]).unwrap();
+        *enc = cts[0].0;
+        scan.keep();
+        let secret = scan.run(|| sk.auth_decaps(&enc, &sender_pk)).unwrap();
+        assert!(i == 1 || secret.ref_to_bytes() == &cts[0].1[..], "not the encapsulated secret");
+        scan.clean(&op("auth_decaps (by value)"), &searched[i]);
+    }
+    scan.same(&op("auth_decaps (by value)"), &images[0], &images[1]);
 }
 
 /// `LabeledExtract` and `LabeledExpand` (`bouncycastle_ec::dhkem::hazmat`), over `H`: the KDF

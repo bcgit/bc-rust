@@ -364,6 +364,9 @@ when a piece of work teaches something the next one will need.
   stack wipe, building a measuring variant of a library, changing a wipe that runs under
   another, or returning a key by value from under one: the measuring build must be the checked
   build, a size counts on the wipes below it, and a returned key is staged once.
+- [by-value-secret-returns](docs/claude/lessons/by-value-secret-returns.md): before returning a
+  key or a pair holding one by value, or adding a by-value row to a stack harness: copy out
+  and drop, the two never-inlined functions a pair needs, what only the caller can avoid.
 - [tls](docs/claude/lessons/tls.md): before working on `tls/`, its commands, interoperation tests
   or stack check, citing TLS 1.3, or running mutants over a state machine: RFC 9846 as the text,
   what the mutants run and the reviews found, and where a verifier option or a wipe belongs.
@@ -485,7 +488,7 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   through the module's `ct_harness`, which exists only under `--cfg bouncycastle_rsa_ct_harness`) under
   memcheck with the key undefined, with controls that must
   be reported. `dev_scripts/check_rsa_stack.sh` runs `dev_scripts/rsa_stack_harness`, which paints the stack, runs
-  each private-key operation and searches what it used for the key and what was derived from it. The second is
+  each private-key operation, and the KEMs' by-value forms, and searches what it used for the key and what was derived from it. The second is
   sized by measurement for an x86-64 release build, so a new compiler that lays frames out deeper fails it: that
   is the check working, and the fix is to re-measure the wipe sizes, not to drop the step.
 - `sm2-stack.yml`: `dev_scripts/check_sm2_stack.sh` on stable, as a matrix over an x86-64 and an arm64 runner
@@ -500,7 +503,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `dev_scripts/ecdsa_stack_harness`, which runs ECDSA's and ECC CDH's key decoding, encoding, generation and
   `pub_key`, the drawing of `k`, the one-shots and the signers' finals, on all seven ECDSA curves, ECC CDH's
   agreement (raw and through its KDFs, and raw over the SM2 curve, `CurveSM2`, with that curve's key
-  handling), DHKEM over the NIST curves and X448 with its labeled HKDF steps, and, in its `ed`
+  handling), DHKEM over the NIST curves and X448 with its labeled HKDF steps, the by-value forms
+  of the raw agreements and of DHKEM's four operations (through the keys and `DHKEM`'s own), and, in its `ed`
   module, Ed25519's and Ed448's key generation, decoding, copies, encodings and every form of signing and X25519's
   and X448's keys and agreement, searching for the keys, `k` or EdDSA's `r` and prefix, the RNG's output, the DH
   products and the derived secrets and comparing two runs over different keys. Its wipes scale with the curve's limb
@@ -515,8 +519,11 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `dev_scripts/symmetric_stack_harness`, which runs HMAC's key construction, one-shots and streaming
   workers (SHA-256, SHA-512, SHA3-256, SM3, RIPEMD-160), HKDF's extract, expand and `KDF` derivation,
   BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, TSS1's split
-  and recombination, and GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
-  first three over each block cipher, searching for
+  and recombination, GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
+  first three over each block cipher, and what hands a secret over by value in a struct with
+  padding (cSHAKE, KMAC and KMACXOF with their squeezers, HKDF's streaming extract and by-value
+  derivations, `KeyMaterial`), the bytes of each value so returned compared over the two runs as well,
+  searching for
   the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
   secret, coefficients and shares, and
   comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2, a

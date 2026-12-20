@@ -120,16 +120,16 @@
 //!
 //! | Entry point                       | Stack  |
 //! |-----------------------------------|--------|
-//! | `from_seed`                       | 3608 B |
-//! | `generate_out`                    | 2984 B |
-//! | `X448PrivateKey::from_bytes`      | 3320 B |
-//! | `X448PrivateKey::from_bytes_out`  | 2984 B |
-//! | `agree` on the private key        | 3112 B |
-//! | `encaps` on the public key        | 7432 B |
-//! | `decaps` on the private key       | 6824 B |
+//! | `from_seed`                       | 3592 B |
+//! | `generate_out`                    | 2968 B |
+//! | `X448PrivateKey::from_bytes`      | 3304 B |
+//! | `X448PrivateKey::from_bytes_out`  | 2968 B |
+//! | `agree` on the private key        | 3080 B |
+//! | `encaps` on the public key        | 7448 B |
+//! | `decaps` on the private key       | 6840 B |
 //!
 //! The first five each run one Montgomery ladder plus the field inversion, which use 1800 B
-//! below the entry point's own frame; the peak is the 2840 B frame that then overwrites that
+//! below the entry point's own frame; the peak is the 2824 B frame that then overwrites that
 //! stack (see "What is wiped" below). The `generate_out` figure leaves out the RNG. The KEM
 //! figures peak in the 2 KiB stack wipe that follows the construction of HKDF-SHA512's HMAC
 //! key, and the `encaps` figure includes the DRBG that draws the ephemeral key.
@@ -172,10 +172,10 @@
 //! `X448PrivateKey::generate_out` and `X448PrivateKey::from_seed_out` draw the scalar straight into a key the caller
 //! holds. A value returned by value is moved, and a move does not wipe its source: that holds
 //! for the key pairs of `X448PrivateKey::generate`, `X448PrivateKey::from_seed`, the trait's `from_bytes` and
-//! `DeriveKeyPair`, for `clone`, for the clamped scalar `encode` returns, and for the results
-//! of `core`'s by-value `agree`, `encaps` and `decaps`. Use the `_out` forms,
+//! `DeriveKeyPair`, for `clone` and for the clamped scalar `encode` returns. Use the `_out` forms,
 //! [`X448PrivateKey::from_bytes_out`] and `clone_from`, into a buffer or key you own where that
-//! matters. `X448PrivateKey::generate`, `X448PrivateKey::from_seed`, `from_bytes` and `clone` build the key in a frame
+//! matters. `core`'s by-value `agree`, `encaps` and `decaps` hand over a copy of the secret and
+//! zeroize the one they built. `X448PrivateKey::generate`, `X448PrivateKey::from_seed`, `from_bytes` and `clone` build the key in a frame
 //! of their own whose stack is overwritten afterwards, so the copies left are those of the
 //! caller's moves, not of theirs.
 //!

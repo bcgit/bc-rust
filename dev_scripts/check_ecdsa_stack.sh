@@ -11,7 +11,9 @@
 # re-pairing and generation of a private key and the derivation of its public key, the drawing
 # of k (create_signer), the random and the deterministic one-shots and the streaming finals, the
 # agreement, and the DHKEM's private-key decoding, DeriveKeyPair, Encap, Decap, AuthEncap and
-# AuthDecap. EdDSA's keys are generated, decoded, copied and encoded, their public keys read, and
+# AuthDecap; the raw agreements and the DHKEM's four operations also in the forms that return
+# the secret by value, through the keys' roles and through `DHKEM`'s own `encap_rng` and `decap`,
+# which must leave no copy of it where they built it. EdDSA's keys are generated, decoded, copied and encoded, their public keys read, and
 # each signs through the one-shots and the pre-hash variant's streaming final, searched for the
 # private key, its digest, s, prefix, the digest of the nonce and r; X25519's and X448's keys go
 # through the same and agree, searched for the key as given and clamped and for K.

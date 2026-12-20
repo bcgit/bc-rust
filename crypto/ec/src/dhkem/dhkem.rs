@@ -101,7 +101,7 @@ pub trait AuthEncapsulatingKey<const N_ENC: usize, const N_SECRET: usize> {
         let mut enc = [0u8; N_ENC];
         let mut ss = KeyMaterial::<N_SECRET>::new();
         self.auth_encaps_out(rng, sk_s, &mut enc, &mut ss)?;
-        Ok((enc, ss))
+        copied_pair(&enc, &ss)
     }
 }
 
@@ -137,7 +137,9 @@ pub trait AuthDecapsulatingKey<const N_ENC: usize, const N_SECRET: usize> {
     ) -> Result<KeyMaterial<N_SECRET>, KEMError> {
         let mut ss = KeyMaterial::<N_SECRET>::new();
         self.auth_decaps_out(enc, pk_s, &mut ss)?;
-        Ok(ss)
+        // A copy, and the key here then dropped, which zeroizes it: a move would leave its
+        // bytes in this frame.
+        Ok(ss.clone())
     }
 }
 
@@ -297,8 +299,7 @@ impl<
         Ok(N_PK)
     }
 
-    /// [`Self::encap_rng_out`] returning the pair by value: the shared secret is moved out of
-    /// this frame, which does not wipe its source; prefer the `_out` form where that matters.
+    /// [`Self::encap_rng_out`] returning the pair by value.
     pub fn encap_rng(
         pk_r: &G::PublicKey,
         rng: &mut dyn RNG,
@@ -306,7 +307,7 @@ impl<
         let mut enc = [0u8; N_PK];
         let mut shared_secret = KeyMaterial::new();
         Self::encap_rng_out(pk_r, rng, &mut enc, &mut shared_secret)?;
-        Ok((enc, shared_secret))
+        copied_pair(&enc, &shared_secret)
     }
 
     /// `Decap(enc, skR)` (RFC 9180 Section 4.1): the shared secret, a
@@ -352,15 +353,16 @@ impl<
         Ok(N_SECRET)
     }
 
-    /// [`Self::decap_out`] returning the shared secret by value: it is moved out of this frame,
-    /// which does not wipe its source; prefer the `_out` form where that matters.
+    /// [`Self::decap_out`] returning the shared secret by value.
     pub fn decap(
         enc: &[u8; N_PK],
         sk_r: &G::PrivateKey,
     ) -> Result<KeyMaterial<N_SECRET>, KEMError> {
         let mut shared_secret = KeyMaterial::new();
         Self::decap_out(enc, sk_r, &mut shared_secret)?;
-        Ok(shared_secret)
+        // A copy, and the key here then dropped, which zeroizes it: a move would leave its
+        // bytes in this frame.
+        Ok(shared_secret.clone())
     }
 
     /// `AuthEncap(pkR, skS)` (RFC 9180 Section 4.1), with the ephemeral key pair generated from
@@ -580,6 +582,24 @@ impl<
         // L is Nsecret or Nsk, which PARAMS_CHECK bounds by 255*HashLen and by 0xFFFF.
         labeled::labeled_expand::<G::KDFHash>(&Self::SUITE_ID, prk, label, info, out);
     }
+}
+
+/// `bouncycastle_core::key_material`'s private `copied_pair`, which says why it is two functions.
+#[inline(never)]
+fn copied_pair<const N_ENC: usize, const N_SECRET: usize>(
+    enc: &[u8; N_ENC],
+    key: &KeyMaterial<N_SECRET>,
+) -> Result<([u8; N_ENC], KeyMaterial<N_SECRET>), KEMError> {
+    Ok(pair_of(enc, key))
+}
+
+/// The bare pair of [`copied_pair`], written where it is returned.
+#[inline(never)]
+fn pair_of<const N_ENC: usize, const N_SECRET: usize>(
+    enc: &[u8; N_ENC],
+    key: &KeyMaterial<N_SECRET>,
+) -> ([u8; N_ENC], KeyMaterial<N_SECRET>) {
+    (*enc, key.clone())
 }
 
 // `strength_bits` is private and only read by the compile-time `PARAMS_CHECK`, which `cargo

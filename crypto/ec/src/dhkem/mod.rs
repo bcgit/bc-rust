@@ -79,9 +79,10 @@
 //!   end of their lifetime, and the `_out` forms write into the caller's buffers. Each
 //!   labeled HKDF step and `derive_key_pair` run in a frame of their own whose stack is
 //!   overwritten afterwards, so the HKDF states keyed by a salt or a PRK and the private key's
-//!   moves are not left on the dead stack. What is not reached: the by-value `encap_rng`, `decap` and
-//!   `derive_key_pair` move their result out of the frame that built it, and what the group's
-//!   own operations leave is the group's (see its module).
+//!   moves are not left on the dead stack. The by-value `encap_rng`, `decap`, `auth_encaps` and
+//!   `auth_decaps` hand over a copy of the shared secret and zeroize the one they built. What is
+//!   not reached: the by-value `derive_key_pair` moves its result out of the frame that built
+//!   it, and what the group's own operations leave is the group's (see its module).
 
 mod dhkem;
 pub mod hazmat;

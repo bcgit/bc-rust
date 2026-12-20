@@ -13,9 +13,9 @@
 //!
 //! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
 use bouncycastle_core::kdf_params::RawSharedSecret;
-use bouncycastle_core::key_material::Secret;
 use bouncycastle_core::kdf_params::{KDFParams, KeyLen};
 use bouncycastle_core::kem_key::{DecapsulatingKey, EncapsulatingKey};
+use bouncycastle_core::key_material::Secret;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterial0, KeyMaterialTrait};
 use bouncycastle_core::key_transport_key::KeyTransportDecryptingKey;
 use bouncycastle_core::signature_key::{
@@ -483,6 +483,20 @@ macro_rules! scan_size {
             let (mut values, y) = recovered(&ct, "Z");
             assert_eq!(z.ref_to_bytes(), be_of_limbs(&y), "the harness's CRT is not the library's");
             scan.clean("RSASVE decaps_out", &values);
+            // By value: the key comes back to a live frame of this program's, above everything
+            // searched, so a copy of it found below is one the operation left.
+            let kept: KeyMaterial<K_LEN> =
+                scan.run(|| sk_kem.decaps(&ct, RawSharedSecret)).unwrap();
+            assert_eq!(kept.ref_to_bytes(), z.ref_to_bytes());
+            scan.clean("RSASVE decaps (by value)", &values);
+            let (ct_kept, kept): ([u8; K_LEN], KeyMaterial<K_LEN>) =
+                scan.run(|| pk_kem.encaps(&mut *rng, RawSharedSecret)).unwrap();
+            let mut sent_values = Values::new();
+            push_integer(&mut sent_values, "Z", &limbs_of(kept.ref_to_bytes().try_into().unwrap()));
+            scan.clean("RSASVE encaps (by value)", &sent_values);
+            sk_kem.decaps_out(&ct_kept, RawSharedSecret, &mut z).unwrap();
+            assert_eq!(kept.ref_to_bytes(), z.ref_to_bytes());
+            sk_kem.decaps_out(&ct, RawSharedSecret, &mut z).unwrap();
 
             // RSASVE with HKDF: Z as SHA-256 reads it, the pseudorandom key and the derived key.
             let hkdf = HKDFDescription::<SHA256>::new();
@@ -531,6 +545,17 @@ macro_rules! scan_size {
             });
             assert_eq!(key32.ref_to_bytes(), sent.ref_to_bytes());
             scan.clean("RSAES-OAEP decaps_out", &values);
+            let kept: KeyMaterial<32> = scan.run(|| sk_kem.decaps(&ct_oaep, oaep())).unwrap();
+            assert_eq!(kept.ref_to_bytes(), sent.ref_to_bytes());
+            scan.clean("RSAES-OAEP decaps (by value)", &values);
+            let (ct_kept, kept): ([u8; K_LEN], KeyMaterial<32>) =
+                scan.run(|| pk_kem.encaps(&mut *rng, oaep())).unwrap();
+            let (mut sent_values, _) = recovered(&ct_kept, "EM");
+            push_bytes(&mut sent_values, "transported key", kept.ref_to_bytes());
+            // A public-key operation: searched for what it sent.
+            sent_values
+                .retain(|(name, _)| name.starts_with("EM") || name.starts_with("transported"));
+            scan.clean("RSAES-OAEP encaps (by value)", &sent_values);
             let mut key64: Box<Secret<[u8; 64]>> = Box::new(Secret::new());
             scan.run(|| {
                 sk_kem.recover_out(&ct_oaep, oaep(), &mut key64).unwrap();

@@ -156,14 +156,14 @@
 //!
 //! | Curve           | generate | agree  | encaps | decaps |
 //! |-----------------|--------|--------|--------|--------|
-//! | P-256           | 5,832  | 7,096  | 6,600  | 6,008  |
-//! | P-384           | 7,416  | 9,160  | 10,376 | 9,928  |
-//! | P-521           | 9,784  | 12,280 | 13,896 | 13,368 |
-//! | secp256k1       | 5,832  | 7,096  |        |        |
-//! | brainpoolP256r1 | 5,832  | 7,096  |        |        |
-//! | brainpoolP384r1 | 7,416  | 9,160  |        |        |
-//! | brainpoolP512r1 | 9,000  | 11,240 |        |        |
-//! | curveSM2        | 6,136  | 7,176  |        |        |
+//! | P-256           | 6,200  | 7,176  | 8,072  | 7,656  |
+//! | P-384           | 8,008  | 9,256  | 10,376 | 9,896  |
+//! | P-521           | 10,664 | 12,376 | 13,976 | 13,320 |
+//! | secp256k1       | 6,200  | 7,176  |        |        |
+//! | brainpoolP256r1 | 6,200  | 7,176  |        |        |
+//! | brainpoolP384r1 | 8,008  | 9,256  |        |        |
+//! | brainpoolP512r1 | 9,752  | 11,336 |        |        |
+//! | curveSM2        | 6,120  | 7,176  |        |        |
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -201,11 +201,11 @@
 //!   multiplication, by curve, as [`ecdsa`](crate::ecdsa)'s keys do and checked by the same
 //!   `dev_scripts/check_ecdsa_stack.sh`), so neither `d`, `P` nor the arithmetic's
 //!   intermediates are left on the dead stack. What is not reached: a value a one-shot returns
-//!   (`agree`'s `Z` or derived key, the key `from_bytes` returns, the array `encode` returns) is
-//!   moved out of the frame that built it, and a move does not wipe its source, so use the
-//!   `_out` forms into a buffer you own where that matters -- agreement and the paired
-//!   derivations have one -- and moving a key out of the `Result` the caller is returned is the
-//!   caller's. Key generation draws at least `len(n) + 64` bits, rounded up to a byte, and
+//!   (the key `from_bytes` returns, the array `encode` returns) is moved out of the frame that
+//!   built it, and a move does not wipe its source, so use the `_out` forms into a buffer you
+//!   own where that matters, and moving a key out of the `Result` the caller is returned is the
+//!   caller's. `agree` hands over a copy of `Z` or of the derived key and zeroizes the one it
+//!   built. Key generation draws at least `len(n) + 64` bits, rounded up to a byte, and
 //!   reduces them in constant time (Section 5.6.1.2.1), writing each step into a `Secret`.
 
 pub(crate) mod dhkem;

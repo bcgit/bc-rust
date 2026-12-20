@@ -25,7 +25,8 @@
 //!
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of a key left in a
 //! frame must be found, and copies of two keys must differ; and two values of a `u32` left over
-//! an address, or of a byte left zero-extended, must differ.
+//! an address, or of a byte left zero-extended, must differ; and a value returned by value from
+//! where it was built must leave nothing, and two values of its padding must differ in its bytes.
 //!
 //! Reported and not failed, lines marked `left`: an HMAC worker finished by its by-value final
 //! (`do_final`), which is moved into the final and may be copied into its caller's frame, by
@@ -34,6 +35,15 @@
 //! schedule it returns wipe nothing, as no block cipher key's construction does; and of [`aead`]'s
 //! rows an AEAD worker's by-value final, the calls of a ChaCha20-Poly1305 worker before its final
 //! or drop, and CMAC's and Poly1305's.
+//!
+//! [`sponge`] and [`by_value`] run what holds a secret in a struct with padding and hands it over
+//! by value: cSHAKE, KMAC and KMACXOF with their squeezers, HKDF's streaming extract, and
+//! `KeyMaterial` as it is made, copied and returned by a
+//! derivation. Their modules say which of their lines fail the check. A value
+//! such an operation returns is written to a block filled with the paint ([`Slot`]), and its
+//! bytes are compared over the two runs as the stack is ([`Scan::image`]): the bytes that differ
+//! and are no piece of what the value holds are its padding, which the operation's own copies
+//! filled, and are reported.
 //!
 //! With `STACK_DETAIL` set, each finding is also printed with how far below the call it lies,
 //! which is what a wipe is sized from.
@@ -69,13 +79,16 @@ use bouncycastle_symmetric::modes::GCM_SIV;
 use bouncycastle_symmetric::tss1::{Poly011B, Poly011D, TSS1, TSS1Polynomial};
 use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
+use std::mem::MaybeUninit;
 use std::num::{NonZeroU8, NonZeroU32};
 
 mod aead;
+mod by_value;
 #[path = "../../stack_public_run.rs"]
 mod public;
 #[path = "../../stack_scrubbed_call.rs"]
 mod scrubbed;
+mod sponge;
 
 /// How far below the call the stack is painted and searched. The deepest operation here uses
 /// under 16 KiB.
@@ -83,6 +96,9 @@ const DEPTH: usize = 256 * 1024;
 /// The gap between the frame that takes the copy and the operation's first frame.
 const PAD: usize = 16 * 1024;
 const PAINT: u8 = 0xA5;
+/// The least bytes of a secret that a returned value's image must hold in a row for them to be
+/// put down to a field ([`Scan::image_differences`]): more than a struct's padding can be.
+const FIELD_PIECE: usize = 16;
 /// How far below the call a difference between two runs is put down to the registers the
 /// call's first frames saved, and not counted. None is: on x86-64 (rustc 1.100, 1.97 and 1.88)
 /// and arm64 (rustc 1.100 and 1.97), the only rows that differ within 256 bytes of the call,
@@ -149,6 +165,96 @@ fn leak_word(word: u64) {
     black_box(&mut local);
 }
 
+/// The leak the image controls look for: a struct with padding after its last field, every byte
+/// of which, the padding too, holds `fill` before the fields are written, returned by value as
+/// an operation returns a key.
+#[repr(C)]
+struct Padded<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+    flag: bool,
+}
+
+#[inline(never)]
+fn leak_padding<const N: usize>(fill: u8, bytes: &[u8; N]) -> Padded<N> {
+    let mut value = MaybeUninit::<Padded<N>>::uninit();
+    let at = value.as_mut_ptr();
+    // SAFETY: the writes are within `value`, and every field is written before it is read as
+    // a `Padded`.
+    unsafe {
+        at.cast::<u8>().write_bytes(fill, size_of::<Padded<N>>());
+        (&raw mut (*at).bytes).write(*bytes);
+        (&raw mut (*at).len).write(N);
+        (&raw mut (*at).flag).write(true);
+        value.assume_init()
+    }
+}
+
+/// What the by-value control returns: a value built where it is returned to, so that no frame
+/// of its own holds a copy.
+#[inline(never)]
+fn return_in_place<const N: usize>(bytes: &[u8; N]) -> Padded<N> {
+    Padded { bytes: *bytes, len: N, flag: true }
+}
+
+/// Where an operation's by-value result is written: one heap block, at one address for both
+/// runs, every byte of which holds the paint before the operation runs. What the value's
+/// padding holds afterwards is then what the operation's own copies of it carried there.
+pub(crate) struct Slot<T> {
+    value: Box<MaybeUninit<T>>,
+    full: bool,
+}
+
+impl<T> Slot<T> {
+    pub(crate) fn new() -> Self {
+        Self { value: Box::new(MaybeUninit::uninit()), full: false }
+    }
+
+    /// Drops what the slot holds and paints it.
+    fn clear(&mut self) {
+        if std::mem::replace(&mut self.full, false) {
+            // SAFETY: `full` says a value was written, and it is not read again.
+            unsafe { self.value.assume_init_drop() };
+        }
+        // SAFETY: within the slot's block, which holds no value.
+        unsafe { self.value.as_mut_ptr().cast::<u8>().write_bytes(PAINT, size_of::<T>()) };
+    }
+
+    /// The value, moved out.
+    pub(crate) fn take(&mut self) -> T {
+        assert!(std::mem::replace(&mut self.full, false), "an empty slot");
+        // SAFETY: `full` said a value was written, and says now that it is gone.
+        unsafe { self.value.assume_init_read() }
+    }
+
+    pub(crate) fn get(&self) -> &T {
+        assert!(self.full, "an empty slot");
+        // SAFETY: `full` says a value was written.
+        unsafe { self.value.assume_init_ref() }
+    }
+
+    pub(crate) fn get_mut(&mut self) -> &mut T {
+        assert!(self.full, "an empty slot");
+        // SAFETY: `full` says a value was written.
+        unsafe { self.value.assume_init_mut() }
+    }
+
+    /// The bytes of the value as they lie in the slot, its padding included.
+    pub(crate) fn image(&self) -> Vec<u8> {
+        let at = self.value.as_ptr().cast::<u8>();
+        // SAFETY: none that Rust would recognise for the padding, which holds no value: the
+        // bytes are within the slot's block, and every one was written, by `clear` if by
+        // nothing since.
+        (0..size_of::<T>()).map(|i| unsafe { at.add(i).read_volatile() }).collect()
+    }
+}
+
+impl<T> Drop for Slot<T> {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
 /// A named secret, as the bytes it would be in memory.
 type Values = Vec<(String, Vec<u8>)>;
 
@@ -157,6 +263,8 @@ type Values = Vec<(String, Vec<u8>)>;
 struct Scan {
     buf: Vec<u8>,
     first_runs: HashMap<String, (Vec<u8>, Vec<u8>)>,
+    /// The first run's image of each value an operation returned, and what the value held.
+    first_images: HashMap<String, (Vec<u8>, Values)>,
     failures: usize,
     /// Whether what is found is reported without failing the check: for an operation whose
     /// residue is known and documented as left.
@@ -165,7 +273,13 @@ struct Scan {
 
 impl Scan {
     fn new() -> Self {
-        Self { buf: vec![0u8; DEPTH], first_runs: HashMap::new(), failures: 0, report_only: false }
+        Self {
+            buf: vec![0u8; DEPTH],
+            first_runs: HashMap::new(),
+            first_images: HashMap::new(),
+            failures: 0,
+            report_only: false,
+        }
     }
 
     /// Paints, runs `f` and copies the stack out. What `f` returns comes back by value. Run with
@@ -179,6 +293,23 @@ impl Scan {
             result = Some(measure(buf, f));
         });
         result.unwrap()
+    }
+
+    /// [`Self::run`] for an operation whose result is looked at as it was returned: the result
+    /// is written to `slot`, painted first, and the stack from this frame down is painted
+    /// too, so that a frame of this program's the result passes through on its way holds the
+    /// paint where the operation writes nothing.
+    fn run_into<T>(&mut self, slot: &mut Slot<T>, f: impl FnOnce() -> T) {
+        slot.clear();
+        let to = slot.value.as_mut_ptr();
+        let buf = &mut self.buf;
+        paint();
+        scrubbed::call(|| {
+            paint();
+            // SAFETY: `to` is the slot's block, which holds no value.
+            unsafe { to.write(measure(buf, f)) };
+        });
+        slot.full = true;
     }
 
     /// The bytes of stack the last run used, and for each of `values`, how many of its words
@@ -321,6 +452,15 @@ impl Scan {
         (count, furthest)
     }
 
+    /// Makes in `slot` a value that an operation is then given: [`Self::run_into`], with nothing
+    /// looked at afterwards. A value made in a frame of this program's would have in its
+    /// padding what that frame held, which this program's own work with the secrets left
+    /// there, and an operation that copies the value copies that; one made here has what the
+    /// library's code put there, over the paint.
+    fn make<T>(&mut self, slot: &mut Slot<T>, f: impl FnOnce() -> T) {
+        self.run_into(slot, f);
+    }
+
     /// After run `run` (0 or 1) of an operation run twice, at the same addresses, over
     /// different secrets: the first run's stack is kept, and the second's must be the same,
     /// but for what each handed out, `public`. A known value is not needed for this, so it
@@ -342,6 +482,129 @@ impl Scan {
                 );
                 self.fail();
             }
+        }
+    }
+
+    /// [`Self::pair`] for an operation that ends in no wipe of its own: reported.
+    fn pair_reported(&mut self, run: usize, operation: &str, public: &[u8]) {
+        let report_only = std::mem::replace(&mut self.report_only, true);
+        self.pair(run, operation, public);
+        self.report_only = report_only;
+    }
+
+    /// The bytes in which `image`, a value's bytes after the second of two runs, is not `before`,
+    /// its bytes after the first, and which no field of the value accounts for: a field that
+    /// differs holds [`FIELD_PIECE`] bytes or more of one of `held` in the second run and the
+    /// same bytes of the same one of `held_before` in the first. Padding is shorter than that,
+    /// so a piece of a secret that lies in it is counted, and with `STACK_DETAIL` named.
+    fn image_differences(
+        before: &[u8],
+        held_before: &Values,
+        image: &[u8],
+        held: &Values,
+    ) -> usize {
+        assert_eq!(before.len(), image.len());
+        let mut field = vec![false; image.len()];
+        for ((_, value_before), (_, value)) in held_before.iter().zip(held) {
+            assert_eq!(value_before.len(), value.len());
+            // Along each diagonal, the runs in which the image is the value in both runs.
+            for shift in 0..image.len() + value.len() {
+                let (mut p, mut at) =
+                    (shift.saturating_sub(value.len()), value.len().saturating_sub(shift));
+                let mut run = 0;
+                while p <= image.len() && at <= value.len() {
+                    let same = p < image.len()
+                        && at < value.len()
+                        && before[p] == value_before[at]
+                        && image[p] == value[at];
+                    if same {
+                        run += 1;
+                    } else {
+                        if run >= FIELD_PIECE {
+                            field[p - run..p].fill(true);
+                        }
+                        run = 0;
+                    }
+                    p += 1;
+                    at += 1;
+                }
+            }
+        }
+        let mut count = 0;
+        let mut i = 0;
+        while i < image.len() {
+            if before[i] == image[i] || field[i] {
+                i += 1;
+                continue;
+            }
+            let mut end = i;
+            while end < image.len() && before[end] != image[end] && !field[end] {
+                end += 1;
+            }
+            if detail() {
+                // The value these bytes are a piece of in both runs, if they are of one.
+                let piece = held_before.iter().zip(held).find_map(|((name, a), (_, b))| {
+                    let n = end - i;
+                    (n >= 3 && a.len() >= n)
+                        .then(|| {
+                            (0..=a.len() - n).find(|at| {
+                                a[*at..at + n] == before[i..end] && b[*at..at + n] == image[i..end]
+                            })
+                        })
+                        .flatten()
+                        .map(|at| format!("bytes {at}..{} of {name}", at + n))
+                });
+                println!(
+                    "       differ: {} bytes at offset {i} of the value's {}, {}: {:02x?} / {:02x?}",
+                    end - i,
+                    image.len(),
+                    piece.unwrap_or_else(|| "of no value named".to_string()),
+                    &before[i..end],
+                    &image[i..end]
+                );
+            }
+            count += end - i;
+            i = end;
+        }
+        count
+    }
+
+    /// After run `run` of an operation run twice over different secrets whose result went to a
+    /// [`Slot`]: `image` is the slot's, and `held` what the value holds of the secrets, its
+    /// fields. The two images may differ in those; what else differs is in bytes no field
+    /// accounts for, the value's padding, which the operation filled from the stack it copied
+    /// the value through. No wipe reaches a value its caller holds, so this is reported.
+    fn image(&mut self, run: usize, operation: &str, image: &[u8], held: &Values) {
+        if run == 0 {
+            self.first_images.insert(operation.to_string(), (image.to_vec(), held.clone()));
+            return;
+        }
+        let (before, held_before) = self.first_images.remove(operation).expect("a first run");
+        match Self::image_differences(&before, &held_before, image, held) {
+            0 => println!("ok   {operation}: differs with the secrets only in what it holds"),
+            count => println!(
+                "left {operation}: {count} of its {} bytes differ with the secrets and are \
+                 nothing it holds",
+                image.len()
+            ),
+        }
+    }
+
+    /// After run `run` of the image control: the two images must differ, in what is not `held`.
+    fn image_differs(&mut self, run: usize, operation: &str, image: &[u8], held: &Values) {
+        if run == 0 {
+            self.first_images.insert(operation.to_string(), (image.to_vec(), held.clone()));
+            return;
+        }
+        let (before, held_before) = self.first_images.remove(operation).expect("a first run");
+        if Self::image_differences(&before, &held_before, image, held) > 0 {
+            println!("ok   {operation}: found");
+        } else {
+            println!(
+                "FAIL {operation}: not found, so a value whose padding shows nothing proves \
+                 nothing"
+            );
+            self.failures += 1;
         }
     }
 
@@ -463,6 +726,11 @@ fn main() {
         }
     }
 
+    // A value returned with something in its padding: the image must show it, for a value of
+    // a key's size and for one of a hash state's.
+    image_control::<32>(&mut scan);
+    image_control::<400>(&mut scan);
+
     hmac::<SHA256, 32>(&mut scan, "SHA-256");
     hmac::<SHA512, 64>(&mut scan, "SHA-512");
     hmac::<SHA3_256, 32>(&mut scan, "SHA3-256");
@@ -490,7 +758,34 @@ fn main() {
 
     aead::run(&mut scan);
 
+    sponge::run(&mut scan);
+    by_value::run(&mut scan);
+
     std::process::exit(if scan.failures == 0 { 0 } else { 1 });
+}
+
+/// The controls for a value of `N` bytes returned by value. One built where it is returned to
+/// must leave nothing: the frames of this program's that a result passes through keep no copy
+/// of it, so a copy found after an operation is the operation's. And two values of the
+/// padding, under fields that are the same, must show in the image.
+fn image_control<const N: usize>(scan: &mut Scan) {
+    let mut bytes: Box<[u8; N]> = bytes_of("image control", N).try_into().unwrap();
+    let mut slot = Slot::new();
+    let operation = format!("control, a {N}-byte value returned by value");
+    for i in 0..2 {
+        let secret = bytes_of(&format!("image control {i}"), N);
+        bytes.copy_from_slice(&secret);
+        scan.run_into(&mut slot, || return_in_place(&bytes));
+        assert!(slot.get().flag && slot.get().len == N && slot.get().bytes == *bytes);
+        scan.clean(&operation, &vec![named("value", &secret)]);
+        scan.pair(i, &operation, &[]);
+    }
+    let operation = format!("control, two values of the padding of a {N}-byte value returned");
+    for (i, fill) in [0x5a, 0xc3].into_iter().enumerate() {
+        scan.run_into(&mut slot, || leak_padding(fill, &bytes));
+        assert!(slot.get().flag && slot.get().len == N && slot.get().bytes == *bytes);
+        scan.image_differs(i, &operation, &slot.image(), &vec![named("value", &bytes[..])]);
+    }
 }
 
 /* ---------------------------------------------------------------------------------------------

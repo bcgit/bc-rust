@@ -134,9 +134,9 @@
 //! | `generate_out`                      | 2280 B |
 //! | `X25519PrivateKey::from_bytes`      | 2472 B |
 //! | `X25519PrivateKey::from_bytes_out`  | 2264 B |
-//! | `agree` on the private key          | 2408 B |
-//! | `encaps` on the public key          | 6328 B |
-//! | `decaps` on the private key         | 5736 B |
+//! | `agree` on the private key          | 2392 B |
+//! | `encaps` on the public key          | 6344 B |
+//! | `decaps` on the private key         | 5720 B |
 //!
 //! Key generation, decoding a private key, and key agreement each run one Montgomery ladder plus
 //! the field inversion, which use 1088 B below the entry point's own frame; the peak is the
@@ -175,10 +175,10 @@
 //! into the caller's buffer, and `X25519PrivateKey::generate_out` and `X25519PrivateKey::from_seed_out` draw the scalar
 //! straight into a key the caller holds. A value returned by value is moved, and a move does
 //! not wipe its source: that holds for the key pairs of `X25519PrivateKey::generate`, `X25519PrivateKey::from_seed`, the
-//! trait's `from_bytes` and `DeriveKeyPair`, for `clone`, for the clamped scalar `encode`
-//! returns, and for the results of `core`'s by-value `agree`, `encaps` and `decaps`. Use the
-//! `_out` forms, [`X25519PrivateKey::from_bytes_out`] and `clone_from`, into a buffer or key you
-//! own where that matters. `X25519PrivateKey::generate`, `X25519PrivateKey::from_seed`, `from_bytes` and `clone` build the
+//! trait's `from_bytes` and `DeriveKeyPair`, for `clone` and for the clamped scalar `encode`
+//! returns. Use the `_out` forms, [`X25519PrivateKey::from_bytes_out`] and `clone_from`, into a
+//! buffer or key you own where that matters. `core`'s by-value `agree`, `encaps` and `decaps`
+//! hand over a copy of the secret and zeroize the one they built. `X25519PrivateKey::generate`, `X25519PrivateKey::from_seed`, `from_bytes` and `clone` build the
 //! key in a frame of their own whose stack is overwritten afterwards, so the copies left are
 //! those of the caller's moves, not of theirs. What HKDF's own frames keep is in
 //! `crate::dhkem`'s Security Considerations.

@@ -1,7 +1,7 @@
-# HMAC, HKDF, PBKDF2 and BLAKE3 (bouncycastle-digest) and AES-GCM-SIV and TSS1
-# (bouncycastle-symmetric), each run over a painted stack that is then searched for what the
-# operation handled, for `../check_symmetric_stack.sh`. Its own workspace, so the root
-# `cargo build --workspace` never builds it.
+# HMAC, HKDF, PBKDF2, BLAKE3, cSHAKE and KMAC (bouncycastle-digest), AES-GCM-SIV and TSS1
+# (bouncycastle-symmetric) and `KeyMaterial` (bouncycastle-core), each run over a painted stack
+# that is then searched for what the operation handled, for `../check_symmetric_stack.sh`. Its
+# own workspace, so the root `cargo build --workspace` never builds it.
 [package]
 name = "symmetric_stack_harness"
 version = "0.0.0"

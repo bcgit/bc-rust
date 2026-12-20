@@ -335,6 +335,8 @@ impl<const KEY_LEN: usize> Default for KeyMaterial<KEY_LEN> {
     }
 }
 
+// The constructors that fill a key return a copy of the one they built, which is then dropped
+// and so zeroized: a key moved out of the frame it was built in would leave its bytes there.
 impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
     /// Creates a new empty instance (key_len = 0, key_type = Zeroized).
     /// If you want a properly populated instance, use [`KeyMaterial::from_rng`].
@@ -381,7 +383,7 @@ impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
             return Err(KeyMaterialError::InputDataLongerThanKeyCapacity);
         }
         if len == 0 {
-            return Ok(key);
+            return Ok(key.clone());
         }
 
         do_hazardous_operations(&mut key, |key| {
@@ -396,7 +398,7 @@ impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
                 &SecurityStrength::from_bytes(len),
             ))
         })?;
-        Ok(key)
+        Ok(key.clone())
     }
 
     /// Constructor.
@@ -420,10 +422,10 @@ impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
 
         // Special case: catch and ignore the courtesy error about zeroized input and simply return a zeroized key.
         match key_material.set_bytes_as_type(source, key_type) {
-            Ok(_) => Ok(key_material),
+            Ok(_) => Ok(key_material.clone()),
             Err(KeyMaterialError::ActingOnZeroizedKey) => {
                 debug_assert_eq!(key_material.key_type(), KeyType::Zeroized);
-                Ok(key_material)
+                Ok(key_material.clone())
             }
             Err(e) => Err(e),
         }
@@ -440,8 +442,31 @@ impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
         *key.key_len = other.key_len();
         key.key_type = other.key_type();
         key.security_strength = other.security_strength();
-        Ok(key)
+        Ok(key.clone())
     }
+}
+
+/// A ciphertext and a copy of the key made beside it, for a by-value form to return in place of
+/// the pair it built, whose key is then dropped and so zeroized: a move would leave the key's
+/// bytes in that frame. Never inlined, and returning what its caller returns, so that the pair
+/// is written where the caller's caller keeps it; and the pair itself is [`pair_of`]'s, since
+/// one assembled and wrapped in `Ok` in one function goes through a temporary that keeps the
+/// key. The stack checks (`dev_scripts/check_*_stack.sh`) are what says it still does not.
+#[inline(never)]
+pub(crate) fn copied_pair<const CT_LEN: usize, const KEY_LEN: usize, E>(
+    ct: &[u8; CT_LEN],
+    key: &KeyMaterial<KEY_LEN>,
+) -> Result<([u8; CT_LEN], KeyMaterial<KEY_LEN>), E> {
+    Ok(pair_of(ct, key))
+}
+
+/// The bare pair of [`copied_pair`], written where it is returned.
+#[inline(never)]
+fn pair_of<const CT_LEN: usize, const KEY_LEN: usize>(
+    ct: &[u8; CT_LEN],
+    key: &KeyMaterial<KEY_LEN>,
+) -> ([u8; CT_LEN], KeyMaterial<KEY_LEN>) {
+    (*ct, key.clone())
 }
 
 impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {

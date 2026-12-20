@@ -22,6 +22,14 @@
 # which searches for the nonce and the counter blocks made from it: public to the mode, and
 # most of the lines marked `left`.
 #
+# It also runs what holds a secret in a struct with padding and hands it over by value: cSHAKE,
+# KMAC and KMACXOF with their squeezers, HKDF's streaming extract and the keys its
+# `KDF` derivations return, and `KeyMaterial` made, copied and cut short. For
+# these a search that finds a secret fails the check; the comparison fails it where the operation
+# ends in a wipe of its own and is reported elsewhere (the harness's `sponge` and `by_value`
+# modules say which); and the bytes of each returned value are compared over the two runs as the
+# stack is, which reports, without failing, what its padding carried out.
+#
 # Each operation is also run twice at the same addresses over different secrets, and the two
 # copies of the stack compared: but for what it hands out and an address of the harness's that
 # a frame saved from a register, they must be the same, to the byte below the call. That needs
@@ -29,7 +37,9 @@
 #
 # Controls: nothing run must leave nothing and the same stack twice, a copy of a key left in a
 # frame must be found by the search and by the comparison, and a u32 left over an address or a
-# byte left zero-extended by the comparison, so that a check that finds nothing is noticed.
+# byte left zero-extended by the comparison, so that a check that finds nothing is noticed; and a
+# value returned by value must leave no copy in the harness's own frames, and what is put in its
+# padding must show in its bytes.
 #
 # What a pass shows: that in a release build for the host, by the installed toolchain, the wipes
 # reach as far as the operations write. The wipes are sized by measurement on x86-64 and arm64 Linux, and

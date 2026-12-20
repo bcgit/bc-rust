@@ -291,14 +291,16 @@
 //! Peak stack usage of an operation on a key the caller already holds, as measured by
 //! `bench_rsa_mem_usage` under valgrind massif (`main` calling the one bench; release build,
 //! x86-64, rustc 1.97 nightly; the method is in `mem_usage_benches/src/measure.rs`). An
-//! encapsulation's figure includes the draw from the caller's RNG, here the default DRBG:
+//! encapsulation's figure includes the draw from the caller's RNG, here the default DRBG, and
+//! is of the by-value `encaps`, which holds the ciphertext twice, where it builds it and where
+//! it returns it: `encaps_out` is the low-stack form.
 //!
 //! | Operation                  | RSA-2048 | RSA-8192 |
 //! |----------------------------|----------|----------|
 //! | PKCS#1 v1.5 sign (SHA-256) | 12384    | 41936    |
-//! | RSASVE encaps              | 7664     | 23808    |
+//! | RSASVE encaps              | 7712     | 23824    |
 //! | RSASVE decaps              | 11616    | 39264    |
-//! | OAEP encaps (SHA-256)      | 7584     | 25200    |
+//! | OAEP encaps (SHA-256)      | 7552     | 25200    |
 //! | OAEP decaps (SHA-256)      | 11408    | 37520    |
 //!
 //! All values are in bytes. "On disk" is the `PublicKey`/`PrivateKey` raw layout

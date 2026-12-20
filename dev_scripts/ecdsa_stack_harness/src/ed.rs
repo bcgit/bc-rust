@@ -975,4 +975,18 @@ pub(crate) fn xdh<X: XScheme<N>, const N: usize>(scan: &mut Scan) {
         scan.clean(&op("agree_out"), &values);
     }
     scan.same(&op("agree_out"), &[], &[]);
+    // By value: `K` comes back to a live frame of this program's, above everything searched.
+    for (i, raw) in raws.iter().enumerate() {
+        X::from_bytes_out(raw, &mut sk).unwrap();
+        scan.keep();
+        let k: KeyMaterial<N> = scan.run(|| sk.agree(&peer, RawSharedSecret)).unwrap();
+        let mut theirs = KeyMaterial::<N>::new();
+        peer_sk.agree_out(&pks[i], RawSharedSecret, &mut theirs).unwrap();
+        assert_eq!(k.ref_to_bytes(), theirs.ref_to_bytes(), "not their K");
+        let mut values = key_values(raw);
+        values.push(("K".to_string(), k.ref_to_bytes().to_vec()));
+        values.push(("K (limbs)".to_string(), limbs(k.ref_to_bytes())));
+        scan.clean(&op("agree (by value)"), &values);
+    }
+    scan.same(&op("agree (by value)"), &[], &[]);
 }

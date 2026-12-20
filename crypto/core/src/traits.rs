@@ -831,6 +831,9 @@ pub trait KDF: AlgorithmInfo {
     /// One-shot: `N` bytes of keying material, returned as a key of that length. Provided over
     /// [`derive_key_out`](Self::derive_key_out), which is the form for a length chosen at run
     /// time, for a `dyn KDF`, and for a caller that wants no copy of the key left by a move.
+    /// The key returned is a copy ([`KeyMaterial`]'s `clone`), as from every provided by-value
+    /// form of these traits, so it never carries a hazardous-operations window the `_out` form
+    /// left open.
     ///
     /// # Errors
     /// As [`derive_key_out`](Self::derive_key_out) for a `len` of `N`.
@@ -844,7 +847,9 @@ pub trait KDF: AlgorithmInfo {
     {
         let mut output_key = KeyMaterial::<N>::new();
         self.derive_key_out(ikm, fixed_info, N, &mut output_key)?;
-        Ok(output_key)
+        // A copy, and the key here then dropped, which zeroizes it: a move would leave its
+        // bytes in this frame.
+        Ok(output_key.clone())
     }
 
     /// One-shot over [`derive_key_from_multiple_out`](Self::derive_key_from_multiple_out), as
@@ -863,7 +868,9 @@ pub trait KDF: AlgorithmInfo {
     {
         let mut output_key = KeyMaterial::<N>::new();
         self.derive_key_from_multiple_out(ikms, fixed_info, N, &mut output_key)?;
-        Ok(output_key)
+        // A copy, and the key here then dropped, which zeroizes it: a move would leave its
+        // bytes in this frame.
+        Ok(output_key.clone())
     }
 }
 
@@ -895,7 +902,9 @@ pub trait KEMDecapsulator<const CT_LEN: usize, const SS_LEN: usize>: AlgorithmIn
     fn decaps(&self, ct: &[u8; CT_LEN]) -> Result<KeyMaterial<SS_LEN>, KEMError> {
         let mut ss = KeyMaterial::new();
         self.decaps_out(ct, &mut ss)?;
-        Ok(ss)
+        // A copy, and the key here then dropped, which zeroizes it: a move would leave its
+        // bytes in this frame.
+        Ok(ss.clone())
     }
 }
 
@@ -926,7 +935,7 @@ pub trait KEMEncapsulator<const CT_LEN: usize, const SS_LEN: usize>: AlgorithmIn
         let mut ct = [0u8; CT_LEN];
         let mut ss = KeyMaterial::new();
         self.encaps_out(rng, &mut ct, &mut ss)?;
-        Ok((ct, ss))
+        crate::key_material::copied_pair(&ct, &ss)
     }
 }
 
@@ -958,7 +967,9 @@ pub trait KeyAgreement<PK, const SS_LEN: usize>: AlgorithmInfo {
     fn agree(&self, peer_pk: &PK) -> Result<KeyMaterial<SS_LEN>, KeyAgreementError> {
         let mut ss = KeyMaterial::new();
         self.agree_out(peer_pk, &mut ss)?;
-        Ok(ss)
+        // A copy, and the key here then dropped, which zeroizes it: a move would leave its
+        // bytes in this frame.
+        Ok(ss.clone())
     }
 }
 
