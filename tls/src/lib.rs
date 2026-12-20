@@ -51,14 +51,13 @@
 //!
 //! | Key shares offered                              | Peak stack |
 //! |-------------------------------------------------|-----------:|
-//! | X25519                                          |    42.2 kB |
-//! | curveSM2 (RFC 8998's profile)                   |    42.2 kB |
-//! | X25519MLKEM768, X25519 (the default)            |    50.8 kB |
-//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    50.8 kB |
+//! | X25519                                          |    37.5 kB |
+//! | curveSM2 (RFC 8998's profile)                   |    39.2 kB |
+//! | X25519MLKEM768, X25519 (the default)            |    47.8 kB |
+//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    48.1 kB |
 //!
-//! With X25519MLKEM768's share the peak is the overwriting of the stack its generation
-//! used, which reaches 1.4 kB further than the generation did; no ML-KEM share goes as
-//! deep.
+//! With an ML-KEM or X25519MLKEM768 share the peak is in the generation of the deepest of
+//! them: ML-KEM-1024's in the last row, the hybrid's in the one above.
 //!
 //! A whole handshake of the default configuration peaks at this much, the making of the
 //! connection included, and so do a full record of application data sent and one

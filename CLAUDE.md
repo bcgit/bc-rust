@@ -557,8 +557,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   flagged because the comparison takes a difference for public only in runs of four bytes. The script
   allows it under 1.88 alone, reported, not failed (`TRANSCRIPT_BYTE` in `src/whole.rs`); any other
   difference fails. arm64 last ran the check before the record layer wiped its nonce.
-  The ML-KEM groups' wipes are of `tls`'s own frames, ML-KEM wiping its own, and X25519MLKEM768's
-  also of what X25519 leaves. Re-measure
+  The x25519, X25519MLKEM768 and ML-KEM groups' wipes are of `tls`'s own frames, X25519 and ML-KEM
+  wiping their own. Re-measure
   the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `NEW_STACK_WORDS` and
   `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` in `tls/src/server.rs`
   and `SESSION_STACK_WORDS` in `tls/src/resumption.rs`.

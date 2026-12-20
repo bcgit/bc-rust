@@ -388,10 +388,14 @@ fn respond_out<G: Group>(
 /*** x25519 ***/
 
 /// What the stack wipe overwrites after an operation of x25519 on a private half or a
-/// secret, in 64-bit words: 3072 bytes. The least that `dev_scripts/tls_stack_harness`
-/// passes with, the wipe's margin taken out, is 1856 bytes (x86-64 release builds by rustc
-/// 1.88, 1.100 and 1.97 nightly, as are the figures below).
-const X25519_STACK_WORDS: usize = 384;
+/// secret, in 64-bit words: 320 bytes, which is of this module's frames alone, X25519
+/// wiping its own: the copies of its key that a share built by value leaves, and the shared
+/// secret on its way out. The least that `dev_scripts/tls_stack_harness` passes with, the
+/// wipe's margin taken out, is 256 bytes (x86-64 release builds by rustc 1.88, 1.100 and
+/// 1.97 nightly, as are the figures below), and the same on arm64 (rustc 1.88.0 and
+/// 1.100.1). That equals the wipe's own margin, so the harness passes with this at 0: only a
+/// run with the margin out shows the size is enough.
+const X25519_STACK_WORDS: usize = 40;
 
 /// An agreement's failure: no shared secret is the peer's share, anything else is local.
 fn agreement_error(error: KeyAgreementError) -> TLSError {
@@ -569,12 +573,13 @@ where
 
 /*** X25519MLKEM768 ***/
 
-/// The same for X25519MLKEM768: 16384 bytes, which is of this module's frames, where a share
-/// built by value leaves copies of its key, and of what X25519 leaves below the hybrid's `_out`
-/// forms, ML-KEM wiping its own. [`AnyClientKeyShare::generate`] sets it: the least the
-/// harness passes with on x86-64 is 12864 bytes, and on arm64 (rustc 1.88.0 and 1.100.1)
-/// nothing is found more than 13096 bytes below the harness's call with no wipe here.
-const X25519MLKEM768_STACK_WORDS: usize = 2048;
+/// The same for X25519MLKEM768: 9216 bytes, which is of this module's frames alone, ML-KEM
+/// and X25519 wiping their own: the copies of its key that a share built by value leaves.
+/// [`AnyClientKeyShare::generate`] sets it: the least the harness passes with on x86-64 is
+/// 6592 bytes, and on arm64 (rustc 1.88.0 and 1.100.1) nothing is found more than 6768
+/// bytes below the harness's call with no wipe here, and the size passes with the margin
+/// out.
+const X25519MLKEM768_STACK_WORDS: usize = 1152;
 
 impl sealed::Exchange for X25519MLKEM768 {
     type Key = X25519MLKEM768PrivateKey;
@@ -654,8 +659,8 @@ impl Group for X25519MLKEM768 {
 /// The same for mlkem512: 6144 bytes, which is of this module's frames alone, ML-KEM wiping
 /// its own: the copies of its key that a share built by value leaves, and the shared secret
 /// on its way out. [`AnyClientKeyShare::generate`] sets these three: the least the harness
-/// passes with on x86-64 is 4416 bytes, and on arm64, measured as the hybrid's is, nothing
-/// is found more than 4610 bytes below the call.
+/// passes with on x86-64 is 4416 bytes, and on arm64 (rustc 1.88.0 and 1.100.1) nothing is
+/// found more than 4610 bytes below the harness's call with no wipe here.
 const MLKEM512_STACK_WORDS: usize = 768;
 /// The same for mlkem768: 9216 bytes, the least 6464 and on arm64 nothing more than 6658 below.
 const MLKEM768_STACK_WORDS: usize = 1152;
