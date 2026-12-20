@@ -423,7 +423,7 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `--all-features` never builds a crate with a default feature off: `cargo check -p <crate>
   --no-default-features`, and again with `--features alloc`, for each `#![no_std]` library crate
   under `crypto/` and for `pkix` and `tls` (host target, so it catches a use of `std`, or of `alloc` outside
-  the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s unit and integration tests with no
+  the feature, but not a bare-metal link), `pkix` again with each of its features alone, `pkix`'s and `tls`'s unit and integration tests with no
   feature and with `alloc` alone (each test file and example names the features it uses, in its
   `#![cfg]` or `required-features`, `alloc` rather than `std` where that is enough),
   `bouncycastle-core`'s and `bouncycastle-rng`'s tests with neither feature and

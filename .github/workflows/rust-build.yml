@@ -80,6 +80,13 @@ jobs:
           cargo test -p bouncycastle-pkix --no-default-features --lib --tests
           cargo test -p bouncycastle-pkix --no-default-features --features alloc --lib --tests
 
+      # A test file that uses an item gated on `std` or `alloc` compiles in every other run.
+      # The doc examples use the features and are not run.
+      - name: Test bouncycastle-tls without default features
+        run: |
+          cargo test -p bouncycastle-tls --no-default-features --lib --tests
+          cargo test -p bouncycastle-tls --no-default-features --features alloc --lib --tests
+
       # bouncycastle-fips is a workspace member, so every workspace build and test turns on the
       # algorithm crates' `fips` features (see "Feature unification" in its crate docs), and the
       # workspace test run covers the self-tests and the gates. This step covers what that run
