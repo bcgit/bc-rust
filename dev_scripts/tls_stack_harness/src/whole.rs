@@ -11,6 +11,14 @@
 //! exported keys are its own, and a session's record holds its ticket's key. Every stack is
 //! searched for every secret of its run, whichever step derived it.
 //!
+//! The connection itself is searched as well ([`Scan::holds`]), as it lies in memory when it
+//! is made, after each call from the end of its handshake on, after it has failed or been
+//! closed, and after it is dropped: for every secret of its run but those it then holds, and
+//! for a second copy of those. A secret moved out of a connection and not cleared, or carried
+//! into what a connection never writes of itself by the stack it was built over, is found
+//! there. Both ends are built where they stay, over a painted stack, so that what is found
+//! is the library's and not this program's.
+//!
 //! The phases of one run, under each suite: a full handshake with its tickets; a handshake
 //! that resumes the first ticket's session; one that resumes the second's after a
 //! HelloRetryRequest, whose second ClientHello has a binder of its own; a full handshake whose
@@ -36,7 +44,7 @@ use bouncycastle_pkix::x509::{
     Validity,
 };
 use bouncycastle_tls::clock::Clock;
-use bouncycastle_tls::codepoint::{HandshakeType, NamedGroup};
+use bouncycastle_tls::codepoint::{ExtensionType, HandshakeType, NamedGroup};
 use bouncycastle_tls::connection::Status;
 use bouncycastle_tls::device::{DeviceHandle, HandshakeDevice, SuiteHash};
 use bouncycastle_tls::handshake::messages::{KeyUpdate, NewSessionTicket};
@@ -47,7 +55,6 @@ use bouncycastle_tls::server::{
 };
 use bouncycastle_tls::shangmi;
 use bouncycastle_tls::verify::ClientCertificateVerifier;
-use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -153,6 +160,44 @@ impl Kdf {
     }
 }
 
+/// A server's digest of what a second ClientHello has to repeat of the first, whose `body`
+/// this is: SHA-256 over what comes before its extensions and, of each extension but
+/// `key_share`, `early_data`, `pre_shared_key` and `padding`, its type, its length as 64
+/// bits and its data.
+fn repeated_digest(body: &[u8]) -> Vec<u8> {
+    let varies = [
+        ExtensionType::KEY_SHARE,
+        ExtensionType::EARLY_DATA,
+        ExtensionType::PRE_SHARED_KEY,
+        ExtensionType::PADDING,
+    ];
+    let hello = ClientHello::decode(body).unwrap();
+    let block: usize = hello.extensions.iter().map(|extension| 4 + extension.data.len()).sum();
+    let mut parts = vec![body[..body.len() - block - 2].to_vec()];
+    for extension in hello.extensions.iter() {
+        if !varies.contains(&extension.extension_type) {
+            parts.push(extension.extension_type.0.to_be_bytes().to_vec());
+            parts.push((extension.data.len() as u64).to_be_bytes().to_vec());
+            parts.push(extension.data.to_vec());
+        }
+    }
+    hash_of::<SHA256>(&parts.iter().map(Vec::as_slice).collect::<Vec<_>>())
+}
+
+/// Drops what `slot` holds where it lies and returns the slot's memory as that left it,
+/// before the slot is written as empty: an assignment of `None` may copy a frame of this
+/// program's over the payload (rustc 1.88 does on arm64), which is not the connection's drop.
+fn dropped<T>(slot: &mut Option<T>) -> Vec<u8> {
+    if let Some(value) = slot.as_mut() {
+        // SAFETY: a live value, dropped once: the slot is overwritten below without a drop.
+        unsafe { core::ptr::drop_in_place(value) };
+    }
+    let image = memory_image(&*slot);
+    // SAFETY: a valid place to write, whose value was dropped above.
+    unsafe { core::ptr::write(slot, None) };
+    image
+}
+
 /// A call that was run over a painted stack.
 #[derive(Clone, Copy, PartialEq)]
 enum Call {
@@ -170,7 +215,8 @@ enum Call {
 }
 
 /// One such call: whose it was, the record it was given, what the end then had to send,
-/// what it gave its caller (a session's record, an exported key) and the stack it left.
+/// what it gave its caller (a session's record, an exported key), the stack it left, the
+/// connection as it then lay in memory, if it had been made, and whether the call ended it.
 struct Event {
     client: bool,
     call: Call,
@@ -178,7 +224,16 @@ struct Event {
     wrote: Vec<u8>,
     gave: Vec<u8>,
     stack: Vec<u8>,
+    image: Vec<u8>,
+    failed: bool,
 }
+
+/// A connection as it lay in memory after a call, by the call's name, and the secrets it may
+/// then hold.
+type Image = (String, Vec<u8>, Vec<Vec<u8>>);
+
+/// One run's steps, its secrets, what of it is public and its connections' images.
+type Run = (Vec<Step>, Values, Vec<Vec<u8>>, Vec<Image>);
 
 /// One direction of a connection, as this program follows it.
 struct Direction<K> {
@@ -187,6 +242,8 @@ struct Direction<K> {
     /// name: the IV, and the words of the key's state as limbs and bit-reversed.
     record_values: Values,
     opener: Option<RecordOpener<K>>,
+    /// The secret, its key and IV, and the key as the AEAD holds it, in each form.
+    held: Vec<Vec<u8>>,
     /// Handshake octets that are not yet a whole message.
     pending: Vec<u8>,
     generation: usize,
@@ -198,6 +255,7 @@ impl<K> Direction<K> {
             secret: Vec::new(),
             record_values: Values::new(),
             opener: None,
+            held: Vec::new(),
             pending: Vec::new(),
             generation: 0,
         }
@@ -325,6 +383,8 @@ where
         }
         let direction = if from_client { &mut self.client } else { &mut self.server };
         direction.opener = Some(RecordOpener::new(held, &iv.try_into().unwrap()));
+        direction.held = record_values.iter().map(|(_, value)| value.clone()).collect();
+        direction.held.extend([secret.clone(), key, words]);
         direction.record_values = record_values;
         direction.secret = secret;
     }
@@ -422,6 +482,11 @@ where
                     self.value("binder's finished key", &finished_key);
                 }
                 self.transcript.extend_from_slice(encoded);
+                // What an end's hashes of the transcript hold while it waits for the answer:
+                // a client that has no suite yet runs each hash of its profile.
+                self.public.push((kdf.state)(&self.transcript));
+                self.public.push(state_of::<SHA256>(&self.transcript));
+                self.public.push(state_of::<SHA384>(&self.transcript));
                 "ClientHello".into()
             }
             (false, HandshakeType::SERVER_HELLO) => {
@@ -430,9 +495,12 @@ where
                     // "the first ClientHello is replaced with a special synthetic handshake
                     // message of handshake type "message_hash"" (Section 4.4.1).
                     let hash = kdf.hash(&self.transcript);
+                    // What the server keeps of the first ClientHello, in its place.
+                    self.public.push(repeated_digest(&self.transcript[handshake::HEADER_LEN..]));
                     self.transcript =
                         [&[254, 0, 0, kdf.hash_len as u8], &hash[..], encoded].concat();
                     self.public.push(hash);
+                    self.public.push((kdf.state)(&self.transcript));
                     self.retried = true;
                     return "HelloRetryRequest".into();
                 }
@@ -526,6 +594,17 @@ where
                 }
             }
         }
+    }
+
+    /// What an end holds once the handshake is done: what its records are under in each
+    /// direction, the exporter secret until it closes, and the resumption secret if it is a
+    /// client that takes tickets (a server's has gone with its tickets, in the call that
+    /// read the client's Finished).
+    fn held(&self, resumption: bool, exporter: bool) -> Vec<Vec<u8>> {
+        let mut held = [&self.client.held[..], &self.server.held[..]].concat();
+        held.extend(resumption.then(|| self.resumption.clone()));
+        held.extend(exporter.then(|| self.exporter.clone()));
+        held
     }
 
     /// `TLS-Exporter(label, context, len)` (Section 7.5), with the secret it comes of.
@@ -746,9 +825,11 @@ impl HandshakeDevice for Device {
     }
 
     fn release(&self, handle: DeviceHandle) {
-        let mut state = self.0.lock().unwrap();
-        state.keys.remove(&handle.0);
-        state.secrets.remove(&handle.0);
+        in_wiped_frame::<DEVICE_WIPED_WORDS, _>(|| {
+            let mut state = self.0.lock().unwrap();
+            state.keys.remove(&handle.0);
+            state.secrets.remove(&handle.0);
+        })
     }
 }
 
@@ -892,8 +973,16 @@ fn take<E: Endpoint>(
             let wrote = flush(end);
             out.extend_from_slice(&wrote);
             if result != Ok(Status::WantsRead) || !wrote.is_empty() {
-                let (fed, gave, stack) = (fed.take(), Vec::new(), scan.buf.clone());
-                events.push(Event { client, call: Call::Process, fed, wrote, gave, stack });
+                events.push(Event {
+                    client,
+                    call: Call::Process,
+                    fed: fed.take(),
+                    wrote,
+                    gave: Vec::new(),
+                    stack: scan.buf.clone(),
+                    image: memory_image(&*end),
+                    failed: result.is_err(),
+                });
             }
             let Ok(status) = result else {
                 assert!(fails && input.is_empty(), "a connection that fails");
@@ -906,14 +995,15 @@ fn take<E: Endpoint>(
                     // The last of them gives nothing, and is a call as the others are.
                     loop {
                         let taken = scan.run(|| end.recv_out(&mut data));
-                        let (wrote, gave, stack) = (Vec::new(), Vec::new(), scan.buf.clone());
                         events.push(Event {
                             client,
                             call: Call::Recv,
                             fed: None,
-                            wrote,
-                            gave,
-                            stack,
+                            wrote: Vec::new(),
+                            gave: Vec::new(),
+                            stack: scan.buf.clone(),
+                            image: memory_image(&*end),
+                            failed: false,
                         });
                         if taken == 0 {
                             break;
@@ -949,7 +1039,8 @@ struct Phase<'c> {
     /// The client's key shares, and the one it sends after a HelloRetryRequest.
     shares: &'c [Share],
     retry_share: Option<&'c Share>,
-    /// Whether the two ends have a device derive their secrets.
+    /// Whether the two ends have a device derive their secrets. The client then takes no
+    /// tickets, and keeps no resumption secret.
     device: bool,
     /// Whether the client's Finished is changed on its way, which ends the connection.
     fails: bool,
@@ -1098,7 +1189,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
 
     // Of each run: its phases' events, what each is reported as, its secrets and what is
     // public of it.
-    let mut runs: Vec<(Vec<Step>, Values, Vec<Vec<u8>>)> = Vec::new();
+    let mut runs: Vec<Run> = Vec::new();
     // A signature's encoding is of one length or another by its value, and a run whose
     // messages are not of the lengths the first's were is made again over other secrets:
     // the two stacks are compared, and a length is no secret.
@@ -1111,6 +1202,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
         let mut values = credentials.values.clone();
         values.push(("ticket key".into(), ticket_key.clone()));
         let (mut public, mut steps) = (Vec::new(), Vec::new());
+        let mut images: Vec<Image> = Vec::new();
         for phase in &phases {
             let seed_of = |who: &str| -> [u8; CONNECTION_SEED_LEN] {
                 let label = format!("{suite_name} {} {who} {attempt}", phase.name);
@@ -1136,39 +1228,44 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
             };
             scrub();
 
-            // The client, made.
-            let made = match phase.resumes {
-                None => {
-                    let made = scan.run(|| {
-                        ClientConnection::new(phase.client, lend(&client_buffers), &mut *client_rng)
-                    });
-                    made_by.push((Call::New, scan.buf.clone()));
-                    made
-                }
-                Some(session) => {
-                    let record = &sessions[session];
-                    // SAFETY: a live allocation that nothing else borrows, and that
-                    // outlives the connection.
-                    let kept = unsafe { &mut (&mut *session_in)[..record.len()] };
-                    kept.copy_from_slice(record);
-                    let kept = &*kept;
-                    let session = scan.run(|| ClientSession::from_bytes(kept)).unwrap();
-                    made_by.push((Call::Session, scan.buf.clone()));
-                    let made = scan.run(|| {
-                        let buffers = lend(&client_buffers);
-                        ClientConnection::new_resuming(
-                            phase.client, buffers, &mut *client_rng, &session,
-                        )
-                    });
-                    made_by.push((Call::NewResuming, scan.buf.clone()));
-                    made
-                }
+            // The client, made: once for the stack it leaves, and once more from the same
+            // draws for the connection that is used, built where it stays over a painted
+            // stack. What a connection never writes of itself is then the paint or what its
+            // own making left there, and not what this program had where it was built.
+            let session = phase.resumes.map(|session| {
+                let record = &sessions[session];
+                // SAFETY: a live allocation that nothing else borrows, and that outlives
+                // the connection.
+                let kept = unsafe { &mut (&mut *session_in)[..record.len()] };
+                kept.copy_from_slice(record);
+                let kept = &*kept;
+                let session = scan.run(|| ClientSession::from_bytes(kept)).unwrap();
+                made_by.push((Call::Session, scan.buf.clone()));
+                session
+            });
+            let make = |rng: &mut FixedSeedRNG<[u8; CONNECTION_SEED_LEN]>| match &session {
+                None => ClientConnection::new(phase.client, lend(&client_buffers), rng),
+                Some(session) => ClientConnection::new_resuming(
+                    phase.client,
+                    lend(&client_buffers),
+                    rng,
+                    session,
+                ),
             };
-            *client_slot = Some(made.unwrap());
-            *server_slot =
-                Some(ServerConnection::new(phase.server, lend(&server_buffers)).unwrap());
+            let made = scan.run(|| make(&mut client_rng));
+            let call = if session.is_some() { Call::NewResuming } else { Call::New };
+            made_by.push((call, scan.buf.clone()));
+            drop(made.unwrap());
+            client_device.reset(&seed_of("client's device"));
+            *client_rng = FixedSeedRNG::new(seed);
+            scan.placed(|| *client_slot = Some(make(&mut client_rng).unwrap()));
+            scan.placed(|| {
+                let made = ServerConnection::new(phase.server, lend(&server_buffers));
+                *server_slot = Some(made.unwrap());
+            });
             let client = (*client_slot).as_mut().unwrap();
             let server = (*server_slot).as_mut().unwrap();
+            let made_images = [memory_image(&*client), memory_image(&*server)];
             let mut to_server = flush(client);
             let mut events: Vec<Event> = made_by
                 .into_iter()
@@ -1179,17 +1276,22 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                     wrote: Vec::new(),
                     gave: Vec::new(),
                     stack,
+                    image: Vec::new(),
+                    failed: false,
                 })
                 .collect();
             events.last_mut().unwrap().wrote = to_server.clone();
-            let called = |scan: &Scan, client: bool, call: Call, wrote: &[u8]| Event {
-                client,
-                call,
-                fed: None,
-                wrote: wrote.to_vec(),
-                gave: Vec::new(),
-                stack: scan.buf.clone(),
-            };
+            let called =
+                |scan: &Scan, image: Vec<u8>, client: bool, call: Call, wrote: &[u8]| Event {
+                    client,
+                    call,
+                    fed: None,
+                    wrote: wrote.to_vec(),
+                    gave: Vec::new(),
+                    stack: scan.buf.clone(),
+                    image,
+                    failed: false,
+                };
 
             if phase.fails {
                 // The server's `process` of a Finished whose record does not open, and the
@@ -1254,6 +1356,8 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                                     wrote: Vec::new(),
                                     gave: out[..n].to_vec(),
                                     stack: scan.buf.clone(),
+                                    image: memory_image(&*client),
+                                    failed: false,
                                 });
                             },
                         );
@@ -1267,7 +1371,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                 // A key update that asks for the server's: both keys of both ends.
                 scan.run(|| client.update_keys(KeyUpdate::Requested)).unwrap();
                 let wrote = flush(client);
-                events.push(called(scan, true, Call::UpdateKeys, &wrote));
+                events.push(called(scan, memory_image(&*client), true, Call::UpdateKeys, &wrote));
                 exchange(scan, &mut events, client, server, wrote);
 
                 // An exported key of each end.
@@ -1299,6 +1403,12 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                         wrote: Vec::new(),
                         gave: exported.ref_to_bytes().to_vec(),
                         stack: scan.buf.clone(),
+                        image: if is_client {
+                            memory_image(&*client)
+                        } else {
+                            memory_image(&*server)
+                        },
+                        failed: false,
                     });
                 }
 
@@ -1340,7 +1450,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                 // A key update of the server's, which asks for none.
                 scan.run(|| server.update_keys(KeyUpdate::NotRequested)).unwrap();
                 let wrote = flush(server);
-                events.push(called(scan, false, Call::UpdateKeys, &wrote));
+                events.push(called(scan, memory_image(&*server), false, Call::UpdateKeys, &wrote));
                 deliver(scan, &mut events, client, server, false, &wrote);
 
                 // A request for the client's certificate, which it has none of.
@@ -1352,7 +1462,13 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                 })
                 .unwrap();
                 let wrote = flush(server);
-                events.push(called(scan, false, Call::RequestAuthentication, &wrote));
+                events.push(called(
+                    scan,
+                    memory_image(&*server),
+                    false,
+                    Call::RequestAuthentication,
+                    &wrote,
+                ));
                 deliver(scan, &mut events, client, server, false, &wrote);
                 assert_eq!(server.client_authentication(), Some(ClientAuthentication::Declined));
 
@@ -1389,13 +1505,17 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                                 data.to_vec(),
                             ));
                         }
-                        events.push(called(scan, from_client, call, &wrote));
+                        let image = if from_client {
+                            memory_image(&*client)
+                        } else {
+                            memory_image(&*server)
+                        };
+                        events.push(called(scan, image, from_client, call, &wrote));
                         deliver(scan, &mut events, client, server, from_client, &wrote);
                     }
                 }
             }
-            *client_slot = None;
-            *server_slot = None;
+            let dropped_images = [dropped(&mut *client_slot), dropped(&mut *server_slot)];
 
             // What the connection's secrets were, from what went over the wire.
             let secret_for = |group: NamedGroup, server_share: &[u8], retried: bool| {
@@ -1417,15 +1537,55 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
                 (agreed(share.group, draw, server_share), (share.private)(draw))
             };
             let psk = phase.resumes.map(|session| session_keys[session].clone());
+            let psk_of_phase = psk.clone();
             let mut shadow = Shadow::<K, KEY_LEN>::new(Kdf::of(hash), phase.name, psk, &secret_for);
             let mut names: Vec<(String, String, Values)> = Vec::new();
+            // A client as it is made holds its key shares and the key of the session it
+            // offers, and a server nothing.
+            let mut offered = psk_of_phase.clone().into_iter().collect::<Vec<_>>();
+            let mut at = SHARES_AT;
+            for share in phase.shares.iter().filter(|_| !phase.device) {
+                offered.extend(
+                    (share.private)(&seed[at..at + share.draw_len]).into_iter().map(|v| v.1),
+                );
+                at += share.draw_len;
+            }
+            let in_phase = |what: &str| format!("{suite_name}, {}: {what}", phase.name);
+            let [client_made, server_made] = made_images;
+            images.push((in_phase("the client as it is made"), client_made, offered));
+            images.push((in_phase("the server as it is made"), server_made, Vec::new()));
+            let (mut ended, mut closed, mut server_connected) = ([false; 2], [false; 2], false);
             for event in &events {
                 let (kind, record_values) = shadow.follow(event);
                 let before = names.iter().filter(|(k, _, _)| *k == kind).count();
                 let name =
                     if before > 0 { format!("{kind} ({})", before + 1) } else { kind.clone() };
+                // Once the client's Finished has gone, or come, an end holds the secrets its
+                // records are under and those of [`Shadow::held`], and nothing once it has
+                // failed.
+                let end = usize::from(!event.client);
+                ended[end] |= event.failed;
+                closed[end] |= event.call == Call::Close;
+                server_connected |= !event.client && kind == "server, process, of Finished";
+                let connected =
+                    if event.client { !shadow.resumption.is_empty() } else { server_connected };
+                if !event.image.is_empty() && (connected || ended[end]) {
+                    let held = if ended[end] {
+                        Vec::new()
+                    } else {
+                        shadow.held(event.client && !phase.device, !closed[end])
+                    };
+                    images.push((
+                        in_phase(&format!("{name}, the connection")),
+                        event.image.clone(),
+                        held,
+                    ));
+                }
                 names.push((kind, name, record_values));
             }
+            let [client_dropped, server_dropped] = dropped_images;
+            images.push((in_phase("the client, dropped"), client_dropped, Vec::new()));
+            images.push((in_phase("the server, dropped"), server_dropped, Vec::new()));
             assert!(!shadow.resumption.is_empty(), "no client Finished was read");
             session_keys.extend(shadow.ticket_psks);
             values.extend(shadow.values);
@@ -1437,7 +1597,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
         }
         let lens = |public: &[Vec<u8>]| public.iter().map(Vec::len).collect::<Vec<_>>();
         if runs.first().is_none_or(|first| lens(&first.2) == lens(&public)) {
-            runs.push((steps, values, public));
+            runs.push((steps, values, public, images));
         }
     }
 
@@ -1446,7 +1606,7 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
     for step in 0..runs[0].0.len() {
         let name = &runs[0].0[step].name;
         assert_eq!(*name, runs[1].0[step].name, "the two runs are not the same steps");
-        for (steps, values, _) in &runs {
+        for (steps, values, _, _) in &runs {
             let step = &steps[step];
             let of_record =
                 |value: &Vec<u8>| step.record_values.iter().any(|(_, held)| held == value);
@@ -1464,5 +1624,15 @@ pub(crate) fn connections<K, const KEY_LEN: usize>(
         }
         scan.before.copy_from_slice(&runs[0].0[step].stack);
         scan.same(name, &public_before, &public);
+    }
+    for (_, values, _, images) in &runs {
+        for (name, image, held) in images {
+            scan.holds(name, image, values, held);
+        }
+    }
+    assert_eq!(runs[0].3.len(), runs[1].3.len(), "the two runs are not the same images");
+    for ((name, before, held_before), (_, image, held)) in runs[0].3.iter().zip(&runs[1].3) {
+        let values = [&runs[0].1, &runs[1].1];
+        scan.same_memory(name, before, image, held_before, held, values, &public_before, &public);
     }
 }

@@ -3,6 +3,7 @@
 
 use crate::BlockCipherKey;
 use crate::aes::hazmat::{AES128Internal, AES192Internal, AES256Internal};
+use crate::modes::{CMAC, CTR, GCM, KW_INV};
 
 /// An AES-128 key for the mode `M`: 16 bytes of material, expanded once to a 10-round schedule.
 ///
@@ -82,3 +83,20 @@ pub type AES192Key<M> = BlockCipherKey<AES192Internal, M>;
 /// [`AES128Key`].
 #[allow(non_camel_case_types)]
 pub type AES256Key<M> = BlockCipherKey<AES256Internal, M>;
+
+// No padding in a key under a mode of each kind of state: the permutation alone, with GCM's
+// hash subkey, with CMAC's subkeys and as the inverse cipher.
+const _: () = {
+    let () = AES128Key::<CTR>::NO_PADDING;
+    let () = AES128Key::<GCM>::NO_PADDING;
+    let () = AES128Key::<CMAC>::NO_PADDING;
+    let () = AES128Key::<KW_INV>::NO_PADDING;
+    let () = AES192Key::<CTR>::NO_PADDING;
+    let () = AES192Key::<GCM>::NO_PADDING;
+    let () = AES192Key::<CMAC>::NO_PADDING;
+    let () = AES192Key::<KW_INV>::NO_PADDING;
+    let () = AES256Key::<CTR>::NO_PADDING;
+    let () = AES256Key::<GCM>::NO_PADDING;
+    let () = AES256Key::<CMAC>::NO_PADDING;
+    let () = AES256Key::<KW_INV>::NO_PADDING;
+};

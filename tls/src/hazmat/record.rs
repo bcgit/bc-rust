@@ -34,17 +34,41 @@ pub const NONCE_LEN: usize = 12;
 /// The length of their tag.
 pub const TAG_LEN: usize = 16;
 
-/// One direction's write state: the IV and the sequence number (Section 5.3).
+/// One direction's write state: the IV and the sequence number (Section 5.3). The number is
+/// held as its bytes, so that the struct has alignment 1 and no padding, of its own or
+/// after a key of alignment 4 in a [`RecordSealer`] or [`RecordOpener`]: padding is not
+/// written when a value is made, and carries what its memory held before into every copy.
 struct Sequence {
     iv: Secret<[u8; NONCE_LEN]>,
-    number: u64,
+    number: [u8; 8],
 }
+
+/// The size of the field `_` borrows from an `S`, for an assertion that names every field.
+// rustc 1.88 does not count a use from a `const _` item as one.
+#[allow(dead_code)]
+const fn field<S, T>(_: fn(&S) -> &T) -> usize {
+    size_of::<T>()
+}
+
+const _: () = assert!(
+    align_of::<Sequence>() == 1
+        && size_of::<Sequence>() == field(|s: &Sequence| &s.iv) + field(|s: &Sequence| &s.number),
+    "Sequence has padding"
+);
 
 impl Sequence {
     fn new(iv: &[u8; NONCE_LEN]) -> Self {
-        let mut sequence = Sequence { iv: Secret::new(), number: 0 };
+        let mut sequence = Sequence { iv: Secret::new(), number: [0; 8] };
         sequence.iv.copy_from_slice(iv);
         sequence
+    }
+
+    fn number(&self) -> u64 {
+        u64::from_ne_bytes(self.number)
+    }
+
+    fn set_number(&mut self, number: u64) {
+        self.number = number.to_ne_bytes();
     }
 
     /// The nonce of the next record: "The 64-bit record sequence number is encoded in
@@ -57,11 +81,11 @@ impl Sequence {
     ///
     /// Written to `nonce`, which its caller wipes: the first nonce under a key is the IV.
     fn nonce(&self, nonce: &mut Secret<[u8; NONCE_LEN]>) -> Result<(), TLSError> {
-        if self.number == u64::MAX {
+        if self.number() == u64::MAX {
             return Err(TLSError::SequenceExhausted);
         }
         nonce.copy_from_slice(&*self.iv);
-        for (byte, sequence) in nonce[NONCE_LEN - 8..].iter_mut().zip(self.number.to_be_bytes()) {
+        for (byte, sequence) in nonce[NONCE_LEN - 8..].iter_mut().zip(self.number().to_be_bytes()) {
             *byte ^= sequence;
         }
         Ok(())
@@ -88,6 +112,14 @@ pub struct RecordSealer<K> {
 }
 
 impl<K> RecordSealer<K> {
+    /// That this type has no padding of its own: `suite` evaluates it for each suite's key.
+    // rustc 1.88 does not count a use from a `const _` item as one.
+    #[allow(dead_code)]
+    pub(crate) const NO_PADDING: () = assert!(
+        size_of::<Self>() == field(|s: &Self| &s.key) + field(|s: &Self| &s.sequence),
+        "a record's sealer or opener has padding"
+    );
+
     /// A sealer under a traffic secret's key and IV (Section 7.3), at sequence number 0.
     /// The IV is copied, and the copy wiped when the sealer is dropped.
     pub fn new(key: K, iv: &[u8; NONCE_LEN]) -> Self {
@@ -96,7 +128,7 @@ impl<K> RecordSealer<K> {
 
     /// The number of records sealed under the key, for the limit of Section 5.5.
     pub fn records_sealed(&self) -> u64 {
-        self.sequence.number
+        self.sequence.number()
     }
 
     /// The length of the record [`seal_out`](Self::seal_out) writes for a content and a
@@ -158,7 +190,7 @@ impl<K> RecordSealer<K> {
         match self.key.encrypt_detached_inplace_nonce(&nonce, &header, inner) {
             Ok((_, tag)) => {
                 out_tag.copy_from_slice(&tag);
-                self.sequence.number += 1;
+                self.sequence.set_number(self.sequence.number() + 1);
                 Ok(required)
             }
             Err(_) => {
@@ -176,6 +208,14 @@ pub struct RecordOpener<K> {
 }
 
 impl<K> RecordOpener<K> {
+    /// That this type has no padding of its own: `suite` evaluates it for each suite's key.
+    // rustc 1.88 does not count a use from a `const _` item as one.
+    #[allow(dead_code)]
+    pub(crate) const NO_PADDING: () = assert!(
+        size_of::<Self>() == field(|s: &Self| &s.key) + field(|s: &Self| &s.sequence),
+        "a record's sealer or opener has padding"
+    );
+
     /// An opener under a traffic secret's key and IV (Section 7.3), at sequence number 0.
     /// The IV is copied, and the copy wiped when the opener is dropped.
     pub fn new(key: K, iv: &[u8; NONCE_LEN]) -> Self {
@@ -184,7 +224,7 @@ impl<K> RecordOpener<K> {
 
     /// The number of records opened under the key.
     pub fn records_opened(&self) -> u64 {
-        self.sequence.number
+        self.sequence.number()
     }
 
     /// Opens `record`, one whole `TLSCiphertext` record, where it is, and returns the type
@@ -250,7 +290,7 @@ impl<K> RecordOpener<K> {
         self.key
             .decrypt_detached_inplace(&nonce, aad, inner, tag)
             .map_err(|_| TLSError::BadRecordMAC)?;
-        self.sequence.number += 1;
+        self.sequence.set_number(self.sequence.number() + 1);
         if inner_len > MAX_FRAGMENT_LEN + 1 {
             return Err(TLSError::RecordOverflow);
         }
@@ -304,15 +344,15 @@ mod tests {
         let mut nonce = Secret::<[u8; NONCE_LEN]>::new();
         assert_eq!(sequence.nonce(&mut nonce), Ok(()));
         assert_eq!(*nonce, iv);
-        sequence.number = 0x0102_0304_0506_0708;
+        sequence.set_number(0x0102_0304_0506_0708);
         assert_eq!(sequence.nonce(&mut nonce), Ok(()));
         assert_eq!(
             *nonce,
             [0x10, 0x11, 0x12, 0x13, 0x15, 0x17, 0x15, 0x13, 0x1D, 0x1F, 0x1D, 0x13]
         );
-        sequence.number = u64::MAX - 1;
+        sequence.set_number(u64::MAX - 1);
         assert!(sequence.nonce(&mut nonce).is_ok());
-        sequence.number = u64::MAX;
+        sequence.set_number(u64::MAX);
         assert_eq!(sequence.nonce(&mut nonce), Err(TLSError::SequenceExhausted));
     }
 
@@ -356,7 +396,7 @@ mod tests {
     #[test]
     fn a_key_out_of_sequence_numbers_protects_nothing() {
         let mut sealer = RecordSealer::new(NoKey, &[0; NONCE_LEN]);
-        sealer.sequence.number = u64::MAX;
+        sealer.sequence.set_number(u64::MAX);
         let mut out = [0u8; 64];
         assert_eq!(
             sealer.seal_out(ContentType::ApplicationData, b"data", 0, &mut out),
@@ -364,7 +404,7 @@ mod tests {
         );
         assert_eq!(out, [0u8; 64]);
         let mut opener = RecordOpener::new(NoKey, &[0; NONCE_LEN]);
-        opener.sequence.number = u64::MAX;
+        opener.sequence.set_number(u64::MAX);
         let mut record =
             [23, 3, 3, 0, 17, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
         assert_eq!(opener.open_inplace(&mut record), Err(TLSError::SequenceExhausted));

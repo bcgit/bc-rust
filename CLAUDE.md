@@ -570,15 +570,23 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `process`, where a compiler can save a register the AEAD left a value in (rustc 1.88 on arm64
   did), under a Finished and under a flight it starts. Each connection goes on to a key update by
   the server, a request for the client's certificate, application data and closure each way, and
-  one handshake fails. Any difference between the two runs fails. arm64 has run the check with
-  the `process` wipe, at its size and at none, and not with the rows or the two wipes after it.
+  one handshake fails. Any difference between the two runs fails. The memory of each connection is searched as well,
+  as it is made, after each call from the end of its handshake on, once it has failed or closed and
+  after its drop, for a secret it no longer holds or holds twice, and the two runs' images are
+  compared outside what the connection holds and what is public (an address of the harness's heap
+  is reported on a `left` line, not failed). Not looked at: a connection
+  between its making and the end of its handshake, and the buffers it was lent. On x86-64 the job
+  runs under the root `Cargo.toml`'s `rust-version` as well as stable, since what an assignment of
+  `None` writes is the compiler's (`suite::forget`); arm64 runs under stable alone, and the check
+  as it is now has not been run there under either compiler.
   The x25519, X25519MLKEM768 and ML-KEM groups' wipes are of `tls`'s own frames, X25519 and ML-KEM
   wiping their own. Re-measure
   the `*_STACK_WORDS` of `tls/src/group.rs` and `tls/src/suite.rs`, `PROCESS_STACK_WORDS` and
-  `START_FLIGHT_STACK_WORDS` in `tls/src/connection.rs` (the wipes under `process` with it at 0), `NEW_STACK_WORDS` and
-  `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS` and `TICKET_STACK_WORDS` in
-  `tls/src/server.rs`
-  and `SESSION_STACK_WORDS` in `tls/src/resumption.rs`.
+  `START_FLIGHT_STACK_WORDS` in `tls/src/connection.rs` (the wipes under `process` with it at 0), `NEW_STACK_WORDS`, `PSK_STACK_WORDS` and
+  `SESSION_OUT_STACK_WORDS` in `tls/src/client.rs`, `CLIENT_HELLO_STACK_WORDS`, `RESUMPTION_STACK_WORDS` and `TICKET_STACK_WORDS` in
+  `tls/src/server.rs`,
+  `SESSION_STACK_WORDS` in `tls/src/resumption.rs` and `WITH_PSK_STACK_WORDS` in
+  `tls/src/hazmat/key_schedule.rs`.
 - `publish_doc_benches_to_ghpages.yaml`: builds rustdoc and runs `quality_stats.sh`; on `main` it also
   publishes docs and code stats to GitHub Pages (`https://bcgit.github.io/bc-rust/`). Its bench step is
   commented out because the benches are too slow on the hosted runner, so benchmark figures come from a
@@ -620,7 +628,7 @@ The gitea origin has its own copies of the sixteen pull-request checks under `.g
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml`, `symmetric-stack.yml`,
 `tls-stack.yml` and `mlkem-stack.yml` run on
-x86-64 only, there being no arm64 runner; and the test job takes its vectors from the runner's read-only
+x86-64 only, there being no arm64 runner (`tls-stack.yml` under both toolchains there too); and the test job takes its vectors from the runner's read-only
 `/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
 both the same way, each naming them by the two variables. The test job builds no OpenSSL, and
 fails before the tests unless `BC_OPENSSL` in the runner's environment, or `openssl` on its path,

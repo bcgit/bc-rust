@@ -3,6 +3,7 @@
 
 use crate::BlockCipherKey;
 use crate::aria::hazmat::{ARIA128Internal, ARIA192Internal, ARIA256Internal};
+use crate::modes::{CMAC, CTR, GCM, KW_INV};
 
 /// An ARIA-128 key for the mode `M`: 16 bytes of material, expanded to a 12-round schedule.
 ///
@@ -48,3 +49,20 @@ pub type ARIA192Key<M> = BlockCipherKey<ARIA192Internal, M>;
 /// An ARIA-256 key for the mode `M`: 32 bytes of material, expanded to a 16-round schedule. See [`ARIA128Key`].
 #[allow(non_camel_case_types)]
 pub type ARIA256Key<M> = BlockCipherKey<ARIA256Internal, M>;
+
+// No padding in a key under a mode of each kind of state: the permutation alone, with GCM's
+// hash subkey, with CMAC's subkeys and as the inverse cipher.
+const _: () = {
+    let () = ARIA128Key::<CTR>::NO_PADDING;
+    let () = ARIA128Key::<GCM>::NO_PADDING;
+    let () = ARIA128Key::<CMAC>::NO_PADDING;
+    let () = ARIA128Key::<KW_INV>::NO_PADDING;
+    let () = ARIA192Key::<CTR>::NO_PADDING;
+    let () = ARIA192Key::<GCM>::NO_PADDING;
+    let () = ARIA192Key::<CMAC>::NO_PADDING;
+    let () = ARIA192Key::<KW_INV>::NO_PADDING;
+    let () = ARIA256Key::<CTR>::NO_PADDING;
+    let () = ARIA256Key::<GCM>::NO_PADDING;
+    let () = ARIA256Key::<CMAC>::NO_PADDING;
+    let () = ARIA256Key::<KW_INV>::NO_PADDING;
+};

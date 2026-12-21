@@ -3,7 +3,7 @@
 
 use crate::errors::KeyMaterialError;
 use crate::hazmat::do_hazardous_operations;
-use crate::key_material::{KeyMaterialTrait, KeyType};
+use crate::key_material::{KeyMaterialTrait, KeyType, field};
 use crate::security_strength::SecurityStrength;
 use bouncycastle_utils::{max, min};
 
@@ -26,14 +26,6 @@ const CREDIT_PAD: usize = {
     let (len, align) = (size_of::<SecurityStrength>(), align_of::<usize>());
     (align - len % align) % align
 };
-
-/// The size of the field `_` borrows from an `S`. The assertion below sums one call for each
-/// field, so that a field left out, the pad removed and a pad too short each fail to compile.
-// rustc 1.88 does not count a call from a `const _` item as a use.
-#[allow(dead_code)]
-const fn field<S, T>(_: fn(&S) -> &T) -> usize {
-    size_of::<T>()
-}
 
 const _: () = assert!(
     size_of::<KDFCredit>()

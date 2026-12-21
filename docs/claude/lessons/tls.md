@@ -42,8 +42,9 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
   (`PROCESS_STACK_WORDS`), and nothing is allowed to differ. The wipe is sized by the residue
   measured, not by the frames: a driver's `handle` frame alone is deeper. What it covers is
   not only public: beside the transcript-hash byte the harness once allowed, a resuming
-  client's `step` leaves bytes of the resumption PSK there on x86-64 under all three
-  compilers, read out of the payload of `reading`, a `None`, by `self.reading.take()`.
+  client's `step` left bytes of the resumption PSK there on x86-64 under all three
+  compilers, read out of the payload of `reading`, a `None`, by `self.reading.take()`,
+  until that payload stopped holding them (the next but one point).
 - **A wipe hides what the wipes around it leave.** One above masks those below: re-measure
   `CLIENT_HELLO_STACK_WORDS` and the `suite.rs` and `group.rs` sizes with
   `PROCESS_STACK_WORDS` at 0. One that follows masks one that is missing: the finished key
@@ -55,6 +56,60 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
   of a run under four bytes whether it is a piece of what is public.
   The ML-KEM `*_STACK_WORDS` in `tls/src/group.rs` are of `tls`'s own frames, ML-KEM wiping
   its own: what sizes them is a share built by value, whose key is copied on the way out.
+- **A secret moved out of a connection stays in it, and a `None` is not a clearing.**
+  `Option::take` and a by-value `into_*` left the Handshake Secret, the Main Secret, the
+  first client application traffic secret and a client's offered PSK in their vacated
+  slots until the connection's memory was reused: a `None`'s drop clears nothing. So a
+  secret is used where it lies and then dropped there (`suite::forget`, the by-reference
+  `main_secret` and `next_generation`). Assigning `None` is not a clearing either: the
+  compiler may write a payload with the tag, out of a temporary it never filled, which is
+  the stack as it lay (rustc 1.88 wrote the secret just derived that way, and out of line
+  still writes its own frame or red zone). `forget` therefore wipes the stack below it and
+  assigns in a frame of its own there; every `None` over a secret, the keys, an offer or
+  a key share goes through it. A register is out of a wipe's reach: nightly wrote a
+  `None` `Option<SignatureScheme>` with a caller's `rbp` for its payload, eight bits of
+  the Poly1305 accumulator of the record just opened, so the client's `own_scheme` is a
+  code point with 0 for none, every byte of it written. Any small `Option` in a
+  connection can do the same; the image comparison is what says none does. Padding is
+  the third way in: `KeyMaterial` had five bytes of it, which carried octets of the Main
+  or Early Secret into a slot with every copy, until it had none (a length held as bytes,
+  asserted), and an `Option<TLSError>` kept its caller's result slot, so a connection
+  records its error as `error::Failure`, every byte written. A block cipher key
+  has zero bytes after its strength, which fill a state of alignment 4 or less
+  (Camellia's is 8, and keeps four bytes of padding). And what a value never writes of itself is the stack it was built
+  over: a resuming client's `reading`, a `None`, held words of the PSK from the key's
+  making until the connection was dropped (`PSK_STACK_WORDS`, a wipe before the
+  connection is built, not after). The same holds of a value built in a frame and moved
+  in: the connection's keys, all `None`, brought a byte of whatever that frame held in
+  each `None`, and inlined into a match over the suites the constructors became one run
+  of stores over every suite's layout, one from a register another arm sets (rustc 1.100
+  and nightly; the unpadded `KeyMaterial` moved the bytes to where they showed). Taking
+  the slot as `&mut` does not make the construction in place: the keys are still put
+  together in a frame and copied whole, every suite's at the largest's size (a ChaCha20
+  suite's 664 bytes inside a 1094-byte copy), so `Keys::new_in` overwrites the stack
+  below it and makes them in a frame of its own there, and a server opens its ticket in
+  a wiped frame before it (`RESUMPTION_STACK_WORDS`; rustc 1.88 left twelve bytes of the
+  PSK in a resumed server's keys). Read the assembly for where a value is built, on
+  each compiler, and run the check with `MARGIN_WORDS` at 0: the margin hid this one.
+  Of these fixes the x86-64 check fails, with the margin at 0 under rustc 1.88, without
+  both of those two wipes and passes with either, and fails under nightly alone
+  without `own_scheme`; no row of it fails without the unpadded `KeyMaterial` and
+  block cipher key, `Failure`, `forget` and `forget_within` at any of their sites, or
+  the keys' `update_read` and `update_write` in place. The first three are held by
+  their const assertions and tests, the rest by nothing but the code.
+- **The harness's image checks, and what they do not see.** `Scan::holds` searches each
+  connection's memory for a secret it no longer holds or holds twice, and
+  `Scan::same_memory` compares the two runs' images byte for byte outside what is held
+  and what is public, which needs no name and so reaches a vacated payload and a padding
+  byte. Both ends are built in place over paint, a connection moved into its slot
+  carrying the caller's stack with it, which is the caller's. Images are taken as a
+  connection is made, after each call from the end of its handshake on, and after it
+  fails, closes and drops: not after the calls within a handshake, where the held set is
+  not stated, and not of the buffers it was lent. A held set that is too wide hides a
+  secret that should have gone: the resumption secret is a client's alone, and the
+  exporter secret is out of it at the end's `close`. A connection closed in both
+  directions keeps its traffic secrets until it is dropped; only the exporter secret goes
+  at `close`.
 - **An interoperation test that prints "skipped" passes, and cargo hides the print.** The OpenSSL
   tests fail without it ([testing guide](../../../.claude/guides/testing.md)), the post-quantum
   ones under 3.5. Set `BC_OPENSSL`: without it a run takes the system's `openssl`. The gitea

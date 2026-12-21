@@ -17,6 +17,8 @@ use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::Algorithm;
 use bouncycastle_utils::secret::Secret;
 
+use crate::framework::field;
+
 /// One counter value per keystream block: RFC 8439 Sec 2.3, "Word 12 is a block counter".
 const BLOCK_LIMIT: u64 = 1 << 32;
 
@@ -28,7 +30,21 @@ pub(in crate::chacha20) struct ChaCha20KeyState {
     key: Secret<[u32; 8]>,
     /// The strength of the material the key was made from, capped at ChaCha20's.
     pub(in crate::chacha20) strength: SecurityStrength,
+    /// Zero bytes where the layout would have padding, which is not written when a key is
+    /// made and so carries what its memory held before into every copy.
+    _pad: [u8; STRENGTH_PAD],
 }
+
+/// What fills [`ChaCha20KeyState`] out to the alignment of its words after `strength`.
+const STRENGTH_PAD: usize = align_of::<u32>() - size_of::<SecurityStrength>();
+
+const _: () = assert!(
+    size_of::<ChaCha20KeyState>()
+        == field(|s: &ChaCha20KeyState| &s.key)
+            + field(|s: &ChaCha20KeyState| &s.strength)
+            + field(|s: &ChaCha20KeyState| &s._pad),
+    "ChaCha20KeyState has padding"
+);
 
 // `Secret`'s equality: every byte is inspected, so the time taken does not say where two keys
 // differ. The strength takes no part: two keys with the same words are the same key.
@@ -71,7 +87,7 @@ impl ChaCha20KeyState {
             key.security_strength(),
             ChaCha20KeyStream::MAX_SECURITY_STRENGTH,
         );
-        Ok(Self { key: words, strength })
+        Ok(Self { key: words, strength, _pad: [0; STRENGTH_PAD] })
     }
 }
 

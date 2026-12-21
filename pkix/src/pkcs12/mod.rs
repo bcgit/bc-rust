@@ -106,7 +106,7 @@
 //!
 //! | Type | Bytes |
 //! | --- | --- |
-//! | `PKCS12Password` | 416 |
+//! | `PKCS12Password` | 408 |
 //! | `PFX` | 240 |
 //! | `SafeBag` | 168 |
 //! | `SafeContentsBuilder`, `PFXBuilder` | 64 |

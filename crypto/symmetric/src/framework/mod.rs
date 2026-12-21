@@ -9,6 +9,7 @@ pub mod padding;
 pub mod stream;
 
 pub use key::BlockCipherKey;
+pub(crate) use key::field;
 
 pub(in crate::framework) mod sealed {
     /// Private supertrait of [`KeyStreamPolicy`](crate::stream::KeyStreamPolicy): only the

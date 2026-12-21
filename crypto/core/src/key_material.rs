@@ -242,7 +242,10 @@ pub trait KeyMaterialTrait: KeyMaterialInternalTrait {
 /// The capacity of the internal buffer can be set at compile-time via the <KEY_LEN> param.
 pub struct KeyMaterial<const KEY_LEN: usize> {
     buf: Secret<[u8; KEY_LEN]>,
-    key_len: Secret<usize>,
+    /// The length, as the bytes of a `usize`: every field then has the alignment of a byte,
+    /// and the struct no padding for any `KEY_LEN`. Padding is not written when a value is
+    /// made, and carries what its memory held before into every copy.
+    key_len: Secret<[u8; size_of::<usize>()]>,
     key_type: KeyType,
     security_strength: SecurityStrength,
     allow_hazardous_operations: bool,
@@ -338,9 +341,22 @@ impl<const KEY_LEN: usize> Default for KeyMaterial<KEY_LEN> {
 // The constructors that fill a key return a copy of the one they built, which is then dropped
 // and so zeroized: a key moved out of the frame it was built in would leave its bytes there.
 impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
+    /// That the layout has no padding, for this `KEY_LEN`.
+    const NO_PADDING: () =
+        assert!(size_of::<Self>() == KEY_LEN + size_of::<usize>() + 3, "KeyMaterial has padding");
+
+    fn len(&self) -> usize {
+        usize::from_ne_bytes(*self.key_len)
+    }
+
+    fn store_len(&mut self, len: usize) {
+        *self.key_len = len.to_ne_bytes();
+    }
+
     /// Creates a new empty instance (key_len = 0, key_type = Zeroized).
     /// If you want a properly populated instance, use [`KeyMaterial::from_rng`].
     pub fn new() -> Self {
+        let () = Self::NO_PADDING;
         Self {
             buf: Secret::new(),
             key_len: Secret::new(),
@@ -439,7 +455,7 @@ impl<const KEY_LEN: usize> KeyMaterial<KEY_LEN> {
 
         let mut key = Self::new();
         key.buf[..other.key_len()].copy_from_slice(other.ref_to_bytes());
-        *key.key_len = other.key_len();
+        key.store_len(other.key_len());
         key.key_type = other.key_type();
         key.security_strength = other.security_strength();
         Ok(key.clone())
@@ -488,7 +504,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
         };
 
         self.buf[..source.len()].copy_from_slice(source);
-        *self.key_len = source.len();
+        self.store_len(source.len());
         self.key_type = new_key_type;
 
         do_hazardous_operations(self, |s| {
@@ -511,7 +527,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
     }
 
     fn ref_to_bytes(&self) -> &[u8] {
-        &self.buf[..*self.key_len]
+        &self.buf[..self.len()]
     }
 
     fn ref_to_bytes_mut(&mut self) -> Result<&mut [u8], KeyMaterialError> {
@@ -526,7 +542,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
     }
 
     fn key_len(&self) -> usize {
-        *self.key_len
+        self.len()
     }
 
     fn set_key_len(&mut self, key_len: usize) -> Result<(), KeyMaterialError> {
@@ -535,7 +551,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
         }
 
         // are we extending the key length, or truncating?
-        if key_len <= *self.key_len {
+        if key_len <= self.len() {
             // truncation is always allowed (not hazardous)
 
             self.security_strength =
@@ -545,14 +561,14 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
                 self.key_type = KeyType::Zeroized;
             }
 
-            *self.key_len = key_len;
+            self.store_len(key_len);
 
             Ok(())
         } else {
             if !self.allow_hazardous_operations {
                 return Err(KeyMaterialError::HazardousOperationNotPermitted);
             }
-            *self.key_len = key_len;
+            self.store_len(key_len);
             Ok(())
         }
     }
@@ -668,8 +684,7 @@ impl<const KEY_LEN: usize> KeyMaterialTrait for KeyMaterial<KEY_LEN> {
     fn truncate(self, into: &mut dyn KeyMaterialTrait) {
         into.zeroize();
 
-        let bytes_to_copy =
-            if *self.key_len > into.capacity() { into.capacity() } else { *self.key_len };
+        let bytes_to_copy = if self.len() > into.capacity() { into.capacity() } else { self.len() };
 
         do_hazardous_operations(into, |into| {
             // copy the bytes
@@ -702,7 +717,7 @@ impl<const KEY_LEN: usize> PartialEq for KeyMaterial<KEY_LEN> {
         if self.key_len != other.key_len {
             return false;
         }
-        ct::ct_eq_bytes(&self.buf[..*self.key_len], &other.buf[..*self.key_len])
+        ct::ct_eq_bytes(&self.buf[..self.len()], &other.buf[..self.len()])
     }
 }
 impl<const KEY_LEN: usize> Eq for KeyMaterial<KEY_LEN> {}
@@ -749,7 +764,10 @@ impl<const KEY_LEN: usize> fmt::Display for KeyMaterial<KEY_LEN> {
         write!(
             f,
             "KeyMaterial<{}>{{ len: {}, key_type: {:?}, security_strength: {:?} }}",
-            KEY_LEN, *self.key_len, self.key_type, self.security_strength
+            KEY_LEN,
+            self.len(),
+            self.key_type,
+            self.security_strength
         )
     }
 }
@@ -761,7 +779,10 @@ impl<const KEY_LEN: usize> fmt::Debug for KeyMaterial<KEY_LEN> {
         write!(
             f,
             "KeyMaterial<{}>{{ len: {}, key_type: {:?}, security_strength: {:?} }}",
-            KEY_LEN, *self.key_len, self.key_type, self.security_strength
+            KEY_LEN,
+            self.len(),
+            self.key_type,
+            self.security_strength
         )
     }
 }
@@ -887,7 +908,43 @@ pub struct KeyMaterialVec {
     key_type: KeyType,
     security_strength: SecurityStrength,
     allow_hazardous_operations: bool,
+    /// Zero bytes where the layout would have padding, which is not written when a value is
+    /// made and so carries what its memory held before into every copy.
+    _pad: [u8; VEC_PAD],
 }
+
+/// What fills [`KeyMaterialVec`] out to its alignment after its three one-byte fields.
+#[cfg(feature = "alloc")]
+const VEC_PAD: usize = (align_of::<usize>() - 3 % align_of::<usize>()) % align_of::<usize>();
+
+/// The size of the field `_` borrows from an `S`. A struct's assertion sums one call for each
+/// of its fields, so that a field left out, a pad removed and a pad too short each fail to
+/// compile.
+// rustc 1.88 does not count a call from a `const _` item as a use.
+#[allow(dead_code)]
+pub(crate) const fn field<S, T>(_: fn(&S) -> &T) -> usize {
+    size_of::<T>()
+}
+
+#[cfg(feature = "alloc")]
+const _: () = assert!(
+    size_of::<KeyMaterialVec>()
+        == field(|s: &KeyMaterialVec| &s.buf)
+            + field(|s: &KeyMaterialVec| &s.key_len)
+            + field(|s: &KeyMaterialVec| &s.key_type)
+            + field(|s: &KeyMaterialVec| &s.security_strength)
+            + field(|s: &KeyMaterialVec| &s.allow_hazardous_operations)
+            + field(|s: &KeyMaterialVec| &s._pad),
+    "KeyMaterialVec has padding"
+);
+
+const _: () = {
+    assert!(align_of::<KeyMaterial<32>>() == 1, "KeyMaterial has padding");
+    let () = KeyMaterial::<16>::NO_PADDING;
+    let () = KeyMaterial::<32>::NO_PADDING;
+    let () = KeyMaterial::<48>::NO_PADDING;
+    let () = KeyMaterial::<64>::NO_PADDING;
+};
 
 /// A clone never carries an open hazardous-operations window, as for [`KeyMaterial`].
 #[cfg(feature = "alloc")]
@@ -901,6 +958,7 @@ impl Clone for KeyMaterialVec {
             key_type: self.key_type,
             security_strength: self.security_strength,
             allow_hazardous_operations: false,
+            _pad: [0; VEC_PAD],
         }
     }
 }
@@ -915,6 +973,7 @@ impl KeyMaterialVec {
             key_type: KeyType::Zeroized,
             security_strength: SecurityStrength::None,
             allow_hazardous_operations: false,
+            _pad: [0; VEC_PAD],
         }
     }
 

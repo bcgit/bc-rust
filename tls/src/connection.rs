@@ -9,6 +9,7 @@ use crate::TLSError;
 use crate::alert::{Alert, AlertDescription};
 use crate::codec::Writer;
 use crate::codepoint::{CipherSuite, HandshakeType};
+use crate::error::Failure;
 use crate::group::SupportedGroup;
 use crate::handshake::messages::Certificate;
 pub use crate::handshake::messages::KeyUpdate;
@@ -18,7 +19,7 @@ use crate::record::{
     ContentType, HEADER_LEN, LEGACY_VERSION, MAX_FRAGMENT_LEN, RecordHeader, read_plaintext,
     write_initial_client_hello_out, write_plaintext_out,
 };
-use crate::suite::Keys;
+use crate::suite::{Keys, forget_within, forget_words};
 use bouncycastle_core::key_material::KeyMaterialTrait;
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::traits::RNG;
@@ -593,7 +594,7 @@ impl<'b> RecordLayer<'b> {
         self.incoming.fill(0);
         self.incoming_len = 0;
         self.unread = None;
-        self.keys = None;
+        forget_within::<{ forget_words(size_of::<Option<Keys>>()) }, _>(&mut self.keys);
     }
 }
 
@@ -952,7 +953,7 @@ pub(crate) struct Connection<'b, D: Driver> {
     pub(crate) driver: D,
     pub(crate) layer: RecordLayer<'b>,
     pub(crate) messages: Reassembly<'b>,
-    failed: Option<TLSError>,
+    failed: Failure,
     peer_closed: bool,
     closed: bool,
     /// The KeyUpdate that is to be sent before the next application data, if one is.
@@ -976,9 +977,7 @@ pub(crate) struct Connection<'b, D: Driver> {
 /// rustc 1.88 on x86-64, 3248 on arm64); what `handle` calls that derives a key wipes its
 /// own. The least the harness passes with, the wipe's margin taken out, is 768 bytes on
 /// x86-64 under rustc 1.88, over 512 and no more than 768 under 1.100, and 512 or less
-/// under 1.97 nightly. On arm64 under 1.88 it fails with none and passes with this, and
-/// the furthest word found ends 800 bytes down: the size is kept over a quarter more than
-/// that until the least is measured there.
+/// under 1.97 nightly. On arm64 nothing is found with none under 1.88 or 1.100.
 const PROCESS_STACK_WORDS: usize = 160;
 
 /// The same after [`Connection::start_flight`]: 960 bytes, the least 768 under rustc 1.88,
@@ -995,7 +994,7 @@ impl<'b, D: Driver> Connection<'b, D> {
             driver,
             layer: RecordLayer::new(buffers.incoming, buffers.outgoing),
             messages: Reassembly::new(buffers.handshake),
-            failed: None,
+            failed: Failure::NONE,
             peer_closed: false,
             closed: false,
             key_update: None,
@@ -1007,7 +1006,7 @@ impl<'b, D: Driver> Connection<'b, D> {
     }
 
     pub(crate) const fn failed(&self) -> Option<TLSError> {
-        self.failed
+        self.failed.get()
     }
 
     /// Ends the connection for an error: its alert, if it has one, goes out once, the
@@ -1019,7 +1018,7 @@ impl<'b, D: Driver> Connection<'b, D> {
             let _ = self.layer.queue_alert(description);
         }
         self.wipe();
-        self.failed = Some(error);
+        self.failed = Failure::of(error);
         error
     }
 
@@ -1031,7 +1030,7 @@ impl<'b, D: Driver> Connection<'b, D> {
     }
 
     pub(crate) fn end_of_input(&mut self) -> Result<(), TLSError> {
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.peer_closed {
@@ -1041,7 +1040,7 @@ impl<'b, D: Driver> Connection<'b, D> {
     }
 
     pub(crate) fn process(&mut self, rng: &mut dyn RNG) -> Result<Status, TLSError> {
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.layer.has_unread() {
@@ -1317,7 +1316,7 @@ impl<'b, D: Driver> Connection<'b, D> {
         refusal: impl FnOnce(&D) -> Result<(), TLSError>,
         write: impl FnOnce(&mut D, &mut RecordLayer<'_>, &[u8], &mut [u8]) -> Result<usize, TLSError>,
     ) -> Result<(), TLSError> {
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.closed {
@@ -1495,7 +1494,7 @@ impl<'b, D: Driver> Connection<'b, D> {
     }
 
     pub(crate) fn update_keys(&mut self, request: KeyUpdate) -> Result<(), TLSError> {
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.closed {
@@ -1516,7 +1515,7 @@ impl<'b, D: Driver> Connection<'b, D> {
     }
 
     pub(crate) fn send(&mut self, data: &[u8]) -> Result<usize, TLSError> {
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.closed {
@@ -1558,7 +1557,7 @@ impl<'b, D: Driver> Connection<'b, D> {
         out: &mut dyn KeyMaterialTrait,
     ) -> Result<usize, TLSError> {
         out.zeroize();
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.closed {
@@ -1580,12 +1579,12 @@ impl<'b, D: Driver> Connection<'b, D> {
 
     pub(crate) fn close(&mut self) -> Result<(), TLSError> {
         if self.closed {
-            return match self.failed {
+            return match self.failed.get() {
                 Some(error) if error != TLSError::Closed => Err(error),
                 _ => Ok(()),
             };
         }
-        if let Some(error) = self.failed {
+        if let Some(error) = self.failed.get() {
             return Err(error);
         }
         if self.driver.is_connected() {
@@ -1612,7 +1611,7 @@ impl<'b, D: Driver> Connection<'b, D> {
         self.layer.queue_alert(AlertDescription::CloseNotify)?;
         self.closed = true;
         self.wipe();
-        self.failed = Some(TLSError::Closed);
+        self.failed = Failure::of(TLSError::Closed);
         Ok(())
     }
 }

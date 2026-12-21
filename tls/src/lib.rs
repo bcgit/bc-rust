@@ -40,21 +40,21 @@
 //! authenticating, and 19447 for a client that does not; a chain with a second CA
 //! certificate is some 27 kB.
 //!
-//! A [`client::ClientConnection`] is 19.1 kB, most of it the room for four key shares,
+//! A [`client::ClientConnection`] is 19.0 kB, most of it the room for four key shares,
 //! each as large as ML-KEM-1024's private half, and a [`server::ServerConnection`] 2.6 kB.
 //! The figures below are peak stack in a release build on x86-64 Linux (rustc
 //! 1.97.0-nightly), by `bench_tls_mem_usage` in `mem_usage_benches`, which has the
 //! method. Making a client connection generates the key shares in it and writes the
-//! ClientHello; the connection the caller is given is 19.1 kB of the figure, and the one
+//! ClientHello; the connection the caller is given is 19.0 kB of the figure, and the one
 //! `new` builds as much again, within the 24.8 kB of stack it overwrites when it returns
 //! so that the copy is not left there:
 //!
 //! | Key shares offered                              | Peak stack |
 //! |-------------------------------------------------|-----------:|
-//! | X25519                                          |    44.1 kB |
-//! | curveSM2 (RFC 8998's profile)                   |    45.7 kB |
-//! | X25519MLKEM768, X25519 (the default)            |    54.4 kB |
-//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    54.7 kB |
+//! | X25519                                          |    44.0 kB |
+//! | curveSM2 (RFC 8998's profile)                   |    45.6 kB |
+//! | X25519MLKEM768, X25519 (the default)            |    54.2 kB |
+//! | ML-KEM-1024, ML-KEM-768, ML-KEM-512, the hybrid |    54.5 kB |
 //!
 //! With an ML-KEM or X25519MLKEM768 share the peak is in the generation of the deepest of
 //! them: ML-KEM-1024's in the last row, the hybrid's in the one above.
@@ -64,17 +64,17 @@
 //! received after it. The certificates are P-256 ones, an end entity's and a CA's under
 //! a trusted root, validated by [`verify::PKIXServerVerifier`] and
 //! [`verify::PKIXClientVerifier`]. The handshake figures vary with what the compiler
-//! inlines under thin LTO, by up to 1.1 kB between the two builds measured (rustc 1.100.0 gives
-//! 94.6 kB for the client's), and a record's peak is the AEAD's overwriting of the stack it
+//! inlines under thin LTO, by up to 0.4 kB between the two builds measured (rustc 1.100.0 gives
+//! 91.1 kB for the client's), and a record's peak is the AEAD's overwriting of the stack it
 //! used:
 //!
 //! | Operation                                                      | Peak stack |
 //! |----------------------------------------------------------------|-----------:|
-//! | Client handshake                                               |    93.5 kB |
-//! | Client handshake, with a certificate of its own                |    93.6 kB |
-//! | Server handshake                                               |    32.2 kB |
-//! | Server handshake, requiring a client's certificate             |    58.1 kB |
-//! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     3.2 kB |
+//! | Client handshake                                               |    90.7 kB |
+//! | Client handshake, with a certificate of its own                |    90.8 kB |
+//! | Server handshake                                               |    28.4 kB |
+//! | Server handshake, requiring a client's certificate             |    57.7 kB |
+//! | Records, `TLS_AES_128_GCM_SHA256` and `TLS_AES_256_GCM_SHA384` |     3.3 kB |
 //! | Records, `TLS_CHACHA20_POLY1305_SHA256`                        |     3.6 kB |
 //!
 //! # 🚨 Security Considerations 🚨

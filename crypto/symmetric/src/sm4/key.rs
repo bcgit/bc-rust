@@ -2,6 +2,7 @@
 //! the module root re-exports.
 
 use crate::BlockCipherKey;
+use crate::modes::{CMAC, CTR, GCM, KW_INV};
 use crate::sm4::hazmat::SM4Internal;
 
 /// An SM4 key for the mode `M`: 16 bytes of material, expanded to the 32 round keys.
@@ -40,3 +41,12 @@ use crate::sm4::hazmat::SM4Internal;
 /// `GCM`, 148 bytes.
 /// The cost is paid per key, not per message.
 pub type SM4Key<M> = BlockCipherKey<SM4Internal, M>;
+
+// No padding in a key under a mode of each kind of state: the permutation alone, with GCM's
+// hash subkey, with CMAC's subkeys and as the inverse cipher.
+const _: () = {
+    let () = SM4Key::<CTR>::NO_PADDING;
+    let () = SM4Key::<GCM>::NO_PADDING;
+    let () = SM4Key::<CMAC>::NO_PADDING;
+    let () = SM4Key::<KW_INV>::NO_PADDING;
+};

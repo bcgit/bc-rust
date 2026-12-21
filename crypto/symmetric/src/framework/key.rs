@@ -79,6 +79,39 @@ pub struct BlockCipherKey<P, M: Mode<P>> {
     state: M::KeyState,
     /// The strength of the material the key was made from, capped at the permutation's.
     strength: SecurityStrength,
+    /// Zero bytes where the layout would have padding after `strength`, which is not written
+    /// when a key is made and so carries what its memory held before into every copy. They
+    /// fill a state of alignment 4 or less; one of alignment 8 (Camellia's) has 4 bytes of
+    /// padding after them.
+    _pad: [u8; STRENGTH_PAD],
+}
+
+/// What fills [`BlockCipherKey`]'s strength out to four bytes.
+const STRENGTH_PAD: usize = 4 - size_of::<SecurityStrength>();
+
+/// The size of the field `_` borrows from an `S`, for an assertion that names every field.
+// rustc 1.88 does not count a use from a `const _` item as one.
+#[allow(dead_code)]
+pub(crate) const fn field<S, T>(_: fn(&S) -> &T) -> usize {
+    size_of::<T>()
+}
+
+impl<P, M: Mode<P>> BlockCipherKey<P, M> {
+    /// That this key type has no padding of its own, after its state: a field left out, the
+    /// pad removed and a pad too short each fail it. Padding inside the state is the
+    /// state's, and is not seen here: `GCM_SIV`'s state has three bytes of it, as have
+    /// `TDESKey` and `XTSKey`, which are not this type, after their strength. Each cipher
+    /// module evaluates this for the key types it has whose state is of alignment 4 or
+    /// less.
+    // rustc 1.88 does not count a use from a `const _` item as one.
+    #[allow(dead_code)]
+    pub(crate) const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.state)
+                + field(|s: &Self| &s.strength)
+                + field(|s: &Self| &s._pad),
+        "BlockCipherKey has padding"
+    );
 }
 
 /// A key is for one algorithm, the mode's over the permutation, and reports its name and the
@@ -97,7 +130,7 @@ impl<P, M: Mode<P>> KeyStrength for BlockCipherKey<P, M> {
 
 impl<P, M: Mode<P>> Clone for BlockCipherKey<P, M> {
     fn clone(&self) -> Self {
-        Self { state: self.state.clone(), strength: self.strength }
+        Self { state: self.state.clone(), strength: self.strength, _pad: [0; STRENGTH_PAD] }
     }
 }
 
@@ -176,7 +209,7 @@ impl<P, M: Mode<P>> BlockCipherKey<P, M> {
         };
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), P::MAX_SECURITY_STRENGTH);
-        Ok(Self { state: M::key_state(perm, strength), strength })
+        Ok(Self { state: M::key_state(perm, strength), strength, _pad: [0; STRENGTH_PAD] })
     }
 }
 

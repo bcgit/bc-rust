@@ -141,7 +141,7 @@ use crate::hazmat::record::TAG_LEN;
 use crate::record::{HEADER_LEN, MAX_FRAGMENT_LEN};
 use crate::resumption::{ClientSession, NewSession};
 use crate::shangmi::{self, Profile};
-use crate::suite::{AnyPSK, Keys, Role, suite_hash};
+use crate::suite::{AnyPSK, Keys, Role, forget, suite_hash};
 use crate::verify::{
     CLIENT_CONTEXT, DEFAULT_SIGNATURE_SCHEMES, SERVER_CONTEXT, SIGNED_CONTENT_LEN,
     ServerCertificateVerifier, certificate_verify_out, check_certificate_verify_scheme,
@@ -713,8 +713,10 @@ struct Handshake<'c> {
     random: [u8; RANDOM_LEN],
     /// What a HelloRetryRequest settled, once one has come.
     retry: Option<Retry>,
-    /// The scheme to authenticate under, for a CertificateRequest the credential answers.
-    own_scheme: Option<SignatureScheme>,
+    /// The scheme to authenticate under, for a CertificateRequest the credential answers,
+    /// as its code point, and 0 for none: an `Option` of it is written `None` with whatever
+    /// a register held for its payload, which a record's MAC may have left there.
+    own_scheme: u16,
     /// The length of a CertificateRequest that came after the handshake and is being
     /// answered.
     request: Option<usize>,
@@ -832,14 +834,19 @@ impl<'c> Handshake<'c> {
         });
         match (&mut self.offer, age) {
             (Some(offer), Some(age)) => offer.age = age,
-            _ => self.offer = None,
+            _ => forget(&mut self.offer),
         }
+    }
+
+    /// The scheme to authenticate under, if there is one.
+    fn own_scheme(&self) -> Option<SignatureScheme> {
+        (self.own_scheme != 0).then_some(SignatureScheme(self.own_scheme))
     }
 
     /// Drops every key share, each where it is.
     fn drop_shares(&mut self) {
         for share in &mut self.shares {
-            *share = None;
+            AnyClientKeyShare::forget(share);
         }
         if let Some(device) = &mut self.device {
             device.drop_keys();
@@ -1097,7 +1104,7 @@ impl<'c> Handshake<'c> {
         match hello.extensions.selected_identity() {
             // The server declined, or nothing was offered: the handshake is a full one,
             // whose server authenticates with a certificate.
-            None => self.offer = None,
+            None => forget(&mut self.offer),
             // "Clients MUST verify that the server's selected_identity is within the
             // range supplied by the client, that the server selected a cipher suite
             // indicating a Hash associated with the PSK, and that a server "key_share"
@@ -1256,7 +1263,7 @@ impl<'c> Handshake<'c> {
     ) -> Result<usize, TLSError> {
         let mut writer = Writer::new(scratch);
         let mut hash = [0u8; MAX_HASH_LEN];
-        let own = self.config.credential.as_ref().zip(self.own_scheme);
+        let own = self.config.credential.as_ref().zip(self.own_scheme());
         match own {
             _ if !requested => {}
             // "If the server requests certificate-based client authentication but no
@@ -1387,11 +1394,11 @@ impl Driver for Handshake<'_> {
             State::WaitServerHello => {
                 expected(HandshakeType::SERVER_HELLO)?;
                 let hello = ServerHello::decode(message.body)?;
-                let keys = Keys::new(hello.cipher_suite, Role::Client)
+                let suite_hash = suite_hash(hello.cipher_suite)
                     .ok_or(TLSError::IllegalParameter("a cipher suite that was not offered"));
                 if hello.is_hello_retry_request() {
                     self.hello_retry_request(layer, &hello)?;
-                    self.transcript.hello_retry(keys?.hash());
+                    self.transcript.hello_retry(suite_hash?);
                     self.transcript.update(message.encoded);
                     return Ok(Outcome::FlightKept);
                 }
@@ -1399,18 +1406,18 @@ impl Driver for Handshake<'_> {
                 let agreed = self.server_hello(&hello, &mut shared_secret)?;
                 aligned(last)?;
                 self.transcript.update(message.encoded);
-                let keys = keys?;
-                self.transcript.select(keys.hash());
+                self.transcript.select(suite_hash?);
                 let mut hash = [0u8; MAX_HASH_LEN];
                 let n = self.transcript.current_out(&mut hash);
-                // The keys are derived where they are kept, so that no copy of them is
-                // left where they were made.
-                let keys = layer.keys.insert(keys);
+                // The keys are made and derived where they are kept, so that no copy of
+                // them is left where they were made.
+                let keys = Keys::new_in(&mut layer.keys, hello.cipher_suite, Role::Client)
+                    .ok_or(NO_KEYS)?;
                 // The offer is still there only if the ServerHello selected it. The
                 // handshake is a resumed one from here, and only from here: what the
                 // server sends next opens under keys that came of the pre-shared key.
-                let offer = self.offer.take();
-                let psk = offer.as_ref().map(|offer| &offer.psk);
+                let offer = self.offer.as_ref();
+                let psk = offer.map(|offer| &offer.psk);
                 match (&mut self.device, agreed, self.group) {
                     (Some(device), _, Some(group)) => {
                         device.start_handshake(group, keys, &hash[..n])?;
@@ -1421,7 +1428,9 @@ impl Driver for Handshake<'_> {
                     _ => return Err(NO_KEYS),
                 }
                 self.resumed = psk.is_some();
-                self.authenticated_at = offer.as_ref().map(|o| o.session.authenticated_at());
+                self.authenticated_at = offer.map(|o| o.session.authenticated_at());
+                // Dropped where it is held: an offer moved out would leave its key there.
+                forget(&mut self.offer);
                 self.state = State::WaitEncryptedExtensions;
                 Ok(Outcome::Done)
             }
@@ -1457,7 +1466,8 @@ impl Driver for Handshake<'_> {
                     .config
                     .credential
                     .as_ref()
-                    .and_then(|credential| own_scheme(credential, &request));
+                    .and_then(|credential| own_scheme(credential, &request))
+                    .map_or(0, |scheme| scheme.0);
                 self.transcript.update(message.encoded);
                 self.state = State::WaitCertificate { requested: true };
                 Ok(Outcome::Done)
@@ -1583,7 +1593,8 @@ impl Driver for Handshake<'_> {
         // The HelloRetryRequest is kept where the first ClientHello was written, and may
         // have left a cookie to send: a hello there is no longer the room for with its
         // ticket goes without, and the handshake is a full one.
-        if matches!(written, Err(TLSError::OutputTooShort { .. })) && self.offer.take().is_some() {
+        if matches!(written, Err(TLSError::OutputTooShort { .. })) && self.offer.is_some() {
+            forget(&mut self.offer);
             written = self.client_hello_out(cookie, scratch);
         }
         let len = written.map_err(too_long)?;
@@ -1637,7 +1648,8 @@ impl Driver for Handshake<'_> {
                 .config
                 .credential
                 .as_ref()
-                .and_then(|credential| own_scheme(credential, &request));
+                .and_then(|credential| own_scheme(credential, &request))
+                .map_or(0, |scheme| scheme.0);
             self.request = Some(message.encoded.len());
             return Ok(Outcome::FlightKept);
         }
@@ -1692,7 +1704,7 @@ impl Driver for Handshake<'_> {
         if let Some(device) = &mut self.device {
             device.release_all();
         }
-        self.offer = None;
+        forget(&mut self.offer);
     }
 }
 
@@ -1736,6 +1748,12 @@ impl core::fmt::Debug for ClientConnection<'_, '_> {
 /// margin taken out, is 19520 bytes, for a connection that offers a session, and 19328 for
 /// one that offers none (x86-64 release builds by rustc 1.88, 1.100 and 1.97 nightly).
 const NEW_STACK_WORDS: usize = 3072;
+
+/// The same after a session's pre-shared key is made as a key, before the connection is
+/// built: 512 bytes, the least the harness finds no word of the key in the connection with
+/// being 320 (x86-64, rustc 1.88; 192 under 1.100 and 1.97 nightly; on arm64 it fails
+/// with none and passes with 192, under 1.88 and 1.100).
+const PSK_STACK_WORDS: usize = 64;
 
 /// What the stack wipe overwrites after a session's record is written, in 64-bit words:
 /// 1280 bytes, the least, measured likewise, being 896.
@@ -1794,7 +1812,11 @@ impl<'c, 'b> ClientConnection<'c, 'b> {
         // The frame of `new`, which reaches this one's copy of the pre-shared key; its
         // size is measured for `new`, not for the binder's derivation below it.
         in_wiped_frame::<NEW_STACK_WORDS, _>(|| {
-            let offer = Offer { session: *session, psk: session.psk()?, age: 0 };
+            // The key is made in a wiped frame of its own: the connection is put together
+            // over the stack that used, and what of a connection is never written, the
+            // payload of a `None`, keeps what lay there for as long as the connection lasts.
+            let psk = in_wiped_frame::<PSK_STACK_WORDS, _>(|| session.psk())?;
+            let offer = Offer { session: *session, psk, age: 0 };
             Self::offering(config, buffers, rng, Some(offer))
         })
     }
@@ -1824,7 +1846,7 @@ impl<'c, 'b> ClientConnection<'c, 'b> {
                     session_id: [0; SESSION_ID_LEN],
                     random: [0; RANDOM_LEN],
                     retry: None,
-                    own_scheme: None,
+                    own_scheme: 0,
                     request: None,
                     offer,
                     resumed: false,
@@ -1972,7 +1994,7 @@ impl<'c, 'b> ClientConnection<'c, 'b> {
     /// [this module](self).
     pub fn own_signature_scheme(&self) -> Option<SignatureScheme> {
         let driver = &self.inner.driver;
-        driver.own_scheme.filter(|_| driver.state == State::Connected)
+        driver.own_scheme().filter(|_| driver.state == State::Connected)
     }
 }
 

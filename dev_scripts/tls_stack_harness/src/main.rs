@@ -22,7 +22,8 @@
 //! under each suite: a full handshake, a resumed one, one resumed after a HelloRetryRequest
 //! and one whose ends have a device derive their secrets, each with its tickets, a key update
 //! and an exported key, and every call of either end over a painted stack that is searched
-//! for every secret of the connection.
+//! for every secret of the connection. The connection's own memory is searched after each
+//! call and once it is dropped, for what it should no longer hold.
 //!
 //! Each operation is also run twice, at the same addresses, over different secrets (two draws
 //! of the RNG), and the two copies compared: but for what the operation hands out, they must
@@ -46,6 +47,7 @@
 //! One line per operation, `ok` or `FAIL`; the exit status is 1 if anything failed.
 use bouncycastle_core::hazmat::FixedSeedRNG;
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait};
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{AEADInPlaceEncryptionKey, FromKeyMaterial};
 use bouncycastle_core::traits::{Hash, KeyPairGenerator, PrivateKey, PublicKey};
 use bouncycastle_digest::hkdf::HKDFParams;
@@ -78,12 +80,13 @@ use bouncycastle_tls::handshake::extensions::KeyShareEntry;
 use bouncycastle_tls::handshake::messages::{
     Certificate, ClientHello, EncryptedExtensions, ServerHello,
 };
-use bouncycastle_tls::hazmat::key_schedule::EarlySecret;
+use bouncycastle_tls::hazmat::key_schedule::{EarlySecret, PreSharedKey};
 use bouncycastle_tls::hazmat::record::RecordSealer;
 use bouncycastle_tls::record::{self, ContentType};
 use bouncycastle_tls::verify::{DEFAULT_SIGNATURE_SCHEMES, ServerCertificateVerifier};
 use bouncycastle_utils::secret::ZeroizablePrimitive;
-use std::collections::HashSet;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
+use std::collections::{HashMap, HashSet};
 use std::hint::black_box;
 
 #[path = "../../stack_public_run.rs"]
@@ -196,6 +199,14 @@ impl Scan {
         result.unwrap()
     }
 
+    /// Runs `f` over a painted stack, with the registers zero, and takes no copy of it.
+    fn placed(&mut self, f: impl FnOnce()) {
+        scrubbed::call(|| {
+            paint();
+            run_deep(f);
+        });
+    }
+
     /// The bytes of stack the last run used, and for each of `values`, how many of its words
     /// were found in them and how many it has.
     fn search(&self, values: &Values) -> (usize, Vec<(String, usize, usize)>) {
@@ -290,6 +301,177 @@ impl Scan {
         }
     }
 
+    /// Those of `values` that are in `image` more often than it may hold them: once for one of
+    /// `held`, and not at all for another.
+    fn kept(image: &[u8], values: &Values, held: &[Vec<u8>]) -> Vec<String> {
+        let mut words: HashMap<&[u8], usize> = HashMap::new();
+        for word in image.windows(8) {
+            *words.entry(word).or_default() += 1;
+        }
+        values
+            .iter()
+            .filter_map(|(name, value)| {
+                let allowed = usize::from(held.contains(value));
+                let most = value
+                    .chunks_exact(8)
+                    .filter(|w| w.iter().any(|b| *b != w[0]))
+                    .map(|w| words.get(w).copied().unwrap_or(0))
+                    .max()?;
+                match most {
+                    most if most <= allowed => None,
+                    1 => Some(name.clone()),
+                    most => Some(format!("{name} ({most} times)")),
+                }
+            })
+            .collect()
+    }
+
+    /// `image` is the bytes of an object that holds `held` and no other of `values`: none of
+    /// the others may be in it, and none of `held` twice, a second copy being one that was
+    /// moved from and not cleared.
+    fn holds(&mut self, what: &str, image: &[u8], values: &Values, held: &[Vec<u8>]) {
+        let found = Self::kept(image, values, held);
+        if found.is_empty() {
+            println!(
+                "ok   {what}: none of the secrets it does not hold in its {} bytes",
+                image.len()
+            );
+        } else {
+            println!("FAIL {what}: left in its {} bytes: {}", image.len(), found.join(", "));
+            self.failures += 1;
+            for (name, value) in values.iter().filter(|_| detail()) {
+                let words = || value.chunks_exact(8).filter(|w| w.iter().any(|b| *b != w[0]));
+                let at: Vec<usize> = (0..image.len().saturating_sub(7))
+                    .filter(|at| words().any(|w| image[*at..*at + 8] == *w))
+                    .collect();
+                if !at.is_empty() {
+                    println!("       {name}: a word of it at {at:?}");
+                }
+            }
+        }
+    }
+
+    /// Which bytes of `image` are of one of `held`: of the whole of it, or of one of its
+    /// 64-bit words, which is how a key's state lies among its lengths and flags.
+    fn held_bytes(image: &[u8], held: &[Vec<u8>]) -> Vec<bool> {
+        let mut marked = vec![false; image.len()];
+        let words: HashSet<&[u8]> = held
+            .iter()
+            .flat_map(|value| value.chunks_exact(8))
+            .filter(|w| w.iter().any(|b| *b != w[0]))
+            .collect();
+        for at in 0..image.len().saturating_sub(7) {
+            if words.contains(&image[at..at + 8]) {
+                marked[at..at + 8].fill(true);
+            }
+        }
+        for value in held.iter().filter(|value| value.len() >= 8) {
+            for at in 0..=image.len().saturating_sub(value.len()) {
+                if image[at..].starts_with(value) {
+                    marked[at..at + value.len()].fill(true);
+                }
+            }
+        }
+        marked
+    }
+
+    /// After the same object of two runs over different secrets, `before` and `image`: its
+    /// memory must be the same both times, but for what it then held, `held_before` and
+    /// `held`, and for what is public of each run. A known value is not needed for this, so
+    /// it reaches what a vacated place or a padding byte was left with. An address of this
+    /// program's heap is reported on a `left` line and not failed.
+    #[allow(clippy::too_many_arguments)]
+    fn same_memory(
+        &mut self,
+        what: &str,
+        before: &[u8],
+        image: &[u8],
+        held_before: &[Vec<u8>],
+        held: &[Vec<u8>],
+        values: [&Values; 2],
+        public_before: &[u8],
+        public: &[u8],
+    ) {
+        assert_eq!(before.len(), image.len());
+        let (marked_before, marked) =
+            (Self::held_bytes(before, held_before), Self::held_bytes(image, held));
+        let differs = |at: usize| before[at] != image[at] && !(marked_before[at] && marked[at]);
+        let is_public =
+            |i: usize, end: usize| public::public_run(before, image, i, end, public_before, public);
+        // An address of this program's heap, which is not at one place in the two runs: both
+        // words have the upper half of an allocation made here.
+        let heap = Box::new(0u8);
+        let upper = (&raw const *heap as u64) >> 32;
+        let word = |image: &[u8], at: usize| {
+            u64::from_le_bytes(image[at & !7..(at & !7) + 8].try_into().unwrap())
+        };
+        let address = |i: usize, end: usize| {
+            let (was, is) = (word(before, i), word(image, i));
+            (end - 1) & !7 == i & !7 && was >> 32 == upper && is >> 32 == upper
+        };
+        let (mut found, mut left) = (Vec::new(), Vec::new());
+        let mut i = 0;
+        while i < image.len() {
+            if !differs(i) {
+                i += 1;
+                continue;
+            }
+            let end = (i..image.len()).find(|at| !differs(*at)).unwrap_or(image.len());
+            // A run may begin with the last octets of one public value, fewer than a piece.
+            let explained = is_public(i, end)
+                || (1..4.min(end - i)).any(|k| is_public(i, i + k) && is_public(i + k, end));
+            if explained {
+            } else if address(i, end) {
+                left.push((i, end));
+            } else {
+                found.push((i, end));
+            }
+            i = end;
+        }
+        let print = |runs: &[(usize, usize)]| {
+            for &(i, end) in runs {
+                let (from, to) = (i & !7, (end.div_ceil(8) * 8).min(image.len()));
+                println!(
+                    "       {} bytes at {i}: {:02x?} / {:02x?}, in the words {:02x?} / {:02x?}",
+                    end - i,
+                    &before[i..end],
+                    &image[i..end],
+                    &before[from..to],
+                    &image[from..to]
+                );
+                // Four bytes or more of a secret are no accident.
+                for (run, bytes) in [&before[i..end], &image[i..end]].into_iter().enumerate() {
+                    for (name, value) in values[run].iter().filter(|_| bytes.len() >= 4) {
+                        if let Some(at) = value.windows(bytes.len()).position(|w| w == bytes) {
+                            println!("       run {run}: octets {at}.. of {name}");
+                        }
+                    }
+                }
+            }
+        };
+        let count = |runs: &[(usize, usize)]| runs.iter().map(|(i, end)| end - i).sum::<usize>();
+        if !left.is_empty() {
+            // Not failed: the library allocates nothing, so the address is this program's.
+            println!(
+                "left {what}: {} bytes of its memory differ, as an address of this program's \
+                 heap",
+                count(&left)
+            );
+            if detail() {
+                print(&left);
+            }
+        }
+        if found.is_empty() {
+            println!("ok   {what}: the same memory over different secrets");
+        } else {
+            println!("FAIL {what}: {} bytes of its memory differ with the secrets", count(&found));
+            self.failures += 1;
+            if detail() {
+                print(&found);
+            }
+        }
+    }
+
     /// Keeps the last run's copy, to compare the next run's with.
     fn keep(&mut self) {
         self.before.copy_from_slice(&self.buf);
@@ -379,6 +561,10 @@ impl Scan {
         }
     }
 }
+
+/// What is overwritten after the credentials are generated, in 64-bit words: 256 kB, which is
+/// more than the 49 kB below `main` their keys' encodings were found at.
+const CREDENTIALS_WIPED_WORDS: usize = 32768;
 
 /// Whether `STACK_DETAIL` is set: then where each finding lies is printed too, for sizing a wipe.
 fn detail() -> bool {
@@ -1273,6 +1459,40 @@ fn main() {
         scan.leaked("control, a copy of a key left in a frame", &vec![("key".into(), d)]);
     }
     scan.differs("control, copies of two keys left in a frame");
+    // And of the search of an object's memory: a key it holds once is no finding, and one it
+    // does not hold, or holds twice, is.
+    let d = bytes_of("control 0", 32);
+    let values: Values = vec![("key".into(), d.clone())];
+    let held = [d.clone()];
+    let found = [
+        Scan::kept(&d, &values, &held).is_empty(),
+        !Scan::kept(&d, &values, &[]).is_empty(),
+        !Scan::kept(&[&d[..], &d[..]].concat(), &values, &held).is_empty(),
+    ];
+    if found == [true; 3] {
+        println!("ok   control, a key in an object's memory: found where it is not held once");
+    } else {
+        println!(
+            "FAIL control, a key in an object's memory: {found:?}, so a clean one proves nothing"
+        );
+        scan.failures += 1;
+    }
+
+    // The Early Secret under a pre-shared key, by value: the result is kept in the `Result`
+    // it came in, and nothing of it is handed out on the stack.
+    for i in 0..2 {
+        let psk = Box::new(
+            PreSharedKey::<SHA256>::from_bytes(
+                &bytes_of(&format!("psk {i}"), 32),
+                SecurityStrength::_128bit,
+            )
+            .unwrap(),
+        );
+        scan.keep();
+        let early = Box::new(scan.run(|| EarlySecret::with_psk(&psk)));
+        assert!(early.is_ok());
+    }
+    scan.same("EarlySecret::with_psk (by value)", &[], &[]);
 
     group::<X25519>(&mut scan);
     group::<ECCDH<P256>>(&mut scan);
@@ -1381,7 +1601,8 @@ fn main() {
     );
 
     // Whole connections, under each suite.
-    let credentials = whole::Credentials::generate();
+    // Wiped after, so that what generating the keys left does not lie under the connections.
+    let credentials = in_wiped_frame::<CREDENTIALS_WIPED_WORDS, _>(whole::Credentials::generate);
     type Sm4Ccm = SM4Key<CCM<12, 16>>;
     let (sha256, sha384, sm3) = (SuiteHash::SHA256, SuiteHash::SHA384, SuiteHash::SM3);
     whole::connections::<Aes, 16>(&mut scan, &credentials, aes, sha256);

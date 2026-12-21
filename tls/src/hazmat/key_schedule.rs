@@ -26,7 +26,7 @@
 //! the bytes wherever they were kept, and whoever could alter the one could alter the other.
 //!
 //! A secret returned by value is wiped where it comes to rest, not where it was built: the
-//! frames these functions ran in are not wiped.
+//! frames these functions ran in are not wiped, but for [`EarlySecret::with_psk`]'s.
 
 use crate::TLSError;
 use bouncycastle_core::hazmat::do_hazardous_operations;
@@ -36,6 +36,7 @@ use bouncycastle_core::symmetric_key::{FromAnyKeyMaterial, MACGenerationKey, MAC
 use bouncycastle_digest::hkdf::{HKDF, HKDFParams, hazmat as hkdf_hazmat};
 use bouncycastle_digest::hmac::{HMACKey, HMACParams};
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use core::marker::PhantomData;
 
 /// The longest hash output a secret here is sized for, HKDF's own bound.
@@ -371,6 +372,12 @@ impl<H: HKDFParams> PreSharedKey<H> {
     }
 }
 
+/// What the stack wipe overwrites after [`EarlySecret::with_psk`], in 64-bit words: 1408
+/// bytes. The least that `dev_scripts/tls_stack_harness` passes with, the wipe's margin
+/// taken out, is over 1024 bytes and no more than 1088 (x86-64 release builds by rustc
+/// 1.88, 1.100 and 1.97 nightly; arm64 is not measured).
+const WITH_PSK_STACK_WORDS: usize = 176;
+
 /// The Early Secret of Section 7.1.
 pub struct EarlySecret<H>(SecretBytes, PhantomData<H>);
 
@@ -392,13 +399,17 @@ impl<H: HKDFParams> EarlySecret<H> {
     /// # Errors
     /// As [`without_psk`](Self::without_psk).
     pub fn with_psk(psk: &PreSharedKey<H>) -> Result<Self, TLSError> {
-        let secret = extract::<H, _>(&KeyMaterial0::new(), Ikm::Key(&psk.0))?;
-        // A PreSharedKey is typed, has a strength and is `Hash.length` bytes, which HKDF
-        // credits; the check is of what was built here.
-        if !secret.is_full_entropy() {
-            return Err(refused("the pre-shared key is no key HKDF credits"));
-        }
-        Ok(EarlySecret(secret, PhantomData))
+        // In a wiped frame: the secret is made in a frame below and moved out, which leaves
+        // it there with what HKDF-Extract made on the way.
+        in_wiped_frame::<WITH_PSK_STACK_WORDS, _>(|| {
+            let secret = extract::<H, _>(&KeyMaterial0::new(), Ikm::Key(&psk.0))?;
+            // A PreSharedKey is typed, has a strength and is `Hash.length` bytes, which HKDF
+            // credits; the check is of what was built here.
+            if !secret.is_full_entropy() {
+                return Err(refused("the pre-shared key is no key HKDF credits"));
+            }
+            Ok(EarlySecret(secret, PhantomData))
+        })
     }
 
     /// `binder_key`, `Derive-Secret(., "ext binder" | "res binder", "")`, for a PSK of
@@ -525,6 +536,12 @@ impl<H: HKDFParams> HandshakeSecret<H> {
     /// # Errors
     /// As [`EarlySecret::without_psk`].
     pub fn into_main_secret(self) -> Result<MainSecret<H>, TLSError> {
+        self.main_secret()
+    }
+
+    /// [`into_main_secret`](Self::into_main_secret) of a secret that stays where it is, for
+    /// its holder to drop there.
+    pub(crate) fn main_secret(&self) -> Result<MainSecret<H>, TLSError> {
         Ok(MainSecret(
             extract::<H, KeyMaterial0>(&derived::<H>(&self.0)?, Ikm::Zeros)?,
             PhantomData,
@@ -751,7 +768,19 @@ impl<H: HKDFParams> TrafficSecret<H> {
     /// # Errors
     /// As [`iv`](Self::iv).
     pub fn into_next_generation(self) -> Result<Self, TLSError> {
+        self.next_generation()
+    }
+
+    /// [`into_next_generation`](Self::into_next_generation) of a secret that stays where it
+    /// is, for its holder to drop there.
+    pub(crate) fn next_generation(&self) -> Result<Self, TLSError> {
         Ok(TrafficSecret(expand_secret::<H>(&self.0, b"traffic upd", &[])?, PhantomData))
+    }
+
+    /// A copy, for a holder that moves the secret from one place to another and drops it
+    /// where it was.
+    pub(crate) fn copy(&self) -> Self {
+        TrafficSecret(self.0.clone(), PhantomData)
     }
 }
 

@@ -24,7 +24,7 @@ use bouncycastle_symmetric::aes::{AES128Key, AES256Key};
 use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 use bouncycastle_symmetric::modes::{CCM, GCM};
 use bouncycastle_symmetric::sm4::SM4Key;
-use bouncycastle_utils::stack_wipe::in_wiped_frame;
+use bouncycastle_utils::stack_wipe::{in_wiped_frame, wipe_stack_below};
 
 /// What the stack wipe overwrites after a binder is made, in 64-bit words: 2560 bytes. The
 /// least that `dev_scripts/tls_stack_harness` passes with, the wipe's margin taken out, is
@@ -101,6 +101,48 @@ pub(crate) enum Role {
     Client,
     /// The server.
     Server,
+}
+
+/// What [`forget`] overwrites below it before it clears a slot, in 64-bit words: 256 bytes,
+/// over a quarter more than the frame the assignment takes for the largest value it is
+/// used on, a client's offer of 184 bytes (184 bytes on x86-64 and 176 on arm64 under
+/// rustc 1.88; under 1.100 and 1.97 nightly it reads no stack, and the wipe is for 1.88).
+const FORGET_STACK_WORDS: usize = 32;
+
+/// [`forget_within`] for a value of up to 256 bytes: a secret of the key schedule, or a
+/// client's offer.
+pub(crate) fn forget<T>(slot: &mut Option<T>) {
+    forget_within::<FORGET_STACK_WORDS, T>(slot);
+}
+
+/// Drops what `slot` holds where it lies, which clears a secret, and leaves it empty.
+///
+/// The `None` written is a tag, and a compiler may write a payload with it out of a
+/// temporary it never filled (rustc 1.88 does on x86-64), which is whatever that stack last
+/// held. So the stack below is overwritten first, `WORDS` words that cover [`clear`]'s
+/// frame ([`forget_words`]), and the assignment is made in a frame of its own there.
+#[inline(never)]
+pub(crate) fn forget_within<const WORDS: usize, T>(slot: &mut Option<T>) {
+    const { assert!(size_of::<Option<T>>() <= WORDS * 8) };
+    if slot.is_some() {
+        wipe_stack_below::<WORDS>();
+        clear(slot);
+        // Keeps `clear` from being a tail call, which would run it in this frame's place.
+        core::hint::black_box(());
+    }
+}
+
+/// [`forget_within`]'s assignment.
+#[inline(never)]
+fn clear<T>(slot: &mut Option<T>) {
+    *slot = None;
+}
+
+/// The words [`forget_within`] is given for a slot of `size` bytes: the frame the
+/// assignment takes, which is the slot and 31 bytes on x86-64 under rustc 1.88 (read from
+/// the assembly: no row of the stack check fails without the wipe), and a quarter over.
+pub(crate) const fn forget_words(size: usize) -> usize {
+    ((size + 32) * 5).div_ceil(32)
 }
 
 /// A resumption pre-shared key, for the hash of the suite it was established under.
@@ -400,6 +442,10 @@ where
         + AEADInPlaceEncryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>
         + AEADInPlaceDecryptionKey<KEY_LEN, NONCE_LEN, TAG_LEN>,
 {
+    // Not inlined: inlined into the arms of a match over the suites it becomes one run of
+    // stores over every suite's layout, some from a register only another arm sets, and
+    // the bytes of a `None` that this suite's fields do not cover keep them.
+    #[inline(never)]
     fn new(role: Role, record_limit: u64) -> Self {
         SuiteKeys {
             role,
@@ -503,8 +549,8 @@ const START_APPLICATION_UNDER_STACK_WORDS: usize = 352;
 const FINISH_HANDSHAKE_STACK_WORDS: usize = 352;
 
 /// A Finished, checked or written: 1856 bytes, the least 1472 (x86-64, rustc 1.100; 768
-/// under 1.88 and 1.97 nightly; arm64 is not measured). In the handshake the wipes that follow reach it; a
-/// Finished after the handshake has none to follow.
+/// under 1.88 and 1.97 nightly; arm64 is not measured). In the handshake the wipes that
+/// follow reach it; a Finished after the handshake has none to follow.
 const FINISHED_STACK_WORDS: usize = 232;
 
 /// An exported key: 512 bytes, the least 320.
@@ -608,7 +654,10 @@ where
     fn start_application(&mut self, transcript_hash: &[u8]) -> Result<(), TLSError> {
         // In a wiped frame, as in `start_handshake`.
         in_wiped_frame::<START_APPLICATION_STACK_WORDS, _>(|| {
-            let main: MainSecret<H> = self.handshake.take().ok_or(NO_KEYS)?.into_main_secret()?;
+            // A secret is dropped where it is held, here and below: one moved out of its
+            // place would leave its octets there ([`forget`]).
+            let main: MainSecret<H> = self.handshake.as_ref().ok_or(NO_KEYS)?.main_secret()?;
+            forget(&mut self.handshake);
             let client = main.client_traffic_secret(transcript_hash)?;
             let server = main.server_traffic_secret(transcript_hash)?;
             self.exporter = Some(main.exporter_secret(transcript_hash)?);
@@ -622,11 +671,15 @@ where
         // In a wiped frame, as in `start_handshake`.
         in_wiped_frame::<FINISH_HANDSHAKE_STACK_WORDS, _>(|| {
             // The Main Secret is not here when a device derived from it.
-            let main = self.main.take();
-            if let Some(hash) = client_finished_hash {
-                self.resumption = Some(main.ok_or(NO_KEYS)?.resumption_secret(hash)?);
+            let resumption = client_finished_hash.map(|hash| {
+                self.main.as_ref().ok_or(NO_KEYS).and_then(|main| main.resumption_secret(hash))
+            });
+            forget(&mut self.main);
+            if let Some(resumption) = resumption {
+                self.resumption = Some(resumption?);
             }
-            let secret = self.pending.take().ok_or(NO_KEYS)?;
+            let secret = self.pending.as_ref().ok_or(NO_KEYS)?.copy();
+            forget(&mut self.pending);
             match self.role {
                 Role::Client => self.set_write(secret),
                 Role::Server => self.set_read(secret),
@@ -639,7 +692,7 @@ where
     }
 
     fn forget_resumption(&mut self) {
-        self.resumption = None;
+        forget(&mut self.resumption);
     }
 
     fn export_key_out(
@@ -661,13 +714,13 @@ where
     }
 
     fn forget_exporter(&mut self) {
-        self.exporter = None;
+        forget(&mut self.exporter);
     }
 
     fn update_read(&mut self) -> Result<(), TLSError> {
         // In a wiped frame, as in `start_handshake`.
         in_wiped_frame::<UPDATE_STACK_WORDS, _>(|| {
-            let next = self.read_secret.take().ok_or(NO_KEYS)?.into_next_generation()?;
+            let next = self.read_secret.as_ref().ok_or(NO_KEYS)?.next_generation()?;
             self.set_read(next)
         })
     }
@@ -675,7 +728,7 @@ where
     fn update_write(&mut self) -> Result<(), TLSError> {
         // In a wiped frame, as in `start_handshake`.
         in_wiped_frame::<UPDATE_STACK_WORDS, _>(|| {
-            let next = self.write_secret.take().ok_or(NO_KEYS)?.into_next_generation()?;
+            let next = self.write_secret.as_ref().ok_or(NO_KEYS)?.next_generation()?;
             // The sealer in use stays until the next one has been made: a step that fails
             // leaves records, the failure's alert among them, protected.
             self.set_write(next)
@@ -729,6 +782,26 @@ pub(crate) enum Keys {
     SM4CCM(SuiteKeys<SM3, SM4Key<CCM<NONCE_LEN, TAG_LEN>>, 16, 32>),
 }
 
+/// What [`Keys::new_in`] overwrites below it before the keys are made, in 64-bit words:
+/// 1440 bytes, over a quarter more than the frame the keys are put together in, which ends
+/// 1120 bytes below `new_in`'s under rustc 1.88, 1.100 and 1.97 nightly (x86-64, read
+/// from the assembly; arm64 is not measured). [`SuiteKeys::new`] has no frame.
+const NEW_KEYS_STACK_WORDS: usize = 180;
+
+// No padding in a suite's sealer or opener.
+const _: () = {
+    let () = RecordSealer::<AES128Key<GCM>>::NO_PADDING;
+    let () = RecordOpener::<AES128Key<GCM>>::NO_PADDING;
+    let () = RecordSealer::<AES256Key<GCM>>::NO_PADDING;
+    let () = RecordOpener::<AES256Key<GCM>>::NO_PADDING;
+    let () = RecordSealer::<ChaCha20Poly1305Key>::NO_PADDING;
+    let () = RecordOpener::<ChaCha20Poly1305Key>::NO_PADDING;
+    let () = RecordSealer::<SM4Key<GCM>>::NO_PADDING;
+    let () = RecordOpener::<SM4Key<GCM>>::NO_PADDING;
+    let () = RecordSealer::<SM4Key<CCM<NONCE_LEN, TAG_LEN>>>::NO_PADDING;
+    let () = RecordOpener::<SM4Key<CCM<NONCE_LEN, TAG_LEN>>>::NO_PADDING;
+};
+
 impl Keys {
     /// The keys, none derived yet, of `suite`, if it is one of this crate's.
     pub(crate) fn new(suite: CipherSuite, role: Role) -> Option<Self> {
@@ -747,6 +820,48 @@ impl Keys {
             }
             CipherSuite::TLS_SM4_CCM_SM3 => {
                 Keys::SM4CCM(SuiteKeys::new(role, SM4_CCM_RECORD_LIMIT))
+            }
+            _ => return None,
+        })
+    }
+
+    /// [`Self::new`] in `slot`, where a connection keeps its keys. The keys are put together
+    /// in a frame and copied to the slot whole, every suite's at the largest's size, and what
+    /// of them is never written, the bytes of each `None` and what a smaller suite's leave,
+    /// is that frame as it lay. So the stack below is overwritten first, and the keys are
+    /// made in a frame of its own there, as [`forget_within`] clears a slot.
+    #[inline(never)]
+    pub(crate) fn new_in(
+        slot: &mut Option<Self>,
+        suite: CipherSuite,
+        role: Role,
+    ) -> Option<&mut Self> {
+        const { assert!(size_of::<Option<Keys>>() <= NEW_KEYS_STACK_WORDS * 8) };
+        wipe_stack_below::<NEW_KEYS_STACK_WORDS>();
+        let keys = Self::made_in(slot, suite, role);
+        // Keeps `made_in` from being a tail call, which would run it in this frame's place.
+        core::hint::black_box(());
+        keys
+    }
+
+    /// [`Self::new_in`]'s construction.
+    #[inline(never)]
+    fn made_in(slot: &mut Option<Self>, suite: CipherSuite, role: Role) -> Option<&mut Self> {
+        Some(match suite {
+            CipherSuite::TLS_AES_128_GCM_SHA256 => {
+                slot.insert(Keys::AES128GCM(SuiteKeys::new(role, AES_GCM_RECORD_LIMIT)))
+            }
+            CipherSuite::TLS_AES_256_GCM_SHA384 => {
+                slot.insert(Keys::AES256GCM(SuiteKeys::new(role, AES_GCM_RECORD_LIMIT)))
+            }
+            CipherSuite::TLS_CHACHA20_POLY1305_SHA256 => slot.insert(Keys::ChaCha20Poly1305(
+                SuiteKeys::new(role, CHACHA20_POLY1305_RECORD_LIMIT),
+            )),
+            CipherSuite::TLS_SM4_GCM_SM3 => {
+                slot.insert(Keys::SM4GCM(SuiteKeys::new(role, SM4_GCM_RECORD_LIMIT)))
+            }
+            CipherSuite::TLS_SM4_CCM_SM3 => {
+                slot.insert(Keys::SM4CCM(SuiteKeys::new(role, SM4_CCM_RECORD_LIMIT)))
             }
             _ => return None,
         })

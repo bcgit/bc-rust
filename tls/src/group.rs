@@ -123,6 +123,7 @@ use bouncycastle_utils::stack_wipe::in_wiped_frame_scaled;
 
 use crate::TLSError;
 use crate::codepoint::NamedGroup;
+use crate::suite::{forget_within, forget_words};
 
 /// The longest client share of the groups here, ML-KEM-1024's.
 pub const MAX_CLIENT_SHARE_LEN: usize = MLKEM1024_PK_LEN;
@@ -1116,7 +1117,7 @@ impl AnyClientKeyShare {
             None => Ok(()),
         };
         if filled.is_err() {
-            *out = None;
+            Self::forget(out);
         }
         filled
     }
@@ -1208,8 +1209,14 @@ impl AnyClientKeyShare {
                 Err(local("no key share to agree with"))
             }
         };
-        *slot = None;
+        Self::forget(slot);
         agreed
+    }
+
+    /// Drops the share in `slot` where it is, which wipes its private half there, and
+    /// leaves the slot empty ([`forget_within`]).
+    pub(crate) fn forget(slot: &mut Option<Self>) {
+        forget_within::<{ forget_words(size_of::<Option<AnyClientKeyShare>>()) }, _>(slot);
     }
 
     /// [`shared_secret_out`](Self::shared_secret_out) with the share where it is.

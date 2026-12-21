@@ -32,6 +32,19 @@
 # to the byte below the call. That needs no known value, so it reaches the arithmetic's
 # intermediates, which the search has no name for.
 #
+# The memory of each connection is searched too: as it is made, after each call once its
+# handshake is done, after it fails or is closed and after it is dropped, for every secret of
+# its run that it does not then hold and for a second copy of one it does. That is what a
+# secret moved out of its place and not cleared there leaves, and what the stack a connection
+# was built over leaves in the parts of it that are never written. The two runs' images are
+# compared as well, byte for byte: they may differ in what the connection then holds and in
+# what is public of each run, and in nothing else, which reaches the payload of a slot that
+# was emptied and a padding byte, where no named secret need lie. What an end holds is its
+# traffic secrets and their keys, the exporter secret until it closes, and the resumption
+# secret if it is a client that takes tickets. A difference that is an address of this
+# program's heap in both runs is printed on a `left` line and not failed. Not looked at: a connection after a call
+# within its handshake, between its making and its Finished, and the buffers it was lent.
+#
 # A call that seals or opens a record is searched for the record's nonce and the limbs of its
 # key as well: the AEAD wipes its own frames, the record layer its nonce, and a
 # connection the frames of this crate under each `process`, each Finished it checks or writes

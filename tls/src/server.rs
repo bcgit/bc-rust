@@ -1107,7 +1107,11 @@ impl Handshake<'_> {
         // On both ClientHellos where there are two: the second's binder is over the
         // first's hash and the HelloRetryRequest, and a client may leave out in the
         // second what it offered in the first.
-        let resumption = self.resumption(message, &hello, suite)?;
+        // In a wiped frame of its own: the keys and what else the connection is given from
+        // here on are put together over the stack this used.
+        let resumption = in_wiped_frame::<RESUMPTION_STACK_WORDS, _>(|| {
+            self.resumption(message, &hello, suite)
+        })?;
         let authenticated_at = resumption.as_ref().map(|resumed| resumed.authenticated_at);
         let selected = resumption.as_ref().map(|resumed| resumed.identity);
         let psk = resumption.map(|resumed| resumed.psk);
@@ -1196,13 +1200,12 @@ impl Handshake<'_> {
         }
 
         self.state = State::Negotiated;
-        let keys = Keys::new(suite, Role::Server).ok_or(NO_KEYS)?;
+        // The keys are made and derived where they are kept, so that no copy of them is
+        // left where they were made.
+        let keys = Keys::new_in(&mut layer.keys, suite, Role::Server).ok_or(NO_KEYS)?;
         self.transcript.select(keys.hash());
         let mut hash = [0u8; MAX_HASH_LEN];
         let n = self.transcript.current_out(&mut hash);
-        // The keys are derived where they are kept, so that no copy of them is left where
-        // they were made.
-        let keys = layer.keys.insert(keys);
         match &mut self.device {
             Some(device) => device.start_handshake(group, keys, &hash[..n])?,
             None => {
@@ -1576,6 +1579,13 @@ impl<'c> Handshake<'c> {
 /// bytes. The least that `dev_scripts/tls_stack_harness` passes with, the wipe's margin
 /// taken out, is 5760 bytes (x86-64 release builds by rustc 1.88, 1.100 and 1.97 nightly).
 const CLIENT_HELLO_STACK_WORDS: usize = 928;
+
+/// The same after a ticket is opened and its binder checked, before the keys are made: 512
+/// bytes, the least the harness finds no octet of the pre-shared key in the connection
+/// with, the wipe's margin taken out and the keys made over what stack there is, being
+/// over 256 and no more than 384 (x86-64, rustc 1.88; none is needed under 1.100 and 1.97
+/// nightly; arm64 is not measured).
+const RESUMPTION_STACK_WORDS: usize = 64;
 
 /// The same after a ticket is made, its key derived and its state sealed: 1280 bytes, the
 /// size a client's taking of a session, the same derivation, is wiped with. The harness finds

@@ -13,19 +13,40 @@ concurrency:
 jobs:
   tls-stack:
     if: github.repository == 'bcgit/bc-rust'
-    name: tls-stack (${{ matrix.runner }})
-    # The wipes are sized by measurement, and the two targets lay their frames out differently.
+    name: tls-stack (${{ matrix.runner }}, ${{ matrix.toolchain }})
+    # The wipes are sized by measurement, and each target and compiler lays its frames out
+    # differently. arm64 is run under stable alone; the check as it is now has not been run
+    # there under either compiler.
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-latest, ubuntu-24.04-arm]
+        toolchain: [stable]
+        include:
+          - runner: ubuntu-latest
+            toolchain: msrv
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
+      # The minimum is read from `rust-version` in the root Cargo.toml, not written here a second
+      # time.
+      - name: Resolve the toolchain
+        id: toolchain
+        run: |
+          if [ "${{ matrix.toolchain }}" = msrv ]; then
+            toolchain=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+            test -n "$toolchain"
+          else
+            toolchain=stable
+          fi
+          echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
+
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.toolchain }}
 
       - name: Search the stack the TLS key exchange and whole connections used for what they handled
         run: ./dev_scripts/check_tls_stack.sh

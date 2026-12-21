@@ -244,3 +244,203 @@ impl core::fmt::Display for TLSError {
 }
 
 impl core::error::Error for TLSError {}
+
+/// A connection's record of the error that ended it, or of none: an `Option<TLSError>` has
+/// padding and, for most variants, payload bytes that are not written, which a connection
+/// would keep as its caller's stack had them. Every byte of this is written.
+#[derive(Clone, Copy)]
+pub(crate) struct Failure {
+    /// Which variant, counted from 1, and 0 for none.
+    kind: usize,
+    text: &'static str,
+    number: usize,
+}
+
+const _: () = assert!(size_of::<Failure>() == 4 * size_of::<usize>(), "Failure has padding");
+
+impl Failure {
+    /// No error.
+    pub(crate) const NONE: Self = Self { kind: 0, text: "", number: 0 };
+
+    /// The record of `error`.
+    pub(crate) const fn of(error: TLSError) -> Self {
+        let (kind, text, number) = match error {
+            TLSError::Decode(text) => (1, text, 0),
+            TLSError::IllegalParameter(text) => (2, text, 0),
+            TLSError::UnsupportedExtension(text) => (3, text, 0),
+            TLSError::MissingExtension(text) => (4, text, 0),
+            TLSError::ProtocolVersion(text) => (5, text, 0),
+            TLSError::HandshakeFailure(text) => (6, text, 0),
+            TLSError::NoApplicationProtocol => (7, "", 0),
+            TLSError::Signing(text) => (8, text, 0),
+            TLSError::LimitExceeded(text) => (9, text, 0),
+            TLSError::CertificateRequired => (10, "", 0),
+            TLSError::AlertReceived(alert) => (11, "", alert.to_u8() as usize),
+            TLSError::BufferTooShort { buffer, required } => (12, buffer, required),
+            TLSError::OutputTooShort { required } => (13, "", required),
+            TLSError::InvalidForSending(text) => (14, text, 0),
+            TLSError::InvalidInput(text) => (15, text, 0),
+            TLSError::FinishedMismatch => (16, "", 0),
+            TLSError::BinderMismatch => (17, "", 0),
+            TLSError::SignatureMismatch => (18, "", 0),
+            TLSError::BadCertificate(text) => (19, text, 0),
+            TLSError::UnsupportedCertificate(text) => (20, text, 0),
+            TLSError::CertificateRevoked => (21, "", 0),
+            TLSError::CertificateExpired => (22, "", 0),
+            TLSError::CertificateUnknown(text) => (23, text, 0),
+            TLSError::UnknownCA => (24, "", 0),
+            TLSError::Closed => (25, "", 0),
+            TLSError::Truncated => (26, "", 0),
+            TLSError::KeySchedule(text) => (27, text, 0),
+            TLSError::KeyExchange(text) => (28, text, 0),
+            TLSError::UnexpectedMessage(text) => (29, text, 0),
+            TLSError::RecordOverflow => (30, "", 0),
+            TLSError::BadRecordMAC => (31, "", 0),
+            TLSError::SequenceExhausted => (32, "", 0),
+            TLSError::KeyUpdatesExhausted => (33, "", 0),
+            TLSError::RecordProtection(text) => (34, text, 0),
+            TLSError::TicketProtection(text) => (35, text, 0),
+        };
+        Self { kind, text, number }
+    }
+
+    /// The error, if there is one. A record that is of no variant is an error too: a
+    /// connection that cannot say why it failed has not thereby not failed.
+    pub(crate) const fn get(&self) -> Option<TLSError> {
+        Some(match self.kind {
+            0 => return None,
+            1 => TLSError::Decode(self.text),
+            2 => TLSError::IllegalParameter(self.text),
+            3 => TLSError::UnsupportedExtension(self.text),
+            4 => TLSError::MissingExtension(self.text),
+            5 => TLSError::ProtocolVersion(self.text),
+            6 => TLSError::HandshakeFailure(self.text),
+            7 => TLSError::NoApplicationProtocol,
+            8 => TLSError::Signing(self.text),
+            9 => TLSError::LimitExceeded(self.text),
+            10 => TLSError::CertificateRequired,
+            11 => TLSError::AlertReceived(AlertDescription::from_u8(self.number as u8)),
+            12 => TLSError::BufferTooShort { buffer: self.text, required: self.number },
+            13 => TLSError::OutputTooShort { required: self.number },
+            14 => TLSError::InvalidForSending(self.text),
+            15 => TLSError::InvalidInput(self.text),
+            16 => TLSError::FinishedMismatch,
+            17 => TLSError::BinderMismatch,
+            18 => TLSError::SignatureMismatch,
+            19 => TLSError::BadCertificate(self.text),
+            20 => TLSError::UnsupportedCertificate(self.text),
+            21 => TLSError::CertificateRevoked,
+            22 => TLSError::CertificateExpired,
+            23 => TLSError::CertificateUnknown(self.text),
+            24 => TLSError::UnknownCA,
+            25 => TLSError::Closed,
+            26 => TLSError::Truncated,
+            27 => TLSError::KeySchedule(self.text),
+            28 => TLSError::KeyExchange(self.text),
+            29 => TLSError::UnexpectedMessage(self.text),
+            30 => TLSError::RecordOverflow,
+            31 => TLSError::BadRecordMAC,
+            32 => TLSError::SequenceExhausted,
+            33 => TLSError::KeyUpdatesExhausted,
+            34 => TLSError::RecordProtection(self.text),
+            35 => TLSError::TicketProtection(self.text),
+            _ => TLSError::InvalidInput("the connection failed with an error it has no record of"),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An error of the first variant.
+    const FIRST: TLSError = TLSError::Decode("a");
+
+    /// An error of the variant after `error`'s, and `None` after the last. The match is
+    /// exhaustive, so a variant added to [`TLSError`] has an arm here, and is reached by the
+    /// tests when the arm before it gives it.
+    fn after(error: TLSError) -> Option<TLSError> {
+        match error {
+            TLSError::Decode(_) => Some(TLSError::IllegalParameter("b")),
+            TLSError::IllegalParameter(_) => Some(TLSError::UnsupportedExtension("c")),
+            TLSError::UnsupportedExtension(_) => Some(TLSError::MissingExtension("d")),
+            TLSError::MissingExtension(_) => Some(TLSError::ProtocolVersion("e")),
+            TLSError::ProtocolVersion(_) => Some(TLSError::HandshakeFailure("f")),
+            TLSError::HandshakeFailure(_) => Some(TLSError::NoApplicationProtocol),
+            TLSError::NoApplicationProtocol => Some(TLSError::Signing("g")),
+            TLSError::Signing(_) => Some(TLSError::LimitExceeded("h")),
+            TLSError::LimitExceeded(_) => Some(TLSError::CertificateRequired),
+            TLSError::CertificateRequired => {
+                Some(TLSError::AlertReceived(AlertDescription::from_u8(48)))
+            }
+            TLSError::AlertReceived(_) => {
+                Some(TLSError::BufferTooShort { buffer: "incoming", required: 7 })
+            }
+            TLSError::BufferTooShort { .. } => Some(TLSError::OutputTooShort { required: 9 }),
+            TLSError::OutputTooShort { .. } => Some(TLSError::InvalidForSending("i")),
+            TLSError::InvalidForSending(_) => Some(TLSError::InvalidInput("j")),
+            TLSError::InvalidInput(_) => Some(TLSError::FinishedMismatch),
+            TLSError::FinishedMismatch => Some(TLSError::BinderMismatch),
+            TLSError::BinderMismatch => Some(TLSError::SignatureMismatch),
+            TLSError::SignatureMismatch => Some(TLSError::BadCertificate("k")),
+            TLSError::BadCertificate(_) => Some(TLSError::UnsupportedCertificate("l")),
+            TLSError::UnsupportedCertificate(_) => Some(TLSError::CertificateRevoked),
+            TLSError::CertificateRevoked => Some(TLSError::CertificateExpired),
+            TLSError::CertificateExpired => Some(TLSError::CertificateUnknown("m")),
+            TLSError::CertificateUnknown(_) => Some(TLSError::UnknownCA),
+            TLSError::UnknownCA => Some(TLSError::Closed),
+            TLSError::Closed => Some(TLSError::Truncated),
+            TLSError::Truncated => Some(TLSError::KeySchedule("n")),
+            TLSError::KeySchedule(_) => Some(TLSError::KeyExchange("o")),
+            TLSError::KeyExchange(_) => Some(TLSError::UnexpectedMessage("p")),
+            TLSError::UnexpectedMessage(_) => Some(TLSError::RecordOverflow),
+            TLSError::RecordOverflow => Some(TLSError::BadRecordMAC),
+            TLSError::BadRecordMAC => Some(TLSError::SequenceExhausted),
+            TLSError::SequenceExhausted => Some(TLSError::KeyUpdatesExhausted),
+            TLSError::KeyUpdatesExhausted => Some(TLSError::RecordProtection("q")),
+            TLSError::RecordProtection(_) => Some(TLSError::TicketProtection("r")),
+            TLSError::TicketProtection(_) => None,
+        }
+    }
+
+    // Unreachable through the public API: a connection gives back only the errors it met.
+    #[test]
+    fn a_failure_gives_back_the_error_it_records() {
+        assert_eq!(
+            walk(|kind, error| {
+                let record = Failure::of(error);
+                assert_eq!(
+                    record.kind, kind,
+                    "{error:?} is not recorded as the kind after the last"
+                );
+                assert_eq!(record.get(), Some(error));
+            }),
+            35
+        );
+        assert_eq!(Failure::NONE.get(), None);
+    }
+
+    /// Calls `check` with each variant's place, counted from 1, and an error of it, and
+    /// gives the number of variants.
+    fn walk(check: impl Fn(usize, TLSError)) -> usize {
+        let (mut count, mut next) = (0, Some(FIRST));
+        while let Some(error) = next {
+            count += 1;
+            check(count, error);
+            next = after(error);
+        }
+        count
+    }
+
+    /// A record of no variant is of an error, and not of none.
+    #[test]
+    fn a_failure_of_no_variant_is_an_error() {
+        for kind in [walk(|_, _| ()) + 1, usize::MAX] {
+            let unknown = Failure { kind, ..Failure::NONE }.get();
+            assert!(matches!(unknown, Some(TLSError::InvalidInput(_))), "{unknown:?}");
+        }
+        // What a variant does not have is not read from the record.
+        let record = Failure { kind: 7, text: "unread", number: 5 };
+        assert_eq!(record.get(), Some(TLSError::NoApplicationProtocol));
+    }
+}
