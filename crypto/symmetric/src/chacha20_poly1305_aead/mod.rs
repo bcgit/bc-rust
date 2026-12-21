@@ -83,7 +83,7 @@
 //!
 //! | Entry point | Encrypting | Decrypting |
 //! |---|---|---|
-//! | `ChaCha20Poly1305Key::from_key_material` (once per key) | 8 B | 8 B |
+//! | `ChaCha20Poly1305Key::from_key_material` (once per key) | 184 B | 184 B |
 //! | `create_encryptor` / `create_decryptor` (the one-time key) | 648 B | 456 B |
 //! | `do_update_aad` | 152 B | 152 B |
 //! | `do_encrypt_out` / `do_decrypt_out` | 328 B | 472 B |
@@ -91,7 +91,7 @@
 //! | `encrypt_out` / `decrypt_out` (one-shots) | 1800 B | 1640 B |
 //!
 //! These are of the operations themselves. A one-shot's wipe then writes 2.4 kB of stack below
-//! it, and a worker's final or drop 1.6 kB.
+//! it, a worker's final or drop 1.6 kB, and a key's construction 0.7 kB.
 //!
 //! # 🚨 Security Considerations 🚨
 //!
@@ -113,14 +113,14 @@
 //!   succeeds, and erase them on failure. The key's one-shots erase their output on tag failure.
 
 use crate::chacha20::hazmat::{ChaCha20KeyStream, keystream_at};
-use crate::chacha20::{ChaCha20, ChaCha20Key};
+use crate::chacha20::{ChaCha20, ChaCha20Key, KEY_WIPED_STACK_WORDS};
 use crate::poly1305::hazmat::key_from_bytes;
 use crate::poly1305::{Poly1305, Poly1305Key};
 use crate::stream::hazmat::stream_cipher_over;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::{KeyStream, finish_token};
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
     AEADDecryptionKey, AEADEncryptionKey, AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey,
@@ -621,14 +621,27 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Poly1305Key {
     /// # Errors
     /// As [`ChaCha20Key`]'s.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        Ok(Self { key: ChaCha20Key::from_key_material(key)? })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            Ok(Self { key: ChaCha20Key::from_key_material_unwiped(key, false)? })
+        })
     }
 
     /// As [`ChaCha20Key`]'s.
     fn from_key_material_allow_weak(
         key: &KeyMaterial<KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
-        Ok(Self { key: ChaCha20Key::from_key_material_allow_weak(key)? })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            Ok(Self { key: ChaCha20Key::from_key_material_unwiped(key, true)? })
+        })
+    }
+
+    /// The trait's own steps, in a wiped frame, as [`ChaCha20Key`]'s are.
+    fn generate(rng: &mut dyn RNG) -> Result<Self, SymmetricCipherError> {
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            let mut key = KeyMaterial::<KEY_LEN>::from_rng(rng)?;
+            key.set_key_type(Self::KEY_TYPE)?;
+            Ok(Self { key: ChaCha20Key::from_key_material_unwiped(&key, false)? })
+        })
     }
 }
 

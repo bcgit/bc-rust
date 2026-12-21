@@ -84,7 +84,7 @@
 //!
 //! | Entry point | Stack |
 //! |---|---|
-//! | `ChaCha20Key::from_key_material` (once per key) | 8 B |
+//! | `ChaCha20Key::from_key_material` (once per key, with its stack wipe) | 688 B |
 //! | `create_encryptor` (with the nonce draw) | 96 B |
 //! | `create_decryptor` | 8 B |
 //! | `do_encrypt_inplace` / `do_decrypt_inplace` | 344 B |
@@ -104,19 +104,29 @@ use crate::stream::StreamCipher;
 use crate::stream::hazmat::stream_cipher_over;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::SymmetricCipherError;
-use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::SymmetricNonceEncryptionKey;
 use bouncycastle_core::symmetric_key::{
     FromKeyMaterial, KeyStrength, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{RNG, RNGExt};
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 use hazmat::{ChaCha20KeyState, ChaCha20KeyStream};
 
 // Imports needed for docs
 #[allow(unused_imports)]
 use bouncycastle_core::traits::SeekableStreamCipher;
 // end of imports needed for docs
+
+/// How much stack making a key wipes below itself, in 64-bit words: the construction builds the
+/// key's words in one frame and moves them through others, and `generate` holds the material it
+/// drew above those. In the x86-64 release build 40 words clear `generate` (36 leave three of the
+/// key's words) and 28 the constructors from key material (24 leave one), on rustc 1.88, 1.100
+/// and 1.97-nightly, by `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out;
+/// this is a quarter more than 40. On arm64 Linux, measured the same way, 38 clear `generate` on
+/// rustc 1.88 (33 on 1.100) and 23 the constructors (17).
+pub(crate) const KEY_WIPED_STACK_WORDS: usize = 50;
 
 /// Key length in bytes.
 pub const KEY_LEN: usize = 32;
@@ -165,7 +175,7 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Key {
     /// * [`KeyMaterialError::SecurityStrength`](bouncycastle_core::errors::KeyMaterialError::SecurityStrength)
     ///   if the key carries a strength below 256 bits.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        Ok(Self { state: ChaCha20KeyState::new(key, false)? })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::from_key_material_unwiped(key, false))
     }
 
     /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
@@ -173,7 +183,31 @@ impl FromKeyMaterial<KEY_LEN> for ChaCha20Key {
     fn from_key_material_allow_weak(
         key: &KeyMaterial<KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
-        Ok(Self { state: ChaCha20KeyState::new(key, true)? })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::from_key_material_unwiped(key, true))
+    }
+
+    /// The trait's own steps, in a wiped frame: the material drawn lies in this function's
+    /// frames as well as the construction's.
+    fn generate(rng: &mut dyn RNG) -> Result<Self, SymmetricCipherError> {
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            let mut key = KeyMaterial::<KEY_LEN>::from_rng(rng)?;
+            key.set_key_type(Self::KEY_TYPE)?;
+            Self::from_key_material_unwiped(&key, false)
+        })
+    }
+}
+
+impl ChaCha20Key {
+    /// The construction without its wipe, which leaves the key's words in its frames: for a
+    /// caller that runs it in a wiped frame of its own, of [`KEY_WIPED_STACK_WORDS`], as
+    /// [`FromKeyMaterial`]'s two constructors and `generate` here and the ChaCha20-Poly1305
+    /// key's do.
+    /// `allow_weak` skips the strength check and no other.
+    pub(crate) fn from_key_material_unwiped(
+        key: &KeyMaterial<KEY_LEN>,
+        allow_weak: bool,
+    ) -> Result<Self, SymmetricCipherError> {
+        Ok(Self { state: ChaCha20KeyState::new(key, allow_weak)? })
     }
 }
 

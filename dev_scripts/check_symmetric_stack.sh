@@ -15,8 +15,9 @@
 # one-shots, in place and from one buffer to another, each call of GCM's and CCM's workers, and a
 # worker's whole message and its drop before the final, the block cipher modes over AES, SM4,
 # ARIA and Camellia (H as the multiplier holds it, CIPH_K(J0), GHASH's Y_i, CCM's CBC-MAC states
-# and S_0, Poly1305's key and accumulators, and the key stream). Reported, and not failing the
-# check: an HMAC or AEAD worker finished by value, PBKDF2, a cipher key's construction, the calls
+# and S_0, Poly1305's key and accumulators, and the key stream); and every way of making a
+# ChaCha20 or ChaCha20-Poly1305 key, and its copy. Reported, and not failing the
+# check: an HMAC or AEAD worker finished by value, PBKDF2, a block cipher key's construction, the calls
 # of a ChaCha20-Poly1305 worker before its final or drop, which wipes for them, every row of
 # CMAC and Poly1305, which wipe nothing, and the second line of each AEAD row, `..., its nonce`,
 # which searches for the nonce and the counter blocks made from it: public to the mode, and

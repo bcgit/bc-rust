@@ -2,7 +2,8 @@
 //! (bouncycastle_symmetric::chacha20_poly1305_aead) and Poly1305 (bouncycastle_symmetric::poly1305)
 //! leave on the dead stack: each one-shot, in place and from one buffer to another, and each call
 //! of the streaming workers, measured on its own, then a worker's whole message and a worker
-//! dropped before its final.
+//! dropped before its final. Also every way of making a ChaCha20 or ChaCha20-Poly1305 key, and its
+//! copy.
 //!
 //! Searched for, each computed here by hand from the permutation and checked against the
 //! operation's own output: the key, the key object's image (the schedule as it is held, and its
@@ -17,6 +18,7 @@
 //! the furthest word of each value lies.
 
 use super::*;
+use bouncycastle_core::errors::SymmetricCipherError;
 use bouncycastle_core::hazmat::ElectronicCodeBook;
 use bouncycastle_core::symmetric_key::{
     AEADDeclaredDecryptionKey, AEADDeclaredEncryptionKey, AEADDecryptionKey, AEADEncryptionKey,
@@ -33,6 +35,7 @@ use bouncycastle_symmetric::aria::hazmat::{ARIA128Internal, ARIA256Internal};
 use bouncycastle_symmetric::aria::{ARIA128Key, ARIA256Key};
 use bouncycastle_symmetric::camellia::hazmat::{Camellia128Internal, Camellia256Internal};
 use bouncycastle_symmetric::camellia::{Camellia128Key, Camellia256Key};
+use bouncycastle_symmetric::chacha20::ChaCha20Key;
 use bouncycastle_symmetric::chacha20_poly1305_aead::ChaCha20Poly1305Key;
 use bouncycastle_symmetric::modes::{CCM, CCM_Packet, CMAC, GCM, GMAC, ModeNames};
 use bouncycastle_symmetric::poly1305::hazmat::key_from_bytes;
@@ -43,9 +46,9 @@ use bouncycastle_symmetric::sm4::hazmat::SM4Internal;
 /// one-block path with a partial block after them, and a kilobyte.
 const LENGTHS: [usize; 3] = [16, 100, 1024];
 
-/// The AEADs' and GMAC's rows fail the check, but for a key's construction, a worker moved into
-/// its by-value final and the calls of a ChaCha20-Poly1305 worker before its final, which wipes
-/// for them; CMAC's and Poly1305's are reported, those wiping nothing.
+/// The AEADs' and GMAC's rows fail the check, but for a block cipher key's construction, a worker
+/// moved into its by-value final and the calls of a ChaCha20-Poly1305 worker before its final,
+/// which wipes for them; CMAC's and Poly1305's are reported, those wiping nothing.
 pub(crate) fn run(scan: &mut Scan) {
     let report_only = std::mem::replace(&mut scan.report_only, false);
 
@@ -91,6 +94,8 @@ pub(crate) fn run(scan: &mut Scan) {
         &ccm_trace::<SM4Internal, 16>,
     );
 
+    chacha20_key::<ChaCha20Key>(scan, "ChaCha20");
+    chacha20_key::<ChaCha20Poly1305Key>(scan, "ChaCha20-Poly1305");
     aead::<ChaCha20Poly1305Key, 32>(scan, "ChaCha20-Poly1305", &chacha_trace);
 
     scan.report_only = true;
@@ -526,6 +531,8 @@ trait AeadKey<const KL: usize>:
     const LENGTHS: &'static [usize] = &LENGTHS;
     /// Whether each call of a worker wipes the stack it used, and not the final alone.
     const WIPES_EACH_CALL: bool = true;
+    /// Whether the key's construction is run here, reported: not where it has rows of its own.
+    const CONSTRUCTION_REPORTED: bool = true;
     /// Whether the mode has a final that takes the AAD after the ciphertext.
     const LATE_AAD: bool = false;
     /// That final, by value.
@@ -611,6 +618,7 @@ plain_aead_key!(
 );
 plain_aead_key!(ChaCha20Poly1305Key, [], 32, [], {
     const WIPES_EACH_CALL: bool = false;
+    const CONSTRUCTION_REPORTED: bool = false;
 });
 
 impl<P, const KL: usize> AeadKey<KL> for BlockCipherKey<P, CCM>
@@ -696,6 +704,49 @@ fn depths(scan: &Scan, values: &Values) {
     }
 }
 
+/// Every way of making a ChaCha20 or ChaCha20-Poly1305 key, and its copy, each returned by value
+/// to a [`Slot`]: the construction runs in a wiped frame and the copy stages nothing, so these
+/// rows fail the check. The `generate` rows fail over the trait's provided form, over the
+/// never-inlined frame with no wipe after it, and over a wipe too small. They do not hold the
+/// frame itself: with the steps inlined and no frame, ChaCha20's row passes, and
+/// ChaCha20-Poly1305's on some compilers, the material drawn being zeroized when it is dropped
+/// and nothing else staged.
+fn chacha20_key<K: FromKeyMaterial<32> + Clone>(scan: &mut Scan, name: &str) {
+    let op = |what: &str| format!("{name} {what}");
+    let mut material = Box::new(KeyMaterial::<32>::new());
+    let mut rng = Box::new(FixedSeedRNG::new([0u8; 32]));
+    let mut made = Slot::<Result<K, SymmetricCipherError>>::new();
+    let mut copy = Slot::<K>::new();
+
+    for i in 0..2 {
+        let raw: [u8; 32] = bytes_of(&format!("{name} key {i}"), 32).try_into().unwrap();
+        let values = vec![named("key", &raw)];
+        *material = KeyMaterial::from_bytes_as_type(&raw, KeyType::SymmetricCipherKey).unwrap();
+        let mut made_by = |scan: &mut Scan, what: &str, f: &mut dyn FnMut() -> _| {
+            scan.run_into(&mut made, f);
+            assert!(made.get().is_ok());
+            scan.clean(&op(what), &values);
+            scan.pair(i, &op(what), &[]);
+            let returned = op(&format!("{what}, the key returned"));
+            scan.image(i, &returned, &made.image(), &values);
+        };
+
+        made_by(scan, "from_key_material_allow_weak", &mut || {
+            K::from_key_material_allow_weak(&material)
+        });
+        // The fixed RNG hands back its seed, so the key drawn is the same bytes.
+        *rng = FixedSeedRNG::new(raw);
+        made_by(scan, "generate", &mut || K::generate(&mut *rng));
+        made_by(scan, "from_key_material", &mut || K::from_key_material(&material));
+
+        let source = made.get().as_ref().unwrap();
+        scan.run_into(&mut copy, || source.clone());
+        scan.clean(&op("clone"), &values);
+        scan.pair(i, &op("clone"), &[]);
+        scan.image(i, &op("clone, the key returned"), &copy.image(), &values);
+    }
+}
+
 /// An AEAD key's one-shots and the calls of its workers, at each of [`LENGTHS`].
 fn aead<K: AeadKey<KL>, const KL: usize>(scan: &mut Scan, name: &str, trace_of: &TraceFn) {
     let cipher_key =
@@ -725,8 +776,8 @@ fn aead<K: AeadKey<KL>, const KL: usize>(scan: &mut Scan, name: &str, trace_of: 
             let public = [&trace.tag[..], ct].concat();
 
             *material = cipher_key(&raw).unwrap();
-            if len == K::LENGTHS[0] {
-                // A key's construction wipes nothing: reported.
+            if len == K::LENGTHS[0] && K::CONSTRUCTION_REPORTED {
+                // A block cipher key's construction wipes nothing: reported.
                 let report_only = std::mem::replace(&mut scan.report_only, true);
                 *key = scan.run(|| K::from_key_material(&material)).unwrap();
                 let what = format!("{name} from_key_material");
