@@ -85,12 +85,13 @@ use crate::modes::XTSKey;
 ///
 /// | Call | XTS-AES-128 | XTS-AES-256 |
 /// |---|---|---|
-/// | `from_key_material` | 1 568 B | 2 112 B |
+/// | `from_key_material` (without its stack wipe) | 1 568 B | 2 112 B |
 /// | `encrypt_inplace` | 368 B | 368 B |
 /// | `decrypt_inplace` | 472 B | 472 B |
 ///
 /// The peak of a call is on its four-block path: the masks of the four blocks in flight, and the
-/// permutation's four-block frame below them.
+/// permutation's four-block frame below them. A key's construction ends in a stack wipe, whose
+/// frame is 2.9 kB.
 ///
 /// [`FromKeyMaterial`]: bouncycastle_core::symmetric_key::FromKeyMaterial
 #[allow(non_camel_case_types)]
@@ -100,3 +101,9 @@ pub type XTS_AES_128_Key = XTSKey<AES128Internal>;
 /// an AES-256 key. See [`XTS_AES_128_Key`].
 #[allow(non_camel_case_types)]
 pub type XTS_AES_256_Key = XTSKey<AES256Internal>;
+
+// No padding in either key.
+const _: () = {
+    let () = XTS_AES_128_Key::NO_PADDING;
+    let () = XTS_AES_256_Key::NO_PADDING;
+};

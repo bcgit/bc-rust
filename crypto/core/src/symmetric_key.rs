@@ -110,9 +110,16 @@ pub trait FromKeyMaterial<const KEY_LEN: usize>: Sized + KeyStrength {
     /// # Errors
     /// [`SymmetricCipherError::KeyMaterialError`] if the RNG fails or its strength is too low.
     fn generate(rng: &mut dyn RNG) -> Result<Self, SymmetricCipherError> {
-        let mut key = KeyMaterial::<KEY_LEN>::from_rng(rng)?;
-        key.set_key_type(Self::KEY_TYPE)?;
-        Self::from_key_material(&key)
+        // The material is used in the `Result` it was drawn into, and zeroized there when that
+        // is dropped: taken out with `?` it would be copied to a second place in this frame,
+        // which no drop reaches and which lies above any stack the constructor wipes.
+        match KeyMaterial::<KEY_LEN>::from_rng(rng) {
+            Ok(ref mut key) => {
+                key.set_key_type(Self::KEY_TYPE)?;
+                Self::from_key_material(key)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 }
 

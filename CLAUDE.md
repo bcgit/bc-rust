@@ -522,16 +522,18 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `WithoutCollisionResistance`), HKDF's extract, expand and `KDF` derivation,
   BLAKE3's three modes with its squeezer, AES-GCM-SIV's encryption and decryption, TSS1's split
   and recombination, GCM's, GMAC's, CCM's and ChaCha20-Poly1305's one-shots and workers, the
-  first three over each block cipher, every way of making a ChaCha20 or ChaCha20-Poly1305 key
-  and its copy, and what hands a secret over by value in a struct with
+  first three over each block cipher, every way of making a cipher key and its copy (a block
+  cipher key over every cipher and key length under a mode of each kind of key state, a
+  Triple-DES, an XTS, the Ascon-AEAD128, a ChaCha20 and a ChaCha20-Poly1305 key), and what hands
+  a secret over by value in a struct with
   padding (cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
   extract and by-value forms, `KeyMaterial`), the bytes of each value so returned compared over
   the two runs as well,
   searching for
   the keys, pad states, PRK and OKM, chaining values, derived keys, POLYVAL state, message, shared
   secret, coefficients and shares, and
-  comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2, a
-  block cipher key's construction, the calls of a ChaCha20-Poly1305 worker before its final or drop, which
+  comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2,
+  the calls of a ChaCha20-Poly1305 worker before its final or drop, which
   wipes for them, CMAC and Poly1305, which wipe nothing, and each AEAD row's second line, `..., its
   nonce`, which searches for the nonce and the counter blocks made from it, public to the mode and
   most of the `left` lines, are reported, not failed). Re-measure `KEY_WIPED_STACK_WORDS`,
@@ -543,7 +545,9 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   and `crypto/symmetric/src/tss1/scheme.rs`, and `WIPED_STACK_WORDS` and
   `WORKER_WIPED_STACK_WORDS` in `modes/gcm.rs`, `modes/ccm.rs` and
   `crypto/symmetric/src/chacha20_poly1305_aead/mod.rs`, and `KEY_WIPED_STACK_WORDS` in
-  `crypto/symmetric/src/chacha20/mod.rs`
+  `crypto/symmetric/src/chacha20/mod.rs`, `framework/key.rs` (every block cipher key and
+  Triple-DES's: one size, the deepest cipher's and mode's) and `modes/xts.rs`; the Ascon-AEAD128
+  key is made with no wipe, and its rows say whether it still leaves nothing
   (`STACK_DETAIL=1` prints how far below the call each finding lies).
 - `mlkem-stack.yml`: `dev_scripts/check_mlkem_stack.sh`, the same shape and matrix over
   `dev_scripts/mlkem_stack_harness`, which runs, for the three parameter sets of `pqc::mlkem` and of

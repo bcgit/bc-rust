@@ -5,8 +5,10 @@
 
 use bouncycastle_cipher_test_framework::material::{material, rng};
 use bouncycastle_cipher_test_framework::mode_keys;
+use bouncycastle_core::key_material::KeyMaterialTrait;
+use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::{
-    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial,
+    AEADInPlaceDecryptionKey, AEADInPlaceEncryptionKey, FromKeyMaterial, KeyStrength,
 };
 use bouncycastle_symmetric::aes::hazmat::{AES128Internal, AES256Internal};
 use bouncycastle_symmetric::aes::{AES_GCM_SIV_128_Key, AES_GCM_SIV_256_Key, AES128Key, AES256Key};
@@ -56,4 +58,19 @@ fn the_in_place_roles_are_held_as_trait_objects() {
     round_trip_through_trait_objects(&siv, &siv);
     let gcm = AES256Key::<GCM>::from_key_material(&material::<32>()).unwrap();
     round_trip_through_trait_objects(&gcm, &gcm);
+}
+
+/// A key's state holds its strength, which its equality leaves out: the clone of a key made from
+/// weak material is the same key and reports the material's strength, not the cipher's.
+#[test]
+fn a_cloned_key_is_the_same_key_at_the_same_strength() {
+    let mut weak = material::<32>();
+    weak.set_security_strength(SecurityStrength::_112bit).unwrap();
+    let key = AES256Key::<GCM_SIV>::from_key_material_allow_weak(&weak).unwrap();
+    let copy = key.clone();
+    assert!(key == copy);
+    assert_eq!(key.security_strength(), SecurityStrength::_112bit);
+    assert_eq!(copy.security_strength(), SecurityStrength::_112bit);
+    round_trip_through_trait_objects(&key, &copy);
+    round_trip_through_trait_objects(&copy, &key);
 }

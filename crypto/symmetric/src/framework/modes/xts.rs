@@ -105,6 +105,7 @@
 //! all zeros, but it cannot check independence. Draw the whole key from an RNG, with
 //! `FromKeyMaterial::generate`, rather than deriving one half from the other.
 
+use crate::framework::{STRENGTH_PAD, field};
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
@@ -115,6 +116,7 @@ use bouncycastle_core::traits::Algorithm;
 use bouncycastle_utils::ct::ct_eq_bytes;
 use bouncycastle_utils::min;
 use bouncycastle_utils::secret::Secret;
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 
 /// The block length XTS is defined on: 128 bits, the width of the field GF(2^128) in which the
 /// tweak's mask is multiplied by α from one block to the next.
@@ -161,6 +163,25 @@ pub struct XTSKey<P> {
     key2: P,
     /// The strength of the material the key was made from, capped at the permutation's.
     strength: SecurityStrength,
+    /// Zero bytes where the layout would have padding after `strength`, as
+    /// [`BlockCipherKey`](crate::BlockCipherKey) has them.
+    _pad: [u8; STRENGTH_PAD],
+}
+
+impl<P> XTSKey<P> {
+    /// That this key type has no padding of its own, after its two keys: a field left out,
+    /// the pad removed and a pad too short each fail it. `bouncycastle_symmetric::aes`
+    /// evaluates it for its two XTS keys.
+    // rustc 1.88 does not count a use from a `const _` item as one.
+    #[allow(dead_code)]
+    pub(crate) const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.key1)
+                + field(|s: &Self| &s.key2)
+                + field(|s: &Self| &s.strength)
+                + field(|s: &Self| &s._pad),
+        "XTSKey has padding"
+    );
 }
 
 impl<P> KeyStrength for XTSKey<P> {
@@ -345,6 +366,17 @@ fn check_data_unit_len(len: usize) -> Result<(), SymmetricCipherError> {
     Ok(())
 }
 
+/// How much stack making a key wipes below itself, in 64-bit words: the construction copies
+/// each half out as a key for the permutation, expands it and moves the two schedules into
+/// the key. The least that leaves nothing, by `dev_scripts/check_symmetric_stack.sh` with the
+/// wipe's margin taken out, was 268 words in the x86-64 release build on rustc 1.88, 1.100 and
+/// 1.97-nightly, for an XTS-AES-256 key (208 for XTS-AES-128). On arm64 Linux it was 247 on
+/// rustc 1.88 and 224 on 1.100. A least is of one binary, and has moved by a few words with
+/// what else the harness holds; this is a quarter more than 268.
+///
+/// The wipe's frame is of this size on every target: making a key takes 2.9 kB of stack.
+const KEY_WIPED_STACK_WORDS: usize = 335;
+
 // One impl per key length, because the XTS key's length, twice the permutation's, cannot be
 // written as an expression over the permutation's on stable Rust.
 
@@ -357,11 +389,11 @@ where
     /// Splits the 32-byte `Key_1 | Key_2` into two 16-byte keys and expands each; see
     /// [`XTSKey`] for when it refuses.
     fn from_key_material(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
-        expand_halves::<P, 16, 32>(key, false)
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 16, 32>(key, false))
     }
 
     fn from_key_material_allow_weak(key: &KeyMaterial<32>) -> Result<Self, SymmetricCipherError> {
-        expand_halves::<P, 16, 32>(key, true)
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 16, 32>(key, true))
     }
 }
 
@@ -374,11 +406,11 @@ where
     /// Splits the 64-byte `Key_1 | Key_2` into two 32-byte keys and expands each; see
     /// [`XTSKey`] for when it refuses.
     fn from_key_material(key: &KeyMaterial<64>) -> Result<Self, SymmetricCipherError> {
-        expand_halves::<P, 32, 64>(key, false)
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 32, 64>(key, false))
     }
 
     fn from_key_material_allow_weak(key: &KeyMaterial<64>) -> Result<Self, SymmetricCipherError> {
-        expand_halves::<P, 32, 64>(key, true)
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| expand_halves::<P, 32, 64>(key, true))
     }
 }
 
@@ -429,6 +461,7 @@ where
         key1: expand(key1)?,
         key2: expand(key2)?,
         strength: SecurityStrength::weaker_of(strength, P::MAX_SECURITY_STRENGTH),
+        _pad: [0; STRENGTH_PAD],
     })
 }
 

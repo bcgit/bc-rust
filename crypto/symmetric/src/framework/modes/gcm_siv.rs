@@ -57,6 +57,7 @@
 //! 64-byte message takes 2.0 times (AES-128) or 2.4 times (AES-256) as long as under GCM; at
 //! 16 KiB the two take the same time.
 
+use crate::framework::{STRENGTH_PAD, field};
 use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
 use crate::modes::iv::random_iv;
 use crate::modes::polyval::Polyval;
@@ -128,17 +129,44 @@ where
     const ALG_NAME: &'static str = P::GCM_SIV_ALG_NAME;
 
     fn key_state(perm: P, strength: SecurityStrength) -> Self::KeyState {
-        GCMSIVKeyState { perm, strength }
+        GCMSIVKeyState { perm, strength, _pad: [0; STRENGTH_PAD] }
     }
 }
 
 /// What an AES-GCM-SIV key keeps per key: the permutation keyed with the key-generating key,
 /// and the strength of that key, which is the strength of the message-encryption keys derived
 /// from it. Everything else is derived per nonce.
-#[derive(Clone)]
 pub struct GCMSIVKeyState<P> {
     perm: P,
     strength: SecurityStrength,
+    /// Zero bytes where the layout would have padding after `strength`, as
+    /// [`BlockCipherKey`](crate::BlockCipherKey) has them.
+    _pad: [u8; STRENGTH_PAD],
+}
+
+impl<P> GCMSIVKeyState<P> {
+    /// That this state has no padding of its own, after its permutation: a field left out,
+    /// the pad removed and a pad too short each fail it. `bouncycastle_symmetric::aes`
+    /// evaluates it for its two AES-GCM-SIV keys.
+    // rustc 1.88 does not count a use from a `const _` item as one.
+    #[allow(dead_code)]
+    pub(crate) const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.perm)
+                + field(|s: &Self| &s.strength)
+                + field(|s: &Self| &s._pad),
+        "GCMSIVKeyState has padding"
+    );
+}
+
+impl<P: Clone> Clone for GCMSIVKeyState<P> {
+    // Never inlined, so that the copy is written where it is returned to: a clone inlined into
+    // a key's builds the fields in a frame of that function's before moving them, and nothing
+    // wipes the frame.
+    #[inline(never)]
+    fn clone(&self) -> Self {
+        Self { perm: self.perm.clone(), strength: self.strength, _pad: [0; STRENGTH_PAD] }
+    }
 }
 
 // The strength takes no part: it is public, and two states with the same schedule are the same
@@ -1118,6 +1146,24 @@ mod tests {
             material.set_security_strength(strength).unwrap();
             let weak = AES256Key::<GCM_SIV>::from_key_material_allow_weak(&material).unwrap();
             assert_eq!(weak.state().strength, strength);
+        }
+    }
+
+    /// A state's clone is the same schedule at the same strength, which is the material's and
+    /// not the cipher's.
+    #[test]
+    fn a_cloned_state_keeps_its_strength() {
+        let perm = AES256Internal::new(
+            &KeyMaterial::<32>::from_bytes_as_type(&[0x5A; 32], KeyType::SymmetricCipherKey)
+                .unwrap(),
+        )
+        .unwrap();
+        for strength in [SecurityStrength::_256bit, SecurityStrength::_112bit] {
+            let state = <GCM_SIV as Mode<AES256Internal>>::key_state(perm.clone(), strength);
+            let copy = state.clone();
+            assert!(copy.perm == state.perm);
+            assert_eq!(copy.strength, strength);
+            assert_eq!(copy._pad, [0; STRENGTH_PAD]);
         }
     }
 }

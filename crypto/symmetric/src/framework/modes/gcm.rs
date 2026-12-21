@@ -363,10 +363,19 @@ where
 /// (SP 800-38D Algorithm 4 step 1), derived once here rather than once per message. It is the
 /// `KeyState` of [`GCM`] over any permutation, built and consumed through the mode impls; a
 /// key object reaches it only to resume a suspended worker.
-#[derive(Clone)]
 pub struct GCMKeyState<P> {
     perm: P,
     h: Secret<[u8; 16]>,
+}
+
+impl<P: Clone> Clone for GCMKeyState<P> {
+    // Never inlined, so that the copy is written where it is returned to: a clone inlined into
+    // a key's builds the two fields in a frame of that function's before moving them, and
+    // nothing wipes the frame.
+    #[inline(never)]
+    fn clone(&self) -> Self {
+        Self { perm: self.perm.clone(), h: self.h.clone() }
+    }
 }
 
 // Both fields are compared, joined with `&` rather than `&&` so that the time taken does not say

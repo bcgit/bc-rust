@@ -133,13 +133,21 @@ where
 
 /// What a CMAC key keeps per key: the keyed permutation and the subkeys `K1` and `K2`
 /// (Sec 6.1), derived once from `L = CIPH_K(0^b)` rather than per message.
-#[derive(Clone)]
 pub struct CMACKeyState<P, const BLOCK_LEN: usize> {
     perm: P,
     /// Subkey `K1` (Sec 6.1 step 2), applied to a complete final block.
     k1: Secret<[u8; BLOCK_LEN]>,
     /// Subkey `K2` (Sec 6.1 step 3), applied to a padded final block.
     k2: Secret<[u8; BLOCK_LEN]>,
+}
+
+impl<P: Clone, const BLOCK_LEN: usize> Clone for CMACKeyState<P, BLOCK_LEN> {
+    // Never inlined, as `GCMKeyState`'s is not, so that the copy is written where it is
+    // returned to.
+    #[inline(never)]
+    fn clone(&self) -> Self {
+        Self { perm: self.perm.clone(), k1: self.k1.clone(), k2: self.k2.clone() }
+    }
 }
 
 // All three fields are compared, joined with `&` rather than `&&` so that the time taken does not

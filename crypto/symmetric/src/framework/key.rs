@@ -24,6 +24,7 @@ use bouncycastle_core::symmetric_key::{
     SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{Algorithm, RNG};
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 
 /// A block cipher key for the permutation `P` under the mode `M`: one type per cipher, key
 /// length and mode, so a key is bound to all three by the Rust type rather than by the length of
@@ -74,7 +75,8 @@ use bouncycastle_core::traits::{Algorithm, RNG};
 ///
 /// A key is its mode's per-key state and the strength it reports: the expanded schedule, whose
 /// size each cipher module states on its alias, plus what the mode keeps per key. The cost is
-/// paid per key, not per message.
+/// paid per key, not per message. Making a key ends in a stack wipe, whose frame is 2.6 kB
+/// whatever the cipher, the mode and the target.
 pub struct BlockCipherKey<P, M: Mode<P>> {
     state: M::KeyState,
     /// The strength of the material the key was made from, capped at the permutation's.
@@ -86,8 +88,24 @@ pub struct BlockCipherKey<P, M: Mode<P>> {
     _pad: [u8; STRENGTH_PAD],
 }
 
-/// What fills [`BlockCipherKey`]'s strength out to four bytes.
-const STRENGTH_PAD: usize = 4 - size_of::<SecurityStrength>();
+/// How much stack making a block cipher or Triple-DES key wipes below itself, in 64-bit words:
+/// the construction expands the schedule in the permutation's frames, derives what the mode
+/// keeps from it (H, CMAC's subkeys) and moves the result through others. One size for every
+/// cipher, key length and mode, the deepest's: the least that leaves nothing, by
+/// `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out, was 232 words in the
+/// x86-64 release build on rustc 1.88, 1.100 and 1.97-nightly, for a Triple-DES key under
+/// `CMAC` (224 for an ARIA-256 key under `CMAC`, 176 at most for an AES-256 key, 128 for an SM4
+/// key). On arm64 Linux it was 235 on rustc 1.88, for an ARIA-256 key under `CMAC`, and 212 on
+/// 1.100, for a Triple-DES key under `CMAC`. A least is of one binary, and has moved by a few
+/// words with what else the harness holds; this is a quarter more than 235.
+///
+/// The wipe's frame is of this size on every target, so making a key takes 2.6 kB of stack
+/// where AES's key expansion alone takes 312 B.
+pub(crate) const KEY_WIPED_STACK_WORDS: usize = 296;
+
+/// What fills a strength out to four bytes: [`BlockCipherKey`]'s, and that of the other key
+/// types and key states of this crate that keep one after a state of alignment 4 or less.
+pub(crate) const STRENGTH_PAD: usize = 4 - size_of::<SecurityStrength>();
 
 /// The size of the field `_` borrows from an `S`, for an assertion that names every field.
 // rustc 1.88 does not count a use from a `const _` item as one.
@@ -99,10 +117,8 @@ pub(crate) const fn field<S, T>(_: fn(&S) -> &T) -> usize {
 impl<P, M: Mode<P>> BlockCipherKey<P, M> {
     /// That this key type has no padding of its own, after its state: a field left out, the
     /// pad removed and a pad too short each fail it. Padding inside the state is the
-    /// state's, and is not seen here: `GCM_SIV`'s state has three bytes of it, as have
-    /// `TDESKey` and `XTSKey`, which are not this type, after their strength. Each cipher
-    /// module evaluates this for the key types it has whose state is of alignment 4 or
-    /// less.
+    /// state's, and is not seen here. Each cipher module evaluates this for the key types
+    /// it has whose state is of alignment 4 or less.
     // rustc 1.88 does not count a use from a `const _` item as one.
     #[allow(dead_code)]
     pub(crate) const NO_PADDING: () = assert!(
@@ -228,7 +244,7 @@ where
     /// * [`KeyMaterialError::SecurityStrength`] if the key carries a strength below the
     ///   permutation's.
     fn from_key_material(key: &KeyMaterial<KEY_LEN>) -> Result<Self, SymmetricCipherError> {
-        Self::checked(key, false)
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::checked(key, false))
     }
 
     /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
@@ -239,7 +255,7 @@ where
     fn from_key_material_allow_weak(
         key: &KeyMaterial<KEY_LEN>,
     ) -> Result<Self, SymmetricCipherError> {
-        Self::checked(key, true)
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| Self::checked(key, true))
     }
 }
 

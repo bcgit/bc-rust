@@ -31,10 +31,13 @@
 //! Reported and not failed, lines marked `left`: an HMAC worker finished by its by-value final
 //! (`do_final`), which is moved into the final and may be copied into its caller's frame, by
 //! decision, the in-place finals being what is checked; PBKDF2, which runs its HMACs with no frame
-//! of its own to wipe; a block cipher key's construction, whose key expansion and the moves of the
-//! schedule it returns wipe nothing, as no block cipher key's construction does; and of [`aead`]'s
+//! of its own to wipe; and of [`aead`]'s
 //! rows an AEAD worker's by-value final, the calls of a ChaCha20-Poly1305 worker before its final
 //! or drop, and CMAC's and Poly1305's.
+//!
+//! [`cipher_key`] runs every way of making a block cipher, Triple-DES, XTS or Ascon-AEAD128 key,
+//! and its copy; those rows fail the check, as does a byte of a key returned that nothing
+//! wrote, but for a Camellia key's four of padding, which are reported.
 //!
 //! [`sponge`] and [`by_value`] run what holds a secret in a struct with padding and hands it over
 //! by value: cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
@@ -87,6 +90,7 @@ use std::num::{NonZeroU8, NonZeroU32};
 
 mod aead;
 mod by_value;
+mod cipher_key;
 #[path = "../../stack_public_run.rs"]
 mod public;
 #[path = "../../stack_scrubbed_call.rs"]
@@ -106,9 +110,8 @@ const FIELD_PIECE: usize = 16;
 /// call's first frames saved, and not counted. None is: on x86-64 (rustc 1.100, 1.97 and 1.88)
 /// and arm64 (rustc 1.100 and 1.97), the only rows that differ within 256 bytes of the call,
 /// beyond what the stale-address rule of [`Scan::differences`] excuses, are rows reported
-/// (`left`) anyway, all on x86-64: an AES-GCM-SIV key's construction (key-schedule bytes from
-/// 54 bytes down), HMAC-SHA3-256's by-value final (55 bytes down) and PBKDF2 (32 bytes from 184
-/// down).
+/// (`left`) anyway, both on x86-64: HMAC-SHA3-256's by-value final (55 bytes down) and PBKDF2
+/// (32 bytes from 184 down).
 const SAVED_REGISTERS: usize = 0;
 
 #[inline(never)]
@@ -769,6 +772,7 @@ fn main() {
     tss1::<Poly011D>(&mut scan, "TSS1-011D");
 
     aead::run(&mut scan);
+    cipher_key::run(&mut scan);
 
     sponge::run(&mut scan);
     by_value::run(&mut scan);
@@ -1596,7 +1600,7 @@ fn siv_trace<P: KeyExpansion<KL> + BlockPermutation<16>, const KL: usize>(
     SivTrace { tag, keystream, values }
 }
 
-/// AES-GCM-SIV under a key of `KL` bytes: the key's construction, encryption in place with a
+/// AES-GCM-SIV under a key of `KL` bytes: encryption in place with a
 /// drawn and with a supplied nonce, decryption, and a decryption whose tag does not verify.
 fn gcm_siv<K, P, const KL: usize>(scan: &mut Scan, name: &str)
 where
@@ -1628,14 +1632,8 @@ where
         let public = [&trace.tag[..], &ct].concat();
 
         *material = cipher_key(&raw).unwrap();
-        // The key's construction, AES's key expansion and the moves of the schedule it
-        // returns, wipes nothing, as no block cipher key's does: reported.
-        let report_only = std::mem::replace(&mut scan.report_only, true);
-        *key = scan.run(|| K::from_key_material(&material)).unwrap();
+        *key = K::from_key_material(&material).unwrap();
         let k = &*key;
-        scan.clean(&op("from_key_material"), &vec![named("key", &raw)]);
-        scan.pair(i, &op("from_key_material"), &[]);
-        scan.report_only = report_only;
 
         buf.copy_from_slice(&pt);
         *tag = scan.run(|| k.encrypt_detached_inplace_nonce(&nonce, &aad, &mut buf)).unwrap().1;

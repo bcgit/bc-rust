@@ -45,3 +45,17 @@ the frame. What fixed it, and what did not, as mechanics:
   went through the keys' roles into `core`'s provided forms, so `DHKEM::encap_rng` and `decap`,
   `derive_key_from_multiple` and the RSA KEMs could be reverted with every check passing. A
   wrapper and the function under it are two forms: revert each alone and see its row fail.
+- **`?` on a secret the library itself was returned is the same move.** The provided
+  `FromKeyMaterial::generate` took the drawn material out of `from_rng`'s `Result` with `?`,
+  which left it in `generate`'s frame, above the wipe of the constructor it then called. Matched
+  as `Ok(ref mut key)` the material is used where it was returned to and zeroized by its own
+  drop: no wipe and no helper, for every implementor.
+- **A key state of more than one field is cloned in a never-inlined function.** Inlined into
+  the key's `clone`, the fields of a GCM or CMAC key's state went through a temporary that
+  kept the whole key; a state that is the permutation alone did not. A third field does it
+  too: the pad added to `GCMSIVKeyState` made a clean derived `Clone` stage. A new key state
+  owes the harness a `clone` row.
+- **A returned key is searched for as well as compared.** The words of the key object's own
+  image, taken from the slot it was returned to, name its schedule for the search; the words
+  that are its strength, padding or a discriminant are small numbers any stack holds, and
+  are left out.

@@ -46,9 +46,9 @@ use bouncycastle_symmetric::sm4::hazmat::SM4Internal;
 /// one-block path with a partial block after them, and a kilobyte.
 const LENGTHS: [usize; 3] = [16, 100, 1024];
 
-/// The AEADs' and GMAC's rows fail the check, but for a block cipher key's construction, a worker
-/// moved into its by-value final and the calls of a ChaCha20-Poly1305 worker before its final,
-/// which wipes for them; CMAC's and Poly1305's are reported, those wiping nothing.
+/// The AEADs' and GMAC's rows fail the check, but for a worker moved into its by-value final and
+/// the calls of a ChaCha20-Poly1305 worker before its final, which wipes for them; CMAC's and
+/// Poly1305's are reported, those wiping nothing.
 pub(crate) fn run(scan: &mut Scan) {
     let report_only = std::mem::replace(&mut scan.report_only, false);
 
@@ -531,8 +531,6 @@ trait AeadKey<const KL: usize>:
     const LENGTHS: &'static [usize] = &LENGTHS;
     /// Whether each call of a worker wipes the stack it used, and not the final alone.
     const WIPES_EACH_CALL: bool = true;
-    /// Whether the key's construction is run here, reported: not where it has rows of its own.
-    const CONSTRUCTION_REPORTED: bool = true;
     /// Whether the mode has a final that takes the AAD after the ciphertext.
     const LATE_AAD: bool = false;
     /// That final, by value.
@@ -618,7 +616,6 @@ plain_aead_key!(
 );
 plain_aead_key!(ChaCha20Poly1305Key, [], 32, [], {
     const WIPES_EACH_CALL: bool = false;
-    const CONSTRUCTION_REPORTED: bool = false;
 });
 
 impl<P, const KL: usize> AeadKey<KL> for BlockCipherKey<P, CCM>
@@ -706,11 +703,8 @@ fn depths(scan: &Scan, values: &Values) {
 
 /// Every way of making a ChaCha20 or ChaCha20-Poly1305 key, and its copy, each returned by value
 /// to a [`Slot`]: the construction runs in a wiped frame and the copy stages nothing, so these
-/// rows fail the check. The `generate` rows fail over the trait's provided form, over the
-/// never-inlined frame with no wipe after it, and over a wipe too small. They do not hold the
-/// frame itself: with the steps inlined and no frame, ChaCha20's row passes, and
-/// ChaCha20-Poly1305's on some compilers, the material drawn being zeroized when it is dropped
-/// and nothing else staged.
+/// rows fail the check. `generate` is the trait's provided form, and its rows fail when that
+/// takes the material it drew out of the `Result` it came back in.
 fn chacha20_key<K: FromKeyMaterial<32> + Clone>(scan: &mut Scan, name: &str) {
     let op = |what: &str| format!("{name} {what}");
     let mut material = Box::new(KeyMaterial::<32>::new());
@@ -776,17 +770,7 @@ fn aead<K: AeadKey<KL>, const KL: usize>(scan: &mut Scan, name: &str, trace_of: 
             let public = [&trace.tag[..], ct].concat();
 
             *material = cipher_key(&raw).unwrap();
-            if len == K::LENGTHS[0] && K::CONSTRUCTION_REPORTED {
-                // A block cipher key's construction wipes nothing: reported.
-                let report_only = std::mem::replace(&mut scan.report_only, true);
-                *key = scan.run(|| K::from_key_material(&material)).unwrap();
-                let what = format!("{name} from_key_material");
-                scan.clean(&what, &vec![named("key", &raw)]);
-                scan.pair(i, &what, &[]);
-                scan.report_only = report_only;
-            } else {
-                *key = K::from_key_material(&material).unwrap();
-            }
+            *key = K::from_key_material(&material).unwrap();
             let k = &*key;
             let held = key_object_values(k);
 

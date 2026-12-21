@@ -1,8 +1,9 @@
 //! Key aliases for AES-GCM-SIV (RFC 8452). The docs are on [`AES_GCM_SIV_128_Key`], which the module
 //! root re-exports.
 
+use crate::aes::hazmat::{AES128Internal, AES256Internal};
 use crate::aes::{AES128Key, AES256Key};
-use crate::modes::GCM_SIV;
+use crate::modes::{GCM_SIV, GCMSIVKeyState};
 
 // Imported for the docs
 #[allow(unused_imports)]
@@ -108,12 +109,13 @@ use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncr
 ///
 /// | Call | AES-128 | AES-256 |
 /// |---|---|---|
-/// | `from_key_material` | 528 B | 672 B |
+/// | `from_key_material` (without its stack wipe) | 528 B | 672 B |
 /// | `encrypt_detached_inplace_nonce` | 2 168 B | 2 168 B |
 /// | `decrypt_detached_inplace` | 2 184 B | 2 184 B |
 ///
-/// The peak of a call is the wipe's own frame, 2 072 B, the same for both key lengths, which
-/// reaches below everything the encryption or decryption wrote.
+/// The peak of an encryption or decryption is the wipe's own frame, 2 072 B, the same for both
+/// key lengths, which reaches below everything the encryption or decryption wrote. A key's
+/// construction ends in a wipe too, whose frame is 2.6 kB.
 ///
 /// # 🚨 Security Considerations 🚨
 ///
@@ -126,3 +128,11 @@ pub type AES_GCM_SIV_128_Key = AES128Key<GCM_SIV>;
 /// [`AES_GCM_SIV_128_Key`].
 #[allow(non_camel_case_types)]
 pub type AES_GCM_SIV_256_Key = AES256Key<GCM_SIV>;
+
+// No padding in either key, nor in the mode's state inside it.
+const _: () = {
+    let () = AES_GCM_SIV_128_Key::NO_PADDING;
+    let () = AES_GCM_SIV_256_Key::NO_PADDING;
+    let () = GCMSIVKeyState::<AES128Internal>::NO_PADDING;
+    let () = GCMSIVKeyState::<AES256Internal>::NO_PADDING;
+};

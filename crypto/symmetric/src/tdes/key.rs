@@ -2,6 +2,7 @@
 //! mode's workers through the role traits. The docs are on [`TDESKey`], which the module root
 //! re-exports.
 
+use crate::framework::{KEY_WIPED_STACK_WORDS, STRENGTH_PAD, field};
 use crate::tdes::hazmat::{TDES2Internal, TDESInternal};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{
@@ -20,6 +21,7 @@ use bouncycastle_core::symmetric_key::{
     KeyWrappingKey, SymmetricDecryptionKey, SymmetricEncryptionKey,
 };
 use bouncycastle_core::traits::{Algorithm, RNG};
+use bouncycastle_utils::stack_wipe::in_wiped_frame;
 
 mod sealed {
     pub trait Sealed {}
@@ -57,7 +59,30 @@ pub struct TDESKey<P: TDESEngine, M: Mode<P>> {
     state: M::KeyState,
     /// The strength of the material the key was made from, capped at the engine's.
     strength: SecurityStrength,
+    /// Zero bytes where the layout would have padding after `strength`, as
+    /// [`BlockCipherKey`](crate::BlockCipherKey) has them.
+    _pad: [u8; STRENGTH_PAD],
 }
+
+impl<P: TDESEngine, M: Mode<P>> TDESKey<P, M> {
+    /// That this key type has no padding of its own, after its state: a field left out, the
+    /// pad removed and a pad too short each fail it.
+    // rustc 1.88 does not count a use from a `const _` item as one.
+    #[allow(dead_code)]
+    const NO_PADDING: () = assert!(
+        size_of::<Self>()
+            == field(|s: &Self| &s.state)
+                + field(|s: &Self| &s.strength)
+                + field(|s: &Self| &s._pad),
+        "TDESKey has padding"
+    );
+}
+
+// Every TDEA mode's state is the engine itself, so one mode of each engine stands for all.
+const _: () = {
+    let () = TDES3Key::<crate::modes::CFB>::NO_PADDING;
+    let () = TDES2Key::<crate::modes::CFB>::NO_PADDING;
+};
 
 impl<P: TDESEngine, M: Mode<P>> KeyStrength for TDESKey<P, M> {
     fn security_strength(&self) -> SecurityStrength {
@@ -77,7 +102,7 @@ pub type TDES2Key<M> = TDESKey<TDES2Internal, M>;
 // Written out rather than derived so that `M`, a marker type, need not be `Clone`.
 impl<P: TDESEngine, M: Mode<P>> Clone for TDESKey<P, M> {
     fn clone(&self) -> Self {
-        Self { state: self.state.clone(), strength: self.strength }
+        Self { state: self.state.clone(), strength: self.strength, _pad: [0; STRENGTH_PAD] }
     }
 }
 
@@ -135,9 +160,15 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
     fn from_key_material(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
-        check_key_type(key, M::KEY_TYPE)?;
-        let strength = capped::<TDESInternal>(key);
-        Ok(Self { state: M::key_state(TDESInternal::new(key)?, strength), strength })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            check_key_type(key, M::KEY_TYPE)?;
+            let strength = capped::<TDESInternal>(key);
+            Ok(Self {
+                state: M::key_state(TDESInternal::new(key)?, strength),
+                strength,
+                _pad: [0; STRENGTH_PAD],
+            })
+        })
     }
 
     /// As [`from_key_material`](Self::from_key_material) but for the strength: the key is
@@ -149,9 +180,15 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
     fn from_key_material_allow_weak(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
-        check_key_type(key, M::KEY_TYPE)?;
-        let strength = capped::<TDESInternal>(key);
-        Ok(Self { state: M::key_state(TDESInternal::new_allow_weak(key)?, strength), strength })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            check_key_type(key, M::KEY_TYPE)?;
+            let strength = capped::<TDESInternal>(key);
+            Ok(Self {
+                state: M::key_state(TDESInternal::new_allow_weak(key)?, strength),
+                strength,
+                _pad: [0; STRENGTH_PAD],
+            })
+        })
     }
 }
 
@@ -170,9 +207,15 @@ impl<M: Mode<TDES2Internal>> FromKeyMaterial<{ crate::tdes::KEY_LEN_2KEY }> for 
     fn from_key_material(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN_2KEY }>,
     ) -> Result<Self, SymmetricCipherError> {
-        check_key_type(key, M::KEY_TYPE)?;
-        let strength = capped::<TDES2Internal>(key);
-        Ok(Self { state: M::key_state(TDES2Internal::new(key)?, strength), strength })
+        in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
+            check_key_type(key, M::KEY_TYPE)?;
+            let strength = capped::<TDES2Internal>(key);
+            Ok(Self {
+                state: M::key_state(TDES2Internal::new(key)?, strength),
+                strength,
+                _pad: [0; STRENGTH_PAD],
+            })
+        })
     }
 
     /// [`from_key_material`](Self::from_key_material) itself, which asks no strength of a key.
