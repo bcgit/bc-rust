@@ -148,11 +148,15 @@ fn made<K: FromKeyMaterial<KL>, const KL: usize>(
 
 /// The 8-byte words of a key object's image that are of its schedule or of what its mode keeps:
 /// those with four bytes or more that are not zero. The others are the strength, the padding
-/// and a `Result`'s discriminant, small numbers that a stack holds anyway.
+/// and a `Result`'s discriminant, small numbers that a stack holds anyway. A word with four
+/// bytes or more of the slot's paint is left out as well: nothing wrote those, so it is a
+/// `Result`'s discriminant over its own padding (`ff` and seven of the paint for an
+/// Ascon-AEAD128 key's), which any byte stored to the painted stack looks like.
 fn secret_words(image: &[u8]) -> Vec<u8> {
     image
         .chunks_exact(8)
         .filter(|word| word.iter().filter(|b| **b != 0).count() >= 4)
+        .filter(|word| word.iter().filter(|b| **b == PAINT).count() < 4)
         .flatten()
         .copied()
         .collect()

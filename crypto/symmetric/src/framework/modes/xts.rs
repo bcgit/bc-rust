@@ -389,12 +389,13 @@ fn check_data_unit_len(len: usize) -> Result<(), SymmetricCipherError> {
 /// each half out as a key for the permutation, expands it and moves the two schedules into
 /// the key. The least that leaves nothing, by `dev_scripts/check_symmetric_stack.sh` with the
 /// wipe's margin taken out, was 268 words in the x86-64 release build on rustc 1.97-nightly, for
-/// an XTS-AES-256 key (261 on 1.88 and 243 on 1.100). On arm64 Linux it was 247 on rustc 1.88
-/// and 224 on 1.100. A least is of one binary, and moves with what else the harness
-/// holds; this is a quarter more than 268.
+/// an XTS-AES-256 key (261 on 1.88 and 243 on 1.100), and 270 on that nightly with the `fips`
+/// feature (269 leave two bytes). On arm64 Linux it was 247 on rustc 1.88 and 224 on 1.100,
+/// without `fips`. A least is of one binary, and moves with what else the harness holds; this
+/// is a quarter more than 270.
 ///
-/// The wipe's frame is of this size on every target: making a key takes 2.9 kB of stack.
-const KEY_WIPED_STACK_WORDS: usize = 335;
+/// The wipe's frame is of this size on every target: making a key takes 3.0 kB of stack.
+const KEY_WIPED_STACK_WORDS: usize = 338;
 
 // One impl per key length, because the XTS key's length, twice the permutation's, cannot be
 // written as an expression over the permutation's on stable Rust.

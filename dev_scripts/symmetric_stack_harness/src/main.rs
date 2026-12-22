@@ -49,6 +49,10 @@
 //! and are no piece of what the value holds are its padding, which the operation's own copies
 //! filled, and are reported.
 //!
+//! Built with the `fips` feature, the same operations run through the crates' FIPS 140-3 gates;
+//! every self-test is run before the first measurement ([`self_tests`]).
+//! `../check_symmetric_stack.sh` runs both builds.
+//!
 //! With `STACK_DETAIL` set, each finding is also printed with how far below the call it lies,
 //! which is what a wipe is sized from.
 //!
@@ -700,7 +704,45 @@ fn named(name: &str, bytes: &[u8]) -> (String, Vec<u8>) {
     (name.to_string(), bytes.to_vec())
 }
 
+/// With the `fips` feature: every self-test of `bouncycastle-digest`, `bouncycastle-symmetric`
+/// and `bouncycastle-rng`, run before anything is measured. A gate runs its self-test on first
+/// use, and that run would be measured as part of the operation that made it. The list is
+/// `SelfTestedAlgorithm::ALL` less ECDSA and ECC CDH, which are in a crate the harness does not
+/// link: a self-test added to one of the three crates is added here.
+#[cfg(feature = "fips")]
+fn self_tests() {
+    use bouncycastle_core::fips::{SelfTestError, SelfTestStatus};
+    use bouncycastle_digest::{concatkdf, hkdf, hmac, sha1, sha2, sha3, x963kdf};
+    use bouncycastle_symmetric::{aes, ascon, tdes};
+    type SelfTest = (&'static str, fn() -> Result<(), SelfTestError>, fn() -> SelfTestStatus);
+    let all: [SelfTest; 13] = [
+        ("SHA-1", sha1::self_test, sha1::self_test_status),
+        ("SHA-256", sha2::sha256_self_test, sha2::sha256_self_test_status),
+        ("SHA-512", sha2::sha512_self_test, sha2::sha512_self_test_status),
+        ("HMAC", hmac::self_test, hmac::self_test_status),
+        ("SHA-3", sha3::self_test, sha3::self_test_status),
+        ("HKDF", hkdf::self_test, hkdf::self_test_status),
+        ("the concatenation KDF", concatkdf::self_test, concatkdf::self_test_status),
+        ("the X9.63 KDF", x963kdf::self_test, x963kdf::self_test_status),
+        ("AES", aes::self_test, aes::self_test_status),
+        ("Triple-DES", tdes::self_test, tdes::self_test_status),
+        ("the Ascon hashes", ascon::hash_self_test, ascon::hash_self_test_status),
+        ("Ascon-AEAD128", ascon::aead_self_test, ascon::aead_self_test_status),
+        ("Hash_DRBG", bouncycastle_rng::self_test, bouncycastle_rng::self_test_status),
+    ];
+    for (name, self_test, _) in all {
+        self_test().unwrap_or_else(|e| panic!("the self-test of {name} failed: {e:?}"));
+    }
+    // After all of them, since one self-test runs others: none may be left for a measured call.
+    for (name, _, status) in all {
+        assert_eq!(status(), SelfTestStatus::Passed, "the self-test of {name} has not passed");
+    }
+    println!("built with `fips`: the self-tests have passed, the gates are measured");
+}
+
 fn main() {
+    #[cfg(feature = "fips")]
+    self_tests();
     let mut scan = Scan::new();
     let mut key = Box::new([0u8; 32]);
 

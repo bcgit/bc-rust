@@ -92,7 +92,7 @@ use crate::modes::XTSKey;
 ///
 /// The peak of a call is on its four-block path: the masks of the four blocks in flight, and the
 /// permutation's four-block frame below them. A key's construction ends in a stack wipe, whose
-/// frame is 2.9 kB.
+/// frame is 3.0 kB.
 ///
 /// [`FromKeyMaterial`]: bouncycastle_core::symmetric_key::FromKeyMaterial
 #[allow(non_camel_case_types)]

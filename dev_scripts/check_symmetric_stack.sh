@@ -39,6 +39,11 @@
 # a frame saved from a register, they must be the same, to the byte below the call. That needs
 # no known value, so it reaches the intermediates the search has no name for.
 #
+# The harness is built and run twice: as the crates are by default, and with its `fips` feature,
+# which adds the FIPS 140-3 gates, some of them called inside a wiped frame, whose own frames the
+# wipes must cover as well. The `fips` run makes every self-test pass first, so that none runs
+# inside a measured operation.
+#
 # Controls: nothing run must leave nothing and the same stack twice, a copy of a key left in a
 # frame must be found by the search and by the comparison, and a u32 left over an address or a
 # byte left zero-extended by the comparison, so that a check that finds nothing is noticed; and a
@@ -58,7 +63,15 @@ set -euo pipefail
 
 cd "$(dirname "$0")/symmetric_stack_harness"
 
-# Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
+# Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says. The second
+# build is run even if the first one's run fails, so that one run of the check reports every
+# finding; a build that does not compile stops the script.
 rm -rf target
+status=0
+echo "== without the fips feature =="
 cargo build --release --target-dir target
-target/release/symmetric_stack_harness
+target/release/symmetric_stack_harness || status=1
+echo "== with the fips feature =="
+cargo build --release --features fips --target-dir target
+target/release/symmetric_stack_harness || status=1
+exit "$status"

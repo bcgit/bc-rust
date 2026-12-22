@@ -1,5 +1,5 @@
-//! What a comparison of two runs puts down to a public value, for the ECDSA, SM2 and symmetric
-//! stack harnesses, each of which includes this file as its `public` module.
+//! What a comparison of two runs puts down to a public value, for the ECDSA, SM2, symmetric, TLS,
+//! ML-KEM and FrodoKEM stack harnesses, each of which includes this file as its `public` module.
 
 /// Whether the bytes `i..end`, in which the stack copies `before` and `after` of two runs differ,
 /// are pieces of `public_before` in the first run and the same pieces of `public` in the second,
@@ -7,9 +7,11 @@
 /// by value can be staged in chunks out of order (Ed448's signature, on x86-64 with rustc 1.100,
 /// as bytes 23..39 then 0..7). Each piece is at least four bytes, which both runs match by chance
 /// at a given place in the image with odds of 2^-64, but for a last piece that carries on where
-/// the one before it ended in the image, and for a whole run shorter than that whose place in the
-/// image carries on into the bytes beside it, the same in both runs (where the two images happen
-/// to agree), to four bytes in all.
+/// the one before it ended in the image or is that piece's own last bytes again (a value staged
+/// twice, the second copy a byte or more below the first, which leaves the first's end showing:
+/// CCM's tag on x86-64, rustc 1.88 and nightly, in a `Result` and then bare), and for a whole run
+/// shorter than that whose place in the image carries on into the bytes beside it, the same in
+/// both runs (where the two images happen to agree), to four bytes in all.
 pub fn public_run(
     before: &[u8],
     after: &[u8],
@@ -55,7 +57,10 @@ pub fn public_run(
         return match piece_end {
             None => (0..public.len().saturating_sub(rest - 1))
                 .any(|at| matching(p, at) == rest && rest + beside(at) >= 4),
-            Some(at) => at < public.len() && matching(p, at) == rest,
+            Some(at) => {
+                (at < public.len() && matching(p, at) == rest)
+                    || (at >= rest && matching(p, at - rest) == rest)
+            }
         };
     }
     true

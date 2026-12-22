@@ -8,6 +8,17 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 
+# `fips` builds the crates with their FIPS 140-3 self-tests and gates, some of which are called
+# inside a wiped frame, so the wipes must cover them as well; `../check_symmetric_stack.sh` runs
+# both builds.
+[features]
+fips = [
+    "bouncycastle-core/fips",
+    "bouncycastle-digest/fips",
+    "bouncycastle-rng/fips",
+    "bouncycastle-symmetric/fips",
+]
+
 [dependencies]
 bouncycastle-core = { path = "../../crypto/core" }
 bouncycastle-digest = { path = "../../crypto/digest" }

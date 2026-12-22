@@ -548,7 +548,9 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   `crypto/symmetric/src/chacha20/mod.rs`, `framework/key.rs` (every block cipher key and
   Triple-DES's: one size, the deepest cipher's and mode's) and `modes/xts.rs`; the Ascon-AEAD128
   key is made with no wipe, and its rows say whether it still leaves nothing
-  (`STACK_DETAIL=1` prints how far below the call each finding lies).
+  (`STACK_DETAIL=1` prints how far below the call each finding lies). The script builds and runs
+  the harness twice, without and with its `fips` feature, the second with every self-test run
+  before the first row, so each wipe is checked in both builds.
 - `mlkem-stack.yml`: `dev_scripts/check_mlkem_stack.sh`, the same shape and matrix over
   `dev_scripts/mlkem_stack_harness`, which runs, for the three parameter sets of `pqc::mlkem` and of
   `pqc::mlkem_lowmemory`, key generation, the decoding, encoding, copying, comparing and expanding
