@@ -11,8 +11,16 @@ use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
 use bouncycastle_core::security_strength::SecurityStrength;
 use bouncycastle_core::symmetric_key::FromKeyMaterial;
 use bouncycastle_core_test_framework::from_key_material::TestFrameworkFromKeyMaterial;
+use bouncycastle_symmetric::modes::hazmat::xts::XTSPermutation;
 use bouncycastle_symmetric::modes::{XTS_MAX_DATA_UNIT_LEN, XTS_MIN_DATA_UNIT_LEN, XTSKey};
 use common::{SwappedFourToy, SwappedPairToy, Toy};
+
+// An XTS key is made over AES alone. The toys carry its marker here so that what the mode does
+// with any permutation (the paths by block count, the stealing, the checks on the key) is
+// tested apart from AES.
+impl XTSPermutation for Toy {}
+impl XTSPermutation for SwappedPairToy {}
+impl XTSPermutation for SwappedFourToy {}
 
 const TWEAK: [u8; 16] = [
     0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,

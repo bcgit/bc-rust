@@ -252,11 +252,11 @@ fn kwp_costs_nothing_extra_for_aligned_data() {
 }
 
 /// The worker is the borrow and nothing else, and the key is the permutation and its strength,
-/// four bytes.
+/// eight bytes.
 #[test]
 fn sizes() {
     use core::mem::size_of;
     assert_eq!(size_of::<KWWorker<'_, Toy, Encrypting>>(), size_of::<&Toy>());
     assert_eq!(size_of::<KWPWorker<'_, Toy, Decrypting>>(), size_of::<&Toy>());
-    assert_eq!(size_of::<ToyKwKey>(), size_of::<Toy>() + 4);
+    assert_eq!(size_of::<ToyKwKey>(), size_of::<Toy>() + 8);
 }

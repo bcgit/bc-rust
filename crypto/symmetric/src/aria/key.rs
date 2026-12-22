@@ -36,7 +36,7 @@ use crate::modes::{CMAC, CTR, GCM, KW_INV};
 /// # Memory Usage
 ///
 /// A key is its mode's per-key state and the strength it reports: the expanded schedule, 208,
-/// 240 or 272 bytes for ARIA-128, -192 and -256, 4 bytes for the strength, plus whatever the
+/// 240 or 272 bytes for ARIA-128, -192 and -256, 8 bytes for the strength, plus whatever the
 /// mode keeps per key (16 bytes of hash subkey under `GCM` and `GMAC`, 32 bytes of subkeys under
 /// `CMAC`). The cost is paid per key, not per message.
 #[allow(non_camel_case_types)]

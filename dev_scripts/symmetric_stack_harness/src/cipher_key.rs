@@ -91,8 +91,6 @@ fn made<K: FromKeyMaterial<KL>, const KL: usize>(
     clone: Option<fn(&K) -> K>,
 ) {
     let op = |what: &str| format!("{name} key {what}");
-    // A Camellia key's state is of alignment 8, and the key ends in four bytes of padding.
-    let padding = if name.starts_with("Camellia") { 4 } else { 0 };
     // A copy's padding is its source's, the same in both of `written`'s runs, so the row of a
     // copy shows none: what holds a key type's pad is the rows of its construction.
     let mut material = Box::new(KeyMaterial::<KL>::new());
@@ -112,7 +110,7 @@ fn made<K: FromKeyMaterial<KL>, const KL: usize>(
             scan.clean(&op(what), &values);
             scan.pair(i, &op(what), &[]);
             let what = op(&format!("{what}, the key returned"));
-            scan.written(&what, &mut whole, padding, &mut || f().unwrap());
+            scan.written(&what, &mut whole, &mut || f().unwrap());
         };
 
         made_by(scan, "from_key_material_allow_weak", &mut || {
@@ -144,7 +142,7 @@ fn made<K: FromKeyMaterial<KL>, const KL: usize>(
         scan.clean(&op("clone"), &values);
         scan.pair(i, &op("clone"), &[]);
         let what = op("clone, the key returned");
-        scan.written(&what, &mut whole, padding, &mut || clone(source));
+        scan.written(&what, &mut whole, &mut || clone(source));
     }
 }
 
@@ -172,14 +170,12 @@ impl Scan {
     /// the same inputs, the slot and the stack painted with one byte and then with another,
     /// and a byte of the two images that differs is one no field covers, padding, which holds
     /// the slot's paint or what a frame the value was copied through held. A key type here has
-    /// `padding` bytes of it at its end, none but for Camellia's (its `NO_PADDING` assertion);
-    /// those are reported, and a byte anywhere else fails the check. Not seen: padding that
-    /// holds the same in both runs, as a copy's does, which is its source's.
+    /// none (a compile-time assertion beside each), so any such byte fails the check. Not seen:
+    /// padding that holds the same in both runs, as a copy's does, which is its source's.
     fn written<T>(
         &mut self,
         operation: &str,
         slot: &mut Slot<T>,
-        padding: usize,
         f: &mut dyn FnMut() -> T,
     ) {
         let mut images = [0x5a, 0xc3].map(|fill| {
@@ -194,16 +190,9 @@ impl Scan {
             slot.image()
         });
         let [first, second] = &mut images;
-        let differs = |from: usize, to: usize| {
-            (from..to).filter(|i| first[*i] != second[*i]).count()
-        };
-        let end = first.len() - padding;
-        match (differs(0, end), differs(end, first.len())) {
-            (0, 0) => println!("ok   {operation}: every byte of it was written"),
-            (0, count) => {
-                println!("left {operation}: {count} of its last {padding} bytes are padding")
-            }
-            (count, _) => {
+        match (0..first.len()).filter(|i| first[*i] != second[*i]).count() {
+            0 => println!("ok   {operation}: every byte of it was written"),
+            count => {
                 println!(
                     "FAIL {operation}: {count} of its {} bytes were written by nothing",
                     first.len()

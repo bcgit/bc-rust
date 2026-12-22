@@ -9,6 +9,6 @@ use bouncycastle_tls::server::ServerConnection;
 #[test]
 #[cfg(target_pointer_width = "64")]
 fn type_sizes() {
-    assert_eq!(size_of::<ClientConnection<'_, '_>>(), 19040);
-    assert_eq!(size_of::<ServerConnection<'_, '_>>(), 2560);
+    assert_eq!(size_of::<ClientConnection<'_, '_>>(), 19048);
+    assert_eq!(size_of::<ServerConnection<'_, '_>>(), 2568);
 }

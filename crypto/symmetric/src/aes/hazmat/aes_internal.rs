@@ -75,6 +75,7 @@ use crate::aes::sbox::{inv_sbox, sbox};
 use crate::aes::schedule::{expand, round_key};
 use crate::aes::{AES128Params, AES192Params, AES256Params, AESParams};
 use crate::modes::hazmat::gcm_siv::GCMSIVPermutation;
+use crate::modes::hazmat::xts::XTSPermutation;
 use crate::modes::{CBCCSNames, KWInvNames, KWNames, ModeNames};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::key_material::{KeyMaterial, KeyMaterialTrait, KeyType};
@@ -397,6 +398,11 @@ impl GCMSIVPermutation for AES128Internal {
 impl GCMSIVPermutation for AES256Internal {
     const GCM_SIV_ALG_NAME: &'static str = "AES_GCM_SIV_256";
 }
+
+// SP 800-38E Sec 4 has two key sizes, 256 bits for XTS-AES-128 and 512 for XTS-AES-256, so
+// AES-192 does not carry the marker.
+impl XTSPermutation for AES128Internal {}
+impl XTSPermutation for AES256Internal {}
 
 // The `Algorithm` impls above name the permutation. Each mode over it is a different algorithm,
 // reported under the name of its public alias (`AES_CBC_128` and so on).

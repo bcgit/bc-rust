@@ -77,15 +77,18 @@ use bouncycastle_utils::stack_wipe::in_wiped_frame;
 /// size each cipher module states on its alias, plus what the mode keeps per key. The cost is
 /// paid per key, not per message. Making a key ends in a stack wipe, whose frame is 2.6 kB
 /// whatever the cipher, the mode and the target.
+///
+/// The strength is kept in eight bytes, so a permutation or mode state of alignment over 8
+/// cannot be keyed: code that makes such a key does not build ("BlockCipherKey has padding").
 pub struct BlockCipherKey<P, M: Mode<P>> {
     state: M::KeyState,
     /// The strength of the material the key was made from, capped at the permutation's.
     strength: SecurityStrength,
     /// Zero bytes where the layout would have padding after `strength`, which is not written
-    /// when a key is made and so carries what its memory held before into every copy. They
-    /// fill a state of alignment 4 or less; one of alignment 8 (Camellia's) has 4 bytes of
-    /// padding after them.
-    _pad: [u8; STRENGTH_PAD],
+    /// when a key is made and so carries what its memory held before into every copy. With
+    /// the strength they come to eight bytes, a multiple of every state's alignment (4 or
+    /// less, and 8 for Camellia's).
+    _pad: [u8; KEY_PAD],
 }
 
 /// How much stack making a block cipher or Triple-DES key wipes below itself, in 64-bit words:
@@ -103,13 +106,14 @@ pub struct BlockCipherKey<P, M: Mode<P>> {
 /// where AES's key expansion alone takes 312 B.
 pub(crate) const KEY_WIPED_STACK_WORDS: usize = 296;
 
-/// What fills a strength out to four bytes: [`BlockCipherKey`]'s, and that of the other key
-/// types and key states of this crate that keep one after a state of alignment 4 or less.
+/// What fills [`BlockCipherKey`]'s strength out to eight bytes.
+const KEY_PAD: usize = 8 - size_of::<SecurityStrength>();
+
+/// What fills a strength out to four bytes, in the key types and key states of this crate that
+/// keep one after a state of alignment 4 or less.
 pub(crate) const STRENGTH_PAD: usize = 4 - size_of::<SecurityStrength>();
 
 /// The size of the field `_` borrows from an `S`, for an assertion that names every field.
-// rustc 1.88 does not count a use from a `const _` item as one.
-#[allow(dead_code)]
 pub(crate) const fn field<S, T>(_: fn(&S) -> &T) -> usize {
     size_of::<T>()
 }
@@ -117,10 +121,10 @@ pub(crate) const fn field<S, T>(_: fn(&S) -> &T) -> usize {
 impl<P, M: Mode<P>> BlockCipherKey<P, M> {
     /// That this key type has no padding of its own, after its state: a field left out, the
     /// pad removed and a pad too short each fail it. Padding inside the state is the
-    /// state's, and is not seen here. Each cipher module evaluates this for the key types
-    /// it has whose state is of alignment 4 or less.
-    // rustc 1.88 does not count a use from a `const _` item as one.
-    #[allow(dead_code)]
+    /// state's, and is not seen here. Evaluated where a key is made (`checked`), so for
+    /// every permutation and mode, a caller's own included, but only where `checked` is
+    /// monomorphised: a build that makes such a key fails, and `cargo check` or a build of
+    /// this library alone does not. The cipher modules' lists are what fail the library's.
     pub(crate) const NO_PADDING: () = assert!(
         size_of::<Self>()
             == field(|s: &Self| &s.state)
@@ -146,7 +150,7 @@ impl<P, M: Mode<P>> KeyStrength for BlockCipherKey<P, M> {
 
 impl<P, M: Mode<P>> Clone for BlockCipherKey<P, M> {
     fn clone(&self) -> Self {
-        Self { state: self.state.clone(), strength: self.strength, _pad: [0; STRENGTH_PAD] }
+        Self { state: self.state.clone(), strength: self.strength, _pad: [0; KEY_PAD] }
     }
 }
 
@@ -211,6 +215,7 @@ impl<P, M: Mode<P>> BlockCipherKey<P, M> {
     where
         P: KeyExpansion<KEY_LEN> + Algorithm,
     {
+        const { Self::NO_PADDING };
         check_key_type(key, M::KEY_TYPE)?;
         let expand = |k: &KeyMaterial<KEY_LEN>| {
             if allow_weak { P::new_allow_weak(k) } else { P::new(k) }
@@ -225,7 +230,7 @@ impl<P, M: Mode<P>> BlockCipherKey<P, M> {
         };
         let strength =
             SecurityStrength::weaker_of(key.security_strength(), P::MAX_SECURITY_STRENGTH);
-        Ok(Self { state: M::key_state(perm, strength), strength, _pad: [0; STRENGTH_PAD] })
+        Ok(Self { state: M::key_state(perm, strength), strength, _pad: [0; KEY_PAD] })
     }
 }
 

@@ -16,3 +16,4 @@ pub mod ecb;
 pub mod gcm_siv;
 pub mod inverse_cipher;
 pub(in crate::framework::modes) mod ofb_key_stream;
+pub mod xts;

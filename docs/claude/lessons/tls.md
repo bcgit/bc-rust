@@ -75,8 +75,8 @@ with `stream::Stream`, the `tls-client` / `tls-server` commands and a stack chec
   or Early Secret into a slot with every copy, until it had none (a length held as bytes,
   asserted), and an `Option<TLSError>` kept its caller's result slot, so a connection
   records its error as `error::Failure`, every byte written. A block cipher key
-  has zero bytes after its strength, which fill a state of alignment 4 or less
-  (Camellia's is 8, and keeps four bytes of padding). And what a value never writes of itself is the stack it was built
+  has zero bytes after its strength, which with it come to eight, a multiple of every
+  state's alignment. And what a value never writes of itself is the stack it was built
   over: a resuming client's `reading`, a `None`, held words of the PSK from the key's
   making until the connection was dropped (`PSK_STACK_WORDS`, a wipe before the
   connection is built, not after). The same holds of a value built in a frame and moved

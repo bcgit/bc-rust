@@ -33,8 +33,8 @@ use crate::modes::CMACWorker;
 ///
 /// # Memory Usage
 ///
-/// A key is the expanded schedule plus the two 16-byte subkeys: 240, 304 and 304 bytes for
-/// Camellia-128, -192 and -256. A worker borrows that and adds 48 bytes, as under AES.
+/// A key is the expanded schedule plus the two 16-byte subkeys, and its strength: 248, 312 and
+/// 312 bytes for Camellia-128, -192 and -256. A worker borrows that and adds 48 bytes, as under AES.
 #[allow(non_camel_case_types)]
 pub type Camellia_CMAC_128<'k, Dir> = CMACWorker<'k, Camellia128Internal, Dir, 16>;
 

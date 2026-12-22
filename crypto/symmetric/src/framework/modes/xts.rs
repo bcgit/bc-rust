@@ -1,6 +1,5 @@
 //! XTS, the "XEX Tweakable Block Cipher with Ciphertext Stealing" (SP 800-38E Sec 3), as IEEE Std
-//! 1619-2007 Sec 5 specifies it for AES and NIST SP 800-38E approves it, over any 128-bit block
-//! permutation.
+//! 1619-2007 Sec 5 specifies it for AES and NIST SP 800-38E approves it.
 //!
 //! XTS encrypts one *data unit* -- a disk sector, say -- under a key and a 128-bit *tweak* that
 //! names the data unit's position, and the ciphertext is exactly as long as the plaintext: there
@@ -18,8 +17,9 @@
 //! 32-byte key, the 256- and 512-bit keys of XTS-AES-128 and XTS-AES-256 (Sec 6). Each call takes
 //! one data unit of any length in that range and refuses one outside it; keeping every data unit
 //! under a key to one length is the caller's to do (see the security considerations). The
-//! ready-made `XTS_AES_128_Key` / `XTS_AES_256_Key` aliases are in `bouncycastle_symmetric::aes`. IEEE 1619 specifies
-//! XTS for AES only, and AES is the only cipher SP 800-38E approves it for.
+//! ready-made `XTS_AES_128_Key` / `XTS_AES_256_Key` aliases are in `bouncycastle_symmetric::aes`. AES is
+//! the only cipher SP 800-38E approves XTS for, so no other cipher here makes a key; see
+//! [`XTSKey`].
 //!
 //! # The tweak
 //!
@@ -33,29 +33,12 @@
 //!
 //! # Usage Examples
 //!
-//! Over `ToyBlockCipher` (see the [module docs](super) for why); `bouncycastle_symmetric::aes`'s aliases
-//! carry examples over AES with published vectors:
+//! The mode is defined over AES only, so the runnable examples are in `bouncycastle_symmetric::aes`, on
+//! `XTS_AES_128_Key`. The shape:
 //!
-//! ```
-//! # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
-//! # use toy::ToyBlockCipher;
-//! use bouncycastle_symmetric::modes::XTSKey;
-//! use bouncycastle_core::key_material::{KeyMaterial, KeyType};
-//! use bouncycastle_core::symmetric_key::FromKeyMaterial;
-//!
-//! // Key = Key_1 | Key_2: 32 bytes over a permutation with a 16-byte key, the two halves distinct.
-//! let key_bytes: [u8; 32] = core::array::from_fn(|i| i as u8 + 1);
-//! let material = KeyMaterial::<32>::from_bytes_as_type(&key_bytes, KeyType::SymmetricCipherKey)
-//!     .expect("a 32-byte symmetric cipher key");
-//!
-//! let key = XTSKey::<ToyBlockCipher>::from_key_material(&material).expect("an XTS key");
-//!
-//! // A 512-byte sector, under its sequence number.
-//! let mut sector = [0x5Au8; 512];
-//! assert_eq!(key.encrypt_data_unit_inplace(7, &mut sector), Ok(512));
-//! assert_ne!(sector, [0x5Au8; 512]);
-//! assert_eq!(key.decrypt_data_unit_inplace(7, &mut sector), Ok(512));
-//! assert_eq!(sector, [0x5Au8; 512]);
+//! ```text
+//! let key = XTS_AES_256_Key::from_key_material(&material)?;   // once, Key = Key_1 | Key_2
+//! key.encrypt_data_unit_inplace(7, &mut sector)?;             // per data unit, under its number
 //! ```
 //!
 //! # 🚨 Security Considerations 🚨
@@ -106,6 +89,7 @@
 //! `FromKeyMaterial::generate`, rather than deriving one half from the other.
 
 use crate::framework::{STRENGTH_PAD, field};
+use crate::modes::hazmat::xts::XTSPermutation;
 use crate::{Decrypting, Encrypting};
 use bouncycastle_core::errors::{KeyMaterialError, SymmetricCipherError};
 use bouncycastle_core::hazmat::{BlockPermutation, KeyExpansion};
@@ -137,6 +121,35 @@ pub const XTS_MAX_DATA_UNIT_LEN: usize = (1 << 20) * BLOCK_LEN;
 /// An XTS key over the permutation `P`: `Key_1` and `Key_2`, each expanded once, when the key is
 /// made.
 ///
+/// SP 800-38E approves XTS for AES, with a 256- or a 512-bit key, and for nothing else, so a key
+/// is made only over a permutation that carries [`XTSPermutation`], which
+/// `bouncycastle_symmetric::aes` implements for AES-128 and AES-256. One over a permutation
+/// without the marker, another cipher of this crate or a caller's own, does not compile:
+///
+/// ```compile_fail,E0277
+/// use bouncycastle_symmetric::aria::hazmat::ARIA128Internal;
+/// use bouncycastle_symmetric::modes::XTSKey;
+/// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+/// use bouncycastle_core::symmetric_key::FromKeyMaterial;
+///
+/// let material = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey)
+///     .expect("a 32-byte symmetric cipher key");
+/// // The same line over `AES128Internal` compiles: ARIA is not AES.
+/// let key = <XTSKey<ARIA128Internal> as FromKeyMaterial<32>>::from_key_material(&material);
+/// ```
+///
+/// ```compile_fail,E0277
+/// # mod toy { include!("../../../tests/common/toy_block_cipher.rs"); }
+/// # use toy::ToyBlockCipher;
+/// use bouncycastle_symmetric::modes::XTSKey;
+/// use bouncycastle_core::key_material::{KeyMaterial, KeyType};
+/// use bouncycastle_core::symmetric_key::FromKeyMaterial;
+///
+/// let material = KeyMaterial::<32>::from_bytes_as_type(&[0x42; 32], KeyType::SymmetricCipherKey)
+///     .expect("a 32-byte symmetric cipher key");
+/// let key = <XTSKey<ToyBlockCipher> as FromKeyMaterial<32>>::from_key_material(&material);
+/// ```
+///
 /// Built with [`FromKeyMaterial`] from `Key = Key_1 | Key_2`, which is 32 bytes over a permutation
 /// with a 16-byte key and 64 over one with a 32-byte key, tagged [`KeyType::SymmetricCipherKey`].
 /// It encrypts and decrypts one data unit at a time, in place, under the data unit's tweak; see
@@ -164,16 +177,17 @@ pub struct XTSKey<P> {
     /// The strength of the material the key was made from, capped at the permutation's.
     strength: SecurityStrength,
     /// Zero bytes where the layout would have padding after `strength`, as
-    /// [`BlockCipherKey`](crate::BlockCipherKey) has them.
+    /// [`BlockCipherKey`](crate::BlockCipherKey) has them: they fill a state of alignment 4
+    /// or less, which AES's is.
     _pad: [u8; STRENGTH_PAD],
 }
 
 impl<P> XTSKey<P> {
     /// That this key type has no padding of its own, after its two keys: a field left out,
-    /// the pad removed and a pad too short each fail it. `bouncycastle_symmetric::aes`
-    /// evaluates it for its two XTS keys.
-    // rustc 1.88 does not count a use from a `const _` item as one.
-    #[allow(dead_code)]
+    /// the pad removed and a pad too short each fail it. Evaluated where a key is made
+    /// (`expand_halves`), which fails a build that makes one and not `cargo check` or a
+    /// build of this library alone, and by `bouncycastle_symmetric::aes` for its two XTS
+    /// keys, which fails the library's.
     pub(crate) const NO_PADDING: () = assert!(
         size_of::<Self>()
             == field(|s: &Self| &s.key1)
@@ -218,6 +232,7 @@ impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
     /// #   fn encrypt_4blocks(&self, blocks: &mut [[u8; 16]; 4]) { self.0.encrypt_4blocks(blocks) }
     /// #   fn decrypt_4blocks(&self, blocks: &mut [[u8; 16]; 4]) { self.0.decrypt_4blocks(blocks) }
     /// }
+    /// # impl bouncycastle_symmetric::modes::hazmat::xts::XTSPermutation for DecryptOnly {}
     /// # impl Algorithm for DecryptOnly {
     /// #     const ALG_NAME: &'static str = "DecryptOnly";
     /// #     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
@@ -262,6 +277,7 @@ impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
     /// #   fn encrypt_4blocks(&self, blocks: &mut [[u8; 16]; 4]) { self.0.encrypt_4blocks(blocks) }
     /// #   fn decrypt_4blocks(&self, blocks: &mut [[u8; 16]; 4]) { self.0.decrypt_4blocks(blocks) }
     /// }
+    /// # impl bouncycastle_symmetric::modes::hazmat::xts::XTSPermutation for DecryptOnly {}
     /// # impl Algorithm for DecryptOnly {
     /// #     const ALG_NAME: &'static str = "DecryptOnly";
     /// #     const MAX_SECURITY_STRENGTH: SecurityStrength = SecurityStrength::_128bit;
@@ -369,10 +385,10 @@ fn check_data_unit_len(len: usize) -> Result<(), SymmetricCipherError> {
 /// How much stack making a key wipes below itself, in 64-bit words: the construction copies
 /// each half out as a key for the permutation, expands it and moves the two schedules into
 /// the key. The least that leaves nothing, by `dev_scripts/check_symmetric_stack.sh` with the
-/// wipe's margin taken out, was 268 words in the x86-64 release build on rustc 1.88, 1.100 and
-/// 1.97-nightly, for an XTS-AES-256 key (208 for XTS-AES-128). On arm64 Linux it was 247 on
-/// rustc 1.88 and 224 on 1.100. A least is of one binary, and has moved by a few words with
-/// what else the harness holds; this is a quarter more than 268.
+/// wipe's margin taken out, was 268 words in the x86-64 release build on rustc 1.97-nightly, for
+/// an XTS-AES-256 key (261 on 1.88 and 243 on 1.100). On arm64 Linux it was 247 on rustc 1.88
+/// and 224 on 1.100. A least is of one binary, and moves with what else the harness
+/// holds; this is a quarter more than 268.
 ///
 /// The wipe's frame is of this size on every target: making a key takes 2.9 kB of stack.
 const KEY_WIPED_STACK_WORDS: usize = 335;
@@ -382,7 +398,7 @@ const KEY_WIPED_STACK_WORDS: usize = 335;
 
 impl<P> FromKeyMaterial<32> for XTSKey<P>
 where
-    P: KeyExpansion<16> + BlockPermutation<BLOCK_LEN>,
+    P: KeyExpansion<16> + BlockPermutation<BLOCK_LEN> + XTSPermutation,
 {
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
 
@@ -399,7 +415,7 @@ where
 
 impl<P> FromKeyMaterial<64> for XTSKey<P>
 where
-    P: KeyExpansion<32> + BlockPermutation<BLOCK_LEN>,
+    P: KeyExpansion<32> + BlockPermutation<BLOCK_LEN> + XTSPermutation,
 {
     const KEY_TYPE: KeyType = KeyType::SymmetricCipherKey;
 
@@ -425,6 +441,7 @@ where
     P: KeyExpansion<HALF> + Algorithm,
 {
     const { assert!(FULL == 2 * HALF, "an XTS key is two keys for the permutation") };
+    const { XTSKey::<P>::NO_PADDING };
 
     // The halves are retagged for the permutation below, so the XTS key's own type is checked
     // here; otherwise a MAC key, say, would pass as a cipher key.

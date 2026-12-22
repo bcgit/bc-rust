@@ -97,7 +97,7 @@ use crate::modes::{KWPWorker, KWWorker};
 ///
 /// # Memory Usage
 ///
-/// A key is the expanded schedule and its strength: 180, 212 and 244 bytes for AES-128, -192 and
+/// A key is the expanded schedule and its strength: 184, 216 and 248 bytes for AES-128, -192 and
 /// -256. A worker is the borrow of it, one pointer, and the wrapping function's scratch is one block on the
 /// stack; the data is wrapped and unwrapped in the caller's buffers.
 ///

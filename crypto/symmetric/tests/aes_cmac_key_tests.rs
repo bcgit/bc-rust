@@ -145,14 +145,14 @@ fn generate_draws_a_mac_key() {
 #[test]
 fn sizes() {
     use core::mem::size_of;
-    // The mode's state and the key's strength, a byte padded to the state's alignment.
+    // The mode's state and the key's strength, a byte padded to eight.
     assert_eq!(
         size_of::<AES128Key<CMAC>>(),
-        size_of::<CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>() + 4
+        size_of::<CMACKeyState<bouncycastle_symmetric::aes::hazmat::AES128Internal, 16>>() + 8
     );
     assert_eq!(
         [size_of::<AES128Key<CMAC>>(), size_of::<AES192Key<CMAC>>(), size_of::<AES256Key<CMAC>>()],
-        [212, 244, 276]
+        [216, 248, 280]
     );
     assert_eq!(
         [

@@ -37,7 +37,7 @@
 //!
 //! [`cipher_key`] runs every way of making a block cipher, Triple-DES, XTS or Ascon-AEAD128 key,
 //! and its copy; those rows fail the check, as does a byte of a key returned that nothing
-//! wrote, but for a Camellia key's four of padding, which are reported.
+//! wrote.
 //!
 //! [`sponge`] and [`by_value`] run what holds a secret in a struct with padding and hands it over
 //! by value: cSHAKE, KMAC, KMACXOF and TupleHashXOF with their squeezers, HKDF's streaming
