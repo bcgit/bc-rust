@@ -371,7 +371,7 @@ impl Scan {
             }
             let len = end - i;
             let explained =
-                public::public_run(&self.before, &self.buf, i, end, public_before, public);
+                public::public_run(&self.before, &self.buf, i, end, public_before, public, &[]);
             // The first frames of a call save the registers they go on to use, and what those
             // held is this program's own: a loop's pointer, a length.
             let below_the_call = (DEPTH - end).saturating_sub(PAD);

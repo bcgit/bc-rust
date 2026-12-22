@@ -422,13 +422,21 @@ impl Scan {
             while end < DEPTH && before[end] != self.buf[end] {
                 end += 1;
             }
-            let explained = public::public_run(before, &self.buf, i, end, public_before, public)
-                || {
+            let explained =
+                public::public_run(before, &self.buf, i, end, public_before, public, &[]) || {
                     // A public value with an address in the word after it.
                     let word = (end - 1) & !7;
                     word > i
                         && same_mapping(before, &self.buf, word, end)
-                        && public::public_run(before, &self.buf, i, word, public_before, public)
+                        && public::public_run(
+                            before,
+                            &self.buf,
+                            i,
+                            word,
+                            public_before,
+                            public,
+                            &[],
+                        )
                 };
             // The first frames of a call save the registers they go on to use, and what those
             // held is this program's own: a loop's pointer, a length. Only the bytes of the run

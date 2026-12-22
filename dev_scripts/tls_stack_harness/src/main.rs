@@ -396,8 +396,9 @@ impl Scan {
         let (marked_before, marked) =
             (Self::held_bytes(before, held_before), Self::held_bytes(image, held));
         let differs = |at: usize| before[at] != image[at] && !(marked_before[at] && marked[at]);
-        let is_public =
-            |i: usize, end: usize| public::public_run(before, image, i, end, public_before, public);
+        let is_public = |i: usize, end: usize| {
+            public::public_run(before, image, i, end, public_before, public, &[])
+        };
         // An address of this program's heap, which is not at one place in the two runs: both
         // words have the upper half of an allocation made here.
         let heap = Box::new(0u8);
@@ -495,7 +496,7 @@ impl Scan {
                 end += 1;
             }
             let explained =
-                public::public_run(&self.before, &self.buf, i, end, public_before, public);
+                public::public_run(&self.before, &self.buf, i, end, public_before, public, &[]);
             // The first frames of a call save the registers they go on to use, and what those
             // held is this program's own: a loop's pointer, a length. Only the bytes of the run
             // within SAVED_REGISTERS of the call are put down to that.

@@ -282,7 +282,7 @@ impl Scan {
                 end += 1;
             }
             let explained =
-                public::public_run(&self.before, &self.buf, i, end, public_before, public);
+                public::public_run(&self.before, &self.buf, i, end, public_before, public, &[]);
             let deep_end = end.min(DEPTH - PAD);
             if !explained && deep_end > i {
                 if detail() {

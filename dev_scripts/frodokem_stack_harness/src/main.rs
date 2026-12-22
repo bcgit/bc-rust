@@ -481,7 +481,9 @@ impl Scan {
             while end < DEPTH && self.first[end] != self.buf[end] {
                 end += 1;
             }
-            if !(both && public::public_run(&self.first, &self.buf, i, end, public_first, public)) {
+            if !(both
+                && public::public_run(&self.first, &self.buf, i, end, public_first, public, &[]))
+            {
                 if detail() {
                     println!(
                         "       {} bytes differ {} bytes below the call",

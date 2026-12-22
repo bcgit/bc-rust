@@ -139,6 +139,15 @@ fn leak(value: &[u8; 32]) {
     black_box(&mut local);
 }
 
+/// What the controls on a public value's last bytes look for: `bytes` in a frame of zeros, left
+/// as it is.
+#[inline(never)]
+fn leak_in_zeros(bytes: &[u8]) {
+    let mut local = [0u8; 64];
+    local[24..24 + bytes.len()].copy_from_slice(bytes);
+    black_box(&mut local);
+}
+
 /// A named secret, as the bytes it would be in memory.
 type Values = Vec<(String, Vec<u8>)>;
 
@@ -259,8 +268,9 @@ impl Scan {
 
     /// The bytes in which the last run's stack is not the kept run's, leaving out those that
     /// are pieces of `public` in the one and the same pieces of `public_before` in the other
-    /// ([`public::public_run`]), and how far below the call the furthest of them is.
-    fn differences(&self, public_before: &[u8], public: &[u8]) -> (usize, usize) {
+    /// ([`public::public_run`], with `ends`), and how far below the call the furthest
+    /// of them is.
+    fn differences(&self, public_before: &[u8], public: &[u8], ends: &[usize]) -> (usize, usize) {
         let lowest = |buf: &[u8]| buf.iter().position(|b| *b != PAINT).unwrap_or(DEPTH);
         let start = lowest(&self.before).min(lowest(&self.buf));
         let (mut count, mut furthest) = (0, 0);
@@ -275,7 +285,7 @@ impl Scan {
                 end += 1;
             }
             let explained =
-                public::public_run(&self.before, &self.buf, i, end, public_before, public);
+                public::public_run(&self.before, &self.buf, i, end, public_before, public, ends);
             // The first frames of a call save the registers they go on to use, and what those
             // held is this program's own: a loop's pointer, a length. Only the bytes of the run
             // within SAVED_REGISTERS of the call are put down to that.
@@ -304,8 +314,22 @@ impl Scan {
     /// the first time and `public` the second. A known value is not needed for this, so it
     /// reaches the intermediates that [`Self::clean`] has no name for.
     fn same(&mut self, operation: &str, public_before: &[u8], public: &[u8]) {
+        self.same_with_tails(operation, public_before, public, &[]);
+    }
+
+    /// [`Self::same`] for an operation that generates a public value: the last bytes of a value
+    /// that ends at one of `ends` in `public` may be left where a later frame wrote over the
+    /// rest of it.
+    fn same_with_tails(
+        &mut self,
+        operation: &str,
+        public_before: &[u8],
+        public: &[u8],
+        ends: &[usize],
+    ) {
         assert_eq!(public_before.len(), public.len());
-        match self.differences(public_before, public) {
+        assert!(ends.iter().all(|e| *e <= public.len()));
+        match self.differences(public_before, public, ends) {
             (0, _) => println!("ok   {operation}: the same stack over different secrets"),
             (count, furthest) => {
                 println!(
@@ -319,7 +343,19 @@ impl Scan {
 
     /// After the leak control run twice: the two copies must differ.
     fn differs(&mut self, operation: &str) {
-        if self.differences(&[], &[]).0 > 0 {
+        self.differs_with_tails(operation, &[], &[], &[]);
+    }
+
+    /// After a control run twice: the two copies must differ, whatever of `public_before`,
+    /// `public` and `ends` is put down to a public value.
+    fn differs_with_tails(
+        &mut self,
+        operation: &str,
+        public_before: &[u8],
+        public: &[u8],
+        ends: &[usize],
+    ) {
+        if self.differences(public_before, public, ends).0 > 0 {
             println!("ok   {operation}: found");
         } else {
             println!(
@@ -455,6 +491,48 @@ fn main() {
         scan.leaked("control, a copy of d left in a frame", &vec![key_values(&d)[0].clone()]);
     }
     scan.differs("control, copies of two keys left in a frame");
+    // What a public value's end excuses ([`Scan::same_with_tails`]): its last two bytes, with
+    // the end named, and neither two bytes of a secret nor its last byte alone.
+    let publics = [0, 1].map(|i| bytes_of(&format!("control public {i}"), 32));
+    let secrets = [0, 1].map(|i| bytes_of(&format!("control {i}"), 32));
+    assert!(publics[0][30] != publics[1][30] && publics[0][31] != publics[1][31]);
+    assert!(secrets[0][0] != secrets[1][0] && secrets[0][1] != secrets[1][1]);
+    let mut leave = |scan: &mut Scan, bytes: [&[u8]; 2]| {
+        for b in bytes {
+            key[..b.len()].copy_from_slice(b);
+            scan.keep();
+            scan.run(|| leak_in_zeros(&key[..b.len()]));
+        }
+    };
+    leave(&mut scan, [&publics[0][30..], &publics[1][30..]]);
+    scan.same_with_tails(
+        "control, the last two bytes of a public value left in a frame, its end named",
+        &publics[0],
+        &publics[1],
+        &[32],
+    );
+    scan.differs_with_tails(
+        "control, the last two bytes of a public value left in a frame, no end named",
+        &publics[0],
+        &publics[1],
+        &[],
+    );
+    // The value's last bytes beside them, which excuse themselves and nothing else.
+    let beside = [0, 1].map(|i| [&publics[i][30..], &[0], &secrets[i][..2]].concat());
+    leave(&mut scan, [&beside[0], &beside[1]]);
+    scan.differs_with_tails(
+        "control, two bytes of a key left beside the last two of a public value, its end named",
+        &publics[0],
+        &publics[1],
+        &[32],
+    );
+    leave(&mut scan, [&publics[0][31..], &publics[1][31..]]);
+    scan.differs_with_tails(
+        "control, the last byte of a public value left in a frame, its end named",
+        &publics[0],
+        &publics[1],
+        &[32],
+    );
 
     ecdsa::<P256, SHA256, 32, 65, 64>(&mut scan, "P-256");
     ecdsa::<P384, SHA384, 48, 97, 96>(&mut scan, "P-384");
@@ -1006,6 +1084,9 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
     let mut ss = Box::new(KeyMaterial::<SS>::new());
     let mut cts = Vec::new();
     let op = |name: &str| format!("DHKEM {curve} {name}");
+    // Where the forms of `enc` end in an image that starts with [`public_image`] of it: the
+    // encoding, the limbs of `x` and the limbs of `y`.
+    let enc_ends = [PK, PK + FE, PK + 2 * FE];
     // What each `_out` row searched for, kept for the by-value row after it.
     let mut searched: Vec<Values> = Vec::new();
 
@@ -1061,7 +1142,7 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         images.push([public_image(&*enc), public_image(&pks[i])].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
-    scan.same(&op("encaps_out"), &images[0], &images[1]);
+    scan.same_with_tails(&op("encaps_out"), &images[0], &images[1], &enc_ends);
     // By value: the pair comes back to a live frame of this program's, above everything searched.
     for i in 0..2 {
         *pk_r = ECCDHPublicKey::from_bytes(&pks[i]).unwrap();
@@ -1071,7 +1152,7 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
         scan.clean(&op("encaps (by value)"), &searched[i]);
     }
-    scan.same(&op("encaps (by value)"), &images[0], &images[1]);
+    scan.same_with_tails(&op("encaps (by value)"), &images[0], &images[1], &enc_ends);
     // `DHKEM`'s own by-value form, which the keys' roles do not go through.
     for i in 0..2 {
         *pk_r = ECCDHPublicKey::from_bytes(&pks[i]).unwrap();
@@ -1082,7 +1163,7 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
         scan.clean(&op("encap_rng (by value)"), &searched[i]);
     }
-    scan.same(&op("encap_rng (by value)"), &images[0], &images[1]);
+    scan.same_with_tails(&op("encap_rng (by value)"), &images[0], &images[1], &enc_ends);
     searched.clear();
 
     // Decap of the first, by the two recipients: the same `enc` both times, so that only the
@@ -1158,7 +1239,7 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         images.push([public_image(&*enc), public_image(&pks[i])].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
-    scan.same(&op("auth_encaps_out"), &images[0], &images[1]);
+    scan.same_with_tails(&op("auth_encaps_out"), &images[0], &images[1], &enc_ends);
     for i in 0..2 {
         *pk_r = ECCDHPublicKey::from_bytes(&pks[i]).unwrap();
         *rng = rng_of(&e_draws[i]);
@@ -1167,7 +1248,7 @@ fn dhkem<C, const SK: usize, const PK: usize, const FE: usize, const SS: usize>(
         assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not auth_encaps_out's secret");
         scan.clean(&op("auth_encaps (by value)"), &searched[i]);
     }
-    scan.same(&op("auth_encaps (by value)"), &images[0], &images[1]);
+    scan.same_with_tails(&op("auth_encaps (by value)"), &images[0], &images[1], &enc_ends);
     searched.clear();
     let mut images = Vec::new();
     for i in 0..2 {
@@ -1274,7 +1355,7 @@ fn dhkem_x<G, SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize
         images.push([&enc[..], &pks[i].encode()].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
-    scan.same(&op("encaps_out"), &images[0], &images[1]);
+    scan.same_with_tails(&op("encaps_out"), &images[0], &images[1], &[N]);
     // By value: the pair comes back to a live frame of this program's, above everything searched.
     for i in 0..2 {
         *pk_r = PKT::from_bytes(&pks[i].encode()).unwrap();
@@ -1284,7 +1365,7 @@ fn dhkem_x<G, SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize
         assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
         scan.clean(&op("encaps (by value)"), &searched[i]);
     }
-    scan.same(&op("encaps (by value)"), &images[0], &images[1]);
+    scan.same_with_tails(&op("encaps (by value)"), &images[0], &images[1], &[N]);
     // `DHKEM`'s own by-value form, which the keys' roles do not go through.
     for i in 0..2 {
         *pk_r = PKT::from_bytes(&pks[i].encode()).unwrap();
@@ -1295,7 +1376,7 @@ fn dhkem_x<G, SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize
         assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not encaps_out's secret");
         scan.clean(&op("encap_rng (by value)"), &searched[i]);
     }
-    scan.same(&op("encap_rng (by value)"), &images[0], &images[1]);
+    scan.same_with_tails(&op("encap_rng (by value)"), &images[0], &images[1], &[N]);
     searched.clear();
     let mut images = Vec::new();
     for i in 0..2 {
@@ -1362,7 +1443,7 @@ fn dhkem_x<G, SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize
         images.push([&enc[..], &pks[i].encode()].concat());
         cts.push((*enc, ss.ref_to_bytes().to_vec()));
     }
-    scan.same(&op("auth_encaps_out"), &images[0], &images[1]);
+    scan.same_with_tails(&op("auth_encaps_out"), &images[0], &images[1], &[N]);
     for i in 0..2 {
         *pk_r = PKT::from_bytes(&pks[i].encode()).unwrap();
         *rng = rng_of(&e_draws[i]);
@@ -1371,7 +1452,7 @@ fn dhkem_x<G, SKT, PKT, H: bouncycastle_digest::hkdf::HKDFParams, const N: usize
         assert_eq!(secret.ref_to_bytes(), &cts[i].1[..], "not auth_encaps_out's secret");
         scan.clean(&op("auth_encaps (by value)"), &searched[i]);
     }
-    scan.same(&op("auth_encaps (by value)"), &images[0], &images[1]);
+    scan.same_with_tails(&op("auth_encaps (by value)"), &images[0], &images[1], &[N]);
     searched.clear();
     let mut images = Vec::new();
     for i in 0..2 {
