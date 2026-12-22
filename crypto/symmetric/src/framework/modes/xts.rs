@@ -1,35 +1,39 @@
 //! XTS, the "XEX Tweakable Block Cipher with Ciphertext Stealing" (SP 800-38E Sec 3), as IEEE Std
-//! 1619-2007 Sec 5 specifies it for AES and NIST SP 800-38E approves it.
+//! 1619-2007 specifies it for AES and NIST SP 800-38E approves it. The IEEE standard is referred
+//! to here by way of SP 800-38E and FIPS 140-3 IG C.I.
 //!
 //! XTS encrypts one *data unit* -- a disk sector, say -- under a key and a 128-bit *tweak* that
 //! names the data unit's position, and the ciphertext is exactly as long as the plaintext: there
-//! is no IV, no nonce, no padding and no tag. A data unit is at least one block, 16 bytes
-//! (IEEE 1619-2007 Sec 5.1), and at most 2^20 blocks, 16 MiB, a limit that Sec 5.1 recommends and
-//! SP 800-38E Sec 4 requires: "The length of the data unit for any instance of an implementation
-//! of XTS-AES shall not exceed 2^20 AES blocks". A data unit that is not a whole number of blocks
-//! is encrypted with ciphertext stealing, so its ciphertext is as long as it is. IEEE 1619
-//! measures a data unit in bits; this implementation takes whole bytes, a restriction that
-//! SP 800-38E Sec 4 allows an implementation to make.
+//! is no IV, no nonce, no padding and no tag. A data unit is at least one block, 16 bytes ("one
+//! or more complete blocks followed by a single, non-empty partial block", SP 800-38E Sec 3),
+//! and at most 2^20 blocks, 16 MiB, a limit that SP 800-38E Sec 4 requires where Subclause 5.1
+//! of the IEEE standard recommends it: "The length of the data unit for any instance of an
+//! implementation of XTS-AES shall not exceed 2^20 AES blocks". A data unit that is not a whole
+//! number of blocks is encrypted with ciphertext stealing, so its ciphertext is as long as it
+//! is. This implementation takes data units of whole bytes: SP 800-38E Sec 4 lets an
+//! implementation "further restrict the length of the data units for any key".
 //!
 //! The key is [`XTSKey`], built with `from_key_material` from the XTS key `Key = Key_1 | Key_2`
-//! (IEEE 1619-2007 Sec 5.3.1): two keys for the permutation, `Key_1` encrypting the data and
-//! `Key_2` the tweak, so 32 bytes over a permutation with a 16-byte key and 64 over one with a
-//! 32-byte key, the 256- and 512-bit keys of XTS-AES-128 and XTS-AES-256 (Sec 6). Each call takes
-//! one data unit of any length in that range and refuses one outside it; keeping every data unit
-//! under a key to one length is the caller's to do (see the security considerations). The
+//! (FIPS 140-3 IG C.I: "the concatenation of two AES keys, denoted by Key_1 and Key_2"): two
+//! keys for the permutation, `Key_1` encrypting the data and `Key_2` the tweak (the roles NIST's
+//! ACVP vectors are computed under), so 32 bytes over a permutation with a 16-byte key and 64
+//! over one with a 32-byte key, the 256- and 512-bit keys of XTS-AES-128 and XTS-AES-256
+//! (SP 800-38E Sec 4). Each call takes one data unit of any
+//! length in that range and refuses one outside it; keeping every data unit under a key to one
+//! length is the caller's to do (see the security considerations). The
 //! ready-made `XTS_AES_128_Key` / `XTS_AES_256_Key` aliases are in `bouncycastle_symmetric::aes`. AES is
 //! the only cipher SP 800-38E approves XTS for, so no other cipher here makes a key; see
 //! [`XTSKey`].
 //!
 //! # The tweak
 //!
-//! The tweak value `i` is the data unit's position, a non-negative integer; the data units under
-//! a key take consecutive values from any first one, typically the logical block address of the
-//! first sector (IEEE 1619-2007 Sec 5.1, Sec 6). [`XTSKey::encrypt_data_unit_inplace`] and
+//! The tweak value `i` is the data unit's position, a non-negative integer, such as a sector
+//! number; each data unit under a key has its own. [`XTSKey::encrypt_data_unit_inplace`] and
 //! [`XTSKey::decrypt_data_unit_inplace`] take `i` as a number, the data unit's sequence number.
-//! What is encrypted under `Key_2` is its little-endian encoding (Sec 5.1), so sector 255's
-//! tweak is `FF 00 .. 00`, and [`XTSKey::encrypt_inplace`] and [`XTSKey::decrypt_inplace`] take
-//! those 16 bytes, for a caller that holds the tweak as bytes.
+//! What is encrypted under `Key_2` is its 128-bit little-endian encoding, which is how NIST's
+//! ACVP vectors that give a sequence number are computed, so sector 255's tweak is
+//! `FF 00 .. 00`, and [`XTSKey::encrypt_inplace`] and [`XTSKey::decrypt_inplace`] take those 16
+//! bytes, for a caller that holds the tweak as bytes.
 //!
 //! # Usage Examples
 //!
@@ -50,9 +54,9 @@
 //! and an older ciphertext of a data unit decrypts to the older plaintext. Each 16-byte block is
 //! encrypted on its own under its position's mask, so someone who sees two versions of a data
 //! unit learns which of its blocks changed, and the same plaintext under the same key and tweak
-//! always gives the same ciphertext; IEEE 1619-2007 Annex D.2 and D.3 discuss these limits. Where
-//! any of that matters, authenticate the data, or use an AEAD, which a format that can store a
-//! nonce and a tag should.
+//! always gives the same ciphertext; Annex D of IEEE Std 1619-2007 discusses the design choices
+//! behind these limits (SP 800-38E Sec 3). Where any of that matters, authenticate the data, or
+//! use an AEAD, which a format that can store a nonce and a tag should.
 //!
 //! ## XTS is for storage
 //!
@@ -60,25 +64,24 @@
 //! encryption of data in transit", and FIPS 140-3 IG C.I: "AES-XTS is only approved for storage
 //! purposes."
 //!
-//! ## One key scope per key
+//! ## One length, and one tweak per data unit, under a key
 //!
-//! IEEE 1619-2007 Sec 6 allows a key only one *key scope*: a run of data units of one length
-//! under consecutive tweak values, so every data unit under the key has its own tweak. SP 800-38E
-//! Sec 4 likewise defines an instance of XTS-AES by "a secret key" and "a single, fixed length for
-//! the data units that the key protects". Two data units encrypted under one key and one tweak are
+//! SP 800-38E Sec 4 defines an instance of XTS-AES, "as specified in" IEEE Std 1619-2007, by "a
+//! secret key" and "a single, fixed length for the data units that the key protects". Each data
+//! unit under the key also needs its own tweak: two encrypted under one key and one tweak are
 //! encrypted under the same masks, so a block that is equal in both, at the same offset, has an
 //! equal ciphertext in both, and a ciphertext block of one can be pasted into the other. The key
 //! takes a data unit of any valid length at every call, so keeping all of its data units to one
-//! length, each under its own tweak, is the caller's obligation: a second length, or a second
-//! disk, under the same key steps outside the key scope.
+//! length, each under its own tweak, is the caller's obligation, which a second length, or a
+//! second disk, under the same key does not meet.
 //!
-//! ## A bounded amount of data per key
+//! ## No count of the data under a key
 //!
-//! The proof that IEEE 1619-2007 Annex D.4.3 (informative) cites gives a strong guarantee while a
-//! key encrypts not much more than a terabyte, 2^36 blocks, and a weakening one beyond it; Annex
-//! D.6 warns that a few hundred terabytes under one key make attacks possible. The bound comes
-//! from the 128-bit block, so a longer key does not raise it. Nothing here counts the blocks a key
-//! has encrypted.
+//! Nothing here counts the blocks a key has encrypted, and how much data one key protects is the
+//! caller's decision. SP 800-38E Sec 3 sends an implementer to Annex D of IEEE Std 1619-2007 for
+//! the design choices of XTS: "Prospective implementers of XTS-AES should consider this
+//! information carefully to ensure that XTS-AES is an appropriate solution for a given threat
+//! model."
 //!
 //! ## `Key_1` and `Key_2` must be independent
 //!
@@ -112,7 +115,7 @@ type Block = [u8; BLOCK_LEN];
 /// The length of the tweak, in bytes: the 128-bit tweak value `i`.
 pub const XTS_TWEAK_LEN: usize = 16;
 
-/// The shortest data unit, in bytes: one block, 128 bits (IEEE 1619-2007 Sec 5.1).
+/// The shortest data unit, in bytes: one block, 128 bits (SP 800-38E Sec 3).
 pub const XTS_MIN_DATA_UNIT_LEN: usize = BLOCK_LEN;
 
 /// The longest data unit, in bytes: 2^20 blocks, 16 MiB (SP 800-38E Sec 4).
@@ -373,7 +376,7 @@ impl<P: BlockPermutation<BLOCK_LEN>> XTSKey<P> {
 fn check_data_unit_len(len: usize) -> Result<(), SymmetricCipherError> {
     if len < XTS_MIN_DATA_UNIT_LEN {
         return Err(SymmetricCipherError::InvalidInputLength(
-            "an XTS data unit is at least one block, 16 bytes (IEEE 1619-2007 Sec 5.1)",
+            "an XTS data unit is at least one block, 16 bytes (SP 800-38E Sec 3)",
         ));
     }
     if len > XTS_MAX_DATA_UNIT_LEN {
@@ -457,7 +460,7 @@ where
         return Err(KeyMaterialError::InvalidLength.into());
     }
 
-    // Key = Key_1 | Key_2, two halves of equal size (IEEE 1619-2007 Sec 5.3.1).
+    // Key = Key_1 | Key_2, two halves of equal size (FIPS 140-3 IG C.I, Background).
     let (key1, key2) = key.ref_to_bytes().split_at(HALF);
 
     // FIPS 140-3 IG C.I: "The module shall check explicitly that Key_1 ≠ Key_2, regardless of how
@@ -499,17 +502,17 @@ fn half<const HALF: usize>(
     Ok(half)
 }
 
-// The algorithm is IEEE 1619-2007 Sec 5, and the comments use its procedure names and step
-// numbers: XTS-AES-blockEnc (Sec 5.3.1) and -blockDec (Sec 5.4.1) on one block, XTS-AES-Enc
-// (Sec 5.3.2) and -Dec (Sec 5.4.2) on a data unit, and the multiplication by α (Sec 5.2). Sec
-// 5.4.2 letters the sub-steps of its steps 3 and 4 continuously, b) to h), and the comments keep
-// those letters. The NIST ACVP and Wycheproof vectors in `bouncycastle_symmetric::aes` pin the conventions
-// that interoperability rests on: the order of the key halves, the byte order of the tweak and of
-// the multiplication by α, and the order of the two blocks that ciphertext stealing produces.
+// The algorithm is IEEE Std 1619-2007's. The comments take two sets of names from SP 800-38E:
+// the procedures XTS-AES-blockEnc and -blockDec on one block and XTS-AES-Enc and -Dec on a data
+// unit (Sec 4), and the blocks P_0 .. P_m and C_0 .. C_m of a data unit (Sec 5). `T`, `α`, `PP`,
+// `CC` and `CP` are the comments' own. The NIST ACVP
+// and Wycheproof vectors in `bouncycastle_symmetric::aes` pin the conventions that
+// interoperability rests on: the order of the key halves, the byte order of the tweak and of the
+// multiplication by α, and the order of the two blocks that ciphertext stealing produces.
 
-/// Step 3 of XTS-AES-blockEnc and XTS-AES-blockDec, the only step in which the two directions
-/// differ: the forward cipher under `Key_1` when encrypting, the inverse when decrypting. The
-/// mask, and its XOR on either side of the cipher, are the same in both.
+/// The cipher call of XTS-AES-blockEnc and XTS-AES-blockDec, the only part in which the two
+/// directions differ: the forward cipher under `Key_1` when encrypting, the inverse when
+/// decrypting. The mask, and its XOR on either side of the cipher, are the same in both.
 trait CipherStep<P> {
     fn one(key1: &P, block: &mut Block);
     fn two(key1: &P, blocks: &mut [Block; 2]);
@@ -544,22 +547,18 @@ impl<P: BlockPermutation<BLOCK_LEN>> CipherStep<P> for Decrypting {
     }
 }
 
-/// `T ⊗ α` (IEEE 1619-2007 Sec 5.2): multiplication by the primitive element α = x of GF(2^128),
-/// modulo x^128 + x^7 + x^2 + x + 1 (Sec 4.2). Byte 0 is the first byte of the AES block, and
-/// bit k of byte j is the coefficient of x^(8j + k).
+/// `T ⊗ α`: multiplication by α = x in GF(2^128), modulo x^128 + x^7 + x^2 + x + 1. Byte 0 is
+/// the first byte of the AES block, and bit k of byte j is the coefficient of x^(8j + k).
 ///
-/// Sec 5.2's recurrence is a one-bit shift towards the top across the bytes, from byte 0 up:
-/// byte k, for k from 1 to 15, becomes 2 (t[k] mod 128) ^ floor(t[k - 1] / 128), and byte 0
-/// becomes 2 (t[0] mod 128) ^ 135 floor(t[15] / 128). When the bit shifted out of byte 15, the
-/// coefficient of x^127, is set, x^128 reduces to x^7 + x^2 + x + 1, and 135 = 0x87 is XORed into
-/// byte 0. The reduction is selected with a mask rather than a branch, since `T` is secret (it is
-/// the tweak encrypted under `Key_2`), as CMAC's doubling does.
+/// That is a one-bit shift towards the top across the bytes, from byte 0 up. When the bit
+/// shifted out of byte 15, the coefficient of x^127, is set, x^128 reduces to x^7 + x^2 + x + 1,
+/// and 0x87 is XORed into byte 0. The reduction is selected with a mask rather than a branch,
+/// since `T` is secret (it is the tweak encrypted under `Key_2`), as CMAC's doubling does.
 fn mul_alpha(t: &mut Block) {
-    // The carry out of x^127, floor(t[15] / 128), read before byte 15 is overwritten.
+    // The carry out of x^127, read before byte 15 is overwritten.
     let carry = t[BLOCK_LEN - 1] >> 7;
     // From the top byte down, so that byte k - 1 still holds its old value when byte k takes its
-    // top bit. On a byte, 2 (t[k] mod 128) is `t[k] << 1`, and floor(t[k - 1] / 128) is
-    // `t[k - 1] >> 7`. The two operands of `|` have no bit in common, so `|` and `^` agree here.
+    // top bit.
     for k in (1..BLOCK_LEN).rev() {
         t[k] = (t[k] << 1) | (t[k - 1] >> 7);
     }
@@ -573,14 +572,13 @@ fn xor_into(block: &mut Block, mask: &Block) {
     }
 }
 
-/// XTS-AES-blockEnc (`D = Encrypting`, IEEE 1619-2007 Sec 5.3.1) or -blockDec (`D = Decrypting`,
-/// Sec 5.4.1) of one block in place, under the mask `t`, which is `T = AES-enc(Key_2, i) ⊗ α^j`
-/// for the block's index `j` (step 1): step 2 XORs `T` in, step 3 runs the cipher under `Key_1`,
-/// step 4 XORs `T` in again.
+/// XTS-AES-blockEnc (`D = Encrypting`) or -blockDec (`D = Decrypting`) of one block in place,
+/// under the mask `t`, which is `T = AES-enc(Key_2, i) ⊗ α^j` for the block's index `j`: `T` is
+/// XORed in, the cipher runs under `Key_1`, and `T` is XORed in again.
 fn xex<P, D: CipherStep<P>>(key1: &P, t: &Block, block: &mut Block) {
-    xor_into(block, t); // step 2: PP = P ^ T (CC = C ^ T)
-    D::one(key1, block); // step 3: CC = AES-enc(Key_1, PP) (PP = AES-dec(Key_1, CC))
-    xor_into(block, t); // step 4: C = CC ^ T (P = PP ^ T)
+    xor_into(block, t); // PP = P ^ T (CC = C ^ T)
+    D::one(key1, block); // CC = AES-enc(Key_1, PP) (PP = AES-dec(Key_1, CC))
+    xor_into(block, t); // C = CC ^ T (P = PP ^ T)
 }
 
 /// [`xex`] on each of `blocks` in turn, with consecutive indices: the first under the mask in `t`
@@ -627,8 +625,7 @@ fn xex_blocks<P, D: CipherStep<P>>(key1: &P, t: &mut Block, blocks: &mut [Block]
 }
 
 /// Sets `t` to the mask of block 0 of a data unit under the tweak `i`: `T = AES-enc(Key_2, i) ⊗
-/// α^0`, the tweak encrypted under `Key_2` in both directions (step 1 of Sec 5.3.1 and of Sec
-/// 5.4.1).
+/// α^0`, the tweak encrypted under `Key_2` in both directions.
 ///
 /// The mask is written into the caller's `Secret`, which wipes it on drop; returned by value, it
 /// would be moved out of a local here that nothing wipes.
@@ -637,9 +634,8 @@ fn first_mask<P: BlockPermutation<BLOCK_LEN>>(key2: &P, i: &Block, t: &mut Block
     key2.encrypt_block(t);
 }
 
-/// XTS-AES-Enc (IEEE 1619-2007 Sec 5.3.2) of the data unit `data`, in place, under the tweak
-/// `i`. `data` is from [`XTS_MIN_DATA_UNIT_LEN`] to [`XTS_MAX_DATA_UNIT_LEN`] bytes long, which
-/// the callers check.
+/// XTS-AES-Enc of the data unit `data`, in place, under the tweak `i`. `data` is from
+/// [`XTS_MIN_DATA_UNIT_LEN`] to [`XTS_MAX_DATA_UNIT_LEN`] bytes long, which the callers check.
 fn encrypt<P: BlockPermutation<BLOCK_LEN>>(key1: &P, key2: &P, i: &Block, data: &mut [u8]) {
     let mut t: Secret<Block> = Secret::new();
     first_mask(key2, i, &mut t);
@@ -648,15 +644,14 @@ fn encrypt<P: BlockPermutation<BLOCK_LEN>>(key1: &P, key2: &P, i: &Block, data: 
     // them, which is empty when the data unit is a whole number of blocks.
     let (blocks, tail) = data.as_chunks_mut::<BLOCK_LEN>();
 
-    // Step 1, and step 3a or 4a for the last whole block: XTS-AES-blockEnc(P_q, i, q) for every
-    // whole block. Without a partial block that is the whole data unit; with one, the last result
-    // is step 4a's CC, which ciphertext stealing takes apart.
+    // XTS-AES-blockEnc(P_q, i, q) for every whole block. Without a partial block that is the
+    // whole data unit; with one, the last result is CC, which ciphertext stealing takes apart.
     xex_blocks::<P, Encrypting>(key1, &mut t, blocks);
 
-    // Ciphertext stealing, steps 4b to 4e. Swapping CC's first b bytes with the tail puts them,
-    // C_m, in the tail (4b), after C_{m-1} as step 5 orders them, and leaves PP = P_m | CP in the
-    // block, CP being the rest of CC (4c, 4d); PP is then encrypted under index m -- the mask now
-    // in `t` -- to C_{m-1} (4e). Every index here depends on the length alone.
+    // Ciphertext stealing. Swapping CC's first b bytes with the tail puts them, C_m, in the
+    // tail, after C_{m-1} (the order of SP 800-38E Sec 5), and leaves PP = P_m | CP in the
+    // block, CP being the rest of CC; PP is then encrypted under index m -- the mask now in
+    // `t` -- to C_{m-1}. Every index here depends on the length alone.
     if !tail.is_empty()
         && let Some(last) = blocks.last_mut()
     {
@@ -665,8 +660,8 @@ fn encrypt<P: BlockPermutation<BLOCK_LEN>>(key1: &P, key2: &P, i: &Block, data: 
     }
 }
 
-/// XTS-AES-Dec (IEEE 1619-2007 Sec 5.4.2) of the data unit `data`, in place, under the tweak
-/// `i`. The length is as for [`encrypt`].
+/// XTS-AES-Dec of the data unit `data`, in place, under the tweak `i`. The length is as for
+/// [`encrypt`].
 fn decrypt<P: BlockPermutation<BLOCK_LEN>>(key1: &P, key2: &P, i: &Block, data: &mut [u8]) {
     let mut t: Secret<Block> = Secret::new();
     first_mask(key2, i, &mut t);
@@ -677,21 +672,21 @@ fn decrypt<P: BlockPermutation<BLOCK_LEN>>(key1: &P, key2: &P, i: &Block, data: 
     if !tail.is_empty()
         && let Some((last, head)) = blocks.split_last_mut()
     {
-        // Step 1, P_q = XTS-AES-blockDec(C_q, i, q) for q < m - 1, leaves the mask of m - 1 in `t`.
+        // P_q = XTS-AES-blockDec(C_q, i, q) for q < m - 1, which leaves the mask of m - 1 in `t`.
         xex_blocks::<P, Decrypting>(key1, &mut t, head);
 
-        // Step 4d: PP = XTS-AES-blockDec(C_{m-1}, i, m) = P_m | CP, under the mask after `t`'s.
+        // PP = XTS-AES-blockDec(C_{m-1}, i, m) = P_m | CP, under the mask after `t`'s.
         let mut t_m: Secret<Block> = Secret::new();
         *t_m = *t;
         mul_alpha(&mut t_m);
         xex::<P, Decrypting>(key1, &t_m, last);
 
-        // Swapping the first b bytes back puts P_m in the tail (4e) and CC = C_m | CP in the
-        // block (4f, 4g), and P_{m-1} = XTS-AES-blockDec(CC, i, m - 1) (4h).
+        // Swapping the first b bytes back puts P_m in the tail and CC = C_m | CP in the block,
+        // and P_{m-1} = XTS-AES-blockDec(CC, i, m - 1).
         last[..tail.len()].swap_with_slice(tail);
         xex::<P, Decrypting>(key1, &t, last);
     } else {
-        // Steps 1 and 3b: P_q = XTS-AES-blockDec(C_q, i, q) for every block.
+        // P_q = XTS-AES-blockDec(C_q, i, q) for every block.
         xex_blocks::<P, Decrypting>(key1, &mut t, blocks);
     }
 }

@@ -18,8 +18,8 @@
 //!   control-import   `import`, then a branch on its verdicts
 //!   control-exponent `exponent`, then a branch on its verdict
 use bouncycastle_modexp::rsa::RSA2048;
-use bouncycastle_modexp::rsa::ct_harness::{PrivateKeyEngine, token};
 use bouncycastle_modexp::rsa::RSAPrivateComponents;
+use bouncycastle_modexp::rsa::ct_harness::{PrivateKeyEngine, token};
 use bouncycastle_modexp::rsa::modexp::MontgomeryContext;
 use std::alloc::{Layout, alloc};
 use std::hint::black_box;

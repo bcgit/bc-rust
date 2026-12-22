@@ -11,7 +11,7 @@
 //! counts are asserted, so a case cannot drop out of the run unnoticed.
 //!
 //! A case of tweak mode "number" gives the data unit's sequence number, and the tweak is its
-//! 128-bit little-endian encoding (IEEE 1619-2007 Sec 5.1); one of mode "hex" gives the tweak.
+//! 128-bit little-endian encoding; one of mode "hex" gives the tweak.
 
 use bouncycastle_core::hazmat::BlockPermutation;
 use bouncycastle_core::key_material::{KeyMaterial, KeyType};

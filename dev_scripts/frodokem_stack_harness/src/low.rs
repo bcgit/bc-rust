@@ -150,7 +150,9 @@ pub(crate) fn low_form<
     });
     scan.line(&label("keygen_out (short rng)"), Kind::Wiped, |scan, i| {
         *short = ShortRng(i as u8);
-        assert!(scan.run(|| FrodoKEMSeedPrivateKey::<P>::generate_out(&mut *short, &mut sk)).is_err());
+        assert!(
+            scan.run(|| FrodoKEMSeedPrivateKey::<P>::generate_out(&mut *short, &mut sk)).is_err()
+        );
         none(Vec::new(), Vec::new())
     });
     scan.line(&label("keygen_from_seed_out"), Kind::Wiped, |scan, i| {
@@ -295,8 +297,7 @@ pub(crate) fn low_form<
         *pk = pairs[i].0.clone();
         *fixed_rnd = KeyMaterial::<ENC>::from_bytes_as_type(&rnds[i], KeyType::Seed).unwrap();
         let (c, s): ([u8; CT], KeyMaterial<SS>) =
-            scan.run(|| LowEncapsWithRandomness::encaps_with_randomness(&*pk, &fixed_rnd))
-                .unwrap();
+            scan.run(|| LowEncapsWithRandomness::encaps_with_randomness(&*pk, &fixed_rnd)).unwrap();
         assert_eq!(c.to_vec(), cts[i].0);
         black_box(&s);
         Out { values: encaps_values(i, &rnds[i]), public: encaps_public(i, &c[..]) }

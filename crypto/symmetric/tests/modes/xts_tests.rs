@@ -170,7 +170,7 @@ fn one_key_takes_any_valid_length() {
 
 // ---- ciphertext stealing -----------------------------------------------------------------------
 
-/// Ciphertext stealing (IEEE 1619-2007 Sec 5.3.2 step 4) for a data unit of 16m + b bytes, against
+/// Ciphertext stealing for a data unit of 16m + b bytes, against
 /// the encryption of whole blocks. SP 800-38E Sec 5: "Cm is the truncation of a block that is
 /// derived from Pm-1, and Cm-1 is derived from Pm, concatenated with the discarded bits from the
 /// truncation."

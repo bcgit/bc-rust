@@ -214,9 +214,9 @@ use bouncycastle_core::traits::{AEADCipherDecryptor, AEADCipherEncryptor};
 /// | Path | Peak stack |
 /// |---|---|
 /// | `AES128Key<CCM<..>>` in place, one array | 19 040 B |
-/// | `AES_CCM_128` streaming encrypt, two arrays | 35 776 B |
-/// | `AES_CCM_128` streaming decrypt, two arrays | 35 904 B |
-/// | `AES_CCM_128` one-shot, two arrays | 35 744 B |
+/// | `AES_CCM_128` streaming encrypt, two arrays | 36 288 B |
+/// | `AES_CCM_128` streaming decrypt, two arrays | 36 176 B |
+/// | `AES_CCM_128` one-shot, two arrays | 36 288 B |
 ///
 /// # 🚨 Security Considerations 🚨
 ///

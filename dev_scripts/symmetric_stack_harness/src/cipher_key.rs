@@ -172,12 +172,7 @@ impl Scan {
     /// the slot's paint or what a frame the value was copied through held. A key type here has
     /// none (a compile-time assertion beside each), so any such byte fails the check. Not seen:
     /// padding that holds the same in both runs, as a copy's does, which is its source's.
-    fn written<T>(
-        &mut self,
-        operation: &str,
-        slot: &mut Slot<T>,
-        f: &mut dyn FnMut() -> T,
-    ) {
+    fn written<T>(&mut self, operation: &str, slot: &mut Slot<T>, f: &mut dyn FnMut() -> T) {
         let mut images = [0x5a, 0xc3].map(|fill| {
             slot.clear();
             let to = slot.value.as_mut_ptr();

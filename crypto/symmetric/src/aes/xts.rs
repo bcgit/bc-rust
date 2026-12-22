@@ -12,8 +12,8 @@ use crate::modes::XTSKey;
 /// storage. The key is built once with [`FromKeyMaterial`] and encrypts and decrypts one data
 /// unit at a time, in place: [`encrypt_inplace`](XTSKey::encrypt_inplace) and
 /// [`decrypt_inplace`](XTSKey::decrypt_inplace). A data unit is from 16 bytes to 2^20 blocks,
-/// and one outside that range is refused. IEEE 1619-2007 Sec 6 defines XTS-AES-128 and
-/// XTS-AES-256 only, so there is no XTS-AES-192.
+/// and one outside that range is refused. SP 800-38E Sec 4 names two key sizes, 256 bits for
+/// XTS-AES-128 and 512 for XTS-AES-256, so there is no XTS-AES-192.
 ///
 /// # Usage Examples
 ///
@@ -81,13 +81,14 @@ use crate::modes::XTSKey;
 /// XTS-AES-256. A call works in
 /// the caller's buffer, so its stack does not grow with the data unit. Measured as the deepest
 /// frame chain below each call in the release build on x86-64 (return addresses included, the
-/// caller's buffer not), over `mem_usage_benches/src/bench_aes_mem_usage.rs`:
+/// caller's buffer not), over `mem_usage_benches/src/bench_aes_mem_usage.rs`, on rustc 1.97
+/// nightly:
 ///
 /// | Call | XTS-AES-128 | XTS-AES-256 |
 /// |---|---|---|
-/// | `from_key_material` (without its stack wipe) | 1 568 B | 2 112 B |
-/// | `encrypt_inplace` | 368 B | 368 B |
-/// | `decrypt_inplace` | 472 B | 472 B |
+/// | `from_key_material` (without its stack wipe) | 1 992 B | 2 568 B |
+/// | `encrypt_inplace` | 496 B | 496 B |
+/// | `decrypt_inplace` | 680 B | 680 B |
 ///
 /// The peak of a call is on its four-block path: the masks of the four blocks in flight, and the
 /// permutation's four-block frame below them. A key's construction ends in a stack wipe, whose

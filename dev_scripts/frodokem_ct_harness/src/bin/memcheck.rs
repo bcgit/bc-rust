@@ -243,7 +243,6 @@ impl<'a> Supplied<'a> {
 }
 
 impl RNG for Supplied<'_> {
-
     fn next_int(&mut self) -> Result<u32, RNGError> {
         unimplemented!("the operations run here draw their randomness in one request")
     }

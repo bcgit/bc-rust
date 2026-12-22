@@ -109,11 +109,11 @@ use bouncycastle_core::symmetric_key::{AEADInPlaceDecryptionKey, AEADInPlaceEncr
 ///
 /// | Call | AES-128 | AES-256 |
 /// |---|---|---|
-/// | `from_key_material` (without its stack wipe) | 528 B | 672 B |
-/// | `encrypt_detached_inplace_nonce` | 2 168 B | 2 168 B |
-/// | `decrypt_detached_inplace` | 2 184 B | 2 184 B |
+/// | `from_key_material` (without its stack wipe) | 944 B | 1 216 B |
+/// | `encrypt_detached_inplace_nonce` | 2 216 B | 2 216 B |
+/// | `decrypt_detached_inplace` | 2 232 B | 2 232 B |
 ///
-/// The peak of an encryption or decryption is the wipe's own frame, 2 072 B, the same for both
+/// The peak of an encryption or decryption is the wipe's own frame, 2 120 B, the same for both
 /// key lengths, which reaches below everything the encryption or decryption wrote. A key's
 /// construction ends in a wipe too, whose frame is 2.6 kB.
 ///

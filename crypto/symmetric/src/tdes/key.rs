@@ -66,9 +66,9 @@ pub struct TDESKey<P: TDESEngine, M: Mode<P>> {
 
 impl<P: TDESEngine, M: Mode<P>> TDESKey<P, M> {
     /// That this key type has no padding of its own, after its state: a field left out, the
-    /// pad removed and a pad too short each fail it.
-    // rustc 1.88 does not count a use from a `const _` item as one.
-    #[allow(dead_code)]
+    /// pad removed and a pad too short each fail it. Evaluated where a key is made, so for
+    /// every mode, which fails a build that makes one and not `cargo check` or a build of
+    /// this library alone; the list below fails the library's.
     const NO_PADDING: () = assert!(
         size_of::<Self>()
             == field(|s: &Self| &s.state)
@@ -160,6 +160,7 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
     fn from_key_material(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
+        const { Self::NO_PADDING };
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             check_key_type(key, M::KEY_TYPE)?;
             let strength = capped::<TDESInternal>(key);
@@ -180,6 +181,7 @@ impl<M: Mode<TDESInternal>> FromKeyMaterial<{ crate::tdes::KEY_LEN }> for TDES3K
     fn from_key_material_allow_weak(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN }>,
     ) -> Result<Self, SymmetricCipherError> {
+        const { Self::NO_PADDING };
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             check_key_type(key, M::KEY_TYPE)?;
             let strength = capped::<TDESInternal>(key);
@@ -207,6 +209,7 @@ impl<M: Mode<TDES2Internal>> FromKeyMaterial<{ crate::tdes::KEY_LEN_2KEY }> for 
     fn from_key_material(
         key: &KeyMaterial<{ crate::tdes::KEY_LEN_2KEY }>,
     ) -> Result<Self, SymmetricCipherError> {
+        const { Self::NO_PADDING };
         in_wiped_frame::<KEY_WIPED_STACK_WORDS, _>(|| {
             check_key_type(key, M::KEY_TYPE)?;
             let strength = capped::<TDES2Internal>(key);

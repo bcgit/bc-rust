@@ -89,11 +89,12 @@ const MAX_LEN: u64 = 1 << 36;
 
 /// How much stack an encryption or decryption overwrites when it returns, in 64-bit words: what
 /// it leaves below its frame is the derived keys, the second key schedule, POLYVAL's state and
-/// the key stream. In the x86-64 release build 176 words clear both key lengths (160 leave a
-/// word of POLYVAL's key under AES-256), on rustc 1.88 and 1.97-nightly, by
-/// `dev_scripts/check_symmetric_stack.sh`; the rest is room for a compiler that lays the frames
-/// out less tightly. An unoptimised build's frames are not covered.
-const WIPED_STACK_WORDS: usize = 224;
+/// the key stream. The least that leaves nothing in the x86-64 release build, by
+/// `dev_scripts/check_symmetric_stack.sh` with the wipe's margin taken out, is 185 words on
+/// rustc 1.88, 145 on 1.100 and 174 on 1.97-nightly, each set by AES-256, one word less leaving
+/// three bytes; this is a quarter more than 185. arm64 has not been measured, and an
+/// unoptimised build's frames are not covered.
+const WIPED_STACK_WORDS: usize = 232;
 
 /// The AES-GCM-SIV mode type: the `M` of a mode-bound key such as
 /// `bouncycastle_symmetric::aes::AES256Key<GCM_SIV>`, which then carries [`AEADInPlaceEncryptionKey`] and
@@ -129,6 +130,7 @@ where
     const ALG_NAME: &'static str = P::GCM_SIV_ALG_NAME;
 
     fn key_state(perm: P, strength: SecurityStrength) -> Self::KeyState {
+        const { GCMSIVKeyState::<P>::NO_PADDING };
         GCMSIVKeyState { perm, strength, _pad: [0; STRENGTH_PAD] }
     }
 }
@@ -146,10 +148,10 @@ pub struct GCMSIVKeyState<P> {
 
 impl<P> GCMSIVKeyState<P> {
     /// That this state has no padding of its own, after its permutation: a field left out,
-    /// the pad removed and a pad too short each fail it. `bouncycastle_symmetric::aes`
-    /// evaluates it for its two AES-GCM-SIV keys.
-    // rustc 1.88 does not count a use from a `const _` item as one.
-    #[allow(dead_code)]
+    /// the pad removed and a pad too short each fail it. Evaluated where a state is made
+    /// (`GCM_SIV::key_state`), which fails a build that makes a key and not `cargo check` or
+    /// a build of this library alone, and by `bouncycastle_symmetric::aes` for its two
+    /// AES-GCM-SIV keys, which fails the library's.
     pub(crate) const NO_PADDING: () = assert!(
         size_of::<Self>()
             == field(|s: &Self| &s.perm)

@@ -28,8 +28,8 @@ use super::*;
 use bouncycastle_core::errors::{HashError, MACError, SuspendableError};
 use bouncycastle_core::traits::XOF;
 use bouncycastle_digest::sha3::{
-    CSHAKEInternal, CSHAKESqueezer, KMACKeyInternal, KMACXOFInternal, SHAKE128Params,
-    ParallelHashXOFInternal, SHAKE256Params, SHAKEInternal, SHAKEParams, SHAKESqueezer,
+    CSHAKEInternal, CSHAKESqueezer, KMACKeyInternal, KMACXOFInternal, ParallelHashXOFInternal,
+    SHAKE128Params, SHAKE256Params, SHAKEInternal, SHAKEParams, SHAKESqueezer,
     TupleHashXOFInternal,
 };
 
