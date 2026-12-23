@@ -119,8 +119,6 @@ impl SignerInfo<'_> {
         })
     }
 
-    /// [`verify`](Self::verify) with the content's digest from `content_digest`, which is
-    /// given the signer's `digestAlgorithm`.
     /// Verifies this signer over content whose digest under `digest_algorithm` the caller
     /// computed, as it does for content read a piece at a time: the checks of
     /// [`verify`](Self::verify), with the digest compared and not recomputed.

@@ -90,7 +90,9 @@ impl core::fmt::Display for TSPError {
                 "the signing-certificate attribute names another certificate"
             }
             TSPError::CertificateHashAlgorithm => "the certificate hash algorithm is not accepted",
-            TSPError::ExtendedKeyUsage => "the TSA certificate's extended key usage",
+            TSPError::ExtendedKeyUsage => {
+                "the TSA certificate's extended key usage is not a critical id-kp-timeStamping alone"
+            }
         })
     }
 }
