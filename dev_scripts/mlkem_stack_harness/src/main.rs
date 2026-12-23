@@ -26,9 +26,11 @@
 //! it was before the operation's own wipe ([`before_wipe`]), counted from where that wipe
 //! starts, and then the deepest of each constant's operations, as the `least` lines. The wipes
 //! below the operation's own are done by then, so a least is what is left for the outer wipe
-//! with the inner ones at their present sizes. With the argument `depths` the check is run as it
-//! is without one, and each line's depth of stack written is printed as well, for the script to
-//! compare with a measuring run's.
+//! with the inner ones at their present sizes. Without an argument the stack before the wipe is
+//! kept as well, and a line whose operation has a wipe fails when none is seen, the lines
+//! [`not_seen`] names apart. With the argument `depths` nothing is kept and no line fails for
+//! that, and each line's depth of stack written is printed, for the script to compare with a
+//! measuring run's.
 //!
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of 𝑑 left in a
 //! frame must be found, and copies of two must differ.
@@ -56,6 +58,7 @@ use bouncycastle_pqc::mlkem::{
     MLKEM512_CT_LEN, MLKEM512_PK_LEN, MLKEM512_SK_LEN, MLKEM768_CT_LEN, MLKEM768_PK_LEN,
     MLKEM768_SK_LEN, MLKEM1024_CT_LEN, MLKEM1024_PK_LEN, MLKEM1024_SK_LEN,
 };
+use bouncycastle_utils::stack_wipe::MARGIN_WORDS;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::c_void;
 use std::hint::black_box;
@@ -121,11 +124,11 @@ fn snapshot(buf: &mut [u8], top: usize) {
 }
 
 #[inline(never)]
-fn measure<T>(buf: &mut [u8], measuring: bool, f: impl FnOnce() -> T) -> T {
+fn measure<T>(buf: &mut [u8], keeping: bool, f: impl FnOnce() -> T) -> T {
     paint();
     let top = region_top();
     REGION_TOP.store(top, std::sync::atomic::Ordering::Relaxed);
-    before_wipe::arm(measuring);
+    before_wipe::arm(keeping);
     let result = run_deep(f);
     before_wipe::disarm();
     snapshot(buf, top);
@@ -189,10 +192,10 @@ impl Scan {
     fn run<T>(&mut self, f: impl FnOnce() -> T) -> T {
         let mut result = None;
         let buf = &mut self.buf;
-        let measuring = self.measuring;
+        let keeping = !self.depths;
         scrubbed::call(|| {
             paint();
-            result = Some(measure(buf, measuring, f));
+            result = Some(measure(buf, keeping, f));
         });
         result.unwrap()
     }
@@ -203,12 +206,16 @@ impl Scan {
         (DEPTH - lowest).saturating_sub(PAD)
     }
 
-    /// Whether a zeroing was the last thing the last run did to its stack: whether the stack
-    /// before it is the stack the run left, but for what the zeroing's wipe covers. So it was
-    /// the operation's own wipe, and not an inner one, a frame's initialisation, or one of
-    /// two.
+    /// Whether a zeroing was the last thing the last run did to its stack, and at the call:
+    /// whether the stack before it is the stack the run left, but for what the zeroing's wipe
+    /// covers, and no frame lies between the call and where that wipe starts. So it was the
+    /// operation's own wipe, and not an inner one, a frame's initialisation, or one of two.
+    /// Not told from it: an inner wipe that starts within 160 bytes of the call, and a
+    /// zero-initialisation of 256 bytes or more at the top of the first frame, when nothing
+    /// is written after either.
     fn settled(&self, before: &before_wipe::Before) -> bool {
-        (0..DEPTH - PAD).all(|i| before.wiped.contains(&i) || before.stack[i] == self.buf[i])
+        before.start == 0
+            && (0..DEPTH - PAD).all(|i| before.wiped.contains(&i) || before.stack[i] == self.buf[i])
     }
 
     /// How far below the call the last run left a byte that is neither zero nor the paint.
@@ -312,13 +319,17 @@ impl Scan {
         }
         let (form, constant) = cover(label);
         let first = f(self, 0);
-        let before_first = before_wipe::take().filter(|before| self.settled(before));
+        let kept = before_wipe::take();
+        let mut tops = vec![kept.as_ref().map(|before| before.top)];
+        let before_first = kept.filter(|before| self.settled(before));
         let mut found = self.search(&first.values);
         let mut deepest = self.deepest_found;
         let (mut used, mut residue) = (self.used(), self.residue());
         self.keep();
         let second = f(self, 1);
-        let before_second = before_wipe::take().filter(|before| self.settled(before));
+        let kept = before_wipe::take();
+        tops.push(kept.as_ref().map(|before| before.top));
+        let before_second = kept.filter(|before| self.settled(before));
         found.extend(self.search(&second.values));
         deepest = deepest.max(self.deepest_found);
         used = used.max(self.used());
@@ -370,6 +381,25 @@ impl Scan {
             row[set] = row[set].zip(least).map(|(deepest, least)| deepest.max(least));
             return;
         }
+        // An operation that has a wipe must be seen to end with it, or a wipe that was taken
+        // out would pass wherever its frames happen to be left clean. [`Self::settled`] says
+        // what else is taken for one.
+        if constant != "no wipe"
+            && !self.depths
+            && (before_first.is_none() || before_second.is_none())
+        {
+            let Some(reason) = not_seen(label) else {
+                println!(
+                    "FAIL {label}: no wipe by {constant} of {form} was seen: the stack was \
+                     not, after a zeroing at the call through memset or memcpy, as the run \
+                     left it; the top of the last zeroing in each run, in bytes below the \
+                     call: {tops:?}"
+                );
+                self.failures += 1;
+                return;
+            };
+            println!("note {label}: no wipe by {constant} of {form} was seen: {reason}");
+        }
         if found.is_empty() && count == 0 {
             println!(
                 "ok   {label}: none of its secrets in the {used} bytes of stack it used, the \
@@ -403,11 +433,11 @@ impl Scan {
 }
 
 /// The stack as it was before the operation's own wipe, for a measuring run
-/// (`check_mlkem_stack.sh measure`). A wipe overwrites its frame through `memset` or `memcpy`,
-/// and this program is linked with its own of both ([`memset`], [`memcpy`]), which copy the
-/// stack before they zero a piece of it. Nothing of the library differs for that, and the
-/// program that measures is the program that checks, so an operation's frames are where the
-/// check has them.
+/// (`check_mlkem_stack.sh measure`) to size the wipe by and for the check to see that there is
+/// one. A wipe overwrites its frame through `memset` or `memcpy`, and this program is linked
+/// with its own of both ([`memset`], [`memcpy`]), which copy the stack before they zero a piece
+/// of it. Nothing of the library differs for that, and the program that measures is the program
+/// that checks, so an operation's frames are where the check has them.
 mod before_wipe {
     use super::{DEPTH, PAD, REGION_TOP};
     use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicUsize, Ordering};
@@ -418,6 +448,8 @@ mod before_wipe {
     pub struct Before {
         pub stack: Vec<u8>,
         pub start: usize,
+        /// How far below the call the top of the zeroing lies.
+        pub top: usize,
         pub wiped: core::ops::Range<usize>,
     }
 
@@ -426,12 +458,12 @@ mod before_wipe {
     /// What the zeroing that was kept covers, or zeros.
     static KEPT: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
 
-    /// From here to [`disarm`], when this is a measuring run, the stack is kept as it was
-    /// before the last zeroing of 256 bytes or more of it below the call. That is the
+    /// From here to [`disarm`], unless this is a run for the depths alone, the stack is kept as
+    /// it was before the last zeroing of 256 bytes or more of it below the call. That is the
     /// operation's own wipe when the operation ends with one, which [`super::Scan::settled`]
     /// checks.
-    pub fn arm(measuring: bool) {
-        if !measuring {
+    pub fn arm(keeping: bool) {
+        if !keeping {
             return;
         }
         if INTO.load(Ordering::Relaxed).is_null() {
@@ -466,6 +498,7 @@ mod before_wipe {
         Some(Before {
             stack,
             start: (top - start).saturating_sub(PAD),
+            top: (top - PAD).saturating_sub(end),
             wiped: dest.saturating_sub(256).max(base) - base..start - base,
         })
     }
@@ -560,6 +593,9 @@ fn cover(label: &str) -> (&'static str, &'static str) {
             l if l.contains("clone") => "CLONE",
             l if l.contains("encaps (by value)") => "ENCAPS_PAIR",
             l if l.contains("decaps (by value)") => "DECAPS_PAIR",
+            l if l.contains("generate_out") => "GENERATE",
+            l if l.contains("encaps_out") => "ENCAPS",
+            l if l.contains("decaps_out") => "DECAPS",
             _ => return ("hybrid/src/x25519mlkem768/mod.rs", "no wipe"),
         };
         return ("hybrid/src/x25519mlkem768/mod.rs", constant);
@@ -610,6 +646,20 @@ fn cover(label: &str) -> (&'static str, &'static str) {
         _ => return (form, "no wipe"),
     };
     (form, constant)
+}
+
+/// The lines whose wipe is not seen, and why: every other line with a wipe fails without one.
+fn not_seen(label: &str) -> Option<&'static str> {
+    match label {
+        "ML-KEM-512 low encode (by value)"
+        | "ML-KEM-768 low encode (by value)"
+        | "ML-KEM-1024 low encode (by value)"
+            if MARGIN_WORDS == 0 =>
+        {
+            Some("built without the margin its wipe is 128 bytes, and the stack is kept from 256")
+        }
+        _ => None,
+    }
 }
 
 /// The 8-byte words of `image` that are searched for: its aligned words, its last 8 bytes where

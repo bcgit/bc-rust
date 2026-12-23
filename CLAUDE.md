@@ -557,10 +557,17 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   of a private key, encapsulation and decapsulation in every form and through the HKDF pairing, and
   `hybrid::x25519mlkem768`'s key generation, copy, encapsulation and decapsulation, searching for
   the seed, the noise seed, s-hat, m, K, r, the implicit-rejection value, the derived key and the
-  hybrid's X25519 keys and secrets, and comparing two runs over different secrets. Re-measure the
+  hybrid's X25519 keys and secrets, and comparing two runs over different secrets. Each runner
+  runs it under the root `Cargo.toml`'s `rust-version` as well as stable: rustc 1.88 on arm64 is
+  the one build in which X25519MLKEM768's `encaps_out` leaves a byte without its wipe. A line
+  whose operation has a wipe fails when no wipe of its own is seen to end it, and the script
+  then reads the frames under the hybrid's three `_out` wipes from the binary with `objdump`
+  and fails when one outgrows its size less the quarter: the hybrid's generation, encapsulation
+  and decapsulation sizes are a quarter over the frames under each wipe, not over a least, which
+  is 0 for the `_out` forms on x86-64. Re-measure the
   `*_WIPE_VECS` and `*_WIPE_WORDS` constants in the `wipe` modules of `crypto/pqc/src/mlkem/mlkem.rs`
   and `crypto/pqc/src/mlkem_lowmemory/mlkem.rs`, `ENCAPS_PAIR_WIPE_CTS` and `DECAPS_PAIR_WIPE_WORDS`
-  in `crypto/pqc/src/mlkem_common/kdf.rs` and the `*_WIPE_WORDS` in
+  in `crypto/pqc/src/mlkem_common/kdf.rs` and `CLONE_WIPE_WORDS` in
   `crypto/hybrid/src/x25519mlkem768/mod.rs` with `./dev_scripts/check_mlkem_stack.sh measure
   [toolchain]`, which prints the least each must reach: one set for x86-64 and arm64, the deeper of
   the two with 25% over; and, when a hybrid line fails over two X25519 keys alone,
@@ -636,7 +643,7 @@ The gitea origin has its own copies of the sixteen pull-request checks under `.g
 with `rustup` in a shell step; valgrind is installed with or without `sudo`, whichever the
 runner's container allows; `sm2-stack.yml`, `ecdsa-stack.yml`, `symmetric-stack.yml`,
 `tls-stack.yml` and `mlkem-stack.yml` run on
-x86-64 only, there being no arm64 runner (`tls-stack.yml` under both toolchains there too); and the test job takes its vectors from the runner's read-only
+x86-64 only, there being no arm64 runner (`tls-stack.yml` and `mlkem-stack.yml` under both toolchains there too); and the test job takes its vectors from the runner's read-only
 `/bc-test-data` and `/wycheproof` mounts, failing if either is missing, and the build job takes
 both the same way, each naming them by the two variables. The test job builds no OpenSSL, and
 fails before the tests unless `BC_OPENSSL` in the runner's environment, or `openssl` on its path,

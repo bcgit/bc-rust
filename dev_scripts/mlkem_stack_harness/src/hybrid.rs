@@ -1,5 +1,5 @@
-//! `bouncycastle_hybrid::x25519mlkem768`: the key pair generated, copied and compared,
-//! encapsulation and decapsulation. ML-KEM-768 and X25519 each wipe the stack they use, so what
+//! `bouncycastle_hybrid::x25519mlkem768`: the key pair generated, copied and compared, its
+//! public key derived, encapsulation and decapsulation. ML-KEM-768 and X25519 each wipe the stack they use, so what
 //! is looked at here is the hybrid's own frames: the two component secrets, their
 //! concatenation and the ephemeral X25519 key.
 //!
@@ -130,6 +130,22 @@ pub fn run(scan: &mut Scan) {
                 scan.run(|| X25519MLKEM768PrivateKey::generate(&mut *rng)).unwrap();
             assert_eq!(public.encode()[..], sets[i].pk[..]);
             key_out(i)
+        });
+        scan.line(&label("pub_key"), |scan, i| {
+            *sk = key_of(&sets[i].key_draws);
+            let public = scan.run(|| sk.pub_key()).unwrap();
+            assert_eq!(public.encode()[..], sets[i].pk[..]);
+            // The returned key as it is in memory is public too: it holds 𝐭̂ as ML-KEM computed
+            // it, which is not the reduced form its encoding has.
+            // SAFETY: `public` is live and of that size. A byte of padding in it would be read
+            // as whatever it holds, as this program reads the dead stack.
+            let image = unsafe {
+                std::slice::from_raw_parts((&raw const public).cast::<u8>(), size_of_val(&public))
+            };
+            Out {
+                values: sets[i].key_values.clone(),
+                public: [&sets[i].public[..], image].concat(),
+            }
         });
         scan.line(&label("clone"), |scan, i| {
             *sk = key_of(&sets[i].key_draws);

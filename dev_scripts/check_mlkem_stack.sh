@@ -26,7 +26,8 @@
 #
 # What a pass shows: that in a release build for the host, by the installed toolchain, the
 # wipes reach as far as the operations write. The wipes are sized by measurement on x86-64
-# and arm64 Linux, and CI runs this on both (.github/workflows/mlkem-stack.yml). A pass
+# and arm64 Linux, and CI runs this on both, under the minimum supported Rust and under stable
+# (.github/workflows/mlkem-stack.yml). A pass
 # says nothing of another target or another compiler, and nothing of a debug build, whose frames
 # are larger and are not covered. It does not look at registers, at the heap, or at what a caller
 # does with a key it was returned, and what the caller's own registers held is out of its
@@ -50,16 +51,26 @@
 # `<name>_WIPE_VECS` vectors and `<name>_WIPE_WORDS` 64-bit words have to come to the least
 # with the constant's headroom, the deepest of every compiler and target measured. `None` is a
 # constant with an operation whose wipe was not seen, which is then not measured.
+# A constant whose least is 0 is not one to make 0: nothing was found under its wipe in the
+# builds measured, and it is sized over the frames under that wipe, as its comment says. For
+# X25519MLKEM768's `generate_out`, `encaps_out` and `decaps_out` the check reads those frames
+# from its binary with objdump and fails when one outgrows its size less the quarter.
 #
 # A least counts on the inner wipes as they are: after one of them is made smaller, measure
 # again. The two runs are one executable, and the script ends by comparing them: how far below
-# the call each operation wrote, with every wipe done, in a run of the check and in the
-# measuring run. That guards against the measuring run's own copying writing into the stack it
-# measures and against an operation missing from one of the two: a line that differs by more
-# than 64 bytes, or is in one run only, is printed as DISAGREE and the script exits 1.
+# the call each operation wrote, with every wipe done, in a run that copies nothing (`depths`)
+# and in the measuring run. That guards against the copying writing into the stack it is of
+# and against an operation missing from one of the two: a line that differs by more than 64
+# bytes, or is in one run only, is printed as DISAGREE and the script exits 1.
 #
-# The check's run uses the harness's `memset` and `memcpy` too. They are byte loops with a frame
-# of their own, so they can only add writes below a wipe, a false FAIL, and never hide residue.
+# The check's run uses the harness's `memset` and `memcpy` too, and copies as the measuring run
+# does. They are byte loops with a frame of their own, so they can only add writes below a
+# wipe, a false FAIL, and never hide residue. With the copy, a line whose operation has a wipe
+# fails when no wipe of its own is seen to end it, at the call and with nothing written after
+# it: a wipe that was taken out fails, wherever its frames happen to be left clean, unless an
+# inner wipe starts within 160 bytes of the call or the first frame begins by zeroing 256 bytes
+# or more, and nothing is written after it, which the harness cannot tell from the wipe. The
+# lines for which a wipe cannot be seen are named in the harness (`not_seen`), with the reason.
 #
 # On another target (arm64, say), from the repository root, with stable and with the minimum
 # supported Rust, and then the check itself with the sizes as they are:
@@ -69,8 +80,8 @@
 #   ./dev_scripts/check_mlkem_stack.sh
 #   ./dev_scripts/check_mlkem_stack.sh check 1.88.0
 #
-# or, as cargo commands that set no variable and need no script (`depths` is the check with
-# each line's depth printed, for comparing with `measure`'s by eye):
+# or, as cargo commands that set no variable and need no script (`depths` is the check without
+# its copies, with each line's depth printed, for comparing with `measure`'s by eye):
 #
 #   cargo run --release --manifest-path dev_scripts/mlkem_stack_harness/Cargo.toml --target-dir target/mlkem-stack -- measure
 #   cargo run --release --manifest-path dev_scripts/mlkem_stack_harness/Cargo.toml --target-dir target/mlkem-stack -- depths
@@ -101,9 +112,73 @@ fi
 # Built where it is then run from, whatever CARGO_TARGET_DIR or a cargo config says.
 rm -rf target
 "${cargo[@]}" build --release --target-dir target
+
+# The frame audit. `measure` finds nothing left under X25519MLKEM768's three `_out` wipes on
+# x86-64, so their sizes are not leasts but the frames under them with a quarter more. This
+# reads, from the binary just built, the frames of the functions named after the constant
+# (`concatenate` has none where it is inlined), each as its prologue up to the first branch:
+# on x86-64 the return address, each push and each `sub` from %rsp (`add $-128`, as 128 is
+# written), on arm64 each `sub` from sp and each store or load that moves it. A frame over a
+# page has a probe between two `sub`s; one probed in a loop is not read, and fails. Not read:
+# the call into these functions (at most 32 bytes) and the leaves under them that nothing
+# wipes, X25519's `agree_out` (80 bytes on x86-64, 96 on arm64) and, under rustc 1.88,
+# `KeyMaterial::set_bytes_as_type` (64), which the quarter is also for.
+read_frames() {
+    objdump -d --no-show-raw-insn target/release/mlkem_stack_harness | awk '
+        /^[0-9a-f]+ <.*>:$/ {
+            fn = ""
+            if ($0 ~ /x25519mlkem768/ && $0 !~ /\.cold|hazardous/ &&
+                match($0, /generate_cleared|encaps_cleared|decaps_cleared|concatenate/))
+                fn = substr($0, RSTART, RLENGTH)
+            next
+        }
+        fn == "" { next }
+        /\tcmp.*(%rsp|\tsp,)/ { sum[fn] = sum[fn] "+loop" }
+        /\t(call|jmp|ret|j[a-z]+|bl|blr|br|b|b\.[a-z]+|cbn?z|tbn?z)([ \t]|$)/ { fn = ""; next }
+        /\tpush/ { sum[fn] = sum[fn] "+8"; x86[fn] = 1 }
+        /\tsub +\$0x[0-9a-f]+,%rsp/ {
+            v = $NF; sub(/^\$/, "", v); sub(/,.*/, "", v); sum[fn] = sum[fn] "+" v; x86[fn] = 1
+        }
+        /\tadd +\$0xffffffffffffff80,%rsp/ { sum[fn] = sum[fn] "+128"; x86[fn] = 1 }
+        /\tsub\tsp, sp, #/ {
+            v = $0; sub(/.*sp, sp, #/, "", v); if (sub(/, lsl #12/, "", v)) v = v "*4096"
+            sum[fn] = sum[fn] "+" v
+        }
+        /\[sp, #-[0-9]+\]!|\[sp\], #-[0-9]+/ {
+            v = $0; sub(/.*\[sp(\], #-|, #-)/, "", v); sub(/[^0-9].*/, "", v)
+            sum[fn] = sum[fn] "+" v
+        }
+        END { for (f in sum) print f, (x86[f] ? "8" : "0") sum[f] }'
+}
+audit() {
+    local words bytes=0 fn sum
+    words="$(sed -n "s/^const $1_WIPE_WORDS: usize = \([0-9]*\);/\1/p" \
+        ../../crypto/hybrid/src/x25519mlkem768/mod.rs)"
+    for fn in "${@:2}"; do
+        sum="$(sed -n "s/^$fn //p" <<< "$frames")"
+        if { [ -z "$sum" ] && [ "$fn" != concatenate ]; } || [[ "$sum" == *loop* ]]; then
+            echo "FAIL frame audit, ${1}_WIPE_WORDS: the frame of $fn was not read"
+            return 1
+        fi
+        bytes=$((bytes + ${sum:-0}))
+    done
+    if [ -z "$words" ] || [ $((bytes + (bytes + 3) / 4)) -gt $((words * 8)) ]; then
+        echo "FAIL frame audit, ${1}_WIPE_WORDS: ${words:-no} words are not a quarter over" \
+            "the $bytes bytes of the frames of ${*:2}"
+        return 1
+    fi
+    echo "ok   frame audit, ${1}_WIPE_WORDS: $words words are a quarter over the $bytes bytes" \
+        "of the frames of ${*:2}, the call into them and their leaves apart"
+}
+
 if [ "$mode" != measure ]; then
-    target/release/mlkem_stack_harness
-    exit
+    status=0
+    target/release/mlkem_stack_harness || status=1
+    frames="$(read_frames)"
+    audit GENERATE generate_cleared || status=1
+    audit ENCAPS encaps_cleared concatenate || status=1
+    audit DECAPS decaps_cleared concatenate || status=1
+    exit "$status"
 fi
 
 out="$(mktemp -d)"

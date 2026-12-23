@@ -14,6 +14,7 @@ bouncycastle-digest = { path = "../../crypto/digest" }
 bouncycastle-ec = { path = "../../crypto/ec" }
 bouncycastle-hybrid = { path = "../../crypto/hybrid" }
 bouncycastle-pqc = { path = "../../crypto/pqc" }
+bouncycastle-utils = { path = "../../crypto/utils" }
 
 # The root workspace's release profile: the wipes are sized for the frames it lays out.
 [profile.release]

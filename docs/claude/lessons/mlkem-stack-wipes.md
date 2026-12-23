@@ -69,3 +69,15 @@ point that handles a secret, one size for each operation and form of the key, ch
   it, since loading a key under its own wipe reached deeper than the operation measured; massif
   needs `--peak-inaccuracy=0.0` for that to be exact. Padding below the bench function and taking
   the padding's size off left that function's frame in every row: the keys it held, up to 8.5 kB.
+- **A least of 0 sizes nothing and pins nothing.** X25519MLKEM768's `_out` forms left nothing
+  on x86-64 with or without their wipes, so the check passed with them deleted. Such a wipe is
+  sized over the frames under it, read from the binary (`#[inline(never)]` keeps them frames),
+  and held by two checks: a line whose operation has a wipe fails when none is seen to end it
+  at the call, and the script audits the frames against the sizes. The frames to count are all
+  of them below where the wipe starts, the closure's and the call into it included. A frame
+  is every `sub` from the stack pointer in its prologue, up to the first branch: one over 4 KiB
+  has a probe between two, and reading the first alone made a 6,464-byte frame 4,144.
+- **arm64's frames can be read on x86-64.** `cargo rustc --release --target
+  aarch64-unknown-linux-gnu -- --emit=asm -C linker=/bin/true` on the harness leaves the
+  post-LTO assembly of every crate, with no cross linker; its frames were the native build's,
+  or 32 bytes over where it kept a closure the native build inlined.
