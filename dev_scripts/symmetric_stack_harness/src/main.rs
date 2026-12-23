@@ -17,18 +17,22 @@
 //! for.
 //!
 //! Each operation is also run twice, at the same addresses, over different secrets, and the two
-//! copies compared: but for what the operation hands out and an address of this program's that
-//! a frame saved from a register, they must be the same. Every key, message, output and worker
+//! copies compared: but for what the operation hands out, an address of this program's that
+//! a frame saved from a register and the address of a block the operation allocated
+//! ([`blocks`]), they must be the same. Every key, message, output and worker
 //! an operation touches is in one place for both runs, so that the pointers it holds are the
 //! same. Each operation runs with the callee- and caller-saved registers zero ([`scrubbed`]), so
 //! that a value of this program's waiting in one is not saved by a frame of the operation's.
 //!
 //! Controls: nothing run must leave nothing, and the same stack twice; a copy of a key left in a
 //! frame must be found, and copies of two keys must differ; and two values of a `u32` left over
-//! an address, or of a byte left zero-extended, must differ; and a value returned by value from
+//! an address, or of a byte left zero-extended, must differ; the address of a block a run
+//! allocated must be known for one where the two runs' blocks are in no one mapping, and what
+//! is not the same place in the two blocks must differ; and a value returned by value from
 //! where it was built must leave nothing, and two values of its padding must differ in its bytes.
 //!
-//! Reported and not failed, lines marked `left`: an HMAC worker finished by its by-value final
+//! Reported and not failed, lines marked `left`: the address of a block an operation allocated
+//! (TSS1's `recombine`, its `SecretVec`'s); an HMAC worker finished by its by-value final
 //! (`do_final`), which is moved into the final and may be copied into its caller's frame, by
 //! decision, the in-place finals being what is checked; PBKDF2, which runs its HMACs with no frame
 //! of its own to wipe; and of [`aead`]'s
@@ -93,6 +97,7 @@ use std::mem::MaybeUninit;
 use std::num::{NonZeroU8, NonZeroU32};
 
 mod aead;
+mod blocks;
 mod by_value;
 mod cipher_key;
 #[path = "../../stack_public_run.rs"]
@@ -153,7 +158,9 @@ fn snapshot(buf: &mut [u8]) {
 #[inline(never)]
 fn measure<T>(buf: &mut [u8], f: impl FnOnce() -> T) -> T {
     paint();
+    blocks::start();
     let result = run_deep(f);
+    blocks::stop();
     snapshot(buf);
     result
 }
@@ -268,11 +275,28 @@ impl<T> Drop for Slot<T> {
 /// A named secret, as the bytes it would be in memory.
 type Values = Vec<(String, Vec<u8>)>;
 
-/// The painted stack's copy, the first run's copy of each operation and what it handed out, and
-/// the count of what failed.
+/// The address and length of each block a run allocated ([`blocks::noted`]).
+type Blocks = Vec<(u64, u64)>;
+
+/// What [`Scan::differences`] finds between two runs' copies of the stack.
+struct Differences {
+    /// How many bytes differ and are not accounted for.
+    count: usize,
+    /// How far below the call the furthest of them is.
+    furthest: usize,
+    /// The aligned words those bytes lie in: how far below the call, and the word in each run.
+    words: Vec<(usize, u64, u64)>,
+    /// The words put down to an address in a block the operation allocated ([`same_block`]),
+    /// as `words` are given.
+    in_blocks: Vec<(usize, u64, u64)>,
+}
+
+/// The painted stack's copy and the blocks the last run allocated, the first run's copy of each
+/// operation with what it handed out and its blocks, and the count of what failed.
 struct Scan {
     buf: Vec<u8>,
-    first_runs: HashMap<String, (Vec<u8>, Vec<u8>)>,
+    blocks: Blocks,
+    first_runs: HashMap<String, (Vec<u8>, Vec<u8>, Blocks)>,
     /// The first run's image of each value an operation returned, and what the value held.
     first_images: HashMap<String, (Vec<u8>, Values)>,
     failures: usize,
@@ -285,6 +309,7 @@ impl Scan {
     fn new() -> Self {
         Self {
             buf: vec![0u8; DEPTH],
+            blocks: Vec::new(),
             first_runs: HashMap::new(),
             first_images: HashMap::new(),
             failures: 0,
@@ -302,6 +327,7 @@ impl Scan {
             paint();
             result = Some(measure(buf, f));
         });
+        self.blocks = blocks::noted();
         result.unwrap()
     }
 
@@ -319,6 +345,7 @@ impl Scan {
             // SAFETY: `to` is the slot's block, which holds no value.
             unsafe { to.write(measure(buf, f)) };
         });
+        self.blocks = blocks::noted();
         slot.full = true;
     }
 
@@ -407,11 +434,21 @@ impl Scan {
 
     /// The bytes in which the last run's stack is not `before`, leaving out those that are
     /// pieces of `public` in the one and the same pieces of `public_before` in the other
-    /// ([`public::public_run`]), and how far below the call the furthest of them is.
-    fn differences(&self, before: &[u8], public_before: &[u8], public: &[u8]) -> (usize, usize) {
+    /// ([`public::public_run`]), and those of an address in a block the operation allocated,
+    /// `blocks_before` being the first run's ([`same_block`]).
+    fn differences(
+        &self,
+        before: &[u8],
+        public_before: &[u8],
+        public: &[u8],
+        blocks_before: &[(u64, u64)],
+    ) -> Differences {
         let lowest = |buf: &[u8]| buf.iter().position(|b| *b != PAINT).unwrap_or(DEPTH);
         let start = lowest(before).min(lowest(&self.buf));
-        let (mut count, mut furthest) = (0, 0);
+        let word_at =
+            |buf: &[u8], at: usize| u64::from_le_bytes(buf[at..at + 8].try_into().unwrap());
+        let mut found =
+            Differences { count: 0, furthest: 0, words: Vec::new(), in_blocks: Vec::new() };
         let mut i = start;
         while i < DEPTH {
             if before[i] == self.buf[i] {
@@ -442,6 +479,21 @@ impl Scan {
             // held is this program's own: a loop's pointer, a length. Only the bytes of the run
             // within SAVED_REGISTERS of the call are put down to that.
             let deep_end = end.min((DEPTH - PAD).saturating_sub(SAVED_REGISTERS));
+            // The address of a block the operation allocated, which a frame of its own kept.
+            let in_block = !explained
+                && deep_end > i
+                && same_block(before, &self.buf, i, end, blocks_before, &self.blocks);
+            let word = i & !7;
+            if in_block
+                && found.in_blocks.last().is_none_or(|(last, ..)| *last != DEPTH - PAD - word)
+            {
+                found.in_blocks.push((
+                    DEPTH - PAD - word,
+                    word_at(before, word),
+                    word_at(&self.buf, word),
+                ));
+            }
+            let explained = explained || in_block;
             // Below that, only an address this program left in a callee-saved register, which a
             // frame saved: both runs touch the same memory, so their pointers are the same, but
             // the compiler keeps this program's own values (the run's expected outputs, which
@@ -462,12 +514,19 @@ impl Scan {
                         &self.buf[from..to.max(from + 8)]
                     );
                 }
-                count += deep_end - i;
-                furthest = furthest.max((DEPTH - i).saturating_sub(PAD));
+                found.count += deep_end - i;
+                found.furthest = found.furthest.max((DEPTH - i).saturating_sub(PAD));
+                for word in (i & !7..deep_end).step_by(8) {
+                    let below = (DEPTH - word).saturating_sub(PAD);
+                    // Two runs of bytes can lie in one word.
+                    if found.words.last().is_none_or(|(last, ..)| *last != below) {
+                        found.words.push((below, word_at(before, word), word_at(&self.buf, word)));
+                    }
+                }
             }
             i = end;
         }
-        (count, furthest)
+        found
     }
 
     /// Makes in `slot` a value that an operation is then given: [`Self::run_into`], with nothing
@@ -485,22 +544,58 @@ impl Scan {
     /// reaches the intermediates that [`Self::clean`] has no name for.
     fn pair(&mut self, run: usize, operation: &str, public: &[u8]) {
         if run == 0 {
-            self.first_runs.insert(operation.to_string(), (self.buf.clone(), public.to_vec()));
+            self.first_runs.insert(
+                operation.to_string(),
+                (self.buf.clone(), public.to_vec(), self.blocks.clone()),
+            );
             return;
         }
-        let (before, public_before) = self.first_runs.remove(operation).expect("a first run");
+        let (before, public_before, blocks_before) =
+            self.first_runs.remove(operation).expect("a first run");
         assert_eq!(public_before.len(), public.len());
-        match self.differences(&before, &public_before, public) {
-            (0, _) => println!("ok   {operation}: the same stack over different secrets"),
-            (count, furthest) => {
-                println!(
-                    "{} {operation}: {count} bytes of stack differ with the secrets, the \
-                     furthest {furthest} bytes below the call",
-                    self.fail_word()
-                );
-                self.fail();
-            }
+        let found = self.differences(&before, &public_before, public, &blocks_before);
+        for (below, was, is) in &found.in_blocks {
+            println!(
+                "left {operation}: the address of a block it allocated, {below} bytes below the \
+                 call: {was:#018x} / {is:#018x}{}",
+                if one_mapping(*was, *is) {
+                    String::new()
+                } else {
+                    format!(", now {} / {}", mapping_of(*was), mapping_of(*is))
+                }
+            );
         }
+        if found.count == 0 {
+            println!("ok   {operation}: the same stack over different secrets");
+            return;
+        }
+        println!(
+            "{} {operation}: {} bytes of stack differ with the secrets, the furthest {} bytes \
+             below the call",
+            self.fail_word(),
+            found.count,
+            found.furthest
+        );
+        // What differs in a word or two is as likely an address as a secret (which here is a
+        // fixed label's hash, [`bytes_of`]): the words, where each lies and the blocks each run
+        // allocated say which.
+        if !self.report_only && found.words.len() <= 2 && !detail() {
+            for (below, was, is) in &found.words {
+                println!(
+                    "       differ: the word {below} bytes below the call: {was:#018x} ({}) / \
+                     {is:#018x} ({})",
+                    mapping_of(*was),
+                    mapping_of(*is)
+                );
+            }
+            let list = |blocks: &[(u64, u64)]| {
+                let blocks: Vec<_> =
+                    blocks.iter().map(|(at, len)| format!("{at:#x}+{len}")).collect();
+                blocks.join(" ")
+            };
+            println!("       allocated: {} / {}", list(&blocks_before), list(&self.blocks));
+        }
+        self.fail();
     }
 
     /// [`Self::pair`] for an operation that ends in no wipe of its own: reported.
@@ -626,14 +721,56 @@ impl Scan {
         }
     }
 
+    /// After run `run` of a block control, whose two runs each leave a word made from the
+    /// address of the block the run allocated, the two blocks being in no one mapping, where
+    /// [`same_mapping`] knows no address: the address itself (`known`) must be put down to the
+    /// blocks, and any other word must differ. Blocks the allocator has in one mapping show
+    /// neither, which fails.
+    fn pair_in_blocks(&mut self, run: usize, operation: &str, known: bool) {
+        if run == 0 {
+            self.first_runs
+                .insert(operation.to_string(), (self.buf.clone(), Vec::new(), self.blocks.clone()));
+            return;
+        }
+        let (before, _, blocks_before) = self.first_runs.remove(operation).expect("a first run");
+        let found = self.differences(&before, &[], &[], &blocks_before);
+        let apart = matches!(
+            (&blocks_before[..], &self.blocks[..]),
+            ([(was, _)], [(is, _)]) if !one_mapping(*was, *is)
+        );
+        if !apart {
+            println!(
+                "FAIL {operation}: the allocator has the two runs' blocks in one mapping, {:x?} / \
+                 {:x?}, so this shows nothing of blocks that are not",
+                blocks_before, self.blocks
+            );
+            self.failures += 1;
+        } else if known && found.count == 0 && !found.in_blocks.is_empty() {
+            println!("ok   {operation}: put down to the blocks");
+        } else if !known && found.count > 0 {
+            println!("ok   {operation}: found");
+        } else {
+            println!(
+                "FAIL {operation}: {} bytes differ and {} words are put down to the blocks, \
+                 {:x?} / {:x?}",
+                found.count,
+                found.in_blocks.len(),
+                blocks_before,
+                self.blocks
+            );
+            self.failures += 1;
+        }
+    }
+
     /// After run `run` of the leak control: the two copies must differ.
     fn pair_differs(&mut self, run: usize, operation: &str) {
         if run == 0 {
-            self.first_runs.insert(operation.to_string(), (self.buf.clone(), Vec::new()));
+            self.first_runs
+                .insert(operation.to_string(), (self.buf.clone(), Vec::new(), self.blocks.clone()));
             return;
         }
-        let (before, _) = self.first_runs.remove(operation).expect("a first run");
-        if self.differences(&before, &[], &[]).0 > 0 {
+        let (before, _, blocks_before) = self.first_runs.remove(operation).expect("a first run");
+        if self.differences(&before, &[], &[], &blocks_before).count > 0 {
             println!("ok   {operation}: found");
         } else {
             println!(
@@ -657,7 +794,11 @@ fn same_mapping(before: &[u8], after: &[u8], i: usize, end: usize) -> bool {
         return false;
     }
     let read = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
-    let (a, b) = (read(&before[word..word + 8]), read(&after[word..word + 8]));
+    one_mapping(read(&before[word..word + 8]), read(&after[word..word + 8]))
+}
+
+/// Whether `a` and `b` are addresses inside one mapping of this process, as it is mapped now.
+fn one_mapping(a: u64, b: u64) -> bool {
     let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
     maps.lines().any(|line| {
         let range = line.split(' ').next().unwrap_or("");
@@ -668,6 +809,54 @@ fn same_mapping(before: &[u8], after: &[u8], i: usize, end: usize) -> bool {
         };
         (start..end).contains(&a) && (start..end).contains(&b)
     })
+}
+
+/// Whether the bytes `i..end` in which `before` and `after` differ lie within one aligned 8-byte
+/// word that is, in each, an address in a block that run's operation allocated: the same place
+/// in blocks of one length, or the end of each, as a loop over one holds it, each block as far
+/// along in the order its run allocated in. Unlike
+/// [`same_mapping`] this asks nothing of where the allocator put the two blocks, or of what
+/// has become of them since. A secret passes for one only by being, in both runs, the same
+/// offset into those blocks: for a `u32` over the address's low half and a 32-byte block,
+/// 2^-27 in the first run and 2^-32 in the second; for a single byte over its low byte, about
+/// 2^-11.
+fn same_block(
+    before: &[u8],
+    after: &[u8],
+    i: usize,
+    end: usize,
+    blocks_before: &[(u64, u64)],
+    blocks: &[(u64, u64)],
+) -> bool {
+    let word = i & !7;
+    if end > word + 8 {
+        return false;
+    }
+    let read = |bytes: &[u8]| u64::from_le_bytes(bytes.try_into().unwrap());
+    let (a, b) = (read(&before[word..word + 8]), read(&after[word..word + 8]));
+    blocks_before.iter().zip(blocks).any(|(&(at_before, len_before), &(at, len))| {
+        len_before == len
+            && a.wrapping_sub(at_before) <= len
+            && a.wrapping_sub(at_before) == b.wrapping_sub(at)
+    })
+}
+
+/// The line of `/proc/self/maps` whose mapping `address` lies in, for a finding's report.
+fn mapping_of(address: u64) -> String {
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+    maps.lines()
+        .find(|line| {
+            let range = line.split(' ').next().unwrap_or("");
+            range.split_once('-').is_some_and(|(start, end)| {
+                u64::from_str_radix(start, 16).is_ok_and(|start| start <= address)
+                    && u64::from_str_radix(end, 16).is_ok_and(|end| address < end)
+            })
+        })
+        .map_or("in no mapping".to_string(), |line| {
+            let mut fields = line.split_whitespace();
+            let range = fields.next().unwrap_or("");
+            format!("in {range} {}", fields.nth(4).unwrap_or("")).trim_end().to_string()
+        })
 }
 
 /// Whether `STACK_DETAIL` is set: then where each finding lies is printed too, for sizing a wipe.
@@ -779,6 +968,51 @@ fn main() {
         for (i, word) in words.into_iter().enumerate() {
             scan.run(|| leak_word(word));
             scan.pair_differs(i, &operation);
+        }
+    }
+
+    // The address of a block the run allocated, the first run's unmapped by the second: the
+    // comparison must know it for one. A block of `MAPPED` bytes is above any threshold of the
+    // allocator's, which maps it and gives it back when it is dropped; `held`, dropped before
+    // the comparison, keeps the second run's from the first's place. And what is not the same
+    // place in the two runs' blocks must still be caught: addresses a different way into those
+    // two blocks, as a pointer moved on by a secret would be, and a u32 over the low half of a
+    // small block's address. The allocator's frames are painted over, so that the word is all
+    // that is left.
+    const MAPPED: usize = 64 << 20;
+    type InBlock = fn(u64, usize) -> u64;
+    let controls: [(&str, usize, InBlock, bool); 3] = [
+        ("the address of a block allocated and since unmapped", MAPPED, |at, _| at, true),
+        (
+            "two addresses in a block allocated and since unmapped",
+            MAPPED,
+            |at, i| at + [1, 5][i],
+            false,
+        ),
+        (
+            "two values of a u32 over the address of a block allocated",
+            32,
+            |at, i| at & !0xffff_ffff | [0xdead_beef, 0x0bad_f00d][i],
+            false,
+        ),
+    ];
+    for (what, len, word, known) in controls {
+        let operation = format!("control, {what} left in a frame");
+        for i in 0..2 {
+            let held = (i == 1).then(|| black_box(vec![0u8; len]));
+            let block = scan.run(|| {
+                let block = black_box(vec![0u8; len]);
+                paint();
+                leak_word(word(block.as_ptr() as u64, i));
+                block
+            });
+            drop(held);
+            if len == MAPPED {
+                scan.pair_in_blocks(i, &operation, known);
+            } else {
+                scan.pair_differs(i, &operation);
+            }
+            drop(block);
         }
     }
 

@@ -534,7 +534,8 @@ Seventeen workflows under `.github/workflows/`, all triggered by pull requests:
   secret, coefficients and shares, and
   comparing two runs over different secrets (an HMAC or AEAD worker's by-value final, PBKDF2,
   the calls of a ChaCha20-Poly1305 worker before its final or drop, which
-  wipes for them, CMAC and Poly1305, which wipe nothing, and each AEAD row's second line, `..., its
+  wipes for them, CMAC and Poly1305, which wipe nothing, the address of the block TSS1's
+  `recombine` allocates, left in its frame, and each AEAD row's second line, `..., its
   nonce`, which searches for the nonce and the counter blocks made from it, public to the mode and
   most of the `left` lines, are reported, not failed). Re-measure `KEY_WIPED_STACK_WORDS`,
   `LOAD_WIPED_STACK_WORDS` and `FINISH_WIPED_STACK_WORDS` in `crypto/digest/src/hmac/mod.rs`,

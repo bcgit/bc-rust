@@ -35,8 +35,9 @@
 # stack is, which reports, without failing, what its padding carried out.
 #
 # Each operation is also run twice at the same addresses over different secrets, and the two
-# copies of the stack compared: but for what it hands out and an address of the harness's that
-# a frame saved from a register, they must be the same, to the byte below the call. That needs
+# copies of the stack compared: but for what it hands out, an address of the harness's that a
+# frame saved from a register and the address of a block the operation allocated (TSS1's
+# recombine, reported on a `left` line), they must be the same, to the byte below the call. That needs
 # no known value, so it reaches the intermediates the search has no name for.
 #
 # The harness is built and run twice: as the crates are by default, and with its `fips` feature,
@@ -46,7 +47,9 @@
 #
 # Controls: nothing run must leave nothing and the same stack twice, a copy of a key left in a
 # frame must be found by the search and by the comparison, and a u32 left over an address or a
-# byte left zero-extended by the comparison, so that a check that finds nothing is noticed; and a
+# byte left zero-extended by the comparison, so that a check that finds nothing is noticed; the
+# address of a block a run allocated must be taken for one though the block has since been
+# unmapped, and what is not the same place in the two runs' blocks must not; and a
 # value returned by value must leave no copy in the harness's own frames, and what is put in its
 # padding must show in its bytes.
 #
