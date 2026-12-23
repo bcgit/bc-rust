@@ -40,10 +40,23 @@ mkdir -p "$src"
 
 if [[ -n "${FRODOKEM_SLOT_TREE:-}" ]]; then
     tree=$(git -C "$repo" rev-parse "${FRODOKEM_SLOT_TREE}^{tree}")
-    git -C "$repo" archive "$tree" | tar -xf - -C "$src"
+    # Checked out through an index of its own, so that nothing of the repository's changes.
+    GIT_INDEX_FILE="$scratch/index" git -C "$repo" read-tree "$tree"
+    GIT_INDEX_FILE="$scratch/index" git -C "$repo" checkout-index -a --prefix="$src/"
 else
-    (cd "$repo" && git ls-files -co --exclude-standard -z | tar --null -cf - -T -) \
-        | tar -xf - -C "$src"
+    # File by file, a symbolic link as a link; a name that ends in a slash is a directory with a
+    # repository of its own, copied whole.
+    made=""
+    (cd "$repo" && git ls-files -co --exclude-standard -z) \
+        | while IFS= read -r -d '' file; do
+            file="${file%/}"
+            case "$file" in */*) dir="${file%/*}" ;; *) dir=. ;; esac
+            if [[ "$dir" != "$made" ]]; then
+                mkdir -p "$src/$dir"
+                made="$dir"
+            fi
+            cp -RPp "$repo/$file" "$src/$file"
+        done
     tree=$(cd "$src" && git init -q && git add -A && git write-tree)
 fi
 echo "tree under test: $tree"

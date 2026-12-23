@@ -174,14 +174,27 @@ zero_low=(
 # working tree as it stands.
 copy_tree() {
     local dest="$1"
+    local file dir made
     mkdir -p "$dest"
     if [ -n "${FRODOKEM_STACK_TREE:-}" ]; then
-        git -C "$repo" archive "$FRODOKEM_STACK_TREE" | tar -xf - -C "$dest"
+        # Checked out through an index of its own, so that nothing of the repository's changes.
+        GIT_INDEX_FILE="$dest.index" git -C "$repo" read-tree "$FRODOKEM_STACK_TREE"
+        GIT_INDEX_FILE="$dest.index" git -C "$repo" checkout-index -a --prefix="$dest/"
+        rm -f "$dest.index"
     else
-        # One tar reads the whole list: xargs may split a long one over several, whose
-        # concatenated archives the extracting tar reads only the first of.
-        (cd "$repo" && git ls-files -z --cached --others --exclude-standard \
-            | tar --null -T - -cf -) | tar -xf - -C "$dest"
+        # File by file, a symbolic link as a link; a name that ends in a slash is a directory
+        # with a repository of its own, copied whole.
+        made=""
+        (cd "$repo" && git ls-files -z --cached --others --exclude-standard) \
+            | while IFS= read -r -d '' file; do
+                file="${file%/}"
+                case "$file" in */*) dir="${file%/*}" ;; *) dir=. ;; esac
+                if [ "$dir" != "$made" ]; then
+                    mkdir -p "$dest/$dir"
+                    made="$dir"
+                fi
+                cp -RPp "$repo/$file" "$dest/$file"
+            done
     fi
     (cd "$dest" && git init -q && git add -A && git write-tree)
     rm -rf "$dest/.git"
@@ -315,7 +328,7 @@ if [ "${1:-}" = "--bisect" ]; then
     while [ "$value" -ge 0 ]; do
         dest="$scratch/bisect-$value"
         mkdir -p "$dest"
-        (cd "$scratch/reference" && tar -cf - .) | tar -xf - -C "$dest"
+        cp -R "$scratch/reference/." "$dest/"
         if [ "$value" != "$shipped" ]; then
             set_constant "$dest" "$form" "$name" "$value"
         fi
